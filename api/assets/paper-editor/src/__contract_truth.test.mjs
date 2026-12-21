@@ -13,6 +13,7 @@ import {
   appears,
   contract,
   dispatched,
+  globalAttribute,
   instances,
   isDomEvent,
   js,
@@ -26,11 +27,36 @@ import {
   pkg,
   publicMembers,
   publicStatics,
+  rawJs,
   read,
   sourceWrites,
   types,
   window,
 } from "./__contract_truth_support.mjs";
+import { classWords } from "../scripts/writes.mjs";
+
+// The support scan, widened. A CSS namespace prefix ([|a], [ns|a], [*|a]) is dropped so
+// the attribute is read by name; [a|=v] is the dash-match operator and stays. A
+// closest(…) result is an ancestor and a querySelector(…) or querySelectorAll(…)[i]
+// result a descendant (or, off document, the document): a read chained onto one is
+// scanned like a parent read. Not seen: a result stored first (const form =
+// this.closest("form"); form.dataset.x).
+const unNamespace = (text) => text.replace(/\[(\s*)(?:[\w-]*|\*)\|(?!=)/g, "[$1");
+const chained = (text) => unNamespace(text.replace(/\?\.(?=[(\[])/g, "").replace(/\?\.(?!\d)/g, ".").replace(/\n\s*(?=\.(?!\.))/g, ""));
+const asParent = (text, call) => text.replace(new RegExp(String.raw`\.${call}\((?:[^()]|\([^()]*\))*\)(?:\s*\[\s*\d+\s*\])?`, "g"), ".parentElement");
+const ancestorReads = (sourceText, cssText) => {
+  const text = chained(sourceText);
+  const selectors = [...text.matchAll(/(?:\.closest|(?:\bdocument|\.ownerDocument)\.querySelector(?:All)?)\(\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`)/g)].map((match) => match[1] ?? match[2] ?? match[3]);
+  return new Set([
+    ...ancestorReadNames(unNamespace(cssText)),
+    ...selectors.flatMap((selector) => [...selector.matchAll(/\[\s*(data-[\w-]+)|\.(bp-[\w-]+)/g)].map((match) => match[1] ?? match[2])),
+    ...ownOrParentReads(text).parents,
+    ...ownOrParentReads(asParent(text, "closest")).parents,
+  ]);
+};
+const descendantReads = (sourceText) => ownOrParentReads(asParent(chained(sourceText), "querySelector(?:All)?")).parents;
+const surface = JSON.parse(read("host-profile/surface.json"));
+const rendered = new Set([...sourceWrites, ...classWords(rawJs), ...surface.reader.attributes, ...surface.reader.classes]);
 
 let failures = 0;
 let checks = 0;
@@ -137,16 +163,27 @@ check("every event the source listens for by a literal name is a DOM event, decl
 });
 
 check("every package attribute and class the source reads off an ancestor or the document is declared, editor-internal or a reach-in", () => {
-  // Selectors, plus direct reads off a parent or the document: document.documentElement.getAttribute(...) and the like.
-  const reads = new Set([...ancestorReadNames(packageCss), ...ownOrParentReads(js).parents]);
-  const probe = ownOrParentReads('document.documentElement.getAttribute("data-a"); document.body.dataset.bB; x.ownerDocument.documentElement.classList.contains("bp-c")').parents;
+  // Selectors, plus direct reads off a parent, the document or a closest(…) result: document.documentElement.getAttribute(...) and the like.
+  const reads = ancestorReads(js, packageCss);
+  const probe = ancestorReads('document.documentElement.getAttribute("data-a"); document.body.dataset.bB; x.ownerDocument.documentElement.classList.contains("bp-c")', "");
   assert.ok(reads.has("data-paper-palette") && reads.has("data-theme") && ["data-a", "data-b-b", "bp-c"].every((name) => probe.has(name)), "the selector or document read scan found nothing");
+  const results = ancestorReads('this.closest("form").dataset.hostQ4; this.closest(".bp-paper-surface")?.getAttribute("data-host-q3"); el?.closest("p")\n  ?.hasAttribute("data-host-q5")', "");
+  const spaced = ancestorReads('el.closest("[|data-ns-a]"); document.querySelector("[*|data-ns-b]"); this.parentElement.matches("[svg|data-ns-c]")', '[ns|data-ns-d] .bp-x { color: red; } [lang|="en"] { color: red; }');
+  assert.ok(["data-host-q4", "data-host-q3", "data-host-q5"].every((name) => results.has(name)), "a read off a closest(…) result was not caught by name");
+  assert.ok(["data-ns-a", "data-ns-b", "data-ns-c", "data-ns-d"].every((name) => spaced.has(name)) && unNamespace('[lang|="en"]') === '[lang|="en"]', "a [|attr] namespace selector was not caught by name");
   assert.deepEqual([...reads].filter((name) => !known(name)).sort(), []);
+});
+
+check("every package attribute and class the source reads off a querySelector(…) result is declared, written by the build or the reader, global, editor-internal or a reach-in", () => {
+  const reads = descendantReads(js);
+  const probe = descendantReads('this.querySelector(".x")?.hasAttribute("data-host-q6"); el.querySelectorAll("li")[0].dataset.hostQ7; root.querySelector(".y")?.matches("[*|data-ns-f]")');
+  assert.ok(reads.has("text-dim") && ["data-host-q6", "data-host-q7", "data-ns-f"].every((name) => probe.has(name)), "the querySelector(…) result read scan found nothing");
+  assert.deepEqual([...reads].filter((name) => !known(name) && !rendered.has(name) && !globalAttribute(name)).sort(), []);
 });
 
 if (failures) {
   console.log(`\n${failures} package contract truth check(s) FAILED`);
   process.exit(1);
 }
-if (checks !== 22) throw new Error(`expected 22 package checks, ran ${checks}`);
-console.log("\nall 22 package contract truth checks (36 assertions) PASS");
+if (checks !== 23) throw new Error(`expected 23 package checks, ran ${checks}`);
+console.log("\nall 23 package contract truth checks (40 assertions) PASS");

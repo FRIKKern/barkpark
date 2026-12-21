@@ -96,7 +96,17 @@ defmodule BarkparkWeb.Plugs.Idempotency do
            do: DocumentContract.call(conn, []),
            else: conn
 
-      if conn.halted, do: conn, else: handle(conn, raw_key, opts)
+      cond do
+        conn.halted ->
+          conn
+
+        match?({DocumentOpsController, _}, route(conn)) and
+            (is_map_key(conn.params, "requestId") or is_map_key(conn.params, "save")) ->
+          conn |> BarkparkWeb.DocumentSaveController.malformed() |> halt()
+
+        true ->
+          handle(conn, raw_key, opts)
+      end
     else
       _ -> conn
     end

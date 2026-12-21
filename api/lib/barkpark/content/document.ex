@@ -12,6 +12,7 @@ defmodule Barkpark.Content.Document do
   import Ecto.Query, only: [from: 2]
 
   alias Barkpark.Content.Envelope
+  alias Barkpark.Content.Papers.ReaderTitle
 
   @primary_key {:id, :binary_id, autogenerate: true}
 
@@ -27,6 +28,7 @@ defmodule Barkpark.Content.Document do
 
     # Server-owned revision metadata. Never cast it from attributes.
     field :field_revs, :map, default: %{}
+    field :paper_title_attestation, :string, read_after_writes: true
 
     # DB-GENERATED STORED scalars mirrored out of `content` for the search path
     # (search-latency slice b, migration 20260718090000). Reading these narrow
@@ -233,10 +235,27 @@ defmodule Barkpark.Content.Document do
   defp stamp_fields(%{valid?: true, changes: %{rev: rev}} = changeset, base)
        when is_binary(rev) do
     stamps = field_revs(base, rev, get_field(changeset, :content), get_field(changeset, :title))
-    put_change(changeset, :field_revs, stamps)
+
+    changeset
+    |> put_change(:field_revs, stamps)
+    |> attest_paper_title()
   end
 
   defp stamp_fields(changeset, _base), do: changeset
+
+  @doc "Check the final stored Paper fields after assigning the new revision."
+  def attest_paper_title(changeset) do
+    proof =
+      ReaderTitle.attestation(
+        get_field(changeset, :type),
+        get_field(changeset, :doc_id),
+        get_field(changeset, :rev),
+        get_field(changeset, :title),
+        get_field(changeset, :content)
+      )
+
+    put_change(changeset, :paper_title_attestation, proof)
+  end
 
   @doc """
   Add field revisions to a raw document update under its existing lock or rev fence.
@@ -246,6 +265,7 @@ defmodule Barkpark.Content.Document do
     do: stamp_update(query, base, rev, content, base.title)
 
   def stamp_update(query, base, rev, content, title) do
+    proof = ReaderTitle.attestation(base.type, base.doc_id, rev, title, content)
     stamps = field_revs(base, rev, content, title)
     changed = Map.reject(stamps, fn {key, stamp} -> base.field_revs[key] == stamp end)
     removed = Map.keys(base.field_revs) |> Enum.reject(&Map.has_key?(stamps, &1))
@@ -253,6 +273,7 @@ defmodule Barkpark.Content.Document do
     from d in query,
       update: [
         set: [
+          paper_title_attestation: ^proof,
           field_revs:
             fragment(
               "(? || ?) - ?::text[]",

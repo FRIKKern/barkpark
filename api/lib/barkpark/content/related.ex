@@ -84,6 +84,7 @@ defmodule Barkpark.Content.Related do
 
   alias Barkpark.Content
   alias Barkpark.Content.{Document, DraftId, Graph, Schema, Scope, WriteScope}
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Repo
 
   @default_limit 10
@@ -193,6 +194,8 @@ defmodule Barkpark.Content.Related do
         []
 
       src_tags ->
+        title = ReaderTitle.column("paper", dataset, opts, ["title"])
+
         Document
         |> join(
           :inner_lateral,
@@ -222,9 +225,6 @@ defmodule Barkpark.Content.Related do
         |> select([d, score: sc], %{
           doc_id: d.doc_id,
           type: d.type,
-          # The title COLUMN — content->>'title' is empty for 2117/2132
-          # weighted docs (D69 proven trap).
-          title: d.title,
           score:
             fragment(
               "? + CASE WHEN ? THEN 0.5 ELSE 0.0 END",
@@ -233,8 +233,11 @@ defmodule Barkpark.Content.Related do
             ),
           shared_tags: sc.shared_tags
         })
+        |> select_merge(^%{title: title})
+        |> select_merge([d], %{id: d.id})
         |> Repo.all()
-        |> Enum.map(&normalize_tag_hit/1)
+        |> ReaderTitle.fill_saved_titles("paper", dataset, opts)
+        |> Enum.map(&(&1 |> Map.delete(:id) |> normalize_tag_hit()))
     end
   end
 

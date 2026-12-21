@@ -180,6 +180,64 @@ defmodule Barkpark.PortableDoc.SpecTest do
              }
     end
 
+    test "the census reads a field an alias forces with Map.merge over the block" do
+      source = """
+      defmodule Fixture do
+        def compose_block(%{"type" => "list"} = b, style), do: {b, style}
+        def compose_block(%{"type" => t} = b, style) when t == "numbered",
+          do: compose_block(Map.merge(b, %{"type" => "list", "ordered" => true}), style)
+        def compose_block(%{"type" => t} = b, style) when t == "counted",
+          do: compose_block(b |> Map.put("type", "list") |> Map.merge(%{"start" => 2}), style)
+      end
+      """
+
+      assert ComposeCensus.aliases(source) == %{
+               "numbered" => {"list", ["ordered"]},
+               "counted" => {"list", ["start"]}
+             }
+    end
+
+    test "the census refuses an alias rewrite it cannot read as forced fields" do
+      # Map.put_new and a merge with the block last keep a stored value, so x-set
+      # ("a stored value is ignored") would be wrong; a non-literal key or map
+      # forces fields the census cannot name.
+      for rewrite <- [
+            ~s|Map.put_new("ordered", true)|,
+            ~s|then(&Map.merge(%{"ordered" => true}, &1))|,
+            ~s|Map.merge(extra)|,
+            ~s|Map.put(key, true)|
+          ] do
+        source = """
+        defmodule Fixture do
+          def compose_block(%{"type" => "list"} = b, style), do: {b, style}
+          def compose_block(%{"type" => t} = b, style) when t == "numbered" do
+            {extra, key} = {%{"start" => 2}, "ordered"}
+            compose_block(b |> Map.put("type", "list") |> #{rewrite}, style)
+          end
+        end
+        """
+
+        assert_raise ArgumentError, ~r/numbered.*Map\.(put_new|merge|put)/s, fn ->
+          ComposeCensus.aliases(source)
+        end
+      end
+    end
+
+    test "the field census follows a block rewritten by Map.merge as its new type" do
+      source = """
+      defmodule Fixture do
+        def compose_block(%{"type" => "list"} = b, _style), do: {b["items"], b["ordered"]}
+        def compose_block(%{"type" => "numbered"} = b, style),
+          do: compose_block(Map.merge(b, %{"type" => "list", "ordered" => true}), style)
+      end
+      """
+
+      reads = ComposeCensus.Reads.reads([source], ["list", "numbered"])
+
+      assert reads["list"] == ["items", "ordered"]
+      assert reads["numbered"] == ["items"]
+    end
+
     test "each block carries its Tiers tier", %{schema: schema} do
       for {type, block} <- schema["definitions"]["blocks"] do
         assert block["x-tier"] == Atom.to_string(Tiers.tier_of(type)), type
@@ -458,6 +516,27 @@ defmodule Barkpark.PortableDoc.SpecTest do
         bad = %{"type" => type, field => hole.(%{"type" => "hologram"})}
         assert ExJsonSchema.Validator.validate(root, good) == :ok, at
         assert match?({:error, _}, ExJsonSchema.Validator.validate(root, bad)), at
+      end
+    end
+
+    # #33623: the reader draws every block a list item holds, in stored order, so
+    # list.items[].children stays any block, not only lists.
+    test "a list item's children take every block the reader draws", %{root: root} do
+      list = fn child ->
+        %{"type" => "list", "items" => [%{"text" => "a", "children" => [child]}]}
+      end
+
+      for child <- [
+            %{"type" => "paragraph", "text" => "held paragraph"},
+            %{"type" => "numbered_list", "items" => ["nested item"]}
+          ] do
+        assert ExJsonSchema.Validator.validate(root, list.(child)) == :ok, child["type"]
+        assert render(list.(child)) =~ ~r/held paragraph|nested item/, child["type"]
+      end
+
+      for child <- [%{"type" => "hologram"}, %{"text" => "no type"}, "a string"] do
+        assert match?({:error, _}, ExJsonSchema.Validator.validate(root, list.(child))),
+               inspect(child)
       end
     end
 

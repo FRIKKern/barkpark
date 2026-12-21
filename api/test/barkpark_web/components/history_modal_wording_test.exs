@@ -12,7 +12,7 @@ defmodule BarkparkWeb.StudioComponents.HistoryModalWordingTest do
   alias BarkparkWeb.StudioComponents.Modals
 
   defp rev(id, action, at) do
-    %{id: id, action: action, title: "Fjellet", inserted_at: at}
+    %{id: id, action: action, display_title: "Fjellet", inserted_at: at}
   end
 
   test "actions read as words and each Restore names its version" do
@@ -26,6 +26,7 @@ defmodule BarkparkWeb.StudioComponents.HistoryModalWordingTest do
         ]
       })
 
+    assert html =~ "Fjellet"
     assert html =~ "Draft discarded"
     refute html =~ ">discardDraft<"
     assert html =~ "Edited"
@@ -40,6 +41,19 @@ defmodule BarkparkWeb.StudioComponents.HistoryModalWordingTest do
 
     assert html =~
              ~s|aria-label="Restore the version from Oct 06, 2026 at 03:48:59 UTC (Draft discarded)"|
+  end
+
+  test "a raw revision column is never used as a display title" do
+    raw = %{
+      id: "r1",
+      action: "update",
+      title: "Private rename",
+      inserted_at: ~U[2026-10-06 03:48:59Z]
+    }
+
+    html = render_component(&Modals.history_modal/1, %{show_history: true, revisions: [raw]})
+    refute html =~ "Private rename"
+    assert html =~ "Untitled"
   end
 
   test "an action with no label falls back to its code" do

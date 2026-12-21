@@ -28,7 +28,15 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
     * a quote whose last paragraph is `— Name` gets `cite`, and an emphasised
       paragraph right after a mermaid fence is the diagram's `caption`;
     * a list item's blocks join with one space, and a nested list stays a
-      list in the item's `children`.
+      list in the item's `children`; text after the nested list starts the
+      next item (`FromMarkdown.ListSplit`, with a `list_item_split` notice);
+    * a heading, paragraph, list item or quote the import leaves with no
+      visible text (an unsafe image with no alt text, a script, a non-breaking
+      space, a blank code span, a link with blank text) is dropped, and so is
+      a list left with no items; a callout, a table cell and a code block stay;
+    * a table in a quote or list item keeps its cells a space apart;
+    * EarmarkParser's own gaps (backslash escapes, the text after a one-line
+      HTML element) are filled around the parse (`FromMarkdown.Prepare`).
 
   The converter is fail-soft end to end: unknown AST nodes flatten to text,
   and a parser crash or an invalid result degrades the whole reply to one
@@ -36,11 +44,13 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
   downstream in the render walk, exactly as for persisted paper blocks.
   """
 
-  alias Barkpark.PortableDoc.FromMarkdown.{Entities, Fence, Html, Url}
+  alias Barkpark.PortableDoc.FromMarkdown.{Entities, Fence, Html, ListSplit, Prepare, Url}
   alias Barkpark.PortableDoc.Validate
 
-  # A list nested deeper than this is kept as its item's plain text.
-  @max_nest 50
+  # A list nested deeper than this is kept as its item's plain text: lists keep
+  # their shape down to the deepest list Validate allows (`max_depth/0`, 100),
+  # as `@portable-doc/text` does (its fixtures/list-split deep cases).
+  @max_nest 99
 
   # Nodes that sit beside a tight list item's inline text as blocks of their own.
   @block_tags ~w(p ul ol pre blockquote table hr h1 h2 h3 h4 h5 h6 div)
@@ -70,31 +80,46 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
   list is empty.
   """
   @spec read(term()) :: {[map()], [%{source: String.t(), path: String.t()}]}
-  def read(markdown) when is_binary(markdown) do
+  def read(markdown) do
+    %{blocks: blocks, kept: kept} = read_markdown(markdown)
+    {blocks, kept}
+  end
+
+  @doc """
+  `read/1` with the notices the import gives, as `@portable-doc/text`
+  `readMarkdown` does: `%{blocks:, kept:, notices:}`. Today the one notice is
+  `list_item_split` (`FromMarkdown.ListSplit`).
+  """
+  @spec read_markdown(term()) :: %{blocks: [map()], kept: [map()], notices: [map()]}
+  def read_markdown(markdown) when is_binary(markdown) do
+    {source, added, marks} = Prepare.source(markdown)
+
     converted =
-      case EarmarkParser.as_ast(markdown, gfm: true, smartypants: false) do
-        {:ok, ast, _messages} -> convert(ast)
-        {:error, ast, _messages} when is_list(ast) -> convert(ast)
+      case EarmarkParser.as_ast(source, gfm: true, smartypants: false) do
+        {:ok, ast, _messages} -> convert(prepare(ast, marks))
+        {:error, ast, _messages} when is_list(ast) -> convert(prepare(ast, marks))
         _ -> :error
       end
 
-    case converted do
-      {blocks, kept} when is_list(blocks) ->
-        if Validate.validate(Fence.document(blocks)) == :ok,
-          do: {blocks, kept},
-          else: {fallback(markdown), []}
-
-      _ ->
-        {fallback(markdown), []}
+    with {blocks, kept} when is_list(blocks) <- converted,
+         {blocks, splits} = ListSplit.take(blocks),
+         :ok <- Validate.validate(Fence.document(blocks)) do
+      %{blocks: blocks, kept: kept, notices: ListSplit.notices(splits, source, added)}
+    else
+      _ -> fallback(markdown)
     end
   rescue
-    _ -> {fallback(markdown), []}
+    _ -> fallback(markdown)
   end
 
-  def read(_markdown), do: {[], []}
+  def read_markdown(_markdown), do: %{blocks: [], kept: [], notices: []}
 
-  defp fallback(markdown),
-    do: if(String.trim(markdown) == "", do: [], else: [code_block(markdown)])
+  defp prepare(ast, marks), do: ast |> Prepare.restore(marks) |> ListSplit.number()
+
+  defp fallback(markdown) do
+    blocks = if String.trim(markdown) == "", do: [], else: [code_block(markdown)]
+    %{blocks: blocks, kept: [], notices: []}
+  end
 
   # The top-level walk: portabledoc fences share the ids they have used, and an
   # emphasised paragraph right after a mermaid fence is the diagram's caption.
@@ -164,33 +189,28 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
   defp block({:comment, _attrs, _children, _meta}), do: []
 
   # Raw HTML: its visible text as a paragraph (Html.block_text/1).
+  # A `<script>` or `<style>` block shows nothing; text after its closing tag
+  # comes as a block of its own, or inside a wrapping `<div>` (Prepare).
   defp block({tag, _attrs, children, %{verbatim: true}}) do
-    if String.downcase(to_string(tag)) in ["script", "style"] do
-      []
-    else
-      children
-      |> Enum.map_join("\n", &flatten_text/1)
-      |> Html.block_text()
-      |> Entities.decode()
-      |> String.trim()
-      |> text_paragraph()
-    end
+    source = Enum.map_join(children, "\n", &flatten_text/1)
+
+    if String.downcase(to_string(tag)) in ["script", "style"],
+      do: [],
+      else: source |> Html.block_text() |> Entities.decode() |> String.trim() |> text_paragraph()
   end
 
   defp block({"h" <> n, _attrs, children, _meta}) when n in ~w(1 2 3 4 5 6) do
     level = String.to_integer(n)
     text = children |> inline() |> plain_text() |> String.trim()
-    [%{"type" => "heading", "level" => level, "text" => text}]
+    if text == "", do: [], else: [%{"type" => "heading", "level" => level, "text" => text}]
   end
 
   defp block({"p", _attrs, children, _meta}) do
-    case inline(children) do
-      [] -> []
-      content -> [%{"type" => "paragraph", "content" => content}]
-    end
+    content = inline(children)
+    if blank?(content), do: [], else: [%{"type" => "paragraph", "content" => content}]
   end
 
-  defp block({tag, _, _, _} = node) when tag in ["ul", "ol"], do: [list(node, 0)]
+  defp block({tag, _, _, _} = node) when tag in ["ul", "ol"], do: node |> list(0) |> List.wrap()
 
   defp block({"pre", _attrs, [{"code", code_attrs, code_children, _} | _], _meta}) do
     source = flatten_text(code_children) |> String.trim_trailing("\n")
@@ -212,7 +232,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
     # quote's cite, as the Markdown writer emits it.
     case callout_marker(quote_content(children)) do
       {tone, rest} -> [%{"type" => "callout", "tone" => tone, "content" => rest}]
-      nil -> [quote_block(children)]
+      nil -> children |> quote_block() |> List.wrap()
     end
   end
 
@@ -245,6 +265,9 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
   defp text_paragraph(""), do: []
   defp text_paragraph(text), do: [%{"type" => "paragraph", "content" => [text_node(text)]}]
 
+  # Inline content toMarkdown would write as nothing: no visible character.
+  defp blank?(content), do: content |> plain_text() |> String.trim() == ""
+
   # ── quotes ──────────────────────────────────────────────────────────────
 
   defp quote_block(children) do
@@ -253,7 +276,9 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
          [_, cite] <- Regex.run(~r/^— (.+)$/s, String.trim(child_text(last))) do
       %{"type" => "blockquote", "content" => quote_content(before), "cite" => cite}
     else
-      _ -> %{"type" => "blockquote", "content" => quote_content(children)}
+      _ ->
+        content = quote_content(children)
+        if blank?(content), do: nil, else: %{"type" => "blockquote", "content" => content}
     end
   end
 
@@ -289,6 +314,15 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
   end
 
   defp child_text({"pre", _, children, _}), do: flatten_text(children)
+
+  # A table's cells, a space apart, head first.
+  defp child_text({"table", _, children, _}) do
+    (find_rows(children, "thead") ++ find_rows(children, "tbody"))
+    |> Enum.concat()
+    |> Enum.map(&(&1 |> plain_text() |> String.trim()))
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join(" ")
+  end
 
   defp child_text({_tag, _, children, _}) when is_list(children),
     do: children |> item_runs() |> runs_text()
@@ -365,63 +399,117 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
 
   # ── lists ───────────────────────────────────────────────────────────────
 
-  # A list block. An item's blocks join as one inline run, a space apart, and its
-  # nested lists stay lists in the item's `children`; past @max_nest a nested list
-  # is kept as its text.
+  # A list block, or nil when import leaves it no items. An item's blocks join as
+  # one inline run, a space apart, and its nested lists stay lists in the item's
+  # `children`; text after a nested list starts the next item (ListSplit). Past
+  # @max_nest a nested list is kept as its text. An item with no visible text
+  # and no nested list is dropped, a task item judged after its checkbox.
   defp list({tag, attrs, children, _meta}, depth) do
     items =
-      for {"li", _, li_children, _} <- children, do: list_item(li_children, depth)
+      for {"li", _, li_children, li_meta} <- children,
+          item <- list_item(li_children, depth, li_meta[:li]),
+          do: item
 
     # GitHub task syntax (`- [ ] ` / `- [x] `) makes the whole list a checklist.
-    tasks =
-      if tag == "ul", do: Enum.map(items, fn {content, _} -> task_item(content) end), else: []
+    items =
+      Enum.flat_map(items, fn {content, nested, split} ->
+        task = if tag == "ul", do: task_item(content)
 
-    if Enum.any?(tasks, &(&1 != nil)) do
-      checklist_items =
-        Enum.zip_with(items, tasks, fn {content, nested}, task ->
-          with_children(task || %{"content" => content, "checked" => false}, nested)
-        end)
+        if nested == [] and blank?((task || %{"content" => content})["content"]),
+          do: [],
+          else: [{content, nested, split, task}]
+      end)
 
-      %{"type" => "list", "ordered" => false, "task" => true, "items" => checklist_items}
-    else
-      items =
-        Enum.map(items, fn
-          {content, []} -> content
-          {content, nested} -> %{"content" => content, "children" => nested}
-        end)
+    cond do
+      items == [] ->
+        nil
 
-      put_list_start(%{"type" => "list", "ordered" => tag == "ol", "items" => items}, tag, attrs)
+      Enum.any?(items, fn {_, _, _, task} -> task != nil end) ->
+        checklist_items =
+          Enum.map(items, fn {content, nested, split, task} ->
+            (task || %{"content" => content, "checked" => false})
+            |> with_children(nested)
+            |> with_split(split)
+          end)
+
+        %{"type" => "list", "ordered" => false, "task" => true, "items" => checklist_items}
+
+      true ->
+        items =
+          Enum.map(items, fn
+            {content, [], nil, _} ->
+              content
+
+            {content, nested, split, _} ->
+              %{"content" => content} |> with_children(nested) |> with_split(split)
+          end)
+
+        put_list_start(
+          %{"type" => "list", "ordered" => tag == "ol", "items" => items},
+          tag,
+          attrs
+        )
     end
   end
 
   defp with_children(item, []), do: item
   defp with_children(item, nested), do: Map.put(item, "children", nested)
 
-  # {inline content, nested list blocks} for one list item.
-  defp list_item(children, depth) do
-    {runs, nested} =
+  defp with_split(item, nil), do: item
+  defp with_split(item, split), do: Map.put(item, :split, split)
+
+  # One list item as [{inline content, nested list blocks, split}]: the item,
+  # then one more for each run of text after a kept nested list, `split` being
+  # nil for the first and for the others {item number, the ordinal (from 1) of
+  # the nested list its text follows, the ordinal of the next kept nested list
+  # or nil} (ListSplit), counting every nested list in the source, kept,
+  # emptied or flattened, so the lines are found for exactly that text.
+  defp list_item(children, depth, li) do
+    {entries, _lists} =
       children
       |> item_runs()
-      |> Enum.reduce({[], []}, fn
-        {:block, {tag, _, _, meta} = sub}, {runs, nested}
+      |> Enum.reduce({[{[], [], nil}], 0}, fn
+        {:block, {tag, _, _, meta} = sub}, {[{runs, nested, split} | done], lists}
         when tag in ["ul", "ol"] and not is_map_key(meta, :verbatim) ->
-          if depth >= @max_nest,
-            do: {[[text_node(String.trim(child_text(sub)))] | runs], nested},
-            else: {runs, [list(sub, depth + 1) | nested]}
+          lists = lists + 1
 
-        run, {runs, nested} ->
-          {[run_inline(run) | runs], nested}
+          entry =
+            cond do
+              depth >= @max_nest ->
+                {[[text_node(String.trim(child_text(sub)))] | runs], nested, split}
+
+              list = list(sub, depth + 1) ->
+                {runs, [list | nested], until(split, lists)}
+
+              true ->
+                {runs, nested, split}
+            end
+
+          {[entry | done], lists}
+
+        run, {[{_runs, [_ | _], _split} | _] = done, lists} ->
+          {[{[run_inline(run)], [], {li, lists, nil}} | done], lists}
+
+        run, {[{runs, nested, split} | done], lists} ->
+          {[{[run_inline(run) | runs], nested, split} | done], lists}
       end)
 
-    content =
-      runs
-      |> Enum.reverse()
-      |> Enum.reject(&(&1 == []))
-      |> Enum.intersperse([text_node(" ")])
-      |> Enum.concat()
-      |> merge()
+    entries
+    |> Enum.reverse()
+    |> Enum.map(fn {runs, nested, split} -> {join_runs(runs), Enum.reverse(nested), split} end)
+  end
 
-    {content, Enum.reverse(nested)}
+  # A split's text ends before the first kept nested list after it.
+  defp until({li, from, nil}, lists), do: {li, from, lists}
+  defp until(split, _lists), do: split
+
+  defp join_runs(runs) do
+    runs
+    |> Enum.reverse()
+    |> Enum.reject(&(&1 == []))
+    |> Enum.intersperse([text_node(" ")])
+    |> Enum.concat()
+    |> merge()
   end
 
   defp run_inline({:inline, nodes}), do: inline(nodes)
@@ -492,17 +580,16 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
   defp inline_node({"a", attrs, children, _meta}),
     do: link(Entities.decode(attr(attrs, "href")), inline(children))
 
-  # Images from model output render as a link (the chat has no asset pipeline).
+  # Images from model output render as a link (the chat has no asset pipeline),
+  # labelled by the alt text, or by the address when it has none. An unsafe
+  # address is never shown: with no alt text the image leaves nothing.
   defp inline_node({"img", attrs, _children, _meta}) do
     src = Entities.decode(attr(attrs, "src"))
 
-    label =
-      case Entities.decode(attr(attrs, "alt")) do
-        "" -> src
-        alt -> alt
-      end
-
-    link(src, [text_node(label)])
+    case Entities.decode(attr(attrs, "alt")) do
+      "" -> if Url.safe(src), do: link(src, [text_node(src)]), else: []
+      alt -> link(src, [text_node(alt)])
+    end
   end
 
   defp inline_node({"br", _attrs, _children, _meta}), do: [text_node("\n")]

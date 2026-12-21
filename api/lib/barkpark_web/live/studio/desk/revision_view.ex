@@ -108,7 +108,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
         assign(socket, :desk_revision, nil)
 
       true ->
-        viewer = ViewerClamp.viewer(socket)
+        viewer = ViewerClamp.revision_viewer(socket, type)
         key = {dataset, type, id, rev, viewer}
 
         case socket.assigns[:desk_revision] do
@@ -133,13 +133,8 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
            rev.type == type and Content.published_id(rev.doc_id) == Content.published_id(id),
          %{} = doc <- socket.assigns[:editor_doc] do
       schema = socket.assigns[:editor_schema]
-      # A viewer reads it as the editor shows it: redacted (`ViewerClamp`).
-      shown =
-        ViewerClamp.for_viewer(
-          %{doc | title: rev.title, content: rev.content || %{}},
-          schema,
-          viewer
-        )
+      rev = ViewerClamp.revision_for_viewer(rev, schema, viewer)
+      shown = %{doc | title: rev.title, content: rev.content || %{}}
 
       %{
         key: key,
@@ -172,7 +167,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
         schema,
         %Barkpark.Content.CallerContext{} = viewer
       ) do
-    clamped = ViewerClamp.for_viewer(doc, schema, viewer)
+    clamped = ViewerClamp.revision_for_viewer(doc, schema, viewer)
     rev = %{rev | doc: clamped, form: Content.doc_to_form(clamped, schema)}
 
     case rev[:key] do
@@ -197,7 +192,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
     {doc, form} =
       case assigns[:desk_viewer] do
         %Barkpark.Content.CallerContext{} = viewer ->
-          clamped = ViewerClamp.for_viewer(doc, schema, viewer)
+          clamped = ViewerClamp.revision_for_viewer(doc, schema, viewer)
           {clamped, Content.doc_to_form(clamped, schema)}
 
         _ ->

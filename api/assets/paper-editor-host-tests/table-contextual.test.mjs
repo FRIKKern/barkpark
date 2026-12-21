@@ -96,6 +96,7 @@ function bubbleNativeInput(editor) {
 }
 
 try {
+  await import("../../priv/static/assets/bp-paper-canvas-review.js?table-contextual");
   await import("../../priv/static/assets/bp-paper-editor-hooks.js?table-contextual");
   const wrapper = document.createElement("div");
   wrapper.id = "paper-ed-table-hook";

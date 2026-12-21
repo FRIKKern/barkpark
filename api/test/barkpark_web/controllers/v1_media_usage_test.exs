@@ -148,6 +148,57 @@ defmodule BarkparkWeb.V1MediaUsageTest do
     assert titles.(editor(scoped_conn())) == ["Open use"]
   end
 
+  test "usage sorts by visible Paper titles and a refused delete names the same rows" do
+    file = media_file!()
+    scope = [workspace_id: file.workspace_id, project_id: file.project_id]
+    reader = "usage-reader-#{System.unique_integer([:positive])}"
+    {:ok, _} = Auth.create_token(reader, "usage reader", @ds, ["read"], file.workspace_id)
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "paper",
+          "title" => "Papers",
+          "visibility" => "public",
+          "fields" => [%{"name" => "blocks", "type" => "array", "private" => true}]
+        },
+        @ds,
+        scope
+      )
+
+    # The public URL still qualifies both rows. Raw titles reverse the slug order.
+    rows =
+      for {id, title} <- [{"usage-a", "Zulu private"}, {"usage-z", "Alpha private"}] do
+        heading = %{"id" => "h", "type" => "heading", "level" => 1, "text" => title}
+        content = %{"blocks" => [heading], "description" => "/media/files/#{file.path}"}
+        %{raw_row(file, id, "paper", content) | title: title}
+      end
+
+    Repo.insert_all(Document, rows)
+    path = "/v1/media/#{@ds}/#{file.id}"
+
+    titles = fn conn ->
+      response = get(conn, path <> "/usage") |> json_response(200)
+      Enum.map(response["result"]["documents"], &{&1["id"], &1["title"]})
+    end
+
+    assert titles.(admin(scoped_conn())) == [
+             {"usage-z", "Alpha private"},
+             {"usage-a", "Zulu private"}
+           ]
+
+    expected = [{"usage-a", "usage-a"}, {"usage-z", "usage-z"}]
+
+    assert titles.(put_req_header(scoped_conn(), "authorization", "Bearer " <> reader)) ==
+             expected
+
+    body = editor(scoped_conn()) |> delete(path) |> json_response(409)
+    details = body["error"]["details"]
+    assert details["referencedByCount"] == 2
+    assert Enum.sort(Enum.map(details["referencedBy"], &{&1["doc_id"], &1["title"]})) == expected
+    assert Repo.get(MediaFile, file.id)
+  end
+
   test "a file outside the caller's scope or dataset is a 404; no principal is a 401" do
     file = media_file!()
     paper!(file, "Own page", file.workspace_id, file.project_id)
@@ -309,7 +360,7 @@ defmodule BarkparkWeb.V1MediaUsageTest do
   end
 
   defp paper!(file, title, workspace_id, project_id, opts \\ []) do
-    content = %{"blocks" => [%{"type" => "image", "src" => "/media/files/#{file.path}"}]}
+    content = Map.put(image("/media/files/#{file.path}"), "title", title)
     insert!(file, "paper", title, workspace_id, project_id, content, opts)
   end
 

@@ -58,6 +58,7 @@ defmodule Barkpark.Content.Query.ReferenceHop do
   alias Barkpark.Content.{BoundBodyQuery, CallerContext, Document, Envelope, InvalidFilterError}
   alias Barkpark.Content.{DraftId, Query, Schema}
   alias Barkpark.Content.Query.Order
+  require Barkpark.Content.Papers.ReaderTitle, as: ReaderTitle
 
   @arrow "->"
   @ops ~w(eq neq neqOrMissing in nin contains notContains startsWith endsWith gt gte lt lte is nbetween)
@@ -241,9 +242,16 @@ defmodule Barkpark.Content.Query.ReferenceHop do
   defp rows(type, {ref, path, targets}, dataset, opts) do
     perspective = Keyword.get(opts, :perspective, :raw)
 
+    types = readable_targets(targets, path, dataset, opts)
+
+    policy =
+      if path == "title" and "paper" in types,
+        do: ReaderTitle.policy("paper", dataset, opts),
+        else: :open
+
     candidates =
       Document
-      |> where([t], t.type in ^readable_targets(targets, path, dataset, opts))
+      |> where([t], t.type in ^types)
       |> Query.scope_as_id_read(dataset, opts)
       |> select([t], %{id: t.id, doc_id: t.doc_id})
 
@@ -282,7 +290,8 @@ defmodule Barkpark.Content.Query.ReferenceHop do
       workspace_id: t.workspace_id,
       project_id: t.project_id,
       owner_id: t.owner_id,
-      title: t.title,
+      rev: t.rev,
+      title: fragment("CASE WHEN NOT ? THEN ? END", ReaderTitle.hidden_row(t, policy), t.title),
       status: t.status,
       content: t.content,
       inserted_at: t.inserted_at,

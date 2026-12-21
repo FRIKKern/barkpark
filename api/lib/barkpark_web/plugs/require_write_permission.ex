@@ -212,8 +212,9 @@ defmodule BarkparkWeb.Plugs.RequireWritePermission do
 
   @doc """
   The assign the READER arm sets: the caller may read this workspace but not
-  write it, and the route is the mutate batch. `MutateController` then holds
-  every mutation to `Barkpark.Content.ReaderWrites` (task-97702b326b8bfd6d).
+  write it, and the route is the mutate batch or its publish review.
+  `MutateController` then holds every mutation, and every review, to
+  `Barkpark.Content.ReaderWrites` (task-97702b326b8bfd6d, task-1226ac306d786211).
   It is NOT `granted?/1`: nothing else treats this caller as a writer.
   """
   def reader_assign, do: :reader_writes
@@ -222,8 +223,10 @@ defmodule BarkparkWeb.Plugs.RequireWritePermission do
   # documents a schema opens to readers (Studio comments). Only the mutate
   # batch can carry such a write, so every other write route keeps its 403,
   # and the batch itself is checked op by op in MutateController before
-  # anything is written. Fail-closed: no workspace, no read seat, or another
-  # route all land on `forbidden/1`.
+  # anything is written. Under Option B a stored draft publishes only with a
+  # signed review, so the review door admits the reader too; it signs only
+  # what `ReaderWrites.check_review/4` allows. Fail-closed: no workspace, no
+  # read seat, or another route all land on `forbidden/1`.
   defp reader_or_forbidden(conn) do
     with true <- mutate_route?(conn.path_info),
          %{id: ws_id} when is_binary(ws_id) <- conn.assigns[:current_workspace],
@@ -236,7 +239,7 @@ defmodule BarkparkWeb.Plugs.RequireWritePermission do
 
   defp mutate_route?(path_info) do
     case Enum.reverse(path_info) do
-      [_dataset, "mutate", "data", "v1" | _] -> true
+      [_dataset, door, "data", "v1" | _] when door in ["mutate", "publish-review"] -> true
       _ -> false
     end
   end

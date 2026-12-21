@@ -23,7 +23,8 @@ defmodule Barkpark.Content.Labels do
 
   import Ecto.Query
   alias Barkpark.Repo
-  alias Barkpark.Content.{Document, DraftId}
+  alias Barkpark.Content.{BoundBodyQuery, BoundValues, CallerContext, Document, DraftId, Envelope}
+  alias Barkpark.Content.{Papers, TitleDerivation}
 
   import Barkpark.Content.Scope, only: [scope_to_workspace_or_global: 3]
 
@@ -35,14 +36,15 @@ defmodule Barkpark.Content.Labels do
   block has no refType set). Returns the title of the matching document, or the
   original `value` as a fallback when no document is found / `value` is blank.
 
-  Cheap by design — a single keyed read on `(doc_id, dataset)`, narrowed
+  A keyed read on `(doc_id, dataset)` finds the target, narrowed
   by `type` when `ref_type` is non-empty. The published id is preferred (a
   reference value stores the published id); both the published row and its
   `drafts.` twin satisfy the `doc_id IN (...)` clause, so an unpublished target
   still resolves — UNLESS `opts[:published_only]` is set (the anonymous/public
   reader), in which case the `drafts.` twin is dropped and a draft-only target
   degrades to the raw id rather than leaking a draft title. Used by the
-  View-mode renderer to show the title instead of the raw id.
+  View-mode renderer to show the title instead of the raw id. The target's
+  schema and any bound sources determine what the reader may see.
 
   NEVER raises on a non-unique `doc_id`. When `ref_type` is empty there is no
   type narrowing, so the same `doc_id` can match several rows (e.g. `p1` exists
@@ -110,8 +112,55 @@ defmodule Barkpark.Content.Labels do
     # `drafts.` twin (CASE = 1), so the first row is the published-preferred
     # pick. Multiple-type matches (empty ref_type) never raise.
     case query |> Repo.all() |> List.first() do
-      %Document{title: title} when is_binary(title) and title != "" -> title
-      _ -> value
+      %Document{} = doc ->
+        # Persisted HTML is public even when the writer is an admin.
+        caller =
+          if opts[:published_only],
+            do: CallerContext.anonymous(),
+            else: BoundBodyQuery.caller(opts[:caller_context])
+
+        case reader_titles([doc], caller)[doc.id] do
+          title when is_binary(title) and title != "" -> title
+          _ -> value
+        end
+
+      _ ->
+        value
+    end
+  end
+
+  @doc "Titles keyed by stored row id. Resolve bound targets once per tenant and type."
+  def reader_titles(docs, caller, schema_for \\ &Papers.reader_schema(&1, &1.type, &1.dataset)) do
+    if BoundBodyQuery.privileged?(caller) do
+      Map.new(docs, &{&1.id, &1.title})
+    else
+      docs
+      |> Enum.group_by(&{&1.workspace_id, &1.project_id, &1.dataset_id, &1.dataset, &1.type})
+      |> Enum.flat_map(fn {_, [first | _] = rows} ->
+        schema = schema_for.(first)
+
+        visible =
+          if first.type == "paper",
+            do: BoundValues.visible_for_versions(rows, caller, :published),
+            else: MapSet.new()
+
+        for doc <- rows do
+          title = Envelope.reader_title(doc, schema, caller, visible: visible)
+          {doc.id, visible_title(title, schema, caller)}
+        end
+      end)
+      |> Map.new()
+    end
+  end
+
+  # The writer can copy a restricted preview field into an undeclared title.
+  def visible_title(title, schema, caller) do
+    with nil <- TitleDerivation.title_field(schema),
+         field when is_binary(field) <- TitleDerivation.preview_title_field(schema),
+         false <- Envelope.content_field_readable?(schema, field, caller) do
+      nil
+    else
+      _ -> title
     end
   end
 

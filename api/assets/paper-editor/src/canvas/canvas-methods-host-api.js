@@ -1,5 +1,9 @@
+import { lockedNodeId } from "./locks.js";
+import { moveTopLevel } from "./block-handle.js";
+import { tableAction } from "./table-node.js";
+import { resolveInput } from "./pending-resolution.js";
 import { markdownToBlocks } from "../markdown.js";
-import { CANVAS_SLASH_ITEMS } from "./canvas-menu-catalog.js";
+import { CANVAS_SLASH_ITEMS, insertFilterFor } from "./canvas-menu-catalog.js";
 import { insertSlashTypeAtSelection } from "./command-palette.js";
 import {
   commentRangesState,
@@ -122,6 +126,7 @@ export function _wantsBubble() {
     try {
       observer.forceFlush();
       observer.flush();
+      this._pendingInput.unread = false;
     } catch (_e) {
       // A view mid-teardown has nothing left to read.
     }
@@ -189,6 +194,7 @@ export function _swallowModEnter(event) {
   }
 
 export function run(command, args = {}) {
+    if (command === "undo" || command === "redo") this._pendingInput.project();
     if (!this.can(command, args)) return false;
     const editor = this._editor;
     const a = args && typeof args === "object" ? args : {};
@@ -196,6 +202,11 @@ export function run(command, args = {}) {
       case "toggleMark": return hcToggleMark(editor, a.mark, a.href, a.docId, a.target) === true;
       case "setBlockStyle": return hcSetBlockStyle(editor, a.style, this._toolbarVocabulary()) === true;
       case "toggleList": return hcToggleList(editor, a.kind) === true;
+      case "moveBlock": {
+        const before = editor.state.doc;
+        return moveTopLevel(editor, a.from, a.to) && editor.state.doc !== before;
+      }
+      case "table": return tableAction(editor, a.action, true);
       case "insertBlock": return this._insertToolbarBlock(a.type, a.attrs) === true;
       case "insertInline": return this._insertToolbarInline(a.type) === true;
       case "undo": return editor.commands.undo() === true;
@@ -230,6 +241,19 @@ export function can(command, args = {}) {
       case "toggleMark": return canToggleMark(editor, a.mark, a.href, vocab, a.docId);
       case "setBlockStyle": return canSetBlockStyle(editor, a.style, vocab);
       case "toggleList": return canToggleList(editor, a.kind, vocab);
+      case "moveBlock": {
+        const { from, to } = a;
+        const { doc } = editor.state;
+        if (from === to || !Number.isInteger(from) || !Number.isInteger(to)) return false;
+        const first = Math.min(from, to);
+        const last = Math.max(from, to);
+        if (first < 0 || last >= doc.childCount) return false;
+        for (let i = first; i <= last; i++) {
+          if (lockedNodeId(doc.child(i)) != null) return false;
+        }
+        return true;
+      }
+      case "table": return tableAction(editor, a.action, false);
       case "insertBlock": return !!this._toolbarInsertItem(a.type);
       case "insertInline": return this._canInsertInline(a.type, vocab);
       case "undo": return undoDepth(editor.state) > 0;
@@ -252,7 +276,8 @@ export function _toolbarVocabulary() {
   // canvas (narrowed to the field's vocabulary), one per type.
   export function _toolbarInsertItem(type) {
     if (typeof type !== "string" || type === "") return null;
-    const items = slashItemsForVocabulary(CANVAS_SLASH_ITEMS, this._toolbarVocabulary());
+    const allows = insertFilterFor(this);
+    const items = slashItemsForVocabulary(CANVAS_SLASH_ITEMS.filter((it) => allows(it.type)), this._toolbarVocabulary());
     return items.find((item) => item.type === type && !item.compound && !item.preset && !item.inline && !item.master) || null;
   }
 
@@ -343,13 +368,11 @@ export function replaceCurrent(text) { return this._editor && this._editable ? f
 export function replaceAll(text) { return this._editor && this._editable ? frReplaceAll(this._editor, text) : { replaced: 0, ...this.findState() }; }
 
 export function hasPendingChanges() {
-    this._readDomTyping();
     const sourceChanged =
       this._mode === "source" && this._sourceEl &&
       this._sourceEl.value !== this._sourceOriginalMd;
     return Boolean(
-      sourceChanged || this.querySelector(".bp-canvas-note[data-note-pending]") ||
-      this._debounceTimer || this._inflightOps ||
+      sourceChanged || this._pendingInput.dirty || this._inflightOps ||
       this._dirtyWhileInflight || this._compEndTimer ||
       // An open composition is text the writer sees and Barkpark does not have yet.
       (this._compStart != null && !!this._editor?.view?.composing)
@@ -360,7 +383,11 @@ export function hasPendingChanges() {
   // instead of the acknowledged `blocks` baseline, so debounced prose is not
   // omitted. Source mode always includes the textarea verbatim; if its markdown
   // cannot be projected, the raw text and an explicit error remain exportable.
-  export function recoverySnapshot() {
+  export function recoverySnapshot(options = {}) {
+    if (options.seed != null && options.seed !== this._pendingInput.seed) {
+      const snapshot = this._pendingInput.parked.get(options.seed);
+      return snapshot ? structuredClone(snapshot) : null;
+    }
     if (this._mode === "source" && this._sourceEl) {
       const rawSource = this._sourceEl.value;
       try {
@@ -394,12 +421,14 @@ export function hasPendingChanges() {
       }
       return {
         mode: "rich",
-        blocks: deepCloneBlocks(docToBlocks(this._normalizedDoc(rawEditorDocument))),
+        blocks: deepCloneBlocks(docToBlocks(this._pendingInput.overlay(this._normalizedDoc(rawEditorDocument)))),
+        ...(this._pendingInput.raw().length ? { raw_input: this._pendingInput.raw() } : {}),
       };
     } catch (_error) {
       return {
         mode: "rich",
         ...(rawEditorDocument ? { raw_editor_document: rawEditorDocument } : {}),
+        raw_input: this._pendingInput.raw(),
         serialization_error: "The rich-text draft could not be projected to PortableDoc blocks.",
       };
     }
@@ -408,20 +437,13 @@ export function hasPendingChanges() {
   // Explicit conflict resolution seam. Normal echoes never erase newer local
   // edits; this path is reserved for the user's deliberate "Use latest" action.
   export function resolveConflictWithServerBlocks(blocks) {
-    if (this._debounceTimer) clearTimeout(this._debounceTimer);
-    this._debounceTimer = null;
-    this._debounceBaselineBlocks = null;
-    this._inflightOps = null;
-    this._dirtyWhileInflight = false;
-    this._awaitingOwnEchoes = [];
-    this._clearPendingServerBlocks();
-    const next = Array.isArray(blocks) ? blocks : [];
-    this._blocks = deepCloneBlocks(next);
-    if (!this._editor) return;
-    this._programmaticApply = true;
-    try {
-      this._applyExternalContent(next);
-    } finally {
-      this._programmaticApply = false;
-    }
+    resolveInput(this, blocks, null);
   }
+
+export function pendingInputScope() {
+  return this._pendingInput.scope();
+}
+
+export function resolveConflictWithServerBlocksV2(blocks, options) {
+  return resolveInput(this, blocks, options || {});
+}

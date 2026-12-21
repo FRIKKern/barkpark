@@ -214,8 +214,8 @@ defmodule BarkparkWeb.BulldocsLive do
     # Built from the paper as the ANONYMOUS caller sees it (task-11acb383532d6169):
     # the body's own schema, so a private description / excerpt / tag never
     # reaches the head. The goal rail below keys off the same view.
-    anonymous_content = Content.Papers.anonymous_content(paper, paper_schema)
-    preview = paper_preview(paper, anonymous_content, slug, socket.assigns)
+    {anonymous_content, title} = Content.Papers.anonymous_view(paper, paper_schema)
+    preview = paper_preview(title, anonymous_content, slug, socket.assigns)
 
     socket =
       socket
@@ -1167,9 +1167,8 @@ defmodule BarkparkWeb.BulldocsLive do
   # canonical url is the RELATIVE `/papers/:slug` (ShareMeta absolutizes it at
   # emission, D3). A missing paper still yields a valid degraded manifest, so
   # the not-found reader unfurls as a branded default card rather than blank.
-  # From the anonymous content (`Papers.anonymous_content/2`), never raw
-  # content; the row title stays the last title fallback, as before.
-  defp paper_preview(paper, anonymous_content, slug, assigns),
+  # The fallback title must have passed the same visibility checks as the card.
+  defp paper_preview(title, anonymous_content, slug, assigns),
     do:
       BarkparkWeb.ShareMeta.manifest(
         anonymous_content,
@@ -1179,7 +1178,7 @@ defmodule BarkparkWeb.BulldocsLive do
           slug
         ),
         "paper",
-        Map.get(paper, :title)
+        title
       )
 
   defp source_blocks({:blocks, blocks}), do: blocks
@@ -1300,18 +1299,14 @@ defmodule BarkparkWeb.BulldocsLive do
       scope = [
         workspace_id: workspace_id,
         project_id: paper && paper.project_id,
-        published_only: true
+        published_only: true,
+        paper_schema: paper_schema
       ]
 
       %{
         wikilinks: Content.resolve_wikilinks_in_blocks(blocks, dataset, scope),
         values: Content.resolve_values_in_blocks(blocks, dataset, scope),
-        paper_links:
-          resolve_paper_link_details(
-            blocks,
-            dataset,
-            Keyword.put(scope, :paper_schema, paper_schema)
-          ),
+        paper_links: resolve_paper_link_details(blocks, dataset, scope),
         # Linked master instances (task-59f078a2fd248698): resolved per page
         # load inside the paper's own tenant, PUBLISHED master rows only (the
         # same D5 gate as the rest of this map); a paper with no instance
@@ -1874,16 +1869,15 @@ defmodule BarkparkWeb.BulldocsLive do
 
       <%= cond do %>
         <% @editing? -> %>
-          <%!-- Edit mode: the SAME Studio continuous canvas and block editor,
-                over the same paper surface — one editor, two surfaces. The
-                reader carries the fetched paper as `paper_doc`, then reuses the
-                Studio canvas echo + server-paint protocol after every accepted
-                op. Only reachable when `@can_edit?`; the toggle and every canvas
-                event are gated server-side. --%>
+          <%!-- The reader uses the Studio editor with the fetched paper_doc
+                and reuses its canvas echo and server paint after each accepted
+                op. The server checks @can_edit? for the toggle and every
+                canvas event. --%>
           <.paper_block_editor
             slug={@slug}
             doc_type="paper"
             blocks={@edit_blocks}
+            packs={@paper_doc.content["packs"]}
             paper_rev={@paper_rev}
             dataset={@dataset}
             api_token_raw={@api_token_raw || ""}

@@ -3,13 +3,13 @@
 
 ## 1. Overview
 
-Frozen `/v1`: breaking changes need `/v2`; additive stay in v1.
+Breaking changes require `/v2`.
 
 **JS/TS:** `@barkpark/core`, `@barkpark/nextjs`; [SDK guide](cards/js-sdk.md).
 
 ## 1a. Workspace → Project → Dataset hierarchy
 
-A **Workspace** is the token-bound tenant of **Projects**, **Datasets**, **Documents** (§3). Canonical paths: `/w/:workspace_slug/p/:project_slug/v1/data/...`.
+Token scope is workspace → project → dataset → document (§3). `/w/:workspace_slug/p/:project_slug/v1/data/...`.
 
 **Flat alias.** Unprefixed `/v1/*` resolves to `Default`/`Default`. Those with twins answer `Deprecation: true` + `rel="successor-version"` `Link`; no `Sunset`.
 
@@ -25,7 +25,7 @@ Markers: **[public]** = no token (schema visibility) · **[token]** = any · **[
 
 ## 3. Document Envelope
 
-Doc reads/writes echo `X-BP-Contract` (default `0.1`, also if empty). `0.2` adds `_fieldRevs` (visible top-level field → last change revision); unset drops it. Public reads/exports omit it.
+Doc reads/writes echo `X-BP-Contract` (empty/default `0.1`). Only `0.2` adds `_fieldRevs` (visible top-level field → last change revision). Public reads/exports omit it.
 
 Reads return `result`, `schemaHash`, `etag` (doc `_rev` for `ifMatch`), `ms` (int), `syncTags` (ISR, e.g. `bp:ds:production:type:post`). HTTP `ETag` includes `schemaHash`. Anonymous reads without `fields`/`expand`/`resolve`/`count` can 304.
 
@@ -33,7 +33,7 @@ Read `syncTags` (metadata only, unlike webhook `sync_tags`) tag published IDs, l
 
 Query `result` is `{count,offset,limit,perspective,hasMore,documents:[...]}` plus `nextOffset` when more.
 
-Document `result` or each `documents[]` has `_id` (`drafts.` prefix for drafts), `_type` (schema), `_rev` (32 hex, new per write), `_draft` (bool), `_publishedId` (unprefixed id), `_createdAt`/`_updatedAt` (ISO 8601 UTC `Z`), content and `title`. Writes drop reserved content keys.
+Doc `result` or `documents[]` entries have `_id` (drafts use `drafts.`), `_type` (schema), `_rev` (32 hex per write), `_draft` (bool), `_publishedId` (no prefix), `_createdAt`/`_updatedAt` (ISO 8601 UTC `Z`), content and `title`. Writes drop reserved keys.
 
 ## 4. `GET /w/:ws/p/:proj/v1/data/query/:dataset/:type` [public]
 
@@ -62,13 +62,15 @@ GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contract](contra
 
 ## 5. `GET /w/:ws/p/:proj/v1/data/doc/:dataset/:type/:doc_id` [public]
 
-404 if missing or private. Takes `fields`, `expand` (§5a), `perspective` (§4). `drafts` prefers the draft, `raw` the exact ID; both fall back to twin. `published` and `bp task get` read the exact ID.
+Missing/private → 404. `fields`, `expand`, `perspective` (§4). Twin fallback for `drafts` (draft first) and `raw` (ID first). Exact ID for `published` and `bp task get`.
 
-Reads reflect writes immediately (`cache-control: max-age=0, private, must-revalidate`, ETags include `_id:_rev`).
+Immediate reads. `cache-control: max-age=0, private, must-revalidate`. ETags include `_id:_rev`.
+
+Full member `paper` GETs with `bpmlView=true` (printable) or `bpmlView=blocks` (ops) use BPML visibility and return `x-bpml-view` and `x-paper-rev`. HEAD omits both.
 
 ### 5a. Reference Expansion
 
-`?expand=true` (or `?expand=author,category`) inlines reference fields with the referenced doc: single refs and `arrayOf`-of-reference lists, values plain ids or `{_ref: id}`. **Depth 1** only; nested/missing refs stay raw (expanded = map, raw = string). Non-reference field → 400.
+`?expand=true` or `?expand=author,category` inlines docs one level deep for single and `arrayOf` refs (IDs or `{_ref: id}`). Expanded refs are maps, nested/missing refs stay strings. Non-ref field → 400.
 
 ### 5b/5c. Graph reads + history [token]
 
@@ -117,9 +119,9 @@ Searchable text > **1 048 575 bytes** → 422 `searchable_text_too_large` (`deta
 
 ### 6a. `POST /w/:ws/p/:proj/v1/data/doc/:dataset/:type/:doc_id/ops` [token]
 
-PortableDoc prefers `drafts.<id>`. `{"op":{…},"ifRev":"<_rev>"}` → `{result}` or atomic `ops` with `ifRev` (`result.results[]`). Stale → 412; papers/sessions → 422 `invalid_op`; unknown type → 404.
+Draft first. `ifRev` with `op` → `result` or atomic `ops` → `result.results[]`. Stale → 412, papers/sessions → 422 `invalid_op`, unknown type → 404.
 
-`…/fields/:field/ops`: `{"ops":[…],"ifRev"}` on one `editor: blocks` field, atomic; `result.rev` = new rev.
+`…/fields/:field/ops` takes `ops` + `ifRev` for `editor: blocks`. `no_op: true` keeps rev. Field mismatch rolls back (422 `invalid_op`).
 
 ### 6b. [`/w/:ws/p/:proj/v1/data/proposals/:dataset/:type`](../api/lib/barkpark_web/controllers/proposal_controller.ex)
 
@@ -168,11 +170,13 @@ Immutable Epic/Legendary ledger; scoped routes canonical, flat = projectless leg
 
 All errors: `{"error":{"code","message","request_id"}}` (`request_id` = `x-request-id`); `details` on `validation_failed`; optional `hint`. Enforcing draft writes may add `findings:[{path,message,code,params}]`.
 
-Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_failed` 412 (`details.expected`/`.actual`; mutate: `.index`, row `.id`) · `invalid_contract` 400 (unsupported or repeated `X-BP-Contract`) · `invalid_filter` 400 · `conflict` 409 · `not_acceptable` 406 · `malformed` 400 · `validation_failed` 422 · `field_conflict` 422 (`details.fields`) · `bad_request` 400/422 · `internal_error` 500 · `rate_limited` 429 (`Retry-After`).
+`not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_failed` 412 (`details.expected`/`.actual`; mutate: `.index`, row `.id`) · `invalid_contract` 400 (unsupported or repeated `X-BP-Contract`) · `invalid_filter`/`malformed` 400 · `conflict` 409 · `not_acceptable` 406 · `validation_failed`/`field_conflict` 422 (`details.fields`) · `bad_request` 400/422 · `internal_error` 500 · `rate_limited`/`save_capacity` 429 (`Retry-After`).
 
 `halted` 409 · `forbidden_field` 422 · `cors_forbidden`/`csrf_required` 403 · `webhook_not_found`/`event_not_found` 404 · `rev_mismatch`/`paper_exists`/`paper_not_in_scope`/`slug_taken`/`duplicate_task`/`duplicate_of`/`schema_has_documents` 409 · `idempotency_key_in_use` 409 (in flight) · `idempotency_key_reused` 422 (request changed) · `unsupported_if_match_for_batch` 400 · `workspace_scope_required`/`private_field_bound`/`searchable_text_too_large` 422/`document_too_large` 413 (§6) · `storage_unavailable` 503/`unsupported_media_type` 422/`payload_too_large` 413. Publish: `workspace_suspended`/`playground_expired` 403 · `quota_exceeded` 402 · `unknown_tag`/`label_spine`/`invalid_paper_structure`/`invalid_epic_paper_quality` 422. BPML create-on-push: `create_wall` 422 (`details` violations) · `slug_mismatch` 422 (body slug ≠ URL) · `paper_rev_unreadable` 422 (non-integer `content["rev"]`; default 0) · `auth_method_not_allowed` 403 (org `allowed_auth_methods`; NULL = any; `social` ≠ `sso`).
 
-Per endpoint: [api/error-codes.md](api/error-codes.md); source `Errors.known_codes/0`.
+[Ops saves](decisions/0026-paper-save-settlement.md) · `request_retired`/`request_mismatch` 409 · `request_gone` 410.
+
+[api/error-codes.md](api/error-codes.md) · `Errors.known_codes/0`.
 
 ## 10. Legacy `/api/*` Routes
 

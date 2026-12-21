@@ -205,6 +205,11 @@ defmodule Barkpark.PortableDoc.Projection do
       |> project_bound_fields(prior, bound)
       |> Map.put("body", body)
 
+    project_preview(projected, blocks, render_opts)
+  end
+
+  @doc "Stamp the card after the writer settles the title, without rebuilding the body."
+  def project_preview(projected, blocks, render_opts) do
     # Project-on-write, part two: derive content["preview"] — the OpenGraph-shaped
     # per-document card — from the SAME block walk, right beside content["body"],
     # so its coverage + no-drift profile are identical to body's. Pure: the ONE

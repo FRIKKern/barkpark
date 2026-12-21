@@ -22,17 +22,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   alias Barkpark.Access
   alias Barkpark.Content
   alias Barkpark.Content.BoundFieldGuard
+  alias Barkpark.Content.Papers.BpmlView
   alias Barkpark.Content.Papers.CanvasRunContext
   alias Barkpark.Content.Papers.PreGateRegister
   alias Barkpark.PortableDoc.Render.SectionLayout
   alias Barkpark.PortableDoc.{HtmlSanitizer, Projection, Render, TaskResolver}
+  alias BarkparkWeb.Plugs.TasksScope
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.StudioLive.{Blocks, LeaveScope, PaperCanvas, ViewerClamp}
   alias BarkparkWeb.Studio.StudioLive.PaperMastersSeam
   alias BarkparkWeb.Studio.StudioLive.PaperTaskSeam
   alias BarkparkWeb.Studio.StudioLive.Shared
-  alias __MODULE__.LabelRegistration
+  alias __MODULE__.{LabelRegistration, LockedFields}
   alias BarkparkWeb.PaperCanvasLease
 
   @server_minted_block :__server_minted_block__
@@ -134,13 +136,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   @doc """
   Is this socket's principal denied `:write`? The negation of
   `Caps.write_capable?/2` — THE single copy of the `:write` tier — fed FRESH
-  caps, so a mid-session grant expiry denies at once; or `LeaveScope.moved?/1`.
+  caps, also enforcing scope changes and LiveAuth's tasks-token refusal.
 
   Shared by every hook-invisible write seam (`paper_pane_op/2`, `paper_ops/2`,
   the block-op branch, and `Shared.do_autosave/2`). Do not re-derive it.
   """
   def write_denied?(socket) do
-    LeaveScope.moved?(socket.assigns) or
+    TasksScope.scoped?(socket.assigns[:api_token]) or LeaveScope.moved?(socket.assigns) or
       not Caps.write_capable?(socket.assigns, Caps.derive(socket))
   end
 
@@ -296,7 +298,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     end
   end
 
+  defp paper_write_opts(socket) do
+    BpmlView.editor_opts(Shared.hook_opts(socket), socket.assigns[:paper_editor_view])
+  end
+
+  # All paper operations must build their visibility proof from the same
+  # refreshed socket that passed the write gate, even without a request id.
+  defp refresh_paper_writer(socket) do
+    {socket, revoked?} = refresh_replay_token(socket)
+
+    missing? =
+      socket.assigns[:api_token_credential_present?] == true and
+        is_nil(socket.assigns[:api_token]) and is_nil(socket.assigns[:current_user])
+
+    {socket, missing? or revoked? or write_denied?(socket)}
+  end
+
   defp paper_pane_unidentified_op(socket, op) do
+    {socket, denied?} = refresh_paper_writer(socket)
     paper = socket.assigns[:paper_doc]
     slug = paper && paper.doc_id
     dataset = socket.assigns.dataset
@@ -304,7 +323,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     cond do
       # pds-w42 — FIRST, because a denied principal must not learn anything
       # from the pane's own vetoes. See write_denied?/1.
-      write_denied?(socket) ->
+      denied? ->
         refuse_write_denied(socket)
 
       # pds-w44 — SECOND: capable, but is THIS doc inside the grant? See
@@ -328,7 +347,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         |> Content.apply_paper_block_op(
           Map.drop(op, ["if_rev", "request_id", @server_minted_block]),
           dataset,
-          Shared.hook_opts(socket) ++ [if_rev: if_rev]
+          paper_write_opts(socket) ++ [if_rev: if_rev]
         )
         # Owner ruling #21: a private field bound into the body is refused with
         # the same banner as a lifecycle halt.
@@ -379,6 +398,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
               }
             )
 
+          {:error, {:read_only_fields, [_ | _] = fields}} ->
+            socket
+            |> LockedFields.refuse(fields)
+            |> assign(last_paper_save_result: %{saved: false, request_id: op["request_id"]})
+
           {:error, _reason} ->
             socket
             |> put_flash(:error, gettext("Edit failed"))
@@ -421,23 +445,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
   defp paper_ops(socket, ops, request_id, supplied_rev, context_result, form_source) do
     socket = failed_result(socket, %{"request_id" => request_id})
-    {socket, revoked_token?} = refresh_replay_token(socket)
+    {socket, denied?} = refresh_paper_writer(socket)
     paper = socket.assigns[:paper_doc]
     slug = paper && paper.doc_id
     dataset = socket.assigns.dataset
 
-    invalid_credential? =
-      socket.assigns[:api_token_credential_present?] == true and
-        is_nil(socket.assigns[:api_token]) and is_nil(socket.assigns[:current_user])
-
     cond do
-      invalid_credential? ->
-        {:error, refuse_write_denied(socket)}
-
-      revoked_token? and is_nil(socket.assigns[:current_user]) ->
-        {:error, refuse_write_denied(socket)}
-
-      write_denied?(socket) ->
+      denied? ->
         {:error, refuse_write_denied(socket)}
 
       grant_target_denied?(socket, doc_field(paper, :type), slug) ->
@@ -460,7 +474,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         {:ok, context} = context_result
 
         opts =
-          Shared.hook_opts(socket) ++
+          paper_write_opts(socket) ++
             [if_rev: if_rev] ++
             if(context, do: [canvas_run_context: context], else: []) ++
             if(is_binary(request_id), do: [contextual_history: true], else: [])
@@ -535,6 +549,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
             {:error,
              assign(socket, last_paper_save_result: halted_result(socket, request_id, reason))}
+
+          {:error, {:read_only_fields, [_ | _] = fields}} ->
+            {:error, LockedFields.refuse(socket, fields)}
 
           {:error, _reason} ->
             {:error,
@@ -818,29 +835,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   def paper_history_step(socket, params) do
     request_id = params["request_id"]
     socket = failed_result(socket, %{"request_id" => request_id})
-    {socket, revoked_token?} = refresh_replay_token(socket)
+    {socket, denied?} = refresh_paper_writer(socket)
     paper = socket.assigns[:paper_doc]
     slug = paper && doc_field(paper, :doc_id)
     dataset = socket.assigns.dataset
 
-    invalid_credential? =
-      socket.assigns[:api_token_credential_present?] == true and
-        is_nil(socket.assigns[:api_token]) and is_nil(socket.assigns[:current_user])
-
     cond do
-      invalid_credential? ->
-        {:error,
-         socket
-         |> refuse_write_denied()
-         |> history_step_refused(request_id, "history_unavailable")}
-
-      revoked_token? and is_nil(socket.assigns[:current_user]) ->
-        {:error,
-         socket
-         |> refuse_write_denied()
-         |> history_step_refused(request_id, "history_unavailable")}
-
-      write_denied?(socket) ->
+      denied? ->
         {:error,
          socket
          |> refuse_write_denied()
@@ -874,7 +875,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
                dataset,
                request_id,
                replay_principal_key(socket),
-               Shared.hook_opts(socket) ++ [if_rev: if_rev]
+               # The receipt guards the restored field across unrelated edits.
+               Shared.hook_opts(socket) ++ [if_rev: if_rev, bpml_view: :history]
              ) do
           {:ok, receipt, outcome} ->
             socket =
@@ -907,6 +909,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
                  current_rev: current_rev
                }
              )}
+
+          {:error, {:read_only_fields, [_ | _] = fields}} ->
+            socket = history_step_failed(socket, request_id, :read_only_fields)
+            {:error, put_flash(socket, :error, LockedFields.message(socket, fields))}
 
           {:error, reason} ->
             {:error, history_step_failed(socket, request_id, reason)}
@@ -1077,11 +1083,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
   @doc false
   def paper_meta_write(socket, fun) do
+    {socket, denied?} = refresh_paper_writer(socket)
     paper = socket.assigns[:paper_doc]
     slug = paper && paper.doc_id
 
     cond do
-      write_denied?(socket) ->
+      denied? ->
         refuse_write_denied(socket)
 
       grant_target_denied?(socket, doc_field(paper, :type), slug) ->
@@ -1108,8 +1115,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   # concurrent canvas save is surfaced, never silently clobbered.
   def sidebar_description_change(socket, value) when is_binary(value) do
     paper_meta_write(socket, fn socket, paper ->
-      content = Map.put(doc_field(paper, :content) || %{}, "description", value)
-      persist_paper_meta(socket, paper, content)
+      persist_paper_meta(socket, paper, %{"description" => value})
     end)
   end
 
@@ -1152,16 +1158,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
           )
 
         true ->
-          case ensure_label_registered(socket, tag) do
-            {:ok, socket} ->
-              content = doc_field(paper, :content) || %{}
-              existing = if is_list(content["tags"]), do: content["tags"], else: []
-              entry = %{"tag" => tag, "strength" => strength, "rationale" => rationale}
-              persist_paper_meta(socket, paper, Map.put(content, "tags", existing ++ [entry]))
-
-            {:error, message} ->
-              put_flash(socket, :error, message)
-          end
+          content = doc_field(paper, :content) || %{}
+          existing = if is_list(content["tags"]), do: content["tags"], else: []
+          entry = %{"tag" => tag, "strength" => strength, "rationale" => rationale}
+          persist_paper_meta(socket, paper, %{"tags" => existing ++ [entry]}, tag)
       end
     end)
   end
@@ -1172,6 +1172,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   # named by it, the registry's own write); a member is told to pick from the
   # suggestions or ask an admin, and nothing is added.
   @label_name ~r/\A[a-z0-9]+(-[a-z0-9]+)*\z/
+  defp ensure_label_registered(socket, nil), do: {:ok, socket}
+
   defp ensure_label_registered(socket, tag) do
     dataset = socket.assigns.dataset
     opts = Shared.hook_opts(socket)
@@ -1180,7 +1182,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       Barkpark.Content.TagRegistry.registered?(tag, dataset, opts) ->
         {:ok, socket}
 
-      not BarkparkWeb.Studio.Caps.admin_affordance?(socket.assigns[:caps]) ->
+      not Caps.admin_affordance?(Caps.derive(socket)) ->
         {:error,
          gettext(
            "“%{tag}” is not a label in this workspace yet. Pick one from the suggestions, or ask an admin to add it.",
@@ -1314,21 +1316,41 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   defdelegate paper_wall_copy(details), to: LabelErrors
   defdelegate unknown_label_copy(payload, socket), to: LabelErrors
 
-  # One writer for both sidebar metadata fields: whole-content upsert on the
-  # draft row, rev-fenced against a concurrent canvas save (the fence surfaces
-  # the race as a flash instead of silently reverting the newer blocks), then
-  # the standard re-sync so chips/inputs re-render off the persisted truth.
-  defp persist_paper_meta(socket, paper, content) do
+  # Check only the authored field, before even registering a new tag. The
+  # editor's integer revision and the draft row's opaque revision both matter.
+  defp persist_paper_meta(socket, paper, changes, tag \\ nil) do
+    opts = paper_write_opts(socket)
+    blocks = Projection.read_blocks(paper.content || %{}) || []
+    edit = Map.put(changes, "ifRev", socket.assigns[:paper_rev])
+
+    with :ok <-
+           BpmlView.check_target(paper, blocks, opts[:bpml_view], edit, opts[:caller_context]),
+         {:ok, socket} <- ensure_label_registered(socket, tag) do
+      save_paper_meta(socket, paper, changes, opts)
+    else
+      {:refused, _} ->
+        put_flash(
+          socket,
+          :error,
+          gettext("The paper changed. Reload it before editing this field.")
+        )
+
+      {:error, message} ->
+        put_flash(socket, :error, message)
+    end
+  end
+
+  defp save_paper_meta(socket, paper, changes, opts) do
     attrs = %{
-      "doc_id" => doc_field(paper, :doc_id),
-      "title" => doc_field(paper, :title),
-      "content" => content
+      "doc_id" => paper.doc_id,
+      "title" => paper.title,
+      "content" => Map.merge(paper.content || %{}, changes)
     }
 
-    opts = Shared.hook_opts(socket) ++ [if_rev: doc_field(paper, :rev)]
-    type = doc_field(paper, :type) || Content.paper_type()
+    # A draft published or discarded after mount must not be recreated.
+    opts = [if_rev: paper.rev, admit_new_row: fn -> {:error, {:rev_mismatch, nil}} end] ++ opts
 
-    case Content.upsert_document(type, attrs, socket.assigns.dataset, opts) do
+    case Content.upsert_document(paper.type, attrs, socket.assigns.dataset, opts) do
       {:ok, _doc} ->
         sync_paper_edit_doc(socket)
 
@@ -1344,6 +1366,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
       {:error, {:halted, reason}} ->
         put_flash(socket, :error, gettext("Save cancelled: %{reason}", reason: reason))
+
+      {:error, {:read_only_fields, [_ | _] = fields}} ->
+        put_flash(socket, :error, LockedFields.message(socket, fields))
 
       {:error, _} ->
         put_flash(socket, :error, gettext("Save failed"))
@@ -2651,6 +2676,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         |> refresh_pane_title(paper, fresh)
         |> assign(
           paper_doc: fresh,
+          paper_editor_view: BpmlView.editor_view(fresh, Content.CallerContext.from_conn(socket)),
           paper_canvas_retained:
             PaperCanvas.refresh_retained(socket.assigns[:paper_canvas_retained], slug, blocks),
           paper_rev: Map.get(content, "rev") || 0,
@@ -2929,12 +2955,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     rev = Map.get(content, "rev") || 0
     html = reader_paper_html(socket, paper)
     {used_by, linked, unlinked} = load_backlinks(socket, paper)
+    editor_view = BpmlView.editor_view(paper, Content.CallerContext.from_conn(socket))
 
     if is_list(blocks) do
       socket
       |> assign(
         editor_view: :paper,
         paper_doc: paper,
+        paper_editor_view: editor_view,
         paper_rev: rev,
         paper_html: html,
         paper_block_mode: true,
@@ -2988,6 +3016,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       |> assign(
         editor_view: :paper,
         paper_doc: paper,
+        paper_editor_view: editor_view,
         paper_rev: rev,
         paper_html: html,
         paper_block_mode: false,
@@ -3142,6 +3171,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         editor_view: :form,
         paper_canvas_retained: nil,
         paper_doc: nil,
+        paper_editor_view: nil,
         paper_rev: 0,
         paper_html: "",
         paper_block_mode: false,
@@ -3360,6 +3390,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       paper ->
         content = paper.content || %{}
 
+        socket =
+          assign(socket,
+            paper_doc: paper,
+            paper_editor_view:
+              BpmlView.editor_view(paper, Content.CallerContext.from_conn(socket)),
+            paper_rev: Map.get(content, "rev") || 0
+          )
+
         case reader_paper_blocks(socket, paper) do
           blocks when is_list(blocks) ->
             socket
@@ -3373,17 +3411,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
               ),
               reset: true
             )
-            |> assign(:paper_doc, paper)
-            |> assign(:paper_rev, Map.get(content, "rev") || 0)
             |> assign(:paper_link_details, paper_link_details(socket, paper, blocks))
             |> assign(:paper_master_render, PaperMastersSeam.render_map(paper, blocks))
             |> assign(:paper_block_mode, true)
 
           _ ->
             socket
-            |> assign(:paper_doc, paper)
             |> assign(:paper_html, reader_paper_html(socket, paper))
-            |> assign(:paper_rev, Map.get(content, "rev") || 0)
             |> assign(:paper_link_details, %{})
             |> assign(:paper_block_mode, false)
         end

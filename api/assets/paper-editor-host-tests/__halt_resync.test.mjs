@@ -10,9 +10,8 @@
 //   1. a {saved:false, rejected:"halted"} reply SETTLES the batch — it is not
 //      retried and does not pause the queue;
 //   2. the refused batch is dropped from the canvas (discardInflightOps);
-//   3. the run is put back on the STORED blocks the reply carries
-//      (resolveConflictWithServerBlocks), unless the author already typed past
-//      the refusal — those newer edits go out instead of being wiped;
+//   3. offer the stored run to ordinary apply. Halt grants no discard,
+//      including when the author typed past the refused save.
 //   4. the server's reason is surfaced as a bp-error.
 // The server half (the reply shape) is pinned by
 // api/test/barkpark_web/live/studio/paper_canvas_halt_resync_test.exs.
@@ -60,7 +59,7 @@ canvas.acknowledgedSaves = true;
 canvas.acknowledgeOps = (seq, saved) => log.push(["ack", seq, saved]);
 canvas.discardInflightOps = (seq) => { log.push(["discard", seq]); return true; };
 canvas.hasPendingChanges = () => pending;
-canvas.applyServerBlocks = () => {};
+canvas.applyServerBlocks = blocks => log.push(["apply", blocks]);
 canvas.resolveConflictWithServerBlocks = (blocks) => log.push(["resync", blocks]);
 const errors = [];
 el.addEventListener("bp-error", (event) => errors.push(event.detail));
@@ -104,8 +103,8 @@ await tick();
 
 assert.deepEqual(
   log.filter(([kind]) => kind !== "ack"),
-  [["discard", 1], ["resync", STORED]],
-  "the refused batch is dropped and THIS run is put back on the stored blocks",
+  [["discard", 1], ["apply", STORED]],
+  "transport releases and THIS run receives an ordinary apply",
 );
 assert.deepEqual(JSON.parse(JSON.stringify(errors)), [{ code: "paper_ops_halted", error: REASON }],
   "the server's reason is surfaced verbatim");
@@ -132,7 +131,7 @@ replies.shift()({
 await tick();
 assert.deepEqual(
   log.filter(([kind]) => kind !== "ack"),
-  [["discard", 3]],
+  [["discard", 3], ["apply", STORED]],
   "with newer local edits pending the run is NOT reset under the author",
 );
 
@@ -143,7 +142,7 @@ send("b-body", 4);
 const plain = calls.at(-1);
 replies.shift()({ saved: false, request_id: plain.request_id });
 await tick();
-assert.equal(log.some(([kind]) => kind === "resync" || kind === "discard"), false,
+assert.equal(log.some(([kind]) => kind === "resync" || kind === "apply" || kind === "discard"), false,
   "a non-halt failure is not treated as final");
 el.dispatchEvent(new window.CustomEvent("bp-flush-pending", { detail: { waitUntil() {} } }));
 assert.equal(calls.at(-1).request_id, plain.request_id, "it is retried with the same identity");

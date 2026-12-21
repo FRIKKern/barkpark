@@ -4,6 +4,9 @@ defmodule BarkparkWeb.ScheduledPublishTest do
   2026-10-10: the publish runs AS the person who scheduled it, their identity
   goes into history, and it is refused if they lost write access by then.
   """
+  # @impacted-by lib/barkpark/content/scheduled_publishes.ex
+  # @impacted-by lib/barkpark/content/lifecycle.ex
+  # @impacted-by lib/barkpark/content/publish_approval.ex
   use BarkparkWeb.ConnCase, async: false
   use Oban.Testing, repo: Barkpark.Repo
 
@@ -537,6 +540,210 @@ defmodule BarkparkWeb.ScheduledPublishTest do
 
     refute published?(id)
     refute Repo.get_by(Content.PublishApproval, draft_id: draft.id)
+  end
+
+  describe "only the reviewed revision can replace a published row" do
+    # The job runs inline. Queue timing, retries and concurrent database sessions are out of scope.
+    @describetag :revision_contract
+    @describetag timeout: 10_000
+    @describetag extra_fields: [%{"name" => "body", "type" => "string"}]
+
+    setup %{ws_id: ws_id} do
+      {raw, token} = token!(ws_id)
+      {id, _} = new_draft!()
+      {:ok, base} = Content.publish_document(id, @type_name, @dataset)
+      draft = save!(id, "Reviewed")
+
+      review =
+        raw
+        |> authed()
+        |> post("/v1/data/publish-review/#{@dataset}", %{"id" => id, "type" => @type_name})
+        |> json_response(200)
+
+      assert review["draftRevision"] == draft.rev
+      assert review["publishedRevision"] == base.rev
+      assert review["result"] == %{"title" => draft.title, "content" => draft.content}
+
+      # No ifRevisionID. The server must carry the reviewed revision on its own.
+      request = %{
+        "id" => id,
+        "type" => @type_name,
+        "publishAt" => future(),
+        "publishApproval" => %{"confirm" => true, "review" => review["review"]}
+      }
+
+      %{
+        raw: raw,
+        actor: token.id,
+        id: id,
+        base: base,
+        draft: draft,
+        review: review,
+        request: request
+      }
+    end
+
+    test "an edit between review and scheduling needs a new review", ctx do
+      edited = save!(ctx.id, "Edited")
+      assert_stale_schedule(ctx, ctx.request, edited)
+    end
+
+    test "a new published revision invalidates review even with identical public values", ctx do
+      # Change only the base revision so neither the draft pin nor the diff can detect it.
+      base = Repo.update!(Ecto.Changeset.change(ctx.base, rev: Content.Writer.generate_rev()))
+      refute base.rev == ctx.base.rev
+      assert_stale_schedule(%{ctx | base: base}, ctx.request, ctx.draft)
+    end
+
+    @tag :edit_and_restore
+    test "restoring the reviewed content still requires a new review", ctx do
+      edited = save!(ctx.id, "Edited")
+      refute edited.content == ctx.draft.content
+      restored = save!(ctx.id, "Reviewed")
+
+      assert {restored.id, restored.title, restored.content} ==
+               {ctx.draft.id, ctx.draft.title, ctx.draft.content}
+
+      refute restored.rev in [ctx.draft.rev, edited.rev]
+      assert_stale_schedule(ctx, ctx.request, restored)
+    end
+
+    test "a review for the same document in another dataset is stale", ctx do
+      save!(ctx.id, "Reviewed", "staging")
+
+      other =
+        BarkparkWeb.PublishReviewTestHelpers.approve_token(ctx.raw, "staging", ctx.id, @type_name)
+
+      assert_stale_schedule(ctx, Map.merge(ctx.request, other), ctx.draft)
+    end
+
+    @changed "the draft changed after it was scheduled"
+    @stale "the review is missing or stale. Review the document and schedule it again."
+
+    worker_states = [
+      unchanged: nil,
+      edit_before_worker: @changed,
+      edit_between_reads: @changed,
+      missing_digest: @stale,
+      mismatched_digest: @stale,
+      other_actor: @stale
+    ]
+
+    assert length(worker_states) == 6
+
+    for {state, reason} <- worker_states do
+      @tag state: state, reason: reason
+      test "worker with #{state}", ctx do
+        %{"schedule" => %{"_id" => job, "ifRevisionID" => pin}} =
+          submit_schedule(ctx.raw, ctx.request) |> json_response(201)
+
+        assert pin == ctx.draft.rev
+        {:ok, row} = fetch(job)
+        assert row.draft_rev == pin
+        assert is_binary(row.approval_digest) and row.approval_digest != ""
+
+        before_job = prepare_job(ctx, row)
+
+        assert :ok = perform_job(ScheduledPublishWorker, %{"id" => job})
+
+        expected_draft =
+          if ctx.state == :edit_between_reads do
+            assert_received {:edited, edited}
+            refute edited.rev == pin
+            edited
+          else
+            before_job
+          end
+
+        {:ok, finished} = fetch(job)
+        assert finished.reason == ctx.reason
+
+        if ctx.state == :unchanged do
+          assert finished.status == "published"
+          assert {:ok, live} = Content.get_document(ctx.id, @type_name, @dataset)
+          assert %{"title" => live.title, "content" => live.content} == ctx.review["result"]
+          refute live.rev in [ctx.base.rev, pin]
+
+          assert {:error, :not_found} =
+                   Content.get_document(ctx.draft.doc_id, @type_name, @dataset)
+
+          audit = Repo.get_by!(Content.PublishApproval, published_rev: live.rev)
+
+          assert {audit.draft_id, audit.draft_rev, audit.base_rev} ==
+                   {ctx.draft.id, pin, ctx.base.rev}
+
+          assert {audit.actor_id, audit.diff_digest} == {ctx.actor, ctx.review["diffDigest"]}
+        else
+          assert finished.status == "failed"
+          assert_versions_preserved(ctx, expected_draft)
+        end
+      end
+    end
+  end
+
+  defp prepare_job(%{state: :edit_before_worker} = ctx, _) do
+    edited = save!(ctx.id, "Edited")
+    refute edited.rev == ctx.draft.rev
+    edited
+  end
+
+  defp prepare_job(ctx, row) do
+    case ctx.state do
+      :unchanged ->
+        :ok
+
+      :edit_between_reads ->
+        edit_on_publish(ctx.id)
+
+      :missing_digest ->
+        Repo.update!(Ecto.Changeset.change(row, approval_digest: nil))
+
+      :mismatched_digest ->
+        Repo.update!(Ecto.Changeset.change(row, approval_digest: "wrong"))
+
+      :other_actor ->
+        {_, other} = token!(ctx.ws_id)
+        Repo.update!(Ecto.Changeset.change(row, principal_id: other.id))
+    end
+
+    ctx.draft
+  end
+
+  defp save!(id, body, dataset \\ @dataset) do
+    attrs = %{"doc_id" => id, "title" => "Notice", "content" => %{"body" => body}}
+    {:ok, draft} = Content.upsert_document(@type_name, attrs, dataset)
+    draft
+  end
+
+  # The synchronous start event falls after the worker's check and before
+  # Lifecycle reads the draft. Only the process running this job may edit it.
+  defp edit_on_publish(id) do
+    key = make_ref()
+    event = [:barkpark, :content, :lifecycle, :start]
+    :ok = :telemetry.attach(key, event, &__MODULE__.edit_draft/4, {self(), id})
+    on_exit(fn -> :telemetry.detach(key) end)
+  end
+
+  def edit_draft(_, _, %{op: :publish}, {pid, id}) when self() == pid,
+    do: send(pid, {:edited, save!(id, "Edited")})
+
+  def edit_draft(_, _, _, _), do: :ok
+
+  defp assert_stale_schedule(ctx, request, draft) do
+    assert json_response(submit_schedule(ctx.raw, request), 409)["error"]["code"] ==
+             "publish_review_stale"
+
+    refute Repo.get_by(Content.ScheduledPublish, doc_id: ctx.id)
+    assert_versions_preserved(ctx, draft)
+  end
+
+  defp assert_versions_preserved(ctx, draft) do
+    assert {:ok, stored} = Content.get_document(draft.doc_id, @type_name, @dataset)
+    assert {:ok, live} = Content.get_document(ctx.id, @type_name, @dataset)
+    fields = [:id, :rev, :title, :content]
+    assert Map.take(stored, fields) == Map.take(draft, fields)
+    assert Map.take(live, fields) == Map.take(ctx.base, fields)
+    refute Repo.get_by(Content.PublishApproval, draft_id: ctx.draft.id)
   end
 
   describe "refusals at schedule time" do

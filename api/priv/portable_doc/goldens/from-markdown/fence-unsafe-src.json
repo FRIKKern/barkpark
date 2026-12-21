@@ -1,0 +1,9 @@
+{
+  "blocks": [
+    {
+      "type": "code",
+      "value": "[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"a\"},{\"type\":\"image\",\"src\":\"javascript:alert(1)\"}]}]"
+    }
+  ],
+  "markdown": "```portabledoc\n[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"a\"},{\"type\":\"image\",\"src\":\"javascript:alert(1)\"}]}]\n```"
+}

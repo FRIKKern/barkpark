@@ -51,6 +51,7 @@ export function sourceModeEnter() {
     // Commit both node-view inputs and the outer batch before capturing source.
     // Otherwise an immediate source toggle serializes stale code/caption attrs.
     this.flushPendingChanges();
+    if (this._pendingInput.held || this._editor.view.composing) return;
 
     // THE BASELINE — derived from the LIVE doc (L0), NOT this._blocks (C).
     //
@@ -65,7 +66,7 @@ export function sourceModeEnter() {
     // on an edited exit, a setContent built from C would DELETE those edits. So the
     // baseline + textarea MUST come from L0. We deep-clone L0 so a later parse +
     // realign never mutates it.
-    const L0 = docToBlocks(this._normalizedDoc(this._editor.getJSON()));
+    const L0 = docToBlocks(this._pendingInput.overlay(this._normalizedDoc(this._editor.getJSON())));
 
     // THE WALL. An edit in source mode saves markdownToBlocks(text) in place of the
     // document. A Paper opens writable only when an unedited save of the text it shows
@@ -233,14 +234,18 @@ export function sourceModeCommit(md) {
     if (this._sourceReadOnly || refuseSentinelEdit.call(this, md)) return false;
     const L0 = this._sourceBaselineBlocks;
     const L1 = clampLockedPrefix(L0, realignAcrossCommits(L0, this._sourceCommitBlocks, markdownToBlocks(md)));
+    let authorTransaction;
     this._editor
       .chain()
       .setContent(this._rt(L1), { emitUpdate: false })
       .command(({ tr }) => {
         tr.setMeta("addToHistory", false);
+        authorTransaction = tr;
         return true;
       })
       .run();
+    if (!this._editor.state.doc.eq(authorTransaction.doc)) return false;
+    this._pendingInput.record(authorTransaction);
     this._sourceOriginalMd = md;
     this._sourceCommitBlocks = L1;
     return this._emitOps();
@@ -302,7 +307,7 @@ function storedSentinelHarm(md) {
   // end went. So a caret stays a caret, follows the block it is in, and the next key
   // never overwrites text the writer did not select.
 export function sourceModeSyncText() {
-    const blocks = deepCloneBlocks(docToBlocks(this._normalizedDoc(this._editor.getJSON())));
+    const blocks = deepCloneBlocks(docToBlocks(this._pendingInput.overlay(this._normalizedDoc(this._editor.getJSON()))));
     const ta = this._sourceEl;
     const old = ta.value;
     const { text: md, map } = mergeSourceText(old, this._sourceCommitBlocks, blocks);

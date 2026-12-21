@@ -83,6 +83,7 @@
 # ── USAGE ─────────────────────────────────────────────────────────────────
 #
 #   git diff --name-only HEAD^1 HEAD | scripts/elixir-impacted-tests.sh --select
+#   scripts/elixir-impacted-tests.sh --marked           # API-relative lib paths on stdin, RULE 5 tests on stdout
 #   scripts/elixir-impacted-tests.sh --print-always     # the safety net, derived
 #   scripts/elixir-impacted-tests.sh --doors            # the RULE 4 door census
 #   scripts/elixir-impacted-tests.sh --is-door <path>   # one path, exit 0/1
@@ -1195,6 +1196,7 @@ EOF
 # ---------------------------------------------------------------------------
 case "${1:---select}" in
   --select) select_tests ;;
+  --marked) marked_tests ;;
   --print-always) always_set ;;
   --xref-probe)
     # THE INSTRUMENT'S OWN LIVENESS, reportable on its own. A broken `mix xref`
@@ -1295,7 +1297,7 @@ EOF
   --selftest) exec bash "$SCRIPT_DIR/elixir-impacted-tests.test.sh" ;;
   *)
     echo "elixir-impacted-tests: unknown argument '$1'" >&2
-    echo "usage: $0 [--select|--print-always|--print-pins|--check-pins|--doors|--is-door <path>|--closure <path>|--xref-probe|--selftest]" >&2
+    echo "usage: $0 [--select|--marked|--print-always|--print-pins|--check-pins|--doors|--is-door <path>|--closure <path>|--xref-probe|--selftest]" >&2
     exit 2
     ;;
 esac

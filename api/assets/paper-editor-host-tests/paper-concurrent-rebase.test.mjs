@@ -1,7 +1,7 @@
 // The live Barkpark coordinator resends disjoint edits on a newer revision and
 // holds same-field conflicts for the author to resolve.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { paperHookSource } from "./paper-hook-source.mjs";
 import vm from "node:vm";
 import { JSDOM, VirtualConsole } from "./jsdom.mjs";
 import { opsRebaseSafe } from "../paper-editor/src/canvas/run-convert.js";
@@ -40,7 +40,7 @@ const context = vm.createContext({
   customElements: { whenDefined: () => Promise.resolve() },
 });
 vm.runInContext(
-  readFileSync(new URL("../../priv/static/assets/bp-paper-editor-hooks.js", import.meta.url), "utf8"),
+  paperHookSource,
   context,
 );
 

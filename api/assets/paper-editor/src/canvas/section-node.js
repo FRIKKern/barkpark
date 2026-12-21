@@ -1,3 +1,4 @@
+import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 // section-node.js — Phase-4: the FIRST canvas CONTAINER node-view.
 //
 // Brings the `section` block INTO the continuous canvas as a ProseMirror CONTAINER
@@ -273,7 +274,7 @@ export const Section = Node.create({
   //   </div>
   //
   // The title is contentEditable chrome OUTSIDE the PM content: it writes
-  // node.attrs.title via a debounced, re-entrancy-guarded setNodeMarkup, and its
+  // node.attrs.title through the canvas pending map. Its
   // events/mutations are hidden from PM (stopEvent / ignoreMutation). Enter is
   // suppressed (a title is single-line). A cleared title writes null so it round-trips
   // ABSENT.
@@ -345,8 +346,8 @@ export const Section = Node.create({
 
       // ── STEP-2 layout controls (hover-revealed bp-canvas-* chrome; the table/
       // terminal rail precedent). A mode toggle (stack⇄grid) + a tracks stepper,
-      // writing node.attrs.layout via the SAME debounced/re-entrancy-guarded
-      // setNodeMarkup the title uses. NOT PM content (stopEvent/ignoreMutation hide
+      // projecting layout through the same canvas path as the title. PM
+      // ignores the controls (stopEvent/ignoreMutation hide
       // it). No new competing HTML producer — the grid itself is the shared CSS class.
       const controls = document.createElement("div");
       controls.className = "bp-canvas-section__controls";
@@ -382,6 +383,7 @@ export const Section = Node.create({
       let syncingTitle = false;
 
       const paint = (n) => {
+        n = draftNode(editor, n);
         // ── FRAMED-FINALE (charter D34): show the frame in the canvas. The reader's
         // `.bp-section--framed` class rides the canvas wrapper too (root.html.heex
         // inline editor styles + styles.css carry the rule pair: hairline border,
@@ -471,43 +473,10 @@ export const Section = Node.create({
       };
       titleEl.addEventListener("keydown", onTitleKeydown);
 
-      // Debounced write-back of the title to node.attrs.title. setNodeMarkup changes
-      // ONLY the attrs (the node stays the same container with the same body), so
-      // onUpdate → run-convert diffs it. A cleared title writes null (round-trips
-      // ABSENT). Re-entrancy-guarded: never fire while paint() is the one writing.
-      let writeTimer = null;
-      const commitTitleWrite = () => {
-        if (typeof getPos !== "function") return;
-        const pos = getPos();
-        if (pos == null) return;
-        const cur = editor.state.doc.nodeAt(pos);
-        if (!cur || cur.type.name !== BP_SECTION_NODE_NAME) return;
-        const raw = titleEl.textContent || "";
-        const nextTitle = raw === "" ? null : raw;
-        if ((cur.attrs.title || null) === nextTitle) return;
-        editor
-          .chain()
-          .command(({ tr }) => {
-            tr.setNodeMarkup(pos, undefined, { ...cur.attrs, title: nextTitle });
-            return true;
-          })
-          .run();
-      };
       const scheduleWrite = () => {
-        if (syncingTitle) return;
-        if (!editor.isEditable) return;
-        if (writeTimer) clearTimeout(writeTimer);
-        writeTimer = setTimeout(() => {
-          writeTimer = null;
-          commitTitleWrite();
-        }, 250);
+        if (!syncingTitle) captureAttrs(editor, getPos, { title: titleEl.textContent || null });
       };
-      const flushTitleWrite = () => {
-        if (!writeTimer) return;
-        clearTimeout(writeTimer);
-        writeTimer = null;
-        commitTitleWrite();
-      };
+      const flushTitleWrite = () => projectInput(editor);
       titleEl.addEventListener("input", scheduleWrite);
       dom.addEventListener("bp-flush-node", flushTitleWrite);
 
@@ -604,7 +573,6 @@ export const Section = Node.create({
         },
 
         destroy: () => {
-          if (writeTimer) clearTimeout(writeTimer);
           dom.removeEventListener("bp-flush-node", flushTitleWrite);
           titleEl.removeEventListener("focus", onTitleFocus);
           titleEl.removeEventListener("blur", onTitleBlur);

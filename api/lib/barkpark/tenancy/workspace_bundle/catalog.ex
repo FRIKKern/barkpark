@@ -198,10 +198,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   # a workspace bundle.
   # event_log_identity (#27410): the instance's event-log id. Instance tier: a
   # workspace moved to another instance joins that instance's log.
+  # Save slots, like idempotency keys, belong to this instance. Copying
+  # them would let a late request settle against a restored workspace.
   @pinned_non_tenant ~w(
     app_pairings chat_messages chat_runtime_telemetry_events chat_sessions
     codelist_value_translations codelist_values
-    codelists collapsed_schema_definitions_backup event_log_identity
+    codelists collapsed_schema_definitions_backup document_save_requests event_log_identity
     cycle_release_gate_migration_state_20260719020100 idempotency_keys login_tickets
     media_delete_operations_v1 media_object_reservations_v1
     oban_jobs oban_peers oidc_connections operator_token_ids org_domains organizations

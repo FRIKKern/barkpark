@@ -27,6 +27,7 @@ defmodule Barkpark.Content.Writer do
     Labels,
     SchemaDefinition,
     Sheets,
+    SlugInUse,
     TitleDerivation,
     Today,
     Warnings,
@@ -35,7 +36,7 @@ defmodule Barkpark.Content.Writer do
 
   alias Barkpark.Tasks.Criteria
 
-  alias Barkpark.Content.Papers.BlockOps
+  alias Barkpark.Content.Papers.{BlockOps, TitleIntent}
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Content.{FixedDocuments, InsertOnly, PreWriteFences, PreWriteTransforms}
   alias Barkpark.Content.{LinkHrefFence, ReadOnlyFields}
@@ -206,14 +207,22 @@ defmodule Barkpark.Content.Writer do
   type and the dataset. Before this, such a write landed forever with no
   signal at all — the exact silent-acceptance gap task-41a740fd6701ec28
   closed for a DECLARED rule, left open for a type with no declaration.
+
+  A slug another document of the type holds (`SlugInUse.findings/6`, either
+  stored shape, under the write's read scope `opts`) is a finding under the
+  code `slug_in_use` (#23893). On a write that lands on the published row (a
+  direct publish, `build_only`, or a published id) it is an error, so it
+  advises or refuses like any other rule. On a draft it is only ever a
+  warning: Sanity lets a draft hold a taken slug and blocks its Publish, and
+  the desk's Duplicate copies the source's slug into a new draft.
   """
-  @spec check_document_schema(String.t(), map(), String.t(), %Document{} | nil) ::
+  @spec check_document_schema(String.t(), map(), String.t(), %Document{} | nil, keyword()) ::
           :ok
           | {:error, {:document_too_large, pos_integer(), non_neg_integer()}}
           | {:error, {:schema_validation_failed, map(), [Barkpark.Content.Validation.finding()]}}
-  def check_document_schema(type, attrs, dataset, prev_doc \\ nil)
+  def check_document_schema(type, attrs, dataset, prev_doc \\ nil, opts \\ [])
 
-  def check_document_schema(type, attrs, dataset, prev_doc)
+  def check_document_schema(type, attrs, dataset, prev_doc, opts)
       when is_binary(type) and is_binary(dataset) do
     enforce? = Barkpark.Content.Validation.enforce?(dataset)
 
@@ -221,13 +230,13 @@ defmodule Barkpark.Content.Writer do
     # Size first: an oversized document is refused 413 before every rule walks it to a 422.
     if enforce? or Barkpark.Content.Warnings.listening?() do
       with :ok <- Barkpark.Content.DocumentSize.check_write(attrs, prev_doc),
-           do: do_check_document_schema(type, attrs, dataset, enforce?)
+           do: do_check_document_schema(type, attrs, dataset, enforce?, {prev_doc, opts})
     else
       :ok
     end
   end
 
-  def check_document_schema(_type, _attrs, _dataset, _prev_doc), do: :ok
+  def check_document_schema(_type, _attrs, _dataset, _prev_doc, _opts), do: :ok
 
   # The scope `WriteScope.put_scope_attrs/2` stamped on the attrs (string or
   # atom keys), as the keyword `Content.get_schema/3` reads — server-resolved,
@@ -281,10 +290,11 @@ defmodule Barkpark.Content.Writer do
   @spec system_types() :: [String.t()]
   def system_types, do: @system_types
 
-  defp do_check_document_schema(type, _attrs, _dataset, _enforce?) when type in @system_types,
-    do: :ok
+  defp do_check_document_schema(type, _attrs, _dataset, _enforce?, _write)
+       when type in @system_types,
+       do: :ok
 
-  defp do_check_document_schema(type, attrs, dataset, enforce?) do
+  defp do_check_document_schema(type, attrs, dataset, enforce?, write) do
     content = Map.get(attrs, "content") || Map.get(attrs, :content) || %{}
     title = Map.get(attrs, "title") || Map.get(attrs, :title)
     scope = stamped_scope(attrs)
@@ -317,7 +327,10 @@ defmodule Barkpark.Content.Writer do
         dispatch_schema_outcome(
           type,
           attrs,
-          schema |> findings_for_schema(title, content) |> add_warnings(presets),
+          schema
+          |> findings_for_schema(title, content)
+          |> add_warnings(presets)
+          |> add_slugs_in_use(type, schema, content, attrs, dataset, scope, write),
           enforce?
         )
 
@@ -333,6 +346,76 @@ defmodule Barkpark.Content.Writer do
         )
     end
   end
+
+  # A slug another document holds (#23893): an error on a write that lands on
+  # the published row, a warning on a draft. See `check_document_schema/5`.
+  defp add_slugs_in_use(outcome, type, schema, content, attrs, dataset, scope, {prev, opts}) do
+    id = Map.get(attrs, "doc_id") || Map.get(attrs, :doc_id) || (prev && prev.doc_id)
+    fields = Map.get(schema, :fields)
+    read = Keyword.merge(opts, scope)
+
+    case SlugInUse.findings(type, fields, content, id, dataset, read) do
+      [] ->
+        outcome
+
+      taken ->
+        if lands_published?(id, opts),
+          do: add_errors(outcome, taken),
+          else: add_warnings(outcome, taken)
+    end
+  end
+
+  # A direct publish (`build_only`), a published id, or a patch the mutate door
+  # publishes right after this write (`lands_published`: a published-first or
+  # live-edit patch, `Mutations.land_patch/5`, whose publish skips the schema
+  # gates as an implicit republish).
+  defp lands_published?(id, opts),
+    do:
+      Keyword.get(opts, :build_only, false) or Keyword.get(opts, :lands_published, false) or
+        not DraftId.draft?(id)
+
+  @doc """
+  The publish verb's slug check (#23893): a draft that holds a slug another
+  document of `type` holds, draft or published, is about to become a
+  published row, so it is an error. On a dataset that enforces its schema the
+  publish is refused (`{:schema_validation_failed, errors, findings}`, 422);
+  otherwise it is flagged as a `schema_validation` advisory and lands, as a
+  direct publish is. `pid` is the published id; `opts` the publish's opts,
+  merged with the draft's own workspace and project as the read scope.
+  """
+  @spec check_publish_slugs(String.t(), Document.t(), String.t(), map() | nil, keyword()) ::
+          :ok
+          | {:error, {:schema_validation_failed, map(), [Barkpark.Content.Validation.finding()]}}
+  def check_publish_slugs(type, %Document{} = draft, pid, %{fields: fields}, opts)
+      when is_binary(type) and type not in @system_types and is_binary(pid) do
+    enforce? = Barkpark.Content.Validation.enforce?(draft.dataset)
+
+    if enforce? or Barkpark.Content.Warnings.listening?() do
+      scope = stamped_scope(%{workspace_id: draft.workspace_id, project_id: draft.project_id})
+      read = Keyword.merge(opts, scope)
+
+      case SlugInUse.findings(type, fields, draft.content, pid, draft.dataset, read) do
+        [] ->
+          :ok
+
+        taken ->
+          errors = Barkpark.Content.FieldErrors.add_findings(%{}, taken)
+          dispatch_schema_outcome(type, %{"doc_id" => pid}, {:error, errors, taken, []}, enforce?)
+      end
+    else
+      :ok
+    end
+  end
+
+  def check_publish_slugs(_type, _draft, _pid, _schema, _opts), do: :ok
+
+  defp add_errors({:ok, _content, warnings}, more),
+    do: {:error, Barkpark.Content.FieldErrors.add_findings(%{}, more), more, warnings}
+
+  defp add_errors({:error, errors, findings, warnings}, more),
+    do:
+      {:error, Barkpark.Content.FieldErrors.add_findings(errors, more), findings ++ more,
+       warnings}
 
   defp add_warnings(outcome, []), do: outcome
   defp add_warnings({:ok, content, warnings}, more), do: {:ok, content, warnings ++ more}
@@ -509,6 +592,7 @@ defmodule Barkpark.Content.Writer do
          :ok <- refuse_orphan_top_level_keys(attrs, shape),
          :ok <- refuse_colliding_status(attrs, shape),
          :ok <- FixedDocuments.check_create(type, attrs, dataset, opts) do
+      opts = TitleIntent.capture(opts, type, attrs)
       do_create_document_from_attrs(type, from_envelope(attrs, shape), dataset, opts)
     end
   end
@@ -757,7 +841,7 @@ defmodule Barkpark.Content.Writer do
     # createOrReplace — both the insert and the prev_doc-update branch below run
     # off this attrs). Mirrors the BlockOps chokepoint for the ingest path.
     attrs = maybe_sanitize_paper_body_html(attrs, type)
-    attrs = advance_paper_rev(attrs, type, prev_doc, opts)
+    attrs = prepare_paper(attrs, type, prev_doc, opts)
 
     payload = %{
       event: :before_save,
@@ -796,7 +880,9 @@ defmodule Barkpark.Content.Writer do
               # The schema check (task-41a740fd6701ec28) rides the same `with`,
               # BEFORE encryption, so an enforcing dataset refuses on the
               # PLAINTEXT content the caller actually sent.
-              with :ok <- check_document_schema(type, attrs, dataset, existing),
+              attrs = paper_preview(attrs, type, dataset, opts)
+
+              with :ok <- check_document_schema(type, attrs, dataset, existing, opts),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, existing.doc_id) do
                 enc_attrs =
@@ -842,7 +928,8 @@ defmodule Barkpark.Content.Writer do
                 # forced template on an explicit empty block list, doc.title
                 # derived from the title block, and the article style stamp.
                 # Additive: non-papers and block-less/legacy shapes untouched.
-                |> maybe_apply_paper_template(type)
+                |> maybe_apply_paper_template(type, opts)
+                |> paper_preview(type, dataset, opts)
 
               # Encrypt AFTER scaffold/projection so the final projected field
               # values (the ciphertext-at-rest source of truth) are encrypted.
@@ -851,7 +938,7 @@ defmodule Barkpark.Content.Writer do
               # `initial_values` default or a projected layout field SATISFIES a
               # `required` rule, so checking the pre-scaffold attrs would warn
               # about fields the schema itself just filled in.
-              with :ok <- check_document_schema(type, attrs, dataset),
+              with :ok <- check_document_schema(type, attrs, dataset, nil, opts),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, Map.get(attrs, "doc_id")) do
                 enc_attrs = maybe_render_paper_body_html(enc_attrs, type, dataset)
@@ -919,7 +1006,7 @@ defmodule Barkpark.Content.Writer do
     with {:ok, opts} <- CreateDestination.resolve_project_scope(opts) do
       {suffix, opts} = Keyword.pop(opts, :title_suffix)
       {new_id, opts} = Keyword.pop_lazy(opts, :doc_id, fn -> generate_id(type) end)
-      {src_title, new_title} = copy_title(Map.get(doc, :title), suffix)
+      {src_title, new_title} = copy_title(TitleIntent.source_title(doc, type), suffix)
       src_content = doc |> clone_content(type, dataset) |> retitle_copy(src_title, new_title)
 
       create_document(
@@ -1072,16 +1159,26 @@ defmodule Barkpark.Content.Writer do
   # as Expectation-bearing here — a derived-default layout alone does not flip
   # an existing v1 type onto the block path (it would silently drop
   # initial_values keys that are not declared fields).
+
+  # Restoring an empty body must not turn the saved title into a locked heading.
+  defp maybe_apply_paper_template(%{"content" => %{"blocks" => []}} = attrs, "paper", opts) do
+    if opts[:restore] == true, do: attrs, else: apply_paper_template(attrs, opts)
+  end
+
+  defp maybe_apply_paper_template(attrs, "paper", opts), do: apply_paper_template(attrs, opts)
+  defp maybe_apply_paper_template(attrs, _type, _opts), do: attrs
+
   # pdd-t16 — the Writer half of the paper birth guarantee. Mirrors the
   # upsert_paper chokepoint (block_ops.ex): seed on explicit [], derive title,
   # stamp article. Blocks live under content["blocks"] on this path.
-  defp maybe_apply_paper_template(attrs, "paper") do
+  defp apply_paper_template(attrs, opts) do
     alias Barkpark.Content.Papers.Template
 
     content = Map.get(attrs, "content") || %{}
     blocks = Map.get(content, "blocks")
 
-    seeded = Template.maybe_seed(blocks, nil, %{"title" => Map.get(attrs, "title")})
+    seed_title = TitleIntent.seed_title(attrs, opts)
+    seeded = Template.maybe_seed(blocks, nil, %{"title" => seed_title})
 
     if is_list(seeded) do
       derived = Template.derive_title(%{"title" => Map.get(attrs, "title")}, seeded)
@@ -1109,8 +1206,6 @@ defmodule Barkpark.Content.Writer do
       attrs
     end
   end
-
-  defp maybe_apply_paper_template(attrs, _type), do: attrs
 
   # The schema a CREATE fills defaults and layout from. A scoped write (attrs
   # already stamped by `WriteScope.put_scope_attrs`) resolves the type in its
@@ -1309,6 +1404,7 @@ defmodule Barkpark.Content.Writer do
   end
 
   defp admitted_upsert_document(type, attrs, dataset, opts) do
+    opts = TitleIntent.capture(opts, type, attrs)
     attrs = from_envelope(attrs, type, dataset, opts)
     # Gyldendal parity E1.8 — see create: the autosave/patch door derives the
     # title the same way, so an existing titleless row is back-filled on save.
@@ -1380,8 +1476,10 @@ defmodule Barkpark.Content.Writer do
 
   # Both mutate paths and restore write drafts. Ignore the caller's counter
   # and advance from the row being replaced, or the published fork base.
-  defp advance_paper_rev(attrs, "paper", existing, opts) do
+  defp prepare_paper(attrs, "paper", existing, opts) do
     base = existing || opts[:forked_from] || published_paper(attrs, opts)
+
+    attrs = TitleIntent.record(attrs, base, opts)
 
     if base || opts[:paper_rev_floor] do
       next = max(Content.Papers.next_rev(base), opts[:paper_rev_floor] || 1)
@@ -1392,7 +1490,15 @@ defmodule Barkpark.Content.Writer do
     end
   end
 
-  defp advance_paper_rev(attrs, _, _, _), do: attrs
+  defp prepare_paper(attrs, _, _, _), do: attrs
+
+  defp paper_preview(attrs, "paper", dataset, opts) do
+    if declared_blocks_field?(attrs, opts),
+      do: attrs,
+      else: TitleIntent.preview(attrs, opts, fn -> doc_render_opts(dataset, "paper", attrs) end)
+  end
+
+  defp paper_preview(attrs, _, _, _), do: attrs
 
   defp published_paper(%{"doc_id" => id, "dataset" => dataset} = attrs, opts)
        when is_binary(id) do
@@ -1509,8 +1615,9 @@ defmodule Barkpark.Content.Writer do
       end
 
     attrs = CollectionShare.preserve(attrs, prev_doc, opts)
-    attrs = advance_paper_rev(attrs, type, prev_doc, opts)
     attrs = TitleDerivation.follow_on_upsert(attrs, type, dataset, doc_id, prev_doc, opts)
+    attrs = prepare_paper(attrs, type, prev_doc, opts)
+    attrs = paper_preview(attrs, type, dataset, opts)
     # Transition gate (`Tasks.ChangeGuards.transition_legal/6`, the first
     # pre-write fence) immediately after prev-doc resolution, BEFORE
     # :before_save fires — a refusal is side-effect-free (the pre-write check
@@ -1565,7 +1672,7 @@ defmodule Barkpark.Content.Writer do
     attrs = stamp_criterion_rewriters(type, attrs, prev_doc, doc_id, dataset, opts)
 
     # Both checks run on the merged document, before the save hooks.
-    with :ok <- check_document_schema(type, attrs, dataset, prev_doc),
+    with :ok <- check_document_schema(type, attrs, dataset, prev_doc, opts),
          :ok <- ReadOnlyFields.check_desk(type, prev_doc, attrs, dataset, opts) do
       do_upsert_after_gate(type, attrs, dataset, ctx, prev_doc, opts)
     end
@@ -2131,16 +2238,19 @@ defmodule Barkpark.Content.Writer do
       blocks when is_list(blocks) ->
         if declared_blocks_field?(attrs, opts),
           do: attrs,
-          else: project_document_content(attrs, content, blocks, dataset)
+          else: project_document_content(attrs, content, blocks, dataset, opts)
 
       _ ->
         attrs
     end
   end
 
-  defp project_document_content(attrs, content, blocks, dataset) do
-    projected =
-      Projection.project(content, blocks, doc_render_opts(dataset, Map.get(attrs, "type"), attrs))
+  defp project_document_content(attrs, content, blocks, dataset, opts) do
+    render =
+      doc_render_opts(dataset, Map.get(attrs, "type"), attrs)
+      |> TitleIntent.defer_preview(content, opts)
+
+    projected = Projection.project(content, blocks, render)
 
     Map.put(attrs, "content", projected)
   end

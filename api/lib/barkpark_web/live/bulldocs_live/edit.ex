@@ -72,9 +72,11 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
 
   alias Barkpark.{Auth, Content}
   alias Barkpark.Content.PaperAccess
+  alias Barkpark.Content.Papers.BpmlView
   alias BarkparkWeb.PaperActor
   alias BarkparkWeb.PaperPresence
   alias BarkparkWeb.PaperViewer
+  alias BarkparkWeb.Plugs.TasksScope
   alias BarkparkWeb.Presence
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.StudioLive.{Blocks, Shared}
@@ -191,6 +193,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
     |> assign(:paper_canvas_retained, nil)
     |> assign(:edit_blocks, blocks_of(paper))
     |> assign(:paper_doc, paper)
+    |> assign(:paper_editor_view, editor_view(socket, paper))
     |> assign(:paper_rev, rev_of(paper))
     # Empty here on purpose: the SAME mount's `assign_block_mode/4` always
     # assigns this map (the resolved cards in block mode, `%{}` otherwise), so
@@ -311,8 +314,10 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   end
 
   defp apply_unidentified_op(socket, op) do
+    socket = refresh_authorization(socket)
+
     cond do
-      not fresh_writable?(socket) ->
+      not authorized_writer?(socket) ->
         refuse_save(socket, nil)
 
       not is_binary(socket.assigns[:slug]) ->
@@ -340,9 +345,11 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   no-op, exactly as the Studio batch seam guards it.
   """
   def apply_ops(socket, ops) when is_list(ops) and ops != [] do
+    socket = refresh_authorization(socket)
+
     cond do
-      not fresh_writable?(socket) ->
-        refuse(socket)
+      not authorized_writer?(socket) ->
+        refuse_save(socket, nil)
 
       not is_binary(socket.assigns[:slug]) ->
         socket
@@ -352,7 +359,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
         |> Content.apply_paper_block_ops(
           ops,
           socket.assigns[:dataset],
-          write_opts(socket)
+          write_opts(socket) ++ [if_rev: socket.assigns[:paper_rev]]
         )
         |> handle_result(socket)
     end
@@ -374,13 +381,13 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   end
 
   defp apply_ops(socket, ops, request_id, supplied_rev, context_result, form_source) do
+    socket = refresh_authorization(socket)
     paper = socket.assigns[:paper_doc]
-    workspace_id = doc_field(paper, :workspace_id)
     slug = socket.assigns[:slug]
-    assigns = fresh_authorization_assigns(socket.assigns)
+    assigns = socket.assigns
 
     cond do
-      not PaperViewer.can_edit?(assigns, workspace_id, slug) ->
+      not authorized_writer?(socket) ->
         {:error, refuse_save(socket, request_id)}
 
       not (is_binary(slug) and is_list(ops) and ops != []) ->
@@ -486,16 +493,17 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
     end
   end
 
+  # ContextualHistory checks the exact field against the saved receipt.
+  # Other fields may have advanced, so check current visibility and if_rev.
   @doc "Apply one opaque, request-identified contextual history step."
   def apply_history_step(socket, params) do
+    socket = refresh_authorization(socket)
     request_id = is_map(params) && Map.get(params, "request_id")
 
     with :ok <- validate_history_step_params(params),
-         assigns <- fresh_authorization_assigns(socket.assigns),
-         paper <- socket.assigns[:paper_doc],
-         workspace_id <- doc_field(paper, :workspace_id),
+         assigns <- socket.assigns,
          slug when is_binary(slug) <- socket.assigns[:slug],
-         :ok <- authorize_history_step(assigns, workspace_id, slug),
+         :ok <- authorize_history_step(socket),
          {:ok, if_rev} <- revision(params["if_rev"]),
          principal when is_binary(principal) <- replay_principal_key(assigns),
          {:ok, receipt, outcome} <-
@@ -506,7 +514,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
              socket.assigns[:dataset],
              request_id,
              principal,
-             write_opts_from_assigns(assigns) ++ [if_rev: if_rev]
+             write_opts_from_assigns(assigns) ++ [if_rev: if_rev, bpml_view: :history]
            ) do
       if outcome != :replayed, do: record_edit(socket)
 
@@ -741,6 +749,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
     )
     |> assign(:edit_blocks, blocks_of(paper))
     |> assign(:paper_doc, paper)
+    |> assign(:paper_editor_view, editor_view(socket, paper))
     |> assign(:paper_rev, rev_of(paper))
     |> assign(:paper_link_details, paper_link_details(socket, paper))
   end
@@ -809,7 +818,13 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   Public so a test can assert the shape without driving a whole LiveView.
   """
   def write_opts(socket) do
-    write_opts_from_assigns(socket.assigns)
+    socket.assigns
+    |> write_opts_from_assigns()
+    |> BpmlView.editor_opts(socket.assigns[:paper_editor_view])
+  end
+
+  defp editor_view(socket, paper) do
+    if writable?(socket), do: BpmlView.editor_view(paper, Content.CallerContext.from_conn(socket))
   end
 
   defp write_opts_from_assigns(assigns) do
@@ -851,8 +866,8 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
 
   defp validate_history_step_params(_params), do: {:error, :invalid_history_step}
 
-  defp authorize_history_step(assigns, workspace_id, slug) do
-    if PaperViewer.can_edit?(assigns, workspace_id, slug),
+  defp authorize_history_step(socket) do
+    if authorized_writer?(socket),
       do: :ok,
       else: {:error, :denied}
   end
@@ -917,16 +932,14 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   defp history_error_code(_reason), do: :history_step_failed
 
   defp current_history_rev(socket) do
-    assigns = fresh_authorization_assigns(socket.assigns)
-    paper = socket.assigns[:paper_doc]
-    workspace_id = doc_field(paper, :workspace_id)
+    socket = refresh_authorization(socket)
     slug = socket.assigns[:slug]
 
-    if is_binary(slug) and PaperViewer.can_edit?(assigns, workspace_id, slug) do
+    if is_binary(slug) and authorized_writer?(socket) do
       case Content.get_paper(
              slug,
              socket.assigns[:dataset],
-             ScopeHelpers.scope_opts_from_assigns(assigns)
+             ScopeHelpers.scope_opts_from_assigns(socket.assigns)
            ) do
         %{content: content} when is_map(content) -> Map.get(content, "rev") || 0
         _missing -> socket.assigns[:paper_rev]
@@ -972,44 +985,47 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   # request-identified path does: the :can_edit? assign is set at mount, so an
   # open socket whose token was revoked (or whose share lapsed) must not keep
   # writing on the strength of it.
-  defp fresh_writable?(socket) do
-    writable?(socket) and
+  defp authorized_writer?(socket) do
+    # Repeat PaperViewer's mount refusal before a user or share can grant write.
+    writable?(socket) and not TasksScope.scoped?(socket.assigns[:api_token]) and
       PaperViewer.can_edit?(
-        fresh_authorization_assigns(socket.assigns),
+        socket.assigns,
         doc_field(socket.assigns[:paper_doc], :workspace_id),
         socket.assigns[:slug]
       )
   end
 
-  defp fresh_authorization_assigns(assigns) do
-    assigns
+  # Keep one refreshed identity for authorization, the write wall, attribution
+  # and the next editor snapshot. A member can outlive an admin token.
+  defp refresh_authorization(socket) do
+    socket
     |> refresh_api_token()
     |> refresh_item_share()
   end
 
-  defp refresh_api_token(%{api_token: %{id: _}} = assigns) do
-    case Map.get(assigns, :api_token_raw) do
+  defp refresh_api_token(%{assigns: %{api_token: %{id: _}}} = socket) do
+    case socket.assigns[:api_token_raw] do
       raw when is_binary(raw) and raw != "" ->
         case Auth.verify_token(raw) do
-          {:ok, token} -> Map.put(assigns, :api_token, token)
-          _ -> Map.put(assigns, :api_token, nil)
+          {:ok, token} -> assign(socket, :api_token, token)
+          _ -> assign(socket, :api_token, nil)
         end
 
       _ ->
-        Map.put(assigns, :api_token, nil)
+        assign(socket, :api_token, nil)
     end
   end
 
-  defp refresh_api_token(assigns), do: assigns
+  defp refresh_api_token(socket), do: socket
 
-  defp refresh_item_share(assigns) do
-    case {Map.get(assigns, :paper_share_grant),
-          get_in(assigns, [:__plugin_scope_session_share_liveness__, :session])} do
+  defp refresh_item_share(socket) do
+    case {socket.assigns[:paper_share_grant],
+          get_in(socket.assigns, [:__plugin_scope_session_share_liveness__, :session])} do
       {%{grant: :item}, session} when is_map(session) ->
-        Map.put(assigns, :paper_share_grant, PaperViewer.resolve_share_grant(session))
+        assign(socket, :paper_share_grant, PaperViewer.resolve_share_grant(session))
 
       _ ->
-        assigns
+        socket
     end
   end
 

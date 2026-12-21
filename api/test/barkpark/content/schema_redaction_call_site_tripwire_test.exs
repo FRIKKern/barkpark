@@ -120,8 +120,6 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
       {:envelope_adjacent,
        "reference-FIELD detection only (drives ref_fields_for/2); the neighbouring " <>
          "Envelope.render/3 redacts with ref_schema/3's result, which DOES use the helper"},
-    "barkpark/search/query_pipeline.ex:resolve_schema" =>
-      "feeds the fail-CLOSED Highlighter, not Envelope",
     "barkpark_web/controllers/schema_controller.ex:show" =>
       "serves the schema itself; a miss is a 404, not a render",
     "barkpark_web/live/studio/desk/scope_switch.ex:there?" =>
@@ -180,6 +178,8 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               # or resolve the task schema here too
                               # (task-e5c77251c2de9c81)
                               "barkpark/content/papers.ex:reader_schema",
+                              "barkpark/content/papers/anonymous_view.ex:link_scope",
+                              "barkpark/content/papers/reader_title.ex:scoped_policy",
                               "barkpark_web/live/sheets_reader_live.ex:seal",
                               "barkpark/media/delivery/asset_response.ex:asset_schema",
                               "barkpark_web/controllers/share_link_controller.ex:serve",
@@ -188,19 +188,16 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               # one line up: public anonymous read, schema
                               # resolved then Envelope.render'd.
                               "barkpark_web/controllers/preview_link_controller.ex:show",
+                              "barkpark/search/paper_titles.ex:schema",
+                              "barkpark/search/query_pipeline.ex:resolve_schema",
                               "barkpark_web/controllers/search_controller.ex:schema_resolver",
                               "barkpark_web/controllers/federated_search_controller.ex:schema_resolver",
                               "barkpark_web/channels/search_channel.ex:schema_resolver",
                               "barkpark_web/live/studio/studio_live/viewer_clamp.ex:list_schema",
-                              "barkpark_web/controllers/history_controller.ex:show",
                               "barkpark_web/controllers/history_controller.ex:restore_with",
-                              # Sanity's history documents call: each snapshot is
-                              # Envelope.render'd for the caller, as show/2 does
-                              "barkpark_web/controllers/history_controller.ex:render_history_document",
-                              # the offline-sync history pull (?sinceRev=): each
-                              # revision's content is Envelope.render'd for the
-                              # caller, as show/2 does
-                              "barkpark_web/controllers/history_controller.ex:revisions_since",
+                              # List, detail, history documents and incremental
+                              # sync share the snapshot redaction schema.
+                              "barkpark_web/controllers/history_controller.ex:revision_schema",
                               # Sanity's transactions call: each revision's snapshot
                               # is Envelope.render'd for the caller, as show/2 does
                               "barkpark_web/controllers/transactions_controller.ex:put_schema",
@@ -209,6 +206,8 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               # Envelope.render redacts fieldRevs by it
                               # (task-f4557fe164b3f42a)
                               "barkpark_web/controllers/document_ops_controller.ex:field_revs_schema",
+                              # Check field visibility before issuing or replaying a receipt.
+                              "barkpark/content/document_saves.ex:readable",
                               "barkpark_web/controllers/listen_controller.ex:fetch_schema",
                               "barkpark_web/controllers/tasks_controller.ex:seal_ctx",
                               "barkpark/content/export.ex:fetch_schema",

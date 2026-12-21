@@ -322,8 +322,7 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
 
   # The leading columns the crafted rows lay out by hand: each shift counts on
   # these positions. The test reads the full list from the live schema; any
-  # column after the head (main's `owner_id`, `owner_recorded`) takes its
-  # value from @tail, so a new trailing column needs one entry there.
+  # column after the head takes its value from @tail.
   @event_head ~w(id dataset type doc_id mutation rev previous_rev document inserted_at
                  workspace_id project_id dataset_id source plugin_managed)
 
@@ -331,7 +330,7 @@ defmodule BarkparkWeb.MediaShareImportDropTest do
                     workspace_id project_id dataset_id actor_user_id document_id rev
                     actor_kind actor_id actor_label plugin_managed)
 
-  @tail %{"owner_id" => "\\N", "owner_recorded" => "f"}
+  @tail %{"owner_id" => "\\N", "owner_recorded" => "f", "paper_content_title" => "\\N"}
 
   defp accept_ambiguous,
     do: Application.put_env(:barkpark, :copy_text_accept_ambiguous_rows, true)

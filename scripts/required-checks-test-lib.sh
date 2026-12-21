@@ -230,25 +230,43 @@ for rc9_cand in en_US.UTF-8 C.UTF-8 en_US.utf8 C.utf8; do
   fi
 done
 
+# Count successful probes against the plan even when a partial run claims 1/1.
+rc9_count() {
+  LC_ALL=C awk -v total="$1" '
+    /^  ok   / {
+      if ($2 !~ /^[1-9][0-9]*\/[1-9][0-9]*$/ || NF < 3) { invalid = 1; next }
+      split($2, part, "/")
+      count++
+      if (part[1] != count || part[2] != total) invalid = 1
+    }
+    END {
+      print count + 0
+      if (invalid || !count || count != total) exit 1
+    }'
+}
+
 # One arm, run twice. LANG/LC_CTYPE/LC_COLLATE are UNSET rather than left
 # alone so that LC_ALL is the only locale input the arm has — an inherited
 # LC_CTYPE would make the two arms differ by less than their labels claim.
 rc9_arm() {
-  local label="$1" loc="$2" out rc n
+  local label="$1" loc="$2" out rc n planned
+  # Each verifier clause starts a line with a probe or probe_says call.
+  # Count the calls before running the verifier, independent of their labels.
+  if ! planned="$(LC_ALL=C awk '/^[[:space:]]*probe(_says)?[[:space:]]+/ { n++ } END { print n+0 }' "$VERIFY")"; then
+    blocked "cannot read the selftest plan in $VERIFY under $label"
+    return
+  fi
+  if [ "$planned" -eq 0 ]; then
+    bad "no selftest probes declared in $VERIFY under $label"
+    return
+  fi
   out="$(env -u LANG -u LC_CTYPE -u LC_COLLATE LC_ALL="$loc" bash "$VERIFY" --selftest 2>&1)" && rc=0 || rc=$?
-  # The count is READ OFF the selftest's own numbering (`1/29` … `29/29`) rather
-  # than typed here. It was typed here, it said 16 against a suite of 23, and a
-  # label four clauses behind is the same instrument fault this file exists to
-  # hunt: a number nobody re-earns. §9 is also the only home `--selftest` has —
-  # drift.yml no longer runs it as a step of its own.
-  # LC_ALL=C on THIS sed too: when the arm reds, $out is exactly the invalid
-  # byte that killed the scan, and an unpinned sed dies on it under `set -e`
-  # instead of letting the `bad` below name the failure.
-  n="$(LC_ALL=C sed -n 's/^  ok   [0-9]*\/\([0-9]*\) .*/\1/p' <<<"$out" | tail -1)"
-  if [ "$rc" -eq 0 ] && [ -n "$n" ]; then
-    ok "verify --selftest passes under $label ($n mutation clauses, counted from its own numbering)"
-  elif [ "$rc" -eq 0 ]; then
-    bad "verify --selftest exited 0 under $label but printed no numbered clause — a suite that runs nothing exits 0 too"
+  if [ "$rc" -eq 0 ]; then
+    if n="$(rc9_count "$planned" <<<"$out")"; then
+      ok "verify --selftest passes under $label ($n mutation clauses)"
+    else
+      bad "verify --selftest exited 0 under $label but expected 1/$planned through $planned/$planned (numbered passes: ${n:-0})"
+    fi
   else
     bad "verify --selftest is red under $label (exit $rc): $(LC_ALL=C grep -m2 -a 'SELFTEST FAIL\|BLOCKED\|towc\|illegal byte' <<<"$out" | tr -d '\200-\377')"
   fi

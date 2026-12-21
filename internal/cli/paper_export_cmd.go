@@ -39,7 +39,7 @@ package cli
 // second thing to keep true.
 //
 // So `export` is the one genuine gap, and it needs NO api/ change: it rides the
-// existing `GET /papers/:slug/source?format=json` route (the same route
+// scoped `GET /w/:ws/p/:project/papers/:slug/source?format=json` route (the same route
 // `paper pull` reads as `format=bpml`) and reshapes the reader envelope into
 // the publish body. Round trip:
 //

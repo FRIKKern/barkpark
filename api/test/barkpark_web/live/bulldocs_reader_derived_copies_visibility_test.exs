@@ -102,6 +102,24 @@ defmodule BarkparkWeb.BulldocsReaderDerivedCopiesVisibilityTest do
     refute html =~ @description, "the head printed the private description"
   end
 
+  test "a missing preview cannot fall back to a private column title", %{conn: conn} do
+    paper = Content.get_public_paper(@slug)
+    scope = [workspace_id: paper.workspace_id, project_id: paper.project_id]
+
+    schema = %{
+      "name" => "paper",
+      "title" => "Papers",
+      "visibility" => "public",
+      "fields" => [%{"name" => "title", "type" => "string", "private" => true}]
+    }
+
+    {:ok, _} = Content.upsert_schema(schema, @ds, scope)
+    paper |> Ecto.Changeset.change(title: "Private column zq16") |> Barkpark.Repo.update!()
+    html = conn |> get("/papers/#{@slug}") |> html_response(200)
+    assert html =~ "Visible body prose."
+    refute html =~ "Private column zq16"
+  end
+
   test "the goal rail does not key off a private goal_id", %{conn: conn} do
     html = conn |> get("/papers/#{@slug}") |> html_response(200)
 

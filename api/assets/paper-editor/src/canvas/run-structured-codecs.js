@@ -96,11 +96,11 @@ function fieldBlockToNode(block, bpId, bpType) {
 function fieldNodeToBlock(node, id) {
   const attrs = (node && node.attrs) || {};
   const bpType = attrs.bpType || "field-string";
-  const block = {
-    id,
-    type: bpType,
-    value: normalizeFieldValue(bpType, attrs.value),
-  };
+  const block = { id, type: bpType };
+  const value = normalizeFieldValue(bpType, attrs.value);
+  // A blank number control uses null internally. The schema-fields pack
+  // permits an omitted value, a number or a string.
+  if (value !== null) block.value = value;
   if (attrs.fieldName != null && attrs.fieldName !== "")
     block.fieldName = attrs.fieldName;
   if (attrs.label != null) block.label = attrs.label;

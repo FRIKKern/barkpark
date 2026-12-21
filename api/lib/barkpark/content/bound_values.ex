@@ -147,12 +147,21 @@ defmodule Barkpark.Content.BoundValues do
   request makes those lookups once.
   """
   def visible_set(doc, caller, perspective \\ :published) do
-    content = doc.content || %{}
+    visible_for_versions([doc], caller, perspective)
+  end
+
+  @doc "Resolve all bindings once across the before and after versions of one row."
+  def visible_for_versions([doc | _] = versions, caller, perspective) do
+    blocks =
+      Enum.flat_map(versions, fn version ->
+        content = version.content || %{}
+        [top_blocks(content["blocks"]), body_blocks(content["body"])]
+      end)
 
     case scope_of(doc) do
       {dataset, scope, true} ->
         visible_pairs(
-          [top_blocks(content["blocks"]), body_blocks(content["body"])],
+          blocks,
           dataset,
           scope,
           caller || CallerContext.anonymous(),

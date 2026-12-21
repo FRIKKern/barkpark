@@ -1,3 +1,4 @@
+import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 // task-list-node.js — the LIVE-DATA editable WIDGET: an EDITABLE-QUERY + server-
 // painted-ROWS ATOM (`bpTaskList`).
 //
@@ -35,9 +36,8 @@
 // ── THE EDIT ISLANDS (ported from figure-node.js caption) ─────────────────────
 //
 // Each <input> is INVISIBLE to ProseMirror (stopEvent / ignoreMutation), so a
-// keystroke never becomes a PM transaction. On `input` (debounced DEBOUNCE_MS) the
-// view writes the new query/title back to the node attrs via setNodeMarkup →
-// onUpdate → run-convert emits ONE patch-block{query}. Empty title → null
+// keystroke does not move the PM caret. The canvas captures query and title
+// independently and projects them together. Empty title → null
 // (byte-fidelity, mirrors the callout title). The query control edits `query.label`;
 // the rest of the query map (parent_id / labels / status) round-trips VERBATIM.
 //
@@ -48,7 +48,7 @@
 // TYPE, never this NodeView) without a browser.
 
 import { Node, mergeAttributes } from "@tiptap/core";
-import { DEBOUNCE_MS, configControlHidden } from "../contract.js";
+import { configControlHidden } from "../contract.js";
 import { wireAtomAccessibility, readerPaintClass } from "./embed-node.js";
 import { t } from "../i18n.js";
 
@@ -279,6 +279,7 @@ export const TaskList = Node.create({
       };
 
       const paint = (n) => {
+        n = draftNode(editor, n);
         const attrs = (n && n.attrs) || {};
         const title = attrs.title || "";
         const label = queryLabel(attrs.query);
@@ -327,88 +328,12 @@ export const TaskList = Node.create({
         getPos,
       });
 
-      // Debounced write-back of the QUERY to the node attr. setNodeMarkup changes ONLY
-      // the attr (the node stays the same atom in the same place), so onUpdate →
-      // run-convert emits ONE patch-block{query}. The rows are NEVER touched (the
-      // server repaints them on the NEW query).
-      let queryTimer = null;
-      const commitQueryWrite = (label = queryInput.value) => {
-        if (typeof getPos !== "function") return;
-        const pos = getPos();
-        if (pos == null) return;
-        const cur = editor.state.doc.nodeAt(pos);
-        if (!cur) return;
-        const nextQuery = nextQueryFromLabel(cur.attrs.query, label);
-        if (
-          JSON.stringify(cur.attrs.query || null) === JSON.stringify(nextQuery)
-        )
-          return;
-        editor
-          .chain()
-          .command(({ tr }) => {
-            tr.setNodeMarkup(pos, undefined, { ...cur.attrs, query: nextQuery });
-            return true;
-          })
-          .run();
-      };
       const scheduleQueryWrite = () => {
-        if (!editor.isEditable) return;
-        if (queryTimer) clearTimeout(queryTimer);
-        queryTimer = setTimeout(() => {
-          queryTimer = null;
-          commitQueryWrite();
-        }, DEBOUNCE_MS);
+        const cur = editor.state.doc.nodeAt(getPos());
+        if (cur) captureAttrs(editor, getPos, { query: nextQueryFromLabel(cur.attrs.query, queryInput.value) });
       };
-
-      // Debounced write-back of the TITLE ("" → null so an absent title round-trips
-      // as ABSENT; the canonical compare treats ""/null/absent equal → a no-op edit
-      // emits nothing).
-      let titleTimer = null;
-      const commitTitleWrite = (raw = titleInput.value) => {
-        if (typeof getPos !== "function") return;
-        const pos = getPos();
-        if (pos == null) return;
-        const cur = editor.state.doc.nodeAt(pos);
-        if (!cur) return;
-        const nextTitle = raw === "" ? null : raw;
-        if ((cur.attrs.title || null) === nextTitle) return;
-        editor
-          .chain()
-          .command(({ tr }) => {
-            tr.setNodeMarkup(pos, undefined, { ...cur.attrs, title: nextTitle });
-            return true;
-          })
-          .run();
-      };
-      const scheduleTitleWrite = () => {
-        if (!editor.isEditable) return;
-        if (titleTimer) clearTimeout(titleTimer);
-        titleTimer = setTimeout(() => {
-          titleTimer = null;
-          commitTitleWrite();
-        }, DEBOUNCE_MS);
-      };
-      const flushWrites = () => {
-        const flushQuery = !!queryTimer;
-        const flushTitle = !!titleTimer;
-        if (!flushQuery && !flushTitle) return;
-
-        // Snapshot both fields before either transaction triggers update() → paint().
-        // The repaint can restore the sibling input from attrs while it is unfocused;
-        // captured values ensure both pending edits still land in this flush.
-        const queryLabel = queryInput.value;
-        const title = titleInput.value;
-        if (flushQuery) {
-          clearTimeout(queryTimer);
-          queryTimer = null;
-        }
-        if (flushTitle) {
-          clearTimeout(titleTimer);
-          titleTimer = null;
-        }
-        if (flushQuery) commitQueryWrite(queryLabel);
-        if (flushTitle) commitTitleWrite(title);
-      };
+      const scheduleTitleWrite = () => captureAttrs(editor, getPos, { title: titleInput.value || null });
+      const flushWrites = () => projectInput(editor);
 
       queryInput.addEventListener("input", scheduleQueryWrite);
       queryInput.addEventListener("input", syncChrome);
@@ -440,8 +365,6 @@ export const TaskList = Node.create({
         ignoreMutation: () => true,
 
         destroy: () => {
-          if (queryTimer) clearTimeout(queryTimer);
-          if (titleTimer) clearTimeout(titleTimer);
           dom.removeEventListener("bp-flush-node", flushWrites);
           queryInput.removeEventListener("input", scheduleQueryWrite);
           queryInput.removeEventListener("input", syncChrome);

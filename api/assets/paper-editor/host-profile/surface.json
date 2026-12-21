@@ -1,7 +1,7 @@
 {
-  "contract": "1.23.0",
+  "contract": "1.26.0",
   "editor": "0.1.0-alpha.2",
-  "build": "2b1f4992bdbb",
+  "build": "4e3cd1d0dad2",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -25,6 +25,7 @@
         "data-paper-container-kind",
         "data-paper-doc-key",
         "data-paper-masters",
+        "data-paper-packs",
         "data-paper-palette",
         "data-server-insert",
         "data-strings",
@@ -44,7 +45,8 @@
         "data-vocabulary",
         "editable",
         "format-bubble",
-        "mention-trigger"
+        "mention-trigger",
+        "slash-menu"
       ],
       "class": [
         "bp-canvas-mount-failed",
@@ -65,7 +67,9 @@
         "bp-canvas-ops",
         "bp-canvas-remote-held",
         "bp-canvas-selection",
+        "bp-canvas-slash-menu",
         "bp-canvas-wikilink-click",
+        "bp-error",
         "bp-master-insert",
         "bp-noop",
         "bp-ready",
@@ -113,6 +117,7 @@
         "localEditsRebaseSafe",
         "mediaPicker",
         "mediaUploader",
+        "pendingInputScope",
         "rebaseSafe",
         "recoverySnapshot",
         "redo",
@@ -121,6 +126,7 @@
         "replaceCurrent",
         "resendPendingOps",
         "resolveConflictWithServerBlocks",
+        "resolveConflictWithServerBlocksV2",
         "restoreResumeFocus",
         "run",
         "selectBlock",
@@ -831,6 +837,7 @@
         "_pastePlainText",
         "_patchUploadNode",
         "_pendingFocus",
+        "_pendingInput",
         "_pendingServerBlocks",
         "_pickImageAt",
         "_pickInsertedImage",
@@ -1225,7 +1232,6 @@
       "bp-link-preview__remove",
       "bp-link-preview__title",
       "bp-note-lead",
-      "bp-paper-3-config",
       "bp-paper-body",
       "bp-paper-cards-config",
       "bp-paper-contextual-controls",

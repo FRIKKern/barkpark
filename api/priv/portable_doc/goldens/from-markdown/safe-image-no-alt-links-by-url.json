@@ -1,0 +1,24 @@
+{
+  "blocks": [
+    {
+      "content": [
+        {
+          "type": "text",
+          "value": "a "
+        },
+        {
+          "children": [
+            {
+              "type": "text",
+              "value": "https://example.com/a.png"
+            }
+          ],
+          "href": "https://example.com/a.png",
+          "type": "link"
+        }
+      ],
+      "type": "paragraph"
+    }
+  ],
+  "markdown": "a ![](https://example.com/a.png)"
+}

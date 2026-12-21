@@ -3,29 +3,21 @@ defmodule Barkpark.StudioChat.PlanPapers do
   Projects an APPROVED ExitPlanMode plan into a real, published Bulldocs Paper
   (charter D49 — "the plan grows up").
 
-  We ARE the API app, so there is no HTTP hop and no ingest token: the plan
-  markdown goes straight through `FromMarkdown.blocks/1` (via
-  `FromMarkdown.KeptBack`, which judges a kept-back portabledoc fence) into
-  `Content.upsert_paper/2` (with the audited `bypass_wall: true` — charter
-  D23-b/D26: this fire-and-forget projection cannot retry a publish-wall
-  rejection, and plan markdown has no label surface), SCOPE-LESS. A
-  scope-less upsert resolves the seeded
-  Default workspace/project (`resolve_write_scope([])`,
-  content/papers/block_ops.ex:78-80) — the SAME tenant the public
-  `/papers/:slug` reader serves — and publishes the row unconditionally
-  (`status: "published"`, content/papers/block_ops.ex:209). So the plan
-  radiates for free to the reader, the TUI, and `/v1/structure`.
+  The projection imports Markdown through `FromMarkdown.KeptBack` and
+  publishes new papers in the default workspace and project served by
+  `/papers/:slug`. Chat has no label input, so the existing D23-b/D26
+  exemption applies to the authoring wall.
 
-  The slug is DETERMINISTIC — `chat-plan-<first 12 hex of
-  sha256(session_id <> request_id)>` — and `upsert_paper` keys writes on
-  `{dataset, slug}`, so re-approving the same plan UPDATES the same row and
-  never duplicates. `paper_id == slug`; `paper_url == "/papers/" <> slug`.
+  An approval covers only the plan shown in chat. The projection creates
+  a paper at its deterministic slug. An identical retry returns the existing
+  link without writing. A different paper at that slug stays untouched.
 
   D7 stands: the plan markdown persisted in the plan row's metadata is the
   source of truth; this Paper is a downstream projection of it.
   """
 
   alias Barkpark.Content
+  alias Barkpark.Content.Papers.BlockOps
   alias Barkpark.PortableDoc.FromMarkdown
   alias Barkpark.PortableDoc.FromMarkdown.KeptBack
   alias Barkpark.StudioChat
@@ -138,7 +130,7 @@ defmodule Barkpark.StudioChat.PlanPapers do
   end
 
   @doc """
-  Publish (or idempotently re-publish) the approved plan as a Paper.
+  Publish the approved plan or acknowledge an unchanged projection.
 
   Returns `{:ok, %{paper_id: slug, paper_url: "/papers/<slug>"}}` on success, or
   `{:error, reason}` (a changeset or any raised term the upsert surfaces) — the
@@ -151,40 +143,39 @@ defmodule Barkpark.StudioChat.PlanPapers do
       when is_binary(session_id) and is_binary(request_id) and is_binary(plan_markdown) do
     slug = slug_for(session_id, request_id)
     {blocks, kept_back} = KeptBack.read(plan_markdown)
+    paper = BlockOps.paper_for_write(slug, @dataset, %{})
+    stored = if paper, do: paper.content["blocks"] || [], else: []
 
-    # FromMarkdown keeps back a portabledoc fence whose blocks would not
-    # validate, so the upsert's own ratchet sees no error; the fence's errors
-    # are judged here instead (report-only or refused, as on every paper door).
-    with :ok <- KeptBack.check(stored_blocks(slug, kept_back), kept_back),
-         {:ok, _doc} <-
-           Content.upsert_paper(
-             %{
-               "slug" => slug,
-               "blocks" => blocks,
-               # The packs the import validated under, so the write's own
-               # ratchet accepts a fence's chart, stat or heatmap.
-               "packs" => FromMarkdown.packs(),
-               "style" => "article",
-               "dataset" => @dataset
-             },
-             # bypass_wall (charter D23-b/D26): this is a fire-and-forget internal
-             # projection of an ALREADY-approved plan — the approve must never fail
-             # or silently drop the paper on a wall 422, and plan markdown carries
-             # no label surface to retry with. Explicit, audited exemption.
-             bypass_wall: true
-           ) do
+    with :ok <- KeptBack.check(stored, kept_back),
+         target = KeptBack.preserve_unchanged(stored, blocks, kept_back),
+         :ok <- project_blocks(paper, slug, target) do
       {:ok, %{paper_id: slug, paper_url: paper_url(slug)}}
     end
   end
 
-  # The blocks the plan paper already has, read only when a fence was kept back.
-  defp stored_blocks(_slug, []), do: []
+  defp project_blocks(nil, slug, blocks) do
+    attrs = %{
+      "slug" => slug,
+      "blocks" => blocks,
+      "packs" => FromMarkdown.packs(),
+      "style" => "article",
+      "dataset" => @dataset
+    }
 
-  defp stored_blocks(slug, _kept_back) do
-    case Content.get_paper(slug, @dataset) do
-      %{content: %{"blocks" => blocks}} when is_list(blocks) -> blocks
-      _ -> []
-    end
+    # D23-b/D26 exempts approved plans from the authoring wall because
+    # chat has no label input. The paper integrity check still runs.
+    # create_only also protects against a competing insert after the read.
+    with {:ok, _} <-
+           Content.upsert_paper(attrs, bypass_wall: true, create_only: true, bpml_view: nil),
+         do: :ok
+  end
+
+  defp project_blocks(paper, slug, blocks) do
+    target = BlockOps.validation_target(blocks, @dataset, slug, paper, {:ok, {nil, nil}})
+
+    if paper.status == "published" and paper.content["blocks"] === target,
+      do: :ok,
+      else: {:error, :paper_exists}
   end
 
   @doc """

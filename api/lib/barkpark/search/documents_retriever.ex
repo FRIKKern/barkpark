@@ -4,7 +4,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
   @behaviour Barkpark.Search.Retriever
 
   import Ecto.Query
-  import Barkpark.Search.DocumentsRetriever.Vectors, only: [vec_match: 2, rank_vector: 1]
+
+  import Barkpark.Search.DocumentsRetriever.Vectors,
+    only: [vec_match: 2, rank_vector: 1, similarity_content: 2]
 
   import Barkpark.Content.Scope,
     only: [
@@ -14,8 +16,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
     ]
 
   alias Barkpark.Content.{BoundValues, Document}
+  require Barkpark.Content.Papers.ReaderTitle, as: ReaderTitle
   alias Barkpark.Repo
-  alias Barkpark.Search.{Fold, IdOnlyHits, SearchRefresh, TypoPolicy}
+  alias Barkpark.Search.{Fold, IdOnlyHits, PaperTitles, SearchRefresh, TypoPolicy}
 
   # Default ranking-pool size (Barkpark Cloud P4 / Move B). The expensive
   # per-row ranking computation (`ts_rank` + `similarity`) runs only on this
@@ -134,7 +137,6 @@ defmodule Barkpark.Search.DocumentsRetriever do
     # hides, so a non-admin text search leaves those documents out.
     base = exclude_pending_refresh(base, Keyword.get(opts, :caller_context), browse?, opts)
     match = match_mode(opts)
-    suggest? = Keyword.get(opts, :suggest, false) == true
     groups = if browse?, do: [], else: term_groups(parsed)
     # The ranking pool also weighs a 1-letter last word (`pool_hint/2`).
     pool_groups = groups ++ pool_hint(parsed, groups)
@@ -156,6 +158,10 @@ defmodule Barkpark.Search.DocumentsRetriever do
     types = Keyword.get(opts, :types)
     base = if is_list(types) and types != [], do: where(base, [d], d.type in ^types), else: base
     text_base = perspective_filter(base, perspective)
+    {policy, partial?} = PaperTitles.policy(text_base, scope, opts)
+    index = if policy == :open, do: index, else: {index, policy}
+    suggest? = opts[:suggest] == true
+    rank_index = if suggest?, do: suggestion_index(index), else: index
 
     # The query API's field filters (task-c7395e0d27e1121b). Applied to `base`,
     # so they run before the limit, and the count and every facet describe the
@@ -163,6 +169,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
     filter_map = Keyword.get(opts, :filter_map)
     filtered? = is_map(filter_map) and map_size(filter_map) > 0
     opts = Barkpark.Content.BoundBodyQuery.search_options(type, scope, opts)
+    opts = Keyword.put(opts, :title_policy, policy)
     base = apply_field_filters(text_base, filter_map, type, scope, opts)
 
     with_trgm_thresholds(browse?, config, relaxed, fn ->
@@ -239,7 +246,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
       # `offset` walks the whole match without a repeat or a gap.
       {ranking_input, lead} =
         cond do
-          browse? or count <= pool or index == :public_content ->
+          browse? or count <= pool or base_index(index) == :public_content ->
             {base, []}
 
           offset + limit <= pool and filtered? ->
@@ -257,7 +264,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
       # second evaluation of the whole match for an empty page.
       collapse = Keyword.get(opts, :collapse)
       # Keep title-based ranking out of both the pool and the final page.
-      order = if index == :public_content, do: {:updated_at_desc, nil}, else: opts[:order]
+      order =
+        if base_index(index) == :public_content, do: {:updated_at_desc, nil}, else: opts[:order]
 
       docs =
         cond do
@@ -274,7 +282,10 @@ defmodule Barkpark.Search.DocumentsRetriever do
                 {spec, collation} ->
                   base
                   |> exclude(:order_by)
-                  |> Barkpark.Content.Query.apply_list_order(spec, collation)
+                  |> Barkpark.Content.Query.apply_list_order(
+                    ReaderTitle.order(spec, policy),
+                    collation
+                  )
                   |> order_by([d], asc: d.id)
 
                 nil ->
@@ -288,7 +299,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
                     parsed,
                     groups,
                     config,
-                    if(suggest?, do: :none, else: index),
+                    rank_index,
                     near_miss?,
                     collapse_lead,
                     Keyword.get(opts, :boost),
@@ -296,7 +307,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
                   )
               end
 
-            collapse_page(ordered, collapse, offset, limit, Keyword.get(opts, :fields))
+            collapse_page(ordered, {collapse, policy}, offset, limit, opts[:fields])
 
           # `?order=` sorts the whole match by a field instead of ranking it
           # (task-5ddc3e08684f0d48), so no ranking pool: `offset` pages the
@@ -306,7 +317,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
 
             base
             |> exclude(:order_by)
-            |> Barkpark.Content.Query.apply_list_order(spec, collation)
+            |> Barkpark.Content.Query.apply_list_order(ReaderTitle.order(spec, policy), collation)
             |> order_by([d], asc: d.id)
             |> limit(^limit)
             |> offset(^offset)
@@ -319,7 +330,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
               parsed,
               groups,
               config,
-              if(suggest?, do: :none, else: index),
+              rank_index,
               near_miss?,
               lead,
               Keyword.get(opts, :boost),
@@ -340,11 +351,11 @@ defmodule Barkpark.Search.DocumentsRetriever do
           do:
             Map.put(meta, :collapse, %{
               field: collapse,
-              counts: collapse_sizes(base, collapse, docs)
+              counts: collapse_sizes(base, {collapse, policy}, docs)
             }),
           else: meta
 
-      {docs, count, meta}
+      {docs, count, Map.put(meta, :paper_titles_partial, partial?)}
     end)
   end
 
@@ -358,15 +369,16 @@ defmodule Barkpark.Search.DocumentsRetriever do
   @collapse_chunk 200
   @collapse_scan 5_000
 
-  defmacrop collapse_key(d, field) do
+  defmacrop collapse_key(d, spec) do
     quote do
       fragment(
-        "coalesce(CASE ? WHEN 'title' THEN ? WHEN 'status' THEN ? ELSE ? ->> ? END, ?::text)",
-        ^unquote(field),
+        "coalesce(CASE ? WHEN 'title' THEN CASE WHEN NOT ? THEN ? END WHEN 'status' THEN ? ELSE ? ->> ? END, ?::text)",
+        ^elem(unquote(spec), 0),
+        ReaderTitle.hidden_row(unquote(d), elem(unquote(spec), 1)),
         unquote(d).title,
         unquote(d).status,
         unquote(d).content,
-        ^unquote(field),
+        ^elem(unquote(spec), 0),
         unquote(d).id
       )
     end
@@ -668,6 +680,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
 
     if requested != [] and Enum.all?(@heavy_content_keys, &(&1 not in requested)) do
       dropped = @heavy_content_keys -- BoundValues.projection_keys(requested)
+      # A Paper title or highlight may copy a bound heading. Keep both
+      # possible sources until the reader's envelope has filtered them.
+      paper_dropped = dropped -- ~w(blocks body)
 
       select(query, [d], %{
         id: d.id,
@@ -683,7 +698,17 @@ defmodule Barkpark.Search.DocumentsRetriever do
         project_id: d.project_id,
         inserted_at: d.inserted_at,
         updated_at: d.updated_at,
-        content: type(fragment("(? - ?::text[])", d.content, ^dropped), :map)
+        content:
+          type(
+            fragment(
+              "(? - CASE WHEN ? = 'paper' THEN ?::text[] ELSE ?::text[] END)",
+              d.content,
+              d.type,
+              ^paper_dropped,
+              ^dropped
+            ),
+            :map
+          )
       })
     else
       query
@@ -744,10 +769,10 @@ defmodule Barkpark.Search.DocumentsRetriever do
     query =
       case Keyword.get(opts, :collapse) do
         field when is_binary(field) ->
-          count_groups_and_facets_query(stripped, facet_fields, field)
+          count_groups_and_facets_query(stripped, facet_fields, {field, opts[:title_policy]})
 
         _ ->
-          count_and_facets_query(stripped, facet_fields)
+          count_and_facets_query(stripped, facet_fields, opts[:title_policy])
       end
 
     rows = Repo.all(query, @planned_per_call)
@@ -804,7 +829,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
     {acc.count, facets}
   end
 
-  defp count_and_facets_query(base, nil) do
+  defp count_and_facets_query(base, nil, _policy) do
     base
     |> select([d], %{
       g: fragment("grouping(?, ?, ?, ?)", d.type, d.status, d.author_text, d.category_text),
@@ -836,13 +861,17 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # distinct texts the facet counts: a string, number or boolean itself, a
   # reference its `_ref`, each element of an array alike, nothing for any
   # other value (as `Content.Query.facet_counts/3`). `fg` is 0 on those rows.
-  defp count_and_facets_query(base, fields) do
+  defp count_and_facets_query(base, fields, policy) do
     base
     |> join(
       :inner_lateral,
       [d],
       fx in fragment(
-        "SELECT u.k, u.o, ?->u.k AS v FROM unnest(?::text[]) WITH ORDINALITY AS u(k, o) OFFSET 0",
+        """
+        SELECT u.k, u.o, CASE WHEN u.k = 'title' AND ? THEN NULL ELSE ?->u.k END AS v
+        FROM unnest(?::text[]) WITH ORDINALITY AS u(k, o) OFFSET 0
+        """,
+        ReaderTitle.hidden_row(d, policy),
         d.content,
         ^fields
       ),
@@ -882,7 +911,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
     )
   end
 
-  # `count_and_facets_query/2` with `?collapse=` on: every count is of GROUPS,
+  # `count_and_facets_query/3` with `?collapse=` on: every count is of GROUPS,
   # `count(DISTINCT key)` where the plain query counts rows, so the total and
   # each facet say how many groups match, and a group with members on two
   # values of a facet counts once on each.
@@ -910,13 +939,17 @@ defmodule Barkpark.Search.DocumentsRetriever do
     )
   end
 
-  defp count_groups_and_facets_query(base, fields, field) do
+  defp count_groups_and_facets_query(base, fields, {_, policy} = field) do
     base
     |> join(
       :inner_lateral,
       [d],
       fx in fragment(
-        "SELECT u.k, u.o, ?->u.k AS v FROM unnest(?::text[]) WITH ORDINALITY AS u(k, o) OFFSET 0",
+        """
+        SELECT u.k, u.o, CASE WHEN u.k = 'title' AND ? THEN NULL ELSE ?->u.k END AS v
+        FROM unnest(?::text[]) WITH ORDINALITY AS u(k, o) OFFSET 0
+        """,
+        ReaderTitle.hidden_row(d, policy),
         d.content,
         ^fields
       ),
@@ -1244,6 +1277,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # that read those columns apply only to a document with no restricted field
   # (public vector NULL), exactly like `slug_match(:public, _)`; a document with
   # one still matches its public words through `vec_match(:public, _)`.
+  defp slot_gate({index, policy}, dyn),
+    do: dynamic([d], not (^ReaderTitle.hidden(policy)) and ^slot_gate(index, dyn))
+
   defp slot_gate(:public_content, _dyn), do: dynamic([_d], false)
 
   defp slot_gate(:public, dyn),
@@ -1252,6 +1288,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
   defp slot_gate(_index, dyn), do: dyn
 
   # The same gate for a numeric rank key: 0 for a restricted document.
+  defp slot_rank({index, policy}, dyn), do: mask_rank({index, policy}, slot_rank(index, dyn))
+
   defp slot_rank(:public, dyn),
     do:
       dynamic(
@@ -1260,6 +1298,20 @@ defmodule Barkpark.Search.DocumentsRetriever do
       )
 
   defp slot_rank(_index, dyn), do: dyn
+
+  # Suggestions skip the vector, but still rank by title. Protect the whole
+  # score, including phrase, near-miss and weighted similarity bonuses.
+  defp suggestion_index({_, policy}), do: {:none, policy}
+  defp suggestion_index(_), do: :none
+
+  defp base_index({index, _}), do: index
+  defp base_index(index), do: index
+
+  defp mask_rank({_, policy}, score),
+    do:
+      dynamic([d], fragment("CASE WHEN ? THEN 0 ELSE ? END", ^ReaderTitle.hidden(policy), ^score))
+
+  defp mask_rank(_, score), do: score
 
   # ── Term groups ───────────────────────────────────────────────────────────
   #
@@ -1484,6 +1536,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # not schema-aware. For the public index it only runs on documents with no
   # restricted field (public vector NULL); elsewhere a public slug still matches
   # word-for-word through the public vector's slug component.
+  defp slug_match({index, _}, pattern), do: slug_match(index, pattern)
   defp slug_match(:full, pattern), do: dynamic([d], ilike(d.slug_text, ^pattern))
 
   defp slug_match(index, pattern) when index in [:public, :public_content],
@@ -1783,6 +1836,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
       # same-timestamp rows can skip or duplicate across page boundaries.
       order_by(queryable, [d], desc: d.updated_at, asc: d.id)
     else
+      relevance =
+        relevance_key(positive_query, groups, tag_terms, config, index, near_miss?)
+
       order_by(
         queryable,
         ^(lead ++
@@ -1792,11 +1848,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
             ] ++
             held ++
             [
-              {:desc,
-               boosted(
-                 relevance_key(positive_query, groups, tag_terms, config, index, near_miss?),
-                 boost
-               )},
+              {:desc, boosted(mask_rank(index, relevance), boost)},
               {:desc, dynamic([d], d.updated_at)},
               {:asc, dynamic([d], d.id)}
             ])
@@ -1966,7 +2018,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # WHY-LEFT (authoring-excellence D49 — these `similarity()` arms are NOT
   # trgm-index material). They live in an ORDER BY composite, not a WHERE
   # candidate filter, and the pool is bounded upstream. See D49(d).
-  defp relevance_key(positive_query, groups, tag_terms, config, index, near_miss?) do
+  defp relevance_key(positive_query, groups, tag_terms, config, scoped_index, near_miss?) do
+    index = base_index(scoped_index)
+
     rank_query =
       groups
       |> Enum.map(&group_text/1)
@@ -1983,8 +2037,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
         :none ->
           dynamic([_d], fragment("0.0::real"))
 
-        index ->
-          dynamic([_d], fragment("ts_rank(?, ?)", ^rank_vector(index), ^rank_query))
+        _ ->
+          dynamic([_d], fragment("ts_rank(?, ?)", ^rank_vector(scoped_index), ^rank_query))
       end
 
     folded_query = Fold.fold(positive_query)
@@ -2016,7 +2070,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
           dynamic([_d], fragment("0.0"))
 
         {_, [_, _ | _]} ->
-          vector = rank_vector(index)
+          vector = rank_vector(scoped_index)
 
           dynamic(
             [_d],
@@ -2038,7 +2092,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
     # decide which field's near miss ranks first.
     field_sim =
       if near_miss?,
-        do: weighted_field_similarity(positive_query, config),
+        do: weighted_field_similarity(positive_query, config, scoped_index),
         else: dynamic([_d], fragment("0.0"))
 
     boost = tag_boost_key(tag_terms)
@@ -2118,13 +2172,13 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # secondary field (e.g. content.slug) never dilutes the historical title-only
   # ranking. A per-field weight change reorders results because each field's
   # contribution scales linearly with its weight.
-  defp weighted_field_similarity(query, config) do
+  defp weighted_field_similarity(query, config, index) do
     fields = searchable_fields(config)
     max_weight = fields |> Enum.map(& &1.weight) |> Enum.max()
 
     sum =
       Enum.reduce(fields, nil, fn %{path: path, weight: weight}, acc ->
-        term = field_similarity_term(path, weight, query)
+        term = field_similarity_term(path, weight, query, index)
         if acc, do: dynamic([_d], fragment("? + ?", ^acc, ^term)), else: term
       end)
 
@@ -2136,14 +2190,14 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # so both "content.slug" and "slug" resolve to content->>'slug'). Deeper dotted
   # paths ("a.b") use the `#>>` text-array accessor. All keys are bound params —
   # no identifier interpolation, so config values can never inject SQL.
-  defp field_similarity_term("title", weight, query) do
+  defp field_similarity_term("title", weight, query, _index) do
     dynamic(
       [_d],
       fragment("? * similarity(coalesce(?, ''), ?)", ^(weight * 1.0), ^search_label(), ^query)
     )
   end
 
-  defp field_similarity_term(path, weight, query) do
+  defp field_similarity_term(path, weight, query, index) do
     case materialized_text_column(path) do
       nil ->
         keys = content_keys(path)
@@ -2153,7 +2207,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
           fragment(
             "? * similarity(coalesce(?#>>?, ''), ?)",
             ^(weight * 1.0),
-            d.content,
+            ^similarity_content(index, keys),
             type(^keys, {:array, :string}),
             ^query
           )

@@ -408,6 +408,7 @@ config :barkpark, Oban,
        # Window: `:paper_access_log_ttl_days` below. Core (not a plugin), so it
        # lives in this static crontab and rides the `default` queue.
        {"15 4 * * *", Barkpark.Content.Workers.PaperAccessSweeper},
+       {"23 * * * *", Barkpark.Content.Workers.DocumentSaveSweeper},
        # Owner ruling #33 — redacts copies of DELETED content older than the
        # window in mutation_events.document / webhook_deliveries.payload_snapshot.
        # A no-op tick unless `:deleted_payload_retention, enabled:` (below) is on.

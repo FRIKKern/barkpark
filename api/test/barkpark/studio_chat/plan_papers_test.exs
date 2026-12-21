@@ -8,11 +8,13 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
       deterministic slug — the SAME row `/papers/:slug` reads;
     * the slug is a pure function of `session_id <> request_id` (determinism is
       what makes a re-approve idempotent by construction);
-    * re-approving the SAME plan upserts ONE row (never dups) and the second
-      write UPDATES it — the plan body actually changes on the row;
+    * an identical approval returns the same link without another write,
+      and a changed plan cannot replace a paper at the same slug;
     * the plan markdown lands as blocks in the paper body (it is a projection of
       the markdown, D7).
   """
+  # @impacted-by lib/barkpark/portable_doc/from_markdown/kept_back.ex
+  # @impacted-by lib/barkpark/portable_doc/spec/fields.ex
   use Barkpark.DataCase, async: false
 
   import Ecto.Query
@@ -103,24 +105,18 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
       assert doc.content["body_html"] =~ "Inventory the widgets thoroughly"
     end
 
-    test "re-approving the SAME plan upserts ONE row and UPDATES it (idempotent)" do
-      {:ok, %{paper_id: slug}} =
-        PlanPapers.publish("sess-idem", "req-1", "# First\n\nversion one body.")
+    test "a retry acknowledges the same content and refuses a replacement" do
+      plan = "# First\n\nversion one body."
+      assert {:ok, %{paper_id: slug} = link} = PlanPapers.publish("sess-idem", "req-1", plan)
+      assert [paper] = paper_rows(slug)
 
-      assert length(paper_rows(slug)) == 1
+      assert {:ok, ^link} = PlanPapers.publish("sess-idem", "req-1", plan)
+      assert [^paper] = paper_rows(slug)
 
-      # second approve of the same (session, request) — same slug, so an UPDATE
-      {:ok, %{paper_id: ^slug}} =
-        PlanPapers.publish("sess-idem", "req-1", "# Second\n\nversion two body.")
+      assert {:error, :paper_exists} =
+               PlanPapers.publish("sess-idem", "req-1", "# Second\n\nversion two body.")
 
-      rows = paper_rows(slug)
-      assert length(rows) == 1, "a re-approve must never duplicate the paper"
-
-      doc = Content.get_paper(slug, @dataset)
-      # the row actually moved to the new content — a real update, not a stale keep
-      assert doc.title == "Second"
-      assert doc.content["body_html"] =~ "version two body"
-      refute doc.content["body_html"] =~ "version one body"
+      assert [^paper] = paper_rows(slug)
     end
 
     # The importer validates a fence under the data-viz
@@ -147,6 +143,117 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
         Barkpark.PortableDoc.Validate.all_errors(Map.take(doc.content, ["blocks", "packs"]))
 
       assert errors == []
+    end
+  end
+
+  # A plan paper an earlier import wrote before #27350 holds a fence's blocks
+  # spliced, `code.emphasis.from = 0` included. The tightened schema keeps the
+  # same fence back now; its error is the stored paper's own, so publishing the
+  # same plan again can still return its link.
+  describe "publish/3 over a legacy spliced fence" do
+    @legacy ~s([{"type":"code","value":"x = 1","emphasis":[{"from":0,"tone":"comment"}]}])
+
+    defp legacy_plan(text), do: "# Legacy plan\n\n#{text}\n\n```portabledoc\n#{@legacy}\n```\n"
+
+    defp refuse_new_errors(on) do
+      previous = Application.get_env(:barkpark, :portable_doc_refuse_new_errors)
+      on_exit(fn -> Application.put_env(:barkpark, :portable_doc_refuse_new_errors, previous) end)
+      Application.put_env(:barkpark, :portable_doc_refuse_new_errors, on)
+    end
+
+    # Seed the heading, body and spliced fence as the old import did.
+    # Report-only mode lets the legacy emphasis through.
+    defp seed_legacy!(session) do
+      paragraph = %{"type" => "paragraph", "content" => [%{"type" => "text", "value" => "Text."}]}
+      seed_legacy!(session, paragraph)
+    end
+
+    defp seed_legacy!(session, body) do
+      refuse_new_errors(false)
+      slug = PlanPapers.slug_for(session, "req-1")
+
+      blocks = [
+        %{"type" => "heading", "level" => 1, "text" => "Legacy plan"},
+        body
+        | Jason.decode!(@legacy)
+      ]
+
+      {:ok, _} =
+        Content.upsert_paper(
+          %{
+            "slug" => slug,
+            "blocks" => blocks,
+            "packs" => ["data-viz"],
+            "style" => "article",
+            "dataset" => @dataset
+          },
+          bypass_wall: true
+        )
+
+      stored = Content.get_paper(slug, @dataset).content["blocks"]
+      assert %{"emphasis" => [%{"from" => 0}]} = List.last(stored)
+      refuse_new_errors(true)
+      slug
+    end
+
+    test "unchanged republish preserves structured code and emphasis" do
+      session = "sess-legacy-preserve"
+      slug = seed_legacy!(session)
+
+      assert {:ok, %{paper_id: ^slug}} =
+               PlanPapers.publish(session, "req-1", legacy_plan("Text."))
+
+      block = List.last(Content.get_paper(slug, @dataset).content["blocks"])
+      assert Map.take(block, ["type", "value", "emphasis"]) == hd(Jason.decode!(@legacy))
+    end
+
+    test "unchanged republish preserves legacy code when a separate callout was normalized" do
+      session = "sess-legacy-callout"
+      callout = ~s([{"type":"callout","text":"Note"}])
+      slug = seed_legacy!(session, hd(Jason.decode!(callout)))
+      stored = Content.get_paper(slug, @dataset).content["blocks"]
+      assert [_, %{"type" => "callout", "content" => [%{"value" => "Note"}]}, _] = stored
+
+      plan = legacy_plan("```portabledoc\n#{callout}\n```")
+      assert {:ok, %{paper_id: ^slug}} = PlanPapers.publish(session, "req-1", plan)
+      assert Content.get_paper(slug, @dataset).content["blocks"] == stored
+    end
+
+    test "re-publishing the same plan preserves all stored blocks and their ids" do
+      slug = seed_legacy!("sess-legacy-same")
+      stored = Content.get_paper(slug, @dataset).content["blocks"]
+
+      assert {:ok, %{paper_id: ^slug}} =
+               PlanPapers.publish("sess-legacy-same", "req-1", legacy_plan("Text."))
+
+      assert Content.get_paper(slug, @dataset).content["blocks"] == stored
+    end
+
+    test "an unrelated edit cannot replace a legacy projection" do
+      slug = seed_legacy!("sess-legacy-edit")
+      plan = legacy_plan("Text, reworded.\n\nA new step.")
+      before = Content.get_paper(slug, @dataset)
+      assert {:error, :paper_exists} = PlanPapers.publish("sess-legacy-edit", "req-1", plan)
+      assert Content.get_paper(slug, @dataset) == before
+    end
+
+    test "a fresh invalid fence beside it is refused" do
+      seed_legacy!("sess-legacy-fresh")
+      fresh = ~s([{"type":"heading","level":9,"text":"Nine"}])
+      plan = legacy_plan("Text.") <> "\n```portabledoc\n#{fresh}\n```\n"
+
+      assert {:error, {:halted, message}} = PlanPapers.publish("sess-legacy-fresh", "req-1", plan)
+      assert message =~ "adds 1 PortableDoc error(s): value_not_allowed at /blocks/3/level"
+    end
+
+    test "a duplicate of the legacy fence is refused as a new error" do
+      seed_legacy!("sess-legacy-dup")
+      plan = legacy_plan("Text.") <> "\n```portabledoc\n#{@legacy}\n```\n"
+
+      assert {:error, {:halted, message}} = PlanPapers.publish("sess-legacy-dup", "req-1", plan)
+
+      assert message =~
+               "adds 1 PortableDoc error(s): value_not_allowed at /blocks/3/emphasis/0/from"
     end
   end
 
@@ -299,7 +406,7 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
       await(fn -> paper_rows(slug) != [] end)
 
       # a second allow (the double-click, the TUI answering after Studio already
-      # did) hits the SAME deterministic slug — an update, never a second row
+      # did) hits the same deterministic slug and returns the existing link.
       :ok = PlanPapers.publish_approved_plan(sid, "r-twice", :allow)
       settle()
 

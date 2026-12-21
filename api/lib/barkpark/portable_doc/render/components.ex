@@ -1501,15 +1501,19 @@ defmodule Barkpark.PortableDoc.Render.Components do
           Enum.map_join(options, "", fn opt ->
             ~s|<span style="display: inline-block; padding: 0 6px; margin: 2px 4px 0 0; | <>
               ~s|border: 1px solid var(--border-muted); border-radius: 4px;">| <>
-              ~s|#{escape_html(to_string(opt))}</span>|
+              ~s|#{chat_question_text(opt)}</span>|
           end)
 
         ~s|<div style="margin: 2px 0 0 12px;">#{rendered}</div>|
       end
 
     ~s|<div style="margin-top: 4px;"><div style="overflow-wrap: anywhere;">| <>
-      ~s|#{escape_html(to_string(question))}</div>#{chips}</div>|
+      ~s|#{chat_question_text(question)}</div>#{chips}</div>|
   end
+
+  # Questions and options are JSON scalars. A JSON array is not a charlist.
+  defp chat_question_text(value) when is_list(value) or is_map(value), do: ""
+  defp chat_question_text(value), do: escape_html(to_string(value))
 
   # The card status words — pending, or a terminal decision glyph. Reused by all
   # three interactive cards (the block's own read-only badge; the TUI footer's

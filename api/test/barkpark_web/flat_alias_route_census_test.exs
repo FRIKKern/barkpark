@@ -672,6 +672,26 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "workspace-derived: ScopeHelpers.scope_opts(conn) scopes both the referencer scan " <>
          "(Edges.referencing_fields/3) and Content.disconnect_references/3 to the caller's " <>
          "workspace; grant-narrowed and share-link callers are refused (task-0bc05ce5cdefd8dc)."},
+    # Both save destinations use the resolved workspace and project in the
+    # receipt key and on every caller-scoped read and write.
+    {"POST", "/v1/data/doc/:dataset/:type/:doc_id/ops/open"} =>
+      {:workspace_derived,
+       "Scopes the save request and document through ScopeHelpers.scope_opts/1."},
+    {"POST", "/v1/data/doc/:dataset/:type/:doc_id/ops/settle"} =>
+      {:workspace_derived,
+       "Scopes the save request and document through ScopeHelpers.scope_opts/1."},
+    {"POST", "/v1/data/doc/:dataset/:type/:doc_id/ops/close"} =>
+      {:workspace_derived,
+       "Scopes the save request and document through ScopeHelpers.scope_opts/1."},
+    {"POST", "/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops/open"} =>
+      {:workspace_derived,
+       "Scopes the save request and document through ScopeHelpers.scope_opts/1."},
+    {"POST", "/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops/settle"} =>
+      {:workspace_derived,
+       "Scopes the save request and document through ScopeHelpers.scope_opts/1."},
+    {"POST", "/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops/close"} =>
+      {:workspace_derived,
+       "Scopes the save request and document through ScopeHelpers.scope_opts/1."},
     # DocumentOpsController.apply_op
     {"POST", "/v1/data/doc/:dataset/:type/:doc_id/ops"} =>
       {:workspace_derived,

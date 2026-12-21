@@ -116,6 +116,7 @@ defmodule Barkpark.Content.Broadcast do
       workspace_id: doc.workspace_id,
       project_id: doc.project_id,
       document: Envelope.render(doc, nil, :internal),
+      paper_content_title: paper_content_title(doc),
       doc: %{
         doc_id: doc.doc_id,
         title: doc.title,
@@ -241,6 +242,7 @@ defmodule Barkpark.Content.Broadcast do
           # caller-less write. The listen frame's `actor` is built from it.
           actor: ListenActor.stamp(opts),
           document: Envelope.render(doc, nil, :internal),
+          paper_content_title: ev.paper_content_title,
           doc: %{
             doc_id: doc.doc_id,
             title: doc.title,
@@ -813,6 +815,7 @@ defmodule Barkpark.Content.Broadcast do
       rev: doc.rev,
       previous_rev: prev_rev,
       document: Envelope.render(doc, nil, :internal),
+      paper_content_title: paper_content_title(doc),
       owner_id: Map.get(doc, :owner_id),
       owner_recorded: true,
       # P2 push origin tag: PULL-applied writes (`source: :sync`) are excluded
@@ -830,6 +833,13 @@ defmodule Barkpark.Content.Broadcast do
     })
     |> Repo.insert!()
   end
+
+  # The envelope gives the column precedence. Preserve the original field
+  # outside user content so a legacy document cannot supply its own evidence.
+  defp paper_content_title(%{type: @paper_type, content: content}),
+    do: Envelope.emitted_title(nil, content)
+
+  defp paper_content_title(_doc), do: nil
 
   # The revision attribution triple for `tap_broadcast/8`. A `%CallerContext{}`
   # is the only input: it is minted by the auth plugs from the token/session the

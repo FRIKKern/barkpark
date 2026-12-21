@@ -1,3 +1,4 @@
+import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 // action-node.js — the CTA `action` block as a canvas CONTROL-ATOM node-view.
 //
 // Byte-modelled on field-node.js's native-control branch (the S3.5 bpField atom):
@@ -36,7 +37,6 @@
 // imported by __smoke.mjs without a browser.
 
 import { Node, mergeAttributes } from "@tiptap/core";
-import { DEBOUNCE_MS } from "../contract.js";
 import { safeUrl } from "../safe-url.js";
 import { t } from "../i18n.js";
 
@@ -63,20 +63,6 @@ function applyLockCue(dom, node) {
 // is a ZERO-op (matches the reader collapsing nil≡secondary).
 function normalizePriority(p) {
   return p === "primary" ? "primary" : "secondary";
-}
-
-// The canonical (order/absence-insensitive) key of an action node's diff-relevant
-// attrs — href/label as their DOM display strings ("" when absent), priority collapsed
-// to its binary value. Two nodes with the SAME key persist render-identically, so the
-// commit guard + the run-convert diff both skip a no-op re-select. Mirrors
-// run-convert.js:stableActionKey (kept in lockstep by construction).
-function actionKey(attrs) {
-  const a = attrs || {};
-  return JSON.stringify({
-    href: a.href == null ? "" : String(a.href),
-    label: a.label == null ? "" : String(a.label),
-    priority: normalizePriority(a.priority),
-  });
 }
 
 export const Action = Node.create({
@@ -198,11 +184,8 @@ export const Action = Node.create({
   //   * stopEvent:()=>true      — PM never turns their key/input/change/click events
   //     into transactions.
   //   * ignoreMutation:()=>true — PM never reads their DOM mutations into the document.
-  // label & href commit on `input` DEBOUNCED (DEBOUNCE_MS; blur and bp-flush-node
-  // flush); priority commits on `change` (immediate). A commit replaces ONLY the
-  // touched keys on the latest attrs and setNodeMarkup(pos, undefined, nextAttrs) →
-  // onUpdate → run-convert emits the patch. The commit is skipped when the canonical
-  // action key is unchanged (a no-op re-select emits nothing, the reader's nil≡secondary).
+  // Capture label and href separately. A priority change projects all captured
+  // attributes together. An unchanged priority (including nil/secondary) is a no-op.
   addNodeView() {
     return ({ node, editor, getPos }) => {
       const dom = document.createElement("div");
@@ -272,14 +255,13 @@ export const Action = Node.create({
 
       // Which surfaces hold an unsaved edit. Only a touched key is written, so a label
       // edit never materialises an href or priority the author never set.
-      let labelDirty = false;
-      let hrefDirty = false;
       let composing = false;
 
       // Paint the controls + preview from the node's current attrs. Re-run on every
       // update() so an external attr change (an echo, an undo) reflects. Guard "only
       // write when differs" so an echo/undo never clobbers a field mid-edit.
       const paint = (n) => {
+        n = draftNode(editor, n);
         const attrs = (n && n.attrs) || {};
         const label = attrs.label == null ? "" : String(attrs.label);
         const href = attrs.href == null ? "" : String(attrs.href);
@@ -287,8 +269,8 @@ export const Action = Node.create({
         const editable = editor.isEditable;
         const variant = priority === "primary" ? "bp-button bp-button--primary" : "bp-button";
 
-        if (!composing && !labelDirty && labelHost.textContent !== label) labelHost.textContent = label;
-        if (!hrefDirty && hrefInput.value !== href) hrefInput.value = href;
+        if (!composing && labelHost.textContent !== label) labelHost.textContent = label;
+        if (hrefInput.value !== href) hrefInput.value = href;
         if (prioritySelect.value !== priority) prioritySelect.value = priority;
 
         labelHost.className = variant;
@@ -308,67 +290,17 @@ export const Action = Node.create({
 
       paint(node);
 
-      // The next attrs bag: the latest attrs with ONLY the touched keys replaced. href
-      // and label ride as their string value (an EMPTY value stays "" — a user who
-      // cleared it intentionally emptied it). priority is the select value
-      // ("primary" | "secondary"); actionKey collapses nil≡secondary, so re-selecting
-      // Secondary on a never-set block stays a zero-op.
-      const buildNextAttrs = (cur, { priority = false } = {}) => {
-        const next = { ...cur.attrs };
-        if (labelDirty) next.label = labelHost.textContent || "";
-        if (hrefDirty) next.href = hrefInput.value;
-        if (priority) next.priority = prioritySelect.value;
-        return next;
+      const flushPending = () => projectInput(editor);
+      const onLabelInput = () => {
+        if (!composing) captureAttrs(editor, getPos, { label: labelHost.textContent || "" });
       };
-
-      // Write the edited attrs back via setNodeMarkup (a PM transaction that ONLY
-      // changes attrs, not the doc structure) → onUpdate → run-convert emits the
-      // patch. Skip when getPos()==null / nodeAt==null / the canonical action key is
-      // unchanged, so a no-op re-select (e.g. "Secondary" on a never-set block) emits
-      // nothing.
-      const commitNow = (options) => {
-        if (!editor.isEditable || composing) return;
-        if (typeof getPos !== "function") return;
-        const pos = getPos();
-        if (pos == null) return;
-        const cur = editor.state.doc.nodeAt(pos);
-        if (!cur) return;
-        const nextAttrs = buildNextAttrs(cur, options);
-        labelDirty = false;
-        hrefDirty = false;
-        if (actionKey(cur.attrs) === actionKey(nextAttrs)) return; // no-op
-        editor
-          .chain()
-          .command(({ tr }) => {
-            tr.setNodeMarkup(pos, undefined, nextAttrs);
-            return true;
-          })
-          .run();
-      };
-
-      // label & href commit DEBOUNCED on `input` (mirroring the string-field debounce);
-      // priority commits IMMEDIATELY on `change`.
-      let writeTimer = null;
-      const scheduleWrite = () => {
-        if (!editor.isEditable) return;
-        if (writeTimer) clearTimeout(writeTimer);
-        writeTimer = setTimeout(() => {
-          writeTimer = null;
-          commitNow();
-        }, DEBOUNCE_MS);
-      };
-      const flushPending = () => {
-        if (!writeTimer) return;
-        clearTimeout(writeTimer);
-        writeTimer = null;
-        commitNow();
-      };
-
-      const onLabelInput = () => { labelDirty = true; if (!composing) scheduleWrite(); };
-      const onHrefInput = () => { hrefDirty = true; scheduleWrite(); };
+      const onHrefInput = () => captureAttrs(editor, getPos, { href: hrefInput.value });
       const onPriorityChange = () => {
-        if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
-        commitNow({ priority: true });
+        const cur = editor.state.doc.nodeAt(getPos());
+        if (cur && normalizePriority(cur.attrs.priority) !== prioritySelect.value) {
+          captureAttrs(editor, getPos, { priority: prioritySelect.value });
+          flushPending();
+        }
       };
       // The label host follows the painted-text-inline keyboard contract: Enter ends
       // the edit, select-all stays inside the button, undo/redo reach canvas history.
@@ -395,15 +327,8 @@ export const Action = Node.create({
         if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") event.preventDefault();
       };
       const onCompositionStart = () => { composing = true; };
-      const onCompositionEnd = () => { composing = false; labelDirty = true; scheduleWrite(); };
-      const onLabelBlur = () => {
-        composing = false;
-        if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
-        if (labelDirty) commitNow();
-        const pos = typeof getPos === "function" ? getPos() : null;
-        const cur = pos == null ? null : editor.state.doc.nodeAt(pos);
-        if (cur && cur.type.name === BP_ACTION_NODE_NAME) paint(cur);
-      };
+      const onCompositionEnd = () => { composing = false; onLabelInput(); };
+      const onLabelBlur = () => { if (!composing) flushPending(); };
 
       const listeners = [
         [labelHost, "input", onLabelInput],
@@ -432,7 +357,6 @@ export const Action = Node.create({
         // PM must NOT read the controls' DOM mutations back into the document.
         ignoreMutation: () => true,
         destroy: () => {
-          if (writeTimer) clearTimeout(writeTimer);
           for (const [target, type, listener] of listeners) target.removeEventListener(type, listener);
         },
       };

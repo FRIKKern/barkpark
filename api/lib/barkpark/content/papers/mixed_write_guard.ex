@@ -31,9 +31,9 @@ defmodule Barkpark.Content.Papers.MixedWriteGuard do
        canonical path; the only one that keeps in-canvas editing.
 
     2. If the paper really is HTML-only from now on, re-POST the same
-       `body_html` with `"clear_blocks": true`. That drops the canonical
-       blocks so the row is honestly HTML-only, and the reader stops
-       re-rendering over the caller's bytes.
+       `body_html` with `"clear_blocks": true` and the current pull's `bpmlView`.
+       That drops the canonical blocks so the row is HTML-only, and the
+       reader stops re-rendering over the caller's bytes.
 
   Path 2 had to be BUILT for this refusal to be honest. Before it there was no
   way to demote a blocks-backed paper to HTML-only at all: the HTML-only leg of
@@ -95,7 +95,8 @@ defmodule Barkpark.Content.Papers.MixedWriteGuard do
              "(POST /v1/plugins/bulldocs/papers) — the canonical path, and the only one that " <>
              "keeps in-canvas editing; or (2) if this paper really is HTML-only from now on, " <>
              "re-POST the same body_html with \"clear_blocks\": true, which drops the canonical " <>
-             "blocks so the row is honestly HTML-only."
+             "blocks so the row is honestly HTML-only. For either change to existing blocks, " <>
+             "send the current pull's x-bpml-view as bpmlView."
 
   @doc "The stable error code this refusal emits."
   @spec code() :: String.t()
@@ -110,7 +111,7 @@ defmodule Barkpark.Content.Papers.MixedWriteGuard do
 
   `attrs` is the upsert attr map the controller has already built and scoped
   (string keys: `slug`, `dataset`, `workspace_id`, `project_id`,
-  `clear_blocks`) — the SAME map `Content.upsert_paper/1` is about to receive,
+  `clear_blocks`) — the SAME map `Content.upsert_paper/2` is about to receive,
   so the row this reads is the row that write would update.
 
   Returns `:ok` to let the write proceed, or `{:refuse, error_map}` for a 422.
@@ -133,7 +134,7 @@ defmodule Barkpark.Content.Papers.MixedWriteGuard do
                block_count: length(blocks),
                remedies: [
                  "send the content as a `blocks` list",
-                 "re-POST with \"clear_blocks\": true to make the row HTML-only"
+                 "re-POST with \"clear_blocks\": true and bpmlView to make the row HTML-only"
                ]
              }}
 

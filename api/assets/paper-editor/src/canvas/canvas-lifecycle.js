@@ -1,12 +1,14 @@
+import { PendingInput } from "./pending-input.js";
 import { FormatBubble } from "../format-bubble.js";
 
 
 function getObservedAttributes() {
-  return ["editable", "format-bubble"];
+  return ["editable", "format-bubble", "slash-menu"];
 }
 
 function initialize() {
   this._editor = null;
+  this._pendingInput = new PendingInput(this);
   this._mount = null;
   this._bubble = null; // FormatBubble instance (selection format toolbar)
   this._linkPreview = null; // LinkPreview instance (hover card on links and wikilinks)
@@ -160,6 +162,10 @@ function initialize() {
 }
 
 function attributeChangedCallback(name, _old, val) {
+  if (name === "slash-menu") {
+    if (val !== _old) this._closeSlash();
+    return;
+  }
   if (name === "format-bubble") {
     if (!this._editor || this._editor.isDestroyed || !this._editable) return;
     if (!this._wantsBubble() && this._bubble) {
@@ -174,7 +180,20 @@ function attributeChangedCallback(name, _old, val) {
   if (name === "editable") {
     // A run that failed to mount stays read-only whatever the host asks.
     this._editable = val !== "false" && !this._mountFailure;
-    if (this._editor) this._editor.setEditable(this._editable);
+    if (!this._editor) return;
+    if (!this._editable) {
+      this._closeSlash();
+      this._readDomTyping();
+      this._pendingInput.project();
+      clearTimeout(this._debounceTimer);
+      clearTimeout(this._compEndTimer);
+      this._debounceTimer = this._compEndTimer = null;
+    }
+    this._editor.setEditable(this._editable, false);
+    if (this._editable && _old === "false") {
+      this._pendingInput.commitComposition();
+      this.flushPendingChanges();
+    }
   }
 }
 
@@ -225,7 +244,7 @@ function disconnectedCallback() {
 }
 
 function _teardownDisconnected() {
-  this._uploadResults.clear();
+  this._pendingInput.park();
   if (this._selectionFrame != null) {
     cancelAnimationFrame(this._selectionFrame);
     this._selectionFrame = null;
@@ -322,6 +341,15 @@ function _upgradeProperty(name) {
 // after mount. Pre-mount: stash it; connectedCallback projects it. Post-mount:
 // re-project the whole run into the live editor and reset the diff baseline.
 function setBlocks(value) {
+  if (this._editor) {
+    this._pendingInput.park();
+    if (this._mode === "source") {
+      // Keep the textarea mounted but remove all old text and alignment
+      // anchors before projecting the new seed, even when IDs repeat.
+      this._sourceEl.value = this._sourceOriginalMd = "";
+      this._sourceBaselineBlocks = this._sourceCommitBlocks = [];
+    }
+  }
   this._blocks = Array.isArray(value) ? value : [];
   this._inflightOps = null;
   this._awaitingOwnEchoes = [];
@@ -330,6 +358,11 @@ function setBlocks(value) {
     const caret = this._captureCaret();
     this._programmaticApply = true;
     try {
+      // Detach the old bindings before setting content. An equal document
+      // can still have an invalid field or an unprojected control in a view.
+      if (this._editor.state.doc.firstChild?.attrs.bpId != null || this._pendingInput.parked.size) {
+        this._editor.createNodeViews();
+      }
       // The seed is the run's starting point, not an edit: keep it out of
       // undo history. In history, a Cmd+Z on an untouched run inverted it to
       // the empty pre-seed doc and ProseMirror threw (doc needs a block).
@@ -350,7 +383,7 @@ function setBlocks(value) {
     this._restoreCaret(caret);
     this._restSelectionOffAtom();
     this._verifyPainted("seed");
-    if (this._mode === "source" && this._flushKeepsSource) this._syncSourceText();
+    if (this._mode === "source") this._syncSourceText();
     this._consumePendingFocus();
   }
 }

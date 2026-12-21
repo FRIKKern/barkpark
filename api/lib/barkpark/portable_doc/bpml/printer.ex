@@ -11,7 +11,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   lossy `""`. Callers turn that into an honest 422.
   """
 
-  alias Barkpark.PortableDoc.Bpml.{ListItems, PrintMark, SectionLayout, Unwritable}
+  alias Barkpark.PortableDoc.Bpml.{ListItems, MasterRef, PrintMark, SectionLayout, Unwritable}
   alias Barkpark.PortableDoc.Bpml.UnprintableError
 
   @indent "  "
@@ -404,11 +404,17 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # field, so it takes the element BODY. `featured` / `prefer_authored_copy`
   # are booleans: they print as "true"/"false" and the parser coerces them back
   # (`bool_attr`), so a pull/push round trip does not retype the stored ref.
+  # A legacy ref stored as a bare slug string has no `<ref>` spelling that
+  # reads back as a string, so it refuses rather than retype it to a map.
   defp block(%{"type" => "paper-links"} = b, d) do
     refs =
-      Enum.map(aliased(b, "paper-links", "refs") || [], fn r ->
-        "#{pad(d + 1)}<ref#{attr_str(r, ["slug", "title", "eyebrow", "meta", "reason", "featured", "prefer_authored_copy"])}>" <>
-          "#{esc(plain_text(r, "description") || "")}</ref>"
+      Enum.map(aliased(b, "paper-links", "refs") || [], fn
+        r when is_map(r) ->
+          "#{pad(d + 1)}<ref#{attr_str(r, ["slug", "title", "eyebrow", "meta", "reason", "featured", "prefer_authored_copy"])}>" <>
+            "#{esc(plain_text(r, "description") || "")}</ref>"
+
+        _legacy ->
+          raise(UnprintableError.new(:block, "paper-links"))
       end)
 
     wrap("paper-links", attr_str(b, ["id", "title", "description", "layout"]), refs, d)
@@ -602,6 +608,15 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # back without the key it was printed from.
   defp block(%{"type" => "figure", "child" => child} = b, d) when is_map(child),
     do: wrap("figure", attr_str(b, ["id", "caption"]), [block(child, d + 1)], d)
+
+  # Linked instances must have a printable view before a member can pin
+  # or detach one. Keep an explicit nil (follow latest) distinct from
+  # an omitted field, which may have been hidden by the reader schema.
+  defp block(%{"type" => "master-ref", "master" => master} = b, d)
+       when is_binary(master) and master != "" do
+    attrs = MasterRef.print_attrs(b)
+    pad(d) <> "<master-ref#{attr_str(attrs, ~w(id master version))}/>"
+  end
 
   # `asciicast` — a terminal recording. A LEAF (the `action`/`hr` shape): the
   # payload is a `.cast` file behind `src`, never inline content, so there is

@@ -231,6 +231,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
       assert "status" in doc_member["columns"]
       # search_vector is GENERATED ALWAYS → excluded from the column list (D3).
       refute "search_vector" in doc_member["columns"]
+
+      assert doc_member["columns"] ==
+               Catalog.non_generated_columns(Repo, "documents") -- ["paper_title_attestation"]
     end
   end
 
@@ -1059,9 +1062,101 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
     end
   end
 
+  test "Paper event titles survive remap and default to nil on legacy remap and merge" do
+    ws = create_workspace!()
+    project = create_project!(ws)
+    {:ok, dataset} = Tenancy.get_or_create_dataset(project.id, "papers")
+
+    event =
+      Repo.insert!(%Content.MutationEvent{
+        workspace_id: ws.id,
+        project_id: project.id,
+        dataset_id: dataset.id,
+        dataset: dataset.slug,
+        type: "paper",
+        doc_id: "notes",
+        mutation: "delete",
+        rev: "old",
+        document: %{"title" => "Flattened title"},
+        paper_content_title: "Written title",
+        inserted_at: DateTime.utc_now()
+      })
+
+    {:ok, bundle} = WorkspaceBundle.export(ws.id, dataset: dataset.slug)
+    {manifest, dumps} = Archive.unpack(bundle)
+    events = ["tables", Access.filter(&(&1["name"] == "mutation_events")), "columns"]
+    assert [cols] = get_in(manifest, events)
+    assert List.last(cols) == "paper_content_title"
+    assert String.ends_with?(dumps["mutation_events"], "\tWritten title\n")
+
+    legacy =
+      repack(
+        put_in(manifest, events, Enum.drop(cols, -1)),
+        Map.update!(
+          dumps,
+          "mutation_events",
+          &String.replace_suffix(&1, "\tWritten title\n", "\n")
+        )
+      )
+
+    target = create_workspace!()
+    dest = create_project!(target)
+
+    for {archive, slug, expected} <- [{bundle, "current", "Written title"}, {legacy, "old", nil}] do
+      assert {:ok, %{remap: remap}} =
+               WorkspaceBundle.import_bundle(archive,
+                 into_dataset: [workspace_id: target.id, project_id: dest.id, slug: slug]
+               )
+
+      copy = Repo.get_by!(Content.MutationEvent, dataset_id: remap.dataset_id)
+      assert copy.document == event.document
+      assert copy.paper_content_title == expected
+    end
+
+    assert {:ok, _} = WorkspaceBundle.import_bundle(legacy, mode: :merge)
+    assert is_nil(Repo.reload!(event).paper_content_title)
+    assert {:ok, _} = WorkspaceBundle.import_bundle(bundle, mode: :merge)
+    assert Repo.reload!(event).paper_content_title == event.paper_content_title
+  end
+
   # ── merge import mode (PDS-D8/PDS-D9) ─────────────────────────────────────────────
 
   describe "merge import mode (PDS-D8): ON CONFLICT (order_columns) DO UPDATE convergence" do
+    test "an import cannot supply a Paper title attestation or retain one on overwrite" do
+      ws = create_workspace!(unique("title"))
+      project = create_project!(ws, unique("papers"))
+
+      {:ok, paper} =
+        create_document_in!(ws, project, "paper", %{"title" => "Tide", "content" => %{}})
+
+      assert is_binary(paper.paper_title_attestation)
+
+      {:ok, bundle} = WorkspaceBundle.export(ws.id)
+      {manifest, dumps} = Archive.unpack(bundle)
+      refute "paper_title_attestation" in table_index(manifest)["documents"]["columns"]
+
+      forged =
+        update_in(manifest["tables"], fn tables ->
+          Enum.map(tables, fn
+            %{"name" => "documents"} = entry ->
+              Map.update!(entry, "columns", &(&1 ++ ["paper_title_attestation"]))
+
+            entry ->
+              entry
+          end)
+        end)
+
+      assert_raise WorkspaceBundle.InvalidBundleError, ~r/paper_title_attestation/, fn ->
+        WorkspaceBundle.import_bundle(repack(forged, dumps), mode: :merge)
+      end
+
+      assert {:ok, _} = WorkspaceBundle.import_bundle(bundle, mode: :merge)
+
+      restored = Repo.reload!(paper)
+      assert restored.title == paper.title
+      assert is_nil(restored.paper_title_attestation)
+    end
+
     test "merge over a POPULATED workspace converges — mutated rows restored, deleted rows resurrected, 2nd AND 3rd import md5-stable" do
       %{ws_a: ws_a, only_a_doc: only_a_doc} = seed_two_workspaces!()
 

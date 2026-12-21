@@ -627,15 +627,22 @@ defmodule Barkpark.Media.WhereUsed do
           (is_nil(bound) or row.dataset == bound)
       end)
 
-    readable =
+    docs =
       candidates
       |> Enum.group_by(& &1.dataset, & &1.doc_id)
       |> Enum.flat_map(fn {dataset, ids} ->
-        ids |> Query.get_documents_by_ids(dataset, read_opts) |> Enum.map(fn {_, d} -> d.id end)
+        ids |> Query.get_documents_by_ids(dataset, read_opts) |> Map.values()
       end)
-      |> MapSet.new()
 
-    %{census | sample: Enum.filter(candidates, &MapSet.member?(readable, &1.row_id))}
+    caller = Barkpark.Content.BoundBodyQuery.caller(read_opts[:caller_context])
+    titles = Barkpark.Content.Labels.reader_titles(docs, caller)
+
+    sample =
+      for row <- candidates, {:ok, title} <- [Map.fetch(titles, row.row_id)] do
+        %{row | title: title}
+      end
+
+    %{census | sample: sample}
   end
 
   @doc """

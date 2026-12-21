@@ -318,3 +318,64 @@ if [ "$RC25_OLD_N" -eq 0 ]; then
 else
   bad "$RC25_OLD_N site(s) still red a generator-written spec with a bare failure, so a generator outage there is reported as spec drift (exit 1): $(rc25_show "$RC25_OLD_NEEDLE" | head -3 | tr '\n' '⏎')"
 fi
+
+# An exit of zero is insufficient for both the nested verifier and an arm.
+rc25_numbering() {
+  local planned="$1" want="$2" got rc=0
+  shift 2
+  got="$(printf '  ok   %s probe\n' "$@" | rc9_count "$planned")" || rc=$?
+  if [ "$rc:$got" = "$want" ]; then
+    ok "selftest numbering $* returned $rc after $got numbered passes"
+  else
+    bad "selftest numbering $* gave status:count $rc:$got, expected $want"
+  fi
+}
+rc25_numbering 3 0:3 1/3 2/3 3/3
+rc25_numbering 3 1:2 1/3 3/3
+rc25_numbering 3 1:3 1/3 1/3 3/3
+rc25_numbering 2 1:2 1/3 2/2
+rc25_numbering 1 1:0 0/0
+
+# The identical 1/1 result is valid for one planned probe and invalid when
+# a second probe was never reached. Exercise §9 with both kinds of call.
+rc25_verify_case() {
+  local label="$1" counters="$2" message="$3"
+  cat > "$TMP/short-verify.sh" <<'RC25'
+probe() { echo "  ok   $1 (exit 0)"; }
+probe_says() { probe "$1"; }
+RC25
+  printf 'probe "%s first"\nexit 0\n' "$4" >> "$TMP/short-verify.sh"
+  if [ "$5" = two ]; then
+    echo 'probe_says "2/2 second"' >> "$TMP/short-verify.sh"
+  fi
+  if ( PASS=0 FAIL=0
+       VERIFY="$TMP/short-verify.sh" rc9_arm specimen C
+       [ "$PASS $FAIL" = "$counters" ] ) > "$TMP/short-verify.log" 2>&1 &&
+     grep -qF "$message" "$TMP/short-verify.log"; then
+    ok "§9 $label"
+  else
+    bad "§9 $label: $(cat "$TMP/short-verify.log")"
+  fi
+}
+rc25_verify_case "accepts a complete one-probe plan" "1 0" "passes under specimen" 1/1 one
+rc25_verify_case "rejects 1/1 with a second probe still planned" "0 1" "numbered passes: 1" 1/1 two
+rc25_verify_case "rejects an early exit after 1/2" "0 1" "numbered passes: 1" 1/2 two
+
+# Run the real bookkeeping in a subshell so the fixtures cannot change this
+# arm's counters, result file or API settings.
+rc25_empty_arm() (
+  # shellcheck disable=SC2034  # rc_arm_stop reads the stage switches
+  RC_ARM="$1" HERMETIC="$2" LIVE="$3" RC_RUN="$TMP/empty-arm"
+  mkdir -p "$RC_RUN"
+  rc_arm_start
+  :
+  rc_arm_stop 2>/dev/null
+  read -r rc_p rc_f rc_b _ < "$RC_RUN/$RC_ARM.result"
+  [ "$rc_p $rc_f $rc_b" = "0 $4 0" ]
+)
+if rc25_empty_arm sample 1 0 1 && rc25_empty_arm api 1 0 0 && rc25_empty_arm live 1 0 0 &&
+   rc25_empty_arm api 0 0 1 && rc25_empty_arm live 0 1 1; then
+  ok "only disabled API and live arms may run zero checks"
+else
+  bad "empty arm accounting disagrees with the API or live switch"
+fi

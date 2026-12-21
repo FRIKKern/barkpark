@@ -2785,9 +2785,14 @@ else
 fi
 
 DR="$TMPROOT/dispatchrepo"
-mkdir -p "$DR/api/lib" "$DR/docs" "$DR/internal/taskboard" "$DR/scripts" || exit 1
+mkdir -p "$DR/api/lib" "$DR/api/test" "$DR/docs" "$DR/internal/taskboard" "$DR/scripts" || exit 1
 cp "$SCRIPT" "$REAL_ROOT/scripts/elixir-path-escape-check.test.sh" "$DR/scripts/" || exit 1
 : >"$DR/api/lib/a.ex" || exit 1
+: >"$DR/api/test/a_test.exs" || exit 1
+printf '# @impacted-by lib/a.ex\n' >"$DR/api/test/http_test.exs" || exit 1
+: >"$DR/api/lib/b.ex" || exit 1
+: >"$DR/api/test/b_test.exs" || exit 1
+printf '# @impacted-by lib/b.ex\n' >"$DR/api/test/reader_test.exs" || exit 1
 # NON-EMPTY on purpose: the rename cases below need git's rename detection to
 # actually fire, and an empty blob is not a rename source worth the name.
 printf 'moved-a\nmoved-b\nmoved-c\n' >"$DR/api/lib/moved.ex" || exit 1
@@ -2934,6 +2939,16 @@ git -C "$DR" add -A >/dev/null 2>&1 || exit 1
 git -C "$DR" -c user.email=t@t -c user.name=t commit -qm workflow-plus-test >/dev/null 2>&1 || exit 1
 scope_run "a workflow plus an api/test file stays mode direct, routed tests added" \
   "$BASE_SHA" direct "test/barkpark/coupled_artifacts_test.exs test/barkpark/own_test.exs test/barkpark/pds_door_census_test.exs" || exit 1
+
+git -C "$DR" checkout -q apichange || exit 1
+scope_run "a lib edit selects both its mirror and its marked HTTP test" \
+  "$BASE_SHA" direct "test/a_test.exs test/http_test.exs" || exit 1
+
+printf 'x\n' >"$DR/api/lib/b.ex" || exit 1
+git -C "$DR" add api/lib/b.ex || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm second-lib || exit 1
+scope_run "two lib edits select both mirrors and both marked tests" \
+  "$BASE_SHA" direct "test/a_test.exs test/b_test.exs test/http_test.exs test/reader_test.exs" || exit 1
 
 # ── THE FIVE FALSE-GREEN CLASSES the plain `--name-only` producer let through ─
 # Every probe above this line is ASCII and rename-free, which is exactly why the

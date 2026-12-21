@@ -540,6 +540,37 @@ defmodule Barkpark.Content.FieldRefResolverTest do
              resolve(scope, ref("book", "/details/year", "node", "book"))
   end
 
+  test "a hidden Paper heading equal to the slug is still unavailable", %{scope: scope} do
+    blocks = %{"name" => "blocks", "type" => "array", "private" => true}
+    schema!(scope, %{name: "paper", fields: [blocks]})
+    heading = %{"id" => "h", "type" => "heading", "level" => 1, "text" => "article"}
+    source!(scope, "article", %{"blocks" => [heading]}, %{type: "paper", title: "article"})
+
+    assert {:error, {:unavailable_field, "article", "/title"}} =
+             resolve(scope, ref("article", "/title", "label", "paper"))
+
+    source!(scope, "note", %{"title" => "Authored title"}, %{type: "paper"})
+
+    assert {:ok, %{values: %{"label" => "Authored title"}}} =
+             resolve(scope, ref("note", "/title", "label", "paper"))
+  end
+
+  test "a public pointer cannot read a title copied from private Paper blocks", %{scope: scope} do
+    blocks = %{"name" => "blocks", "type" => "array", "private" => true}
+    schema!(scope, %{name: "paper", fields: [blocks]})
+    heading = %{"id" => "h", "type" => "heading", "level" => 1, "text" => "Hidden heading"}
+    content = %{"blocks" => [heading], "description" => "Open"}
+    source!(scope, "article", content, %{type: "paper", title: "Hidden heading"})
+
+    for path <- ["/title", ""] do
+      assert {:error, {:unavailable_field, "article", ^path}} =
+               resolve(scope, ref("article", path, "label", "paper"))
+    end
+
+    assert {:ok, %{values: %{"label" => "Open"}}} =
+             resolve(scope, ref("article", "/description", "label", "paper"))
+  end
+
   test "a projected title cannot disclose a private or hidden preview source", %{scope: scope} do
     for {type, restriction, title} <- [
           {"author", %{"visibility" => "private"}, "name"},

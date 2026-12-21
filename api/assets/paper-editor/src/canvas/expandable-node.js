@@ -1,3 +1,4 @@
+import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 // expandable-node.js — the `expandable` block (a native toggle) as a canvas CONTAINER.
 //
 // `{ id, type:"expandable", summary?, open?, blocks:[child, …] }` — the reader renders
@@ -137,6 +138,7 @@ export const Expandable = Node.create({
       };
 
       const paint = (n) => {
+        n = draftNode(editor, n);
         const summary = n.attrs && n.attrs.summary;
         const shown = summary != null && summary !== "" ? summary : "";
         if (summaryEl.value !== shown) {
@@ -148,37 +150,10 @@ export const Expandable = Node.create({
         summaryEl.classList.toggle("bp-expandable__summary--empty", shown === "" && !focused);
       };
 
-      // The summary is committed to node.attrs on blur, Enter and bp-flush-node — never
-      // while it has focus. A contentEditable island's DOM selection lives inside the
-      // editor's DOM, so a transaction dispatched mid-typing (a debounced write, as the
-      // figure caption does from an <input>) lets ProseMirror restore ITS selection and
-      // pull the caret into the body; the blur repaint would then drop the typed text.
-      let dirty = false;
-      const commitWrite = () => {
-        if (typeof getPos !== "function") return;
-        const pos = getPos();
-        if (pos == null) return;
-        const cur = editor.state.doc.nodeAt(pos);
-        if (!cur || cur.type.name !== BP_EXPANDABLE_NODE_NAME) return;
-        const raw = summaryEl.value || "";
-        const next = raw === "" ? null : raw;
-        dirty = false;
-        if ((cur.attrs.summary || null) === next) return;
-        editor
-          .chain()
-          .command(({ tr }) => {
-            tr.setNodeMarkup(pos, undefined, { ...cur.attrs, summary: next });
-            return true;
-          })
-          .run();
-      };
       const onInput = () => {
-        if (syncing || !editor.isEditable) return;
-        dirty = true;
+        if (!syncing) captureAttrs(editor, getPos, { summary: summaryEl.value || null });
       };
-      const flushWrite = () => {
-        if (dirty) commitWrite();
-      };
+      const flushWrite = () => projectInput(editor);
       const onFocus = () => { focused = true; paint(currentNode()); };
       const onBlur = () => {
         focused = false;

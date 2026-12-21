@@ -84,11 +84,17 @@ defmodule BarkparkWeb.BulldocsBpmlReaderViewTest do
     {resp.resp_body, rev}
   end
 
-  defp sync(slug, bpml, rev) do
+  defp sync(slug, bpml, rev, original \\ nil) do
+    view = original && Barkpark.Content.Papers.BpmlView.hash(original)
+
     scoped_conn()
     |> put_req_header("authorization", "Bearer #{@token}")
     |> put_req_header("content-type", "application/json")
-    |> post("/v1/plugins/bulldocs/papers/#{slug}/sync", %{"bpml" => bpml, "baseRev" => rev})
+    |> post("/v1/plugins/bulldocs/papers/#{slug}/sync", %{
+      "bpml" => bpml,
+      "baseRev" => rev,
+      "bpmlView" => view
+    })
   end
 
   # The answer is the pull at the rev it answers, byte for byte.
@@ -135,7 +141,9 @@ defmodule BarkparkWeb.BulldocsBpmlReaderViewTest do
       refute bpml =~ @hidden
       refute bpml =~ @second
 
-      answer = sync(slug, String.replace(bpml, "Visible.", "Edited."), rev) |> json_response(200)
+      answer =
+        sync(slug, String.replace(bpml, "Visible.", "Edited."), rev, bpml) |> json_response(200)
+
       assert answer["ok"] == true
       answer_is_the_pull!(slug, answer)
 
@@ -181,7 +189,7 @@ defmodule BarkparkWeb.BulldocsBpmlReaderViewTest do
       {bpml, rev} = pull!(slug)
 
       emptied = String.replace(bpml, ~r/\s*<p id="p">Visible\.<\/p>/, "")
-      resp = sync(slug, emptied, rev)
+      resp = sync(slug, emptied, rev, bpml)
       assert json_response(resp, 422)["error"]["code"] == "semantic_empty"
       assert row(slug) == before
     end
@@ -194,7 +202,9 @@ defmodule BarkparkWeb.BulldocsBpmlReaderViewTest do
     {bpml, rev} = pull!(slug)
     refute bpml =~ row(slug)["description"]
 
-    answer = sync(slug, String.replace(bpml, "Visible.", "Edited."), rev) |> json_response(200)
+    answer =
+      sync(slug, String.replace(bpml, "Visible.", "Edited."), rev, bpml) |> json_response(200)
+
     answer_is_the_pull!(slug, answer)
   end
 

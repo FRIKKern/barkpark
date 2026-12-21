@@ -566,6 +566,7 @@ defmodule BarkparkWeb.Router do
     # instead of degrading to anonymous and landing on ResolveWorkspace's
     # misleading not_a_member 403. A valid session still recovers it, unchanged.
     plug(BarkparkWeb.Plugs.OptionalSessionToken, strict_on_presented: true)
+    plug(BarkparkWeb.Plugs.RequireAgilityIdentity)
     plug(BarkparkWeb.Plugs.RequireShareEditToken, surface: :docs)
     plug(BarkparkWeb.Plugs.ResolveWorkspace)
     plug(BarkparkWeb.Plugs.ResolveProject)
@@ -4010,6 +4011,9 @@ defmodule BarkparkWeb.Router do
     post("/v1/data/schedules/:dataset/:schedule_id/pause", ScheduleController, :pause)
     post("/v1/data/schedules/:dataset/:schedule_id/resume", ScheduleController, :resume)
   end
+
+  import BarkparkWeb.Router.DocumentSaves
+  document_save_routes()
 
   import BarkparkWeb.Router.Proposals
   proposal_routes()

@@ -98,11 +98,16 @@ defmodule BarkparkWeb.BulldocsPaperRevAnchorTest do
       pulled = pull(conn, slug)
       assert [anchor] = get_resp_header(pulled, "x-paper-rev")
 
+      [view] = get_resp_header(pulled, "x-bpml-view")
       edited = String.replace(response(pulled, 200), "unchanged", "moved on")
 
       pushed =
         authed(scoped_conn())
-        |> post("#{@ingest_path}/#{slug}/sync", %{"bpml" => edited, "baseRev" => anchor})
+        |> post("#{@ingest_path}/#{slug}/sync", %{
+          "bpml" => edited,
+          "baseRev" => anchor,
+          "bpmlView" => view
+        })
 
       body = json_response(pushed, 200)
       assert body["ok"] == true

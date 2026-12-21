@@ -97,6 +97,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
       values; `current_revision_id` and `released_revision_id` are mapped
       through the revision id map (inserted as NULL, then set once the
       revisions exist, because the two tables reference each other).
+      The COPY names the carried columns explicitly so `paper_title_attestation`
+      defaults to NULL for both old and new bundles.
     * `revisions` — `id` fresh (id map); `document_id` mapped through the
       document id map; tenancy columns as above.
     * `content_edges`, `task_edges` — `id` fresh (id map); `from_id` and
@@ -141,7 +143,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
   (`LocalOnly.columns/1`; `column_mismatch` otherwise), which is what makes a
   column-list-free COPY land each value in its own column. `mutation_events`,
   which has such a column (`xact_id`, taken from its default), is copied with
-  a literal column list, checked against this database's catalog first.
+  a fixed column list, checked against this database's catalog first. A bundle
+  from before `paper_content_title` may omit that last field. It imports as NULL.
 
   ## Tenancy rests on what Postgres wrote, not on the parse (#36451 R3)
 
@@ -213,6 +216,16 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
                 mutation_events schema_definitions authoring_exemptions)
 
   @tenancy_tables ~w(documents revisions mutation_events schema_definitions)
+
+  # Keep the pre-attestation layout. Never take the COPY list from the bundle.
+  @document_columns ~w(id doc_id type dataset title status content inserted_at updated_at rev
+                       workspace_id project_id dataset_id owner_id current_revision_id
+                       released_revision_id scope_source public_search_vector search_title
+                       search_author search_title_fold search_names_fold search_names_tsv
+                       plugin_managed field_revs)
+  @document_copy """
+  COPY documents (#{Enum.join(@document_columns, ", ")}) FROM STDIN
+  """
 
   # Tables that name the dataset but hold the SOURCE's credentials, grants or
   # access trail. They are never carried into another tenant: a source token,
@@ -527,14 +540,22 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
 
   # ── Column layout: the rewrite addresses columns by the manifest's order ─────
 
-  # Every rewritten member is written back with a column-list-free `COPY <table>
-  # FROM STDIN`, which takes the table's non-generated columns in ordinal order.
-  # That is only the manifest's order when the bundle came from this schema, so
-  # a bundle from another schema version is refused rather than mis-assigned.
+  # Build both COPY statements at compile time. Only the exact previous layout
+  # can omit the title, leaving Postgres to supply NULL. Neither carries xact_id.
+  @legacy_event_columns ~w(id dataset type doc_id mutation rev previous_rev document inserted_at
+                           workspace_id project_id dataset_id source plugin_managed owner_id
+                           owner_recorded)
+  @event_columns @legacy_event_columns ++ ["paper_content_title"]
+  @legacy_event_copy "COPY mutation_events (#{Enum.join(@legacy_event_columns, ", ")}) FROM STDIN"
+  @event_copy "COPY mutation_events (#{Enum.join(@event_columns, ", ")}) FROM STDIN"
+
   defp assert_live_columns!(%{table: table, cols: cols}) do
     live = carried_columns(table)
+    if table == "mutation_events", do: assert_event_columns!(live)
 
-    if cols != live do
+    legacy? = table == "mutation_events" and cols == @legacy_event_columns
+
+    if cols != live and not legacy? do
       refuse!(
         "column_mismatch",
         table,
@@ -545,18 +566,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
     end
   end
 
-  # The `mutation_events` columns `copy_in/1` writes, in its literal's order.
-  @event_columns ~w(id dataset type doc_id mutation rev previous_rev document inserted_at
-                    workspace_id project_id dataset_id source plugin_managed owner_id
-                    owner_recorded)
-
   # This database's non-generated columns of `table` that a bundle carries.
   defp carried_columns(table),
     do: Catalog.non_generated_columns(Repo, table) -- LocalOnly.columns(table)
 
-  defp assert_event_columns! do
-    live = carried_columns("mutation_events")
-
+  defp assert_event_columns!(live) do
     if live != @event_columns do
       refuse!(
         "column_mismatch",
@@ -1055,7 +1069,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
     |> Stream.zip(ids)
     |> Stream.map(fn {f, new_id} -> f |> put(id, new_id) |> retenant(member, ctx.dest) end)
     |> Stream.map(&scan!(member.table, line(&1), ctx.source_ids))
-    |> Enum.into(copy_in("mutation_events"))
+    |> Enum.into(copy_events(member.cols))
 
     {Map.put(counts, "mutation_events", carried), ids}
   end
@@ -1197,27 +1211,29 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
     )
   end
 
+  defp copy_events(@legacy_event_columns), do: SQL.stream(Repo, @legacy_event_copy, [])
+  defp copy_events(@event_columns), do: SQL.stream(Repo, @event_copy, [])
+
   # Every statement is a literal, one per table the remap writes or stages; the
   # table is chosen by clause match on that closed set, never interpolated.
-  defp copy_in("documents"), do: SQL.stream(Repo, "COPY documents FROM STDIN", [])
+  defp copy_in("documents") do
+    live = carried_columns("documents")
+
+    if live != @document_columns do
+      refuse!(
+        "column_mismatch",
+        "documents",
+        "this database's documents columns differ from the ones the remap writes",
+        %{remap: @document_columns, live: live}
+      )
+    end
+
+    SQL.stream(Repo, @document_copy, [])
+  end
+
   defp copy_in("revisions"), do: SQL.stream(Repo, "COPY revisions FROM STDIN", [])
   defp copy_in("content_edges"), do: SQL.stream(Repo, "COPY content_edges FROM STDIN", [])
   defp copy_in("task_edges"), do: SQL.stream(Repo, "COPY task_edges FROM STDIN", [])
-  # `xact_id` is never carried (`LocalOnly`): each row takes the column default,
-  # this import's transaction id. So the COPY names its columns, as a literal
-  # like every statement here; `assert_event_columns!/0` refuses the import
-  # when this database's columns have moved on from the literal.
-  defp copy_in("mutation_events") do
-    assert_event_columns!()
-
-    SQL.stream(
-      Repo,
-      "COPY mutation_events (id, dataset, type, doc_id, mutation, rev, previous_rev, " <>
-        "document, inserted_at, workspace_id, project_id, dataset_id, source, " <>
-        "plugin_managed, owner_id, owner_recorded) FROM STDIN",
-      []
-    )
-  end
 
   defp copy_in("schema_definitions"),
     do: SQL.stream(Repo, "COPY schema_definitions FROM STDIN", [])

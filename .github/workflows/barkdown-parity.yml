@@ -171,7 +171,14 @@ jobs:
           PARITY_ROWS: ${{ github.event.inputs.rows }}
           BARKDOWN_PROVIDER: api
           ELECTRON_DISABLE_SANDBOX: '1'
-        run: xvfb-run -a --server-args="-screen 0 1600x1000x24" node tests/parity.mjs
+        run: |
+          # The legacy fixture uses viaCli. Pair its pull and batch receipts
+          # only here, leaving the production CLI and Barkdown checkout intact.
+          BARKDOWN_REAL_BP="$(command -v bp)"
+          export BARKDOWN_REAL_BP
+          install -Dm755 "$GITHUB_WORKSPACE/barkpark/scripts/barkdown-parity-bp.py" "$RUNNER_TEMP/parity-bin/bp"
+          export PATH="$RUNNER_TEMP/parity-bin:$PATH"
+          xvfb-run -a --server-args="-screen 0 1600x1000x24" node tests/parity.mjs
       - name: Phoenix log
         if: always()
         run: tail -n 200 /tmp/barkpark-phx.log || true

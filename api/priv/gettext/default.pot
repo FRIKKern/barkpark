@@ -10014,6 +10014,11 @@ msgstr ""
 msgid "Use latest"
 msgstr ""
 
+#: lib/barkpark_web/studio_locale.ex:560
+#, elixir-autogen, elixir-format
+msgid "Use latest discards edits to %{ids} through this click."
+msgstr ""
+
 #: lib/barkpark_web/studio_locale.ex:556
 #, elixir-autogen, elixir-format
 msgid "Value must be at least %{min}."
@@ -10677,6 +10682,18 @@ msgstr ""
 msgid "Edit failed"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/studio_live/shared/paper/locked_fields.ex:52
+#, elixir-autogen, elixir-format
+msgid "This field is locked: %{fields}."
+msgid_plural "These fields are locked: %{fields}."
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/paper/locked_fields.ex:49
+#, elixir-autogen, elixir-format
+msgid "This edit changes a locked field."
+msgstr ""
+
 #: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:234
 #, elixir-autogen, elixir-format
 msgid "Failed to create"
@@ -10877,6 +10894,11 @@ msgstr ""
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1374
 #, elixir-autogen, elixir-format
 msgid "The paper changed while you were editing — that metadata change was not saved; try again."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1323
+#, elixir-autogen, elixir-format
+msgid "The paper changed. Reload it before editing this field."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:525

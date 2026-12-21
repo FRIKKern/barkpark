@@ -173,11 +173,17 @@ LIST_RENAMES = {
 # Paths a later PR added to a list on purpose, each with its reason. They are
 # not in the pre-fold filter, so they are named here rather than tolerated.
 POST_FOLD_PATHS = {
-    # TestOpenAPIDeclaresIdempotencyCommittedResponseHeader reads it
-    # (task-4f5bd0d01b878d81); go-path-escape-check.sh requires the glob.
-    # internal/pdrender/conformance_test.go runs every renderer against both
-    # golden packs there (task-aa00231e546c888a).
-    "go": {"docs/openapi.json", "api/priv/portable_doc_app_packs/**"},
+    "go": {
+        # TestOpenAPIDeclaresIdempotencyCommittedResponseHeader reads it
+        # (task-4f5bd0d01b878d81); go-path-escape-check.sh requires the glob.
+        "docs/openapi.json",
+        # internal/pdrender/conformance_test.go runs every renderer against both
+        # golden packs there (task-aa00231e546c888a).
+        "api/priv/portable_doc_app_packs/**",
+        # internal/cli TestSaveContract reads this fixture directly, so a
+        # fixture-only change must run Go (task-89cf243a89fc0256).
+        "api/test/fixtures/save_contract.json",
+    },
 }
 LIST_SRC = {"go": "go-tests.yml", "doc": "doc-gates.yml", "deploy": "deploy-harnesses.yml",
             "pipefail": "pipefail-sigpipe-scan.yml"}

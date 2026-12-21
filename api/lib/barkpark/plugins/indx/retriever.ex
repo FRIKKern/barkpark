@@ -18,7 +18,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   `{[%Barkpark.Content.Document{}, ...], total, meta}`. This retriever returns
   the SAME shape: a list of `%Document{}` structs (hydrated from Postgres via
   `Barkpark.Content.get_document/4`, tenant-scoped), an integer total, and a
-  `meta` map — which on this path is ALWAYS `%{}`. The engine's `facets` and
+  `meta` map — empty for native hits. The engine's `facets` and
   `truncationIndex` are deliberately dropped; see "Why this retriever returns
   no `facets` and no `truncation`" below for the ruling.
 
@@ -27,7 +27,8 @@ defmodule Barkpark.Plugins.Indx.Retriever do
     1. Parse the query terms out of `parsed` and join them into a CloudQuery
        text string.
     2. `Client.search_full/3` against this tenant's live dataset — from
-       `Indexer.current_dataset/1`, addressed by the tenant-partitioned
+       `Indexer.live_index/1`, after verifying Paper titles against Postgres,
+       addressed by the tenant-partitioned
        `Indexer.index_key/2`, NOT by the bare dataset string → a WIDE pool
        of `documentKey` records
        (score-ordered by the engine — `@candidate_pool`, the whole matched
@@ -53,6 +54,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
 
   alias Barkpark.Content
   alias Barkpark.Plugins.Indx.{Client, Indexer, Monitor}
+  alias Barkpark.Search.{DocumentsRetriever, PaperTitles}
 
   @doc "The `reindex` route's rebuild: one debounced `IndexerWorker` job per scope."
   @impl Barkpark.Search.Retriever
@@ -60,22 +62,19 @@ defmodule Barkpark.Plugins.Indx.Retriever do
 
   @impl Barkpark.Search.Retriever
   def ready?(scope, opts) do
-    scope
-    |> Indexer.index_key(opts)
-    |> Indexer.current_dataset()
-    |> is_binary()
+    {dataset, titles} = scope |> Indexer.index_key(opts) |> Indexer.live_index()
+    is_binary(dataset) and PaperTitles.shared?(scope, opts, titles)
   end
 
   @impl Barkpark.Search.Retriever
   @spec search(String.t(), map(), map(), keyword()) :: {[struct()], non_neg_integer(), map()}
-  def search(scope, parsed, _config, opts) when is_binary(scope) do
-    text = query_text(parsed)
+  def search(scope, parsed, config, opts) when is_binary(scope) do
     # The live dataset is addressed by the TENANT-PARTITIONED index key, not by
     # the raw dataset string: co-tenants share the string `production`, so
     # reading the pointer by scope alone handed workspace B whatever index
     # workspace A last swapped in (`Indexer` moduledoc, "Index identity").
     index_key = Indexer.index_key(scope, opts)
-    dataset = Indexer.current_dataset(index_key)
+    {dataset, titles} = Indexer.live_index(index_key)
 
     # An empty `text` is NOT short-circuited: Indx's empty-query mode is the
     # browse listing (the finder's landing), which still returns records. Only a
@@ -84,8 +83,12 @@ defmodule Barkpark.Plugins.Indx.Retriever do
       is_nil(dataset) ->
         {[], 0, %{}}
 
+      # Direct callers can skip the registry's ready?/2 check.
+      not PaperTitles.shared?(scope, opts, titles) ->
+        postgres(scope, parsed, config, opts)
+
       true ->
-        do_search(scope, index_key, dataset, text, parsed, opts)
+        do_search(scope, index_key, {dataset, titles}, parsed, config, opts)
     end
   end
 
@@ -103,7 +106,8 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   # search different indexes, so one tenant's fallbacks and last error must
   # not pool with (or be readable as) another's. The key carries a digest,
   # never a tenant id (`Indexer.index_key/2`).
-  defp do_search(scope, index_key, dataset, text, parsed, opts) do
+  defp do_search(scope, index_key, {dataset, titles}, parsed, config, opts) do
+    text = query_text(parsed)
     client = Keyword.get(opts, :client, Client)
     display_limit = Keyword.get(opts, :limit, 50)
     pool = display_limit |> max(@candidate_pool) |> min(@candidate_pool)
@@ -116,7 +120,8 @@ defmodule Barkpark.Plugins.Indx.Retriever do
     with {:ok, %{records: records}} <-
            client.search_full(dataset, text, [max: pool] ++ client_opts),
          keys = Enum.map(records, &record_key/1) |> Enum.reject(&is_nil/1),
-         {:ok, indx_docs} <- hydrate(client, dataset, keys, client_opts) do
+         {:ok, indx_docs} <- hydrate(client, dataset, keys, client_opts),
+         true <- Enum.all?(indx_docs, &title_matches?(&1, titles)) do
       # Re-rank + exclude on the LIGHT embedded index records (title/slug/body
       # ride in each), THEN hydrate only the display slice from Postgres — so a
       # wide pool never costs 200 authoritative re-reads per keystroke.
@@ -137,6 +142,9 @@ defmodule Barkpark.Plugins.Indx.Retriever do
 
       {hits, total_for(ranked, scope, opts), %{}}
     else
+      false ->
+        postgres(scope, parsed, config, opts)
+
       {:error, err} ->
         # P4b Hardening A: turn silent fallback into a queryable signal.
         # Monitor counts the outcome + remembers the last error per scope;
@@ -145,6 +153,22 @@ defmodule Barkpark.Plugins.Indx.Retriever do
         Monitor.record_fallback(index_key, err, %{dataset: dataset})
         {[], 0, %{}}
     end
+  end
+
+  # A recovered pointer or an in-flight write can disagree with GetJson.
+  # Check the entire returned pool before exclusions, ranking and paging.
+  defp title_matches?(doc, titles) do
+    case id_type_pair(doc) do
+      {id, "paper"} -> is_map(titles) and titles[id] == PaperTitles.fingerprint(doc["title"])
+      _ -> true
+    end
+  end
+
+  defp postgres(scope, parsed, config, opts) do
+    {hits, total, meta} =
+      DocumentsRetriever.search(scope, parsed, config, Keyword.put(opts, :shared_index, true))
+
+    {hits, total, Map.put(meta, :postgres_fallback, true)}
   end
 
   # ---------------------------------------------------------------------------

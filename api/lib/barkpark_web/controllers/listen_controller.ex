@@ -1097,13 +1097,15 @@ defmodule BarkparkWeb.ListenController do
           if is_map(event.document) do
             snapshot = %{
               content: event.document,
+              doc_id: event.doc_id,
+              paper_content_title: Map.get(event, :paper_content_title),
               type: event.type,
               dataset: dataset,
               workspace_id: Map.get(event, :workspace_id) || Keyword.get(scope, :workspace_id),
               project_id: Map.get(event, :project_id) || Keyword.get(scope, :project_id)
             }
 
-            Envelope.redact_content(snapshot, fetch_schema(event.type, dataset, scope), ctx)
+            Envelope.redact_snapshot(snapshot, fetch_schema(event.type, dataset, scope), ctx)
           end
         end
     end

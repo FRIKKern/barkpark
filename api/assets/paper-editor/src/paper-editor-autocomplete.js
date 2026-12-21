@@ -274,6 +274,10 @@ export const paperEditorAutocompleteMethods = Object.freeze({
     this._wlRange = wikilinkReplaceRange(this._editor.state.selection.from, hit.query);
     this._wlAlias = alias || null;
 
+    // One search per title: while the menu stays open on the same [[ (or @) and the title
+    // is unchanged, typing the alias words after the | asks nothing again.
+    if (!this._wikilink.searchChanged(query ? hit.trigger + this._wlRange.from + ":" + query : null)) return true;
+
     // Async source with a STALE GUARD: each open/keystroke bumps _wlSeq; a
     // resolved batch is dropped unless it is still the latest request AND the
     // menu is still open — so an out-of-order or post-close response is ignored.

@@ -3,8 +3,9 @@ defmodule Barkpark.Content.Graph.Visibility do
 
   import Ecto.Query
   alias Barkpark.{Content, Repo}
-  alias Barkpark.Content.{CallerContext, DraftId, Envelope}
+  alias Barkpark.Content.{BoundBodyQuery, BoundValues, CallerContext, DraftId, Envelope}
   alias Barkpark.Content.Graph.PluginEdgeVisibility
+  alias Barkpark.Content.Papers.ReaderTitle
 
   # The composition root installs the plugin extractor collector so the
   # content graph can run the same pure extractors as the projector.
@@ -29,11 +30,75 @@ defmodule Barkpark.Content.Graph.Visibility do
     end
   end
 
-  def title(doc, opts) do
+  def titles(docs, opts, opts_for \\ nil) do
     if caller = caller(opts) do
-      redact_title(doc, source_schema(doc, opts), caller)
+      opts_for = opts_for || schema_prefetch_fun(docs, opts)
+
+      Content.Labels.reader_titles(docs, caller, fn doc ->
+        # A workspace catalog keeps just one schema per name. Reuse it only
+        # for its own project, even when another project shares the dataset slug.
+        case source_schema(doc, opts_for.(doc)) do
+          %{workspace_id: ws, project_id: project, dataset_id: dataset} = schema
+          when ws == doc.workspace_id and project == doc.project_id and dataset == doc.dataset_id ->
+            schema
+
+          _ ->
+            Content.Papers.reader_schema(doc, doc.type, doc.dataset)
+        end
+      end)
     else
-      doc.title
+      Map.new(docs, &{&1.id, &1.title})
+    end
+  end
+
+  # Reuse the public reader's schema and render each citing paper once.
+  # A graph can span datasets, so resolve bound targets per tenant.
+  def referencer_fields(docs, opts) do
+    public = opts[:published_only] == true
+    schemas = Keyword.get(opts, :card_schemas, %{})
+
+    caller =
+      if public, do: CallerContext.anonymous(), else: BoundBodyQuery.caller(opts[:caller_context])
+
+    papers =
+      docs
+      |> Map.values()
+      |> Enum.filter(&(&1.type == "paper" and not BoundBodyQuery.privileged?(caller)))
+      |> Enum.group_by(&{&1.workspace_id, &1.project_id, &1.dataset_id, &1.dataset})
+      |> Enum.flat_map(fn {_, [first | _] = rows} ->
+        schema =
+          Map.get_lazy(schemas, "paper", fn ->
+            Content.Papers.reader_schema(first, "paper", first.dataset)
+          end)
+
+        visible = BoundValues.visible_for_versions(rows, caller, :published)
+
+        for doc <- rows do
+          fields = Envelope.render(doc, schema, caller, :published, visible: visible)
+          {doc.id, {card_title(doc, fields), Map.take(fields, ["description", "event_type"])}}
+        end
+      end)
+      |> Map.new()
+
+    fn doc ->
+      {title, fields} = Map.get(papers, doc.id, {doc.title, nil})
+
+      cond do
+        not public -> {title, doc.content || %{}}
+        not Map.has_key?(schemas, doc.type) -> {title, %{}}
+        true -> {title, fields || Envelope.render(doc, schemas[doc.type], caller)}
+      end
+    end
+  end
+
+  # A hidden bound title prints the slug. A Paper without bindings prints the
+  # title its reader envelope shows (the save-rule title for a stale column),
+  # never one rebuilt from raw content, which can hold a private title.
+  defp card_title(doc, fields) do
+    cond do
+      ReaderTitle.readable?(doc, fields) -> doc.title
+      ReaderTitle.bindings?(doc.content) -> doc.doc_id
+      true -> fields["title"] || doc.doc_id
     end
   end
 

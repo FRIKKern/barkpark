@@ -264,7 +264,6 @@ function strip(root) {
     if (el.hasAttribute("data-bp-conformance-root")) {
       if (el.style.display === "none") el.style.removeProperty("display");
       if (el.getAttribute("style") === "") el.removeAttribute("style");
-      el.removeAttribute("loading");
       el.removeAttribute("aria-hidden");
     }
     if (semanticRoot) {

@@ -32,11 +32,11 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
-**Friday 18 December.** One merge touched BarkUI: Thursday’s news. [The full day](../../../docs/news/2026-12-18.md)
-- **News:** Thursday’s recap reached the BarkUI README. ([#37141](https://github.com/FRIKKern/barkpark/pull/37141))
+**Sunday 20 December.** One merge touched BarkUI: Saturday’s news. [The full day](../../../docs/news/2026-12-20.md)
+- **News:** Saturday’s recap reached the BarkUI README. ([#37284](https://github.com/FRIKKern/barkpark/pull/37284))
 
-**Thursday 17 December.** One merge touched BarkUI: Wednesday’s news. [The full day](../../../docs/news/2026-12-17.md)
-- **News:** Wednesday’s recap reached the BarkUI README. ([#37056](https://github.com/FRIKKern/barkpark/pull/37056))
+**Saturday 19 December.** One merge touched BarkUI: Friday’s news. [The full day](../../../docs/news/2026-12-19.md)
+- **News:** Friday’s recap reached the BarkUI README. ([#37206](https://github.com/FRIKKern/barkpark/pull/37206))
 <!-- news:end -->
 
 ## Where things stand
@@ -115,6 +115,24 @@ node ../../../design/emit.mjs --write   # rewrite the sheet after a skin changes
 ```
 
 Up to 40 parts, a new part is its folder and a changeset when it uses a registered behavior. What a part folder needs, what each light reads and how the check runs in CI: [docs/PARTS.md](docs/PARTS.md).
+
+## PortableDoc slash menu
+
+With BarkUI styles loaded and canvas contract 1.26.0 or later, opt in on one canvas.
+
+```js
+import { attachSlashMenu } from '@barkpark/barkui/editor/slash-menu.mjs'
+
+const detach = attachSlashMenu(document.querySelector('bp-paper-canvas'))
+// Call detach() when the host releases the canvas.
+```
+
+Type `/head`, press Down, then Enter for Heading 2. Escape keeps what you typed.
+The canvas supplies the allowed choices and applies the selected command.
+Other menus keep their current behaviour.
+
+With both packages installed, run `node assets/paper-editor-host-tests/__barkui_slash_menu.mjs`
+from `api/` to check the built editor, UI SDK and PortableDoc validator together.
 
 ## React
 

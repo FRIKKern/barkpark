@@ -1,6 +1,8 @@
 package minmacs
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"math"
 	"os"
@@ -68,17 +70,25 @@ func (w *Worktree) owner(f records) (Owner, error) {
 	return o, nil
 }
 
-func (w *Worktree) release(f records, o Owner) (ReleaseRecord, error) {
+func (w *Worktree) releaseRecord(f records) (ReleaseRecord, error) {
 	data, err := f.releases.read(f.json)
 	if err != nil {
 		return ReleaseRecord{}, err
 	}
 	var r ReleaseRecord
 	if decodeRecord(data, &r, "host", "treeId", "repoId", "head", "session", "generation", "expiresAt") != nil ||
-		!w.matches(r, o) {
+		!w.validRelease(r) {
 		return ReleaseRecord{}, ErrEvidence
 	}
 	return r, nil
+}
+
+func (w *Worktree) release(f records, o Owner) (ReleaseRecord, error) {
+	r, err := w.releaseRecord(f)
+	if err == nil && !r.matches(o) {
+		return ReleaseRecord{}, ErrEvidence
+	}
+	return r, err
 }
 
 func (f records) unlocked() error {
@@ -98,29 +108,35 @@ func (w *Worktree) expired(r ReleaseRecord) bool {
 }
 
 // available checks the reservation inside the same critical section used
-// to acquire it. A release without its matching owner fails closed.
-func (w *Worktree) available(f records, reopen uint64) (Owner, bool, error) {
+// to acquire it. Only acquisition can retire an interrupted reopen.
+func (w *Worktree) available(f records, reopen uint64) (Owner, *ReleaseRecord, error) {
 	if err := f.unlocked(); err != nil {
-		return Owner{}, false, err
+		return Owner{}, nil, err
 	}
 	old, err := w.owner(f)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return Owner{}, false, err
+		return Owner{}, nil, err
 	}
 	if reopen != 0 && reopen != old.Generation {
-		return Owner{}, false, ErrEvidence
+		return Owner{}, nil, ErrEvidence
 	}
-	r, err := w.release(f, old)
+	r, err := w.releaseRecord(f)
 	if errors.Is(err, os.ErrNotExist) {
-		return old, false, nil
+		return old, nil, nil
 	}
 	if err != nil {
-		return Owner{}, false, err
+		return Owner{}, nil, err
 	}
-	if reopen == 0 && !w.expired(r) {
-		return Owner{}, false, ErrReserved
+	// A crash after replacing the owner can leave the previous session's
+	// release. Even an explicit reopen must respect it until expiry.
+	interrupted := !r.matches(old)
+	if interrupted && (old.Generation == 0 || r.Generation != old.Generation-1) {
+		return Owner{}, nil, ErrEvidence
 	}
-	return old, true, nil
+	if (interrupted || reopen == 0) && !w.expired(r) {
+		return Owner{}, nil, ErrReserved
+	}
+	return old, &r, nil
 }
 
 // CheckReservation returns nil if the queue can attempt Acquire. Only
@@ -150,7 +166,7 @@ func (w *Worktree) Reopen(session Owner, generation uint64) (Owner, error) {
 
 func (w *Worktree) acquire(o Owner, reopen uint64) (Owner, error) {
 	err := w.withFiles(func(f records) error {
-		old, released, err := w.available(f, reopen)
+		old, release, err := w.available(f, reopen)
 		if err != nil {
 			return err
 		}
@@ -158,7 +174,15 @@ func (w *Worktree) acquire(o Owner, reopen uint64) (Owner, error) {
 		if !w.validOwner(o) {
 			return ErrEvidence
 		}
-		return f.publish(o, released)
+		// Retire the expired predecessor first so another crash cannot
+		// leave a release two generations behind the owner.
+		if release != nil && !release.matches(old) {
+			if err := f.releases.remove(f.json); err != nil {
+				return err
+			}
+			release = nil
+		}
+		return f.publish(o, release != nil)
 	})
 	if err != nil {
 		return Owner{}, err
@@ -166,16 +190,34 @@ func (w *Worktree) acquire(o Owner, reopen uint64) (Owner, error) {
 	return o, nil
 }
 
-// Publish the veto first. Roll back only our own lock on failure while
-// both directory locks still exclude other producers.
+// Keep the reservation until the replacement owner is durable. Both
+// directory locks exclude other producers while we publish or roll back.
 func (f records) publish(o Owner, released bool) error {
+	var owner, release json.RawMessage
+	if released {
+		var err error
+		if owner, err = f.owners.read(f.json); err != nil {
+			return err
+		}
+		if release, err = f.releases.read(f.json); err != nil {
+			return err
+		}
+	}
+
 	lock := sessionLock{o.PID, o.StartTime}
 	err := f.releases.write(f.lock, lock)
-	if err == nil && released {
-		err = f.releases.remove(f.json)
-	}
 	if err == nil {
 		err = f.owners.write(f.json, o)
+		if err == nil && released {
+			err = f.releases.remove(f.json)
+		}
+		if err != nil && released {
+			// Directory sync can fail after rename or unlink. Keep the
+			// veto if we cannot restore the previous pair.
+			if rollback := f.restore(owner, release); rollback != nil {
+				return errors.Join(err, rollback)
+			}
+		}
 	}
 	if err != nil {
 		// Even the lock write can fail after rename, during directory sync.
@@ -184,6 +226,22 @@ func (f records) publish(o Owner, released bool) error {
 		}
 	}
 	return err
+}
+
+func (f records) restore(owner, release json.RawMessage) error {
+	if _, err := f.releases.read(f.json); errors.Is(err, os.ErrNotExist) {
+		if err := f.releases.write(f.json, release); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	// A failed rename may have left an immutable owner in place.
+	current, err := f.owners.read(f.json)
+	if err != nil || bytes.Equal(current, owner) {
+		return err
+	}
+	return f.owners.write(f.json, owner)
 }
 
 func (f records) removeLock(want sessionLock) error {
@@ -226,7 +284,7 @@ func (w *Worktree) Release(r ReleaseRecord) error {
 		if err != nil {
 			return err
 		}
-		if !w.matches(r, o) {
+		if !w.validRelease(r) || !r.matches(o) {
 			return ErrEvidence
 		}
 		if w.expired(r) {

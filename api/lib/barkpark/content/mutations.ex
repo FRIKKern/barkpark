@@ -85,6 +85,7 @@ defmodule Barkpark.Content.Mutations do
     Writer
   }
 
+  alias Barkpark.Content.Papers.TitleIntent
   alias Barkpark.Content.Writer.CreateDestination
   alias Barkpark.Content.Mutations.{DeadlockRetry, FieldFence}
 
@@ -315,6 +316,7 @@ defmodule Barkpark.Content.Mutations do
           Repo.transaction(fn ->
             Barkpark.Content.BatchFault.before_write!()
 
+            :ok = Barkpark.Content.DocumentOpsLock.lock_batch!(mutations, dataset, opts)
             :ok = CreateDestination.lock_batch_destinations!(mutations, dataset, opts)
 
             :ok = serialize_unscoped_batch(opts)
@@ -962,11 +964,13 @@ defmodule Barkpark.Content.Mutations do
          :ok <-
            run_mutate_door_fences(:before_rev, type, existing, incoming, attrs, dataset, opts),
          :ok <- ensure_rev(existing, expected, id && DraftId.draft_id(id)),
+         :ok <- TitleIntent.check_confirmation(existing, incoming, expected),
          :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
          :ok <- ensure_claim_not_dropped(type, existing, incoming, opts),
          :ok <-
            run_mutate_door_fences(:after_claim, type, existing, incoming, attrs, dataset, opts),
          :ok <- ensure_read_only_unchanged(type, existing, incoming, id, dataset, opts),
+         opts = TitleIntent.capture(opts, type, attrs),
          attrs = TitleDerivation.follow_on_replace(attrs, type, dataset, id, existing, opts),
          {:ok, doc} <- Content.create_document(type, attrs, dataset, with_if_rev(opts, expected)) do
       {:ok, doc, "createOrReplace"}
@@ -1201,6 +1205,7 @@ defmodule Barkpark.Content.Mutations do
     with {:ok, existing} <- Content.get_document(id && DraftId.draft_id(id), type, dataset, opts),
          :ok <- ensure_rev(existing, if_rev(attrs)),
          incoming = incoming_content(attrs, type, dataset, opts),
+         :ok <- TitleIntent.check_confirmation(existing, incoming, if_rev(attrs)),
          :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
          :ok <- ensure_claim_not_dropped(type, existing, incoming, opts),
          :ok <-
@@ -1276,7 +1281,7 @@ defmodule Barkpark.Content.Mutations do
                type,
                attrs,
                dataset,
-               patch_write_opts(opts, fence_rev, existing)
+               TitleIntent.patch(patch_write_opts(opts, fence_rev, existing, type), type, patch)
              ),
            {:ok, doc} <- land_patch(existing, type, doc, dataset, opts),
            do: {:ok, doc, "update"}
@@ -1325,7 +1330,7 @@ defmodule Barkpark.Content.Mutations do
                type,
                attrs,
                dataset,
-               patch_write_opts(opts, fence_rev, existing)
+               TitleIntent.patch(patch_write_opts(opts, fence_rev, existing, type), type, patch)
              ),
            {:ok, doc} <- land_patch(existing, type, doc, dataset, opts),
            do: {:ok, doc, "update"}
@@ -2365,8 +2370,11 @@ defmodule Barkpark.Content.Mutations do
 
   # A patch whose base is the published row writes the first `drafts.<id>`: an
   # INSERT, announced as an `update` from the published rev (task-1bbff112e31873ff).
-  defp patch_write_opts(opts, fence_rev, %{doc_id: base_id} = base) do
-    opts = with_if_rev(opts, fence_rev)
+  # A patch that `land_patch/5` publishes is checked by the writer as the
+  # published row it becomes (`:lands_published`, the slug rule, #23893).
+  defp patch_write_opts(opts, fence_rev, %{doc_id: base_id} = base, type) do
+    lands? = published_first_patch?(base_id, type, opts)
+    opts = opts |> with_if_rev(fence_rev) |> Keyword.put(:lands_published, lands?)
 
     if DraftId.draft?(base_id),
       do: opts,

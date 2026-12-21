@@ -28,6 +28,16 @@ defmodule Barkpark.PortableDoc.Render.InlineTest do
     end
   end
 
+  test "inline wrappers keep a string child just like a one-element list" do
+    for type <- ~w(strong em strike underline highlight sub sup link wikilink) do
+      node = %{"type" => type, "children" => "a & b"}
+      assert %{"children" => ["a & b"]} = Inline.compose_inline(node, false)
+
+      assert Inline.compose_inline(node, false) ==
+               Inline.compose_inline(%{node | "children" => ["a & b"]}, false)
+    end
+  end
+
   describe "compose_inline/2 — text node" do
     test "returns the value string for a plain text node" do
       node = %{"type" => "text", "value" => "hello"}

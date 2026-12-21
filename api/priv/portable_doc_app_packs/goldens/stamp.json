@@ -47,10 +47,10 @@
     "limits/sheet-merges-sharing-an-origin.golden.json": "838480afc116173f3ca98ebcaac3642d1070c214a8aa245652458524a0c081b6",
     "locales/en.locale-golden.json": "501a762de22ab9d1badf4c50b165fdb4975d895e1e7fbc54cdb602a8c3d45b82",
     "locales/nb-NO.locale-golden.json": "46fb0bf33efdc75d292666f9ee55cfd452efbdd8f957a9f944e270aee6c499a0",
-    "pages/dark-en.html": "b7971876cdb8e3b0774b8ab20a311ad641ad71657bde5a4c47cad4b76fb854ba",
-    "pages/dark-nb-NO.html": "3b855f7e3f7353e3f09ee0b635da41239db9fde1e7524540348195b2d6342c8e",
-    "pages/light-en.html": "2420be0b1bc81e06c743adb480a08f024db31b85bebf7b544cc7a98a7afca49f",
-    "pages/light-nb-NO.html": "fd60ed51790d0cb7997828da18b915ba6b5b6c836dad46bad9e534b9df7a8644"
+    "pages/dark-en.html": "f92cfb25613107b38ecc99432d2dc7d701907173bcd8ae404ff0b6d98eb9ee24",
+    "pages/dark-nb-NO.html": "af82041396a84010de0cbc945a9d0422b2329411e66d3d783e672c0f677e276b",
+    "pages/light-en.html": "25d021a69d6d4550855bb3d7cc2a5a9e47f49acb6c3bbd4329947ea84927fbab",
+    "pages/light-nb-NO.html": "cb85da38b3f7dd998e52d7c7bea4223f4ca4532332eb02d80b6ffeb548eae2f2"
   },
   "gettext_sha256": "e4b36532b4890b0cbed2166c119cc105212a7f423a36de2bdc7544372a0cb6fe",
   "inputs": [
@@ -73,7 +73,7 @@
     "test/support/fixtures/nested-list-carriers.json",
     "test/support/fixtures/portable-doc-limits.json"
   ],
-  "inputs_sha256": "9b746bbac1ff747d19e77babfc9aac4a325739a0fb7bff81991931a43f6a0d09",
-  "render_version": "422f94794277da6525ec7be8a0cf76f1f41d0dafba59a87c0e9c2a9127423554",
+  "inputs_sha256": "c2b5fba7e2e0c794cfd7267c61d2a02f2e99d7820a4026c1aaeacc8af2f3c895",
+  "render_version": "dd255746d7b8fe293334711207a4df12f00dc3ea24623f02e0a3c15f2f0c29d5",
   "stylesheet_sha256": "c69495379132067d89088d86e9a94c56c6a3635b51cd931b50a98a813f2e48ff"
 }

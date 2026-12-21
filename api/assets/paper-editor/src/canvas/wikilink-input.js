@@ -135,9 +135,18 @@ export function wikilinkInput(host) {
             else tr.setMeta("addToHistory", false);
             for (const at of links) {
               const row = rows.get(keyOf(at.query));
-              const attrs = at.alias == null ? { target: row.title, docId: row.id } : { target: row.title, docId: row.id, alias: at.alias };
-              const marks = state.doc.nodeAt(at.from).marks.concat(state.schema.marks.wikilink.create(attrs));
-              tr.replaceWith(at.from, at.to, state.schema.text(at.alias ?? row.title, marks));
+              if (at.alias == null) {
+                const marks = state.doc.nodeAt(at.from).marks.concat(state.schema.marks.wikilink.create({ target: row.title, docId: row.id }));
+                tr.replaceWith(at.from, at.to, state.schema.text(row.title, marks));
+                continue;
+              }
+              // The words stay as they were pasted, each run with its own marks; only the
+              // `[[Title|` and `]]` around them go.
+              const words = at.from + 2 + at.query.length + 1;
+              const end = at.to - 2;
+              tr.delete(end, at.to);
+              tr.addMark(words, end, state.schema.marks.wikilink.create({ target: row.title, docId: row.id, alias: at.alias }));
+              tr.delete(at.from, words);
             }
             view.dispatch(tr);
           };

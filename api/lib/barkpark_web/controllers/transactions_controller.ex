@@ -209,6 +209,8 @@ defmodule BarkparkWeb.TransactionsController do
   # A revision knows neither its document's owner (so an `owner_only` field
   # drops for a non-admin, as on `/v1/data/revision`) nor its `_createdAt`.
   defp mutation(rev, id, schema, ctx) do
+    rev = Envelope.revision_source(rev, ctx)
+
     snapshot = %{
       doc_id: id,
       type: rev.type,

@@ -200,8 +200,7 @@ defmodule BarkparkWeb.BulldocsRenderTest do
       bodies = [
         {Jason.encode!(doc(golden_blocks())), 200},
         {Jason.encode!(%{"blocks" => [%{"type" => "nope"}]}), 422},
-        {Jason.encode!(%{"blocks" => [put_at(golden("field-select"), ["options", 0], true)]}),
-         422}
+        {Jason.encode!(doc([put_at(golden("field-select"), ["options", 0], true)])), 200}
       ]
 
       hold_node_meter_flush!()
@@ -293,54 +292,57 @@ defmodule BarkparkWeb.BulldocsRenderTest do
              ]
     end
 
-    test "each shape that validates but crashes the renderer gets 422 unrenderable, logged by type and path without content",
-         %{token: token} do
+    test "accepted nested values render without losing adjacent text", %{token: token} do
       shapes = [
-        {"field-select", ["options", 1], true, "BadMapError"},
-        {"chat-question", ["questions", 0, "question"], [nil, "SENTINEL-q"], "ArgumentError"},
-        {"composite", ["fields", 1, "name"], %{"type" => "SENTINEL-c"}, "Protocol.UndefinedError"}
+        {"field-select", ["options", 0], true, ">Live<"},
+        {"field-select", ["options", 1], 1, ">live<"},
+        {"paragraph", ["content", 5, "children"], "A & B", ">A &amp; B</a>"},
+        {"chat-question", ["questions", 0, "question"], [nil], ">Go<"},
+        {"chat-question", ["questions", 0, "options", 0], %{}, "Which renderer is canonical?"},
+        {"composite", ["fields", 1, "name"], %{"type" => "x"}, ">Field notes<"}
       ]
 
-      for {type, path, value, raised} <- shapes do
+      for {type, path, value, expected} <- shapes do
         block = put_at(golden(type), path, value)
-        assert Validate.validate(doc([block])) == :ok
+        resp = post_render(Jason.encode!(doc([block])), token)
+        assert resp.status == 200, "#{type}: #{resp.resp_body}"
+        assert Jason.decode!(resp.resp_body)["html"] =~ expected, type
+      end
+    end
+
+    test "a renderer exception gets 422 unrenderable and logs the type and path without content" do
+      body =
+        doc([golden("divider"), put_at(golden("paragraph"), ["content", 0, "value"], "SENTINEL")])
+
+      exceptions = [
+        %BadMapError{term: "SENTINEL"},
+        %ArgumentError{message: "SENTINEL"},
+        %Protocol.UndefinedError{protocol: String.Chars, value: %{"text" => "SENTINEL"}}
+      ]
+
+      for exception <- exceptions do
+        render = fn
+          %{"type" => "divider"}, _ -> "<hr>"
+          %{"type" => "paragraph"}, _ -> raise exception
+        end
 
         log =
           capture_log(fn ->
-            resp = post_render(Jason.encode!(doc([golden("divider"), block])), token)
-            assert resp.status == 422, "#{type}: #{resp.resp_body}"
+            resp = BulldocsIngestController.render_doc(scoped_conn(), body, render)
+            assert resp.status == 422
 
             assert error(resp)["violations"] == [
                      %{"code" => "unrenderable", "path" => "/blocks/1"}
                    ]
+
+            refute resp.resp_body =~ "SENTINEL"
           end)
 
-        assert log =~ "bulldocs render: /blocks/1 (#{type}) raised #{raised}"
+        assert log =~
+                 "bulldocs render: /blocks/1 (paragraph) raised #{inspect(exception.__struct__)}"
+
         refute log =~ "SENTINEL"
       end
-    end
-
-    test "that validates but the renderer cannot draw gets 422 unrenderable", %{token: token} do
-      ok = %{
-        "id" => "p",
-        "type" => "paragraph",
-        "content" => [%{"type" => "text", "value" => "x"}]
-      }
-
-      bad = %{
-        "id" => "f",
-        "type" => "field-select",
-        "label" => "Status",
-        "options" => [1],
-        "value" => "live"
-      }
-
-      assert Validate.validate(doc([ok, bad])) == :ok
-
-      resp = post_render(Jason.encode!(doc([ok, bad])), token)
-
-      assert resp.status == 422
-      assert error(resp)["violations"] == [%{"code" => "unrenderable", "path" => "/blocks/1"}]
     end
 
     test "a field of every JSON type in every golden never gets a 500" do
