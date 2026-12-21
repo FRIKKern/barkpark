@@ -920,12 +920,7 @@ defmodule Barkpark.Content.Writer do
               attrs =
                 attrs
                 |> scaffold_or_initial_values(type, dataset, opts)
-                # Doctrine (pdd-t16): a paper born through the RAW mutate/Writer
-                # path gets the same birth guarantee as upsert_paper — the
-                # forced template on an explicit empty block list, doc.title
-                # derived from the title block, and the article style stamp.
-                # Additive: non-papers and block-less/legacy shapes untouched.
-                |> maybe_apply_paper_template(type)
+                |> maybe_apply_paper_template(type, opts[:restore])
 
               # Encrypt AFTER scaffold/projection so the final projected field
               # values (the ciphertext-at-rest source of truth) are encrypted.
@@ -1155,10 +1150,16 @@ defmodule Barkpark.Content.Writer do
   # as Expectation-bearing here — a derived-default layout alone does not flip
   # an existing v1 type onto the block path (it would silently drop
   # initial_values keys that are not declared fields).
+
+  # An import restores a saved empty body. Seeding it would copy the title
+  # column into a locked heading and render it as authored content.
+  defp maybe_apply_paper_template(%{"content" => %{"blocks" => []}} = attrs, "paper", true),
+    do: attrs
+
   # pdd-t16 — the Writer half of the paper birth guarantee. Mirrors the
   # upsert_paper chokepoint (block_ops.ex): seed on explicit [], derive title,
   # stamp article. Blocks live under content["blocks"] on this path.
-  defp maybe_apply_paper_template(attrs, "paper") do
+  defp maybe_apply_paper_template(attrs, "paper", _restore) do
     alias Barkpark.Content.Papers.Template
 
     content = Map.get(attrs, "content") || %{}
@@ -1193,7 +1194,7 @@ defmodule Barkpark.Content.Writer do
     end
   end
 
-  defp maybe_apply_paper_template(attrs, _type), do: attrs
+  defp maybe_apply_paper_template(attrs, _type, _restore), do: attrs
 
   # The schema a CREATE fills defaults and layout from. A scoped write (attrs
   # already stamped by `WriteScope.put_scope_attrs`) resolves the type in its
