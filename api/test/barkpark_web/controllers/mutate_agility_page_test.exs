@@ -277,21 +277,41 @@ defmodule BarkparkWeb.MutateAgilityPageTest do
     reject(ctx, %{"sections" => [], "fields" => [@field, @field], "values" => %{}})
   end
 
+  for verb <- ~w(create createOrReplace),
+      {path, changes} <- [
+        {"fields[1]", %{"fields" => [@field, @field], "sections" => []}},
+        {"sections[0].blocks[0].binding",
+         %{"fields" => [], "sections" => [%{"blocks" => [%{"binding" => @binding}]}]}}
+      ] do
+    test "#{verb} rejects invalid #{path} over a published page with no draft", ctx do
+      mutate(ctx, [page_patch(ctx.before.rev, bound())]) |> json_response(200)
+      {:ok, _} = Content.publish_document("home", "page", @dataset, ctx.scope)
+      {:ok, published} = Content.get_document("home", "page", @dataset, ctx.scope)
+      assert {:error, :not_found} = Content.get_document(@draft, "page", @dataset, ctx.scope)
+
+      page = Map.merge(unquote(Macro.escape(changes)), %{"_type" => "page", "_id" => @draft})
+      resp = mutate(ctx, [%{unquote(verb) => page}])
+
+      assert %{"code" => "validation_failed", "details" => %{unquote(path) => [_ | _]}} =
+               json_response(resp, 422)["error"]
+
+      assert {:ok, ^published} = Content.get_document("home", "page", @dataset, ctx.scope)
+      assert {:error, :not_found} = Content.get_document(@draft, "page", @dataset, ctx.scope)
+    end
+  end
+
   test "rejects non-object values atomically", ctx do
     reject(ctx, %{bound() | "values" => []})
   end
 
   test "a binding can omit its mode and refer to an external field when fields is absent", ctx do
-    page = %{"_type" => "page", "_id" => "drafts.external", "sections" => sections(["intro"])}
-
-    page =
-      update_in(
-        page,
-        ["sections", Access.at(0), "blocks", Access.at(0), "binding"],
-        &Map.delete(&1, "mode")
-      )
+    sections = sections(["intro"], Map.delete(@binding, "mode"))
+    page = %{"_type" => "page", "_id" => "drafts.external", "sections" => sections}
 
     mutate(ctx, [%{"create" => page}]) |> json_response(200)
+    {:ok, doc} = Content.get_document("drafts.external", "page", @dataset, ctx.scope)
+    assert doc.content["sections"] == sections
+    refute Map.has_key?(doc.content, "fields")
   end
 
   test "ordinary pages can use fields and values for unrelated content", ctx do

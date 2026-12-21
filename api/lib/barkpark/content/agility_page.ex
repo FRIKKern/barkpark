@@ -33,7 +33,8 @@ defmodule Barkpark.Content.AgilityPage do
 
   def check(_, _, _, _), do: :ok
 
-  # A patch that clears the last section still has to leave valid fields and values.
+  # With no draft, Mutations supplies the published page through a lazy lookup.
+  defp stored_page?(base) when is_function(base, 0), do: stored_page?(base.())
   defp stored_page?(%{content: content}), do: page?(content)
   defp stored_page?(_), do: false
 
