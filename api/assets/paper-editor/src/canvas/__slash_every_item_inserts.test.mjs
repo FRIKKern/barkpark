@@ -12,8 +12,10 @@
 // nothing reds here too.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
+import { applyOps } from "./patch-fold.js";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
   pretendToBeVisual: true,
@@ -52,7 +54,9 @@ const BLOCKS = [
 // Preserve repeated IDs so the validator can detect accidental duplicates.
 const fixtures = JSON.parse(readFileSync(new URL("./slash-inserts.json", import.meta.url)));
 const key = (row) => row.level ? `${row.type}-${row.level}` : row.type;
-const isPublic = ({ packs }) => packs.every((name) => ["developer-docs", "data-viz"].includes(name));
+const publicPacks = ["developer-docs", "data-viz"];
+const isPublic = ({ packs }) => packs.every((name) => publicPacks.includes(name));
+const documents = {};
 function stableIds(blocks) {
   const ids = new Map();
   return JSON.parse(JSON.stringify(blocks, (name, value) => {
@@ -82,9 +86,11 @@ function openSlash(canvas) {
 const probe = await mount();
 const publicRows = openSlash(probe).map(key);
 probe.remove();
-const full = await mount([...new Set(Object.values(fixtures).flatMap((doc) => doc.packs))]);
+const allPacks = [...new Set(Object.values(fixtures).flatMap((doc) => doc.packs))];
+const full = await mount();
+const host = full.parentElement;
+host.setAttribute("data-paper-packs", JSON.stringify(allPacks));
 const rows = openSlash(full).map((item) => ({ ...item }));
-full.remove();
 
 let failures = 0;
 function check(name, fn) {
@@ -107,7 +113,36 @@ try {
     assert.deepEqual(publicRows.sort(), expected.sort());
   });
 
-  for (const packs of [[], ["developer-docs"], ["data-viz"]]) {
+  // LiveView can patch the ancestor while the author is choosing a row.
+  // Do not type or reopen the menu between these changes.
+  host.removeAttribute("data-paper-packs");
+  await tick();
+  check("the open menu drops app rows when the host removes its declaration", () => {
+    assert.deepEqual(full._slash._items.map(key).sort(), publicRows);
+  });
+  host.setAttribute("data-paper-packs", JSON.stringify(allPacks));
+  await tick();
+  check("the open menu restores every declared insert", () => {
+    assert.deepEqual(full._slash._items.map(key), rows.map(key));
+  });
+  full._openSlash("sheet");
+  full.setAttribute("data-paper-packs", "[]");
+  await tick();
+  check("an explicit core-only canvas hides the filtered Sheet row", () => {
+    assert.deepEqual(full._slash._items, []);
+  });
+  full.removeAttribute("data-paper-packs");
+  await tick();
+  check("removing the override restores the host row and preserves the query", () => {
+    assert.deepEqual(full._slash._items.map(key), ["sheet"]);
+  });
+  full._closeSlash();
+  full.remove();
+  host.removeAttribute("data-paper-packs");
+
+  for (const packs of [
+    [], ["developer-docs"], ["data-viz"], ["tasks"], ["sheets"], ["schema-fields"], ["tasks", "data-viz"],
+  ]) {
     const canvas = await mount(packs);
     check(`a paper declaring ${JSON.stringify(packs)} offers only supported inserts`, () => {
       const expected = Object.keys(fixtures).filter((name) => fixtures[name].packs.every((p) => packs.includes(p)));
@@ -137,6 +172,10 @@ try {
       const known = new Set(BLOCKS.map((block) => block.id));
       const added = ops.filter((op) => op.block && !known.has(op.block.id));
       assert.ok(added.length > 0, `an op carries the new block (ops: ${ops.map((op) => op.op || op.type).join(",") || "none"})`);
+      documents[key(wanted)] = {
+        packs: JSON.parse(canvas.getAttribute("data-paper-packs")) ?? publicPacks,
+        blocks: applyOps(BLOCKS, ops),
+      };
       assert.deepEqual(stableIds(added.map((op) => op.block)), doc.blocks);
       if (wanted.type === "terminal" || wanted.type === "stage") {
         assert.ok(added.some((op) => op.block.type === wanted.type), `the batch carries a ${wanted.type} block`);
@@ -146,6 +185,32 @@ try {
   }
 } finally {
   dom.window.close();
+}
+
+// From api/, run node assets/paper-editor/src/canvas/__slash_every_item_inserts.test.mjs --validate.
+// The standalone package suite still runs without a Mix project.
+if (process.argv.includes("--validate")) {
+  assert.equal(Object.keys(documents).length, rows.length);
+  assert.ok(rows.length > 0);
+  const validate = `
+    [docs, public_rows] = IO.read(:stdio, :eof) |> Jason.decode!()
+    public = Barkpark.PortableDoc.Spec.Packs.public_names()
+    for {row, doc} <- docs do
+      case Barkpark.PortableDoc.Validate.validate(doc) do
+        :ok -> :ok
+        failure -> raise "#{row}: #{inspect(failure)}"
+      end
+      public_doc = Map.put(doc, "packs", public)
+      accepted = Barkpark.PortableDoc.Validate.validate(public_doc) == :ok
+      if accepted != (row in public_rows), do: raise("public menu disagrees with validator for #{row}")
+    end
+    IO.puts("PortableDoc validated #{map_size(docs)} complete documents")
+  `;
+  execFileSync("mix", ["run", "--no-start", "-e", validate], {
+    input: JSON.stringify([documents, publicRows]),
+    stdio: ["pipe", "inherit", "inherit"],
+    env: { ...process.env, MIX_ENV: "test" },
+  });
 }
 
 if (failures) {
