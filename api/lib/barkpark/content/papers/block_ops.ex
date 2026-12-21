@@ -46,7 +46,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
   alias Barkpark.Content.Papers
-  alias Barkpark.Content.Papers.BlockOps.FieldPatch
+  alias Barkpark.Content.Papers.BlockOps.{FieldPatch, RevisionFence}
   alias Barkpark.Content.Papers.CanvasRunContext
   alias Barkpark.Content.Papers.ChangeEvents
   alias Barkpark.Content.Papers.ContextualHistory
@@ -142,7 +142,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   defp admitted_upsert_blocks_doc(type, _attrs, _opts) when type not in @blocks_types,
     do: {:error, :not_a_blocks_type}
 
-  # PAPER leg — unchanged, unlocked, byte-identical to the pre-fix path.
+  # Papers take their row lock inside the publish transaction.
   defp admitted_upsert_blocks_doc(@paper_type, attrs, opts) when is_map(attrs) and is_list(opts),
     do: do_upsert_blocks_doc(@paper_type, attrs, opts)
 
@@ -370,7 +370,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
     # blocks on every metadata-only save. So the `[]` default is scoped to
     # `existing == nil` only; on an update the missing key stays `nil` and
     # falls through to the `other -> other` branch below, whose carry-over
-    # legs (see `write_encrypted_blocks_doc/8`) preserve the existing
+    # legs (see `write_encrypted_blocks_doc/9`) preserve the existing
     # blocks/body_html byte-for-byte. Papers keep the historical `nil`
     # passthrough unconditionally (their `other -> other` branch is the
     # legacy HTML-only leg, not a session-style carry-over).
@@ -398,10 +398,9 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
     # Doctrine (pdd-t4): the row title IS the locked title block's text — one
     # truth. Additive: papers with no role:"title" block keep their given title.
-    attrs =
-      attrs
-      |> Papers.Template.derive_title(blocks)
-      |> Papers.Template.stamp_article_style(blocks)
+    # Keep the caller's attrs separate so a template title cannot mask an omission.
+    input_title = Papers.Template.derive_title(attrs, blocks)["title"]
+    attrs = Papers.Template.stamp_article_style(attrs, blocks)
 
     # Field-encryption CHOKEPOINT (Phase 2). Encrypt bound block values for any
     # schema field marked `encrypted: true` BEFORE they are rendered into the
@@ -432,7 +431,17 @@ defmodule Barkpark.Content.Papers.BlockOps do
              dataset,
              scope_attrs["workspace_id"] || (existing && existing.workspace_id)
            ) do
-      write_encrypted_blocks_doc(type, blocks, attrs, existing, dataset, slug, scope_attrs, opts)
+      write_encrypted_blocks_doc(
+        type,
+        blocks,
+        attrs,
+        input_title,
+        existing,
+        dataset,
+        slug,
+        scope_attrs,
+        opts
+      )
     else
       errors when is_list(errors) ->
         {:error, {:halted, "paper template violated: " <> Enum.join(errors, "; ")}}
@@ -475,7 +484,17 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # The persistence tail of upsert_blocks_doc/3, reached ONLY once bound blocks
   # are sealed (or there was nothing to seal). Split out so the encryption
   # chokepoint can fail closed without re-indenting the whole builder.
-  defp write_encrypted_blocks_doc(type, blocks, attrs, existing, dataset, slug, scope_attrs, opts) do
+  defp write_encrypted_blocks_doc(
+         type,
+         blocks,
+         attrs,
+         input_title,
+         existing,
+         dataset,
+         slug,
+         scope_attrs,
+         opts
+       ) do
     # Per-doc article marker. An ingest/POST may set `style: "article"` in
     # attrs; otherwise it sticks at whatever the existing doc already carries
     # (so a partial update never silently demotes an article paper). Threaded
@@ -513,7 +532,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
     next_rev = Papers.next_rev(existing)
 
-    base_content = (existing && existing.content) || %{}
+    base_content = RevisionFence.base_content(existing, attrs)
 
     # Stamp the render version ONLY when body_html was freshly rendered from
     # blocks. The other two legs are NOT interchangeable, so they do not share
@@ -563,7 +582,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
       # BEFORE `maybe_project/6` on purpose: a bound title field-block still
       # projects over it (Exp-P2's editor-authored title keeps precedence).
       # nil (absent) leaves any existing content title untouched.
-      |> maybe_put_paper("title", attrs["title"])
+      |> maybe_put_paper("title", input_title)
       |> maybe_put_paper("tags", attrs["tags"])
       |> maybe_put_paper("description", attrs["description"])
       |> maybe_put_paper("dedup_bypass", attrs["dedup_bypass"])
@@ -712,10 +731,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
           # written; `save_revision` takes the savepoint path in a transaction.
           # A caller's check of the saved row runs last, so a refusal rolls back
           # the row and its history together (`SavedCheck`).
-          with :ok <- check_paper_view(row, content, opts, :lock, attrs),
+          with :ok <- RevisionFence.prepare_upsert(row, content, title, attrs, opts),
                {:ok, %Document{} = doc} <-
                  write_blocks_doc_row(type, content, row, dataset, slug, scope_attrs, title),
-               :ok <- save_upsert_revision(doc, type, dataset, row, opts),
+               action = if(row, do: "update", else: "create"),
+               :ok <- RevisionFence.save_upsert_revision(doc, type, dataset, action, opts),
                doc =
                  if(type == @paper_type,
                    do: ChangeEvents.record_ingest(doc, existing, opts),
@@ -738,35 +758,6 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
       other ->
         other
-    end
-  end
-
-  # The HTTP routes pass :bpml_view even when the client sent no fingerprint.
-  # Sync already checked its copy, and internal writers omit the option.
-  defp check_paper_view(row, content, opts, fence, attrs \\ %{}) do
-    attrs = Map.put(attrs, "ifRev", opts[:if_rev])
-    reader = opts[:view_reader] || opts[:caller_context]
-
-    with {:ok, view} <- Keyword.fetch(opts, :bpml_view),
-         :ok <- fence_view(row, fence),
-         :ok <- Papers.BpmlView.check_target(row, content["blocks"] || [], view, attrs, reader) do
-      :ok
-    else
-      :error -> :ok
-      {:refused, body} -> {:error, {:view_refused, body}}
-      {:error, _} = error -> error
-    end
-  end
-
-  # Ingest and plain op updates prepared their content outside the transaction.
-  # Hold the same row through the write. A compare-and-set already fences it.
-  defp fence_view(nil, _fence), do: :ok
-  defp fence_view(_row, :cas), do: :ok
-
-  defp fence_view(row, :lock) do
-    case Repo.one(from d in Document, where: d.id == ^row.id, select: {d.rev}, lock: "FOR UPDATE") do
-      {rev} when rev == row.rev -> :ok
-      _ -> {:error, :precondition_failed}
     end
   end
 
@@ -894,63 +885,6 @@ defmodule Barkpark.Content.Papers.BlockOps do
     _ -> :ok
   catch
     _, _ -> :ok
-  end
-
-  # [paper-upsert-unlogged-clobber] Record the version-history row for a paper
-  # upsert. THE ASYMMETRY THIS CLOSES: `Content.upsert_document/4` pipes its
-  # result through `Broadcast.tap_broadcast/7`, which calls `save_revision/5`
-  # UNCONDITIONALLY — every write through the writer path leaves a snapshot. The
-  # paper path above instead called only `broadcast_paper_update/1`, a bare
-  # PubSub fan-out that saves NO revision. So `upsert_paper/2` replaced a
-  # PUBLISHED paper's whole `content` under a fresh opaque `rev` while
-  # `bp doc history` stood still, and the state it overwrote was never captured
-  # anywhere — not merely hard to find, gone. Every seal citing such a revision
-  # became unverifiable, and a legitimate bulk migration became
-  # indistinguishable from an accidental clobber.
-  #
-  # Measured on the live corpus before the fix by lead-corpus (2026-09-02, one
-  # `bp doc query paper --all` dump of all 1050 published papers; ledger row
-  # `task-45307192c1b0e1ef` — note its ORIGINAL description undercounts by an
-  # order of magnitude, having sampled a single 30-paper wave cohort, and was
-  # corrected in a later stage note): 485 of 1050 published papers were
-  # rewritten inside a 46-second window on 2026-08-17 (15:40:09.987Z →
-  # 15:40:55.791Z), with further sweeps on 08-23 (131 + 54), 08-25 (153) and
-  # 09-02 (51), and `intuition-atlas-verdict` is live and published with a
-  # revision history of count 0 — born here, never logged.
-  #
-  # NOT one runaway script: `barkpark-changelog-2026-07-17` has history through
-  # 2026-08-24T17:12Z and then an unlogged write on 08-25 — a different day and
-  # a different batch from the 08-17 sweep. Several callers reach this one
-  # low-level write, which is why the fix belongs HERE and not in any caller.
-  #
-  # STATED PRECISELY, because the stronger claim was never established: what was
-  # measured is that this path DID NOT RECORD WHAT IT CHANGED. Whether it was
-  # obliged to is a question nobody verified beforehand — this commit decides it
-  # by making the path log, rather than asserting an intent it inherited.
-  #
-  # WHY LOG, NOT FORBID: this is the legitimate Bulldocs ingest / `bp paper`
-  # publish entry point. Refusing a republish would break authoring outright. A
-  # migration must stay possible — it must just leave a trace. Both legs record:
-  # the UPDATE leg as "update" (the clobber), the INSERT leg as "create" (the
-  # count-0 case). `attrs` is deliberately NOT consulted for the action — the
-  # row's prior existence is the ground truth for which happened.
-  #
-  # REQUIRED FOR A PAPER (#28410, `Papers.Writers`): a Paper write never
-  # commits without its revision. A failed insert rolls back the transaction
-  # around the row write (`write_atomically/1`, or a caller's own one it joined)
-  # with `Repo.rollback/1`, and that boundary answers `{:error, changeset}`.
-  # Other blocks-doc types keep the logged gap of [revision-loss-silent] in
-  # broadcast.ex (`Broadcast.revision_required?/1` is the one rule for both).
-  defp save_upsert_revision(%Document{} = doc, type, dataset, existing, opts) do
-    action = if existing, do: "update", else: "create"
-
-    case Broadcast.save_revision(doc, type, dataset, action, Keyword.get(opts, :user_id)) do
-      {:ok, _row} ->
-        :ok
-
-      {:error, changeset} ->
-        if Broadcast.revision_required?(type), do: Repo.rollback(changeset), else: :ok
-    end
   end
 
   # Append a `paper_events` row when this upsert carries a non-empty
@@ -1741,7 +1675,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
         # Trusted block forms and private Table intents still pass through
         # revision/context/Patch fences before sharing the empty-batch receipt:
         # current rev, no write or broadcast. Canonical ops keep their semantics.
-        with :ok <- check_paper_view(doc, doc.content, opts, :cas),
+        with :ok <- RevisionFence.check_paper_view(doc, doc.content, opts, :cas),
              do: {:ok, normalized, paper_current_rev(doc), nil}
       else
         new_blocks = hydrate_changed_sheet_blocks(new_blocks, blocks, doc, dataset, slug)
@@ -2411,7 +2345,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
       with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, opts),
            :ok <-
              Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts),
-           :ok <- check_paper_view(doc, attrs["content"] || doc.content, opts, fence) do
+           :ok <-
+             RevisionFence.check_paper_view(doc, attrs["content"] || doc.content, opts, fence) do
         case {fence, opts[:if_rev]} do
           # Let serialize_revless retry a lost race against the fresh row.
           {:cas, nil} ->
@@ -5633,7 +5568,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
   this rule (`Barkpark.Content.Papers.ReaderTitle.save_title/2`).
   """
   def paper_title(content, slug) when is_map(content) do
-    blank_to_nil(Map.get(content, "title")) || heading_title(Map.get(content, "blocks")) || slug
+    title = Map.get(content, "title")
+
+    if RevisionFence.blank_title?(title),
+      do: heading_title(content["blocks"]) || slug,
+      else: title
   end
 
   defp title_block_text(blocks), do: Papers.Template.derive_title(%{}, blocks)["title"]
@@ -5781,7 +5720,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   defp maybe_put_paper(map, key, value), do: Map.put(map, key, value)
 
   # The stored block list a body-less write re-renders its cache from (see
-  # `write_encrypted_blocks_doc/8`). nil when the write carries its own body,
+  # `write_encrypted_blocks_doc/9`). nil when the write carries its own body,
   # drops the blocks, or the doc has no non-empty stored block list — an
   # HTML-only doc's cache is its source and must not be re-rendered to "".
   # Reads the stored list shapes only (`Projection.read_blocks/1` minus its
@@ -5870,14 +5809,14 @@ defmodule Barkpark.Content.Papers.BlockOps do
   def clear_blocks?("true"), do: true
   def clear_blocks?(_), do: false
 
-  # Keys the surrounding `write_encrypted_blocks_doc/8` pipeline already reads
+  # Keys the surrounding `write_encrypted_blocks_doc/9` pipeline already reads
   # explicitly (as an upsert attr, a paper-only allowlisted content field, or a
   # pipeline control opt) — excluded from the generic session-metadata
   # passthrough below so it can never double-write or clobber a derived key.
   # NOTE: "title" is deliberately NOT reserved here. For a paper, `title`
   # never reaches `content` through THIS path (the paper clause below is a
   # full no-op) — it is written by the explicit `maybe_put_paper("title", …)`
-  # in `write_encrypted_blocks_doc/8` (a caller-supplied title, honoured since
+  # in `write_encrypted_blocks_doc/9` (a caller-supplied title, honoured since
   # task-4b8770c64ccac487) and by a PROJECTED bound title field-block, which
   # still wins; absent both, the first heading (see `paper_title/2`). For a non-paper
   # type there is no such projection, so `content["title"]` — and therefore
@@ -5993,7 +5932,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # invent an empty body.
   defp maybe_project(content, blocks, type, dataset, slug, scope) when is_list(blocks) do
     # task-c46967eb3dc49e77 — A FIFTH style-less site, found by this row's
-    # census and NOT in its filing. `write_encrypted_blocks_doc/8` renders
+    # census and NOT in its filing. `write_encrypted_blocks_doc/9` renders
     # `content["body_html"]` through `Labels.paper_render_opts/3` (`:article`
     # since #16037) and then projects `content["body"]["html"]` through THESE
     # opts, which carried no `:style` — so `Render.render_block/2`'s

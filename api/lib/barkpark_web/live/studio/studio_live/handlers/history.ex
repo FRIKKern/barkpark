@@ -15,12 +15,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.History do
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   def show_history(socket) do
     doc = socket.assigns[:editor_doc]
     type = socket.assigns[:editor_type]
 
     if doc && type do
+      viewer = ViewerClamp.revision_viewer(socket, type)
+      schema = socket.assigns[:editor_schema]
+
       revisions =
         Content.list_revisions(
           doc.doc_id,
@@ -28,6 +32,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.History do
           socket.assigns.dataset,
           [limit: 30] ++ ScopeHelpers.scope_opts(socket)
         )
+        |> Enum.map(fn rev ->
+          shown = ViewerClamp.revision_for_viewer(rev, schema, viewer)
+
+          %{
+            id: rev.id,
+            action: rev.action,
+            inserted_at: rev.inserted_at,
+            display_title: shown.title
+          }
+        end)
 
       {:noreply, assign(socket, show_history: true, revisions: revisions, history_confirm: nil)}
     else
