@@ -55,6 +55,18 @@ defmodule Barkpark.PortableDoc.Render.RenderToleranceTest do
     end
   end
 
+  test "a composite with an invalid key still shows its other fields in article and email" do
+    block = %{
+      "type" => "composite",
+      "fields" => [%{"name" => [nil]}, %{"name" => "status"}],
+      "value" => %{"status" => "Visible"}
+    }
+
+    for style <- [:article, :email] do
+      assert Render.render_block(block, %{style: style}) =~ "Visible"
+    end
+  end
+
   describe "render_blocks/2 preserves recoverable text" do
     test "nested-list [\"a\"] keeps its text" do
       block = %{"type" => "paragraph", "content" => [["a"]]}

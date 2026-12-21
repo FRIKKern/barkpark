@@ -224,9 +224,9 @@ defmodule BarkparkWeb.BulldocsIngestController do
   `render_too_large`, and rendering stops at the block that crosses it. The
   body cap is `BarkparkWeb.Endpoint.render_body_length/0`.
   """
-  def render_doc(conn, params) do
+  def render_doc(conn, params, render \\ &Render.render_block/2) do
     with :ok <- Validate.validate(Map.take(params, ["blocks", "packs"])),
-         {:ok, html} <- render_html(params["blocks"]) do
+         {:ok, html} <- render_html(params["blocks"], render) do
       json(conn, %{html: html})
     else
       :too_large ->
@@ -256,13 +256,13 @@ defmodule BarkparkWeb.BulldocsIngestController do
   @doc "The most HTML `POST /v1/plugins/bulldocs/render` answers, in bytes."
   def max_render_html_bytes, do: @max_render_html_bytes
 
-  defp render_html(blocks) do
+  defp render_html(blocks, render) do
     opts = StudioLocale.pd_opts(%{style: :article})
 
     blocks
     |> Enum.with_index()
     |> Enum.reduce_while({:ok, [], 0}, fn {block, index}, {:ok, parts, size} ->
-      case render_block(block, index, opts) do
+      case render_block(block, index, opts, render) do
         {:ok, html} when size + byte_size(html) > @max_render_html_bytes -> {:halt, :too_large}
         {:ok, html} -> {:cont, {:ok, [parts | html], size + byte_size(html)}}
         {:error, _} = error -> {:halt, error}
@@ -274,8 +274,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
     end
   end
 
-  defp render_block(block, index, opts) do
-    {:ok, Render.render_block(block, opts)}
+  defp render_block(block, index, opts, render) do
+    {:ok, render.(block, opts)}
   rescue
     e in @renderer_errors ->
       Logger.warning(
