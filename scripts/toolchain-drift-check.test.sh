@@ -11,6 +11,14 @@
 # which asserts what runs.
 #
 # Run: bash scripts/toolchain-drift-check.test.sh
+#
+#   TDC_JOBS=4 (default)  the four lanes of cases run at once, each in its own
+#                         subshell; 2 and 3 run that many at a time.
+#   TDC_JOBS=1            one lane after another.
+#
+# The clean tree is built once and every case gets its own copy, so no two
+# cases share a file. A lane's output is held and printed in file order: every
+# TDC_JOBS prints the same bytes. A lane that dies, or runs no check, is a FAIL.
 
 # A POSIX-mode shell would mis-parse this script; refuse before anything runs.
 # Enforced by scripts/posix-vacuous-green-census.sh.
@@ -30,16 +38,31 @@ set -euo pipefail
 
 CHECK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/toolchain-drift-check.sh"
 TABLE_REL="scripts/toolchain-owners.tsv"
+LANES=4
+MIN_CHECKS=94 # a run with fewer checks has lost a case; raise it when you add one
+TDC_JOBS="${TDC_JOBS:-4}"
+case "$TDC_JOBS" in
+  1|2|3|4) ;;
+  *) echo "TDC_JOBS must be 1, 2, 3 or 4 (got '$TDC_JOBS')" >&2; exit 2 ;;
+esac
 harness_tmpdir tdrift || { echo "HARNESS-UNAVAILABLE: mktemp failed" >&2; exit 2; }
 T="$TMP"
+PIDS=""
+stop_lanes() { # an interrupted run stops its lanes before their trees are removed
+  local p
+  for p in $PIDS; do kill "$p" 2>/dev/null || true; done
+  [ -z "$PIDS" ] || wait 2>/dev/null || true
+  harness_cleanup
+}
+trap stop_lanes EXIT
 
-# A fixture step that fails stops the run: every helper below returns 1 on its
-# first failed step, and every call is a plain top-level command under set -e,
-# so a half-built tree can never reach expect() and pass for the wrong reason.
+# A fixture step that fails stops its lane: every helper below returns 1 on its
+# first failed step, and every call is a plain command under set -e, so a
+# half-built tree can never reach expect() and pass for the wrong reason. Never
+# call a lane behind `||`, `&&` or `if`: that turns set -e off inside it.
 
-plant() { # plant <dir>: a clean git tree that must pass
-  local d="$T/$1"
-  [ -n "$1" ] && [ ! -e "$d" ] || return 1
+build_template() { # the clean git tree, which must pass; built once, with no hook samples to copy
+  local d="$T/_template"
   mkdir -p "$d/.github/workflows" "$d/scripts" "$d/deploy" "$d/tools" "$d/img" || return 1
   printf 'erlang 27.3.4\nelixir 1.18.4-otp-27\nnodejs 26.5.0\n' > "$d/.tool-versions" || return 1
   printf '# images\nerlang 27.3.4.13\nelixir 1.18.4-otp-27\n' > "$d/deploy/image.tool-versions" || return 1
@@ -88,8 +111,12 @@ YML
   printf '#!/bin/sh\nERLANG_VERSION="${ERLANG_VERSION:-27.3.4}"\nELIXIR_VERSION="${ELIXIR_VERSION:-1.18.4-otp-27}"\n' > "$d/deploy/install.sh" || return 1
   printf '#!/bin/sh\n# reads the pin\nsed -n p "$ROOT/tools/format.tool-versions"\nnode -e "fetch(\\"http://127.0.0.1:4000\\")"\ncommand -v node 2>/dev/null\n' > "$d/scripts/fmt.sh" || return 1
   printf '#!/bin/sh\necho "Test (Elixir 1.18.1 / OTP 27.0)"\n' > "$d/scripts/names.test.sh" || return 1
-  git -C "$d" init -q || return 1
-  stage "$1"
+  git -C "$d" init -q --template= || return 1
+  stage _template
+}
+plant() { # plant <dir>: a copy of the clean tree, already staged
+  [ -n "$1" ] && [ -d "$T/_template/.git" ] && [ ! -e "$T/$1" ] || return 1
+  cp -R "$T/_template" "$T/$1"
 }
 stage() { [ -n "$1" ] && git -C "$T/$1" add -A; }
 edit() { [ -f "$T/$1" ] && sed "$2" "$T/$1" > "$T/$1.new" && mv "$T/$1.new" "$T/$1"; }
@@ -111,8 +138,19 @@ expect() { # expect <label> <case dir> <exit> [text the output must carry]
     *) bad "$1 -> exit $3 but does not name '$4'"; sed 's/^/       /' <<<"$out" >&2 ;;
   esac
 }
+line_plant() { # line_plant <dir>: a census line naming elixir beside CPU seconds, with its row
+  local h
+  plant "$1" || return 1
+  printf '#!/bin/sh\ncat <<EOF\ngate-a PRICE elixir gate CPU=1.25+0.31s\nEOF\n' > "$T/$1/scripts/census.sh" || return 1
+  h="$(printf '%s' 'gate-a PRICE elixir gate CPU=1.25+0.31s' | git hash-object --stdin | cut -c1-12)" || return 1
+  case "$h" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) return 1 ;; esac
+  printf 'line  scripts/census.sh  %s  gate-a :: CPU-second prices beside gate names\n' "$h" >> "$T/$1/$TABLE_REL" || return 1
+  stage "$1"
+}
 W=.github/workflows/ci.yml
+F='FROM hexpm/elixir:1.18.4-erlang-27.3.4.13-debian-bookworm-20260623-slim AS build'
 
+lane_1() {
 plant c;   expect "clean tree" c 0 "erlang 27.3.4.13"
 
 # ── the review's plants ───────────────────────────────────────────────────────
@@ -166,6 +204,9 @@ plant p;   printf 'jobs:\n  x:\n    steps:\n      - uses: actions/cache@v4\n    
 expect "a cache key spells the versions" p 1 'k.yml:6 (job x): 27.0 on a line naming erlang, and no row ties'
 plant q;   printf 'asdf install erlang 26.2.5\n' >> "$T/q/scripts/names.test.sh"; stage q
 expect "a data file: its row covers every token in it, an install too" q 0
+}
+
+lane_2() {
 plant da;  printf 'jobs:\n  x:\n    name: Test (Elixir 1.18.1 / OTP 27.0)\n' > "$T/da/.github/workflows/names.yml"
 printf 'data  .github/workflows/names.yml  past check names\n' >> "$T/da/$TABLE_REL"; stage da
 expect "a data row on a workflow file" da 1 'data row `.github/workflows/names.yml`: only a test or fixture path'
@@ -217,6 +258,9 @@ plant p02; add_after p02/$W '          version-type: strict' '          elixir-v
 expect "P02 elixir-version beside version-file" p02 1 'ci.yml:13 (job test): 1.18.1 on a line naming elixir, but .tool-versions says elixir'
 plant p03; add_after p03/$W '  prod:' '    strategy:\n      matrix:\n        otp: ["27.0"]'; stage p03
 expect "P03 a flow-list matrix axis" p03 1 'ci.yml:24 (job prod): 27.0 on a line naming erlang'
+}
+
+lane_3() {
 plant p05; edit p05/deploy/image.tool-versions 's/^erlang 27.3.4.13$/erlang 27.3.4.12/'; stage p05
 expect "P05 the image version file moves, the FROM does not" p05 1 'img/Dockerfile:1: 27.3.4.13 on a line naming'
 plant p07; printf 'name: x\non: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: erlef/setup-beam@v1\n        with:\n          install-hex: true\n' > "$T/p07/.github/workflows/x.yml"; stage p07
@@ -249,7 +293,6 @@ plant dw;  mkdir -p "$T/dw/.devcontainer"; printf '{ "features": { "ghcr.io/x/el
 expect "a devcontainer feature's elixirVersion" dw 1 '.devcontainer/devcontainer.json:1: 1.17.3 on a line naming elixir'
 
 # ── the reviewer's L, B and E plants, exact content (plants-LB.md) ──────────
-F='FROM hexpm/elixir:1.18.4-erlang-27.3.4.13-debian-bookworm-20260623-slim AS build'
 plant l3;  add_after l3/$W '  prod:' '    env:\n      KEY: mix-prod-deps-otp27.0-ex1.18.1'; stage l3
 expect "L3 a cache key spells versions in an owned workflow" l3 1 'ci.yml:23 (job prod): 27.0 on a line naming erlang, but .tool-versions says'
 plant l4;  printf '#!/bin/sh\nERLANG_VERSION=26.2.5\n' > "$T/l4/scripts/newthing.sh"; stage l4
@@ -272,6 +315,9 @@ plant b06; printf ': "${ERLANG_VERSION:=26.2.5}"\n' >> "$T/b06/deploy/install.sh
 expect "B06 shell := default" b06 1 'deploy/install.sh:4: 26.2.5 on a line naming erlang, but'
 plant b07; add_after b07/img/Dockerfile "$F" 'ENV ERLANG_VERSION 26.2.5'; stage b07
 expect "B07 Dockerfile ENV in its space form" b07 1 'img/Dockerfile:2: 26.2.5 on a line naming erlang, but deploy/image.tool-versions'
+}
+
+lane_4() {
 plant b08; add_after b08/img/Dockerfile "$F" 'RUN apt-get install -y esl-erlang=1:26.2.5-1'; stage b08
 expect "B08 an apt pin" b08 1 'img/Dockerfile:2: 26.2.5 on a line naming erlang, but deploy/image.tool-versions'
 plant b09; printf '#!/bin/sh\nkerl build 26.2.5 r26\n' > "$T/b09/scripts/kerl.sh"; stage b09
@@ -309,15 +355,6 @@ plant t4;  printf 'FROM postgres:16.4\n' > "$T/t4/img/Dockerfile.db"; printf 'pi
 expect "a pin row that does not say what it pins" t4 1 'pin row `img/Dockerfile.db 16.4` does not say what it pins'
 
 # ── line rows: one prose line, by the hash of its text ───────────────────────
-line_plant() { # line_plant <dir>: a census line naming elixir beside CPU seconds, with its row
-  local h
-  plant "$1" || return 1
-  printf '#!/bin/sh\ncat <<EOF\ngate-a PRICE elixir gate CPU=1.25+0.31s\nEOF\n' > "$T/$1/scripts/census.sh" || return 1
-  h="$(printf '%s' 'gate-a PRICE elixir gate CPU=1.25+0.31s' | git hash-object --stdin | cut -c1-12)" || return 1
-  case "$h" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) return 1 ;; esac
-  printf 'line  scripts/census.sh  %s  gate-a :: CPU-second prices beside gate names\n' "$h" >> "$T/$1/$TABLE_REL" || return 1
-  stage "$1"
-}
 line_plant h0; expect "a line row covers its line" h0 0
 line_plant h1; printf 'gate-b PRICE elixir 1.17.3\n' >> "$T/h1/scripts/census.sh"; stage h1
 expect "a NEW tool-named line in a file with line rows" h1 1 'scripts/census.sh:5: 1.17.3 on a line naming elixir'
@@ -334,6 +371,52 @@ plant o;   rm -f "$T/o/$TABLE_REL"; stage o
 expect "a missing table refuses" o 2 "REFUSAL"
 mkdir -p "$T/nogit/scripts"; printf '.tool-versions  x\n' > "$T/nogit/$TABLE_REL"
 expect "a tree that is not a git work tree refuses" nogit 2 "not a git work tree"
+}
+
+run_lane() { # run_lane <n>: one lane in a subshell; the tally is its last act
+  trap - EXIT
+  PASS=0 FAIL=0
+  case "$1" in
+    1) lane_1 ;;
+    2) lane_2 ;;
+    3) lane_3 ;;
+    4) lane_4 ;;
+    *) return 1 ;;
+  esac
+  printf '%s %s\n' "$PASS" "$FAIL" > "$T/_lane$1.tally"
+}
+fold_lane() { # fold_lane <n> <exit code>: print what a lane held, add its tally
+  local p="" f="" held="$T/_lane$1"
+  cat "$held.out"
+  cat "$held.err" >&2
+  [ "$2" -eq 0 ] || { bad "lane $1 exited $2 before its end"; return 0; }
+  [ ! -f "$held.tally" ] || read -r p f < "$held.tally" || true
+  case "$p:$f" in
+    :*|*:|*[!0-9:]*) bad "lane $1 left no tally"; return 0 ;;
+  esac
+  [ "$((p + f))" -gt 0 ] || bad "lane $1 ran no checks"
+  PASS=$((PASS + p)); FAIL=$((FAIL + f)); RAN=$((RAN + p + f))
+}
+
+build_template
+RAN=0
+next=1
+while [ "$next" -le "$LANES" ]; do
+  lane=$next
+  while [ "$next" -le "$LANES" ] && [ "$((next - lane))" -lt "$TDC_JOBS" ]; do
+    run_lane "$next" > "$T/_lane$next.out" 2> "$T/_lane$next.err" &
+    PIDS="$PIDS $!"
+    next=$((next + 1))
+  done
+  for pid in $PIDS; do
+    rc=0
+    wait "$pid" || rc=$?
+    fold_lane "$lane" "$rc"
+    lane=$((lane + 1))
+  done
+  PIDS=""
+done
+[ "$RAN" -ge "$MIN_CHECKS" ] || bad "only $RAN checks ran, want at least $MIN_CHECKS"
 
 echo
 harness_finish selftest
