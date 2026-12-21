@@ -46,7 +46,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
   alias Barkpark.Content.Papers
-  alias Barkpark.Content.Papers.BlockOps.FieldPatch
+  alias Barkpark.Content.Papers.BlockOps.{FieldPatch, RevisionFence}
   alias Barkpark.Content.Papers.CanvasRunContext
   alias Barkpark.Content.Papers.ChangeEvents
   alias Barkpark.Content.Papers.ContextualHistory
@@ -532,15 +532,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
     next_rev = Papers.next_rev(existing)
 
-    # Carry forward authored metadata, excluding preview copies of a stale title.
-    base_content =
-      case existing do
-        %Document{type: @paper_type} when not is_map_key(attrs, "title") ->
-          Envelope.revision_source(existing, :upsert).content || %{}
-
-        _ ->
-          (existing && existing.content) || %{}
-      end
+    base_content = RevisionFence.base_content(existing, attrs)
 
     # Stamp the render version ONLY when body_html was freshly rendered from
     # blocks. The other two legs are NOT interchangeable, so they do not share
@@ -739,11 +731,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
           # written; `save_revision` takes the savepoint path in a transaction.
           # A caller's check of the saved row runs last, so a refusal rolls back
           # the row and its history together (`SavedCheck`).
-          with :ok <- prepare_upsert(row, content, title, attrs, opts),
+          with :ok <- RevisionFence.prepare_upsert(row, content, title, attrs, opts),
                {:ok, %Document{} = doc} <-
                  write_blocks_doc_row(type, content, row, dataset, slug, scope_attrs, title),
                action = if(row, do: "update", else: "create"),
-               :ok <- save_upsert_revision(doc, type, dataset, action, opts),
+               :ok <- RevisionFence.save_upsert_revision(doc, type, dataset, action, opts),
                doc =
                  if(type == @paper_type,
                    do: ChangeEvents.record_ingest(doc, existing, opts),
@@ -766,86 +758,6 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
       other ->
         other
-    end
-  end
-
-  # Content was prepared before the transaction. Fence the source even when
-  # there is no BPML view, so a concurrent rename cannot slip past preservation.
-  defp prepare_upsert(%Document{type: @paper_type} = row, content, title, attrs, opts)
-       when not is_map_key(attrs, "title") do
-    with :ok <- fence_view(row, :lock),
-         :ok <- check_paper_view(row, content, opts, :locked, attrs) do
-      if is_binary(row.title) and row.title != "" and row.title != title and
-           not Papers.ReaderTitle.saved_title?(row) and not prior_revision?(row) do
-        # The binding trigger requires a snapshot of the still-current row.
-        # Only the normal post-save revision should describe the new document.
-        save_upsert_revision(row, @paper_type, row.dataset, "preserve", opts)
-      else
-        :ok
-      end
-    end
-  end
-
-  defp prepare_upsert(row, content, _title, attrs, opts),
-    do: check_paper_view(row, content, opts, :lock, attrs)
-
-  # A direct column edit may have left the rev unchanged. Compare the full
-  # snapshot in the database, including the source row and its tenant.
-  defp prior_revision?(row) do
-    Repo.exists?(
-      from r in Content.Revision,
-        join: d in Document,
-        on: r.document_id == d.id,
-        where:
-          d.id == ^row.id and r.doc_id == d.doc_id and r.type == d.type and
-            r.plugin_managed == d.plugin_managed and r.dataset == d.dataset and r.title == d.title and
-            r.status == d.status and
-            r.content == d.content and
-            fragment(
-              "ROW(?, ?, ?, ?) IS NOT DISTINCT FROM ROW(?, ?, ?, ?)",
-              r.rev,
-              r.dataset_id,
-              r.workspace_id,
-              r.project_id,
-              d.rev,
-              d.dataset_id,
-              d.workspace_id,
-              d.project_id
-            )
-    )
-  end
-
-  # The HTTP routes pass :bpml_view even when the client sent no fingerprint.
-  # Sync already checked its copy, and internal writers omit the option.
-  defp check_paper_view(row, content, opts, fence, attrs \\ %{}) do
-    attrs = Map.put(attrs, "ifRev", opts[:if_rev])
-    reader = opts[:view_reader] || opts[:caller_context]
-
-    with {:ok, view} <- Keyword.fetch(opts, :bpml_view),
-         :ok <- fence_view(row, fence),
-         :ok <- Papers.BpmlView.check_target(row, content["blocks"] || [], view, attrs, reader) do
-      :ok
-    else
-      :error -> :ok
-      {:refused, body} -> {:error, {:view_refused, body}}
-      {:error, _} = error -> error
-    end
-  end
-
-  # Ingest and plain op updates prepared their content outside the transaction.
-  # Hold the same row through the write. A compare-and-set already fences it.
-  defp fence_view(nil, _fence), do: :ok
-  defp fence_view(_row, fence) when fence in [:cas, :locked], do: :ok
-
-  defp fence_view(row, :lock) do
-    case Repo.one(
-           from d in Document,
-             where: d.id == ^row.id,
-             select: {d.rev, d.title},
-             lock: "FOR UPDATE"
-         ) do
-      {rev, title} when rev == row.rev and title == row.title -> :ok
-      _ -> {:error, :precondition_failed}
     end
   end
 
@@ -973,61 +885,6 @@ defmodule Barkpark.Content.Papers.BlockOps do
     _ -> :ok
   catch
     _, _ -> :ok
-  end
-
-  # [paper-upsert-unlogged-clobber] Record the version-history row for a paper
-  # upsert. THE ASYMMETRY THIS CLOSES: `Content.upsert_document/4` pipes its
-  # result through `Broadcast.tap_broadcast/7`, which calls `save_revision/5`
-  # UNCONDITIONALLY — every write through the writer path leaves a snapshot. The
-  # paper path above instead called only `broadcast_paper_update/1`, a bare
-  # PubSub fan-out that saves NO revision. So `upsert_paper/2` replaced a
-  # PUBLISHED paper's whole `content` under a fresh opaque `rev` while
-  # `bp doc history` stood still, and the state it overwrote was never captured
-  # anywhere — not merely hard to find, gone. Every seal citing such a revision
-  # became unverifiable, and a legitimate bulk migration became
-  # indistinguishable from an accidental clobber.
-  #
-  # Measured on the live corpus before the fix by lead-corpus (2026-09-02, one
-  # `bp doc query paper --all` dump of all 1050 published papers; ledger row
-  # `task-45307192c1b0e1ef` — note its ORIGINAL description undercounts by an
-  # order of magnitude, having sampled a single 30-paper wave cohort, and was
-  # corrected in a later stage note): 485 of 1050 published papers were
-  # rewritten inside a 46-second window on 2026-08-17 (15:40:09.987Z →
-  # 15:40:55.791Z), with further sweeps on 08-23 (131 + 54), 08-25 (153) and
-  # 09-02 (51), and `intuition-atlas-verdict` is live and published with a
-  # revision history of count 0 — born here, never logged.
-  #
-  # NOT one runaway script: `barkpark-changelog-2026-07-17` has history through
-  # 2026-08-24T17:12Z and then an unlogged write on 08-25 — a different day and
-  # a different batch from the 08-17 sweep. Several callers reach this one
-  # low-level write, which is why the fix belongs HERE and not in any caller.
-  #
-  # STATED PRECISELY, because the stronger claim was never established: what was
-  # measured is that this path DID NOT RECORD WHAT IT CHANGED. Whether it was
-  # obliged to is a question nobody verified beforehand — this commit decides it
-  # by making the path log, rather than asserting an intent it inherited.
-  #
-  # WHY LOG, NOT FORBID: this is the legitimate Bulldocs ingest / `bp paper`
-  # publish entry point. Refusing a republish would break authoring outright. A
-  # migration must stay possible — it must just leave a trace. Both legs record:
-  # the UPDATE leg as "update" (the clobber), the INSERT leg as "create" (the
-  # count-0 case). `attrs` is deliberately NOT consulted for the action — the
-  # row's prior existence is the ground truth for which happened.
-  #
-  # REQUIRED FOR A PAPER (#28410, `Papers.Writers`): a Paper write never
-  # commits without its revision. A failed insert rolls back the transaction
-  # around the row write (`write_atomically/1`, or a caller's own one it joined)
-  # with `Repo.rollback/1`, and that boundary answers `{:error, changeset}`.
-  # Other blocks-doc types keep the logged gap of [revision-loss-silent] in
-  # broadcast.ex (`Broadcast.revision_required?/1` is the one rule for both).
-  defp save_upsert_revision(%Document{} = doc, type, dataset, action, opts) do
-    case Broadcast.save_revision(doc, type, dataset, action, Keyword.get(opts, :user_id)) do
-      {:ok, _row} ->
-        :ok
-
-      {:error, changeset} ->
-        if Broadcast.revision_required?(type), do: Repo.rollback(changeset), else: :ok
-    end
   end
 
   # Append a `paper_events` row when this upsert carries a non-empty
@@ -1818,7 +1675,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
         # Trusted block forms and private Table intents still pass through
         # revision/context/Patch fences before sharing the empty-batch receipt:
         # current rev, no write or broadcast. Canonical ops keep their semantics.
-        with :ok <- check_paper_view(doc, doc.content, opts, :cas),
+        with :ok <- RevisionFence.check_paper_view(doc, doc.content, opts, :cas),
              do: {:ok, normalized, paper_current_rev(doc), nil}
       else
         new_blocks = hydrate_changed_sheet_blocks(new_blocks, blocks, doc, dataset, slug)
@@ -2488,7 +2345,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
       with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, opts),
            :ok <-
              Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts),
-           :ok <- check_paper_view(doc, attrs["content"] || doc.content, opts, fence) do
+           :ok <-
+             RevisionFence.check_paper_view(doc, attrs["content"] || doc.content, opts, fence) do
         case {fence, opts[:if_rev]} do
           # Let serialize_revless retry a lost race against the fresh row.
           {:cas, nil} ->
@@ -5710,7 +5568,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
   this rule (`Barkpark.Content.Papers.ReaderTitle.save_title/2`).
   """
   def paper_title(content, slug) when is_map(content) do
-    blank_to_nil(Map.get(content, "title")) || heading_title(Map.get(content, "blocks")) || slug
+    title = Map.get(content, "title")
+
+    if RevisionFence.blank_title?(title),
+      do: heading_title(content["blocks"]) || slug,
+      else: title
   end
 
   defp title_block_text(blocks), do: Papers.Template.derive_title(%{}, blocks)["title"]

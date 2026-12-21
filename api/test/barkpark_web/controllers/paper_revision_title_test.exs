@@ -2,6 +2,10 @@ defmodule BarkparkWeb.PaperRevisionTitleTest do
   use BarkparkWeb.ConnCase, async: false
 
   import Ecto.Query
+  import Phoenix.LiveViewTest, only: [render_component: 2]
+  alias BarkparkWeb.Studio.Desk.{HistoryPanel, RevisionView}
+  alias BarkparkWeb.Studio.StudioLive.Handlers.History
+  alias BarkparkWeb.StudioComponents.Modals
   alias Barkpark.{Auth, Content, LabelFixtures, Repo, Tenancy}
   alias Barkpark.Content.{Document, Envelope, Revision}
   alias Barkpark.Tenancy.WorkspaceBundle.{Archive, CopyText}
@@ -63,6 +67,7 @@ defmodule BarkparkWeb.PaperRevisionTitleTest do
       history: "#{base}/history/#{@dataset}/paper/#{@slug}",
       detail: "#{base}/revision/#{@dataset}/",
       documents: "#{root}/v2025-02-19/data/history/#{@dataset}/documents/#{@slug}",
+      transactions: "#{root}/v2025-02-19/data/history/#{@dataset}/transactions/#{@slug}",
       export: "/api/workspaces/#{ws.slug}/export"
     }
   end
@@ -115,9 +120,15 @@ defmodule BarkparkWeb.PaperRevisionTitleTest do
           ctx.history,
           ctx.detail <> revision.id,
           ctx.history <> "?sinceRev=" <> ctx.first.rev,
-          ctx.documents <> "?revision=" <> revision.rev
+          ctx.documents <> "?revision=" <> revision.rev,
+          ctx.transactions
         ] do
-      body = get(client.(), path) |> json_response(200)
+      response = get(client.(), path)
+
+      body =
+        if path == ctx.transactions,
+          do: transactions(response),
+          else: json_response(response, 200)
 
       item =
         body["revision"] ||
@@ -125,9 +136,79 @@ defmodule BarkparkWeb.PaperRevisionTitleTest do
             (item["_rev"] || item["rev"]) == revision.rev
           end)
 
-      if client == ctx.reader, do: refute(Jason.encode!(body) =~ @column)
+      if client == ctx.reader, do: refute(response.resp_body =~ @column)
       assert (item["_rev"] || item["rev"]) == revision.rev
       item
+    end
+  end
+
+  defp transactions(conn) do
+    lines = conn |> response(200) |> String.split("\n", trim: true)
+
+    %{
+      "documents" =>
+        Enum.map(lines, fn line ->
+          %{"mutations" => [%{"createOrReplace" => doc}]} = Jason.decode!(line)
+          doc
+        end)
+    }
+  end
+
+  for private <- [false, true] do
+    test "Classic and Desk project Paper history for each seat (private=#{private})", ctx do
+      if unquote(private),
+        do: schema(ctx.scope, [%{"name" => "title", "type" => "string", "private" => true}])
+
+      revision = divergent(ctx, ctx.paper.content)
+      ws = Tenancy.get_default_workspace()
+      {:ok, schema} = Content.Schema.get_schema_for_redaction("paper", @dataset, ctx.scope)
+      expected = if unquote(private), do: nil, else: @heading
+
+      socket =
+        Phoenix.Component.assign(%Phoenix.LiveView.Socket{},
+          current_workspace: ws,
+          current_project: Tenancy.get_default_project(),
+          dataset: @dataset,
+          editor_doc: ctx.paper,
+          editor_schema: schema,
+          editor_type: "paper",
+          editor_view: :form,
+          editing: {@dataset, "paper", @slug},
+          chain: [%{kind: :doc, inspect: "history", rev: revision.id}]
+        )
+
+      # Reuse the admin's cached timeline and form across a seat change.
+      Enum.reduce([~w(read write admin), ~w(read write), ~w(read)], socket, fn perms, socket ->
+        {:ok, token} =
+          Auth.create_token(Ecto.UUID.generate(), "history seat", @dataset, perms, ws.id)
+
+        socket = Phoenix.Component.assign(socket, :api_token, token)
+        admin? = "admin" in perms
+        title = if admin?, do: @column, else: expected
+        {:noreply, socket} = History.show_history(socket)
+        rows = socket.assigns.revisions
+        assert Enum.find(rows, &(&1.id == revision.id)).display_title == title
+        html = render_component(&Modals.history_modal/1, %{show_history: true, revisions: rows})
+        assert html =~ (title || "Untitled")
+        assert String.contains?(html, @column) == admin?
+
+        socket = socket |> HistoryPanel.load() |> RevisionView.load()
+        history = socket.assigns.desk_history
+        assert Enum.find(history.revisions, &(&1.id == revision.id)).title == title
+        assert socket.assigns.desk_revision.doc.title == title
+        assert socket.assigns.desk_revision.form["title"] == (title || "")
+
+        unless admin? do
+          for rev <-
+                history.revisions ++
+                  Enum.map(history.entries, & &1.revision) ++ [socket.assigns.desk_revision.doc] do
+            refute rev.title == @column
+            refute Jason.encode!(rev.content) =~ @column
+          end
+        end
+
+        socket
+      end)
     end
   end
 
@@ -284,6 +365,17 @@ defmodule BarkparkWeb.PaperRevisionTitleTest do
   defp filter_title(ctx),
     do: get(ctx.reader.(), ctx.query <> "&filter[title][startsWith]=Unverified")
 
+  for blank <- ["", "  \t"] do
+    @tag :sole_copy
+    test "a blank explicit title #{inspect(blank)} preserves the prior row and removes preview copies",
+         ctx do
+      before = rename(ctx, ctx.paper.content)
+      {:ok, saved} = Content.upsert_paper(Map.put(edit(), "title", unquote(blank)))
+      prior = assert_saved(ctx, before, saved)
+      assert [_, ^prior] = revisions(ctx)
+    end
+  end
+
   test "an exact prior snapshot is reused on a metadata save", ctx do
     before = rename(ctx, ctx.paper.content)
     {:ok, prior} = Content.Broadcast.save_revision(before, "paper", @dataset, "update")
@@ -323,6 +415,7 @@ defmodule BarkparkWeb.PaperRevisionTitleTest do
     assert first.id == ctx.first.id
     assert %{"error" => %{"code" => "forbidden_field"}} = filter_title(ctx) |> json_response(422)
     for item <- history(ctx, prior, ctx.reader), do: assert(is_nil(item["title"]))
+    for item <- history(ctx, prior, ctx.admin), do: assert(item["title"] == @column)
     assert_export(ctx, [{"revisions", prior.id}])
 
     published = Repo.reload!(saved)
@@ -371,9 +464,10 @@ defmodule BarkparkWeb.PaperRevisionTitleTest do
   end
 
   # Break a real FK in the sandbox, once before and once after the document update.
-  for stage <- [:prior, :saved] do
+  for stage <- [:prior, :saved], title <- [nil, ""] do
     @tag :sole_copy
-    test "a rejected #{stage} revision rolls back the entire save", ctx do
+    test "a rejected #{stage} revision rolls back the entire save (title=#{inspect(title)})",
+         ctx do
       before = raw_row(ctx.paper)
       operator = if unquote(stage) == :prior, do: "=", else: "<>"
 
@@ -392,7 +486,10 @@ defmodule BarkparkWeb.PaperRevisionTitleTest do
       FOR EACH ROW EXECUTE FUNCTION reject_paper_revision()
       """)
 
-      assert {:error, %Ecto.Changeset{errors: errors}} = Content.upsert_paper(edit())
+      attrs =
+        if is_nil(unquote(title)), do: edit(), else: Map.put(edit(), "title", unquote(title))
+
+      assert {:error, %Ecto.Changeset{errors: errors}} = Content.upsert_paper(attrs)
       assert errors[:dataset_id]
       assert raw_row(ctx.paper) == before
       assert revisions(ctx) == []

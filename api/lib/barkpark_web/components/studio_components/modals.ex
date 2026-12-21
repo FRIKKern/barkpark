@@ -670,7 +670,7 @@ defmodule BarkparkWeb.StudioComponents.Modals do
               <div class="history-item-info">
                 <div class="history-item-action">
                   <span class={"history-action-badge history-action-#{rev.action}"}><%= history_action_label(rev.action) %></span>
-                  <span class="history-item-title"><%= BarkparkWeb.Studio.DocTitle.shown(rev.title) || gettext("Untitled") %></span>
+                  <span class="history-item-title"><%= BarkparkWeb.Studio.DocTitle.shown(Map.get(rev, :display_title)) || gettext("Untitled") %></span>
                 </div>
                 <%!-- UTC on the server; Hooks.LocalTime rewrites it in the
                       viewer's own zone (task-7a12da688a06f880). --%>

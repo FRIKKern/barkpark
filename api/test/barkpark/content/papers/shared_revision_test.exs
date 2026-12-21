@@ -41,6 +41,28 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
     )
   end
 
+  test "the upsert fence reuses a draft snapshot stored under its published id" do
+    paper = seed()
+    draft = draft(paper)
+    draft = Repo.update!(Ecto.Changeset.change(draft, title: "Column rename"))
+    {:ok, prior} = Content.Broadcast.save_revision(draft, "paper", draft.dataset, "update")
+    assert prior.doc_id == paper.doc_id
+    scope = [workspace_id: draft.workspace_id, project_id: draft.project_id]
+    before = Content.list_revisions(paper.doc_id, "paper", draft.dataset, scope)
+    assert prior in before
+
+    assert :ok =
+             Content.Papers.BlockOps.RevisionFence.prepare_upsert(
+               draft,
+               draft.content,
+               paper.title,
+               %{},
+               []
+             )
+
+    assert Content.list_revisions(paper.doc_id, "paper", draft.dataset, scope) == before
+  end
+
   test "mutate invalidates the previous ops revision on fork and on update" do
     paper = seed()
     first = draft(paper)
