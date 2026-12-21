@@ -52,7 +52,7 @@
 //                    "never load"). Capped hard: 53 graved docs are ONE archive, not 53
 //                    independent problems. orphanDocs = live-tree .md that is NOT a routing
 //                    card, NOT doc-tier-tagged, NOT a standard file, NOT under a role-bearing
-//                    dir (.changeset/.github), NOT a per-project doc (README/BRIEF inside an
+//                    dir (.changeset/.github), NOT a per-project doc (any .md inside an
 //                    app/package dir), and referenced by NOTHING. (Conservative → ~0.)
 //   deadTaskPenalty = min(16, 2.2 × junkTasks + 0.25 × unscopedOpen)  [over LIVE bp data;
 //                     0 when bp is unavailable — see LIMITATION]
@@ -355,9 +355,9 @@ const referenced = (p) => {
 // A markdown file is NOT an orphan/dead-doc if it sits inside (or under) a
 // recognizable project: a dir that holds a manifest (package.json / mix.exs /
 // go.mod / Cargo.toml / pyproject.toml / build.gradle) OR a conventional source
-// dir (src/app/components/lib) directly beneath it. apps/hundesteder/BRIEF.md is
-// such a doc — apps/hundesteder/ has package.json + app/ + components/ + lib/, so
-// BRIEF.md is that app's brief/readme, a legitimate per-project doc, NOT dead.
+// dir (src/app/components/lib) directly beneath it. apps/hundesteder/ is such a
+// project (package.json + app/ + components/ + lib/), so any .md file under it is
+// a legitimate per-project doc, NOT dead, whatever the file is called.
 // We compute the set of project-root directories ONCE, then a doc is project-owned
 // if ANY ancestor directory (the doc's own dir or above) is a project root.
 const MANIFEST = new Set(["package.json", "mix.exs", "go.mod", "cargo.toml",
@@ -384,7 +384,7 @@ for (const p of liveMd) {
   if (ROLE_DIR.test(p)) continue;
   if (routingSet.has(p)) continue;
   if (hasTier(p)) continue;
-  if (projectDoc(p)) continue;     // per-project README/BRIEF in a live app — not an orphan
+  if (projectDoc(p)) continue;     // per-project doc in a live app — not an orphan
   if (referenced(p)) continue;
   orphanDocs.push(p);
 }
