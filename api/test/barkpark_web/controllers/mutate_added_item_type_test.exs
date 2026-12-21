@@ -350,16 +350,16 @@ defmodule BarkparkWeb.MutateAddedItemTypeTest do
       assert save(ctx, "drafts.p2", in_blocks(read, &Enum.reverse/1)) ==
                in_blocks(stored, &Enum.reverse/1)
 
-      # One block's `_key` with another's `id` is neither.
-      draft!(
-        ctx,
-        "p3",
-        in_blocks(sections(), fn _ -> [Map.put(chart(), "_key", "a"), stage()] end)
-      )
+      # One block's `_key` with another's `id` is neither, with or without an
+      # `id` of its own on the first.
+      mixed = Map.merge(chart(), %{"_key" => "a", "id" => "stage", "_type" => "line"})
+      first = Map.put(chart(), "_key", "a")
 
-      mixed = chart() |> Map.merge(%{"_key" => "a", "id" => "stage", "_type" => "line"})
-      sent = in_blocks(sections(), fn _ -> [mixed] end)
-      assert hd(save(ctx, "drafts.p3", sent))["blocks"] == [mixed]
+      for {id, first} <- [{"p3", first}, {"p4", Map.delete(first, "id")}] do
+        draft!(ctx, id, in_blocks(sections(), fn _ -> [first, stage()] end))
+        sent = in_blocks(sections(), fn _ -> [mixed] end)
+        assert hd(save(ctx, "drafts." <> id, sent))["blocks"] == [mixed]
+      end
     end
   end
 

@@ -212,6 +212,10 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               "barkpark_web/controllers/tasks_controller.ex:seal_ctx",
                               "barkpark/content/export.ex:fetch_schema",
                               "barkpark/content/mutations.ex:echo_schema",
+                              # the `_type` a read added to an item, computed
+                              # over the fields the writer can read
+                              # (task-b20940a795db36b2)
+                              "barkpark/content/mutations/added_item_types.ex:drop",
                               # ctx-b6: row_field_visibility_gate and load_task_schema both read the
                               # task schema through task_schema/3 (one read per render), which calls it.
                               "barkpark/tasks/query.ex:task_schema",
