@@ -5,7 +5,7 @@ description: Compose a full Barkpark epic into ONE premium, human-first debrief 
 
 # Epic Debrief — an author with taste, not a report generator
 
-You are composing the story of a whole epic for a human who wants fast, premium insight. One Fable-grade author pass; reviewer discipline folded in (re-read the rendered Paper before publishing, fix what reads badly).
+You are composing the story of a whole epic for a human who wants fast, premium insight. One careful author pass on Opus 5.6; reviewer discipline folded in (re-read the rendered Paper before publishing, fix what reads badly).
 
 ## Inputs
 
