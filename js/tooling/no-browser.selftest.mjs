@@ -3,10 +3,11 @@
 // a browser: the provider below is a stand-in whose factory only counts calls.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { playwright } from '@vitest/browser-playwright'
 import { createVitest } from 'vitest/node'
@@ -17,9 +18,45 @@ const JS = fileURLToPath(new URL('../', import.meta.url))
 
 function tempDir(t, prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  t.after(() => removeTempDir(dir))
   return dir
 }
+
+async function removeTempDir(dir, remove = rmSync) {
+  // Vitest can still write to node_modules/.vite while teardown removes it.
+  for (let retries = 0; ; retries++) {
+    try {
+      return remove(dir, { recursive: true, force: true })
+    } catch (error) {
+      if (retries >= 10 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(error.code)) throw error
+      await delay(100)
+    }
+  }
+}
+
+test('temp directory cleanup retries a transient ENOTEMPTY and removes the directory', async (t) => {
+  const dir = tempDir(t, 'no-browser-vitest-')
+  writeFileSync(join(dir, 'cache'), '')
+  let attempts = 0
+  await removeTempDir(dir, (path, options) => {
+    attempts++
+    if (attempts === 1) throw Object.assign(new Error('directory not empty'), { code: 'ENOTEMPTY' })
+    rmSync(path, options)
+  })
+  assert.equal(attempts, 2)
+  assert.equal(existsSync(dir), false)
+})
+
+test('temp directory cleanup surfaces unrelated errors immediately', async () => {
+  const error = Object.assign(new Error('I/O error'), { code: 'EIO' })
+  let attempts = 0
+  const fail = () => {
+    attempts++
+    throw error
+  }
+  await assert.rejects(removeTempDir('unused', fail), error)
+  assert.equal(attempts, 1)
+})
 
 function refusal(marker) {
   return (error) => {
