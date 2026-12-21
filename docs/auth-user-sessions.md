@@ -157,9 +157,10 @@ Magic-link (passwordless) is the same shape: `GET|POST /login/magic`
 `user_session`). Both browser landings are the emailed URLs of the JSON flow.
 Magic-link consume takes the **same second-factor step as password
 login** (`complete_sign_in/3`): a TOTP-armed user gets `/login/mfa`, an
-org-governed factor-less user is blocked — magic-link is never a 2FA bypass
-(the JSON `/magic-login` still issues directly; the browser surface is the
-hardened one).
+org-governed factor-less user is blocked — magic-link is never a 2FA bypass.
+`Accounts.consume_login_token/2`: the first link used on an unconfirmed account
+confirms and resets it like social sign-in, in one transaction. The person is
+told (a page; JSON `account_reset`). Each door decides first via `reset?`.
 On a cloud-managed instance, `BARKPARK_CLOUD_URL` (→ `:cloud_login_url`)
 puts a **Log in with Barkpark Cloud** button on `/login`: it deep-links to
 `<cloud>/#/instance-login?url=<own-origin>`; the cloud SPA matches the

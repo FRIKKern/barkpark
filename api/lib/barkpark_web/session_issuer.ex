@@ -16,9 +16,12 @@ defmodule BarkparkWeb.SessionIssuer do
   @doc """
   Issue a session for `user` and render the standard login response. `opts` are
   forwarded to `Accounts.create_user_session_token/2` (e.g. `mfa_verified: true`).
+  `account_reset: true` adds the `account_reset` field: this sign-in confirmed
+  the address and reset the account (`Accounts.consume_login_token/2`).
   """
   @spec issue(Plug.Conn.t(), Accounts.User.t(), keyword()) :: Plug.Conn.t()
   def issue(conn, user, opts \\ []) do
+    {account_reset?, opts} = Keyword.pop(opts, :account_reset, false)
     {:ok, {conn, token}} = mint_browser_session(conn, user, opts)
 
     audit_session_mint(user, opts)
@@ -26,7 +29,7 @@ defmodule BarkparkWeb.SessionIssuer do
 
     conn
     |> put_status(:created)
-    |> json(login_body(token, user))
+    |> json(token |> login_body(user) |> put_account_reset(account_reset?))
   end
 
   @doc "Revoke and clear the browser's token session, then mint and install the account session."
@@ -84,6 +87,19 @@ defmodule BarkparkWeb.SessionIssuer do
     else
       %{token: token, user: %{id: user.id, email: user.email}}
     end
+  end
+
+  defp put_account_reset(body, false), do: body
+
+  defp put_account_reset(body, true) do
+    Map.put(body, :account_reset, %{
+      message:
+        "This was the first time this address was confirmed, so the account was reset. " <>
+          "The old password, other sessions, passkeys, linked logins, two-step sign-in and " <>
+          "API tokens have stopped working. Set a new password to sign in with one. " <>
+          "Content and workspaces are unchanged.",
+      set_password_url: BarkparkWeb.Endpoint.url() <> "/login/reset"
+    })
   end
 
   @doc """

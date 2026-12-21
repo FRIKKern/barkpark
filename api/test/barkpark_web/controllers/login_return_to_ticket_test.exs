@@ -41,8 +41,8 @@ defmodule BarkparkWeb.LoginReturnToTicketTest do
   end
 
   test "an emailed magic link after /login?return_to= lands on that page" do
-    {:ok, _} =
-      Accounts.register_user(%{email: "magic@return.example", password: "return-to-pass-123456"})
+    # Confirmed: the first link on an unconfirmed account lands on a page first.
+    Barkpark.AccountsFixtures.register_user("magic@return.example", "return-to-pass-123456")
 
     {:ok, token, _} = Accounts.build_login_token("magic@return.example")
 

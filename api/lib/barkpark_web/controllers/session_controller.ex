@@ -406,13 +406,22 @@ defmodule BarkparkWeb.SessionController do
   the JSON `POST /magic-login` existed). Same GET-consume magic-link tradeoff as
   the ticket flow: single-use + short TTL + `no-store` + `no-referrer`; every
   failure kind yields ONE generic flash (no oracle).
+
+  The first sign-in on an unconfirmed account confirms and resets it
+  (`Accounts.consume_login_token/2`). That person lands on a page saying so,
+  with a link to set a new password, instead of straight on `return_to`.
   """
   def magic(conn, %{"token" => token}) when is_binary(token) do
     conn = no_store(conn)
 
-    case Barkpark.Accounts.consume_login_token(token) do
+    case Barkpark.Accounts.consume_login_token(token, &email_link_resets?/1) do
       {:ok, user} ->
         complete_sign_in(conn, user, LoginReturn.path(conn), "magic_link")
+
+      {:reset, user} ->
+        conn
+        |> assign(:account_reset, true)
+        |> complete_sign_in(user, LoginReturn.path(conn), "magic_link")
 
       :error ->
         conn
@@ -425,6 +434,15 @@ defmodule BarkparkWeb.SessionController do
   end
 
   def magic(conn, _params), do: redirect(conn, to: "/login/magic")
+
+  defp email_link_resets?(user) do
+    not SessionIssuer.auth_method_blocked?(user, "magic_link") and
+      not two_step_rule_applies?(user)
+  end
+
+  # The browser's rule for members of an organization that requires two-step
+  # sign-in. Decided here and nowhere else.
+  defp two_step_rule_applies?(user), do: Barkpark.Tenancy.org_requires_mfa_for_user?(user.id)
 
   @doc """
   "Forgot password?" — browser twin of `POST /v1/auth/request-reset`
@@ -610,7 +628,17 @@ defmodule BarkparkWeb.SessionController do
 
   defp mint_user_session(conn, user, return_to, opts) do
     {:ok, {conn, _token}} = SessionIssuer.mint_browser_session(conn, user, opts)
+    land(conn, return_to)
+  end
 
+  defp land(%{assigns: %{account_reset: true}} = conn, return_to) do
+    render(conn, :account_reset,
+      page_title: gettext("Your email is confirmed"),
+      return_to: return_to
+    )
+  end
+
+  defp land(conn, return_to) do
     conn
     |> put_flash(:info, gettext("Signed in."))
     |> redirect(to: return_to)

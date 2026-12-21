@@ -485,7 +485,9 @@ defmodule Barkpark.Accounts do
   # wrapper the teardown goes out at once, as before.
   @session_teardown_queue :barkpark_deferred_session_teardown
 
-  defp broadcast_session_teardown(ids) when is_list(ids) do
+  @doc false
+  @spec broadcast_session_teardown([binary()]) :: term()
+  def broadcast_session_teardown(ids) when is_list(ids) do
     case Process.get(@session_teardown_queue) do
       queued when is_list(queued) ->
         if Repo.in_transaction?(),
@@ -739,21 +741,68 @@ defmodule Barkpark.Accounts do
   (the row is deleted) and expiry-bounded. Unknown, already-used, and expired
   tokens are all indistinguishable — every failure returns `:error`, so the
   consume path is not an existence oracle.
+
+  The link proves the address, so the first one used on an UNCONFIRMED account
+  confirms it and resets what was set up before
+  (`Privacy.reclaim_unconfirmed/1`), answered as `{:reset, user}` so the caller
+  can say so. The link and the reset commit together: on any failure nothing
+  has changed and the link still works. A confirmed account is `{:ok, user}`
+  and not touched.
+
+  `reset?` is asked about an unconfirmed user before anything changes. A door
+  that will refuse the sign-in answers `false`: the link is used, the account
+  stays as it is, and the answer is `{:ok, user}`.
   """
-  @spec consume_login_token(term()) :: {:ok, User.t()} | :error
-  def consume_login_token(plaintext) when is_binary(plaintext) do
+  @spec consume_login_token(term(), (User.t() -> boolean())) ::
+          {:ok, User.t()} | {:reset, User.t()} | :error
+  def consume_login_token(plaintext, reset? \\ fn _user -> true end)
+
+  def consume_login_token(plaintext, reset?) when is_binary(plaintext) do
     with %UserEmailToken{user_id: uid} = tok <- fetch_email_token(plaintext, "login"),
-         %User{} = user <- Repo.get(User, uid),
-         # Stale-guarded: of two uses racing on one link, the loser gets the
-         # same `:error` as a used link, never a raised StaleEntryError.
-         {:ok, _} <- Repo.delete(tok, stale_error_field: :id) do
-      {:ok, user}
+         %User{} = user <- Repo.get(User, uid) do
+      if is_nil(user.confirmed_at) and reset?.(user),
+        do: use_login_link_and_reset(tok),
+        else: use_login_link(tok, user)
     else
       _ -> :error
     end
   end
 
-  def consume_login_token(_), do: :error
+  def consume_login_token(_, _), do: :error
+
+  # Stale-guarded: of two uses racing on one link, the loser gets the same
+  # `:error` as a used link, never a raised StaleEntryError.
+  defp use_login_link(tok, user) do
+    case Repo.delete(tok, stale_error_field: :id) do
+      {:ok, _} -> {:ok, user}
+      {:error, _changeset} -> :error
+    end
+  end
+
+  # The link goes first: the reset deletes every email token of the user, this
+  # one included. The user is read again under the lock, so an account that was
+  # confirmed in the meantime is left alone.
+  defp use_login_link_and_reset(tok) do
+    result =
+      Repo.transaction(fn ->
+        Barkpark.Accounts.Privacy.lock_for_credential_revocation!()
+
+        with {:ok, user} <- use_login_link(tok, Repo.get(User, tok.user_id)),
+             {:ok, reset} <- Barkpark.Accounts.Privacy.reclaim_unconfirmed(user) do
+          if is_nil(user.confirmed_at), do: {:reset, reset}, else: {:ok, reset}
+        else
+          :error -> Repo.rollback(:used)
+          {:error, reason} -> Repo.rollback({:reset_failed, reason})
+        end
+      end)
+
+    case result do
+      {:ok, answer} -> answer
+      {:error, :used} -> :error
+      # Not "used or expired": nothing changed and the link still works.
+      {:error, {:reset_failed, _reason}} -> raise "the first email-link sign-in was rolled back"
+    end
+  end
 
   @doc "Confirm a user's email from a `\"confirm\"` token plaintext. Consumes the token."
   @spec confirm_user(term()) :: {:ok, User.t()} | :error

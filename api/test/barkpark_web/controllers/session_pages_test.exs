@@ -31,6 +31,10 @@ defmodule BarkparkWeb.SessionPagesTest do
     user
   end
 
+  # Confirmed: an email link then signs in with no reset and no message.
+  defp confirmed!(email),
+    do: register!(email) |> Accounts.User.confirm_changeset() |> Repo.update!()
+
   # A live api_token whose RAW value a browser would paste into the solo login
   # form. Only the SHA-256 hash is stored; `kind` defaults to "api" so
   # `Barkpark.Auth.verify_token/1` accepts it (SessionController.create/2).
@@ -301,7 +305,7 @@ defmodule BarkparkWeb.SessionPagesTest do
 
   describe "emailed magic link landing" do
     test "a valid token mints a user_session and lands on /studio", %{conn: conn} do
-      register!("magicin@example.com")
+      confirmed!("magicin@example.com")
       token = magic_token("magicin@example.com")
 
       conn = get(conn, "/auth/magic/#{token}")
@@ -310,7 +314,7 @@ defmodule BarkparkWeb.SessionPagesTest do
     end
 
     test "the token is single-use — a second landing fails generically", %{conn: conn} do
-      register!("magiconce@example.com")
+      confirmed!("magiconce@example.com")
       token = magic_token("magiconce@example.com")
 
       assert redirected_to(get(conn, "/auth/magic/#{token}")) == "/studio"
@@ -322,7 +326,7 @@ defmodule BarkparkWeb.SessionPagesTest do
 
     test "a TOTP-armed user is routed through the second step, NOT signed in outright",
          %{conn: conn} do
-      user = register!("magicmfa@example.com")
+      user = confirmed!("magicmfa@example.com")
       enroll_totp!(user)
       token = magic_token("magicmfa@example.com")
 
