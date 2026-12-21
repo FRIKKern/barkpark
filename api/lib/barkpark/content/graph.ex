@@ -319,7 +319,7 @@ defmodule Barkpark.Content.Graph do
 
     titles =
       case opts[:node_titles] do
-        nil -> Map.new(hydrated_docs, &{&1.id, Visibility.title(&1, edge_opts_for.(&1))})
+        nil -> Visibility.titles(hydrated_docs, opts, edge_opts_for)
         project -> project.(hydrated_docs)
       end
 
@@ -1672,13 +1672,13 @@ defmodule Barkpark.Content.Graph do
         limit: ^(corpus_scan_limit() + 1)
       )
       |> Repo.all()
-      |> Enum.map(fn d ->
-        %{id: d.id, doc_id: d.doc_id, type: d.type, title: d.title}
-      end)
 
     limit = corpus_scan_limit()
     truncated = length(rows) > limit
-    rows = Enum.take(rows, limit)
+    docs = Enum.take(rows, limit)
+    titles = Visibility.titles(docs, with_field_visibility(opts))
+
+    rows = for d <- docs, do: %{id: d.id, doc_id: d.doc_id, type: d.type, title: titles[d.id]}
 
     %{orphans: rows, count: length(rows), limit: limit, truncated: truncated}
   end

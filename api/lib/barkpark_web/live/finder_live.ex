@@ -527,17 +527,6 @@ defmodule BarkparkWeb.FinderLive do
         {docs, capped}
       end)
 
-    real_nodes =
-      doc_lists
-      |> List.flatten()
-      |> Enum.map(fn d ->
-        pid = Content.published_id(d.doc_id)
-        %{id: pid, doc_id: pid, type: d.type, title: d.title || pid, phantom: false}
-      end)
-      |> Enum.uniq_by(& &1.id)
-
-    node_ids = MapSet.new(real_nodes, & &1.id)
-
     # THE EDGE FOLD, over the documents ALREADY IN HAND.
     #
     # This was `Enum.flat_map(types, &Content.corpus_edges(&1, dataset, opts))`,
@@ -570,6 +559,19 @@ defmodule BarkparkWeb.FinderLive do
       |> Keyword.put(:schemas, schemas)
       |> Keyword.put(:dangling, :skip)
       |> Keyword.put(:visible_to, caller_context)
+
+    docs = List.flatten(doc_lists)
+    titles = Content.Graph.Visibility.titles(docs, edge_opts)
+
+    real_nodes =
+      docs
+      |> Enum.map(fn d ->
+        pid = Content.published_id(d.doc_id)
+        %{id: pid, doc_id: pid, type: d.type, title: titles[d.id] || pid, phantom: false}
+      end)
+      |> Enum.uniq_by(& &1.id)
+
+    node_ids = MapSet.new(real_nodes, & &1.id)
 
     raw_edges =
       doc_lists

@@ -233,6 +233,7 @@ defmodule BarkparkWeb.GraphController.Corpus do
       page_opts = list_opts |> Keyword.put(:limit, take) |> Keyword.put(:offset, offset)
       {docs, has_more} = Content.list_documents_page(type, dataset, page_opts)
       read = length(docs)
+      titles = Content.Graph.Visibility.titles(docs, edge_opts)
 
       {nodes_acc, seen_nodes} =
         Enum.reduce(docs, {nodes_acc, seen_nodes}, fn d, {acc_n, seen} ->
@@ -241,7 +242,14 @@ defmodule BarkparkWeb.GraphController.Corpus do
           if MapSet.member?(seen, pid) do
             {acc_n, seen}
           else
-            node = %{id: pid, doc_id: pid, type: d.type, title: d.title || pid, phantom: false}
+            node = %{
+              id: pid,
+              doc_id: pid,
+              type: d.type,
+              title: titles[d.id] || pid,
+              phantom: false
+            }
+
             {[node | acc_n], MapSet.put(seen, pid)}
           end
         end)

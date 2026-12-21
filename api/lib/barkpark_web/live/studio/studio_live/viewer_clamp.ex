@@ -181,6 +181,14 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   """
   def for_viewer(doc, _schema, nil), do: doc
 
+  def for_viewer(
+        %{type: "paper", title: _, content: _} = doc,
+        schema,
+        %Content.CallerContext{} = viewer
+      ) do
+    project_paper(doc, schema, viewer, Content.BoundValues.visible_set(doc, viewer))
+  end
+
   def for_viewer(%{} = doc, schema, %Content.CallerContext{} = viewer) do
     raw = Map.get(doc, :content) || %{}
     content = Content.Envelope.redact_content(doc, schema, viewer)
@@ -188,6 +196,39 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     doc
     |> Map.put(:content, content)
     |> clamp_title(raw, schema, viewer)
+  end
+
+  defp project_paper(doc, schema, viewer, visible) do
+    opts = [visible: visible]
+    title = Content.Envelope.reader_title(doc, schema, viewer, opts)
+    content = Content.Envelope.redact_content(doc, schema, viewer, opts)
+
+    %{doc | title: title, content: content}
+    |> clamp_title(doc.content || %{}, schema, viewer)
+  end
+
+  # Binding visibility depends on the first row's tenant. Batch within that
+  # scope and project in the original list order.
+  defp batch_projection(_docs, nil), do: fn doc, _schema -> doc end
+
+  defp batch_projection(docs, viewer) do
+    scope = &Map.take(&1, [:workspace_id, :project_id, :dataset_id, :dataset])
+
+    bindings =
+      docs
+      |> Enum.filter(&match?(%{type: "paper", title: _, content: _}, &1))
+      |> Enum.group_by(scope)
+      |> Map.new(fn {key, papers} ->
+        {key, Content.BoundValues.visible_for_versions(papers, viewer, :published)}
+      end)
+
+    fn
+      %{type: "paper", title: _, content: _} = doc, schema ->
+        project_paper(doc, schema, viewer, Map.fetch!(bindings, scope.(doc)))
+
+      doc, schema ->
+        for_viewer(doc, schema, viewer)
+    end
   end
 
   @doc "List reads use the navigation schema for writers and the scoped redaction schema for viewers."
@@ -217,10 +258,16 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   @doc "Project list preview rows through their schema."
   def rows(docs, _schema, nil), do: docs
   def rows(_docs, nil, _viewer), do: []
-  def rows(docs, schema, viewer), do: Enum.map(docs, &for_viewer(&1, schema, viewer))
+
+  def rows(docs, schema, viewer) do
+    project = batch_projection(docs, viewer)
+    Enum.map(docs, &project.(&1, schema))
+  end
 
   @doc "Project hydrated graph titles through each node's schema."
   def graph_titles(docs, viewer, scope) do
+    project = batch_projection(docs, viewer)
+
     schemas =
       Map.new(MapSet.new(docs, &{&1.dataset, &1.type}), fn {dataset, type} = key ->
         {key, Content.resolve_schema(type, dataset, scope)}
@@ -229,7 +276,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     Map.new(docs, fn doc ->
       title =
         case schemas[{doc.dataset, doc.type}] do
-          {:ok, schema} -> for_viewer(doc, schema, viewer).title
+          {:ok, schema} -> project.(doc, schema).title
           _ -> nil
         end
 

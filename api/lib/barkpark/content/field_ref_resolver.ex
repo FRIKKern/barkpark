@@ -14,6 +14,7 @@ defmodule Barkpark.Content.FieldRefResolver do
 
   alias Barkpark.Content.{CallerContext, Document, DocumentAccess, DraftId, Envelope}
   alias Barkpark.Content.{FieldVisibility, ScheduledPublish, Schema, SchemaDefinition}
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Content.{Scope, TitleDerivation}
   alias Barkpark.Repo
   alias Barkpark.Tenancy.Dataset
@@ -186,7 +187,7 @@ defmodule Barkpark.Content.FieldRefResolver do
         doc.dataset == ^scope.dataset and (is_nil(doc.dataset_id) or doc.dataset_id == dataset.id),
       where: doc.status == "published" and is_nil(schedule.id),
       select:
-        {map(doc, [:doc_id, :type, :rev, :title, :content]),
+        {map(doc, [:doc_id, :type, :rev, :title, :content, :inserted_at, :updated_at]),
          struct(schema, [:name, :visibility, :fields, :list_preview]),
          fragment("CASE WHEN row_number() OVER () = 1 THEN ? END", subquery(objects))}
     )
@@ -238,16 +239,22 @@ defmodule Barkpark.Content.FieldRefResolver do
     content = Map.drop(doc.content, Envelope.reserved_keys())
     content = if doc.title in [nil, ""], do: content, else: Map.put(content, "title", doc.title)
 
-    visible =
-      Envelope.redact_content(%{content: content}, schema, caller, visible: MapSet.new())
+    # Preserve the raw source for the pointer equality check. In particular,
+    # never turn the column into an authored Paper title before redaction.
+    fields = Envelope.render(doc, schema, caller, :published, visible: MapSet.new())
+    visible = Map.take(fields, Map.keys(content))
 
-    # The title column may be a copy made before anonymous redaction.
+    # A hidden heading can equal the public slug. Check the source blocks
+    # before accepting an exact match on the title column.
+    hidden_heading =
+      doc.type == "paper" and not ReaderTitle.readable?(%{doc | title: content["title"]}, fields)
+
     preview = TitleDerivation.preview_title_field(schema)
 
-    visible =
-      if preview && not Envelope.content_field_readable?(schema, preview, caller),
-        do: Map.delete(visible, "title"),
-        else: visible
+    hidden_preview =
+      is_binary(preview) and not Envelope.content_field_readable?(schema, preview, caller)
+
+    visible = if hidden_heading or hidden_preview, do: Map.delete(visible, "title"), else: visible
 
     %{type: doc.type, rev: doc.rev, content: content, visible: visible, id: doc.doc_id}
   end

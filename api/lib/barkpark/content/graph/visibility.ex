@@ -30,11 +30,24 @@ defmodule Barkpark.Content.Graph.Visibility do
     end
   end
 
-  def title(doc, opts) do
+  def titles(docs, opts, opts_for \\ nil) do
     if caller = caller(opts) do
-      redact_title(doc, source_schema(doc, opts), caller)
+      opts_for = opts_for || schema_prefetch_fun(docs, opts)
+
+      Content.Labels.reader_titles(docs, caller, fn doc ->
+        # A workspace catalog keeps just one schema per name. Reuse it only
+        # for its own project, even when another project shares the dataset slug.
+        case source_schema(doc, opts_for.(doc)) do
+          %{workspace_id: ws, project_id: project, dataset_id: dataset} = schema
+          when ws == doc.workspace_id and project == doc.project_id and dataset == doc.dataset_id ->
+            schema
+
+          _ ->
+            Content.Papers.reader_schema(doc, doc.type, doc.dataset)
+        end
+      end)
     else
-      doc.title
+      Map.new(docs, &{&1.id, &1.title})
     end
   end
 

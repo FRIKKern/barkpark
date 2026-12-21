@@ -704,6 +704,154 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
     end)
   end
 
+  test "anonymous Finder exposes the Paper slug but not its private heading", ctx do
+    import Phoenix.LiveViewTest
+
+    assert ctx.paper.title == "Open heading"
+    schema(ctx.scope, [%{"name" => "blocks", "type" => "array", "private" => true}])
+    {:ok, view, _} = live(ctx.conn, "/finder")
+
+    [payload] =
+      view
+      |> render_async(5_000)
+      |> LazyHTML.from_document()
+      |> LazyHTML.query(~s([phx-hook="FinderGraph"]))
+      |> LazyHTML.attribute("data-nodes")
+
+    assert %{"title" => @slug, "phantom" => false} =
+             Enum.find(Jason.decode!(payload), &(&1["doc_id"] == @slug))
+
+    refute payload =~ ctx.paper.title
+  end
+
+  test "a workspace graph reads each project's Paper schema", ctx do
+    ws = Barkpark.TenancyFixtures.create_workspace!()
+
+    # The workspace catalog keeps the lowest dataset id for a shared name.
+    # Put the public schema first so the test exercises a permissive catalog.
+    [open, restricted] =
+      for name <- ["first", "second"] do
+        {:ok, project} = Tenancy.create_project_with_dataset(ws, %{name: name})
+        Tenancy.get_dataset(project, @ds)
+      end
+      |> Enum.sort_by(& &1.id)
+
+    for {dataset, slug, title, private} <- [
+          {open, "open-paper", "Public heading", false},
+          {restricted, "restricted-paper", "Private heading", true}
+        ] do
+      scope = [workspace_id: ws.id, project_id: dataset.project_id]
+      [heading, body] = ctx.paper.content["blocks"]
+
+      attrs = %{
+        slug: slug,
+        workspace_id: ws.id,
+        project_id: dataset.project_id,
+        blocks: [%{heading | "text" => title}, body]
+      }
+
+      assert {:ok, %{title: ^title}} = Content.upsert_paper(LabelFixtures.paper_attrs(attrs))
+      schema(scope, [%{"name" => "blocks", "type" => "array", "private" => private}])
+    end
+
+    reader = client(ws, ~w(read))
+    conn = get(reader.(), "/v1/graph?types=paper")
+    assert is_nil(conn.assigns[:current_project])
+    nodes = json_response(conn, 200)["nodes"]
+    titles = Map.new(nodes, &{&1["doc_id"], &1["title"]})
+    assert titles["open-paper"] == "Public heading"
+    assert titles["restricted-paper"] == "restricted-paper"
+    refute conn.resp_body =~ "Private heading"
+  end
+
+  for {path, key} <- [
+        {"/v1/graph/#{@slug}", "nodes"},
+        {"/v1/graph?types=paper", "nodes"},
+        {"/v1/graph/orphans", "orphans"}
+      ] do
+    test "#{path} uses the reader's Paper title", ctx do
+      schema(ctx.scope, [%{"name" => "blocks", "type" => "array", "private" => true}])
+
+      node = fn client ->
+        body = get(client.(), unquote(path)) |> json_response(200)
+        Enum.find(body[unquote(key)], &(&1["doc_id"] == @slug))
+      end
+
+      assert %{"title" => "Open heading"} = node.(ctx.admin)
+      assert %{"title" => @slug} = node.(ctx.reader)
+
+      schema(ctx.scope, [%{"name" => "blocks", "type" => "array"}])
+      assert %{"title" => "Open heading"} = node.(ctx.reader)
+    end
+  end
+
+  test "Studio resolves bound targets once for a list or graph of Papers", ctx do
+    alias BarkparkWeb.Studio.StudioLive.ViewerClamp
+
+    schema = schema(ctx.scope, [%{"name" => "description", "type" => "string"}])
+    viewer = Content.CallerContext.anonymous()
+    paper = pricing(ctx, "description")
+    other = %{paper | id: Ecto.UUID.generate(), doc_id: "other-paper"}
+    docs = [paper, other]
+
+    {rows, reads} =
+      Barkpark.QueryCounter.count_source(
+        fn -> ViewerClamp.rows(docs, schema, viewer) end,
+        "documents"
+      )
+
+    assert reads == 1
+    assert Enum.map(rows, & &1.doc_id) == [@slug, "other-paper"]
+    assert Enum.map(rows, & &1.title) == ["Pricing", "Pricing"]
+
+    {titles, reads} =
+      Barkpark.QueryCounter.count_source(
+        fn -> ViewerClamp.graph_titles(docs, viewer, ctx.scope) end,
+        "documents"
+      )
+
+    assert reads == 1
+    assert titles == %{paper.id => "Pricing", other.id => "Pricing"}
+  end
+
+  test "Studio lists and hits by id use the same visible Paper title", ctx do
+    schema(ctx.scope, [%{"name" => "blocks", "type" => "array", "private" => true}])
+    viewer = Content.CallerContext.anonymous()
+    scope = Keyword.put(ctx.scope, :caller_context, viewer)
+
+    result =
+      BarkparkWeb.Studio.Desk.ListSearch.read(
+        "paper",
+        @slug,
+        nil,
+        @ds,
+        scope,
+        "Papers",
+        :published,
+        viewer
+      )
+
+    node = %Barkpark.Structure.Node{id: "paper", type: :document_type_list, type_name: "paper"}
+    query = %{path: [node.id], limit: 100, sort: nil, perspective: :published, viewer: viewer}
+    list = BarkparkWeb.Studio.Desk.Rows.read("paper", query, @ds, scope, node)
+
+    for entries <- [result.entries, list.entries] do
+      assert %{title: @slug, header: @slug} = Enum.find(entries, &(&1.next.id == @slug))
+    end
+  end
+
+  test "public field-reference labels use the target's schema even for an admin writer", ctx do
+    scope = Keyword.put(ctx.scope, :caller_context, %Content.CallerContext{is_admin: true})
+    resolve = Content.Labels.render_opts(@ds, scope).ref_resolver
+    schema(ctx.scope, [%{"name" => "blocks", "type" => "array", "private" => true}])
+    assert resolve.(@slug, "paper") == @slug
+    assert resolve.(@slug, "") == @slug
+    assert Content.reference_title(@slug, "paper", @ds, scope) == "Open heading"
+
+    schema(ctx.scope, [%{"name" => "blocks", "type" => "array"}])
+    assert resolve.(@slug, "paper") == "Open heading"
+  end
+
   test "links and history use the slug when the heading is redacted", ctx do
     hidden = schema(ctx.scope, [%{"name" => "blocks", "type" => "array", "private" => true}])
 
