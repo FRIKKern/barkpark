@@ -43,6 +43,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 MODE_FILE, LOG_FILE, BODY_FILE = sys.argv[1], sys.argv[2], sys.argv[3]
 STATE_FILE = sys.argv[4]
+PAGES_LOG = sys.argv[5]
 TITLE = "CI failure: proof-workflow"
 
 # STATEFUL ARM. Every mode above answers from a fixed script, which cannot
@@ -86,6 +87,22 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         self._record()
         m = mode()
+        if m.startswith(("paged:", "paged-fail2:")):
+            # PAGED ARM (task-58e95d67f56b86fb). The whole open list lives in a
+            # fixture file named after the colon, newest first, and is served
+            # 100 per page exactly as GitHub does: no `page` means page 1. Every
+            # page asked for is logged, so the tests can count list calls.
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            page = int(q.get("page", ["1"])[0])
+            per = int(q.get("per_page", ["30"])[0])
+            with open(PAGES_LOG, "a") as f:
+                f.write(f"{page}\n")
+            if m.startswith("paged-fail2:") and page > 1:
+                return self._send(500, {"message": "Internal Server Error"})
+            with open(m.split(":", 1)[1]) as f:
+                issues = json.load(f)
+            return self._send(200, issues[(page - 1) * per: page * per])
         if m == "sequence":
             st = state()
             if not st.get("open"):
@@ -202,7 +219,9 @@ HTTPServer(("127.0.0.1", 0), H).serve_forever()
 PY
 
 STATE_FILE="$work/state.json"
-python3 "$work/fake-github.py" "$MODE_FILE" "$LOG_FILE" "$BODY_FILE" "$STATE_FILE" &
+PAGES_LOG="$work/pages.log"
+: >"$PAGES_LOG"
+python3 "$work/fake-github.py" "$MODE_FILE" "$LOG_FILE" "$BODY_FILE" "$STATE_FILE" "$PAGES_LOG" &
 SRV_PID=$!
 
 # Discover the assigned port from the socket the child is listening on.
@@ -477,6 +496,158 @@ if grep -q 'redaction disarmed' "$mut"; then
 else bad "redaction mutation: could not disarm redact() in the subject copy"; fi
 
 
+echo
+echo "--- PAGING: the lookup reads past the newest 100 open issues (task-58e95d67f56b86fb)"
+# mk_pages <file> <filler count> <tail json> — <filler count> unrelated open
+# issues (newest first), then the issues in <tail json> behind them.
+mk_pages() {
+  python3 - "$1" "$2" "$3" <<'MKPY'
+import json, sys
+out, n, tail = sys.argv[1], int(sys.argv[2]), json.loads(sys.argv[3])
+rows = [{"number": 10000 - i, "title": "CI failure: filler-%d" % i,
+         "assignees": [{"login": "acme"}], "labels": [{"name": "ci-failure"}]}
+        for i in range(n)]
+# Every real GitHub issue row carries created_at; the subject's tab-split
+# extraction relies on it, so the fixture does too.
+rows += tail
+for r in rows:
+    r.setdefault("created_at", "2026-09-01T00:00:00Z")
+json.dump(rows, open(out, "w"))
+MKPY
+}
+ESC_LABELS='[{"name":"ci-failure"},{"name":"ci-failure-escalated"}]'
+pages_asked() { tr '\n' ' ' <"$PAGES_LOG" | sed 's/ $//'; }
+prun() { : >"$PAGES_LOG"; run "$@"; }
+
+# A plain open issue at position 151: the old lookup missed it and filed a
+# duplicate. It must get the comment now.
+mk_pages "$work/p-plain.json" 150 '[{"number":42,"title":"CI failure: proof-workflow","assignees":[{"login":"acme"}],"comments":1,"labels":[{"name":"ci-failure"}]}]'
+prun "paged:$work/p-plain.json"
+want_exit      "issue behind the newest 100: exits 0" 0
+want_requests  "issue behind the newest 100: no duplicate is filed" 0 "POST /repos/acme/widgets/issues$"
+want_requests  "issue behind the newest 100: it gets the comment" 1 "POST /repos/acme/widgets/issues/42/comments"
+if [ "$(pages_asked)" = "1 2" ]; then ok "issue behind the newest 100: read pages 1 and 2, stopped on the short page"
+else bad "issue behind the newest 100: pages asked '$(pages_asked)', want '1 2'"; fi
+
+# --resolve finds it too: the old lookup exited 0 and closed nothing.
+prun "paged:$work/p-plain.json" --resolve
+want_exit      "resolve behind the newest 100: exits 0" 0
+want_requests  "resolve behind the newest 100: closes it" 1 "PATCH /repos/acme/widgets/issues/42$"
+
+# A non-escalated issue that reached the repeat threshold behind the newest 100
+# escalates (it writes), it does not go quiet.
+mk_pages "$work/p-due.json" 150 '[{"number":42,"title":"CI failure: proof-workflow","assignees":[{"login":"acme"}],"comments":3,"labels":[{"name":"ci-failure"}]}]'
+prun "paged:$work/p-due.json"
+want_exit      "due for escalation behind the newest 100: exits 0" 0
+want_requests  "due for escalation behind the newest 100: escalates #42" 1 "PATCH /repos/acme/widgets/issues/42$"
+want_requests  "due for escalation behind the newest 100: opens the escalation issue" 1 "POST /repos/acme/widgets/issues$"
+
+# NO KEY GOES QUIET. The only open issue for the key is ESCALATED and buried
+# behind the newest 100 — the live shape of deploy-production #13608. Matching
+# it would silence the key; the report must file a fresh, routed issue that
+# names the old one.
+mk_pages "$work/p-buried.json" 150 '[{"number":42,"title":"CI failure: proof-workflow [ESCALATED after 3 repeats]","assignees":[{"login":"acme"}],"comments":4,"labels":'"$ESC_LABELS"'}]'
+prun "paged:$work/p-buried.json"
+want_exit         "buried escalated issue: exits 0" 0
+want_requests     "buried escalated issue: a fresh issue is filed (the key is not silenced)" 1 "POST /repos/acme/widgets/issues$"
+want_requests     "buried escalated issue: nothing is written to the buried issue" 0 "/issues/42"
+want_create_field "buried escalated issue: the fresh issue is routed" last '.assignees | join(",")' "acme"
+want_create_field "buried escalated issue: the fresh issue names #42" last '.body | test("#42")' "true"
+if grep -q '^::notice title=CI failure: older escalated issue still open::.*#42' "$out"; then
+  ok "buried escalated issue: a ::notice:: names #42"
+else bad "buried escalated issue: no ::notice:: naming #42"; fi
+
+# …and --resolve still closes it: closing can never silence anything.
+prun "paged:$work/p-buried.json" --resolve
+want_exit      "resolve a buried escalated issue: exits 0" 0
+want_requests  "resolve a buried escalated issue: comments" 1 "POST /repos/acme/widgets/issues/42/comments"
+want_requests  "resolve a buried escalated issue: closes it" 1 "PATCH /repos/acme/widgets/issues/42$"
+
+# An escalated issue INSIDE the newest 100 keeps its silence, exactly as before.
+mk_pages "$work/p-window.json" 50 '[{"number":42,"title":"CI failure: proof-workflow [ESCALATED after 3 repeats]","assignees":[{"login":"acme"}],"comments":4,"labels":'"$ESC_LABELS"'}]'
+prun "paged:$work/p-window.json"
+want_exit      "escalated inside the newest 100: exits 0" 0
+want_requests  "escalated inside the newest 100: stays silent (no create)" 0 "POST /repos/acme/widgets/issues$"
+want_requests  "escalated inside the newest 100: stays silent (no write at all)" 0 "^P"
+if [ "$(pages_asked)" = "1" ]; then ok "a short first page: one list call, no page 2 asked"
+else bad "a short first page: pages asked '$(pages_asked)', want '1'"; fi
+
+# A newer plain issue beside the buried escalated one: the newest wins, as before.
+mk_pages "$work/p-both.json" 120 '[{"number":43,"title":"CI failure: proof-workflow","assignees":[{"login":"acme"}],"comments":0,"labels":[{"name":"ci-failure"}]},{"number":42,"title":"CI failure: proof-workflow [ESCALATED after 3 repeats]","assignees":[],"comments":4,"labels":'"$ESC_LABELS"'}]'
+prun "paged:$work/p-both.json"
+want_requests  "newest match wins past 100: comment on #43" 1 "POST /repos/acme/widgets/issues/43/comments"
+want_requests  "newest match wins past 100: no create" 0 "POST /repos/acme/widgets/issues$"
+
+# Exactly 100 open: page 1 is full, so page 2 is asked and comes back empty.
+mk_pages "$work/p-100.json" 100 '[]'
+prun "paged:$work/p-100.json"
+want_exit      "exactly 100 open, no match: exits 0" 0
+want_requests  "exactly 100 open, no match: files one issue" 1 "POST /repos/acme/widgets/issues$"
+if [ "$(pages_asked)" = "1 2" ]; then ok "exactly 100 open: page 2 asked, empty, stop"
+else bad "exactly 100 open: pages asked '$(pages_asked)', want '1 2'"; fi
+want_not_warn  "exactly 100 open: no truncation warning"
+
+# MUTATION: let a report match escalated issues on every page. The buried
+# case must then go silent and this check must see it — otherwise the
+# "no key goes quiet" rows above are measuring nothing.
+win_mut="$work/subject-no-window.sh"
+sed 's/select(\$mode == "resolve" or \._page == 1 or (esc | not))/select(true)/' "$SCRIPT" >"$win_mut"
+if ! cmp -s "$SCRIPT" "$win_mut"; then
+  SAVE_SCRIPT="$SCRIPT"; SCRIPT="$win_mut"
+  prun "paged:$work/p-buried.json"
+  SCRIPT="$SAVE_SCRIPT"
+  if [ "$(grep -c 'POST /repos/acme/widgets/issues$' "$LOG_FILE")" = 0 ]; then
+    ok "window mutation: matching buried escalated issues silences the key (the rows above can fail)"
+  else
+    bad "window mutation: the disarmed subject still filed — the buried-escalation rows are VACUOUS"
+  fi
+else
+  bad "window mutation: could not disarm the newest-100 window in the subject copy"
+fi
+
+echo
+echo "--- PAGING CAP: 20 pages (2000 issues), then stop — the alarm is never dropped"
+# 2050 open, the key's issue at position 2001: past the cap.
+mk_pages "$work/p-cap.json" 2050 '[{"number":42,"title":"CI failure: proof-workflow","assignees":[{"login":"acme"}],"comments":0,"labels":[{"name":"ci-failure"}]}]'
+prun "paged:$work/p-cap.json"
+if [ "$(wc -l <"$PAGES_LOG" | tr -d ' ')" = 20 ]; then ok "cap: exactly 20 list calls, never page 21"
+else bad "cap: $(wc -l <"$PAGES_LOG" | tr -d ' ') list calls, want 20"; fi
+want_exit      "cap, report, no match in the window: exits 0 (the alarm is filed)" 0
+want_requests  "cap, report, no match in the window: files a new issue" 1 "POST /repos/acme/widgets/issues$"
+if grep -q '^::warning title=CI failure lookup truncated::' "$err"; then ok "cap, report: a ::warning:: says the read was truncated"
+else bad "cap, report: no truncation ::warning::; stderr: $(head -c 200 "$err")"; fi
+want_not_loud  "cap, report: not a hard failure"
+
+prun "paged:$work/p-cap.json" --resolve
+want_exit      "cap, resolve, no match in the window: exits 1" 1
+want_loud      "cap, resolve, no match in the window: says it cannot prove nothing to close"
+want_requests  "cap, resolve: closes nothing" 0 "^PATCH"
+
+# A match INSIDE the capped window is used as usual, cap or not.
+mk_pages "$work/p-cap-hit.json" 30 '[{"number":42,"title":"CI failure: proof-workflow","assignees":[{"login":"acme"}],"comments":0,"labels":[{"name":"ci-failure"}]}]'
+python3 - "$work/p-cap-hit.json" <<'MKPY'
+import json, sys
+rows = json.load(open(sys.argv[1]))
+rows += [{"number": 5000 - i, "title": "CI failure: tail-%d" % i, "created_at": "2026-09-01T00:00:00Z", "labels": [{"name": "ci-failure"}]} for i in range(2100)]
+json.dump(rows, open(sys.argv[1], "w"))
+MKPY
+prun "paged:$work/p-cap-hit.json" --resolve
+want_exit      "cap, resolve, match in the window: exits 0" 0
+want_requests  "cap, resolve, match in the window: closes it" 1 "PATCH /repos/acme/widgets/issues/42$"
+prun "paged:$work/p-cap-hit.json"
+want_requests  "cap, report, match in the window: comments, no create" 1 "POST /repos/acme/widgets/issues/42/comments"
+want_not_warn  "cap, report, match in the window: no truncation warning"
+
+echo
+echo "--- PAGING: a failed page 2 is loud and writes nothing"
+# GitHub answers page 1 and fails page 2: the lookup is incomplete, so no
+# blind create.
+prun "paged-fail2:$work/p-plain.json"
+want_exit      "page 2 fails: exits 1" 1
+want_loud      "page 2 fails: loud"
+want_requests  "page 2 fails: no blind create" 0 "^POST"
+if grep -q 'page 2' "$err"; then ok "page 2 fails: the error names the page"
+else bad "page 2 fails: the error does not name page 2"; fi
 echo
 echo "--- ESCALATION: N repeats collapse into ONE escalation, then SILENCE (task-5753ff3072d00b67)"
 # WHY. Measured 2026-09-17 against the live repository: 18 open ci-failure

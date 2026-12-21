@@ -88,6 +88,32 @@ defmodule BarkparkWeb.MutateRestoreTest do
     assert doc.title in [nil, ""]
   end
 
+  test "import keeps an empty Paper body separate from the exported title", ctx do
+    id = "import-empty-#{System.unique_integer([:positive])}"
+    paper = %{"_id" => id, "_type" => "paper", "title" => "Old heading", "blocks" => []}
+
+    resp = mutate(ctx, %{"restore" => true, "mutations" => [%{"createOrReplace" => paper}]})
+    assert resp.status == 200, resp.resp_body
+
+    doc = stored(%{ctx | type: "paper"}, id)
+    assert doc.title == "Old heading"
+    assert doc.content["blocks"] == []
+    assert doc.content["body_html"] == ""
+    refute Map.has_key?(doc.content, "style")
+  end
+
+  test "import leaves blocks absent on an HTML-only Paper", ctx do
+    id = "import-html-#{System.unique_integer([:positive])}"
+    paper = %{"_id" => id, "_type" => "paper", "body_html" => "<p>Original</p>"}
+
+    resp = mutate(ctx, %{"restore" => true, "mutations" => [%{"createOrReplace" => paper}]})
+    assert resp.status == 200, resp.resp_body
+
+    doc = stored(%{ctx | type: "paper"}, id)
+    refute Map.has_key?(doc.content, "blocks")
+    assert doc.content["body_html"] == "<p>Original</p>"
+  end
+
   test "a flat restore keeps authored status before its destination schema is updated", ctx do
     id = "restored-authored-status"
 

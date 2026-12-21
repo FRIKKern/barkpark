@@ -4,42 +4,9 @@
 // what this test proves. A scripted server stands in for the /ops route:
 // it fences on ifRev (412 + details.actual) and applies patch-block ops.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { JSDOM } from "jsdom";
-
-const contract = readFileSync(new URL("../EMBED-CONTRACT.md", import.meta.url), "utf8");
-const fenced = contract.split("<!-- http-host:begin -->")[1]?.split("<!-- http-host:end -->")[0];
-assert.ok(fenced, "EMBED-CONTRACT.md carries the http-host block");
-const recipe = fenced.replace(/^\s*```js\s*/, "").replace(/```\s*$/, "");
-
-const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
-  pretendToBeVisual: true,
-  url: "http://localhost/",
-});
-const { window } = dom;
-for (const name of [
-  "customElements", "CustomEvent", "document", "DOMParser", "Element", "Event",
-  "EventTarget", "HTMLElement", "KeyboardEvent", "MutationObserver", "Node",
-  "NodeFilter", "Selection", "Text",
-]) {
-  globalThis[name] = window[name];
-}
-globalThis.window = window;
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
-globalThis.getComputedStyle = window.getComputedStyle.bind(window);
-globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window);
-globalThis.cancelAnimationFrame = window.cancelAnimationFrame.bind(window);
-globalThis.CSS ||= { escape: (value) => String(value) };
-window.BP_PAPER_EDITOR_NO_INJECT = true;
-window.Range.prototype.getClientRects ||= () => [];
-window.Range.prototype.getBoundingClientRect ||= () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 });
-
-await import("./index.js");
-await import("./canvas/index.js");
-
-const para = (id, text) => ({ id, type: "paragraph", content: [{ type: "text", value: text }] });
-const textOf = (block) => (block.content || []).map((n) => n.value).join("");
+import { recipe, para, textOf } from "./__http_host.mjs";
 
 async function withHost(firstText, exercise, { defaultPrompts = false, field = false } = {}) {
   // The scripted server: one document, a rev counter, patch-block applied in place.
@@ -49,16 +16,23 @@ async function withHost(firstText, exercise, { defaultPrompts = false, field = f
   const posts = [];
   const reads = [];
   const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  let next;
   const fetch = async (url, init = {}) => {
     if (init.method === "POST") {
-      const body = JSON.parse(init.body);
+      const { requestId, save: body } = JSON.parse(init.body);
+      if (url.endsWith("/open")) return json(200, { result: { next: next = randomUUID() } });
+      assert.equal(requestId, next);
+      if (url.endsWith("/close")) return json(204, {});
+      const retire = () => ({ requestId, outcome: "retired", next: next = randomUUID() });
+      if (url.endsWith("/settle")) return json(200, { result: retire() });
       posts.push(body);
       if (server.beforePost) {
         const response = server.beforePost(json);
+        if (response?.status === 422) return json(422, { error: { code: "invalid_op", details: retire() } });
         if (response) return response;
       }
       if (body.ifRev !== rev()) {
-        return json(412, { error: { code: "precondition_failed", details: { expected: body.ifRev, actual: rev() } } });
+        return json(412, { error: { code: "precondition_failed", details: { ...retire(), expected: body.ifRev, actual: rev() } } });
       }
       const before = server.blocks;
       for (const op of body.ops) {
@@ -67,9 +41,9 @@ async function withHost(firstText, exercise, { defaultPrompts = false, field = f
       }
       const unchanged = isDeepStrictEqual(before, server.blocks);
       if (!unchanged) server.n += 1;
-      const result = field ? { field: "body", blocks: server.blocks } : { results: body.ops.map(() => ({})) };
-      if (unchanged) result.no_op = true;
-      return json(200, { result: { ...result, rev: rev() } });
+      return json(200, { result: {
+        requestId, next: next = randomUUID(), outcome: "committed", rev: rev(), no_op: unchanged,
+      } });
     }
     const readUrl = new URL(url, document.baseURI);
     reads.push(readUrl);
@@ -131,7 +105,9 @@ async function withHost(firstText, exercise, { defaultPrompts = false, field = f
 
 await withHost("Meet", async ({ fetch, server }) => {
   const ops = [{ op: "patch-block", id: "p-1", patch: { content: para("p-1", "Meet").content } }];
-  const response = await fetch("/ops", { method: "POST", body: JSON.stringify({ ops, ifRev: "r1" }) });
+  const open = await fetch("/ops/open", { method: "POST", body: "{}" });
+  const requestId = (await open.json()).result.next;
+  const response = await fetch("/ops", { method: "POST", body: JSON.stringify({ requestId, save: { ops, ifRev: "r1" } }) });
   assert.equal(server.n, 1, "ordinary identical content keeps r1");
   const { result } = await response.json();
   assert.equal(result.no_op, true);
@@ -216,7 +192,7 @@ async function queuedConflict(echoFailure, { canvas, server, posts, reads, error
     assert.equal(reads.length, 3, "retry only the GET");
     assert.deepEqual([textOf(server.blocks[1]), server.n], ["Other at dawn", 3]);
   }
-  assert.deepEqual(acknowledgements, [{ seq: 1, saved: true }]);
+  assert.deepEqual(acknowledgements, [{ seq: 1, saved: true }, { seq: 2, saved: false }]);
   assert.equal(textOf(server.blocks[0]), "Meet today", "the first batch saved");
   assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2"], "no POST for the queued conflict");
   assert.deepEqual(rebases, [{ seq: 1, safe: true }, { seq: 2, safe: false }]);
@@ -261,46 +237,46 @@ await withHost("Meet", async ({ canvas, server, posts, errors, rebases, typeInFi
 });
 
 await withHost("Meet", async ({ canvas, server, posts, typeInFirst, liveTexts, settle }) => {
-  const prompts = [];
-  const { confirm, alert } = window;
-  window.confirm = (message) => { prompts.push(message); return true; };
-  window.alert = (message) => prompts.push(message);
-  try {
-    server.blocks[1] = para("p-2", "Other at dawn");
-    server.n += 1;
-    server.echoFailure = "503";
-    server.beforePost = (json) => posts.length === 3 && json(503, {});
-    typeInFirst(" today");
-    canvas.flushPendingChanges();
-    typeInFirst(" at noon");
-    canvas.flushPendingChanges();
-    await settle();
-    assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2", "r3"]);
-    assert.equal(server.n, 3);
-    assert.match(prompts[0], /Retry the read/);
+  const action = label => {
+    const panel = canvas.nextElementSibling;
+    const button = [...panel.querySelectorAll("button")].find(el => el.textContent === label);
+    assert.ok(button, label);
+    button.click();
+  };
+  server.blocks[1] = para("p-2", "Other at dawn");
+  server.n += 1;
+  server.echoFailure = "503";
+  server.beforePost = (json) => posts.length === 3 && json(503, {});
+  typeInFirst(" today");
+  canvas.flushPendingChanges();
+  typeInFirst(" at noon");
+  canvas.flushPendingChanges();
+  await settle();
+  assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2"]);
+  assert.equal(server.n, 3);
+  action("Retry read");
+  await settle();
+  assert.deepEqual(posts.map(post => post.ifRev), ["r1", "r2", "r3"]);
 
-    canvas._editor.commands.blur();
-    await settle();
-    assert.equal(liveTexts()[0], "Meet today at noon", "blur must preserve the refused draft");
-    assert.match(prompts[1], /Save unconfirmed/);
-    assert.equal(canvas.hasPendingChanges(), true);
+  canvas._editor.commands.blur();
+  await settle();
+  assert.equal(liveTexts()[0], "Meet today at noon", "blur must preserve the refused draft");
+  assert.match(canvas.nextElementSibling.textContent, /Save unconfirmed/);
+  assert.equal(canvas.hasPendingChanges(), true);
 
-    typeInFirst(" more");
-    canvas.flushPendingChanges();
-    assert.equal(posts.length, 3, "later typing waits for the refused batch");
-    const retry = canvas.nextElementSibling;
-    assert.equal(retry?.textContent, "Retry save");
-    retry.click();
-    await settle();
-    assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2", "r3", "r3"]);
-    assert.equal(textOf(posts[3].ops[0].patch), "Meet today at noon more", "retry the current draft");
-    assert.deepEqual(server.blocks.map(textOf), ["Meet today at noon more", "Other at dawn"]);
-    assert.equal(canvas.hasPendingChanges(), false);
-    console.log("ok canvas http host: queued POST 503 after echo recovery kept Meet today at noon more across blur");
-  } finally {
-    window.confirm = confirm;
-    window.alert = alert;
-  }
+  typeInFirst(" more");
+  canvas.flushPendingChanges();
+  assert.equal(posts.length, 3, "later typing waits for the refused batch");
+  action("Check save");
+  await settle();
+  assert.equal(posts.length, 3);
+  action("Retry save");
+  await settle();
+  assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2", "r3", "r3"]);
+  assert.equal(textOf(posts[3].ops[0].patch), "Meet today at noon more", "retry the current draft");
+  assert.deepEqual(server.blocks.map(textOf), ["Meet today at noon more", "Other at dawn"]);
+  assert.equal(canvas.hasPendingChanges(), false);
+  console.log("ok canvas http host: queued POST 503 after echo recovery kept Meet today at noon more across blur");
 }, { defaultPrompts: true });
 
 await withHost("Meet", async ({ canvas, server, posts, errors, typeInFirst, liveTexts, settle }) => {
@@ -312,7 +288,7 @@ await withHost("Meet", async ({ canvas, server, posts, errors, typeInFirst, live
   assert.equal(server.n, 1);
   assert.equal(errors.length, 1);
   const refusal = errors.shift();
-  assert.equal(refusal.code, "save_unconfirmed");
+  assert.equal(refusal.code, "refused");
   assert.equal(canvas.hasPendingChanges(), true);
 
   const { state } = canvas._editor;
@@ -422,14 +398,18 @@ async function race(scenario) {
       const text = echo ? "X local" : overlap ? "Remote" : "X";
       return json(200, { result: { _rev: "r" + (reads + 2), blocks: [para(id, text)] } });
     }
-    requests.push(JSON.parse(init.body));
+    if (url.endsWith("/open")) return json(200, { result: { next: randomUUID() } });
+    if (url.endsWith("/close")) return json(204, {});
+    const { requestId, save } = JSON.parse(init.body);
+    const receipt = { requestId, next: randomUUID() };
+    requests.push(save);
     if (scenario === "switch-post") await pause();
     if (requests.length === 1 || ["late-overlap", "refuse"].includes(scenario)) {
-      return json(412, { error: { details: { actual: "r2" } } });
+      return json(412, { error: { code: "precondition_failed", details: { ...receipt, outcome: "retired", actual: "r2" } } });
     }
     return { status: 200, json: async () => {
       if (scenario === "switch-json") await pause();
-      return { result: { rev: "r4" } };
+      return { result: { ...receipt, outcome: "committed", no_op: false, rev: "r4" } };
     } };
   };
   const attach = new Function("fetch", `${recipe}\nreturn connectCanvasOverHttp;`)(server);
@@ -468,9 +448,9 @@ async function race(scenario) {
       return;
     }
     if (scenario === "retry-overlap") {
-      assert.equal(errors[0].code, "save_unconfirmed");
+      assert.equal(errors[0].code, "read_unavailable");
       write(" newer");
-      errors.shift().retrySave();
+      errors.shift().retryRead();
       await tick();
     }
     const expected = scenario === "refuse" ? ["r1", "r3", "r4", "r5"] :
@@ -479,9 +459,9 @@ async function race(scenario) {
     for (const body of requests) assert.deepEqual(body.ops, requests[0].ops);
     if (["late-overlap", "retry-overlap", "refuse"].includes(scenario)) {
       assert.equal(errors.length, 1);
-      assert.equal(errors[0].code, scenario === "refuse" ? "save_unconfirmed" : "conflict");
+      assert.equal(errors[0].code, scenario === "refuse" ? "retry_limit" : "conflict");
       assert.equal(checks.length, scenario === "refuse" ? 4 : scenario === "retry-overlap" ? 1 : 2);
-      assert.deepEqual(receipts, []);
+      assert.deepEqual(receipts, [[1, false]]);
       assert.deepEqual(echoes, []);
       assert.equal(run.hasPendingChanges(), true);
       assert.equal(textOf(run.recoverySnapshot().blocks[0]), scenario === "retry-overlap" ? "X newer local" : "X local");
@@ -509,9 +489,9 @@ for (const scenario of ["late-overlap", "retry-overlap", "switch-seed", "switch-
   console.log("ok HTTP 412", scenario);
 }
 
-for (const kind of ["retrySave", "retryRead"]) {
+for (const kind of ["retrySave", "checkSave", "retryRead"]) {
   await withHost("Before", async ({ canvas, server, posts, reads, errors, typeInFirst, settle }) => {
-    if (kind === "retrySave") server.beforePost = json => json(503, {});
+    if (kind !== "retryRead") server.beforePost = json => json(kind === "checkSave" ? 503 : 422, {});
     else {
       server.n++;
       server.echoFailure = "503"; // first GET checks the 412, second GET is the echo

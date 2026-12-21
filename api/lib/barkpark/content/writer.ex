@@ -1159,10 +1159,19 @@ defmodule Barkpark.Content.Writer do
   # as Expectation-bearing here — a derived-default layout alone does not flip
   # an existing v1 type onto the block path (it would silently drop
   # initial_values keys that are not declared fields).
+
+  # Restoring an empty body must not turn the saved title into a locked heading.
+  defp maybe_apply_paper_template(%{"content" => %{"blocks" => []}} = attrs, "paper", opts) do
+    if opts[:restore] == true, do: attrs, else: apply_paper_template(attrs, opts)
+  end
+
+  defp maybe_apply_paper_template(attrs, "paper", opts), do: apply_paper_template(attrs, opts)
+  defp maybe_apply_paper_template(attrs, _type, _opts), do: attrs
+
   # pdd-t16 — the Writer half of the paper birth guarantee. Mirrors the
   # upsert_paper chokepoint (block_ops.ex): seed on explicit [], derive title,
   # stamp article. Blocks live under content["blocks"] on this path.
-  defp maybe_apply_paper_template(attrs, "paper", opts) do
+  defp apply_paper_template(attrs, opts) do
     alias Barkpark.Content.Papers.Template
 
     content = Map.get(attrs, "content") || %{}
@@ -1197,8 +1206,6 @@ defmodule Barkpark.Content.Writer do
       attrs
     end
   end
-
-  defp maybe_apply_paper_template(attrs, _type, _opts), do: attrs
 
   # The schema a CREATE fills defaults and layout from. A scoped write (attrs
   # already stamped by `WriteScope.put_scope_attrs`) resolves the type in its
