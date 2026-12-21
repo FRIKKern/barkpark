@@ -43,6 +43,7 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   require Logger
 
   alias Barkpark.Content
+  alias Barkpark.Content.Envelope
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.EditorHost
   alias BarkparkWeb.Studio.Desk.FieldActions
@@ -424,6 +425,7 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
         dataset,
         [limit: @limit] ++ ScopeHelpers.scope_opts(socket)
       )
+      |> Enum.map(&Envelope.revision_source(&1, :restore))
 
   defp read_revisions(_socket), do: []
 
