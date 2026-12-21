@@ -782,6 +782,8 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "Build linux/amd64"
         --expect-unrendered "Build linux/arm64"
         --expect-unrendered "Tag the multi-arch manifest"
+        # ci-postgres-image.yml (2026-12-21): workflow_dispatch only.
+        --expect-unrendered "Copy postgres:15 to GHCR"
         # weekly-changelog.yml + chronicle-paper.yml (task-26d47d28df1391cd):
         # paths-filtered report workflows whose names render only on heads that
         # touch their paths; the rows land after the frozen fixture pair.

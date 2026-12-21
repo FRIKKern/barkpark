@@ -1,0 +1,73 @@
+name: ci-postgres-image
+
+# Copies the official postgres:15 image to a tag of our own public package,
+# `ghcr.io/frikkern/barkpark:ci-postgres-15`, which the CI service containers
+# pull.
+#
+# WHY. public.ecr.aws limits pulls without a login to 500 GB a month per source
+# IP. GitHub's hosted runners share addresses, so a job can meet "Data limit
+# exceeded" whatever this repository pulls. It turned main red on 2026-12-21.
+#
+# WHERE. A tag in the package api-image.yml publishes, because that package is
+# already public: the pull needs no login and works on a fork's PR. The tag
+# never moves `latest` or a version tag.
+#
+# WHEN. By hand only. CI needs Postgres 15, not its newest patch, so a run is
+# due when someone wants a newer one: `gh workflow run ci-postgres-image.yml`.
+# A failed copy leaves the old tag in place.
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: ci-postgres-image
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SOURCE: public.ecr.aws/docker/library/postgres:15
+  TARGET: ghcr.io/frikkern/barkpark:ci-postgres-15
+
+jobs:
+  copy:
+    name: Copy postgres:15 to GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Copy the amd64 and arm64 images
+        run: |
+          set -euo pipefail
+          index=$(docker buildx imagetools inspect --raw "$SOURCE")
+          refs=()
+          for arch in amd64 arm64; do
+            digest=$(jq -er --arg arch "$arch" \
+              '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] | if length == 1 then .[0].digest else error("expected one image") end' \
+              <<<"$index")
+            refs+=("${SOURCE%:*}@$digest")
+          done
+          docker buildx imagetools create --tag "$TARGET" "${refs[@]}"
+      - name: Pull it without a login and start it
+        run: |
+          set -euo pipefail
+          docker logout ghcr.io
+          docker run -d --name pg -e POSTGRES_PASSWORD=postgres "$TARGET"
+          for _ in $(seq 1 30); do
+            if docker exec pg pg_isready -U postgres -h 127.0.0.1; then
+              docker exec pg postgres --version | grep -F ' 15.'
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs pg
+          exit 1
