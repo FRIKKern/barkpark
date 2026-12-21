@@ -14,6 +14,7 @@ defmodule Barkpark.Content.FieldRefResolver do
 
   alias Barkpark.Content.{CallerContext, Document, DocumentAccess, DraftId, Envelope}
   alias Barkpark.Content.{FieldVisibility, ScheduledPublish, Schema, SchemaDefinition}
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Content.{Scope, TitleDerivation}
   alias Barkpark.Repo
   alias Barkpark.Tenancy.Dataset
@@ -240,18 +241,20 @@ defmodule Barkpark.Content.FieldRefResolver do
 
     # Preserve the raw source for the pointer equality check. In particular,
     # never turn the column into an authored Paper title before redaction.
-    visible =
-      doc
-      |> Envelope.render(schema, caller, :published, visible: MapSet.new())
-      |> Map.take(Map.keys(content))
+    fields = Envelope.render(doc, schema, caller, :published, visible: MapSet.new())
+    visible = Map.take(fields, Map.keys(content))
 
-    # The title column may be a copy made before anonymous redaction.
+    # A hidden heading can equal the public slug. Check the source blocks
+    # before accepting an exact match on the title column.
+    hidden_heading =
+      doc.type == "paper" and not ReaderTitle.readable?(%{doc | title: content["title"]}, fields)
+
     preview = TitleDerivation.preview_title_field(schema)
 
-    visible =
-      if preview && not Envelope.content_field_readable?(schema, preview, caller),
-        do: Map.delete(visible, "title"),
-        else: visible
+    hidden_preview =
+      is_binary(preview) and not Envelope.content_field_readable?(schema, preview, caller)
+
+    visible = if hidden_heading or hidden_preview, do: Map.delete(visible, "title"), else: visible
 
     %{type: doc.type, rev: doc.rev, content: content, visible: visible, id: doc.doc_id}
   end

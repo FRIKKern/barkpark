@@ -540,6 +540,21 @@ defmodule Barkpark.Content.FieldRefResolverTest do
              resolve(scope, ref("book", "/details/year", "node", "book"))
   end
 
+  test "a hidden Paper heading equal to the slug is still unavailable", %{scope: scope} do
+    blocks = %{"name" => "blocks", "type" => "array", "private" => true}
+    schema!(scope, %{name: "paper", fields: [blocks]})
+    heading = %{"id" => "h", "type" => "heading", "level" => 1, "text" => "article"}
+    source!(scope, "article", %{"blocks" => [heading]}, %{type: "paper", title: "article"})
+
+    assert {:error, {:unavailable_field, "article", "/title"}} =
+             resolve(scope, ref("article", "/title", "label", "paper"))
+
+    source!(scope, "note", %{"title" => "Authored title"}, %{type: "paper"})
+
+    assert {:ok, %{values: %{"label" => "Authored title"}}} =
+             resolve(scope, ref("note", "/title", "label", "paper"))
+  end
+
   test "a public pointer cannot read a title copied from private Paper blocks", %{scope: scope} do
     blocks = %{"name" => "blocks", "type" => "array", "private" => true}
     schema!(scope, %{name: "paper", fields: [blocks]})
