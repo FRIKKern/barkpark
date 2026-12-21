@@ -701,7 +701,9 @@ const image: Emit = (b) => {
   // ONLY images carrying this hook, so a Paper's chrome images never become
   // lightbox triggers. This registry renders the :article surface exclusively —
   // Elixir's email/default legs stay bare, and so does anything not routed here.
-  return `<img src="${safeUrl(str(b.src))}" alt="${escapeAttr(str(b.alt))}" data-bp-lightboxable="true" style="max-width:100%;height:auto"${dims}>`
+  // `loading="lazy" decoding="async"` mirrors walk.ex too (#22965): a long Paper
+  // must not fetch every image at open.
+  return `<img src="${safeUrl(str(b.src))}" alt="${escapeAttr(str(b.alt))}" data-bp-lightboxable="true" loading="lazy" decoding="async" style="max-width:100%;height:auto"${dims}>`
 }
 
 /* figure / diagram / asciicast (figures.ex) */
@@ -783,6 +785,8 @@ const asciicast: Emit = (b) => {
 // Plain <video> file block (B062): a native <video controls> element, zero
 // client JS. An asset-less video (no `src`) renders nothing — the `image`
 // precedent (editor scaffolding, skipped). `captions` is filtered to maps.
+// `preload="none"` mirrors Figures.video_html (#22965): the browser default is
+// `metadata`, one fetch per video before the reader scrolls.
 const video: Emit = (b) => {
   const src = str(b.src).trim()
   if (src === '') return ''
@@ -802,7 +806,7 @@ const video: Emit = (b) => {
     .join('')
 
   return articleFigure(
-    `<video controls playsinline style="max-width:100%;border-radius:6px"${posterAttr}${loopAttr} src="${safeUrl(src)}">${tracks}</video>`,
+    `<video controls playsinline preload="none" style="max-width:100%;border-radius:6px"${posterAttr}${loopAttr} src="${safeUrl(src)}">${tracks}</video>`,
   )
 }
 

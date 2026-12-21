@@ -196,6 +196,7 @@ export const ISLAND_SPECS = {
       const video = document.createElement("video");
       video.controls = true;
       video.setAttribute("playsinline", "");
+      video.setAttribute("preload", "none");
       video.setAttribute("style", "max-width:100%;border-radius:6px");
       video.src = safeUrl(src);
       if (attrs.poster) video.poster = safeUrl(attrs.poster);

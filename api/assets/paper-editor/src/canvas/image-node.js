@@ -169,7 +169,9 @@ export const Image = Node.create({
       img.className = "bp-canvas-image-img";
       img.setAttribute("data-bp-conformance-root", "");
       img.setAttribute("data-bp-lightboxable", "true");
-      img.loading = "lazy";
+      // The reader's lazy-media hints (#22965), as attributes so read = edit.
+      img.setAttribute("loading", "lazy");
+      img.setAttribute("decoding", "async");
       img.draggable = false;
       const empty = document.createElement("div");
       empty.className = "bp-canvas-image-empty";

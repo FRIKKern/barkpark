@@ -168,7 +168,7 @@ defmodule Barkpark.PortableDoc.Render.Walk do
   def walk(%{"kind" => "PdHr"} = n, _width, pal), do: hr(n, pal)
 
   def walk(%{"kind" => "PdImage"} = n, _width, %{style: :article}),
-    do: image(n, ~s( data-bp-lightboxable="true"))
+    do: image(n, ~s( data-bp-lightboxable="true" loading="lazy" decoding="async"))
 
   def walk(%{"kind" => "PdImage"} = n, _width, _pal), do: image(n)
   def walk(%{"kind" => "PdTable"} = n, width, pal), do: table(n, width, pal)
