@@ -279,7 +279,8 @@ export class SlashMenu {
   // Show the popup anchored to a caret rect { left, top, bottom }, filtered by
   // `query` (the text after "/"). Called on first open AND on every keystroke
   // while the menu stays open, so the rows narrow live as the user types.
-  open(rect, query = "") {
+  open(rect, query = "", packSource = null) {
+    this._anchorRect = rect;
     if (!this._el) this._build();
     // Recompute the candidate list on every open: any prepended extra items (the
     // EXPECTED group, read fresh from the DOM so it reflects current usage / hide-
@@ -290,6 +291,14 @@ export class SlashMenu {
     this._applyFilter(); // → this._items (filtered view)
     if (!this._open) {
       this._open = true;
+      // A retained canvas can gain or lose a declaration without a keystroke.
+      // Watch only its ancestor chain, including potential nearer overrides.
+      if (packSource) {
+        this._packObserver = new MutationObserver(() => this.open(this._anchorRect, this._query));
+        for (let el = packSource; el; el = el.parentElement) {
+          this._packObserver.observe(el, { attributeFilter: ["data-paper-packs"] });
+        }
+      }
       const active = document.activeElement;
       const editable =
         active && (active.isContentEditable || active.getAttribute?.("contenteditable") === "true");
@@ -368,6 +377,8 @@ export class SlashMenu {
   close() {
     if (!this._open) return;
     this._open = false;
+    this._packObserver?.disconnect();
+    this._packObserver = null;
     if (this._el) this._el.style.display = "none";
     if (this._owner) {
       this._owner.removeAttribute("aria-activedescendant");

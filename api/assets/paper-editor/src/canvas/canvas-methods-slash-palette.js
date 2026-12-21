@@ -266,7 +266,7 @@ export function _openSlash(query = "") {
     }
     // Anchor the popup to the live caret rectangle. open() handles both the first
     // open and a re-open with a new filter query (as the user types).
-    this._slash.open(this._caretRect(), query);
+    this._slash.open(this._caretRect(), query, this);
   }
 
 export function _closeSlash() {
