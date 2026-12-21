@@ -11,6 +11,9 @@ defmodule Barkpark.Content.MutationEvent do
     field :rev, :string
     field :previous_rev, :string
     field :document, :map
+    # Separate from the flattened envelope shared with sync and webhooks.
+    # NULL means no known content title, including events before #37335.
+    field :paper_content_title, :string
     # The row's owner on an `owner_scoped` type (nil for an unowned row). The
     # only record of it once the row is gone: `ListenController.redacted_result/4`
     # holds a tombstone to it. `owner_recorded` is true on every event written
