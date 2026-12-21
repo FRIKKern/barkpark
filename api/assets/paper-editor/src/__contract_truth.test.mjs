@@ -27,13 +27,12 @@ import {
   pkg,
   publicMembers,
   publicStatics,
-  rawJs,
   read,
   sourceWrites,
   types,
   window,
 } from "./__contract_truth_support.mjs";
-import { classWords } from "../scripts/writes.mjs";
+import { stylesheetClasses } from "../scripts/surface-package.mjs";
 
 // The support scan, widened. A CSS namespace prefix ([|a], [ns|a], [*|a]) is dropped so
 // the attribute is read by name; [a|=v] is the dash-match operator and stays. A
@@ -54,9 +53,44 @@ const ancestorReads = (sourceText, cssText) => {
     ...ownOrParentReads(asParent(text, "closest")).parents,
   ]);
 };
-const descendantReads = (sourceText) => ownOrParentReads(asParent(chained(sourceText), "querySelector(?:All)?")).parents;
+const descendantReads = (sourceText) => {
+  const text = chained(sourceText);
+  const results = asParent(text, "querySelector(?:All)?");
+  const reads = ownOrParentReads(results).parents;
+  // The shared matches/closest scan collects attributes only. Include package
+  // classes in the query itself and in selectors tested against its result.
+  const selectors = [
+    ...text.matchAll(/\.querySelector(?:All)?\(\s*(["'`])(.*?)\1/g),
+    ...results.matchAll(/\.parentElement\.(?:matches|closest)\(\s*(["'`])(.*?)\1/g),
+  ];
+  for (const [, , selector] of selectors) {
+    for (const [, name] of selector.replace(/\[[^\]]*\]/g, "").matchAll(/\.(bp-[\w-]+)/g)) reads.add(name);
+  }
+  return reads;
+};
+
+// A class literal in a selector or contains() is evidence of a read. Only
+// collect literal class values from DOM writes and HTML start tags.
+const writtenClasses = (text) => {
+  const values = [
+    ...text.matchAll(/\.className\s*\+?=\s*(["'`])([^"'`]*)\1/g),
+    ...text.matchAll(/\.setAttribute\(\s*["'`]class["'`]\s*,\s*(["'`])([^"'`]*)\1/g),
+    ...text.matchAll(/\.classList\.toggle\(\s*(["'`])([\w-]+)\1/g),
+    ...text.matchAll(/<[a-z][^<>]*?\sclass\s*=\s*(["'])([^"']*)\1/gi),
+  ];
+  for (const [, args] of text.matchAll(/\.classList\.add\(([^()]*)\)/g)) {
+    values.push(...args.matchAll(/(?:^|,)\s*(["'`])([\w-]+)\1\s*(?=,|$)/g));
+  }
+  return values.flatMap(([, , value]) => value.split(/\s+/));
+};
 const surface = JSON.parse(read("host-profile/surface.json"));
-const rendered = new Set([...sourceWrites, ...classWords(rawJs), ...surface.reader.attributes, ...surface.reader.classes]);
+const undeclaredReads = (sourceText, reads = descendantReads(sourceText)) => {
+  const rendered = new Set([
+    ...sourceWrites, ...writtenClasses(sourceText), ...stylesheetClasses(packageCss),
+    ...surface.reader.attributes, ...surface.reader.classes,
+  ]);
+  return [...reads].filter((name) => !known(name) && !rendered.has(name) && !globalAttribute(name)).sort();
+};
 
 let failures = 0;
 let checks = 0;
@@ -178,7 +212,18 @@ check("every package attribute and class the source reads off a querySelector(â€
   const reads = descendantReads(js);
   const probe = descendantReads('this.querySelector(".x")?.hasAttribute("data-host-q6"); el.querySelectorAll("li")[0].dataset.hostQ7; root.querySelector(".y")?.matches("[*|data-ns-f]")');
   assert.ok(reads.has("text-dim") && ["data-host-q6", "data-host-q7", "data-ns-f"].every((name) => probe.has(name)), "the querySelector(â€¦) result read scan found nothing");
-  assert.deepEqual([...reads].filter((name) => !known(name) && !rendered.has(name) && !globalAttribute(name)).sort(), []);
+  const classProbe = `
+    this.querySelector(".x")?.classList.contains("bp-undeclared-host");
+    root.querySelectorAll("li")[0]?.matches(".bp-undeclared-match[title='a.bp-value']");
+    el.querySelector(".bp-undeclared-selector");
+  `;
+  assert.deepEqual(undeclaredReads(classProbe), ["bp-undeclared-host", "bp-undeclared-match", "bp-undeclared-selector"]);
+  assert.deepEqual(undeclaredReads(`${classProbe}
+    el.className = "bp-undeclared-host";
+    el.classList.add("active", "bp-undeclared-match");
+    el.setAttribute("class", "bp-undeclared-selector");
+  `), []);
+  assert.deepEqual(undeclaredReads(js, reads), []);
 });
 
 if (failures) {
@@ -186,4 +231,4 @@ if (failures) {
   process.exit(1);
 }
 if (checks !== 23) throw new Error(`expected 23 package checks, ran ${checks}`);
-console.log("\nall 23 package contract truth checks (40 assertions) PASS");
+console.log("\nall 23 package contract truth checks (42 assertions) PASS");
