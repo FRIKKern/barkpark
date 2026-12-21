@@ -6,6 +6,8 @@
 // fill, or, where the primary stands too close to the ground for any colour to stand 3:1 off both, as far off it
 // as any colour can while it keeps 3:1 off every ground (found by scanning luminance, which is all contrast reads).
 import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import { contrastFromLuminance, relativeLuminance } from '../../../../design/derive.mjs'
 import { paint } from '../../../../design/emit/barkui-states.mjs'
@@ -34,9 +36,9 @@ function readRules(css) {
   return out
 }
 
-const parts = new URL(process.env.BARKUI_IN_WALK ? './source-parts/' : '../parts/', import.meta.url)
+const parts = process.env.BARKUI_SOURCE_PARTS ?? fileURLToPath(new URL('../parts/', import.meta.url))
 const partRules = (name) => {
-  const file = new URL(`${name}/part.css`, parts)
+  const file = join(parts, name, 'part.css')
   return existsSync(file) ? readRules(readFileSync(file, 'utf8')) : []
 }
 const nested = (rules, top, selector) => {
