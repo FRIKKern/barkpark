@@ -6,7 +6,13 @@ defmodule Barkpark.PortableDoc.ValidateRenderFuzzTest do
 
   @values [nil, 1, -1, 1.5, "x", "", [], %{}, [1], [%{}], [nil], true, %{"type" => "x"}]
 
-  test "every accepted mutation at every nested golden path renders as an article" do
+  for style <- [:article, :email] do
+    test "every accepted mutation at every nested golden path renders with #{style} style" do
+      sweep(unquote(style))
+    end
+  end
+
+  defp sweep(style) do
     files = Path.wildcard("test/support/fixtures/pd-parity/*.golden.json")
     assert files != []
 
@@ -23,7 +29,7 @@ defmodule Barkpark.PortableDoc.ValidateRenderFuzzTest do
         variant = put_in(block, Enum.map(path, &access/1), value)
 
         case Validate.validate(%{"blocks" => [variant], "packs" => packs}) do
-          :ok -> render(variant, block["type"], path, value)
+          :ok -> render(variant, block["type"], path, value, style)
           _ -> :refused
         end
       end
@@ -32,7 +38,7 @@ defmodule Barkpark.PortableDoc.ValidateRenderFuzzTest do
     accepted = length(outcomes) - Enum.count(outcomes, &(&1 == :refused))
 
     summary =
-      "#{length(files)} goldens, #{length(outcomes)} mutations, #{accepted} accepted, #{length(failures)} raises"
+      "#{style}: #{length(files)} goldens, #{length(outcomes)} mutations, #{accepted} accepted, #{length(failures)} raises"
 
     if ExUnit.configuration()[:trace], do: IO.puts(summary)
     assert accepted > 0
@@ -41,8 +47,8 @@ defmodule Barkpark.PortableDoc.ValidateRenderFuzzTest do
            "#{summary}\n#{inspect(Enum.frequencies_by(failures, &elem(&1, 0)))}\n#{inspect(failures, limit: 120)}"
   end
 
-  defp render(block, type, path, value) do
-    Render.render_block(block, %{style: :article})
+  defp render(block, type, path, value, style) do
+    Render.render_document([block], %{style: style})
     :ok
   rescue
     error -> {type, path, value, error.__struct__}
