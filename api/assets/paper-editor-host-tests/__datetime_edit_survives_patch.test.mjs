@@ -214,6 +214,81 @@ check("typing back the stored value drops the held edit", () => {
   assert.equal(posted(), STORED);
 });
 
+// #26444: the editor's own save comes back while their next edit waits.
+// The first edit's debounce posts it; the editor picks again; the reply to
+// the first post patches the form with the first edit as the server's
+// value. The picker still shows the second edit, so the post must carry it
+// and the server must end up storing it.
+function saving(opts) {
+  const p = page(opts);
+  let stored = opts?.value ?? STORED;
+  const replies = [];
+  // The debounce fires: the server stores what the form posts.
+  const post = () => replies.push((stored = p.posted()));
+  // The reply to the oldest unanswered post patches the form with what the
+  // server held after it, as LiveView answers events in order.
+  const reply = (stage) => p.patch({ value: replies.length ? replies.shift() : stored }, stage);
+  return { ...p, post, reply, stored: () => stored };
+}
+
+check("#26444 a second edit made as the first edit's save reply lands is posted and stored", () => {
+  const { el, edit, post, reply, posted, stored, instant } = saving();
+  edit("2026-09-19T11:40");
+  post();
+  assert.equal(stored(), instant("2026-09-19T11:40"), "the first edit was saved");
+
+  edit("2026-09-19T12:15");
+  reply("saved");
+
+  assert.equal(el.picker().value, "2026-09-19T12:15", "the picker still shows the second edit");
+  assert.equal(posted(), instant("2026-09-19T12:15"), "the second edit is what the form posts");
+  post();
+  assert.equal(stored(), instant("2026-09-19T12:15"), "the second edit is stored");
+  reply();
+  assert.equal(posted(), instant("2026-09-19T12:15"));
+  assert.equal(el.picker().value, "2026-09-19T12:15");
+});
+
+check("#26444 three edits, each made before the last one's reply: the last is stored", () => {
+  const { el, edit, post, reply, posted, stored, instant } = saving();
+  edit("2026-09-19T11:40");
+  post();
+  edit("2026-09-19T12:15");
+  post();
+  edit("2026-09-19T13:30");
+  reply();
+  assert.equal(posted(), instant("2026-09-19T13:30"));
+  reply();
+  assert.equal(posted(), instant("2026-09-19T13:30"));
+  post();
+  reply();
+  assert.equal(stored(), instant("2026-09-19T13:30"));
+  assert.equal(el.picker().value, "2026-09-19T13:30");
+});
+
+check("#26444 picking the stored time back as the first edit's reply lands posts the stored time", () => {
+  const { edit, post, reply, posted, stored, local } = saving();
+  edit("2026-09-19T11:40");
+  post();
+  edit(local(STORED));
+  reply();
+  assert.equal(posted(), STORED);
+  post();
+  assert.equal(stored(), STORED);
+});
+
+check("#26444 after the own reply, another editor's save of the field still wins", () => {
+  const { el, edit, post, reply, patch, posted, local } = saving();
+  edit("2026-09-19T11:40");
+  post();
+  edit("2026-09-19T12:15");
+  reply();
+  el.stage().focus();
+  patch({ value: "2026-12-24T17:00:00Z" });
+  assert.equal(posted(), "2026-12-24T17:00:00Z");
+  assert.equal(el.picker().value, local("2026-12-24T17:00:00Z"));
+});
+
 if (failures) {
   console.log(`\n${failures} failure(s)`);
   process.exit(1);
