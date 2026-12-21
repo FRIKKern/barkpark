@@ -883,6 +883,44 @@ defmodule Barkpark.Content.Envelope do
 
   def redact_content(_doc, _schema, _caller_context, _opts), do: %{}
 
+  @doc "Redact a frozen listen result when the original document is gone."
+  def redact_snapshot(snapshot, schema, %CallerContext{is_admin: true} = caller),
+    do: redact_content(snapshot, schema, caller)
+
+  def redact_snapshot(%{type: "paper", doc_id: id, content: content} = snapshot, schema, caller) do
+    # A flattened title may come from a heading that no longer exists. Only
+    # the separately recorded field can stand in for content["title"]. Run
+    # it through the same visibility checks as the blocks before choosing.
+    fields = Map.replace(content, "title", Map.get(snapshot, :paper_content_title))
+    slug = Content.published_id(id)
+    visible = redact_content(%{snapshot | content: fields, doc_id: slug}, schema, caller)
+    title = Content.Papers.ReaderTitle.save_title(visible, id)
+
+    visible
+    |> Map.replace("title", title)
+    |> snapshot_preview(title, content["title"])
+  end
+
+  def redact_snapshot(snapshot, schema, caller), do: redact_content(snapshot, schema, caller)
+
+  # The preview can copy a stale title twice, once as the image fallback.
+  defp snapshot_preview(%{"preview" => %{} = preview} = fields, title, column) do
+    fields =
+      if preview["title"] == title, do: fields, else: drop_in(fields, ~w(preview title))
+
+    case preview["image"] do
+      %{"alt" => alt} when is_binary(alt) and alt != title ->
+        if alt in [column, preview["title"]],
+          do: drop_in(fields, ~w(preview image alt)),
+          else: fields
+
+      _ ->
+        fields
+    end
+  end
+
+  defp snapshot_preview(fields, _title, _column), do: fields
+
   @doc "Render a revision's title and stored content together, using the snapshot's own blocks."
   def revision_fields(%{type: "paper"} = rev, schema, caller) do
     content = rev.content || %{}

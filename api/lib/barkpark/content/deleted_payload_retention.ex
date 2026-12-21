@@ -34,7 +34,7 @@ defmodule Barkpark.Content.DeletedPayloadRetention do
 
   The payload is REPLACED, the row stays. `mutation_events.document` becomes
   `%{"_id", "_type", "_rev", "_redacted" => "retention", "_redactedAt"}`
-  (the column is NOT NULL, and every reader keeps the id and type it needs);
+  and `mutation_events.paper_content_title` is cleared.
   `payload_snapshot` becomes `%{"_redacted" => "retention", "_redactedAt"}`.
   Deleting rows instead would break features that read them: the task event
   feeds and board activity, SSE Last-Event-ID replay (a delete tombstone must
@@ -242,6 +242,7 @@ defmodule Barkpark.Content.DeletedPayloadRetention do
           |> where([e], e.id in ^ids)
           |> update([e],
             set: [
+              paper_content_title: nil,
               document:
                 fragment(
                   "jsonb_build_object('_id', ?, '_type', ?, '_rev', ?, '_redacted', ?::text, '_redactedAt', ?::text)",
