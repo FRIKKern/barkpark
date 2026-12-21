@@ -360,7 +360,7 @@ defmodule BarkparkWeb.V1MediaUsageTest do
   end
 
   defp paper!(file, title, workspace_id, project_id, opts \\ []) do
-    content = %{"blocks" => [%{"type" => "image", "src" => "/media/files/#{file.path}"}]}
+    content = Map.put(image("/media/files/#{file.path}"), "title", title)
     insert!(file, "paper", title, workspace_id, project_id, content, opts)
   end
 

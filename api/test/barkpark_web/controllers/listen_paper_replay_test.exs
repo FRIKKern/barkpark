@@ -112,6 +112,20 @@ defmodule BarkparkWeb.ListenPaperReplayTest do
     assert result["preview"] == %{"image" => %{"alt" => "Cover art"}}
   end
 
+  test "a flattened preview drops image fallbacks copied from either stale title" do
+    for alt <- [@stale, "Old preview"] do
+      preview = %{"title" => "Old preview", "image" => %{"alt" => alt, "url" => "/cover.jpg"}}
+      event = legacy_event("delete", %{"preview" => preview})
+      assert replay(event.id)["preview"] == %{"image" => %{"url" => "/cover.jpg"}}
+    end
+  end
+
+  test "a private preview stays absent from a flattened snapshot" do
+    private_field("preview", "object")
+    event = legacy_event("delete", %{"preview" => %{"image" => %{"alt" => "Private art"}}})
+    refute Map.has_key?(replay(event.id), "preview")
+  end
+
   defp legacy_event(mutation, fields) do
     document = %{"_id" => "drafts.legacy", "_type" => "paper", "title" => @stale}
 
