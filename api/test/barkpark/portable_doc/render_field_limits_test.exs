@@ -457,6 +457,19 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
       end
     end
 
+    test "a cut wrapper keeps string children in order and skips malformed children" do
+      wrapper = %{"children" => "some words"}
+      malformed = for value <- [true, false, 42, 1.5, %{}, nil], do: %{"children" => value}
+      depth = Validate.max_depth()
+
+      assert InlineDepth.cut(wrapper, depth) == "some words " <> InlineDepth.notice()
+
+      assert InlineDepth.cut(["before ", wrapper] ++ malformed ++ [" after"], depth) ==
+               "before some words after " <> InlineDepth.notice()
+
+      assert InlineDepth.cut(wrapper, InlineDepth.max_word_depth() - 1) == InlineDepth.notice()
+    end
+
     test "a text's marks count toward the same depth" do
       marked = fn depth, marks ->
         text = %{"type" => "text", "value" => "leaf", "marks" => List.duplicate("strong", marks)}

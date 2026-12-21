@@ -69,6 +69,9 @@ defmodule Barkpark.PortableDoc.Render.InlineDepth do
       %{"children" => kids} when is_list(kids) ->
         walk(children(kids, depth) ++ rest, acc)
 
+      %{"children" => text} when is_binary(text) ->
+        walk([{text, depth + 1} | rest], acc)
+
       %{"children" => _} ->
         walk(rest, acc)
 
