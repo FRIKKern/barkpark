@@ -835,8 +835,7 @@ defmodule BarkparkWeb.PaperCanvasTKeys do
   defp continues?({:p, op, _}, _next) when op not in [")", "]", "}"], do: true
 
   defp continues?(_prev, {:p, op, _})
-       when op in [".", "?.", "?", ":", "||", "??", "&&", "+", "-", "*", "/", "=>", ","],
-       do: true
+       when op in [".", "?.", "?", ":", "||", "??", "&&", "+", "-", "*", "/", "=>", ","], do: true
 
   defp continues?(_prev, {:group, open, _, _}) when open in ["(", "["], do: false
   defp continues?(_prev, _next), do: false

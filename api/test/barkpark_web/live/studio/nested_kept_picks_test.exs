@@ -181,8 +181,7 @@ defmodule BarkparkWeb.Studio.NestedKeptPicksTest do
           [_, name] <- [Regex.run(~r/\sname="([^"]*)"/, tag)],
           name = unescape(name),
           String.starts_with?(name, ["doc[card]", "doc[items]", "doc[mixed]", "_bp_drawn"]),
-          value =
-            (Regex.run(~r/\svalue="([^"]*)"/, tag, capture: :all_but_first) || [""]) |> hd(),
+          value = (Regex.run(~r/\svalue="([^"]*)"/, tag, capture: :all_but_first) || [""]) |> hd(),
           do: {name, unescape(value)}
 
     {lists, singles} = Enum.split_with(inputs, fn {name, _} -> String.ends_with?(name, "[]") end)

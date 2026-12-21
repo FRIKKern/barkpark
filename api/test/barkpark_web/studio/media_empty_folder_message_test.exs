@@ -27,8 +27,7 @@ defmodule BarkparkWeb.Studio.MediaEmptyFolderMessageTest do
     js = File.read!(@js)
     narrowing = section(js, "    _narrowingEntries() {", "\n    }")
 
-    assert narrowing =~
-             ~S|this._activeFacetEntries().filter(([field]) => field !== "collection")|,
+    assert narrowing =~ ~S|this._activeFacetEntries().filter(([field]) => field !== "collection")|,
            "the folder still counts as a filter"
   end
 

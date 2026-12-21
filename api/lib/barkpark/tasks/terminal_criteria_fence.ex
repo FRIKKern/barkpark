@@ -231,8 +231,7 @@ defmodule Barkpark.Tasks.TerminalCriteriaFence do
   # ever reaches it.
   defp incumbent(doc_id, dataset, prev_doc, opts) do
     if DraftId.draft?(doc_id) do
-      with pid when is_binary(pid) and pid != "" and pid != doc_id <-
-             DraftId.published_id(doc_id),
+      with pid when is_binary(pid) and pid != "" and pid != doc_id <- DraftId.published_id(doc_id),
            {:ok, %Document{content: content}} when is_map(content) <-
              Content.get_document(pid, "task", dataset, opts) do
         content

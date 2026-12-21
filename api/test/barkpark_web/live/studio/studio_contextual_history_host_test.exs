@@ -143,8 +143,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               replayed: false,
               rev: forward_rev,
               history_step: %{version: 1, ref: ^forward_id, action: "undo"}
-            } = forward_reply,
-            forward_socket} =
+            } = forward_reply, forward_socket} =
              StudioLive.handle_event(
                "paper-op",
                %{
@@ -177,8 +176,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               replayed: false,
               rev: undo_rev,
               history_step: %{version: 1, ref: ^undo_id, action: "redo"}
-            } = undo_reply,
-            undo_socket} =
+            } = undo_reply, undo_socket} =
              StudioLive.handle_event("paper-history-step", undo_params, forward_socket)
 
     assert Enum.sort(Map.keys(undo_reply)) ==
@@ -196,8 +194,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               replayed: true,
               rev: ^undo_rev,
               history_step: %{version: 1, ref: ^undo_id, action: "redo"}
-            },
-            replay_socket} =
+            }, replay_socket} =
              StudioLive.handle_event("paper-history-step", undo_params, halted_socket)
 
     assert image_src(slug) == "/before.png"
@@ -211,8 +208,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               replayed: false,
               rev: _redo_rev,
               history_step: %{version: 1, ref: ^redo_id, action: "undo"}
-            },
-            _redo_socket} =
+            }, _redo_socket} =
              StudioLive.handle_event(
                "paper-history-step",
                %{
@@ -239,8 +235,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               request_id: ^caption_id,
               replayed: false,
               history_step: %{version: 1, ref: ^caption_id, action: "undo"}
-            },
-            caption_socket} =
+            }, caption_socket} =
              StudioLive.handle_event(
                "paper-block-autosave",
                %{
@@ -261,8 +256,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               request_id: ^paragraph_id,
               replayed: false,
               history_step: nil
-            },
-            _paragraph_socket} =
+            }, _paragraph_socket} =
              StudioLive.handle_event(
                "paper-op",
                %{
@@ -288,8 +282,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               request_id: ^request_id,
               replayed: false,
               history_step: nil
-            },
-            _socket} =
+            }, _socket} =
              StudioLive.handle_event(
                "paper-op",
                %{
@@ -315,8 +308,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               saved: true,
               history_step: %{version: 1, ref: ^forward_id, action: "undo"},
               rev: forward_rev
-            },
-            forward_socket} =
+            }, forward_socket} =
              StudioLive.handle_event(
                "paper-edit-block",
                %{
@@ -384,8 +376,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               request_id: ^forward_id,
               history_step: %{version: 1, ref: ^forward_id, action: "undo"},
               rev: forward_rev
-            } = forward_reply,
-            forward_socket} =
+            } = forward_reply, forward_socket} =
              StudioLive.handle_event(
                "paper-block-autosave",
                reference_copy_params(
@@ -413,8 +404,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               replayed: false,
               history_step: %{version: 1, ref: ^undo_id, action: "redo"},
               rev: undo_rev
-            },
-            undone_socket} =
+            }, undone_socket} =
              StudioLive.handle_event(
                "paper-history-step",
                %{
@@ -436,8 +426,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               saved: true,
               replayed: false,
               history_step: %{version: 1, ref: ^redo_id, action: "undo"}
-            },
-            _redone_socket} =
+            }, _redone_socket} =
              StudioLive.handle_event(
                "paper-history-step",
                %{
@@ -499,8 +488,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               rejected: "history_conflict",
               conflict: true,
               current_rev: ^newer_rev
-            },
-            _socket} =
+            }, _socket} =
              StudioLive.handle_event(
                "paper-history-step",
                %{
@@ -532,8 +520,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               request_id: ^forward_id,
               history_step: %{version: 1, ref: ^forward_id, action: "undo"},
               rev: forward_rev
-            } = forward_reply,
-            forward_socket} =
+            } = forward_reply, forward_socket} =
              StudioLive.handle_event(
                "paper-block-autosave",
                %{
@@ -576,8 +563,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               saved: true,
               history_step: %{version: 1, ref: ^undo_id, action: "redo"},
               rev: undo_rev
-            },
-            undone_socket} =
+            }, undone_socket} =
              StudioLive.handle_event(
                "paper-history-step",
                %{
@@ -793,8 +779,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               rejected: "history_conflict",
               conflict: true,
               current_rev: ^newer_rev
-            },
-            _socket} =
+            }, _socket} =
              StudioLive.handle_event(
                "paper-history-step",
                %{
@@ -878,8 +863,7 @@ defmodule BarkparkWeb.Studio.StudioContextualHistoryHostTest do
               rejected: "history_conflict",
               conflict: true,
               current_rev: ^if_rev
-            },
-            _socket} =
+            }, _socket} =
              StudioLive.handle_event(
                "paper-history-step",
                %{

@@ -246,8 +246,7 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     child_detail = TasksRead.get(child_id, opts)
 
     assert {rows[parent_id].title, rows[child_id].title, rows[child_id].parent_title,
-            parent_detail.title,
-            child_detail.title} ==
+            parent_detail.title, child_detail.title} ==
              {parent_id, child_id, nil, parent_id, child_id}
 
     assert rows[child_id].parent_id == parent_id

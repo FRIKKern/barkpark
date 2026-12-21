@@ -53,8 +53,7 @@ defmodule BarkparkWeb.Studio.StudioBetaBodyOnceTest do
 
     doc = LazyHTML.from_document(html)
 
-    assert doc |> LazyHTML.query(~s([data-test-id="paper-field-field-text"])) |> Enum.count() ==
-             0,
+    assert doc |> LazyHTML.query(~s([data-test-id="paper-field-field-text"])) |> Enum.count() == 0,
            "a field row still binds body beside the region"
 
     assert length(String.split(html, "Once upon a mountain")) - 1 == 1,

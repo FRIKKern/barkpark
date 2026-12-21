@@ -74,8 +74,7 @@ defmodule BarkparkWeb.Plugs.DeriveWorkspaceFromToken do
   # GRANTEE whose active read grant covers Default (the flat routes then narrow
   # them via `AssignGrantScope`, as before).
   def call(
-        %Plug.Conn{assigns: %{api_token: %ApiToken{workspace_id: nil, owner_user_id: uid}}} =
-          conn,
+        %Plug.Conn{assigns: %{api_token: %ApiToken{workspace_id: nil, owner_user_id: uid}}} = conn,
         _opts
       )
       when is_binary(uid) do
