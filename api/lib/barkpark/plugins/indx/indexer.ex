@@ -119,11 +119,11 @@ defmodule Barkpark.Plugins.Indx.Indexer do
 
   `swap/2` keeps a per-INDEX-KEY `:persistent_term` pointer naming the
   dataset the query path should read. `swap/2` is the atomic flip;
-  `current_dataset/1` is what the retriever reads. Because
+  `live_index/1` reads its name and Paper title fingerprints together. Because
   `:persistent_term.put/2` triggers a global GC, swaps happen at most once
   per rebuild (not on the hot read path). `upsert_record/3` and
   `delete_record/3` keep the pointer's key_map current via small
-  read-modify-write merges (`merge_key_map/3`) WITHOUT changing the live
+  read-modify-write merges (`update_entry/3`) WITHOUT changing the live
   dataset name — they never swap.
 
   ## Purity
@@ -137,6 +137,7 @@ defmodule Barkpark.Plugins.Indx.Indexer do
   import Bitwise
 
   alias Barkpark.Plugins.Indx.{Client, Settings}
+  alias Barkpark.Search.PaperTitles
 
   @pointer_term {__MODULE__, :live_dataset}
   @default_poll_attempts 30
@@ -151,6 +152,7 @@ defmodule Barkpark.Plugins.Indx.Indexer do
           new_dataset: String.t(),
           old_dataset: String.t() | nil,
           count: non_neg_integer(),
+          paper_titles: %{optional(String.t()) => binary()} | nil,
           key_map: %{optional(integer()) => String.t()}
         }
 
@@ -257,13 +259,14 @@ defmodule Barkpark.Plugins.Indx.Indexer do
          :ok <- client.set_field_configuration(new_dataset, field_proxies, client_opts),
          :ok <- client.load_string(new_dataset, records, client_opts),
          :ok <- client.index_dataset(new_dataset, client_opts),
-         :ok <- poll_ready(client, new_dataset, client_opts, opts),
+         {:ok, ready?} <- poll_ready(client, new_dataset, client_opts, opts),
          {:ok, count} <- verify_count(client, new_dataset, length(records), client_opts) do
       {:ok,
        %{
          new_dataset: new_dataset,
          old_dataset: old_dataset,
          count: count,
+         paper_titles: if(ready? and count == length(records), do: paper_titles(records)),
          key_map: key_map
        }}
     else
@@ -291,25 +294,14 @@ defmodule Barkpark.Plugins.Indx.Indexer do
   def swap(index_key, %{new_dataset: new_dataset} = result) when is_index_key(index_key) do
     table = :persistent_term.get(@pointer_term, %{})
     old = get_in(table, [index_key, :dataset])
-    key_map = Map.get(result, :key_map, %{})
 
-    table =
-      Map.put(table, index_key, %{
-        dataset: new_dataset,
-        key_map: key_map
-      })
+    entry = %{
+      dataset: new_dataset,
+      key_map: Map.get(result, :key_map, %{}),
+      paper_titles: Map.get(result, :paper_titles)
+    }
 
-    :persistent_term.put(@pointer_term, table)
-
-    # P4b Hardening B: persist alongside the live pointer so a restart can
-    # recover the exact key_map — eliminating the delete-time bare-hash
-    # fallback in practice.
-    _ =
-      Barkpark.Plugins.Indx.Persistence.save(index_key, %{
-        dataset: new_dataset,
-        key_map: key_map
-      })
-
+    put_entry(table, index_key, entry)
     old
   end
 
@@ -337,29 +329,39 @@ defmodule Barkpark.Plugins.Indx.Indexer do
         # one matching THIS dataset. A mismatched persisted dataset means the
         # engine was rebuilt out-of-band — drop the stale map (the next
         # rebuild repopulates it).
-        key_map =
+        entry =
           case Barkpark.Plugins.Indx.Persistence.load(index_key) do
-            {:ok, %{dataset: ^dataset, key_map: km}} -> km
-            _ -> %{}
+            {:ok, %{dataset: ^dataset} = entry} -> entry
+            _ -> %{dataset: dataset, key_map: %{}}
           end
 
-        table = :persistent_term.get(@pointer_term, %{})
-        table = Map.put(table, index_key, %{dataset: dataset, key_map: key_map})
-        :persistent_term.put(@pointer_term, table)
-
-        # Re-persist (no-op when the file is already correct; corrects the
-        # file when the live engine's dataset shifted under us).
-        _ =
-          Barkpark.Plugins.Indx.Persistence.save(index_key, %{
-            dataset: dataset,
-            key_map: key_map
-          })
-
-        :ok
+        put_entry(:persistent_term.get(@pointer_term, %{}), index_key, entry)
 
       _live ->
         :noop
     end
+  end
+
+  defp put_entry(table, index_key, entry) do
+    :persistent_term.put(@pointer_term, Map.put(table, index_key, entry))
+    _ = Barkpark.Plugins.Indx.Persistence.save(index_key, entry)
+    :ok
+  end
+
+  # Read the name and its evidence from the same atomic swap.
+  def live_index(index_key) when is_index_key(index_key) do
+    entry = Map.get(:persistent_term.get(@pointer_term, %{}), index_key, %{})
+    {entry[:dataset], entry[:paper_titles]}
+  end
+
+  # Use the records sent to the engine, never a second read after indexing.
+  defp paper?(record), do: (record["_type"] || record["type"]) == "paper"
+
+  defp paper_titles(records) do
+    for record <- records,
+        paper?(record),
+        into: %{},
+        do: {record["_id"], PaperTitles.fingerprint(record["title"])}
   end
 
   @doc "The dataset name the query path should read for `index_key`, or nil if none."
@@ -458,7 +460,16 @@ defmodule Barkpark.Plugins.Indx.Indexer do
 
       true ->
         keys = delete_target_keys(index_key, id)
-        do_delete_record(client, dataset, keys, client_opts)
+
+        with :ok <- do_delete_record(client, dataset, keys, client_opts) do
+          update_entry(index_key, dataset, fn entry ->
+            if is_map(entry[:paper_titles]) and Map.has_key?(entry.paper_titles, id) do
+              %{entry | paper_titles: Map.delete(entry.paper_titles, id)}
+            else
+              entry
+            end
+          end)
+        end
     end
   end
 
@@ -552,10 +563,8 @@ defmodule Barkpark.Plugins.Indx.Indexer do
   this is a single-key write, NOT a re-LOAD of an existing key, which is
   the operation the spike proved wedges the engine).
 
-  After a successful write it merges `{key => _id}` into the index's stored
-  `key_map` (via `merge_key_map/3`, which does NOT change `swap/2`'s
-  rebuild semantics) so a LATER delete/update of the same `_id` targets the
-  right key. It then reads `get_status/2`:
+  After a successful write it reads `get_status/2` and records the key for
+  later deletes. Only a ready index can confirm a new Paper title.
 
     * `:ok` — the write landed and no reindex is needed.
     * `{:reindex_required, status}` — the write landed but the engine
@@ -642,58 +651,60 @@ defmodule Barkpark.Plugins.Indx.Indexer do
         :insert -> client.insert_json_record(dataset, key, record, client_opts)
       end
 
-    with :ok <- write,
-         _ <- merge_key_map(index_key, key, id),
-         {:ok, status} <- client.get_status(dataset, client_opts) do
-      if reindex_required?(status) do
-        {:reindex_required, status}
-      else
-        :ok
+    with :ok <- write do
+      status = client.get_status(dataset, client_opts)
+
+      # A written key already matters to delete, but its new title may
+      # not be searchable yet. Never certify a pending or failed refresh.
+      update_entry(index_key, dataset, fn entry ->
+        entry
+        |> Map.put(:key_map, Map.put(entry[:key_map] || %{}, key, id))
+        |> record_title(record, status)
+      end)
+
+      case status do
+        {:ok, state} -> if reindex_required?(state), do: {:reindex_required, state}, else: :ok
+        {:error, _} = err -> err
       end
-    else
-      {:error, _} = err -> err
     end
   end
 
-  # Is `id` already known to the index's stored key_map (key => _id)? True ⇒
-  # the live dataset already holds a record under this _id ⇒ UPDATE branch
-  # (the fast path that skips the GetJson existence probe).
+  # A single successful write cannot verify a legacy corpus.
+  defp record_title(%{paper_titles: titles} = entry, record, status) when is_map(titles) do
+    if paper?(record) do
+      fingerprint =
+        with {:ok, state} <- status,
+             true <- ready?(state) and not reindex_required?(state) do
+          PaperTitles.fingerprint(record["title"])
+        else
+          _ -> :pending
+        end
+
+      %{entry | paper_titles: Map.put(titles, record["_id"], fingerprint)}
+    else
+      entry
+    end
+  end
+
+  defp record_title(entry, _, _), do: entry
+
   defp id_in_key_map?(index_key, id) do
     index_key
     |> key_map()
     |> Enum.any?(fn {_key, mapped_id} -> mapped_id == id end)
   end
 
-  # Add ONE {key => _id} entry to the index's stored key_map on the live
-  # pointer, leaving the live dataset name untouched. This is NOT a swap —
-  # it never rebuilds or repoints the dataset; it only keeps the
-  # delete/update target map current after an incremental upsert. A
-  # read-modify-write on the :persistent_term pointer (incremental upserts
-  # are debounced and rare, so the per-put global GC is acceptable, same as
-  # swap/2).
-  defp merge_key_map(index_key, key, id) do
+  # A delayed acknowledgement for the old dataset must never certify a
+  # title in a newer rebuild.
+  defp update_entry(index_key, dataset, update) do
     table = :persistent_term.get(@pointer_term, %{})
 
     case Map.get(table, index_key) do
-      %{} = entry ->
-        merged = Map.put(Map.get(entry, :key_map, %{}), key, id)
-        table = Map.put(table, index_key, Map.put(entry, :key_map, merged))
-        :persistent_term.put(@pointer_term, table)
-
-        # P4b Hardening B: persist the updated map alongside the live
-        # pointer so a restart never reverts to an empty key_map for an
-        # already-upserted id.
-        _ =
-          Barkpark.Plugins.Indx.Persistence.save(index_key, %{
-            dataset: Map.get(entry, :dataset),
-            key_map: merged
-          })
-
-        :ok
+      %{dataset: ^dataset} = entry ->
+        updated = update.(entry)
+        if updated != entry, do: put_entry(table, index_key, updated), else: :ok
 
       _ ->
-        # No live pointer entry — nothing to merge into. Upsert only runs
-        # with a live dataset, so this branch is unreachable in practice.
         :ok
     end
   end
@@ -1014,13 +1025,13 @@ defmodule Barkpark.Plugins.Indx.Indexer do
     do_poll(client, dataset, client_opts, attempts, interval)
   end
 
-  defp do_poll(_client, _dataset, _client_opts, 0, _interval), do: :ok
+  defp do_poll(_client, _dataset, _client_opts, 0, _interval), do: {:ok, false}
 
   defp do_poll(client, dataset, client_opts, attempts, interval) do
     case client.get_status(dataset, client_opts) do
       {:ok, status} ->
         if ready?(status) do
-          :ok
+          {:ok, not reindex_required?(status)}
         else
           if interval > 0, do: Process.sleep(interval)
           do_poll(client, dataset, client_opts, attempts - 1, interval)
