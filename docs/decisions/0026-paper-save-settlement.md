@@ -1,7 +1,7 @@
 <!-- doc-tier: agent | canonical-for: paper-save-settlement | budget: 5000tok -->
 # 0026 — Settle uncertain paper saves by request
 
-**Status** — Proposed for Core, E07. Design only.
+**Status** — E07. Ship Core before the host.
 
 ```text
 Under one document lock
@@ -69,7 +69,7 @@ Add `{requestId, outcome, next}` to `result` or, on refusal, to
 In Postgres, `document_save_requests` holds one row per open canvas,
 independent of drafts and history. Keep the next ID and last decided ID
 with its receipt. Enforce uniqueness across both. Only open creates rows.
-Never reissue IDs or create one supplied by a client.
+Never reuse or accept client-issued IDs.
 
 Take the [document lock](../../api/lib/barkpark/content/papers/block_ops.ex)
 first in the outer transaction on both routes for all four calls.
@@ -78,9 +78,9 @@ choosing draft or published content or comparing revisions. Keep admission,
 quota, schema, field and write checks. Settlement returns no content or proof.
 
 Extra keys like `digest` or malformed IDs get 422 `malformed_op` without
-spending an ID. **Only Core computes the digest** with
-[`Idempotency.bound_scope/2`](../../api/lib/barkpark/idempotency.ex),
-a fixed version and `save`. Ignore object key order. Op order and
+spending an ID. **Only Core computes the digest** of `save` with a fixed version.
+[`RequestDigest.bound_scope/2`](../../api/lib/barkpark/content/request_digest.ex) also serves Idempotency.
+Ignore object key order. Op order and
 `ifRev` count. Store it when the write decides. Retirement before
 delivery has no digest and refuses every body.
 
@@ -96,7 +96,9 @@ delivery has no digest and refuses every body.
 Wrong scope gets 404 without a receipt. Never fall back to legacy ops.
 Read published only if no draft exists. Commit receipt and content
 in the **same transaction**. For stale `ifRev` or invalid ops, roll back
-to a savepoint, store retired and keep 412 or 422. Reply after commit.
+to a savepoint and store retired. Keep 412 for stale writes. Vetoes, read-only
+fields, field conflicts and validation share 422 `invalid_op` with the receipt.
+Reply after commit.
 
 Failure to store the receipt rolls back the write. Run broadcasts and hooks once
 per real change, never on rollback. A crash before commit leaves the ID
@@ -115,15 +117,14 @@ Only the decision reveals the new `next`. Deciding it replaces the
 receipt. Old IDs stay unusable.
 
 Unmount is clean only with no pending edits, writes or recovery.
-Include reload and tab close after flushing on `pagehide`. If clean,
+Flush on `pagehide` for reload and tab close. Without an ID, edits stay unsaved. If clean,
 send `P/close` (best effort with `keepalive` on exit) and forget the ID
 even on restore. Under the lock remove the row only if `next` still matches.
 Late writes after removal get 410.
 
 Expire 24 hours after open or the last decision, whichever is later.
 Replays never extend expiry. Use database time under the lock. An hourly
-sweep rechecks under that lock even on abandoned documents. Each missed
-close can cost a slot until expiry.
+sweep rechecks under that lock even on abandoned documents. Missed closes cost slots until expiry.
 
 ### Capacity per document
 
@@ -132,14 +133,14 @@ Allow 64 per member and 512 per ownerless token (128 people editing four
 fields each). Cap ownerless tokens together at 768 to reserve 256 for members.
 
 Reclaim expired rows under the lock. At a limit, among this caller’s
-rows here **without a decision**, replace the oldest. Issue a fresh ID.
+rows on this document **without a decision**, replace the oldest. Issue a fresh ID.
 Write and settle on the old ID get 410. Even after 512 opens the next
 holder can open. If no row qualifies, refuse only open (429 with
 `Retry-After` based on earliest relevant expiry). Never evict a receipt.
 
-We accept that repeated opens can displace a first write in transit.
-One holder can still fill 512 slots with writes or settlements. Core
-cannot tell holders apart. Separate tokens get separate caller limits.
+Repeated opens can displace a first write in transit. One holder can
+renew 512 of the shared 768 slots indefinitely. Revoke edit access
+to stop renewal. Slots expire within 24 hours of revocation.
 
 ## How the editor recovers
 
@@ -184,7 +185,7 @@ Clear a refusal only on verified revert. Reconcile even after an empty undo.
 | Response | Host action |
 | --- | --- |
 | 403 on open | No write sent. Keep edits queued. Show denial. Once access returns, offer Retry save to open, read and check edits. |
-| 429 on open | Queue edits. Show the wait. Offer the same retry after `Retry-After`. No background attempts. |
+| 429 on open | Queue edits. Offer export and show the wait. Retry only on click after `Retry-After`. |
 | 401, 403 or 404 on write or settle | Keep edits. Restore the same caller’s access for Check save. If impossible, export and reload to compare. No resend. |
 | 410 on a direct write | Refused. Call `acknowledgeOps(seq, false)`. The author must click Retry save. Reopen and save under a fresh ID only if `rebaseSafe` passes on a fresh read. Else show conflict. |
 | 410 on settle or after uncertainty | Possible commit. No retry, acceptance or acknowledgement. Keep the draft for comparison and export. After export, reload and reapply wanted edits. |
@@ -251,8 +252,7 @@ stays protected (422 `bpml_unshown`). Settlement issues no proof.
 
 ## Regression matrix
 
-Planned, red on `6ed95a51` and green after implementation. Keep legacy
-controls. Check content after late delivery.
+Keep legacy controls. Check content after late delivery.
 
 **API** extends [both scoped routes](../../api/test/barkpark_web/controllers/document_field_ops_controller_test.exs)
 with two connections paused at lock and commit. **Host** runs the
@@ -274,7 +274,7 @@ order and acknowledgements.
 | Both · two tabs | Same member and field, both `http-1`. Settle A. | Distinct IDs. B can commit. A cannot change B’s decision. S1, S7 |
 | API · login | Log in again. Vary member, project, dataset, document or field. | Same member settles. Wrong scope gets 404, no receipt or write. S7 |
 | Both · tokens | Save with service and share-edit tokens. Swap token, revoke access. | Same token settles. Other authorized token gets 404. Lost grant denies. Open 403 waits for access and Retry save. S4, S7 |
-| Both · capacity | Reload four fields 256 times. Fill one member’s 64 slots with decisions. | Reads cost nothing. 429 pauses that member’s opens. Sweep reclaims abandoned rows. S3–S4 |
+| Both · capacity | Reload four fields 256 times. Fill one member’s 64 slots with decisions. | Reads cost nothing. 429 pauses only that member’s opens. Sweep reclaims abandoned rows. S3–S4 |
 | Both · shared token | 65 holders of one service token save one field in turn and stay mounted. | Save 65 succeeds. Distinct IDs. A never sees B’s ID and settles only its own. S1, S7 |
 | API · open loop | One share-edit holder opens 512 times. Another opens and writes. | Oldest ID gets 410. Write succeeds. Race a commit with replacement. Never lose a receipt. At 512 decisions only opens get 429. S1–S3, S7 |
 | API · reserve | Two tokens hold 512 and 256 decisions. | New token gets 429. Four members still get 64 slots each. S7 |

@@ -44,6 +44,7 @@ defmodule BarkparkWeb.WriteRoutesInventory do
     "Barkpark.Content.Papers.ChangeEvents.SettleWorker",
     "Barkpark.Content.Workers.CancelledScheduleSweeper",
     "Barkpark.Content.Workers.DeletedPayloadSweeper",
+    "Barkpark.Content.Workers.DocumentSaveSweeper",
     "Barkpark.Content.Workers.PaperAccessSweeper",
     "Barkpark.EdgeProjector.ProjectorWorker",
     "Barkpark.EdgeProjector.ReprojectLinkersWorker",

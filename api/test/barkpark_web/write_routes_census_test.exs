@@ -232,6 +232,10 @@ defmodule BarkparkWeb.WriteRoutesCensusTest do
       write(index, doc <> "/ops", "document_block_batch", role, true)
       write(index, doc <> "/fields/:field/ops", "field_block_batch", role, true)
 
+      for destination <- ["/ops", "/fields/:field/ops"], action <- ~w(open settle close) do
+        write(index, doc <> destination <> "/" <> action, "document_save_request", role, false)
+      end
+
       # Disconnect rewrites other documents and explicitly rejects share-edit callers.
       write(
         index,
@@ -299,7 +303,11 @@ defmodule BarkparkWeb.WriteRoutesCensusTest do
     for {_, row} <- index,
         row["role"] == @shared or
           row["path"] == @project <> "/v1/data/disconnect/:dataset/:doc_id" do
-      assert "scoped_mutate" in row["pipelines"]
+      if row["effect"] == "document_save_request" do
+        assert row["pipelines"] == ["scoped_save"]
+      else
+        assert "scoped_mutate" in row["pipelines"]
+      end
     end
   end
 
