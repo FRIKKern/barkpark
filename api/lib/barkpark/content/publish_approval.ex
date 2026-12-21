@@ -152,11 +152,20 @@ defmodule Barkpark.Content.PublishApproval do
                 "title",
                 opts[:caller_context],
                 doc.owner_id
-              ))
+              ) and visible_title?(doc, schema, opts[:caller_context]))
        end),
        do: :ok,
        else: {:error, :publish_not_permitted}
   end
+
+  # The review prints each version's stored title. A Paper whose readers get
+  # another title (a hidden heading or a stale column) is a partial view.
+  defp visible_title?(%{type: "paper"} = doc, schema, caller) do
+    Content.BoundBodyQuery.privileged?(caller) or is_nil(doc.title) or
+      elem(Envelope.revision_fields(doc, schema, caller), 0) === doc.title
+  end
+
+  defp visible_title?(_doc, _schema, _caller), do: true
 
   defp values(nil), do: nil
   defp values(doc), do: Map.take(doc, [:title, :content])

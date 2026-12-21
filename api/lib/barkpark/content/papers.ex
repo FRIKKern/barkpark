@@ -824,7 +824,7 @@ defmodule Barkpark.Content.Papers do
         dataset,
         paper_opts
       )
-      |> AnonymousView.link_targets(paper_opts)
+      |> AnonymousView.link_targets(paper_opts, targets, pinned_all)
 
     # The task fallback query runs ONLY for what papers left unresolved — the
     # common all-paper page keeps its historical single-query cost.

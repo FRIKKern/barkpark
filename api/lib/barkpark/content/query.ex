@@ -3955,7 +3955,10 @@ defmodule Barkpark.Content.Query do
             fragment("lower(COALESCE(?->>'main_tag', '')) = lower(?)", d.content, ^tag)
         })
         |> select_merge(^%{title: title})
+        |> select_merge([d], %{id: d.id})
         |> TagDocsPage.all(opts)
+        |> ReaderTitle.fill_saved_titles(nil, dataset, Keyword.put(opts, :types, types))
+        |> Enum.map(&Map.delete(&1, :id))
 
       _ ->
         base

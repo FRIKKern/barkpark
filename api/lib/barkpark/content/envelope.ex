@@ -85,6 +85,7 @@ defmodule Barkpark.Content.Envelope do
   alias Barkpark.Content
 
   alias Barkpark.Content.{
+    BoundBodyQuery,
     BoundValues,
     CallerContext,
     Forms,
@@ -93,6 +94,7 @@ defmodule Barkpark.Content.Envelope do
     SchemaDefinition
   }
 
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Crypto.FieldCipher
   alias Barkpark.PortableDoc.{FieldVocabulary, Projection}
 
@@ -175,7 +177,7 @@ defmodule Barkpark.Content.Envelope do
   # All Paper reads, including lists, snapshots and saved receipts, finish
   # here before projection or printing. A binding can disappear even when
   # the Paper schema leaves the whole heading visible.
-  defp reader_fields(fields, doc, schema, caller, perspective, opts) do
+  defp reader_fields(fields, doc, schema, caller, perspective, opts, source \\ :document) do
     owner_id = doc_owner_id(doc)
     visible = redact_by_field_visibility(fields, schema, caller, owner_id)
 
@@ -198,14 +200,14 @@ defmodule Barkpark.Content.Envelope do
           else: promote_paper_blocks(rendered, schema, caller, owner_id)
 
       rendered
-      |> paper_blocks(content, visible, Map.get(doc, :doc_id) || fields["_id"])
+      |> paper_blocks(content, visible, Map.get(doc, :doc_id) || fields["_id"], caller, source)
       |> paper_tags(content)
     else
       rendered
     end
   end
 
-  defp paper_blocks(rendered, content, visible, slug) do
+  defp paper_blocks(rendered, content, visible, slug, caller, source) do
     stored = Projection.read_blocks(content)
 
     cond do
@@ -218,11 +220,32 @@ defmodule Barkpark.Content.Envelope do
         |> Map.replace("title", title)
         |> paper_copies(content["blocks"], visible["blocks"])
 
-      Map.has_key?(rendered, "title") ->
+      not Map.has_key?(rendered, "title") ->
+        Map.delete(rendered, "preview")
+
+      # A flattened snapshot without blocks cannot prove an image alt from
+      # a block. Let snapshot_preview/3 compare it with both title copies.
+      source == :snapshot and is_nil(stored) ->
         rendered
 
       true ->
-        Map.delete(rendered, "preview")
+        saved_title(rendered, content, slug, caller)
+    end
+  end
+
+  # A Paper saved before #37319 can keep a title copied from a heading that
+  # was later deleted, including a heading with a hidden bound value. With
+  # the last binding gone, nothing marks that text as hidden. Readers of a
+  # Paper without bindings get the title the save rule derives from the
+  # current content instead. Admins and internal writers keep the stored
+  # column. This also replaces a renamed title that the content does not
+  # carry. Bound Papers keep the binding checks above.
+  defp saved_title(rendered, content, slug, caller) do
+    if BoundBodyQuery.privileged?(caller) or ReaderTitle.bindings?(content) do
+      rendered
+    else
+      title = ReaderTitle.save_title(content, slug)
+      rendered |> Map.put("title", title) |> ReaderTitle.clean_preview(title, content)
     end
   end
 
@@ -868,20 +891,23 @@ defmodule Barkpark.Content.Envelope do
   def redact_content(doc, schema, caller_context, opts \\ [])
 
   def redact_content(%{type: "paper", content: content} = doc, schema, caller_context, opts)
-      when is_map(content) do
-    # Include the title key for its visibility check. Keep the stored shape
-    # when returning content without envelope columns or promoted fields.
-    content
-    |> Map.put_new("title", Map.get(doc, :title))
-    |> reader_fields(doc, schema, caller_context, :published, opts)
-    |> Map.take(Map.keys(content))
-  end
+      when is_map(content),
+      do: redact_paper_content(doc, schema, caller_context, opts, :document)
 
   def redact_content(%{content: content} = doc, schema, caller_context, opts)
       when is_map(content),
       do: reader_fields(content, doc, schema, caller_context, :published, opts)
 
   def redact_content(_doc, _schema, _caller_context, _opts), do: %{}
+
+  defp redact_paper_content(%{content: content} = doc, schema, caller, opts, source) do
+    # Include the title key for its visibility check. Keep the stored shape
+    # when returning content without envelope columns or promoted fields.
+    content
+    |> Map.put_new("title", Map.get(doc, :title))
+    |> reader_fields(doc, schema, caller, :published, opts, source)
+    |> Map.take(Map.keys(content))
+  end
 
   @doc "Redact a frozen listen result when the original document is gone."
   def redact_snapshot(snapshot, schema, %CallerContext{is_admin: true} = caller),
@@ -893,7 +919,8 @@ defmodule Barkpark.Content.Envelope do
     # it through the same visibility checks as the blocks before choosing.
     fields = Map.replace(content, "title", Map.get(snapshot, :paper_content_title))
     slug = Content.published_id(id)
-    visible = redact_content(%{snapshot | content: fields, doc_id: slug}, schema, caller)
+    snapshot = %{snapshot | content: fields, doc_id: slug}
+    visible = redact_paper_content(snapshot, schema, caller, [], :snapshot)
     title = Content.Papers.ReaderTitle.save_title(visible, id)
 
     visible

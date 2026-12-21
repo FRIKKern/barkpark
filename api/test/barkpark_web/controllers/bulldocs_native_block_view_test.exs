@@ -187,11 +187,26 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
     assert first == second
   end
 
-  test "a visible independent column title still prints", ctx do
-    paper = hollow(ctx, [@heading])
-    paper |> Ecto.Changeset.change(title: "Public column") |> Repo.update!()
+  test "BPML prints a saved title independent of the heading", ctx do
+    attrs = %{slug: ctx.slug, blocks: [@heading, @image], title: "Public column"}
+    {:ok, paper} = Content.upsert_paper(LabelFixtures.paper_attrs(attrs))
+    project(paper, [@heading], paper.title)
+
     pull = get(ctx.conn_for.(), "#{ctx.base}/papers/#{ctx.slug}/source?format=bpml")
-    assert response(pull, 200) =~ ~s( title="Public column")
+    bpml = response(pull, 200)
+    assert bpml =~ ~s( title="Public column")
+    assert bpml =~ ~s(<h2 id="h">Original</h2>)
+  end
+
+  test "BPML ignores a stale column when only the heading supplies a title", ctx do
+    paper = hollow(ctx, [@heading])
+    paper |> Ecto.Changeset.change(title: "Stale column") |> Repo.update!()
+
+    pull = get(ctx.conn_for.(), "#{ctx.base}/papers/#{ctx.slug}/source?format=bpml")
+    bpml = response(pull, 200)
+    assert bpml =~ ~s( title="Original")
+    refute bpml =~ "Stale column"
+    assert get_resp_header(pull, "x-bpml-view") == [Content.Papers.BpmlView.hash(bpml)]
   end
 
   test "hidden heading equality with the column cannot change the native proof", ctx do

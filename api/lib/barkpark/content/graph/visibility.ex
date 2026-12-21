@@ -75,8 +75,7 @@ defmodule Barkpark.Content.Graph.Visibility do
 
         for doc <- rows do
           fields = Envelope.render(doc, schema, caller, :published, visible: visible)
-          title = if ReaderTitle.readable?(doc, fields), do: doc.title, else: doc.doc_id
-          {doc.id, {title, Map.take(fields, ["description", "event_type"])}}
+          {doc.id, {card_title(doc, fields), Map.take(fields, ["description", "event_type"])}}
         end
       end)
       |> Map.new()
@@ -89,6 +88,17 @@ defmodule Barkpark.Content.Graph.Visibility do
         not Map.has_key?(schemas, doc.type) -> {title, %{}}
         true -> {title, fields || Envelope.render(doc, schemas[doc.type], caller)}
       end
+    end
+  end
+
+  # A hidden bound title prints the slug. A Paper without bindings prints the
+  # title its reader envelope shows (the save-rule title for a stale column),
+  # never one rebuilt from raw content, which can hold a private title.
+  defp card_title(doc, fields) do
+    cond do
+      ReaderTitle.readable?(doc, fields) -> doc.title
+      ReaderTitle.bindings?(doc.content) -> doc.doc_id
+      true -> fields["title"] || doc.doc_id
     end
   end
 

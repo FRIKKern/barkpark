@@ -6,7 +6,7 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
   alias Barkpark.Content.{CallerContext, Document, Envelope}
   alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Plugins.Indx.{Indexer, IndexerWorker, Retriever}
-  alias Barkpark.Search.SurfaceConfigs
+  alias Barkpark.Search.{PaperTitles, SurfaceConfigs}
 
   @ds "production"
   @pointer {Indexer, :live_dataset}
@@ -160,6 +160,12 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
       )
   end
 
+  # A preview copies the column. Only the explicit title makes this rename
+  # independently readable while the heading stays unchanged.
+  defp set_public_title(paper, title) do
+    set_title(paper, title, Map.put(paper.content, "title", title))
+  end
+
   defp search(scope, term, caller, extra) do
     opts = [engine: "indx", caller_context: caller] ++ extra ++ scope
     {docs, count, meta} = Content.search_documents(term, @ds, opts)
@@ -183,9 +189,7 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
     reader = CallerContext.anonymous()
     opts = [engine: "indx", type: "paper", caller_context: reader, limit: 1] ++ ctx.scope
 
-    # The heading is already correct. Neither the revision nor updated_at
-    # changes when the repair replaces the column and its cached preview.
-    set_title(paper, "Zoralpha", paper.content)
+    set_public_title(paper, "Zoralpha")
     stale = index(paper, ctx.scope, "rebuild")
     assert stale.title == "Zoralpha"
     rebuild(ctx.scope, [stale, other])
@@ -195,7 +199,21 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
 
     assert_received {:searched, _}
 
+    # Withdraw the explicit source first. The column, preview and live
+    # index still agree, but the heading is now the only readable title.
+    set_title(paper, "Zoralpha", paper.content)
+    before = Repo.reload!(paper)
+    refute ReaderTitle.saved_title?(before)
+    refute Retriever.ready?(@ds, ctx.scope)
+
+    # Repair only the column and preview. The index is now stale even
+    # though the database has a provably readable title again.
     set_title(paper, paper.title, paper.content)
+    repaired = Repo.reload!(paper)
+    assert ReaderTitle.saved_title?(repaired)
+    assert {repaired.rev, repaired.updated_at} == {before.rev, before.updated_at}
+    assert Map.delete(repaired.content, "preview") == Map.delete(before.content, "preview")
+
     {docs, count, meta} = Content.search_documents("Zoralpha", @ds, opts)
     assert {Enum.map(docs, & &1.doc_id), count} == {[], 0}
     assert meta.engine_used == "postgres"
@@ -215,7 +233,7 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
 
   test "a stale exact title cannot displace a current match on the first page", ctx do
     [paper, other] = ctx.papers
-    set_title(paper, "Pier", paper.content)
+    set_public_title(paper, "Pier")
     rebuild(ctx.scope, [index(paper, ctx.scope, "upsert"), other])
     opts = [type: "paper", limit: 1, client: Engine] ++ ctx.scope
     parsed = %{terms: ["Pier"]}
@@ -248,7 +266,7 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
     [paper | _] = ctx.papers
     key = Indexer.index_key(@ds, ctx.scope)
     dataset = Indexer.current_dataset(key)
-    set_title(paper, "Harbour", paper.content)
+    set_public_title(paper, "Harbour")
     changed = index(paper, ctx.scope, "upsert")
     refute Retriever.ready?(@ds, ctx.scope)
 
@@ -267,6 +285,37 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
     refute Retriever.ready?(@ds, ctx.scope)
     assert :ok = Indexer.delete_record(key, paper.doc_id, client: Engine)
     assert Retriever.ready?(@ds, ctx.scope)
+  end
+
+  test "matching index proofs cannot authorize a column-only title", ctx do
+    [paper, other] = ctx.papers
+    key = Indexer.index_key(@ds, ctx.scope)
+    reader = CallerContext.anonymous()
+
+    set_title(paper, "Harbour", paper.content)
+    changed = index(paper, ctx.scope, "upsert")
+    assert :ok = Indexer.upsert_record(key, changed, client: Engine)
+    {dataset, titles} = Indexer.live_index(key)
+    assert titles[paper.doc_id] == PaperTitles.fingerprint("Harbour")
+    refute Retriever.ready?(@ds, ctx.scope)
+    :persistent_term.put(@pointer, Map.delete(:persistent_term.get(@pointer), key))
+    assert :ok = Indexer.restore_pointer(key, dataset)
+    assert Indexer.live_index(key) == {dataset, titles}
+    refute Retriever.ready?(@ds, ctx.scope)
+    assert {[], 0, marks} = search(ctx.scope, "Harbour", reader, type: "paper")
+    assert marks == %{}
+
+    set_title(paper, "Pier", paper.content)
+    rebuild(ctx.scope, [index(paper, ctx.scope, "rebuild"), other])
+    {_, titles} = Indexer.live_index(key)
+    assert titles[paper.doc_id] == PaperTitles.fingerprint("Pier")
+    refute Retriever.ready?(@ds, ctx.scope)
+    opts = [type: "paper", limit: 1, client: Engine, caller_context: reader] ++ ctx.scope
+    parsed = %{terms: ["Pier"]}
+    assert {[winner], 1, _} = Retriever.search(@ds, parsed, %{}, opts)
+    assert winner.doc_id == other.doc_id
+    assert {[], 1, _} = Retriever.search(@ds, parsed, %{}, [offset: 1] ++ opts)
+    refute_received {:searched, _}
   end
 
   test "an unverified rebuild or legacy pointer cannot authorize Paper search", ctx do

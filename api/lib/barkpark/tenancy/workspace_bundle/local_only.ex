@@ -18,6 +18,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
     names `seat_change` (`invalid_bundle`); a `workspace_access_requests`
     member is left out whole, whatever columns it names, so nothing it
     carries lands.
+  * **Column: `paper_title_attestation`** on `documents`. Only a local write
+    can attest that the title matches the body. The export keeps the original
+    document layout. Imports reject a supplied attestation and clear any old
+    one on overwrite, so readers check the imported body.
   * **Column: `xact_id`** on `mutation_events`, the id of the transaction
     that wrote the event (barkpark#36447). A transaction id means nothing in
     another database, and a foreign one could sort ahead of this database's
@@ -51,13 +55,17 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
   @memberships "workspace_memberships"
   @tables [@access_requests]
   @columns %{
+    "documents" => ["paper_title_attestation"],
     @memberships => ["seat_change"],
     @access_requests => ["seat_change"],
     "mutation_events" => ["xact_id"],
     "api_tokens" => ["self_minted"]
   }
   # What a merge sets a local-only column to on a row it overwrites.
-  @on_overwrite %{"api_tokens" => [~s("self_minted" = false)]}
+  @on_overwrite %{
+    "documents" => [~s("paper_title_attestation" = NULL)],
+    "api_tokens" => [~s("self_minted" = false)]
+  }
   @keep_seat_trigger "ALTER TABLE public.workspace_memberships ENABLE ALWAYS TRIGGER workspace_memberships_seat_change"
 
   @doc "Tables an import never writes."

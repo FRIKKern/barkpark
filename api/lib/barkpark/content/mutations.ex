@@ -85,6 +85,7 @@ defmodule Barkpark.Content.Mutations do
     Writer
   }
 
+  alias Barkpark.Content.Papers.TitleIntent
   alias Barkpark.Content.Writer.CreateDestination
   alias Barkpark.Content.Mutations.{DeadlockRetry, FieldFence}
 
@@ -963,11 +964,13 @@ defmodule Barkpark.Content.Mutations do
          :ok <-
            run_mutate_door_fences(:before_rev, type, existing, incoming, attrs, dataset, opts),
          :ok <- ensure_rev(existing, expected, id && DraftId.draft_id(id)),
+         :ok <- TitleIntent.check_confirmation(existing, incoming, expected),
          :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
          :ok <- ensure_claim_not_dropped(type, existing, incoming, opts),
          :ok <-
            run_mutate_door_fences(:after_claim, type, existing, incoming, attrs, dataset, opts),
          :ok <- ensure_read_only_unchanged(type, existing, incoming, id, dataset, opts),
+         opts = TitleIntent.capture(opts, type, attrs),
          attrs = TitleDerivation.follow_on_replace(attrs, type, dataset, id, existing, opts),
          {:ok, doc} <- Content.create_document(type, attrs, dataset, with_if_rev(opts, expected)) do
       {:ok, doc, "createOrReplace"}
@@ -1202,6 +1205,7 @@ defmodule Barkpark.Content.Mutations do
     with {:ok, existing} <- Content.get_document(id && DraftId.draft_id(id), type, dataset, opts),
          :ok <- ensure_rev(existing, if_rev(attrs)),
          incoming = incoming_content(attrs, type, dataset, opts),
+         :ok <- TitleIntent.check_confirmation(existing, incoming, if_rev(attrs)),
          :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
          :ok <- ensure_claim_not_dropped(type, existing, incoming, opts),
          :ok <-
@@ -1277,7 +1281,7 @@ defmodule Barkpark.Content.Mutations do
                type,
                attrs,
                dataset,
-               patch_write_opts(opts, fence_rev, existing, type)
+               TitleIntent.patch(patch_write_opts(opts, fence_rev, existing, type), type, patch)
              ),
            {:ok, doc} <- land_patch(existing, type, doc, dataset, opts),
            do: {:ok, doc, "update"}
@@ -1326,7 +1330,7 @@ defmodule Barkpark.Content.Mutations do
                type,
                attrs,
                dataset,
-               patch_write_opts(opts, fence_rev, existing, type)
+               TitleIntent.patch(patch_write_opts(opts, fence_rev, existing, type), type, patch)
              ),
            {:ok, doc} <- land_patch(existing, type, doc, dataset, opts),
            do: {:ok, doc, "update"}

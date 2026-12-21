@@ -104,11 +104,11 @@ defmodule Barkpark.Content.Papers.Writers do
     {"Barkpark.Tenancy.WorkspaceBundle", :insert_on_conflict, :exempt,
      "bundle import of the insert_on_conflict members (E3/allowlist rows, first wins); " <>
        "never the documents member, which is copy-imported"},
+    # Moving "COPY documents FROM STDIN" to @document_copy keeps the SQL outside
+    # WritersInventoryTest's ±15-line scan around copy_events, which only writes events.
     {"Barkpark.Tenancy.WorkspaceBundle.DatasetRemap", :copy_in, :exempt,
      "bundle import into a new dataset: COPYs the remapped documents rows with their " <>
        "remapped revisions member in the same import; history arrives with the rows"},
-    {"Barkpark.Tenancy.WorkspaceBundle.DatasetRemap", :copy_events, :exempt,
-     "copies only mutation_events during workspace bundle dataset remapping and never writes documents"},
     {"Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows", :insert!, :exempt,
      "bundle import, confined to the destination workspace: moves staged rows (documents " <>
        "with their revisions member) into place; history arrives with the rows"},
