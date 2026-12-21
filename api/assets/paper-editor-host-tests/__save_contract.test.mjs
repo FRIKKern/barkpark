@@ -1,7 +1,7 @@
 // Core owns the HTTP fixture. The editor owns the op builder and the executable
 // host recipe in EMBED-CONTRACT.md (also mounted in __canvas_http_host.test.mjs).
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { blockToTiptap, buildPatchBlockOp } from "../paper-editor/src/convert.js";
 
@@ -20,13 +20,28 @@ edited.content[0].content[0].text = "After";
 const ops = [buildPatchBlockOp(edited, block.id, block.type)];
 const path = "/w/default/p/default/v1/data/doc/production/article/article";
 const readUrl = "https://example.test" + path;
+const ids = [randomUUID(), randomUUID(), randomUUID()];
 const posts = [];
 const readbacks = [];
 const fetch = async (url, init) => {
   if (init.method === "POST") {
+    if (url.endsWith("/open")) {
+      assert.deepEqual(JSON.parse(init.body), {});
+      return Response.json({ result: { next: ids[0] } });
+    }
     posts.push({ method: init.method, path: url, body: JSON.parse(init.body) });
-    const { status, body } = posts.length === 1 ? stale.response : save.response;
-    return Response.json(body, { status });
+    // The pinned Core fixture captures the legacy inner batch. Wrap the same
+    // request and response data in Decision 0026's per-attempt envelope.
+    const receipt = { requestId: ids[posts.length - 1], next: ids[posts.length] };
+    if (posts.length === 1) {
+      const { error } = stale.response.body;
+      return Response.json({ error: { ...error, details: {
+        ...error.details, ...receipt, outcome: "retired",
+      } } }, { status: stale.response.status });
+    }
+    return Response.json({ result: {
+      ...receipt, outcome: "committed", rev: save.response.body.result.rev, no_op: false,
+    } }, { status: save.response.status });
   }
   readbacks.push({ url: String(url), posted: posts.length });
   if (posts.length === 0) {
@@ -60,8 +75,8 @@ const canvas = {
     return { seed: "seed-1", parkedSeeds: [], ids: receipt ? [block.id] : [],
       token: `token-${++tokens}`, ...receipt };
   },
-  identifyOpsRequest(seq, id) {
-    if (seq !== 1 || !id || receipt) return false;
+  identifyOpsRequest(seq, id, previous) {
+    if (seq !== 1 || !id || previous !== receipt?.requestId) return false;
     receipt = { seq, requestId: id };
     return true;
   },
@@ -73,6 +88,7 @@ const canvas = {
     assert.equal(blocks[0].content[0].value, "After");
     assert.deepEqual(echoMeta, { mode: "own", requestId: receipt?.requestId });
   },
+  hasPendingChanges() { return !!receipt; },
   discardInflightOps() { assert.fail("host discarded the save"); },
   resendPendingOps() { assert.fail("host resent from the baseline"); },
   after() { assert.fail("host showed a retry button"); },
@@ -87,8 +103,11 @@ await connect(canvas, {
   readBlocks: (doc) => doc.blocks, onError: (error) => { throw error; },
 });
 assert.deepEqual(canvas.blocks, [block]);
+receipt = { seq: 1, requestId: null };
 await onOps({ detail: { ops, seq: 1 } });
-assert.deepEqual(posts, [stale.request, save.request]);
+assert.deepEqual(posts, [stale.request, save.request].map(({ body, ...request }, i) => ({
+  ...request, body: { requestId: ids[i], save: body },
+})));
 assert.deepEqual(rebases, [{ seq: 1, blocks: [block], posted: 1 }]);
 const drafts = readUrl + "?perspective=drafts";
 assert.deepEqual(readbacks, [
