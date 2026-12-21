@@ -38,10 +38,20 @@ test('the slash menu only uses the public canvas binding and offer commands', as
       items: [{ group: 'Text', label: 'Heading 1', choose }],
     },
   })
+  const nested = document.createElement('bp-paper-canvas')
+  canvas.append(nested)
+  const other = new CustomEvent('bp-canvas-slash-menu', {
+    bubbles: true, composed: true, cancelable: true, detail: event.detail,
+  })
+  nested.dispatchEvent(other)
+  expect(other.defaultPrevented).toBe(false)
+  expect(document.querySelector('ui-trigger-menu')).toBeNull()
   canvas.dispatchEvent(event)
   expect(event.defaultPrevented).toBe(true)
   await vi.waitFor(() => expect(document.querySelector('ui-trigger-menu')?.api.isOpen()).toBe(true))
   expect(document.querySelector('ui-trigger-menu-item')?.textContent).toContain('Heading 1')
+  document.querySelector('ui-trigger-menu').dispatchEvent(new CustomEvent('itemselect', { detail: { value: 'empty' } }))
+  expect(choose).not.toHaveBeenCalled()
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
   expect(choose).toHaveBeenCalledOnce()
   expect(input.hasAttribute('aria-autocomplete')).toBe(false)

@@ -278,6 +278,8 @@ export function _openSlash(query = "") {
       offer.signal.addEventListener("abort", () => editor.off("selectionUpdate", closeOnMove), { once: true });
       const event = new CustomEvent("bp-canvas-slash-menu", {
         detail: { ...offer, input: editor.view.dom, composing: () => editor.view.composing },
+        bubbles: true,
+        composed: true,
         cancelable: true,
       });
       if (this.dispatchEvent(event)) offer.dismiss();

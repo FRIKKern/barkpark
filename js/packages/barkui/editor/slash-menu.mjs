@@ -37,7 +37,7 @@ function show(event) {
   }
   menu.addEventListener('itemselect', (pick) => {
     pick.preventDefault()
-    items[pick.detail.value].choose()
+    items[pick.detail.value]?.choose()
   })
   menu.addEventListener('openchange', (change) => {
     if (!change.detail.value) dismiss()
@@ -59,6 +59,7 @@ export function attachSlashMenu(canvas) {
   const previous = canvas.getAttribute('slash-menu')
   let active
   const present = (event) => {
+    if (event.target !== event.currentTarget) return
     if (event.defaultPrevented) return
     active = event.detail.dismiss
     event.detail.signal.addEventListener('abort', () => { active = undefined }, { once: true })
