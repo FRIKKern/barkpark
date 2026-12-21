@@ -43,6 +43,24 @@ defmodule Barkpark.Content.Papers.TitleIntent do
 
   def patch(opts, _, _), do: opts
 
+  # Moving an otherwise unsupported column into the readable content title
+  # confirms it. Require the caller's revision for this replacement. The
+  # mutation and writer already compare a supplied revision at read and write.
+  def check_confirmation(
+        %{type: "paper", title: title} = draft,
+        %{"title" => title},
+        expected
+      )
+      when is_binary(title) and title != "" and expected in [nil, ""] do
+    if ReaderTitle.bindings?(draft.content) or ReaderTitle.saved_title?(draft) do
+      :ok
+    else
+      {:error, {:rev_mismatch, %{expected: expected, actual: draft.rev, id: draft.doc_id}}}
+    end
+  end
+
+  def check_confirmation(_, _, _), do: :ok
+
   # A new draft can be a fork. Seed from the content after record/3 so
   # echoing a stale published column cannot turn it into a locked heading.
   def seed_title(attrs, opts) do

@@ -33,6 +33,20 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
     Content.get_paper(Content.draft_id(paper.doc_id))
   end
 
+  # Current renames record an authored content title. Recreate the old
+  # column-only state without teaching the writer to make it again.
+  defp legacy_draft(paper) do
+    assert {:ok, _} = set_fields(paper, %{"description" => "Before the rename"})
+    draft = Content.get_paper(Content.draft_id(paper.doc_id))
+
+    legacy =
+      Repo.update!(Ecto.Changeset.change(draft, title: "New title", paper_title_attestation: nil))
+
+    refute Map.has_key?(legacy.content, "title")
+    assert is_nil(legacy.paper_title_attestation)
+    legacy
+  end
+
   defp patch(id, text), do: %{"op" => "patch-block", "id" => id, "patch" => %{"text" => text}}
 
   defp edit(paper, rev) do
@@ -120,7 +134,7 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
 
   test "restoring a discarded draft keeps empty blocks and leaves a row-only title in history" do
     paper = seed()
-    first = draft(paper)
+    first = legacy_draft(paper)
     attrs = %{"doc_id" => first.doc_id, "title" => first.title, "content" => %{"blocks" => []}}
     assert {:ok, empty} = Content.create_document("paper", attrs, "production")
 
@@ -131,6 +145,7 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
              )
 
     assert snapshot.content["blocks"] == []
+    refute Map.has_key?(snapshot.content, "title")
     assert {:ok, _} = Content.discard_draft(paper.doc_id, "paper", "production")
     assert {:ok, restored} = Content.restore_revision(snapshot.id, "paper", "production")
     assert snapshot.title == "New title"
@@ -143,7 +158,7 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
   end
 
   test "body ops preserve a row-only title" do
-    paper = draft(seed())
+    paper = legacy_draft(seed())
     assert paper.title == "New title"
     assert {:ok, _} = edit(paper, paper.content["rev"])
     assert Content.get_paper(paper.doc_id).title == "New title"

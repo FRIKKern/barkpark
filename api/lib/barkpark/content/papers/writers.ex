@@ -107,8 +107,6 @@ defmodule Barkpark.Content.Papers.Writers do
     {"Barkpark.Tenancy.WorkspaceBundle.DatasetRemap", :copy_in, :exempt,
      "bundle import into a new dataset: COPYs the remapped documents rows with their " <>
        "remapped revisions member in the same import; history arrives with the rows"},
-    {"Barkpark.Tenancy.WorkspaceBundle.DatasetRemap", :copy_events, :exempt,
-     "copies only mutation_events during workspace bundle dataset remapping and never writes documents"},
     {"Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows", :insert!, :exempt,
      "bundle import, confined to the destination workspace: moves staged rows (documents " <>
        "with their revisions member) into place; history arrives with the rows"},

@@ -224,6 +224,130 @@ defmodule BarkparkWeb.PaperStaleTitleTest do
     assert ids(ctx.reader, ctx.search <> "?type=paper&q=Harbour") == [@slug]
   end
 
+  describe "explicit confirmation of a historical column-only title" do
+    setup ctx do
+      writer = client(ctx.ws, ~w(read write))
+      path = "#{ctx.base}/mutate/#{@ds}"
+
+      # Fork at the published revision. Even a fenced echo of the column
+      # must not convert it into an authored content title.
+      patch = %{
+        "id" => @slug,
+        "type" => "paper",
+        "ifRevisionID" => ctx.paper.rev,
+        "set" => %{"title" => @hidden}
+      }
+
+      mutate(writer, path, %{"patch" => patch}) |> json_response(200)
+      draft = Content.get_paper(Content.draft_id(@slug), @ds, ctx.scope)
+      assert draft.title == @hidden
+      refute Map.has_key?(draft.content, "title")
+      assert is_nil(draft.paper_title_attestation)
+      %{writer: writer, path: path, draft: draft}
+    end
+
+    test "readers can follow the ID but not the historical name before confirmation", ctx do
+      opts = [published_only: true] ++ ctx.scope
+      assert is_nil(ctx.paper.paper_title_attestation)
+      assert [%{"title" => "Open heading"}] = reader_rows(ctx)
+      assert is_nil(Papers.resolve_wikilink(@hidden, @ds, opts))
+      link = %{"type" => "wikilink", "docId" => @slug, "target" => @hidden}
+      blocks = [%{"type" => "paragraph", "content" => [link]}]
+
+      assert %{id: @slug, title: "Open heading"} =
+               Papers.resolve_wikilinks_in_blocks(blocks, @ds, opts)[{:id, @slug}]
+    end
+
+    test "a writer confirms the current draft and publication makes the name resolvable", ctx do
+      opts = [published_only: true] ++ ctx.scope
+      assert is_nil(Papers.resolve_wikilink(@hidden, @ds, opts))
+      mutate(ctx.writer, ctx.path, confirmation(ctx.draft)) |> json_response(200)
+      draft = Repo.reload!(ctx.draft)
+      refute draft.rev == ctx.draft.rev
+      assert draft.content["title"] == @hidden
+      assert is_binary(draft.paper_title_attestation)
+      assert is_nil(Papers.resolve_wikilink(@hidden, @ds, opts))
+
+      publish = %{"id" => @slug, "type" => "paper", "ifRevisionID" => draft.rev}
+      raw = Ecto.UUID.generate()
+
+      {:ok, token} =
+        Auth.create_token(raw, "Paper owner", @ds, ~w(read write publish admin), ctx.ws.id)
+
+      Barkpark.TenancyFixtures.owner_seat!(token)
+      owner = fn -> put_req_header(scoped_conn(), "authorization", "Bearer " <> raw) end
+      reviewed = BarkparkWeb.PublishReviewTestHelpers.approve(owner.(), ctx.path, publish)
+      mutate(owner, ctx.path, %{"publish" => reviewed}) |> json_response(200)
+
+      doc = Content.get_paper(@slug, @ds, ctx.scope)
+      assert doc.title == @hidden
+      assert doc.content["title"] == @hidden
+      assert doc.content["blocks"] == ctx.paper.content["blocks"]
+      assert is_binary(doc.paper_title_attestation)
+
+      assert doc.paper_title_attestation ==
+               Papers.ReaderTitle.attestation("paper", @slug, doc.rev, @hidden, doc.content)
+
+      assert [%{"title" => @hidden}] = reader_rows(ctx)
+      assert %{id: @slug, title: @hidden} = Papers.resolve_wikilink(@hidden, @ds, opts)
+    end
+
+    test "confirming an ambiguous name requires a revision", ctx do
+      attrs = Map.delete(confirmation(ctx.draft)["replace"], "ifRevisionID")
+
+      for verb <- ["replace", "createOrReplace"] do
+        mutate(ctx.writer, ctx.path, %{verb => attrs}) |> json_response(412)
+        assert Repo.reload!(ctx.draft) == ctx.draft
+      end
+    end
+
+    test "a stale confirmation cannot replace a newer title or body", ctx do
+      patch = %{
+        "id" => @slug,
+        "type" => "paper",
+        "ifRevisionID" => ctx.draft.rev,
+        "set" => %{"title" => "New name", "description" => "New description"}
+      }
+
+      mutate(ctx.writer, ctx.path, %{"patch" => patch}) |> json_response(200)
+      newer = Repo.reload!(ctx.draft)
+      assert newer.title == "New name"
+      assert newer.content["description"] == "New description"
+      response = mutate(ctx.writer, ctx.path, confirmation(ctx.draft)) |> json_response(412)
+      assert response["error"]["code"] == "precondition_failed"
+      assert response["error"]["details"]["actual"] == newer.rev
+      assert Repo.reload!(newer) == newer
+      assert Repo.reload!(ctx.paper) == ctx.paper
+    end
+
+    test "a reader cannot confirm even with the current revision", ctx do
+      mutate(ctx.reader, ctx.path, confirmation(ctx.draft)) |> json_response(403)
+      assert Repo.reload!(ctx.draft) == ctx.draft
+      assert Repo.reload!(ctx.paper) == ctx.paper
+    end
+  end
+
+  defp confirmation(draft) do
+    %{
+      "replace" => %{
+        "_id" => @slug,
+        "_type" => "paper",
+        "ifRevisionID" => draft.rev,
+        "title" => @hidden,
+        "content" => Map.put(draft.content, "title", @hidden)
+      }
+    }
+  end
+
+  defp mutate(client, path, op) do
+    client.()
+    |> put_req_header("content-type", "application/json")
+    |> post(path, Jason.encode!(%{"mutations" => [op]}))
+  end
+
+  defp reader_rows(ctx),
+    do: (get(ctx.reader.(), ctx.list) |> json_response(200))["result"]["documents"]
+
   test "a title written through the document API stays the reader's title", ctx do
     {:ok, _} =
       Content.create_document(

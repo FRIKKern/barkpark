@@ -964,6 +964,7 @@ defmodule Barkpark.Content.Mutations do
          :ok <-
            run_mutate_door_fences(:before_rev, type, existing, incoming, attrs, dataset, opts),
          :ok <- ensure_rev(existing, expected, id && DraftId.draft_id(id)),
+         :ok <- TitleIntent.check_confirmation(existing, incoming, expected),
          :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
          :ok <- ensure_claim_not_dropped(type, existing, incoming, opts),
          :ok <-
@@ -1204,6 +1205,7 @@ defmodule Barkpark.Content.Mutations do
     with {:ok, existing} <- Content.get_document(id && DraftId.draft_id(id), type, dataset, opts),
          :ok <- ensure_rev(existing, if_rev(attrs)),
          incoming = incoming_content(attrs, type, dataset, opts),
+         :ok <- TitleIntent.check_confirmation(existing, incoming, if_rev(attrs)),
          :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
          :ok <- ensure_claim_not_dropped(type, existing, incoming, opts),
          :ok <-

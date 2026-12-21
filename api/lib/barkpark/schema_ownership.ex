@@ -137,6 +137,7 @@ defmodule Barkpark.SchemaOwnership do
     "bp_strip_portable_doc_bindings(jsonb)",
     "bp_public_search_vector_before_binding_redaction(text,text,uuid,text,jsonb)",
     "bp_clear_carried_paper_title()",
+    "bp_paper_inline_text(jsonb,integer)",
     "bp_paper_legacy_title(jsonb,text)",
     "immutable_document_proposal()",
     "media_object_address_v1(text)",
