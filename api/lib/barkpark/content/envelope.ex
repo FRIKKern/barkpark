@@ -921,8 +921,42 @@ defmodule Barkpark.Content.Envelope do
 
   defp snapshot_preview(fields, _title, _column), do: fields
 
+  @doc """
+  Choose the title before rendering a revision or passing it to the draft writer.
+  An old column can outlive its source. Only a privileged read may use it as is.
+  Reader field and binding checks still apply to the resulting snapshot.
+  """
+  def revision_source(%{type: "paper", title: column} = rev, caller)
+      when is_binary(column) and column != "" do
+    if Content.BoundBodyQuery.privileged?(caller) do
+      rev
+    else
+      case Content.Papers.ReaderTitle.save_title(rev.content, rev.doc_id) do
+        ^column -> rev
+        title -> %{rev | title: title, content: drop_column_copies(rev.content, column)}
+      end
+    end
+  end
+
+  def revision_source(rev, _caller), do: rev
+
+  # Restore writes this content. Keep independent image descriptions and
+  # preview text, removing only copies of the unverified column.
+  defp drop_column_copies(%{"preview" => %{} = preview} = content, column) do
+    content =
+      if preview["title"] == column, do: drop_in(content, ~w(preview title)), else: content
+
+    case preview["image"] do
+      %{"alt" => ^column} -> drop_in(content, ~w(preview image alt))
+      _ -> content
+    end
+  end
+
+  defp drop_column_copies(content, _column), do: content
+
   @doc "Render a revision's title and stored content together, using the snapshot's own blocks."
   def revision_fields(%{type: "paper"} = rev, schema, caller) do
+    rev = revision_source(rev, caller)
     content = rev.content || %{}
 
     fields =

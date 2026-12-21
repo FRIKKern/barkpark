@@ -249,6 +249,7 @@ defmodule BarkparkWeb.HistoryController do
   # revision carries no owner, so an `owner_only` field drops for a non-admin.
   defp render_history_document(id, rev, created_at, dataset, opts, caller_context) do
     schema = revision_schema(rev.type, dataset, opts)
+    rev = Envelope.revision_source(rev, caller_context)
 
     doc = %{
       doc_id: id,

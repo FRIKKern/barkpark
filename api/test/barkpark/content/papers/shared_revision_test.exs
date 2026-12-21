@@ -96,7 +96,7 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
     assert {:error, :precondition_failed} = edit(recreated, again.content["rev"])
   end
 
-  test "restoring a discarded draft keeps its empty block list and row-only title" do
+  test "restoring a discarded draft keeps empty blocks and leaves a row-only title in history" do
     paper = seed()
     first = draft(paper)
     attrs = %{"doc_id" => first.doc_id, "title" => first.title, "content" => %{"blocks" => []}}
@@ -111,7 +111,10 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
     assert snapshot.content["blocks"] == []
     assert {:ok, _} = Content.discard_draft(paper.doc_id, "paper", "production")
     assert {:ok, restored} = Content.restore_revision(snapshot.id, "paper", "production")
-    assert restored.title == "New title"
+    assert snapshot.title == "New title"
+    assert restored.title == paper.doc_id
+    refute Jason.encode!(restored.content) =~ snapshot.title
+    assert Barkpark.Repo.reload!(snapshot).title == snapshot.title
     assert restored.content["blocks"] == []
     assert restored.content["body_html"] == ""
     assert restored.content["rev"] > empty.content["rev"]
