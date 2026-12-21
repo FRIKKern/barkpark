@@ -37,6 +37,8 @@ defmodule BarkparkWeb.Studio.StudioLive do
   alias BarkparkWeb.Studio.StudioLive.LeaveAsk
   alias BarkparkWeb.Studio.StudioLive.LeftPost
 
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.TakenOutBlocks
+
   alias BarkparkWeb.Studio.StudioLive.Handlers.{
     AccessPanel,
     Airdrop,
@@ -198,6 +200,14 @@ defmodule BarkparkWeb.Studio.StudioLive do
   defp soonest_expiry(_), do: nil
 
   # A local capture: the LiveView hook census resolves a hook to its clauses.
+  # A block dialog's event reads the editor's HTML, which can hold a block the
+  # page took out and its undo put back (`TakenOutBlocks`).
+  defp pressed_block(params, socket, fun) do
+    PostIdentity.pressed(params, socket, fn params, socket ->
+      TakenOutBlocks.reading(socket, %{}, fn -> fun.(params, socket) end)
+    end)
+  end
+
   defp leave_follow(socket), do: LeaveAsk.follow(socket)
 
   defp asks("studio-leave", params, socket) do
@@ -650,22 +660,22 @@ defmodule BarkparkWeb.Studio.StudioLive do
   # hook's pushes, and the dialog's own events, name the document they were
   # pressed in (`PostIdentity.pressed/3`); the dialog closes on a switch.
   def handle_event("pt-block-open", params, socket),
-    do: PostIdentity.pressed(params, socket, &ObjectBlocks.open/2)
+    do: pressed_block(params, socket, &ObjectBlocks.open/2)
 
   def handle_event("pt-block-insert", params, socket),
-    do: PostIdentity.pressed(params, socket, &ObjectBlocks.insert/2)
+    do: pressed_block(params, socket, &ObjectBlocks.insert/2)
 
   def handle_event("pt-def-open", params, socket),
-    do: PostIdentity.pressed(params, socket, &ObjectBlocks.open_def/2)
+    do: pressed_block(params, socket, &ObjectBlocks.open_def/2)
 
   def handle_event("pt-def-insert", params, socket),
-    do: PostIdentity.pressed(params, socket, &ObjectBlocks.insert_def/2)
+    do: pressed_block(params, socket, &ObjectBlocks.insert_def/2)
 
   def handle_event("pt-inline-open", params, socket),
-    do: PostIdentity.pressed(params, socket, &ObjectBlocks.open_inline/2)
+    do: pressed_block(params, socket, &ObjectBlocks.open_inline/2)
 
   def handle_event("pt-inline-insert", params, socket),
-    do: PostIdentity.pressed(params, socket, &ObjectBlocks.insert_inline/2)
+    do: pressed_block(params, socket, &ObjectBlocks.insert_inline/2)
 
   def handle_event("object-dialog-remove", params, socket),
     do: PostIdentity.pressed_in(params, socket, &ObjectBlocks.remove/1)
@@ -677,7 +687,7 @@ defmodule BarkparkWeb.Studio.StudioLive do
     do: PostIdentity.pressed(params, socket, &ObjectBlocks.array_op/2)
 
   def handle_event("object-dialog-save", params, socket),
-    do: PostIdentity.pressed(params, socket, &ObjectBlocks.save/2)
+    do: pressed_block(params, socket, &ObjectBlocks.save/2)
 
   def handle_event("object-dialog-close", _params, socket), do: ObjectBlocks.close(socket)
 

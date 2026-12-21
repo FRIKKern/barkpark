@@ -36,9 +36,11 @@ defmodule Barkpark.Content.PortableText.ParseMemo do
       %{^input => blocks} ->
         blocks
 
-      %{} = memo ->
+      %{} ->
         blocks = parse.()
-        Process.put(@key, Map.put(memo, input, blocks))
+        # Read again: `parse` may have put its own entries in (a block's
+        # drawing inside the whole text's).
+        Process.put(@key, Map.put(Process.get(@key), input, blocks))
         blocks
 
       nil ->

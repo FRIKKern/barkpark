@@ -27,6 +27,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.{Desk.NewDoc, GraphPane, PaneBuilder, PresenceState}
   alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues, TextConfirmed}
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.{TakenOutBlocks, UnshownBlocks}
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
 
   alias BarkparkWeb.Studio.StudioLive.{
@@ -603,12 +604,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     # what the page drew (`PostPath`, task-04e50efa8405b956).
     params = PostPath.only_changed(params, socket, doc)
     raw_params = PostPath.only_changed(raw_params, socket, doc)
-    posted = Forms.with_posted_rich_text(params, raw_params, schema)
+
+    posted =
+      params
+      |> Forms.with_posted_rich_text(raw_params, schema)
+      |> UnshownBlocks.keep(socket, doc, schema)
+
     untouched = if origin == :page, do: PostBases.untouched_keys(socket, posted), else: []
     params = Map.drop(params, untouched)
     raw_params = Map.drop(raw_params, untouched)
+    posted = Map.drop(posted, untouched)
+    content = (is_map(doc) && Map.get(doc, :content)) || %{}
 
-    changed? = autosave_changes_something?(doc, schema, params)
+    changed? =
+      autosave_changes_something?(doc, schema, params) or
+        Forms.takes_out_block?(posted, content, schema)
+
+    # The buffer takes each rich text with the custom blocks the page shows.
+    params = Forms.with_stored_blocks(posted, content, schema)
 
     # task-512fec7116c519e5 crit 0 — THE PHANTOM'S FLIGHT RECORDER.
     #
@@ -637,7 +650,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              doc,
              type,
              schema,
-             Map.drop(posted, untouched),
+             posted,
              socket.assigns.dataset,
              RemoteValues.write_opts(socket) ++ hook_opts(socket) ++ NewDoc.write_opts(socket)
            ) do
@@ -683,6 +696,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             cross_violations: compute_cross_violations(schema, form)
           )
           |> PostBases.remember(saved_doc)
+          |> TakenOutBlocks.record(posted, content, saved_doc.content)
           |> RemoteValues.push_rows(posted_form, form)
           |> maybe_refresh_content_preview()
           |> assign_page_title()
