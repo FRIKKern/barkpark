@@ -299,6 +299,34 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 			fmt.Sprintf("import: cannot read the ids already in %s: %v. Nothing was written.", scope, err), exitGeneric)
 	}
 
+	// A schema file from an older export may hold array and reference
+	// members cut down to type, to and name. Applying it would replace the
+	// nested fields the target stores for those members, so it is refused
+	// before anything is written, in the dry run too.
+	if schemas != nil {
+		cuts, err := checkSchemaCopyCut(ctx, dataset, schemas)
+		if err != nil {
+			return useError(out, "request_failed",
+				fmt.Sprintf("import: cannot read the schemas already in %s: %v. Nothing was written.", scope, err), exitGeneric)
+		}
+		if len(cuts) > 0 {
+			named := make([]string, 0, len(cuts))
+			for _, c := range cuts {
+				named = append(named, c.Schema+" ("+strings.Join(c.Fields, ", ")+")")
+			}
+			details, _ := json.Marshal(map[string]any{"schemas": cuts})
+			msg := fmt.Sprintf("import: %s is not marked as the stored schema form, and its members are cut down to type, to and name where %s stores more: %s. Applying it would drop those nested fields. Nothing was written.",
+				schemasPath, scope, strings.Join(named, "; "))
+			remedy := "export the schemas again with this bp, which reads them as stored, and import that file"
+			if !renderErrorEnvelopeRemedy(out, "validation_failed", msg, "", remedy, details, "") {
+				out.userErr("%s", msg)
+				out.errf("  hint: %s", remedy)
+				humanErrorCode(out, "validation_failed")
+			}
+			return exitValidation
+		}
+	}
+
 	// The target's media list says which files a stopped run already sent
 	// (task-634da0d58fbf2543), so a resumed import skips them.
 	if media != nil {
