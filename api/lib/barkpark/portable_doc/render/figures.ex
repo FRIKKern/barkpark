@@ -366,6 +366,11 @@ defmodule Barkpark.PortableDoc.Render.Figures do
   # src, else a plain "Watch the video" link (the asciicast degrade
   # precedent). `captions` is a pre-filtered list of `%{"lang" => …, "src" =>
   # …}` maps — the compose_block caller owns that filtering.
+  #
+  # `preload="none"` is explicit (#22965): with no `preload` the browser picks
+  # `metadata`, so a long Paper fetched every video before the reader scrolled.
+  # `none` fetches nothing until play; the poster (when set) still shows. The
+  # block schema has no `preload` key, so this is fixed, not authored.
   def video_html(src, poster, captions, loop, :article) do
     poster_attr = if poster == "", do: "", else: ~s( poster="#{safe_url(poster)}")
     loop_attr = if loop, do: " loop", else: ""
@@ -379,7 +384,7 @@ defmodule Barkpark.PortableDoc.Render.Figures do
       end)
 
     ~s|<figure style="margin:var(--bp-air-figure, 1.6rem) 0 0;margin-inline:var(--bp-evidence-pull, 0px);width:var(--bp-evidence-width, 100%);box-sizing:border-box;overflow-x:auto">| <>
-      ~s(<video controls playsinline style="max-width:100%;border-radius:6px"#{poster_attr}#{loop_attr} src="#{safe_url(src)}">) <>
+      ~s(<video controls playsinline preload="none" style="max-width:100%;border-radius:6px"#{poster_attr}#{loop_attr} src="#{safe_url(src)}">) <>
       tracks <>
       "</video></figure>"
   end
