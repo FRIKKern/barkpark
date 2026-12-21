@@ -1059,6 +1059,63 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
     end
   end
 
+  test "Paper event titles survive remap and default to nil on legacy remap and merge" do
+    ws = create_workspace!()
+    project = create_project!(ws)
+    {:ok, dataset} = Tenancy.get_or_create_dataset(project.id, "papers")
+
+    event =
+      Repo.insert!(%Content.MutationEvent{
+        workspace_id: ws.id,
+        project_id: project.id,
+        dataset_id: dataset.id,
+        dataset: dataset.slug,
+        type: "paper",
+        doc_id: "notes",
+        mutation: "delete",
+        rev: "old",
+        document: %{"title" => "Flattened title"},
+        paper_content_title: "Written title",
+        inserted_at: DateTime.utc_now()
+      })
+
+    {:ok, bundle} = WorkspaceBundle.export(ws.id, dataset: dataset.slug)
+    {manifest, dumps} = Archive.unpack(bundle)
+    events = ["tables", Access.filter(&(&1["name"] == "mutation_events")), "columns"]
+    assert [cols] = get_in(manifest, events)
+    assert List.last(cols) == "paper_content_title"
+    assert String.ends_with?(dumps["mutation_events"], "\tWritten title\n")
+
+    legacy =
+      repack(
+        put_in(manifest, events, Enum.drop(cols, -1)),
+        Map.update!(
+          dumps,
+          "mutation_events",
+          &String.replace_suffix(&1, "\tWritten title\n", "\n")
+        )
+      )
+
+    target = create_workspace!()
+    dest = create_project!(target)
+
+    for {archive, slug, expected} <- [{bundle, "current", "Written title"}, {legacy, "old", nil}] do
+      assert {:ok, %{remap: remap}} =
+               WorkspaceBundle.import_bundle(archive,
+                 into_dataset: [workspace_id: target.id, project_id: dest.id, slug: slug]
+               )
+
+      copy = Repo.get_by!(Content.MutationEvent, dataset_id: remap.dataset_id)
+      assert copy.document == event.document
+      assert copy.paper_content_title == expected
+    end
+
+    assert {:ok, _} = WorkspaceBundle.import_bundle(legacy, mode: :merge)
+    assert is_nil(Repo.reload!(event).paper_content_title)
+    assert {:ok, _} = WorkspaceBundle.import_bundle(bundle, mode: :merge)
+    assert Repo.reload!(event).paper_content_title == event.paper_content_title
+  end
+
   # ── merge import mode (PDS-D8/PDS-D9) ─────────────────────────────────────────────
 
   describe "merge import mode (PDS-D8): ON CONFLICT (order_columns) DO UPDATE convergence" do

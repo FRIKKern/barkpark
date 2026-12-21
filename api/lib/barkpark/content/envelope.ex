@@ -866,7 +866,7 @@ defmodule Barkpark.Content.Envelope do
     # A flattened title may come from a heading that no longer exists. Only
     # the separately recorded field can stand in for content["title"]. Run
     # it through the same visibility checks as the blocks before choosing.
-    fields = Map.replace(content, "title", snapshot.paper_content_title)
+    fields = Map.replace(content, "title", Map.get(snapshot, :paper_content_title))
     slug = Content.published_id(id)
     visible = redact_content(%{snapshot | content: fields, doc_id: slug}, schema, caller)
     title = Content.Papers.ReaderTitle.save_title(visible, id)

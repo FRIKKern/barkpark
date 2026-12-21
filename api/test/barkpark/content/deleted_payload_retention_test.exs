@@ -147,6 +147,25 @@ defmodule Barkpark.Content.DeletedPayloadRetentionTest do
       assert {:ok, %{mutation_events: 0, webhook_deliveries: 0}} = run_sweeper()
     end
 
+    test "expires the separately stored Paper title with its snapshot" do
+      event =
+        Repo.insert!(%MutationEvent{
+          dataset: @dataset,
+          type: "paper",
+          doc_id: "gone-paper",
+          mutation: "delete",
+          rev: "deleted",
+          document: %{"title" => "Flattened title"},
+          paper_content_title: "Original title",
+          inserted_at: days_ago(120)
+        })
+
+      assert {:ok, %{mutation_events: 1}} = run_sweeper()
+      swept = Repo.reload!(event)
+      assert swept.document["_redacted"] == "retention"
+      assert is_nil(swept.paper_content_title)
+    end
+
     test "leaves young rows, live documents, pending deliveries and live media files" do
       young = event!("gone-2", "delete", 30)
       live = seed_doc!("live-1")

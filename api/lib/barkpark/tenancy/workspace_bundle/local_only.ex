@@ -92,6 +92,13 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
   """
   @spec update_set(String.t(), [String.t()], (String.t() -> String.t())) :: String.t()
   def update_set(table, cols, qi) do
+    # When an older bundle replaces a snapshot, EXCLUDED supplies NULL for
+    # the omitted title. Never keep the previous snapshot's title.
+    cols =
+      if table == "mutation_events" and "document" in cols and "paper_content_title" not in cols,
+        do: ["paper_content_title" | cols],
+        else: cols
+
     Enum.map(cols, &"#{qi.(&1)} = EXCLUDED.#{qi.(&1)}")
     |> Kernel.++(Map.get(@on_overwrite, table, []))
     |> Enum.join(", ")

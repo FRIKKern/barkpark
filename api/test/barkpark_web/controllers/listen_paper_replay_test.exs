@@ -90,6 +90,17 @@ defmodule BarkparkWeb.ListenPaperReplayTest do
     assert replay(event.id)["title"] == "Public heading"
   end
 
+  test "a snapshot map without title provenance uses the visible heading" do
+    snapshot = %{
+      type: "paper",
+      doc_id: "drafts.legacy",
+      dataset: @dataset,
+      content: %{"title" => @stale, "blocks" => [@heading]}
+    }
+
+    assert Content.Envelope.redact_snapshot(snapshot, nil, @reader)["title"] == "Public heading"
+  end
+
   test "an old flattened snapshot without a heading falls back to the published slug" do
     event =
       legacy_event("delete", %{
