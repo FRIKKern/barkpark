@@ -10,28 +10,25 @@ export type { Place } from "./normalize";
 /**
  * The data layer for Hundesteder.no — every page's source of places.
  *
- * Adapted from the monorepo's `web/lib/listings.ts` seam, repointed at the
- * Barkpark prod content for the `hundesteder` workspace. Key differences:
+ * Adapted from the monorepo's `web/lib/listings.ts`. Key differences:
  *
- *   - It talks to a FIXED backend (the published `place` type), not a generic
- *     env-driven type, and authenticates with a server-only bearer token that
- *     must never reach the browser (no NEXT_PUBLIC_ prefix — every call here is
- *     made from a Server Component or route handler).
- *   - The upstream envelope is `{ result: { count, documents } }` for the query
- *     and `{ result: { ...doc } }` for a single doc.
- *   - `geo.{latitude,longitude}` arrive as STRINGS — we parseFloat them.
+ *   - It reads one fixed type (published `place` documents in the
+ *     `hundesteder` workspace) with a server-only bearer token that must never
+ *     reach the browser: no NEXT_PUBLIC_ prefix, and every call is made from a
+ *     Server Component.
+ *   - `geo.{latitude,longitude}` arrive as STRINGS; `coord()` in normalize.ts
+ *     parses them, and a place without a usable coordinate is dropped.
  *
- * Like the source, this module NEVER throws: a hard upstream failure degrades
- * to an empty list so a Server Component renders a calm empty state rather than
- * crashing. The data is small and read-only, so we lean on Next's fetch cache
- * with a short revalidate window.
+ * This module NEVER throws. If the first page fails the list is empty; if a
+ * later page fails it holds the places read so far. Either way a Server
+ * Component still renders. Responses sit in Next's fetch cache with a short
+ * revalidate window.
  */
 
 /* ── env (server-only) ──────────────────────────────────────────────────── */
 
-// Canonical Barkpark env names (task dwb-3), with backwards-compatible fallback
-// to the pre-unification ones so an already-deployed Vercel project keeps
-// working. Canonical set: templates/DEPLOYING.md.
+// Canonical Barkpark env names, with fallback to the old names so an
+// already-deployed Vercel project keeps working. Canonical set: templates/DEPLOYING.md.
 //   BARKPARK_API_URL  ← was BARKPARK_API_BASE   (base URL; here the scoped one)
 //   BARKPARK_TOKEN    ← was BARKPARK_API_TOKEN  (server-only read token)
 const API_BASE =
@@ -44,7 +41,7 @@ const TOKEN =
 
 const PLACE_TYPE = "place";
 const REVALIDATE_SECONDS = 300;
-// Pagination bounds (task-32a7f8c07041d4d6): the query API defaults limit to
+// Pagination bounds: the query API defaults limit to
 // 100 and CLAMPS it to 1000 (query_controller.ex), so an unpaginated query
 // silently truncates at 100 published places. 1000/page x 20 pages = 20k
 // places, far beyond any plausible corpus — the cap exists so a misbehaving
@@ -80,9 +77,8 @@ async function bpFetch(path: string): Promise<unknown | null> {
  * result it returns `[]`, so callers render an empty state rather than crash.
  */
 export async function fetchPlaces(): Promise<Place[]> {
-  // Paginated (task-32a7f8c07041d4d6): one unbounded query used to ride the
-  // server's DEFAULT limit of 100 and silently truncate a grown corpus. The
-  // walk lives in lib/paginate.ts so the real loop is under test.
+  // One query without a limit returns at most 100 places and does not say that
+  // more exist, so walk every page. The loop is in lib/paginate.ts.
   const { rows, truncated } = await collectAllPages(
     async (limit, offset) => {
       const json = await bpFetch(
@@ -93,8 +89,7 @@ export async function fetchPlaces(): Promise<Place[]> {
       if (json === null) return null;
       // Hand the walk the RICH page, not just the rows: `result.hasMore` is
       // the query API's EXACT truncation signal and `result.nextOffset` its
-      // cursor, so the walk terminates on what the server said rather than
-      // inferring it from page length (task-a5b10e7a686e37bb).
+      // cursor, so the walk ends on what the server said, not on page length.
       const result =
         (json as {
           result?: { documents?: unknown[]; hasMore?: unknown; nextOffset?: unknown };
@@ -110,8 +105,8 @@ export async function fetchPlaces(): Promise<Place[]> {
     { limit: PLACES_PAGE_LIMIT, maxPages: PLACES_MAX_PAGES },
   );
   if (truncated !== undefined) {
-    // Partial truth, said out loud — the never-throw law still holds, but a
-    // silently shrunken directory is exactly the defect this walk retired.
+    // Render what was read, but log it: a directory that shrinks in silence
+    // looks normal.
     console.warn(
       `[places] PAGINATION COULD NOT TERMINATE CLEANLY (${truncated}) — ` +
         `rendering the ${rows.length} places collected so far`,
@@ -124,9 +119,8 @@ export async function fetchPlaces(): Promise<Place[]> {
 }
 
 /**
- * Fetch a single published place by slug. Resolves against the full set (the
- * dataset is tiny — 12 docs — so a list-then-find is cheaper than a per-slug
- * filtered query, and it reuses the same cache entry as the listing pages).
+ * Fetch a single published place by slug. Searches the full list: the
+ * dataset is small, and this reuses the cache entry of the listing pages.
  * Returns null when no place matches.
  */
 export async function fetchPlaceBySlug(slug: string): Promise<Place | null> {

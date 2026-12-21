@@ -1,23 +1,17 @@
 /**
- * One shared normaliser for a paper's `tags` array — the single reader every
- * public surface (the /tags/[tag] listing, the sitemap) leans on.
+ * Reads the `tags` array of a document. Ported from `web/lib/paper-tags.ts`:
+ * this app is its own pnpm workspace and cannot import from `web/`.
  *
- * WHY THIS EXISTS. The authoring-excellence wall (charter D8–D10) upgraded tags
- * from flat strings to WEIGHTED objects `{ tag, strength, rationale }`. Every
- * doc published since that landed carries the weighted shape, but the legacy
- * corpus still carries flat strings — and a mid-migration array can hold BOTH.
- * The old per-surface helpers filtered `typeof t === "string"`, so weighted
- * papers silently vanished from `/tags/<tag>` and the sitemap (charter D18,
- * consumer sites 5–6). This normaliser tolerates every shape so no published
- * paper falls off a public surface again.
+ * Tags come as flat strings, as weighted objects `{ tag, strength, rationale }`,
+ * or as a mix of both in one array. Filtering on `typeof t === "string"` would
+ * silently drop every weighted tag, so read tags through this function.
  */
 
 /**
  * A single entry as it may appear on `content.tags`:
  *   - a flat legacy string (`"search"`), or
  *   - a weighted object (`{ tag: "search", strength: 90, rationale: "…" }`).
- * The `tag` name is the only member the read surfaces care about; `strength`
- * and `rationale` ride along for the authoring/search layers.
+ * This app reads only the `tag` name.
  */
 export type PaperTag =
   | string

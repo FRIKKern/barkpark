@@ -12,13 +12,13 @@ import styles from "./places-map.module.css";
  *
  * House rules kept verbatim: vanilla Canvas2D, ZERO npm map libs (no Leaflet /
  * Mapbox / MapLibre), ZERO build-time tile bundle. The only network it touches
- * is the raster tile server the browser fetches at runtime (OpenStreetMap by
- * default), and that is OPTIONAL — with tiles off (or blocked) pins still draw
- * over a calm graticule, so the surface never collapses to a blank box.
+ * is the raster tile server the browser fetches at runtime (OpenStreetMap), and
+ * that is OPTIONAL: with tiles off, pins draw over a graticule; with tiles
+ * blocked, over a plain background.
  *
  * Differences from the source:
  *   - The finder↔map bridge (matches / hoveredId / onHover) is dropped — this
- *     directory has no left-rail finder. A single optional `onSelect` remains.
+ *     directory has no left-rail finder.
  *   - Pins are terracotta (the Pawtrails accent), styling moved to a CSS module.
  *   - The popover links to the in-app detail page (`/sted/<slug>`) plus OSM
  *     directions, and reads the `Place` shape.
@@ -71,8 +71,6 @@ interface View {
 
 export interface PlacesMapProps {
   places: Place[];
-  /** A pin was activated (clicked). The map opens its own popover regardless. */
-  onSelect?: (place: Place) => void;
   /** Override the initial centre/zoom (the detail page passes one pin's view).
    * When set, the auto-fit is suppressed. */
   initialView?: View;
@@ -81,7 +79,6 @@ export interface PlacesMapProps {
 
 export function PlacesMap({
   places,
-  onSelect,
   initialView,
   className,
 }: PlacesMapProps) {
@@ -532,7 +529,6 @@ export function PlacesMap({
         } else {
           setSelected(null);
         }
-        onSelect?.(l);
       } else {
         setSelected(null);
       }
@@ -584,8 +580,7 @@ export function PlacesMap({
     });
     if (wrapRef.current) ro.observe(wrapRef.current);
     return () => ro.disconnect();
-    // Mount once; prop-driven redraws handled below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Empty deps on purpose: mount once. The effect below handles new props.
   }, []);
 
   useEffect(() => {
@@ -705,11 +700,7 @@ export function PlacesMap({
       {/* OSM's attribution requirement is the phrase "© OpenStreetMap
           contributors", not the project's name alone: the map data is
           copyright the CONTRIBUTORS, and the Foundation holds no copyright in
-          it. Crediting "© OpenStreetMap" names the wrong party — and it is the
-          only OSM credit anywhere on this site, so nothing else supplies the
-          missing word. The web twin this component was adapted from
-          (web/components/listings-map.tsx) has always rendered the full
-          phrase; only this copy lost it. */}
+          it. This is the only OSM credit on the site, so keep the full phrase. */}
       {TILES_ENABLED ? (
         <div className={styles.attribution}>
           ©{" "}

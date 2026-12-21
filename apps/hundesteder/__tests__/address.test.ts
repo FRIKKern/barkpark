@@ -1,28 +1,18 @@
-/**
- * The address block's line list — the SHIPPED `addressLines`, not a mirror.
- *
- * These pin the two defects the module retires, both of which were invisible
- * because this app has no render tests and `app/sted/[slug]/page.tsx` cannot be
- * loaded under `node --test` (JSX is not stripped by the node loader, and the
- * page reaches `server-only` through the data layer). Moving the decision into
- * `lib/address.ts` is what makes them testable at all — the same move
- * `lib/paginate.ts` and `lib/normalize.ts` already document.
- */
+/** Tests for `addressLines()`, the lines of the address block on `/sted/[slug]`. */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addressLines } from "../lib/address.ts";
 
-/* ── defect 1: country was parsed and never rendered ─────────────────────── */
+/* ── country ─────────────────────────────────────────────────────────────── */
 
-test("DEFECT 1: a country-only address yields a LINE, not an empty block", () => {
-  // `hasAddress` in the normaliser is truthy on `country` alone, so this shape
-  // reaches the page. It used to draw an "Adresse" label over nothing AND skip
-  // the "Sted" fallback, because `address` was truthy.
+test("a country-only address yields a LINE, not an empty block", () => {
+  // The normaliser keeps an address that has only a country, so this shape
+  // reaches the page.
   assert.deepEqual(addressLines({ address: { country: "Norge" } }), ["Norge"]);
 });
 
-test("DEFECT 1: a full address carries the country as its last line", () => {
+test("a full address carries the country as its last line", () => {
   assert.deepEqual(
     addressLines({
       address: { street: "Karl Johans gate 1", postalCode: "0154", country: "Norge" },
@@ -32,12 +22,9 @@ test("DEFECT 1: a full address carries the country as its last line", () => {
   );
 });
 
-/* ── defect 2: the unreachable `?? place.city` fallback ──────────────────── */
+/* ── city ────────────────────────────────────────────────────────────────── */
 
-test("DEFECT 2: the city still appears when there is no postal code", () => {
-  // The old page read `address.lineTwo ?? place.city`, where lineTwo was BUILT
-  // from place.city — so the right-hand branch could never fire. The city has
-  // to survive on its own, which is what this asserts.
+test("the city still appears when there is no postal code", () => {
   assert.deepEqual(addressLines({ address: { street: "Bryggen 1" }, city: "Bergen" }), [
     "Bryggen 1",
     "Bergen",
@@ -45,12 +32,11 @@ test("DEFECT 2: the city still appears when there is no postal code", () => {
 });
 
 test("a place with a city and NO address at all still yields that city", () => {
-  // The caller's `: place.city ?` arm exists for a null return; this shape is
-  // NOT null, because a city is an address line even with no address object.
+  // A city is an address line even with no address object.
   assert.deepEqual(addressLines({ city: "Tromsø" }), ["Tromsø"]);
 });
 
-/* ── the null contract — what tells the caller to draw "Sted" instead ────── */
+/* ── null: nothing to draw under an "Adresse" label ──────────────────────── */
 
 test("NOTHING to draw returns null, so the caller never labels an empty value", () => {
   assert.equal(addressLines({}), null);
@@ -63,6 +49,8 @@ test("blank and whitespace-only fields are ABSENT, not empty lines", () => {
   // An upstream document with `street: "   "` must not push a blank line into
   // the block — that is the empty-row defect in miniature.
   assert.equal(addressLines({ address: { street: "  ", country: "\t" } }), null);
+  // The normaliser keeps a whitespace-only city, so the page can meet this one.
+  assert.equal(addressLines({ city: "  " }), null);
   assert.deepEqual(addressLines({ address: { street: " Torget 3 " } }), ["Torget 3"]);
 });
 

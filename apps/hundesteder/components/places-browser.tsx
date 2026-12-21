@@ -82,7 +82,6 @@ export function PlacesBrowser({ places }: { places: Place[] }) {
                 aria-pressed={category === c}
                 onClick={() => setCategory((cur) => (cur === c ? null : c))}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={iconPath(c)} alt="" aria-hidden />
                 {categoryLabel(c)}
               </button>

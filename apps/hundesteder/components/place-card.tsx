@@ -7,7 +7,6 @@ export function PlaceCard({ place }: { place: Place }) {
     <Link href={`/sted/${place.slug}`} className="place-card">
       <div className="place-card__top">
         <span className="place-card__cat">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={iconPath(place.category)} alt="" aria-hidden />
           {categoryLabel(place.category)}
         </span>
