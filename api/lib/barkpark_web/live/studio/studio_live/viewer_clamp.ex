@@ -181,6 +181,19 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   """
   def for_viewer(doc, _schema, nil), do: doc
 
+  def for_viewer(
+        %{type: "paper", title: _, content: _} = doc,
+        schema,
+        %Content.CallerContext{} = viewer
+      ) do
+    opts = [visible: Content.BoundValues.visible_set(doc, viewer)]
+    title = Content.Envelope.reader_title(doc, schema, viewer, opts)
+    content = Content.Envelope.redact_content(doc, schema, viewer, opts)
+
+    %{doc | title: title, content: content}
+    |> clamp_title(doc.content || %{}, schema, viewer)
+  end
+
   def for_viewer(%{} = doc, schema, %Content.CallerContext{} = viewer) do
     raw = Map.get(doc, :content) || %{}
     content = Content.Envelope.redact_content(doc, schema, viewer)

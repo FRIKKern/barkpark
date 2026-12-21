@@ -1377,10 +1377,18 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
     case filter_refusal(list_opts) do
       nil ->
+        # A viewer's Paper title can depend on a heading in either block tree.
+        {:named_in, keys} = row_content_keys(schema)
+
+        keys =
+          if type_name == "paper" && opts[:desk_viewer],
+            do: keys <> "\ntitle\nblocks\nbody",
+            else: keys
+
         page_opts =
           list_opts
           |> Keyword.merge(limit: limit, offset: offset)
-          |> Keyword.put(:content_keys, row_content_keys(schema))
+          |> Keyword.put(:content_keys, {:named_in, keys})
 
         {docs, has_more} = Content.list_documents_page(type_name, dataset, page_opts)
 

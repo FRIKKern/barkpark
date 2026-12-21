@@ -147,6 +147,31 @@ defmodule Barkpark.Content.Envelope do
     |> reader_fields(doc, schema, caller_context, perspective, opts)
   end
 
+  @doc """
+  Project a title without rendering cached HTML. Rebuilding that HTML can
+  resolve a field-reference back to this very document. Keep the original
+  row for title provenance and give the reader just the title's inputs.
+  """
+  def reader_title(%{type: "paper"} = doc, schema, caller, opts) do
+    content = doc.content || %{}
+
+    fields =
+      case Map.take(content, ~w(blocks body)) do
+        %{"body" => %{} = body} = fields -> %{fields | "body" => Map.delete(body, "html")}
+        fields -> fields
+      end
+
+    fields
+    |> Map.put("title", emitted_title(doc.title, content))
+    |> reader_fields(doc, schema, caller, :published, opts)
+    |> Map.get("title")
+  end
+
+  def reader_title(doc, schema, caller, _opts) do
+    fields = %{"title" => emitted_title(doc.title, doc.content)}
+    redact(fields, schema, caller, doc_owner_id(doc))["title"]
+  end
+
   # All Paper reads, including lists, snapshots and saved receipts, finish
   # here before projection or printing. A binding can disappear even when
   # the Paper schema leaves the whole heading visible.

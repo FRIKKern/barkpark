@@ -186,7 +186,7 @@ defmodule Barkpark.Content.FieldRefResolver do
         doc.dataset == ^scope.dataset and (is_nil(doc.dataset_id) or doc.dataset_id == dataset.id),
       where: doc.status == "published" and is_nil(schedule.id),
       select:
-        {map(doc, [:doc_id, :type, :rev, :title, :content]),
+        {map(doc, [:doc_id, :type, :rev, :title, :content, :inserted_at, :updated_at]),
          struct(schema, [:name, :visibility, :fields, :list_preview]),
          fragment("CASE WHEN row_number() OVER () = 1 THEN ? END", subquery(objects))}
     )
@@ -238,8 +238,12 @@ defmodule Barkpark.Content.FieldRefResolver do
     content = Map.drop(doc.content, Envelope.reserved_keys())
     content = if doc.title in [nil, ""], do: content, else: Map.put(content, "title", doc.title)
 
+    # Preserve the raw source for the pointer equality check. In particular,
+    # never turn the column into an authored Paper title before redaction.
     visible =
-      Envelope.redact_content(%{content: content}, schema, caller, visible: MapSet.new())
+      doc
+      |> Envelope.render(schema, caller, :published, visible: MapSet.new())
+      |> Map.take(Map.keys(content))
 
     # The title column may be a copy made before anonymous redaction.
     preview = TitleDerivation.preview_title_field(schema)

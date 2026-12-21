@@ -704,6 +704,65 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
     end)
   end
 
+  for {path, key} <- [
+        {"/v1/graph/#{@slug}", "nodes"},
+        {"/v1/graph?types=paper", "nodes"},
+        {"/v1/graph/orphans", "orphans"}
+      ] do
+    test "#{path} uses the reader's Paper title", ctx do
+      schema(ctx.scope, [%{"name" => "blocks", "type" => "array", "private" => true}])
+
+      node = fn client ->
+        body = get(client.(), unquote(path)) |> json_response(200)
+        Enum.find(body[unquote(key)], &(&1["doc_id"] == @slug))
+      end
+
+      assert %{"title" => "Open heading"} = node.(ctx.admin)
+      assert %{"title" => @slug} = node.(ctx.reader)
+
+      schema(ctx.scope, [%{"name" => "blocks", "type" => "array"}])
+      assert %{"title" => "Open heading"} = node.(ctx.reader)
+    end
+  end
+
+  test "Studio lists and hits by id use the same visible Paper title", ctx do
+    schema(ctx.scope, [%{"name" => "blocks", "type" => "array", "private" => true}])
+    viewer = Content.CallerContext.anonymous()
+    scope = Keyword.put(ctx.scope, :caller_context, viewer)
+
+    result =
+      BarkparkWeb.Studio.Desk.ListSearch.read(
+        "paper",
+        @slug,
+        nil,
+        @ds,
+        scope,
+        "Papers",
+        :published,
+        viewer
+      )
+
+    node = %Barkpark.Structure.Node{id: "paper", type: :document_type_list, type_name: "paper"}
+    query = %{path: [node.id], limit: 100, sort: nil, perspective: :published, viewer: viewer}
+    list = BarkparkWeb.Studio.Desk.Rows.read("paper", query, @ds, scope, node)
+
+    for entries <- [result.entries, list.entries] do
+      assert %{title: @slug, header: @slug} = Enum.find(entries, &(&1.next.id == @slug))
+    end
+  end
+
+  test "public field-reference labels use the target's schema even for an admin writer", ctx do
+    scope = Keyword.put(ctx.scope, :caller_context, %Content.CallerContext{is_admin: true})
+    resolve = Content.Labels.render_opts(@ds, scope).ref_resolver
+    schema(ctx.scope, [%{"name" => "blocks", "type" => "array", "private" => true}])
+    assert resolve.(@slug, "paper") == @slug
+    assert resolve.(@slug, "") == @slug
+    assert Content.reference_title(@slug, "paper", @ds, scope) == "Open heading"
+
+    schema(ctx.scope, [%{"name" => "blocks", "type" => "array"}])
+    assert resolve.(@slug, "paper") == "Open heading"
+  end
+
   test "links and history use the slug when the heading is redacted", ctx do
     hidden = schema(ctx.scope, [%{"name" => "blocks", "type" => "array", "private" => true}])
 

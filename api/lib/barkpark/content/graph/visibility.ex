@@ -30,11 +30,16 @@ defmodule Barkpark.Content.Graph.Visibility do
     end
   end
 
-  def title(doc, opts) do
+  def titles(docs, opts, opts_for \\ nil) do
     if caller = caller(opts) do
-      redact_title(doc, source_schema(doc, opts), caller)
+      opts_for = opts_for || schema_prefetch_fun(docs, opts)
+
+      Content.Labels.reader_titles(docs, caller, fn doc ->
+        source_schema(doc, opts_for.(doc)) ||
+          Content.Papers.reader_schema(doc, doc.type, doc.dataset)
+      end)
     else
-      doc.title
+      Map.new(docs, &{&1.id, &1.title})
     end
   end
 
