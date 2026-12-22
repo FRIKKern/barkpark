@@ -1,5 +1,5 @@
 import { Extension } from "@tiptap/core";
-import { AllSelection, Plugin, Selection } from "@tiptap/pm/state";
+import { AllSelection, Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 
 // A hydrated run must rest on a caret, never on the whole run (task-a4a6773110a20b23).
 //
@@ -12,18 +12,35 @@ import { AllSelection, Plugin, Selection } from "@tiptap/pm/state";
 // selectionchange (ProseMirror's keypress handler replaces a non-text selection).
 // The batch is then remove-block for every block in the run plus one append-block.
 //
-// Rule: when a document change leaves an AllSelection that no transaction set on
-// purpose, collapse it to the first text position. An explicit select-all (Mod-a)
-// sets the selection itself and is kept, also when a new block gets its id
-// afterwards: the two id stamps in canvas-server.js set it again.
+// Rule: an AllSelection somebody set (Mod-a) is kept through every later change: bold,
+// a heading, a new block's id, an upload that ends, another person's edit. One nobody
+// set collapses to the first text position at the next change. Replacing the whole
+// document is loading a page, so it forgets that the one before was selected, also
+// when the author pressed Mod-a, or focused the canvas, before the page came.
+const key = new PluginKey("restingSelection");
+
+function replacesDocument(tr) {
+  return tr.mapping.maps.some((map, index) => {
+    const { size } = tr.docs[index].content;
+    let whole = false;
+    map.forEach((from, to) => { whole ||= from === 0 && to === size; });
+    return whole;
+  });
+}
+
 export const RestingSelection = Extension.create({
   name: "restingSelection",
   addProseMirrorPlugins() {
     return [new Plugin({
+      key,
+      // Did somebody set the AllSelection the state holds?
+      state: {
+        init: () => false,
+        apply: (tr, chosen) => tr.selection instanceof AllSelection && (tr.selectionSet || (chosen && !replacesDocument(tr))),
+      },
       appendTransaction(transactions, _oldState, newState) {
-        if (!(newState.selection instanceof AllSelection)) return null;
+        if (!(newState.selection instanceof AllSelection) || key.getState(newState)) return null;
         if (!transactions.some((tr) => tr.docChanged)) return null;
-        if (transactions.some((tr) => tr.selectionSet)) return null;
         const caret = Selection.findFrom(newState.doc.resolve(0), 1, true);
         if (!caret) return null;
         return newState.tr.setSelection(caret).setMeta("addToHistory", false);
