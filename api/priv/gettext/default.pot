@@ -17099,3 +17099,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Remove made no changes. Check the current code and try again."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/old_page.ex
+#, elixir-autogen, elixir-format
+msgid "Studio has been updated."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/old_page.ex
+#, elixir-autogen, elixir-format
+msgid "What you write here is no longer saved. Copy anything you wrote just now, then reload."
+msgstr ""

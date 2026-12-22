@@ -21,7 +21,9 @@ defmodule Barkpark.Content.SystemTypeExemptionCoverageTest do
   regex census asserted as an exact membership check, not a line-numbered
   snapshot, so it survives unrelated edits moving call sites around.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @lib Path.expand("../../../lib", __DIR__)
   @schemas_glob Path.expand("../../../priv/plugins/*/schemas/*.json", __DIR__)

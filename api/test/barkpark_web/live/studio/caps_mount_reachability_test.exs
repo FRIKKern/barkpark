@@ -182,6 +182,7 @@ defmodule BarkparkWeb.Studio.CapsMountReachabilityTest do
                "#{path} does not hook LiveScope :resolve — its mounts are unguarded"
 
         assert on_mount_ids == [
+                 {BarkparkWeb.Studio.OldPage, :gate},
                  {BarkparkWeb.LiveAuth, :fetch_api_token},
                  {BarkparkWeb.LiveAuth, :require_org_mfa},
                  {BarkparkWeb.LiveScope, :resolve},
