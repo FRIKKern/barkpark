@@ -2,7 +2,7 @@
 // Adjacent text leaves are coalesced and equivalent emphasis delimiters are
 // normalized, so a parsed-then-serialized document is a stable fixed point.
 // `takes(type)`, when given, says which inline types to read; one it turns down stays as
-// it is written, markers and all.
+// it is written, markers and all, around whatever it holds that is read.
 export function tokenizeInline(src, takes) {
   const text = typeof src === "string" ? src : "";
   const nodes = parseInline(text, 0, text.length, takes);
@@ -21,9 +21,22 @@ function parseInline(s, start, end, takes) {
       buf = "";
     }
   };
-  const take = (node, next) => {
+  const take = (node, next, inner) => {
     if (takes && !takes(node.type)) {
-      buf += s.slice(i, next);
+      if (inner && node.children.some((child) => child.type !== "text")) {
+        buf += s.slice(i, inner.innerStart);
+        for (const child of node.children) {
+          if (child.type === "text") {
+            buf += child.value;
+          } else {
+            flush();
+            out.push(child);
+          }
+        }
+        buf += s.slice(inner.innerEnd, next);
+      } else {
+        buf += s.slice(i, next);
+      }
     } else {
       flush();
       out.push(node);
@@ -84,7 +97,7 @@ function parseInline(s, start, end, takes) {
     if (ch === "[") {
       const res = scanLink(s, i, end, takes);
       if (res) {
-        take(res.node, res.next);
+        take(res.node, res.next, res);
         continue;
       }
       buf += ch;
@@ -96,7 +109,7 @@ function parseInline(s, start, end, takes) {
     if (ch === "*" || ch === "_") {
       const res = scanEmphasis(s, i, end, ch, takes);
       if (res) {
-        take(res.node, res.next);
+        take(res.node, res.next, res);
         continue;
       }
       buf += ch;
@@ -108,7 +121,7 @@ function parseInline(s, start, end, takes) {
     if (ch === "=" && s[i + 1] === "=") {
       const res = scanDelimited(s, i, end, "==");
       if (res) {
-        take({ type: "highlight", children: coalesce(parseInline(s, res.innerStart, res.innerEnd, takes)) }, res.next);
+        take({ type: "highlight", children: coalesce(parseInline(s, res.innerStart, res.innerEnd, takes)) }, res.next, res);
         continue;
       }
       buf += ch;
@@ -120,7 +133,7 @@ function parseInline(s, start, end, takes) {
     if (ch === "~" && s[i + 1] === "~") {
       const res = scanDelimited(s, i, end, "~~");
       if (res) {
-        take({ type: "strikethrough", children: coalesce(parseInline(s, res.innerStart, res.innerEnd, takes)) }, res.next);
+        take({ type: "strikethrough", children: coalesce(parseInline(s, res.innerStart, res.innerEnd, takes)) }, res.next, res);
         continue;
       }
       buf += ch;
@@ -214,7 +227,7 @@ function scanWikilink(s, i, end) {
   return { node, next: close + 2 };
 }
 
-// scanLink(s, i, end) → { node, next } | null for [text](href).
+// scanLink(s, i, end) → { node, next, innerStart, innerEnd } | null for [text](href).
 function scanLink(s, i, end, takes) {
   // i points at "[". Find the matching "]" (no nested brackets in our output).
   let depth = 0;
@@ -245,10 +258,12 @@ function scanLink(s, i, end, takes) {
   return {
     node: { type: "link", href, children: coalesce(parseInline(inner, 0, inner.length, takes)) },
     next: hrefEnd + 1,
+    innerStart: i + 1,
+    innerEnd: textEnd,
   };
 }
 
-// scanEmphasis(s, i, end, marker) → { node, next } | null. Handles ** / __ (strong)
+// scanEmphasis(s, i, end, marker) → { node, next, innerStart, innerEnd } | null. Handles ** / __ (strong)
 // and * / _ (em). Closes on the matching run; the inner is parsed recursively.
 function scanEmphasis(s, i, end, marker, takes) {
   // double?
@@ -261,7 +276,7 @@ function scanEmphasis(s, i, end, marker, takes) {
   const node = isDouble
     ? { type: "strong", children }
     : { type: "em", children };
-  return { node, next: res.next };
+  return { ...res, node };
 }
 
 // scanDelimited(s, i, end, delim) → { innerStart, innerEnd, next } | null. Opens

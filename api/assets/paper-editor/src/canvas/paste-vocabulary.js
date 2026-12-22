@@ -12,8 +12,9 @@
 // into the nearest shape the field admits, keeping its text:
 //
 //   heading at a level the field lacks → the nearest admitted level, else a paragraph
-//   a list kind the field lacks        → the other kind, else one paragraph per item,
-//                                        nested items after their own
+//   a list kind the field lacks        → the other kind, at every level (a checklist counts
+//                                        as bulleted), else one paragraph per item, nested
+//                                        items after their own
 //   blockquote / pullquote             → the field's quote block, else a paragraph
 //   code                               → a paragraph with a code mark (plain when the
 //                                        field has no code mark)
@@ -107,18 +108,24 @@ function partInline(part) {
   return part == null ? [] : [{ type: "text", value: String(part) }];
 }
 
-// The items of a list the field holds, each fitted, and the items of the lists nested in it.
-function fitItems(items, allowed) {
-  return items.map((it) => {
+// A list in a field that holds one kind or both: of a kind it holds, with its items and the lists nested in them.
+function fitList(list, vocab, allowed) {
+  const want = list.ordered ? "number" : "bullet";
+  const kind = vocab.lists.includes(want) ? want : vocab.lists.includes("bullet") ? "bullet" : "number";
+  // A checklist is a bulleted list with boxes: a numbered one has none.
+  const unboxed = list.task === true && kind === "number";
+  const items = (Array.isArray(list.items) ? list.items : []).map((it) => {
     if (Array.isArray(it)) return fitInline(it, allowed);
     if (!it || typeof it !== "object") return it;
     const out = { ...it };
+    if (unboxed) delete out.checked;
     if (Array.isArray(it.content)) out.content = fitInline(it.content, allowed);
-    if (Array.isArray(it.children)) {
-      out.children = it.children.map((child) => (Array.isArray(child?.items) ? { ...child, items: fitItems(child.items, allowed) } : child));
-    }
+    if (Array.isArray(it.children)) out.children = it.children.map((child) => (Array.isArray(child?.items) ? fitList(child, vocab, allowed) : child));
     return out;
   });
+  const out = { ...list, ordered: kind === "number", items };
+  if (unboxed) delete out.task;
+  return out;
 }
 
 // Every item's inline content, each followed by the items of the lists nested in it.
@@ -157,13 +164,10 @@ export function fitBlocksToVocabulary(blocks, vocab) {
       if (types.has("heading") && levels.size) out.push({ ...block, level: levels.has(level) ? level : nearestLevel(level, levels) });
       else out.push(paragraph(block.id, [{ type: "text", value: block.text || plainText(block.content) }]));
     } else if (t === "list") {
-      const want = block.ordered ? "number" : "bullet";
-      const items = Array.isArray(block.items) ? block.items : [];
       if (vocab.lists.length) {
-        const kind = vocab.lists.includes(want) ? want : vocab.lists.includes("bullet") ? "bullet" : "number";
-        out.push({ ...block, ordered: kind === "number", items: fitItems(items, allowed) });
+        out.push(fitList(block, vocab, allowed));
       } else {
-        itemInlines(items).forEach((inline, i) => {
+        itemInlines(block.items).forEach((inline, i) => {
           const fitted = fitInline(inline, allowed);
           if (plainText(fitted).trim()) out.push(paragraph(childId(block.id, i), fitted));
         });

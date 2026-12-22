@@ -176,8 +176,20 @@ export function pdTypeOf(node) {
   return prose && (!stamp || CONVERTIBLE_KINDS.has(stamp)) ? prose : stamp;
 }
 
-function listOrdered(node) {
-  return node && node.type === "orderedList";
+// A checklist is stored as a bulleted list, and the server counts it as one.
+function listKindViolation(node, vocab) {
+  const kind = node.type === "orderedList" ? "number" : "bullet";
+  return vocab.lists.includes(kind) ? null : `${kind === "number" ? "numbered" : "bulleted"} list`;
+}
+
+const LIST_NODES = new Set(["bulletList", "orderedList", "taskList"]);
+
+// Every list nested in the list `node`, depth-first.
+function* nestedListsOf(node) {
+  for (const child of Array.isArray(node.content) ? node.content : []) {
+    if (LIST_NODES.has(child.type)) yield child;
+    yield* nestedListsOf(child);
+  }
 }
 
 // Every text node's marks under `node`, depth-first.
@@ -206,12 +218,31 @@ function* inlineAtomTypesOf(node) {
 // The FIRST vocabulary violation in a doc JSON ({ type:"doc", content:[…] }), as
 // a short reason string — or null when the doc is inside the vocabulary. Pure.
 export function docVocabularyViolation(docJson, vocab) {
+  return blockViolation(docJson, vocab) ?? nestedListViolation(docJson, vocab);
+}
+
+const topNodes = (docJson) => (docJson && Array.isArray(docJson.content) && docJson.content) || [];
+
+// The server does not look at lists in lists, so a document may come with one of a kind the field
+// lacks. It is judged apart: such a document is still held to the rest of its vocabulary.
+function nestedListViolation(docJson, vocab) {
+  if (!vocab) return null;
+  for (const node of topNodes(docJson)) {
+    if (!LIST_NODES.has(node.type)) continue;
+    for (const list of nestedListsOf(node)) {
+      const violation = listKindViolation(list, vocab);
+      if (violation) return violation;
+    }
+  }
+  return null;
+}
+
+function blockViolation(docJson, vocab) {
   if (!vocab) return null;
   const types = allowedBlockTypes(vocab);
   const levels = allowedHeadingLevels(vocab);
   const inlines = allowedInlineTypes(vocab);
-  const nodes = (docJson && Array.isArray(docJson.content) && docJson.content) || [];
-  for (const node of nodes) {
+  for (const node of topNodes(docJson)) {
     const t = pdTypeOf(node);
     if (t == null) continue; // a node the canvas owns but the vocabulary cannot name (e.g. an empty seed paragraph shell)
     if (!types.has(t)) return `block type ${t}`;
@@ -219,11 +250,8 @@ export function docVocabularyViolation(docJson, vocab) {
       const level = Number((node.attrs && node.attrs.level) || 1);
       if (!levels.has(level)) return `heading level ${level}`;
     }
-    // A checklist is neither kind: any field with lists takes it.
-    if (t === "list" && node.type !== "taskList") {
-      const kind = listOrdered(node) ? "number" : "bullet";
-      if (!vocab.lists.includes(kind)) return `${kind === "number" ? "numbered" : "bulleted"} list`;
-    }
+    const listed = t === "list" ? listKindViolation(node, vocab) : null;
+    if (listed) return listed;
     for (const markName of marksOf(node)) {
       const pd = MARK_TO_PD[markName] || markName;
       if (!inlines.has(pd)) return `inline ${pd}`;
@@ -243,10 +271,13 @@ export function docVocabularyViolation(docJson, vocab) {
 export function transactionVetoesVocabulary(tr, state, vocab) {
   if (!vocab) return false;
   if (!tr || !tr.docChanged) return false;
-  const after = docVocabularyViolation(tr.doc.toJSON(), vocab);
-  if (after == null) return false;
-  const before = state && state.doc ? docVocabularyViolation(state.doc.toJSON(), vocab) : null;
-  return before == null;
+  const after = tr.doc.toJSON();
+  let before;
+  return [blockViolation, nestedListViolation].some((violation) => {
+    if (violation(after, vocab) == null) return false;
+    before ??= state && state.doc ? state.doc.toJSON() : {};
+    return violation(before, vocab) == null;
+  });
 }
 
 // The block a quote gesture (`> `, the slash menu's Quote) makes in this canvas. A

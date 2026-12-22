@@ -6,13 +6,17 @@ import { normalizeWordListHTML } from "./word-paste.js";
 // Pasted HTML, ready to parse: `html`, how many images were left out (`count`), and `asText` when
 // it held a table and the vocabulary holds none, so its cells are paragraphs now.
 export function preparePastedHTML(raw, vocab) {
-  if (!raw || !/<table[\s>]/i.test(raw) || !vocab || allowedBlockTypes(vocab).has("table")) {
+  if (!vocab || allowedBlockTypes(vocab).has("table") || !holdsTable(raw)) {
     return { ...stripPastedImages(cleanPastedHTML(raw)), asText: false };
   }
   // Before the cleaning, which takes a table inside a quote apart.
   const { html, count } = stripPastedImages(normalizeWordListHTML(raw));
   return { html: cleanPastedHTML(tablesAsParagraphs(html)), count, asText: true };
 }
+
+// The word may also stand in a comment, an attribute or a script: then there is no table.
+const holdsTable = (html) => !!html && /<table[\s>]/i.test(html) &&
+  new DOMParser().parseFromString(html, "text/html").querySelector("table") !== null;
 
 const LINE = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|CAPTION|CENTER|DD|DETAILS|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|UL)$/;
 const UNSEEN = /^(NOSCRIPT|SCRIPT|STYLE|SVG|TEMPLATE|TITLE)$/i;
