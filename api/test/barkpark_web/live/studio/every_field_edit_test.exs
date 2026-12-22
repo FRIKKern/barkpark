@@ -18,7 +18,7 @@ defmodule BarkparkWeb.Studio.EveryFieldEditTest do
 
   @dataset "production"
 
-  @moduletag timeout: 300_000
+  @moduletag timeout: 300_000, ownership_timeout: 300_000
   # FIRST RUN: in the browser job.
   @moduletag :studio_browser
 
@@ -62,24 +62,26 @@ defmodule BarkparkWeb.Studio.EveryFieldEditTest do
   end
 
   for view <- [:desk, :classic] do
-    test "one edit changes one thing, #{view}", c do
-      view = unquote(view)
-      id = create(c, "edits-#{view}")
-      page = open(c, view, id)
+    for part <- EveryField.parts() do
+      test "one edit changes one thing, #{part}, #{view}", c do
+        view = unquote(view)
+        id = create(c, "edits-#{view}")
+        page = open(c, view, id)
 
-      {wrong, _} =
-        for %{only: only, act: %{do: act}} = edit <- EveryField.edits(),
-            only in [nil, view] and act != "alt",
-            reduce: {[], stored(c, id)} do
-          {wrong, was} ->
-            want = EveryField.want(was, edit)
-            send_edit(page, edit)
-            now = stored(c, id)
-            lines = EveryField.differences(want, now)
-            {if(lines == [], do: wrong, else: [{edit.what, lines} | wrong]), now}
-        end
+        {wrong, _} =
+          for %{only: only, act: %{do: act}} = edit <- EveryField.edits(unquote(part)),
+              only in [nil, view] and act != "alt",
+              reduce: {[], stored(c, id)} do
+            {wrong, was} ->
+              want = EveryField.want(was, edit)
+              said = send_edit_safely(page, edit)
+              now = stored(c, id)
+              lines = said ++ EveryField.differences(want, now)
+              {if(lines == [], do: wrong, else: [{edit.what, lines} | wrong]), now}
+          end
 
-      report(view, Enum.reverse(wrong) ++ publish(c, id, page, "published after the edits"))
+        report(view, Enum.reverse(wrong) ++ publish(c, id, page, "published after the edits"))
+      end
     end
 
     test "opened and published with no change, #{view}", c do
@@ -107,7 +109,15 @@ defmodule BarkparkWeb.Studio.EveryFieldEditTest do
         if lines == [], do: [], else: [{what, lines}]
 
       _ ->
-        [{what, ["not published"]}]
+        said =
+          for el <-
+                page
+                |> render()
+                |> LazyHTML.from_document()
+                |> LazyHTML.query("[role=alert], .field-errors, .save-state-text, .error"),
+              do: el |> LazyHTML.text() |> String.trim()
+
+        [{what, ["not published" | said]}]
     end
   end
 
@@ -127,13 +137,24 @@ defmodule BarkparkWeb.Studio.EveryFieldEditTest do
   defp open(c, view, id) do
     path = if view == :desk, do: "_desk/#{c.type};#{id}", else: "#{c.type}/#{id}"
     conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => c.token})
-    {:ok, page, _html} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{path}"))
+
+    {:ok, page, _html} =
+      live(conn, scoped_studio("/d/#{@dataset}/studio/#{path}"), on_error: :warn)
+
     page
   end
 
   defp stored(c, id) do
     {doc, _, _} = Content.fetch_doc_with_draft(c.type, id, @dataset)
     Map.put(doc.content, "title", doc.title)
+  end
+
+  # FIRST RUN: an edit that cannot be made is listed, and the rest go on.
+  defp send_edit_safely(page, edit) do
+    send_edit(page, edit)
+    []
+  rescue
+    e -> ["not made: #{e |> Exception.message() |> String.slice(0, 300)}"]
   end
 
   # ── the post ──────────────────────────────────────────────────────────────

@@ -18,7 +18,7 @@ defmodule BarkparkWeb.Studio.EveryFieldBrowserTest do
     @moduletag skip: "Set BP_STUDIO_BROWSER_TEST=1 and install Playwright to run the browser test"
   end
 
-  @moduletag timeout: 300_000
+  @moduletag timeout: 300_000, ownership_timeout: 300_000
 
   setup do
     {:ok, _} =
@@ -73,56 +73,68 @@ defmodule BarkparkWeb.Studio.EveryFieldBrowserTest do
   end
 
   for view <- [:desk, :classic] do
+    for part <- EveryField.parts() do
+      @tag :studio_browser
+      test "one edit changes one thing, #{part}, #{view}", c do
+        report(c, edits(c, unquote(view), unquote(part)))
+      end
+    end
+
     @tag :studio_browser
-    test "one edit changes one thing, #{view}", c do
+    test "no edit, two at once, and loaded again in the middle, #{view}", c do
       view = unquote(view)
 
-      wrong =
-        edits(c, view) ++
-          open_and_publish(c, view) ++ two_at_once(c, view) ++ reload_in_the_middle(c, view)
-
-      send_line(c.browser, %{do: "close"})
-
-      for {what, lines, page} <- wrong do
-        IO.puts("\n== #{view}: #{what}\n  #{Enum.join(lines, "\n  ")}\n  the page: #{page}")
-      end
-
-      assert Enum.map(wrong, &elem(&1, 0)) == []
+      report(
+        c,
+        open_and_publish(c, view) ++ two_at_once(c, view) ++ reload_in_the_middle(c, view)
+      )
     end
+  end
+
+  defp report(c, wrong) do
+    send_line(c.browser, %{do: "close"})
+    assert Enum.map(wrong, &elem(&1, 0)) == []
+  end
+
+  # Printed at once, so a run that is stopped has said what it saw.
+  defp wrong(_what, [], _page), do: []
+
+  defp wrong(what, lines, page) do
+    IO.puts("\n== #{what}\n  #{Enum.join(lines, "\n  ")}\n  the page: #{page}")
+    [{what, lines}]
   end
 
   # ── what the editor does ──────────────────────────────────────────────────
 
-  defp edits(c, view) do
+  defp edits(c, view, part) do
     id = create(c, "edits-#{view}")
     open(c, view, id)
 
-    {wrong, now} =
-      for %{only: only} = edit <- EveryField.edits(),
+    {found, now} =
+      for %{only: only} = edit <- EveryField.edits(part),
           only in [nil, view],
           reduce: {[], stored(c, id)} do
-        {wrong, was} ->
+        {found, was} ->
           {lines, page, now} = step(c, id, edit.act, EveryField.want(was, edit))
-          {if(lines == [], do: wrong, else: [{edit.what, lines, page} | wrong]), now}
+          {found ++ wrong("#{view}: #{edit.what}", lines, page), now}
       end
 
-    undone = if view == :desk, do: undo(c, id, now), else: []
-    Enum.reverse(wrong) ++ undone ++ publish(c, id, "published after the edits")
+    undone = if view == :desk and part == :fields, do: undo(c, id, now), else: []
+    found ++ undone ++ publish(c, id, "#{view}: published after the edits of #{part}")
   end
 
   defp undo(c, id, was) do
     typed = Map.update!(was, "probe", &(&1 <> "XX"))
     {a, page_a, _} = step(c, id, %{do: "type", name: "doc[probe]", text: "XX"}, typed)
     {b, page_b, _} = step(c, id, %{do: "undo"}, was)
-
-    for {what, [_ | _] = lines, page} <- [{"typed, to undo", a, page_a}, {"undo", b, page_b}],
-        do: {what, lines, page}
+    wrong("typed, to undo", a, page_a) ++ wrong("undo", b, page_b)
   end
 
   defp open_and_publish(c, view) do
     id = create(c, "untouched-#{view}")
+    was = stored(c, id)
     open(c, view, id)
-    publish(c, id, "opened and published, no change")
+    publish(c, id, "#{view}: opened and published, no change", was)
   end
 
   # The second field is typed in before the first is saved.
@@ -140,7 +152,7 @@ defmodule BarkparkWeb.Studio.EveryFieldBrowserTest do
     first = say(c.browser, %{do: "type", name: "doc[str]", text: "XX"})
     act = %{do: "type", name: "doc[rows][1].title", text: "XX"}
     {lines, page, _} = step(c, id, act, want)
-    if lines == [], do: [], else: [{"two edits at once", lines, "#{first} #{page}"}]
+    wrong("#{view}: two edits at once", lines, "#{first} #{page}")
   end
 
   # The page is loaded again just after a word is typed. The word may be saved
@@ -163,11 +175,11 @@ defmodule BarkparkWeb.Studio.EveryFieldBrowserTest do
     lines =
       if str in [was["str"], was["str"] <> "XX"], do: lines, else: ["str: #{str}" | lines]
 
-    if lines == [], do: [], else: [{"loaded again in the middle", lines, "#{first} #{page}"}]
+    wrong("#{view}: loaded again in the middle", lines, "#{first} #{page}")
   end
 
-  defp publish(c, id, what) do
-    was = stored(c, id)
+  defp publish(c, id, what, was \\ nil) do
+    was = was || stored(c, id)
     said = say(c.browser, %{do: "publish"})
 
     published? = fn ->
@@ -179,12 +191,9 @@ defmodule BarkparkWeb.Studio.EveryFieldBrowserTest do
       IO.puts("-- published/api #{inspect(EveryField.differences(was, api(c, id, "published")))}")
       {:ok, doc} = Content.get_document(id, c.type, @dataset)
 
-      case EveryField.differences(was, Map.put(doc.content, "title", doc.title)) do
-        [] -> []
-        lines -> [{what, lines, said}]
-      end
+      wrong(what, EveryField.differences(was, Map.put(doc.content, "title", doc.title)), said)
     else
-      [{what, ["not published"], "#{said} #{say(c.browser, %{do: "words"})}"}]
+      wrong(what, ["not published"], "#{said} #{say(c.browser, %{do: "words"})}")
     end
   end
 
@@ -192,12 +201,24 @@ defmodule BarkparkWeb.Studio.EveryFieldBrowserTest do
   # holds in the end, and how that differs.
   defp step(c, id, act, want) do
     said = say(c.browser, act)
-    wait(fn -> stored(c, id) === want end, if(said =~ "failed", do: 10, else: 35))
-    now = stored(c, id)
+    now = settled(c, id, want, if(said =~ "failed", do: 10, else: 35))
 
     case EveryField.differences(want, now) do
       [] -> {[], said, now}
       lines -> {lines, "#{said} #{say(c.browser, %{do: "words"})}", now}
+    end
+  end
+
+  # Read every 100 ms: `want`, or what the store holds once it has stood still
+  # for two seconds (an autosave waits half a second).
+  defp settled(c, id, want, left, last \\ nil, still \\ 0) do
+    now = stored(c, id)
+    still = if now === last, do: still + 1, else: 0
+
+    cond do
+      now === want or left == 0 -> now
+      still >= 20 -> now
+      true -> Process.sleep(100) && settled(c, id, want, left - 1, now, still)
     end
   end
 

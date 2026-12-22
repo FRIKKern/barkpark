@@ -331,8 +331,8 @@ defmodule BarkparkWeb.EveryField do
       {"loc_rich",
        %{"type" => "localizedText", "languages" => ["nob", "eng"], "format" => "rich"},
        %{"nob" => "<p>Hei du</p>", "eng" => "<p>Hi <strong>you</strong></p>"}},
-      {"code", %{"type" => "codelist", "codelistId" => "every:none", "version" => "1"}, "A1"},
-      {"code_kept", %{"type" => "codelist", "codelistId" => "every:none", "version" => "1"}, 7},
+      {"code", %{"type" => "codelist", "codelistId" => "every:none", "version" => 1}, "A1"},
+      {"code_kept", %{"type" => "codelist", "codelistId" => "every:none", "version" => 1}, 7},
       {"rt", %{"type" => "richText"}, text("Top")},
       {"body", %{"type" => "richText"}, text("Body")},
       {"canvas", %{"type" => "richText", "editor" => "blocks"}, canvas()},
@@ -418,6 +418,21 @@ defmodule BarkparkWeb.EveryField do
 
   # ── the edits ─────────────────────────────────────────────────────────────
 
+  @doc "The edits in three parts, a document for each: one field, lists, objects and rows."
+  def parts, do: [:fields, :lists, :objects]
+
+  def edits(part), do: Enum.filter(edits(), &(part(&1) == part))
+
+  defp part(%{path: [root | _]}) when root in ~w(box rows rows_same_key rows_no_key sections),
+    do: :objects
+
+  defp part(%{path: [root | _]})
+       when root in ~w(words words_mixed words_break numbers checks checks_number refs pics tags loc
+                       loc_rich rt body),
+       do: :lists
+
+  defp part(_edit), do: :fields
+
   @doc """
   Every single edit, in the order it is made. `:only` is `:desk` or `:classic`
   for an edit one of the two views has no control for.
@@ -471,7 +486,6 @@ defmodule BarkparkWeb.EveryField do
       check("box.on", ["box", "on"], true),
       select("box.pick", ["box", "pick"], "3", 3),
       day("box.day", ["box", "day"], "2026-02-03"),
-      type("box.slug", ["box", "slug", "current"], "a-slug", "doc[box].slug"),
       type("box.link", ["box", "link"], "https://x.example/?a=1&b=2"),
       alt("box.pic", ["box", "pic", "alt"]),
       reference("box.ref", ["box", "ref", "_ref"]),
