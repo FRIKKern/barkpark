@@ -315,7 +315,7 @@ for (const [ways, attrs] of [["the picker's own shape", {}], ["value-shape asset
       el._clearValue();
       el.setPart("alt", "A new alt");
       const refs = stored.asset || attrs["value-shape"];
-      assert.equal(el.value, refs ? "" : JSON.stringify({ url: "", assetId: "", alt: "A new alt" }));
+      assert.equal(el.value, JSON.stringify(Object.assign(refs ? { _type: "image" } : { url: "", assetId: "" }, { alt: "A new alt" })));
       el.setPart("alt", "");
       assert.equal(el.value, "");
       el.setPart("credit", "A new credit");
@@ -339,8 +339,8 @@ for (const [ways, attrs] of [["the picker's own shape", {}], ["value-shape asset
     const el = holding("", attrs);
     el.value = "";
     el.setPart("alt", "An alt");
-    // Words alone would pass for a required image: only the older shape stores them.
-    assert.equal(el.value, attrs["value-shape"] ? "" : JSON.stringify({ url: "", assetId: "", alt: "An alt" }));
+    // Stored at once in either shape, or a redraw of the page takes them off it.
+    assert.deepEqual(JSON.parse(el.value), Object.assign(attrs["value-shape"] ? { _type: "image" } : { url: "", assetId: "" }, { alt: "An alt" }));
     el.setPart("alt", "");
     assert.equal(el.value, "");
     el.setPart("alt", "An alt");
@@ -350,6 +350,70 @@ for (const [ways, attrs] of [["the picker's own shape", {}], ["value-shape asset
     assert.equal(el.value, "");
   });
 }
+
+// ── A list's row ───────────────────────────────────────────────────────────
+
+const ROWS = [
+  ["a reference with its key", Object.assign({}, BY_REF, { _key: "k1" }), { _key: "k1", _type: "image" }],
+  ["an address with its key", { _key: "k1", url: "/a.jpg", assetId: "a", caption: "A caption" }, { _key: "k1" }],
+  ["a row that only has its key", { _key: "k1", _type: "image" }, { _key: "k1", _type: "image" }],
+  ["no key", { url: "/a.jpg", assetId: "a" }, {}],
+  ["an empty key", { _key: "", url: "/a.jpg" }, {}],
+  ["a key that is no text", { _key: 7, url: "/a.jpg" }, {}],
+];
+
+for (const [what, stored, left] of ROWS) {
+  check(`in a list, ${what}: Remove leaves the row, empty, and the next image is in it`, () => {
+    const el = holding(stored, { "in-list": "" });
+    el._clearValue();
+    assert.equal(el.value, JSON.stringify(left));
+    el.setPart("alt", "Words");
+    el.setPart("alt", "");
+    assert.equal(el.value, JSON.stringify(left), "words typed and taken away leave it so");
+    // The page draws the row again, and the image is chosen on the new element.
+    for (const next of [el, holding("_key" in left ? left : "", { "in-list": "" })]) {
+      next._select(NEW);
+      const now = JSON.parse(next.value);
+      assert.deepEqual([now._key, now.caption], [left._key, undefined]);
+      assert.equal(now.asset ? now.asset._ref : `asset-${now.assetId}`, "asset-8aa97e08");
+    }
+  });
+}
+
+check("outside a list, Remove empties the field, also of an image that has a key", () => {
+  const el = holding(Object.assign({}, BY_REF, { _key: "k1" }));
+  el._clearValue();
+  assert.equal(el.value, "");
+});
+
+// ── Small ──────────────────────────────────────────────────────────────────
+
+check("the first hotspot on a reference has Sanity's _type", () => {
+  const area = { x: 0.4, y: 0.4, width: 0.5, height: 0.5 };
+  const el = holding({ _type: "image", asset: { _ref: REF, _type: "reference" } });
+  el.setHotspotCrop(area, { top: 0, bottom: 0, left: 0, right: 0 });
+  assert.deepEqual(JSON.parse(el.value).hotspot, Object.assign({ _type: "sanity.imageHotspot" }, area));
+  el.setHotspotCrop(Object.assign({}, area, { x: 0.5 }), { top: 0, bottom: 0, left: 0, right: 0 });
+  assert.equal(JSON.parse(el.value).hotspot._type, "sanity.imageHotspot");
+  const legacy = holding({ url: "/a.jpg", assetId: "a" });
+  legacy.setHotspotCrop(area, { top: 0, bottom: 0, left: 0, right: 0 });
+  assert.deepEqual(JSON.parse(legacy.value).hotspot, area, "and none on an address, as before");
+});
+
+check("a value set from outside brings its own shape", () => {
+  const ref = JSON.stringify(BY_REF);
+  for (const [value, attrs, refs] of [
+    [JSON.stringify({ url: "/b.jpg", assetId: "b" }), {}, false],
+    ["/b.jpg", {}, false],
+    ["", {}, true],
+    [JSON.stringify({ url: "/b.jpg", assetId: "b" }), { "value-shape": "asset-ref" }, true],
+  ]) {
+    const el = holding(JSON.parse(ref), attrs);
+    el.value = value;
+    el._select(NEW);
+    assert.equal(!!JSON.parse(el.value).asset, refs, value || "emptied");
+  }
+});
 
 if (failures) {
   console.log(`\n${failures} failure(s)`);

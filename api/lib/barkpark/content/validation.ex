@@ -1965,7 +1965,30 @@ defmodule Barkpark.Content.Validation do
 
   defp blank?(value, %{"type" => "reference"}), do: blank_reference?(value)
   defp blank?(value, %{type: "reference"}), do: blank_reference?(value)
+  defp blank?(value, %{"type" => "image"} = field), do: blank_image?(value, field["fields"])
+  defp blank?(value, %{type: "image"} = field), do: blank_image?(value, Map.get(field, :fields))
   defp blank?(value, _field), do: value in [nil, ""]
+
+  # An image is blank until it names a picture. A row whose image was taken away
+  # (`_key`, `_type`) and words written before one is chosen (`alt`, a declared
+  # caption) name none. A key this does not know may be one, so it counts.
+  @beside_picture ~w(_key _type alt hotspot crop focalX focalY width height lqip)
+  @picture ~w(asset url assetId id)
+
+  defp blank_image?(%{} = image, fields) do
+    declared = for %{} = field <- List.wrap(fields), do: Map.get(field, :name) || field["name"]
+
+    image
+    |> Map.drop(@beside_picture ++ (declared -- @picture))
+    |> Enum.all?(fn
+      {"asset", %{} = asset} -> asset |> Map.delete("_type") |> Map.values() |> unset?()
+      {_key, value} -> unset?([value])
+    end)
+  end
+
+  defp blank_image?(value, _fields), do: unset?([value])
+
+  defp unset?(values), do: Enum.all?(values, &(&1 in [nil, ""]))
 
   defp blank_reference?(value) do
     case Edges.reference_target(value) do

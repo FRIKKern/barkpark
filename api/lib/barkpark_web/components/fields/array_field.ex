@@ -637,6 +637,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       "image" ->
         opts = subfield_attr(item, :raw) || %{}
         map = image_row_map(row_value)
+        empty? = Map.drop(map, ["_key", "_type"]) == %{}
 
         item_row(%{
           item: item,
@@ -646,7 +647,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
             subtitle: nil,
             media: media_url(map, preview_ctx(assigns))
           },
-          open: map == %{},
+          open: empty?,
           finding: false,
           row_id:
             item_row_id(
@@ -1429,6 +1430,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         scope-prefix={@scope_prefix}
         data-bridge-target={"#{@wrap_id}-h"}
         data-token={@api_token_raw}
+        in-list
         value-shape={@value_shape}
         hotspot={@hotspot}
         alt={@alt}

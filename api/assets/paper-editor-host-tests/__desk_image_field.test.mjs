@@ -117,6 +117,45 @@ fieldset.appendChild(picker);
 assert.equal(JSON.parse(picker.value).alt, "Typed", "a reconnect keeps the value written since");
 assert.ok(picker.querySelector("img.bp-mp-preview-img"), "and still shows the image");
 
+// ── Words before the image ──────────────────────────────────────────────────
+// The caption's input is the server's to draw, the picker is not: what is typed
+// must be in what the picker posts, or the next redraw of the page empties the
+// input while the picker still holds the words, for the image chosen later.
+for (const shape of ["asset-ref", null]) {
+  const empty = document.createElement("bp-media-picker");
+  empty.id = "cover";
+  empty.setAttribute("chrome", "bar");
+  if (shape) empty.setAttribute("value-shape", shape);
+  empty.setAttribute("value", "");
+  const caption = document.createElement("input");
+  caption.setAttribute("data-desk-image-part", "caption");
+  caption.setAttribute("data-desk-image-for", "cover");
+  document.body.append(empty, caption);
+  let posted = "";
+  empty.addEventListener("bp-change", (e) => { posted = e.detail.value; });
+  const type = (words) => { caption.value = words; caption.dispatchEvent(new window.Event("input", { bubbles: true })); };
+  // The server draws the input from what is stored (`Desk.ImageParts.fields/1`).
+  const redraw = () => { caption.value = (posted && JSON.parse(posted).caption) || ""; };
+
+  type("Before the image");
+  redraw();
+  assert.equal(caption.value, "Before the image", `${shape}: the words stay on the page`);
+  type("");
+  redraw();
+  assert.deepEqual([posted, caption.value], ["", ""], `${shape}: taken away, the field is empty`);
+  type("Written again");
+  redraw();
+  empty._select({ url: "/media/n.png", assetId: "n", width: 3, height: 2 });
+  redraw();
+  assert.equal(caption.value, "Written again", `${shape}: the image chosen has the words the page shows`);
+  empty._clearValue();
+  redraw();
+  empty._select({ url: "/media/n.png", assetId: "n", width: 3, height: 2 });
+  assert.deepEqual([caption.value, JSON.parse(posted).caption], ["", undefined], `${shape}: Remove takes them, and none come back`);
+  empty.remove();
+  caption.remove();
+}
+
 // ── The dialog ──────────────────────────────────────────────────────────────
 const btn = picker.querySelector(".bp-mp-crop");
 btn.focus();

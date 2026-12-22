@@ -431,6 +431,14 @@ defmodule Barkpark.Content.Forms do
               not is_map_key(blank, "_ref"),
        do: Map.merge(blank, picked)
 
+  # An image row posted empty (`image_row/2`): its image was taken away. A row
+  # that was drawn empty stays as it is stored.
+  defp restore_positional_row(%{"of" => %{"type" => "image"}}, _row, raw, stored)
+       when raw in [nil, "", "{}"] do
+    image? = if is_binary(stored), do: String.trim(stored) != "", else: is_map(stored)
+    if image? and stored != %{}, do: nil, else: stored
+  end
+
   defp restore_positional_row(field, row, raw, stored),
     do: restore_untouched(array_row_field(field, row), raw, stored)
 
@@ -870,7 +878,7 @@ defmodule Barkpark.Content.Forms do
       list when is_list(list) ->
         if select_list?(field),
           do: list |> Enum.reject(&(&1 == "")) |> Enum.map(&coerce_field_value(of, &1)),
-          else: Enum.map(list, &coerce_field_value(of, kept_row(of, &1)))
+          else: Enum.map(list, &(of |> coerce_field_value(kept_row(of, &1)) |> image_row(of)))
 
       other ->
         other
@@ -927,6 +935,11 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp coerce_field_value(_field, val), do: val
+
+  # An empty image row is `nil`, as Add makes it, never an empty text beside
+  # the images. One with a `_key` posts itself (`bpEmptyRow`, bp-media-picker.js).
+  defp image_row(row, %{"type" => "image"}) when row == "" or row == %{}, do: nil
+  defp image_row(row, _of), do: row
 
   # A stored row the editor has no input for (an object or a list in a list of
   # plain values) is posted back as its JSON under `_json`, and saved as it

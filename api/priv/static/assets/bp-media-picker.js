@@ -183,7 +183,7 @@ function bpApplyImageParts(o, m, src) {
   const s = src && typeof src === "object" ? src : {};
   const h = bpImagePart(m && m.hotspot, BP_HOTSPOT_KEYS);
   const c = bpImagePart(m && m.crop, BP_CROP_KEYS);
-  if (h) o.hotspot = Object.assign({}, s.hotspot && typeof s.hotspot === "object" ? s.hotspot : {}, BP_HOTSPOT_KEYS.reduce((a, k) => ((a[k] = h[k]), a), {}));
+  if (h) o.hotspot = Object.assign({}, s.hotspot && typeof s.hotspot === "object" ? s.hotspot : {}, o.hotspot, BP_HOTSPOT_KEYS.reduce((a, k) => ((a[k] = h[k]), a), {}));
   if (c) o.crop = Object.assign({}, s.crop && typeof s.crop === "object" ? s.crop : {}, BP_CROP_KEYS.reduce((a, k) => ((a[k] = c[k]), a), {}));
   return o;
 }
@@ -428,17 +428,26 @@ function bpSerializeAssetRefValue(meta) {
 
 // An image with no picture, such as a caption written before the picture is
 // chosen. A text typed there goes on what is stored, and only
-// Remove takes it away. A field that holds nothing stays empty in the
-// reference shape: words alone would pass for a required image. They are on
-// the image chosen next. The {url, assetId} shape stores them, as it did.
+// Remove takes it away. In either shape: kept here and not stored, the words
+// went from the page at its next redraw and came back on the image chosen
+// later. They do not pass for a required image (Barkpark.Content.Validation).
 function bpSerializeNoPicture(meta, refShape) {
-  if (!meta.source && refShape) return "";
-  const o = Object.assign({}, meta.source || { url: "", assetId: "" });
+  const o = Object.assign({}, meta.source || (refShape ? { _type: "image" } : { url: "", assetId: "" }));
   bpPut(o, "alt", bpText(meta.alt), bpText);
   bpApplyImageParts(o, { parts: meta.parts }, null);
   // The text is taken away again: the field is as empty as it was.
   const empty = Object.keys(o).every((k) => k === "_type" || ((k === "url" || k === "assetId") && !o[k]));
   return empty ? "" : JSON.stringify(o);
+}
+
+// What Remove leaves of a list's row: the row, empty, as Add makes one and as
+// a reference taken away leaves its. Its `_key` tells it from the others; with
+// "" in its place the whole list read as one without keys. {} for a row stored
+// without a `_key`: the save makes it the empty row Add makes (Content.Forms),
+// where "" from a list in an object was not read at all, and the image stayed.
+function bpEmptyRow(src) {
+  if (!src || typeof src._key !== "string" || src._key === "") return {};
+  return typeof src._type === "string" ? { _key: src._key, _type: src._type } : { _key: src._key };
 }
 
 class BpMediaPicker extends HTMLElement {
@@ -660,6 +669,8 @@ class BpMediaPicker extends HTMLElement {
       this._meta.crop = parsed.crop || null;
       // What was typed for the value before belongs to that one.
       this._meta.parts = {};
+      // So did its shape, when the new one is a {url, assetId} or a URL.
+      if (!parsed.assetRef && (parsed.url || parsed.assetId)) this._assetRefShape = false;
       this._takeStored(parsed, this._value);
     }
     this._renderPreview();
@@ -734,7 +745,7 @@ class BpMediaPicker extends HTMLElement {
     if (this._isReferenceMode()) {
       this._value = this._meta.assetId || "";
     } else if (!this._meta.assetRef && !this._meta.url && !this._meta.assetId) {
-      this._value = bpSerializeNoPicture(this._meta, this._isAssetRefShape());
+      this._value = bpSerializeNoPicture(this._meta, this._isAssetRefShape()) || (this.hasAttribute("in-list") ? "{}" : "");
     } else if (this._isAssetRefShape() && this._meta.assetRef) {
       // An image stored as {url, assetId} in a field declared to write
       // references has no ref: it keeps its shape until another is chosen.
@@ -980,9 +991,10 @@ class BpMediaPicker extends HTMLElement {
   }
 
   _clearValue() {
-    this._value = "";
+    const row = this.hasAttribute("in-list") ? bpEmptyRow(this._meta.source) : null;
+    this._value = row ? JSON.stringify(row) : "";
     // The stored object goes with the image; the shape stays (_assetRefShape).
-    this._meta = { url: "", assetId: "", alt: "", focalX: null, focalY: null, width: null, height: null, lqip: null, mime: "", assetRef: "", source: null, hotspot: null, crop: null, parts: {} };
+    this._meta = { url: "", assetId: "", alt: "", focalX: null, focalY: null, width: null, height: null, lqip: null, mime: "", assetRef: "", source: row, hotspot: null, crop: null, parts: {} };
     this._renderPreview();
     this._emit();
   }

@@ -100,6 +100,14 @@ async function holds(box, text) {
   if (held !== text) throw new Error(`the box holds ${quoted(held)}, not ${quoted(text)}`);
 }
 
+// One of the image's own texts: its own box in the desk, else the picker's.
+async function partBox(name, part) {
+  const field = name.match(/^doc\[(\w+)\]$/);
+  const own = field && page.locator(
+    `#editor-form [data-desk-image-part=${quoted(part)}][data-desk-image-for=${quoted(field[1])}]`);
+  return own && (await own.count()) ? own : (await shown(name)).locator('.bp-mp-alt');
+}
+
 const act = {
   async open({ path }) {
     await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
@@ -112,13 +120,14 @@ const act = {
     await write(box, text);
     await holds(box, text);
   },
-  // One of the image's own texts: its own box in the desk, else the picker's.
   async text({ name, part, text }) {
-    const field = name.match(/^doc\[(\w+)\]$/);
-    const own = field && page.locator(
-      `#editor-form [data-desk-image-part=${quoted(part)}][data-desk-image-for=${quoted(field[1])}]`);
-    const box = own && (await own.count()) ? own : (await shown(name)).locator('.bp-mp-alt');
-    await box.fill(text);
+    await (await partBox(name, part)).fill(text);
+  },
+  // What the box holds once the save is drawn and the editor is elsewhere.
+  async shows({ name, part, text }) {
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await page.waitForTimeout(1_500);
+    await holds(await partBox(name, part), text);
   },
   // "Edit hotspot and crop": one step left with the hotspot, one right with
   // the crop.

@@ -8,7 +8,9 @@ defmodule BarkparkWeb.Studio.ImageKeepsFieldsBrowserTest do
 
   When another image is chosen, what describes the old picture goes (`@picture`)
   and everything else stays: the caption, the credit, the alt text, the type,
-  a key no one declared. Remove takes the image and all that is on it.
+  a key no one declared. Remove takes the image and all that is on it; in a
+  list it leaves the row, empty, with its `_key` (task-55c5fa3274ae1182). What
+  is written before an image is chosen is stored, and stays on the page.
 
   A failure lists every edit that lost or changed something, and what.
   """
@@ -90,6 +92,29 @@ defmodule BarkparkWeb.Studio.ImageKeepsFieldsBrowserTest do
     end
   end
 
+  # The desk draws an image's own fields from what is stored, and the picker
+  # keeps them itself: the two must say the same, also after another edit.
+  @tag :studio_browser
+  test "a caption written before the image, where images are stored as references", c do
+    Application.put_env(:barkpark, :canonical_shape_writes, true)
+    {name, path} = {"doc[pic_ref]", ["pic_ref"]}
+    shows = &%{do: "shows", name: name, part: "caption", text: &1}
+
+    write = %{do: "text", name: name, part: "caption", text: "Before the image"}
+    stored = %{"_type" => "image", "caption" => "Before the image"}
+    written = edit("the caption", write, fn was, _now -> Map.put(was, "pic_ref", stored) end)
+    seen = &%{&1 | acts: &1.acts ++ [shows.("Before the image")]}
+    gone = %{remove(name, path) | acts: [%{do: "remove", name: name}, shows.("")]}
+
+    try_edits(c, :desk, c |> fields() |> Map.delete("pic_ref"), [
+      seen.(written),
+      seen.(probe()),
+      seen.(choose(c, name, path)),
+      gone,
+      choose(c, name, path, "again")
+    ])
+  end
+
   # ── what the editor does, and what the store should hold after ────────────
 
   defp image_edits(c, view) do
@@ -119,7 +144,13 @@ defmodule BarkparkWeb.Studio.ImageKeepsFieldsBrowserTest do
     list =
       for {name, path} <- [{"doc[pics][0]", ["pics", 0]}, {"doc[pics][1]", ["pics", 1]}],
           view == :classic,
-          do: [alt(name, path), focal(name, path), choose(c, name, path)]
+          do: [
+            alt(name, path),
+            focal(name, path),
+            choose(c, name, path),
+            emptied(name, path),
+            choose(c, name, path, "again")
+          ]
 
     # The desk's row dialog can go away under the editor, and then nothing on
     # the page can be pressed (task-cfb82fb7d9cc774a): the row comes last.
@@ -258,6 +289,13 @@ defmodule BarkparkWeb.Studio.ImageKeepsFieldsBrowserTest do
   defp remove(name, path) do
     edit("#{name}: removed", %{do: "remove", name: name}, fn was, _now ->
       Map.delete(was, hd(path))
+    end)
+  end
+
+  # The row stays, with what tells it from the others.
+  defp emptied(name, path) do
+    edit("#{name}: removed", %{do: "remove", name: name}, fn was, _now ->
+      update_in(was, access(path), &Map.take(&1, ["_key", "_type"]))
     end)
   end
 
