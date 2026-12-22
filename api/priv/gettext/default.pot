@@ -11200,6 +11200,18 @@ msgstr ""
 msgid "read-only — stored as block content, which the rich-text editor (HTML) cannot edit; saved unchanged"
 msgstr ""
 
+#, elixir-autogen, elixir-format
+msgid "This text holds a table, an image or other formatting this editor cannot keep, so it is locked here and kept as it is. It can be changed through the API."
+msgstr ""
+
+#, elixir-autogen, elixir-format
+msgid "This text is locked and kept as it is."
+msgstr ""
+
+#, elixir-autogen, elixir-format
+msgid "Your words, not saved: %{words}"
+msgstr ""
+
 #: lib/barkpark_web/components/field_inputs.ex:144
 #: lib/barkpark_web/components/fields/composite_field.ex:344
 #, elixir-autogen, elixir-format

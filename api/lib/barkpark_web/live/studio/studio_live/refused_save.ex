@@ -38,6 +38,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
   With no field to name, `status/1` adds the reason to "Save failed".
 
+  Words for a text that is locked (`Forms.HtmlStrings`), from a page drawn
+  before it was, are left out by the save, which keeps the text and writes the
+  rest. The field is held the same way, with those words as its reason
+  (`locked_html/1`, task-17e71e1567aa0ab3).
+
   ## A refused clear leaves free text blank on screen and the stored value intact
 
   In the desk, a change that takes text away from the stored value is a
@@ -286,6 +291,41 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
       _ ->
         socket
+    end
+    |> locked_html()
+  end
+
+  defp locked_html(socket) do
+    case socket.assigns[:editor_html_refused] do
+      %{} = refused when refused != %{} ->
+        form = socket.assigns[:editor_form] || %{}
+
+        reasons =
+          Map.new(refused, fn {key, words} ->
+            {key, {Map.get(form, key), locked_reason(words)}}
+          end)
+
+        {key, held} = {doc_key(socket.assigns), held(socket.assigns)}
+        assign(socket, editor_refused: {key, Map.merge(held, reasons)}, editor_html_refused: nil)
+
+      _ ->
+        socket
+    end
+  end
+
+  defp locked_reason(""), do: gettext("This text is locked and kept as it is.")
+
+  defp locked_reason(words) do
+    said = gettext("Your words, not saved: %{words}", words: words)
+    clip(locked_reason("") <> " " <> said)
+  end
+
+  defp held(assigns) do
+    doc_key = doc_key(assigns)
+
+    case assigns[:editor_refused] do
+      {^doc_key, %{} = held} -> held
+      _ -> %{}
     end
   end
 

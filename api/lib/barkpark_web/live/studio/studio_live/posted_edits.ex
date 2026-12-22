@@ -29,7 +29,8 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
 
   A rich text is taken with its custom blocks, inline objects and marks: the
   posted words over the blocks the tab last saw (`Forms.with_seen_blocks/4`),
-  whether the save landed, changed nothing or was refused.
+  whether the save landed, changed nothing or was refused. One that is locked is
+  as it is stored (`Forms.with_html_strings/5`).
 
   The field a post is a change of (`RefusedSave.target/2`) is the person's
   own typing. A written post puts it in the buffer even while it waits, as
@@ -73,7 +74,17 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   def into_form(socket, params, raw_params, saved_doc) do
     waiting = waiting(socket, socket.assigns[:editor_form] || %{}) -- target(socket)
     kept = old_values(socket, params, raw_params, waiting)
-    params = with_seen_blocks(params, raw_params, socket)
+    was = with %{content: content} <- Lifecycle.base_doc(socket), do: content
+
+    params =
+      params
+      |> with_seen_blocks(raw_params, socket)
+      |> Forms.with_html_strings(
+        raw_params,
+        was,
+        saved_doc.content,
+        socket.assigns[:editor_schema]
+      )
 
     socket
     |> merge(PostPath.into_buffer(params, socket), kept)
@@ -170,7 +181,11 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
     case Lifecycle.base_doc(socket) do
       %{content: %{} = seen} ->
         raw = Map.reject(raw, fn {name, _value} -> whole?(socket, name) end)
-        Forms.with_seen_blocks(params, raw, seen, socket.assigns[:editor_schema])
+        schema = socket.assigns[:editor_schema]
+
+        params
+        |> Forms.with_seen_blocks(raw, seen, schema)
+        |> Forms.with_html_strings(raw, seen, seen, schema)
 
       _ ->
         params

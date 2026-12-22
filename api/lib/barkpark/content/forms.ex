@@ -20,6 +20,7 @@ defmodule Barkpark.Content.Forms do
   """
 
   alias Barkpark.Content
+  alias Barkpark.Content.Forms.HtmlStrings
   alias Barkpark.Content.Forms.ObjectRebase
   alias Barkpark.Content.Forms.Unset
   alias Barkpark.Content.PortableText.ParseMemo
@@ -28,6 +29,7 @@ defmodule Barkpark.Content.Forms do
     CanonicalShapes,
     Document,
     DraftId,
+    HtmlString,
     Labels,
     PatchLock,
     PortableText,
@@ -42,6 +44,10 @@ defmodule Barkpark.Content.Forms do
   # Set on a field of a plugin-owned type: keep the value's stored shape
   # (owner rulings #42/#43 exempt them; `CanonicalShapes`).
   @keep_shape "__keep_stored_shape"
+
+  # Set for a write on a field that holds, or is given, rich texts as HTML
+  # strings (`mark_html/2`): one that blocks cannot hold is not made into them.
+  @holds_html "__holds_html"
 
   @doc """
   Build a form map from a document and its schema. Returns a map keyed
@@ -300,7 +306,11 @@ defmodule Barkpark.Content.Forms do
       %{"name" => key} = field, acc when is_binary(key) and key != "title" ->
         case {Map.fetch(acc, key), Map.fetch(base_content, key)} do
           {{:ok, posted}, {:ok, stored}} when not is_nil(stored) ->
-            restored = restore_untouched(field, posted, stored)
+            restored =
+              field
+              |> restore_untouched(posted, stored)
+              |> then(&HtmlStrings.put_back_stored(field, &1, posted, stored))
+
             if restored === stored, do: Map.delete(acc, key), else: Map.put(acc, key, restored)
 
           {{:ok, posted}, _absent} ->
@@ -327,6 +337,10 @@ defmodule Barkpark.Content.Forms do
       coerced === stored ->
         stored
 
+      # An empty rich text is drawn as an empty editor, which posts "".
+      stored == [] and posted == "" and plain_rich_text?(field) ->
+        stored
+
       # An array of select values is a checkbox list: it draws the stored
       # values as text, in option order, and a post says only which are
       # ticked. A post that ticks the stored values is untouched, so the
@@ -338,7 +352,8 @@ defmodule Barkpark.Content.Forms do
         stored
 
       # Plain rich text stored as HTML becomes Portable Text blocks on its
-      # next save, touched or not (owner ruling #44).
+      # next save, touched or not (owner ruling #44), when they can hold all of
+      # it (`HtmlStrings`).
       plain_rich_text?(field) and is_binary(stored) and is_list(coerced) ->
         coerced
 
@@ -380,7 +395,7 @@ defmodule Barkpark.Content.Forms do
       # a mark the editor has no UI for survives. A plugin-owned type
       # (`@keep_shape`) posts HTML that was not coerced; it gets blocks too.
       portable_text_field?(field, stored) and is_binary(posted) and String.trim(posted) != "" ->
-        PortableText.from_html(posted, stored, field: field)
+        read_html(field, posted, stored)
 
       # A legacy `body` holding Portable Text, cleared to `[]` (the
       # gyldendal twin's shape, decision 0007): A's next words are blocks
@@ -418,6 +433,15 @@ defmodule Barkpark.Content.Forms do
       true ->
         coerced
     end
+  end
+
+  # The editor's HTML read over the stored blocks. A page drawn before a save
+  # made a stored string those blocks still posts the string. Its line ends,
+  # which the editor never writes, are spaces (`HtmlString`), not line breaks.
+  defp read_html(field, html, stored) do
+    if html =~ ~r/[\n\r\t]/ and HtmlString.holds?(html, stored),
+      do: stored,
+      else: PortableText.from_html(html, stored, field: field)
   end
 
   # A reference picker fills a keyed placeholder by posting only the target id.
@@ -747,10 +771,16 @@ defmodule Barkpark.Content.Forms do
       key = field["name"]
       val = Map.get(params, key, "")
 
-      if key == "title" or val == "" do
-        acc
-      else
-        Map.put(acc, key, coerce_field_value(field, val))
+      cond do
+        key == "title" or val == "" ->
+          acc
+
+        is_map_key(field, @holds_html) ->
+          value = coerce_field_value(field, val)
+          Map.put(acc, key, HtmlStrings.put_back_lossy(field, value, val))
+
+        true ->
+          Map.put(acc, key, coerce_field_value(field, val))
       end
     end)
   end
@@ -1133,7 +1163,7 @@ defmodule Barkpark.Content.Forms do
         {html, stored} = {raw[name], seen[name]}
 
         if is_binary(html) and portable_text_field?(field, stored) do
-          blocks = PortableText.from_html(html, stored, field: field)
+          blocks = read_html(field, html, stored)
           text = if is_list(acc[name]), do: blocks, else: PortableText.to_html(blocks)
           Map.put(acc, name, text)
         else
@@ -1146,6 +1176,32 @@ defmodule Barkpark.Content.Forms do
   end
 
   def with_seen_blocks(coerced, _raw, _seen, _schema), do: coerced
+
+  @doc """
+  `coerced` (from `coerce_params/2`, of `raw`) for the form buffer, with the
+  rich texts `was` held as HTML strings read as the save reads them
+  (`HtmlStrings`), and each locked one as `now`, the stored content, holds it.
+  """
+  @spec with_html_strings(map(), map(), map() | nil, map() | nil, map() | nil) :: map()
+  def with_html_strings(coerced, raw, %{} = was, %{} = now, %{fields: _} = schema) do
+    schema = CanonicalShapes.for_type(schema, nil)
+
+    Enum.reduce(schema.fields || [], coerced, fn
+      %{"name" => name} = field, acc when is_map_key(acc, name) and is_map_key(raw, name) ->
+        Map.update!(acc, name, &HtmlStrings.put_back_stored(field, &1, raw[name], was[name]))
+
+      _field, acc ->
+        acc
+    end)
+    |> HtmlStrings.keep_locked(now, schema)
+  end
+
+  def with_html_strings(coerced, _raw, _was, _now, _schema), do: coerced
+
+  @doc "`HtmlStrings.refused/4` for the Studio's schema."
+  @spec refused_html(map(), map() | nil, map() | nil, map() | nil) :: %{String.t() => String.t()}
+  def refused_html(posted, was, now, schema),
+    do: HtmlStrings.refused(posted, was, now, CanonicalShapes.for_type(schema, nil))
 
   @doc """
   The top-level rich texts of `form`, a form buffer, as blocks: `name =>
@@ -1268,7 +1324,10 @@ defmodule Barkpark.Content.Forms do
       |> ObjectRebase.onto(snapshot, base_content, schema, seen)
       |> take_off(off)
       |> Map.merge(whole)
+      |> HtmlStrings.keep_locked(base_content, schema)
 
+    whole = Map.take(whole, Map.keys(params))
+    schema = mark_html(schema, [snapshot, base_content, whole])
     blocks = Map.get(base_content, "blocks")
     base_content = whole_body(base_content, whole, blocks)
 
@@ -1283,6 +1342,20 @@ defmodule Barkpark.Content.Forms do
         classic_save_preserving_ambiguous_body(base_content, params, schema)
     end
   end
+
+  # Marks (`@holds_html`) the fields one of `contents` holds an HTML string in.
+  defp mark_html(%{fields: fields} = schema, contents) when is_list(fields) do
+    fields =
+      Enum.map(fields, fn field ->
+        if Enum.any?(contents, &HtmlStrings.any?(field, Map.get(&1, field["name"]))),
+          do: Map.put(field, @holds_html, true),
+          else: field
+      end)
+
+    %{schema | fields: fields}
+  end
+
+  defp mark_html(schema, _contents), do: schema
 
   # A `body` written whole (Review changes' Revert, an undo) replaces the
   # stored one. The save reads a body's blocks from the store and drops a

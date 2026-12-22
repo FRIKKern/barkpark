@@ -220,20 +220,16 @@ defmodule BarkparkWeb.Components.FieldInputs do
   # byte-identically instead of replacing them with an HTML string.
   def input(%{field: %{"type" => "richText", "name" => name}} = assigns) do
     case Map.get(assigns.editor_form, name, "") do
-      # A stored HTML string is drawn through `LegacyRichHtml` (a refused
-      # link as its words, no handlers); the form posts it as stored. Portable
-      # Text is an HTML string in the form too, and is drawn from its blocks.
       val when is_binary(val) or is_nil(val) ->
-        shown =
-          Barkpark.Content.LegacyRichHtml.for_editor(val, assigns[:stored], assigns.field)
-
-        rich_text_editor(assign(assigns, n: name, v: val, shown: shown))
+        html_rich_text(assign(assigns, n: name, v: val), assigns[:stored])
 
       # Portable Text (owner ruling #44) edits as HTML in the contenteditable;
       # the save turns it back into blocks.
-      blocks when is_list(blocks) and blocks != [] ->
+      # An empty one is an empty editor: a save makes `<p></p>` no blocks, and
+      # the field was read-only from then on.
+      blocks when is_list(blocks) ->
         if Barkpark.Content.RichTextFormat.stores_portable_text?(assigns.field, blocks) and
-             Barkpark.Content.PortableText.value?(blocks),
+             (blocks == [] or Barkpark.Content.PortableText.value?(blocks)),
            do:
              rich_text_editor(
                assign(assigns, n: name, v: Barkpark.Content.PortableText.to_html(blocks))
@@ -806,6 +802,53 @@ defmodule BarkparkWeb.Components.FieldInputs do
     do: title
 
   defp rich_text_label(_field, name), do: name
+
+  # A text the form holds as HTML: Portable Text, drawn from its blocks, or a
+  # stored HTML string. A string that blocks cannot hold is locked (`html_locked/1`).
+  # Another is drawn from its blocks too, as the save will write it; a refused
+  # link as its words, no handlers (`LegacyRichHtml`). The form posts the string.
+  defp html_rich_text(assigns, stored) do
+    string? = Barkpark.Content.Forms.HtmlStrings.string?(assigns.field, stored)
+
+    case string? && Barkpark.Content.HtmlString.blocks(stored, assigns.field) do
+      :lossy ->
+        words = if assigns.v not in [nil, stored], do: assigns.v
+        html_locked(assign(assigns, name: assigns.n, html: stored, words: words))
+
+      {:ok, blocks} when assigns.v == stored ->
+        # No link in it has a stored definition its `data-pt-def` could name yet.
+        shown = Barkpark.Content.PortableText.to_html(blocks)
+
+        rich_text_editor(
+          assign(assigns, :shown, String.replace(shown, ~r/ data-pt-def="[^"]*"/, ""))
+        )
+
+      _ ->
+        shown = Barkpark.Content.LegacyRichHtml.for_editor(assigns.v, stored, assigns.field)
+        rich_text_editor(assign(assigns, :shown, shown))
+    end
+  end
+
+  attr :name, :string, required: true
+  attr :html, :string, required: true
+  attr :words, :string, default: nil
+
+  @doc """
+  A rich text stored as an HTML string that the editor cannot keep all of
+  (`Content.HtmlString`, task-17e71e1567aa0ab3): shown, cleaned as the editor's
+  own drawing is and held in its box as the published view's HTML is
+  (`PublishedCanvas`), with no input, so no post carries it. `words` are this
+  tab's own, typed before it was locked and not saved.
+  """
+  def html_locked(assigns) do
+    ~H"""
+    <div data-readonly-field={@name} data-html-locked>
+      <div style={"padding:6px 0;font-size:13px;opacity:0.75;" <> Barkpark.PortableDoc.HtmlSanitizer.contain()}>{Phoenix.HTML.raw(Barkpark.Content.LegacyRichHtml.for_editor(@html))}</div>
+      <span style="display:block;margin-top:4px;font-size:11px;"><%= gettext("This text holds a table, an image or other formatting this editor cannot keep, so it is locked here and kept as it is. It can be changed through the API.") %></span>
+      <output :if={@words} style="display:block;margin-top:4px;font-size:11px;"><%= gettext("Your words, not saved: %{words}", words: Barkpark.Content.Forms.HtmlStrings.words(@words)) %></output>
+    </div>
+    """
+  end
 
   # With link types (task-088575052b459f3e) the editor also carries the
   # dataset and scope its document picker searches in, and the media library's

@@ -11,6 +11,11 @@ defmodule Barkpark.Content.ShapeMigrations.HtmlRichText do
   the rest in one pass; the ruling chose next-save conversion, so applying it
   is an operator decision.
 
+  A string blocks cannot hold all of (a table, an image; `HtmlString`) is
+  never converted, by a save or by this: it stays as stored. `run/1` lists each
+  one under `kept`, and `census/0` counts them with the rest, so a census is not
+  empty after an apply while one is left (task-17e71e1567aa0ab3).
+
   Release form (on a box, no Mix):
 
       bin/barkpark eval 'IO.inspect(Barkpark.Content.ShapeMigrations.HtmlRichText.census())'
@@ -29,49 +34,71 @@ defmodule Barkpark.Content.ShapeMigrations.HtmlRichText do
   mutation event (`FieldScan`).
   """
 
-  alias Barkpark.Content.PortableText
+  alias Barkpark.Content.HtmlString
   alias Barkpark.Content.PortableTextPaths
   alias Barkpark.Content.ShapeMigrations.FieldScan
 
   @doc false
-  # `:html` for a Portable Text field, `{:nested, field}` for a composite or
-  # array with one inside (`PortableTextPaths`, task-9dabc249e8881015).
+  # `{:html, field}` for a Portable Text field, `{:nested, field}` for a
+  # composite or array with one inside (`PortableTextPaths`,
+  # task-9dabc249e8881015).
   def kind(f) do
     cond do
-      PortableTextPaths.portable_text?(f) -> :html
+      PortableTextPaths.portable_text?(f) -> {:html, f}
       PortableTextPaths.holds_portable_text?(f) -> {:nested, f}
       true -> nil
     end
   end
 
-  defp rewrite(:html, value) when is_binary(value) do
-    if String.trim(value) == "", do: :keep, else: {:rewrite, PortableText.from_html(value)}
-  end
-
-  defp rewrite({:nested, f}, value) do
-    case PortableTextPaths.map_strings(f, value, &PortableText.from_html/1) do
+  # `convert` gives the blocks of a field's string, or the string to leave it.
+  defp rewrite({_where, f}, value, convert) do
+    case PortableTextPaths.map_strings(f, value, convert) do
       ^value -> :keep
       to -> {:rewrite, to}
     end
   end
 
-  defp rewrite(_kind, _value), do: :keep
+  defp blocks(html, field) do
+    case HtmlString.blocks(html, field) do
+      {:ok, blocks} -> blocks
+      :lossy -> html
+    end
+  end
 
   @doc """
   Options: `apply:` (default `false`). Returns `%{scanned, changed, applied?,
-  rows}`; each row is `%{doc_id, type, field, path, from, to}`, one per string:
-  a nested one names its field by schema path (`meta.inner`, `items[].inner`)
-  and its place by patch path (`items[_key=="k1"].inner`).
+  rows, kept}`; each row is `%{doc_id, type, field, path, from, to}`, one per
+  string: a nested one names its field by schema path (`meta.inner`,
+  `items[].inner`) and its place by patch path (`items[_key=="k1"].inner`).
+  `kept` names the strings left as stored the same way, without `to`.
   """
   @spec run(keyword()) :: map()
   def run(opts \\ []) do
-    result = FieldScan.convert(&kind/1, &rewrite/2, opts)
-    %{result | rows: Enum.flat_map(result.rows, &per_string/1)}
+    kept = kept()
+
+    result =
+      FieldScan.convert(
+        &kind/1,
+        &rewrite(&1, &2, fn html, field -> blocks(html, field) end),
+        opts
+      )
+
+    result |> Map.put(:rows, per_string(result)) |> Map.put(:kept, kept)
   end
 
-  defp per_string(%{from: from} = row) when is_binary(from), do: [Map.put(row, :path, row.field)]
+  # The strings blocks cannot hold, found by giving each a list in its place.
+  defp kept do
+    mark = fn html, field -> if HtmlString.lossy?(html, field), do: [], else: html end
+    result = FieldScan.convert(&kind/1, &rewrite(&1, &2, mark), [])
+    for row <- per_string(result), do: Map.delete(row, :to)
+  end
 
-  defp per_string(%{field: field, from: from, to: to} = row) do
+  defp per_string(%{rows: rows}), do: Enum.flat_map(rows, &per_string_row/1)
+
+  defp per_string_row(%{from: from} = row) when is_binary(from),
+    do: [Map.put(row, :path, row.field)]
+
+  defp per_string_row(%{field: field, from: from, to: to} = row) do
     for {schema_path, path, s, blocks} <- PortableTextPaths.converted(field, from, to),
         do: %{row | field: schema_path, from: s, to: blocks} |> Map.put(:path, path)
   end
@@ -79,7 +106,10 @@ defmodule Barkpark.Content.ShapeMigrations.HtmlRichText do
   @doc "What `run(apply: true)` would write, row by row. Nothing is written."
   def dry_run, do: run().rows
 
-  @doc "Documents holding an HTML-string value, per `{type, field}`."
+  @doc "Documents holding an HTML-string value, per `{type, field}`, one that stays a string included."
   @spec census() :: [%{type: String.t(), field: String.t(), documents: pos_integer()}]
-  def census, do: FieldScan.census_of(dry_run())
+  def census do
+    result = run()
+    FieldScan.census_of(result.rows ++ result.kept)
+  end
 end

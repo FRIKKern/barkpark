@@ -11203,6 +11203,18 @@ msgstr "primæroversettelsen `%{primary}` mangler — bruker reserven `%{using}`
 msgid "read-only — stored as block content, which the rich-text editor (HTML) cannot edit; saved unchanged"
 msgstr "skrivebeskyttet — lagret som blokkinnhold, som riktekstredigereren (HTML) ikke kan redigere; lagres uendret"
 
+#, elixir-autogen, elixir-format
+msgid "This text holds a table, an image or other formatting this editor cannot keep, so it is locked here and kept as it is. It can be changed through the API."
+msgstr "Teksten har en tabell, et bilde eller annen formatering som denne editoren ikke kan ta vare på. Derfor er den låst her og beholdes som den er. Den kan endres gjennom API-et."
+
+#, elixir-autogen, elixir-format
+msgid "This text is locked and kept as it is."
+msgstr "Teksten er låst og beholdes som den er."
+
+#, elixir-autogen, elixir-format
+msgid "Your words, not saved: %{words}"
+msgstr "Ordene dine, ikke lagret: %{words}"
+
 #: lib/barkpark_web/components/field_inputs.ex:144
 #: lib/barkpark_web/components/fields/composite_field.ex:344
 #, elixir-autogen, elixir-format

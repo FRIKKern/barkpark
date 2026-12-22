@@ -290,7 +290,24 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
           end
       })
     else
-      render_subfield(assigns, sub)
+      cond do
+        # An HTML string the editor cannot keep all of: shown, with no input.
+        Barkpark.Content.Forms.HtmlStrings.locked?(Map.get(sub, :raw) || %{}, value) ->
+          BarkparkWeb.Components.FieldInputs.html_locked(%{
+            __changed__: nil,
+            name: sub.name,
+            html: value,
+            words: nil
+          })
+
+        # Any other HTML string in a text area: a one-line box takes the line
+        # ends out, and "one\ntwo" was "onetwo".
+        is_binary(value) ->
+          render_subfield(assigns, %{sub | type: "text"})
+
+        true ->
+          render_subfield(assigns, sub)
+      end
     end
   end
 

@@ -600,7 +600,10 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     item = element_field(assigns.field)
     row_path = "#{assigns.path}[#{idx}]"
 
-    case item.type do
+    raw = Map.get(item, :raw) || %{}
+    locked? = Barkpark.Content.Forms.HtmlStrings.locked?(raw, row_value)
+
+    case if(locked?, do: :locked, else: item.type) do
       # Gyldendal parity E1.5 — a composite ROW is Sanity's array item: a
       # collapsed <details> whose summary is the item's PREVIEW (title,
       # subtitle, thumbnail — from the element's `preview` spec or the first
@@ -743,6 +746,9 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       # row can still be removed.
       type when (is_map(row_value) or is_list(row_value)) and type in @plain_row_types ->
         kept_row(%{input_name: row_path <> "[_json]", json: Jason.encode!(row_value)})
+
+      :locked ->
+        locked_row(%{input_name: row_path, html: row_value})
 
       _ ->
         leaf_assigns = %{
@@ -1434,6 +1440,15 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         alt={@alt}
       ></bp-media-picker>
     </div>
+    """
+  end
+
+  # A row that is itself a rich text locked as an HTML string
+  # (`FieldInputs.html_locked/1`). A row needs an input to stay in the post.
+  defp locked_row(assigns) do
+    ~H"""
+    <input type="hidden" name={@input_name} value={@html} />
+    <BarkparkWeb.Components.FieldInputs.html_locked name={@input_name} html={@html} />
     """
   end
 

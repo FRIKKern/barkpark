@@ -611,6 +611,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
     changed? = autosave_changes_something?(doc, schema, params)
 
+    # The words the post had for a text that is locked (`Forms.HtmlStrings`), for
+    # `RefusedSave` to show once the rest has landed.
+    was = doc && Map.get(doc, :content)
+    refused = &Forms.refused_html(Map.drop(posted, untouched), was, &1, schema)
+    socket = assign(socket, :editor_html_refused, refused.(was))
+
     # task-512fec7116c519e5 crit 0 — THE PHANTOM'S FLIGHT RECORDER.
     #
     # Two `drafts.frontpage` rows appeared on the Gyldendal twin in September
@@ -672,6 +678,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
           assign(socket,
             panes: panes,
+            editor_html_refused: refused.(saved_doc.content),
             editor_doc: saved_doc,
             editor_is_draft: Content.draft?(saved_doc.doc_id),
             editor_form: form,
@@ -777,6 +784,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   end
 
   defp same_value?(a, a), do: true
+  # An empty rich text (`[]`) posts "".
+  defp same_value?(a, b) when a in ["", []] and b in ["", []], do: true
 
   defp same_value?(%{"_ref" => id}, id) when is_binary(id), do: true
   defp same_value?(id, %{"_ref" => id}) when is_binary(id), do: true

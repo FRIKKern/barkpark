@@ -31,10 +31,17 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   (`UnderLock.values/3`, task-0437fdf2f2a6ccba). A rich text with no
   `seen` here (another caller) is merged from `base`, and a clash is
   written as posted, as before.
+
+  A rich text stored as an HTML string (`HtmlString`, task-17e71e1567aa0ab3)
+  is a value like any other, never an empty one: read as no blocks, the
+  store's string was an editor's deletion of the text, and the next save of
+  the row wrote `[]`. A save makes such a string into blocks when nobody typed
+  in it; that is no change of the text, so another editor's save of it stands.
   """
 
   alias Barkpark.Content.Forms.HtmlBody
   alias Barkpark.Content.Forms.RowOrder
+  alias Barkpark.Content.HtmlString
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
 
@@ -50,6 +57,7 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   def onto(params, base, theirs, %{fields: fields}, seen) when is_list(fields) do
     fields
     |> rebase(params, base, theirs, {seen, []})
+    |> top_theirs(fields, base, theirs)
     |> top_rich(fields, base, theirs, seen)
   end
 
@@ -203,7 +211,7 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   defp row_text(name, row, base, theirs, {seen, path}) do
     case Map.fetch(row, name) do
       {:ok, value} ->
-        if Map.has_key?(base, name) and value === Map.fetch!(base, name),
+        if Map.has_key?(base, name) and theirs?(value, Map.fetch!(base, name), theirs, name),
           do: put_theirs(row, name, theirs),
           else:
             Map.put(row, name, row_rich(base[name], value, theirs[name], Map.fetch(seen, path)))
@@ -211,6 +219,15 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
       :error ->
         row
     end
+  end
+
+  # Whether the post left a rich text as its page was drawn, so the store's
+  # value stands: the same value, or a string the save only made into blocks,
+  # when the store holds another one than that string now.
+  defp theirs?(value, base, theirs, name) do
+    value === base or
+      (is_binary(base) and Map.fetch(theirs, name) != {:ok, base} and
+         HtmlString.holds?(base, value))
   end
 
   # An empty editor posts "" (its draw of no blocks): read as no blocks, so
@@ -269,6 +286,21 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
       %{"fields" => subs} when is_list(subs) -> subs
       _ -> []
     end
+  end
+
+  # As `theirs?/4` for a top-level rich text, which `Forms` leaves out of the
+  # write when it is untouched: a string the save only made into blocks is left
+  # out too, when the store holds another value now.
+  defp top_theirs(params, fields, base, theirs) do
+    Enum.reduce(fields, params, fn
+      %{"name" => key, "type" => "richText"}, acc when is_map_key(acc, key) ->
+        if is_binary(base[key]) and theirs?(acc[key], base[key], theirs, key),
+          do: Map.delete(acc, key),
+          else: acc
+
+      _field, acc ->
+        acc
+    end)
   end
 
   # A top-level rich text the post changed, with what the page showed
@@ -384,6 +416,10 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
           Map.has_key?(base, key) and value === Map.fetch!(base, key) ->
             acc
 
+          MapSet.member?(rich, key) and Map.has_key?(base, key) and
+              theirs?(value, Map.fetch!(base, key), theirs, key) ->
+            acc
+
           MapSet.member?(rich, key) ->
             Map.put(
               acc,
@@ -409,6 +445,15 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
     # A changed object subfield is itself written subfield by subfield; an
     # untouched one is theirs already, and rebasing it changes nothing.
     rebase(subs, kept, base, theirs, {seen, at})
+  end
+
+  # The store's text is an HTML string (`HtmlString`): read as its blocks where
+  # they hold all of it. One they cannot hold is locked, and stays.
+  defp rich_text(base, mine, theirs, seen) when is_binary(theirs) and theirs != "" do
+    case HtmlString.blocks(theirs) do
+      {:ok, blocks} -> rich_text(base, mine, blocks, seen)
+      :lossy -> theirs
+    end
   end
 
   # What the tab believed stored: the store still holds it, or the post is
