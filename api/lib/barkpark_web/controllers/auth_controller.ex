@@ -918,11 +918,7 @@ defmodule BarkparkWeb.AuthController do
   """
   def magic_login(conn, %{"token" => token} = params) do
     case Accounts.consume_login_token(token, &email_link_allowed?/1) do
-      # The reset cleared every factor, so there is none to ask for.
-      {:reset, user} ->
-        issue_session(conn, user, account_reset: true)
-
-      {:ok, user} ->
+      {answer, user} when answer in [:ok, :reset] ->
         # era-bl-allowed-auth-methods: a magic link must not be the side door
         # around an SSO-only policy. The token is already consumed (single-use
         # is the anti-replay contract and holds regardless), so a refusal here
@@ -933,8 +929,11 @@ defmodule BarkparkWeb.AuthController do
         # to the second step, and this JSON door used to mint the session from
         # the emailed token alone. A TOTP user must send `totp_code` or
         # `recovery_code` with the token, the same contract as `login/2`.
+        #
+        # An account is still unconfirmed here only when its organization
+        # refused the link (`email_link_allowed?/1`).
         cond do
-          not email_link_allowed?(user) ->
+          is_nil(user.confirmed_at) or not email_link_allowed?(user) ->
             BarkparkWeb.SessionIssuer.deny_auth_method(conn, user, "magic_link")
 
           user.totp_enabled ->
@@ -944,7 +943,7 @@ defmodule BarkparkWeb.AuthController do
             BarkparkWeb.SessionIssuer.deny_org_factor_required(conn, user, "magic_link")
 
           true ->
-            issue_session(conn, user)
+            issue_session(conn, user, account_reset: answer == :reset)
         end
 
       :error ->

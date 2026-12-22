@@ -12715,6 +12715,11 @@ msgstr "Andre enheter er logget ut, og API-tokenene dine har sluttet å virke. P
 msgid "Continue to Studio"
 msgstr "Fortsett til Studio"
 
+#: lib/barkpark_web/controllers/session_html/magic.html.heex:7
+#, elixir-autogen, elixir-format
+msgid "Click below to sign in. The link works once."
+msgstr "Klikk nedenfor for å logge inn. Lenken virker én gang."
+
 #: lib/barkpark_web/controllers/session_html/magic_request.html.heex:9
 #, elixir-autogen, elixir-format
 msgid "If that address has an account, a sign-in link is on its way. The link is single-use and expires soon — open it promptly, from this device if you can."

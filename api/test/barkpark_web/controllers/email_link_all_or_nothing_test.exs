@@ -7,8 +7,10 @@ defmodule BarkparkWeb.EmailLinkAllOrNothingTest do
       The failure is a real database error, raised at each step in turn.
     * Two uses of one link at the same time: one signs in, the other gets the
       answer a used link gets. Each use runs on a database connection of its
-      own, and both are shown to be waiting on the link's row before either may
-      go on, so they overlap in every round.
+      own, and both are shown to be waiting on a lock before either may go on,
+      so they overlap in every round.
+    * An account confirmed, or a sign-in rule changed, while a link is being
+      used: what was decided first holds.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -17,10 +19,12 @@ defmodule BarkparkWeb.EmailLinkAllOrNothingTest do
   import Barkpark.TotpTestHelper
   import Ecto.Query
 
-  alias Barkpark.{Accounts, Auth, LockWaiter, Repo, Unboxed}
+  alias Barkpark.{Accounts, Auth, LockWaiter, Repo, Tenancy, Unboxed}
   alias Barkpark.Accounts.{User, UserEmailToken, UserSession, WebauthnCredential}
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Sso.SocialIdentity
+  alias Barkpark.Tenancy.{Membership, Organization, Workspace}
+  alias BarkparkWeb.UserSocket
 
   @password "correct-horse-battery"
 
@@ -32,7 +36,7 @@ defmodule BarkparkWeb.EmailLinkAllOrNothingTest do
     |> post("/v1/auth/magic-login", Jason.encode!(%{token: token}))
   end
 
-  defp open(:browser, token), do: get(scoped_conn(), "/auth/magic/" <> token)
+  defp open(:browser, token), do: post(scoped_conn(), "/auth/magic/" <> token)
 
   defp signed_in?(:api, conn), do: conn.status == 201
   defp signed_in?(:browser, conn), do: is_binary(get_session(conn, "user_session"))
@@ -136,8 +140,16 @@ defmodule BarkparkWeb.EmailLinkAllOrNothingTest do
       {table, operation, condition} = @fault
       fail_at!(table, operation, condition)
 
+      for id <- before.sessions,
+          do: Phoenix.PubSub.subscribe(Barkpark.PubSub, UserSocket.session_disconnect_topic(id))
+
+      for {id, nil} <- before.api_tokens,
+          do: Phoenix.PubSub.subscribe(Barkpark.PubSub, UserSocket.disconnect_topic(id))
+
       error = assert_raise Postgrex.Error, fn -> open(@door, account.link) end
       assert error.postgres.message =~ "bp_test: fault at #{operation} on #{table}"
+
+      refute_received %Phoenix.Socket.Broadcast{event: "disconnect"}
 
       Repo.query!("DROP TRIGGER bp_test_email_link_fault_trg ON #{table}")
       assert everything(account.user) == before
@@ -173,6 +185,91 @@ defmodule BarkparkWeb.EmailLinkAllOrNothingTest do
       assert length(rounds) == @rounds
       assert Enum.all?(rounds, &(&1 == :overlapped))
     end
+  end
+
+  # ── something else first ───────────────────────────────────────────────────
+
+  for {name, confirm} <- [{"by its own link", :link}, {"by an operator", :operator}],
+      door <- [:api, :browser] do
+    @confirm confirm
+    @door door
+    test "an account confirmed #{name} while a sign-in link is used is not reset (#{door})" do
+      {user, link} = Unboxed.run(&committed_account!/0)
+      {:ok, own_link} = Unboxed.run(fn -> Accounts.build_email_token(user, "confirm") end)
+
+      confirm = fn ->
+        case @confirm do
+          :link -> {:ok, %User{}} = Accounts.confirm_user(own_link)
+          :operator -> %User{} = Accounts.confirm_account_by_operator(user)
+        end
+      end
+
+      try do
+        assert signed_in?(@door, while_held(confirm, fn -> open(@door, link) end))
+
+        Unboxed.run(fn ->
+          now = Repo.get!(User, user.id)
+          assert now.confirmed_at
+          assert User.valid_password?(now, @password)
+          # The one from before, and the new one.
+          assert Repo.aggregate(from(s in UserSession, where: s.user_id == ^user.id), :count) == 2
+        end)
+      after
+        Unboxed.run(fn -> delete_committed!(user) end)
+      end
+    end
+  end
+
+  test "a confirmation link pressed while a sign-in link is used answers as a used link" do
+    {user, link} = Unboxed.run(&committed_account!/0)
+    {:ok, own_link} = Unboxed.run(fn -> Accounts.build_email_token(user, "confirm") end)
+
+    try do
+      sign_in = fn -> {:reset, %User{}} = Accounts.consume_login_token(link) end
+      assert while_held(sign_in, fn -> Accounts.confirm_user(own_link) end) == :error
+      assert Unboxed.run(fn -> Repo.get!(User, user.id) end).confirmed_at
+    after
+      Unboxed.run(fn -> delete_committed!(user) end)
+    end
+  end
+
+  for door <- [:api, :browser] do
+    @door door
+    test "an organization that stops allowing email links while one is used refuses it (#{door})" do
+      {user, link} = Unboxed.run(&committed_account!/0)
+      org = Unboxed.run(fn -> committed_organization!(user) end)
+
+      change_rule = fn ->
+        Accounts.Privacy.lock_for_credential_revocation!()
+        {:ok, _} = Tenancy.set_organization_allowed_auth_methods(org.id, ["sso"])
+      end
+
+      try do
+        refused = while_held(change_rule, fn -> open(@door, link) end)
+        refute signed_in?(@door, refused)
+        assert refused.resp_body =~ "Magic-link sign-in is disabled"
+
+        Unboxed.run(fn ->
+          now = Repo.get!(User, user.id)
+          assert now.confirmed_at == nil
+          assert User.valid_password?(now, @password)
+          assert Repo.aggregate(from(s in UserSession, where: s.user_id == ^user.id), :count) == 1
+        end)
+      after
+        Unboxed.run(fn -> delete_committed!(user, org) end)
+      end
+    end
+  end
+
+  # Runs `first` in a transaction that stays open until `second`, on another
+  # connection, is waiting for a lock. Returns what `second` returned.
+  defp while_held(first, second) do
+    holder = hold(first)
+    {task, backend} = LockWaiter.start(second)
+    LockWaiter.await_lock!(backend)
+    send(holder.pid, :release)
+    assert {:ok, :released} = Task.await(holder, 15_000)
+    Task.await(task, 15_000)
   end
 
   # These rows are committed: the uses run on real connections, outside the
@@ -225,15 +322,37 @@ defmodule BarkparkWeb.EmailLinkAllOrNothingTest do
     {user, link}
   end
 
+  defp committed_organization!(user) do
+    slug = uniq("at-once")
+    org = Repo.insert!(%Organization{slug: slug, name: slug})
+    workspace = Repo.insert!(%Workspace{slug: slug, name: slug, organization_id: org.id})
+
+    Repo.insert!(%Membership{
+      workspace_id: workspace.id,
+      principal_type: "user",
+      principal_id: user.id,
+      role: "member"
+    })
+
+    org
+  end
+
   defp hold_link(link) do
-    parent = self()
     hash = UserEmailToken.hash_token(link)
+
+    hold(fn ->
+      Repo.one!(from t in UserEmailToken, where: t.token_hash == ^hash, lock: "FOR UPDATE")
+    end)
+  end
+
+  defp hold(fun) do
+    parent = self()
 
     holder =
       Task.async(fn ->
         Unboxed.run(fn ->
           Repo.transaction(fn ->
-            Repo.one!(from t in UserEmailToken, where: t.token_hash == ^hash, lock: "FOR UPDATE")
+            fun.()
             send(parent, {:held, self()})
 
             receive do
@@ -250,13 +369,22 @@ defmodule BarkparkWeb.EmailLinkAllOrNothingTest do
     holder
   end
 
-  defp delete_committed!(user) do
+  defp delete_committed!(user, org \\ nil) do
     {:ok, _} =
       Repo.transaction(fn ->
         # `audit_events` is append-only by trigger; `replica` skips triggers for
         # this transaction only, so the children are deleted by hand.
         Repo.query!("SET LOCAL session_replication_role = replica")
-        Repo.query!("DELETE FROM audit_events WHERE subject = $1", [user.id])
+        subjects = for row <- [user, org], row, do: row.id
+        Repo.query!("DELETE FROM audit_events WHERE subject = ANY($1)", [subjects])
+
+        if org do
+          seats = from m in Membership, where: m.principal_id == ^user.id
+          Repo.delete_all(seats)
+          Repo.delete_all(from w in Workspace, where: w.organization_id == ^org.id)
+          Repo.delete_all(from o in Organization, where: o.id == ^org.id)
+        end
+
         Repo.delete_all(from s in UserSession, where: s.user_id == ^user.id)
         Repo.delete_all(from t in UserEmailToken, where: t.user_id == ^user.id)
         Repo.delete_all(from u in User, where: u.id == ^user.id)

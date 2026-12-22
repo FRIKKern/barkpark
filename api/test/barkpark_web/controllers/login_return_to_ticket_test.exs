@@ -50,6 +50,8 @@ defmodule BarkparkWeb.LoginReturnToTicketTest do
       login_page(@panel)
       |> then_get("/login/magic")
       |> then_get("/auth/magic/#{token}")
+      |> recycle_scoped()
+      |> post("/auth/magic/#{token}")
 
     assert redirected_to(conn) == @panel
     assert is_binary(get_session(conn, "user_session"))

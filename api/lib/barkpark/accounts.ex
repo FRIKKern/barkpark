@@ -747,11 +747,12 @@ defmodule Barkpark.Accounts do
   (`Privacy.reclaim_unconfirmed/1`), answered as `{:reset, user}` so the caller
   can say so. The link and the reset commit together: on any failure nothing
   has changed and the link still works. A confirmed account is `{:ok, user}`
-  and not touched.
+  and not touched, also when it was confirmed a moment before.
 
-  `reset?` is asked about an unconfirmed user before anything changes. A door
-  that will refuse the sign-in answers `false`: the link is used, the account
-  stays as it is, and the answer is `{:ok, user}`.
+  `reset?` is asked about an unconfirmed user in that same transaction, with
+  the account locked. A door that will refuse the sign-in answers `false`: the
+  link is used, the account stays as it is, and the answer is `{:ok, user}`
+  with `confirmed_at: nil`. That answer is never a sign-in.
   """
   @spec consume_login_token(term(), (User.t() -> boolean())) ::
           {:ok, User.t()} | {:reset, User.t()} | :error
@@ -760,8 +761,8 @@ defmodule Barkpark.Accounts do
   def consume_login_token(plaintext, reset?) when is_binary(plaintext) do
     with %UserEmailToken{user_id: uid} = tok <- fetch_email_token(plaintext, "login"),
          %User{} = user <- Repo.get(User, uid) do
-      if is_nil(user.confirmed_at) and reset?.(user),
-        do: use_login_link_and_reset(tok),
+      if is_nil(user.confirmed_at),
+        do: use_first_login_link(tok, reset?),
         else: use_login_link(tok, user)
     else
       _ -> :error
@@ -779,20 +780,21 @@ defmodule Barkpark.Accounts do
     end
   end
 
-  # The link goes first: the reset deletes every email token of the user, this
-  # one included. The user is read again under the lock, so an account that was
-  # confirmed in the meantime is left alone.
-  defp use_login_link_and_reset(tok) do
+  # The user was read without a lock, so everything is decided again here: on the
+  # locked account, and by asking `reset?` now. The link goes first, since a
+  # reset deletes every email token of the user, this one included.
+  defp use_first_login_link(tok, reset?) do
     result =
       Repo.transaction(fn ->
         Barkpark.Accounts.Privacy.lock_for_credential_revocation!()
 
-        with {:ok, user} <- use_login_link(tok, Repo.get(User, tok.user_id)),
-             {:ok, reset} <- Barkpark.Accounts.Privacy.reclaim_unconfirmed(user) do
-          if is_nil(user.confirmed_at), do: {:reset, reset}, else: {:ok, reset}
+        with %User{} = user <- lock_links_and_user(tok.user_id),
+             {:ok, user} <- use_login_link(tok, user) do
+          if is_nil(user.confirmed_at) and reset?.(user),
+            do: reset_or_roll_back(user),
+            else: {:ok, user}
         else
-          :error -> Repo.rollback(:used)
-          {:error, reason} -> Repo.rollback({:reset_failed, reason})
+          _ -> Repo.rollback(:used)
         end
       end)
 
@@ -804,17 +806,33 @@ defmodule Barkpark.Accounts do
     end
   end
 
+  defp reset_or_roll_back(user) do
+    case Barkpark.Accounts.Privacy.reclaim_unconfirmed(user) do
+      {:ok, reset} -> {:reset, reset}
+      {:error, reason} -> Repo.rollback({:reset_failed, reason})
+    end
+  end
+
+  # The email tokens first, then the user: the order `confirm_user/1` takes them
+  # in, so one simply waits for the other.
+  defp lock_links_and_user(user_id) do
+    Repo.all(
+      from t in UserEmailToken,
+        where: t.user_id == ^user_id,
+        order_by: t.id,
+        select: t.id,
+        lock: "FOR UPDATE"
+    )
+
+    Repo.one(from u in User, where: u.id == ^user_id, lock: "FOR NO KEY UPDATE")
+  end
+
   @doc "Confirm a user's email from a `\"confirm\"` token plaintext. Consumes the token."
   @spec confirm_user(term()) :: {:ok, User.t()} | :error
   def confirm_user(plaintext) when is_binary(plaintext) do
     with %UserEmailToken{user_id: uid} = tok <- fetch_email_token(plaintext, "confirm"),
-         %User{} = user <- Repo.get(User, uid) do
-      {:ok, user} =
-        Repo.transaction(fn ->
-          Repo.delete!(tok)
-          Repo.update!(User.confirm_changeset(user))
-        end)
-
+         %User{} = user <- Repo.get(User, uid),
+         {:ok, user} <- use_confirm_link(tok, user) do
       {:ok, user}
     else
       _ -> :error
@@ -824,6 +842,16 @@ defmodule Barkpark.Accounts do
   # Fail soft on a non-binary token (e.g. Phoenix parses `?token[]=x` into a list) —
   # route malformed input onto the existing :error → 422 path, never a 500.
   def confirm_user(_), do: :error
+
+  # Stale-guarded like a sign-in link: a link used a moment ago is `:error`.
+  defp use_confirm_link(tok, user) do
+    Repo.transaction(fn ->
+      case Repo.delete(tok, stale_error_field: :id) do
+        {:ok, _} -> Repo.update!(User.confirm_changeset(user))
+        {:error, _changeset} -> Repo.rollback(:used)
+      end
+    end)
+  end
 
   @doc """
   Confirm a user that an identity provider has ALREADY vouched for, with no
@@ -900,6 +928,10 @@ defmodule Barkpark.Accounts do
   def confirm_account_by_operator(%User{} = user, actor) do
     {:ok, confirmed} =
       Repo.transaction(fn ->
+        # The locks a first sign-in by email link takes, in the same order. The
+        # audit record below may join this transaction.
+        Barkpark.Accounts.Privacy.lock_for_credential_revocation!()
+
         Repo.delete_all(
           from t in UserEmailToken, where: t.user_id == ^user.id and t.context == "confirm"
         )

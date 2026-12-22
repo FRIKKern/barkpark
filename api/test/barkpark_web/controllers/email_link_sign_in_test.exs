@@ -6,7 +6,7 @@ defmodule BarkparkWeb.EmailLinkSignInTest do
   stay. The person is told at once, and a confirmed account is not touched.
 
   Every rule is checked over HTTP at both doors: `POST /v1/auth/magic-login`
-  and `GET /auth/magic/:token`.
+  and `POST /auth/magic/:token`, the button on the page the link opens.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -91,7 +91,10 @@ defmodule BarkparkWeb.EmailLinkSignInTest do
   end
 
   defp open(:api, token), do: post_json(scoped_conn(), "/v1/auth/magic-login", %{token: token})
-  defp open(:browser, token), do: get(scoped_conn(), "/auth/magic/" <> token)
+  defp open(:browser, token), do: post(scoped_conn(), "/auth/magic/" <> token)
+
+  # The page the browser goes on to.
+  defp follow(conn), do: conn |> recycle_scoped() |> get(redirected_to(conn))
 
   defp session(:api, conn), do: json_response(conn, 201)["token"]
   defp session(:browser, conn), do: get_session(conn, "user_session")
@@ -270,7 +273,7 @@ defmodule BarkparkWeb.EmailLinkSignInTest do
 
         case @door do
           :api -> assert json_response(conn, 401)["error"]["code"] == "mfa_required"
-          :browser -> assert html_response(conn, 200) =~ "Two-step verification"
+          :browser -> assert conn |> follow() |> html_response(200) =~ "Two-step verification"
         end
 
         refute get_session(conn, "user_session")
@@ -281,7 +284,7 @@ defmodule BarkparkWeb.EmailLinkSignInTest do
 
   describe "what the person is told" do
     test "the page says why, links to a new password and names the API tokens (English)" do
-      html = open(:browser, link!(account!(false).email)) |> html_response(200)
+      html = open(:browser, link!(account!(false).email)) |> follow() |> html_response(200)
 
       assert html =~ "Your email is confirmed"
       assert html =~ "first time this address was confirmed"
@@ -295,7 +298,8 @@ defmodule BarkparkWeb.EmailLinkSignInTest do
       html =
         scoped_conn()
         |> put_req_header("accept-language", "nb-NO,nb;q=0.9")
-        |> get("/auth/magic/" <> link!(account!(false).email))
+        |> post("/auth/magic/" <> link!(account!(false).email))
+        |> follow()
         |> html_response(200)
 
       assert html =~ "E-postadressen din er bekreftet"
@@ -311,7 +315,8 @@ defmodule BarkparkWeb.EmailLinkSignInTest do
       html =
         login
         |> recycle_scoped()
-        |> get("/auth/magic/" <> link!(account!(false).email))
+        |> post("/auth/magic/" <> link!(account!(false).email))
+        |> follow()
         |> html_response(200)
 
       assert html =~ ~s(href="#{path}")
@@ -365,7 +370,7 @@ defmodule BarkparkWeb.EmailLinkSignInTest do
       before = setup_of(account.user)
 
       %{"url" => url} = mint.(account.email) |> json_response(201)
-      conn = get(scoped_conn(), URI.parse(url).path)
+      conn = post(scoped_conn(), URI.parse(url).path)
 
       assert redirected_to(conn) == "/studio"
       assert setup_of(account.user).user == before.user

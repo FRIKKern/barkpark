@@ -152,15 +152,16 @@ Browser password-reset rides the same email tokens as the JSON flow:
 `GET|POST /login/reset` ("Forgot password?", anti-enumeration — always the
 same confirmation) and `GET|POST /auth/reset/:token` (the emailed link's
 landing page; render never consumes the token, only submit verifies it).
-Magic-link (passwordless) is the same shape: `GET|POST /login/magic`
-(request, anti-enumeration) + `GET /auth/magic/:token` (consume →
-`user_session`). Both browser landings are the emailed URLs of the JSON flow.
-Magic-link consume takes the **same second-factor step as password
-login** (`complete_sign_in/3`): a TOTP-armed user gets `/login/mfa`, an
-org-governed factor-less user is blocked — magic-link is never a 2FA bypass.
+Magic-link (passwordless) is the same shape: `GET|POST /login/magic` (request,
+anti-enumeration) and `GET|POST /auth/magic/:token`: GET shows a button and
+changes nothing, POST consumes the link and leaves its address.
+It takes the **same second-factor step as password login**
+(`complete_sign_in/4`): a TOTP-armed user goes to `/login/mfa`, an org-governed
+factor-less user is blocked.
 `Accounts.consume_login_token/2`: the first link used on an unconfirmed account
 confirms and resets it like social sign-in, in one transaction. The person is
-told (a page; JSON `account_reset`). Each door decides first via `reset?`.
+told once (`/login/account-reset`; JSON `account_reset`). Each door decides via
+`reset?`, asked with the account locked.
 On a cloud-managed instance, `BARKPARK_CLOUD_URL` (→ `:cloud_login_url`)
 puts a **Log in with Barkpark Cloud** button on `/login`: it deep-links to
 `<cloud>/#/instance-login?url=<own-origin>`; the cloud SPA matches the

@@ -1523,17 +1523,17 @@ defmodule BarkparkWeb.Router do
     get("/auth/reset/:token", SessionController, :reset_form, log: false)
     post("/auth/reset/:token", SessionController, :reset_submit, log: false)
 
-    # Magic-link (passwordless) browser sign-in: request page + the landing for
-    # the /auth/magic/<token> link, through the same second factor as password
-    # login (no 2FA bypass). `log: false`: the path carries the token.
+    # Magic-link (passwordless) browser sign-in: the request page, the emailed
+    # link's page, and where it goes on to (the second factor, or a message).
     get("/login/magic", SessionController, :magic_request_form)
-    get("/auth/magic/:token", SessionController, :magic, log: false)
+    get("/auth/magic/:token", SessionController, :magic_form, log: false)
+    post("/auth/magic/:token", SessionController, :magic_submit, log: false)
+    get("/login/mfa", SessionController, :mfa_page)
+    get("/login/account-reset", SessionController, :account_reset)
 
-    # Landing page for the emailed confirmation link (task-bd5e1aa94cf67a18):
-    # AuthController.register/2 mails /auth/confirm/<token>, which 404'd in a
-    # browser before this. GET renders a "Confirm email" button and never consumes
-    # the token (so a mail-scanner's link-prefetch can't burn it); POST is the only
-    # consumer. `log: false`: the path carries the token.
+    # The emailed confirmation link's page (task-bd5e1aa94cf67a18). Here and for
+    # the sign-in link, GET shows a button and changes nothing; only POST uses the
+    # link. `log: false`: the path carries the token.
     get("/auth/confirm/:token", SessionController, :confirm_form, log: false)
     post("/auth/confirm/:token", SessionController, :confirm_submit, log: false)
 

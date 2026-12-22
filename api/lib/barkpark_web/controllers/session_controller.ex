@@ -23,6 +23,10 @@ defmodule BarkparkWeb.SessionController do
 
   @default_return_to "/studio"
 
+  # Set by the sign-in that reset the account, read once by `account_reset/2`:
+  # where the person goes next.
+  @account_reset_key "account_reset_return_to"
+
   plug(:put_signin_locale)
 
   def new(conn, params) do
@@ -307,7 +311,7 @@ defmodule BarkparkWeb.SessionController do
   end
 
   # The shared post-authentication decision, reused by password (`account/2`)
-  # AND magic-link (`magic/2`) sign-in so both surfaces enforce the SAME second
+  # AND magic-link (`magic_submit/2`) sign-in so both surfaces enforce the SAME second
   # factor — a magic link must never be a 2FA / org-MFA bypass. A TOTP-armed
   # user is routed to the second step (`mfa/2`); a governed factor-less user is
   # blocked with enrolment guidance (era-w2-org-require-mfa); otherwise the
@@ -319,18 +323,25 @@ defmodule BarkparkWeb.SessionController do
   # exists. A refused method is a policy decision, not a credential failure,
   # so the flash says so instead of "email or password is incorrect".
   defp complete_sign_in(conn, user, return_to, method) do
+    two_step_rule? = two_step_rule_applies?(user)
+
     cond do
       BarkparkWeb.SessionIssuer.auth_method_blocked?(user, method) ->
         conn
         |> put_flash(:error, BarkparkWeb.SessionIssuer.auth_method_message(method))
         |> render(:new, new_assigns(return_to))
 
+      # An email link signs in confirmed accounts only. This one was left
+      # unconfirmed by a rule that has changed since: ask for a new link.
+      method == "magic_link" and is_nil(user.confirmed_at) and not two_step_rule? ->
+        refuse_link(conn)
+
       user.totp_enabled ->
         conn
         |> put_session("studio_mfa_user", user.id)
         |> put_session("studio_mfa_at", System.system_time(:second))
         |> put_session("studio_mfa_method", method)
-        |> render(:mfa, return_to: return_to, page_title: gettext("Two-step verification"))
+        |> second_step(return_to, method)
 
       # A passkey-only member presents the passkey at its own door (owner
       # ruling #14); a member with no factor enrols first.
@@ -343,7 +354,7 @@ defmodule BarkparkWeb.SessionController do
         )
         |> render(:new, new_assigns(return_to))
 
-      Barkpark.Tenancy.org_requires_mfa_for_user?(user.id) ->
+      two_step_rule? ->
         conn
         |> put_flash(
           :error,
@@ -357,12 +368,20 @@ defmodule BarkparkWeb.SessionController do
     end
   end
 
+  # The browser leaves the link's address, so Reload and Back stay clear of the
+  # used link. `LoginReturn` still holds the path for `mfa_page/2`.
+  defp second_step(conn, _return_to, "magic_link"), do: redirect(conn, to: "/login/mfa")
+  defp second_step(conn, return_to, _method), do: render_mfa(conn, return_to)
+
+  defp render_mfa(conn, return_to),
+    do: render(conn, :mfa, return_to: return_to, page_title: gettext("Two-step verification"))
+
   @doc """
   Magic-link sign-in — request it (`GET|POST /login/magic`). Browser twin of
   `POST /v1/auth/request-magic-link` (AuthController): the SAME anti-enumeration
   contract — whether or not the address has an account, the page shows the same
   confirmation. The emailed link is the same `/auth/magic/<token>` URL the JSON
-  flow already sends (which `magic/2` below makes land in a browser).
+  flow already sends (which `magic_form/2` below makes land in a browser).
   """
   def magic_request_form(conn, _params) do
     render(conn, :magic_request, page_title: gettext("Sign-in link"), sent: false)
@@ -399,19 +418,28 @@ defmodule BarkparkWeb.SessionController do
   def magic_request(conn, _params), do: redirect(conn, to: "/login/magic")
 
   @doc """
-  Magic-link sign-in — complete it (`GET /auth/magic/:token`). Consumes the
-  single-use login token (email possession = a factor), then rides the shared
-  `complete_sign_in/3` decision so a TOTP-armed or org-governed user still meets
-  the second factor. Before this route the emailed link 404'd in a browser (only
-  the JSON `POST /magic-login` existed). Same GET-consume magic-link tradeoff as
-  the ticket flow: single-use + short TTL + `no-store` + `no-referrer`; every
-  failure kind yields ONE generic flash (no oracle).
+  Landing page for the sign-in link (`GET /auth/magic/:token`). Same shape as
+  `confirm_form/2`: one button that POSTs to the same path. Opening the page, any
+  number of times, changes nothing, and it looks the same for every token.
+  """
+  def magic_form(conn, %{"token" => token}) do
+    conn
+    |> no_store()
+    |> render(:magic, page_title: gettext("Sign in"), token: token)
+  end
+
+  @doc """
+  Magic-link sign-in — complete it (`POST /auth/magic/:token`), the only action
+  that uses the link. Consumes the single-use login token (email possession = a
+  factor), then rides the shared `complete_sign_in/4` decision so a TOTP-armed or
+  org-governed user still meets the second factor. Every failure kind yields ONE
+  generic flash (no oracle).
 
   The first sign-in on an unconfirmed account confirms and resets it
-  (`Accounts.consume_login_token/2`). That person lands on a page saying so,
-  with a link to set a new password, instead of straight on `return_to`.
+  (`Accounts.consume_login_token/2`). That person goes to `account_reset/2`,
+  which says so, instead of straight to `return_to`.
   """
-  def magic(conn, %{"token" => token}) when is_binary(token) do
+  def magic_submit(conn, %{"token" => token}) do
     conn = no_store(conn)
 
     case Barkpark.Accounts.consume_login_token(token, &email_link_resets?/1) do
@@ -424,16 +452,39 @@ defmodule BarkparkWeb.SessionController do
         |> complete_sign_in(user, LoginReturn.path(conn), "magic_link")
 
       :error ->
-        conn
-        |> put_flash(
-          :error,
-          gettext("This sign-in link is invalid or has expired — request a fresh one.")
-        )
-        |> redirect(to: "/login/magic")
+        refuse_link(conn)
     end
   end
 
-  def magic(conn, _params), do: redirect(conn, to: "/login/magic")
+  defp refuse_link(conn) do
+    conn
+    |> put_flash(
+      :error,
+      gettext("This sign-in link is invalid or has expired — request a fresh one.")
+    )
+    |> redirect(to: "/login/magic")
+  end
+
+  @doc """
+  What the first sign-in by email link reset, and a link to set a new password
+  (`GET /login/account-reset`). Shown once, right after that sign-in; any other
+  visit goes on to Studio.
+  """
+  def account_reset(conn, _params) do
+    case get_session(conn, @account_reset_key) do
+      return_to when is_binary(return_to) ->
+        conn
+        |> delete_session(@account_reset_key)
+        |> no_store()
+        |> render(:account_reset,
+          page_title: gettext("Your email is confirmed"),
+          return_to: return_to
+        )
+
+      _ ->
+        redirect(conn, to: @default_return_to)
+    end
+  end
 
   defp email_link_resets?(user) do
     not SessionIssuer.auth_method_blocked?(user, "magic_link") and
@@ -571,6 +622,23 @@ defmodule BarkparkWeb.SessionController do
   end
 
   @doc """
+  `GET /login/mfa`: the page of the second step, for a sign-in by email link.
+  Without a sign-in waiting for its code it goes on to Studio or to `/login`.
+  """
+  def mfa_page(conn, _params) do
+    cond do
+      match?({:ok, _user_id}, pending_mfa_user(conn)) ->
+        conn |> no_store() |> render_mfa(LoginReturn.path(conn))
+
+      get_session(conn, "user_session") ->
+        redirect(conn, to: @default_return_to)
+
+      true ->
+        redirect(conn, to: LoginReturn.login_path(conn))
+    end
+  end
+
+  @doc """
   Second step of account sign-in: TOTP code or a recovery code against the
   pending user (5-minute window). Mirrors the API's `login_with_mfa` —
   `verify_totp` consumes the code (one-time per window), `consume_recovery_code`
@@ -578,6 +646,35 @@ defmodule BarkparkWeb.SessionController do
   """
   def mfa(conn, params) do
     return_to = sanitize_return_to(params["return_to"])
+    pending = pending_mfa_user(conn)
+
+    with {:ok, user_id} <- pending,
+         %Barkpark.Accounts.User{} = user <- Barkpark.Accounts.get_user(user_id),
+         true <- mfa_factor_ok?(user, params["code"], params["recovery_code"]) do
+      BarkparkWeb.SessionIssuer.audit_breakglass(user, get_session(conn, "studio_mfa_method"))
+
+      conn
+      |> delete_session("studio_mfa_user")
+      |> delete_session("studio_mfa_at")
+      |> delete_session("studio_mfa_method")
+      |> mint_user_session(user, return_to, mfa_verified: true)
+    else
+      _ ->
+        if match?({:ok, _user_id}, pending) do
+          conn
+          |> put_flash(:error, gettext("That code didn't work — try again."))
+          |> render_mfa(return_to)
+        else
+          conn
+          |> configure_session(renew: true)
+          |> put_flash(:error, gettext("Sign-in expired — start again."))
+          |> redirect(to: "/login")
+        end
+    end
+  end
+
+  # The user whose password or email link was accepted at most five minutes ago.
+  defp pending_mfa_user(conn) do
     user_id = get_session(conn, "studio_mfa_user")
     at = get_session(conn, "studio_mfa_at")
 
@@ -592,32 +689,9 @@ defmodule BarkparkWeb.SessionController do
     # timestamp, where two-sidedness is mandatory; `at` is ours.
     now = System.system_time(:second)
 
-    fresh? =
-      is_integer(at) and at <= now and now - at <= 300
-
-    with true <- is_binary(user_id) and fresh?,
-         %Barkpark.Accounts.User{} = user <- Barkpark.Accounts.get_user(user_id),
-         true <- mfa_factor_ok?(user, params["code"], params["recovery_code"]) do
-      BarkparkWeb.SessionIssuer.audit_breakglass(user, get_session(conn, "studio_mfa_method"))
-
-      conn
-      |> delete_session("studio_mfa_user")
-      |> delete_session("studio_mfa_at")
-      |> delete_session("studio_mfa_method")
-      |> mint_user_session(user, return_to, mfa_verified: true)
-    else
-      _ ->
-        if is_binary(user_id) and fresh? do
-          conn
-          |> put_flash(:error, gettext("That code didn't work — try again."))
-          |> render(:mfa, return_to: return_to, page_title: gettext("Two-step verification"))
-        else
-          conn
-          |> configure_session(renew: true)
-          |> put_flash(:error, gettext("Sign-in expired — start again."))
-          |> redirect(to: "/login")
-        end
-    end
+    if is_binary(user_id) and is_integer(at) and at <= now and now - at <= 300,
+      do: {:ok, user_id},
+      else: :error
   end
 
   defp mfa_factor_ok?(user, code, recovery) do
@@ -632,10 +706,9 @@ defmodule BarkparkWeb.SessionController do
   end
 
   defp land(%{assigns: %{account_reset: true}} = conn, return_to) do
-    render(conn, :account_reset,
-      page_title: gettext("Your email is confirmed"),
-      return_to: return_to
-    )
+    conn
+    |> put_session(@account_reset_key, return_to)
+    |> redirect(to: "/login/account-reset")
   end
 
   defp land(conn, return_to) do

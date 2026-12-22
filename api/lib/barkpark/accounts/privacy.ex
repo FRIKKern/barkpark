@@ -627,9 +627,9 @@ defmodule Barkpark.Accounts.Privacy do
   # half-erased subject with a live token is the defect this exists to close.
   @doc """
   Hand an UNCONFIRMED account to the person who just proved they own its email
-  (a provider-verified social login, an org SSO login for a verified domain, or
-  the first sign-in by email link), stripping every credential the PRIOR holder
-  could have set (task-0abbf88fd420360d).
+  (a provider-verified social login, or an org SSO login for a verified
+  domain), stripping every credential the PRIOR holder could have set
+  (task-0abbf88fd420360d).
 
   Registration does not require confirming the email before password login,
   so anyone can register `victim@example.com`, set a password, and add a
