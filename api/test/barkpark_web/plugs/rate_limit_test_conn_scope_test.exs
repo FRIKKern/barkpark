@@ -31,7 +31,9 @@ defmodule BarkparkWeb.Plugs.RateLimitTestConnScopeTest do
   over a synthetic module that does the wrong thing and asserts it is caught by
   name.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @router_source Path.expand("../../../lib/barkpark_web/router.ex", __DIR__)
   @test_root Path.expand("../..", __DIR__)
