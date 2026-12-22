@@ -45,8 +45,9 @@ defmodule BarkparkWeb.Studio.BigRichTextUntouchedAutosaveCostTest do
     spent
   end
 
-  # The bounds: another field changed, the custom block taken out.
-  for {place, untouched, removed} <- [{:body, 140, 200}, {:object, 155, 200}] do
+  # The bounds: another field changed, the custom block taken out. One more
+  # parse of the text is about 11M: more than the first has over main's.
+  for {place, untouched, removed} <- [{:body, 140, 205}, {:object, 162, 205}] do
     @place place
     @untouched untouched
     @removed removed

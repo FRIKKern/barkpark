@@ -17,11 +17,12 @@ const cookies = Object.entries(JSON.parse(await next())).map(([key, value]) => (
 
 const { pw } = resolvePlaywright();
 const browser = await pw.chromium.launch();
+let page;
 try {
   const context = await browser.newContext({ viewport: { width: 1400, height: 1400 } });
   context.setDefaultTimeout(10_000);
   await context.addCookies(cookies);
-  const page = await context.newPage();
+  page = await context.newPage();
   await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
   await page.locator('[data-phx-main].phx-connected').waitFor();
 
@@ -37,9 +38,9 @@ try {
         [...el.children].map((n) => n.getAttribute('data-pt-block') || n.textContent.trim()).join('|'));
     const drawn = [await shown(), await box.evaluate((el) => el.outerHTML)];
 
-    // The block selected, as a drag over it leaves it. Between two paragraphs
-    // Chrome joins them as it deletes the block, so the text changes too.
-    await text.locator('p').first().click();
+    // The block selected, as a drag over it leaves it. Chrome joins the two
+    // paragraphs around it as it deletes the block, so the text changes too.
+    await text.focus();
     await box.evaluate((el) => {
       const at = [...el.parentNode.children].indexOf(el);
       window.getSelection().setBaseAndExtent(el.parentNode, at, el.parentNode, at + 1);
@@ -55,6 +56,14 @@ try {
     process.stdout.write(`undone ${name}\n`);
     assert.equal(await next(), 'next');
   }
+} catch (error) {
+  const editors = page && (await page.evaluate(() =>
+    [...document.querySelectorAll('bp-rich-text-editor')].map((e) => {
+      const body = e.querySelector('.bp-rte-body');
+      return `${e.dataset.bridgeTarget}: ${body ? body.innerHTML : 'no text'}`;
+    }).join('\n')));
+  process.stdout.write(`The editors on the page:\n${editors}\n`);
+  throw error;
 } finally {
   await browser.close();
 }

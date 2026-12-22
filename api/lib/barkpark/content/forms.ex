@@ -1147,7 +1147,7 @@ defmodule Barkpark.Content.Forms do
 
   @doc """
   `coerced` (from `coerce_params/2`) with every richText value put back to the
-  HTML the editor posted in `raw`, at the top level and inside objects and
+  HTML the editor posted in `raw` (or to the blocks `raw` holds there), at the top level and inside objects and
   list rows (task-eba86f7ba252cb20).
 
   `coerce_params/2` turns that HTML into Portable Text without the stored
@@ -1183,27 +1183,28 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp posted_html(%{"type" => "arrayOf"} = field, coerced, raw) when is_list(coerced) do
-    case indexed_map_to_list(raw) do
-      rows when is_list(rows) and length(rows) == length(coerced) ->
+    rows = indexed_map_to_list(raw)
+
+    if is_list(rows) and row_keys(rows) == row_keys(coerced),
+      do:
         coerced
         |> Enum.zip(rows)
-        |> Enum.map(fn {c, r} -> posted_html(array_row_field(field, c), c, r) end)
-
-      _ ->
-        coerced
-    end
+        |> Enum.map(fn {c, r} -> posted_html(array_row_field(field, c), c, r) end),
+      else: coerced
   end
 
   defp posted_html(_field, coerced, _raw), do: coerced
 
+  # The same rows in the same order: stored ones can have moved.
+  defp row_keys(rows), do: Enum.map(rows, &if(is_map(&1), do: Map.get(&1, "_key")))
+
   @doc """
   `coerced` (from `coerce_params/2`) with every rich text as a save of
-  `posted` (from `with_posted_rich_text/3`) over `content` stores it, for the
-  form buffer (a legacy `body` stays HTML there). Read against no stored
-  blocks, a custom block was not in it, and an editor drawn again from the
-  buffer (a paste into another field, a tab, a moved row) showed the text
-  without the block, so its next typed post took the block out
-  (task-b053fb1c828b5f2c).
+  `posted` (from `with_posted_rich_text/3`) over `content` would store it, for
+  the form buffer after a refused save (a legacy `body` stays HTML there).
+  Read against no stored blocks, a custom block was not in it, and an editor
+  drawn again from the buffer showed the text without the block, so its next
+  typed post took the block out (task-b053fb1c828b5f2c).
   """
   @spec with_stored_blocks(map(), map(), map(), map() | nil) :: map()
   def with_stored_blocks(coerced, posted, content, %{fields: _} = schema) do

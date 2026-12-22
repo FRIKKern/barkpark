@@ -17,37 +17,35 @@ defmodule BarkparkWeb.Studio.RichTextUndoBrowserTest do
     @moduletag skip: "Set BP_STUDIO_BROWSER_TEST=1 and install Playwright to run the browser test"
   end
 
-  # The object's block is last. The plain field's is between two paragraphs,
-  # which Chrome joins as it deletes the block and splits again on undo.
-  @layouts [object: [:one, :two, :p1], plain: [:one, :p1, :two]]
+  # A text in an object, whose post goes with the page's numbers, and one at
+  # the top level.
+  @fields [:object, :plain]
 
   @tag :studio_browser
   test "delete with a key, autosave, undo with a key: the same block is back", c do
-    blocks = %{one: block("k1", "one"), two: block("k2", "two"), p1: pic("p1")}
-    values = for {place, layout} <- @layouts, do: {place, Enum.map(layout, &blocks[&1])}
-    put_content(c, [])
-
-    b_saves(c, fn content ->
-      Enum.reduce(values, content, fn {place, value}, acc -> put_at(acc, path(place), value) end)
-    end)
+    value = [block("k1", "one"), pic("p1"), block("k2", "two")]
+    put_content(c, value)
 
     server = start_supervised!({Bandit, plug: @endpoint, ip: {127, 0, 0, 1}, port: 0})
     assert {:ok, {_, port}} = ThousandIsland.listener_info(server)
     script = Path.expand("../../../support/rich_text_undo_browser.mjs", __DIR__)
-    names = Enum.map(@layouts, fn {place, _} -> name(place) end)
 
     browser =
       Port.open({:spawn_executable, System.find_executable("node")}, [
         :binary,
         :exit_status,
         :stderr_to_stdout,
-        args: [script, "http://localhost:#{port}", page_url(c, :desk) | names]
+        args: [
+          script,
+          "http://localhost:#{port}",
+          page_url(c, :desk) | Enum.map(@fields, &name/1)
+        ]
       ])
 
     try do
       assert Port.command(browser, Jason.encode!(cookies()) <> "\n")
 
-      for {place, value} <- values do
+      for place <- @fields do
         said(browser, "deleted #{name(place)}")
         assert stores(c, place, &(pic("p1") not in &1)), inspect(value(c, place))
 

@@ -631,10 +631,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       autosave_changes_something?(doc, schema, params) or
         (TakenOut.marked?(posted) and Forms.edited_keys(doc, type, schema, posted) != [])
 
-    # The buffer takes each rich text with its custom blocks.
-    content = (is_map(doc) && Map.get(doc, :content)) || %{}
-    params = Forms.with_stored_blocks(params, posted, content, schema)
-
     # task-512fec7116c519e5 crit 0 — THE PHANTOM'S FLIGHT RECORDER.
     #
     # Two `drafts.frontpage` rows appeared on the Gyldendal twin in September
@@ -668,6 +664,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
            ) do
         {:ok, saved_doc, errs} ->
           ensure_sanity_image_assets(socket, schema, saved_doc)
+          params = with_stored_text(params, saved_doc, schema)
 
           # The persisted title, not the posted one: a titleless type's column
           # is derived on write (Gyldendal parity E1.8), and the desk row must
@@ -727,9 +724,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       # the one `Fields.do_save/2` reads to clear the dirty flag on an explicit
       # save of an untouched form. A socket with no doc/type still falls through
       # untouched, exactly as before.
-      if doc && type, do: PostedEdits.unchanged(socket, params), else: socket
+      if doc && type,
+        do: PostedEdits.unchanged(socket, with_stored_text(params, doc, schema)),
+        else: socket
     end
   end
+
+  # The post for the form buffer, each rich text as the store holds it now.
+  # Read from the HTML alone it had no custom blocks, and an editor drawn
+  # again from the buffer showed the text without them (`TakenOut`).
+  defp with_stored_text(params, doc, schema),
+    do: Forms.with_posted_rich_text(params, Map.get(doc, :content) || %{}, schema)
 
   # ── task-512fec7116c519e5 crit 1 — AN AUTOSAVE THAT CHANGES NOTHING ────────
   #
