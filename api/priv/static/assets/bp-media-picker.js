@@ -650,6 +650,8 @@ class BpMediaPicker extends HTMLElement {
       this._meta.lqip = parsed.lqip;
       this._meta.hotspot = parsed.hotspot || null;
       this._meta.crop = parsed.crop || null;
+      // What was typed for the value before belongs to that one.
+      this._meta.parts = {};
       this._takeStored(parsed, this._value);
     }
     this._renderPreview();

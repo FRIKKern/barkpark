@@ -54,7 +54,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   alias BarkparkWeb.Components.Fields.ArrayField
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Plugins.Adapter
-  alias BarkparkWeb.Studio.StudioLive.{Path, PostIdentity, Shared}
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
+  alias BarkparkWeb.Studio.StudioLive.{Path, PostedReferences, PostIdentity, Shared}
 
   # The input-name prefix of the dialog's fields: `doc[__object].quote`,
   # `doc[__object].author.label`. A `doc[...]` envelope followed by dotted
@@ -497,8 +498,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
     end
   end
 
+  # The newest stored version this tab has seen, which its editor shows: a
+  # block another editor added is in it, and not yet in this tab's own row.
   defp stored_body_raw(socket, field) do
-    case socket.assigns[:editor_doc] do
+    case Lifecycle.base_doc(socket) do
       %{content: %{} = content} -> Map.get(content, field)
       _ -> nil
     end
@@ -678,7 +681,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   end
 
   defp fold(params, dialog) do
+    object = Map.merge(dialog.member_raw, %{"name" => @root, "type" => "composite"})
+
     params
+    |> PostedReferences.whole(%{@root => dialog.value}, [object])
     |> Path.unmangle_params()
     |> Enum.filter(fn {k, _v} -> is_binary(k) and String.starts_with?(k, @prefix) end)
     |> Enum.reduce(dialog.value, fn {k, v}, acc ->

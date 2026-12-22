@@ -9,7 +9,9 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
   When another image is chosen, what describes the old picture goes (`@picture`)
   and everything else stays: the caption, the credit, the alt text, the type,
   a key no one declared. Remove takes the image and all that is on it; a row
-  keeps its `_key`, so it is still that row.
+  keeps its `_key`, so it is still that row. When another document is chosen,
+  the reference keeps its own keys, and is weak only where the schema says so
+  (`picked_reference_kept_test.exs` tries every place and press).
 
   References are tried with `:canonical_shape_writes` on and off (off is what
   a server has unless it is told otherwise).
@@ -68,7 +70,19 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
       ])
 
     send_line(browser, %{origin: "http://localhost:#{port}", cookies: cookies(raw)})
-    {:ok, Map.merge(names, %{browser: browser, n: n, old: old, new: new})}
+    # What the editor uploads: a picture the library does not have.
+    bytes = png(330, 220)
+    sha1 = :sha |> :crypto.hash(bytes) |> Base.encode16(case: :lower)
+
+    {:ok,
+     Map.merge(names, %{
+       browser: browser,
+       n: n,
+       scope: scope,
+       old: old,
+       new: %{id: new.id, sha1: new.sha1, width: 300, height: 200},
+       own: %{bytes: bytes, sha1: sha1, width: 330, height: 220}
+     })}
   end
 
   for view <- [:desk, :classic] do
@@ -84,6 +98,13 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
         canonical_writes(unquote(on?))
         try_edits(c, unquote(view), fields(c), reference_edits(c, unquote(view)))
       end
+    end
+
+    # In round 1 (22 Dec) a word typed after a search in a row was not stored.
+    @tag :studio_browser
+    test "typed in a row, then at once in another field: both are stored, #{view}", c do
+      canonical_writes(false)
+      try_edits(c, unquote(view), fields(c), at_once_edits())
     end
 
     @tag :studio_browser
@@ -116,7 +137,7 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
             {"doc[box].pic_ref", ["box", "pic_ref"]},
             {"doc[rows][1].pic", ["rows", 1, "pic"]}
           ],
-          do: [alt(name, path), focal(name, path), choose(c, name, path)]
+          do: [alt(name, path), focal(name, path), another(c, view, name, path)]
 
     # The desk draws a list of images without its pickers.
     list =
@@ -156,6 +177,21 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
 
     moved = press("doc[rows]", "move_up", 1, fn [a, b] -> [b, a] end)
     List.flatten([there, changed, again, if(view == :classic, do: moved, else: []), probe()])
+  end
+
+  defp at_once_edits do
+    word = %{do: "atOnce", row: "doc[rows][1].name", word: "in the row"}
+    look = %{do: "atOnce", row: "doc[rows][1].ref", look: "Tar"}
+    next = &Map.merge(&1, %{name: "doc[probe]", text: &2})
+
+    [
+      edit("a word in a row, then another field", next.(word, "first"), fn was, _now ->
+        was |> put_in(["rows", Access.at(1), "name"], "in the row") |> Map.put("probe", "first")
+      end),
+      edit("a search in a row, then another field", next.(look, "second"), fn was, _now ->
+        Map.put(was, "probe", "second")
+      end)
+    ]
   end
 
   defp block_edits(c) do
@@ -224,43 +260,66 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
     end)
   end
 
-  # Another picture: its own keys are the new one's, the rest is as it was.
-  # An image with no alt text takes the picture's name from the library.
+  # In the desk a row's fields are in a dialog, and the library opens under it
+  # where nothing can be pressed. There the picture is uploaded.
+  defp another(c, :desk, name, ["rows" | _] = path), do: upload(c, name, path)
+  defp another(c, _view, name, path), do: choose(c, name, path)
+
   defp choose(c, name, path, again \\ nil) do
     act = %{do: "choose", name: name, id: c.new.id}
+    edit("#{name}: another image #{again}", act, &chosen(c, c.new, path, &1, &2))
+  end
 
-    edit("#{name}: another image #{again}", act, fn was, now ->
-      before = get_in(was, access(path)) || %{}
-      after_ = get_in(now, access(path)) || %{}
-      kept = Map.drop(before, @picture)
-      seeded = if Map.has_key?(before, "alt"), do: %{}, else: Map.take(after_, ["alt"])
+  defp upload(c, name, path) do
+    bytes = Base.encode64(c.own.bytes)
+    act = %{do: "upload", name: name, file: "own-#{c.n}.png", bytes: bytes}
+    edit("#{name}: an uploaded image", act, &chosen(c, c.own, path, &1, &2))
+  end
 
-      picture =
-        if List.last(path) == "pic_ref" or before["asset"],
-          do: %{"_type" => "image", "asset" => asset(c.new, "300x200")},
-          else: picture(after_, before, c.new, hd(path) == "text")
+  # Another picture: its own keys are the new one's, the rest is as it was.
+  # An image with no alt text takes the picture's name from the library.
+  defp chosen(c, new, path, was, now) do
+    before = get_in(was, access(path)) || %{}
+    after_ = get_in(now, access(path)) || %{}
+    kept = Map.drop(before, @picture)
+    seeded = if Map.has_key?(before, "alt"), do: %{}, else: Map.take(after_, ["alt"])
 
-      put_in(was, access(path), picture |> Map.merge(seeded) |> Map.merge(kept))
-    end)
+    picture =
+      if List.last(path) == "pic_ref" or before["asset"],
+        do: %{"_type" => "image", "asset" => asset(new)},
+        else: picture(c, after_, before, new, hd(path) == "text")
+
+    put_in(was, access(path), picture |> Map.merge(seeded) |> Map.merge(kept))
   end
 
   # What is stored about the new picture. A value the old one had too is not
   # about the new one. The save fills in the size, but not in a text's block.
-  defp picture(%{"assetId" => id} = image, before, %{id: id}, in_text?) do
-    about =
-      image
-      |> Map.take(~w(url assetId width height lqip))
-      |> Map.reject(fn {key, value} -> before[key] == value end)
+  defp picture(c, image, before, new, in_text?) do
+    size = %{"width" => new.width, "height" => new.height}
 
-    size = %{"width" => 300, "height" => 200}
-    if in_text?, do: about, else: Map.merge(about, size)
+    if stored_sha1(c, image["assetId"]) == new.sha1 do
+      about =
+        image
+        |> Map.take(~w(url assetId width height lqip))
+        |> Map.reject(fn {key, value} -> before[key] == value end)
+
+      if in_text?, do: about, else: Map.merge(about, size)
+    else
+      Map.merge(size, %{"assetId" => "the new picture's", "url" => "its address"})
+    end
   end
 
-  defp picture(_image, _before, new, _in_text?),
-    do: %{"assetId" => new.id, "width" => 300, "height" => 200, "url" => "its address"}
+  defp stored_sha1(c, id) when is_binary(id) do
+    case Barkpark.Media.get_file(id, c.scope) do
+      {:ok, file} -> file.sha1
+      _ -> nil
+    end
+  end
 
-  defp asset(file, size),
-    do: %{"_type" => "reference", "_ref" => "image-#{file.sha1}-#{size}-png"}
+  defp stored_sha1(_c, _id), do: nil
+
+  defp asset(%{sha1: sha1, width: w, height: h}),
+    do: %{"_type" => "reference", "_ref" => "image-#{sha1}-#{w}x#{h}-png"}
 
   # A field has no image then; a row of a list is still there.
   defp remove(name, path) do
@@ -276,7 +335,13 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
 
   defp pick(c, name, path) do
     act = %{do: "reference", name: name, text: title(c.n, 2)}
-    edit("#{name}: another document", act, &put(&1, path ++ ["_ref"], &2, target(c.n, 2)))
+
+    # The fields here are strong: the new reference is not weak.
+    edit("#{name}: another document", act, fn was, _now ->
+      update_in(was, access(path), fn ref ->
+        ref |> Map.put("_ref", target(c.n, 2)) |> Map.delete("_weak")
+      end)
+    end)
   end
 
   defp press(name, action, index, change) do
@@ -347,7 +412,8 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
               ]
             }
           }),
-          field.("pics", %{"type" => "arrayOf", "of" => image}),
+          # A list offers the alt text where the image itself says `alt`.
+          field.("pics", %{"type" => "arrayOf", "of" => Map.put(image, "alt", true)}),
           field.("refs", refs),
           field.("text", %{
             "type" => "richText",
@@ -427,7 +493,7 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
   defp pic_ref(c) do
     %{
       "_type" => "image",
-      "asset" => asset(c.old, "640x400"),
+      "asset" => asset(%{sha1: c.old.sha1, width: 640, height: 400}),
       "alt" => "An alt",
       "caption" => "A caption",
       "credit" => "A credit",
@@ -500,8 +566,12 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
     now = settled(c, id, want, if(failed == [], do: 60, else: 10))
 
     case differences(want.(now), now) do
-      [] -> {failed, now}
-      lines -> {lines ++ failed ++ [say(c.browser, %{do: "words"})], now}
+      [] ->
+        {failed, now}
+
+      lines ->
+        act = Enum.find(edit.acts, %{}, & &1[:name])
+        {lines ++ failed ++ [say(c.browser, %{do: "words", name: act[:name]})], now}
     end
   end
 

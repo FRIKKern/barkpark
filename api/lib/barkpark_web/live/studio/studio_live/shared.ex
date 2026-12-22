@@ -578,6 +578,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     doc = Lifecycle.post_base(socket, origin)
     schema = socket.assigns[:editor_schema]
     type = socket.assigns[:editor_type]
+    params = if origin == :page, do: params, else: PostedEdits.built(params, socket)
 
     # Storage shape BEFORE the write and before the buffer merge below: the
     # browser posts `doc[featuredPublications][0]` rows as an index-keyed map
@@ -608,12 +609,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     params = Map.drop(params, untouched)
     raw_params = Map.drop(raw_params, untouched)
 
-    # A picker posts an id: what else is stored on the reference stays
-    # (`Forms.PickedOver`). After the untouched fields are found, which are
-    # read as posted.
-    params = over_stored(params, raw_params, {socket, doc, schema})
-    posted = posted |> Map.drop(untouched) |> over_stored(raw_params, {socket, doc, schema})
-
     changed? = autosave_changes_something?(doc, schema, params)
 
     # task-512fec7116c519e5 crit 0 — THE PHANTOM'S FLIGHT RECORDER.
@@ -643,7 +638,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              doc,
              type,
              schema,
-             posted,
+             Map.drop(posted, untouched),
              socket.assigns.dataset,
              RemoteValues.write_opts(socket) ++ hook_opts(socket) ++ NewDoc.write_opts(socket)
            ) do
@@ -707,16 +702,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       # the one `Fields.do_save/2` reads to clear the dirty flag on an explicit
       # save of an untouched form. A socket with no doc/type still falls through
       # untouched, exactly as before.
-      if doc && type, do: PostedEdits.unchanged(socket, params), else: socket
+      if doc && type, do: PostedEdits.unchanged(socket, params, raw_params), else: socket
     end
-  end
-
-  # A field written whole (a pasted object, an undo) holds what it says.
-  defp over_stored(params, raw, {socket, doc, schema}) do
-    bases = socket.assigns[:editor_field_bases] || %{}
-    stored = (is_map(doc) && Map.get(doc, :content)) || %{}
-    fields = schema && Enum.reject(schema.fields || [], &(bases[&1["name"]] == :whole))
-    Forms.PickedOver.keep(params, raw, stored, fields)
   end
 
   # ── task-512fec7116c519e5 crit 1 — AN AUTOSAVE THAT CHANGES NOTHING ────────

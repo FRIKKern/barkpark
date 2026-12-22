@@ -21,7 +21,7 @@ defmodule Barkpark.Content.Forms do
 
   alias Barkpark.Content
   alias Barkpark.Content.Forms.ObjectRebase
-  alias Barkpark.Content.Forms.PickedOver
+  alias Barkpark.Content.Forms.PickedReference
   alias Barkpark.Content.Forms.Unset
   alias Barkpark.Content.PortableText.ParseMemo
 
@@ -218,16 +218,15 @@ defmodule Barkpark.Content.Forms do
       # seeded post rewrote `author: {"_ref": "seed-author-3"}` to
       # `"seed-author-3"` and every `post.author?._ref` reader dropped the post.
       # An untouched `{_ref}` reference keeps its stored value byte-identical;
-      # an EDITED one keeps its object (`_ref` replaced, sibling keys kept).
+      # an EDITED one keeps its object, pointed at the new document
+      # (`PickedReference`).
       # A bare-id stored value is rewritten as `{_ref}` on this save (owner
       # ruling #42: `coerce_field_value/2` + `restore_untouched/3`); a cleared
       # ("") post is left exactly as before.
-      %{"type" => "reference", "name" => key}, acc when is_binary(key) ->
+      %{"type" => "reference", "name" => key} = field, acc when is_binary(key) ->
         case {Map.fetch(acc, key), Map.get(base_content, key)} do
-          {{:ok, posted}, %{"_ref" => ref} = stored} when is_binary(posted) and posted != "" ->
-            if posted == ref,
-              do: Map.put(acc, key, stored),
-              else: Map.put(acc, key, Map.put(stored, "_ref", posted))
+          {{:ok, posted}, %{"_ref" => _} = stored} when is_binary(posted) and posted != "" ->
+            Map.put(acc, key, PickedReference.put(field, stored, posted))
 
           _ ->
             acc
@@ -1019,7 +1018,6 @@ defmodule Barkpark.Content.Forms do
   @spec object_from_form(map(), map(), map() | nil) :: map()
   def object_from_form(%{} = member, %{} = posted, stored) do
     stored = if is_map(stored), do: stored, else: %{}
-    posted = PickedOver.keep(posted, posted, stored, member["fields"])
 
     case restore_untouched(Map.put(member, "type", "composite"), posted, stored) do
       %{} = value -> value
@@ -1055,8 +1053,7 @@ defmodule Barkpark.Content.Forms do
   # `%{"0" => a, "2" => c, "1" => b}` → `[a, b, c]`. Only a map whose EVERY key
   # is a non-negative integer string qualifies; anything else is returned
   # untouched so a genuinely map-shaped value is never guessed into a list.
-  @doc false
-  def indexed_map_to_list(%{} = map) do
+  defp indexed_map_to_list(%{} = map) do
     map = drop_unused(map)
     keys = Map.keys(map)
 
@@ -1069,7 +1066,7 @@ defmodule Barkpark.Content.Forms do
     end
   end
 
-  def indexed_map_to_list(other), do: other
+  defp indexed_map_to_list(other), do: other
 
   defp index_key?(k) when is_binary(k), do: k != "" and String.match?(k, ~r/^\d+$/)
   defp index_key?(_), do: false
@@ -1117,6 +1114,62 @@ defmodule Barkpark.Content.Forms do
   end
 
   def coerce_params(params, _schema), do: params
+
+  @doc """
+  `coerced` (from `coerce_params/2`, of `raw`) with each top-level rich text
+  read against the blocks in `seen`, the content the person last saw, as a
+  save reads it (task-80969198796a51dd).
+
+  `coerce_params/2` reads the HTML alone. It only names a custom block, an
+  inline object or a mark, so those were not in the result, and the form that
+  took it drew an editor without them: the next post stored the text so.
+  A legacy `body` stays HTML, as the form holds it.
+  """
+  @spec with_seen_blocks(map(), map(), map(), map() | nil) :: map()
+  def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema)
+      when is_map(coerced) and is_map(raw) and is_map(seen) do
+    Enum.reduce(CanonicalShapes.for_type(schema, nil).fields || [], coerced, fn
+      %{"type" => "richText", "name" => name} = field, acc when is_map_key(acc, name) ->
+        {html, stored} = {raw[name], seen[name]}
+
+        if is_binary(html) and portable_text_field?(field, stored) do
+          blocks = PortableText.from_html(html, stored, field: field)
+          text = if is_list(acc[name]), do: blocks, else: PortableText.to_html(blocks)
+          Map.put(acc, name, text)
+        else
+          acc
+        end
+
+      _field, acc ->
+        acc
+    end)
+  end
+
+  def with_seen_blocks(coerced, _raw, _seen, _schema), do: coerced
+
+  @doc """
+  The top-level rich texts of `form`, a form buffer, as blocks: `name =>
+  blocks`, each read against its value in `seen`. A text as `seen` draws it is
+  that value.
+  """
+  @spec seen_rich_texts(map(), map(), map() | nil) :: %{String.t() => [map()]}
+  def seen_rich_texts(form, seen, %{fields: _} = schema) when is_map(form) and is_map(seen) do
+    for %{"type" => "richText", "name" => name} = field <-
+          CanonicalShapes.for_type(schema, nil).fields || [],
+        stored = seen[name],
+        portable_text_field?(field, stored),
+        value = form[name],
+        is_list(value) or is_binary(value),
+        into: %{} do
+      cond do
+        is_list(value) -> {name, value}
+        value == PortableText.to_html(stored) -> {name, stored}
+        true -> {name, PortableText.from_html(value, stored, field: field)}
+      end
+    end
+  end
+
+  def seen_rich_texts(_form, _seen, _schema), do: %{}
 
   @doc """
   `coerced` (from `coerce_params/2`) with every richText value put back to the

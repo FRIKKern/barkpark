@@ -40,6 +40,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayRefRow do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias BarkparkWeb.Components.Fields.{ArrayItemDialog, ArrayItemMenu}
+  alias BarkparkWeb.Studio.StudioLive.PostedReferences
 
   attr :stem, :string, required: true, doc: ~s(the item's path, `categories[_key=="c1"]`)
   attr :idx, :integer, required: true
@@ -49,6 +50,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayRefRow do
   attr :path, :string, required: true, doc: "the array's input path, `doc[categories]`"
   attr :input_name, :string, required: true, doc: "the row's input, `doc[categories][0]`"
   attr :value, :string, required: true, doc: "the stored id, \"\" for an empty row"
+  attr :mark, :string, default: nil, doc: "which row the input is for (`PostedReferences`)"
 
   attr :target, :map,
     default: nil,
@@ -76,6 +78,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayRefRow do
       assigns
       |> Map.put_new(:__changed__, nil)
       |> Map.put_new(:read_doc, false)
+      |> Map.put_new(:mark, nil)
       |> Map.put(:state, state(assigns.value, assigns[:target]))
 
     ~H"""
@@ -101,6 +104,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayRefRow do
         {@search}
       </div>
       <div :if={@state != "empty"} class="dk-ref-value" id={@stem} tabindex="-1">
+        <input :if={@mark} type="hidden" name={PostedReferences.mark_name()} value={@mark} />
         <input type="hidden" name={@input_name} value={@value} />
         <.target_link
           :if={@state in ["found", "hidden"] and @link}
