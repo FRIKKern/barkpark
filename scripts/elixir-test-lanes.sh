@@ -25,6 +25,10 @@
 # each file once, or nothing runs (exit 2). Any red part makes the step red. A
 # lane that cannot be set up is red; it never falls back to a smaller run.
 #
+# elixir-nightly.yml does not use this. Its `--slowest 100` runs one test at a
+# time so the times it prints are clean, and one run without lanes is what tells
+# a test the lanes disturb from a test that is flaky anyway.
+#
 # usage (cwd: api/):
 #   elixir-test-lanes.sh --files LIST --lanes N --out DIR -- mix test
 #   elixir-test-lanes.sh --plan  --files LIST --lanes N     print <part>\t<file>

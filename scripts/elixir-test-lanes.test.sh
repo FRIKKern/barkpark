@@ -13,20 +13,23 @@ SCRIPT="$HERE/elixir-test-lanes.sh"
 harness_tmpdir elixir-test-lanes || exit 1
 export RUNNER_TEMP="$TMP/rt"
 unset BARKPARK_TEST_TIMINGS
-mkdir -p "$TMP/ws/api/test" "$RUNNER_TEMP"
+mkdir -p "$TMP/ws/api/test" "$TMP/ws/api/priv/plugins/p/test" "$RUNNER_TEMP"
 cd "$TMP/ws/api" || exit 1
 
 for i in $(seq 1 60); do echo "# plain" >"test/f${i}_test.exs"; done
 echo '{us, _} = :timer.tc(fn -> :ok end)' >test/f7_test.exs
 echo 'started = System.monotonic_time(:millisecond)' >test/f8_test.exs
-ls test/*_test.exs | LC_ALL=C sort >"$TMP/list"
+# A plugin's own tests (scripts/elixir-test-files.sh lists them) are files like any other.
+echo "# plain" >priv/plugins/p/test/plain_test.exs
+echo ':timer.tc(fn -> :ok end)' >priv/plugins/p/test/tick_test.exs
+ls test/*_test.exs priv/plugins/p/test/*_test.exs | LC_ALL=C sort >"$TMP/list"
 
 # The stub `mix test`: one line per file it was given, plus what the lane sees.
 cat >"$TMP/stub.sh" <<'EOF'
 me="${BARKPARK_TEST_TIMINGS##*.}"
 echo "stub $me port=${PGPORT:-none} uid=$(id -u) odd=[$ODD] args=$*"
 echo "start $me $(date +%s)" >>"$SEEN/when"
-for a in "$@"; do case "$a" in test/*) echo "$a" >>"$SEEN/$me"; printf '%s\t1.0\t1.0\n' "$a" >>"$BARKPARK_TEST_TIMINGS" ;; esac; done
+for a in "$@"; do case "$a" in *_test.exs) echo "$a" >>"$SEEN/$me"; printf '%s\t1.0\t1.0\n' "$a" >>"$BARKPARK_TEST_TIMINGS" ;; esac; done
 echo "$me" >"planted-$me"; echo "$me" >"/tmp/lanes-probe-$me"
 sleep "${NAP:-0}"
 ls planted-* >"$SEEN/tree-$me"; ls /tmp/lanes-probe-* >"$SEEN/tmp-$me"
@@ -45,8 +48,9 @@ for n in 2 3; do
 done
 
 section "2. files that read a clock are in no lane"
-if [ "$(awk '$1 == "clock" { print $2 }' "$TMP/plan" | tr '\n' ' ')" = "test/f7_test.exs test/f8_test.exs " ]; then ok "exactly the two clock files"
+if [ "$(awk '$1 == "clock" { print $2 }' "$TMP/plan" | tr '\n' ' ')" = "priv/plugins/p/test/tick_test.exs test/f7_test.exs test/f8_test.exs " ]; then ok "exactly the three clock files, the plugin's too"
 else bad "clock part: $(awk '$1 == "clock"' "$TMP/plan")"; fi
+if grep -q '^lane[0-9]	priv/plugins/p/test/plain_test.exs$' "$TMP/plan"; then ok "a plugin's test gets a lane"; else bad "the plugin's test is in no lane"; fi
 
 section "3. one lane is the old command"
 one() { # one LIST LANES -> output in $TMP/one
@@ -147,7 +151,7 @@ EOF
 seen7="$TMP/seen7"
 begin() { # begin LONG — the parts named in LONG hang; sets $job
   rm -rf "$seen7" "$TMP/rt7"; mkdir -p "$seen7" "$TMP/rt7"
-  SEEN="$seen7" LONG="$1" RUNNER_TEMP="$TMP/rt7" TMPDIR="$TMP" TEMP="$TMP" WATCHDOG_MEMINFO="$TMP/meminfo" \
+  SEEN="$seen7" LONG="$1" RUNNER_TEMP="$TMP/rt7" TMPDIR="$TMP" TEMP="$TMP" WATCHDOG_MEMINFO="${MEMINFO:-$TMP/meminfo}" \
     BARKPARK_TEST_TIMINGS="$TMP/t7/p1.tsv" LANES_WORKSPACE="$TMP/ws" \
     bash "$SCRIPT" --files "$TMP/list" --lanes 2 --out "$TMP/o7" -- bash "$TMP/nap.sh" >"$TMP/out7" 2>&1 &
   job=$!
@@ -179,8 +183,10 @@ begin "clock"; until_file "$seen7/up-clock"
 cancelled "the clock files are stopped too" clock
 
 section "8. what a lane gets, and what the log keeps"
-begin ""; wait "$job"; rc=$?
-if [ "$rc" -eq 0 ] && grep -q "test step: ? MB" "$TMP/out7"; then ok "parts too short to sample memory stay green"; else bad "no memory sample: rc=$rc $(tail -2 "$TMP/out7")"; fi
+# No sample at all, made certain by a file that is not there. How long a part must
+# run to be sampled is a race: a 0 s part was sampled on Linux and not on a Mac.
+export MEMINFO="$TMP/no-such-file"; begin ""; wait "$job"; rc=$?; unset MEMINFO
+if [ "$rc" -eq 0 ] && grep -q "test step: ? MB" "$TMP/out7"; then ok "no memory sample is not a red"; else bad "no memory sample: rc=$rc $(tail -2 "$TMP/out7")"; fi
 export NAP=3; begin ""; wait "$job"; rc=$?; unset NAP
 if [ "$rc" -eq 0 ] && [ "$(cat "$seen7"/tmpdir-*)" = $'/tmp \n/tmp ' ]; then ok "TMPDIR is /tmp in every lane, whatever the caller had"
 else bad "rc=$rc tmpdir: $(cat "$seen7"/tmpdir-*)"; fi
@@ -189,8 +195,9 @@ else bad "memory line: $(grep -i lowest "$TMP/out7")"; fi
 
 section "9. few files left beside the clock files"
 for i in $(seq 1 60); do [ "$i" -eq 5 ] || echo 'System.monotonic_time()' >"test/f${i}_test.exs"; done
+cp test/f1_test.exs priv/plugins/p/test/plain_test.exs
 bash "$SCRIPT" --plan --files "$TMP/list" --lanes 2 >"$TMP/plan9" 2>&1; rc=$?
-if [ "$rc" -eq 0 ] && [ "$(cut -f1 "$TMP/plan9" | sort -u)" = lane1 ] && [ "$(cut -f2 "$TMP/plan9" | LC_ALL=C sort)" = "$(cat "$TMP/list")" ]; then ok "59 clock files and 1 other: one lane with all 60"
+if [ "$rc" -eq 0 ] && [ "$(cut -f1 "$TMP/plan9" | sort -u)" = lane1 ] && [ "$(cut -f2 "$TMP/plan9" | LC_ALL=C sort)" = "$(cat "$TMP/list")" ]; then ok "61 clock files and 1 other: one lane with all 62"
 else bad "rc=$rc $(head -2 "$TMP/plan9")"; fi
 
 harness_finish "elixir-test-lanes.test.sh"
