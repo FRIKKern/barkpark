@@ -258,7 +258,21 @@ refusal_advice() {
   # (no gh, no I/O, no clock) so bp-merge.test.sh can drive the whole table
   # over captured fixtures. An empty $4 degrades to the placeholder plus the
   # command that looks the id up — never a wrong id.
-  local state="$1" pr="${2:-<pr>}" sha="${3:-<sha>}" run_id="${4:-}"
+  # $5 is what the caller learned about a run that began while the PR was a
+  # draft: `stuck` (it is the newest) or `running` (the full round has started).
+  local state="$1" pr="${2:-<pr>}" sha="${3:-<sha>}" run_id="${4:-}" draft="${5:-}"
+  case "$draft" in
+    stuck)
+      printf 'The red gate is from a run that began while the PR was a DRAFT. It failed on purpose, and a\n'
+      printf 'rerun repeats the draft, so it stays red for ever. Only a new full round clears it.\n'
+      printf 'RESOLVE: gh pr ready %s --undo && gh pr ready %s\n' "$pr" "$pr"
+      return 0 ;;
+    running)
+      printf 'The red gate is from a run that began while the PR was a DRAFT. The full round has started and\n'
+      printf 'will replace it. Do not rerun the red one: a rerun repeats the draft.\n'
+      printf 'RESOLVE: gh pr checks %s --watch\n' "$pr"
+      return 0 ;;
+  esac
   case "$state" in
     CLIENT_BLOCK)
       # THE DOMINANT POST-FLIP ARM (D79). gh reads `mergeStateStatus: BLOCKED`
@@ -564,6 +578,7 @@ preflight_mergeable() {
 SIGPIPE_SCRIPT="$REPO_ROOT/scripts/pipefail-sigpipe-scan.sh"
 SIGPIPE_BASELINE="$REPO_ROOT/scripts/pipefail-sigpipe-baseline.txt"
 SIGPIPE_CHECK_NAME='pipefail SIGPIPE scan'
+SIGPIPE_ROUND_NAME='Compose smoke'  # same workflow, waits for no other job
 SIGPIPE_MATCHED=""
 
 # The distinct CANNOT READ line, on the hold's rule: never byte-identical to
@@ -613,8 +628,13 @@ sigpipe_touches() { # $1 = newline-separated changed-file list
 
 # IMPURE (it calls gh) and kept as its own one-line function for the same reason
 # read_pr_files is: the harness stubs `gh` around it and drives the REAL reader
-# rather than a re-implementation of it. One row per check run, completed_at
-# FIRST so a plain lexical sort orders them.
+# rather than a re-implementation of it. One row per check run: suite, id, name,
+# status, conclusion, url. A workflow run is one check suite, so the suite tells
+# which round of lane-gates.yml a row belongs to.
+#
+# IT READS A SECOND NAME TOO. The scan waits for the docs job, so for minutes a
+# new round has no scan row and an older round's row is the only one. `Compose
+# smoke` waits for nothing: its row shows that the new round exists.
 #
 # A MISSING FIELD EMITS "-", NEVER "". TAB is IFS *whitespace* to read(1), so a
 # leading empty field is stripped and a run of tabs collapses: a queued row
@@ -623,11 +643,10 @@ sigpipe_touches() { # $1 = newline-separated changed-file list
 # the refusal quote a URL where it means to quote a status. MEASURED LIVE on
 # head dd6d77d10 while proving this very guard, and the harness row that should
 # have caught it passed anyway, because it asserted the refusal's NAME and not
-# the field it printed. "-" also sorts before any ISO-8601 date, so an
-# unconcluded row still loses to a concluded one.
+# the field it printed.
 read_sigpipe_check() {
   gh api "repos/{owner}/{repo}/commits/$HEAD_SHA/check-runs?per_page=100" --paginate \
-    --jq ".check_runs[] | select(.name == \"$SIGPIPE_CHECK_NAME\") | [(.completed_at // \"-\"), .status, (.conclusion // \"-\"), (.html_url // \"-\")] | @tsv" 2>&1
+    --jq ".check_runs[] | select(.name == \"$SIGPIPE_CHECK_NAME\" or .name == \"$SIGPIPE_ROUND_NAME\") | [.check_suite.id, .id, .name, .status, (.conclusion // \"-\"), (.html_url // \"-\")] | @tsv" 2>&1
 }
 
 # NAME THE SITES, AND PIN THE SCAN TO THE REPO ROOT. A verdict that says only
@@ -769,7 +788,7 @@ preflight_sigpipe() {
     *) sigpipe_cannot_read "could not derive the scanner's target roots from $SIGPIPE_SCRIPT (its \`targets=(\"\$ROOT/…\")\` line did not parse); the applicability question was never answered" ;;
   esac
 
-  local raw latest completed status conclusion url
+  local raw suite latest status conclusion url round
   rc=0
   raw="$(read_sigpipe_check)" || rc=$?
   [ "$rc" = "0" ] \
@@ -777,17 +796,16 @@ preflight_sigpipe() {
   [ -n "$raw" ] \
     || sigpipe_cannot_read "no check run named '$SIGPIPE_CHECK_NAME' has rendered on $HEAD_SHA, and this PR DOES touch a scanned root. That workflow carries no workflow-level \`paths:\` filter, so on a touching head the name must render; an ABSENT verdict is not a clean one"
 
-  # LATEST-BY-completed_at PER NAME, and the field is named on purpose. A re-run
-  # publishes a SECOND row under the same name, and `started_at` orders a
-  # long-then-short pair backwards. completed_at is ISO-8601 Z, so LC_ALL=C
-  # lexical order IS chronological order. An in-progress row carries "-" for
-  # completed_at and sorts FIRST, so a concluded row always wins — and when the
-  # in-progress row is the only one, it is the one read, which is correct.
-  latest="$(LC_ALL=C sort <<<"$raw")"
-  latest="${latest##*$'\n'}"
-  # $'\t', never "$(printf '\t')": command substitution STRIPS the trailing tab,
-  # which leaves IFS EMPTY and makes read assign the whole line to $completed.
-  IFS=$'\t' read -r completed status conclusion url <<<"$latest"
+  # ONLY THE NEWEST ROUND COUNTS: the highest suite on this head, and in it the
+  # highest id per name (a re-run adds a row to its own suite). Never by time:
+  # a draft's round ends with a skipped scan, and that old row must not speak
+  # for the full round, which publishes its own only after the docs job.
+  # $'\t', never "$(printf '\t')": command substitution STRIPS the trailing tab.
+  suite="$(LC_ALL=C sort -n <<<"$raw" | awk -F'\t' 'END { print $1 }')"
+  latest="$(LC_ALL=C sort -t $'\t' -k2,2n <<<"$raw" | awk -F'\t' -v s="$suite" -v n="$SIGPIPE_CHECK_NAME" '$1 == s && $3 == n { r = $4 FS $5 FS $6 } END { print r }')"
+  round="$(LC_ALL=C sort -t $'\t' -k2,2n <<<"$raw" | awk -F'\t' -v s="$suite" -v n="$SIGPIPE_ROUND_NAME" '$1 == s && $3 == n { r = $4 FS $5 } END { print r }')"
+  [ -n "$latest" ] || latest=$'not started in the newest round\t-\t-'
+  IFS=$'\t' read -r status conclusion url <<<"$latest"
 
   if [ "$status" != "completed" ]; then
     {
@@ -796,6 +814,18 @@ preflight_sigpipe() {
       echo "          An UNCONCLUDED advisory is not a green one."
       echo "          RESOLVE: gh pr checks $PR_NUMBER --watch          # then run this script again"
       [ -z "$url" ] || [ "$url" = "-" ] || echo "          RUN: $url"
+    } >&2
+    exit 9
+  fi
+
+  # A SKIPPED SCAN counts only in a full round that let it skip. A draft's round
+  # skips it too, and there `Compose smoke` is always red.
+  if [ "$conclusion" = skipped ] && [ "$round" != $'completed\tsuccess' ]; then
+    {
+      echo "bp-merge: REFUSED — SIGPIPE SCAN NOT CONCLUDED: '$SIGPIPE_CHECK_NAME' was skipped on $HEAD_SHA, and"
+      echo "          '$SIGPIPE_ROUND_NAME' in the same round is not green. A draft's round skips the scan"
+      echo "          without reading anything."
+      echo "          RESOLVE: gh pr checks $PR_NUMBER --watch          # then run this script again"
     } >&2
     exit 9
   fi
@@ -1201,10 +1231,15 @@ counter_line() {
 # refusal_advice() keeps the no-network purity the test harness relies on.
 resolve_failed_run_id() { # $1 = head sha  -> prints a numeric run id, or nothing
   local sha="$1" spec="$REPO_ROOT/.github/required-checks.json" runs required
+  # The newest row per name, by suite and then id: an older run on this head can
+  # hold a red that a newer run has already replaced.
   [ -n "$sha" ] || return 0
   runs="$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs" --paginate \
-    --jq '.check_runs[] | select(.conclusion=="failure" or .conclusion=="cancelled") | [.name, .details_url] | @tsv' \
+    --jq '.check_runs[] | [.check_suite.id, .id, .name, (.conclusion // "-"), .details_url] | @tsv' \
     2>/dev/null)" || return 0
+  runs="$(LC_ALL=C sort -t $'\t' -k1,1n -k2,2n <<<"$runs" \
+    | awk -F'\t' '{ c[$3] = $4; u[$3] = $5; if (!($3 in at)) { at[$3] = ++k; name[k] = $3 } }
+                  END { for (i = 1; i <= k; i++) { n = name[i]; if (c[n] == "failure" || c[n] == "cancelled") print n "\t" u[n] } }')"
   [ -n "$runs" ] || return 0
   # Prefer a run behind a REQUIRED context (the committed spec); fall back to
   # any failed/cancelled check when the spec cannot be read or none matches.
@@ -1228,10 +1263,32 @@ EOF
   return 0
 }
 
+# Did this run begin while the PR was a draft? Prints nothing (no, or unread),
+# `stuck` (it is the newest run of its workflow on the head) or `running` (a
+# newer one exists). GitHub does not show a run's own draft state, so the step
+# that only fails on a draft tells it (scripts/draft-round-check.sh). BEST-EFFORT
+# like the reader above: a miss leaves the ordinary advice.
+resolve_draft_run() { # $1 = run id  $2 = head sha
+  local step workflow newest
+  [ -n "$1" ] || return 0
+  step="$(gh api "repos/{owner}/{repo}/actions/runs/$1/jobs?per_page=100" \
+    --jq '[.jobs[].steps[]? | select(.name == "A draft has not had its full round" and .conclusion == "failure")] | length' 2>/dev/null)" || return 0
+  [ "${step:-0}" != 0 ] || return 0
+  workflow="$(gh api "repos/{owner}/{repo}/actions/runs/$1" --jq '.workflow_id' 2>/dev/null)" || return 0
+  newest="$(gh api "repos/{owner}/{repo}/actions/workflows/$workflow/runs?head_sha=$2&event=pull_request&per_page=100" \
+    --jq '[.workflow_runs[].id] | max' 2>/dev/null)" || return 0
+  case "$newest" in ''|null) return 0 ;; "$1") echo stuck ;; *) echo running ;; esac
+}
+
 refuse() {
-  local state="$1" msg="$2" run_id=""
+  local state="$1" msg="$2" run_id="" draft=""
+  # gh often blocks on its own side (CLIENT_BLOCK) or gives only counts (PLURAL),
+  # so a draft's red is looked for there too. The run id itself stays with the
+  # two states that quote it.
   case "$state" in
-    RED|RERUN) run_id="$(resolve_failed_run_id "$HEAD_SHA" || true)" ;;
+    RED|RERUN|CLIENT_BLOCK|PLURAL)
+      run_id="$(resolve_failed_run_id "$HEAD_SHA" || true)"
+      draft="$(resolve_draft_run "$run_id" "$HEAD_SHA" || true)" ;;
   esac
   {
     echo
@@ -1248,7 +1305,7 @@ refuse() {
       echo "        gh pr view $PR_NUMBER --json state,mergedAt"
     fi
     echo
-    refusal_advice "$state" "$PR_NUMBER" "$HEAD_SHA" "$run_id" | sed 's/^/  /'
+    refusal_advice "$state" "$PR_NUMBER" "$HEAD_SHA" "$run_id" "$draft" | sed 's/^/  /'
     echo
     echo "  PR: $PR_URL"
   } >&2

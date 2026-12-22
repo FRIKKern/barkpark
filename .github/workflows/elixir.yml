@@ -66,6 +66,7 @@ name: elixir
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -74,7 +75,7 @@ concurrency:
   # older head's run when it is created. A rerun (attempt 2+) gets its own
   # group and cannot evict the live head (#36347). supersede-sweep.yml stays
   # the fallback for older heads outside the group.
-  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
+  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   # Keep main runs active. On 2026-06-10, 19 consecutive main runs were cancelled and none completed.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -516,6 +517,7 @@ jobs:
     # it is needed (charter D26: scripts/pr-task-gate.test.sh was 30 green
     # fixtures executed by nothing). It costs a few seconds of bash.
     name: Elixir path-escape ratchet
+    if: github.event.pull_request.draft != true
     outputs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last step. Read by `elixir-gate` as V_ESCAPE.
@@ -1792,7 +1794,7 @@ jobs:
     # `!cancelled()`, so a RED ratchet never skips the shards: they still run
     # and `elixir-gate` reds on the ratchet by name. A cost to know: "Re-run
     # failed jobs" after a red ratchet re-runs the shards as well.
-    if: ${{ !cancelled() && needs.changes.outputs.test == 'true' }}
+    if: ${{ github.event.pull_request.draft != true && !cancelled() && needs.changes.outputs.test == 'true' }}
     outputs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last steps. Read by `elixir-gate` as V_TEST. This
@@ -2915,7 +2917,7 @@ jobs:
     # compile output was literally 'false' — degrades from load-bearing to
     # belt-and-braces. It stays: the aggregator must not depend on the shape of
     # the `needs` graph to stay fail-closed.
-    if: needs.changes.outputs.compile == 'true'
+    if: github.event.pull_request.draft != true && needs.changes.outputs.compile == 'true'
     outputs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last step. Read by `elixir-gate` as V_PROD.
@@ -3183,7 +3185,7 @@ jobs:
     # Pure api/** compute (bench/validation_perf.exs against the rule
     # evaluator), so it rides the COMPILE set. NOTE for the aggregator: this job
     # does NOT carry continue-on-error, so it is a genuine blocking gate.
-    if: needs.changes.outputs.compile == 'true'
+    if: github.event.pull_request.draft != true && needs.changes.outputs.compile == 'true'
     # ubuntu-latest-4-core is a PAID larger-runner label — on this personal
     # account it never gets a runner, so every run containing this job sat
     # queued forever (no completed elixir run since 2026-04-26, masked by
@@ -3780,6 +3782,14 @@ jobs:
             echo "::notice title=Elixir gate: green — nothing ran::NOTHING ELIXIR RAN on this head.%0AElixir gate is green because this diff touched none of its declared path sets, NOT because anything was tested.%0ANot dispatched:${not_dispatched}%0AGreen here means NOT APPLICABLE to this diff. Read it as 'no Elixir job executed', never as 'the Elixir suite passed'."
           fi
           echo "Elixir gate: every upstream job either succeeded or was legitimately not dispatched."
+
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: always() && github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
 
   report-main-failure:
     # ── THE RED THAT REACHES A HUMAN ─────────────────────────────────────────

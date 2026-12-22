@@ -53,9 +53,10 @@ on:
       - "js/pnpm-lock.yaml"
       - ".github/workflows/barkui.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
-  group: barkui-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  group: barkui-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -71,6 +72,13 @@ jobs:
       run:
         working-directory: js
     steps:
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
       - uses: actions/checkout@v7
         with:
           # A PR sits on refs/pull/N/merge. Depth 2 brings the merge and both parents, so HEAD^1

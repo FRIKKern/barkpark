@@ -14,7 +14,7 @@
 #   (b) a MERGEABLE PR merely BEHIND main is NOT reported        → exit 0
 #       (main is strict:false; being behind is policy, not a defect)
 #   (c) a DUPLICATE-ENTRY PR proves the counting: occurrences-of-SUCCESS
-#       reaches the full set and launders a FAILURE out; all-of-present does not
+#       reaches the full set and launders a FAILURE out; newest-per-name does not
 #   (d) an UNKNOWN row beside a classified one is WARNED, never
 #       dropped, and the sentence carries its coverage            → exit 2
 #  (d2) a run in which NOTHING could be classified is BLIND, and
@@ -169,8 +169,8 @@ out="$(run_watch "$TMP/b-conflict.json")"; rc=$?
 [ "$rc" = "1" ] && ok "mutation: the SAME row flipped to CONFLICTING IS reported (exit 1)" \
   || bad "mutation: expected exit 1 when mergeable flips to CONFLICTING, got $rc — probe (b) proves nothing"
 
-# ═══ (c) all-of-present, never occurrences-of-SUCCESS ════════════════════════
-section "(c) duplicate entries: the occurrence count launders a FAILURE, all-of-present does not"
+# ═══ (c) newest-per-name, never occurrences-of-SUCCESS ════════════════════════
+section "(c) duplicate entries: the occurrence count launders a FAILURE, newest-per-name does not"
 
 # #10722's real shape, reduced: every required context green ONCE, plus a second
 # entry for the LAST context that FAILED. Occurrences of SUCCESS = N, which
@@ -180,9 +180,9 @@ dup="$(jq -c --arg n "${CTX[$((N - 1))]}" --arg t "$OLD" \
         '. + [{name: $n, conclusion: "FAILURE", completedAt: $t}]' <<<"$(full_set "$OLD")")"
 fixture "$TMP/c.json" "$(pr_row 9003 CONFLICTING DIRTY "$dup")"
 out="$(run_watch "$TMP/c.json")"; rc=$?
-grep -q "all-of-present (this verdict): 0 " <<<"$out" \
-  && ok "all-of-present says 0 assert a full $N-of-$N" \
-  || bad "all-of-present did not say 0: $(grep 'all-of-present' <<<"$out")"
+grep -q "newest per name (this verdict): 0 " <<<"$out" \
+  && ok "newest-per-name says 0 assert a full $N-of-$N" \
+  || bad "newest-per-name did not say 0: $(grep 'newest per name' <<<"$out")"
 grep -q "occurrences-of-SUCCESS (WRONG): 1 — over-reports by 1 (#9003)" <<<"$out" \
   && ok "the occurrence count is shown reporting 1, and named as the over-report" \
   || bad "the side-by-side counting is missing: $(grep 'occurrences' <<<"$out")"
@@ -196,10 +196,28 @@ fi
 # THE MUTATION: drop the duplicate FAILURE. The two countings must now AGREE.
 fixture "$TMP/c-nodup.json" "$(pr_row 9003 CONFLICTING DIRTY "$(full_set "$OLD")")"
 out="$(run_watch "$TMP/c-nodup.json")"
-grep -q "all-of-present (this verdict): 1 " <<<"$out" \
+grep -q "newest per name (this verdict): 1 " <<<"$out" \
   && grep -q "occurrences-of-SUCCESS (WRONG): 1 — no duplicate-entry rows" <<<"$out" \
   && ok "mutation: without the duplicate, both countings agree at 1 — the gap is the duplicate, not a constant" \
   || bad "mutation: the two countings did not converge when the duplicate was removed"
+
+# ═══ (c2) a PR that was a draft: the draft's red, then the full round's green ═══
+section "(c2) the newest result per name decides, not every result on the head"
+
+# Rows in GitHub's order are not in time order: the check suite, then the id, is.
+two_rounds() { # <draft's suite> <full round's suite>
+  jq -c --argjson d "$1" --argjson f "$2" 'map(. + {databaseId: 1, checkSuite: {databaseId: $f}}) + map(. + {conclusion: "FAILURE", databaseId: 9, checkSuite: {databaseId: $d}})' <<<"$(full_set "$OLD")"
+}
+fixture "$TMP/c2.json" "$(pr_row 9005 CONFLICTING DIRTY "$(two_rounds 1 2)")"
+grep -q "newest per name (this verdict): 1 " <<<"$(run_watch "$TMP/c2.json")" \
+  && ok "a draft's old red does not hide the full round's green" || bad "the draft's old red still counts"
+fixture "$TMP/c2-red.json" "$(pr_row 9005 CONFLICTING DIRTY "$(two_rounds 2 1)")"
+grep -q "newest per name (this verdict): 0 " <<<"$(run_watch "$TMP/c2-red.json")" \
+  && ok "a newer red still beats an older green" || bad "an older green hid a newer red"
+# Two rounds are more than 100 rows. The reader's own jq joins the two ends of the list, each row once.
+rows='[{"name":"Go gate","databaseId":1,"checkSuite":{"databaseId":1}},{"name":"Go gate","databaseId":2,"checkSuite":{"databaseId":2}}]'
+got="$(jq -c "$(sed -n "/^ROLLUP_NORMALISE_JQ='/,/'$/p" "$WATCH" | sed "1d; s/'$//")"' | map(.databaseId)'   <<<"{"data":{"repository":{"pullRequest":{"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":$(jq -c '.[:1]' <<<"$rows")},"tail":{"nodes":$rows}}}}]}}}}}")"
+[ "$got" = '[1,2]' ] && ok "rows past the first 100 are read, each once" || bad "rows past the first 100: got $got"
 
 # ═══ (d) PARTIAL coverage: UNKNOWN is a warning row, never an omission ═══════
 section "(d) PARTIAL — an UNKNOWN row beside a classified one → warned, never dropped, exit 2"

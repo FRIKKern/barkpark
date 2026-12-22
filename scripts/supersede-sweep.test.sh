@@ -14,7 +14,7 @@ fail() {
 group="\${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}"
 cancel="\${{ github.ref != 'refs/heads/main' }}"
 for workflow in elixir cloud console-harness; do
-  concurrency=$(awk '/^concurrency:/{in_group=1; next} /^[^ ]/{in_group=0} in_group' ".github/workflows/$workflow.yml")
+  concurrency=$(awk '/^concurrency:/{in_group=1; next} /^[^ ]/{in_group=0} in_group' <(bash scripts/draft-round-check.sh --without ".github/workflows/$workflow.yml"))
   grep -Fxq "  group: $workflow-$group" <<< "$concurrency" || fail "$workflow concurrency group"
   grep -Fxq "  cancel-in-progress: $cancel" <<< "$concurrency" || fail "$workflow cancel-in-progress"
   ok "$workflow supersedes first-attempt PR runs by ref, isolates reruns and preserves main concurrency"

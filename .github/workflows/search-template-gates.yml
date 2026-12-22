@@ -116,6 +116,7 @@ on:
       - "scripts/node-test-floor.mjs"
       - ".github/workflows/search-template-gates.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "templates/**"
       # THE SOURCE SIDE OF THE DRIFT check-vendor-blocks.mjs EXISTS TO CATCH.
@@ -210,12 +211,13 @@ concurrency:
   # scripts/main-run-concurrency-check.sh, which re-derives both facts.
   #
   # PRs are unchanged: their own per-ref group, and they still supersede.
-  group: search-template-gates-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}
+  group: search-template-gates-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   vendor-block-coverage:
     name: Vendored renderer block coverage
+    if: github.event.pull_request.draft != true
     runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -232,6 +234,7 @@ jobs:
 
   vendor-sdk-freshness:
     name: Vendored SDK freshness
+    if: github.event.pull_request.draft != true
     runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -255,6 +258,7 @@ jobs:
 
   contrast-focus-literals:
     name: Starter-template contrast/focus literals
+    if: github.event.pull_request.draft != true
     runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -265,6 +269,7 @@ jobs:
 
   bp-command-truth:
     name: Flagship template bp-command parse
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -296,6 +301,7 @@ jobs:
 
   astro-starter-content-link:
     name: Astro starter content-link specs (dep-free, no browser)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
