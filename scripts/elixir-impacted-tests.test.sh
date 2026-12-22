@@ -107,6 +107,8 @@ assert_all "api/test/support/**.ex (a case template) selects ALL" "api/test/supp
 assert_all "api/test/fixtures/** selects ALL" "api/test/fixtures/onix/sample.xml"
 assert_all "api/priv/repo/migrations/** selects ALL" "api/priv/repo/migrations/20260101000000_add_thing.exs"
 assert_all "a .heex template under api/lib selects ALL" "api/lib/barkpark_web/components/layouts/root.html.heex"
+assert_all "a plugin's lib file selects ALL, so its own tests run" "api/priv/plugins/barkifact/lib/controller.ex"
+assert_all "a plugin's test helper selects ALL" "api/priv/plugins/barkifact/test/test_helper.exs"
 assert_all "api/assets/** selects ALL" "api/assets/sheet-grid/grid.mjs"
 assert_all "the workflow itself (COMPILE set) selects ALL" ".github/workflows/elixir.yml"
 assert_all "design/** (COMPILE set) selects ALL" "design/status-manifest.json"
@@ -167,7 +169,7 @@ if is_all "$ct_out"; then
 elif [ -z "$ct_out" ]; then
   bad "a cloud/test-only change NO LONGER selects ALL" "EMPTY — the failure this file exists to catch"
 else
-  ok "a cloud/test-only change NO LONGER selects ALL ($ct_n of $(cd "$ROOT/api" && find test -name '*_test.exs' | awk 'END{print NR}') api test files)"
+  ok "a cloud/test-only change NO LONGER selects ALL ($ct_n of $(bash "$HERE/elixir-test-files.sh" --count) api test files)"
 fi
 if grep -qxF -- "test/barkpark/async_global_seam_guard_test.exs" <<<"$ct_out"; then
   ok "…and it selects the seam guard, the api test that actually reads cloud/test"
@@ -295,7 +297,7 @@ fi
 
 # the selection is a strict subset of the suite — otherwise nothing was bought
 if [ -n "$lib_leaf" ]; then
-  total="$(cd "$ROOT/api" && find test -name '*_test.exs' | awk 'END{print NR}')"
+  total="$(bash "$HERE/elixir-test-files.sh" --count)"
   got="$(sel "$lib_leaf" | awk 'END{print NR}')"
   if [ "$got" -lt "$total" ] && [ "$got" -gt 0 ]; then
     ok "a leaf lib change selects $got of $total test files (a strict, non-empty subset)"
@@ -692,6 +694,35 @@ else
 fi
 
 echo
+echo "=== §2e  A PLUGIN'S OWN TESTS (api/priv/plugins/<plugin>/test)"
+# mix has always run them; the selector knew only api/test. Every rule that
+# finds a core test must find a plugin's.
+assert_selects "a changed plugin test selects ITSELF" \
+  "api/priv/plugins/barkifact/test/api_test.exs" "priv/plugins/barkifact/test/api_test.exs"
+# #36954 changed only core files and broke six Barkifact tests.
+assert_selects "#36954: the publish-permission rule selects the Barkifact API tests that break on it" \
+  "api/lib/barkpark/auth/publish_permission.ex" "priv/plugins/barkifact/test/api_test.exs"
+
+mkdir -p "$tmp/api8/lib/core" "$tmp/api8/test" "$tmp/api8/priv/plugins/p/lib" "$tmp/api8/priv/plugins/p/test"
+printf 'defmodule Core.Named do\nend\n' >"$tmp/api8/lib/core/named.ex"
+printf 'defmodule Core.Marked do\nend\n' >"$tmp/api8/lib/core/marked.ex"
+printf 'defmodule Core.Hub do\nend\n' >"$tmp/api8/lib/core/hub.ex"
+printf 'defmodule P do\n  use Core.Hub\nend\n' >"$tmp/api8/priv/plugins/p/lib/p.ex"
+printf 'defmodule P.NamesTest do\n  alias Core.Named\nend\n' >"$tmp/api8/priv/plugins/p/test/names_test.exs"
+printf 'defmodule P.MarkedTest do\n  # @impacted-by lib/core/marked.ex\nend\n' >"$tmp/api8/priv/plugins/p/test/marked_test.exs"
+printf 'defmodule P.ScanTest do\n  @files Path.wildcard("x")\nend\n' >"$tmp/api8/priv/plugins/p/test/scan_test.exs"
+r8() { printf '%s\n' "$1" | BP_IMPACTED_XREF_DIR="$tmp/api8" bash "$SEL" --select 2>/dev/null; }
+# r8_is <label> <changed path> <the plugin tests it must select, and no other>
+r8_is() {
+  local got
+  got="$(r8 "$2" | sed -n 's|^priv/plugins/p/test/||p' | tr '\n' ' ')"
+  if [ "$got" = "$3 " ]; then ok "$1"; else bad "$1" "selected plugin tests: ${got:-none}"; fi
+}
+r8_is "a core module a plugin test names selects that test (and the scanning test, always)" api/lib/core/named.ex "names_test.exs scan_test.exs"
+r8_is "a plugin test's @impacted-by marker selects it" api/lib/core/marked.ex "marked_test.exs scan_test.exs"
+r8_is "a core module no plugin test names or marks selects only the always-run one" api/lib/core/hub.ex "scan_test.exs"
+
+echo
 echo "=== §3  THE ALWAYS SET"
 
 always="$(bash "$SEL" --print-always 2>/dev/null)"
@@ -764,7 +795,7 @@ fi
 
 # THE NET IS NOT THE SUITE. If the ALWAYS set grew to most of the tree the
 # narrowing would buy nothing, and nobody would notice from a green gate.
-total="$(cd "$ROOT/api" && find test -name '*_test.exs' | awk 'END{print NR}')"
+total="$(bash "$HERE/elixir-test-files.sh" --count)"
 if [ "${n_always:-0}" -lt $((total / 4)) ]; then
   ok "the ALWAYS set is $n_always of $total test files (< 25%, so narrowing still buys something)"
 else

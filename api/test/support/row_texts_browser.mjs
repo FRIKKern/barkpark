@@ -83,6 +83,10 @@ const act = {
     }, find);
     await page.keyboard.type(text);
   },
+  // Goes on typing where the caret is.
+  async keys(page, { text }) {
+    await page.keyboard.type(text);
+  },
   // A row's button, clicked where it is on the page. In the desk it sits in the
   // row's menu, closed, and there the script presses it.
   async press(page, { path, action, index, place }) {

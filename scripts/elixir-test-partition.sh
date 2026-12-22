@@ -26,7 +26,8 @@
 # usage:
 #   elixir-test-partition.sh --cell K N [WEIGHTS] < candidates
 #       print cell K's files (1-based, of N). candidates: one test path per
-#       line, relative to api/ (e.g. test/barkpark/foo_test.exs).
+#       line, relative to api/ (e.g. test/barkpark/foo_test.exs). The full list
+#       is `bash scripts/elixir-test-files.sh`.
 #   elixir-test-partition.sh --plan N [WEIGHTS] < candidates
 #       print `<cell>\t<seconds>\t<files>` per cell — what --cell would pick.
 #   elixir-test-partition.sh --weights-from-timings TSV... > WEIGHTS
@@ -42,6 +43,7 @@
 #       per-file seconds from `mix test --trace` CI logs (a module's time is
 #       the gap from its `<Module> [test/…_test.exs]` header to the next
 #       header or `Finished in`; modules run one at a time under --trace).
+#       A plugin's tests are headed `[priv/plugins/<plugin>/test/…]`.
 #       Pass the cells of SEVERAL runs and each file weighs its MEAN over the
 #       runs it appeared in, so one runner's noise (one census file measured
 #       33 s on one run and 69 s on the next) stops steering the pack.
@@ -188,7 +190,7 @@ case "$mode" in
         line = $0
         stamp = $1
         rest = substr(line, length(stamp) + 2)
-        if (rest ~ /^[A-Za-z0-9_.]+ \[test\/[^]]+_test\.exs\][ \t\r]*$/) {
+        if (rest ~ /^[A-Za-z0-9_.]+ \[(test|priv\/plugins\/[^\/]+\/test)\/[^]]+_test\.exs\][ \t\r]*$/) {
           t = ts(stamp)
           if (cur != "") secs[cur] += t - t0
           f = rest; sub(/^[^[]*\[/, "", f); sub(/\].*$/, "", f)

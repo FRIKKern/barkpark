@@ -176,6 +176,24 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
     assert render(page) =~ "Ingress One, typed"
   end
 
+  for view <- [:desk, :classic], field <- ~w(rows bare twins) do
+    test "a post from before another editor took a row out of #{field} writes no text in another row, #{view}",
+         c do
+      field = unquote(field)
+      page = open(c, unquote(view))
+      {inputs, owners} = {PageRename.inputs(page), PageRename.owners(page)}
+      theirs = Map.update!(content(), field, &tl/1)
+      attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T", "content" => theirs}
+      {:ok, _} = Content.upsert_document(c.type, attrs, @dataset, source: :api)
+      render(page)
+
+      post_page(page, Map.put(inputs, "doc[probe]", "again"), owners)
+      now = stored(c)
+      assert now["probe"] == "again"
+      assert Enum.map(now[field], & &1["intro"]) == Enum.map(theirs[field], & &1["intro"])
+    end
+  end
+
   for view <- [:desk, :classic] do
     test "another editor's text in a row stays, #{view}", c do
       page = open(c, unquote(view))
@@ -212,6 +230,26 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
       assert LanguageRows.changed(schema, old, new) == ["doc[rows][1].items[0].intro"]
       new = put_in(old, ["texts", Access.at(2), "nob"], "<p>x</p>")
       assert LanguageRows.changed(schema, old, new) == ["doc[texts][2]"]
+    end
+
+    # The save's own rule (`Forms.stored_rows/3`).
+    test "a list whose keys do not tell its rows apart: by place, while no key has moved" do
+      schema = %{fields: fields()}
+      changed = &LanguageRows.changed(schema, %{"twins" => &1}, %{"twins" => &2})
+      all = &for(i <- 0..(&1 - 1), do: "doc[twins][#{i}].intro")
+      [one, two, three] = for word <- ~w(One Two Three), do: row(word, "same")
+      other = row("Other", "k")
+
+      assert changed.([one, two], [one, two]) == []
+      assert changed.([one, two], [two, one]) == all.(2)
+      assert changed.([one, two], [one, three]) == ["doc[twins][1].intro"]
+      # Longer, shorter, or a key in another place: no row is a row of before.
+      assert changed.([one, two], [one, two, three]) == all.(3)
+      assert changed.([one, two, three], [one, two]) == all.(2)
+      assert changed.([one, two, other], [one, other, two]) == all.(3)
+      # From telling them apart to not, and back.
+      assert changed.([one, other], [one, two, other]) == all.(3)
+      assert changed.([one, two, other], [one, other]) == all.(2)
     end
   end
 end

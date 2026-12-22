@@ -4,6 +4,9 @@ defmodule BarkparkWeb.Studio.RowTextsBrowserTest do
   a row, and every row keeps its own texts, in every language, in the desk and in
   the classic view.
 
+  And with no row gone: a word typed in a text is stored in that text, also when
+  the document, an object and every row have a field of the same name.
+
   The texts went wrong one step later, when any field was edited: the page posts
   every text it shows, and it showed the old rows' editors in the new rows'
   places. So each case makes its change, edits another field, and compares the
@@ -200,6 +203,49 @@ defmodule BarkparkWeb.Studio.RowTextsBrowserTest do
       done(c, wrong)
     end
 
+    # No row is removed or moved here. The document, the object, each row and each
+    # row in a row have a text called `intro`.
+    @tag :studio_browser
+    test "a word is stored in the text it was typed in, not in another of that name, #{view}",
+         c do
+      view = unquote(view)
+
+      wrong =
+        for {name, place, find} <- [
+              {"doc[rows][1].intro.nob", ["rows", Access.at(1), "intro", "nob"], "Ingress"},
+              {"doc[rows][2].intro.eng", ["rows", Access.at(2), "intro", "eng"], "Intro"},
+              {"doc[box].intro.nob", ["box", "intro", "nob"], "Ingress"},
+              {"doc[box].intro.eng", ["box", "intro", "eng"], "Intro"},
+              {"doc[rows][0].items[1].intro.nob",
+               ["rows", Access.at(0), "items", Access.at(1), "intro", "nob"], "Ingress"},
+              {"doc[intro].nob", ["intro", "nob"], "Ingress"}
+            ],
+            reduce: [] do
+          wrong ->
+            id =
+              create(
+                c,
+                "#{view}-same-name-#{length(wrong)}-#{System.unique_integer([:positive])}"
+              )
+
+            open(c, 0, view, id)
+            was = strip(stored(c, id))
+            typed = say(c, %{do: "rich", name: name, find: find, text: "XX"})
+            want = update_in(was, place, &String.replace(&1, find, find <> "XX"))
+            wait(fn -> strip(stored(c, id)) == want end)
+            # The save has come back, and the caret is where it was.
+            Process.sleep(300)
+            typed = "#{typed} #{say(c, %{do: "keys", text: "YY"})}"
+            want = update_in(was, place, &String.replace(&1, find, find <> "XXYY"))
+            what = "#{view}: a word in #{name}, no row removed"
+            # The whole document: the word is there, and the other texts of that
+            # name, the document's own first, are as they were.
+            wrong ++ compare(c, id, what, want, [typed])
+        end
+
+      done(c, wrong)
+    end
+
     @tag :studio_browser
     test "a word typed after a row is gone lands in the row it was typed in, #{view}", c do
       view = unquote(view)
@@ -312,6 +358,7 @@ defmodule BarkparkWeb.Studio.RowTextsBrowserTest do
   end
 
   defp done(c, wrong) do
+    quiet()
     send_line(c.browser, %{do: "close"})
     assert wrong == []
   end
@@ -347,7 +394,39 @@ defmodule BarkparkWeb.Studio.RowTextsBrowserTest do
     id
   end
 
+  # Leaving a page ends the reads of its lists, and one ended in the middle of a
+  # query takes the test's database connection with it. So a page is left when no
+  # page reads, twice in a row. A page that reads on ends the test red.
+  defp quiet do
+    still? = fn ->
+      Process.sleep(50)
+      not Enum.any?(Phoenix.LiveView.Debug.list_liveviews(), &reads?(&1.pid))
+    end
+
+    assert wait(fn -> still?.() and still?.() end, 60), "a page went on reading"
+  end
+
+  # The page handles what it was sent first; a read is a task it started.
+  defp reads?(page) do
+    _ = Phoenix.LiveView.Debug.socket(page)
+
+    case Process.info(page, :links) do
+      {:links, links} -> Enum.any?(links, &(is_pid(&1) and started_by?(&1, page)))
+      nil -> false
+    end
+  end
+
+  defp started_by?(pid, page) do
+    with {:dictionary, dictionary} <- Process.info(pid, :dictionary),
+         {_, ancestors} <- List.keyfind(dictionary, :"$ancestors", 0) do
+      page in ancestors
+    else
+      _ -> false
+    end
+  end
+
   defp open(c, page, view, id) do
+    quiet()
     path = if view == :desk, do: "_desk/#{c.type};#{id}", else: "#{c.type}/#{id}"
     path = scoped_studio("/d/#{@dataset}/studio/#{path}")
     said = say(c, %{do: "open", page: page, path: path})

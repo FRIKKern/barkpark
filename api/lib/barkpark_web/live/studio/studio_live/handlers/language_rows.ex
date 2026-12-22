@@ -9,19 +9,25 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
   places, and the next post of the form, an edit of any field, wrote each text
   into the row that had come under it.
 
+  **Which row is which** follows the save's own rule (`Forms.stored_rows/3`): by
+  `_key` when every row of the list has one of its own, else by place, and only
+  while the list holds the same keys in the same places. Otherwise a row is no
+  row of before, and in doubt nothing is written: a text never goes to another's
+  row.
+
   Three things keep a text with its row:
 
-    * **The id** (`row/6`) names the document and each row on the way by its
+    * **The id** (`row/5`) names the document and each row on the way by its
       `_key`, as a row's rich text does. The page then moves the editor with its
       row, and `bp-rt-rename.js` gives its inputs the row's new place. A row
       with no key, or one whose key other rows share, is named by its place or
       by which copy it is.
     * **The count** (`changed/3`, `RowMounts`): when the server puts another text
-      where an editor is (a row without a key moved, an undo, another editor's
-      save), the id changes and the page draws the text anew.
-    * **The stop** (`split/1`, `place/3`): each editor posts which rows it was
-      drawn in. A text posted under the place of another row is not written. If
-      someone typed in it, the banner shows the words (`DroppedRows`).
+      where an editor is, or the row there is no row of before, the id changes
+      and the page draws the editor anew.
+    * **The stop** (`split/1`, `place/4`): each editor posts which rows it was
+      drawn in. A text whose rows are other ones in the form now is not written.
+      If someone typed in it, the banner shows the words (`DroppedRows`).
   """
 
   alias BarkparkWeb.Components.Fields.CompositeField
@@ -39,7 +45,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
   is one (a list of them).
   """
   @spec row(String.t(), String.t() | nil, map() | nil, map() | nil, String.t() | nil) ::
-          %{id: String.t(), mounts: String.t(), keys: [String.t() | nil]} | nil
+          %{id: String.t(), mounts: String.t(), rows: [String.t() | list()]} | nil
   def row(path, field, root, mounts, doc)
 
   def row("doc[" <> _ = path, field, root, mounts, doc) do
@@ -51,32 +57,52 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
     %{
       id: "#{words}-#{:erlang.phash2({doc, keyed, field})}",
       mounts: if(count == 0, do: "", else: "-m#{count}"),
-      keys: keys(root, path)
+      rows: drawn(root, path)
     }
   end
 
   def row(_path, _field, _root, _mounts, _doc), do: nil
 
   @doc "The entry one language's editor posts beside its text: which rows it was drawn in."
-  def entry(name, %{keys: keys}, html),
-    do: Jason.encode!([name, List.last(keys), digest(html), keys, @mark])
+  def entry(name, %{rows: rows}, html),
+    do: Jason.encode!([name, own_key(rows), digest(html), rows, @mark])
+
+  # The `_key` of the row itself, when it says which row it is.
+  defp own_key(rows) do
+    case List.last(rows) do
+      key when is_binary(key) -> key
+      _ -> nil
+    end
+  end
 
   defp digest(html) when is_binary(html), do: TextConfirmed.digest(html)
   defp digest(_value), do: TextConfirmed.digest("")
 
-  # The `_key` of each row on the way to `path`, nil for a row without one.
-  defp keys(root, path) when is_map(root) do
+  # Each row on the way to `path`, outermost first: its `_key`, or in a list
+  # whose keys do not tell the rows apart its place and a digest of the keys.
+  defp drawn(root, path) when is_map(root) do
     at = Path.parse_path(path)
-
-    for {i, n} <- Enum.with_index(at), is_integer(i) do
-      case FormPath.get(root, Enum.take(at, n + 1)) do
-        %{"_key" => key} when is_binary(key) and key != "" -> key
-        _ -> nil
-      end
-    end
+    for {i, n} <- Enum.with_index(at), is_integer(i), do: named(root, Enum.take(at, n), i)
   end
 
-  defp keys(_root, _path), do: []
+  defp drawn(_root, _path), do: []
+
+  defp named(form, list, i) do
+    keys = form |> FormPath.get(list) |> keys()
+
+    if own_keys?(keys),
+      do: Enum.at(keys, i),
+      else: [i, TextConfirmed.digest(Jason.encode!(keys))]
+  end
+
+  defp keys(rows) when is_list(rows), do: Enum.map(rows, &row_key/1)
+  defp keys(_rows), do: []
+
+  defp row_key(%{"_key" => key}) when is_binary(key) and key != "", do: key
+  defp row_key(_row), do: nil
+
+  defp own_keys?([]), do: false
+  defp own_keys?(keys), do: nil not in keys and Enum.uniq(keys) == keys
 
   # ── The post ──────────────────────────────────────────────────────────────
 
@@ -94,8 +120,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
     else
       languages =
         Map.new(mine, fn entry ->
-          {name, keys} = parse(entry)
-          {name, %{keys: keys, entry: entry}}
+          {name, rows} = parse(entry)
+          {name, %{rows: rows, entry: entry}}
         end)
 
       params =
@@ -110,8 +136,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
 
   defp parse(entry) when is_binary(entry) do
     case Jason.decode(entry) do
-      {:ok, [name, _key, _digest, keys, @mark]} when is_binary(name) and is_list(keys) ->
-        {name, keys}
+      {:ok, [name, _key, _digest, rows, @mark]} when is_binary(name) and is_list(rows) ->
+        {name, rows}
 
       _ ->
         nil
@@ -144,34 +170,36 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
   def entries(languages), do: for({_name, %{entry: entry}} <- languages, do: entry)
 
   @doc """
-  `:ok` when the text posted as `name` stands in the rows its editor was drawn
-  in, by the `_key` the post gives each (`PostedRows.keys/1`); `:drop` when one of
-  them is another row now. A row without a key cannot be told from another here.
+  `:ok` when the text posted as `name` was drawn in the rows that `path`, its
+  place in the form now (`Fields.row_path/4`), goes through; `:drop` when one of
+  them is another row, or cannot be told to be the same.
   """
-  @spec place(map(), String.t(), map()) :: :ok | :drop
-  def place(languages, name, row_keys) do
+  @spec place(map(), String.t(), [term()], map()) :: :ok | :drop
+  def place(languages, name, path, form) do
     case languages do
-      %{^name => %{keys: keys}} ->
-        at = Path.parse_path(name)
-        rows = for {i, n} <- Enum.with_index(at), is_integer(i), do: Enum.take(at, n + 1)
-        if rows |> Enum.zip(keys) |> Enum.any?(&another?(&1, row_keys)), do: :drop, else: :ok
+      # Drawn where the document was not at hand: nothing is known of its rows.
+      %{^name => %{rows: []}} ->
+        :ok
+
+      %{^name => %{rows: rows}} ->
+        now =
+          for {i, n} <- Enum.with_index(path),
+              is_integer(i),
+              do: named(form, Enum.take(path, n), i)
+
+        if now == rows, do: :ok, else: :drop
 
       _ ->
         :ok
     end
   end
 
-  defp another?({row, key}, row_keys) when is_binary(key),
-    do: Map.get(row_keys, row, key) != key
-
-  defp another?(_row, _row_keys), do: false
-
   # ── What the server put in another's place ────────────────────────────────
 
   @doc """
   The input path of each formatted localized field inside an object or a row
-  whose texts differ between the two forms. A row is compared with the row of its `_key`, wherever that was,
-  and a row without one with the row at its place.
+  whose editors are to be drawn anew: its texts differ between the two forms, or
+  its row is no row of before.
   """
   @spec changed(map() | nil, map(), map()) :: [String.t()]
   def changed(%{fields: fields}, old, new) when is_list(fields) and is_map(old) and is_map(new),
@@ -184,31 +212,49 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
 
   defp field(%{"name" => key} = field, at, old, new) when is_binary(key) do
     at = if at == "doc", do: "doc[#{key}]", else: "#{at}.#{key}"
-    value(field, at, Map.get(old, key), Map.get(new, key))
+    value(field, at, if(is_map(old), do: Map.get(old, key), else: old), Map.get(new, key))
   end
 
   defp field(_field, _at, _old, _new), do: []
 
   defp value(%{"type" => "localizedText", "format" => "rich"}, at, old, new),
-    do: if(texts(old) == texts(new), do: [], else: [at])
+    do: if(old != :none and texts(old) == texts(new), do: [], else: [at])
 
   defp value(%{"type" => "arrayOf", "of" => of}, at, old, new) when is_list(new) do
-    old = if is_list(old), do: old, else: []
-
     new
+    |> Enum.zip(before(old, new))
     |> Enum.with_index()
-    |> Enum.flat_map(fn {row, i} ->
-      case {member(List.wrap(of), row), before(old, row, i)} do
-        {%{} = member, %{} = was} -> value(member, "#{at}[#{i}]", was, row)
+    |> Enum.flat_map(fn {{row, was}, i} ->
+      case member(List.wrap(of), row) do
+        %{} = member -> value(member, "#{at}[#{i}]", was, row)
         _ -> []
       end
     end)
   end
 
-  defp value(%{"fields" => [_ | _] = fields}, at, %{} = old, %{} = new),
+  defp value(%{"fields" => [_ | _] = fields}, at, old, %{} = new),
     do: Enum.flat_map(fields, &field(&1, at, old, new))
 
   defp value(_field, _at, _old, _new), do: []
+
+  # The row of `old` each row of `new` is, or `:none` (`Forms.stored_rows/3`).
+  defp before(old, new) when is_list(old) do
+    {was, now} = {keys(old), keys(new)}
+
+    cond do
+      own_keys?(was) and own_keys?(now) ->
+        by_key = Map.new(Enum.zip(was, old))
+        Enum.map(now, &Map.get(by_key, &1, :none))
+
+      was == now ->
+        old
+
+      true ->
+        Enum.map(new, fn _row -> :none end)
+    end
+  end
+
+  defp before(_old, new), do: Enum.map(new, fn _row -> :none end)
 
   # A cleared language is "" in a post and gone from the store.
   defp texts(%{} = value) when not is_struct(value),
@@ -218,15 +264,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
       end)
 
   defp texts(_value), do: %{}
-
-  defp before(old, %{"_key" => key}, i) when is_binary(key) and key != "" do
-    case Enum.filter(old, &match?(%{"_key" => ^key}, &1)) do
-      [was] -> was
-      _ -> Enum.at(old, i)
-    end
-  end
-
-  defp before(old, _row, i), do: Enum.at(old, i)
 
   defp member([of], row) when is_map(of) and not is_map_key(row, "_type"), do: of
 

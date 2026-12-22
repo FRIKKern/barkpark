@@ -688,6 +688,9 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           switch_doc: assigns[:switch_doc],
           id_segments: row_id_segments(assigns, row_value, idx, Map.get(assigns, :dup_keys, %{})),
           target: Map.get(assigns, :target),
+          # What an editor in it is named by (`LanguageRows`).
+          root: assigns[:root],
+          row_mounts: assigns[:row_mounts] || %{},
           ref_titles: assigns[:ref_titles] || %{}
         })
 

@@ -241,7 +241,7 @@ const expected = {
   ],
   "static": [
     "BUILD_SHA|value|111|object|null",
-    "CONTRACT_VERSION|value|111|string|\"1.26.0\"",
+    "CONTRACT_VERSION|value|111|string|\"1.27.0\"",
     "EDITOR_VERSION|value|111|string|\"0.1.0-alpha.2\"",
     "_imageFiles|value|011|function|_imageFiles|1",
     "length|value|010|number|0",
@@ -250,8 +250,10 @@ const expected = {
     "prototype|value|000|prototype"
   ],
   "observedAttributes": [
+    "block-handle",
     "editable",
     "format-bubble",
+    "helpers",
     "slash-menu"
   ]
 };
@@ -287,7 +289,7 @@ assert.deepEqual(definitions[0], {
 const element = document.createElement("bp-paper-canvas");
 assert.equal(element.constructor, BpPaperCanvas);
 assert.equal(element.localName, "bp-paper-canvas");
-assert.equal(BpPaperCanvas.CONTRACT_VERSION, "1.26.0");
+assert.equal(BpPaperCanvas.CONTRACT_VERSION, "1.27.0");
 assert.equal(BpPaperCanvas.EDITOR_VERSION, "0.1.0-alpha.2");
 assert.equal(BpPaperCanvas.BUILD_SHA, null, "unbuilt source keeps BUILD_SHA null");
 
@@ -365,6 +367,7 @@ assert.deepEqual(importSources(sourceModeSource).sort(), [
   "../i18n.js",
   "../markdown.js",
   "./figure-context.js",
+  "./host-switches.js",
   "./run-convert.js",
   "./source-realign.js",
   "./source-save.js",
