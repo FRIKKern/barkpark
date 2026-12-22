@@ -2234,18 +2234,14 @@ defmodule BarkparkWeb.Router do
   # params AND re-authorizes on every scope-changing live patch — see
   # BarkparkWeb.LiveScope.
   #
-  # ORDERING: the `/d/:dataset/studio` prefix cannot swallow the scoped
-  # plugin `/studio/<plugin-path>` scopes above (the old
-  # `/studio/:dataset` form could — a plugin path like
-  # /w/x/p/y/studio/onixedit/ping parsed as dataset="onixedit"). The
-  # swallow-guard now lives on the BACK-COMPAT scope below, which keeps
-  # the old wildcard shape and therefore MUST stay registered after the
-  # scoped plugin `/studio` scopes.
+  # ORDERING: the `/d/:dataset/studio` prefix cannot swallow the scoped plugin
+  # `/studio/<plugin-path>` scopes above (the old `/studio/:dataset` form could:
+  # /w/x/p/y/studio/onixedit/ping parsed as dataset="onixedit"). The swallow-guard
+  # now lives on the BACK-COMPAT scope below, which keeps the old wildcard shape
+  # and so MUST stay registered after the scoped plugin `/studio` scopes.
   scope "/w/:workspace_slug/p/:project_slug/d/:dataset/studio", BarkparkWeb.Studio do
     pipe_through(:shared_studio_browser)
 
-    # `OldPage`: the page's number, and first of all the stop for a page that
-    # was open while the server was updated.
     live_session :scoped_studio,
       session: {BarkparkWeb.Studio.OldPage, :session, []},
       on_mount: [

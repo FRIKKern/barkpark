@@ -52,13 +52,19 @@ async function open(doc) {
   await context.addCookies(
     Object.entries(cookies).map(([name, value]) => ({ name, value, url: origin })));
   await context.addInitScript(() => {
-    // The line. While it is cut, no socket opens.
+    // The line. While it is cut, no socket opens. The page hears of the cut as
+    // of a line that is gone (1006), not of a goodbye (1000): after that one
+    // LiveView loads the page again.
     const sockets = new Set();
     let cut = false;
     window.WebSocket = class extends window.WebSocket {
       constructor(url, protocols) {
         super(cut ? String(url).replace('/live/', '/cut/') : url, protocols);
         sockets.add(this);
+      }
+
+      set onclose(hear) {
+        super.onclose = () => hear.call(this, new CloseEvent('close', { code: 1006 }));
       }
     };
     window.__line = (on) => {
