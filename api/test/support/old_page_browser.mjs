@@ -87,6 +87,14 @@ async function updated(page, meanwhile) {
   await page.locator(MESSAGE).first().waitFor({ state: 'attached' });
 }
 
+// The dialog the person had open. Shut by the reconnect, it is opened again, so
+// the rest is seen too.
+async function stillOpen(page) {
+  const open = await page.locator(DIALOG).count();
+  check('the item\'s dialog is still open', open === 1);
+  if (open === 0) await page.locator('[data-desk-item-open]').first().click();
+}
+
 const same = (page) => page.evaluate(() => window.__same === true);
 const close = async (page) => {
   await ask({ ask: 'quiet' });
@@ -103,6 +111,7 @@ async function writing() {
   await page.locator(NAME).evaluate((el) => { el.value = 'First, not stored'; window.__field = el; });
   await updated(page, async () => {});
   const kept = await page.evaluate(() => [window.__field.value, document.activeElement === window.__field]);
+  await stillOpen(page);
   check('the words and the focus stay', isDeepStrictEqual(kept, ['First, not stored', true]) || kept);
   await close(page);
 }
@@ -120,6 +129,7 @@ async function withDialog() {
   const before = await stored(form);
 
   await updated(page, () => page.keyboard.type(' offline'));
+  await stillOpen(page);
   check('the message and Reload are in the dialog', await reached(page.locator(`${DIALOG} ${MESSAGE} a`)));
   await page.locator(NAME).click();
   await page.keyboard.press('ControlOrMeta+a');
@@ -194,6 +204,9 @@ for (const step of [writing, withDialog, ...others.map((doc) => () => stays(doc)
     await step();
     console.log(`done   ${current}`);
   } catch (e) {
+    // The page is still open: it is left as any other.
+    await ask({ ask: 'quiet' });
+    for (const context of browser.contexts()) await context.close();
     check('ended', e.message.slice(0, 1_500));
   }
 }
