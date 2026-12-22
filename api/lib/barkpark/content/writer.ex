@@ -2366,10 +2366,9 @@ defmodule Barkpark.Content.Writer do
 
   @reserved_in Envelope.reserved_keys() ++ ~w(doc_id type dataset rev title status content)
 
-  # Beside a flat document's fields these guard the write (`Mutations.if_rev/1`)
-  # and are never stored: a stored one came back as the guard of the next write
-  # and refused it (task-6d627ae2752ff188). Under `content` they are the
-  # caller's own fields.
+  # Beside a flat document's fields these guard the write and are never stored:
+  # a stored one refused the next write (task-6d627ae2752ff188). Under `content`
+  # they are the caller's own fields.
   @write_guards ~w(ifMatch ifRevisionID)
 
   @doc false

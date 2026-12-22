@@ -325,28 +325,28 @@ defmodule BarkparkWeb.MutateGuardNotStoredTest do
   end
 
   describe "server sync" do
-    defp push(c, doc, base_rev) do
+    defp sync_push(c, doc, base_rev) do
       pushed = Pusher.payload_mutations(doc, doc["_type"], base_rev)
       Content.apply_mutations(pushed, @dataset, [source: :api] ++ c.scope)
     end
 
     test "pushes a guarded write and stores no guard", %{c: c} do
       old = draft!(c, "a")
-      assert {:error, {:rev_mismatch, _}} = push(c, doc("a", "new"), "wrong")
+      assert {:error, {:rev_mismatch, _}} = sync_push(c, doc("a", "new"), "wrong")
       assert row(c, "drafts.a").rev == old.rev
-      assert {:ok, _} = push(c, doc("a", "new"), old.rev)
+      assert {:ok, _} = sync_push(c, doc("a", "new"), old.rev)
       assert_written(row(c, "drafts.a"), "new")
     end
 
     test "pushes updates of a type that declares both names", %{c: c} do
       fields = Map.merge(@own, %{"_type" => "both", "words" => "new"})
-      assert {:ok, _} = push(c, doc("a", "old", fields), nil)
+      assert {:ok, _} = sync_push(c, doc("a", "old", fields), nil)
       old = row(c, "drafts.a", "both")
 
       newer = %{fields | "words" => "newer"}
-      assert {:error, {:rev_mismatch, _}} = push(c, doc("a", "old", newer), "wrong")
+      assert {:error, {:rev_mismatch, _}} = sync_push(c, doc("a", "old", newer), "wrong")
       assert row(c, "drafts.a", "both").rev == old.rev
-      assert {:ok, _} = push(c, doc("a", "old", newer), old.rev)
+      assert {:ok, _} = sync_push(c, doc("a", "old", newer), old.rev)
 
       assert Map.take(row(c, "drafts.a", "both").content, Map.keys(@own)) ==
                %{@own | "words" => "newer"}
@@ -376,7 +376,7 @@ defmodule BarkparkWeb.MutateGuardNotStoredTest do
 
         {_, there} = workspace!()
         there = %{scope: there}
-        assert {:ok, _} = push(there, Envelope.render(here, nil, :internal), nil)
+        assert {:ok, _} = sync_push(there, Envelope.render(here, nil, :internal), nil)
         pushed = row(there, id, "both")
         assert {pushed.title, Map.take(pushed.content, Map.keys(fields))} == {"T", fields}
 
