@@ -102,6 +102,108 @@ try {
     hook.destroyed();
   }
 
+  // task-129eaae382400032: the person went on to another field before the rows
+  // changed. The focus was taken from it, and what they typed next was lost.
+  {
+    const click = (button) => {
+      button.focus();
+      button.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    };
+    const outside = () => {
+      const other = document.createElement("textarea");
+      document.body.append(other);
+      return other;
+    };
+
+    for (const [action, selector, next] of [
+      ["Remove", ".bp-array-btn-remove", ["b", "c"]],
+      ["Move down", ".bp-array-btn-down", ["b", "a", "c"]],
+      ["Add", ".bp-array-btn-add", ["a", "b", "c", ""]],
+    ]) {
+      const { el, hook } = mount(["a", "b", "c"]);
+      const other = outside();
+      click(el.querySelector(selector));
+      other.focus();
+      render(el, next);
+      await settle();
+      assert.equal(document.activeElement, other, `${action}: the field the person went on to keeps the focus`);
+      render(el, ["a"]);
+      await settle();
+      assert.equal(document.activeElement, other, `${action}: at the next change too`);
+      hook.destroyed();
+    }
+
+    {
+      // On to a field in another row of the same list.
+      const { el, hook } = mount(["a", "b", "c"]);
+      const inRow = el.querySelector('li[data-row-index="2"] input');
+      click(el.querySelector(".bp-array-btn-remove"));
+      inRow.focus();
+      el.querySelector("li").remove();
+      await settle();
+      assert.equal(document.activeElement, inRow, "a field in another row keeps the focus");
+      hook.destroyed();
+    }
+
+    // On to an editor: the block editor's captions are "plaintext-only". A part of
+    // one that is not editable, and a button, are no places to type.
+    for (const [what, html, keeps] of [
+      ["a caption", `<figcaption id="at" tabindex="0" contenteditable="plaintext-only">c</figcaption>`, true],
+      ["a caption, in capitals", `<p id="at" tabindex="0" contenteditable="PLAINTEXT-ONLY">c</p>`, true],
+      ["an editor with no value", `<div id="at" tabindex="0" contenteditable="">c</div>`, true],
+      ["a part of an editor", `<div contenteditable="true"><p id="at" tabindex="0">c</p></div>`, true],
+      ["an island", `<div contenteditable="true"><span id="at" tabindex="0" contenteditable="false">c</span></div>`, false],
+      ["a part of an island", `<div contenteditable="true"><b contenteditable="false"><i id="at" tabindex="0">c</i></b></div>`, false],
+      ["a button in an editor", `<div contenteditable="true"><button id="at" type="button">c</button></div>`, false],
+      ["a button", `<button id="at" type="button">c</button>`, false],
+      ["a link", `<a id="at" href="#x">c</a>`, false],
+    ]) {
+      const { el, hook } = mount(["a", "b", "c"]);
+      const place = document.createElement("section");
+      place.innerHTML = html;
+      document.body.append(place);
+      const at = place.querySelector("#at");
+      click(el.querySelector(".bp-array-btn-remove"));
+      at.focus();
+      assert.equal(document.activeElement, at, `${what} took the focus`);
+      el.querySelector("li").remove();
+      await settle();
+      if (keeps) assert.equal(document.activeElement, at, `${what} keeps the focus`);
+      else assert.equal(document.activeElement.value, "b", `${what}: the next row takes the focus, as before`);
+      hook.destroyed();
+    }
+
+    {
+      // Nowhere: still on the button, which goes with its row.
+      const { el, hook } = mount(["a", "b", "c"]);
+      outside();
+      click(el.querySelector(".bp-array-btn-remove"));
+      el.querySelector("li").remove();
+      await settle();
+      assert.equal(document.activeElement.value, "b", "still on the button: the next row takes the focus");
+      hook.destroyed();
+    }
+
+    // An answer after more than five seconds moves no focus, wherever it is.
+    for (const wentOn of [true, false]) {
+      const { el, hook } = mount(["a", "b", "c"]);
+      const other = outside();
+      const button = el.querySelector('li[data-row-index="1"] .bp-array-btn-remove');
+      click(button);
+      if (wentOn) other.focus();
+      const now = Date.now;
+      Date.now = () => now() + 5_001;
+      try {
+        el.querySelector("li").remove();
+        await settle();
+      } finally {
+        Date.now = now;
+      }
+      assert.equal(document.activeElement, wentOn ? other : button, "after five seconds no focus is moved");
+      hook.destroyed();
+    }
+  }
+
   {
     // A press whose patch has not landed moves nothing.
     const { el, hook } = mount(["a", "b"]);
