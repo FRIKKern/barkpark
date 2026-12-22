@@ -218,4 +218,101 @@ defmodule Barkpark.Content.Validation.ReadableFindingsTest do
     assert ReadableFindings.filter(kept ++ dropped, draft, schema, stranger()) == kept
     assert ReadableFindings.filter(kept ++ dropped, draft, schema, admin()) == kept ++ dropped
   end
+
+  test "a cross-field finding's fields are judged by the schema, not by the rows stored" do
+    for hidden <- [%{"private" => true}, %{"encrypted" => true}] do
+      fields = [
+        %{"name" => "open", "type" => "string"},
+        %{
+          "name" => "rows",
+          "type" => "arrayOf",
+          "of" => %{
+            "type" => "composite",
+            "fields" => [
+              %{"name" => "side", "type" => "string"},
+              Map.merge(%{"name" => "note", "type" => "string"}, hidden)
+            ]
+          }
+        }
+      ]
+
+      cross = &at("/open", %{code: :cross_validation, params: %{fields: &1}})
+      kept = cross.(["open", "rows.side"])
+
+      for content <- [%{}, %{"rows" => nil}, %{"rows" => []}, %{"rows" => [%{}]}] do
+        draft = %Document{title: "T", content: content, owner_id: @owner}
+        findings = [cross.(["open", "rows.note"]), kept]
+        shown = ReadableFindings.filter(findings, draft, %{"fields" => fields}, stranger())
+        assert shown == [kept]
+      end
+    end
+  end
+
+  test "an encrypted item type hides its own items, not the others in the list" do
+    member = &%{"name" => &1, "type" => "composite", "fields" => &2}
+
+    fields = [
+      %{
+        "name" => "rows",
+        "type" => "arrayOf",
+        "of" => [
+          member.("open", [%{"name" => "side", "type" => "string"}]),
+          Map.put(member.("shut", [%{"name" => "code", "type" => "string"}]), "encrypted", true)
+        ]
+      }
+    ]
+
+    # The third item is sealed: it no longer says which type it is.
+    rows = [%{"_type" => "open"}, %{"_type" => "shut"}, %{"$enc" => "sealed"}]
+    findings = Enum.map(~w(/rows /rows/0/side /rows/1 /rows/1/code /rows/2), &at/1)
+    assert shown(fields, %{"rows" => rows}, findings, stranger()) == ["/rows", "/rows/0/side"]
+    assert length(shown(fields, %{"rows" => rows}, findings, admin())) == 5
+  end
+
+  test "an encrypted field inside an object is dropped, its siblings are not" do
+    fields = [
+      %{
+        "name" => "seo",
+        "type" => "composite",
+        "fields" => [
+          %{"name" => "title", "type" => "string"},
+          %{"name" => "code", "type" => "string", "encrypted" => true}
+        ]
+      }
+    ]
+
+    findings = [at("/seo"), at("/seo/title"), at("/seo/code")]
+
+    for content <- [%{}, %{"seo" => %{}}, %{"seo" => %{"code" => "plain"}}] do
+      assert shown(fields, content, findings, stranger()) == ["/seo", "/seo/title"]
+    end
+  end
+
+  test "a field the schema does not declare, or below an unknown item type, is dropped" do
+    fields = [
+      %{
+        "name" => "rows",
+        "type" => "arrayOf",
+        "of" => [
+          %{
+            "name" => "a",
+            "type" => "composite",
+            "fields" => [%{"name" => "side", "type" => "string"}]
+          },
+          %{"name" => "b", "type" => "composite", "fields" => []}
+        ]
+      },
+      %{
+        "name" => "cover",
+        "type" => "image",
+        "fields" => [%{"name" => "alt", "type" => "string"}]
+      }
+    ]
+
+    content = %{"rows" => [%{"_type" => "z"}], "cover" => %{"hotspot" => %{}}}
+    # The item itself is in the list the caller reads; an image's crop box is the image's.
+    kept = ["/title", "/rows/0", "/cover/hotspot/x"]
+    dropped = ["/nowhere", "/rows/0/side", "/cover/nowhere"]
+    assert shown(fields, content, Enum.map(kept ++ dropped, &at/1), stranger()) == kept
+  end
 end

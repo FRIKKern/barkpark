@@ -416,6 +416,145 @@ defmodule BarkparkWeb.PublishFindingsTest do
         assert as_writer["details"] == as_admin["details"]
       end
     end
+
+    test "judges a cross-field rule on a list's fields when the list is empty or missing", ctx do
+      ctx = %{ctx | type: "pubfind_rows_#{ctx.n}"}
+
+      rule = fn name, field ->
+        predicates = Enum.map(["open", field], &%{"field" => &1, "operator" => "non_empty"})
+
+        %{
+          "name" => name,
+          "level" => "error",
+          "fields" => ["open", field],
+          "rule" => %{"any" => predicates}
+        }
+      end
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => ctx.type,
+            "title" => "Rows",
+            "visibility" => "public",
+            "fields" => [
+              %{"name" => "title", "type" => "string"},
+              %{"name" => "open", "type" => "string"},
+              %{
+                "name" => "rows",
+                "type" => "arrayOf",
+                "of" => %{
+                  "type" => "composite",
+                  "fields" => [
+                    %{"name" => "side", "type" => "string"},
+                    %{"name" => "note", "type" => "string", "private" => true}
+                  ]
+                }
+              }
+            ],
+            "cross_validations" => [rule.("shown", "rows.side"), rule.("hidden", "rows.note")]
+          },
+          ctx.dataset,
+          ctx.scope
+        )
+
+      enforce(ctx, true)
+
+      for content <- [%{}, %{"rows" => []}],
+          {as_writer, as_admin} <-
+            Enum.zip(direct(ctx, ctx.writer, content), direct(ctx, ctx.admin, content)) do
+        assert Enum.map(as_writer["findings"], & &1["params"]["name"]) == ["shown"]
+        assert Enum.map(as_admin["findings"], & &1["params"]["name"]) == ["shown", "hidden"]
+        assert as_writer["details"] == as_admin["details"]
+      end
+    end
+
+    test "keeps the readable item types of a list that also has an encrypted one", ctx do
+      ctx = %{ctx | type: "pubfind_union_#{ctx.n}"}
+
+      member = fn name, field ->
+        required = %{"name" => field, "type" => "string", "validation" => %{"required" => true}}
+        %{"name" => name, "type" => "composite", "fields" => [required]}
+      end
+
+      sealed_seo = %{
+        "name" => "code",
+        "type" => "string",
+        "encrypted" => true,
+        "validation" => %{"required" => true}
+      }
+
+      schema!(ctx, ctx.type, [
+        %{"name" => "title", "type" => "string"},
+        %{
+          "name" => "rows",
+          "type" => "arrayOf",
+          "of" => [member.("open", "side"), Map.put(member.("shut", "pin"), "encrypted", true)]
+        },
+        Map.update!(member.("seo", "line"), "fields", &(&1 ++ [sealed_seo]))
+      ])
+
+      content = %{
+        "rows" => [%{"_type" => "open", "_key" => "a"}, %{"_type" => "shut", "_key" => "b"}],
+        "seo" => %{"other" => "x"}
+      }
+
+      enforce(ctx, true)
+
+      for {as_writer, as_admin} <-
+            Enum.zip(direct(ctx, ctx.writer, content), direct(ctx, ctx.admin, content)) do
+        assert Enum.map(as_writer["findings"], & &1["path"]) == ["/rows/0/side", "/seo/line"]
+
+        assert Enum.map(as_admin["findings"], & &1["path"]) ==
+                 ["/rows/0/side", "/rows/1/pin", "/seo/line", "/seo/code"]
+
+        assert as_writer["details"] == as_admin["details"]
+      end
+    end
+
+    test "lists an owner's own fields for the owner", ctx do
+      ctx = %{ctx | type: "pubfind_owned_#{ctx.n}"}
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => ctx.type,
+            "title" => "Owned",
+            "visibility" => "public",
+            "owner_scoped" => true,
+            "fields" => [
+              %{"name" => "title", "type" => "string"},
+              %{
+                "name" => "mine",
+                "type" => "string",
+                "visibility" => "owner_only",
+                "validation" => %{"max" => 5}
+              }
+            ]
+          },
+          ctx.dataset,
+          ctx.scope
+        )
+
+      user = Barkpark.AccountsFixtures.register_user("pubfind-owner-#{ctx.n}@example.com")
+      {:ok, _} = Tenancy.Auth.create_membership(ctx.ws.id, user.id, "member", "user")
+      owner = "pubfind-owner-#{ctx.n}"
+
+      {:ok, _} =
+        Auth.create_token(owner, "owner", ctx.dataset, ~w(read write publish), ctx.ws.id,
+          owner_user_id: user.id
+        )
+
+      enforce(ctx, true)
+      content = %{"mine" => "too long for five"}
+
+      for {as_owner, as_writer} <-
+            Enum.zip(direct(ctx, owner, content), direct(ctx, ctx.writer, content)) do
+        assert Enum.map(as_owner["findings"], & &1["path"]) == ["/mine"]
+        assert as_writer["findings"] == []
+        assert as_owner["details"] == as_writer["details"]
+      end
+    end
   end
 
   test "an encrypted field without a value is left out for a caller who may not read it", ctx do
