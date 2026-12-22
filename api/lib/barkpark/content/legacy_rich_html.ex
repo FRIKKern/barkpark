@@ -71,7 +71,9 @@ defmodule Barkpark.Content.LegacyRichHtml do
         html
 
       true ->
-        html |> PortableText.from_html(stored, field: field) |> PortableText.to_html()
+        html
+        |> PortableText.from_html(stored, field: field, drawn: true)
+        |> PortableText.to_html()
     end
   end
 

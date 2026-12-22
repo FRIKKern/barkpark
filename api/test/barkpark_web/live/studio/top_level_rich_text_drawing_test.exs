@@ -140,13 +140,16 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
 
   # bp-rich-text-editor.js writes two spaces, and a space at the edge of a
   # line or beside an object, with a no-break space; an empty paragraph as
-  # Chrome leaves it.
+  # Chrome leaves it, and a quote in words as itself. In an attribute a quote
+  # stays `&quot;`: without that an object's attribute is cut short.
   defp chrome(html) do
     html
     |> String.replace("  ", "&nbsp; ")
     |> String.replace(" <span data-pt-object", "&nbsp;<span data-pt-object")
     |> String.replace(" </", "&nbsp;</")
-    |> String.replace("&quot;", ~s("))
+    |> then(
+      &Regex.replace(~r/>[^<]+/, &1, fn words -> String.replace(words, "&quot;", ~s(")) end)
+    )
     |> String.replace("<p></p>", "<p><br></p>")
   end
 
@@ -231,13 +234,14 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
 
       store_content(c, %{@name => value()})
       view = tab(c)
-      edit(view, @name, drawn(view, @name), "intro", "introFAIL", @how)
+      # The paragraph that ends with a space.
+      edit(view, @name, drawn(view, @name), "say", "sayFAIL", @how)
       assert stored(c)[@name] == value()
 
       again = drawn_again(view, @name)
-      assert again == html(edited(value(), "intro", "introFAIL"))
-      edit(view, @name, again, "introFAIL", "introOK", @how)
-      assert stored(c)[@name] == edited(value(), "intro", "introOK")
+      assert again == html(edited(value(), "say", "sayFAIL"))
+      edit(view, @name, again, "sayFAIL", "sayOK", @how)
+      assert stored(c)[@name] == edited(value(), "say", "sayOK")
     end
   end
 

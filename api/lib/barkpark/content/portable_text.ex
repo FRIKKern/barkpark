@@ -315,7 +315,9 @@ defmodule Barkpark.Content.PortableText do
   a rebuilt block that renders to the same HTML as a stored one is that stored
   block. `opts`: `:field` (the field map, whose declared annotations decide
   what a link is), `:defs` and `:objects` (new mark definitions and inline
-  objects by `_key`).
+  objects by `_key`), and `:drawn` for HTML that `to_html/1` made: a space at
+  a paragraph's edge is then text. In a page's HTML it is markup, and a typed
+  one comes as a no-break space.
   """
   @spec from_html(String.t(), [map()], keyword()) :: [map()]
   def from_html(html, stored \\ [], opts \\ []) when is_binary(html) do
@@ -325,12 +327,14 @@ defmodule Barkpark.Content.PortableText do
     annotations = declared_annotations(Keyword.get(opts, :field))
     made = {Map.new(Keyword.get(opts, :defs, %{})), Map.new(Keyword.get(opts, :objects, %{}))}
 
-    ParseMemo.parsed({html, stored, annotations, made}, fn ->
-      parse_html(html, stored, annotations, made)
+    drawn? = Keyword.get(opts, :drawn, false)
+
+    ParseMemo.parsed({html, stored, annotations, made, drawn?}, fn ->
+      parse_html(html, stored, {annotations, drawn?}, made)
     end)
   end
 
-  defp parse_html(html, stored, annotations, {new_defs, new_objects}) do
+  defp parse_html(html, stored, {annotations, drawn?}, {new_defs, new_objects}) do
     stored = if value?(stored), do: stored, else: []
 
     # The inline objects the stored blocks hold, by `_key`. The editor HTML only
@@ -405,7 +409,7 @@ defmodule Barkpark.Content.PortableText do
     |> Enum.reverse()
     |> Enum.with_index()
     |> Enum.map(fn {block, i} ->
-      finalize(block, i, stored_defs, {final.link_type, annotations})
+      finalize(block, i, stored_defs, {final.link_type, annotations, drawn?})
     end)
     |> keep_stored(stored)
   end
@@ -1223,9 +1227,10 @@ defmodule Barkpark.Content.PortableText do
 
   defp finalize({:block_object, object}, _i, _stored_defs, _links), do: {object, nil}
 
-  defp finalize(cur, i, stored_defs, {link_type, annotations}) do
+  defp finalize(cur, i, stored_defs, {link_type, annotations, drawn?}) do
     key = "b#{i}"
-    spans = cur.spans |> Enum.reverse() |> trim_edges()
+    spans = Enum.reverse(cur.spans)
+    spans = if drawn?, do: spans, else: trim_edges(spans)
 
     {children, defs} =
       spans
