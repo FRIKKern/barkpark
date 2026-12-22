@@ -617,6 +617,15 @@ jobs:
 
           exit "$status"
 
+      - name: Redo with nothing left, with real keys in Chromium, WebKit and Firefox
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          npm install --global playwright@1.59.1
+          npx playwright install --with-deps chromium webkit firefox
+          PLAYWRIGHT_DIR="$(npm root -g)/playwright" node --test hosts/redo.mjs
+
       # The hosts harness checks its exact browser version. Keep this separate
       # from the stable channel used by the rendered sweeps above.
       - name: E02 Backspace with real keys in Chrome Headless Shell
