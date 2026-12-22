@@ -4,7 +4,7 @@
 # local bare origin: what is under test is what git answers — which commit a
 # name is, what contains what, what a fetch can see. No network.
 #
-#   M1 ── M2 ── M3    main             v1.0.2 = M2, and M2 adds a migration
+#   M1 ── M2 ── M3    main             v1.0.2 = M2, M2 adds a migration, M3 other deps
 #    ├── R1           release/v1.0.1
 #    ├── OLDSU        release/v1.0.9   its self-update.sh predates chosen versions
 #    ├── H1           hotfix/x and release/next: neither name matches the pattern
@@ -23,7 +23,7 @@ vpush() { git -C "$DEV" push -q origin --all && git -C "$DEV" push -q origin --t
 version_fixture() { # $1 = the checkout, $2 = a scratch dir; sets DEV and the commits above
   local app="$1"
   DEV="$2/dev"
-  mkdir -p "$app/api/priv/repo/migrations"; echo one > "$app/api/priv/repo/migrations/1.exs"; echo M1 > "$app/app.txt"
+  mkdir -p "$app/api/priv/repo/migrations"; echo one > "$app/api/priv/repo/migrations/1.exs"; echo M1 > "$app/app.txt"; echo M1 > "$app/api/mix.lock"
   printf '%s\n' .env .slots/ .instance-deploy-last .deploy-status.json .deploy-build.lock .bp-build.log 'api/_build*' api/deps node_modules '*.gz' '*.br' > "$app/.gitignore"
   { git init -q "$app" && git -C "$app" symbolic-ref HEAD refs/heads/main && git -C "$app" add -A && git -C "$app" commit -qm M1 &&
     git clone -q --bare "$app" "$2/origin.git" && git clone -q "$2/origin.git" "$DEV" && git -C "$app" remote add origin "$2/origin.git"; } || return 1
@@ -31,7 +31,7 @@ version_fixture() { # $1 = the checkout, $2 = a scratch dir; sets DEV and the co
   git -C "$DEV" checkout -q -b release/v1.0.1 "$M1" && R1="$(vcommit fix.txt R1)"
   git -C "$DEV" checkout -q -b release/v1.0.9 "$M1" && OLDSU="$(vcommit scripts/self-update.sh 'exec bash scripts/deploy-rebuild.sh')"
   git -C "$DEV" checkout -q -b hotfix/x "$M1" && H1="$(vcommit hot.txt H1)" && git -C "$DEV" branch release/next
-  git -C "$DEV" checkout -q main && M2="$(vcommit api/priv/repo/migrations/2.exs M2)" && git -C "$DEV" tag v1.0.2 && M3="$(vcommit app.txt M3)"
+  git -C "$DEV" checkout -q main && M2="$(vcommit api/priv/repo/migrations/2.exs M2)" && git -C "$DEV" tag v1.0.2 && echo M3 > "$DEV/api/mix.lock" && M3="$(vcommit app.txt M3)"
   git -C "$DEV" checkout -q -b release/v1.0.3 "$M2" && MIG="$(vcommit api/priv/repo/migrations/9.exs MIG)"
   git -C "$app" tag v9.9.9 "$M1"   # a tag only this checkout has
   vpush

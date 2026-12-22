@@ -267,7 +267,8 @@ slot box (`instance-deploy.sh`), with the same rules
   and its commit in `api/_build/kept` until the chosen version has answered
   healthy as itself. If it does not, they are put back and the service is
   restarted on them (exit 19). Migrations that were run stay applied. A run that
-  was cut off is finished by the next one with a choice. This takes disk: the
+  was cut off is finished or undone by the next update, with a choice or
+  without; `api/_build/kept/state` says how far it came. This takes disk: the
   size of the build, twice that of `api/deps`, and 512 MB. With less free the
   run is refused (exit 20). A slot box keeps its old slot, as always.
 - **The answer.** The run ends with `asked for:` and `serving:`, which it reads
@@ -278,7 +279,10 @@ slot box (`instance-deploy.sh`), with the same rules
 - **It is one install, not a hold.** The next update without a choice goes to
   `main`, and so does a merge that deploys to that box.
 - **The new scripts must be on the box first.** Older ones do not read
-  `DEPLOY_VERSION`.
+  `DEPLOY_VERSION`. If you copied them in and the run is refused, the box still
+  has them as local edits, and a later update may refuse because of that. Undo
+  the copy with `git checkout -- scripts deploy` and
+  `git clean -f scripts/lib/chosen-version.sh`.
 
 | Exit | Meaning |
 |---|---|
@@ -288,6 +292,7 @@ slot box (`instance-deploy.sh`), with the same rules
 | 20 | Refused: too little disk to keep the running version. Nothing was changed. |
 | 19 | Failed: the chosen version did not work, and the previous one serves again. |
 | 18 | Failed: the server does not report the chosen version. A slot box that finds this before the switch keeps the running version. |
+| 11 | Git could not move the checkout. The running version stays. |
 | 15 | On a box without slots: the chosen version failed and the previous one does not serve either, or there was none. |
 | other | As without a choice. A failed build or migration keeps the running version. |
 

@@ -2513,14 +2513,15 @@ exit 0
 EOF
   cat > "$FAKE/curl" <<'EOF'
 #!/usr/bin/env bash
-case " $* " in *" -w "*) case "$*" in *--resolve*) printf '%s' "${PUBLIC_HEALTH_CODE:-200}" ;; *) printf '%s' "${HEALTH_CODE:-200}" ;; esac; exit 0 ;; esac
+case "$*" in *--resolve*) code="${PUBLIC_HEALTH_CODE:-200}" ;; *) code="${HEALTH_CODE:-200}" ;; esac
+case " $* " in *" -o "*) printf '%s' "$code"; exit 0 ;; esac
 case "$*" in
   *localhost:4000*) slot=blue ;;
   *localhost:4001*) slot=green ;;
   *) grep -q 'localhost:4001' "$BARKPARK_CADDYFILE" && slot=green || slot=blue ;;
 esac
-[ "${SERVED_COMMIT:-}" = none ] && exit 0
-printf '{"status":"ok","commit":"%s"}' "${SERVED_COMMIT:-$(cat "$BARKPARK_APP_DIR/api/_build_$slot/prod/COMMIT" 2>/dev/null)}"
+[ "${SERVED_COMMIT:-}" = none ] || printf '{"status":"ok","commit":"%s"}' "${SERVED_COMMIT:-$(cat "$BARKPARK_APP_DIR/api/_build_$slot/prod/COMMIT" 2>/dev/null)}"
+printf '\n%s' "$code"
 EOF
   cat > "$FAKE/systemctl" <<'EOF'
 #!/usr/bin/env bash

@@ -44,6 +44,13 @@ if [ -n "${DEPLOY_VERSION+set}" ]; then
   exec bash scripts/deploy-rebuild.sh
 fi
 
+# A run with a choice that was cut off is finished or undone before the checkout
+# moves. Without one there is nothing here to do.
+if [ -f api/_build/kept/state ]; then
+  echo "[self-update] an earlier run with a chosen version was cut off — finishing that first"
+  bash scripts/deploy-rebuild.sh --finish
+fi
+
 echo "[self-update] fetching..."
 # Branch refs are the update itself — a fetch failure here is fatal. Tags are
 # fetched SEPARATELY, forced and non-fatal: a stale local tag that diverged

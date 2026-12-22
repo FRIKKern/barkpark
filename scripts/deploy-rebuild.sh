@@ -72,11 +72,15 @@ if [ -d "$REPO/.slots" ]; then
   exit 3
 fi
 
-if [ -n "${DEPLOY_VERSION+set}" ]; then
+load_version_rules() {
   version_log() { echo "[deploy-rebuild] $*"; }
+  if [ ! -r scripts/lib/chosen-version.sh ]; then
+    version_log "refusing: this checkout has no scripts/lib/chosen-version.sh, which holds the rules for a chosen version (DEPLOY_VERSION) and for finishing one that was cut off. Put it in place first. Nothing was changed."
+    exit 16
+  fi
   . scripts/lib/chosen-version.sh
-  version_check_request
-fi
+}
+if [ -n "${DEPLOY_VERSION+set}" ]; then load_version_rules; version_check_request; fi
 
 # Run the whole engine under scripts/build-guard.sh (task-15e2eb3aa36b240b):
 # its own systemd scope OUTSIDE barkpark.service's cgroup, a memory cap, low CPU
@@ -110,20 +114,34 @@ flock 8
 
 BP_HEALTH_URL="${BP_HEALTH_URL:-http://localhost:4000/status.json}"
 VERSION_RECORD="$REPO/.git/barkpark-chosen-version"   # what was asked for and what served, for the last chosen install
-if [ -n "${DEPLOY_VERSION+set}" ]; then
+version_back="$(git rev-parse HEAD 2>/dev/null || true)"
+if [ -f api/_build/kept/state ]; then   # a run with a choice was cut off: finish or undo it before anything else
+  load_version_rules
+  version_new="$(version_field new)"
   version_finish_interrupted
+  # Called to build another commit (a git pull, say): that one, not the old one.
+  if [ -z "${DEPLOY_VERSION+set}" ] && [ "${1:-}" != --finish ] && [ "$version_back" != "$version_new" ]; then
+    git -c core.hooksPath=/dev/null reset --hard "$version_back"
+  fi
+  version_back="$(git rev-parse HEAD)"
+fi
+if [ "${1:-}" = --finish ]; then exit 0; fi   # self-update.sh asks for this before it moves the checkout
+version_abandon() { # nothing new is in place: checkout and deps back in step with the build that serves
+  if [ -z "${DEPLOY_VERSION+set}" ]; then return 0; fi
+  if [ ! -d api/_build/kept ]; then git -c core.hooksPath=/dev/null reset --hard "$version_back" || true
+  elif version_put_back; then rm -rf "$VERSION_KEPT"
+  else version_log "WARN: the previous version could not be put back (the error is above); the next run goes on from there"; fi
+}
+if [ -n "${DEPLOY_VERSION+set}" ]; then
   version_resolve
   version_said="$(version_served "$BP_HEALTH_URL")"
-  version_running="${VERSION_ON_DISK:-${version_said:-$(git rev-parse HEAD)}}"   # a server that is down is judged by the checkout
-  version_check_older "$version_running"
-  version_keep_previous "$(git rev-parse --verify --quiet "$version_running^{commit}" || git rev-parse HEAD)" "$version_said"
-  version_checkout || { version_log "git could not move the checkout to $VERSION_SHA"; version_put_back_files || true; exit 16; }
-elif [ -d api/_build/kept/prod ] && [ ! -d api/_build/prod ]; then
-  mv api/_build/kept/prod api/_build/prod   # a run with a choice was cut off between the two; the service needs a build on disk
+  version_running="${version_said:-$(version_of_build api/_build/prod)}"
+  version_check_older "${version_running:-$version_back}"   # no server and no build that can tell: judged by the checkout
+  if [ "$VERSION_DONE" != "$VERSION_SHA" ]; then
+    version_keep_previous "$version_said"
+    version_checkout || { version_log "git could not move the checkout to $VERSION_SHA (its error is above)"; version_abandon; exit 11; }
+  fi
 fi
-version_put_back() { # a build that will not be installed: sources and deps back in step with what serves
-  if [ -n "${DEPLOY_VERSION+set}" ] && version_put_back_files; then rm -rf "$VERSION_KEPT"; fi
-}
 
 # ── Machine-readable apply record (flight recorder) ──────────────────────────
 # The final `systemctl restart` SIGTERMs this script's own cgroup (see header),
@@ -150,6 +168,7 @@ write_status() { # $1 = phase (build|migrate|restart), $2 = outcome (running|fai
     > "$STATUS_FILE.tmp" 2>/dev/null && mv -f "$STATUS_FILE.tmp" "$STATUS_FILE" 2>/dev/null || true
 }
 
+if [ -z "${VERSION_DONE:-}" ] || [ "$VERSION_DONE" != "$VERSION_SHA" ]; then   # else a run that was cut off has installed it already
 write_status build running
 rm -rf api/_build_next
 
@@ -182,7 +201,7 @@ elif ! {
 }; then
   echo "[deploy-rebuild] BUILD FAILED — api/_build/prod is untouched and still restartable. NOT restarting."
   write_status build failed
-  version_put_back
+  version_abandon
   exit 1
 fi
 
@@ -201,7 +220,7 @@ write_status migrate running
 if ! (cd api && MIX_ENV=prod MIX_BUILD_ROOT=_build_next mix ecto.migrate); then
   echo "[deploy-rebuild] MIGRATE FAILED — swap aborted; api/_build/prod (old code) is untouched and keeps serving. NOT restarting."
   write_status migrate failed
-  version_put_back
+  version_abandon
   exit 13
 fi
 
@@ -209,13 +228,14 @@ fi
 # build too — a seconds-wide window the slot path doesn't have. The running
 # BEAM keeps serving from memory either way.
 echo "[deploy-rebuild] Build + migrate OK — swapping into api/_build/prod..."
-if [ -n "${DEPLOY_VERSION+set}" ] && [ -d api/_build/prod ]; then mv api/_build/prod "$VERSION_KEPT/prod"; fi
+if [ -n "${DEPLOY_VERSION+set}" ] && [ -d api/_build/kept ]; then mv api/_build/prod "$VERSION_KEPT/prod"; fi
 rm -rf api/_build/prod
 mkdir -p api/_build
 mv api/_build_next/prod api/_build/prod
 rm -rf api/_build_next
 rm -f "$VERSION_RECORD"
-if [ -z "${DEPLOY_VERSION+set}" ]; then rm -rf api/_build/kept; fi   # left by a run with a choice that was cut off
+if [ -z "${DEPLOY_VERSION+set}" ]; then rm -rf api/_build/kept; fi   # at most the note that the old version was down
+fi
 
 # The optional builds, in functions so that a chosen version can run them after
 # its restart. Without a choice they run in this order before it, as always.
@@ -350,9 +370,13 @@ fi
 
 if [ -n "${DEPLOY_VERSION+set}" ]; then
   version_drop_stale_siblings "${BP_STATIC_ASSETS_DIR:-$REPO/api/priv/static/assets}"
-  write_status restart applied
-  echo "[deploy-rebuild] Restarting service..."
-  version_start "$VERSION_RECORD"
+  if [ "$VERSION_DONE" = "$VERSION_SHA" ]; then
+    version_confirm "$(version_served "$BP_HEALTH_URL")" "$VERSION_RECORD" || exit 18
+    write_status restart applied
+  else
+    echo "[deploy-rebuild] Restarting service..."
+    version_start "$VERSION_RECORD"
+  fi
   version_log "the optional builds run now, with the chosen version already serving"
   { build_clients; compress_assets; refresh_agent; } || true
   version_confirm "$(version_served "$BP_HEALTH_URL")" "$VERSION_RECORD" || exit 18

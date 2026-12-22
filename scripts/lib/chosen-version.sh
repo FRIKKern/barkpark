@@ -46,13 +46,13 @@ version_fetch() { GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null fetch --
 # Sets VERSION_SHA and VERSION_FROM. Only origin is asked, so a tag or branch
 # that exists in this checkout alone counts for nothing.
 version_resolve() {
-  local ref="$DEPLOY_VERSION" sha from="" tip name
+  local ref="$DEPLOY_VERSION" sha from="" tip name   # ref: the sha, or FETCH_HEAD so that a refused tag leaves no local tag
   version_log "chosen version: looking up '$DEPLOY_VERSION' on origin"
   version_fetch --prune '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release/v*:refs/remotes/origin/release/v*' ||
     version_refuse "origin could not be read (git's error is above)."
   if [ "${DEPLOY_VERSION#v}" != "$DEPLOY_VERSION" ]; then
-    ref="refs/tags/$DEPLOY_VERSION"
-    version_fetch "+$ref:$ref" || version_refuse "origin has no such release tag (git's error is above)."
+    ref=FETCH_HEAD
+    version_fetch "refs/tags/$DEPLOY_VERSION" || version_refuse "origin has no such release tag (git's error is above)."
   fi
   sha="$(git rev-parse --verify --quiet "$ref^{commit}")" ||
     version_refuse "no such commit was found on origin/main or on a release/vX.Y.Z branch."
@@ -130,7 +130,7 @@ version_check_seals() {
 version_checkout() {
   version_log "installing chosen version $DEPLOY_VERSION = $VERSION_SHA, from $VERSION_FROM (post-merge hook suppressed)"
   if [ "$VERSION_FROM" != main ]; then
-    git update-ref "refs/barkpark/chosen/$VERSION_SHA" "$VERSION_SHA" || version_refuse "the checkout could not be marked (git's error is above)."
+    git update-ref "refs/barkpark/chosen/$VERSION_SHA" "$VERSION_SHA" || return 1
   fi
   git -c core.hooksPath=/dev/null reset --hard "$VERSION_SHA" || return 1
   GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null fetch origin --tags --force --quiet ||
@@ -150,12 +150,15 @@ version_drop_stale_siblings() {
   done
 }
 
-# The commit a server says it runs, "" when it does not say. $1 = its status.json
-# address, then any extra curl arguments.
+# The commit a server says it runs, "" when it does not say or does not answer
+# with HTTP 200. $1 = its status.json address, then any extra curl arguments.
 version_served() {
-  { curl -sk --max-time 10 "${@:2}" "$1" 2>/dev/null | grep -oE '"commit" *: *"[0-9a-f]{7,40}"' | head -1 | grep -oE '[0-9a-f]{7,40}'; } || true
+  local answer
+  answer="$(curl -sk --max-time 10 -w '\n%{http_code}' "${@:2}" "$1" 2>/dev/null || true)"
+  if [ "${answer##*$'\n'}" = 200 ]; then { grep -oE '"commit" *: *"[0-9a-f]{7,40}"' <<< "$answer" | head -1 | grep -oE '[0-9a-f]{7,40}'; } || true; fi
 }
-version_is_served() { [ -n "$1" ] && [ "${VERSION_SHA#"$1"}" != "$VERSION_SHA" ]; } # $1 = version_served's answer
+version_is() { [ -n "$2" ] && [ "${1#"$2"}" != "$1" ]; } # $1 = a full commit, $2 = a short one, or ""
+version_is_served() { version_is "$VERSION_SHA" "$1"; } # $1 = version_served's answer
 
 # The answer: what was asked for and what serves. $1 = version_served's answer,
 # $2 = where to record it. Fails when they differ or the server does not say.
@@ -171,19 +174,45 @@ version_confirm() {
 }
 
 # ---- A box without slots: a way back ----------------------------------------
-# Its one build is replaced by the new one, so until the chosen version has
-# answered healthy the previous one is kept in api/_build/kept (ignored by git in
-# every version): the build, the commit it was made from, and api/deps, because
-# the build links into deps and the new version's deps.get replaces them. The
-# compiled assets that are not in git are made after that answer, so the old ones
-# are still there. The caller defines write_status and compress_assets.
+# Its one build is replaced by the new one. So the previous build, and api/deps
+# that it links into, are kept in api/_build/kept (ignored by git in every
+# version) until the new one has proved itself. kept/state says what is under
+# way, and is replaced in one move before each step that changes the disk:
+#
+#   old=, new=   the commits
+#   says=        the commit the server reported before, "" when it did not say
+#   deps=        ok, or stale: api/deps was not what old needs when this began
+#   step=        installing   checkout, deps, build and swap may have begun
+#                restarting   the new build is in place and is being started
+#                putting-back old is on its way back
+#                old-down     old is back in place, but does not serve
+#
+# Two rules. kept is deleted only when old is back, or when api/_build/prod is
+# there and answers HTTP 200 as itself and is not old. And whoever runs next,
+# with a choice or without, calls version_finish_interrupted before anything else.
+# The caller defines write_status and compress_assets.
 VERSION_KEPT=api/_build/kept
-VERSION_ON_DISK=""   # set when an interrupted run was finished: the commit api/_build/prod holds
+VERSION_DONE=""   # the version an interrupted run turned out to have installed
+
+version_state() { # $1 = step, $2 = the directory while it is being made
+  local dir="${2:-$VERSION_KEPT}"
+  printf 'old=%s\nnew=%s\nsays=%s\ndeps=%s\nstep=%s\n' "$KEPT_OLD" "$KEPT_NEW" "$KEPT_SAYS" "$KEPT_DEPS" "$1" > "$dir/state.tmp" &&
+    mv -f "$dir/state.tmp" "$dir/state"
+}
+version_field() { sed -n "s/^$1=//p" "$VERSION_KEPT/state"; }
+
+# The commit a build was made from, as compiled into it. "" when it cannot tell.
+version_of_build() {
+  ERL_CRASH_DUMP_SECONDS=0 erl -noshell -pa "$1/lib/barkpark/ebin" \
+    -eval "try io:put_chars('Elixir.Barkpark.BuildInfo':commit()) catch _:_ -> ok end, halt()." 2>/dev/null |
+    grep -xE '[0-9a-f]{7,40}' || true
+}
+version_commit() { [ -n "$1" ] && git rev-parse --verify --quiet "$1^{commit}"; }
 
 # Needs room for a build as large as this one, new deps and a copy of the old
-# ones. $1 = the commit that is running, $2 = version_served's answer for it.
+# ones. $1 = version_served's answer now. Until the last line nothing has changed.
 version_keep_previous() {
-  local prod deps free need
+  local prod deps free need part="$VERSION_KEPT.part"
   prod="$(du -sk api/_build/prod 2>/dev/null | cut -f1 || true)"
   deps="$(du -sk api/deps 2>/dev/null | cut -f1 || true)"
   free="$(df -Pk api | awk 'NR == 2 { print $4 }' || true)"
@@ -191,40 +220,50 @@ version_keep_previous() {
   case "$free" in '' | *[!0-9]*) version_refuse "the free disk space could not be read, so it is not certain that the running version can be kept." 20 ;; esac
   [ "$free" -ge "$need" ] ||
     version_refuse "$((free / 1024)) MB of disk is free, and keeping the running version while the new one is installed takes $((need / 1024)) MB. Free some space and run it again." 20
-  rm -rf "$VERSION_KEPT"
-  mkdir -p "$VERSION_KEPT"
-  if [ -d api/deps ] && ! cp -a api/deps "$VERSION_KEPT/deps"; then
+  if [ ! -d api/_build/prod ]; then
+    version_log "NOTE: there is no current build to keep, so none can be put back if the chosen version fails"
     rm -rf "$VERSION_KEPT"
-    version_refuse "the running version's dependencies could not be copied aside (the error is above)." 20
+    return 0
   fi
-  if [ ! -d api/_build/prod ]; then version_log "NOTE: there is no current build to keep, so none can be put back if the chosen version fails"; fi
-  printf '%s\n' "$2" > "$VERSION_KEPT/said"
-  printf '%s\n' "$VERSION_SHA" > "$VERSION_KEPT/new"
-  printf '%s\n' "$1" > "$VERSION_KEPT/commit"   # last: with this file the copy is complete
+  # The build on disk decides what old is: sources, deps and build must match.
+  KEPT_OLD="$(version_commit "$(version_of_build api/_build/prod)" || version_commit "$1" || git rev-parse HEAD)"
+  KEPT_NEW="$VERSION_SHA" KEPT_SAYS="$1" KEPT_DEPS=stale
+  if git diff --quiet "$KEPT_OLD" HEAD -- api/mix.lock; then KEPT_DEPS=ok; fi
+  rm -rf "$part" && mkdir -p "$part"
+  if { [ -d api/deps ] && ! cp -a api/deps "$part/deps"; } || ! version_state installing "$part"; then
+    rm -rf "$part"
+    version_refuse "the running version could not be copied aside (the error is above)." 20
+  fi
+  rm -rf "$VERSION_KEPT"   # at most the note of an earlier old-down: the rest is back in place
+  mv "$part" "$VERSION_KEPT"
 }
 
-# Checkout, build and deps back to the kept version. Every step can be cut off
-# and done again: a part is gone from kept only once it is in place.
-version_put_back_files() {
-  local old
-  old="$(cat "$VERSION_KEPT/commit")" || return 1
-  git -c core.hooksPath=/dev/null reset --hard "$old" || return 1
+# Checkout, build and deps back to old. Can be cut off anywhere and done again: a
+# part is gone from kept only once it is in place.
+version_put_back() {
+  KEPT_OLD="$(version_field old)" KEPT_NEW="$(version_field new)" KEPT_SAYS="$(version_field says)" KEPT_DEPS="$(version_field deps)"
+  version_state putting-back || return 1
+  git -c core.hooksPath=/dev/null reset --hard "$KEPT_OLD" || return 1
   if [ -d "$VERSION_KEPT/prod" ]; then rm -rf api/_build/prod && mv "$VERSION_KEPT/prod" api/_build/prod || return 1; fi
   if [ -d "$VERSION_KEPT/deps" ]; then rm -rf api/deps && mv "$VERSION_KEPT/deps" api/deps || return 1; fi
-  # git gave the changed sources a new time. The build is theirs, so it is made
-  # newer again, or the service would recompile it at boot (as fetch-prebuilt.sh).
-  find api/_build/prod api/deps -exec touch {} + 2>/dev/null || true
+  # git gave the changed sources a new time, and the service would recompile them
+  # at boot. Only a build that says it is made from them is given a newer one, the
+  # same for every file. A build that does not match must be recompiled.
+  if version_is "$KEPT_OLD" "$(version_of_build api/_build/prod)"; then
+    : > "$VERSION_KEPT/now"
+    find api/_build/prod \( -type f -o -type d \) -exec touch -r "$VERSION_KEPT/now" {} + || true
+  fi
+  if [ "$KEPT_DEPS" = stale ]; then
+    (cd api && MIX_ENV=prod mix deps.get) || version_log "WARN: the previous version's dependencies could not be fetched"
+  fi
   version_drop_stale_siblings "${BP_STATIC_ASSETS_DIR:-api/priv/static/assets}"
   if ! grep -q DEPLOY_VERSION scripts/self-update.sh 2>/dev/null; then
     version_log "NOTE: the previous version's own update scripts do not know DEPLOY_VERSION, so put the current ones in place before choosing again"
   fi
 }
 
-# Restarts the service, also one that is down or gave up, and waits for HTTP 200.
-version_restart() {
-  local code=000 i=0
-  sudo systemctl reset-failed barkpark > /dev/null 2>&1 || true
-  sudo systemctl restart barkpark || true
+version_wait() { # until the server answers 200
+  local code="" i=0
   while [ "$i" -lt "${BP_HEALTH_ATTEMPTS:-40}" ]; do
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$BP_HEALTH_URL" 2>/dev/null || true)"
     if [ "$code" = 200 ]; then return 0; fi
@@ -234,59 +273,71 @@ version_restart() {
   version_log "$BP_HEALTH_URL did not answer 200 in $i attempts (last: '${code:-none}')"
   return 1
 }
-
-version_restart_previous() { # 0 when the kept version serves again
-  local old served
-  old="$(cat "$VERSION_KEPT/commit")"
-  version_restart || return 1
-  served="$(version_served "$BP_HEALTH_URL")"
-  version_log "serving:   ${served:-unknown}"
-  if [ -z "$served" ]; then [ -z "$(cat "$VERSION_KEPT/said" 2>/dev/null)" ]; else [ "${old#"$served"}" != "$old" ]; fi
+version_restart() { # also a service that is down or gave up
+  sudo systemctl reset-failed barkpark > /dev/null 2>&1 || true
+  sudo systemctl restart barkpark || true
+  version_wait
 }
 
-# An earlier run with a choice was cut off. If its version serves, only the
-# clean-up was missing. Otherwise the previous version is put back first, so that
-# this run starts from a whole one and the box serves while the next is built.
-version_finish_interrupted() {
-  local old new served
-  if [ ! -f "$VERSION_KEPT/commit" ]; then rm -rf "$VERSION_KEPT"; return 0; fi
-  old="$(cat "$VERSION_KEPT/commit")" new="$(cat "$VERSION_KEPT/new")"
-  # Every run writes the commit it builds to .deploy-status.json. Another one
-  # there means a later update has replaced the build, and this copy is history.
-  if ! grep -qF "\"sha\":\"$new\"" .deploy-status.json 2>/dev/null; then rm -rf "$VERSION_KEPT"; return 0; fi
-  served="$(version_served "$BP_HEALTH_URL")"
-  if [ ! -f "$VERSION_KEPT/failed" ] && [ -n "$served" ] && [ "${new#"$served"}" != "$new" ]; then
-    version_log "an earlier run was cut off after its version $new was serving"
-    VERSION_ON_DISK="$new"
-  else
-    version_log "an earlier run was cut off; putting back the version it started from, $old"
-    version_put_back_files || { version_log "it could not be put back (the error is above); it is still in $VERSION_KEPT"; exit 15; }
-    if [ -z "$served" ] || [ "${old#"$served"}" = "$old" ]; then
-      version_restart_previous || version_log "WARN: it is in place but does not serve yet; going on"
-    fi
-    VERSION_ON_DISK="$old"
+# Everything back to old, and old serving. 1 = in place, but it does not serve.
+version_undo() {
+  local served
+  version_put_back || { version_log "FAILED: the previous version could not be put back (the error is above). It is still in $VERSION_KEPT, and the next run goes on from there"; exit 15; }
+  if ! version_is "$KEPT_OLD" "$(version_served "$BP_HEALTH_URL")"; then
+    version_restart || { version_state old-down; return 1; }
+    served="$(version_served "$BP_HEALTH_URL")"
+    version_log "serving:   ${served:-unknown}"
+    # A version that did not say its commit before is not held to it now.
+    version_is "$KEPT_OLD" "$served" || [ -z "$served$KEPT_SAYS" ] || { version_state old-down; return 1; }
   fi
   rm -rf "$VERSION_KEPT"
+}
+
+version_finish_interrupted() {
+  local old new step disk served
+  rm -rf "$VERSION_KEPT.part"
+  if [ ! -f "$VERSION_KEPT/state" ]; then return 0; fi
+  old="$(version_field old)" new="$(version_field new)" step="$(version_field step)"
+  if [ "$step" = old-down ]; then
+    version_log "an earlier run put $old back, and it did not serve; going on without trying it again"
+    return 0
+  fi
+  if [ "$step" = restarting ]; then version_wait || true; fi   # it may be on its way up
+  served="$(version_served "$BP_HEALTH_URL")" disk="$(version_of_build api/_build/prod)"
+  if [ "$step" = restarting ] && [ -d api/_build/prod ] && version_is "$new" "$served"; then
+    version_log "an earlier run was cut off after its version $new was serving"
+    VERSION_DONE="$new"
+    rm -rf "$VERSION_KEPT"
+  elif [ -n "$disk" ] && [ "$disk" = "$served" ] && ! version_is "$old" "$disk" && ! version_is "$new" "$disk"; then
+    version_log "an earlier run was cut off, and a later update has replaced it with $disk"   # by scripts that do not know kept
+    rm -rf "$VERSION_KEPT"
+  else
+    version_log "an earlier run was cut off (step: $step); putting back the version it started from, $old"
+    version_undo || version_log "WARN: it is in place but does not serve; going on"
+  fi
 }
 
 # Starts the installed version. Returns only when it is the one that serves.
 # $1 = where to record it.
 version_start() {
-  local served="" rc=15
+  local rc=15
+  if [ -d "$VERSION_KEPT" ]; then version_state restarting; fi
+  write_status restart running
   if version_restart; then
-    served="$(version_served "$BP_HEALTH_URL")" rc=18
-    if version_confirm "$served" "$1"; then rm -rf "$VERSION_KEPT"; return 0; fi
+    rc=18
+    if version_confirm "$(version_served "$BP_HEALTH_URL")" "$1" && [ -d api/_build/prod ]; then
+      write_status restart applied
+      rm -rf "$VERSION_KEPT"
+      return 0
+    fi
   fi
   write_status restart unverified
-  if [ ! -d "$VERSION_KEPT/prod" ]; then
+  if [ ! -d "$VERSION_KEPT" ]; then
     version_log "FAILED: the chosen version $DEPLOY_VERSION ($VERSION_SHA) is installed but does not serve as it should, and there is no previous build to put back"
     exit "$rc"
   fi
-  version_log "the chosen version $DEPLOY_VERSION ($VERSION_SHA) failed; putting back $(cat "$VERSION_KEPT/commit")"
-  : > "$VERSION_KEPT/failed"
-  version_put_back_files || { version_log "FAILED: the previous version could not be put back (the error is above); it is still in $VERSION_KEPT, and running this again goes on from there"; exit 15; }
-  if version_restart_previous; then
-    rm -rf "$VERSION_KEPT"
+  version_log "the chosen version $DEPLOY_VERSION ($VERSION_SHA) failed; putting back $(version_field old)"
+  if version_undo; then
     compress_assets || true
     version_log "FAILED: the chosen version failed; the previous one is serving again. Database migrations that were run stay applied."
     exit 19

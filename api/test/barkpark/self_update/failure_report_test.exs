@@ -35,6 +35,27 @@ defmodule Barkpark.SelfUpdate.FailureReportTest do
                FailureReport.build(9, ["[self-update] merge done — rebuilding..."])
     end
 
+    test "a chosen version that was refused or failed is not called a fetch" do
+      for code <- [16, 17, 20, 25] do
+        assert %{phase: "version_refused", exit_code: ^code} = FailureReport.build(code, [])
+      end
+
+      assert %{phase: "version_failed"} = FailureReport.build(18, [])
+      assert %{phase: "version_failed"} = FailureReport.build(19, [])
+
+      assert %{phase: "restart", exit_code: 19} =
+               FailureReport.build(19, [], %{"phase" => "restart", "outcome" => "unverified"})
+
+      # Cut off by its own restart, before the version had answered: not a success.
+      assert %{phase: "restart_interrupted"} =
+               FailureReport.build(-3, [], %{"phase" => "restart", "outcome" => "running"})
+    end
+
+    test "the switches a refusal names are readable in the tail" do
+      line = "Set DEPLOY_VERSION_ALLOW_OLDER=1 or BARKPARK_ROLLBACK_ALLOW_V2_SEALS=1 to accept"
+      assert FailureReport.tail([line]) == [line]
+    end
+
     test "an interrupted run names the phase the restart cut, a stuck run says so" do
       # task-15e2eb3aa36b240b: gyl's record read phase=build outcome=running.
       assert %{phase: "build_interrupted", source: "deploy_status", exit_code: -3} =
