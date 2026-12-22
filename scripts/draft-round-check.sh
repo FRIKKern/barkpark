@@ -152,7 +152,9 @@ PY
 without() { # FILE
   sed -e '/^      # A draft gets the quick checks only/,/^          exit 1$/d' \
       -e '/^    if: github\.event\.pull_request\.draft != true$/d' \
-      -e 's/github\.event\.pull_request\.draft != true && //' "$1"
+      -e '/^    types: \[opened, synchronize, reopened, ready_for_review\]$/d' \
+      -e 's/github\.event\.pull_request\.draft != true && //' \
+      -e 's/ && github\.event\.pull_request\.draft != true//' "$1"
 }
 
 selftest() {
@@ -220,9 +222,9 @@ PY
   expect 1 "security.yml: listed as quick" "a quick workflow that starts to read the draft state"
 
   section "--without leaves no trace of the rule"
-  for f in architecture barkdown-parity cloud console-harness elixir; do
+  for f in architecture barkdown-parity cloud console-harness elixir lane-gates; do
     out="$(without "$real/$f.yml")"
-    if [[ "$out" != *"pull_request.draft"* && "$out" == *"Decide (fail-closed"* ]]; then ok "$f"; else bad "$f still has the rule, or lost its Decide step"; fi
+    if [[ "$out" != *"pull_request.draft"* && "$out" != *"ready_for_review"* && "$out" == *"Decide (fail-closed"* ]]; then ok "$f"; else bad "$f still has the rule, or lost its Decide step"; fi
   done
 
   section "nothing to measure is not a pass"
