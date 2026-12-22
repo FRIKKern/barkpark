@@ -48,6 +48,10 @@ defmodule Barkpark.Content.Forms do
   # odd stored value otherwise there than at the top level (`drawn_on?/2`).
   @inside "__inside_object"
 
+  # Set on the rows of a list that `ArrayField` draws in a one-line box, whatever
+  # their type (`row_text/2`).
+  @in_row "__list_row"
+
   # Set on a field whose post was read against its stored value: what came out is
   # what is stored, and is not converted once more (`settled/4`).
   @settled "__read_against_store"
@@ -499,8 +503,10 @@ defmodule Barkpark.Content.Forms do
   end
 
   # A row of a list of texts is drawn as a one-line box, as a string's is.
-  defp array_row_field(%{"of" => %{"type" => "text"} = of}, _row), do: %{of | "type" => "string"}
-  defp array_row_field(field, _row), do: Map.get(field, "of") || %{}
+  defp array_row_field(%{"of" => %{"type" => "text"} = of}, _row),
+    do: of |> Map.put("type", "string") |> Map.put(@in_row, true)
+
+  defp array_row_field(field, _row), do: Map.put(Map.get(field, "of") || %{}, @in_row, true)
 
   # Every stored row is an object with a `_key`, the keys are unique, and every
   # posted object row carries one. A list without keys keeps the by-position rule.
@@ -663,8 +669,17 @@ defmodule Barkpark.Content.Forms do
     end
   end
 
+  # HTML stored in a rich text: a hidden input holds it at the top level, where
+  # only the page's own line ends are changed, and a one-line box in an object
+  # or a list row, where two words with a line break between them became one.
+  defp held_by_browser(%{"type" => "richText"} = field, drawn) when is_binary(drawn) do
+    if is_map_key(field, @inside) or is_map_key(field, @in_row),
+      do: String.replace(drawn, ["\r", "\n"], ""),
+      else: String.replace(drawn, ["\r\n", "\r"], "\n")
+  end
+
   defp held_by_browser(%{"type" => type}, drawn)
-       when is_binary(drawn) and type not in ~w(richText image select),
+       when is_binary(drawn) and type not in ~w(image select),
        do: String.replace(drawn, ["\r", "\n"], "")
 
   defp held_by_browser(_field, drawn), do: drawn
@@ -685,6 +700,15 @@ defmodule Barkpark.Content.Forms do
   # (task-d044767b9fb2b1f4): words in a switch, a list where one image goes. The
   # control is then drawn empty, or off, and that is what comes back. Read as an
   # edit it took the old value away as soon as any other field was edited.
+  defp form_image(%{"type" => type} = field, v)
+       when is_map_key(field, @in_row) and
+              type not in ~w(image reference composite arrayOf localizedText codelist),
+       do: row_text(type, v)
+
+  defp form_image(%{"type" => "image"} = field, v)
+       when is_map_key(field, @in_row) and v == %{},
+       do: ""
+
   defp form_image(%{"type" => "boolean"} = field, ""), do: to_string(boolean_default(field))
   defp form_image(%{"type" => "boolean"} = field, v), do: to_string(drawn_on?(field, v))
 
@@ -723,6 +747,20 @@ defmodule Barkpark.Content.Forms do
   defp form_image(_field, v) when is_number(v) or is_boolean(v), do: to_string(v)
   defp form_image(_field, nil), do: ""
   defp form_image(_field, v), do: v
+
+  @doc """
+  What the one-line box of a list row of `type` shows for a stored value
+  (`ArrayField`), and so what a post gives back when no one touched the row. A
+  value no box can hold is shown as its JSON. The page and the save both ask
+  here: the JSON of a file or of a colour was stored as a text in its place
+  when any other field was edited.
+  """
+  @spec row_text(String.t() | nil, term()) :: String.t()
+  def row_text("slug", %{} = v), do: SlugValue.text(v) || ""
+  def row_text(_type, nil), do: ""
+  def row_text(_type, v) when is_binary(v), do: v
+  def row_text(_type, v) when is_number(v) or is_atom(v), do: to_string(v)
+  def row_text(_type, v), do: Jason.encode!(v)
 
   # Whether a switch is drawn on for a stored value that may be no boolean
   # (`FieldInputs`; `CompositeField.truthy?/1` inside an object).

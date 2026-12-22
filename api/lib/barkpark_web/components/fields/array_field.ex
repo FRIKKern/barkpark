@@ -295,7 +295,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # value; nothing is written until the editor ticks.
   defp select_list(assigns) do
     options = choices(assigns.field)
-    values = assigns[:value] |> ticked() |> Enum.map(&leaf_display/1)
+    values = assigns[:value] |> ticked() |> Enum.map(&Barkpark.Content.Forms.row_text(nil, &1))
     known = Enum.map(options, & &1.value)
     path = Map.get(assigns, :path, "")
 
@@ -666,7 +666,13 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
             image_row(%{
               wrap_id: ref_row_id(assigns.field, row_path, map, idx),
               input_name: row_path,
-              row_value: if(map == %{}, do: "", else: Jason.encode!(map)),
+              # A stored address is drawn as it is, as in a field for one image:
+              # posted as an object it was stored as one.
+              row_value:
+                if(map == %{},
+                  do: "",
+                  else: BarkparkWeb.Components.FieldInputs.image_form_value(row_value)
+                ),
               hotspot: image_opt(opts, "hotspot"),
               alt: image_opt(opts, "alt"),
               value_shape: BarkparkWeb.Components.FieldInputs.image_value_shape(opts),
@@ -750,11 +756,13 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       type when (is_map(row_value) or is_list(row_value)) and type in @plain_row_types ->
         kept_row(%{input_name: row_path <> "[_json]", json: Jason.encode!(row_value)})
 
-      _ ->
+      type ->
         leaf_assigns = %{
           input_id: leaf_id(assigns, idx),
           input_name: row_path,
-          row_value: row_value,
+          # Never the raw value: a map or a list has no text of its own, and
+          # one that reached the box took down the whole page.
+          row_text: Barkpark.Content.Forms.row_text(type, row_value),
           row_label: row_label(assigns, idx),
           on_change: assigns.on_change,
           readonly: assigns.readonly
@@ -1457,7 +1465,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       class="bp-input"
       id={@input_id}
       name={@input_name}
-      value={leaf_display(@row_value)}
+      value={@row_text}
       aria-label={@row_label}
       phx-change={@on_change}
       disabled={@readonly}
@@ -1481,16 +1489,6 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # so a screen reader heard only "edit text" per row.
   defp row_label(assigns, idx),
     do: gettext("%{field} %{n}", field: assigns.title, n: idx + 1)
-
-  # Never let a structured row value crash the render: a map/list reaching the
-  # leaf fallback (e.g. a block missing its `of` descriptor) has no
-  # String.Chars impl — `to_string/1` here used to take down the whole
-  # LiveView. Render it as JSON so the row stays visible and editable-adjacent
-  # instead of fatal.
-  defp leaf_display(nil), do: ""
-  defp leaf_display(v) when is_binary(v), do: v
-  defp leaf_display(v) when is_number(v) or is_boolean(v) or is_atom(v), do: to_string(v)
-  defp leaf_display(v), do: Jason.encode!(v)
 
   defp typed_rows(assigns, types, value, path, id_path) when is_list(value) do
     dupes = dup_keys(value)

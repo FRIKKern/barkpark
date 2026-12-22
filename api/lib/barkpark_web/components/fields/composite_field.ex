@@ -290,12 +290,19 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
           end
       })
     else
-      render_subfield(assigns, sub)
+      input_or_json(assigns, sub)
     end
   end
 
   defp render_subfield_guarded(assigns, %{type: t} = sub)
-       when t not in @structured_ok_subfield_types do
+       when t not in @structured_ok_subfield_types,
+       do: input_or_json(assigns, sub)
+
+  defp render_subfield_guarded(assigns, sub), do: render_subfield(assigns, sub)
+
+  # A rich text asks here too: one of the block editor's (`"editor": "blocks"`),
+  # which has no editor inside an object, reached the input and no page was drawn.
+  defp input_or_json(assigns, %{type: t} = sub) do
     case get_value(assigns.value, sub.name, nil) do
       v when (is_map(v) and not (t == "reference" and is_map_key(v, "_ref"))) or is_list(v) ->
         structured_readonly(%{name: sub.name, json: Jason.encode!(v, pretty: true)})
@@ -304,8 +311,6 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
         render_subfield(assigns, sub)
     end
   end
-
-  defp render_subfield_guarded(assigns, sub), do: render_subfield(assigns, sub)
 
   @doc """
   The HTML an object rich text's editor draws for `value`, and its digest:
