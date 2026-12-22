@@ -1028,12 +1028,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # as cleared. The set is emptied wherever the buffer becomes clean again —
   # explicit save, remote reload, navigation (`Lifecycle.finish_handle_params`)
   # — so a touched path can never leak onto the NEXT document opened.
+  #
+  # A row of a list inside an object, `doc[box].tags[0]`, does end in `]`. It is
+  # named whole at the page's door (`Path.whole_target/1`), and emptied by the
+  # post that is its change and by no later one: the form holds the empty row
+  # from then on (`emptied_row/1`).
   defp fold_dot_paths(params, socket) do
     names = StudioLive.Path.field_names(socket.assigns[:editor_schema])
     params = StudioLive.Path.unmangle_params(params, names)
-    touched = touched_paths(socket)
-    base_form = base_form(socket)
     targets = params |> Map.get("_target") |> List.wrap()
+    touched = socket |> touched_paths() |> MapSet.union(emptied_row(targets))
+    base_form = base_form(socket)
     row_keys = PostedRows.keys(params)
     # Keyless rows the page drew as another row than the form's there.
     over =
@@ -1355,6 +1360,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
   defp stored_at(_value, _path), do: nil
 
+  defp emptied_row(["doc[" <> _ = name]),
+    do: if(String.ends_with?(name, "]"), do: MapSet.new([name]), else: MapSet.new())
+
+  defp emptied_row(_targets), do: MapSet.new()
+
   defp foldable?(_key, value, _touched) when is_nil(value), do: false
   defp foldable?(key, "", touched), do: MapSet.member?(touched, key)
   defp foldable?(_key, _value, _touched), do: true
@@ -1363,14 +1373,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # keys are tracked, and only when the key is actually present in this payload
   # — a `_target` for a plain bracket name decodes to segments (`["doc",
   # "title"]`) that are not params keys at all, and those fields never needed
-  # the fold.
+  # the fold. Nor is a row of a list in an object kept here: its name is its
+  # place, and after a move or another editor's save another row's
+  # (`emptied_row/1`).
   defp track_touched(socket, params) do
     targets =
       params
       |> Map.get("_target")
       |> List.wrap()
       |> Enum.filter(fn t ->
-        is_binary(t) and String.starts_with?(t, "doc[") and Map.has_key?(params, t)
+        is_binary(t) and String.starts_with?(t, "doc[") and not String.ends_with?(t, "]") and
+          Map.has_key?(params, t)
       end)
 
     if targets == [] do
@@ -1638,7 +1651,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # placeholder, `{_key, _type: "reference"}` (`RefArrayInput.tsx`): the row
   # keeps its `_key` once a target is picked (`Content.Forms`), so the list
   # stays keyed. An unkeyed list's new row is `nil`, as before.
-  defp empty_row(%{"of" => %{"type" => "reference"}}, true), do: %{"_type" => "reference"}
+  defp empty_row(%{"of" => %{"type" => type}}, true) when type in ["reference", "image"],
+    do: %{"_type" => type}
+
   defp empty_row(field, _keyed?), do: StudioLive.empty_for_of(field)
 
   defp maybe_put_type(row, %{"of" => %{"namedType" => t}}, current) when is_binary(t) do

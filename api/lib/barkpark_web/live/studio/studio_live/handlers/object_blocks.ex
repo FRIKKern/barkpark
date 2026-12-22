@@ -673,6 +673,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   defp track_touched(dialog, params) do
     targets =
       params
+      |> Path.whole_target()
       |> Map.get("_target")
       |> List.wrap()
       |> Enum.filter(&is_binary/1)

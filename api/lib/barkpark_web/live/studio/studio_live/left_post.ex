@@ -20,15 +20,20 @@ defmodule BarkparkWeb.Studio.StudioLive.LeftPost do
   as before.
   """
 
+  alias BarkparkWeb.Studio.StudioLive.Path
+
   @key "_bp_left"
 
-  @doc "`params` with a reading under `_bp_left` decoded in their place; any other params as they are."
+  @doc """
+  `params` with a reading under `_bp_left` decoded in their place, and the
+  input they are a change of named whole (`Path.whole_target/1`).
+  """
   def params(%{@key => query} = params) when is_binary(query) do
     left = query |> Plug.Conn.Query.decode() |> target()
-    params |> Map.delete(@key) |> Map.merge(left)
+    params |> Map.delete(@key) |> Map.merge(left) |> Path.whole_target()
   end
 
-  def params(params), do: params
+  def params(params), do: Path.whole_target(params)
 
   # `_target` as LiveView's channel gives it: the path of keys of the input.
   defp target(%{"_target" => target} = params) when is_binary(target) do

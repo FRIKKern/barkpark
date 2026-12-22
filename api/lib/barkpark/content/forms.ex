@@ -439,6 +439,16 @@ defmodule Barkpark.Content.Forms do
     if image? and stored != %{}, do: nil, else: stored
   end
 
+  # A reference taken away leaves its row, empty, as an image does: `""` in its
+  # place took the `_key`, and the list read as one without keys.
+  defp restore_positional_row(
+         %{"of" => %{"type" => "reference"}},
+         _row,
+         "",
+         %{"_key" => _, "_ref" => _} = stored
+       ),
+       do: Map.take(stored, ["_key", "_type"])
+
   defp restore_positional_row(field, row, raw, stored),
     do: restore_untouched(array_row_field(field, row), raw, stored)
 

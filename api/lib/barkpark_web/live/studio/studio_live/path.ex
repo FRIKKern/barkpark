@@ -60,6 +60,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
   def unmangle_params(other, _names), do: other
 
   @doc """
+  `params` with `_target`, the input a change came from, named whole when it is
+  a row of a list inside an object or a row: `doc[box].tags[0]`. LiveView reads
+  that name as Plug does (`unmangle_params/2`) and hands on `["doc",
+  "box].tags[0"]`, which no reader knew. So a row emptied there was taken for
+  one nobody had touched, and its old value stayed.
+  Any other target is as it was.
+  """
+  def whole_target(%{"_target" => ["doc", _ | _] = target} = params) do
+    if Enum.any?(target, &(is_binary(&1) and String.contains?(&1, "]"))),
+      do: Map.put(params, "_target", ["doc[" <> Enum.join(tl(target), "][") <> "]"]),
+      else: params
+  end
+
+  def whole_target(params), do: params
+
+  @doc """
   The top-level field a key under `doc` in `_target` names, given the
   schema's top-level field `names`. A checkbox list in an object or a row
   posts its whole path dotted in one bracket (`obj.tags`), so its field is
