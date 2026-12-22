@@ -71,7 +71,7 @@ defmodule Barkpark.MigrationLocksTest do
       {read_done, migration, save} = read_then_migrate_then_save(ctx, unquote(path))
 
       # The reader is still open here. That is the whole point.
-      assert {:ok, {:ok, %Postgrex.Result{num_rows: 1}}} = Task.yield(save, @never),
+      assert match?({:ok, {:ok, %Postgrex.Result{num_rows: 1}}}, Task.yield(save, @never)),
              "the save waited for the long read"
 
       refute applied?(ctx), "the change cannot be done while the read is open"

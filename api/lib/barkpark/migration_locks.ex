@@ -23,7 +23,7 @@ defmodule Barkpark.MigrationLocks do
   ## Where it applies
 
   `run/2` wraps both migrate paths, `Barkpark.Release.migrate/1` and
-  `Mix.Tasks.Barkpark.Migrate`. While it runs, `SET LOCAL lock_timeout` comes
+  `Mix.Tasks.Barkpark.Migrate`. While it runs, a limit on lock waits comes
   first in the transaction Ecto opens around a migration, and in no other
   (`bound/2`). No migration file has to ask for it. A migration that sets its own
   `lock_timeout` keeps it, because that statement comes later.
@@ -156,11 +156,9 @@ defmodule Barkpark.MigrationLocks do
     match?({Ecto.Migrator, _, _, _}, caller)
   end
 
-  # `SET` takes no bind parameters. The value is an integer from this module's
-  # own options, never input.
-  # sobelow_skip ["SQL.Query"]
+  # `set_config(..., true)` is `SET LOCAL`, as a query that takes parameters.
   defp set!(repo, ms) when is_integer(ms) do
-    repo.query!("SET LOCAL lock_timeout = '#{ms}ms'", [], log: false)
+    repo.query!("SELECT set_config('lock_timeout', $1, true)", ["#{ms}ms"], log: false)
     :ok
   end
 end
