@@ -16,7 +16,7 @@ const ask = async (what, more = {}) => {
   return next();
 };
 
-const { origin, desk } = await next();
+const { part, origin, desk } = await next();
 const LIMIT = 8_000;
 
 async function until(read, ok, limit = LIMIT) {
@@ -145,7 +145,20 @@ async function person() {
   await context.addInitScript(() => {
     const note = (what) => sessionStorage.setItem('test-line', `${sessionStorage.getItem('test-line') || ''} ${what}`);
     note('load');
+    let was;
+    const title = (when) => {
+      const now = document.querySelector('#editor-form [name="doc[title]"]')?.value;
+      if (now !== was) note(`${when}(${now})`);
+      was = now;
+    };
+    for (const when of ['input', 'bp:patch-start', 'bp:patch-end']) window.addEventListener(when, () => title(when), true);
+    window.addEventListener('phx:page-loading-start', (e) => note(`loading-${e.detail?.kind}`));
     window.WebSocket = class extends window.WebSocket {
+      send(data) {
+        if (typeof data === 'string' && data.includes('"autosave"')) note('posts');
+        return super.send(data);
+      }
+
       constructor(...args) {
         super(...args);
         this.addEventListener('open', () => note('open'));
@@ -257,7 +270,8 @@ const published = async (id) => (await ask('stored', { id })).published;
 // ── The session ────────────────────────────────────────────────────────────
 
 const steps = [];
-const step = (name, run) => steps.push({ name, run });
+let current = 'writing';
+const step = (name, run) => steps.push({ name, run, part: current });
 
 step('write in a hurry, publish on the last letter', async (context) => {
   const id = await doc();
@@ -413,11 +427,20 @@ step('move, copy and delete rows while writing in them', async (context) => {
   await row(page, 0).locator('.dk-item-menu-button').click();
   await page.locator('[data-desk-item-menu]:popover-open [data-desk-item-action="remove"]').click();
   await check('removed', page, id, { ...BASE, rows: [a2, a2] });
-  await named(page, 'doc[title]').focus();
-  await page.keyboard.press('Control+Z');
-  await check('removal undone', page, id, { ...BASE, rows: [b, a2, a2] });
 });
 
+step('delete a row and undo it', async (context) => {
+  const id = await doc();
+  const page = await open(context, id);
+  await row(page, 0).locator('.dk-item-menu-button').click();
+  await page.locator('[data-desk-item-menu]:popover-open [data-desk-item-action="remove"]').click();
+  await check('removed', page, id, { ...BASE, rows: [BASE.rows[1]] });
+  await named(page, 'doc[title]').focus();
+  await page.keyboard.press('Control+Z');
+  await check('undone', page, id, BASE);
+});
+
+current = 'the line';
 for (const how of ['cut', 'restart']) {
   step(`${how} while writing a title and an intro`, async (context) => {
     const id = await doc();
@@ -457,6 +480,17 @@ step('cut on the last letter in a text', async (context) => {
   await check('back', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. last'] });
 });
 
+step('cut while writing in a text, and write on', async (context) => {
+  const id = await doc();
+  const page = await open(context, id);
+  await at(page, MAIN);
+  await down(page);
+  await page.keyboard.type(' Offline.');
+  await back(page);
+  await page.keyboard.type(' On.');
+  await check('back', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. Offline. On.'] });
+});
+
 step('cut while choosing in a list', async (context) => {
   const id = await doc();
   const page = await open(context, id);
@@ -475,11 +509,14 @@ step('signed out while writing', async (context) => {
   await check('before', page, id, { ...BASE, title: 'The first title before' });
   await ask('expire');
   await page.keyboard.type(' after').catch(() => {});
-  const out = await until(() => told(page), (t) => /sign|log ?in|expired|access/i.test(`${t.join(' ')} ${page.url()}`));
-  log(`  signed out: ${out.ok ? 'told' : 'NOT told'} at ${new URL(page.url()).pathname}: ${JSON.stringify(out.value)}; stored title ${JSON.stringify((await newest(id)).title)}`);
-  if (!out.ok) throw new Error('signed out and not told');
+  const out = await until(async () => ({
+    kept: (await newest(id)).title.endsWith(' after'),
+    told: /\/login/.test(page.url()) || /signed out|sign in again|expired|no longer|not saved|failed/i.test((await told(page)).join(' ')),
+  }), (v) => v.kept || v.told);
+  if (!out.ok) throw new Error(`neither\n  the page says: ${JSON.stringify(await told(page))}`);
 });
 
+current = 'leaving';
 for (const [what, target, field] of [['title', 'doc[title]', 'title'], ['text', MAIN, 'main']]) {
   const want = field === 'title' ? { ...BASE, title: 'The first title last' } : { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. last'] };
   const other = async (context) => {
@@ -519,6 +556,7 @@ for (const [what, target, field] of [['title', 'doc[title]', 'title'], ['text', 
   });
 }
 
+current = 'together and published';
 step('two people in one document', async (context) => {
   const id = await doc();
   const other = await person();
@@ -645,8 +683,8 @@ step('restore the first version on the last letter', async (context) => {
 
 const failed = [];
 const only = process.env.SESSION_ONLY;
-for (const { name, run } of steps) {
-  if (only && !name.includes(only)) continue;
+for (const { name, run, part: of } of steps) {
+  if (of !== part || (only && !name.includes(only))) continue;
   const began = Date.now();
   const context = await person();
   try {

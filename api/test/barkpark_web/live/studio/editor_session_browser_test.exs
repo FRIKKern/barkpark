@@ -19,9 +19,18 @@ defmodule BarkparkWeb.Studio.EditorSessionBrowserTest do
     @moduletag skip: "Set BP_STUDIO_BROWSER_TEST=1 and install Playwright to run the browser test"
   end
 
-  @tag :studio_browser
-  @tag timeout: 480_000
-  test "what an editor writes in a session is stored, or they are told" do
+  # One test per part: the database lends its connection to a test for two
+  # minutes, and a part that fails does not hide the others.
+  for part <- ["writing", "the line", "leaving", "together and published"] do
+    @tag :studio_browser
+    @tag timeout: 180_000
+    @tag part: part
+    test "what an editor writes is stored, or they are told: #{part}", %{part: part} do
+      session(part)
+    end
+  end
+
+  defp session(part) do
     type = "session_#{System.unique_integer([:positive])}"
     {:ok, _} = Content.upsert_schema(schema(type), @dataset)
 
@@ -38,6 +47,7 @@ defmodule BarkparkWeb.Studio.EditorSessionBrowserTest do
 
     try do
       start = %{
+        part: part,
         origin: "http://localhost:#{port}",
         desk: scoped_studio("/d/#{@dataset}/studio/_desk/#{type}")
       }
