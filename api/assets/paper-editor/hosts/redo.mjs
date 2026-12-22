@@ -78,8 +78,10 @@ for (const name of ["chromium", "webkit", "firefox"]) {
           await page.evaluate(() => { window.keys = []; });
           if (redoes) {
             assert.deepEqual(await press(page, chord, 3), [OIL, OIL, OIL], "undo, then three redos");
-            assert.deepEqual(await page.evaluate(() => window.keys), [[key, true], [key, false], [key, false]],
-              "the key as the browser named it; a press with nothing to redo is left to the host");
+            // ProseMirror always keeps the browser's own Ctrl+Y out; Shift+Mod+Z with nothing to redo goes to the host.
+            const kept = key === "y";
+            assert.deepEqual(await page.evaluate(() => window.keys), [[key, true], [key, kept], [key, kept]],
+              "the key as the browser named it, and whether the editor prevented it");
             assert.deepEqual(await press(page, `${mod}+z`), [PLAIN], "undo still works after them");
           } else {
             await press(page, `${mod}+Shift+Z`);

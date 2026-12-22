@@ -23,6 +23,7 @@ import { Blockref, InlineOpaque, Tag, Valueref, Wikilink } from "../marks.js";
 import { OpaqueMark } from "../opaque-mark.js";
 import { ParagraphSource } from "../paragraph-source.js";
 import { portableTextBoundary } from "../portable-text-boundary.js";
+import { RedoKeys } from "../redo-keys.js";
 
 // editable-action: the CTA `action` block as a canvas CONTROL-ATOM node — a LEAF
 // (href/label/priority) edited by native controls in a stopEvent/ignoreMutation island,
@@ -250,6 +251,7 @@ function createCanvasEditor() {
     ListItemSource,
     HeadingSource,
     ParagraphSource,
+    RedoKeys,
       portableTextBoundary(this),
       // pdd-t2/t14: the doctrine template-lock veto as a REAL ProseMirror
       // plugin. `filterTransaction` is a PLUGIN-spec option — as an
