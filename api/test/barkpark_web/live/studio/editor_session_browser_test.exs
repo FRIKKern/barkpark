@@ -93,20 +93,47 @@ defmodule BarkparkWeb.Studio.EditorSessionBrowserTest do
   defp do_ask(%{"ask" => "login"}, _ctx) do
     raw = "editor-session-" <> Ecto.UUID.generate()
     workspace_id = Tenancy.get_default_workspace().id
-    {:ok, _} = Auth.create_token(raw, "session", @dataset, ~w(read write admin), workspace_id)
+    {:ok, token} = Auth.create_token(raw, "session", @dataset, ~w(read write admin), workspace_id)
+    Process.put(:token, token)
     signed_in = post(scoped_conn(), "/login", %{"token" => raw})
     assert redirected_to(signed_in, 302)
     fetch_cookies(recycle_scoped(signed_in)).req_cookies
   end
 
-  defp do_ask(%{"ask" => "down"}, _ctx) do
-    stop_supervised(:session_server)
+  # The person who signed in last is signed out from elsewhere.
+  defp do_ask(%{"ask" => "expire"}, _ctx) do
+    {:ok, _} = Auth.revoke_token(Process.get(:token))
+    "ok"
+  end
+
+  # The server goes. "cut": as when the line drops, no goodbye. "restart": as
+  # a deploy takes it down, where Phoenix asks each socket to drain (1012).
+  # A plain stop of the listener says 1000, which no deploy does, and then the
+  # page reloads itself.
+  defp do_ask(%{"ask" => "down", "how" => how}, _ctx) do
+    if server = Process.delete(:server) do
+      {:ok, connections} = ThousandIsland.connection_pids(server)
+      :ok = ThousandIsland.suspend(server)
+
+      for pid <- connections do
+        ref = Process.monitor(pid)
+        if how == "cut", do: Process.exit(pid, :kill), else: send(pid, :socket_drain)
+
+        receive do
+          {:DOWN, ^ref, _, _, _} -> :gone
+        after
+          1_000 -> Process.demonitor(ref, [:flush])
+        end
+      end
+
+      stop_supervised(:session_server)
+    end
+
     "ok"
   end
 
   defp do_ask(%{"ask" => "up"}, ctx) do
-    stop_supervised(:session_server)
-    assert serve(ctx.port) == ctx.port
+    if is_nil(Process.get(:server)), do: assert(serve(ctx.port) == ctx.port)
     "ok"
   end
 
@@ -121,6 +148,7 @@ defmodule BarkparkWeb.Studio.EditorSessionBrowserTest do
         id: :session_server
       )
 
+    Process.put(:server, server)
     assert {:ok, {_, port}} = ThousandIsland.listener_info(server)
     port
   end
@@ -148,14 +176,12 @@ defmodule BarkparkWeb.Studio.EditorSessionBrowserTest do
           field.("text", "richText")
         ]),
         Map.put(field.("tags", "arrayOf"), "of", %{"type" => "string"}),
-        Map.put(field.("rows", "arrayOf"), "of", [
-          %{
-            "type" => "composite",
-            "name" => "row",
-            "title" => "Row",
-            "fields" => [field.("heading", "string"), field.("text", "richText")]
-          }
-        ]),
+        Map.put(field.("rows", "arrayOf"), "of", %{
+          "type" => "composite",
+          "name" => "row",
+          "title" => "Row",
+          "fields" => [field.("heading", "string"), field.("text", "richText")]
+        }),
         Map.merge(field.("ingress", "localizedText"), %{
           "languages" => ["nob", "eng"],
           "format" => "plain"

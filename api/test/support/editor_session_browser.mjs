@@ -131,7 +131,7 @@ const differ = (want, got) => Object.keys(want)
 const told = (page) => page.evaluate(() => [...document.querySelectorAll(
   '[role=alert], [role=status], [data-desk-footer-status], [data-test-id="doc-conflict-banner"], .bp-violations')]
   .filter((el) => el.checkVisibility()).map((el) => el.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean)
-  .concat([`main: ${document.querySelector('[data-phx-main]')?.className}`])).catch((e) => [`no page: ${e.message}`]);
+  .concat([`main: ${document.querySelector('[data-phx-main]')?.className}`, `connection: ${sessionStorage.getItem('test-line')}`])).catch((e) => [`no page: ${e.message}`]);
 
 // ── The editor ─────────────────────────────────────────────────────────────
 
@@ -141,6 +141,18 @@ const browser = await pw.chromium.launch();
 async function person() {
   const context = await browser.newContext({ viewport: { width: 1500, height: 1400 }, permissions: ['clipboard-read', 'clipboard-write'] });
   context.setDefaultTimeout(10_000);
+  // For the log: each load of the page, and the code each socket closed with.
+  await context.addInitScript(() => {
+    const note = (what) => sessionStorage.setItem('test-line', `${sessionStorage.getItem('test-line') || ''} ${what}`);
+    note('load');
+    window.WebSocket = class extends window.WebSocket {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener('open', () => note('open'));
+        this.addEventListener('close', (e) => note(`closed(${e.code}${e.reason && ` ${e.reason}`})`));
+      }
+    };
+  });
   const cookies = await ask('login');
   await context.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url: origin })));
   return context;
@@ -176,7 +188,25 @@ const paste = async (page, plain, html) => {
   await page.keyboard.press('Control+V');
 };
 const row = (page, i) => page.locator('[data-field-name="rows"] > ol > li').nth(i);
-const down = () => ask('down');
+const down = async (page, how = 'cut') => {
+  await ask('down', { how });
+  await page.locator('[data-phx-main]:not(.phx-connected)').first().waitFor();
+};
+const back = async (page) => {
+  await ask('up');
+  await joined(page);
+};
+const menu = async (page, name) => {
+  await page.locator('[aria-label="Show document actions"]').click();
+  await page.locator(`.dk-doc-menu-list:popover-open [data-desk-doc-action="${name}"]`).click();
+};
+// An ordinary article: words that vary, so many to a paragraph.
+const VOCAB = 'the a house river morning quiet people wrote about their town and never knew which road went north because winter came early that year when boats lay still under heavy skies while children ran past old walls toward school or market bread fish salt paper light window garden stone bridge letter summer night story voice'.split(' ');
+const article = (paragraphs, words, seed = 7) => {
+  let x = seed;
+  const pick = (n) => { x = (x * 1103515245 + 12345) % 2147483648; return Math.floor(x / 65536) % n; };
+  return Array.from({ length: paragraphs }, () => Array.from({ length: words }, () => VOCAB[pick(VOCAB.length)] + (pick(9) ? '' : pick(100))).join(' ') + '.');
+};
 const publish = async (page) => {
   await page.locator('[data-desk-publish]').click();
   await page.locator('#approve-publication').click();
@@ -301,21 +331,31 @@ step('paste into a text, undo and redo', async (context) => {
   await check('redone', page, id, after);
 });
 
+// Each pause saves, and each save sends the whole form again.
+step('write on in a long article, saved again and again', async (context) => {
+  const id = await doc();
+  const page = await open(context, id);
+  const text = article(22, 150);
+  await at(page, MAIN);
+  await page.keyboard.press('Enter');
+  await paste(page, text.join('\n'));
+  const want = { ...BASE, main: [...BASE.main, ...text.map((l) => `normal: ${l}`)] };
+  await check(`pasted ${text.join('').length} characters`, page, id, want);
+  for (const word of ['one', 'two', 'three', 'four', 'five', 'six']) {
+    await page.keyboard.type(` ${word}`);
+    want.main[want.main.length - 1] += ` ${word}`;
+    await check(`wrote ${word}`, page, id, want);
+  }
+});
+
 step('paste a very long text', async (context) => {
   const id = await doc();
   const page = await open(context, id);
-  const long = Array.from({ length: 150 }, (_, i) => `Paragraph ${i} ${'word '.repeat(60)}end`);
-  await at(page, 'doc[intro]');
-  await paste(page, long.join('\n'));
-  await check('long intro', page, id, { ...BASE, intro: BASE.intro + long.join('\n') });
+  const long = article(120, 100, 11);
   await at(page, MAIN);
   await page.keyboard.press('Enter');
   await paste(page, long.join('\n'));
-  await page.keyboard.type(' Last.');
-  await check('long text', page, id, {
-    ...BASE, intro: BASE.intro + long.join('\n'),
-    main: [...BASE.main, ...long.map((l, i) => `normal: ${l}${i === 149 ? ' Last.' : ''}`)],
-  });
+  await check(`long text, ${long.join('').length} characters`, page, id, { ...BASE, main: [...BASE.main, ...long.map((l) => `normal: ${l}`)] });
 });
 
 step('undo and redo across fields and after a reload', async (context) => {
@@ -378,45 +418,66 @@ step('move, copy and delete rows while writing in them', async (context) => {
   await check('removal undone', page, id, { ...BASE, rows: [b, a2, a2] });
 });
 
-step('the connection goes while writing a title and an intro', async (context) => {
+for (const how of ['cut', 'restart']) {
+  step(`${how} while writing a title and an intro`, async (context) => {
+    const id = await doc();
+    const page = await open(context, id);
+    await at(page, 'doc[title]');
+    await page.keyboard.type(' before');
+    await down(page, how);
+    await page.keyboard.type(' during');
+    await at(page, 'doc[intro]');
+    await page.keyboard.type(' Offline.');
+    await named(page, 'doc[main].kicker').focus();
+    await back(page);
+    await check('back', page, id, { ...BASE, title: 'The first title before during', intro: 'The intro. Offline.' });
+  });
+
+  step(`${how} while writing in a text`, async (context) => {
+    const id = await doc();
+    const page = await open(context, id);
+    await at(page, MAIN);
+    await page.keyboard.type(' Online.');
+    await check('online', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. Online.'] });
+    await down(page, how);
+    await page.keyboard.type(' Offline words.');
+    await named(page, 'doc[title]').focus();
+    await back(page);
+    await check('back', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. Online. Offline words.'] });
+  });
+}
+
+step('cut on the last letter in a text', async (context) => {
+  const id = await doc();
+  const page = await open(context, id);
+  await at(page, MAIN);
+  await page.keyboard.type(' last');
+  await down(page);
+  await back(page);
+  await check('back', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. last'] });
+});
+
+step('cut while choosing in a list', async (context) => {
+  const id = await doc();
+  const page = await open(context, id);
+  await down(page);
+  await named(page, 'doc[kind]').selectOption('review');
+  await back(page);
+  await check('back', page, id, { ...BASE, kind: 'review' });
+});
+
+// Nothing can be saved for one who is signed out: they must be told.
+step('signed out while writing', async (context) => {
   const id = await doc();
   const page = await open(context, id);
   await at(page, 'doc[title]');
   await page.keyboard.type(' before');
-  await down();
-  await page.keyboard.type(' during');
-  await at(page, 'doc[intro]');
-  await page.keyboard.type(' Offline.');
-  await named(page, 'doc[main].kicker').focus();
-  await ask('up');
-  await joined(page);
-  await check('back', page, id, { ...BASE, title: 'The first title before during', intro: 'The intro. Offline.' });
-});
-
-step('the connection goes while writing in a text', async (context) => {
-  const id = await doc();
-  const page = await open(context, id);
-  await at(page, MAIN);
-  await page.keyboard.type(' Online.');
-  await check('online', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. Online.'] });
-  await down();
-  await page.locator('[data-phx-main]:not(.phx-connected)').first().waitFor();
-  await page.keyboard.type(' Offline words.');
-  await named(page, 'doc[title]').focus();
-  await ask('up');
-  await joined(page);
-  await check('back', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. Online. Offline words.'] });
-});
-
-step('the connection goes while choosing in a list', async (context) => {
-  const id = await doc();
-  const page = await open(context, id);
-  await down();
-  await page.locator('[data-phx-main]:not(.phx-connected)').first().waitFor();
-  await named(page, 'doc[kind]').selectOption('review');
-  await ask('up');
-  await joined(page);
-  await check('back', page, id, { ...BASE, kind: 'review' });
+  await check('before', page, id, { ...BASE, title: 'The first title before' });
+  await ask('expire');
+  await page.keyboard.type(' after').catch(() => {});
+  const out = await until(() => told(page), (t) => /sign|log ?in|expired|access/i.test(`${t.join(' ')} ${page.url()}`));
+  log(`  signed out: ${out.ok ? 'told' : 'NOT told'} at ${new URL(page.url()).pathname}: ${JSON.stringify(out.value)}; stored title ${JSON.stringify((await newest(id)).title)}`);
+  if (!out.ok) throw new Error('signed out and not told');
 });
 
 for (const [what, target, field] of [['title', 'doc[title]', 'title'], ['text', MAIN, 'main']]) {
@@ -521,13 +582,9 @@ step('write on while a press waits for its answer', async (context) => {
   });
 });
 
-step('publish, change, discard, unpublish, change language', async (context) => {
+step('publish, change, discard, duplicate, change language', async (context) => {
   const id = await doc();
   const page = await open(context, id);
-  const menu = async (name) => {
-    await page.locator('[id$="-button"][aria-label="Show document actions"]').click();
-    await page.locator(`.dk-doc-menu-list:popover-open [data-desk-doc-action="${name}"]`).click();
-  };
   await at(page, 'doc[ingress].nob');
   await page.keyboard.type(' nå');
   await page.locator('[role=tab][data-lang="eng"]').click();
@@ -540,13 +597,48 @@ step('publish, change, discard, unpublish, change language', async (context) => 
   await page.keyboard.type(' draft');
   await check('changed', page, id, { ...live, title: 'The first title draft' });
   await check('the published one', null, id, live, published);
-  await menu('discard-draft');
+  await menu(page, 'discard-draft');
   await page.locator('[data-test-id="confirm-discard"]').click();
   await check('discarded', page, id, live);
   await at(page, 'doc[title]');
   await page.keyboard.type(' again');
-  await menu('duplicate-doc');
+  await menu(page, 'duplicate-doc');
   await check('duplicated on the last letter', null, id, { ...live, title: 'The first title again' });
+});
+
+step('unpublish on the last letter', async (context) => {
+  const id = await doc();
+  const page = await open(context, id);
+  await publish(page);
+  await check('published', null, id, BASE, published);
+  await page.locator('#publish-review').waitFor({ state: 'detached' });
+  await at(page, MAIN);
+  await page.keyboard.type(' last');
+  await menu(page, 'unpublish');
+  await page.locator('[data-desk-confirm="unpublish"]').click();
+  await until(() => published(id), (d) => !d);
+  if (await published(id)) throw new Error('still published');
+  await check('unpublished', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. last'] });
+});
+
+step('restore the first version on the last letter', async (context) => {
+  const id = await doc();
+  const page = await open(context, id);
+  await at(page, 'doc[title]');
+  await page.keyboard.type(' second');
+  await check('second', page, id, { ...BASE, title: 'The first title second' });
+  await at(page, MAIN);
+  await page.keyboard.type(' last');
+  await menu(page, 'show-history');
+  await page.locator('[data-desk-revision]').first().waitFor();
+  await check('kept on the way', null, id, { ...BASE, title: 'The first title second', main: [BASE.main[0], 'normal: Second paragraph. last'] });
+  await page.locator('[data-desk-revision]:visible').last().click();
+  await page.locator('[data-desk-revision-footer] [id$="-revert"]').click();
+  await page.locator('[data-desk-revert-confirm]').click();
+  await check('restored', null, id, BASE);
+  await page.reload();
+  await ready(page, id);
+  await check('restored, loaded again', page, id, BASE);
 });
 
 // ── Run them ───────────────────────────────────────────────────────────────
@@ -563,7 +655,7 @@ for (const { name, run } of steps) {
   } catch (error) {
     failed.push(name);
     log(`FAILED  ${((Date.now() - began) / 1000).toFixed(1)}s  ${name}\n${error.message}`);
-    await ask('down').then(() => ask('up'));
+    await ask('up');
   }
   await context.close();
 }
