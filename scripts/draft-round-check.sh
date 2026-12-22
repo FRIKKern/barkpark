@@ -54,8 +54,10 @@ research-coverage-suite sheet-grid-js studio-instrument-selftests studio-scrim-t
 typedoc vendored-assets web-fork-drift weekly-changelog windows-smoke
 """.split())
 # Quick jobs inside a workflow that has the rule: Elixir format and the docs gates with their path jobs,
-# and BarkUI's closing check, which is red in seconds when its plan has stopped.
-QUICK_JOBS = {"elixir": {"changes", "format"}, "lane-gates": {"dispatch", "doc-gates"}, "barkui": {"barkui"}}
+# BarkUI's closing check, which is red in seconds when its plan has stopped, and Elixir's path-escape
+# ratchet with its twin. That one may never have an `if:` (merge-authority-claim-check.test.sh, B6), and
+# it holds the size rule, which a builder should meet early.
+QUICK_JOBS = {"elixir": {"changes", "format", "path-escape", "path-escape-beside"}, "lane-gates": {"dispatch", "doc-gates"}, "barkui": {"barkui"}}
 # Conditions that are never true on a pull request.
 NOT_A_PR = {"github.ref == 'refs/heads/main'", "github.event_name == 'push'", "github.event_name == 'schedule'",
             "github.event_name == 'workflow_dispatch'", "github.event_name != 'pull_request'",

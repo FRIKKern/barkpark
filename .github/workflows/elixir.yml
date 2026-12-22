@@ -517,7 +517,6 @@ jobs:
     # it is needed (charter D26: scripts/pr-task-gate.test.sh was 30 green
     # fixtures executed by nothing). It costs a few seconds of bash.
     name: Elixir path-escape ratchet
-    if: github.event.pull_request.draft != true
     outputs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last step. Read by `elixir-gate` as V_ESCAPE.
