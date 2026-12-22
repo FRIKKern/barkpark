@@ -47,30 +47,9 @@ test("a field with both kinds, and a paper, keep each level as it was", async ()
 const NESTED = (ordered) => [{ id: "l-1", type: "list", ordered: false, items: [
   { content: [{ type: "text", value: "Coat" }], children: [{ type: "list", ordered, items: [[{ type: "text", value: "Wool" }]] }] },
 ] }];
-test("a numbered list cannot be made inside a bulleted one where numbers are not held", async () => {
-  const canvas = await mount(field({ lists: ["bullet"] }), NESTED(false));
-  let wool = 0;
-  canvas._editor.state.doc.descendants((node, pos) => { if (node.text === "Wool") wool = pos; });
-  select(canvas, wool);
-  canvas._editor.commands.toggleOrderedList();
-  assert.deepEqual(kinds(canvas), ["bullet", "bullet"]);
-  type(canvas, "x");
-  assert.equal(text(live(canvas)), "CoatxWool", "and typing goes on");
-});
-test("a document that came with such a list can be edited, and is still held to the field elsewhere", async () => {
-  const canvas = await mount(field({ lists: ["bullet"] }), [...NESTED(true), paragraph("p-1", "Boots")]);
-  assert.deepEqual(kinds(canvas), ["bullet", "number"]);
-  const end = canvas._editor.state.doc.content.size - 1;
-  select(canvas, end);
-  type(canvas, "!");
-  assert.equal(text(live(canvas)), "CoatWoolBoots!");
-  press(canvas, "1", { code: "Digit1", keyCode: 49, ctrlKey: true, altKey: true });
-  assert.equal(live(canvas).at(-1).type, "paragraph", "no heading");
-});
-
-test("undo and redo go back to what the document came with, also what the field does not hold", async () => {
+test("undo and redo go back to a list the field does not hold, when the document came with it", async () => {
   const task = { id: "l-1", type: "list", ordered: false, task: true, items: [{ content: [{ type: "text", value: "Milk" }], checked: true }] };
-  for (const [held, blocks] of [["bullet", [...NESTED(true), paragraph("p-1", "Boots")]], ["number", [task, paragraph("p-1", "Boots")]], ["bullet", [{ id: "h-1", type: "heading", level: 2, text: "Coat" }, paragraph("p-1", "Boots")]]]) {
+  for (const [held, blocks] of [["bullet", [...NESTED(true), paragraph("p-1", "Boots")]], ["number", [task, paragraph("p-1", "Boots")]]]) {
     const canvas = await mount(field({ lists: [held] }), blocks);
     const came = [text(live(canvas)), kinds(canvas)];
     canvas._editor.commands.selectAll();
@@ -87,8 +66,8 @@ test("undo and redo go back to what the document came with, also what the field 
 });
 
 // ── items with more than a line and lists ────────────────────────────────────
-// The stored form has no place for the rest of such an item, so the lists in it are not converted: each
-// of these pastes as it did before lists were fitted at every depth, or is refused as it was.
+// The stored form has no place for the rest of such an item, so with one in the paste no list is converted
+// at depth: each of these pastes as it did before that, or is refused as it was.
 const CELLS = "<table><tr><td>North</td><td>South</td></tr></table>";
 const IMAGE = '<figure data-bp-type="image"><img src="/x.png" alt="lamp"></figure>';
 const PARAS = "<li><p>Coat</p><p>Wool</p></li>";
@@ -110,10 +89,19 @@ for (const [name, html, inBullets, inNumbers] of [
     }
   });
 }
-test("a table in an inner item is refused in words", async () => {
-  const canvas = await pasted(field({ lists: ["bullet"] }), `<ul><li>Outer<ol><li>Inner${CELLS}</li></ol></li></ul>`, "x");
-  assert.match(canvas.querySelector("[data-bp-text-boundary]")?.textContent ?? "", /This edit was not applied/);
-});
+for (const [kind, simple] of [["bullet", "<ul><li>Red<ol><li>Dye</li></ol></li></ul>"], ["number", "<ol><li>Red<ul><li>Dye</li></ul></li></ol>"]]) {
+  const tag = kind === "bullet" ? "ul" : "ol";
+  for (const [name, item, of = []] of [
+    ["two paragraphs", PARAS], ["a table", `<li>Outer${CELLS}</li>`], ["a table, in a field with tables", `<li>Outer${CELLS}</li>`, ["table"]],
+    ["an image, in a field with images", `<li>Outer${IMAGE}</li>`, ["image"]], ["a quote", "<li>Outer<blockquote>Said</blockquote></li>"],
+    ["two paragraphs in an inner list", `<li>Outer<ol>${PARAS}</ol></li>`],
+  ]) for (const first of [true, false]) test(`a list that could be converted ${first ? "before" : "after"} one with ${name}, ${kind}: all of it is refused in words`, async () => {
+    const other = `<${tag}>${item}</${tag}>`;
+    const canvas = await pasted(field({ lists: [kind], of }), first ? simple + other : other + simple, "x");
+    assert.equal(text(live(canvas)), "", "nothing went in");
+    assert.match(canvas.querySelector("[data-bp-text-boundary]")?.textContent ?? "", /This edit was not applied/);
+  });
+}
 
 test("an item that starts with a list, as a browser copies an inner one, keeps its words", async () => {
   for (const outer of ["ol", "ul"]) for (const inner of ["ol", "ul"]) for (const lists of [["bullet"], ["number"], []]) {
@@ -141,17 +129,8 @@ test("a pasted checklist is a numbered list where only numbers are held", async 
     canvas.remove();
   }
 });
-test("a checklist cannot be made there, and still can where bullets are held", async () => {
-  for (const [held, want] of [["number", []], ["bullet", ["task"]]]) {
-    const canvas = await mount(field({ lists: [held] }), [paragraph("p-1", "Coat")]);
-    select(canvas, 2);
-    canvas._editor.commands.toggleTaskList();
-    assert.deepEqual(kinds(canvas), want, held);
-    canvas.remove();
-    const other = await pasted(field({ lists: ["bullet"] }), "", TASKS[0]);
-    assert.deepEqual(kinds(other), ["task"]);
-    other.remove();
-  }
+test("and stays a checklist where bullets are held", async () => {
+  assert.deepEqual(kinds(await pasted(field({ lists: ["bullet"] }), "", TASKS[0])), ["task"]);
 });
 
 // ── a table in name only ─────────────────────────────────────────────────────

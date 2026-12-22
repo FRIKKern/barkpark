@@ -230,7 +230,7 @@ export function _pasteHTMLTables(view, event) {
     const fitted = this._fitPastedNodes(parsed.content, imagesLeftOut);
     const tr = asText ? insertLines(view.state, fitted ? fitted.slice.content : parsed.content)
       : view.state.tr.replaceSelection(fitted ? fitted.slice : new Slice(parsed.content, 0, 0));
-    view.dispatch(tr.scrollIntoView().setMeta("bpPasted", true));
+    view.dispatch(tr.scrollIntoView());
     if (fitted) this._noticeLeftOut(fitted.dropped);
     return true;
   }
@@ -362,12 +362,13 @@ export function _fitPastedSlice(slice) {
     const vocab = parseVocabulary(this.getAttribute("data-vocabulary"));
     const leftOut = Array(imagesLeftOut).fill("an image");
     if (!vocab) return leftOut.length ? { slice: new Slice(fragment, 0, 0), dropped: leftOut } : null;
+    // Lists are converted at every level only when every list of the paste is simple (paste-vocabulary.js).
     const pasted = fragment.toJSON() || [];
     const simple = pasted.map(simpleList);
-    const isSimple = (index) => simple[index] !== null;
-    const blocks = docToBlocks({ type: "doc", content: simple.map((node, index) => node ?? pasted[index]) });
-    if (!blocksNeedFitting(blocks, vocab, isSimple)) return leftOut.length ? { slice: new Slice(fragment, 0, 0), dropped: leftOut } : null;
-    const fit = fitBlocksToVocabulary(blocks, vocab, isSimple);
+    const deep = !simple.includes(null);
+    const blocks = docToBlocks({ type: "doc", content: deep ? simple : pasted });
+    if (!blocksNeedFitting(blocks, vocab, deep)) return leftOut.length ? { slice: new Slice(fragment, 0, 0), dropped: leftOut } : null;
+    const fit = fitBlocksToVocabulary(blocks, vocab, deep);
     const schema = this._editor.schema;
     // Fresh nodes: an id the paste carried (copied from this or another paper)
     // must not collide with a block the doc already holds.

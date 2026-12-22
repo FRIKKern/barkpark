@@ -176,18 +176,8 @@ export function pdTypeOf(node) {
   return prose && (!stamp || CONVERTIBLE_KINDS.has(stamp)) ? prose : stamp;
 }
 
-// A checklist is stored as a bulleted list, and the server counts it as one.
-function listKind(node, vocab) {
-  const kind = node.type === "orderedList" ? "number" : "bullet";
-  return vocab.lists.includes(kind) ? null : `${kind === "number" ? "numbered" : "bulleted"} list`;
-}
-
-const LIST_NODES = new Set(["bulletList", "orderedList", "taskList"]);
-
-// The list `node` and every list nested in it, depth-first.
-function* listsOf(node) {
-  if (LIST_NODES.has(node.type)) yield node;
-  for (const child of Array.isArray(node.content) ? node.content : []) yield* listsOf(child);
+function listOrdered(node) {
+  return node && node.type === "orderedList";
 }
 
 // Every text node's marks under `node`, depth-first.
@@ -216,32 +206,12 @@ function* inlineAtomTypesOf(node) {
 // The FIRST vocabulary violation in a doc JSON ({ type:"doc", content:[…] }), as
 // a short reason string — or null when the doc is inside the vocabulary. Pure.
 export function docVocabularyViolation(docJson, vocab) {
-  return blockViolation(docJson, vocab) ?? listViolation(docJson, vocab);
-}
-
-const topNodes = (docJson) => (docJson && Array.isArray(docJson.content) && docJson.content) || [];
-
-// The kinds of the lists inside lists, and of checklists. The server does not look inside a list, so a
-// document may come with one of a kind the field lacks. It is judged apart: such a document is still
-// held to the rest of its vocabulary.
-function listViolation(docJson, vocab) {
-  if (!vocab) return null;
-  for (const node of topNodes(docJson)) {
-    if (!LIST_NODES.has(node.type)) continue;
-    for (const list of listsOf(node)) {
-      const violation = listKind(list, vocab);
-      if (violation) return violation;
-    }
-  }
-  return null;
-}
-
-function blockViolation(docJson, vocab) {
   if (!vocab) return null;
   const types = allowedBlockTypes(vocab);
   const levels = allowedHeadingLevels(vocab);
   const inlines = allowedInlineTypes(vocab);
-  for (const node of topNodes(docJson)) {
+  const nodes = (docJson && Array.isArray(docJson.content) && docJson.content) || [];
+  for (const node of nodes) {
     const t = pdTypeOf(node);
     if (t == null) continue; // a node the canvas owns but the vocabulary cannot name (e.g. an empty seed paragraph shell)
     if (!types.has(t)) return `block type ${t}`;
@@ -249,8 +219,11 @@ function blockViolation(docJson, vocab) {
       const level = Number((node.attrs && node.attrs.level) || 1);
       if (!levels.has(level)) return `heading level ${level}`;
     }
-    const listed = t === "list" && node.type !== "taskList" ? listKind(node, vocab) : null;
-    if (listed) return listed;
+    // A checklist is neither kind: any field with lists takes it.
+    if (t === "list" && node.type !== "taskList") {
+      const kind = listOrdered(node) ? "number" : "bullet";
+      if (!vocab.lists.includes(kind)) return `${kind === "number" ? "numbered" : "bulleted"} list`;
+    }
     for (const markName of marksOf(node)) {
       const pd = MARK_TO_PD[markName] || markName;
       if (!inlines.has(pd)) return `inline ${pd}`;
@@ -270,17 +243,10 @@ function blockViolation(docJson, vocab) {
 export function transactionVetoesVocabulary(tr, state, vocab) {
   if (!vocab) return false;
   if (!tr || !tr.docChanged) return false;
-  // Undo and redo go back to what the document already was, also what it came with.
-  if (tr.getMeta?.("history$")) return false;
-  // A paste is fitted before it gets here (paste-vocabulary.js). A list it left alone lands as it is.
-  const pasted = tr.getMeta?.("paste") || tr.getMeta?.("bpPasted") || tr.getMeta?.("uiEvent") === "drop";
-  const after = tr.doc.toJSON();
-  let before;
-  return [blockViolation, ...(pasted ? [] : [listViolation])].some((violation) => {
-    if (violation(after, vocab) == null) return false;
-    before ??= state && state.doc ? state.doc.toJSON() : {};
-    return violation(before, vocab) == null;
-  });
+  const after = docVocabularyViolation(tr.doc.toJSON(), vocab);
+  if (after == null) return false;
+  const before = state && state.doc ? docVocabularyViolation(state.doc.toJSON(), vocab) : null;
+  return before == null;
 }
 
 // The block a quote gesture (`> `, the slash menu's Quote) makes in this canvas. A

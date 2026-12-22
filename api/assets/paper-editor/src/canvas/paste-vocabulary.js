@@ -12,9 +12,9 @@
 // into the nearest shape the field admits, keeping its text:
 //
 //   heading at a level the field lacks → the nearest admitted level, else a paragraph
-//   a list kind the field lacks        → the other kind, at every level of a simple list (a
-//                                        checklist counts as bulleted), else one paragraph
-//                                        per item, nested items after their own
+//   a list kind the field lacks        → the other kind, at every level when every list is
+//                                        simple (a checklist counts as bulleted), else one
+//                                        paragraph per item, nested items after their own
 //   blockquote / pullquote             → the field's quote block, else a paragraph
 //   code                               → a paragraph with a code mark (plain when the
 //                                        field has no code mark)
@@ -113,7 +113,7 @@ const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
 
 // A pasted list (editor JSON) whose items each hold one line and then only such lists. An item that
 // starts with a list, as a browser copies an inner one, gets the empty line it lacks. Null for any other
-// list: the stored form has no place for the rest of its items, so the lists in it are left as they are.
+// list: the stored form has no place for the rest of its items.
 // A node that is no list is answered as it is.
 export function simpleList(node) {
   if (!LISTS.has(node.type)) return node;
@@ -166,8 +166,8 @@ function nearestLevel(level, levels) {
 
 const DROP_NAMES = { image: "an image", figure: "an image", video: "a video", embed: "an embed" };
 
-// `simple(index)`: is the list at that index one that may be converted at every level?
-export function fitBlocksToVocabulary(blocks, vocab, simple = () => true) {
+// `deep`: lists are fitted at every level, not only the outermost.
+export function fitBlocksToVocabulary(blocks, vocab, deep = true) {
   if (!vocab || !Array.isArray(blocks)) return { blocks: blocks || [], dropped: [] };
   const types = allowedBlockTypes(vocab);
   const levels = allowedHeadingLevels(vocab);
@@ -176,7 +176,7 @@ export function fitBlocksToVocabulary(blocks, vocab, simple = () => true) {
   const out = [];
   const dropped = [];
 
-  for (const [index, block] of blocks.entries()) {
+  for (const block of blocks) {
     if (!block || typeof block !== "object") continue;
     const t = block.type;
 
@@ -188,7 +188,7 @@ export function fitBlocksToVocabulary(blocks, vocab, simple = () => true) {
       else out.push(paragraph(block.id, [{ type: "text", value: block.text || plainText(block.content) }]));
     } else if (t === "list") {
       if (vocab.lists.length) {
-        out.push(fitList(block, vocab, allowed, simple(index)));
+        out.push(fitList(block, vocab, allowed, deep));
       } else {
         itemInlines(block.items).forEach((inline, i) => {
           const fitted = fitInline(inline, allowed);
@@ -223,9 +223,9 @@ export function fitBlocksToVocabulary(blocks, vocab, simple = () => true) {
 
 // Would these blocks need fitting? A cheap pre-check so an in-vocabulary paste
 // keeps ProseMirror's native slice (and its open ends) untouched.
-export function blocksNeedFitting(blocks, vocab, simple) {
+export function blocksNeedFitting(blocks, vocab, deep) {
   if (!vocab || !Array.isArray(blocks)) return false;
-  const fitted = fitBlocksToVocabulary(blocks, vocab, simple);
+  const fitted = fitBlocksToVocabulary(blocks, vocab, deep);
   return fitted.dropped.length > 0 || JSON.stringify(fitted.blocks) !== JSON.stringify(blocks);
 }
 
