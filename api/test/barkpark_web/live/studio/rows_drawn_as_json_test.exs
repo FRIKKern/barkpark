@@ -27,16 +27,17 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
   @picture %{"_type" => "pic", "_key" => "p", "caption" => "Picture"}
   @rich %{"type" => "richText"}
 
-  # Each kind of list: its `of`, and its rows as they are stored.
+  @slug %{"_type" => "slug", "current" => "hello", "_key" => "k"}
+  @file_row %{"url" => "/a.pdf", "size" => 2.5, "more" => [nil, %{"a" => "b"}]}
+
+  # Each kind of list that is drawn in text boxes: its `of`, its rows as they
+  # are stored.
   @kinds [
     {"rich texts", @rich, [[@block, @picture], [@picture], []]},
-    {"named rich texts", [Map.put(@rich, "name", "story")], [[@block, @picture], [@picture]]},
-    {"rich texts as HTML", @rich, ["<p>one\ntwo</p>", "<p>three</p>", ""]},
     {"blocks", @rich, [@block, @picture]},
-    {"strings", %{"type" => "string"}, [%{"en" => "Hi", "n" => 1}, ["a", "b"], "plain"]},
-    {"texts", %{"type" => "text"}, [%{"en" => "Hi", "more" => %{"a" => nil}}, "two lines"]},
-    {"numbers", %{"type" => "number"}, [%{"value" => 2.5}, 1]},
-    {"addresses", %{"type" => "url"}, [%{"href" => "https://example.com/b"}, "https://a.test"]}
+    {"rich texts as HTML", @rich, ["<p>one\ntwo</p>", "<p>three</p>", ""]},
+    {"slugs", %{"type" => "slug"}, [@slug, %{"_type" => "slug", "current" => "b"}]},
+    {"files", %{"type" => "file"}, [@file_row, %{"url" => "/b.pdf"}]}
   ]
 
   setup do
@@ -90,79 +91,156 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
 
   defp type_in(page, doc), do: page |> form("#editor-form") |> render_change(%{"doc" => doc})
 
+  # The row's text box, and what it shows.
+  defp box(page, at \\ "doc[rows][0]") do
+    page
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s(#editor-form input[type="text"][name="#{at}"]))
+    |> LazyHTML.attribute("value")
+  end
+
+  # What is stored is what the page's form holds: else the next post of the
+  # form is an edit no one made.
+  defp stored_and_held(c, page) do
+    now = stored(c)
+    assert Map.take(form(page), Map.keys(now)) == now
+    now
+  end
+
   # Another field saved three times changes nothing else.
   defp only_notes_change(c, page, was) do
     for note <- ["b", "c", "d"] do
       type_in(page, %{"note" => note})
-      assert stored(c) == %{was | "note" => note}
+      assert stored_and_held(c, page) == %{was | "note" => note}
     end
+  end
+
+  defp press(page, action) do
+    EditorPost.press(page, "array_op", %{
+      "action" => action,
+      "field" => "rows",
+      "path" => "doc[rows]",
+      "index" => "0"
+    })
   end
 
   for view <- [:desk, :classic], writes <- [false, true] do
     @view view
     @writes writes
+    @on "#{view}, canonical writes #{writes}"
 
-    for {kind, of, rows} <- @kinds do
+    for {kind, of, [first | _] = rows} <- @kinds do
       @of of
       @rows rows
+      @first first
 
-      test "#{view}, canonical writes #{writes}: a list of #{kind} stays as stored", %{conn: conn} do
+      test "#{@on}: a list of #{kind} stays as stored", %{conn: conn} do
         Application.put_env(:barkpark, :canonical_shape_writes, @writes)
         {c, page, was} = open(conn, @view, @of, @rows)
         assert was["rows"] == @rows
+
+        for at <- ["doc[rows][0]", "doc[object].inner[0]", "doc[lists][0][0]"] do
+          assert box(page, at) == [if(is_binary(@first), do: @first, else: Jason.encode!(@first))]
+        end
+
         only_notes_change(c, page, was)
       end
     end
 
-    # A one-line box holds no line break, so a browser posts the HTML without it.
-    test "#{view}, canonical writes #{writes}: HTML posted without its line break is untouched",
-         %{conn: conn} do
-      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
-      {c, page, was} = open(conn, @view, @rich, ["<p>one\ntwo</p>"])
-      type_in(page, %{"note" => "b", "rows" => %{"0" => "<p>onetwo</p>"}})
-      assert stored(c) == %{was | "note" => "b"}
-    end
+    for {kind, typed} <- [
+          {"rich texts", nil},
+          {"slugs", %{@slug | "current" => "typed"}},
+          {"files", "typed"}
+        ] do
+      @kind kind
+      @typed typed
 
-    test "#{view}, canonical writes #{writes}: typing in such a row is an edit of it alone",
-         %{conn: conn} do
-      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
-
-      for {kind, words} <- [{"strings", & &1}, {"rich texts", &typed/1}] do
-        {_, of, [_, other | _] = rows} = List.keyfind(@kinds, kind, 0)
+      test "#{@on}: words typed in one of the #{kind}, and that row emptied", %{conn: conn} do
+        Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+        {_, of, [_ | rest] = rows} = List.keyfind(@kinds, @kind, 0)
         {c, page, was} = open(conn, @view, of, rows)
+        assert [_] = box(page)
 
         type_in(page, %{"rows" => %{"0" => "typed"}})
-        [row | rest] = stored(c)["rows"]
-        assert words.(row) == "typed"
-        assert hd(rest) == other
-        assert Map.delete(stored(c), "rows") == Map.delete(was, "rows")
-        only_notes_change(c, page, stored(c))
+        now = stored_and_held(c, page)
+        assert [row | ^rest] = now["rows"]
+        if @typed, do: assert(row == @typed), else: assert(words(row) == ["typed"])
+        assert Map.delete(now, "rows") == Map.delete(was, "rows")
+        only_notes_change(c, page, now)
+
+        type_in(page, %{"rows" => %{"0" => ""}})
+        now = stored_and_held(c, page)
+        assert now["rows"] == ["" | rest]
+        only_notes_change(c, page, now)
       end
     end
 
-    test "#{view}, canonical writes #{writes}: the rows left after a Remove stay as stored",
-         %{conn: conn} do
+    # With canonical writes, an edit of the list makes slugs of them (ruling #43).
+    test "#{@on}: slugs stored as plain text", %{conn: conn} do
       Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+      {c, page, was} = open(conn, @view, %{"type" => "slug"}, ["hello", "b"])
+      only_notes_change(c, page, was)
 
-      # With canonical writes, a Remove makes blocks of the HTML rows left.
+      type_in(page, %{"rows" => %{"1" => "typed"}})
+      now = stored_and_held(c, page)
+      slugs = for text <- ["hello", "typed"], do: %{"_type" => "slug", "current" => text}
+      assert now["rows"] == if(@writes, do: slugs, else: ["hello", "typed"])
+      only_notes_change(c, page, now)
+    end
+
+    # A one-line box holds no line break, so a browser posts the HTML without it.
+    test "#{@on}: HTML posted without its line break is untouched", %{conn: conn} do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+      {c, page, was} = open(conn, @view, @rich, ["<p>one\ntwo</p>", "b"])
+      type_in(page, %{"note" => "b", "rows" => %{"0" => "<p>onetwo</p>", "1" => "b"}})
+      assert stored_and_held(c, page) == %{was | "note" => "b"}
+
+      type_in(page, %{"rows" => %{"0" => "<p>onetwo</p>", "1" => ""}})
+      now = stored_and_held(c, page)
+
+      # With canonical writes, an edit of the list makes blocks of the row beside
+      # (ruling #44), with the line break.
+      if @writes,
+        do: assert([[%{"children" => [%{"text" => "one\ntwo"}]}], ""] = now["rows"]),
+        else: assert(now["rows"] == ["<p>one\ntwo</p>", ""])
+
+      only_notes_change(c, page, now)
+    end
+
+    test "#{@on}: a row that holds a line break alone can be emptied", %{conn: conn} do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+      {c, page, was} = open(conn, @view, @rich, ["\n"])
+      type_in(page, %{"rows" => %{"0" => ""}})
+      assert stored_and_held(c, page) == %{was | "rows" => [""]}
+    end
+
+    test "#{@on}: two HTML rows that differ in a line break change places", %{conn: conn} do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+      rows = ["<p>one\ntwo</p>", "<p>onetwo</p>"]
+      {c, page, _was} = open(conn, @view, @rich, rows)
+      press(page, "move_down")
+      now = stored_and_held(c, page)
+
+      # With canonical writes, an HTML row that moved becomes blocks (ruling #44).
+      if @writes,
+        do: assert([["onetwo"], [_other]] = Enum.map(now["rows"], &words/1)),
+        else: assert(now["rows"] == Enum.reverse(rows))
+
+      refute match?([same, same], now["rows"])
+    end
+
+    test "#{@on}: the rows left after a Remove stay as stored", %{conn: conn} do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+      # With canonical writes, the HTML rows left become blocks (ruling #44).
       kinds = if @writes, do: List.keydelete(@kinds, "rich texts as HTML", 0), else: @kinds
 
       for {kind, of, [_first | rest] = rows} <- kinds do
         {c, page, was} = open(conn, @view, of, rows)
-
-        EditorPost.press(page, "array_op", %{
-          "action" => "remove_row",
-          "field" => "rows",
-          "path" => "doc[rows]",
-          "index" => "0"
-        })
-
+        press(page, "remove_row")
         assert eventually(fn -> stored(c)["rows"] == rest end), inspect({kind, stored(c)["rows"]})
         only_notes_change(c, page, %{was | "rows" => rest})
       end
     end
   end
-
-  defp typed([%{"_type" => "block", "children" => spans}]), do: Enum.map_join(spans, & &1["text"])
-  defp typed(html), do: html
 end
