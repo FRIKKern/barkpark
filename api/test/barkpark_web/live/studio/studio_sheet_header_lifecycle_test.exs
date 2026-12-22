@@ -287,4 +287,30 @@ defmodule BarkparkWeb.Studio.StudioSheetHeaderLifecycleTest do
     refute Session.whereis("hdr-discard", @dataset, nil)
     refute Map.has_key?(cells(stored("drafts.hdr-discard")), "A1")
   end
+
+  test "an edit right after a discard gets a new session, though the registry still lists the old one" do
+    create_sheet!("hdr-discard-next")
+    op = &%{"op" => "set_cell", "tab" => 0, "ref" => &1, "raw" => "9"}
+    {:ok, _} = Session.apply_ops("hdr-discard-next", @dataset, [op.("A1")])
+    old = Session.whereis("hdr-discard-next", @dataset, nil)
+    assert is_pid(old)
+
+    # The registry drops a dead process when it reads its exit. Held still here,
+    # so the late reading of a busy machine happens every time.
+    registry = Barkpark.Plugins.Sheets.SessionRegistry
+    partitions = for {_, pid, _, _} <- Supervisor.which_children(registry), do: pid
+    assert partitions != []
+    # Before the suspend, so a killed test does not leave the registry held.
+    on_exit(fn -> Enum.each(partitions, &:sys.resume/1) end)
+    Enum.each(partitions, &:sys.suspend/1)
+
+    assert :ok = Session.discard("hdr-discard-next", @dataset, nil)
+    assert old in Registry.select(registry, [{{:_, :"$1", :_}, [], [:"$1"]}])
+    refute Session.whereis("hdr-discard-next", @dataset, nil)
+
+    assert {:ok, _} = Session.apply_ops("hdr-discard-next", @dataset, [op.("B1")])
+    assert {:ok, content} = Session.peek("hdr-discard-next", @dataset)
+    assert Map.has_key?(cells(%{content: content}), "B1")
+    refute Map.has_key?(cells(%{content: content}), "A1")
+  end
 end
