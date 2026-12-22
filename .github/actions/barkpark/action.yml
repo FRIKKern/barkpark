@@ -24,7 +24,7 @@ outputs:
     description: The dataset name.
     value: production
   editor-key:
-    description: A key that may read and save drafts, and gets 403 on publish.
+    description: A key that may read and save drafts, and gets 403 on publish. On older versions it may publish too.
     value: ${{ steps.start.outputs.editor-key }}
   publisher-key:
     description: A key that may also publish.

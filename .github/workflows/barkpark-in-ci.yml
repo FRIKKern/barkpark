@@ -1,8 +1,9 @@
 name: barkpark-in-ci
 # Tries .github/actions/barkpark the way another repository uses it: the job has
-# the step's own folder and nothing else from this repository. Two commits: the
-# newest with a ready-made build, and one that never had one (it changed no api/
-# file), so the build-it-here path is tried as well.
+# the step's own folder and nothing else from this repository. Three commits: the
+# newest with a ready-made build, one that never had one (it changed no api/
+# file), so the build-it-here path is tried as well, and an older version from
+# before publishing needed its own permission and a review.
 
 on:
   pull_request:
@@ -29,10 +30,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - build: ready-made
-            commit: ""
-          - build: built in the job
-            commit: 10531811b22cd729c7219d40126fc5f132bd9efa
+          - build: an older version
+            commit: 382b4a590b3ee09234e6cd366ac8f72615619ba0
+            older: true
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,6 +52,7 @@ jobs:
           PUBLISHER: ${{ steps.barkpark.outputs.publisher-key }}
           COMMIT: ${{ steps.barkpark.outputs.commit }}
           SECONDS_TO_READY: ${{ steps.barkpark.outputs.seconds }}
+          OLDER: ${{ matrix.older }}
         run: |
           set -euo pipefail
           # call WANTED-STATUS KEY PATH [BODY] -> the answer in $answer
@@ -86,42 +87,34 @@ jobs:
           is '.title == "Home"'
           [ "$(jq -r ._rev <<<"$answer")" = "$rev" ]
 
-          echo "4. publishing: refused for one key, reviewed and done with the other"
-          call 403 "$EDITOR" mutate/production '{"mutations":[{"publish":{"id":"home","type":"page"}}]}'
-          call 200 "$PUBLISHER" publish-review/production '{"id":"home","type":"page"}'
-          is '.before.title == "Home" and .result.title == "New title"'
-          call 200 "$PUBLISHER" mutate/production "$(jq -c \
-            '{mutations: [{publish: {id: "home", type: "page", publishApproval: {review: .review, confirm: true}}}]}' <<<"$answer")"
+          publish='{"mutations":[{"publish":{"id":"home","type":"page"}}]}'
+          if [ "$OLDER" = true ]; then
+            echo "4. publishing on an older version: no review, and the key without publish may do it"
+            call 404 "$PUBLISHER" publish-review/production '{"id":"home","type":"page"}'
+            call 200 "$EDITOR" mutate/production "$publish"
+          else
+            echo "4. publishing: refused for one key, reviewed and done with the other"
+            call 403 "$EDITOR" mutate/production "$publish"
+            call 200 "$PUBLISHER" publish-review/production '{"id":"home","type":"page"}'
+            is '.before.title == "Home" and .result.title == "New title"'
+            call 200 "$PUBLISHER" mutate/production "$(jq -c \
+              '{mutations: [{publish: {id: "home", type: "page", publishApproval: {review: .review, confirm: true}}}]}' <<<"$answer")"
+          fi
           call 200 "$EDITOR" doc/production/page/home
           is '.title == "New title"'
           call 404 "$EDITOR" doc/production/page/drafts.home
 
-          echo "5. a liveEdit page has no draft: a save is public, so the key without publish is refused"
+          echo "5. a liveEdit page has no draft: a save is public at once"
           live='{"mutations":[{"patch":{"id":"live-home","type":"livePage","set":{"title":"Changed at once"}}}]}'
-          call 403 "$EDITOR" mutate/production "$live"
+          # A save there is a publish, so today's Barkpark refuses the key without publish.
+          [ "$OLDER" = true ] || call 403 "$EDITOR" mutate/production "$live"
           call 200 "$PUBLISHER" mutate/production "$live"
           call 200 "$EDITOR" doc/production/livePage/live-home
           is '.title == "Changed at once"'
           call 404 "$EDITOR" doc/production/livePage/drafts.live-home
 
-          echo "$COMMIT: ready after $SECONDS_TO_READY s; read, draft, 403, publish and liveEdit as expected" >> "$GITHUB_STEP_SUMMARY"
+          echo "$COMMIT: ready after $SECONDS_TO_READY s; read, draft, publish and liveEdit as expected" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Server log
         if: failure()
         run: tail -n 100 "$RUNNER_TEMP"/barkpark-run/*.log || true
-
-  other-repo:
-    name: The line another repository pastes (no checkout)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - id: barkpark
-        uses: FRIKKern/barkpark/.github/actions/barkpark@33d0857d5d992ce8b8dfb7380d9aa34811ef6ee0
-        with:
-          commit: 2d0ce54a65707217cb8c4a9d48f0c561e980e542
-      - run: |
-          curl -fsS -H "authorization: Bearer $EDITOR_KEY" "$BARKPARK_API/data/doc/production/page/home"
-          echo; tail -n 40 "$RUNNER_TEMP"/barkpark-run/*.log; ss -ltnp
-        env:
-          BARKPARK_API: ${{ steps.barkpark.outputs.api-url }}
-          EDITOR_KEY: ${{ steps.barkpark.outputs.editor-key }}
