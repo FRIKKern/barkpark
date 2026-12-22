@@ -6,44 +6,75 @@ defmodule Barkpark.Content.PortableText.Html do
 
   A page posts the DOM's `innerHTML`, whose attribute values are in double
   quotes. Until 2025 a browser escaped only `&`, `"` and the no-break space in
-  one; newer ones escape `<` and `>` too. Both are read as the same HTML.
+  one; newer ones escape `<` and `>` too. `canonical/2` spells the first as the
+  second in the tags Studio draws, and only there: every other tag ends at its
+  first `>`, so a quote that never ends takes nothing after its tag with it.
   """
 
-  # A tag ends at the first `>` outside a quoted attribute value. A browser
-  # may post a `>` in a value as it is (its `innerHTML` escaped only `&`, `"`
-  # and the no-break space there until 2025), so `[^>]*` cut such a tag short:
-  # the object or link was lost and the rest of its attribute became text. A
-  # quote that opens no whole value (`a="x>`) ends the tag as before.
-  @token ~r/<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:[^>"'=]++|=\s*+(?:"[^"]*+"|'[^']*+')(?=[\s\/>])|["'=])*+)>|([^<]+)|(<)/
+  @token ~r/<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>|([^<]+)|(<)/
 
   # One attribute of a tag: its name, then a value in double quotes, in single
   # quotes or in none. Read in order, so a name inside a value is not one.
   @attribute ~r/([^\s"'=<>\/]++)(?:\s*+=\s*+(?:"([^"]*+)"|'([^']*+)'|([^\s>]++)))?+/
 
-  # A value with a `<` as it is (`escape_raw_lt/1`).
-  @raw_lt ~r/="[^"<]*+</
+  # A tag Studio or its editor writes, spelled as a browser posts it, and any
+  # value with a `<` or a `>` as it is.
+  @drawn ~r/<(?:span data-pt-(?:object|def|mark)|a href|div data-pt-block)="[^"]*+"(?: (?:data-[a-z-]++|class|contenteditable|title|target|rel)="[^"]*+")*+>/
+  @raw_value ~r/="[^"<>]*+[<>]/
 
   # The names a browser posts for what `to_html/1` draws, in lower case.
   @names ~w(contenteditable data-file-name data-link-kind data-link-params data-new-tab
             data-pt-block data-pt-def data-pt-mark data-pt-object href)
 
   @doc """
-  `html` with every `<` in an attribute value escaped, as `to_html/1` writes it:
-  a block's HTML is compared with a stored one's.
+  `html` with every `<` and `>` in the attribute values of Studio's own tags
+  escaped, as `to_html/1` writes them. `known` gives the values the stored text
+  has in such attributes (`Named.shown/1`); it is asked only when there is one to
+  escape.
+
+  A value is whole when another attribute follows its quote. The last one of a
+  tag could be a quote that never ended, closed by one in the words after it: it
+  counts when it is a stored one, or a new link's address or file name with no
+  `<` in it.
   """
-  @spec canonical(String.t()) :: String.t()
-  def canonical(html), do: if(Regex.match?(@raw_lt, html), do: escape_raw_lt(html), else: html)
+  @spec canonical(String.t(), (-> MapSet.t(String.t()))) :: String.t()
+  def canonical(html, known) do
+    if :binary.match(html, "=\"") != :nomatch and Regex.match?(@raw_value, html) do
+      known = known.()
+      Regex.replace(@drawn, html, &escape_values(&1, known))
+    else
+      html
+    end
+  end
 
-  defp escape_raw_lt(html) do
-    Regex.replace(@token, html, fn
-      whole, close, tag, attrs when tag != "" and attrs != "" ->
-        if :binary.match(attrs, "<") == :nomatch,
-          do: whole,
-          else: "<#{close}#{tag}#{String.replace(attrs, "<", "&lt;")}>"
+  defp escape_values(tag, known) do
+    parts = :binary.split(tag, "\"", [:global])
+    [_end, last, name | _] = Enum.reverse(parts)
 
-      whole, _close, _tag, _attrs ->
-        whole
-    end)
+    if raw?(last) and not whole?(name, decode(last), known) do
+      tag
+    else
+      parts
+      |> Enum.with_index()
+      |> Enum.map_join("\"", fn {part, i} ->
+        if rem(i, 2) == 1, do: escape_raw(part), else: part
+      end)
+    end
+  end
+
+  defp raw?(value), do: :binary.match(value, ["<", ">"]) != :nomatch
+
+  defp escape_raw(value) do
+    if raw?(value),
+      do: value |> String.replace("<", "&lt;") |> String.replace(">", "&gt;"),
+      else: value
+  end
+
+  defp whole?(name, value, known) do
+    MapSet.member?(known, value) or
+      (not String.contains?(value, "<") and
+         (String.starts_with?(name, " data-file-name") or
+            (name == "<a href=" and not String.match?(value, ~r/\s/))))
   end
 
   @doc """

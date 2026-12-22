@@ -18,6 +18,11 @@ defmodule Barkpark.Content.PortableText.OwnStyle do
   cannot be read as a choice.
   """
 
+  alias Barkpark.Content.PortableText.Halves
+
+  # How far from the edited half a piece of a split paragraph is looked for.
+  @max_pieces 8
+
   @ours ~w(normal h1 h2 h3 h4 h5 h6 blockquote)
 
   @doc """
@@ -82,8 +87,8 @@ defmodule Barkpark.Content.PortableText.OwnStyle do
   # Whether `whole` begins mostly as `first` and ends mostly as `last`.
   defp ends?(first, last, whole) do
     first != "" and last != "" and
-      2 * :binary.longest_common_prefix([first, whole]) >= byte_size(first) and
-      2 * :binary.longest_common_suffix([last, whole]) >= byte_size(last)
+      2 * Halves.common_start(first, whole) >= byte_size(first) and
+      2 * Halves.common_end(last, whole) >= byte_size(last)
   end
 
   # The nearest edited block in a row with this one, before or after, whose
@@ -93,7 +98,7 @@ defmodule Barkpark.Content.PortableText.OwnStyle do
 
     if piece != "" do
       Enum.find_value([-1, 1], fn step ->
-        with {half, j} <- edited_beside(p + step, step, ctx),
+        with {half, j} <- edited_beside(p + step, step, ctx, @max_pieces),
              old = elem(ctx.stored, j),
              true <- left_over?(piece, text(half), text(old)) do
           old
@@ -104,17 +109,18 @@ defmodule Barkpark.Content.PortableText.OwnStyle do
     end
   end
 
-  defp edited_beside(q, step, ctx) when q >= 0 and q < tuple_size(ctx.kept) do
+  defp edited_beside(q, step, ctx, left)
+       when left > 0 and q >= 0 and q < tuple_size(ctx.kept) do
     case elem(ctx.kept, q) do
       {:rebuilt, %{"_type" => "block"} = block} ->
-        if j = ctx.pairs[q], do: {block, j}, else: edited_beside(q + step, step, ctx)
+        if j = ctx.pairs[q], do: {block, j}, else: edited_beside(q + step, step, ctx, left - 1)
 
       _ ->
         nil
     end
   end
 
-  defp edited_beside(_q, _step, _ctx), do: nil
+  defp edited_beside(_q, _step, _ctx, _left), do: nil
 
   # Most of `piece` is from `whole`, and there is room for it beside `half`.
   defp left_over?(piece, half, whole) do
@@ -126,17 +132,7 @@ defmodule Barkpark.Content.PortableText.OwnStyle do
   end
 
   defp longest(a, b),
-    do: max(:binary.longest_common_prefix([a, b]), :binary.longest_common_suffix([a, b]))
+    do: max(Halves.common_start(a, b), Halves.common_end(a, b))
 
-  defp text(%{"children" => children}) when is_list(children) do
-    children
-    |> Enum.map_join(fn
-      %{"text" => text} when is_binary(text) -> text
-      _child -> "\uFFFC"
-    end)
-    |> String.replace("\u00A0", " ")
-    |> String.trim()
-  end
-
-  defp text(_block), do: ""
+  defp text(block), do: Halves.text(block)
 end

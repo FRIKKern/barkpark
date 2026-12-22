@@ -342,7 +342,7 @@ defmodule Barkpark.Content.PortableText do
 
   defp parse_html(html, stored, annotations, {new_defs, new_objects}) do
     stored = if value?(stored), do: stored, else: []
-    html = Html.canonical(html)
+    html = Html.canonical(html, fn -> shown(stored) end)
 
     # The inline objects the stored blocks hold, by `_key`. The editor HTML only
     # NAMES an object (its `_key` in `data-pt-object`); the object itself is
@@ -421,6 +421,7 @@ defmodule Barkpark.Content.PortableText do
     read = %{
       defs: stored_defs,
       stored: List.to_tuple(stored),
+      ref: make_ref(),
       link_type: final.link_type,
       annotations: annotations
     }
@@ -428,7 +429,7 @@ defmodule Barkpark.Content.PortableText do
     final.blocks
     |> Enum.reverse()
     |> Enum.with_index()
-    |> Enum.map(fn {block, i} -> finalize(block, i, read, {:beside, []}) end)
+    |> Enum.map(fn {block, i} -> finalize(block, i, read, :unknown) end)
     |> keep_stored(stored, read)
   end
 
@@ -511,6 +512,7 @@ defmodule Barkpark.Content.PortableText do
     # it is known which stored block each replaces (`adopt_keys/3`).
     open = for {%{"_key" => k}, _src, {cur, i}} <- blocks, into: %{}, do: {k, {cur, i}}
     again = fn block, near -> read_again(block, open[block["_key"]], read, near) end
+    again = {open != %{}, again}
 
     ParseMemo.around(fn ->
       blocks |> Enum.map(fn {block, src, _open} -> {block, src} end) |> keep(stored, again)
@@ -687,7 +689,7 @@ defmodule Barkpark.Content.PortableText do
   # `again.(block, near)` reads a block whose marks or objects have a key that
   # more than one stored block has against the one it replaces, or, for a new
   # block (the other half of a split), against the ones it sits beside.
-  defp adopt_keys(kept, stored, again) do
+  defp adopt_keys(kept, stored, {any_open?, again}) do
     taken =
       for {kind, %{"_key" => k}, _i} when kind in [:kept, :moved] <- kept,
           into: MapSet.new(),
@@ -695,7 +697,7 @@ defmodule Barkpark.Content.PortableText do
 
     pairs = PortableTextPairing.pairs(kept, stored)
     styles = OwnStyle.styles(kept, pairs, stored)
-    at = List.to_tuple(kept)
+    beside = beside(kept, pairs, any_open?)
 
     {blocks, _taken} =
       kept
@@ -706,7 +708,7 @@ defmodule Barkpark.Content.PortableText do
 
         {{:rebuilt, block}, p}, taken ->
           j = pairs[p]
-          block = again.(block, fn -> if j, do: {:own, j}, else: beside(at, pairs, p) end)
+          block = again.(block, fn -> if j, do: {:own, j}, else: beside.(p) end)
           block = if style = styles[p], do: %{block | "style" => style}, else: block
 
           case j && Enum.at(stored, j) do
@@ -763,23 +765,33 @@ defmodule Barkpark.Content.PortableText do
     |> elem(0)
   end
 
-  # The stored blocks of the blocks before and after position `p`, an edited one
-  # first: the other half of a split was edited, a block kept as it was is whole.
-  defp beside(kept, pairs, p) do
-    find = fn range ->
-      Enum.find_value(range, fn q ->
-        case elem(kept, q) do
-          {:rebuilt, _block} -> pairs[q] && {0, pairs[q]}
+  # `fn position -> {:beside, [j]}`: the stored blocks of the blocks before and
+  # after a new one, an edited one first: the other half of a split was edited, a
+  # block kept as it was is whole. Walked once each way, not once per new block.
+  defp beside(_kept, _pairs, false), do: fn _p -> {:beside, []} end
+
+  defp beside(kept, pairs, true) do
+    own =
+      for {block, p} <- Enum.with_index(kept) do
+        case block do
+          {:rebuilt, _block} -> pairs[p] && {0, pairs[p]}
           {_kind, _block, i} -> {1, i}
         end
-      end)
-    end
+      end
 
-    [find.((p - 1)..0//-1), find.((p + 1)..(tuple_size(kept) - 1)//1)]
-    |> Enum.reject(&is_nil/1)
-    |> Enum.sort_by(&elem(&1, 0))
-    |> then(&{:beside, for({_whole, i} <- &1, do: i)})
+    before = own |> nearest() |> List.to_tuple()
+    later = own |> Enum.reverse() |> nearest() |> Enum.reverse() |> List.to_tuple()
+
+    fn p ->
+      near =
+        [elem(before, p), elem(later, p)] |> Enum.reject(&is_nil/1) |> Enum.sort_by(&elem(&1, 0))
+
+      {:beside, for({_whole, i} <- near, do: i)}
+    end
   end
+
+  # For each place the last entry before it.
+  defp nearest(own), do: own |> Enum.map_reduce(nil, &{&2, &1 || &2}) |> elem(0)
 
   defp fresh_block_key(key, n, used, stored_keys) do
     k = "#{key}n#{n}"
@@ -1015,7 +1027,7 @@ defmodule Barkpark.Content.PortableText do
   defp common_length(a, b) do
     a
     |> Enum.zip(b)
-    |> Enum.take_while(fn {x, y} -> fold_space(x) == fold_space(y) end)
+    |> Enum.take_while(fn {x, y} -> x == y or fold_space(x) == fold_space(y) end)
     |> length()
   end
 
@@ -1312,7 +1324,7 @@ defmodule Barkpark.Content.PortableText do
   # again once it is known which stored block it replaces: it names a mark or an
   # object by a key more than one stored block has, or shows one key with two
   # addresses. `near` is that stored block (`{:own, j}`), or for a new block the
-  # ones beside it (`{:beside, [j]}`).
+  # ones beside it (`{:beside, [j]}`); `:unknown` at the first reading.
   defp finalize({:block_object, object}, _i, _read, _near), do: {object, nil, nil}
 
   defp finalize(cur, i, read, near) do
@@ -1601,9 +1613,18 @@ defmodule Barkpark.Content.PortableText do
     do: %{span | text: String.replace(text, ~r/\A[ \t\r\n\f]+/, "")}
 
   defp trim_span(%{text: text} = span, :trailing),
-    do: %{span | text: String.replace(text, ~r/[ \t\r\n\f]+\z/, "")}
+    do: %{span | text: binary_part(text, 0, trimmed_size(text, byte_size(text)))}
 
   defp trim_span(object, _side), do: object
+
+  # Trimming the end of a text takes time in proportion to its length.
+  defp trimmed_size(_text, 0), do: 0
+
+  defp trimmed_size(text, size) do
+    if :binary.at(text, size - 1) in ~c" \t\r\n\f",
+      do: trimmed_size(text, size - 1),
+      else: size
+  end
 
   # ── blocks → HTML ────────────────────────────────────────────────────────
 

@@ -42,11 +42,8 @@ defmodule Barkpark.Content.LegacyRichHtml do
 
   alias Barkpark.Content.LinkHref
   alias Barkpark.Content.PortableText
+  alias Barkpark.Content.PortableText.{Html, Named}
   alias Barkpark.PortableDoc.HtmlSanitizer
-
-  # A tag with a `data-…` attribute. A `<` or a `>` in a quoted value before it
-  # does not end the tag: a browser may post them as they are.
-  @data_tag ~r/<[a-zA-Z](?:[^<>"'=\s]++|\s++(?!data-)|=\s*+(?:"[^"]*+"|'[^']*+')|["'=])*+\s++data-/
 
   @doc "The HTML the editor draws for a stored string. Any other value is returned as it is."
   @spec for_editor(term()) :: term()
@@ -68,7 +65,7 @@ defmodule Barkpark.Content.LegacyRichHtml do
   def for_editor(html, stored, field) when is_binary(html) and is_list(stored) do
     cond do
       # Without a `data-…` attribute the scrub loses nothing.
-      not Regex.match?(@data_tag, html) or not PortableText.value?(stored) ->
+      not PortableText.value?(stored) or not data_tag?(html, stored) ->
         for_editor(html)
 
       html == PortableText.to_html(stored) ->
@@ -80,6 +77,16 @@ defmodule Barkpark.Content.LegacyRichHtml do
   end
 
   def for_editor(html, _stored, _field), do: for_editor(html)
+
+  # A tag with a `data-…` attribute, also one after a value with a `<` or a `>` as
+  # it is, which a browser may post (`Html.canonical/2`).
+  defp data_tag?(html, stored) do
+    tag = ~r/<[^<>]*\sdata-/
+
+    Regex.match?(tag, html) or
+      (String.contains?(html, " data-") and
+         Regex.match?(tag, Html.canonical(html, fn -> Named.shown(stored) end)))
+  end
 
   # An empty address is drawn as before, as the Portable Text path draws it.
   defp drawable?(href), do: href == "" or LinkHref.allowed?(href)

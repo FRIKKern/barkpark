@@ -693,7 +693,6 @@ defmodule Barkpark.Content.PortableTextDrawnComesBackTest do
 
     test "in an attribute value or in words names nothing", c do
       for html <- [
-            ~s|<p title="><span data-pt-object='{&quot;_key&quot;:&quot;o1&quot;}'>x</span>">new</p>|,
             ~s|<p title=" data-pt-block='c1' ">new</p>|,
             ~s|<div title=" data-pt-block='c1' ">new</div>|,
             ~s|<p><span title=" data-pt-object='{&quot;_key&quot;:&quot;o1&quot;}' ">new</span></p>|,
