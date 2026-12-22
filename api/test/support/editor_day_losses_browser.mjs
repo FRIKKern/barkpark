@@ -134,18 +134,23 @@ const act = {
     await page.keyboard.type(text);
   },
   // A choice in a list, or a tick.
-  async choose(page, { name, value }) {
+  // The control has the focus, as after a person's click; with `leave`, no more.
+  async choose(page, { name, value, leave }) {
     const select = page.locator(`#editor-form select[name=${quoted(name)}]`);
     if (await select.count()) {
       await reveal(page, select);
-      return void (await select.selectOption(value));
+      await select.focus();
+      await select.selectOption(value);
+      if (leave) await page.keyboard.press('Tab');
+      return;
     }
     const radio = page.locator(`#editor-form input[type=radio][name=${quoted(name)}][value=${quoted(value)}]`);
     await radio.evaluate((el) => el.click());
   },
-  async tick(page, { name }) {
+  async tick(page, { name, leave }) {
     const box = page.locator(`#editor-form input[type=checkbox][name=${quoted(name)}]`);
-    await box.evaluate((el) => el.click());
+    await box.evaluate((el) => { el.focus(); el.click(); });
+    if (leave) await page.keyboard.press('Tab');
   },
   // One of an image's own texts: its own box in the desk, else the picker's.
   async text(page, { name, part, text }) {

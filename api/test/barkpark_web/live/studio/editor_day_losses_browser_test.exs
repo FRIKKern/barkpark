@@ -410,6 +410,7 @@ defmodule BarkparkWeb.Studio.EditorDayLossesBrowserTest do
     story = ["children", Access.at(0), "text"]
     type = &%{do: "type", name: &1, text: "XX", leave: &2}
     rich = &%{do: "rich", name: &1, find: &2, text: "XX", leave: &3}
+    choose = &%{do: "choose", name: &1, value: "blue", leave: &2}
 
     [
       {"short text, field left", type.("doc[short]", true), ["short"], "ShortXX"},
@@ -424,10 +425,14 @@ defmodule BarkparkWeb.Studio.EditorDayLossesBrowserTest do
       {"rich text in a row, field left", rich.("doc[rows][0].story", "Row story", true),
        ["rows", Access.at(0), "story", Access.at(0)] ++ story, "Row storyXX"},
       {"language text, field left", type.("doc[plain].nob", true), ["plain", "nob"], "ToppXX"},
-      {"choice", %{do: "choose", name: "doc[kind]", value: "blue"}, ["kind"], "blue"},
-      {"choice in a row", %{do: "choose", name: "doc[rows][0].kind", value: "blue"},
+      {"choice, field left", choose.("doc[kind]", true), ["kind"], "blue"},
+      {"choice, still focused", choose.("doc[kind]", false), ["kind"], "blue"},
+      {"choice in a row, field left", choose.("doc[rows][0].kind", true),
        ["rows", Access.at(0), "kind"], "blue"},
-      {"switch", %{do: "tick", name: "doc[on]"}, ["on"], true}
+      {"choice in a row, still focused", choose.("doc[rows][0].kind", false),
+       ["rows", Access.at(0), "kind"], "blue"},
+      {"switch, field left", %{do: "tick", name: "doc[on]", leave: true}, ["on"], true},
+      {"switch, still focused", %{do: "tick", name: "doc[on]", leave: false}, ["on"], true}
     ]
   end
 
