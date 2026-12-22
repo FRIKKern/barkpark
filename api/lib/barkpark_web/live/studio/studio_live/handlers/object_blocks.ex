@@ -695,7 +695,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
       # attribute order); a body that converts back to the stored blocks is
       # not an edit, and writing it would make a draft identical to the
       # published document.
-      PortableText.from_html(html, stored, field_opts(socket, field)) == stored -> socket
+      Place.shown(stored, html, field_opts(socket, field)) == stored -> socket
       true -> Shared.do_autosave(socket, %{field => html}, :pt_block)
     end
   end

@@ -52,6 +52,18 @@ defmodule BarkparkWeb.Studio.SameKeyDialogTest do
     {:ok, _} =
       Content.upsert_schema(
         %{
+          "name" => "samekeypic",
+          "kind" => "object",
+          "title" => "Picture",
+          "fields" => [%{"name" => "caption", "type" => "string"}]
+        },
+        @dataset,
+        scope
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
           "name" => "samekey",
           "title" => "Same key",
           "visibility" => "public",
@@ -61,6 +73,7 @@ defmodule BarkparkWeb.Studio.SameKeyDialogTest do
               "name" => "body",
               "type" => "array",
               "of" => [
+                %{"type" => "samekeypic"},
                 %{
                   "type" => "block",
                   "styles" => [%{"title" => "normal", "value" => "normal"}],
@@ -191,6 +204,42 @@ defmodule BarkparkWeb.Studio.SameKeyDialogTest do
       refute has_element?(view, "#bp-object-dialog")
       assert render(view) =~ "Not opened"
       assert stored(c) == Enum.map(1..3, &block/1)
+    end
+  end
+
+  for shapes <- [false, true] do
+    @shapes shapes
+
+    # A browser posts the space at the end of the words as a no-break space.
+    test "canonical shapes #{shapes}: opening the second of two boxes stores nothing, and Save changes that one",
+         c do
+      box = fn n -> %{"_type" => "samekeypic", "_key" => "m", "caption" => "Picture #{n}"} end
+      words = fn n -> %{block(n) | "markDefs" => [], "children" => [hd(block(n)["children"])]} end
+      text = [words.(1), box.(1), words.(2), box.(2)]
+      store(c, text)
+      view = open(c, @shapes)
+      html = text |> PortableText.to_html() |> String.replace(" </p>", "&nbsp;</p>")
+      assert html =~ "&nbsp;"
+      {here, _} = html |> :binary.matches("<div data-pt-block=") |> List.last()
+
+      BarkparkWeb.EditorPost.push(view, "pt-block-open", %{
+        "field" => "body",
+        "key" => "m",
+        "html" => html,
+        "here" => here
+      })
+
+      assert has_element?(view, ~s(#bp-object-dialog input[value="Picture 2"]))
+      assert stored(c) == text
+
+      view
+      |> form("#bp-object-dialog-form-m", %{"doc[__object].caption" => "changed"})
+      |> render_submit()
+
+      refute has_element?(view, "#bp-object-dialog")
+
+      captions = for %{"caption" => caption} <- stored(c), do: caption
+      assert captions == ["Picture 1", "changed"]
     end
   end
 
