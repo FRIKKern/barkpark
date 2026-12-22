@@ -1988,6 +1988,14 @@ jobs:
         working-directory: .
         run: bash scripts/ci-test-watchdog.test.sh
 
+      # The Test step runs its files through scripts/elixir-test-lanes.sh. The
+      # harness proves no file is lost or run twice, a red lane stays red, and
+      # no lane sees another's files, /tmp or Postgres port.
+      - name: The test lanes run every file once and stay apart
+        if: matrix.partition == 1
+        working-directory: .
+        run: TMPDIR="$RUNNER_TEMP" bash scripts/elixir-test-lanes.test.sh
+
       - name: No NEW unreachable assert messages (never-worse ratchet)
         # ONE-TIME: a repo-wide guard, not a test shard. Partition 1 only.
         if: matrix.partition == 1
@@ -2365,9 +2373,34 @@ jobs:
 
       - name: DB setup
         id: db
+        env:
+          TEST_LANES: '1'
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           mix ecto.create
           mix ecto.migrate
+          # Every further lane of the Test step (scripts/elixir-test-lanes.sh)
+          # gets a Postgres SERVER of its own on the next port: pg_stat_activity,
+          # pg_locks and roles are per server, and tests read them. It starts
+          # from the image the service already runs, so nothing is pulled.
+          for lane in $(seq 2 "$TEST_LANES"); do
+            port=$((5432 + lane - 1))
+            image="$(docker inspect -f '{{.Image}}' "$PG_CONTAINER")"
+            docker run -d --name "test-lane$lane-postgres" -p "$port:5432" \
+              -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=barkpark_test "$image"
+            for attempt in $(seq 1 30); do
+              # over TCP: the image's first-boot server listens on its socket only
+              if docker exec "test-lane$lane-postgres" pg_isready -h 127.0.0.1 -q; then break; fi
+              if [ "$attempt" -eq 30 ]; then
+                echo "::error::the Postgres of test lane $lane did not become ready"
+                docker logs "test-lane$lane-postgres"
+                exit 1
+              fi
+              sleep 1
+            done
+            PGPORT="$port" DATABASE_URL="ecto://postgres:postgres@localhost:$port/barkpark_test" mix ecto.create
+            PGPORT="$port" DATABASE_URL="ecto://postgres:postgres@localhost:$port/barkpark_test" mix ecto.migrate
+          done
 
       # ── WHICH TESTS DOES THIS PULL REQUEST NEED? ────────────────────────
       # The suite is 1,458 files and 10-16 minutes, and every PR waits on it.
@@ -2570,19 +2603,14 @@ jobs:
           # candidate exactly once. It is not piped: its exit code is the step's.
           mine="$RUNNER_TEMP/elixir-test-cell.txt"
           bash ../scripts/elixir-test-partition.sh --cell "$MIX_TEST_PARTITION" "$TEST_PARTITIONS" <"$cands" >"$mine"
-          files=()
-          while IFS= read -r f; do
-            [ -n "$f" ] || continue
-            files+=("$f")
-          done <"$mine"
-          if [ "${#files[@]}" -eq 0 ]; then
+          if [ ! -s "$mine" ]; then
             # Only a narrowed selection can leave a cell empty (the full suite
             # always fills every cell). A bare `mix test` here would run
             # EVERYTHING, so an empty cell runs nothing and says so.
             echo "this cell holds none of the $(wc -l <"$cands" | tr -d ' ') selected files — nothing to run here"
             exit 0
           fi
-          echo "running ${#files[@]} test files in this cell"
+          echo "running $(wc -l <"$mine" | tr -d ' ') test files in this cell"
           # THE WATCHDOG (task-6d4727b7cff1f2bd): partition 2 has died ~1 run in
           # 5 since 2026-11-12 ("The hosted runner lost communication with the
           # server", ~50 min, no dump). The watchdog prints one health line every
@@ -2590,9 +2618,22 @@ jobs:
           # silent for 600 s (green main max: 91 s) or memory/disk run out, it dumps
           # the BEAM, prints the top processes, and fails with 124. It never
           # changes the exit code of a run it did not stop.
-          bash ../scripts/ci-test-watchdog.sh --out "$RUNNER_TEMP/test-watchdog" -- \
-            mix test "${files[@]}"
+          #
+          # ONE LANE since 2026-12-22 (TEST_LANES here and in DB setup). With two,
+          # #37435 went red on time alone in three rounds: the lanes compile their
+          # files at once while async tests already run, and database connections
+          # waited too long. Two lanes come back after three green full rounds in a
+          # row under load like main's.
+          #
+          # LANES: scripts/elixir-test-lanes.sh can split this cell's files over
+          # TEST_LANES BEAMs on this one runner, each with its own Postgres
+          # server, working tree and /tmp, and one watchdog each. Files that read
+          # a clock run alone afterwards. Self-hosted runners keep one lane.
+          bash ../scripts/elixir-test-lanes.sh --files "$mine" --lanes "$TEST_LANES" \
+            --out "$RUNNER_TEMP/test-watchdog" -- mix test
         env:
+          # The same expression as in DB setup, which starts the lanes' servers.
+          TEST_LANES: '1'
           # Per-file times for the partitioner (gh-36528), one TSV per cell.
           BARKPARK_TEST_TIMINGS: ${{ runner.temp }}/elixir-test-timings/p${{ matrix.partition }}.tsv
 
@@ -2602,9 +2643,9 @@ jobs:
         with:
           name: test-watchdog-p${{ matrix.partition }}
           path: |
-            ${{ runner.temp }}/test-watchdog/watchdog.txt
-            ${{ runner.temp }}/test-watchdog/procs.tsv
-            ${{ runner.temp }}/test-watchdog/erl_crash.dump
+            ${{ runner.temp }}/test-watchdog/**/watchdog.txt
+            ${{ runner.temp }}/test-watchdog/**/procs.tsv
+            ${{ runner.temp }}/test-watchdog/**/erl_crash.dump
           if-no-files-found: ignore
           retention-days: 14
 

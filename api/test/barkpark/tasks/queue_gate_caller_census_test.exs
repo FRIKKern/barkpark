@@ -60,7 +60,9 @@ defmodule Barkpark.Tasks.QueueGateCallerCensusTest do
   not the door to it and never was.
   """
 
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   # file (relative to api/) => number of CALL SITES, and what that file wants.
   # `:live` means the caller is asking "does anybody hold this row right now".
