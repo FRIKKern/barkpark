@@ -118,7 +118,7 @@ defmodule BarkparkWeb.Studio.RejoinChoicesTest do
       text = html |> LazyHTML.text() |> String.replace(~r/\s+/, " ")
       assert text =~ "Kind: while the connection was down you chose “Kind b”. “Kind a” is stored."
       assert text =~ "Rows: On: while the connection was down you chose “On”. “Off” is stored."
-      assert text =~ "Rows: Note: while the connection was down you changed this to “a word”."
+      assert text =~ "Rows: note: while the connection was down you changed this to “a word”."
       assert text =~ "Day: you changed this while the connection was down."
       # And at the field.
       assert has_element?(

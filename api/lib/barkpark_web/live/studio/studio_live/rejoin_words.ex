@@ -167,7 +167,9 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
         for(
           %{"name" => name} = change when is_binary(name) <- Enum.take(changes, @told_max),
           [key | rest] when is_binary(key) <- [Path.parse_path(name)],
-          field = Shared.find_field_by_path(socket, [key | rest]),
+          # A list, as a bare match that is nil would leave the change out: a row
+          # that is gone, a language.
+          field <- [Shared.find_field_by_path(socket, [key | rest])],
           key == "title" or Shared.find_field_by_path(socket, [key]) != nil,
           do: {key, label(field, rest) <> reason(change)}
         )
@@ -180,8 +182,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
   # In a list or an object the field is named: the message is at the list.
   defp label(_field, []), do: ""
   defp label(%{} = field, _rest), do: "#{field["title"] || field["name"]}: "
-  # A language of a text.
-  defp label(_field, rest), do: "#{List.last(rest)}: "
+  # A language of a text, or a field in a row that is gone.
+  defp label(_field, rest) do
+    last = List.last(rest)
+    if is_binary(last), do: "#{last}: ", else: ""
+  end
 
   defp reason(%{"mine" => mine, "stored" => stored}) when is_binary(mine) and is_binary(stored) do
     gettext("while the connection was down you chose “%{mine}”. “%{stored}” is stored.",
