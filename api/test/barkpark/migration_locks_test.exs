@@ -10,7 +10,8 @@ defmodule Barkpark.MigrationLocksTest do
 
     * the reader is a transaction that has read `documents_probe` and stays open
     * the migration adds a column to that table
-    * the save is an insert into it, sent while the migration waits
+    * the save is an insert into it, sent while the migration waits, and seen
+      standing in the queue behind it
 
   Without the limit the save cannot finish before the reader does.
   """
@@ -64,7 +65,8 @@ defmodule Barkpark.MigrationLocksTest do
     test "#{path}: a save sent while a change waits for a long read finishes before the read does",
          ctx do
       write_migration!(ctx, "alter table(:documents_probe), do: add(:extra, :text)")
-      limit!(ctx.peer, lock_timeout_ms: 300, pause_ms: 100, attempts: 1_000)
+      # Long enough to see the save in the queue before the change gives up.
+      limit!(ctx.peer, lock_timeout_ms: 3_000, pause_ms: 100, attempts: 1_000)
 
       {read_done, migration, save} = read_then_migrate_then_save(ctx, unquote(path))
 
@@ -86,6 +88,7 @@ defmodule Barkpark.MigrationLocksTest do
 
   test "gives up after the last try, and leaves the database as it was", ctx do
     write_migration!(ctx, """
+    #{count_try()}
     create table(:made_before_the_wait), do: add(:x, :text)
     alter table(:documents_probe), do: add(:extra, :text)
     """)
@@ -94,6 +97,7 @@ defmodule Barkpark.MigrationLocksTest do
     read_done = open_reader(ctx)
 
     assert Task.await(start_migration(ctx, :release), @never) == {:error, :lock_not_available}
+    assert tries(ctx) == 2
 
     refute applied?(ctx)
     refute column?(ctx, "extra")
@@ -108,14 +112,44 @@ defmodule Barkpark.MigrationLocksTest do
 
   test "another error is raised at once, not tried again", ctx do
     write_migration!(ctx, """
-    execute(fn -> :persistent_term.put(:tries, :persistent_term.get(:tries, 0) + 1) end, fn -> :ok end)
+    #{count_try()}
     execute("SELECT no_such_column FROM documents_probe", "SELECT 1")
     """)
 
     limit!(ctx.peer, lock_timeout_ms: 200, pause_ms: 50, attempts: 5)
 
     assert Task.await(start_migration(ctx, :release), @never) == {:error, :undefined_column}
-    assert :peer.call(ctx.peer, :persistent_term, :get, [:tries, 0]) == 1
+    assert tries(ctx) == 1
+  end
+
+  test "a change outside a transaction is left alone: no limit, and no new try", ctx do
+    write_migration!(
+      ctx,
+      """
+      #{count_try()}
+      execute("CREATE TABLE first_step (id int)", "SELECT 1")
+      execute(fn ->
+        repo().transaction(fn ->
+          :persistent_term.put(:inner, repo().query!("SHOW lock_timeout").rows)
+          # Refused by a limit of its own. What came before it still stands.
+          repo().query!("SET LOCAL lock_timeout = '200ms'")
+          repo().query!("ALTER TABLE documents_probe ADD COLUMN extra text")
+        end)
+      end, fn -> :ok end)
+      """,
+      attributes: "@disable_ddl_transaction true\n@disable_migration_lock true"
+    )
+
+    limit!(ctx.peer, lock_timeout_ms: 200, pause_ms: 50, attempts: 5)
+    read_done = open_reader(ctx)
+
+    # A second try would fail on `first_step`, which the first one left behind.
+    assert Task.await(start_migration(ctx, :release), @never) == {:error, :lock_not_available}
+    assert tries(ctx) == 1
+    assert :peer.call(ctx.peer, :persistent_term, :get, [:inner, :not_run]) == [["0"]]
+    assert table(ctx, "first_step") == "first_step"
+    refute applied?(ctx)
+    read_done.()
   end
 
   test "the limit is 5 seconds, a migration may set its own, and an index build has none", ctx do
@@ -177,8 +211,17 @@ defmodule Barkpark.MigrationLocksTest do
         )
       end)
 
+    wait_until(ctx, "SELECT count(*) > 0 FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+      WHERE c.relname = 'documents_probe' AND l.mode = 'RowExclusiveLock' AND NOT l.granted")
+
     {read_done, migration, save}
   end
+
+  defp count_try do
+    "execute(fn -> :persistent_term.put(:tries, :persistent_term.get(:tries, 0) + 1) end, fn -> :ok end)"
+  end
+
+  defp tries(ctx), do: :peer.call(ctx.peer, :persistent_term, :get, [:tries, 0])
 
   # Returns a function that ends the read.
   defp open_reader(%{reader: reader}) do
