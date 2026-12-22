@@ -26,6 +26,7 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
 
   alias Barkpark.Content
   alias Barkpark.Content.Forms.TextBoxRows
+  alias Barkpark.Content.PortableText
   alias BarkparkWeb.EditorPost
 
   @moduletag :studio_live
@@ -159,6 +160,34 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
   defp stored_object(content, name), do: content[name]
   defp without_inner(content, name), do: content |> stored_object(name) |> Map.delete("inner")
 
+  # What a browser posts of the rich texts after another editor's save, when no
+  # one is typing in them here. The server pushes the new words, and
+  # `bp-rt-remote.js` puts them into the editor and into the input the form posts
+  # (`show`), with the number of the push. LiveViewTest runs no script, and an
+  # ignored element keeps the words it was first drawn with. A post with those
+  # old words and no number is another case, and not tested here.
+  defp pushed_words(page, %{"box" => %{"words" => words}}) do
+    html = PortableText.to_html(words)
+
+    assert_push_event(
+      page,
+      "bp:rt-remote",
+      %{
+        values: %{
+          "doc[box].words" => %{html: ^html, seq: box},
+          "doc[items][0].words" => %{html: ^html, seq: row}
+        }
+      },
+      2_000
+    )
+
+    %{
+      "doc[box].words" => html,
+      "doc[items][0].words" => html,
+      "_bp_rt_seen" => ["doc[box].words|#{box}", "doc[items][0].words|#{row}"]
+    }
+  end
+
   defp save_other(c, was, change) do
     attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => Map.merge(was, change)}
     {:ok, _} = Content.upsert_document(c.type, attrs, "production")
@@ -191,8 +220,8 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
   defp type_in(page, doc), do: page |> form("#editor-form") |> render_change(%{"doc" => doc})
 
   # The same, saying which input the change was in.
-  defp change(page, fields, target),
-    do: page |> form("#editor-form", fields) |> render_change(%{"_target" => target})
+  defp change(page, fields, target, more \\ %{}),
+    do: page |> form("#editor-form", fields) |> render_change(Map.put(more, "_target", target))
 
   # The row's text box, and what it shows.
   defp box(page, at \\ "doc[rows][0]") do
@@ -357,8 +386,8 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
         save_other(c, old, theirs)
         assert eventually(fn -> stored_object(form(page), name)["inner"] == [b, a, b] end)
 
-        list = "doc[#{name}]#{at}.inner"
-        change(page, %{"doc[note]" => "b", list => old_boxes(a, b)}, ["doc", "note"])
+        fields = %{"doc[note]" => "b", "doc[#{name}]#{at}.inner" => old_boxes(a, b)}
+        change(page, fields, ["doc", "note"], pushed_words(page, theirs))
         assert stored(c)["note"] == "b"
         inner = &(&1 |> stored_object(name) |> Map.fetch!("inner"))
         kept = inner.(stored(c))
