@@ -42,7 +42,7 @@ A file nothing runs is a candidate for deletion; git history keeps it.
 | `workflow-*` (13) | Lints for workflow files: job shape, run-block length, owners, trigger coverage | `pr-meta.yml`, `shell-harnesses.yml`, `required-checks-drift.yml` |
 | `console-*` (12) | Cloud console harness, pins, path-escape and export checks | `console-harness.yml` |
 | `ci-*` (10) | CI plumbing: apt fallbacks, test watchdog, job measurement (`ci-measure.sh`) | `elixir.yml`, `cloud.yml`, `security.yml`, `pr-meta.yml` |
-| `elixir-*` (10) | The list of test files, partitioning and weights, impacted tests, path-escape check | `elixir.yml`, `elixir-main-red-attribution.yml` |
+| `elixir-*` (12) | The list of test files, partitioning and weights, test lanes, impacted tests, path-escape check | `elixir.yml`, `elixir-main-red-attribution.yml` |
 | `landed-*` (6) | Landed marks on tasks and the open-landed report | `landed-mark.yml`, `landed-open-report.yml`, `pr-meta.yml` |
 | `release-*` (5) | Release scan, migrations and curator draft | `release-curator-draft.yml`, `shell-harnesses.yml` |
 | `cp-*` (7) | Control-plane operator commands (`cp-ops.sh`) | `cp-ops.yml`, `shell-harnesses.yml` |
