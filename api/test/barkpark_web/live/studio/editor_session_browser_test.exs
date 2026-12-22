@@ -120,23 +120,34 @@ defmodule BarkparkWeb.Studio.EditorSessionBrowserTest do
   # a deploy takes it down, where Phoenix asks each socket to drain (1012).
   # A plain stop of the listener says 1000, which no deploy does, and then the
   # page reloads itself.
+  #
+  # The test holds the database connection meanwhile: a page's work that is
+  # killed in the middle of a query takes the connection of all with it.
   defp do_ask(%{"ask" => "down", "how" => how}, _ctx) do
     if server = Process.delete(:server) do
-      {:ok, connections} = ThousandIsland.connection_pids(server)
-      :ok = ThousandIsland.suspend(server)
+      Barkpark.Repo.checkout(fn ->
+        {:ok, connections} = ThousandIsland.connection_pids(server)
+        :ok = ThousandIsland.suspend(server)
+        views = for %{pid: pid} <- Phoenix.LiveView.Debug.list_liveviews(), do: pid
+        refs = for pid <- connections ++ views, do: Process.monitor(pid)
 
-      for pid <- connections do
-        ref = Process.monitor(pid)
-        if how == "cut", do: Process.exit(pid, :kill), else: send(pid, :socket_drain)
-
-        receive do
-          {:DOWN, ^ref, _, _, _} -> :gone
-        after
-          1_000 -> Process.demonitor(ref, [:flush])
+        for pid <- connections do
+          if how == "cut", do: Process.exit(pid, :kill), else: send(pid, :socket_drain)
         end
-      end
 
-      stop_supervised(:session_server)
+        limit = System.monotonic_time(:millisecond) + 2_000
+
+        for ref <- refs do
+          receive do
+            {:DOWN, ^ref, _, _, _} -> :gone
+          after
+            max(limit - System.monotonic_time(:millisecond), 0) ->
+              Process.demonitor(ref, [:flush])
+          end
+        end
+
+        stop_supervised(:session_server)
+      end)
     end
 
     "ok"

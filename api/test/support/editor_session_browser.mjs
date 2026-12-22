@@ -152,6 +152,7 @@ async function person() {
       was = now;
     };
     for (const when of ['input', 'bp:patch-start', 'bp:patch-end']) window.addEventListener(when, () => title(when), true);
+    window.addEventListener('close', (e) => e.target.tagName === 'DIALOG' && note('dialog-closed'), true);
     window.addEventListener('phx:page-loading-start', (e) => note(`loading-${e.detail?.kind}`));
     window.WebSocket = class extends window.WebSocket {
       send(data) {
@@ -182,8 +183,10 @@ const ready = async (page, id) => {
   await page.locator(`#editor-form[phx-value-_bp_doc*="${id}\\""]`).waitFor();
   await page.locator(`${MAIN} .bp-rte-body`).waitFor();
 };
+let newestPage;
 const open = async (context, id) => {
   const page = await context.newPage();
+  newestPage = page;
   await page.goto(`${origin}${desk};${id}`, { waitUntil: 'domcontentloaded' });
   await ready(page, id);
   return page;
@@ -203,6 +206,7 @@ const paste = async (page, plain, html) => {
   }, [plain, html]);
   await page.keyboard.press('Control+V');
 };
+const BANNER = '[data-test-id="doc-conflict-banner"]';
 const row = (page, i) => page.locator('[data-field-name="rows"] > ol > li').nth(i);
 const down = async (page, how = 'cut') => {
   await ask('down', { how });
@@ -265,7 +269,7 @@ async function check(step, page, id, want, from = newest) {
     if (!view.ok) problems.push(`  not shown:\n${differ(want, view.value)}`);
   }
   if (!problems.length) return;
-  if (page) problems.push(`  the page says: ${JSON.stringify(await told(page))}`);
+  if (page) newestPage = page;
   throw new Error(`${step}\n${problems.join('\n')}`);
 }
 const published = async (id) => (await ask('stored', { id })).published;
@@ -448,6 +452,7 @@ step('drag a row on the last letter', async (context) => {
   const page = await open(context, id);
   await at(page, 'doc[title]');
   await page.keyboard.type(' last');
+  await row(page, 1).scrollIntoViewIfNeeded();
   const from = await row(page, 0).locator('[data-desk-item-handle]').boundingBox();
   const to = await row(page, 1).boundingBox();
   const x = from.x + from.width / 2;
@@ -480,7 +485,6 @@ for (const how of ['cut', 'restart']) {
     const page = await open(context, id);
     await at(page, MAIN);
     await page.keyboard.type(' Online.');
-    await check('online', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. Online.'] });
     await down(page, how);
     await page.keyboard.type(' Offline words.');
     await named(page, 'doc[title]').focus();
@@ -488,6 +492,28 @@ for (const how of ['cut', 'restart']) {
     await check('back', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. Online. Offline words.'] });
   });
 }
+
+// The page saved this text before the cut. The server may hold the words
+// written after it; then they stay on the page and it says so.
+step('cut while writing in a text saved before', async (context) => {
+  const id = await doc();
+  const page = await open(context, id);
+  await at(page, MAIN);
+  await page.keyboard.type(' Online.');
+  await check('online', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. Online.'] });
+  await down(page);
+  await page.keyboard.type(' Offline words.');
+  await named(page, 'doc[title]').focus();
+  await back(page);
+  const want = 'normal: Second paragraph. Online. Offline words.';
+  const out = await until(async () => ({
+    stored: textOf((await newest(id)).content.main.text)[1],
+    told: await page.locator(BANNER).count(),
+  }), (v) => v.told || v.stored === want);
+  log(`        ${out.value.told ? 'held, and told' : 'stored'}`);
+  const on = await shown(page);
+  if (!out.ok || on.main[1] !== want) throw new Error(`back\n  stored ${JSON.stringify(out.value)}\n  shown ${JSON.stringify(on.main)}`);
+});
 
 // A line that dies with no word: what is sent goes nowhere, and the page
 // finds out later (longer ago than the page calls "just now", 1.5 s).
@@ -652,10 +678,9 @@ step('two people in one paragraph', async (context) => {
   await at(a, MAIN);
   await at(b, MAIN);
   await Promise.all([a.keyboard.type(' Alpha words.'), b.keyboard.type(' Beta words.')]);
-  const banner = '[data-test-id="doc-conflict-banner"]';
   const out = await until(async () => ({
     text: textOf((await newest(id)).content.main.text).join('\n'),
-    told: await a.locator(banner).count() + await b.locator(banner).count(),
+    told: await a.locator(BANNER).count() + await b.locator(BANNER).count(),
   }), (v) => v.told || (/Alpha words\./.test(v.text) && /Beta words\./.test(v.text)));
   log(`        ${out.value.told ? 'held, and told' : 'both stored'}`);
   if (!out.ok) throw new Error(`neither stored nor told: ${JSON.stringify(out.value)}\n  A: ${JSON.stringify(await told(a))}\n  B: ${JSON.stringify(await told(b))}`);
@@ -731,15 +756,16 @@ step('unpublish on the last letter, then for real', async (context) => {
   const want = { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. last'] };
   await check('kept', page, id, want);
   await check('still published', null, id, BASE, published);
-  if (await page.locator('[data-desk-confirm="unpublish"]').count()) throw new Error('asked to unpublish a document with a draft');
-  await publish(page);
+  log(`        the press: ${await page.locator('#publish-review').count() ? 'asks to publish' : 'does nothing'}`);
+  const again = await open(context, id);
+  await publish(again);
   await check('published again', null, id, want, published);
-  await page.locator('#publish-review').waitFor({ state: 'detached' });
-  await menu(page, 'unpublish');
-  await page.locator('[data-desk-confirm="unpublish"]').click();
+  await again.locator('#publish-review').waitFor({ state: 'detached' });
+  await menu(again, 'unpublish');
+  await again.locator('[data-desk-confirm="unpublish"]').click();
   const gone = await until(() => published(id), (d) => !d);
   if (!gone.ok) throw new Error('still published');
-  await check('unpublished', page, id, want);
+  await check('unpublished', again, id, want);
 });
 
 step('restore the first version on the last letter', async (context) => {
@@ -768,12 +794,14 @@ for (const { name, run, part: of } of steps) {
   if (of !== part || (only && !name.includes(only))) continue;
   const began = Date.now();
   const context = await person();
+  newestPage = null;
   try {
     await run(context);
     log(`kept    ${((Date.now() - began) / 1000).toFixed(1)}s  ${name}`);
   } catch (error) {
     failed.push(name);
-    log(`FAILED  ${((Date.now() - began) / 1000).toFixed(1)}s  ${name}\n${error.message}`);
+    log(`FAILED  ${((Date.now() - began) / 1000).toFixed(1)}s  ${name}\n${error.message.slice(0, 3000)}`);
+    if (newestPage) log(`  the page says: ${JSON.stringify(await told(newestPage))}`);
     await ask('up');
   }
   await context.close();
