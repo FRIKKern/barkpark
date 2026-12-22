@@ -468,6 +468,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
           <FieldInputs.input
             field={@field}
             editor_form={@editor_form}
+            stored={stored_value(@parent_assigns, field_name)}
             dataset={@dataset}
             scope_prefix={Map.get(@parent_assigns, :scope_prefix, "")}
             api_token_raw={Map.get(@parent_assigns, :api_token_raw, "")}
@@ -537,6 +538,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
           <FieldInputs.input
             field={@field}
             editor_form={@editor_form}
+            stored={stored_value(@parent_assigns, field_name)}
             dataset={@dataset}
             scope_prefix={Map.get(@parent_assigns, :scope_prefix, "")}
             api_token_raw={Map.get(@parent_assigns, :api_token_raw, "")}
@@ -555,6 +557,9 @@ defmodule BarkparkWeb.StudioComponents.Editor do
     <% end %>
     """
   end
+
+  defp stored_value(%{editor_doc: %{content: %{} = content}}, name), do: Map.get(content, name)
+  defp stored_value(_parent_assigns, _name), do: nil
 
   # [classic-body-is-blocks] task-310e40394d3b83da. A document that carries a
   # top-level `content["blocks"]` list (every post Studio creates from a layout
