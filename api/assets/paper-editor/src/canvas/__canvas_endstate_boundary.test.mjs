@@ -393,6 +393,7 @@ const IMPORTS = [
   {"consumer":"canvas-server.js","source":"./pending-resolution.js","kind":"named","imported":"installInput","local":"installInput"},
   {"consumer":"canvas-server.js","source":"./pending-resolution.js","kind":"named","imported":"reconcileInput","local":"reconcileInput"},
   {"consumer":"canvas-editor-schema.js","source":"./html-table-paste.js","kind":"named","imported":"preparePastedHTML","local":"preparePastedHTML"},
+  {"consumer":"canvas-editor-schema.js","source":"./typing-rules.js","kind":"named","imported":"withTypingRules","local":"withTypingRules"},
 ];
 const EXPORTS = [
   {"owner":"canvas-document.js","exported":"_inlineObjectDialog","local":"_inlineObjectDialog"},
@@ -497,8 +498,8 @@ const DAG_EDGES = [
 ];
 const FILES = {
   "canvas-editor-schema.js": [
-    768,
-    "3e2dc6adf812cf3dc50c3aff88b9ea9287cb8d5e06c46dc7e3e2a4e9a4bc8f52"
+    769,
+    "4675bdcb853a2c79d6d6a322ce437a5324e269ca5bb5b536c90f4d2ba62732d1"
   ],
   "canvas-editor-policy.js": [
     73,
@@ -576,7 +577,7 @@ const COMMENT_OWNERS = {
 assert.equal(DEFINITIONS.length, 205, "all class definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.exportSymbol).length, 77, "all newly moved definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.bodySha256).length, 202, "every non-field body is hash-locked");
-assert.equal(IMPORTS.length, 174, "complete lexical import closure is specified");
+assert.equal(IMPORTS.length, 175, "complete lexical import closure is specified");
 assert.equal(EXPORTS.length, 86, "complete leaf export surface is specified");
 assert.deepEqual(COMMENTS, { count: 1185, multisetSha256: "22c0df3e95849d1ce6932c2b0fe982a47174123e3accf86c82a1d86a4066fd89" });
 

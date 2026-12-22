@@ -199,6 +199,7 @@ import { Diff, Filetree } from "./technical-node.js";
 // rides a read-only bpTerminalAtom. bpTerminal's node-view references `document` lazily
 // (imports DOM-free). No StarterKit collision. See ./terminal-node.js.
 import { Terminal, TerminalAtom } from "./terminal-node.js";
+import { withTypingRules } from "./typing-rules.js";
 import { parseVocabulary, transactionVetoesVocabulary } from "./vocabulary.js";
 
 // A typed or pasted [[Title]] that names a known document becomes a link; see ./wikilink-input.js.
@@ -244,7 +245,7 @@ function createCanvasEditor() {
     element: this._mount,
     pendingInput: this._pendingInput,
     editable: this._editable,
-    extensions: [
+    extensions: withTypingRules(this, [
     ListItemSource,
     HeadingSource,
     ParagraphSource,
@@ -631,7 +632,7 @@ function createCanvasEditor() {
       // See ./terminal-node.js.
       Terminal,
       TerminalAtom,
-    ],
+    ]),
     content: this._rt(this._blocks),
     editorProps: {
       // The editable root is ProseMirror's role=textbox: name it, or a screen

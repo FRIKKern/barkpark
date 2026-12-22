@@ -149,7 +149,7 @@ const plainLines = (canvas) => canvas._editor.getJSON().content.map((node) => {
     return leaf.text;
   }).join("");
 });
-for (const typed of ["# ", "## ", "- ", "* ", "1. ", "[ ] ", "[x] ", "> ", "```", "**bold**", "__bold__", "`code`", "==mark==", "~~gone~~"]) {
+for (const typed of ["# ", "## ", "- ", "* ", "1. ", "[ ] ", "[] ", "[x] ", "> ", "```", "``` ", "**bold**", "__bold__", "`code`", "==mark==", "~~gone~~"]) {
   test(`typed "${typed}" stays as typed`, async () => {
     const canvas = await only();
     select(canvas, 1);
@@ -168,6 +168,23 @@ for (const typed of ["#", "-", "1."]) {
     assert.deepEqual(plainLines(canvas), [typed, ""]);
   });
 }
+test("a checklist is refused by every way in: pasted, by command, turned into", async () => {
+  for (const [html, text] of [
+    ["", "- [ ] Coat\n- [x] Boots"],
+    ['<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>Coat</p></li><li data-type="taskItem"><p>Boots</p></li></ul>', "Coat\nBoots"],
+  ]) {
+    const canvas = await only();
+    select(canvas, 1);
+    paste(canvas, html, text);
+    assert.deepEqual(plainLines(canvas), ["Coat", "Boots"]);
+    canvas.remove();
+  }
+  const canvas = await only([paragraph("p-1", "Coat")]);
+  select(canvas, 2);
+  for (const kind of ["task", "bullet", "number"]) canvas.toggleList(kind);
+  canvas._editor.commands.toggleTaskList();
+  assert.deepEqual(plainLines(canvas), ["Coat"]);
+});
 test("typed *italic* is still italic: the vocabulary holds it", async () => {
   const canvas = await only();
   select(canvas, 1);

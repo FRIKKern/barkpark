@@ -17,7 +17,7 @@ import {
   serverBuildsInsert,
   slashTriggerAllowsParent,
 } from "./slash-insert.js";
-import { parseVocabulary, quoteTypeFor, slashItemsForVocabulary } from "./vocabulary.js";
+import { allowedBlockTypes, parseVocabulary, quoteTypeFor, slashItemsForVocabulary } from "./vocabulary.js";
 import { TextSelection } from "@tiptap/pm/state";
 
   // ── P4 `/` slash menu (canvas DIRECT-INSERT variant) ───────────────────────
@@ -139,6 +139,9 @@ export function _maybeBlockShorthand() {
       return this._replaceTopBlockWithQuote(quoteTypeFor(parseVocabulary(this.getAttribute("data-vocabulary"))));
     }
     if (!divider && !code) return false;
+    // The fence goes before the block comes, so a field without code blocks keeps it as typed.
+    const vocab = code ? this._toolbarVocabulary() : null;
+    if (vocab && !allowedBlockTypes(vocab).has("code")) return false;
     if (code) {
       // Clear the fence text, then reuse the slash-insert seam so the code atom takes the
       // caret exactly as it does from the menu (its own editing surface, not a PM text hole).
