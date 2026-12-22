@@ -52,13 +52,21 @@ async function visit(path) {
   await context.addCookies(
     Object.entries(cookies).map(([name, value]) => ({ name, value, url: origin })));
   await context.addInitScript(() => {
-    // The line. While it is cut, no socket opens.
+    // The line. While it is cut, no socket opens. The page hears of the cut as
+    // of a line that is gone (1006), not of a goodbye (1000): after that one
+    // LiveView loads the page again.
     const sockets = new Set();
     let cut = false;
+    window.__opened = 0;
     window.WebSocket = class extends window.WebSocket {
       constructor(url, protocols) {
         super(cut ? String(url).replace('/live/', '/cut/') : url, protocols);
         sockets.add(this);
+        if (!cut) this.addEventListener('open', () => { window.__opened += 1; });
+      }
+
+      set onclose(hear) {
+        super.onclose = () => hear.call(this, new CloseEvent('close', { code: 1006 }));
       }
     };
     window.__line = (on) => {
@@ -75,13 +83,16 @@ async function visit(path) {
 
 async function cut(page) {
   await ask({ ask: 'quiet' });
-  await page.evaluate(() => window.__line(false));
+  await page.evaluate(() => { window.__same = window.__opened; window.__line(false); });
   await page.locator('[data-phx-main].phx-client-error').waitFor();
 }
 
 async function back(page) {
   await page.evaluate(() => window.__line(true));
   await page.locator('[data-phx-main].phx-connected').waitFor();
+  // Else the test has seen a page loaded anew, or one that never lost its line.
+  const line = await page.evaluate(() => [window.__same > 0, window.__opened > window.__same]);
+  check('the same page, on a new line', line, [true, true]);
 }
 
 // The first row open, the line cut, a word typed in its short text and in its
@@ -217,6 +228,38 @@ async function language() {
   await leave(page);
 }
 
+// A switch, a date and a choice changed while the line is down; another editor
+// changes the choice too.
+const choices = (path, id) => async () => {
+  const page = await visit(path);
+  const on = page.locator('#editor-form input[type="checkbox"][name="doc[on]"]');
+  const day = page.locator('#editor-form [name="doc[day]"]');
+  const kind = page.locator('#editor-form [name="doc[kind]"]');
+  await kind.waitFor();
+  await cut(page);
+  await on.evaluate((el) => el.click());
+  await day.fill('2026-02-02');
+  await kind.selectOption('b');
+  await page.waitForTimeout(500);
+  check('the page keeps them while the line is down',
+    [await on.isChecked(), await day.inputValue(), await kind.inputValue()], [true, '2026-02-02', 'b']);
+  await ask({ ask: 'other', id, rows: {}, fields: { kind: 'c' } });
+  await back(page);
+  let now;
+  for (let i = 0; i < 50; i += 1) {
+    now = await ask({ ask: 'stored', id });
+    if (now.on === true && now.day === '2026-02-02') break;
+    await page.waitForTimeout(100);
+  }
+  check('mine are stored, and theirs is kept', [now.on, now.day, now.kind], [true, '2026-02-02', 'c']);
+  check('the page shows what is stored',
+    [await on.isChecked(), await day.inputValue(), await kind.inputValue()], [true, '2026-02-02', 'c']);
+  const words = 'you chose “b”. Somebody else has saved “c” meanwhile';
+  await page.getByText(words).first().waitFor().catch(() => {});
+  check('I am told what I had chosen, and what is stored', await page.getByText(words).count() > 0, true);
+  await leave(page);
+};
+
 for (const [what, step] of [
   ['another editor saved other fields', alone],
   ['another editor saved the same fields', same],
@@ -224,6 +267,8 @@ for (const [what, step] of [
   ['texts at the top, in the desk', left(`${desk};left`, 'left')],
   ['texts at the top, in the classic view', left(`${classic}/classic`, 'classic')],
   ['a language\'s text too', language],
+  ['a switch, a date and a choice, in the desk', choices(`${desk};choices`, 'choices')],
+  ['a switch, a date and a choice, in the classic view', choices(`${classic}/choices-classic`, 'choices-classic')],
 ]) {
   current = what;
   try {

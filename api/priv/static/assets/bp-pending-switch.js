@@ -73,7 +73,11 @@
         // A patch can abandon the click before LiveView flushes it.
         if (pendingSwitches.get(el) !== intent) return;
         callback();
-        if (intent.ref === null) settleSwitch(el, intent);
+        if (intent.ref !== null) return;
+        // Clicked while the line is down: bp-rejoin-words.js keeps it until the
+        // line is back.
+        if (window.BarkparkRejoinWords?.holds(el)) pendingSwitches.delete(el);
+        else settleSwitch(el, intent);
       });
     };
   };

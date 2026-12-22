@@ -26,7 +26,17 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
   through the next (`around/3`, as `Fields.autosave_built/2` does), and each
   confirms its own field and no other (`own/2`): the page may show another value
   in a field the post left out.
+
+  ## What is not sent
+
+  For a switch, a choice, a date and any other plain input the page itself reads
+  whether the stored value is still the one the change was made from
+  (task-f52ddf06af07cceb). Is it not, or can the change not be sent, the page
+  posts a mark instead (`phx-value-_bp_told`). Nothing is written, and the field
+  says what became of the change (`tell/2`), so the save region never says
+  "Saved" of it.
   """
+  use Gettext, backend: BarkparkWeb.Gettext
 
   import Phoenix.Component, only: [assign: 2]
 
@@ -37,8 +47,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Path
   alias BarkparkWeb.Studio.StudioLive.PostedRows
+  alias BarkparkWeb.Studio.StudioLive.RefusedSave
+  alias BarkparkWeb.Studio.StudioLive.Shared
 
   @key "_bp_only"
+  @told "_bp_told"
 
   @doc "The form's `data-bp-words`: `names/1` as JSON."
   def attr(schema), do: schema |> names() |> Jason.encode!()
@@ -136,7 +149,46 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
     {:noreply, assign(both, editor_text_paused: Enum.uniq(paused))}
   end
 
-  defp target(%{"_target" => ["doc" | path]}), do: path
+  @doc "Whether the post only says what became of a change (`tell/2`)."
+  def told?(params), do: is_map_key(params, @told)
+
+  @doc """
+  The field of the post reads "Not saved", with what the person had chosen and
+  what is stored, until it is changed again or loaded anew.
+  """
+  def tell(params, socket) do
+    case target(params) do
+      [key | rest] = path when is_binary(key) ->
+        field = rest != [] && Shared.find_field_by_path(socket, path)
+        name = if is_map(field), do: (field["title"] || field["name"]) <> ": ", else: ""
+        RefusedSave.tell(socket, key, name <> reason(params[@told]))
+
+      _ ->
+        socket
+    end
+  end
+
+  # The words are the page's own, and are only shown back to it.
+  defp reason(told) do
+    case is_binary(told) and byte_size(told) <= 5_000 and Jason.decode(told) do
+      {:ok, %{"mine" => mine, "stored" => stored}} when is_binary(mine) and is_binary(stored) ->
+        gettext(
+          "while the connection was down you chose “%{mine}”. Somebody else has saved “%{stored}” meanwhile, and that is kept.",
+          mine: words(mine),
+          stored: words(stored)
+        )
+
+      _ ->
+        gettext("changed while the connection was down. Change it once more to save it.")
+    end
+  end
+
+  defp words(""), do: gettext("nothing")
+  defp words(text), do: text
+
+  # A list of plain values names its row in brackets (`doc[tags][0]`): the list
+  # goes as the page posts it.
+  defp target(%{"_target" => ["doc", key | _]}), do: [key]
   defp target(%{"_target" => [name]}) when is_binary(name), do: Path.parse_path(name)
   defp target(_params), do: []
 end

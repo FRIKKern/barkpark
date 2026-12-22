@@ -17119,3 +17119,18 @@ msgstr "Ingen utkast å publisere."
 
 msgid "Approve and publish"
 msgstr "Godkjenn og publiser"
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "while the connection was down you chose “%{mine}”. Somebody else has saved “%{stored}” meanwhile, and that is kept."
+msgstr "du valgte «%{mine}» mens forbindelsen var borte. Noen andre har lagret «%{stored}» i mellomtiden, og det er beholdt."
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "changed while the connection was down. Change it once more to save it."
+msgstr "endret mens forbindelsen var borte. Endre det én gang til for å lagre det."
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "nothing"
+msgstr "ingenting"

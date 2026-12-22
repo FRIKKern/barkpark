@@ -399,6 +399,20 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   end
 
   @doc """
+  `key` reads "Not saved" with `reason`, over the value it holds: a change that
+  never reached the server (`RejoinWords`). As a refused clear, it stands until
+  the field is changed or gets another value, and later posts leave it as stored.
+  """
+  def tell(socket, key, reason) do
+    value = Map.get(socket.assigns[:editor_form] || %{}, key)
+    refused = Map.put(live_clears(socket.assigns), key, {value, reason})
+
+    socket
+    |> PostedEdits.put(%{key => value})
+    |> assign(:editor_refused_clears, {doc_key(socket.assigns), refused})
+  end
+
+  @doc """
   Draw a refused text clear as empty even after focus moves. The write
   buffer keeps the stored value so another field's save cannot clear it.
   """

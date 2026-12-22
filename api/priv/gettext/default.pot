@@ -17084,3 +17084,18 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Remove made no changes. Check the current code and try again."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "while the connection was down you chose “%{mine}”. Somebody else has saved “%{stored}” meanwhile, and that is kept."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "changed while the connection was down. Change it once more to save it."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "nothing"
+msgstr ""

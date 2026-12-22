@@ -36,6 +36,9 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
             field.("title", "string"),
             field.("short", "string"),
             field.("long", "text"),
+            field.("on", "boolean"),
+            field.("day", "date"),
+            Map.put(field.("kind", "select"), "options", ["a", "b", "c"]),
             Map.merge(field.("lang", "localizedText"), %{
               "languages" => ["en"],
               "format" => "plain"
@@ -50,7 +53,7 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
         @dataset
       )
 
-    for id <- ~w(alone same moved left classic language) do
+    for id <- ~w(alone same moved left classic language choices choices-classic) do
       {:ok, _} =
         Content.upsert_document(
           type,
@@ -89,6 +92,9 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
   defp content do
     %{
       "short" => "Short",
+      "on" => false,
+      "day" => "2026-01-01",
+      "kind" => "a",
       "long" => "Long",
       "lang" => %{"en" => "English"},
       "blurb" => %{"en" => "<p>A blurb</p>"},
@@ -163,6 +169,7 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
 
     rows = if other["front"], do: [row("z", "Their row", "Their row's words") | rows], else: rows
     content = %{doc.content | "rows" => rows, "blurb" => %{"en" => "<p>Their blurb</p>"}}
+    content = Map.merge(content, other["fields"] || %{})
     attrs = %{"doc_id" => doc.doc_id, "title" => doc.title, "content" => content}
     {:ok, _} = Content.upsert_document(type, attrs, @dataset)
     "ok"

@@ -31,17 +31,24 @@
 // words were shown and not stored. It is sent too, with its own number and
 // digest (bp-rt-remote.js).
 //
-// Two rules for what is sent:
+// What is sent, and how:
 //
-//   * Only the fields the server can tell such a thing about are sent this
-//     way: the ones the form names in `data-bp-words` (`RejoinWords`), and the
-//     rich texts of objects and rows. Was anything else in the form changed
-//     while the line was down (a date, a number, a pick, a language), the fields
-//     kept are then posted once more as they were before: with the whole form,
-//     after the field's delay.
-//   * One post is one field (`phx-value-_bp_only`). The rest of the form can
-//     show values from before the drop, in widgets no patch draws again, and
-//     would be written over what others saved meanwhile.
+//   * One post is one field (`phx-value-_bp_only`, `RejoinWords`). The rest of
+//     the form can show values from before the drop, in widgets no patch draws
+//     again, and would be written over what others saved meanwhile.
+//   * Free text and rich text (`data-bp-words`, and the rich texts of objects
+//     and rows): the server can tell that somebody else saved meanwhile, and
+//     merges or holds.
+//   * Any other input the patch draws, a switch, a choice, a date, a number, a
+//     slug, an address, a language's plain text (task-f52ddf06af07cceb): the
+//     page tells it itself. What the field showed as the line went is what the
+//     change was made from. The rejoin's patch draws what is stored now. The
+//     same: nobody else changed it, and the change is put back and sent.
+//     Another: theirs is shown, and the person is told what they had chosen
+//     (`phx-value-_bp_told`; nothing is written).
+//   * A widget no patch draws (a picture, a reference, a language's rich text, a
+//     date with a time, a colour) goes along with the whole form when a text was
+//     typed in too, as before. If not, the person is told that it is not saved.
 //
 // The line is back when LiveView says so for the main view
 // (`phx:page-loading-stop`, after the rejoin's patch and its events), on a page
@@ -63,13 +70,16 @@
   // debounce (500 ms on the editor) or in a post that got no answer.
   var RECENT_MS = 1500;
   var ONLY = "phx-value-_bp_only";
+  var TOLD = "phx-value-_bp_told";
 
   var down = false; // the socket dropped, and is not back
   var doc = null; // the editor's document when it dropped
   var last = new Map(); // an input of the form -> when it last changed
   var typed = new Set(); // those changed while down, just before, or unanswered
   var kept = []; // fields the rejoin's patch left showing what was typed
-  var other = false; // something the server cannot tell about changed too
+  var mine = new Map(); // a plain input -> what the person last gave it
+  var base = new Map(); // what each plain input showed as the line went
+  var theirs = new Map(); // what the rejoin's patch draws in one
 
   function form() {
     return document.getElementById("editor-form");
@@ -138,9 +148,64 @@
     return Date.now();
   }
 
-  function changed(el) {
+  // The radio buttons of one choice, in their order; any other input alone.
+  function group(el) {
+    if (el.type !== "radio") return [el];
+    return Array.prototype.filter.call(el.form.elements, function (one) {
+      return one.type === "radio" && one.name === el.name;
+    });
+  }
+
+  // An input whose value the patch draws as it is stored.
+  function plain(el) {
+    if (!ours(el) || told(el) || el.closest('[phx-update="ignore"]')) return false;
+    if (el.tagName === "SELECT") return !el.multiple;
+    if (el.type === "checkbox") return el.hasAttribute("data-switch-value");
+    return el.type === "radio" || field(el);
+  }
+
+  function shown(el) {
+    if (el.type === "checkbox") return String(el.checked);
+    if (el.type !== "radio") return el.value;
+    var on = group(el).filter(function (one) { return one.checked; })[0];
+    return on ? on.value : "";
+  }
+
+  // What the server drew in it. A radio button says it for itself alone.
+  function drawn(el) {
+    if (el.type === "checkbox") return el.getAttribute("data-switch-value");
+    if (el.type === "radio") return el.hasAttribute("checked") ? el.value : "";
+    if (el.tagName === "TEXTAREA") return el.defaultValue;
+    if (el.tagName !== "SELECT") return el.getAttribute("value") || "";
+    var on = el.querySelectorAll("option[selected]");
+    var option = on[on.length - 1] || el.options[0];
+    return option ? option.value : "";
+  }
+
+  function draw(el, value) {
+    if (el.type === "checkbox") el.checked = value === "true";
+    else if (el.type !== "radio") el.value = value;
+    else group(el).forEach(function (one) { one.checked = one.value === value; });
+  }
+
+  // As the person reads it: a choice by its words, a switch by its own.
+  function said(el, value) {
+    var words = null;
+    if (el.type === "checkbox") {
+      var label = el.closest("label");
+      words = label && label.querySelector(value === "true" ? ".form-switch-state-on" : ".form-switch-state-off");
+    } else if (el.type === "radio") {
+      var one = group(el).filter(function (r) { return r.value === value; })[0];
+      words = one && one.closest("label");
+    } else if (el.tagName === "SELECT") {
+      words = Array.prototype.filter.call(el.options, function (o) { return o.value === value; })[0];
+    }
+    return ((words && words.textContent) || value).trim().replace(/\s+/g, " ").slice(0, 200);
+  }
+
+  function changed(el, at) {
     typed.add(el);
-    if (!told(el)) other = true;
+    if (plain(el)) mine.set(group(el)[0], at.value);
   }
 
   document.addEventListener(
@@ -150,8 +215,9 @@
       last.forEach(function (_at, el) {
         if (!el.isConnected) last.delete(el);
       });
-      last.set(e.target, now());
-      if (down) changed(e.target);
+      var at = { at: now(), value: shown(e.target) };
+      last.set(e.target, at);
+      if (down) changed(e.target, at);
     },
     true,
   );
@@ -163,10 +229,15 @@
     down = true;
     doc = docOf(form());
     var t = now();
+    Array.prototype.forEach.call(form() ? form().elements : [], function (el) {
+      if (plain(el) && !base.has(group(el)[0])) base.set(group(el)[0], shown(el));
+    });
     last.forEach(function (at, el) {
       if (!el.isConnected || !ours(el)) return;
-      if (t - at <= RECENT_MS || (unanswered(el) && told(el))) changed(el);
-      else if (unanswered(el)) other = true;
+      if (t - at.at > RECENT_MS && !unanswered(el)) return;
+      changed(el, at);
+      // Changed before the line went: made from what the server drew last.
+      if (plain(el)) base.set(group(el)[0], group(el).map(drawn).join(""));
     });
   });
 
@@ -182,36 +253,49 @@
 
   // As a keystroke would, but alone and without the field's delay: LiveView
   // posts a waiting input when it blurs.
-  function send(el) {
+  function send(el, mark, value) {
     var f = el.form;
-    f.setAttribute(ONLY, "1");
+    f.setAttribute(mark || ONLY, value || "1");
     try {
       post(el);
       el.dispatchEvent(new Event("blur"));
     } finally {
-      f.removeAttribute(ONLY);
+      f.removeAttribute(mark || ONLY);
     }
+  }
+
+  function here(el) {
+    return document.body.contains(el);
   }
 
   function settle() {
     var same = docOf(form()) === doc;
-    var fields = kept;
-    var texts = same ? Array.from(typed).filter(richField) : [];
-    var whole = other;
+    var changes = same ? Array.from(typed).filter(here) : [];
+    var texts = kept.filter(here).concat(changes.filter(richField)).filter(told);
+    var widgets = changes.filter(function (el) { return !told(el) && !plain(el); });
+    var sent = texts.slice();
+    var tell = [];
+
+    mine.forEach(function (value, el) {
+      // Not drawn: the field is gone, or another document is.
+      if (!same || !here(el) || !theirs.has(el) || theirs.get(el) === value) return;
+      var alone = theirs.get(el) === base.get(el);
+      var open = !el.disabled && !el.readOnly;
+      draw(el, alone && open ? value : theirs.get(el));
+      if (alone && open) sent.push(el);
+      else tell.push([el, alone ? {} : { mine: said(el, value), stored: said(el, theirs.get(el)) }]);
+    });
     down = false;
     doc = null;
-    typed.clear();
     kept = [];
-    other = false;
+    [typed, mine, base, theirs].forEach(function (all) { all.clear(); });
 
-    fields.concat(texts).forEach(function (el) {
-      if (document.body.contains(el) && told(el)) send(el);
-    });
-    if (whole) setTimeout(function () {
-      fields.forEach(function (el) {
-        if (document.body.contains(el) && field(el)) post(el);
-      });
-    }, 0);
+    sent.forEach(function (el) { send(el); });
+    var text = sent.filter(field)[0];
+    if (widgets.length && text) setTimeout(function () { if (here(text)) post(text); }, 0);
+    else widgets.forEach(function (el) { tell.push([el, {}]); });
+    // Last: a post of the same field after it is a new try of it.
+    tell.forEach(function (t) { send(t[0], TOLD, JSON.stringify(t[1])); });
   }
 
   // The same input in the patch. A row that moved gives its inputs the name
@@ -226,13 +310,25 @@
   // rejoins with its own patch (a nested one, like the server vitals, may
   // come first), and what came for the page meanwhile is drawn after it.
   function keep(fromEl, toEl) {
-    if (!down || !field(fromEl) || !sameInput(fromEl, toEl)) return;
+    if (!down || !ours(fromEl) || !sameInput(fromEl, toEl)) return;
+    if (plain(fromEl)) {
+      var one = group(fromEl)[0];
+      // Each button of a choice is patched by itself; the first starts anew.
+      theirs.set(one, (fromEl === one ? "" : theirs.get(one) || "") + drawn(toEl));
+      return;
+    }
+    if (!field(fromEl)) return;
     if (!typed.has(fromEl) || fromEl.readOnly || toEl.readOnly || toEl.disabled) return;
     if (docOf(form()) !== doc) return;
     if (fromEl.value === toEl.value) return;
     toEl.value = fromEl.value;
     if (kept.indexOf(fromEl) < 0) kept.push(fromEl);
   }
+
+  // A change made while the line is down is kept until it is back.
+  keep.holds = function (el) {
+    return down && plain(el);
+  };
 
   window.BarkparkRejoinWords = keep;
 })();
