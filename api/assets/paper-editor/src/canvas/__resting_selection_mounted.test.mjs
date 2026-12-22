@@ -156,6 +156,69 @@ await check("Tab into the canvas, then type: nothing is removed and the text lan
   } finally { canvas.remove(); }
 });
 
+// An author's select-all is kept through what follows it; loading a page is not.
+const all = (canvas) => canvas._editor.state.selection instanceof AllSelection;
+const text = (canvas) => canvas._editor.getJSON().content.map((node) => (node.content || []).map((t) => t.text).join(""));
+const marks = (canvas) => canvas._editor.getJSON().content.map((node) => (node.content || []).map((t) => (t.marks || []).map((m) => m.type).sort().join("+")).join());
+for (const [name, run] of [
+  ["bold", (e) => e.commands.toggleBold()], ["italic", (e) => e.commands.toggleItalic()], ["alignment", (e) => e.commands.setTextAlign("center")],
+  ["a heading", (e) => e.commands.setHeading({ level: 2 })], ["a list", (e) => e.commands.toggleBulletList()],
+]) await check(`select all, then ${name}: all is still selected`, async () => {
+  const { canvas } = await mountHydrated();
+  try {
+    canvas._editor.commands.selectAll();
+    assert.equal(run(canvas._editor), true);
+    assert.equal(all(canvas), true);
+  } finally { canvas.remove(); }
+});
+await check("select all, bold, italic: both, on every word, and undo takes them back", async () => {
+  const { canvas } = await mountHydrated();
+  try {
+    canvas._editor.commands.selectAll();
+    canvas._editor.commands.toggleBold();
+    canvas._editor.commands.toggleItalic();
+    assert.deepEqual(marks(canvas), ["bold+italic", "bold+italic"]);
+    canvas.undo();
+    canvas.undo();
+    assert.deepEqual([marks(canvas), all(canvas)], [["", ""], true]);
+  } finally { canvas.remove(); }
+});
+await check("select all, then another person's edit arrives: all is still selected", async () => {
+  const { canvas } = await mountHydrated();
+  try {
+    canvas._editor.commands.selectAll();
+    canvas.applyServerBlocksIfIdle([RUN[0], { ...RUN[1], content: [{ type: "text", value: "Their words." }] }, { id: "bc-new", type: "paragraph", content: [{ type: "text", value: "More." }] }]);
+    assert.deepEqual([text(canvas), all(canvas)], [["Canvas end check", "Their words.", "More."], true]);
+  } finally { canvas.remove(); }
+});
+for (const [name, before] of [
+  ["select all", (canvas) => canvas._editor.commands.selectAll()],
+  ["focus", (canvas) => canvas._editor.view.focus()],
+  ["a first letter", (canvas) => canvas._editor.commands.insertContent("x")],
+  ["a first letter and select all", (canvas) => { canvas._editor.commands.insertContent("x"); canvas._editor.commands.selectAll(); }],
+]) await check(`slow loading: ${name}, and then the page comes: it rests on a caret`, async () => {
+  const canvas = document.createElement("bp-paper-canvas");
+  canvas.acknowledgedSaves = true;
+  document.body.appendChild(canvas);
+  await wait(20);
+  try {
+    before(canvas);
+    canvas.blocks = RUN.map((block) => structuredClone(block));
+    await wait(20);
+    assert.deepEqual(text(canvas), ["Canvas end check", "Intro paragraph."]);
+    assert.equal(canvas._editor.state.selection.empty, true, JSON.stringify(canvas._editor.state.selection));
+  } finally { canvas.remove(); }
+});
+await check("select all, and then another page is loaded into the canvas: it rests on a caret", async () => {
+  const { canvas } = await mountHydrated();
+  try {
+    canvas._editor.commands.selectAll();
+    canvas.blocks = [{ id: "other", type: "paragraph", content: [{ type: "text", value: "Another page." }] }];
+    await wait(20);
+    assert.deepEqual([text(canvas), canvas._editor.state.selection.empty], [["Another page."], true]);
+  } finally { canvas.remove(); }
+});
+
 if (failed) {
   console.log(`${failed} resting-selection check(s) failed`);
   process.exit(1);

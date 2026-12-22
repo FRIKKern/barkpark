@@ -51,6 +51,11 @@ try{
  await test('late rejection survives absent node and Redo as an explicit error',async({c,requests,paste,blocks,image})=>{
   paste();c._editor.commands.undo();requests[0].reject(Error('Upload unavailable'));await tick();assert.deepEqual(blocks(),seed);c._editor.commands.redo();assert.equal(image().attrs.uploadError,'Upload unavailable');assert.equal(image().attrs.uploading,null);assert.equal(requests.length,1);
  });
+ for(const [end,settle,shown] of [['finishes',r=>r.resolve({src:'/media/result.png'}),n=>n.src==='/media/result.png'],['fails',r=>r.reject(Error('Upload unavailable')),n=>n.uploadError==='Upload unavailable']])await test('everything selected stays selected when an upload '+end,async({c,requests,paste,image})=>{
+  paste();c._editor.commands.selectAll();const all=c._editor.state.selection.toJSON();assert.equal(all.type,'all');
+  settle(requests[0]);await tick();assert.ok(shown(image().attrs));assert.deepEqual(c._editor.state.selection.toJSON(),all);
+  c._editor.commands.insertContent('New');assert.equal(c._editor.state.doc.textContent,'New');assert.equal(image(),undefined);
+ });
  await test('completion preserves later human text, caret and manual metadata',async({c,requests,paste,image})=>{
   paste();let pos;c._editor.state.doc.descendants((n,p)=>{if(n.type.name==='bpImage')pos=p;});const n=image();c._editor.view.dispatch(c._editor.state.tr.setNodeMarkup(pos,undefined,{...n.attrs,alt:'Human alt',src:'/media/human.png'}));c._editor.commands.setTextSelection(3);c._editor.commands.insertContent('typed');const selection=c._editor.state.selection.toJSON(),text=c._editor.state.doc.textContent;
   requests[0].resolve({src:'/media/result.png',alt:'Uploader alt'});await tick();assert.equal(image().attrs.src,'/media/human.png');assert.equal(image().attrs.alt,'Human alt');assert.equal(c._editor.state.doc.textContent,text);assert.deepEqual(c._editor.state.selection.toJSON(),selection);

@@ -1,4 +1,5 @@
-// Everything selected stays selected when a new paragraph gets its id, so what comes next replaces it.
+// Everything selected stays selected through bold, italic, alignment, a heading, a new paragraph's id and an upload that
+// ends, so what comes next is for all of it. A page that loads rests on a caret.
 // Real keys in Chromium, WebKit and Firefox.
 // Run: PLAYWRIGHT_DIR="$(npm root -g)/playwright" node --test hosts/selection.mjs
 import assert from "node:assert/strict";
@@ -76,6 +77,26 @@ inEachBrowser(async (t, browser) => {
     await page.close();
   });
 
+  for (const end of ["finishes", "fails"]) await t.test(`select all, then an upload ${end}, then paste`, async () => {
+    const page = await open(browser);
+    await page.evaluate(() => {
+      const { host } = window;
+      host.mediaUploader = () => new Promise((finishes, fails) => { window.upload = { finishes: () => finishes({ src: "/x.png" }), fails: () => fails(new Error("No answer")) }; });
+      host._insertImageFiles(host._editor.view, [new File([new Uint8Array([1])], "x.png", { type: "image/png" })]);
+    });
+    await focusEditor(page);
+    await page.keyboard.press("Control+a");
+    await page.evaluate((name) => window.upload[name](), end);
+    await page.waitForFunction(() => {
+      let ended = false;
+      window.host._editor.state.doc.descendants((node) => { if (node.type.name === "bpImage") ended = !node.attrs.uploading; });
+      return ended;
+    });
+    await page.keyboard.press("Control+v");
+    assert.equal(await words(page), PASTED);
+    await page.close();
+  });
+
   await t.test("a caret in the middle stays there when the id is set", async () => {
     const page = await open(browser);
     await writeOver(page);
@@ -87,10 +108,63 @@ inEachBrowser(async (t, browser) => {
     await page.close();
   });
 
+  await t.test("select all, then bold, then italic gives both", async () => {
+    const page = await open(browser);
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Control+b");
+    await page.keyboard.press("Control+i");
+    const marks = await page.evaluate(() => window.host._editor.getJSON().content[0].content.map((part) => [part.text, part.marks?.map((mark) => mark.type).sort()]));
+    assert.deepEqual(marks, [[OLD, ["bold", "italic"]]]);
+    await page.close();
+  });
+
+  for (const [name, chord, done] of [
+    ["bold", "Control+b", (node) => node.content[0].marks[0].type === "bold"],
+    ["italic", "Control+i", (node) => node.content[0].marks[0].type === "italic"],
+    ["centred", "Control+Shift+e", (node) => node.attrs.textAlign === "center"],
+    ["a heading", "Control+Alt+Digit2", (node) => node.type === "heading"],
+  ]) await t.test(`select all, then ${name}, then typing replaces all of it`, async () => {
+    const page = await open(browser);
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press(chord);
+    assert.ok(done(await page.evaluate(() => window.host._editor.getJSON().content[0])), `${chord} did its work`);
+    await page.keyboard.type("Typed.");
+    assert.equal(await words(page), "Typed.");
+    await page.close();
+  });
+
   await t.test("a page that has just loaded rests at the start", async () => {
     const page = await open(browser);
     await page.keyboard.type("+");
     assert.equal(await words(page), `+${OLD}`);
+    await page.close();
+  });
+
+  // The page comes after the author has already been in the empty canvas.
+  for (const [name, chords] of [["a click", []], ["select all", ["Control+a"]], ["a letter", ["x"]], ["a letter and select all", ["x", "Control+a"]]]) {
+    await t.test(`slow loading: ${name}, then the page comes: the next key takes nothing away`, async () => {
+      const page = await openPage(browser);
+      await page.evaluate(() => {
+        window.host = document.createElement("bp-paper-canvas");
+        window.host.acknowledgedSaves = true;
+        document.body.append(window.host);
+      });
+      await focusEditor(page);
+      for (const chord of chords) await page.keyboard.press(chord);
+      await page.evaluate((text) => { window.host.blocks = [{ id: "p-1", type: "paragraph", content: [{ type: "text", value: text }] }]; }, OLD);
+      await page.waitForTimeout(60); // the browser's own selectionchange has reached the editor
+      await page.keyboard.type("+");
+      assert.equal((await words(page)).replace("+", ""), OLD);
+      await page.close();
+    });
+  }
+
+  await t.test("the server's answer after the first key leaves the caret after it", async () => {
+    const page = await open(browser);
+    await page.keyboard.type("A");
+    await page.evaluate((text) => window.host.applyServerBlocks([{ id: "p-1", type: "paragraph", content: [{ type: "text", value: text }] }]), `A${OLD}`);
+    await page.keyboard.type("B");
+    assert.equal(await words(page), `AB${OLD}`);
     await page.close();
   });
 });
