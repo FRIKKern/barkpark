@@ -25,6 +25,7 @@ on:
       - api/config/runtime.exs
       - .github/workflows/create-quickstart-smoke.yml
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - docs/setup/AGENT-ONRAMPS.md
       - scripts/create-quickstart-smoke.sh
@@ -48,6 +49,7 @@ concurrency:
 jobs:
   smoke:
     name: CREATE quickstart smoke (ephemeral clean-profile instance)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     services:
       # Mirrors elixir.yml's service block. The smoke creates its OWN uniquely

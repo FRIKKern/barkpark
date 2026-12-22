@@ -48,6 +48,7 @@ on:
       - "scripts/connectors/**"
       - ".github/workflows/connectors.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "connectors/**"
       - "scripts/connectors/**"
@@ -86,6 +87,7 @@ jobs:
   # of continue-on-error and the wording above now says exactly that.
   shim-confinement:
     name: Cloud shim confinement + session-sandbox proofs (black-box, no real Vercel)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -209,6 +211,7 @@ jobs:
 
   test:
     name: Typecheck + tests (real Postgres, zero skips)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     defaults:
       run:

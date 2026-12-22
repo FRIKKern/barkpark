@@ -7,6 +7,7 @@ name: Barkdown parity
 # Dispatch at job level so every PR publishes the gate. Manual runs always run the rows.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       barkdown_ref:
@@ -24,6 +25,7 @@ concurrency:
 jobs:
   changes:
     name: Dispatch (Barkdown parity paths)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     outputs:
       parity: ${{ steps.sets.outputs.parity }}
@@ -224,3 +226,11 @@ jobs:
               exit 1
               ;;
           esac
+
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: always() && github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1

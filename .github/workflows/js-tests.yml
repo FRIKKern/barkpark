@@ -73,6 +73,7 @@ on:
       - "api/assets/paper-surface/**"
       - "api/priv/barkui/**"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "js/**"
       - ".github/workflows/js-tests.yml"
@@ -149,6 +150,7 @@ concurrency:
 jobs:
   test:
     name: Build + test + gates
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -573,7 +575,7 @@ jobs:
 
   changesets:
     name: Changeset present (PRs only)
-    if: github.event_name == 'pull_request'
+    if: github.event.pull_request.draft != true && github.event_name == 'pull_request'
     runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     defaults:
       run:
