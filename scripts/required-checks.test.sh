@@ -782,6 +782,10 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "Build linux/amd64"
         --expect-unrendered "Build linux/arm64"
         --expect-unrendered "Tag the multi-arch manifest"
+        # ci-postgres-image.yml (2026-12-21): workflow_dispatch only; ci-postgres-update.yml: weekly schedule.
+        --expect-unrendered "Copy postgres:15 to GHCR"
+        --expect-unrendered "Pull the copy as CI does"
+        --expect-unrendered "Compare CI's Postgres with the official image"
         # weekly-changelog.yml + chronicle-paper.yml (task-26d47d28df1391cd):
         # paths-filtered report workflows whose names render only on heads that
         # touch their paths; the rows land after the frozen fixture pair.
@@ -887,7 +891,9 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "shell-harness batch 6 of 6"
         --expect-unrendered "shell-harness selected legs"
         --expect-unrendered "matrix.leg.name"
-        --expect-unrendered "matrix.batch.name")
+        --expect-unrendered "matrix.batch.name"
+        # gh-retry-selftest.yml is paths-filtered; neither frozen head touched its files.
+        --expect-unrendered "selftest")
 # gh-36530: Go gate, Web gate and Compose smoke are required now. None of the
 # three existed when the frozen pair (2026-07-31) was sampled. Boundary gate is
 # required too; architecture.yml was paths-filtered and neither frozen head

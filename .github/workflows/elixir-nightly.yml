@@ -16,6 +16,18 @@
 # idp_interop (need live services), boot_test and plugin_routes (each has its
 # own dedicated step/harness in elixir.yml).
 #
+# THREE CELLS, since 2026-12-22. `--slowest 100` turns on `--trace`, and
+# `--trace` runs one test at a time (max_cases 1), so one job had to hold the
+# whole suite end to end. The last night that finished (48612180721,
+# 2026-12-10) spent 55 min 47 s in `mix test` alone, under a 60-minute limit
+# that also covers 4 minutes of setup. The suite grew past it, and the next 11
+# nights were all cancelled at 60:00 with no verdict; the one on 2026-12-21
+# (50780804849) had run 27,900 tests and already held six failures. The files
+# are now split by the same list and the same partitioner as elixir.yml's
+# Test job; the first run (50973085034) took 22 to 28 minutes a cell.
+# `--slowest 100` stays, because this is the only run that prints the slowest
+# TESTS; it is now 100 per cell.
+#
 # NOT a PR check, NOT required, NOT in any aggregator. One run per sha; a manual
 # dispatch never cancels a scheduled run.
 #
@@ -39,7 +51,7 @@
 # would ALSO have satisfied that guard and is the WRONG reader here twice over:
 # a nightly exists to run when nobody is pushing, so an arm that fires on pushes
 # reports on a different population than the one the cron measures; and this job
-# is a 60-minute full suite, so a push arm would run it on every merge to main,
+# is a full suite, so a push arm would run it on every merge to main,
 # turning a once-a-night instrument into a continuous one nobody sized it for.
 # R3 reports on the run that actually failed, and reports nothing otherwise.
 #
@@ -68,7 +80,7 @@
 # cron-scream-coverage.sh — a new file would need a row in each. The job gets
 # its OWN notifier key (view-edit-parity), so its red files its own issue and
 # never appends to the full suite's. The `view_edit_parity_only` dispatch input
-# exists so a manual run of the matrix does not also buy a 60-minute suite.
+# exists so a manual run of the matrix does not also buy a full suite.
 #
 # NOT on pull_request and NOT in .github/required-checks.json, on purpose: the
 # matrix is host-dependent Chromium measurement, and its failure is a review
@@ -81,7 +93,7 @@ on:
   workflow_dispatch:
     inputs:
       view_edit_parity_only:
-        description: "Run only the View/Edit parity matrix job (skip the 60-minute full suite)"
+        description: "Run only the View/Edit parity matrix job (skip the full suite)"
         type: boolean
         default: false
 
@@ -100,10 +112,16 @@ jobs:
     # i.e. true: the nightly always runs the suite.
     if: ${{ !inputs.view_edit_parity_only }}
     runs-on: ubuntu-latest
+    # Per cell. A cell needs about half of it (see THREE CELLS at the top).
     timeout-minutes: 60
+    strategy:
+      # One cell's failures must not hide the other two's.
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3]
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:15
+        image: ghcr.io/frikkern/ci-postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -121,6 +139,9 @@ jobs:
       SECRET_KEY_BASE: ci-secret-key-base-not-used-in-test-env-just-needs-64-chars-padding
       BARKPARK_CLOAK_KEY: ci-cloak-key-32-chars-padding-aaa
       PREVIEW_JWT_SECRET: ci-preview-jwt-secret-not-used-padding
+      # As in elixir.yml: picks this cell's files and names its test database.
+      MIX_TEST_PARTITION: ${{ matrix.partition }}
+      TEST_PARTITIONS: 3
     defaults:
       run:
         working-directory: api
@@ -219,23 +240,35 @@ jobs:
           mix ecto.create
           mix ecto.migrate
       - name: Count what the default run excludes (so the delta is on the record)
+        if: matrix.partition == 1
         run: |
           set -o pipefail
           echo "## Nightly full-suite delta" >> "$GITHUB_STEP_SUMMARY"
           for tag in flaky requires_node; do
-            n=$(grep -rlE "@(module)?tag[[:space:]]+:?$tag\b|@(module)?tag[[:space:]]+$tag:" test | wc -l | tr -d ' ')
+            n=$(grep -rlE "@(module)?tag[[:space:]]+:?$tag\b|@(module)?tag[[:space:]]+$tag:" $(bash ../scripts/elixir-test-files.sh --dirs) | wc -l | tr -d ' ')
             echo "- files tagged :$tag: $n" | tee -a "$GITHUB_STEP_SUMMARY"
           done
       - name: Full suite
         run: |
-          set -o pipefail
-          mix test --include flaky --include requires_node --slowest 100 2>&1 | tee nightly-test.log
+          set -euo pipefail
+          # Unpiped, so a refusal of either script (exit 2) fails the step: the
+          # partitioner prints nothing unless its cells cover the whole list.
+          all="$RUNNER_TEMP/elixir-test-files.txt"
+          mine="$RUNNER_TEMP/elixir-test-cell.txt"
+          bash ../scripts/elixir-test-files.sh >"$all"
+          bash ../scripts/elixir-test-partition.sh --cell "$MIX_TEST_PARTITION" "$TEST_PARTITIONS" <"$all" >"$mine"
+          files=()
+          while IFS= read -r f; do files+=("$f"); done <"$mine"
+          echo "cell ${MIX_TEST_PARTITION} of ${TEST_PARTITIONS}: ${#files[@]} of $(grep -c . "$all") test files, $(grep -c '^priv/plugins/' "$mine" || true) of them in plugins"
+          # A bare `mix test` would run every file, so an empty cell must stop here.
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::this cell holds no test files"; exit 1; }
+          mix test --include flaky --include requires_node --slowest 100 "${files[@]}" 2>&1 | tee nightly-test.log
       - name: Slowest 100 + totals into the step summary
         if: always()
         run: |
           {
-            echo '### Totals'
-            grep -E '^[0-9]+ tests?, [0-9]+ failures?' nightly-test.log || echo '(no totals line — the run aborted before ExUnit printed one)'
+            echo "### Totals, cell ${MIX_TEST_PARTITION} of ${TEST_PARTITIONS}"
+            grep -E '^([0-9]+ doctests?, )?[0-9]+ tests?, [0-9]+ failures?' nightly-test.log || echo '(no totals line — the run aborted before ExUnit printed one)'
             echo
             echo '### Slowest 100'
             echo '```'
@@ -246,22 +279,33 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: elixir-nightly-log-${{ github.sha }}
+          name: elixir-nightly-log-${{ github.sha }}-p${{ matrix.partition }}
           path: api/nightly-test.log
           retention-days: 14
+
+  full-suite-report:
+    # Its own job, so three red cells file ONE report: three notifier steps at
+    # once would each find no open issue and open one.
+    name: Report the full suite
+    needs: full-suite
+    # A cell stopped by its time limit gives `cancelled`; a dispatch that skips
+    # the suite gives `skipped` and reports nothing. The ref conjunct keeps a
+    # dispatch on a topic branch from filing a public issue.
+    if: ${{ always() && github.ref == 'refs/heads/main' && (needs.full-suite.result == 'failure' || needs.full-suite.result == 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
       - name: Report a failed nightly to a human
         # THE READER. Without this step a red here reaches nobody at all: no
         # push arm means main-red-predicate.sh never enumerates this file, and
         # a scheduled run renders a check run on no pull request, so there is
-        # no surface a human passes by. `cancelled()` is included because the
-        # 60-minute timeout is a plausible outcome of the very stall list this
-        # run exists to measure, and a timeout that reports nothing is the same
-        # silence in a different costume.
-        #
-        # working-directory is overridden because this job defaults to `api`
-        # and the notifier lives at the repository root.
-        if: failure() || cancelled()
-        working-directory: ${{ github.workspace }}
+        # no surface a human passes by. `cancelled` is included in the job's
+        # condition because a timeout that reports nothing is the same silence
+        # in a different costume.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_FAILURE_KEY: elixir-nightly
@@ -270,9 +314,10 @@ jobs:
             per-PR matrix does NOT run: `--include flaky --include requires_node`
             covers tests that api/test/test_helper.exs excludes by default, so a
             red here can be a regression no PR check would ever have caught.
-            Read `### Totals` in the run's step summary for the failure count,
-            and download the `elixir-nightly-log-<sha>` artifact for the full
-            ExUnit output; the step summary also carries the 100 slowest tests.
+            The suite runs in three cells. Read each cell's `### Totals` in the
+            run's step summary for the failure count, and download the
+            `elixir-nightly-log-<sha>-p<cell>` artifacts for the full ExUnit
+            output; the step summary also carries each cell's 100 slowest tests.
             A red is NOT automatically flake: the two failures in the six nights
             to 2026-09-23 were both real and both needed a code change
             (runs 35499914600 and 35323296944).
@@ -290,11 +335,9 @@ jobs:
     # at a time. core-without-owned-tables.yml runs the suite with ALL plugins
     # off weekly; this is the one-at-a-time half.
     #
-    # Its own job, not a step after the full suite: that job runs at its
-    # 60-minute timeout (runs 48858781821, 48351754661, 47829403668 ended at
-    # 60:00-60:23), and a step after it would be cancelled with it, so this
-    # table would almost never be written. Own key on the notifier, like the
-    # parity job below.
+    # Its own job, not a step after the full suite: a cell of that job that hits
+    # its time limit would cancel a step after it, and this table with it. Own
+    # key on the notifier, like the parity job below.
     name: Core boots with each plugin removed (plugin test 4)
     if: ${{ !inputs.view_edit_parity_only }}
     runs-on: ubuntu-latest
@@ -304,7 +347,7 @@ jobs:
       issues: write # the notifier step at the bottom files this job's red
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:15
+        image: ghcr.io/frikkern/ci-postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

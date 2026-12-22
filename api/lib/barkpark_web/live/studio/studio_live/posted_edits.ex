@@ -145,7 +145,8 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   Remove, a move, Duplicate) is the whole form: each top-level rich text as
   blocks. The form holds HTML, and the write reads HTML against this tab's own
   row, which another editor's blocks are not in. A text that is what the tab
-  last saw is no change of this write, and is left out.
+  last saw is no change of this write, and is left out. One written whole (a
+  Revert, an undo, a paste) goes in as it is, HTML too.
   """
   def built(params, socket) do
     case Lifecycle.base_doc(socket) do
@@ -153,9 +154,11 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
         params
         |> Forms.seen_rich_texts(seen, socket.assigns[:editor_schema])
         |> Enum.reduce(params, fn {name, blocks}, acc ->
-          if blocks == seen[name] and name not in target(socket),
-            do: Map.delete(acc, name),
-            else: Map.put(acc, name, blocks)
+          cond do
+            whole?(socket, name) -> acc
+            blocks == seen[name] and name not in target(socket) -> Map.delete(acc, name)
+            true -> Map.put(acc, name, blocks)
+          end
         end)
 
       _ ->
@@ -166,12 +169,17 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   defp with_seen_blocks(params, raw, socket) do
     case Lifecycle.base_doc(socket) do
       %{content: %{} = seen} ->
+        raw = Map.reject(raw, fn {name, _value} -> whole?(socket, name) end)
         Forms.with_seen_blocks(params, raw, seen, socket.assigns[:editor_schema])
 
       _ ->
         params
     end
   end
+
+  # A field the write stores exactly as given (`Fields.autosave_built/2`).
+  defp whole?(socket, name),
+    do: Map.get(socket.assigns[:editor_field_bases] || %{}, name) == :whole
 
   @doc "New values from a refused submit, excluding stale echoes of a remote save."
   def submit_changes(socket, raw) do

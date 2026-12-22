@@ -911,7 +911,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         saved =
           saved
           |> assign(editor_rt_under_lock: nil, editor_text_under_lock: nil, editor_text_held: nil)
+          # The bases stand until a refused value is in the form: one written
+          # whole is kept as `RefusedSave` held it, or it reads as saved.
+          |> assign(editor_field_bases: bases)
           |> keep_unsaved_values(doc, keys)
+          |> assign(editor_field_bases: %{})
           |> UnsavedBases.record(socket, keys, bases, params["_bp_seen"], path)
           |> RefusedSave.not_codes(not_codes)
           |> settle_dirty(keys)

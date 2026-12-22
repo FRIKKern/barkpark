@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Hermetic harness for scripts/elixir-test-partition.sh (task-bc3ef53758b916a8).
+# Hermetic harness for scripts/elixir-test-partition.sh (task-bc3ef53758b916a8)
+# and for scripts/elixir-test-files.sh, the list of files it is handed.
 #
 # The Elixir Test cells pick their files with that script, so a defect in it is
 # a silently SMALLER required suite. Every arm below is a way that could happen
@@ -9,6 +10,7 @@ set -euo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/elixir-test-partition.sh"
+FILES="$HERE/elixir-test-files.sh"
 REAL_ROOT="$(cd -- "$HERE/.." && pwd)"
 . "$HERE/lib/harness.sh"
 harness_tmpdir elixir-test-partition || exit 1
@@ -161,9 +163,19 @@ cells_of 2 "$TMP/tc.txt" "$TMP/tw.tsv"
 if [ "$(cat "$TMP"/cell.[12] | LC_ALL=C sort)" = "$(cat "$TMP/tc.txt")" ]; then ok "timings-derived weights partition the files exactly once"; else bad "timings-derived weights broke the cover"; fi
 rm -f "$TMP"/cell.*
 
+echo "case 7e: --weights-from-logs reads a plugin's module header too"
+cat >"$TMP/plug.log" <<'EOF'
+2026-10-01T22:00:00.0000000Z Barkpark.ATest [test/a_test.exs]
+2026-10-01T22:00:02.0000000Z Barkpark.Plugins.P.ApiTest [priv/plugins/p/test/api_test.exs]
+2026-10-01T22:00:05.0000000Z Finished in 5.0 seconds (0.0s async, 5.0s sync)
+EOF
+wl="$(bash "$SCRIPT" --weights-from-logs "$TMP/plug.log")"
+want="$(printf 'priv/plugins/p/test/api_test.exs\t3.00\ntest/a_test.exs\t2.00')"
+if [ "$wl" = "$want" ]; then ok "a=2.00, the plugin's api_test=3.00"; else bad "got: $(printf '%s' "$wl" | tr '\n' ' ')"; fi
+
 echo "case 8: the REAL tree and the CHECKED-IN weights — full cover, and balanced"
 if [ -d "$REAL_ROOT/api/test" ] && [ -r "$HERE/elixir-test-weights.tsv" ]; then
-  (cd "$REAL_ROOT/api" && find test -name '*_test.exs' -not -path '*/.*') | LC_ALL=C sort >"$TMP/real.txt"
+  bash "$FILES" >"$TMP/real.txt"
   for k in 1 2 3; do
     bash "$SCRIPT" --cell "$k" 3 <"$TMP/real.txt" >"$TMP/real.$k"
   done
@@ -177,6 +189,57 @@ if [ -d "$REAL_ROOT/api/test" ] && [ -r "$HERE/elixir-test-weights.tsv" ]; then
 else
   bad "no api/test tree or no scripts/elixir-test-weights.tsv to check"
 fi
+
+echo "case 9: elixir-test-files.sh lists every test file, the plugins' own included"
+# The real tree first: every tracked *_test.exs under api/ is in the list the
+# Test step runs, and the list names the directories mix.exs names.
+if out="$(bash "$FILES" --check 2>&1)"; then ok "real tree: $out"; else bad "real tree: $out"; fi
+# Then the same check on a tree it must refuse. api/ is a small git repo with a
+# core test, a plugin test and things that only look like tests.
+A="$TMP/tree/api"
+mkdir -p "$A/test/x" "$A/test/.hidden" "$A/priv/plugins/p/test/deep" "$A/priv/plugins/p/lib" "$A/priv/plugins/q/lib"
+printf '      test_paths: ["test" | Path.wildcard("priv/plugins/*/test")],\n' >"$A/mix.exs"
+: >"$A/test/x/core_test.exs"; : >"$A/test/test_helper.exs"; : >"$A/test/.hidden/no_test.exs"
+: >"$A/priv/plugins/p/test/api_test.exs"; : >"$A/priv/plugins/p/test/deep/more_test.exs"
+: >"$A/priv/plugins/p/test/test_helper.exs"; : >"$A/priv/plugins/p/lib/p.ex"; : >"$A/priv/plugins/q/lib/q.ex"
+git -C "$TMP/tree" init -q && git -C "$TMP/tree" add api/mix.exs api/test/x api/priv
+tf() { BP_ELIXIR_API_DIR="$A" bash "$FILES" "$@"; }
+want="$(printf 'priv/plugins/p/test/api_test.exs\npriv/plugins/p/test/deep/more_test.exs\ntest/x/core_test.exs')"
+if [ "$(tf)" = "$want" ] && [ "$(tf --count)" = 3 ]; then ok "the list holds core and plugin tests, no helper, no dot-path"; else bad "listed: $(tf | tr '\n' ' ')"; fi
+if [ "$(tf --plugin-tests api/priv/plugins/p/lib/p.ex | grep -c .)" = 2 ] && [ -z "$(tf --plugin-tests api/priv/plugins/q/lib/q.ex)" ]; then
+  ok "a plugin's lib file names that plugin's tests, and only those"
+else
+  bad "--plugin-tests: $(tf --plugin-tests api/priv/plugins/p/lib/p.ex | tr '\n' ' ')"
+fi
+for p in api/test/x/core_test.exs test/x/core_test.exs api/priv/plugins/p/test/api_test.exs api/priv/plugins/p/test/gone_test.exs; do
+  if tf --is-test "$p"; then ok "--is-test yes: $p"; else bad "--is-test should say yes: $p"; fi
+done
+for p in api/test/test_helper.exs api/priv/plugins/p/lib/p.ex api/priv/plugins/p/lib/test/a_test.exs api/priv/plugins/p/a_test.exs cloud/test/a_test.exs; do
+  rc=0; tf --is-test "$p" || rc=$?
+  if [ "$rc" = 1 ]; then ok "--is-test no: $p"; else bad "--is-test should say no (1), said $rc: $p"; fi
+done
+if tf --check >/dev/null 2>&1; then ok "--check passes on the complete tree"; else bad "--check refused a complete tree"; fi
+# A test file outside every listed directory: CI would never run it.
+: >"$A/priv/plugins/p/lib/left_out_test.exs"; git -C "$TMP/tree" add api/priv
+rc=0; out="$(tf --check 2>&1)" || rc=$?
+case "$rc:$out" in
+  1:*priv/plugins/p/lib/left_out_test.exs*) ok "--check fails and names a test file no CI run would hold" ;;
+  *) bad "--check on a left-out test file: rc=$rc $out" ;;
+esac
+git -C "$TMP/tree" rm -q --cached api/priv/plugins/p/lib/left_out_test.exs; rm "$A/priv/plugins/p/lib/left_out_test.exs"
+# The old definition, api/test alone: this is what let 14 files go unrun.
+sed 's|for d in test priv/plugins/\*/test; do|for d in test; do|' "$FILES" >"$TMP/old-files.sh"
+rc=0; out="$(BP_ELIXIR_API_DIR="$A" bash "$TMP/old-files.sh" --check 2>&1)" || rc=$?
+case "$rc:$out" in
+  1:*priv/plugins/p/test/api_test.exs*) ok "--check fails when the list leaves the plugins out" ;;
+  *) bad "--check passed a list without the plugins: rc=$rc $out" ;;
+esac
+printf '      test_paths: ["test", "elsewhere"],\n' >"$A/mix.exs"
+rc=0; tf --check >/dev/null 2>&1 || rc=$?
+if [ "$rc" = 1 ]; then ok "--check fails when mix.exs names other directories"; else bad "--check with a changed mix.exs: rc=$rc"; fi
+IN=/dev/null
+rc=0; BP_ELIXIR_API_DIR="$TMP/nowhere" bash "$FILES" >/dev/null 2>&1 || rc=$?
+if [ "$rc" = 2 ]; then ok "no api/ -> exit 2, never an empty list"; else bad "no api/ -> exit $rc"; fi
 
 echo
 echo "----"

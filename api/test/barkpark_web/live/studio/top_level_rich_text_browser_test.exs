@@ -14,8 +14,8 @@ end
 
 defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
   @moduledoc """
-  task-80969198796a51dd, in Chrome: a word typed in a top-level rich text, or
-  a paragraph deleted, changes that and nothing else in the stored value:
+  task-80969198796a51dd, in Chrome: a word typed in a rich text (at the top, in an object, in a
+  row), or a paragraph deleted, changes that and nothing else in the stored value:
   custom blocks, inline objects, annotations, marks and links with every
   field and key they had. So too when the editor is drawn again between two
   edits: another tab of the form, another editor's save, a refused save.
@@ -219,7 +219,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
 
   @tag :studio_browser
   @tag timeout: 600_000
-  test "one edit in a top-level rich text changes that and nothing else" do
+  test "one edit in a rich text changes that and nothing else" do
     type = "top_rt_#{System.unique_integer([:positive])}"
 
     text = fn name ->
@@ -264,12 +264,14 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
         @dataset
       )
 
+    above = [block("s1", [span("a", "The row above")])]
+
     before = %{
       "text" => value(),
       "body" => value(),
       "blurb" => %{"nob" => @blurb},
       "meta" => %{"rt" => value(), "rows" => [%{"_key" => "r1", "rt" => value()}]},
-      "items" => [%{"_key" => "i1", "rt" => []}, %{"_key" => "i2", "rt" => value()}]
+      "items" => [%{"_key" => "i1", "rt" => above}, %{"_key" => "i2", "rt" => value()}]
     }
 
     edits =
@@ -306,6 +308,10 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
     prior = Barkpark.PluginEnv.capture()
     Barkpark.PluginEnv.put!([BarkparkWeb.Studio.TopLevelRichTextBrowser.Halt])
     on_exit(fn -> Barkpark.PluginEnv.restore(prior) end)
+
+    # Who ended the test's database connection is only said at this level.
+    Logger.put_module_level(DBConnection.Connection, :info)
+    on_exit(fn -> Logger.delete_module_level(DBConnection.Connection) end)
 
     server = start_supervised!({Bandit, plug: @endpoint, ip: {127, 0, 0, 1}, port: 0})
     assert {:ok, {_, port}} = ThousandIsland.listener_info(server)
@@ -350,6 +356,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
       wrong ->
         page = said(browser, "look\n")
         saved = look(kind, type, id, want)
+        quiet()
         assert Port.command(browser, "go\n")
         lost = differences(want, saved, name)
         what = "#{what}, look #{i}"
@@ -405,6 +412,39 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
   defp stored(type, id) do
     {doc, _, _} = Content.fetch_doc_with_draft(type, id, @dataset)
     Map.take(doc.content, ["text", "body", "blurb", "meta", "items"])
+  end
+
+  # Leaving a page ends the reads of its lists, and one ended in the middle of
+  # a query takes the test's database connection with it: every page after it
+  # was refused. So a page is left when none of them reads, twice in a row.
+  # This hides no fault: it is after a look, and a page that reads on, or one
+  # that never connects, ends the test red.
+  defp quiet do
+    still? = fn ->
+      Process.sleep(50)
+      not Enum.any?(Phoenix.LiveView.Debug.list_liveviews(), &reads?(&1.pid))
+    end
+
+    assert eventually(fn -> still?.() and still?.() end)
+  end
+
+  # The page handles what it was sent first; a read is a task it started.
+  defp reads?(page) do
+    _ = Phoenix.LiveView.Debug.socket(page)
+
+    case Process.info(page, :links) do
+      {:links, links} -> Enum.any?(links, &(is_pid(&1) and started_by?(&1, page)))
+      nil -> false
+    end
+  end
+
+  defp started_by?(pid, page) do
+    with {:dictionary, dictionary} <- Process.info(pid, :dictionary),
+         {_, ancestors} <- List.keyfind(dictionary, :"$ancestors", 0) do
+      page in ancestors
+    else
+      _ -> false
+    end
   end
 
   defp cookies do

@@ -558,7 +558,13 @@ defmodule Barkpark.Content.Forms do
   # A richText subfield is restored from the HTML the editor posted, not from
   # the blocks the composite coercion already made of it: only the HTML can be
   # matched against the stored blocks, so an edit keeps their `_key`s
-  # (task-eba86f7ba252cb20).
+  # (task-eba86f7ba252cb20). So is a list or an object inside the object, for
+  # the rich text in it: from the coerced rows, one word typed in it took its
+  # custom blocks out.
+  defp posted_rich_text(%{"type" => type, "name" => name}, %{} = posted, coerced_sub)
+       when type in ["composite", "arrayOf"],
+       do: Map.get(posted, name, coerced_sub)
+
   defp posted_rich_text(%{"type" => "richText", "name" => name}, %{} = posted, coerced_sub) do
     case Map.get(posted, name) do
       html when is_binary(html) -> html
@@ -1116,9 +1122,9 @@ defmodule Barkpark.Content.Forms do
   def coerce_params(params, _schema), do: params
 
   @doc """
-  `coerced` (from `coerce_params/2`, of `raw`) with each top-level rich text
-  read against the blocks in `seen`, the content the person last saw, as a
-  save reads it (task-80969198796a51dd).
+  `coerced` (from `coerce_params/2`, of `raw`) with each rich text, at any
+  depth, read against the blocks in `seen`, the content the person last saw,
+  as a save reads it (task-80969198796a51dd).
 
   `coerce_params/2` reads the HTML alone. It only names a custom block, an
   inline object or a mark, so those were not in the result, and the form that
@@ -1128,24 +1134,57 @@ defmodule Barkpark.Content.Forms do
   @spec with_seen_blocks(map(), map(), map(), map() | nil) :: map()
   def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema)
       when is_map(coerced) and is_map(raw) and is_map(seen) do
-    Enum.reduce(CanonicalShapes.for_type(schema, nil).fields || [], coerced, fn
-      %{"type" => "richText", "name" => name} = field, acc when is_map_key(acc, name) ->
-        {html, stored} = {raw[name], seen[name]}
+    fields = CanonicalShapes.for_type(schema, nil).fields || []
+    seen_blocks(%{"type" => "composite", "fields" => fields}, coerced, raw, seen)
+  end
 
-        if is_binary(html) and portable_text_field?(field, stored) do
-          blocks = PortableText.from_html(html, stored, field: field)
-          text = if is_list(acc[name]), do: blocks, else: PortableText.to_html(blocks)
-          Map.put(acc, name, text)
-        else
-          acc
-        end
+  def with_seen_blocks(coerced, _raw, _seen, _schema), do: coerced
 
-      _field, acc ->
+  defp seen_blocks(%{"type" => "richText"} = field, coerced, html, seen) when is_binary(html) do
+    if portable_text_field?(field, seen) do
+      blocks = PortableText.from_html(html, seen, field: field)
+      if is_list(coerced), do: blocks, else: PortableText.to_html(blocks)
+    else
+      coerced
+    end
+  end
+
+  defp seen_blocks(%{"type" => "composite", "fields" => subs}, %{} = coerced, %{} = raw, seen)
+       when is_list(subs) and is_map(seen) do
+    Enum.reduce(subs, coerced, fn
+      %{"name" => name} = sub, acc when is_map_key(acc, name) and is_map_key(raw, name) ->
+        Map.put(acc, name, seen_blocks(sub, acc[name], raw[name], seen[name]))
+
+      _sub, acc ->
         acc
     end)
   end
 
-  def with_seen_blocks(coerced, _raw, _seen, _schema), do: coerced
+  # A row is read against the seen row the save matches it to
+  # (`restore_untouched/3`): by `_key`, else by place in a list as long.
+  defp seen_blocks(%{"type" => "arrayOf"} = field, coerced, raw, seen)
+       when is_list(coerced) and is_list(seen) do
+    was =
+      cond do
+        keyed_rows?(coerced, seen) ->
+          by_key = Map.new(seen, &{&1["_key"], &1})
+          Enum.map(coerced, &by_key[&1["_key"]])
+
+        length(coerced) == length(seen) ->
+          seen
+
+        true ->
+          Enum.map(coerced, fn _ -> nil end)
+      end
+
+    [coerced, posted_rows(raw, coerced), was]
+    |> Enum.zip()
+    |> Enum.map(fn {row, posted, was} ->
+      seen_blocks(array_row_field(field, row), row, posted, was)
+    end)
+  end
+
+  defp seen_blocks(_field, coerced, _raw, _seen), do: coerced
 
   @doc """
   The top-level rich texts of `form`, a form buffer, as blocks: `name =>

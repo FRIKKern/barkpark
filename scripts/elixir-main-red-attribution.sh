@@ -71,9 +71,10 @@ verdict() { echo "verdict=$1"; }
 # ExUnit prints each failure as a numbered header followed by an indented
 # `test/<path>_test.exs:<line>` locator. That locator is the only place the
 # FILE appears; the header line carries the test name and the module, not the
-# path. Anchored on `test/` so a stack-trace frame into lib/ or deps/ cannot be
-# mistaken for a failing test file.
-failing="$(sed -nE 's|^[[:space:]]*(\(.*\) )?(test/[A-Za-z0-9_./-]*_test\.exs):[0-9]+.*|\2|p' "$LOG" | LC_ALL=C sort -u)"
+# path. Anchored on the test directories (`test/`, and a plugin's
+# `priv/plugins/<plugin>/test/`) so a stack-trace frame into lib/ or deps/
+# cannot be mistaken for a failing test file.
+failing="$(sed -nE 's|^[[:space:]]*(\(.*\) )?((priv/plugins/[A-Za-z0-9_-]+/)?test/[A-Za-z0-9_./-]*_test\.exs):[0-9]+.*|\2|p' "$LOG" | LC_ALL=C sort -u)"
 
 if [ -z "$failing" ]; then
   # A red run with no ExUnit locator in it: a compile error, a drift gate, the

@@ -25,9 +25,22 @@ try {
 
   const page = await context.newPage();
   const say = (words) => process.stdout.write(`${words}\n`);
+  // What the browser says of the page it is on, told if that never connects.
+  let heard = [];
+  page.on('console', (message) => heard.push(`${message.type()}: ${message.text()}`));
+  page.on('pageerror', (error) => heard.push(`page error: ${error.message}`));
+  page.on('requestfailed', (request) =>
+    heard.push(`no answer: ${request.url()} ${request.failure()?.errorText}`));
   for (const { path, name, steps } of edits) {
-    await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
-    await page.locator('[data-phx-main].phx-connected').waitFor();
+    heard = [];
+    const answer = await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
+    // Told and thrown again: a page that never connects still ends the run red.
+    await page.locator('[data-phx-main].phx-connected').waitFor().catch(async (error) => {
+      const shown = await page.locator('body').innerText().catch(() => '');
+      say(`${path} never connected. The server answered ${answer?.status()}. The browser said:`);
+      say([...heard, `The page shows: ${shown.slice(0, 500)}`].join('\n'));
+      throw error;
+    });
     const input = page.locator(`input[name="${name}"]`);
     await input.waitFor({ state: 'attached' });
     // A row's id holds quotes (`rows[_key=="r1"]`).

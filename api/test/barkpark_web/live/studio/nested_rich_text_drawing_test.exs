@@ -1,8 +1,22 @@
+defmodule BarkparkWeb.Studio.NestedRichTextDrawing.Halt do
+  @moduledoc false
+  # A before_save hook that refuses a document with "FAIL" in it.
+  def lifecycle_hooks, do: %{before_save: [&__MODULE__.halt/1]}
+
+  def halt(%{doc: doc}) do
+    if inspect(doc, limit: :infinity, printable_limit: :infinity) =~ "FAIL",
+      do: {:halt, "forced by the test"},
+      else: :ok
+  end
+
+  def halt(_), do: :ok
+end
+
 defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
   @moduledoc """
   task-80969198796a51dd, a rich text in an object, in a list row, and in a row
   of a list in an object: after one typed word is saved, the editor drawn
-  again, a second word, and each button of a list leave its custom blocks,
+  again, a second word, a refused save and each button of a list leave its custom blocks,
   inline objects, annotations and links as they were stored.
   """
   use BarkparkWeb.ConnCase, async: false
@@ -13,6 +27,7 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
   alias Barkpark.Content
   alias Barkpark.Content.PortableText
   alias BarkparkWeb.EditorPost
+  alias BarkparkWeb.Studio.StudioLive.RefusedSave
 
   @moduletag :studio_live
 
@@ -122,6 +137,13 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
     html
   end
 
+  # The form's other tab and back.
+  defp drawn_again(view) do
+    view |> element("#bp-group-tab-other") |> render_click()
+    refute has_element?(view, "bp-rich-text-editor")
+    view |> element("#bp-group-tab-main") |> render_click()
+  end
+
   # The post of the text as the page draws it, spelled as Chrome does, with
   # its first word changed.
   defp edit(view, name, from, to) do
@@ -138,8 +160,17 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
     |> render_change(%{"doc" => %{"title" => "T0"}, "_target" => [name], name => typed})
   end
 
+  # A mark's key is on its definition and on the words, so it goes too.
+  defp without_keys(blocks) do
+    for block <- blocks do
+      spans = for span <- block["children"] || [], do: Map.drop(span, ["_key", "marks"])
+      defs = for def <- block["markDefs"] || [], do: Map.delete(def, "_key")
+      block |> Map.delete("_key") |> Map.merge(%{"children" => spans, "markDefs" => defs})
+    end
+  end
+
   defp press(view, list, action, params) do
-    params = Map.merge(params, %{"action" => action, "path" => list, "field" => list})
+    params = Map.merge(params, %{"action" => action, "path" => list})
     EditorPost.press(view, "array_op", params)
   end
 
@@ -154,13 +185,30 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
       once = put_in(content(), keys(@path), value("introXX"))
       assert stored(c) == once
 
-      view |> element("#bp-group-tab-other") |> render_click()
-      refute has_element?(view, "bp-rich-text-editor")
-      view |> element("#bp-group-tab-main") |> render_click()
+      drawn_again(view)
       assert drawn(view, @name) == PortableText.to_html(value("introXX"))
 
       edit(view, @name, "introXX", "introYY")
       assert stored(c) == put_in(content(), keys(@path), value("introYY"))
+    end
+
+    test "#{surface}: a refused word in #{name}, drawn again, then corrected", c do
+      prior = Barkpark.PluginEnv.capture()
+      Barkpark.PluginEnv.put!([BarkparkWeb.Studio.NestedRichTextDrawing.Halt])
+      on_exit(fn -> Barkpark.PluginEnv.restore(prior) end)
+
+      view = tab(c, @surface)
+      edit(view, @name, "intro", "introFAIL")
+      assert stored(c) == content()
+      assert RefusedSave.keys(:sys.get_state(view.pid).socket.assigns) == [hd(@path)]
+
+      drawn_again(view)
+      assert drawn(view, @name) == PortableText.to_html(value("introFAIL"))
+      assert RefusedSave.keys(:sys.get_state(view.pid).socket.assigns) == [hd(@path)]
+
+      edit(view, @name, "introFAIL", "introOK")
+      assert stored(c) == put_in(content(), keys(@path), value("introOK"))
+      assert RefusedSave.keys(:sys.get_state(view.pid).socket.assigns) == []
     end
 
     test "#{surface}: the buttons of another list, after a word in #{name}", c do
@@ -211,8 +259,9 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
             assert rows == [second, typed]
 
           "duplicate_row" ->
+            # The copy has keys of its own.
             assert [^typed, %{"rt" => copy}, ^second] = rows
-            assert copy == typed["rt"]
+            assert without_keys(copy) == without_keys(typed["rt"])
         end
       end
     end

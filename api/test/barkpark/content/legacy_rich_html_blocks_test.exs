@@ -9,6 +9,7 @@ defmodule Barkpark.Content.LegacyRichHtmlBlocksTest do
 
   import Phoenix.LiveViewTest, only: [render_component: 2]
 
+  alias Barkpark.Content.Forms
   alias Barkpark.Content.LegacyRichHtml
   alias Barkpark.Content.PortableText
   alias BarkparkWeb.Components.Fields.LocalizedTextField
@@ -186,6 +187,49 @@ defmodule Barkpark.Content.LegacyRichHtmlBlocksTest do
         |> LazyHTML.attribute("data-pt-object")
 
       assert Jason.decode!(object) == stored |> Enum.at(1) |> get_in(["children", Access.at(0)])
+    end
+  end
+
+  # What the form takes from a post of a list (`Forms.with_seen_blocks/4`): each
+  # row's text over the blocks of the row it is, whose keys are the same here.
+  describe "the rows of a list" do
+    setup do
+      row = %{
+        "type" => "composite",
+        "name" => "row",
+        "fields" => [Map.put(@field, "name", "rt")]
+      }
+
+      schema = %{name: "t", fields: [%{"name" => "items", "type" => "arrayOf", "of" => row}]}
+
+      read = fn rows, seen ->
+        posted =
+          for {row, i} <- Enum.with_index(rows), into: %{} do
+            {to_string(i), Map.update!(row, "rt", &PortableText.to_html/1)}
+          end
+
+        raw = %{"items" => posted}
+        coerced = Forms.coerce_params(raw, schema)
+        Forms.with_seen_blocks(coerced, raw, %{"items" => seen}, schema)["items"]
+      end
+
+      [intro, pic, words] = value()
+      row = &%{"rt" => [intro, %{pic | "caption" => &1}, words]}
+      {:ok, read: read, a: row.("A"), b: row.("B")}
+    end
+
+    test "with keys: by key, in another order too", %{read: read, a: a, b: b} do
+      {a, b} = {Map.put(a, "_key", "a"), Map.put(b, "_key", "b")}
+      assert read.([a, b], [a, b]) == [a, b]
+      assert read.([b, a], [a, b]) == [b, a]
+      # A row the last seen version does not have leaves the others whole.
+      assert [^a, _new] = read.([a, Map.put(b, "_key", "new")], [a, b])
+    end
+
+    test "without keys, or with one key twice: by place", %{read: read, a: a, b: b} do
+      assert read.([a, b], [a, b]) == [a, b]
+      {a, b} = {Map.put(a, "_key", "x"), Map.put(b, "_key", "x")}
+      assert read.([a, b], [a, b]) == [a, b]
     end
   end
 

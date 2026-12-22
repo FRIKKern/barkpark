@@ -27,6 +27,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
   alias Barkpark.Content.PortableText
   alias BarkparkWeb.EditorPost
   alias BarkparkWeb.PageSeen
+  alias BarkparkWeb.Studio.StudioLive.RefusedSave
 
   @moduletag :studio_live
 
@@ -140,13 +141,16 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
 
   # bp-rich-text-editor.js writes two spaces, and a space at the edge of a
   # line or beside an object, with a no-break space; an empty paragraph as
-  # Chrome leaves it.
+  # Chrome leaves it, and a quote in words as itself. In an attribute a quote
+  # stays `&quot;`: without that an object's attribute is cut short.
   defp chrome(html) do
     html
     |> String.replace("  ", "&nbsp; ")
     |> String.replace(" <span data-pt-object", "&nbsp;<span data-pt-object")
     |> String.replace(" </", "&nbsp;</")
-    |> String.replace("&quot;", ~s("))
+    |> then(
+      &Regex.replace(~r/>[^<]+/, &1, fn words -> String.replace(words, "&quot;", ~s(")) end)
+    )
     |> String.replace("<p></p>", "<p><br></p>")
   end
 
@@ -238,6 +242,129 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
       assert again == html(edited(value(), "intro", "introFAIL"))
       edit(view, @name, again, "introFAIL", "introOK", @how)
       assert stored(c)[@name] == edited(value(), "intro", "introOK")
+    end
+  end
+
+  # NOT WANTED, what happens today: the paragraph that was changed loses a
+  # plain space at its end, in a legacy `body` only, when the save was refused
+  # and the editor drawn again. Nothing else in the text is lost. When this
+  # test fails because the space is kept, it is to be deleted.
+  test "a known fault: a refused legacy body loses the space that ends the paragraph", c do
+    prior = Barkpark.PluginEnv.capture()
+    Barkpark.PluginEnv.put!([BarkparkWeb.Studio.TopLevelRichTextDrawing.Halt])
+    on_exit(fn -> Barkpark.PluginEnv.restore(prior) end)
+
+    for {name, last} <- [{"text", " marked "}, {"body", " marked"}] do
+      store_content(c, %{name => value()})
+      view = tab(c)
+      edit(view, name, drawn(view, name), "say", "sayFAIL")
+      again = drawn_again(view, name)
+      wanted = value() |> edited("say", "sayFAIL") |> edited(" marked ", last)
+      assert again == html(wanted), name
+      edit(view, name, again, "sayFAIL", "sayOK")
+      assert stored(c)[name] == edited(wanted, "sayFAIL", "sayOK"), name
+    end
+  end
+
+  # Review changes' Revert writes a published body back as it is stored, also
+  # an HTML string over a draft that holds blocks (#26990).
+  defp review(c, html) do
+    store_content(c, %{"body" => html})
+    {:ok, _} = Content.publish_document(c.id, c.type, "production")
+    assert is_binary(published(c)) and published(c) =~ "\n"
+    store_content(c, %{"body" => value()})
+
+    review = ",changesInspectorTab=review,inspect=sanity%2Fstructure%2Fhistory"
+    {:ok, view, _} = live(c.conn, "#{c.root}/_desk/#{c.type};#{c.id}#{review}")
+    render_async(view, 5_000)
+    assert eventually(fn -> has_element?(view, "#editor-form") end)
+    view
+  end
+
+  defp published(c) do
+    {:ok, %{content: %{"body" => body}}} = Content.get_document(c.id, c.type, "production")
+    body
+  end
+
+  defp revert(view), do: EditorPost.push(view, "desk-field-revert", %{"field" => "body"})
+
+  # The page posts the body beside the title, as the form now holds it.
+  defp retitle(c, view, title) do
+    view
+    |> form("[data-pane-editing] #editor-form", %{"doc" => %{"title" => title}})
+    |> render_change(%{"_target" => ["doc", "title"]})
+
+    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
+    assert doc.title == title
+  end
+
+  test "Revert to a published HTML body stores that string, and it stays so", c do
+    html = ~s(<p>\n  Published <a href="https://x.example/">words</a>\n</p>)
+    view = review(c, html)
+    published = published(c)
+    revert(view)
+    assert stored(c)["body"] === published
+    retitle(c, view, "T1")
+    assert stored(c)["body"] === published
+  end
+
+  test "a refused Revert to a published HTML body stays Not saved until one lands", c do
+    view = review(c, ~s(<p>\n  Published FAIL <a href="https://x.example/">words</a>\n</p>))
+    published = published(c)
+
+    prior = Barkpark.PluginEnv.capture()
+    Barkpark.PluginEnv.put!([BarkparkWeb.Studio.TopLevelRichTextDrawing.Halt])
+    on_exit(fn -> Barkpark.PluginEnv.restore(prior) end)
+
+    held = fn step ->
+      assigns = :sys.get_state(view.pid).socket.assigns
+      assert RefusedSave.keys(assigns) == ["body"], step
+      assert RefusedSave.token(assigns) == "Save failed", step
+      assert RefusedSave.status(assigns) == "Not saved: body", step
+      assert assigns.editor_form["body"] === published, step
+      assert has_element?(view, ~s([data-pane-editing][data-desk-save="Save failed"])), step
+      assert stored(c)["body"] == value(), step
+      assert published(c) === published, step
+    end
+
+    revert(view)
+    held.("the refused Revert")
+    # The title is saved, the body beside it is not.
+    retitle(c, view, "T1")
+    held.("an edit in another field")
+
+    Barkpark.PluginEnv.restore(prior)
+    revert(view)
+    assert stored(c)["body"] === published
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assert RefusedSave.keys(assigns) == []
+    assert RefusedSave.token(assigns) == "Saved"
+  end
+
+  # The Published tab draws no rich text editor: it is locked, and shows the
+  # published value as the form holds it. The draft's blocks are not in it.
+  test "the Published tab shows the published blocks beside another editor's draft", c do
+    published = Map.new(@names, &{&1, value()})
+    store_content(c, published)
+    {:ok, _} = Content.publish_document(c.id, c.type, "production")
+    view = tab(c)
+
+    draft = [pic("pB", "Theirs") | List.delete_at(value(), 1)]
+    store_content(c, Map.new(@names, &{&1, draft}))
+    _ = :sys.get_state(view.pid)
+    # The draft's editor has what the other editor added.
+    for name <- @names, do: assert(drawn(view, name) == html(draft), name)
+
+    render_patch(view, "#{c.root}/_desk/#{c.type};#{c.id}?perspective=published")
+    render_async(view, 5_000)
+    shown = "[data-pane-editing] fieldset[data-desk-published-form]"
+    assert eventually(fn -> has_element?(view, shown) end)
+    page = view |> element(shown) |> render() |> LazyHTML.from_fragment()
+    assert page |> LazyHTML.query("bp-rich-text-editor") |> Enum.count() == 0
+
+    for name <- @names do
+      text = page |> LazyHTML.query(~s([data-readonly-field="#{name}"] output)) |> LazyHTML.text()
+      assert Jason.decode!(text) == html(value()), name
     end
   end
 
