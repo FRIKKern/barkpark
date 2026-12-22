@@ -24,7 +24,7 @@ version_fixture() { # $1 = the checkout, $2 = a scratch dir; sets DEV and the co
   local app="$1"
   DEV="$2/dev"
   mkdir -p "$app/api/priv/repo/migrations"; echo one > "$app/api/priv/repo/migrations/1.exs"; echo M1 > "$app/app.txt"
-  printf '%s\n' .env .slots/ .instance-deploy-last .deploy-status.json .deploy-build.lock .bp-build.log 'api/_build*' node_modules '*.gz' '*.br' > "$app/.gitignore"
+  printf '%s\n' .env .slots/ .instance-deploy-last .deploy-status.json .deploy-build.lock .bp-build.log 'api/_build*' api/deps node_modules '*.gz' '*.br' > "$app/.gitignore"
   { git init -q "$app" && git -C "$app" symbolic-ref HEAD refs/heads/main && git -C "$app" add -A && git -C "$app" commit -qm M1 &&
     git clone -q --bare "$app" "$2/origin.git" && git clone -q "$2/origin.git" "$DEV" && git -C "$app" remote add origin "$2/origin.git"; } || return 1
   M1="$(git -C "$app" rev-parse HEAD)"

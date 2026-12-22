@@ -14,11 +14,14 @@
 # deploy/instance-deploy.sh (blue/green slots), each from the checkout and under
 # its own build lock, so what is judged here is what the run then installs.
 #
-# Exit codes, all before anything has changed except the last:
+# Exit codes. The refusals all come before anything has changed:
 #   16  refused: not a version this box may install
 #   17  refused: older than the running version
 #   25  refused: that older version cannot open field seals this box holds
+#   20  refused: too little disk to keep the running version while installing
 #   18  failed: the version that is serving is not the one that was asked for
+#   19  failed: the chosen version did not work; the previous one serves again
+#       (box without slots; a slot box never leaves its old slot before that)
 #
 # It is one install, not a hold: the next update without a choice goes to main.
 # The caller defines version_log and stands in the checkout. Safe under set -e.
@@ -165,4 +168,129 @@ version_confirm() {
   fi
   printf 'asked=%s\ncommit=%s\nserving=%s\n' "$DEPLOY_VERSION" "$VERSION_SHA" "$1" > "$2" ||
     version_log "WARN: could not write $2"
+}
+
+# ---- A box without slots: a way back ----------------------------------------
+# Its one build is replaced by the new one, so until the chosen version has
+# answered healthy the previous one is kept in api/_build/kept (ignored by git in
+# every version): the build, the commit it was made from, and api/deps, because
+# the build links into deps and the new version's deps.get replaces them. The
+# compiled assets that are not in git are made after that answer, so the old ones
+# are still there. The caller defines write_status and compress_assets.
+VERSION_KEPT=api/_build/kept
+VERSION_ON_DISK=""   # set when an interrupted run was finished: the commit api/_build/prod holds
+
+# Needs room for a build as large as this one, new deps and a copy of the old
+# ones. $1 = the commit that is running, $2 = version_served's answer for it.
+version_keep_previous() {
+  local prod deps free need
+  prod="$(du -sk api/_build/prod 2>/dev/null | cut -f1 || true)"
+  deps="$(du -sk api/deps 2>/dev/null | cut -f1 || true)"
+  free="$(df -Pk api | awk 'NR == 2 { print $4 }' || true)"
+  need=$((${prod:-0} + 2 * ${deps:-0} + 524288))
+  case "$free" in '' | *[!0-9]*) version_refuse "the free disk space could not be read, so it is not certain that the running version can be kept." 20 ;; esac
+  [ "$free" -ge "$need" ] ||
+    version_refuse "$((free / 1024)) MB of disk is free, and keeping the running version while the new one is installed takes $((need / 1024)) MB. Free some space and run it again." 20
+  rm -rf "$VERSION_KEPT"
+  mkdir -p "$VERSION_KEPT"
+  if [ -d api/deps ] && ! cp -a api/deps "$VERSION_KEPT/deps"; then
+    rm -rf "$VERSION_KEPT"
+    version_refuse "the running version's dependencies could not be copied aside (the error is above)." 20
+  fi
+  if [ ! -d api/_build/prod ]; then version_log "NOTE: there is no current build to keep, so none can be put back if the chosen version fails"; fi
+  printf '%s\n' "$2" > "$VERSION_KEPT/said"
+  printf '%s\n' "$VERSION_SHA" > "$VERSION_KEPT/new"
+  printf '%s\n' "$1" > "$VERSION_KEPT/commit"   # last: with this file the copy is complete
+}
+
+# Checkout, build and deps back to the kept version. Every step can be cut off
+# and done again: a part is gone from kept only once it is in place.
+version_put_back_files() {
+  local old
+  old="$(cat "$VERSION_KEPT/commit")" || return 1
+  git -c core.hooksPath=/dev/null reset --hard "$old" || return 1
+  if [ -d "$VERSION_KEPT/prod" ]; then rm -rf api/_build/prod && mv "$VERSION_KEPT/prod" api/_build/prod || return 1; fi
+  if [ -d "$VERSION_KEPT/deps" ]; then rm -rf api/deps && mv "$VERSION_KEPT/deps" api/deps || return 1; fi
+  # git gave the changed sources a new time. The build is theirs, so it is made
+  # newer again, or the service would recompile it at boot (as fetch-prebuilt.sh).
+  find api/_build/prod api/deps -exec touch {} + 2>/dev/null || true
+  version_drop_stale_siblings "${BP_STATIC_ASSETS_DIR:-api/priv/static/assets}"
+  if ! grep -q DEPLOY_VERSION scripts/self-update.sh 2>/dev/null; then
+    version_log "NOTE: the previous version's own update scripts do not know DEPLOY_VERSION, so put the current ones in place before choosing again"
+  fi
+}
+
+# Restarts the service, also one that is down or gave up, and waits for HTTP 200.
+version_restart() {
+  local code=000 i=0
+  sudo systemctl reset-failed barkpark > /dev/null 2>&1 || true
+  sudo systemctl restart barkpark || true
+  while [ "$i" -lt "${BP_HEALTH_ATTEMPTS:-40}" ]; do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$BP_HEALTH_URL" 2>/dev/null || true)"
+    if [ "$code" = 200 ]; then return 0; fi
+    i=$((i + 1))
+    sleep "${BP_HEALTH_SLEEP:-3}"
+  done
+  version_log "$BP_HEALTH_URL did not answer 200 in $i attempts (last: '${code:-none}')"
+  return 1
+}
+
+version_restart_previous() { # 0 when the kept version serves again
+  local old served
+  old="$(cat "$VERSION_KEPT/commit")"
+  version_restart || return 1
+  served="$(version_served "$BP_HEALTH_URL")"
+  version_log "serving:   ${served:-unknown}"
+  if [ -z "$served" ]; then [ -z "$(cat "$VERSION_KEPT/said" 2>/dev/null)" ]; else [ "${old#"$served"}" != "$old" ]; fi
+}
+
+# An earlier run with a choice was cut off. If its version serves, only the
+# clean-up was missing. Otherwise the previous version is put back first, so that
+# this run starts from a whole one and the box serves while the next is built.
+version_finish_interrupted() {
+  local old new served
+  if [ ! -f "$VERSION_KEPT/commit" ]; then rm -rf "$VERSION_KEPT"; return 0; fi
+  old="$(cat "$VERSION_KEPT/commit")" new="$(cat "$VERSION_KEPT/new")"
+  # Every run writes the commit it builds to .deploy-status.json. Another one
+  # there means a later update has replaced the build, and this copy is history.
+  if ! grep -qF "\"sha\":\"$new\"" .deploy-status.json 2>/dev/null; then rm -rf "$VERSION_KEPT"; return 0; fi
+  served="$(version_served "$BP_HEALTH_URL")"
+  if [ ! -f "$VERSION_KEPT/failed" ] && [ -n "$served" ] && [ "${new#"$served"}" != "$new" ]; then
+    version_log "an earlier run was cut off after its version $new was serving"
+    VERSION_ON_DISK="$new"
+  else
+    version_log "an earlier run was cut off; putting back the version it started from, $old"
+    version_put_back_files || { version_log "it could not be put back (the error is above); it is still in $VERSION_KEPT"; exit 15; }
+    if [ -z "$served" ] || [ "${old#"$served"}" = "$old" ]; then
+      version_restart_previous || version_log "WARN: it is in place but does not serve yet; going on"
+    fi
+    VERSION_ON_DISK="$old"
+  fi
+  rm -rf "$VERSION_KEPT"
+}
+
+# Starts the installed version. Returns only when it is the one that serves.
+# $1 = where to record it.
+version_start() {
+  local served="" rc=15
+  if version_restart; then
+    served="$(version_served "$BP_HEALTH_URL")" rc=18
+    if version_confirm "$served" "$1"; then rm -rf "$VERSION_KEPT"; return 0; fi
+  fi
+  write_status restart unverified
+  if [ ! -d "$VERSION_KEPT/prod" ]; then
+    version_log "FAILED: the chosen version $DEPLOY_VERSION ($VERSION_SHA) is installed but does not serve as it should, and there is no previous build to put back"
+    exit "$rc"
+  fi
+  version_log "the chosen version $DEPLOY_VERSION ($VERSION_SHA) failed; putting back $(cat "$VERSION_KEPT/commit")"
+  : > "$VERSION_KEPT/failed"
+  version_put_back_files || { version_log "FAILED: the previous version could not be put back (the error is above); it is still in $VERSION_KEPT, and running this again goes on from there"; exit 15; }
+  if version_restart_previous; then
+    rm -rf "$VERSION_KEPT"
+    compress_assets || true
+    version_log "FAILED: the chosen version failed; the previous one is serving again. Database migrations that were run stay applied."
+    exit 19
+  fi
+  version_log "FAILED: the chosen version failed, and the previous one is back in place but does not serve as it should either. Database migrations that were run stay applied. Check: make logs"
+  exit 15
 }

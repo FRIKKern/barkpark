@@ -261,8 +261,15 @@ slot box (`instance-deploy.sh`), with the same rules
   scripts, or the box could not move on to `main` afterwards.
 - **An older version** is refused unless `DEPLOY_VERSION_ALLOW_OLDER=1` is set.
   No migration is run backwards, so older code can meet a newer database. On a
-  box without slots this is the only way back to earlier code; a slot box also
-  has `--rollback`.
+  box without slots this is the only way back once a version has been accepted;
+  a slot box also has `--rollback`.
+- **The way back.** A box without slots keeps the running build, its dependencies
+  and its commit in `api/_build/kept` until the chosen version has answered
+  healthy as itself. If it does not, they are put back and the service is
+  restarted on them (exit 19). Migrations that were run stay applied. A run that
+  was cut off is finished by the next one with a choice. This takes disk: the
+  size of the build, twice that of `api/deps`, and 512 MB. With less free the
+  run is refused (exit 20). A slot box keeps its old slot, as always.
 - **The answer.** The run ends with `asked for:` and `serving:`, which it reads
   from the server. It fails when they differ. The last pair is kept in
   `.git/barkpark-chosen-version`, or in `.slots/<slot>.version` on a slot box.
@@ -278,7 +285,10 @@ slot box (`instance-deploy.sh`), with the same rules
 | 16 | Refused: not a version this box may install. Nothing was changed. |
 | 17 | Refused: older than the running version. Nothing was changed. |
 | 25 | Refused: the older version cannot read field seals this box holds. Nothing was changed. |
+| 20 | Refused: too little disk to keep the running version. Nothing was changed. |
+| 19 | Failed: the chosen version did not work, and the previous one serves again. |
 | 18 | Failed: the server does not report the chosen version. A slot box that finds this before the switch keeps the running version. |
+| 15 | On a box without slots: the chosen version failed and the previous one does not serve either, or there was none. |
 | other | As without a choice. A failed build or migration keeps the running version. |
 
 **Rollback past bound field seals is one-way (e067ef7cd, ruling #18).** Since

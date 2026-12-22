@@ -343,28 +343,47 @@ cat > "$VFAKE/mix" <<'EOF'
 #!/usr/bin/env bash
 echo "mix $*" >> "$CALL_LOG"
 [ -n "${FAKE_FAIL:-}" ] && [ "$1" = "$FAKE_FAIL" ] && exit 1
-if [ "$1" = compile ]; then mkdir -p "$MIX_BUILD_ROOT/prod" && git rev-parse --short HEAD > "$MIX_BUILD_ROOT/prod/COMMIT"; fi
+here="$(git rev-parse --short HEAD)"
+# As the real ones: deps.get replaces api/deps, and the build links into it.
+if [ "$1" = deps.get ]; then rm -rf deps && mkdir -p deps/x/priv && echo "$here" > deps/x/priv/COMMIT; fi
+if [ "$1" = compile ]; then mkdir -p "$MIX_BUILD_ROOT/prod/lib/x" && echo "$here" > "$MIX_BUILD_ROOT/prod/COMMIT" && ln -s ../../../../deps/x/priv "$MIX_BUILD_ROOT/prod/lib/x/priv"; fi
 exit 0
 EOF
+# SICK=<short commit>: that build does not start. LIES=<short commit>: it starts,
+# and says it is another version. LIMPS=<short commit>: it names itself, with 503.
 cat > "$VFAKE/systemctl" <<'EOF'
 #!/usr/bin/env bash
 echo "systemctl $*" >> "$CALL_LOG"
 case "$*" in
   "is-active barkpark") [ -f "$SERVING" ] ;;
-  "restart barkpark") [ -e "$BOX/api/priv/static/assets/a.js.gz" ] && echo "compressed file present at the restart" >> "$CALL_LOG"
-    [ -n "${FAKE_RESTART_NOOP:-}" ] || cp "$BOX/api/_build/prod/COMMIT" "$SERVING" ;;
+  "restart barkpark")
+    [ -e "$BOX/api/priv/static/assets/a.js.gz" ] && echo "compressed file present at the restart" >> "$CALL_LOG"
+    [ -z "${FAKE_RESTART_NOOP:-}" ] || exit 0
+    rm -f "$SERVING"; [ "$(cat "$BOX/api/_build/prod/COMMIT")" = "${SICK:-}" ] || cp "$BOX/api/_build/prod/COMMIT" "$SERVING" ;;
 esac
 EOF
+# KILL_BEFORE="<command and arguments>": the run is stopped (kill -9) right
+# before it runs that command. sudo and mv are the ones that change what serves.
 cat > "$VFAKE/sudo" <<'EOF'
 #!/usr/bin/env bash
-# The swap is done and the restart is about to be asked for: the run dies here.
-[ -n "${KILL_BEFORE_RESTART:-}" ] && { kill -KILL "$PPID"; exit 1; }
+[ -n "${KILL_BEFORE:-}" ] && [ "$KILL_BEFORE" = "sudo $*" ] && { kill -KILL "$PPID"; exit 1; }
 exec "$@"
+EOF
+cat > "$VFAKE/mv" <<'EOF'
+#!/usr/bin/env bash
+[ -n "${KILL_BEFORE:-}" ] && [ "$KILL_BEFORE" = "mv $*" ] && { kill -KILL "$PPID"; exit 1; }
+exec /bin/mv "$@"
+EOF
+cat > "$VFAKE/df" <<'EOF'
+#!/usr/bin/env bash
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 99999999 1 %s 1%% /\n' "${FREE_KB:-90000000}"
 EOF
 cat > "$VFAKE/curl" <<'EOF'
 #!/usr/bin/env bash
 [ -f "$SERVING" ] || exit 7
-case " $* " in *" -w "*) printf '%s' "${FAKE_HTTP_CODE:-200}" ;; *) [ -n "${SERVED_NONE:-}" ] || printf '{"status":"ok","commit":"%s"}' "$(cat "$SERVING")" ;; esac
+s="$(cat "$SERVING")"; [ "$s" = "${LIES:-}" ] && s=badc0de
+[ "$s" = "${LIMPS:-}" ] && FAKE_HTTP_CODE=503
+case " $* " in *" -w "*) printf '%s' "${FAKE_HTTP_CODE:-200}" ;; *) [ -n "${SERVED_NONE:-}" ] || printf '{"status":"ok","commit":"%s"}' "$s" ;; esac
 EOF
 # The optional builds log which commit was serving when they ran.
 printf '#!/usr/bin/env bash\necho "make $* serving=$(cat "$SERVING")" >> "$CALL_LOG"\nexit "${FAKE_MAKE_RC:-0}"\n' > "$VFAKE/make"
@@ -384,8 +403,19 @@ make_box() { # a box that serves M1, and an origin that has moved on
   version_fixture "$BOX" "$work" || bad "chosen version: the git fixture could not be built"
   echo 'DATABASE_URL=postgres://localhost/none' > "$BOX/.env"
   serve "$M1"; : > "$VLOG"
+  S2="$(git -C "$DEV" rev-parse --short "$M2")"; R1S="$(git -C "$DEV" rev-parse --short "$R1")"
 }
-serve() { git -C "$BOX" rev-parse --short "$1" | tee "$BOX/api/_build/prod/COMMIT" > "$SERVING"; }
+serve() { # the box as an earlier update to $1 left it
+  mkdir -p "$BOX/api/_build/prod/lib/x" "$BOX/api/deps/x/priv"; ln -s ../../../../deps/x/priv "$BOX/api/_build/prod/lib/x/priv"
+  short "$1" | tee "$BOX/api/_build/prod/COMMIT" "$BOX/api/deps/x/priv/COMMIT" > "$SERVING"
+}
+short() { git -C "$BOX" rev-parse --short "$1"; }
+# The whole box is on $1: checkout, server, build, the deps the build links to,
+# nothing kept, and no source newer than the build (that would recompile at boot).
+whole() {
+  on "$1" && serves "$1" && [ "$(cat "$BOX/api/_build/prod/COMMIT")" = "$(short "$1")" ] && [ "$(cat "$BOX/api/_build/prod/lib/x/priv/COMMIT")" = "$(short "$1")" ] &&
+    [ ! -e "$BOX/api/_build/kept" ] && [ -z "$(git -C "$BOX" status --porcelain)" ] && [ ! "$BOX/app.txt" -nt "$BOX/api/_build/prod/COMMIT" ]
+}
 update() { # VAR=value… for the run; prints the exit code
   env PATH="$VFAKE:/usr/bin:/bin" BP_DEPLOY_PATH_PREFIX="$VFAKE" CALL_LOG="$VLOG" SERVING="$SERVING" BOX="$BOX" \
     BP_HEALTH_ATTEMPTS=2 BP_HEALTH_SLEEP=0 "$@" bash "$BOX/scripts/self-update.sh" > "$VOUT" 2>&1
@@ -395,8 +425,8 @@ on() { [ "$(git -C "$BOX" rev-parse HEAD)" = "$1" ]; }
 serves() { [ "$(cat "$SERVING")" = "$(git -C "$BOX" rev-parse --short "$1")" ]; }
 said() { grep -qF -- "$1" "$VOUT"; }
 untouched() { on "$1" && serves "$1" && ! grep -qE '^(mix|make)|restart' "$VLOG"; }
-installed() { # $1 = commit, $2 = what was asked for: checkout, server, record and the last lines agree
-  on "$1" && serves "$1" && grep -qx "asked=$2" "$BOX/.git/barkpark-chosen-version" && grep -qx "commit=$1" "$BOX/.git/barkpark-chosen-version" &&
+installed() { # $1 = commit, $2 = what was asked for: the box, the record and the last lines agree
+  whole "$1" && grep -qx "asked=$2" "$BOX/.git/barkpark-chosen-version" && grep -qx "commit=$1" "$BOX/.git/barkpark-chosen-version" &&
     tail -2 "$VOUT" | grep -qF "asked for: $2 ($1)" && tail -1 "$VOUT" | grep -qF "serving:   $(cat "$SERVING")"
 }
 
@@ -471,36 +501,92 @@ check "older with the explicit yes: installed and serving, only 'migrate' was ru
 make_box
 for arm in "deps.get|1" "compile|1" "ecto.migrate|13"; do
   : > "$VLOG"; rc="$(update DEPLOY_VERSION="$M2" FAKE_FAIL="${arm%|*}")"
-  check "'${arm%|*}' fails: exit ${arm#*|}, no restart, and checkout, build and server stay on the running version" \
-    "[ '$rc' = '${arm#*|}' ] && on '$M1' && serves '$M1' && grep -q \"\$(cat '$SERVING')\" '$BOX/api/_build/prod/COMMIT' && ! grep -q restart '$VLOG'"
+  check "'${arm%|*}' fails: exit ${arm#*|}, no restart, and checkout, build, deps and server stay on the running version" \
+    "[ '$rc' = '${arm#*|}' ] && whole '$M1' && ! grep -q restart '$VLOG'"
 done
-rc="$(update DEPLOY_VERSION="$M2" FAKE_HTTP_CODE=503)"
-check "the new version does not turn healthy: exit 15, and the text names the way back" "[ '$rc' = 15 ] && said 'RESTART UNVERIFIED' && said 'DEPLOY_VERSION_ALLOW_OLDER=1' && said 'DEPLOY_VERSION=$M1'"
-rc="$(update DEPLOY_VERSION="$M1" DEPLOY_VERSION_ALLOW_OLDER=1)"
-check "that way back works" "[ '$rc' = 0 ] && installed '$M1' '$M1'"
 rm -f "$SERVING"
 rc="$(update DEPLOY_VERSION="$M2")"
 check "the service is down: it is started on the chosen version" "[ '$rc' = 0 ] && installed '$M2' '$M2'"
 
+# The way back: the previous version is kept until the chosen one has answered.
+back() { said 'the chosen version failed; the previous one is serving again. Database migrations that were run stay applied.' && [ ! -e "$BOX/.git/barkpark-chosen-version" ] && whole "$M1"; }
+make_box
+rc="$(update DEPLOY_VERSION="$M2" SICK=none)"
+check "control: with nothing wrong the same run installs it and keeps nothing" "[ '$rc' = 0 ] && installed '$M2' '$M2'"
+make_box
+rc="$(update DEPLOY_VERSION="$M2" SICK="$S2")"
+check "the new version does not start: exit 19, and the previous one serves again, whole" "[ '$rc' = 19 ] && back"
+check "its compressed files are made for it again" "[ \"\$(gzip -dc '$BOX/api/priv/static/assets/a.js.gz')\" = js ]"
+rc="$(update DEPLOY_VERSION="$M2")"
+check "and the same choice can be tried again" "[ '$rc' = 0 ] && installed '$M2' '$M2'"
+make_box
+rc="$(update DEPLOY_VERSION="$M2" LIES="$S2")"
+check "the new version answers as another one: exit 19, the previous one serves again, and both answers are printed" "[ '$rc' = 19 ] && back && said 'serving:   badc0de' && said \"serving:   \$(short '$M1')\""
 make_box
 rc="$(update DEPLOY_VERSION="$M2" FAKE_RESTART_NOOP=1)"
-check "the old version still answers after the restart: exit 18, both are printed, nothing is recorded" \
-  "[ '$rc' = 18 ] && on '$M2' && serves '$M1' && said 'asked for: $M2' && said \"serving:   \$(cat '$SERVING')\" && said 'FAILED: the version that is serving' && [ ! -e '$BOX/.git/barkpark-chosen-version' ]"
-rc="$(update DEPLOY_VERSION="$M2" SERVED_NONE=1)"
-check "the server does not say what it runs: exit 18, not a success" "[ '$rc' = 18 ] && said 'serving:   unknown'"
+check "the old version still answers after the restart: exit 19, checkout and build go back to it" "[ '$rc' = 19 ] && back"
+make_box
+rc="$(update DEPLOY_VERSION="$M2" FAKE_HTTP_CODE=503)"
+check "neither version turns healthy: exit 15, the previous one is back in place, and the text says it does not serve" "[ '$rc' = 15 ] && on '$M1' && [ \"\$(cat '$BOX/api/_build/prod/COMMIT')\" = \"\$(short '$M1')\" ] && said 'does not serve as it should either'"
+make_box; rm -rf "$BOX/api/_build/prod" "$SERVING"
+rc="$(update DEPLOY_VERSION="$M2" SICK="$S2")"
+check "no previous build on the box: a note before, exit 15 after, and no claim that something was put back" "[ '$rc' = 15 ] && said 'NOTE: there is no current build to keep' && said 'there is no previous build to put back' && ! said 'serving again'"
 
 make_box
-rc="$(update DEPLOY_VERSION="$R1" KILL_BEFORE_RESTART=1 2>/dev/null)"
-check "stopped after the swap, before the restart: the old version still serves and nothing is claimed" \
-  "[ '$rc' = 137 ] && serves '$M1' && on '$R1' && grep -q \"\$(git -C '$BOX' rev-parse --short '$R1')\" '$BOX/api/_build/prod/COMMIT' && ! said 'asked for'"
-rc="$(update DEPLOY_VERSION="$R1")"
-check "run again with the same choice: installed and serving" "[ '$rc' = 0 ] && installed '$R1' '$R1'"
+rc="$(update DEPLOY_VERSION="$M2" FREE_KB=500000)"
+check "too little disk: refused with 20 before anything changed, and the text gives both sizes" "[ '$rc' = 20 ] && untouched '$M1' && whole '$M1' && said '488 MB of disk is free' && said 'Free some space' && said 'Nothing was changed.'"
+rc="$(update DEPLOY_VERSION="$M2" FREE_KB=unknown)"
+check "free disk cannot be read: refused with 20" "[ '$rc' = 20 ] && untouched '$M1'"
+rc="$(update FREE_KB=500000)"
+check "an update without a choice does not ask about disk" "[ '$rc' = 0 ] && on '$M3' && serves '$M3'"
+
+# Stopped (kill -9) at each step of the swap and of putting back, then run again.
+RESTART='sudo systemctl restart barkpark'
 make_box
-update DEPLOY_VERSION="$M3" KILL_BEFORE_RESTART=1 > /dev/null 2>&1
+rc="$(update DEPLOY_VERSION="$R1" KILL_BEFORE="$RESTART" 2>/dev/null)"
+check "stopped after the swap, before the restart: the old version still serves and nothing is claimed" \
+  "[ '$rc' = 137 ] && serves '$M1' && on '$R1' && [ \"\$(cat '$BOX/api/_build/prod/COMMIT')\" = '$R1S' ] && ! said 'asked for'"
+rc="$(update DEPLOY_VERSION="$R1")"
+check "run again with the same choice: installed and serving" "[ '$rc' = 0 ] && said 'an earlier run was cut off' && installed '$R1' '$R1'"
+make_box
+update DEPLOY_VERSION="$R1" KILL_BEFORE="$RESTART" > /dev/null 2>&1
+rc="$(update DEPLOY_VERSION="$R1" SICK="$R1S")"
+check "stopped there, run again, and now it fails: what comes back is the version that worked, not the unproven build" "[ '$rc' = 19 ] && back"
+for at in "mv api/_build_next/prod api/_build/prod|between the two moves of the swap" "mv api/_build/kept/prod api/_build/prod|while the old build is put back" "mv api/_build/kept/deps api/deps|while the old deps are put back"; do
+  make_box
+  rc="$(update DEPLOY_VERSION="$R1" SICK="$R1S" KILL_BEFORE="${at%|*}" 2>/dev/null)"
+  check "stopped ${at#*|}: nothing is claimed" "[ '$rc' = 137 ] && ! said 'serving again'"
+  cp -R "$BOX" "$BOX.cut"; cp "$SERVING" "$SERVING.cut" 2>/dev/null || true
+  rc="$(update DEPLOY_VERSION="$R1" SICK="$R1S")"
+  check "  run again, it fails again: exit 19 and the previous version is whole" "[ '$rc' = 19 ] && back"
+  rm -rf "$BOX"; mv "$BOX.cut" "$BOX"; rm -f "$SERVING"; [ ! -f "$SERVING.cut" ] || mv "$SERVING.cut" "$SERVING"
+  rc="$(update)"
+  check "  or an ordinary update instead: the newest main, with nothing left behind" "[ '$rc' = 0 ] && on '$M3' && [ \"\$(cat '$BOX/api/_build/prod/COMMIT')\" = \"\$(short '$M3')\" ] && [ ! -e '$BOX/api/_build/kept' ]"
+done
+make_box
+rc="$(update DEPLOY_VERSION="$R1" SICK="$R1S" KILL_BEFORE="mv api/_build/kept/deps api/deps" 2>/dev/null)"
+rc="$(update DEPLOY_VERSION=nope)"; check "stopped while putting back, then a choice that cannot be read: refused, nothing touched" "[ '$rc' = 16 ] && [ -d '$BOX/api/_build/kept/deps' ]"
+rc="$(update DEPLOY_VERSION=v9.9.8)"; check "then a choice origin does not have: the box is first made whole and serves again" "[ '$rc' = 16 ] && whole '$M1'"
+make_box
+update DEPLOY_VERSION="$R1" LIMPS="$R1S" KILL_BEFORE="mv api/_build/kept/deps api/deps" > /dev/null 2>&1
+rc="$(update DEPLOY_VERSION=v9.9.8 LIMPS="$R1S")"
+check "stopped while putting back, with the failed version still naming itself: it is not taken for a success" "[ '$rc' = 16 ] && whole '$M1'"
+make_box
+update DEPLOY_VERSION="$R1" KILL_BEFORE="mv api/_build_next/prod api/_build/prod" > /dev/null 2>&1
+rc="$(update FAKE_FAIL=compile)"
+check "stopped between the two moves, then an ordinary update that does not build: the old build is on disk again" "[ '$rc' = 1 ] && serves '$M1' && [ \"\$(cat '$BOX/api/_build/prod/COMMIT')\" = \"\$(short '$M1')\" ]"
+# A copy left by a cut-off run is history once another update has been through.
+make_box
+update DEPLOY_VERSION="$R1" KILL_BEFORE="$RESTART" > /dev/null 2>&1; cp -R "$BOX/api/_build/kept" "$TMP/kept.$VN"
+update > /dev/null; cp -R "$TMP/kept.$VN" "$BOX/api/_build/kept"   # as an update script from before this feature leaves it
+rc="$(update DEPLOY_VERSION="$M3" SICK=none)"
+check "a copy older than the last update is never put back" "[ '$rc' = 0 ] && ! said 'putting back' && installed '$M3' '$M3'"
+make_box
+update DEPLOY_VERSION="$M3" KILL_BEFORE="$RESTART" > /dev/null 2>&1
 rc="$(update DEPLOY_VERSION=v1.0.2)"
 check "stopped there, then another choice: judged against what serves, not the checkout" "[ '$rc' = 0 ] && installed '$M2' v1.0.2"
 make_box
-update DEPLOY_VERSION="$R1" KILL_BEFORE_RESTART=1 > /dev/null 2>&1
+update DEPLOY_VERSION="$R1" KILL_BEFORE="$RESTART" > /dev/null 2>&1
 rc="$(update)"
 check "stopped there on a branch version, then an ordinary update: on to the tip of main" "[ '$rc' = 0 ] && on '$M3' && serves '$M3'"
 
@@ -519,6 +605,9 @@ git -C "$DEV" checkout -q main; git -C "$DEV" rm -q scripts/lib/chosen-version.s
 rc="$(update DEPLOY_VERSION="$PRE")"
 check "a version whose scripts do not know the choice: installed, with a note" "[ '$rc' = 0 ] && on '$PRE' && serves '$PRE' && said 'NOTE: that version'"
 PRE2="$(vcommit app.txt PRE2)"; vpush
+mkdir -p "$BOX/scripts/lib"; cp "$HERE/self-update.sh" "$BOX/scripts/"; cp "$HERE/lib/chosen-version.sh" "$BOX/scripts/lib/"
+rc="$(update DEPLOY_VERSION="$PRE2" SICK="$(git -C "$DEV" rev-parse --short "$PRE2")")"
+check "from there, with the scripts put in place by hand, and it does not start: exit 19, the previous version whole, with a note" "[ '$rc' = 19 ] && whole '$PRE' && said 'NOTE: the previous version'"
 mkdir -p "$BOX/scripts/lib"; cp "$HERE/self-update.sh" "$BOX/scripts/"; cp "$HERE/lib/chosen-version.sh" "$BOX/scripts/lib/"
 rc="$(update DEPLOY_VERSION="$PRE2")"
 check "from there, with the scripts put in place by hand: installed, and no file is left behind" "[ '$rc' = 0 ] && on '$PRE2' && serves '$PRE2' && [ -z \"\$(git -C '$BOX' status --porcelain)\" ]"
