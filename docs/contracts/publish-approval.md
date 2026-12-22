@@ -51,10 +51,10 @@ At a terminal, `bp doc publish <type> <id>` fetches the review, prints every dif
 
 ```bash
 bp doc publish event havlys --review -o json > review.json
-# read review.json, then:
-bp doc publish event havlys --confirm-review review.json --yes   # or - for stdin; --yes: a production server
+# read it, then (- is stdin):
+bp doc publish event havlys --confirm-review review.json --yes
 ```
 
-`bp doc schedule` takes the same two flags. The MCP tools `bp_doc_publish` and `bp_doc_schedule` take `review` and `confirm_review`. Without a review, a script gets 428. Neither `--yes` nor an idempotency key confirms a publication, and bp never renews a stale review.
+`bp doc schedule` takes the same two flags. The MCP tools `bp_doc_publish` and `bp_doc_schedule` take `review` and `confirm_review`. Without a review, a script gets 428. Neither `--yes` nor an idempotency key confirms one, and bp never renews a stale review.
 
-`@barkpark/core`’s `client.publish(id, type)`, the transaction publish helper, `bp doc mutate` and `bp seed --publish` send only the document identity and receive 428 when promoting stored drafts. The same applies to scheduling clients that omit `publishApproval`. Use Studio’s review dialog, `bp doc publish` or the two HTTP requests above, with one account or token for both requests and distinct idempotency keys if supplied. Proposal publication requires a signed-in reviewer.
+`@barkpark/core`’s `client.publish(id, type)`, the transaction publish helper and `bp doc mutate` send only the document identity and receive 428 when promoting stored drafts. The same applies to scheduling clients that omit `publishApproval`. Use Studio’s review dialog, `bp doc publish` or the two HTTP requests above, with one account or token for both requests and distinct idempotency keys if supplied. Proposal publication requires a signed-in reviewer. `bp seed --publish` and `bp vercel` create and publish new documents only.

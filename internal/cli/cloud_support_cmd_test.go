@@ -860,10 +860,15 @@ func TestCloudSupportAddCreateFailureWritesNothing(t *testing.T) {
 		t.Fatalf("want failure exit, got OK\nstdout:%s", stdout)
 	}
 	main.mu.Lock()
-	writes := len(main.requests)
+	writes := 0
+	for _, r := range main.requests {
+		if strings.HasPrefix(r, "POST ") || strings.HasPrefix(r, "DELETE ") {
+			writes++
+		}
+	}
 	main.mu.Unlock()
 	if writes != 0 {
-		t.Fatalf("create failed but %d request(s) reached the main: %v", writes, main.requests)
+		t.Fatalf("create failed but %d write(s) reached the main: %v", writes, main.requests)
 	}
 	if len(runner.steps) != 0 || len(runner.feeds) != 0 {
 		t.Fatalf("create failed but the runner was driven: %+v", runner.steps)

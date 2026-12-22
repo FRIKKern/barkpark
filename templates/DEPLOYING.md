@@ -84,12 +84,12 @@ TOKEN=<admin token>
 
 3. **Seed + publish**:
    ```sh
-   curl -X POST "$SCOPED/v1/data/mutate/$DS" -H "Authorization: Bearer $TOKEN" \
-        -H 'Content-Type: application/json' --data-binary @seed.json
-   # seed lands as DRAFTS — publish each id (publish needs id AND type):
-   curl -X POST "$SCOPED/v1/data/mutate/$DS" -H "Authorization: Bearer $TOKEN" \
-        -H 'Content-Type: application/json' \
-        --data '{"mutations":[{"publish":{"id":"place-mocca-oslo","type":"place"}}]}'
+   # one request per document: create + publish of a NEW document needs no review
+   jq -c '.mutations[].createOrReplace | {mutations: [{create: .}, {publish: {id: ._id, type: ._type}}]}' seed.json |
+   while IFS= read -r PAIR; do
+     curl -X POST "$SCOPED/v1/data/mutate/$DS" -H "Authorization: Bearer $TOKEN" \
+          -H 'Content-Type: application/json' --data "$PAIR"
+   done
    ```
 
 4. **Read token** — mint a read-only token bound to this workspace (see gotcha #3):
@@ -147,7 +147,8 @@ Legacy names are still read as a fallback so existing deploys keep working:
 2. **`createOrReplace` writes drafts; publishing needs `{id, type}`.** A seed
    mutate leaves documents as `drafts.<id>` (`_draft:true`) — the published query
    returns 0 until you publish. The publish mutation requires **both** `id` and
-   `type`; `{"publish":{"id":…}}` alone is `400 malformed`.
+   `type`; `{"publish":{"id":…}}` alone is `400 malformed`. A stored draft also
+   needs its change read and confirmed: `bp doc publish <type> <id>`.
 
 3. **Non-Default workspaces 403 anonymous reads.** Barkpark's tenancy gate runs
    *before* a schema's `public` visibility applies, so even public content in a
