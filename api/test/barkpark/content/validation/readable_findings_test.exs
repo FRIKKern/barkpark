@@ -138,4 +138,84 @@ defmodule Barkpark.Content.Validation.ReadableFindingsTest do
     assert [%{params: %{path: "#/open"}}] =
              ReadableFindings.filter(findings, draft, %{"fields" => fields}, stranger())
   end
+
+  test "an encrypted field is dropped whether it is unset, plain or an array's item" do
+    fields = [
+      %{"name" => "open", "type" => "string"},
+      %{"name" => "sealed", "type" => "string", "encrypted" => true, "readable_by" => [@owner]},
+      %{
+        "name" => "rows",
+        "type" => "arrayOf",
+        "of" => %{
+          "type" => "composite",
+          "fields" => [
+            %{"name" => "side", "type" => "string"},
+            %{"name" => "code", "type" => "string", "encrypted" => true}
+          ]
+        }
+      },
+      %{
+        "name" => "codes",
+        "type" => "arrayOf",
+        "of" => %{"type" => "string", "encrypted" => true}
+      }
+    ]
+
+    findings = Enum.map(~w(/open /sealed /rows/0/side /rows/0/code /codes/0), &at/1)
+
+    for content <- [
+          %{"rows" => [%{}], "codes" => [nil]},
+          %{"sealed" => "a", "rows" => [%{"code" => "b"}], "codes" => ["c"]}
+        ] do
+      # `readable_by` does not open an encrypted field, as in a read.
+      assert shown(fields, content, findings, person(@owner)) == ["/open", "/rows/0/side"]
+      assert length(shown(fields, content, findings, admin())) == 5
+    end
+  end
+
+  test "a cross-field finding is kept only when every field it names may be read" do
+    fields = [
+      %{"name" => "open", "type" => "string"},
+      %{"name" => "also", "type" => "string"},
+      %{"name" => "shut", "type" => "string", "private" => true},
+      %{
+        "name" => "rows",
+        "type" => "arrayOf",
+        "of" => %{
+          "type" => "composite",
+          "fields" => [
+            %{"name" => "side", "type" => "string"},
+            %{"name" => "note", "type" => "string", "private" => true}
+          ]
+        }
+      }
+    ]
+
+    cross = fn path, names ->
+      at(path, %{code: :cross_validation, params: %{fields: names, name: "r", level: "error"}})
+    end
+
+    content = %{"rows" => [%{}, %{}]}
+
+    kept = [
+      cross.("/open", ["open", "also"]),
+      cross.("/_document", []),
+      cross.("/rows/1/side", ["side"]),
+      cross.("/open", ["open", "rows.side"]),
+      cross.("/rows", ["side"])
+    ]
+
+    dropped = [
+      cross.("/open", ["open", "shut"]),
+      cross.("/rows/1/side", ["side", "note"]),
+      cross.("/open", ["open", "rows.note"]),
+      cross.("/rows", ["side", "note"])
+    ]
+
+    draft = %Document{title: "T", content: content, owner_id: @owner}
+    schema = %{"fields" => fields}
+
+    assert ReadableFindings.filter(kept ++ dropped, draft, schema, stranger()) == kept
+    assert ReadableFindings.filter(kept ++ dropped, draft, schema, admin()) == kept ++ dropped
+  end
 end
