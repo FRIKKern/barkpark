@@ -417,14 +417,11 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   # `level` or unknown field another editor set draws the same, and mine
   # was written over it.
   # A store holding an HTML string holds a text, never an empty one
-  # (task-17e71e1567aa0ab3): it is written over only by an edit typed on it,
-  # and never merged, as a top-level one (`HtmlBody.stored_string?/2`).
+  # (task-17e71e1567aa0ab3): written over only by a post typed on that very
+  # string, and never merged, as a top-level one (`top_rich/4`).
   defp rich_text(_base, mine, theirs, {:ok, was})
-       when is_list(mine) and is_binary(theirs) and theirs != "" do
-    if HtmlBody.exact?(was, theirs) and not HtmlBody.same?(mine, was),
-      do: mine,
-      else: theirs
-  end
+       when is_list(mine) and is_binary(theirs) and theirs != "",
+       do: if(was === theirs, do: mine, else: theirs)
 
   # A row post whose draw is not known (`UnderLock`, task-82519fd79663e072):
   # the store is kept unless the post draws the same; A is held.

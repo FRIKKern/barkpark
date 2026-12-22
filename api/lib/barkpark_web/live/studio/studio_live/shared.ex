@@ -586,7 +586,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     # save path coerces its own copy; the buffer must see the same shape or
     # the next render walks a map where it expects a list.
     raw_params = params
-    params = Barkpark.Content.Forms.coerce_params(params, schema)
+    params = Forms.coerce_params(params, schema, doc && Map.get(doc, :content))
 
     # Denormalised image metadata (Gyldendal parity E1.7): a freshly picked
     # asset arrives as {url, assetId, alt, focal…}; the site needs width /
@@ -803,7 +803,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       content: Map.get(doc, :content)
     }
 
-    Forms.coerce_params(Forms.doc_to_form(shim, schema), schema)
+    Forms.coerce_params(Forms.doc_to_form(shim, schema), schema, shim.content)
   rescue
     _ -> :unprojectable
   end

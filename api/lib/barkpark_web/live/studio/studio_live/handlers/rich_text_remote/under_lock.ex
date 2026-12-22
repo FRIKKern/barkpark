@@ -601,10 +601,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
     before = Map.fetch!(over, key)
     posted = FormPath.get(doc, path)
 
-    # A string the post did not edit is no words of A's to hold.
     held? =
       if string_field?(s, key, before) or (is_binary(was) and string_field?(s, key, was)),
-        do: HtmlBody.string_held?(before, was) and not HtmlBody.drawn_string?(posted, was),
+        do: HtmlBody.string_held?(before, was),
         else: HtmlBody.held?(posted, before, was)
 
     if is_binary(posted) and not holds?(acts, name) and held?,
@@ -658,10 +657,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
       # Both stored: a block field another editor set (`level`, an
       # unknown field) is a move too (task-6174d8fa01658a68, #28867
       # review B1), or A's words the store kept over went unheld.
-      not is_binary(before) and PortableTextMerge.same_shape?(was, before) ->
-        {s, acts}
-
-      is_binary(before) and HtmlBody.exact?(was, before) ->
+      # An HTML string is the same only as itself (`ObjectRebase`).
+      if(is_binary(before) and before != "",
+        do: was === before,
+        else: PortableTextMerge.same_shape?(was, before)
+      ) ->
         {s, acts}
 
       holds?(acts, name) ->
@@ -780,8 +780,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
       Enum.any?(acts, &match?({kind, ^name, _, _} when kind in [:held], &1)) or
         Enum.any?(acts, &match?({:still, ^name, _}, &1))
 
-  # A text the store holds as an HTML string: its blocks, never none.
-  defp list(value) when is_binary(value), do: HtmlBody.blocks(value)
   defp list(value) when is_list(value), do: value
   defp list(_value), do: []
 end

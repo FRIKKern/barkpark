@@ -28,6 +28,7 @@ defmodule BarkparkWeb.Studio.HtmlTextUntouchedTest do
 
   alias Barkpark.Content
   alias Barkpark.Content.PortableText
+  alias BarkparkWeb.ObjectRichText
   alias BarkparkWeb.PublishReviewTestHelpers
 
   @moduletag :studio_live
@@ -79,6 +80,12 @@ defmodule BarkparkWeb.Studio.HtmlTextUntouchedTest do
          }
        ]
      }}
+  end
+
+  # Another editor, a script or the API, straight into the store.
+  defp store(c, content) do
+    attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T", "content" => content}
+    {:ok, _} = Content.upsert_document(c.type, attrs, dataset(), source: :api)
   end
 
   for view <- [:desk, :classic], place <- [:top, :object, :row, :row_in_row] do
@@ -133,6 +140,41 @@ defmodule BarkparkWeb.Studio.HtmlTextUntouchedTest do
     end
   end
 
+  for view <- [:desk, :classic] do
+    @view view
+
+    test "#{view}: a space or a line break taken out of the text is saved" do
+      {fields, _note, story, content} = place(:top)
+
+      for html <- ["<p>Hello\nworld</p>", "<p>Hello world</p>"] do
+        c = day(fields, content.("a", html)) |> open(@view)
+        blocks = PortableText.from_html("<p>Helloworld</p>")
+        assert edit(c, story, "<p>Helloworld</p>") == content.("a", blocks)
+      end
+    end
+  end
+
+  # B's string lands inside A's save. Its blocks are the ones A's page shows, or
+  # A's page shows an empty text: A's words are held, not written over it.
+  for view <- [:desk, :classic], place <- [:object, :row, :row_in_row] do
+    @view view
+    @place place
+
+    test "#{view}, #{place}: a table written under a word typed in the text stays, A is held" do
+      for {was, theirs} <- [
+            {PortableText.from_html("<p>Hello</p>"), "<table><tr><td>Hello</td></tr></table>"},
+            {[], ~s(<img src="/x.png" alt="A cat">)}
+          ] do
+        {fields, _note, story, content} = place(@place)
+        c = day(fields, content.("a", was)) |> open(@view)
+        b_save = fn -> Task.await(Task.async(fn -> store(c, content.("a", theirs)) end)) end
+        now = ObjectRichText.inside(c.page, b_save, fn -> edit(c, story, "<p>Hello, A</p>") end)
+        assert now == content.("a", theirs)
+        assert has_element?(c.page, ~s([data-test-id="doc-conflict-banner"]))
+      end
+    end
+  end
+
   # An open page takes what another editor made of the text, and posts it.
   for view <- [:desk, :classic] do
     @view view
@@ -141,16 +183,7 @@ defmodule BarkparkWeb.Studio.HtmlTextUntouchedTest do
       for place <- [:top, :object, :row, :row_in_row] do
         {fields, note, _story, content} = place(place)
         c = day(fields, content.("a", @plain)) |> open(@view)
-        attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T"}
-
-        {:ok, _} =
-          Content.upsert_document(
-            c.type,
-            Map.put(attrs, "content", content.("a", @table)),
-            dataset(),
-            source: :api
-          )
-
+        store(c, content.("a", @table))
         render(c.page)
         assert edit(c, note, "b") == content.("b", @table)
       end

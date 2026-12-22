@@ -98,6 +98,38 @@ defmodule Barkpark.Content.HtmlTextUntouchedSaveTest do
   defp post(%{} = map), do: Map.new(map, fn {k, v} -> {k, post(v)} end)
   defp post(value), do: value
 
+  # What the page posts for a stored string no one edits: at the top a hidden
+  # input holds it, elsewhere a one-line box.
+  defp as_drawn(:top, html), do: String.replace(html, ["\r\n", "\r"], "\n")
+  defp as_drawn(_place, html), do: String.replace(html, ["\r", "\n"], "")
+
+  defp edits(:top) do
+    [
+      {"<p>Hello world</p>", "<p>Helloworld</p>"},
+      {"<p>Hello\nworld</p>", "<p>Helloworld</p>"},
+      {"<p>Hello\r\nworld</p>", "<p>Helloworld</p>"},
+      {"<p>Hello\nworld</p>", "<p>Hello world</p>"},
+      {"<pre>one\ntwo</pre>", "<pre>onetwo</pre>"},
+      {"\n<p>Hello</p>", "<p>Hello</p>"},
+      {"<p>Hello</p>", "\n<p>Hello</p>"}
+    ]
+  end
+
+  defp edits(_place) do
+    [
+      {"<p>Hello world</p>", "<p>Helloworld</p>"},
+      {"<p>Hello\nworld</p>", "<p>Hello world</p>"},
+      {"<pre>one\ntwo</pre>", "<pre>one two</pre>"},
+      {"\n<p>Hello</p>", " <p>Hello</p>"}
+    ]
+  end
+
+  # The form buffer after a post over `was`.
+  defp form(was, posted) do
+    raw = post(posted)
+    raw |> Forms.coerce_params(@schema) |> Forms.with_seen_blocks(raw, was, @schema)
+  end
+
   for place <- @places do
     @place place
 
@@ -112,15 +144,30 @@ defmodule Barkpark.Content.HtmlTextUntouchedSaveTest do
       end
     end
 
-    # A form posts plain line ends; a one-line box posts none.
     test "#{place}: the line ends a browser changes are no edit" do
-      for ends <- ["\n", ""] do
-        doc = doc!(content(@place, "a", @table))
-        posted = String.replace(@table, "\r\n", ends)
-
-        assert save!(doc, content(@place, "b", posted)).content ==
-                 content(@place, "b", @table)
+      for stored <- [@table, "\r\n<p>One\r\nword</p>", "\n<pre>a\rb</pre>\n"] do
+        doc = doc!(content(@place, "a", stored))
+        posted = content(@place, "b", as_drawn(@place, stored))
+        assert save!(doc, posted).content == content(@place, "b", stored)
       end
+    end
+
+    # Each is an edit a person can make in the control the page has there.
+    test "#{place}: one space or line break taken out or put in is an edit" do
+      for {stored, posted} <- edits(@place) do
+        doc = doc!(content(@place, "a", stored))
+        now = save!(doc, content(@place, "a", posted)).content
+        assert now == content(@place, "a", PortableText.from_html(posted)), inspect(posted)
+        form = form(content(@place, "a", stored), content(@place, "a", posted))
+        assert form == now
+      end
+    end
+
+    # Blocks hold no image, so both strings draw the same blocks.
+    test "#{place}: an edit blocks do not show is an edit" do
+      doc = doc!(content(@place, "a", ~s(<p>Hello</p><img src="/x.png">)))
+      now = save!(doc, content(@place, "a", "<p>Hello</p>")).content
+      assert now == content(@place, "a", PortableText.from_html("<p>Hello</p>"))
     end
 
     # The form took blocks for the string at the save before, and drew them.
@@ -158,11 +205,8 @@ defmodule Barkpark.Content.HtmlTextUntouchedSaveTest do
 
     # What the page draws and posts next.
     test "#{place}: the form holds the string after a save" do
-      was = content(@place, "a", @table)
-      raw = @place |> content("b", String.replace(@table, "\r\n", "\n")) |> post()
-
-      form = raw |> Forms.coerce_params(@schema) |> Forms.with_seen_blocks(raw, was, @schema)
-      assert form == content(@place, "b", @table)
+      posted = content(@place, "b", as_drawn(@place, @table))
+      assert form(content(@place, "a", @table), posted) == content(@place, "b", @table)
     end
 
     test "#{place}: an undo of the field beside it writes the string back" do
@@ -183,22 +227,49 @@ defmodule Barkpark.Content.HtmlTextUntouchedSaveTest do
     end
   end
 
-  # Another editor wrote an HTML string while A typed in the row's text.
+  # Another editor wrote an HTML string while A typed in the row's text. Its
+  # blocks can be the ones A saw, without the table or the image.
   test "a string written under an edit of the text is kept, never emptied" do
     was = PortableText.from_html("<p>Hello</p>")
+    same = ["<table><tr><td>Hello</td></tr></table>", ~s(<p>Hello</p><img src="/x.png">)]
 
-    for place <- [:object, :rows, :deep], seen <- [was, :unknown, nil] do
+    for place <- [:object, :rows, :deep],
+        theirs <- [@table, ~s(<img src="/x.png">) | same],
+        seen <- [was, :unknown, nil] do
       doc = doc!(content(place, "a", was))
-      store!(doc.doc_id, content(place, "a", @table))
+      store!(doc.doc_id, content(place, "a", theirs))
       posted = content(place, "a", "<p>Hello, A</p>")
       saved = save!(doc, posted, rich_text_seen: %{path(place) => seen})
-      assert saved.content == content(place, "a", @table)
+      assert saved.content == content(place, "a", theirs)
     end
+  end
+
+  test "a string no one edited is not parsed, by the save or the form" do
+    for place <- @places do
+      long = String.duplicate(@table, 2_000)
+      was = content(place, "a", long)
+      drawn = as_drawn(place, long)
+      raw = place |> content("b", drawn) |> post()
+
+      {parsed, _} = work(fn -> PortableText.from_html(drawn) end)
+      {form, now} = work(fn -> Forms.coerce_params(raw, @schema, was) end)
+      assert now == content(place, "b", long)
+      {edits, keys} = work(fn -> Forms.edited_keys(%{content: was}, "kept", @schema, raw) end)
+      assert length(keys) == 1
+      assert form + edits < parsed / 5, inspect({place, form, edits, parsed})
+    end
+  end
+
+  defp work(fun) do
+    {:reductions, before} = Process.info(self(), :reductions)
+    result = fun.()
+    {:reductions, now} = Process.info(self(), :reductions)
+    {now - before, result}
   end
 
   test "an object in a dialog keeps the string of a text no one edited" do
     stored = %{"_key" => "k", "_type" => "card", "note" => "a", "story" => @table}
-    posted = %{"note" => "b", "story" => String.replace(@table, "\r\n", "\n")}
+    posted = %{"note" => "b", "story" => as_drawn(:object, @table)}
     assert Forms.object_from_form(@inside, posted, stored) == %{stored | "note" => "b"}
   end
 end

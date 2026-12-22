@@ -174,7 +174,14 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
 
     view
     |> element("#editor-form")
-    |> render_change(%{"doc" => %{"title" => "T0"}, "_target" => [name], name => typed})
+    |> render_change(%{
+      "doc" => %{"title" => "T0"},
+      "_target" => [name],
+      # The page names what its editor shows before it posts (bp-rt-remote.js).
+      # Without it a correction is read against the refused words.
+      "_bp_rt_seen" => ["#{name}|#{9_000_000_000_000_000_000}"],
+      name => typed
+    })
   end
 
   # A mark's key is on its definition and on the words, so it goes too.
