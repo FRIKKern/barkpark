@@ -51,8 +51,8 @@ runs:
         key: barkpark-in-ci-1-${{ steps.find.outputs.image }}-${{ steps.find.outputs.sha }}
     - uses: erlef/setup-beam@v1
       with:
-        otp-version: ${{ steps.find.outputs.otp }}
-        elixir-version: ${{ steps.find.outputs.elixir }}
+        # The chosen commit's own file.
+        version-file: ${{ runner.temp }}/barkpark-run/.tool-versions
         version-type: strict
     - id: start
       shell: bash

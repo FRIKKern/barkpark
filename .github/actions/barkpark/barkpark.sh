@@ -20,7 +20,7 @@ find_commit() {
   out started "$(date +%s)"
   out image "${ImageOS:-unknown}"
 
-  local sha="$COMMIT" found tools
+  local sha="$COMMIT" found
   if [ -z "$sha" ]; then
     sha="$(gh api "repos/$REPO/releases?per_page=100" --jq \
       '[.[] | select(.draft | not) | select(.tag_name | startswith("build-"))] | max_by(.created_at) | .tag_name // "" | ltrimstr("build-")')"
@@ -30,9 +30,8 @@ find_commit() {
   sha="$(gh api "repos/$REPO/commits/$sha" --jq .sha)" || die "$REPO has no commit $COMMIT."
   out sha "$sha"
 
-  tools="$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/$REPO/$sha/.tool-versions")"
-  out otp "$(awk '$1 == "erlang" {print $2}' <<<"$tools")"
-  out elixir "$(awk '$1 == "elixir" {sub(/-otp-.*/, "", $2); print $2}' <<<"$tools")"
+  mkdir -p "$RUN"
+  curl -fsSL --retry 3 "https://raw.githubusercontent.com/$REPO/$sha/.tool-versions" -o "$RUN/.tool-versions"
 
   # 404 is the only answer that means "no build".
   found="$(curl -sL --retry 3 -o /dev/null -w '%{http_code}' "https://github.com/$REPO/releases/download/build-$sha/stamp.json")"
