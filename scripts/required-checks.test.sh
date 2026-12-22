@@ -887,7 +887,9 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "shell-harness batch 6 of 6"
         --expect-unrendered "shell-harness selected legs"
         --expect-unrendered "matrix.leg.name"
-        --expect-unrendered "matrix.batch.name")
+        --expect-unrendered "matrix.batch.name"
+        # gh-retry-selftest.yml is paths-filtered; neither frozen head touched its files.
+        --expect-unrendered "selftest")
 # gh-36530: Go gate, Web gate and Compose smoke are required now. None of the
 # three existed when the frozen pair (2026-07-31) was sampled. Boundary gate is
 # required too; architecture.yml was paths-filtered and neither frozen head
