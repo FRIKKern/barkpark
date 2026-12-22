@@ -42,8 +42,6 @@ defmodule Barkpark.Content.Forms do
   # Set on a field of a plugin-owned type: keep the value's stored shape
   # (owner rulings #42/#43 exempt them; `CanonicalShapes`).
   @keep_shape "__keep_stored_shape"
-  # On a rich text named `body` or `blocks` inside an object or a row (`inner/1`).
-  @was_html "__was_html"
 
   @doc """
   Build a form map from a document and its schema. Returns a map keyed
@@ -444,7 +442,7 @@ defmodule Barkpark.Content.Forms do
     end
   end
 
-  defp array_row_field(field, _row), do: inner(Map.get(field, "of") || %{})
+  defp array_row_field(field, _row), do: Map.get(field, "of") || %{}
 
   # The stored row each row of a list is: `{:ok, row}`, or `:error` for none.
   # The save and the form both ask here. A row read against another row takes
@@ -498,17 +496,6 @@ defmodule Barkpark.Content.Forms do
        do: type == was
 
   defp same_type?(_row, _one), do: true
-
-  # A field inside an object or a row. `body` and `blocks` name the legacy
-  # region only at the top of a document (`PortableTextPaths`): in here a rich
-  # text of that name is blocks like any other.
-  defp inner(%{"type" => "richText"} = field) do
-    if Barkpark.Content.RichTextFormat.format(field) == :legacy,
-      do: Map.merge(field, %{"format" => "portableText", @was_html => true}),
-      else: field
-  end
-
-  defp inner(field), do: field
 
   # Only a select the page draws as a checkbox list (`ArrayField`): one whose
   # options read as a list. Without them it is a row list, whose order and
@@ -564,9 +551,7 @@ defmodule Barkpark.Content.Forms do
     coerced = Map.drop(coerced, unset)
 
     restored =
-      subs
-      |> Enum.map(&inner/1)
-      |> Enum.reduce(coerced, fn sub, acc ->
+      Enum.reduce(subs, coerced, fn sub, acc ->
         name = Map.get(sub, "name")
 
         case is_binary(name) && {Map.fetch(acc, name), Map.fetch(stored, name)} do
@@ -621,15 +606,11 @@ defmodule Barkpark.Content.Forms do
   # on every autosave of an untouched field). Any other post is compared as
   # before (#29288 r1 review: a "stored read" compare instead rewrote two
   # blocks of one `_key` on a post that only differed in its quoting).
-  # A nested `body` (`inner/1`) is compared as HTML, as it was before it was read
-  # as blocks: a parse with no stored blocks leaves custom blocks out, so a post
-  # that only took one out read as untouched.
   defp image_post?(%{"type" => "richText"} = field, posted, coerced, stored)
        when is_binary(posted) and is_list(stored) do
     image = form_image(field, stored)
 
-    posted == image or
-      (not is_map_key(field, @was_html) and coerced === coerce_field_value(field, image))
+    posted == image or coerced === coerce_field_value(field, image)
   end
 
   defp image_post?(field, _posted, coerced, stored),
@@ -908,7 +889,7 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp coerce_field_value(%{"type" => "arrayOf"} = field, val) do
-    of = inner(Map.get(field, "of") || %{})
+    of = Map.get(field, "of") || %{}
 
     case indexed_map_to_list(val) do
       # The checkbox list of an array of select values posts a leading ""
@@ -935,7 +916,7 @@ defmodule Barkpark.Content.Forms do
       name = Map.get(sub, "name")
 
       case is_binary(name) and Map.fetch(acc, name) do
-        {:ok, v} -> Map.put(acc, name, coerce_field_value(inner(sub), v))
+        {:ok, v} -> Map.put(acc, name, coerce_field_value(sub, v))
         _ -> acc
       end
     end)
@@ -1180,26 +1161,29 @@ defmodule Barkpark.Content.Forms do
   @spec with_seen_blocks(map(), map(), map(), map() | nil) :: map()
   def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema)
       when is_map(coerced) and is_map(raw) and is_map(seen) do
-    fields = CanonicalShapes.for_type(schema, nil).fields || []
+    Enum.reduce(CanonicalShapes.for_type(schema, nil).fields || [], coerced, fn
+      %{"name" => name} = field, acc when is_map_key(acc, name) and is_map_key(raw, name) ->
+        read = seen_blocks(field, acc[name], raw[name], seen[name])
+        html? = is_binary(acc[name]) and is_list(read)
+        Map.put(acc, name, if(html?, do: PortableText.to_html(read), else: read))
 
-    seen_subs(fields, coerced, raw, seen, fn
-      html, blocks when is_binary(html) and is_list(blocks) -> PortableText.to_html(blocks)
-      _value, read -> read
+      _field, acc ->
+        acc
     end)
   end
 
   def with_seen_blocks(coerced, _raw, _seen, _schema), do: coerced
 
-  defp seen_subs(fields, coerced, raw, seen, shape) do
-    Enum.reduce(fields, coerced, fn
-      %{"name" => name} = sub, acc when is_map_key(acc, name) and is_map_key(raw, name) ->
-        read = seen_blocks(sub, acc[name], raw[name], seen[name])
-        Map.put(acc, name, shape.(acc[name], read))
-
-      _sub, acc ->
-        acc
-    end)
+  # A rich text named `body` or `blocks` with no declared format is not read
+  # so inside an object or a row: the form takes the HTML posted, as the save
+  # coerces it.
+  defp seen_inside(%{"type" => "richText"} = field, coerced, raw, seen) do
+    if Barkpark.Content.RichTextFormat.format(field) == :legacy,
+      do: coerced,
+      else: seen_blocks(field, coerced, raw, seen)
   end
+
+  defp seen_inside(field, coerced, raw, seen), do: seen_blocks(field, coerced, raw, seen)
 
   defp seen_blocks(%{"type" => "richText"} = field, coerced, html, seen) when is_binary(html) do
     if portable_text_field?(field, seen),
@@ -1208,15 +1192,22 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp seen_blocks(%{"type" => "composite", "fields" => subs}, %{} = coerced, %{} = raw, seen)
-       when is_list(subs) and is_map(seen),
-       do: seen_subs(Enum.map(subs, &inner/1), coerced, raw, seen, fn _value, read -> read end)
+       when is_list(subs) and is_map(seen) do
+    Enum.reduce(subs, coerced, fn
+      %{"name" => name} = sub, acc when is_map_key(acc, name) and is_map_key(raw, name) ->
+        Map.put(acc, name, seen_inside(sub, acc[name], raw[name], seen[name]))
+
+      _sub, acc ->
+        acc
+    end)
+  end
 
   defp seen_blocks(%{"type" => "arrayOf"} = field, coerced, raw, seen)
        when is_list(coerced) and is_list(seen) do
     [coerced, posted_rows(raw, coerced), stored_rows(field, coerced, seen)]
     |> Enum.zip()
     |> Enum.map(fn
-      {row, posted, {:ok, was}} -> seen_blocks(array_row_field(field, row), row, posted, was)
+      {row, posted, {:ok, was}} -> seen_inside(array_row_field(field, row), row, posted, was)
       {row, _posted, :error} -> row
     end)
   end

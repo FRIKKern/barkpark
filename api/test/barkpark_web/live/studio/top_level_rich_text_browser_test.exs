@@ -460,6 +460,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
     receive do
       {^browser, {:data, data}} ->
         output = output <> data
+
         if output =~ words, do: output, else: said(browser, words, output)
 
       {^browser, {:exit_status, status}} ->
