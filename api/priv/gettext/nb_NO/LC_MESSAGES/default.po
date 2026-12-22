@@ -17132,13 +17132,23 @@ msgstr "Det du skriver her, blir ikke lenger lagret. Kopier det du nettopp skrev
 
 #: lib/barkpark_web/live/studio/studio_live/others_saved.ex
 #, elixir-autogen, elixir-format
-msgid "Someone else has saved this document since you opened it."
-msgstr "Noen andre har lagret dette dokumentet siden du åpnet det."
+msgid "Someone else has saved this document. Copy your text, then reload before you write on."
+msgstr "Noen andre har lagret dette dokumentet. Kopier teksten din, og last inn på nytt før du skriver videre."
+
+#: lib/barkpark_web/live/studio/studio_live/others_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Some of what you wrote here is not saved, and is gone when you reload. Copy your text first."
+msgstr "Noe av det du har skrevet her, er ikke lagret, og blir borte når du laster inn på nytt. Kopier teksten din først."
 
 #: lib/barkpark_web/live/studio/studio_live/others_saved.ex
 #, elixir-autogen, elixir-format
 msgid "Copy my text"
 msgstr "Kopier teksten min"
+
+#: lib/barkpark_web/live/studio/studio_live/others_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Reload anyway"
+msgstr "Last inn likevel"
 
 #: lib/barkpark_web/live/studio/studio_live/others_saved.ex
 #, elixir-autogen, elixir-format

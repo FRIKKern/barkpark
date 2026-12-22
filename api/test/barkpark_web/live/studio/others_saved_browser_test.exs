@@ -1,10 +1,11 @@
 defmodule BarkparkWeb.Studio.OthersSavedBrowserTest do
   @moduledoc """
   The line that says that somebody else has saved the open document, in Chrome:
-  a person writes in a field, another saves, and the line comes without taking
-  the focus or moving the form. It can be reached by keyboard, the text can be
-  copied, the browser may refuse, and after OK it stays away. In the desk and the
-  classic view, on a wide page and a phone, light and dark. The steps are in
+  it waits until a box is in use, and comes without taking the focus or moving the
+  form. It can be reached by keyboard, the text can be copied, the browser may
+  refuse. The cross takes it away for five minutes, and Reload opens the page
+  anew, with the words written just before it. In the desk and the classic view,
+  on a wide page and a phone, light and dark. The steps are in
   `test/support/others_saved_browser.mjs`.
   """
   use BarkparkWeb.ConnCase, async: false
@@ -23,7 +24,7 @@ defmodule BarkparkWeb.Studio.OthersSavedBrowserTest do
   @moduletag timeout: 180_000, ownership_timeout: 180_000
 
   @tag :studio_browser
-  test "it comes quietly, the text can be copied, and OK takes it away" do
+  test "it comes when a box is in use, goes with the cross, and Reload opens the page anew" do
     n = System.unique_integer([:positive])
     type = "others_saved_#{n}"
 
@@ -154,6 +155,15 @@ defmodule BarkparkWeb.Studio.OthersSavedBrowserTest do
 
     {:ok, _} = Content.upsert_document(type, attrs, @dataset, caller_context: other)
     "ok"
+  end
+
+  # The Studio pages that hold the document.
+  defp reply(%{"ask" => "pages", "id" => id}, _type, _other) do
+    for %{pid: pid} <- Phoenix.LiveView.Debug.list_liveviews(),
+        {:ok, %{assigns: %{editor_doc: %{doc_id: doc_id}} = assigns}} <-
+          [Phoenix.LiveView.Debug.socket(pid)],
+        String.ends_with?(doc_id, id),
+        do: %{page: inspect(pid), rejoined: assigns[:editor_rejoined?] == true}
   end
 
   # The page is about to be left.

@@ -483,7 +483,7 @@ defmodule BarkparkWeb.LiveScope do
     jump-to-user show-profile preview-profile close-profile
     toggle-content-preview toggle-diff toggle-category
     editor-set-mode search
-    desk-leave-stay desk-leave-go studio-leave
+    desk-leave-stay desk-leave-go studio-leave others-saved-reload
     desk-presence-field
   )
 
@@ -497,6 +497,7 @@ defmodule BarkparkWeb.LiveScope do
   # again, these gates included (`StudioLive.leave_go/1`, #28937 review S1).
   # `studio-leave` is a link bp-studio-leave.js held back: it asks, or
   # moves the page to a path on this site (`LeaveAsk.link/2`).
+  # `others-saved-reload` opens the page's own address again (`OthersSaved`).
 
   defp maybe_attach_readonly_gate(socket, :share_read),
     do: attach_readonly_gate(socket, "This workspace is shared read-only")

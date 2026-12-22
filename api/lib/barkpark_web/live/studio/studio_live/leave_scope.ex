@@ -40,7 +40,7 @@ defmodule BarkparkWeb.Studio.StudioLive.LeaveScope do
   @leave_events ~w(desk-leave desk-leave-stay desk-leave-go studio-leave)
 
   # `:none` presses that rebuild the panes, the open document with them.
-  @held_reads ~w(reload-remote-doc desk-list-more select-sort)
+  @held_reads ~w(reload-remote-doc others-saved-reload desk-list-more select-sort)
 
   # `:none` presses that go to another page about the open document: the
   # page they build names the socket's project, so under the question they

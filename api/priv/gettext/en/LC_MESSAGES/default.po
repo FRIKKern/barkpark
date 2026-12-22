@@ -17100,12 +17100,22 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/others_saved.ex
 #, elixir-autogen, elixir-format
-msgid "Someone else has saved this document since you opened it."
+msgid "Someone else has saved this document. Copy your text, then reload before you write on."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/others_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Some of what you wrote here is not saved, and is gone when you reload. Copy your text first."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/others_saved.ex
 #, elixir-autogen, elixir-format
 msgid "Copy my text"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/others_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Reload anyway"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/others_saved.ex

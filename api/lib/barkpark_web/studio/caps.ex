@@ -186,7 +186,7 @@ defmodule BarkparkWeb.Studio.Caps do
     jump-to-user show-profile preview-profile close-profile
     toggle-content-preview toggle-diff toggle-category editor-set-mode
     width-bucket
-    search reload-remote-doc
+    search reload-remote-doc others-saved-reload
     select-view view-more
     desk-search desk-search-clear desk-list-more select-sort
     warm desk-focus desk-search-more desk-search-open desk-inspect desk-edit-retry desk-leave

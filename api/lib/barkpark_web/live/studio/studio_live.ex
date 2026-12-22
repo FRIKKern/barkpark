@@ -613,6 +613,10 @@ defmodule BarkparkWeb.Studio.StudioLive do
     do: params |> Fields.save(socket) |> Scope.settle_group()
 
   def handle_event("reload-remote-doc", _params, socket), do: Fields.reload_remote_doc(socket)
+
+  def handle_event("others-saved-reload", params, socket),
+    do: {:noreply, BarkparkWeb.Studio.StudioLive.OthersSaved.reload(params, socket)}
+
   # The presses that write the open document without posting its form name
   # the document they were pressed in (`PostIdentity.pressed/3`): this one,
   # `array_op`, and the old pickers' select, clear and upload.

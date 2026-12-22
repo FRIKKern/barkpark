@@ -1,6 +1,6 @@
 // Drives Chrome for others_saved_browser_test.exs. A person writes in a field
-// and another saves the document: what does the page say, does it leave the
-// writing alone, and can the text be copied?
+// and another saves the document: when does the page say so, does it leave the
+// writing alone, can the text be copied, and does Reload open the page anew?
 import { isDeepStrictEqual } from 'node:util';
 import { createInterface } from 'node:readline';
 import { resolvePlaywright } from '../../../scripts/studio-desk-measure.mjs';
@@ -17,9 +17,11 @@ const { pw } = resolvePlaywright();
 const browser = await pw.chromium.launch();
 
 const LINE = '[data-others-saved]';
-const SAID = `${LINE}.is-on:not([hidden])`;
+const DRAWN = `${LINE}.is-on`;
+const SAID = `${DRAWN}[data-shown="on"]`;
 const COPY = '[data-others-saved-copy]';
-const OK = '[data-others-saved-ok]';
+const RELOAD = '[data-others-saved-reload]';
+const CLOSE = '[data-others-saved-close]';
 const NOTE = '#editor-form [name="doc[note]"]';
 const LAST = '#editor-form [name="doc[last]"]';
 const SIZES = { wide: { width: 1400, height: 900 }, phone: { width: 390, height: 844 } };
@@ -58,15 +60,23 @@ async function round({ view, size, id, path }) {
     await page.waitForFunction(([field, value]) => document.querySelector(field).value === value, [LAST, last]);
   };
 
+  // No box in use, nothing unsaved: the line waits.
+  await others('while nobody writes');
+  await page.locator(DRAWN).waitFor({ state: 'attached' });
+  check('it waits while no box is in use', (await page.locator(SAID).count()) === 0);
+
   await note.click();
+  await page.locator(SAID).waitFor();
+  check('it is there when a box is taken in use, and leaves the focus', (await writing())[0]);
   await page.keyboard.press('Home');
   await page.keyboard.type('My ');
   const before = await writing();
   await others('from the other');
-  await page.locator(SAID).waitFor();
   check('the focus, the caret and the form stay', same(await writing(), before));
-  check('it says who saved', (await page.locator(`${LINE} [role=status]`).first().innerText()) ===
-    'Someone else has saved this document since you opened it.');
+  const words = 'Someone else has saved this document. Copy your text, then reload before you write on.';
+  check('it says what has happened and what to do',
+    same(await page.locator('[data-others-saved-words]').innerText(), words));
+  check('it is read aloud', same(await page.locator('[data-others-saved-said][role=status]').textContent(), words));
 
   // In view, all of it, and nothing over it: both themes.
   for (const theme of ['light', 'dark']) {
@@ -104,8 +114,33 @@ async function round({ view, size, id, path }) {
   await page.waitForFunction((el) => /did not let/.test(document.querySelector(el).textContent), '[data-others-saved-copied]')
     .catch(() => check('it says that the browser refused', false));
 
-  // By keyboard: on from the last field, OK, and back where one came from.
-  await page.locator(LAST).focus();
+  const away = async (what) => check(what, (await page.locator(SAID).count()) === 0);
+  // Later, by the page's own clock.
+  const later = (minutes) => page.evaluate((m) => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + m * 60_000;
+  }, minutes);
+
+  // The cross, with the mouse: the writing is left alone.
+  const kept = await writing();
+  await page.locator(CLOSE).click();
+  await away('the cross takes it away');
+  check('and leaves the writing alone', same(await writing(), kept));
+  await others('at once');
+  await page.waitForTimeout(300);
+  await away('it stays away when the other saves again');
+  await later(6);
+  await others('six minutes later');
+  await page.locator(SAID).waitFor().catch(() => check('it is back after five minutes', false));
+
+  await page.locator(CLOSE).click();
+  await page.locator(LAST).click();
+  await away('another box in use does not bring it back');
+  await page.keyboard.type('!');
+  await page.locator(SAID).waitFor().catch(() => check('writing in another box does', false));
+  await page.waitForTimeout(600);
+
+  // By keyboard: on from the last field, the cross, and back where one came from.
   let presses = 0;
   let where;
   for (; presses < 25; presses += 1) {
@@ -115,14 +150,38 @@ async function round({ view, size, id, path }) {
   }
   check('it can be reached by keyboard', presses < 25);
   await page.keyboard.press('Tab');
-  check('and so can OK', await page.evaluate((ok) => document.activeElement.matches(ok), OK));
+  check('and so can Reload', await page.evaluate((sel) => document.activeElement.matches(sel), RELOAD));
+  await page.keyboard.press('Tab');
+  check('and the cross', await page.evaluate((sel) => document.activeElement.matches(sel), CLOSE));
   await page.keyboard.press('Enter');
-  check('OK takes it away', (await page.locator(SAID).count()) === 0);
+  await away('Enter on the cross takes it away');
   check('the focus is back where it came from', await where.evaluate((el) => document.activeElement === el));
+  await note.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' again');
+  await page.waitForTimeout(600);
+  await away('a second cross holds, also in another box');
 
-  await others('from the other again');
-  await page.waitForTimeout(300);
-  check('it stays away when the other saves again', (await page.locator(SAID).count()) === 0);
+  // Reload, pressed with words that are not sent yet: they are saved first.
+  await later(6);
+  await others('much later');
+  await page.locator(SAID).waitFor();
+  await note.click();
+  await page.keyboard.press('End');
+  const [was] = await ask({ ask: 'pages', id });
+  await page.keyboard.type(' and last words');
+  await page.locator(RELOAD).click();
+  let pages = [];
+  for (let i = 0; i < 60 && !(pages.length === 1 && pages[0].page !== was.page); i += 1) {
+    await page.waitForTimeout(100);
+    pages = await ask({ ask: 'pages', id });
+  }
+  check('Reload opens the page anew, not as one that lost its line',
+    (pages.length === 1 && pages[0].page !== was.page && pages[0].rejoined === false) || pages);
+  await page.locator(NOTE).waitFor();
+  const last = await page.locator(NOTE).inputValue();
+  check('the words written just before are there', last.endsWith(' again and last words') || last);
+  check('and nothing is said', (await page.locator(DRAWN).count()) === 0);
 
   await ask({ ask: 'quiet' });
   await context.close();
