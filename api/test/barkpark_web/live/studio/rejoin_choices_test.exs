@@ -123,7 +123,7 @@ defmodule BarkparkWeb.Studio.RejoinChoicesTest do
       # And at the field.
       assert has_element?(
                view,
-               ".error",
+               ".field-errors",
                "Not saved: while the connection was down you chose “Kind b”"
              )
 
