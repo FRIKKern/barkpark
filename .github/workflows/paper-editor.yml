@@ -622,9 +622,13 @@ jobs:
         timeout-minutes: 8
         run: |
           set -euo pipefail
-          npm install --global playwright@1.59.1
-          npx playwright install --with-deps chromium webkit firefox
-          PLAYWRIGHT_DIR="$(npm root -g)/playwright" node --test hosts/redo.mjs
+          # Playwright's own image holds the three browsers; it has none for this runner's Ubuntu.
+          docker run --rm --ipc=host --user "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" \
+            mcr.microsoft.com/playwright:v1.59.1-noble bash -euc '
+              export HOME=/tmp/home && mkdir -p "$HOME"
+              npm install --prefix "$HOME" playwright@1.59.1
+              PLAYWRIGHT_DIR="$HOME/node_modules/playwright" node --test hosts/redo.mjs
+            '
 
       # The hosts harness checks its exact browser version. Keep this separate
       # from the stable channel used by the rendered sweeps above.
