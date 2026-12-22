@@ -288,13 +288,16 @@ defmodule Barkpark.Content.PortableTextShapeTest do
     assert save!(doc, Map.put(form, "title", "After")).content["excerpt"] == stored
   end
 
-  test "stored HTML is read as is and converts to blocks on the next save" do
+  test "stored HTML is read as is, stays until it is edited, and is then blocks" do
     doc = doc!("pt-html", %{"excerpt" => "<p>Old HTML</p>"})
     form = Forms.doc_to_form(doc, @schema)
     assert form["excerpt"] == "<p>Old HTML</p>"
 
-    assert [%{"children" => [%{"text" => "Old HTML"}]}] =
-             save!(doc, Map.put(form, "title", "After")).content["excerpt"]
+    saved = save!(doc, Map.put(form, "title", "After"))
+    assert saved.content["excerpt"] == "<p>Old HTML</p>"
+
+    assert [%{"children" => [%{"text" => "New"}]}] =
+             save!(saved, Map.put(form, "excerpt", "<p>New</p>")).content["excerpt"]
   end
 
   test "the census counts HTML values; the dry run writes nothing" do

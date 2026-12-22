@@ -188,12 +188,17 @@ defmodule Barkpark.Content.CanonicalShapeWritesFlagTest do
       assert_raise ArgumentError, fn -> HtmlRichText.run(apply: true) end
     end
 
-    test "flag on: stored HTML is rewritten as Portable Text blocks",
+    test "flag on: stored HTML stays on a resave, and an edit of it is Portable Text blocks",
          %{rich_schema: schema, rich_doc: doc} do
       flag(true)
       form = doc |> Forms.doc_to_form(schema) |> Map.put("title", "After")
       {:ok, saved, _} = Forms.upsert_draft(doc, "flagrich", schema, form, @ds)
-      assert saved.content["excerpt"] == PortableText.from_html("<p>Old</p>")
+      assert saved.content["excerpt"] == "<p>Old</p>"
+
+      {:ok, edited, _} =
+        Forms.upsert_draft(saved, "flagrich", schema, Map.put(form, "excerpt", "<p>New</p>"), @ds)
+
+      assert edited.content["excerpt"] == PortableText.from_html("<p>New</p>")
     end
   end
 end

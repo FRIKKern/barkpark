@@ -20,6 +20,7 @@ defmodule Barkpark.Content.Forms do
   """
 
   alias Barkpark.Content
+  alias Barkpark.Content.Forms.HtmlBody
   alias Barkpark.Content.Forms.ObjectRebase
   alias Barkpark.Content.Forms.Unset
   alias Barkpark.Content.PortableText.ParseMemo
@@ -337,8 +338,12 @@ defmodule Barkpark.Content.Forms do
           same_ticks?(posted, List.wrap(stored)) ->
         stored
 
-      # Plain rich text stored as HTML becomes Portable Text blocks on its
-      # next save, touched or not (owner ruling #44).
+      # A rich text stored as an HTML string stays that string until someone
+      # edits it: blocks do not hold a table or an image (task-17e71e1567aa0ab3).
+      drawn_string?(field, posted, stored) ->
+        stored
+
+      # An edited one becomes Portable Text blocks (owner ruling #44).
       plain_rich_text?(field) and is_binary(stored) and is_list(coerced) ->
         coerced
 
@@ -406,6 +411,9 @@ defmodule Barkpark.Content.Forms do
         coerced
     end
   end
+
+  defp drawn_string?(field, posted, stored),
+    do: field["type"] == "richText" and HtmlBody.drawn_string?(posted, stored)
 
   # A reference picker fills a keyed placeholder by posting only the target id.
   defp restore_positional_row(
@@ -1194,10 +1202,14 @@ defmodule Barkpark.Content.Forms do
     end)
   end
 
+  # A string the post did not edit stays that string in the form too: drawn
+  # from blocks, the next post was an edit of it (task-17e71e1567aa0ab3).
   defp seen_blocks(%{"type" => "richText"} = field, coerced, html, seen) when is_binary(html) do
-    if portable_text_field?(field, seen),
-      do: PortableText.from_html(html, seen, field: field),
-      else: coerced
+    cond do
+      drawn_string?(field, html, seen) -> seen
+      portable_text_field?(field, seen) -> PortableText.from_html(html, seen, field: field)
+      true -> coerced
+    end
   end
 
   defp seen_blocks(%{"type" => "composite", "fields" => subs}, %{} = coerced, %{} = raw, seen)
@@ -1338,6 +1350,7 @@ defmodule Barkpark.Content.Forms do
       |> take_off(off)
       |> Map.merge(whole)
 
+    schema = with_read_texts(schema, snapshot, whole)
     blocks = Map.get(base_content, "blocks")
     base_content = whole_body(base_content, whole, blocks)
 
@@ -1352,6 +1365,27 @@ defmodule Barkpark.Content.Forms do
         classic_save_preserving_ambiguous_body(base_content, params, schema)
     end
   end
+
+  # `edits/3` has read each rich text of a field the snapshot holds, and one
+  # written whole is as given: a string left in them is a stored one, and
+  # `build_content/2` keeps it (task-17e71e1567aa0ab3).
+  defp with_read_texts(%{fields: fields} = schema, snapshot, whole) when is_list(fields) do
+    read = fn field ->
+      if snapshot[field["name"]] != nil or is_map_key(whole, field["name"]),
+        do: keep_texts(field),
+        else: field
+    end
+
+    %{schema | fields: Enum.map(fields, read)}
+  end
+
+  defp with_read_texts(schema, _snapshot, _whole), do: schema
+
+  defp keep_texts(%{"type" => "richText"} = field), do: Map.put(field, @keep_shape, true)
+  defp keep_texts(%{"fields" => _} = f), do: Map.update!(f, "fields", &keep_texts/1)
+  defp keep_texts(%{"of" => _} = field), do: Map.update!(field, "of", &keep_texts/1)
+  defp keep_texts(list) when is_list(list), do: Enum.map(list, &keep_texts/1)
+  defp keep_texts(field), do: field
 
   # A `body` written whole (Review changes' Revert, an undo) replaces the
   # stored one. The save reads a body's blocks from the store and drops a

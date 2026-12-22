@@ -36,7 +36,7 @@ defmodule Barkpark.Content.Forms.HtmlBody do
   write takes a string for one as it is, and an import or an old row leaves
   one (task-49a96a7780dad558). Read as `field?/2`'s are, under the lock: a
   post typed on that string is written, as blocks (owner ruling #44 turns a
-  stored string into blocks at the next save); one typed on another value
+  stored string into blocks when it is edited); one typed on another value
   leaves the string as stored, never merged or converted, and A is held.
   "Typed on that string" is the exact string (`string_held?/2`), never the
   drawing: `PortableText.from_html/1` drops markup the editor does not draw.
@@ -52,6 +52,21 @@ defmodule Barkpark.Content.Forms.HtmlBody do
   held before the write (`before`), compared exactly (#29116 r1).
   """
   def string_held?(before, was), do: was !== before
+
+  @doc """
+  Whether `posted` is what a page posts for the HTML string `stored` when no
+  one edits it: the string, with the line ends a browser changes in a form
+  (a CRLF, a first one in a text area, any in a one-line box).
+  """
+  def drawn_string?(posted, stored) when is_binary(posted) and is_binary(stored),
+    do:
+      posted == stored or line_ends(posted) == line_ends(stored) or
+        posted == String.replace(stored, ["\r", "\n"], "")
+
+  def drawn_string?(_posted, _stored), do: false
+
+  defp line_ends(html),
+    do: html |> String.replace(["\r\n", "\r"], "\n") |> String.replace_prefix("\n", "")
 
   @doc """
   Whether two values of the field draw the same: equal strings first, then
