@@ -29,7 +29,7 @@
 #   elixir-test-lanes.sh --files LIST --lanes N --out DIR -- mix test
 #   elixir-test-lanes.sh --plan  --files LIST --lanes N     print <part>\t<file>
 #
-# N = 1, or fewer than LANES_MIN_FILES files: one BEAM runs every file with the
+# N = 1, or fewer than LANES_MIN_FILES files to share out: one BEAM runs every file with the
 # command as given. Lanes need Linux and passwordless sudo.
 # DIR must not be under /tmp: each lane covers /tmp with its own.
 set -euo pipefail
@@ -72,6 +72,7 @@ case "$lanes" in '' | 0 | *[!0-9]*) die "--lanes '$lanes' is not a positive inte
 work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/test-lanes.XXXXXX")"
 LC_ALL=C sort -u "$list" | sed '/^$/d' >"$work/all"
 total="$(wc -l <"$work/all" | tr -d ' ')"
+[ "$total" -gt 0 ] || die "the file list '$list' holds no paths" # a bare \`mix test\` runs the WHOLE suite
 [ "$total" -ge "$MIN_FILES" ] || lanes=1
 
 : >"$work/clock"
@@ -81,7 +82,8 @@ if [ "$lanes" -gt 1 ]; then
     if grep -qE "$CLOCK_RE" "$f"; then echo "$f" >>"$work/clock"; fi
   done <"$work/all"
   LC_ALL=C comm -23 "$work/all" "$work/clock" >"$work/rest"
-  [ -s "$work/rest" ] || { lanes=1; : >"$work/clock"; }
+  # Too few files to share out once the clock files are gone: one BEAM for all.
+  [ "$(wc -l <"$work/rest")" -ge "$MIN_FILES" ] || { lanes=1; : >"$work/clock"; }
 fi
 if [ "$lanes" -eq 1 ]; then
   cp "$work/all" "$work/lane1"
@@ -128,9 +130,14 @@ cases=$((2 * $(nproc) / lanes))
 # shellcheck disable=SC2329 # called by the traps below
 stop_lanes() {
   local p
-  for p in "$work"/l*/pid; do [ -s "$p" ] && kill -TERM "$(cat "$p")" 2>/dev/null; done
+  # A part that is already gone, or has no pid yet, must not stop the loop.
+  for p in "$work"/l*/pid; do
+    if [ -s "$p" ]; then kill -TERM "$(cat "$p")" 2>/dev/null || true; fi
+  done
+  if [ -n "$clock_pid" ]; then kill -TERM "$clock_pid" 2>/dev/null || true; fi
   exit "$1"
 }
+clock_pid=""
 trap 'stop_lanes 143' TERM
 trap 'stop_lanes 130' INT
 
@@ -141,7 +148,8 @@ start_lane() { # start_lane K CMD... — in the background; its output is lane K
   chmod 1777 "$lane/tmp"
   (
     umask 077
-    export PGPORT="$port"
+    export PGPORT="$port" TMPDIR=/tmp # the lane's own /tmp, whatever the caller had
+    unset TEMP TMP
     export DATABASE_URL="ecto://postgres:postgres@localhost:$port/${PGDATABASE:-barkpark_test}"
     if [ -n "$timings" ]; then export BARKPARK_TEST_TIMINGS="$work/timings.$k"; fi
     export -p >"$lane/env.sh"
@@ -164,6 +172,7 @@ k=0 summary=""
 for p in $pids; do
   k=$((k + 1)) rc=0
   wait "$p" || rc=$?
+  rm -f "$work/l$k/pid" # the number may belong to another process from here on
   if [ "$k" -gt 1 ]; then
     printf '\n===== lane %s output =====\n' "$k"
     cat "$work/l$k/log"
@@ -177,7 +186,10 @@ if [ -s "$work/clock" ]; then
   printf '\n===== clock files (%s), nothing beside them =====\n' "${#files[@]}"
   rc=0
   if [ -n "$timings" ]; then export BARKPARK_TEST_TIMINGS="$work/timings.clock"; fi
-  bash "$dog" --out "$out/clock" -- "$@" "${files[@]}" || rc=$?
+  bash "$dog" --out "$out/clock" -- "$@" "${files[@]}" & # so the traps can stop it
+  clock_pid=$!
+  wait "$clock_pid" || rc=$?
+  clock_pid=""
   summary="$summary clock=$rc"
   if [ "$rc" -ne 0 ] && [ "$red" -eq 0 ]; then red="$rc"; fi
 fi
@@ -186,6 +198,8 @@ if [ -n "$timings" ]; then
   mkdir -p "$(dirname -- "$timings")"
   cat "$work"/timings.* >"$timings" 2>/dev/null || true
 fi
+low="$(cat "$out"/*/mem_low 2>/dev/null | sort -n | sed -n 1p)" || true # no sample is not a red
+echo "lowest free memory in this job's test step: ${low:-?} MB"
 echo "exit codes:$summary"
 if [ "$red" -ne 0 ]; then echo "::error::the Test cell is red (exit codes:$summary). The failures are printed above, per lane."; fi
 exit "$red"

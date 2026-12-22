@@ -3,8 +3,8 @@
 # files in several BEAMs. A defect there is a smaller suite, a red that prints
 # green, or two lanes that disturb each other. `mix test` is a stub here.
 #
-# Cases 1-4 run anywhere. Case 5 mounts real lanes: Linux with passwordless
-# sudo, and it must run in CI.
+# Case 5 mounts real lanes, so it runs on GitHub's own runners only, and there
+# it must run. The other cases run anywhere; 6 and 7 stand in for sudo.
 set -uo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -73,12 +73,16 @@ refuses() { # refuses NAME ARGS...
 : >"$TMP/empty"
 { cat "$TMP/list"; echo test/gone_test.exs; } >"$TMP/gone"
 refuses "an empty list" --plan --files "$TMP/empty" --lanes 2
+printf '\n\n\n' >"$TMP/blank"
+refuses "a list of only blank lines" --files "$TMP/blank" --lanes 2 --out "$TMP/o" -- echo RAN
 refuses "a file that is not there" --plan --files "$TMP/gone" --lanes 2
 refuses "--lanes 0" --plan --files "$TMP/list" --lanes 0
 refuses "no command" --files "$TMP/list" --lanes 2 --out "$TMP/o"
 
 section "5. real lanes"
-if [ "$(uname -s)" = Linux ] && sudo -n true 2>/dev/null; then
+if [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then echo "  skip — case 5 (GitHub's own runners only)"
+elif ! sudo -n true 2>/dev/null; then bad "case 5 needs passwordless sudo, and a GitHub runner has it"
+else
   lanes() { # lanes RED -> rc; output in $TMP/out
     local rc=0
     rm -rf "$TMP/seen" "$TMP/timings"; mkdir -p "$TMP/seen"
@@ -106,7 +110,87 @@ if [ "$(uname -s)" = Linux ] && sudo -n true 2>/dev/null; then
     else bad "a red $who: rc=$rc $(tail -5 "$TMP/out")"; fi
   done
   rm -f planted-* /tmp/lanes-probe-*
-elif [ -n "${CI:-}" ]; then bad "case 5 needs Linux with passwordless sudo, and CI must run it"
-else echo "  skip — case 5 (needs Linux with passwordless sudo)"; fi
+fi
+[ -z "${LANES_TEST_NESTED:-}" ] || harness_finish "elixir-test-lanes.test.sh (nested)"
+[ -z "${LANES_TEST_NESTED:-}" ] || exit 0
+
+section "6. where case 5 runs"
+nested() { # nested RUNNER_ENVIRONMENT -> rc; output in $TMP/nested. sudo refuses.
+  local rc=0
+  (
+    # shellcheck disable=SC2329 # called by the nested run
+    sudo() { return 1; }
+    export -f sudo
+    CI=true LANES_TEST_NESTED=1 RUNNER_ENVIRONMENT="$1" bash "$HERE/elixir-test-lanes.test.sh"
+  ) >"$TMP/nested" 2>&1 || rc=$?
+  return "$rc"
+}
+if nested self-hosted && grep -q "skip — case 5" "$TMP/nested"; then ok "a self-hosted runner skips it"; else bad "self-hosted: $(grep -E 'FAIL|skip' "$TMP/nested")"; fi
+if nested github-hosted; then bad "a GitHub runner without sudo came out green"; else ok "a GitHub runner cannot skip it"; fi
+
+section "7. a cancelled job stops every part"
+# sudo stands in for the namespace: it drops the mounts, keeps env and pid file.
+sudo() {
+  while [ "$1" != --enter ]; do shift; done
+  local lane="$2"
+  shift 6
+  # shellcheck disable=SC2016 # expanded by the inner bash
+  env -i "$BASH" -c '. "$1/env.sh"; echo $$ >"$1/pid"; echo "$TMPDIR ${TEMP:-}${TMP:-}" >"$SEEN/tmpdir-${1##*/}"; shift; exec "$@"' lane "$lane" "$@"
+}
+nproc() { echo 4; }
+export -f sudo nproc
+cat >"$TMP/nap.sh" <<'EOF'
+me="${BARKPARK_TEST_TIMINGS##*.}"
+echo $$ >"$SEEN/up-$me"
+case " $LONG " in *" $me "*) sleep 60 ;; *) sleep "${NAP:-0}" ;; esac
+EOF
+seen7="$TMP/seen7"
+begin() { # begin LONG — the parts named in LONG hang; sets $job
+  rm -rf "$seen7" "$TMP/rt7"; mkdir -p "$seen7" "$TMP/rt7"
+  SEEN="$seen7" LONG="$1" RUNNER_TEMP="$TMP/rt7" TMPDIR="$TMP" TEMP="$TMP" WATCHDOG_MEMINFO="$TMP/meminfo" \
+    BARKPARK_TEST_TIMINGS="$TMP/t7/p1.tsv" LANES_WORKSPACE="$TMP/ws" \
+    bash "$SCRIPT" --files "$TMP/list" --lanes 2 --out "$TMP/o7" -- bash "$TMP/nap.sh" >"$TMP/out7" 2>&1 &
+  job=$!
+}
+until_file() { for _ in $(seq 1 100); do [ -s "$1" ] && return 0; sleep 0.2; done; return 1; }
+gone() { # gone PART — the stub of PART is no longer running
+  local p; p="$(cat "$seen7/up-$1" 2>/dev/null)"
+  [ -n "$p" ] || return 1
+  for _ in $(seq 1 60); do kill -0 "$p" 2>/dev/null || return 0; sleep 0.2; done
+  kill -9 "$p" 2>/dev/null
+  return 1
+}
+cancelled() { # cancelled NAME PART — TERM the script, then PART must go
+  local rc=0
+  sleep 1 # the watchdog sets its trap just after it starts its command
+  kill -TERM "$job"; wait "$job" || rc=$?
+  if [ "$rc" -eq 143 ] && gone "$2"; then ok "$1"; else bad "$1: rc=$rc, or part $2 lived on"; gone "$2"; fi
+}
+printf 'MemAvailable:    5120000 kB\n' >"$TMP/meminfo"
+
+begin "1 2"; until_file "$seen7/up-1"; until_file "$seen7/up-2"
+dead=99999; while kill -0 "$dead" 2>/dev/null; do dead=$((dead - 1)); done
+first="$(cat "$TMP"/rt7/test-lanes.*/l1/pid)"
+echo "$dead" >"$(echo "$TMP"/rt7/test-lanes.*/l1/pid)" # lane 1 is gone, its pid file is not
+cancelled "lane 2 is stopped though lane 1 is already gone" 2
+kill -TERM "$first" 2>/dev/null; gone 1
+
+begin "clock"; until_file "$seen7/up-clock"
+cancelled "the clock files are stopped too" clock
+
+section "8. what a lane gets, and what the log keeps"
+begin ""; wait "$job"; rc=$?
+if [ "$rc" -eq 0 ] && grep -q "test step: ? MB" "$TMP/out7"; then ok "parts too short to sample memory stay green"; else bad "no memory sample: rc=$rc $(tail -2 "$TMP/out7")"; fi
+export NAP=3; begin ""; wait "$job"; rc=$?; unset NAP
+if [ "$rc" -eq 0 ] && [ "$(cat "$seen7"/tmpdir-*)" = $'/tmp \n/tmp ' ]; then ok "TMPDIR is /tmp in every lane, whatever the caller had"
+else bad "rc=$rc tmpdir: $(cat "$seen7"/tmpdir-*)"; fi
+if grep -qx "lowest free memory in this job's test step: 5000 MB" "$TMP/out7"; then ok "the lowest free memory is in the log"
+else bad "memory line: $(grep -i lowest "$TMP/out7")"; fi
+
+section "9. few files left beside the clock files"
+for i in $(seq 1 60); do [ "$i" -eq 5 ] || echo 'System.monotonic_time()' >"test/f${i}_test.exs"; done
+bash "$SCRIPT" --plan --files "$TMP/list" --lanes 2 >"$TMP/plan9" 2>&1; rc=$?
+if [ "$rc" -eq 0 ] && [ "$(cut -f1 "$TMP/plan9" | sort -u)" = lane1 ] && [ "$(cut -f2 "$TMP/plan9" | LC_ALL=C sort)" = "$(cat "$TMP/list")" ]; then ok "59 clock files and 1 other: one lane with all 60"
+else bad "rc=$rc $(head -2 "$TMP/plan9")"; fi
 
 harness_finish "elixir-test-lanes.test.sh"
