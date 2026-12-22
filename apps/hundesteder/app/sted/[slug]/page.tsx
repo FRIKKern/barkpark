@@ -49,7 +49,6 @@ export default async function PlaceDetailPage({
 
       <div className="detail__head">
         <span className="cat-pill">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={iconPath(place.category)} alt="" aria-hidden />
           {categoryLabel(place.category)}
         </span>

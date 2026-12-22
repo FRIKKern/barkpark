@@ -1,44 +1,16 @@
 /**
- * The address BLOCK the detail page draws, as an ordered list of lines.
+ * The address block on the detail page, as an ordered list of lines.
  *
- * WHY THIS IS A MODULE AND NOT A HELPER IN THE PAGE. It used to be a helper in
- * `app/sted/[slug]/page.tsx`, and it had two defects that only its CALLER could
- * see — which is precisely the kind nobody catches, because this app has no
- * render tests and `page.tsx` cannot be loaded under `node --test` (it imports
- * `server-only` through the data layer, and JSX is not stripped by the node
- * loader). `lib/paginate.ts` and `lib/normalize.ts` already exist for the same
- * reason and say so: the pure decision moves here so the SHIPPED code is the
- * code under test.
+ * It is a module, not a helper in `app/sted/[slug]/page.tsx`, so that the tests
+ * run the shipped code: `node --test` cannot load the page (JSX, and
+ * `server-only` through the data layer).
  *
- * THE TWO DEFECTS IT RETIRES.
+ * It returns lines, not named slots, so the page cannot parse a field and
+ * forget to draw it, or draw a label over an empty value.
  *
- * 1. `country` WAS PARSED AND NEVER RENDERED. The data layer reads
- *    `address.country` off every upstream document and carries it into `Place`;
- *    the old helper destructured it and returned it; no JSX ever read it.
- *    `git grep country -- apps/hundesteder` hit the parse and the destructure
- *    and zero render sites. Worse, `hasAddress` in the normaliser is truthy on
- *    `country` ALONE — so a document carrying only a country produced a truthy
- *    `place.address`, the page drew an "Adresse" LABEL with a completely empty
- *    value, and because `address` was truthy it also SKIPPED the `place.city`
- *    "Sted" fallback arm. The one fact the document carried was dropped and an
- *    empty labelled row was drawn in its place.
- *
- * 2. A FALLBACK THAT COULD NEVER FIRE. The page rendered
- *    `address.lineTwo ?? place.city`, but `lineTwo` was BUILT from `place.city`
- *    (`[postalCode, place.city].filter(Boolean).join(" ")`), so it was
- *    undefined only when `place.city` was undefined too. The right-hand branch
- *    was unreachable in exactly the case it existed to cover.
- *
- * THE SHAPE. Returning an ordered `lines` array rather than named slots is the
- * fix for both: a line is present or it is not, the caller cannot draw a label
- * for a value that does not exist, and adding a line later cannot silently go
- * unrendered the way `country` did.
- *
- * ON RENDERING `country` AT ALL. Every place in the corpus is Norwegian, so the
- * line is usually redundant. Suppressing it by comparing against a hardcoded
- * list of spellings of "Norway" was considered and rejected: it trades a
- * visible redundancy for a silent data-loss rule that would need maintaining in
- * two languages. An editor who does not want the line stops entering the field.
+ * `country` is drawn even though every place is Norwegian. Hiding it would need
+ * a list of spellings of "Norway" that could drop real data; an editor who does
+ * not want the line leaves the field empty.
  */
 
 /** The address as it appears on `Place` — structurally what `normalize.ts`
@@ -68,10 +40,10 @@ function line(v: string | undefined): string | undefined {
  *   postalCode + city
  *   country
  *
- * Returns `null` when there is NOTHING to draw — which is the signal the caller
- * needs in order to fall back to a bare "Sted" row instead of drawing an
- * "Adresse" label over an empty value. A place whose only address field is
- * `country` now yields `["Norge"]` rather than that empty row.
+ * Returns `null` when there is nothing to draw, so the page can skip the
+ * "Adresse" label. A blank field counts as absent: a place whose city is only
+ * whitespace, with no other line to draw, also gives `null`. That is the only
+ * case that reaches the page's `place.city` fallback.
  */
 export function addressLines(place: AddressablePlace | null | undefined): string[] | null {
   if (!place) return null;
