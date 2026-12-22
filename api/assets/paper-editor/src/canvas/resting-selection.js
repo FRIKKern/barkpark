@@ -14,7 +14,8 @@ import { AllSelection, Plugin, Selection } from "@tiptap/pm/state";
 //
 // Rule: when a document change leaves an AllSelection that no transaction set on
 // purpose, collapse it to the first text position. An explicit select-all (Mod-a)
-// sets the selection itself and is kept.
+// sets the selection itself and is kept, also when a new block gets its id
+// afterwards: the two id stamps in canvas-server.js set it again.
 export const RestingSelection = Extension.create({
   name: "restingSelection",
   addProseMirrorPlugins() {

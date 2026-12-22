@@ -17,6 +17,15 @@
 // yet stay. A MutationObserver callback runs as a microtask right after the
 // patch that changed the attribute, before any timer or input event, so the
 // next post (the 500 ms debounce, a click) reads the new names.
+//
+// One post did not wait for that (task-3ac37cde7539502e). When a row above is
+// removed, LiveView moves the rows below it in the page. An editor that has the
+// focus loses it as it is moved, in the middle of the patch, and the loss of
+// focus posts the words waiting there at once: with some rows under their new
+// places and the hidden inputs under their old ones. The server wrote a row's
+// text into the row that had come to that place. Such a post now waits until the
+// patch is done and the inputs have their names. An input the patch took off the
+// page posts nothing here; bp-rt-leaving.js sends its words.
 
 (() => {
   if (window.__bpRtRename) return;
@@ -44,9 +53,8 @@
       }
     }
 
-    for (const said of w.querySelectorAll(":scope > input[data-bp-rt-seen], :scope > input[data-bp-rt-drew]")) {
-      if (said.value.startsWith(was + "|")) said.value = name + said.value.slice(was.length);
-    }
+    for (const report of w.querySelectorAll(":scope > input[data-bp-rt-seen], :scope > input[data-bp-rt-drew]"))
+      if (report.value.startsWith(was + "|")) report.value = name + report.value.slice(was.length);
   };
 
   const followAll = () => {
@@ -60,6 +68,45 @@
     attributes: true,
     attributeFilter: ["data-pt-subfield"],
   });
+
+  // root.html.heex brackets each patch with these two (task-3469c917634da9d3).
+  let patching = false;
+  const late = new Set();
+
+  // A patch runs to its end in one go, so a microtask comes after all of it (and
+  // after one that follows it at once) and before a click, a timer or the page
+  // being left.
+  const done = () => {
+    patching = false;
+    if (!late.size) return;
+    queueMicrotask(() => {
+      const inputs = [...late];
+      late.clear();
+      followAll();
+      for (const input of inputs) if (input.isConnected) input.dispatchEvent(new Event("blur"));
+    });
+  };
+
+  // An error in the middle of a patch leaves it without its end.
+  window.addEventListener("bp:patch-start", () => {
+    patching = true;
+    queueMicrotask(() => patching && done());
+  });
+  window.addEventListener("bp:patch-end", done);
+
+  // The blur that posts at once is sent on the hidden input (the field bridge).
+  // Caught on its way down, before LiveView's own listener on the input.
+  window.addEventListener(
+    "blur",
+    (e) => {
+      const el = e.target;
+      if (!patching || !el || typeof el.matches !== "function") return;
+      if (!el.matches('input[type="hidden"][id^="bp-rt-hidden-"]') || !el.closest(WRAP)) return;
+      e.stopImmediatePropagation();
+      late.add(el);
+    },
+    true,
+  );
 
   followAll();
 })();
