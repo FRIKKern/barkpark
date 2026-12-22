@@ -317,9 +317,18 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   27-bit `:erlang.phash2/1`: two row draws that shared one were kept as one,
   and a post typed on the first read as typed on the other
   (task-9b705d11bf85560e).
+
+  A text can be held as the HTML an editor posted: a new text in a row, where
+  canonical writes are off (`Barkpark.Content.CanonicalShapes`). It is read as
+  the blocks an editor would draw. A value that is no text draws no editor.
   """
   def drawn_html(value) when value in [nil, "", []], do: ""
-  def drawn_html(value), do: Barkpark.Content.PortableText.to_html(value)
+  def drawn_html(blocks) when is_list(blocks), do: Barkpark.Content.PortableText.to_html(blocks)
+
+  def drawn_html(html) when is_binary(html),
+    do: html |> Barkpark.Content.PortableText.from_html([]) |> drawn_html()
+
+  def drawn_html(_value), do: ""
 
   def drawn_digest(value), do: TextConfirmed.digest(drawn_html(value))
 
