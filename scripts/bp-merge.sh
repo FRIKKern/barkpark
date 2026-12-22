@@ -648,7 +648,7 @@ read_sigpipe_check() {
 #
 # IT TAKES TWO SCANS. A shell module that never sets pipefail itself inherits it
 # from the script that sources it, so the module scanned ALONE has no finding.
-# scripts/lib/pds-live-lib.sh:94 is such a site: a PR changing only that file was
+# st_case in scripts/lib/pds-live-lib.sh has one: a PR changing only that file was
 # told "no site, may be inherited, record the override". So:
 #   1. the changed files alone, which also follows what they source;
 #   2. the scanner's own whole tree, as CI runs it, kept to the changed files.
