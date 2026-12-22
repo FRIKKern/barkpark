@@ -160,9 +160,9 @@ func everyCommand(t *testing.T) map[string][][]string {
 	return byNoun
 }
 
-// asksForHelp is the ways to ask: alone, after arguments and flags, before them,
-// before the command, and written together with another short flag.
-func asksForHelp(command []string) [][]string {
+// waysToAsk is a page wanted alone, after arguments and flags, before them, before
+// the command, and written together with other short flags.
+func waysToAsk(command []string) [][]string {
 	with := func(more ...string) []string { return append(append([]string{}, command...), more...) }
 	if command[0] == "help" {
 		return [][]string{with("--help"), with("-h"), with("-qh")}
@@ -176,10 +176,15 @@ func asksForHelp(command []string) [][]string {
 		with(append(flags, "--help")...),
 		with("--help", "one", "two", "three"),
 		append([]string{"-h"}, command...),
+		append([]string{"-qh"}, command...),
 		with("-qh"),
 		with("one", "-hv"),
+		with("-qp", "-qh"),
 	}
 }
+
+// refusedWays asks too, in a way that is refused.
+var refusedWays = []string{"--help=1", "-h=1", "-qh=1", "-hv=1", "-hp=1", "-ph=1", "-p -h", "-p -qh", "-p -h=1", "-p -qh=1"}
 
 func TestHelpCarriesNothingOut(t *testing.T) {
 	if os.Getenv(helpChildEnv) != "" {
@@ -258,7 +263,12 @@ func TestHelpChild(t *testing.T) {
 	}
 	files := filesBelow(t, os.Getenv("HOME"), page.Name())
 	for _, command := range commands {
-		for _, args := range asksForHelp(command) {
+		asks := waysToAsk(command)
+		pages := len(asks)
+		for _, way := range refusedWays {
+			asks = append(asks, append(append([]string{}, command...), strings.Fields(way)...))
+		}
+		for i, args := range asks {
 			said := "bp " + strings.Join(args, " ")
 			fmt.Fprintln(stdout, "asking", said) // the last one named, if it never ends
 			_ = page.Truncate(0)
@@ -268,8 +278,12 @@ func TestHelpChild(t *testing.T) {
 			code := Execute(args)
 			os.Stdout = stdout
 			size, _ := page.Seek(0, 1)
-			if n := requests.Load() - before; n != 0 || code != exitOK || size == 0 {
+			n := requests.Load() - before
+			if i < pages && (n != 0 || code != exitOK || size == 0) {
 				t.Errorf("%s: %d requests, exit %d, %d bytes on stdout; want 0, 0 and a page", said, n, code, size)
+			}
+			if i >= pages && (n != 0 || code != exitUsage) {
+				t.Errorf("%s: %d requests, exit %d; want 0 and %d, a refusal", said, n, code, exitUsage)
 			}
 			if now := filesBelow(t, os.Getenv("HOME"), page.Name()); now != files {
 				t.Errorf("%s: the files changed\nfrom %s\nto   %s", said, files, now)
@@ -307,7 +321,7 @@ func TestHelpAsText(t *testing.T) {
 	}{
 		{[]string{"search", "query", "--", "--help", "-h", "-qh"}, "[search query -- --help -h -qh]"},
 		{[]string{"--token=--help", "doc", "patch", "--set=title=--help"}, "[doc patch --set=title=--help]"},
-		{[]string{"search", "query", "-fixed", "-helpful", "-5"}, "[search query -fixed -helpful -5]"},
+		{[]string{"search", "query", "-fixed", "-help", "-do", "-qo", "-5"}, "[search query -fixed -help -do -qo -5]"},
 	} {
 		if g, rest, err := parseGlobals(c.args); err != nil || g.help || fmt.Sprint(rest) != c.rest {
 			t.Errorf("%v: help=%v rest=%v err=%v; want no help and %s", c.args, g.help, rest, err, c.rest)
@@ -318,15 +332,12 @@ func TestHelpAsText(t *testing.T) {
 	}
 }
 
-func TestShortFlagsTogether(t *testing.T) {
-	g, rest, err := parseGlobals([]string{"task", "next", "-qo", "json", "me"})
-	if err != nil || !g.quiet || g.output != "json" || fmt.Sprint(rest) != "[task next me]" {
-		t.Errorf("-qo json: quiet=%v output=%q rest=%v err=%v", g.quiet, g.output, rest, err)
-	}
-	// Refused, as --help=1 and -p without a value are: never an argument.
-	for _, arg := range []string{"-h=1", "-h=true", "--help=1", "-ph"} {
-		if _, rest, err := parseGlobals([]string{"task", "next", arg}); err == nil {
-			t.Errorf("%s was taken as an argument: %v", arg, rest)
+// -h goes together with every one-letter global flag, and with no other letter.
+func TestHelpTogetherWithEveryShortFlag(t *testing.T) {
+	for letter := 'A'; letter <= 'z'; letter++ {
+		flag := "-" + string(letter)
+		if known, asks := valueFlags[flag] || boolFlags[flag], asksForHelp(flag+"h"); known != asks {
+			t.Errorf("%s is a global flag: %v; %sh asks for help: %v", flag, known, flag, asks)
 		}
 	}
 }

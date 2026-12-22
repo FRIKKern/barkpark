@@ -124,7 +124,13 @@ func isKnownGlobalFlag(tok string) bool {
 	if eq := strings.IndexByte(tok, '='); eq >= 0 && strings.HasPrefix(tok, "--") {
 		key = tok[:eq]
 	}
-	return valueFlags[key] || boolFlags[key]
+	return valueFlags[key] || boolFlags[key] || asksForHelp(key)
+}
+
+// asksForHelp is true for --help, for -h, and for -h written together with other
+// short global flags (-qh). A word like -fixed is text.
+func asksForHelp(a string) bool {
+	return a == "--help" || strings.HasPrefix(a, "-") && strings.Contains(a, "h") && strings.Trim(a[1:], "swpdoqvhV") == ""
 }
 
 // parseGlobals extracts recognised global flags from anywhere in args and
@@ -145,6 +151,17 @@ func isKnownGlobalFlag(tok string) bool {
 // KNOWN global value-flags.
 func parseGlobals(args []string) (globals, []string, error) {
 	g := globals{}
+	// Help first, so that no spelling of it becomes an argument or a flag's value.
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if flag, _, valued := strings.Cut(a, "="); asksForHelp(flag) {
+			if g.help = true; valued {
+				return g, nil, fmt.Errorf("flag %q takes no value", flag)
+			}
+		}
+	}
 	var rest []string
 	i := 0
 	for i < len(args) {
@@ -156,6 +173,11 @@ func parseGlobals(args []string) (globals, []string, error) {
 			return g, append(rest, args[i:]...), nil
 		}
 
+		if asksForHelp(a) {
+			i++
+			continue
+		}
+
 		// Plain positional or bare "-": passes through to rest.
 		if a == "" || a[0] != '-' || a == "-" {
 			rest = append(rest, a)
@@ -163,18 +185,11 @@ func parseGlobals(args []string) (globals, []string, error) {
 			continue
 		}
 
-		// Short flags written together: -qh is -q -h.
-		if short := shortFlags(a); short != nil {
-			args = append(short, args[i+1:]...)
-			i = 0
-			continue
-		}
-
 		// Support --flag=value form.
 		key := a
 		inlineVal := ""
 		hasInline := false
-		if eq := strings.IndexByte(a, '='); eq >= 0 && (strings.HasPrefix(a, "--") || boolFlags[a[:eq]]) {
+		if eq := strings.IndexByte(a, '='); eq >= 0 && strings.HasPrefix(a, "--") {
 			key = a[:eq]
 			inlineVal = a[eq+1:]
 			hasInline = true
@@ -224,23 +239,6 @@ func parseGlobals(args []string) (globals, []string, error) {
 		i++
 	}
 	return g, rest, nil
-}
-
-// shortFlags is -qh as -q and -h, when every letter is a short global flag. Any
-// other word that begins with one dash is left alone: it may be text.
-func shortFlags(a string) []string {
-	if len(a) < 3 || a[0] != '-' {
-		return nil
-	}
-	var short []string
-	for _, letter := range a[1:] {
-		flag := "-" + string(letter)
-		if !valueFlags[flag] && !boolFlags[flag] {
-			return nil
-		}
-		short = append(short, flag)
-	}
-	return short
 }
 
 // set applies one parsed flag. Bool flags ignore val.
@@ -309,8 +307,6 @@ func (g *globals) set(key, val string) error {
 		}
 		g.offset = n
 		g.offsetSet = true
-	case "-h", "--help":
-		g.help = true
 	case "--version", "-V":
 		g.version = true
 	default:
