@@ -1401,15 +1401,18 @@ drive_sig "scripts/caller.sh" "$_red"
 sig_row "91c a changed caller names the site it arms in its module" 9 \
   "HIGH-confidence site(s)" "$REPO_ROOT/scripts/lib/module.sh:2:"
 
-# 91d-f. A SCAN THAT BROKE IS NOT A CLEAN ONE. Three ways to break, each on the
+# 91d-h. A SCAN THAT BROKE IS NOT A CLEAN ONE. Five ways to break, each on the
 # same changed file, and none may send the author to the override.
-for _how in 'd|echo "no memory" >&2; exit 2' 'e|echo "no memory" >&2; echo "pipefail-sigpipe-scan: 0 finding(s)"' 'f|exit 0'; do
+for _how in 'd|echo "no memory" >&2; exit 2' 'e|echo "no memory" >&2; echo "pipefail-sigpipe-scan: 0 finding(s) — high 0"' 'f|exit 0' \
+  'g|echo "x: pipefail-sigpipe-scan: 0 finding(s) — high 0"' 'h|echo "/x/scan.sh: line 9: out of memory"; exit 2'; do
   printf '%s\n' 'targets=("$ROOT/scripts")' "${_how#*|}" > "$SIG_TMP/broken-scan.sh"
   SIGPIPE_SCRIPT="$SIG_TMP/broken-scan.sh"
   drive_sig "scripts/own.sh" "$_red"
   sig_row "91${_how%%|*} a broken scan (${_how#*|}) says UNKNOWN" 9 "SIGPIPE SCAN RED" "DID NOT FINISH" "UNKNOWN"
   if sig_has "$SIG_OUT" "NO high-confidence site" || sig_has "$SIG_OUT" "record the override"; then
     bad "91${_how%%|*} a broken scan was still read as a clean one"
+  elif sig_has "$SIG_OUT" "HIGH-confidence site(s)"; then
+    bad "91${_how%%|*} an error line was shown as a site"
   fi
 done
 SIGPIPE_SCRIPT="$ROOT/scripts/pipefail-sigpipe-scan.sh"
@@ -1419,7 +1422,8 @@ SIGPIPE_SCRIPT="$ROOT/scripts/pipefail-sigpipe-scan.sh"
 # rather than accuse the author of a line they did not write.
 drive_sig "scripts/bp-merge.sh" "$_red"
 sig_row "92 a RED with no site in the PR's own files says it may be INHERITED" 9 \
-  "SIGPIPE SCAN RED" "may be INHERITED from main" "--verify-against-origin-main"
+  "SIGPIPE SCAN RED" "may be INHERITED from main" "--verify-against-origin-main" \
+  "tier medium" "--only-shape variable-producer"
 
 # 93. THE DOOR OPENS ONLY WITH BOTH HALVES, and it prints them.
 SIG_FILES="scripts/bp-merge.sh"; SIG_CHECKS="$(sig_check 2026-09-22T10:00:00Z completed failure)"

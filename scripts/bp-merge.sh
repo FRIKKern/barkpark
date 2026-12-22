@@ -666,7 +666,7 @@ sigpipe_scan() { # $@ = targets, none = the scanner's own roots -> its report; 2
   printf '%s\n' "$out"
   # The summary line is the scanner's last word. Without it, or with anything on
   # stderr, an empty report is a scan that broke and not a clean file.
-  if [ "$rc" != "0" ] || [ -s "$errf" ] || [[ "$out" != *"pipefail-sigpipe-scan: "*" finding(s)"* ]]; then
+  if [ "$rc" != "0" ] || [ -s "$errf" ] || ! grep -qE '^pipefail-sigpipe-scan: [0-9]+ finding\(s\) ' <<<"$out"; then
     {
       echo "bp-merge: the pipefail scanner did not finish (exit $rc). Its stderr:"
       if [ -s "$errf" ]; then sed 's/^/            /' "$errf"; else echo "            <nothing on stderr>"; fi
@@ -693,6 +693,7 @@ sigpipe_sites_in_changed_files() { # $1 = changed files under a scanned root -> 
     $0 == "== tree ==" { tree = 1; keep = 0; next }
     /^pipefail-sigpipe-scan:/ || /^$/ { next }
     /^ / { if (keep) print; next }
+    !/:[0-9]+: \[(high|medium|low)\] / { keep = 0; next }
     {
       site = $0; sub(/: \[.*/, "", site)
       path = site; sub(/:[0-9]+$/, "", path)
@@ -751,6 +752,10 @@ sigpipe_refuse_or_override() { # $1 = html_url  $2 = changed-file list
     elif [ -z "$sites" ]; then
       echo "          NO high-confidence site was found in the files this PR changed."
       echo "          The ratchet is a WHOLE-TREE count, so this red may be INHERITED from main."
+      echo "          The same check also counts findings of tier medium (printf or echo of a"
+      echo "          variable), which this script does NOT look for. If this PR adds one, the red"
+      echo "          is yours. This shows them all:"
+      echo "            PIPEFAIL_SCAN_ROOT=\"\$PWD\" bash scripts/pipefail-sigpipe-scan.sh --only-shape variable-producer"
       echo "          Check before you decide whose it is:"
       echo "            bash scripts/pipefail-sigpipe-scan.sh --verify-against-origin-main"
       echo "          If main already carries it, this is not your red — record the override:"
