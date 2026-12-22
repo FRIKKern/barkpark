@@ -290,7 +290,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   end
 
   # The refused value goes into the form buffer in the shape a landed save
-  # leaves there (`Forms.coerce_params/2`), with the reason beside it.
+  # leaves there (`PostedEdits.shape/2`), with the reason beside it.
   #
   # A refusal that names its fields (an enforcing dataset's schema check)
   # holds only a changed field it names, with that field's own words. When it
@@ -318,7 +318,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
     values =
       params
-      |> Forms.coerce_params(socket.assigns[:editor_schema])
+      |> PostedEdits.shape(socket)
       |> Map.take(keys)
       |> Forms.unset_as_nil()
 

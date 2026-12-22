@@ -351,9 +351,12 @@ defmodule Barkpark.Content.PortableText do
 
     # The custom blocks (a `mediaModule`, a `quote`) the stored value holds, by
     # `_key`. The editor shows each as an inert `<div data-pt-block="key">`;
-    # like an inline object, the block itself is always the stored one.
+    # like an inline object, the block itself is always the stored one. Two
+    # blocks can hold one key: their boxes take them in stored order.
     stored_blocks =
-      for %{"_type" => t, "_key" => k} = o <- stored, t != "block", into: %{}, do: {k, o}
+      stored
+      |> Enum.filter(&match?(%{"_type" => t, "_key" => _} when t != "block", &1))
+      |> Enum.group_by(& &1["_key"])
 
     state = %{
       blocks: [],
@@ -979,13 +982,19 @@ defmodule Barkpark.Content.PortableText do
   defp open_block_object(state, key) do
     state = flush(state)
 
-    blocks =
-      case Map.get(state.stored_blocks, key) do
-        %{} = object -> [{:block_object, object} | state.blocks]
-        nil -> state.blocks
+    {blocks, stored} =
+      case state.stored_blocks do
+        %{^key => [object, next | rest]} = stored ->
+          {[{:block_object, object} | state.blocks], %{stored | key => [next | rest]}}
+
+        %{^key => [object]} = stored ->
+          {[{:block_object, object} | state.blocks], stored}
+
+        stored ->
+          {state.blocks, stored}
       end
 
-    %{state | blocks: blocks, block_skip: 1}
+    %{state | blocks: blocks, stored_blocks: stored, block_skip: 1}
   end
 
   defp start_block(state, style, list_item, level) do
