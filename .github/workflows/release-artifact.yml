@@ -71,9 +71,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Never changes a published release: a rerun that finds it complete
-          # uploads nothing. The GitHub calls are retried on transient upload
-          # faults (scripts/gh-retry.sh, task-86883bb93fe61df7).
+          # Never changes or deletes a published release: a rerun that finds it
+          # complete uploads nothing. The writes are retried on transient faults
+          # (scripts/gh-retry.sh, task-86883bb93fe61df7).
           bash scripts/release-prebuilt.sh "$GITHUB_SHA" \
             artifact/api-build.tar.zst artifact/api-build.tar.zst.sha256 artifact/stamp.json
 
@@ -82,7 +82,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
-          gh release list --limit 300 --json tagName,createdAt \
+          gh release list --limit 300 --exclude-drafts --json tagName,createdAt \
             | jq -r 'map(select(.tagName | startswith("build-"))) | sort_by(.createdAt) | reverse | .[15:] | .[].tagName' \
             | while read -r tag; do
                 [ -n "$tag" ] || continue

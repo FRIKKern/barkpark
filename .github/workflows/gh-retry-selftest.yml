@@ -60,10 +60,13 @@ jobs:
         run: |
           set -euo pipefail
           # A green selftest on a helper nothing invokes measures nothing.
-          n=$(grep -c 'gh-retry.sh" release ' scripts/release-prebuilt.sh)
+          n=$(grep -c 'gh-retry.sh" ' scripts/release-prebuilt.sh)
           echo "release-prebuilt.sh gh-retry.sh call sites: $n"
-          [ "$n" -eq 2 ] || { echo "expected 2 (delete a draft + create), got $n" >&2; exit 1; }
+          [ "$n" -eq 2 ] || { echo "expected 2 (create a draft + publish it), got $n" >&2; exit 1; }
           grep -q 'bash scripts/release-prebuilt.sh "$GITHUB_SHA"' .github/workflows/release-artifact.yml
-          if grep -n 'release upload' .github/workflows/release-artifact.yml scripts/release-prebuilt.sh; then
+          if grep -nE 'release (upload|delete)' scripts/release-prebuilt.sh; then
+            echo "a published release must not be changed or deleted" >&2; exit 1
+          fi
+          if grep -n 'release upload' .github/workflows/release-artifact.yml; then
             echo "a published release must not be uploaded to" >&2; exit 1
           fi
