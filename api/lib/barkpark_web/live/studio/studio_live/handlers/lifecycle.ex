@@ -28,6 +28,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   alias BarkparkWeb.Studio.StudioLive.Handlers.{
     RemoteValues,
     RichTextRemote,
+    RowMounts,
     TextConfirmed,
     UnsavedBases,
     UnsavedObjects
@@ -91,7 +92,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
       # rich text the read replaced is drawn anew (`RowMounts`).
       |> then(fn s ->
         if shown && BarkparkWeb.Studio.StudioLive.PostIdentity.of(s) == shown,
-          do: BarkparkWeb.Studio.StudioLive.Handlers.RowMounts.replaced(s, was),
+          do: RowMounts.replaced(s, was),
           else: s
       end)
 
@@ -223,6 +224,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
          # Its row strings too, as the title (task-31ff92f48c200868).
          |> RemoteValues.push_rows(socket.assigns[:editor_form] || %{}, updated_form)
          |> RichTextRemote.push(socket.assigns[:editor_form] || %{}, updated_form)
+         |> RowMounts.languages(socket.assigns[:editor_form], updated_form)
          |> PostedEdits.remote(socket.assigns[:editor_form] || %{}, updated_form)
          |> took_frame(doc_data)
          |> PostBases.remember(doc_data)
@@ -438,6 +440,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         |> RemoteValues.push_rows(local, form)
         |> RemoteValues.note_rows(base, theirs, form)
         |> RichTextRemote.push(local, form)
+        |> RowMounts.languages(local, form)
         |> PostedEdits.remote(local, form)
         |> assign(
           editor_form: form,
@@ -920,6 +923,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
          |> RemoteValues.push(old_form, new_form)
          |> RemoteValues.push_rows(old_form, new_form)
          |> RichTextRemote.push(old_form, new_form)
+         |> RowMounts.languages(old_form, new_form)
          |> push_rebuilt_beta_blocks(socket.assigns[:editor_doc])}
     end
   end
