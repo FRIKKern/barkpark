@@ -86,6 +86,26 @@ for (const [name, text] of EVERY) {
   });
 }
 
+// Inputs measured in real Chrome, each with more text after it, as an author writes on.
+const WRITTEN = [
+  "[]", "-", "*it*", "_it_", "`it`", "==it==", "example.com", "https://example.com", "me@example.com", '"it"', "'it'", "it's",
+  "--", "---", "->", "<-", "...", "1/2", "2x3", "(c)", "(r)", "(tm)", "+/-",
+];
+for (const text of WRITTEN.map((each) => `${each} and more`)) {
+  test(`written on: ${JSON.stringify(text)}`, async () => {
+    const today = await typed(text);
+    assert.notDeepEqual(shape(today), plain(text), "with no switch it is changed");
+    today.remove();
+    for (const attributes of [{ "typing-rules": "off" }, { helpers: "off", "data-vocabulary": VOCABULARY }]) {
+      const off = await typed(text, attributes);
+      assert.deepEqual(shape(off), plain(text), `as typed with ${Object.keys(attributes)}`);
+      const [block, ...rest] = off.recoverySnapshot().blocks;
+      assert.deepEqual([block.type, block.content, rest], ["paragraph", [{ type: "text", value: text }], []], "and stored so");
+      off.remove();
+    }
+  });
+}
+
 test("Enter runs no rule either while they are off", async () => {
   for (const text of ["#", "-", "1."]) {
     const canvas = await typed(text, { "typing-rules": "off" });
