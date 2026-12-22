@@ -177,6 +177,35 @@ defmodule Barkpark.Content.PortableTextPlaceTest do
     assert {:ok, %{value: %{"text" => "N3"}}} = three
   end
 
+  # The third paragraph has the same as the second, as a copy of it does.
+  test "one of two brought together is gone, and a third like it is still there" do
+    link =
+      &%{"_type" => "link", "_key" => "m", "href" => "https://a.example/", "why" => "w#{&1}"}
+
+    for {tag, value} <- [
+          {~s(<span data-pt-def="m">), &value(:annotation, &1)},
+          {~s(<a href="https://a.example/" data-pt-def="m">), link}
+        ] do
+      stored =
+        for {n, same} <- [{1, 1}, {2, 2}, {3, 2}] do
+          words = %{"_type" => "span", "_key" => "b", "text" => "mark#{n}", "marks" => ["m"]}
+          paragraph("p#{n}", n, [value.(same)], [words])
+        end
+
+      close = if tag =~ "<a", do: "</a>", else: "</span>"
+      marked = fn n -> "før#{n} #{tag}mark#{n}#{close}" end
+      html = "<p>#{marked.(1)} #{marked.(2)}</p><p>#{marked.(3)}</p>"
+
+      assert [one, two, _three] =
+               for(
+                 {at, _} <- :binary.matches(html, tag),
+                 do: Place.pressed(stored, :annotation, "m", html, at, [])
+               )
+
+      assert {one, two} == {:unsure, :unsure}
+    end
+  end
+
   test "one note cut in pieces by bold words, right in the text and in no paragraph" do
     link = %{"_type" => "link", "_key" => "m", "href" => "https://1.example/"}
     a = ~s(<a href="https://1.example/" data-pt-def="m">)

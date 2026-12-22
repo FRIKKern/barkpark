@@ -79,11 +79,10 @@ defmodule Barkpark.Content.PortableText.Place do
   end
 
   # One that is stored is no longer in the text. Two paragraphs brought together
-  # leave one note for both, and the words do not say whose they were.
-  defp lost?(stored, all) do
-    values = Enum.map(all, &elem(&1, 2))
-    Enum.any?(stored, &(elem(&1, 2) not in values))
-  end
+  # leave one note for both, and the words do not say whose they were. Counted, as
+  # a third paragraph can hold a note like the one that is gone.
+  defp lost?(stored, all),
+    do: Enum.map(stored, &elem(&1, 2)) -- Enum.map(all, &elem(&1, 2)) != []
 
   defp pressed(all, {stored, blocks}, kind, key, html, here, opts) do
     case all do

@@ -13383,8 +13383,8 @@ msgstr "Dette elementet kan ikke settes inn her."
 
 #: lib/barkpark_web/live/studio/studio_live/handlers/object_blocks.ex:463
 #, elixir-autogen, elixir-format
-msgid "Not opened: several places in this text have the same key, and it cannot be known which one you pressed. Reload the page and try again."
-msgstr "Ikke åpnet: flere steder i denne teksten har samme nøkkel, og det er ikke mulig å vite hvilket du trykket på. Last siden på nytt og prøv igjen."
+msgid "Not opened: there are several here with the same key, and the page can't tell which you meant. If you have just edited this text, reload and try again."
+msgstr "Ikke åpnet: det finnes flere her med samme nøkkel, og siden vet ikke hvilken du mente. Har du nettopp endret teksten, last inn siden på nytt og prøv igjen."
 
 #: lib/barkpark_web/live/studio/studio_live/handlers/object_blocks.ex:446
 #, elixir-autogen, elixir-format

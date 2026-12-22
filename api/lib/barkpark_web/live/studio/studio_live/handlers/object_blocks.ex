@@ -461,7 +461,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
 
   defp unsure_message do
     gettext(
-      "Not opened: several places in this text have the same key, and it cannot be known which one you pressed. Reload the page and try again."
+      "Not opened: there are several here with the same key, and the page can't tell which you meant. If you have just edited this text, reload and try again."
     )
   end
 
