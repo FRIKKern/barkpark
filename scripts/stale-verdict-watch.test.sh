@@ -215,8 +215,10 @@ fixture "$TMP/c2-red.json" "$(pr_row 9005 CONFLICTING DIRTY "$(two_rounds 2 1)")
 grep -q "newest per name (this verdict): 0 " <<<"$(run_watch "$TMP/c2-red.json")" \
   && ok "a newer red still beats an older green" || bad "an older green hid a newer red"
 # Two rounds are more than 100 rows. The reader's own jq joins the two ends of the list, each row once.
-rows='[{"name":"Go gate","databaseId":1,"checkSuite":{"databaseId":1}},{"name":"Go gate","databaseId":2,"checkSuite":{"databaseId":2}}]'
-got="$(jq -c "$(sed -n "/^ROLLUP_NORMALISE_JQ='/,/'$/p" "$WATCH" | sed "1d; s/'$//")"' | map(.databaseId)'   <<<"{"data":{"repository":{"pullRequest":{"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":$(jq -c '.[:1]' <<<"$rows")},"tail":{"nodes":$rows}}}}]}}}}}")"
+jq -n '[{name: "Go gate", databaseId: 1, checkSuite: {databaseId: 1}}, {name: "Go gate", databaseId: 2, checkSuite: {databaseId: 2}}] as $rows
+  | {data: {repository: {pullRequest: {commits: {nodes: [{commit: {statusCheckRollup: {contexts: {nodes: $rows[:1]}, tail: {nodes: $rows}}}}]}}}}}' > "$TMP/c2-two-ends.json"
+sed -n "/^ROLLUP_NORMALISE_JQ='/,/'$/p" "$WATCH" | sed "1d; s/'$//" > "$TMP/c2.jq"
+got="$(jq -c -f "$TMP/c2.jq" "$TMP/c2-two-ends.json" | jq -c 'map(.databaseId)')"
 [ "$got" = '[1,2]' ] && ok "rows past the first 100 are read, each once" || bad "rows past the first 100: got $got"
 
 # ═══ (d) PARTIAL coverage: UNKNOWN is a warning row, never an omission ═══════
