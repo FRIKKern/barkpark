@@ -3,7 +3,9 @@ defmodule Barkpark.Content.SchemaUnknownKeysTest do
   task-415c5c02fad8a3c7 — `SchemaUnknownKeys.unknown/1` names every key a
   schema apply carries that Barkpark never reads, by path. Advisory only.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   alias Barkpark.Content.SchemaUnknownKeys
 
