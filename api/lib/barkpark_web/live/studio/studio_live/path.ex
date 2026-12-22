@@ -108,12 +108,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
   # with nothing ticked. A key that is a top-level field's own name (`x.y`)
   # is that field's list, and stays as Plug gave it.
   defp dotted_list?("doc", k, v) when is_binary(k) and is_list(v),
-    do: String.contains?(k, ".") and not String.contains?(k, ["[", "]"])
+    do: String.contains?(k, ".") and not String.contains?(k, "]")
 
   defp dotted_list?(_prefix, _k, _v), do: false
 
+  # A list in a row that lies in an object or in another row keeps the `[` of
+  # that row's number: `doc[obj].rows[0].tags` is posted as `doc[obj.rows[0.tags][]`.
   defp dotted_name(k) do
-    [root | rest] = String.split(k, ".")
+    [root | rest] = String.split(k, [".", "["])
     "doc[" <> root <> "]." <> Enum.join(rest, ".")
   end
 
