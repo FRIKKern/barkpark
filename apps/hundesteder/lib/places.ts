@@ -77,8 +77,8 @@ async function bpFetch(path: string): Promise<unknown | null> {
  * result it returns `[]`, so callers render an empty state rather than crash.
  */
 export async function fetchPlaces(): Promise<Place[]> {
-  // One query without a limit returns at most 100 places and does not say that
-  // more exist, so walk every page. The loop is in lib/paginate.ts.
+  // One query without a limit returns at most 100 places (the server's default),
+  // so walk every page. The loop is in lib/paginate.ts.
   const { rows, truncated } = await collectAllPages(
     async (limit, offset) => {
       const json = await bpFetch(

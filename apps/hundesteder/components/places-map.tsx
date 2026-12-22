@@ -580,7 +580,7 @@ export function PlacesMap({
     });
     if (wrapRef.current) ro.observe(wrapRef.current);
     return () => ro.disconnect();
-    // Empty deps on purpose: mount once. The effect below handles new props.
+    // Empty deps on purpose: mount once. The `places` effect below handles updates.
   }, []);
 
   useEffect(() => {
