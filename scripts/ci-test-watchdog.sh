@@ -69,7 +69,8 @@ teepid=$!
 "$@" >"$fifo" 2>&1 &
 pid=$!
 
-mem_avail_mb() { awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null; }
+meminfo="${WATCHDOG_MEMINFO:-/proc/meminfo}" # the variable is for the self-tests
+mem_avail_mb() { awk '/^MemAvailable:/ { print int($2 / 1024) }' "$meminfo" 2>/dev/null; }
 swap_used_mb() { awk '/^SwapTotal:/ { t = $2 } /^SwapFree:/ { f = $2 } END { if (t != "") print int((t - f) / 1024) }' /proc/meminfo 2>/dev/null; }
 disk_free_mb() { df -Pm "$out" 2>/dev/null | awk 'NR == 2 { print $4 }'; }
 
@@ -188,6 +189,8 @@ on_signal() {
 trap 'on_signal TERM 143' TERM
 trap 'on_signal INT 130' INT
 
+rm -f "$out/mem_low"
+mem_low="" # the lowest free memory seen, sampled about once a second
 start=$(date +%s) last_size=0 last_change=$start next_line=$((start + every)) fired="" last_tree=""
 while kill -0 "$pid" 2>/dev/null; do
   last_tree="$(tree)"
@@ -196,6 +199,10 @@ while kill -0 "$pid" 2>/dev/null; do
   size=$(wc -c <"$log" | tr -d ' ')
   if [ "$size" != "$last_size" ]; then last_size=$size; last_change=$now; fi
   mem=$(mem_avail_mb) disk=$(disk_free_mb)
+  if [ -n "$mem" ] && { [ -z "$mem_low" ] || [ "$mem" -lt "$mem_low" ]; }; then
+    mem_low="$mem"
+    echo "$mem" >"$out/mem_low"
+  fi
   if [ "$now" -ge "$next_line" ]; then
     next_line=$((now + every))
     b="$(beam_pid)"
@@ -214,6 +221,7 @@ rc=$?
 for _ in $(seq 1 10); do kill -0 "$teepid" 2>/dev/null || break; sleep 1; done
 kill "$teepid" 2>/dev/null
 rm -f "$fifo"
+say "lowest free memory while this ran: ${mem_low:-?} MB"
 if [ -n "$fired" ]; then
   echo "::error::test watchdog: $fired. The BEAM dump summary is above; erl_crash.dump is in the test-watchdog artifact."
   exit 124
