@@ -22,7 +22,6 @@ defmodule Barkpark.Content.Forms do
   alias Barkpark.Content
   alias Barkpark.Content.Forms.ObjectRebase
   alias Barkpark.Content.Forms.StoredRows
-  alias Barkpark.Content.Forms.TextBoxRows
   alias Barkpark.Content.Forms.Unset
   alias Barkpark.Content.PortableText.ParseMemo
 
@@ -420,19 +419,14 @@ defmodule Barkpark.Content.Forms do
               not is_map_key(blank, "_ref"),
        do: Map.merge(blank, picked)
 
-  defp restore_positional_row(field, row, raw, stored) do
-    of = array_row_field(field, row)
-
-    if TextBoxRows.untouched?(of, raw, stored),
-      do: stored,
-      else: restore_untouched(of, raw, stored)
-  end
+  defp restore_positional_row(field, row, raw, stored),
+    do: restore_untouched(array_row_field(field, row), raw, stored)
 
   # Each row, as coerced and as posted, and the stored row it is.
   defp rows_beside(field, coerced, posted, stored) do
     rows = posted_rows(posted, coerced)
     found = stored_rows(field, coerced, stored)
-    Enum.zip([coerced, TextBoxRows.with_line_breaks(field, rows, found), found])
+    Enum.zip([coerced, rows, found])
   end
 
   # The rows as posted, beside the coerced ones, so a row is restored from what
@@ -554,7 +548,7 @@ defmodule Barkpark.Content.Forms do
   # custom blocks out. Everything else in there stays as coerced.
   defp posted_rich_text(%{"type" => type, "name" => name} = sub, %{} = posted, coerced_sub)
        when type in ["composite", "arrayOf"] and is_map_key(posted, name),
-       do: posted_html(sub, coerced_sub, posted[name])
+       do: if(rich_rows?(sub), do: coerced_sub, else: posted_html(sub, coerced_sub, posted[name]))
 
   defp posted_rich_text(%{"type" => "richText", "name" => name}, %{} = posted, coerced_sub) do
     case Map.get(posted, name) do
@@ -564,6 +558,13 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp posted_rich_text(_sub, _posted, coerced_sub), do: coerced_sub
+
+  # A list whose rows are rich texts themselves: a row is drawn as its JSON in a
+  # text box, not as HTML.
+  defp rich_rows?(%{"type" => "arrayOf", "of" => %{"type" => type} = of}),
+    do: type == "richText" or rich_rows?(of)
+
+  defp rich_rows?(_field), do: false
 
   # A post that coerces to what the input showed for `stored`. A rich text
   # post byte-equal to the HTML its editor drew is that image, with no parse
@@ -1122,23 +1123,13 @@ defmodule Barkpark.Content.Forms do
   inline object or a mark, so those were not in the result, and the form that
   took it drew an editor without them: the next post stored the text so.
   A legacy `body` stays HTML, as the form holds it.
-
-  `saved?` says that the post is in the store. A list drawn in text boxes
-  (`TextBoxRows`) is then what the save made of it: of anything else, the next
-  post is an edit no one made. After a refused save each box keeps what was typed.
   """
-  @spec with_seen_blocks(map(), map(), map(), map() | nil, boolean()) :: map()
-  def with_seen_blocks(coerced, raw, seen, schema, saved? \\ true)
-
-  def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema, saved?)
+  @spec with_seen_blocks(map(), map(), map(), map() | nil) :: map()
+  def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema)
       when is_map(coerced) and is_map(raw) and is_map(seen) do
     Enum.reduce(CanonicalShapes.for_type(schema, nil).fields || [], coerced, fn
       %{"name" => name} = field, acc when is_map_key(acc, name) and is_map_key(raw, name) ->
-        read =
-          if saved? and TextBoxRows.in?(field),
-            do: as_saved(field, acc[name], raw[name], seen[name]),
-            else: seen_blocks(field, acc[name], raw[name], seen[name])
-
+        read = seen_blocks(field, acc[name], raw[name], seen[name])
         html? = is_binary(acc[name]) and is_list(read)
         Map.put(acc, name, if(html?, do: PortableText.to_html(read), else: read))
 
@@ -1147,16 +1138,7 @@ defmodule Barkpark.Content.Forms do
     end)
   end
 
-  def with_seen_blocks(coerced, _raw, _seen, _schema, _saved?), do: coerced
-
-  # As `preserve_untouched_fields/3` and `build_content/2`: a field with no edit
-  # is as stored, one with an edit is in storage shape throughout.
-  defp as_saved(_field, coerced, _raw, nil), do: coerced
-
-  defp as_saved(field, coerced, raw, stored) do
-    restored = restore_untouched(field, posted_html(field, coerced, raw), stored)
-    if restored === stored, do: stored, else: coerce_field_value(field, restored)
-  end
+  def with_seen_blocks(coerced, _raw, _seen, _schema), do: coerced
 
   # A rich text named `body` or `blocks` with no declared format is not read
   # so inside an object or a row: the form takes the HTML posted, as the save
@@ -1193,10 +1175,12 @@ defmodule Barkpark.Content.Forms do
     |> Enum.map(fn {row, posted, one} ->
       of = array_row_field(field, row)
 
-      cond do
-        TextBoxRows.box?(of) -> TextBoxRows.as_typed(of, row, posted, one)
-        one == :error -> row
-        true -> seen_inside(of, row, posted, elem(one, 1))
+      case {one, of["type"]} do
+        {{:ok, was}, type} when type in ["composite", "arrayOf"] ->
+          seen_inside(of, row, posted, was)
+
+        _ ->
+          row
       end
     end)
   end
@@ -1267,7 +1251,7 @@ defmodule Barkpark.Content.Forms do
       rows when is_list(rows) and length(rows) == length(coerced) ->
         coerced
         |> Enum.zip(rows)
-        |> Enum.map(fn {c, r} -> posted_row(array_row_field(field, c), c, r) end)
+        |> Enum.map(fn {c, r} -> posted_html(array_row_field(field, c), c, r) end)
 
       _ ->
         coerced
@@ -1275,11 +1259,6 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp posted_html(_field, coerced, _raw), do: coerced
-
-  # The box of a slug row may hold the JSON it was drawn with, which
-  # `coerce_params/2` made the text of a slug (`TextBoxRows.untouched?/3`).
-  defp posted_row(%{"type" => "slug"}, _coerced, "{" <> _ = json), do: json
-  defp posted_row(of, coerced, raw), do: posted_html(of, coerced, raw)
 
   # ── Exp-P3.2 — Classic-save content (the data-loss guard) ─────────────────
   #
