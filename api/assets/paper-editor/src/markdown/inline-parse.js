@@ -1,14 +1,16 @@
 // A single-pass recursive tokenizer over the active Markdown inline set.
 // Adjacent text leaves are coalesced and equivalent emphasis delimiters are
 // normalized, so a parsed-then-serialized document is a stable fixed point.
-export function tokenizeInline(src) {
+// `takes(type)`, when given, says which inline types to read; one it turns down stays as
+// it is written, markers and all.
+export function tokenizeInline(src, takes) {
   const text = typeof src === "string" ? src : "";
-  const nodes = parseInline(text, 0, text.length);
+  const nodes = parseInline(text, 0, text.length, takes);
   return coalesce(nodes);
 }
 
 // parseInline(s, start, end) → an inline node array for s[start, end).
-function parseInline(s, start, end) {
+function parseInline(s, start, end, takes) {
   const out = [];
   let i = start;
   let buf = "";
@@ -18,6 +20,15 @@ function parseInline(s, start, end) {
       out.push({ type: "text", value: buf });
       buf = "";
     }
+  };
+  const take = (node, next) => {
+    if (takes && !takes(node.type)) {
+      buf += s.slice(i, next);
+    } else {
+      flush();
+      out.push(node);
+    }
+    i = next;
   };
 
   while (i < end) {
@@ -36,9 +47,7 @@ function parseInline(s, start, end) {
         if (r >= 3) {
           const res = scanInlineCode(s, i + 1, end);
           if (res) {
-            flush();
-            out.push({ type: "code", value: res.value });
-            i = res.next;
+            take({ type: "code", value: res.value }, res.next);
             continue;
           }
         }
@@ -52,9 +61,7 @@ function parseInline(s, start, end) {
     if (ch === "`") {
       const res = scanInlineCode(s, i, end);
       if (res) {
-        flush();
-        out.push({ type: "code", value: res.value });
-        i = res.next;
+        take({ type: "code", value: res.value }, res.next);
         continue;
       }
       // No closing run — literal backtick.
@@ -67,9 +74,7 @@ function parseInline(s, start, end) {
     if (ch === "[" && s[i + 1] === "[") {
       const res = scanWikilink(s, i, end);
       if (res) {
-        flush();
-        out.push(res.node);
-        i = res.next;
+        take(res.node, res.next);
         continue;
       }
       // not a wikilink — fall through to link / literal
@@ -77,11 +82,9 @@ function parseInline(s, start, end) {
 
     // Link [text](href).
     if (ch === "[") {
-      const res = scanLink(s, i, end);
+      const res = scanLink(s, i, end, takes);
       if (res) {
-        flush();
-        out.push(res.node);
-        i = res.next;
+        take(res.node, res.next);
         continue;
       }
       buf += ch;
@@ -91,11 +94,9 @@ function parseInline(s, start, end) {
 
     // Strong / em — ** or * (and __ / _).
     if (ch === "*" || ch === "_") {
-      const res = scanEmphasis(s, i, end, ch);
+      const res = scanEmphasis(s, i, end, ch, takes);
       if (res) {
-        flush();
-        out.push(res.node);
-        i = res.next;
+        take(res.node, res.next);
         continue;
       }
       buf += ch;
@@ -107,9 +108,7 @@ function parseInline(s, start, end) {
     if (ch === "=" && s[i + 1] === "=") {
       const res = scanDelimited(s, i, end, "==");
       if (res) {
-        flush();
-        out.push({ type: "highlight", children: coalesce(parseInline(s, res.innerStart, res.innerEnd)) });
-        i = res.next;
+        take({ type: "highlight", children: coalesce(parseInline(s, res.innerStart, res.innerEnd, takes)) }, res.next);
         continue;
       }
       buf += ch;
@@ -121,9 +120,7 @@ function parseInline(s, start, end) {
     if (ch === "~" && s[i + 1] === "~") {
       const res = scanDelimited(s, i, end, "~~");
       if (res) {
-        flush();
-        out.push({ type: "strikethrough", children: coalesce(parseInline(s, res.innerStart, res.innerEnd)) });
-        i = res.next;
+        take({ type: "strikethrough", children: coalesce(parseInline(s, res.innerStart, res.innerEnd, takes)) }, res.next);
         continue;
       }
       buf += ch;
@@ -135,9 +132,7 @@ function parseInline(s, start, end) {
     if (ch === "#") {
       const res = scanTag(s, i, end);
       if (res) {
-        flush();
-        out.push(res.node);
-        i = res.next;
+        take(res.node, res.next);
         continue;
       }
       buf += ch;
@@ -220,7 +215,7 @@ function scanWikilink(s, i, end) {
 }
 
 // scanLink(s, i, end) → { node, next } | null for [text](href).
-function scanLink(s, i, end) {
+function scanLink(s, i, end, takes) {
   // i points at "[". Find the matching "]" (no nested brackets in our output).
   let depth = 0;
   let j = i;
@@ -248,20 +243,20 @@ function scanLink(s, i, end) {
   if (/\s/.test(href)) return null;
   const inner = s.slice(i + 1, textEnd);
   return {
-    node: { type: "link", href, children: coalesce(parseInline(inner, 0, inner.length)) },
+    node: { type: "link", href, children: coalesce(parseInline(inner, 0, inner.length, takes)) },
     next: hrefEnd + 1,
   };
 }
 
 // scanEmphasis(s, i, end, marker) → { node, next } | null. Handles ** / __ (strong)
 // and * / _ (em). Closes on the matching run; the inner is parsed recursively.
-function scanEmphasis(s, i, end, marker) {
+function scanEmphasis(s, i, end, marker, takes) {
   // double?
   const isDouble = s[i + 1] === marker;
   const delim = isDouble ? marker + marker : marker;
   const res = scanDelimited(s, i, end, delim);
   if (!res) return null;
-  const children = coalesce(parseInline(s, res.innerStart, res.innerEnd));
+  const children = coalesce(parseInline(s, res.innerStart, res.innerEnd, takes));
   // An empty emphasis (** **) shouldn't occur from our serializer; guard anyway.
   const node = isDouble
     ? { type: "strong", children }
