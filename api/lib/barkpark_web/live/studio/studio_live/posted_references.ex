@@ -1,6 +1,6 @@
 defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
   @moduledoc """
-  The references a post names, whole (task-4a756d15b1672d5a).
+  The references a post names, whole (task-084d5e8471b6e403).
 
   The page posts a reference as the id its picker holds, for every reference
   in the form and at every change. The save made a new `{_ref, _type}` of
@@ -12,18 +12,19 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
   buffer holds for that row: as it is when it names the same document, else
   pointed at the one posted (`Barkpark.Content.Forms.PickedReference`).
 
-  ## Which row (`match/3`)
+  ## Which row
 
-  Every list on the way, of objects or of references, is matched as a whole:
+  `Barkpark.Content.Forms.stored_rows/3` says, as for the save and the form: by
+  `_key`, else by place in a list whose keys are the same in the same places,
+  else none. References are asked about as objects are, since their rows post
+  their keys too.
 
-    * by `_key`, when each posted row and each row of the form has one, no
-      key is there twice, and the form knows each posted one;
-    * by place, when no row on either side has one and the lists are as long;
-    * else not at all. A row is never guessed, and never read as another.
+  A list of references is written as one value, so one row with no match there
+  leaves the whole list. A list of objects is not: each row stands alone.
 
   With no match the id is left as posted, and the save writes it as it did
-  before. So is an index that is not a row's (`-1`, `01`, `x`, a gap), an
-  empty key, and a value that is not text.
+  before. So is a list with an index that is no row's (`-1`, `01`, `x`, a gap),
+  and a value that is not text.
 
   A row of references posts its key as a row of objects does,
   `doc[refs][1]._key`. That input finds the row and is taken off here, matched
@@ -31,9 +32,13 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
   picks in it, since a post adds, removes and moves no rows.
   """
 
+  alias Barkpark.Content.Forms
   alias Barkpark.Content.Forms.PickedReference
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
-  alias BarkparkWeb.Studio.StudioLive.{Path, PostedRows}
+  alias BarkparkWeb.Studio.StudioLive.Path
+
+  # Every list here has rows of its own keys (`Forms.stored_rows/3`).
+  @rows %{"type" => "arrayOf", "of" => %{"type" => "composite"}}
 
   @doc """
   `params` (the page's post) with its references whole, read in `form` (the
@@ -82,19 +87,17 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
 
   # Each list the post names rows of, by the list's name: where it is in the
   # form, and the place there of each posted row. A list inside a row comes
-  # after the list that row is in. One with no sure match is left out, and so
-  # is every list inside it.
+  # after the list that row is in. A row with no match has no place, and a list
+  # inside it is left out.
   defp matched(params, form) do
-    keys = PostedRows.keys(params)
-
     params
     |> rows()
     |> Enum.sort_by(fn {list, _rows} -> byte_size(list) end)
     |> Enum.reduce(%{}, fn {list, posted}, lists ->
       with [_ | _] = at <- place(list, lists),
            stored when is_list(stored) <- FormPath.get(form, at),
-           %{} = places <- match(posted, posted_keys(list, posted, params, keys), stored) do
-        Map.put(lists, list, %{at: at, places: places})
+           %{} = places <- match(list, posted, params, stored) do
+        Map.put(lists, list, %{at: at, posted: posted, places: places})
       else
         _ -> lists
       end
@@ -126,40 +129,27 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
         do: {binary_part(name, 0, at), binary_part(name, from, long)}
   end
 
-  # The posted rows' keys, in the rows' order: nil where none is posted, and
-  # `:none` where what is posted is no key.
-  defp posted_keys(list, posted, params, keys) do
-    path = Path.parse_path(list)
+  # `%{"0" => 1}`: posted row "0" is the form's row 1. Nil when what is posted
+  # is not rows 0, 1, 2 … of a list.
+  defp match(list, posted, params, stored) do
+    places = Enum.map(0..(length(posted) - 1)//1, &Integer.to_string/1)
 
-    for i <- places(length(posted)) do
-      if is_map_key(params, "#{list}[#{i}]._key"),
-        do: Map.get(keys, path ++ [String.to_integer(i)], :none)
+    if Enum.sort(posted) == Enum.sort(places) do
+      rows = for i <- places, do: own(&params["#{list}[#{i}].#{&1}"])
+      was = for {row, j} <- Enum.with_index(stored), do: row |> named() |> Map.put(:at, j)
+
+      for {i, {:ok, %{at: j}}} <- Enum.zip(places, Forms.stored_rows(@rows, rows, was)),
+          into: %{},
+          do: {i, j}
     end
   end
 
-  # `%{"0" => 1}`: posted row "0" is the form's row 1. Nil with no sure match.
-  defp match(posted, theirs, stored) do
-    places = places(length(posted))
-    ours = Enum.map(stored, &key/1)
+  # What tells a row from another: its key and its type.
+  defp own(get),
+    do: for(name <- ["_key", "_type"], value = get.(name), into: %{}, do: {name, value})
 
-    cond do
-      Enum.sort(posted) != Enum.sort(places) ->
-        nil
-
-      once?(theirs) and once?(ours) and theirs -- ours == [] ->
-        at = ours |> Enum.with_index() |> Map.new()
-        places |> Enum.zip(theirs) |> Map.new(fn {i, key} -> {i, at[key]} end)
-
-      Enum.all?(theirs ++ ours, &is_nil/1) and length(posted) == length(stored) ->
-        Map.new(places, &{&1, String.to_integer(&1)})
-
-      true ->
-        nil
-    end
-  end
-
-  defp places(count), do: Enum.map(0..(count - 1)//1, &Integer.to_string/1)
-  defp once?(keys), do: Enum.all?(keys, &is_binary/1) and Enum.uniq(keys) == keys
+  defp named(%{} = row), do: own(&row[&1])
+  defp named(_row), do: %{}
 
   # The path in the form of the input `name`: the matched place of the last
   # row on the way, and the steps after it. Nil when that row has no match.
@@ -183,13 +173,13 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
 
   # Each list of references inside an object, as one value under its own name.
   defp objects_lists(params, lists, fields, form) do
-    Enum.reduce(lists, params, fn {list, %{at: at, places: places}}, acc ->
-      inputs = for {i, _j} <- places, do: "#{list}[#{i}]"
+    Enum.reduce(lists, params, fn {list, %{at: at, posted: rows, places: places}}, acc ->
+      inputs = for i <- rows, do: "#{list}[#{i}]"
       posted = Map.take(acc, inputs)
 
       with true <- map_size(posted) == length(inputs),
            %{"of" => %{"type" => "reference"} = of} <- Path.field_at(fields, at, form),
-           ids = Map.new(places, fn {i, _j} -> {i, posted["#{list}[#{i}]"]} end),
+           ids = Map.new(rows, &{&1, posted["#{list}[#{&1}]"]}),
            rows when is_list(rows) <- list(of, ids, places, FormPath.get(form, at)) do
         acc |> Map.drop(inputs) |> Map.put(list, rows)
       else
@@ -220,7 +210,8 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
     end)
   end
 
-  # The form's list with the posted ids in it; nil when one is not text.
+  # The form's list with the posted ids in it; nil when one is not text, or
+  # names no row there.
   defp list(of, ids, places, stored) do
     if Enum.all?(ids, fn {i, id} -> is_binary(id) and is_map_key(places, i) end) do
       Enum.reduce(ids, stored, fn {i, id}, rows ->
@@ -248,10 +239,6 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
     do: PickedReference.put(field, stored, id)
 
   defp picked(_field, _stored, posted), do: posted
-
-  defp key(%{"_key" => key}) when is_binary(key) and key != "", do: key
-  defp key(%{"_key" => _}), do: :none
-  defp key(_row), do: nil
 
   defp unused?(name), do: is_binary(name) and String.starts_with?(name, "_unused_")
 end

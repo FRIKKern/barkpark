@@ -1,6 +1,6 @@
 defmodule Barkpark.Content.Forms.PickedReference do
   @moduledoc """
-  A stored reference pointed at another document (task-4a756d15b1672d5a).
+  A stored reference pointed at another document (task-084d5e8471b6e403).
 
   What belongs to the place in the document stays: a row's `_key`, `_type`,
   a key of the reference's own. What was said about the old target goes:

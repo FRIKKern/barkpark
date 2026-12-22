@@ -1,11 +1,12 @@
 defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
   @moduledoc """
-  task-4a756d15b1672d5a: a posted id is the reference the form holds
-  for that row, or stays an id. A row is matched by `_key` when all have one of
-  their own, by place when none has, else not at all. Pure: no page, no store.
+  task-084d5e8471b6e403: a posted id is the reference the form holds
+  for that row, or stays an id. Which row it is, `Forms.stored_rows/3` says
+  (`FormsRowMatchTest`); here is what a post makes of it. Pure: no page, no store.
   """
   use ExUnit.Case, async: true
 
+  alias Barkpark.Content.Forms
   alias BarkparkWeb.Studio.StudioLive.PostedReferences
 
   @reference %{"type" => "reference", "refType" => "x"}
@@ -138,7 +139,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
         assert rows(c.name, [{nil, "b"}]) |> whole(form(c.path, [nil])) |> read(c.name) == ["b"]
       end
 
-      test "any mix is no match, for the whole list", c do
+      test "one row in doubt is no match, for the whole list", c do
         [one, two] = [ref("a", "k1"), ref("a", "k2")]
         bare = ref("a", nil)
 
@@ -152,15 +153,29 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
               # a key twice, posted or stored
               {[{"k1", "b"}, {"k1", "a"}], [one, two]},
               {[{"k1", "b"}, {"k2", "a"}], [one, one]},
-              {[{"k1", "b"}, {"k1", "a"}], [one, one]},
               # an unknown key, an empty one
               {[{"k1", "b"}, {"k9", "a"}], [one, two]},
               {[{"", "b"}, {"k2", "a"}], [one, two]},
-              {[{"", "b"}, {"", "a"}], [bare, bare]},
-              {[{nil, "b"}, {nil, "a"}], [Map.put(bare, "_key", ""), bare]},
-              {[{nil, "b"}, {nil, "a"}], [Map.put(bare, "_key", 7), bare]}
+              # the same keys as the form, in other places or not as many
+              {[{"k1", "b"}, {nil, "a"}], [bare, one]},
+              {[{"k1", "b"}, {"k1", "a"}], [one, one, two]}
             ] do
           assert left?(rows(c.name, posted), form(c.path, stored)), inspect({posted, stored})
+        end
+      end
+
+      # No key of its own, but nothing says a row moved.
+      test "the same keys in the same places: by place, each keeps its own", c do
+        [one, two] = [ref("a", "k1"), ref("a", nil, "2")]
+
+        for {posted, stored} <- [
+              {[{"k1", "b"}, {nil, "a"}], [one, two]},
+              {[{"k1", "b"}, {"k1", "a"}], [one, Map.put(two, "_key", "k1")]},
+              {[{nil, "b"}, {nil, "a"}], [Map.put(one, "_key", ""), two]},
+              {[{nil, "b"}, {nil, "a"}], [Map.put(one, "_key", 7), two]}
+            ] do
+          assert rows(c.name, posted) |> whole(form(c.path, stored)) |> read(c.name) ==
+                   [picked(hd(stored), "b"), List.last(stored)]
         end
       end
 
@@ -231,6 +246,51 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
     # A row with no sure match: nothing in it is matched either.
     assert left_in_row?(posted, %{"rows" => [other, Map.delete(row, "_key")]})
     assert left_in_row?(posted, %{"rows" => [row, row]})
+  end
+
+  test "a row of objects with no match leaves the others theirs" do
+    row = %{"_key" => "r", "_type" => "x", "ref" => ref("a", "in"), "refs" => [ref("a", "k1")]}
+
+    for {key, type} <- [{"gone", "x"}, {"r", "y"}] do
+      posted = [
+        {"doc[rows][0]._key", key},
+        {"doc[rows][0]._type", type},
+        {"doc[rows][0].ref", "b"},
+        {"doc[rows][0].refs[0]", "b"},
+        {"doc[rows][0].refs[0]._key", "k1"},
+        {"doc[rows][1]._key", "s"},
+        {"doc[rows][1]._type", "x"},
+        {"doc[rows][1].ref", "b"}
+      ]
+
+      now = whole(posted, %{"rows" => [%{row | "_key" => "s"}, row]})
+      assert now["doc[rows][0].ref"] == "b"
+      assert now["doc[rows][0].refs[0]"] == "b"
+      assert now["doc[rows][1].ref"] == picked(row["ref"], "b")
+    end
+  end
+
+  # What the save then makes of it, against the same rows in the store.
+  test "a list keeps each row's own keys through the save" do
+    [one, two, bare] = [ref("a", "k1"), ref("a", "k2"), ref("a", nil)]
+    box = object([field("refs", list(@reference))])
+
+    for {posted, stored} <- [
+          {[{"k1", "b"}, {"k2", "a"}], [one, two]},
+          {[{"k1", "b"}, {nil, "a"}], [one, bare]},
+          {[{nil, "b"}, {nil, "a"}], [bare, bare]}
+        ] do
+      was = %{"box" => %{"refs" => stored}}
+      %{"doc[box].refs" => refs} = rows("doc[box].refs", posted) |> whole(was)
+
+      assert Forms.object_from_form(box, %{"refs" => refs}, was["box"]) ==
+               %{"refs" => [picked(hd(stored), "b") | tl(stored)]}
+
+      # Untouched, it is what is stored, byte for byte.
+      same = for {key, _id} <- posted, do: {key, "a"}
+      %{"doc[box].refs" => refs} = rows("doc[box].refs", same) |> whole(was)
+      assert Forms.object_from_form(box, %{"refs" => refs}, was["box"]) == was["box"]
+    end
   end
 
   # Another row's key, posted for a row inside this one, reaches nothing.

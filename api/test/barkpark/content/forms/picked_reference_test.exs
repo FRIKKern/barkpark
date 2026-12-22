@@ -1,5 +1,5 @@
 defmodule Barkpark.Content.Forms.PickedReferenceTest do
-  @moduledoc "task-4a756d15b1672d5a: what follows a reference to another document."
+  @moduledoc "task-084d5e8471b6e403: what follows a reference to another document."
   use ExUnit.Case, async: true
 
   alias Barkpark.Content.Forms.PickedReference

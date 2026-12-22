@@ -1,6 +1,6 @@
 defmodule BarkparkWeb.Studio.PickedReferenceKeptTest do
   @moduledoc """
-  task-4a756d15b1672d5a, without a browser: what stays on references when one
+  task-084d5e8471b6e403, without a browser: what stays on references when one
   of them is picked, picked again, added, removed, moved or duplicated. In a
   field, a list, an object and a row; in the desk and the classic view; with
   `:canonical_shape_writes` on and off. The whole document is compared.
