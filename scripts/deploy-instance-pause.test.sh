@@ -68,6 +68,20 @@ else:
 PY
 wf() { python3 "$TMP/wf.py" "$WORKFLOW" "$@"; }
 
+# Behind every stand-in below there is one that refuses, first in the path. A case
+# that lacks its own, or is passed by `command curl`, asks that one and never the
+# network. The call is written down, and any call written down fails the file: an
+# exit code alone can be swallowed by the step under test.
+REFUSED="$TMP/refused"
+: > "$REFUSED"
+mkdir -p "$TMP/refuse" || exit 2
+for tool in curl ssh docker gh; do
+  printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\necho "no stand-in for: %s $*" >&2\nexit 97\n' "$tool" "$REFUSED" "$tool" > "$TMP/refuse/$tool" &&
+    chmod +x "$TMP/refuse/$tool" || exit 2
+done
+export PATH="$TMP/refuse:$PATH"
+none_refused() { [ ! -s "$REFUSED" ]; }
+
 TOKEN=stand-in-token
 HOST=content.example
 ssh() { # the last argument is the script for the far side
@@ -273,6 +287,16 @@ else bad "C15 the failure report calls every skip legitimate"; fi
 TEXT="$(wf text convergence)"
 if [[ "$TEXT" == *'NOT DEPLOYED by this run (pause state unknown)'* ]]; then ok "C16 the convergence verdict says this run did not deploy the box"
 else bad "C16 the convergence verdict does not say it"; fi
+
+section "D. no case reached for the real curl, ssh, docker or gh"
+if none_refused; then ok "D1 every call was to a stand-in of its own case"
+else bad "D1 a case lacks its stand-in: $(sort -u "$REFUSED" | cut -c1-160 | tr '\n' ';')"; fi
+for tool in curl ssh docker gh; do
+  : > "$REFUSED"; rc=0
+  (unset -f "$tool"; bash -c "command $tool one.example") > "$TMP/log" 2>&1 || rc=$?
+  if [ "$rc" = 97 ] && ! none_refused && grep -qx "$tool one.example" "$REFUSED"; then ok "D2 $tool without a stand-in is refused, and D1 would fail"
+  else bad "D2 $tool without a stand-in: exit $rc, $(cat "$REFUSED" "$TMP/log")"; fi
+done
 
 echo
 harness_finish "deploy-instance-pause.test.sh"
