@@ -208,13 +208,29 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
 
   @blurb ~s(<p>One</p><p>say <a href="https://x.example/">two</a> <strong>three</strong></p>)
 
+  # Each kind of place a rich text has: the name of its input, and its path.
+  @places [
+    {"doc[text]", ["text"]},
+    {"doc[body]", ["body"]},
+    {"doc[meta].rt", ["meta", "rt"]},
+    {"doc[meta].rows[0].rt", ["meta", "rows", Access.at(0), "rt"]},
+    {"doc[items][1].rt", ["items", Access.at(1), "rt"]}
+  ]
+
   @tag :studio_browser
-  @tag timeout: 300_000
+  @tag timeout: 600_000
   test "one edit in a top-level rich text changes that and nothing else" do
     type = "top_rt_#{System.unique_integer([:positive])}"
 
     text = fn name ->
       %{"name" => name, "title" => name, "type" => "richText", "group" => "main"}
+    end
+
+    rt = %{"name" => "rt", "title" => "rt", "type" => "richText"}
+    row = %{"type" => "composite", "name" => "row", "title" => "Row", "fields" => [rt]}
+
+    object = fn name, fields ->
+      %{"name" => name, "type" => "composite", "fields" => fields, "group" => "main"}
     end
 
     {:ok, _} =
@@ -233,6 +249,8 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
             text.("text"),
             # A legacy field: its value, not its schema, says it holds blocks.
             text.("body"),
+            object.("meta", [rt, %{"name" => "rows", "type" => "arrayOf", "of" => row}]),
+            %{"name" => "items", "type" => "arrayOf", "of" => row, "group" => "main"},
             %{
               "name" => "blurb",
               "title" => "Blurb",
@@ -246,17 +264,23 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
         @dataset
       )
 
-    before = %{"text" => value(), "body" => value(), "blurb" => %{"nob" => @blurb}}
+    before = %{
+      "text" => value(),
+      "body" => value(),
+      "blurb" => %{"nob" => @blurb},
+      "meta" => %{"rt" => value(), "rows" => [%{"_key" => "r1", "rt" => value()}]},
+      "items" => [%{"_key" => "i1", "rt" => []}, %{"_key" => "i2", "rt" => value()}]
+    }
 
     edits =
-      for {{what, steps}, i} <- Enum.with_index(rounds()), field <- ["text", "body"] do
+      for {{what, steps}, i} <- Enum.with_index(rounds()), {name, path} <- @places do
         steps =
           Enum.map(steps, fn
-            {kind, value} -> {kind, %{before | field => value}}
+            {kind, value} -> {kind, put_in(before, path, value)}
             step -> step
           end)
 
-        {what <> ", in " <> field, "#{type}-#{i}-#{field}", "doc[#{field}]", steps}
+        {"#{what}, in #{name}", "#{type}-#{i}-#{:erlang.phash2(name)}", name, steps}
       end
 
     # A language is stored as the HTML the browser posts, and Chrome writes the
@@ -323,7 +347,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
   end
 
   # One document's steps; each look that found another value than it should.
-  defp round(browser, type, {what, id, _name, steps}) do
+  defp round(browser, type, {what, id, name, steps}) do
     looks = for {kind, value} <- steps, do: {kind, value}
 
     wrong =
@@ -331,7 +355,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
         page = said(browser, "look\n")
         saved = look(kind, type, id, want)
         assert Port.command(browser, "go\n")
-        {"#{what}, look #{i}", differences(want, saved), page}
+        {"#{what}, look #{i}", differences(want, saved, name), page}
       end
 
     Enum.reject(wrong, fn {_, lost, _} -> lost == [] end)
@@ -361,17 +385,22 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
     want
   end
 
-  # The blocks that should be stored and are not, and those stored instead.
-  defp differences(want, saved) do
-    for {field, was} <- want, now = saved[field], was != now do
-      {field,
-       missing: List.wrap(was) -- List.wrap(now), instead: List.wrap(now) -- List.wrap(was)}
-    end
+  # The blocks that should be stored and are not, and those stored instead, in
+  # the text edited; else whatever else differs.
+  defp differences(want, want, _name), do: []
+
+  defp differences(want, saved, name) do
+    {_, path} = List.keyfind(@places, name, 0, {name, ["blurb"]})
+    {was, now} = {List.wrap(get_in(want, path)), List.wrap(get_in(saved, path))}
+
+    if was == now,
+      do: [elsewhere: for({k, v} <- want, saved[k] != v, do: {k, saved[k]})],
+      else: [missing: was -- now, instead: now -- was]
   end
 
   defp stored(type, id) do
     {doc, _, _} = Content.fetch_doc_with_draft(type, id, @dataset)
-    Map.take(doc.content, ["text", "body", "blurb"])
+    Map.take(doc.content, ["text", "body", "blurb", "meta", "items"])
   end
 
   defp cookies do
