@@ -4,6 +4,7 @@
 #
 # THE RULE, the same words in every workflow that has it:
 #   * a slow job starts with      if: github.event.pull_request.draft != true
+#     or, where a test pins the job's keys, with a first step that fails on a draft
 #   * its workflow listens for    ready_for_review
 #   * a required gate has a step that fails while the PR is a draft
 #
@@ -49,8 +50,9 @@ main-gate-watch main-red-owner pdrender-wasm plugin-node posix-vacuous-green-cen
 research-coverage-suite sheet-grid-js studio-instrument-selftests studio-scrim-threshold studio-tui
 typedoc vendored-assets web-fork-drift weekly-changelog windows-smoke
 """.split())
-# Quick jobs inside a workflow that has the rule: Elixir format and the docs gates, with their path jobs.
-QUICK_JOBS = {"elixir": {"changes", "format"}, "lane-gates": {"dispatch", "doc-gates"}}
+# Quick jobs inside a workflow that has the rule: Elixir format and the docs gates with their path jobs,
+# and BarkUI's closing check, which is red in seconds when its plan has stopped.
+QUICK_JOBS = {"elixir": {"changes", "format"}, "lane-gates": {"dispatch", "doc-gates"}, "barkui": {"barkui"}}
 # Conditions that are never true on a pull request.
 NOT_A_PR = {"github.ref == 'refs/heads/main'", "github.event_name == 'push'", "github.event_name == 'schedule'",
             "github.event_name == 'workflow_dispatch'", "github.event_name != 'pull_request'",
@@ -75,8 +77,16 @@ def split(e, op):
     return [p.strip()[1:-1].strip() if re.fullmatch(r"\s*\([^()]*\)\s*", p) else p.strip() for p in parts]
 
 
+def stops(step, condition):
+    """The step runs under exactly this condition, and fails."""
+    return expr(step) == condition and "run" in step and not step.get("continue-on-error") \
+        and subprocess.run(["bash", "-e", "-c", step["run"]], stdout=subprocess.DEVNULL).returncode != 0
+
+
 def waits(jobs, jid):
-    """True when the job cannot start on a draft."""
+    """True when the job does not start on a draft, or stops at its first step there."""
+    if jobs[jid].get("steps") and not jobs[jid].get("continue-on-error") and stops(jobs[jid]["steps"][0], DRAFT):
+        return True
     e = expr(jobs[jid])
     needs = jobs[jid].get("needs") or []
     needs = [needs] if isinstance(needs, str) else needs
@@ -96,12 +106,7 @@ def is_red_on_draft(job):
     """The gate runs on a draft, and one of its steps always fails there."""
     if expr(job) != "always()" or job.get("continue-on-error"):
         return False
-    for i, step in enumerate(job["steps"]):
-        # The first step always runs. A later one runs after a failure only with always().
-        if expr(step) in ((DRAFT, "always() && " + DRAFT) if i == 0 else ("always() && " + DRAFT,)) \
-                and "run" in step and not step.get("continue-on-error"):
-            return subprocess.run(["bash", "-e", "-c", step["run"]], stdout=subprocess.DEVNULL).returncode != 0
-    return False
+    return stops(job["steps"][0], DRAFT) or any(stops(step, "always() && " + DRAFT) for step in job["steps"])
 
 
 folder, spec = sys.argv[1], sys.argv[2]
@@ -214,6 +219,10 @@ PY
   fresh; change cloud.yml changes "    if: github.event.pull_request.draft != true
 " ""
   expect 1 "cloud.yml: job 'changes' runs on a draft" "a path job without the rule, and everything behind it"
+  fresh; change js-tests.yml test "github.event.pull_request.draft == true" "false"
+  expect 1 "js-tests.yml: job 'test' runs on a draft" "a job without its first step"
+  fresh; change barkui.yml barkui-plan "github.event.pull_request.draft == true" "false"
+  expect 1 "barkui.yml: job 'barkui-check' runs on a draft" "BarkUI's plan without its first step"
   fresh; change elixir.yml mix-test "github.event.pull_request.draft != true && !cancelled()" "github.event.pull_request.draft != true || !cancelled()"
   expect 1 "elixir.yml: job 'mix-test' runs on a draft" "the rule joined with OR"
   fresh; printf 'name: new\non:\n  pull_request:\njobs:\n  slow:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sleep 600\n' > "$TMP/w/new.yml"

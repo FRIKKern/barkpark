@@ -62,7 +62,6 @@ concurrency:
 jobs:
   barkui-plan:
     name: "BarkUI plan (does this change touch it, and which groups)"
-    if: github.event.pull_request.draft != true
     # Keep the dispatcher on hosted runners to avoid the Colima queue.
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -73,6 +72,13 @@ jobs:
       run:
         working-directory: js
     steps:
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
       - uses: actions/checkout@v7
         with:
           # A PR sits on refs/pull/N/merge. Depth 2 brings the merge and both parents, so HEAD^1
@@ -276,7 +282,7 @@ jobs:
   barkui-selftest-rest:
     name: "BarkUI selftest, presses, states and refusals"
     needs: [barkui-plan, barkui-selftest-captures]
-    if: github.event.pull_request.draft != true && needs.barkui-plan.outputs.run == 'true' && !cancelled()
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -341,7 +347,7 @@ jobs:
   barkui-selftest-layers:
     name: "BarkUI selftest, top layer and direct readings"
     needs: [barkui-plan, barkui-selftest-surfaces]
-    if: github.event.pull_request.draft != true && needs.barkui-plan.outputs.run == 'true' && !cancelled()
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -470,7 +476,7 @@ jobs:
   barkui-selftest-states:
     name: "BarkUI selftest, states with their own sheet or part"
     needs: [barkui-plan, barkui-selftest-layers]
-    if: github.event.pull_request.draft != true && needs.barkui-plan.outputs.run == 'true' && !cancelled()
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -535,7 +541,7 @@ jobs:
   barkui-selftest-open:
     name: "BarkUI selftest, named boxes read open"
     needs: [barkui-plan, barkui-selftest-states]
-    if: github.event.pull_request.draft != true && needs.barkui-plan.outputs.run == 'true' && !cancelled()
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -600,7 +606,7 @@ jobs:
   barkui-selftest-captures:
     name: "BarkUI selftest, captures and cross-page checks"
     needs: [barkui-plan, barkui-selftest]
-    if: github.event.pull_request.draft != true && needs.barkui-plan.outputs.run == 'true' && !cancelled()
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -664,7 +670,7 @@ jobs:
   barkui:
     name: "BarkUI showroom check"
     needs: [barkui-plan, barkui-check, barkui-selftest, barkui-selftest-rest, barkui-selftest-layers, barkui-selftest-surfaces, barkui-selftest-states, barkui-selftest-open, barkui-selftest-captures]
-    if: github.event.pull_request.draft != true && always()
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
