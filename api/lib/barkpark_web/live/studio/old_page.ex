@@ -111,10 +111,14 @@ defmodule BarkparkWeb.Studio.OldPage do
     end
   end
 
+  # With no id the redraw takes the box after the message for it, and the field
+  # the person is writing in loses its focus and its words.
+  attr :id, :string, required: true
+
   @doc "The message, on an old page: above it (the Studio layout) and in an item's dialog."
   def notice(assigns) do
     ~H"""
-    <div :if={here?()} class="bp-update-bar" role="alert" data-old-page>
+    <div :if={here?()} id={@id} class="bp-update-bar" role="alert" data-old-page>
       <div class="bp-update-bar-main" style="padding-block:8px">
         <span class="bp-update-msg">
           <strong>{gettext("Studio has been updated.")}</strong>

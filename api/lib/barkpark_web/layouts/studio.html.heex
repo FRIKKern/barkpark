@@ -23,7 +23,7 @@
         plumb; renders nothing on prod/dev. Layout chrome, outside the diff. --%>
   <BarkparkWeb.StudioComponents.Nav.studio_env_banner />
   <BarkparkWeb.StudioComponents.Nav.studio_asset_update changed?={assigns[:studio_assets_changed?] == true and not BarkparkWeb.Studio.OldPage.here?()} />
-  <BarkparkWeb.Studio.OldPage.notice />
+  <BarkparkWeb.Studio.OldPage.notice id="old-page-notice" />
 
   <link :if={assigns[:desk_chrome?]} rel="stylesheet" href="/barkui/tokens.css" />
   <BarkparkWeb.Studio.Desk.NavbarStyle.sheet :if={assigns[:desk_chrome?]} />

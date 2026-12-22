@@ -13,6 +13,8 @@ defmodule BarkparkWeb.Studio.OldPageTest do
   alias Barkpark.Content
   alias Barkpark.Content.LegacyRichHtml
   alias Barkpark.Content.PortableText
+  alias BarkparkWeb.Components.FieldInputs
+  alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.Studio.ComponentReadMemo
   alias BarkparkWeb.Studio.DeskLive
   alias BarkparkWeb.Studio.OldPage
@@ -200,8 +202,14 @@ defmodule BarkparkWeb.Studio.OldPageTest do
 
   test "an open item's dialog has the message and the button too", c do
     view = reconnected(c, :desk)
-    assert has_element?(view, "[data-desk-item-dialog] [data-old-page] a[href='']", "Reload")
-    assert has_element?(view, ".studio-shell > [data-old-page] a[href='']", "Reload")
+
+    assert has_element?(
+             view,
+             "[data-desk-item-dialog] [id$='-old-page'][data-old-page] a[href='']",
+             "Reload"
+           )
+
+    assert has_element?(view, ".studio-shell > #old-page-notice a[href='']", "Reload")
   end
 
   test "a paper stays too", c do
@@ -326,25 +334,62 @@ defmodule BarkparkWeb.Studio.OldPageTest do
   # `OldPage` if a page with the former drawing must not save, and write the
   # new drawing and the number here.
   test "what the text editors draw goes with the page's number" do
+    span = &%{"_type" => "span", "_key" => &1, "text" => &2, "marks" => &3}
+
     text = [
       %{
         "_type" => "block",
         "_key" => "k1",
         "style" => "normal",
-        "markDefs" => [%{"_type" => "note", "_key" => "m1", "text" => "n"}],
+        "markDefs" => [
+          %{"_type" => "note", "_key" => "m1", "text" => "n"},
+          %{"_type" => "link", "_key" => "m2", "href" => "https://x.example/"}
+        ],
         "children" => [
-          %{"_type" => "span", "_key" => "s1", "text" => "say ", "marks" => []},
+          span.("s1", "say ", []),
           %{"_type" => "chip", "_key" => "c1", "label" => "Chip"},
-          %{"_type" => "span", "_key" => "s2", "text" => "noted", "marks" => ["m1", "highlight"]}
+          span.("s2", "noted", ["m1", "highlight"]),
+          span.("s3", " link", ["m2"])
         ]
       },
       %{"_type" => "pic", "_key" => "p1", "caption" => "Pic"}
     ]
 
-    assert {OldPage.session(nil), PortableText.to_html(text)} ==
-             {%{"studio_page" => 1},
-              ~S(<p>say <span data-pt-object="{&quot;_key&quot;:&quot;c1&quot;,&quot;_type&quot;:&quot;chip&quot;,&quot;label&quot;:&quot;Chip&quot;}" contenteditable="false">Chip</span>) <>
-                ~S(<span data-pt-def="m1"><span data-pt-mark="highlight">noted</span></span></p>) <>
-                ~S(<div data-pt-block="p1" data-pt-type="pic" class="bp-pt-block" contenteditable="false"><strong>pic</strong> Pic</div>)}
+    drawn =
+      ~S(<p>say <span data-pt-object="{&quot;_key&quot;:&quot;c1&quot;,&quot;_type&quot;:&quot;chip&quot;,&quot;label&quot;:&quot;Chip&quot;}" contenteditable="false">Chip</span>) <>
+        ~S(<span data-pt-def="m1"><span data-pt-mark="highlight">noted</span></span>) <>
+        ~S(<a href="https://x.example/" data-pt-def="m2"> link</a></p>) <>
+        ~S(<div data-pt-block="p1" data-pt-type="pic" class="bp-pt-block" contenteditable="false"><strong>pic</strong> Pic</div>)
+
+    # A language's text is stored as HTML and drawn without what names a block.
+    plain =
+      ~S(<p>say <span>Chip</span><span><span>noted</span></span>) <>
+        ~S(<a href="https://x.example/"> link</a></p><div><strong>pic</strong> Pic</div>)
+
+    field = %{"name" => "text", "title" => "Text", "type" => "richText"}
+    html = PortableText.to_html(text)
+
+    top =
+      render_component(&FieldInputs.input/1,
+        field: field,
+        editor_form: %{"text" => html},
+        stored: text,
+        doc_key: "d1"
+      )
+
+    [shown] =
+      top
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("bp-rich-text-editor")
+      |> LazyHTML.attribute("value")
+
+    assert {OldPage.session(nil),
+            %{
+              top: shown,
+              kept: LegacyRichHtml.for_editor(html, text, field),
+              inside: CompositeField.drawn_html(text),
+              language: LegacyRichHtml.for_editor(html)
+            }} ==
+             {%{"studio_page" => 1}, %{top: drawn, kept: drawn, inside: drawn, language: plain}}
   end
 end

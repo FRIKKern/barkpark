@@ -93,6 +93,20 @@ const close = async (page) => {
   await page.context().close();
 };
 
+// What the message is drawn beside is not drawn again with it.
+async function writing() {
+  current = 'a field being written in, its words not stored';
+  const page = await open(form);
+  await page.locator('[data-desk-item-open]').first().click();
+  await page.locator(NAME).click();
+  // Without an event: no script of the page knows of these words.
+  await page.locator(NAME).evaluate((el) => { el.value = 'First, not stored'; window.__field = el; });
+  await updated(page, async () => {});
+  const kept = await page.evaluate(() => [window.__field.value, document.activeElement === window.__field]);
+  check('the words and the focus stay', isDeepStrictEqual(kept, ['First, not stored', true]) || kept);
+  await close(page);
+}
+
 async function withDialog() {
   current = 'a form, an item open in its dialog';
   const page = await open(form);
@@ -175,7 +189,7 @@ async function stays(doc) {
   await close(page);
 }
 
-for (const step of [withDialog, ...others.map((doc) => () => stays(doc))]) {
+for (const step of [writing, withDialog, ...others.map((doc) => () => stays(doc))]) {
   try {
     await step();
     console.log(`done   ${current}`);
