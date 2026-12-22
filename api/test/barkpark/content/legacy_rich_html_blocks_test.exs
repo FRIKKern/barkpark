@@ -100,20 +100,6 @@ defmodule Barkpark.Content.LegacyRichHtmlBlocksTest do
     refute drawn =~ "onerror"
   end
 
-  test "the form's copy of a saved text is drawn with its blocks, any other as it is" do
-    html = PortableText.to_html(value())
-    copy = PortableText.from_html(html)
-    refute PortableText.to_html(copy) =~ "data-pt-block"
-    assert LegacyRichHtml.blocks_for_editor(copy, value(), @field) == html
-
-    other = [block([span("other")])]
-
-    for stored <- [value(), nil, "<p>a</p>", []] do
-      assert LegacyRichHtml.blocks_for_editor(other, stored, @field) ==
-               PortableText.to_html(other)
-    end
-  end
-
   describe "words not saved yet" do
     test "keep the blocks beside them" do
       typed = value() |> PortableText.to_html() |> String.replace("intro", "intro typed")

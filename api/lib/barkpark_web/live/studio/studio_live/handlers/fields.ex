@@ -1724,13 +1724,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # the value from before it (#25880 review). Only `keys`, the field typed in:
   # every other posted value is what the browser showed, which can be older
   # than what the server already took from the other editor (#25946 review).
-  # Same shape as a landed save's buffer (`Forms.coerce_params/2`). A refused
+  # Same shape as a landed save's buffer (`PostedEdits.shape/2`). A refused
   # clear is left out: the field stays as stored (`RefusedSave`).
   defp keep_unsaved_values(socket, posted, keys) do
     if socket.assigns[:save_status] in ["Save failed", "Save cancelled"] do
       posted =
         posted
-        |> Barkpark.Content.Forms.coerce_params(socket.assigns[:editor_schema])
+        |> PostedEdits.shape(socket)
         |> Map.take(keys -- RefusedSave.clears(socket))
 
       PostedEdits.put(socket, posted)

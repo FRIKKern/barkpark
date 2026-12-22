@@ -86,8 +86,8 @@ defmodule BarkparkWeb.Components.FieldInputs do
   # The document types an internal link in a Portable Text body may point at
   # (`Shared.internal_link_types/3`). Empty: the link row takes an address only.
   attr :link_types, :list, default: []
-  # The field's value in the open document. A rich text that holds blocks is
-  # drawn from them (`LegacyRichHtml.for_editor/3`).
+  # The field's value in the newest stored version this tab has seen. A rich
+  # text that holds blocks is drawn from them (`LegacyRichHtml.for_editor/3`).
   attr :stored, :any, default: nil
 
   # An OPTIONAL select whose stored value matches NO option must NOT drag its
@@ -232,19 +232,11 @@ defmodule BarkparkWeb.Components.FieldInputs do
       # Portable Text (owner ruling #44) edits as HTML in the contenteditable;
       # the save turns it back into blocks.
       blocks when is_list(blocks) and blocks != [] ->
-        if Barkpark.Content.RichTextFormat.portable_text?(assigns.field) and
+        if Barkpark.Content.RichTextFormat.stores_portable_text?(assigns.field, blocks) and
              Barkpark.Content.PortableText.value?(blocks),
            do:
              rich_text_editor(
-               assign(assigns,
-                 n: name,
-                 v:
-                   Barkpark.Content.LegacyRichHtml.blocks_for_editor(
-                     blocks,
-                     assigns[:stored],
-                     assigns.field
-                   )
-               )
+               assign(assigns, n: name, v: Barkpark.Content.PortableText.to_html(blocks))
              ),
            else: rich_text_readonly(assign(assigns, n: name, v: readonly_json(blocks)))
 

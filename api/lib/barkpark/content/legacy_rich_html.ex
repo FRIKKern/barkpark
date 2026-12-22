@@ -77,21 +77,6 @@ defmodule Barkpark.Content.LegacyRichHtml do
 
   def for_editor(html, _stored, _field), do: for_editor(html)
 
-  @doc """
-  The HTML drawn for the Portable Text `blocks` a form holds, in a field whose
-  stored value is `stored`. After an autosave the form holds the post as it
-  reads without the stored value: its words, no custom block, inline object
-  or mark. When that is all that sets the two apart, `stored` is drawn.
-  """
-  @spec blocks_for_editor([map()], term(), map() | nil) :: String.t()
-  def blocks_for_editor(blocks, stored, field) do
-    html = PortableText.value?(stored) && PortableText.to_html(stored)
-
-    if html && PortableText.from_html(html, [], field: field) == blocks,
-      do: html,
-      else: PortableText.to_html(blocks)
-  end
-
   # An empty address is drawn as before, as the Portable Text path draws it.
   defp drawable?(href), do: href == "" or LinkHref.allowed?(href)
 end

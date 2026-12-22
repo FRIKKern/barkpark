@@ -1116,6 +1116,38 @@ defmodule Barkpark.Content.Forms do
   def coerce_params(params, _schema), do: params
 
   @doc """
+  `coerced` (from `coerce_params/2`, of `raw`) with each top-level rich text
+  read against the blocks in `seen`, the content the person last saw, as a
+  save reads it (task-80969198796a51dd).
+
+  `coerce_params/2` reads the HTML alone. It only names a custom block, an
+  inline object or a mark, so those were not in the result, and the form that
+  took it drew an editor without them: the next post stored the text so.
+  A legacy `body` stays HTML, as the form holds it.
+  """
+  @spec with_seen_blocks(map(), map(), map(), map() | nil) :: map()
+  def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema)
+      when is_map(coerced) and is_map(raw) and is_map(seen) do
+    Enum.reduce(CanonicalShapes.for_type(schema, nil).fields || [], coerced, fn
+      %{"type" => "richText", "name" => name} = field, acc when is_map_key(acc, name) ->
+        {html, stored} = {raw[name], seen[name]}
+
+        if is_binary(html) and portable_text_field?(field, stored) do
+          blocks = PortableText.from_html(html, stored, field: field)
+          text = if is_list(acc[name]), do: blocks, else: PortableText.to_html(blocks)
+          Map.put(acc, name, text)
+        else
+          acc
+        end
+
+      _field, acc ->
+        acc
+    end)
+  end
+
+  def with_seen_blocks(coerced, _raw, _seen, _schema), do: coerced
+
+  @doc """
   `coerced` (from `coerce_params/2`) with every richText value put back to the
   HTML the editor posted in `raw`, at the top level and inside objects and
   list rows (task-eba86f7ba252cb20).
