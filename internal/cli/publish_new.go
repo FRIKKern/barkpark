@@ -13,7 +13,14 @@ func newDocTarget(base, dataset string, headers map[string]string) firstpublish.
 	return firstpublish.Target{
 		Base: base, Dataset: dataset,
 		Do: func(_ context.Context, method, u string, body []byte) (int, []byte, error) {
-			return doRequest(method, u, headers, body)
+			h := map[string]string{}
+			for k, v := range headers {
+				h[k] = v
+			}
+			if body != nil {
+				h["Content-Type"] = "application/json"
+			}
+			return doRequest(method, u, h, body)
 		},
 		Screen: func(status int, body []byte) error { return builtinWriteReceiptErr("publish", status, body) },
 	}
@@ -49,7 +56,7 @@ func notPublishedNote(doc map[string]any, outcome firstpublish.Outcome) string {
 	id := firstpublish.ID(doc)
 	switch outcome {
 	case firstpublish.Same:
-		return id + " is already published with the same content"
+		return id + " is already published with this content"
 	case firstpublish.Kept:
 		return id + " is already published with other content; left as it is"
 	default:

@@ -82,6 +82,18 @@ submit(){
   cat "$BODYF"
 }
 
+# stored <perspective>: the HTTP status of reading the order.
+stored(){
+  bp_curl_code -sS -o /dev/null "$SERVER/v1/data/doc/$DS/task/$(python3 -c 'import sys,urllib.parse as u; print(u.quote(sys.argv[1], safe=""))' "$ID")?perspective=$1" \
+    -H "Authorization: Bearer $TOK" || true
+}
+# Look first. An older server would write over a live order with the same id.
+case "$(stored drafts)" in
+  404) : ;;
+  200) echo "CREATE_FAILED: $ID is already an order, nothing was filed"; exit 1 ;;
+  *) echo "CREATE_FAILED: could not look for $ID on $SERVER, nothing was filed"; exit 1 ;;
+esac
+
 R=$(build "" | submit)
 if echo "$R" | grep -q duplicate_task; then
   DUP=$(echo "$R" | python3 -c "import sys,re;t=sys.stdin.read();m=re.search(r'([a-z0-9]+(?:-[a-z0-9]+){2,})', t.split('duplicate',1)[1] if 'duplicate' in t else '');print(m.group(1) if m else '')" 2>/dev/null || true)
@@ -91,13 +103,12 @@ CODE="$(cat "$CODEF" 2>/dev/null || true)"
 case "$CODE" in
   2??) : ;;
   429) echo "RATE_LIMITED: the ledger is rate limiting this client (HTTP 429 survived bp-curl's bounded retry) — backpressure, not a fault; re-run this order later"; exit 1 ;;
-  409|428) echo "CREATE_FAILED: HTTP $CODE, nothing was filed (is $ID already an order?): $(echo "$R" | head -c 200)"; exit 1 ;;
+  409|428) echo "CREATE_FAILED: HTTP $CODE, nothing was filed (was $ID taken just now?): $(echo "$R" | head -c 200)"; exit 1 ;;
   000|"") echo "CREATE_FAILED: no HTTP response from $SERVER (transport failure)"; exit 1 ;;
   *) echo "CREATE_FAILED: HTTP $CODE: $(echo "$R" | head -c 200)"; exit 1 ;;
 esac
 # Read the order back: an order that is not live reaches nobody.
-LIVE="$(bp_curl_code -sS -o "$BODYF" "$SERVER/v1/data/doc/$DS/task/$ID?perspective=published" \
-          -H "Authorization: Bearer $TOK")" || LIVE=""
+LIVE="$(stored published)"
 [ "$LIVE" = "200" ] || { echo "PUBLISH_FAILED: $ID is not published (HTTP ${LIVE:-000} reading it back)"; exit 1; }
 echo "$ID" >> "$IDX"
 echo "FILED $ID (fence pocfence/$ID -> $WHO)"

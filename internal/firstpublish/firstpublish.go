@@ -94,6 +94,9 @@ func Docs(seed []byte, fallbackType string) ([]map[string]any, error) {
 		}
 		docs = append(docs, doc)
 	}
+	if len(docs) == 0 {
+		return nil, fmt.Errorf("the seed holds no documents to publish")
+	}
 	return docs, nil
 }
 
@@ -143,7 +146,9 @@ func (t Target) Check(ctx context.Context, doc map[string]any) (known bool, err 
 	if err != nil {
 		return false, err
 	}
-	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
+	// Only "malformed" can mean that the server does not know an empty batch.
+	// Every other refusal, such as a workspace it cannot find, is an answer.
+	if status == http.StatusBadRequest && errorCode(body) == "malformed" {
 		return false, nil
 	}
 	if !ok(status) {

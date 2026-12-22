@@ -915,6 +915,12 @@ func TestCloudSupportAddRosterRowFailure(t *testing.T) {
 
 // A main that would refuse the row says so before a box is ordered and billed.
 func TestCloudSupportAddChecksTheMainBeforeOrdering(t *testing.T) {
+	for status, code := range map[int]string{403: "forbidden", 404: "not_found", 422: "workspace_scope_required"} {
+		t.Run(code, func(t *testing.T) { refusedBeforeTheOrder(t, status, code) })
+	}
+}
+
+func refusedBeforeTheOrder(t *testing.T, status int, code string) {
 	supportEnvIsolate(t)
 	supportHappyWiring(t, newFakeSupportRunner())
 	ordered := false
@@ -923,15 +929,15 @@ func TestCloudSupportAddChecksTheMainBeforeOrdering(t *testing.T) {
 		return cloud.Server{}, errors.New("must not be called")
 	}
 	main := newSupportMainRecorder()
-	main.store.Refuse = http.StatusForbidden
+	main.store.Refuse, main.store.RefuseCode = status, code
 	srv := main.serve(t)
 	supportSeedCP(t, srv.URL)
 
-	_, stderr, code := runSupport(t, globals{server: srv.URL, token: "op-tok"}, "add", "hex")
-	if code == exitOK || ordered {
-		t.Fatalf("exit=%d ordered=%v, want a refusal before the order\n%s", code, ordered, stderr)
+	_, stderr, exit := runSupport(t, globals{server: srv.URL, token: "op-tok"}, "add", "hex")
+	if exit == exitOK || ordered {
+		t.Fatalf("exit=%d ordered=%v, want a refusal before the order\n%s", exit, ordered, stderr)
 	}
-	for _, want := range []string{"would not take the roster row", "main answered 403", "nothing was created"} {
+	for _, want := range []string{"would not take the roster row", fmt.Sprintf("main answered %d", status), "nothing was created"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr)
 		}

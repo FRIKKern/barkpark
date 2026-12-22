@@ -15,12 +15,18 @@ import (
 // The fleet helper that files a work order must end with an order that is live,
 // or say so: an order left as a draft reaches nobody.
 func TestFileOrderIsLiveOrFailsAloud(t *testing.T) {
+	t.Run("publish review", func(t *testing.T) { fileOrders(t, true) })
+	t.Run("older server", func(t *testing.T) { fileOrders(t, false) })
+}
+
+func fileOrders(t *testing.T, review bool) {
 	for _, tool := range []string{"bash", "python3", "curl"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Fatalf("this test needs %s: %v", tool, err)
 		}
 	}
 	s := publishtest.New()
+	s.Review = review
 	loseThePublish := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.ServeHTTP(w, r)

@@ -792,12 +792,12 @@ func TestRunRefusesSeedBeforeMutatingOnBadTypes(t *testing.T) {
 	}
 }
 
-// An editor's document and an unpublished draft from an earlier run are left
-// alone and named, and the rest of the bootstrap goes on.
+// An editor's document is left alone and named, and the bootstrap goes on. An
+// unpublished draft is left alone too, but the site would lack it: that is an
+// error that says how to publish it.
 func TestRunLeavesDocumentsThatAreAlreadyThere(t *testing.T) {
 	inst := newFakeInstance()
 	inst.store.Live["post/doc-0"] = map[string]any{"title": "Edited by Kari"}
-	inst.store.Drafts["post/doc-1"] = map[string]any{"title": "Doc 1"}
 	srv := httptest.NewServer(inst.handler())
 	defer srv.Close()
 
@@ -805,18 +805,24 @@ func TestRunLeavesDocumentsThatAreAlreadyThere(t *testing.T) {
 	c := Client{BaseURL: srv.URL, AdminToken: "bp_admin_test", HTTPClient: srv.Client(),
 		Logf: func(f string, a ...any) { fmt.Fprintf(&log, f+"\n", a...) }}
 	spec := multiTypeSpec(t, "post", []string{"post"}, []string{"post", "post", "post"})
+	inst.store.Drafts["post/doc-1"] = map[string]any{"title": "Doc 1"}
+	_, err := Run(context.Background(), c, spec)
+	if err == nil || !strings.Contains(err.Error(), "bp doc publish post doc-1") || inst.mints != 0 {
+		t.Fatalf("a waiting draft: err=%v mints=%d", err, inst.mints)
+	}
+	if inst.store.Live["post/doc-1"] != nil || inst.store.Live["post/doc-2"] == nil {
+		t.Errorf("want the draft kept back and doc-2 live, got %v", inst.store.Live)
+	}
+
+	inst.store.Live["post/doc-1"] = inst.store.Drafts["post/doc-1"] // somebody published it
+	delete(inst.store.Drafts, "post/doc-1")
 	if _, err := Run(context.Background(), c, spec); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if got := inst.store.Live["post/doc-0"]["title"]; got != "Edited by Kari" {
 		t.Errorf("the editor's text was replaced by %v", got)
 	}
-	if inst.store.Live["post/doc-1"] != nil || inst.store.Live["post/doc-2"] == nil {
-		t.Errorf("want the draft kept back and doc-2 live, got %v", inst.store.Live)
-	}
-	for _, want := range []string{"doc-0 is already there with other content", "bp doc publish post doc-1", "published 1 of 3"} {
-		if !strings.Contains(log.String(), want) {
-			t.Errorf("log lacks %q:\n%s", want, log.String())
-		}
+	if want := "doc-0 is already there with other content"; !strings.Contains(log.String(), want) {
+		t.Errorf("log lacks %q:\n%s", want, log.String())
 	}
 }

@@ -19,8 +19,10 @@ type Store struct {
 	DryRun bool
 	// Refuse answers every write with this status when set.
 	Refuse int
-	Live   map[string]map[string]any
-	Drafts map[string]map[string]any
+	// RefuseCode is the error code that goes with Refuse, "refused" when empty.
+	RefuseCode string
+	Live       map[string]map[string]any
+	Drafts     map[string]map[string]any
 	// Writes are the stored batches, one list of operation names each.
 	Writes [][]string
 	// Refused are the error codes answered.
@@ -83,6 +85,15 @@ func (s *Store) read(w http.ResponseWriter, r *http.Request, rest string) {
 }
 
 func (s *Store) mutate(w http.ResponseWriter, r *http.Request) {
+	// The real server reads a body as JSON only when it is named as JSON.
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		s.fail(w, 400, "malformed")
+		return
+	}
+	if s.RefuseCode != "" {
+		s.fail(w, s.Refuse, s.RefuseCode)
+		return
+	}
 	var req struct {
 		Mutations []map[string]map[string]any `json:"mutations"`
 		DryRun    bool                        `json:"dryRun"`

@@ -385,6 +385,7 @@ func (c Client) seedAndPublish(ctx context.Context, scopedBase, dataset string, 
 	c.caption("Publishing %d sample %s…", len(docs), plural(len(docs), "document", "documents"))
 	target := firstpublish.Target{Base: scopedBase, Dataset: dataset, Do: c.doJSON}
 	published, same := 0, 0
+	var drafts []string
 	for _, doc := range docs {
 		outcome, err := target.Publish(ctx, doc)
 		var refused *firstpublish.StatusError
@@ -402,8 +403,11 @@ func (c Client) seedAndPublish(ctx context.Context, scopedBase, dataset string, 
 		case firstpublish.Kept:
 			c.logf("bootstrap: %v %s is already there with other content; left as it is", doc["_type"], firstpublish.ID(doc))
 		case firstpublish.Draft:
-			c.logf("bootstrap: %v %s is already there as a draft that is not published; read and publish it with `bp doc publish %v %s`", doc["_type"], firstpublish.ID(doc), doc["_type"], firstpublish.ID(doc))
+			drafts = append(drafts, fmt.Sprintf("bp doc publish %v %s", doc["_type"], firstpublish.ID(doc)))
 		}
+	}
+	if len(drafts) > 0 {
+		return fmt.Errorf("publish: %d document(s) are already there as drafts that are not published, so readers do not see them. Read and publish each one, then run this again: %s", len(drafts), strings.Join(drafts, "; "))
 	}
 	c.logf("bootstrap: published %d of %d document(s) of type(s) %q (%d already there and equal)", published, len(docs), publishTypeSummary(parsed, s.PublishType), same)
 	return nil

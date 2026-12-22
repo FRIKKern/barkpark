@@ -201,6 +201,18 @@ fi
 
 SCOPED="$API_URL/w/$SITE/p/$PROJECT_SLUG"   # the workspace-scoped prefix — ALWAYS use this, not the flat alias
 
+# A seed that is to be published holds only new documents, each with an id.
+# Checked before the first write.
+SEED_DOC='(if length == 1 then (.createOrReplace // .create // .createIfNotExists) else null end)'
+if [ -n "$SEED" ]; then
+  [ -f "$SEED" ] || die "seed file not found: $SEED"
+  if [ -n "$PUBLISH_TYPE" ]; then
+    jq -e ".mutations | length > 0 and all($SEED_DOC | type == \"object\" and (._id | type == \"string\" and ltrimstr(\"drafts.\") != \"\"))" \
+      "$SEED" >/dev/null 2>&1 \
+      || die "$SEED must hold only documents to create, each with an _id, when --publish-type is set. Nothing was written."
+  fi
+fi
+
 # ── 1. workspace ────────────────────────────────────────────────────────────
 log "1/6  Workspace '$SITE' on $API_URL"
 WS_ID="$(bp -s "$SERVER" workspace create "$SITE" --json 2>/dev/null | jq -r '.workspace.id // empty' || true)"
@@ -224,7 +236,6 @@ fi
 
 # ── 3. seed + publish ───────────────────────────────────────────────────────
 if [ -n "$SEED" ]; then
-  [ -f "$SEED" ] || die "seed file not found: $SEED"
   log "3/6  Seed content from $(basename "$SEED")"
   if [ -z "$PUBLISH_TYPE" ]; then
     code="$(bp_curl_code -s -o /dev/null -X POST "$SCOPED/v1/data/mutate/$DATASET" \
@@ -236,9 +247,7 @@ if [ -n "$SEED" ]; then
     # A new document may go live without a review only when it is created and
     # published in one request of exactly these two operations. One that is
     # already there is left as it is, on any server.
-    jq -e '.mutations | length > 0 and all((.createOrReplace // .create) | ._id?)' "$SEED" >/dev/null \
-      || die "$SEED must hold only documents with an _id when --publish-type is set"
-    n=0 kept=0
+    n=0 kept=0 drafts=0
     while IFS= read -r PAIR; do
       id="$(printf '%s' "$PAIR" | jq -r '.mutations[1].publish.id')"
       type="$(printf '%s' "$PAIR" | jq -r '.mutations[1].publish.type')"
@@ -246,9 +255,12 @@ if [ -n "$SEED" ]; then
       code="$(bp_curl_code -s -o /dev/null "$doc_url=drafts" -H "Authorization: Bearer $ADMIN_TOKEN")"
       if [ "$code" = "200" ]; then
         code="$(bp_curl_code -s -o /dev/null "$doc_url=published" -H "Authorization: Bearer $ADMIN_TOKEN")"
-        if [ "$code" = "200" ]; then ok "$id is already published; left as it is"
-        else ok "$id is there as a draft that is not published; read and publish it with: bp doc publish $type $id"; fi
-        kept=$((kept + 1))
+        case "$code" in
+          200) ok "$id is already published; left as it is"; kept=$((kept + 1)) ;;
+          404) printf '  ! %s is a draft that is not published; read and publish it with: bp doc publish %s %s\n' "$id" "$type" "$id"
+               drafts=$((drafts + 1)) ;;
+          *) die "could not look for $id (HTTP $code)" ;;
+        esac
         continue
       fi
       [ "$code" = "404" ] || die "could not look for $id (HTTP $code)"
@@ -256,8 +268,9 @@ if [ -n "$SEED" ]; then
         -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data "$PAIR")"
       [ "$code" = "200" ] || die "publish of $id failed (HTTP $code)"
       n=$((n + 1))
-    done < <(jq -c --arg t "$PUBLISH_TYPE" '.mutations[] | (.createOrReplace // .create) | ._type //= $t
+    done < <(jq -c --arg t "$PUBLISH_TYPE" ".mutations[] | $SEED_DOC"' | ._type //= $t
       | {mutations: [{create: .}, {publish: {id: (._id | ltrimstr("drafts.")), type: ._type}}]}' "$SEED")
+    [ "$drafts" = 0 ] || die "$drafts document(s) are drafts that are not published. Publish them as named above, then run this again"
     ok "published $n document(s), $kept already there"
   fi
 else

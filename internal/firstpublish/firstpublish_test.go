@@ -22,6 +22,7 @@ func target(t *testing.T, h http.Handler) Target {
 			if err != nil {
 				return 0, nil, err
 			}
+			req.Header.Set("Content-Type", "application/json")
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
 				return 0, nil, err
@@ -91,6 +92,14 @@ func TestCheckWritesNothing(t *testing.T) {
 	if _, err := tg.Check(context.Background(), post("Hi")); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("a refusal is not reported: %v", err)
 	}
+	s.Refuse, s.RefuseCode = 422, "workspace_scope_required"
+	if _, err := tg.Check(context.Background(), post("Hi")); err == nil {
+		t.Error("a sure refusal passed as \"cannot answer\"")
+	}
+	s.Refuse, s.RefuseCode = 400, "malformed" // a server that knows no empty batch
+	if known, err := tg.Check(context.Background(), post("Hi")); err != nil || known {
+		t.Errorf("malformed: known=%v err=%v", known, err)
+	}
 }
 
 func TestPublishWaitsOutARateLimit(t *testing.T) {
@@ -116,7 +125,7 @@ func TestDocsRefusesWhatItCannotPublish(t *testing.T) {
 	if err != nil || len(docs) != 2 || ID(docs[0]) != "a" || docs[0]["_type"] != "post" || docs[1]["_type"] != "tag" {
 		t.Fatalf("docs = %v, %v", docs, err)
 	}
-	for _, bad := range []string{`{"patch":{"id":"a"}}`, `{"create":{"title":"x"}}`, `{"createOrReplace":{"_id":"a"},"publish":true}`} {
+	for _, bad := range []string{`{"patch":{"id":"a"}}`, `{"create":{"title":"x"}}`, `{"createOrReplace":{"_id":"a"},"publish":true}`, `{"create":{"_id":"drafts."}}`, ``} {
 		if _, err := Docs([]byte(`{"mutations":[`+bad+`]}`), "post"); err == nil {
 			t.Errorf("%s was accepted", bad)
 		}

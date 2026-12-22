@@ -44,7 +44,7 @@ func TestSeedPublishUnderTheReviewRule(t *testing.T) {
 		t.Fatalf("exit=%d live=%d\n%s", code, len(s.Live), out)
 	}
 	out, code = seedPost(url, "--count", "2", "--publish")
-	if code != exitOK || len(s.Writes) != 2 || !strings.Contains(out, "seed-post-1 is already published with the same content") {
+	if code != exitOK || len(s.Writes) != 2 || !strings.Contains(out, "seed-post-1 is already published with this content") {
 		t.Fatalf("second run: exit=%d writes=%v\n%s", code, s.Writes, out)
 	}
 }
@@ -87,5 +87,53 @@ func TestVercelSeedPublishUnderTheReviewRule(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func quickSetup(t *testing.T, seed string, prepare func(*publishtest.Store)) (store *publishtest.Store, out string, code int, requests []string) {
+	t.Helper()
+	store = publishtest.New()
+	prepare(store)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		if strings.Contains(r.URL.Path, "/v1/data/") {
+			store.ServeHTTP(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"workspace":{"id":"w1"},"token":"read-tok"}`)
+	}))
+	t.Cleanup(srv.Close)
+	file := filepath.Join(t.TempDir(), "seed.json")
+	if err := os.WriteFile(file, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var so, se bytes.Buffer
+	w := newWriter(&so, &se)
+	w.output, w.outputExplicit = "json", true
+	code = runVercel(w, globals{server: srv.URL, token: "tok", output: "json", outputSet: true},
+		[]string{"quick-setup", "--site", "acme", "--seed", file, "--publish-type", "post", "--no-deploy"})
+	return store, so.String() + se.String(), code, requests
+}
+
+func TestVercelRefusesABadSeedBeforeTheFirstWrite(t *testing.T) {
+	for _, bad := range []string{`{"patch":{"id":"a"}}`, `{"create":{"title":"no id"}}`, ``} {
+		_, out, code, requests := quickSetup(t, `{"mutations":[`+bad+`]}`, func(*publishtest.Store) {})
+		if code == exitOK || len(requests) != 0 || !strings.Contains(out, "nothing was written") {
+			t.Errorf("%q: exit %d, requests %v\n%s", bad, code, requests, out)
+		}
+	}
+}
+
+func TestVercelIsNotOKWhileADocumentIsADraft(t *testing.T) {
+	seed := `{"mutations":[{"create":{"_id":"p1","title":"One"}},{"create":{"_id":"p2","title":"Two"}}]}`
+	s, out, code, _ := quickSetup(t, seed, func(s *publishtest.Store) { s.Drafts["post/p1"] = map[string]any{"title": "Half done"} })
+	if code == exitOK || strings.Contains(out, `"ok":true`) || strings.Contains(out, "✓ published") || s.Live["post/p2"] == nil {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	if !strings.Contains(out, "bp doc publish post p1") {
+		t.Errorf("the draft is not named:\n%s", out)
+	}
+	if _, out, code, _ = quickSetup(t, seed, func(*publishtest.Store) {}); code != exitOK || !strings.Contains(out, `"ok":true`) {
+		t.Errorf("a new site: exit %d\n%s", code, out)
 	}
 }

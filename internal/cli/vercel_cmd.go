@@ -136,6 +136,13 @@ func runVercelQuickSetup(out *writer, g globals, args []string) int {
 	scopedPrefix := vercelScopedPrefix(opt.site, project)
 	scopedBase := base + scopedPrefix // …/w/<site>/p/default
 
+	// A seed that cannot be published is refused before the first write.
+	if opt.seed != "" && opt.publishType != "" {
+		if _, err := vercelSeedDocs(opt.seed, opt.publishType); err != nil {
+			return vercelFail(out, machine, "seed", err.Error()+"; nothing was written", exitUsage)
+		}
+	}
+
 	out.progressf("▸ quick-setup '%s' on %s (dataset=%s)", opt.site, base, dataset)
 
 	// ── 1. workspace ─────────────────────────────────────────────────────────
@@ -469,16 +476,33 @@ func vercelApplySchema(out *writer, scopedBase, dataset, token, schemaFile strin
 	return nil
 }
 
+// vercelSeedDocs reads the documents of a seed file that is to be published.
+func vercelSeedDocs(seedFile, publishType string) ([]map[string]any, error) {
+	data, err := os.ReadFile(seedFile)
+	if err != nil {
+		return nil, fmt.Errorf("read seed %s: %w", seedFile, err)
+	}
+	docs, err := firstpublish.Docs(data, publishType)
+	if err != nil {
+		return nil, fmt.Errorf("cannot publish %s: %w", seedFile, err)
+	}
+	return docs, nil
+}
+
 // vercelSeed writes the seed file to the SCOPED mutate URL. Without a
 // publishType it lands as drafts in one request; with one, each new document is
 // created and published (see publishNewDoc).
 func vercelSeed(out *writer, scopedBase, dataset, token, seedFile, publishType string) error {
+	if publishType != "" {
+		docs, err := vercelSeedDocs(seedFile, publishType)
+		if err != nil {
+			return err
+		}
+		return vercelPublishDocs(out, scopedBase, dataset, token, docs)
+	}
 	data, err := os.ReadFile(seedFile)
 	if err != nil {
 		return fmt.Errorf("read seed %s: %w", seedFile, err)
-	}
-	if publishType != "" {
-		return vercelPublishSeed(out, scopedBase, dataset, token, data, publishType)
 	}
 	u := scopedBase + "/v1/data/mutate/" + url.PathEscape(dataset)
 	status, respBody, err := doRequest("POST", u, vercelJSONHeaders(token), data)
@@ -496,23 +520,27 @@ func vercelSeed(out *writer, scopedBase, dataset, token, seedFile, publishType s
 	return nil
 }
 
-func vercelPublishSeed(out *writer, scopedBase, dataset, token string, seed []byte, publishType string) error {
-	docs, err := firstpublish.Docs(seed, publishType)
-	if err != nil {
-		return fmt.Errorf("publish: %w", err)
-	}
+// vercelPublishDocs fails when a document stays an unpublished draft: the site
+// would go up without it.
+func vercelPublishDocs(out *writer, scopedBase, dataset, token string, docs []map[string]any) error {
 	target := newDocTarget(scopedBase, dataset, vercelJSONHeaders(token))
-	published := 0
+	published, drafts := 0, 0
 	for _, doc := range docs {
 		outcome, err := publishNewDoc(target, doc)
 		if err != nil {
 			return fmt.Errorf("publish: %w", err)
 		}
-		if outcome == firstpublish.Published {
+		switch {
+		case outcome == firstpublish.Published:
 			published++
-		} else {
-			out.progressf("  · %s", notPublishedNote(doc, outcome))
+			continue
+		case !outcome.Live():
+			drafts++
 		}
+		out.progressf("  · %s", notPublishedNote(doc, outcome))
+	}
+	if drafts > 0 {
+		return fmt.Errorf("%d of %d document(s) are drafts that are not published. Publish them as named above, then run this again", drafts, len(docs))
 	}
 	out.progressf("  ✓ published %d of %d document(s)", published, len(docs))
 	return nil
