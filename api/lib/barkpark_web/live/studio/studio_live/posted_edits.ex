@@ -129,7 +129,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   @doc """
   `raw`, a post as the page sent it, in the shape the buffer holds: storage
   shape, each rich text with the custom blocks it shows
-  (`Forms.with_stored_blocks/3`, read against the open document).
+  (`Forms.with_stored_blocks/4`, read against the open document).
   """
   def shown(raw, socket) do
     schema = socket.assigns[:editor_schema]
@@ -140,10 +140,9 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
         _ -> %{}
       end
 
-    raw
-    |> Forms.coerce_params(schema)
-    |> Forms.with_posted_rich_text(raw, schema)
-    |> Forms.with_stored_blocks(content, schema)
+    params = Forms.coerce_params(raw, schema)
+    posted = Forms.with_posted_rich_text(params, raw, schema)
+    Forms.with_stored_blocks(params, posted, content, schema)
   end
 
   @doc "New values from a refused submit, excluding stale echoes of a remote save."

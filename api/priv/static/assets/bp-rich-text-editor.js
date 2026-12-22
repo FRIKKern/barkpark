@@ -30,6 +30,11 @@
 // the host (bp-pt-def-insert, bp-pt-inline-insert, and the -open events for
 // an existing one). Without data-vocabulary the toolbar is the one above.
 //
+// An editor drawn from blocks (data-pt-marks) says in each bp-change which
+// custom blocks the person took out, in a mark before the HTML (_mark). The
+// server removes a block on that word only
+// (Barkpark.Content.PortableText.TakenOut, task-b053fb1c828b5f2c).
+//
 // Contract: docs/studio/web-components.md
 // v2 plan: replace document.execCommand + plain contenteditable with a
 // vendored ProseMirror/TipTap engine and add a setValue(v) channel for
@@ -162,6 +167,49 @@ class BpRichTextEditor extends HTMLElement {
     keepSpaces(this._editor);
     this._decorateBlocks();
     this._loadLinkTitles();
+    this._drawing = this._newKey();
+    this._drew = this._boxes();
+    this._out = new Map();
+    this._back = new Set();
+  }
+
+  // Each custom block's box in the text now: _key -> the words it shows.
+  _boxes() {
+    const boxes = new Map();
+    this._editor.querySelectorAll(".bp-pt-block[data-pt-block]").forEach((b) => {
+      if (!b.dataset.ptPending) boxes.set(b.dataset.ptBlock, b.textContent);
+    });
+    return boxes;
+  }
+
+  // The text as the server reads it: its mark, then its HTML.
+  _post() {
+    const html = this._serialize();
+    return this._mark(html) + html;
+  }
+
+  // The mark: each box the server drew in this editor that the person took
+  // out, with the words it showed, and each one the browser's undo put back.
+  // It is read from the text itself, so it says nothing of a block this
+  // editor never drew. An emptied text is posted as empty, with no mark.
+  _mark(html) {
+    if (!html || !this.hasAttribute("data-pt-marks")) return "";
+    const now = this._boxes();
+    for (const [key, words] of this._drew) {
+      if (now.has(key)) continue;
+      this._drew.delete(key);
+      this._back.delete(key);
+      this._out.set(key, words);
+    }
+    for (const key of now.keys()) {
+      if (!this._out.has(key)) continue;
+      this._drew.set(key, this._out.get(key));
+      this._out.delete(key);
+      this._back.add(key);
+    }
+    const mark = JSON.stringify({ ed: this._drawing, out: Object.fromEntries(this._out), back: [...this._back] });
+    const esc = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+    return '<i data-pt-out="' + mark.replace(/[&<>"]/g, (c) => esc[c]) + '"></i>';
   }
 
   // After a move: when the text had the focus as it was taken out and nothing
@@ -214,7 +262,7 @@ class BpRichTextEditor extends HTMLElement {
       new CustomEvent("bp-change", {
         bubbles: true,
         composed: false,
-        detail: { value: this._serialize() }
+        detail: { value: this._post() }
       })
     );
   }
@@ -261,7 +309,7 @@ class BpRichTextEditor extends HTMLElement {
       new CustomEvent("bp-pt-block-open", {
         bubbles: true,
         composed: false,
-        detail: { key: box.dataset.ptBlock, type: box.dataset.ptType, html: this._serialize() }
+        detail: { key: box.dataset.ptBlock, type: box.dataset.ptType, html: this._post() }
       })
     );
   }
@@ -293,7 +341,7 @@ class BpRichTextEditor extends HTMLElement {
       new CustomEvent("bp-pt-block-insert", {
         bubbles: true,
         composed: false,
-        detail: { type, pending, html: this._serialize() }
+        detail: { type, pending, html: this._post() }
       })
     );
   }
@@ -311,8 +359,10 @@ class BpRichTextEditor extends HTMLElement {
     const ph = this._editor.querySelector('[data-pt-pending="' + CSS.escape(pending) + '"]');
     if (!ph) return;
     const box = key ? this._boxFrom(html) : null;
-    if (box) ph.replaceWith(box);
-    else ph.remove();
+    if (box) {
+      ph.replaceWith(box);
+      this._drew.set(box.dataset.ptBlock, box.textContent);
+    } else ph.remove();
     this._decorateBlocks();
     this._emit();
   }
@@ -324,6 +374,7 @@ class BpRichTextEditor extends HTMLElement {
     const box = this._boxFrom(html);
     if (old && box) {
       old.replaceWith(box);
+      this._drew.set(box.dataset.ptBlock, box.textContent);
       this._decorateBlocks();
     }
   }
@@ -422,7 +473,7 @@ class BpRichTextEditor extends HTMLElement {
         new CustomEvent("bp-pt-def-open", {
           bubbles: true,
           composed: false,
-          detail: { key: existing.getAttribute("data-pt-def"), html: this._serialize() }
+          detail: { key: existing.getAttribute("data-pt-def"), html: this._post() }
         })
       );
       return;
@@ -438,7 +489,7 @@ class BpRichTextEditor extends HTMLElement {
       new CustomEvent("bp-pt-def-insert", {
         bubbles: true,
         composed: false,
-        detail: { type, key, html: this._serialize() }
+        detail: { type, key, html: this._post() }
       })
     );
     this._emit();
@@ -488,7 +539,7 @@ class BpRichTextEditor extends HTMLElement {
       new CustomEvent("bp-pt-inline-open", {
         bubbles: true,
         composed: false,
-        detail: { key: this._inlineKey(el), html: this._serialize() }
+        detail: { key: this._inlineKey(el), html: this._post() }
       })
     );
   }
@@ -520,7 +571,7 @@ class BpRichTextEditor extends HTMLElement {
       new CustomEvent("bp-pt-inline-insert", {
         bubbles: true,
         composed: false,
-        detail: { type, key, html: this._serialize() }
+        detail: { type, key, html: this._post() }
       })
     );
     this._emit();

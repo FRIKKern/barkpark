@@ -239,23 +239,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
   end
 
   @doc """
-  Whether the page's digest for `name` (`seen`, the raw `_bp_seen`) names a
-  value this socket knows it shows: `was`, as `page_base/4` gave it, or one
-  logged for the field. A page that names none, or another, may show a text
-  this socket never read (`RichTextRemote.UnshownBlocks`).
-  """
-  def draw_known?(socket, name, was, seen) do
-    case Map.get(seen_oks(seen), name) do
-      ok when is_binary(ok) ->
-        List.keymember?(Map.get(socket.assigns[:editor_rt_took] || %{}, name, []), ok, 0) or
-          ok == rich_digest(was)
-
-      _ ->
-        false
-    end
-  end
-
-  @doc """
   After A's post was written (`saved`; `socket` before the write; `posted`,
   the post as the page sent it): each top-level rich text read against the
   row the socket held (its `was` in `values`, as

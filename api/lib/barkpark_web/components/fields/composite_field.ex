@@ -265,7 +265,6 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       owner_key = get_value(assigns.value, "_key", nil)
       input_id = rt_editor_id(assigns, sub.name, owner_key)
       outer = outer_keys(assigns, sub.name)
-      {html, digest} = drawing(value)
 
       rich_text_subfield_input(%{
         input_name: child_path(assigns.path, sub.name),
@@ -279,8 +278,10 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
         wrap_id:
           "bp-rt-sub-#{input_id}-#{:erlang.phash2(if(outer == nil, do: owner_key, else: {outer, owner_key}))}" <>
             mount_suffix(assigns),
-        owner: owner_entry(child_path(assigns.path, sub.name), owner_key, digest, outer),
-        html: html,
+        owner: owner_entry(child_path(assigns.path, sub.name), owner_key, value, outer),
+        html: drawn_html(value),
+        # Only a post of the document form is read for the mark (`TakenOut`).
+        marks: value not in [nil, "", []] and String.starts_with?(assigns.path, "doc["),
         label: title_for(sub),
         vocabulary:
           case Barkpark.Content.PortableText.editor_vocabulary(Map.get(sub, :raw) || %{},
@@ -323,29 +324,6 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
   def drawn_digest(value), do: TextConfirmed.digest(drawn_html(value))
 
-  # The HTML of `value`, escaped once for the two attributes that carry it,
-  # and its digest. A page renders twice or more per autosave, each time with
-  # the same value: a 50k-object text cost 20M reductions a render
-  # (task-b053fb1c828b5f2c). So the process keeps its last large drawing, one
-  # at most, and gives it again for the same value.
-  @large_drawing 100_000
-  @last_drawing {__MODULE__, :last_drawing}
-
-  defp drawing(value) do
-    case Process.get(@last_drawing) do
-      {^value, drawing} ->
-        drawing
-
-      _ ->
-        html = drawn_html(value)
-        # One binary: the escaped pieces as a list made each GC copy them.
-        escaped = html |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
-        drawing = {{:safe, escaped}, TextConfirmed.digest(html)}
-        if byte_size(html) > @large_drawing, do: Process.put(@last_drawing, {value, drawing})
-        drawing
-    end
-  end
-
   # The `bp-rich-text-editor` a top-level richText uses, bridged to a hidden
   # input by `BarkparkFieldBridge`. It has no block dialog of its own, so a
   # custom block inside this value shows as its box and is saved unchanged.
@@ -365,6 +343,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       <bp-rich-text-editor value={@html} data-bridge-target={"bp-rt-hidden-#{@input_id}"}
         data-strings={BarkparkWeb.StudioLocale.component_strings(:rich_text)} data-label={@label}
         data-vocabulary={@vocabulary}
+        data-pt-marks={@marks}
       ></bp-rich-text-editor>
     </div>
     """
@@ -999,8 +978,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # `_key`, the digest of the HTML drawn, and, in a row inside another row,
   # the outer row keys. An object's or a top-level row's entry has none and
   # keeps its three elements.
-  defp owner_entry(name, key, digest, outer) do
-    entry = [name, key, digest]
+  defp owner_entry(name, key, value, outer) do
+    entry = [name, key, TextConfirmed.digest(drawn_html(value))]
     Jason.encode!(if(outer in [nil, []], do: entry, else: entry ++ [outer]))
   end
 

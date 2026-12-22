@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   alias Barkpark.{Content, Tenancy}
   alias Barkpark.Content.Forms
+  alias Barkpark.Content.PortableText.TakenOut
   alias BarkparkWeb.Studio.StudioLive.DocTopic
   alias Barkpark.Content.Warnings
   alias Barkpark.Media.SanityImageAssetDoc
@@ -27,7 +28,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.{Desk.NewDoc, GraphPane, PaneBuilder, PresenceState}
   alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues, TextConfirmed}
-  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.{TakenOutBlocks, UnshownBlocks}
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
 
   alias BarkparkWeb.Studio.StudioLive.{
@@ -36,6 +36,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     Paths,
     PostBases,
     PostedEdits,
+    PostIdentity,
     PostPath,
     RefusedSave
   }
@@ -574,7 +575,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   defp sanity_asset_ids(_doc, _schema), do: []
 
+  # The blocks this page took out of its rich texts, for its undo
+  # (`TakenOut`): they belong to the open document.
   defp autosave_write(socket, params, trigger, origin) do
+    known =
+      case socket.assigns[:editor_rt_taken_out] do
+        {doc, known} when not is_nil(doc) ->
+          if doc == PostIdentity.of(socket), do: known, else: []
+
+        _ ->
+          []
+      end
+
+    TakenOut.around(known, fn -> write_autosave(socket, params, trigger, origin) end)
+  end
+
+  defp write_autosave(socket, params, trigger, origin) do
     # This tab's row, the post's own field as the store last showed it.
     doc = Lifecycle.post_base(socket, origin)
     schema = socket.assigns[:editor_schema]
@@ -604,24 +620,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     # what the page drew (`PostPath`, task-04e50efa8405b956).
     params = PostPath.only_changed(params, socket, doc)
     raw_params = PostPath.only_changed(raw_params, socket, doc)
-
-    posted =
-      params
-      |> Forms.with_posted_rich_text(raw_params, schema)
-      |> UnshownBlocks.keep(socket, doc, schema)
-
+    posted = Forms.with_posted_rich_text(params, raw_params, schema)
     untouched = if origin == :page, do: PostBases.untouched_keys(socket, posted), else: []
     params = Map.drop(params, untouched)
     raw_params = Map.drop(raw_params, untouched)
     posted = Map.drop(posted, untouched)
-    content = (is_map(doc) && Map.get(doc, :content)) || %{}
 
+    # A post that only took a custom block out coerces to what is stored.
     changed? =
       autosave_changes_something?(doc, schema, params) or
-        Forms.takes_out_block?(posted, content, schema)
+        (TakenOut.marked?(posted) and Forms.edited_keys(doc, type, schema, posted) != [])
 
-    # The buffer takes each rich text with the custom blocks the page shows.
-    params = Forms.with_stored_blocks(posted, content, schema)
+    # The buffer takes each rich text with its custom blocks.
+    content = (is_map(doc) && Map.get(doc, :content)) || %{}
+    params = Forms.with_stored_blocks(params, posted, content, schema)
 
     # task-512fec7116c519e5 crit 0 — THE PHANTOM'S FLIGHT RECORDER.
     #
@@ -696,7 +708,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             cross_violations: compute_cross_violations(schema, form)
           )
           |> PostBases.remember(saved_doc)
-          |> TakenOutBlocks.record(posted, content, saved_doc.content)
+          |> assign(editor_rt_taken_out: {PostIdentity.of(socket), TakenOut.now()})
           |> RemoteValues.push_rows(posted_form, form)
           |> maybe_refresh_content_preview()
           |> assign_page_title()

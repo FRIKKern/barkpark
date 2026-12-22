@@ -25,7 +25,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
-  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.TakenOutBlocks
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowDrew
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
@@ -289,7 +288,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # (`PostIdentity`).
   def save(params, socket) when is_map(params) do
     if PostIdentity.ours?(params, socket),
-      do: KeptPicks.through(params, socket, &save_reading/2),
+      do: KeptPicks.through(params, socket, &save_open/2),
       else: {:noreply, socket}
   end
 
@@ -297,10 +296,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
   # The fold's dropped row leaves, `[{input name, value}]` (`fold_dot_paths/2`).
   @dropped "_bp_rt_dropped"
-
-  # A Save names no field: the blocks taken out of any of them are known.
-  defp save_reading(params, socket),
-    do: TakenOutBlocks.reading(socket, %{}, fn -> save_open(params, socket) end)
 
   defp save_open(params, socket) do
     params = PostIdentity.no_marks(params)
@@ -348,7 +343,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
         socket =
           socket
-          |> assign(editor_rt_under_lock: rich, editor_page_seen: params["_bp_seen"])
+          |> assign(editor_rt_under_lock: rich)
           |> RichTextRemote.UnderLock.posted(
             params["_bp_rt_seen"],
             posted,
@@ -435,8 +430,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
     socket =
       written
-      |> assign(editor_field_bases: %{}, editor_text_under_lock: nil)
-      |> assign(editor_rt_under_lock: nil, editor_page_seen: nil)
+      |> assign(editor_field_bases: %{}, editor_text_under_lock: nil, editor_rt_under_lock: nil)
       |> RefusedSave.not_codes(not_codes)
 
     {:noreply, saved} = do_saved(socket, text_held, {rich_held, typed != []}, params)
@@ -820,10 +814,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # read of the page's value (`UnderLock.posted/4`) and the save's parse the
   # same HTML (`PortableText.ParseMemo`, task-6a5c3e075299d4bc).
   defp autosave_open(params, socket, origin),
-    do:
-      TakenOutBlocks.reading(socket, params, fn ->
-        ParseMemo.around(fn -> autosave_post(params, socket, origin) end)
-      end)
+    do: ParseMemo.around(fn -> autosave_post(params, socket, origin) end)
 
   defp autosave_post(params, socket, origin) do
     params = PostIdentity.no_marks(params)
@@ -894,7 +885,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         based =
           based
           |> assign(editor_rt_under_lock: rich, editor_text_under_lock: text)
-          |> assign(editor_page_seen: params["_bp_seen"])
           |> RichTextRemote.UnderLock.posted(
             params["_bp_rt_seen"],
             posted,
@@ -921,7 +911,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         saved =
           saved
           |> assign(editor_rt_under_lock: nil, editor_text_under_lock: nil, editor_text_held: nil)
-          |> assign(editor_page_seen: nil)
           |> keep_unsaved_values(doc, keys)
           |> UnsavedBases.record(socket, keys, bases, params["_bp_seen"], path)
           |> RefusedSave.not_codes(not_codes)

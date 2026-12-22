@@ -38,8 +38,8 @@ defmodule Barkpark.Content.PortableText do
   `mediaModule` or `quote` of a Sanity body) rides as an inert
   `<div data-pt-block="key" contenteditable="false">` that names its type and
   a short summary, and comes back as the stored block by `_key`. Removing the
-  box removes the block, and putting it back (the browser's undo) after that
-  was saved brings the same block back (`PortableText.TakenOut`). A Sanity `linkAnnotation` shows as a link to its
+  box removes the block when the post says this page drew it and the person
+  took it out (`PortableText.TakenOut`). A Sanity `linkAnnotation` shows as a link to its
   target (`#internal:<id>` for a document link) and keeps every field until its
   address is changed. A new link in a value whose links are `linkAnnotation`s
   is one too (task-5fe67fc396077304). A link to `#internal:<id>`, which the
@@ -317,52 +317,32 @@ defmodule Barkpark.Content.PortableText do
   a rebuilt block that renders to the same HTML as a stored one is that stored
   block. `opts`: `:field` (the field map, whose declared annotations decide
   what a link is), `:defs` and `:objects` (new mark definitions and inline
-  objects by `_key`).
+  objects by `_key`). The editor's mark before the HTML is not read here.
   """
   @spec from_html(String.t(), [map()], keyword()) :: [map()]
-  def from_html(html, stored \\ [], opts \\ []) when is_binary(html),
-    do: html |> read(stored, opts) |> elem(0)
+  def from_html(html, stored \\ [], opts \\ []) when is_binary(html) do
+    html = TakenOut.html(html)
 
-  @doc """
-  What the editor's HTML holds, in order: `:text` for a block with words or
-  an inline object, `:empty` for an empty one, `{:box, key}` for a custom
-  block. `from_html/3` with no stored blocks reads neither an empty block nor
-  a box, so two posts that differ only in one read the same there
-  (task-b053fb1c828b5f2c). It is that same parse: inside a `ParseMemo` it
-  costs none of its own.
-  """
-  @spec outline(String.t(), keyword()) :: [:text | :empty | {:box, String.t()}]
-  def outline(html, opts \\ []) when is_binary(html), do: html |> read([], opts) |> elem(1)
-
-  defp read(html, stored, opts) do
     # The field counts only by its declared annotations, so the save's parse
     # (`field:`) and the desk's read of the same post with the same blocks
     # (none) are one parse (task-6a5c3e075299d4bc).
     annotations = declared_annotations(Keyword.get(opts, :field))
     made = {Map.new(Keyword.get(opts, :defs, %{})), Map.new(Keyword.get(opts, :objects, %{}))}
 
-    # The blocks this page took out, which its undo may put back.
-    taken_out = TakenOut.blocks()
-
-    ParseMemo.parsed({html, stored, annotations, made, taken_out}, fn ->
-      parse_html(html, stored, annotations, made, taken_out)
+    ParseMemo.parsed({html, stored, annotations, made}, fn ->
+      parse_html(html, stored, annotations, made)
     end)
   end
 
-  defp parse_html(html, stored, annotations, {new_defs, new_objects}, taken_out) do
+  defp parse_html(html, stored, annotations, {new_defs, new_objects}) do
     stored = if value?(stored), do: stored, else: []
-
-    # A stored block is the newer one of a block taken out and put back.
-    held = for %{"_key" => k} <- stored, into: MapSet.new(), do: k
-    taken_out = Enum.reject(taken_out, &MapSet.member?(held, &1["_key"]))
-    known = stored ++ taken_out
 
     # The inline objects the stored blocks hold, by `_key`. The editor HTML only
     # NAMES an object (its `_key` in `data-pt-object`); the object itself is
     # always taken from here, never from the client's attribute, which anyone
     # editing the HTML could rewrite.
     stored_objects =
-      for %{"children" => children} <- taken_out ++ stored,
+      for %{"children" => children} <- stored,
           is_list(children),
           %{"_type" => t, "_key" => k} = o <- children,
           t != "span",
@@ -375,12 +355,9 @@ defmodule Barkpark.Content.PortableText do
 
     # The custom blocks (a `mediaModule`, a `quote`) the stored value holds, by
     # `_key`. The editor shows each as an inert `<div data-pt-block="key">`;
-    # like an inline object, the block itself is always the stored one. Two
-    # blocks can hold one key (`box/2`).
+    # like an inline object, the block itself is always the stored one.
     stored_blocks =
-      known
-      |> Enum.filter(&match?(%{"_type" => t, "_key" => _} when t != "block", &1))
-      |> Enum.group_by(& &1["_key"])
+      for %{"_type" => t, "_key" => k} = o <- stored, t != "block", into: %{}, do: {k, o}
 
     state = %{
       blocks: [],
@@ -394,15 +371,14 @@ defmodule Barkpark.Content.PortableText do
       html: html,
       at: 0,
       till: 0,
-      keep_empty: known != [],
-      outline: [],
+      keep_empty: stored != [],
       objects: stored_objects,
       stored_blocks: stored_blocks,
       link_type: link_type(annotations, stored, html)
     }
 
     stored_defs =
-      for %{"markDefs" => defs} <- taken_out ++ stored,
+      for %{"markDefs" => defs} <- stored,
           is_list(defs),
           %{"_key" => k} = d <- defs,
           into: %{},
@@ -426,16 +402,13 @@ defmodule Barkpark.Content.PortableText do
       |> Map.merge(%{at: byte_size(html), till: byte_size(html)})
       |> flush()
 
-    blocks =
-      final.blocks
-      |> Enum.reverse()
-      |> Enum.with_index()
-      |> Enum.map(fn {block, i} ->
-        finalize(block, i, stored_defs, {final.link_type, annotations})
-      end)
-      |> keep_stored(stored, taken_out)
-
-    {blocks, Enum.reverse(final.outline)}
+    final.blocks
+    |> Enum.reverse()
+    |> Enum.with_index()
+    |> Enum.map(fn {block, i} ->
+      finalize(block, i, stored_defs, {final.link_type, annotations})
+    end)
+    |> keep_stored(stored)
   end
 
   # The annotations the field declares, as `%{name => fields}`, or `:open`
@@ -508,16 +481,17 @@ defmodule Barkpark.Content.PortableText do
   # `{:kept, block, i}`, the fixed points the pairing reads gaps between. A
   # block that matches a stored block out of that order was moved:
   # `{:moved, block, i}`, kept too, but not a fixed point (#28714 review S4).
-  defp keep_stored(blocks, [], []),
-    do: for({block, _src} <- blocks, not empty?(block), do: block)
+  defp keep_stored(blocks, []), do: for({block, _src} <- blocks, not empty?(block), do: block)
 
-  defp keep_stored(blocks, stored, taken_out),
-    do: ParseMemo.around(fn -> keep(blocks, stored, taken_out) end)
+  defp keep_stored(blocks, stored), do: ParseMemo.around(fn -> keep(blocks, stored) end)
 
-  # A rebuilt block that is none of the stored ones may be one this page took
-  # out and its undo put back (`TakenOut`): that block, verbatim, once.
-  defp keep(blocks, stored, taken_out) do
-    seen = Enum.map(stored, &seen/1)
+  defp keep(blocks, stored) do
+    seen =
+      Enum.map(stored, fn b ->
+        html = to_html([b])
+        frag = if Map.has_key?(b, "listItem"), do: fragment_html(b), else: html
+        {{normalize(frag), drawn_list(b)}, html}
+      end)
 
     # A posted block is drawn only when its source matches no stored block
     # (`drawn/1`): a 50k-object block read from a stored one's HTML was drawn
@@ -530,42 +504,25 @@ defmodule Barkpark.Content.PortableText do
     fixed = posted |> line_up(seen) |> Map.new()
     stored_at = List.to_tuple(stored)
     start = {MapSet.new(Map.values(fixed)), lookup(seen)}
-    gone_at = List.to_tuple(taken_out)
-    gone = {MapSet.new(), taken_out |> Enum.map(&seen/1) |> lookup()}
 
     blocks
     |> Enum.zip(posted)
     |> Enum.with_index()
-    |> Enum.map_reduce({start, gone}, fn {{{block, _src}, {src, html}}, p},
-                                         {{used, index}, {back, gone} = put_back} ->
-      with nil <- fixed[p],
-           {nil, index} <- take(index, used, src, html) do
-        case taken_out != [] && take(gone, back, src, html) do
-          {i, gone} when is_integer(i) ->
-            {{:back, elem(gone_at, i)}, {{used, index}, {MapSet.put(back, i), gone}}}
-
-          _ ->
-            {{:rebuilt, block}, {{used, index}, put_back}}
-        end
-      else
-        {i, index} ->
-          {{:moved, elem(stored_at, i), i}, {{MapSet.put(used, i), index}, put_back}}
+    |> Enum.map_reduce(start, fn {{{block, _src}, {src, html}}, p}, {used, index} ->
+      case fixed[p] do
+        nil ->
+          case take(index, used, src, html) do
+            {nil, index} -> {{:rebuilt, block}, {used, index}}
+            {i, index} -> {{:moved, elem(stored_at, i), i}, {MapSet.put(used, i), index}}
+          end
 
         i ->
-          {{:kept, elem(stored_at, i), i}, {{used, index}, put_back}}
+          {{:kept, elem(stored_at, i), i}, {used, index}}
       end
     end)
     |> elem(0)
     |> Enum.reject(&match?({:rebuilt, %{"_type" => "block", "children" => []}}, &1))
     |> adopt_keys(stored)
-  end
-
-  # What a posted block is matched on: a stored block's own HTML, its list
-  # place, and its HTML drawn alone.
-  defp seen(b) do
-    html = to_html([b])
-    frag = if Map.has_key?(b, "listItem"), do: fragment_html(b), else: html
-    {{normalize(frag), drawn_list(b)}, html}
   end
 
   # A posted block is a stored one when it was read from that block's editor
@@ -695,8 +652,6 @@ defmodule Barkpark.Content.PortableText do
           into: MapSet.new(),
           do: k
 
-    taken = for {:back, %{"_key" => k}} <- kept, into: taken, do: k
-
     pairs = PortableTextPairing.pairs(kept, stored)
 
     {blocks, _taken} =
@@ -704,9 +659,6 @@ defmodule Barkpark.Content.PortableText do
       |> Enum.with_index()
       |> Enum.map_reduce(taken, fn
         {{kind, block, _i}, _p}, taken when kind in [:kept, :moved] ->
-          {{:fixed, block}, taken}
-
-        {{:back, block}, _p}, taken ->
           {{:fixed, block}, taken}
 
         {{:rebuilt, block}, p}, taken ->
@@ -954,7 +906,6 @@ defmodule Barkpark.Content.PortableText do
   defp step([_, close, tag | _], %{block_skip: n} = state) when n > 0 and tag != "" do
     case {close, String.downcase(tag)} do
       {"", "div"} -> %{state | block_skip: n + 1}
-      {"/", "div"} when n == 1 -> close_block_object(%{state | block_skip: 0})
       {"/", "div"} -> %{state | block_skip: n - 1}
       _ -> state
     end
@@ -1034,35 +985,11 @@ defmodule Barkpark.Content.PortableText do
 
     blocks =
       case Map.get(state.stored_blocks, key) do
-        [_ | _] = held -> [{:block_object, held, key, state.at} | state.blocks]
+        %{} = object -> [{:block_object, object} | state.blocks]
         nil -> state.blocks
       end
 
-    %{state | blocks: blocks, block_skip: 1, outline: [{:box, key} | state.outline]}
-  end
-
-  defp close_block_object(%{blocks: [{:block_object, held, key, from} | rest]} = state) do
-    {object, held} = box(held, binary_part(state.html, from, state.till - from))
-
-    %{
-      state
-      | blocks: [{:block_object, object} | rest],
-        stored_blocks: Map.put(state.stored_blocks, key, held)
-    }
-  end
-
-  defp close_block_object(state), do: state
-
-  # The block a box names, and the ones its key still names. Two stored
-  # blocks of one key: the one the box draws, else the first no box took. By
-  # the key alone, each box was the last of them, and an edit elsewhere in
-  # the text lost the first (task-b053fb1c828b5f2c). A copy of the only one is
-  # that one again.
-  defp box([object], _src), do: {object, [object]}
-
-  defp box([first | _] = held, src) do
-    object = Enum.find(held, first, &(normalize(block_html(&1)) == normalize(src)))
-    {object, List.delete(held, object)}
+    %{state | blocks: blocks, block_skip: 1}
   end
 
   defp start_block(state, style, list_item, level) do
@@ -1275,11 +1202,8 @@ defmodule Barkpark.Content.PortableText do
     has_object = Enum.any?(cur.spans, &Map.has_key?(&1, :object))
     cur = Map.put(cur, :src, block_src(state, cur.from))
 
-    words? = text != "" or has_object
-    state = %{state | outline: [if(words?, do: :text, else: :empty) | state.outline]}
-
     cond do
-      words? -> %{state | cur: nil, blocks: [cur | state.blocks]}
+      text != "" or has_object -> %{state | cur: nil, blocks: [cur | state.blocks]}
       state.keep_empty -> %{state | cur: nil, blocks: [cur | state.blocks]}
       true -> %{state | cur: nil}
     end
@@ -1293,10 +1217,6 @@ defmodule Barkpark.Content.PortableText do
   end
 
   defp finalize({:block_object, object}, _i, _stored_defs, _links), do: {object, nil}
-
-  # A box the HTML never closes.
-  defp finalize({:block_object, [object | _], _key, _from}, _i, _stored_defs, _links),
-    do: {object, nil}
 
   defp finalize(cur, i, stored_defs, {link_type, annotations}) do
     key = "b#{i}"
@@ -1663,28 +1583,9 @@ defmodule Barkpark.Content.PortableText do
   # posted block a stored one was read from, the same block again
   # (task-6a5c3e075299d4bc).
   defp drawn_block(%{"_type" => "block"} = b),
-    do: ParseMemo.parsed({:html, b}, fn -> large_block_html(b) end)
+    do: ParseMemo.parsed({:html, b}, fn -> block_html(b) end)
 
   defp drawn_block(b), do: block_html(b)
-
-  # The process keeps the HTML of its last large block, one at most. An
-  # editor page draws a 50k-object block for each autosave's compare and again
-  # for the render after it, the same block when the edit was elsewhere
-  # (10M reductions a time, task-b053fb1c828b5f2c).
-  @large_html 100_000
-  @last_large {__MODULE__, :last_large_block}
-
-  defp large_block_html(b) do
-    case Process.get(@last_large) do
-      {^b, html} ->
-        html
-
-      _ ->
-        html = block_html(b)
-        if byte_size(html) > @large_html, do: Process.put(@last_large, {b, html})
-        html
-    end
-  end
 
   defp block_html(%{"_type" => "block"} = b) do
     tag =
@@ -1711,6 +1612,11 @@ defmodule Barkpark.Content.PortableText do
   end
 
   defp block_html(_), do: ""
+
+  @doc "The words the box of a custom block shows (`to_html/1`)."
+  @spec box_words(map()) :: String.t()
+  def box_words(%{"_type" => type} = object),
+    do: [type, block_summary(object)] |> Enum.reject(&is_nil/1) |> Enum.join(" ")
 
   @summary_keys ~w(title heading label quote text bodyText caption alt name anchorId url)
 

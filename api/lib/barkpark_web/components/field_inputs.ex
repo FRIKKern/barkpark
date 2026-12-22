@@ -231,7 +231,11 @@ defmodule BarkparkWeb.Components.FieldInputs do
              Barkpark.Content.PortableText.value?(blocks),
            do:
              rich_text_editor(
-               assign(assigns, n: name, v: Barkpark.Content.PortableText.to_html(blocks))
+               assign(assigns,
+                 n: name,
+                 v: Barkpark.Content.PortableText.to_html(blocks),
+                 marks: true
+               )
              ),
            else: rich_text_readonly(assign(assigns, n: name, v: readonly_json(blocks)))
 
@@ -820,10 +824,13 @@ defmodule BarkparkWeb.Components.FieldInputs do
   # object dialog. A field that declares none renders without it, as before.
   #
   # `shown` is what the editor draws; without it, the value the form posts.
+  # `data-pt-marks` is set on an editor drawn from blocks: its posts then say
+  # which custom blocks the person took out (`PortableText.TakenOut`).
   defp rich_text_editor(assigns) do
     assigns =
       assign(assigns,
         shown: Map.get(assigns, :shown, assigns.v),
+        marks: Map.get(assigns, :marks, false),
         block_types:
           assigns.field
           |> BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks.insertable_types()
@@ -848,6 +855,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
           data-token={if @link_types != [], do: @api_token_raw}
           data-block-types={@block_types}
           data-vocabulary={@vocabulary}
+          data-pt-marks={@marks}
         ></bp-rich-text-editor>
       </div>
     </div>

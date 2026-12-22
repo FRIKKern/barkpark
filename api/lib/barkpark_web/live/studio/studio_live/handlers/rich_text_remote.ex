@@ -42,6 +42,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
 
   alias Barkpark.Content.Forms.HtmlBody
   alias Barkpark.Content.PortableText
+  alias Barkpark.Content.PortableText.TakenOut
   alias Barkpark.Content.PortableTextMerge
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldFields
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
@@ -381,7 +382,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
     else
       case PortableTextMerge.merge(list(base), mine, list(theirs)) do
         {:ok, merged} when not held? ->
-          {FormPath.put(doc, path, html(merged)), [{:merged, name, path, mine} | acts]}
+          # What the person took out goes with the text (`TakenOut`).
+          merged = TakenOut.carry(html(merged), posted)
+          {FormPath.put(doc, path, merged), [{:merged, name, path, mine} | acts]}
 
         {:ok, merged} ->
           {stays, [{:held, name, path, {base, theirs, merged, nil}} | acts]}
@@ -576,7 +579,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
         editor_rt_row_draws: nil,
         editor_rt_row_first: nil,
         editor_rt_rekeyed: nil,
-        editor_rt_removed: nil
+        editor_rt_removed: nil,
+        editor_rt_taken_out: nil
       )
       |> push_event(@event, %{forget: true, doc: now, values: %{}})
     end

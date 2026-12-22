@@ -17,43 +17,54 @@ defmodule BarkparkWeb.Studio.RichTextUndoBrowserTest do
     @moduletag skip: "Set BP_STUDIO_BROWSER_TEST=1 and install Playwright to run the browser test"
   end
 
-  for place <- [:plain, :object] do
-    @place place
+  # The object's block is last. The plain field's is between two paragraphs,
+  # which Chrome joins as it deletes the block and splits again on undo.
+  @layouts [object: [:one, :two, :p1], plain: [:one, :p1, :two]]
 
-    @tag :studio_browser
-    test "#{place}: delete with a key, autosave, undo with a key", c do
-      value = [block("k1", "one"), pic("p1"), block("k2", "two")]
-      put_content(c, value)
+  @tag :studio_browser
+  test "delete with a key, autosave, undo with a key: the same block is back", c do
+    blocks = %{one: block("k1", "one"), two: block("k2", "two"), p1: pic("p1")}
+    values = for {place, layout} <- @layouts, do: {place, Enum.map(layout, &blocks[&1])}
+    put_content(c, [])
 
-      server = start_supervised!({Bandit, plug: @endpoint, ip: {127, 0, 0, 1}, port: 0})
-      assert {:ok, {_, port}} = ThousandIsland.listener_info(server)
-      script = Path.expand("../../../support/rich_text_undo_browser.mjs", __DIR__)
+    b_saves(c, fn content ->
+      Enum.reduce(values, content, fn {place, value}, acc -> put_at(acc, path(place), value) end)
+    end)
 
-      browser =
-        Port.open({:spawn_executable, System.find_executable("node")}, [
-          :binary,
-          :exit_status,
-          :stderr_to_stdout,
-          args: [script, "http://localhost:#{port}", page_url(c, :desk), name(@place)]
-        ])
+    server = start_supervised!({Bandit, plug: @endpoint, ip: {127, 0, 0, 1}, port: 0})
+    assert {:ok, {_, port}} = ThousandIsland.listener_info(server)
+    script = Path.expand("../../../support/rich_text_undo_browser.mjs", __DIR__)
+    names = Enum.map(@layouts, fn {place, _} -> name(place) end)
 
-      try do
-        assert Port.command(browser, Jason.encode!(cookies()) <> "\n")
-        said(browser, "deleted")
-        assert stores(c, @place, ["k1", "k2"]), inspect(value(c, @place))
+    browser =
+      Port.open({:spawn_executable, System.find_executable("node")}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        args: [script, "http://localhost:#{port}", page_url(c, :desk) | names]
+      ])
+
+    try do
+      assert Port.command(browser, Jason.encode!(cookies()) <> "\n")
+
+      for {place, value} <- values do
+        said(browser, "deleted #{name(place)}")
+        assert stores(c, place, &(pic("p1") not in &1)), inspect(value(c, place))
 
         assert Port.command(browser, "undo\n")
-        said(browser, "undone")
-        assert stores(c, @place, ["k1", "p1", "k2"]), inspect(value(c, @place))
-        assert value(c, @place) == value
-
-        assert Port.command(browser, "done\n")
-        said(browser, "closed")
-      after
-        if Port.info(browser), do: Port.close(browser)
+        said(browser, "undone #{name(place)}")
+        assert stores(c, place, &(drawn(&1) == drawn(value))), inspect(value(c, place))
+        assert Port.command(browser, "next\n")
       end
+
+      said(browser, "closed")
+    after
+      if Port.info(browser), do: Port.close(browser)
     end
   end
+
+  # The custom block whole, the paragraphs by their words, in order.
+  defp drawn(value), do: Enum.map(value, &if(&1["_type"] == "pic", do: &1, else: words([&1])))
 
   defp cookies do
     raw = "rich-text-undo-" <> Ecto.UUID.generate()
@@ -65,19 +76,19 @@ defmodule BarkparkWeb.Studio.RichTextUndoBrowserTest do
   end
 
   # The autosave waits half a second after the last change.
-  defp stores(c, place, keys),
-    do: Enum.any?(1..5, fn _ -> eventually(fn -> keys(value(c, place)) == keys end) end)
+  defp stores(c, place, ok?),
+    do: Enum.any?(1..5, fn _ -> eventually(fn -> ok?.(value(c, place)) end) end)
 
-  defp said(browser, word, output \\ "") do
+  defp said(browser, words, output \\ "") do
     receive do
       {^browser, {:data, data}} ->
         output = output <> data
-        unless String.contains?(output, word <> "\n"), do: said(browser, word, output)
+        unless output =~ words, do: said(browser, words, output)
 
       {^browser, {:exit_status, status}} ->
-        flunk("The browser script ended (#{status}) before #{word}: #{output}")
+        flunk("The browser script ended (#{status}) before #{words}: #{output}")
     after
-      30_000 -> flunk("The browser script never said #{word}: #{output}")
+      45_000 -> flunk("The browser script never said #{words}: #{output}")
     end
   end
 end

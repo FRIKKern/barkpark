@@ -23,6 +23,7 @@ defmodule Barkpark.Content.Forms do
   alias Barkpark.Content.Forms.ObjectRebase
   alias Barkpark.Content.Forms.Unset
   alias Barkpark.Content.PortableText.ParseMemo
+  alias Barkpark.Content.PortableText.TakenOut
 
   alias Barkpark.Content.{
     CanonicalShapes,
@@ -320,7 +321,25 @@ defmodule Barkpark.Content.Forms do
 
   defp preserve_untouched_fields(params, _base_content, _schema), do: params
 
-  defp restore_untouched(field, posted, stored) do
+  # A rich text the person changed, as its editor marks it: the custom blocks
+  # they took out, or put back by undo, are read before the rest of the post,
+  # which is then compared with what is left (`PortableText.TakenOut`,
+  # task-b053fb1c828b5f2c). A block the page never drew stays.
+  defp restore_untouched(%{"type" => "richText"} = field, posted, stored)
+       when is_binary(posted) and is_list(stored) do
+    if TakenOut.marked?(posted) and (stored == [] or portable_text_field?(field, stored)) do
+      left = TakenOut.onto(stored, posted)
+      read = restore_value(field, TakenOut.html(posted), left)
+      kept = TakenOut.keep(if(is_list(read), do: read, else: []), left, posted)
+      if kept == [], do: read, else: kept
+    else
+      restore_value(field, posted, stored)
+    end
+  end
+
+  defp restore_untouched(field, posted, stored), do: restore_value(field, posted, stored)
+
+  defp restore_value(field, posted, stored) do
     coerced = coerce_field_value(field, posted)
 
     cond do
@@ -579,34 +598,15 @@ defmodule Barkpark.Content.Forms do
   # of it (task-6a5c3e075299d4bc: a 50k-object post's drawn image was parsed
   # on every autosave of an untouched field). Any other post is compared as
   # before (#29288 r1 review: a "stored read" compare instead rewrote two
-  # blocks of one `_key` on a post that only differed in its quoting), and
-  # by what that compare does not see (`takes_out?/4`).
+  # blocks of one `_key` on a post that only differed in its quoting).
   defp image_post?(%{"type" => "richText"} = field, posted, coerced, stored)
        when is_binary(posted) and is_list(stored) do
     image = form_image(field, stored)
-
-    posted == image or
-      (coerced === coerce_field_value(field, image) and
-         not takes_out?(field, posted, image, stored))
+    posted == image or coerced === coerce_field_value(field, image)
   end
 
   defp image_post?(field, _posted, coerced, stored),
     do: coerced === coerce_field_value(field, form_image(field, stored))
-
-  # A post that reads as the image does, but without a custom block or an
-  # empty paragraph the image draws, or with one in another place: both read
-  # as nothing with no stored blocks, so a post that only took one out was
-  # kept as stored and the block came back (task-b053fb1c828b5f2c). The two
-  # outlines are the parses just compared. An empty paragraph the post adds
-  # is never stored: read against the stored blocks, such a post is them,
-  # their keys aside (a value with one `_key` on two blocks stays as it is).
-  defp takes_out?(field, posted, image, stored) do
-    portable_text_field?(field, stored) and is_binary(image) and
-      PortableText.outline(posted, field: field) != PortableText.outline(image, field: field) and
-      keyless(PortableText.from_html(posted, stored, field: field)) != keyless(stored)
-  end
-
-  defp keyless(blocks), do: Enum.map(blocks, &Map.delete(&1, "_key"))
 
   # What the Classic input showed for a stored value — the value the browser
   # posts back when the author does not touch it.
@@ -947,9 +947,11 @@ defmodule Barkpark.Content.Forms do
   # A plain richText field is stored as Portable Text blocks (owner ruling
   # #44, task-db56e998e0a5ab3b). The Classic contenteditable posts HTML; this
   # is where it becomes blocks. A value already in block form passes through.
-  defp coerce_field_value(%{"type" => "richText"} = field, val)
-       when is_binary(val) and not is_map_key(field, @keep_shape) do
-    if plain_rich_text?(field) and String.trim(val) != "",
+  # The editor's mark (`PortableText.TakenOut`) is never stored.
+  defp coerce_field_value(%{"type" => "richText"} = field, val) when is_binary(val) do
+    val = TakenOut.html(val)
+
+    if plain_rich_text?(field) and not is_map_key(field, @keep_shape) and String.trim(val) != "",
       do: PortableText.from_html(val, [], field: field),
       else: val
   end
@@ -1162,7 +1164,9 @@ defmodule Barkpark.Content.Forms do
 
   def with_posted_rich_text(coerced, _raw, _schema), do: coerced
 
-  defp posted_html(%{"type" => "richText"}, _coerced, raw) when is_binary(raw), do: raw
+  defp posted_html(%{"type" => "richText"}, coerced, raw)
+       when is_binary(raw) or (is_list(raw) and is_list(coerced)),
+       do: raw
 
   defp posted_html(%{"type" => "composite", "fields" => subs}, %{} = coerced, %{} = raw)
        when is_list(subs) do
@@ -1193,136 +1197,25 @@ defmodule Barkpark.Content.Forms do
   defp posted_html(_field, coerced, _raw), do: coerced
 
   @doc """
-  `posted` (from `with_posted_rich_text/3`) with every rich text's HTML given
-  to `fun` as `(path, field, html, stored)` and replaced by what it returns.
-  `stored` is the value of `content` there: a row's by its `_key`, a keyless
-  row's by its index.
+  `coerced` (from `coerce_params/2`) with every rich text as a save of
+  `posted` (from `with_posted_rich_text/3`) over `content` stores it, for the
+  form buffer (a legacy `body` stays HTML there). Read against no stored
+  blocks, a custom block was not in it, and an editor drawn again from the
+  buffer (a paste into another field, a tab, a moved row) showed the text
+  without the block, so its next typed post took the block out
+  (task-b053fb1c828b5f2c).
   """
-  @spec map_rich_text(map(), map(), map() | nil, fun()) :: map()
-  def map_rich_text(posted, content, schema, fun) do
-    posted
-    |> walk_rich_text(content, schema, fn at, field, html, stored, acc ->
-      {fun.(at, field, html, stored), acc}
-    end)
-    |> elem(0)
+  @spec with_stored_blocks(map(), map(), map(), map() | nil) :: map()
+  def with_stored_blocks(coerced, posted, content, %{fields: _} = schema) do
+    saved =
+      content
+      |> Map.take(Map.keys(posted))
+      |> Map.merge(edits(posted, content, CanonicalShapes.for_type(schema, nil)))
+
+    with_posted_rich_text(coerced, saved, schema)
   end
 
-  @doc "Each rich text of `posted`, as `map_rich_text/4` gives them: `{path, html, stored}`."
-  @spec rich_texts(map(), map(), map() | nil) :: [{[term()], String.t(), term()}]
-  def rich_texts(posted, content, schema) do
-    posted
-    |> walk_rich_text(content, schema, fn at, _field, html, stored, acc ->
-      {html, [{at, html, stored} | acc]}
-    end)
-    |> elem(1)
-  end
-
-  defp walk_rich_text(posted, content, %{fields: _} = schema, fun)
-       when is_map(posted) and is_map(content) do
-    %{fields: fields} = CanonicalShapes.for_type(schema, nil)
-
-    walk_rich(%{"type" => "composite", "fields" => fields || []}, posted, content, {[], fun}, [])
-  end
-
-  defp walk_rich_text(posted, _content, _schema, _fun), do: {posted, []}
-
-  defp walk_rich(%{"type" => "richText"} = field, html, stored, {path, fun}, acc)
-       when is_binary(html),
-       do: fun.(path, field, html, stored, acc)
-
-  defp walk_rich(%{"type" => "composite", "fields" => subs}, %{} = value, stored, at, acc)
-       when is_list(subs) and not is_struct(value) do
-    stored = if is_map(stored), do: stored, else: %{}
-    {path, fun} = at
-
-    Enum.reduce(subs, {value, acc}, fn
-      %{"name" => name} = sub, {value, acc} when is_binary(name) and is_map_key(value, name) ->
-        {new, acc} =
-          walk_rich(sub, Map.get(value, name), Map.get(stored, name), {path ++ [name], fun}, acc)
-
-        {Map.put(value, name, new), acc}
-
-      _, walked ->
-        walked
-    end)
-  end
-
-  defp walk_rich(%{"type" => "arrayOf"} = field, rows, stored, {path, fun}, acc)
-       when is_list(rows) do
-    stored = if is_list(stored), do: stored, else: []
-    by_key = for %{"_key" => k} = row when is_binary(k) <- stored, into: %{}, do: {k, row}
-
-    rows
-    |> Enum.with_index()
-    |> Enum.map_reduce(acc, fn {row, i}, acc ->
-      was =
-        case row do
-          %{"_key" => k} when is_binary(k) and k != "" -> Map.get(by_key, k)
-          _ -> Enum.at(stored, i)
-        end
-
-      walk_rich(array_row_field(field, row), row, was, {path ++ [i], fun}, acc)
-    end)
-  end
-
-  defp walk_rich(_field, value, _stored, _at, acc), do: {value, acc}
-
-  @doc """
-  `posted` (from `with_posted_rich_text/3`) in the shape `coerce_params/2`
-  gives, with every rich text read against its stored blocks in `content`, as
-  the save reads it. For the form buffer: read against none, a custom block
-  was not in it, and an editor drawn again from the buffer (a paste into
-  another field, a tab, a moved row) showed the text without the block, so
-  its next post took the block out (task-b053fb1c828b5f2c).
-  """
-  @spec with_stored_blocks(map(), map(), map() | nil) :: map()
-  def with_stored_blocks(posted, content, schema) do
-    map_rich_text(posted, content, schema, fn _path, field, html, stored ->
-      if portable_text_field?(field, stored) and is_list(coerce_field_value(field, html)),
-        do: restore_untouched(field, html, stored),
-        else: coerce_field_value(field, html)
-    end)
-  end
-
-  @doc """
-  Whether `html`, posted for the rich text `field` that holds `stored`, reads
-  as the editor drew it but for a custom block or an empty paragraph it no
-  longer holds, or holds in another place. The save writes that as an edit.
-  """
-  @spec takes_out_only?(map(), String.t(), term()) :: boolean()
-  def takes_out_only?(field, html, stored) when is_binary(html) do
-    if portable_text_field?(field, stored) do
-      image = form_image(field, stored)
-
-      html != image and
-        coerce_field_value(field, html) === coerce_field_value(field, image) and
-        takes_out?(field, html, image, stored)
-    else
-      false
-    end
-  end
-
-  @doc """
-  Whether a top-level rich text of `posted` is such a post
-  (`takes_out_only?/3`): its coerced value equals the stored one's, so a
-  compare of the two says nothing changed.
-  """
-  @spec takes_out_block?(map(), map(), map() | nil) :: boolean()
-  def takes_out_block?(posted, content, %{fields: _} = schema)
-      when is_map(posted) and is_map(content) do
-    %{fields: fields} = CanonicalShapes.for_type(schema, nil)
-
-    Enum.any?(fields || [], fn
-      %{"type" => "richText", "name" => name} = field ->
-        html = Map.get(posted, name)
-        is_binary(html) and takes_out_only?(field, html, Map.get(content, name))
-
-      _ ->
-        false
-    end)
-  end
-
-  def takes_out_block?(_posted, _content, _schema), do: false
+  def with_stored_blocks(coerced, _posted, _content, _schema), do: coerced
 
   # ── Exp-P3.2 — Classic-save content (the data-loss guard) ─────────────────
   #
