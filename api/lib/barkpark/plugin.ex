@@ -916,6 +916,18 @@ defmodule Barkpark.Plugin do
   """
   @callback pre_write_fences() :: [pre_write_fence()]
 
+  @doc """
+  The module that answers `Barkpark.Content.DocumentHold` for documents this
+  plugin keeps open outside the database, or nil. It is told before such a
+  document is deleted or replaced, and when that is over.
+
+  Published by `Barkpark.Plugins.Registry`. Not filtered by per-workspace
+  enablement or load order: an open document is open either way.
+
+  Default (supplied by `use Barkpark.Plugin`) returns `nil`.
+  """
+  @callback document_hold() :: module() | nil
+
   # ── Pre-publish fences (Barkspark phase 1, task-8273f2f1b24a6de1) ─────
 
   @typedoc """
@@ -1329,6 +1341,7 @@ defmodule Barkpark.Plugin do
                       resolve_extract_edges: 2,
                       lifecycle_hooks: 0,
                       pre_write_fences: 0,
+                      document_hold: 0,
                       pre_publish_fences: 0,
                       pre_write_transforms: 0,
                       paper_task_resolver: 0,
@@ -1544,6 +1557,9 @@ defmodule Barkpark.Plugin do
       def pre_write_fences, do: []
 
       @impl Barkpark.Plugin
+      def document_hold, do: nil
+
+      @impl Barkpark.Plugin
       def pre_publish_fences, do: []
 
       @impl Barkpark.Plugin
@@ -1631,6 +1647,7 @@ defmodule Barkpark.Plugin do
                      resolve_extract_edges: 2,
                      lifecycle_hooks: 0,
                      pre_write_fences: 0,
+                     document_hold: 0,
                      pre_publish_fences: 0,
                      pre_write_transforms: 0,
                      paper_task_resolver: 0,

@@ -78,6 +78,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   alias Barkpark.Content
   alias Barkpark.Content.Broadcast
   alias Barkpark.Content.Document
+  alias Barkpark.Content.DocumentHold
   alias Barkpark.Content.Lifecycle
   alias Barkpark.Content.WriteScope
   alias Barkpark.Media
@@ -170,16 +171,15 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   def delete(%Dataset{} = dataset, opts) do
     with %Project{} = project <- Repo.get(Project, dataset.project_id),
          %Workspace{} = workspace <- Repo.get(Workspace, project.workspace_id) do
-      retry_contended(
-        %{
-          dataset: dataset,
-          project: project,
-          workspace: workspace,
-          source: :dataset_delete,
-          actor: Keyword.get(opts, :actor)
-        },
-        @contended_attempts
-      )
+      target = %{
+        dataset: dataset,
+        project: project,
+        workspace: workspace,
+        source: :dataset_delete,
+        actor: Keyword.get(opts, :actor)
+      }
+
+      held(target, fn -> retry_contended(target, @contended_attempts) end)
     else
       nil -> {:error, :not_found}
     end
@@ -230,16 +230,25 @@ defmodule Barkpark.Tenancy.DatasetDelete do
       counts = %{phase: :media, media_files: 0, documents: 0}
       progress.(counts)
 
-      with :ok <- refuse_referenced_media(target),
-           {:ok, counts} <- empty_walk(target, :media, counts, progress, @contended_attempts),
-           counts = %{counts | phase: :documents},
-           {:ok, counts} <- empty_walk(target, :documents, counts, progress, @contended_attempts),
-           {:ok, _event} <- audit_emptied(target, counts) do
-        {:ok, %{dataset: dataset, documents: counts.documents, media_files: counts.media_files}}
-      end
+      held(target, fn ->
+        with :ok <- refuse_referenced_media(target),
+             {:ok, counts} <- empty_walk(target, :media, counts, progress, @contended_attempts),
+             counts = %{counts | phase: :documents},
+             {:ok, counts} <-
+               empty_walk(target, :documents, counts, progress, @contended_attempts),
+             {:ok, _event} <- audit_emptied(target, counts) do
+          {:ok, %{dataset: dataset, documents: counts.documents, media_files: counts.media_files}}
+        end
+      end)
     else
       nil -> {:error, :not_found}
     end
+  end
+
+  # One hold on the whole dataset for as long as the walk takes. An empty that
+  # stops midway has still deleted what it committed.
+  defp held(%{dataset: ds, project: project, workspace: ws}, fun) do
+    DocumentHold.run([{:dataset, ds.slug, ws.id, project.id}], :delete, fun, on_error: :written)
   end
 
   @doc "How many documents and media files the dataset still holds."

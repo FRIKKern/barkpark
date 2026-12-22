@@ -161,6 +161,10 @@ defmodule Barkpark.Plugins.Sheets do
   @impl Barkpark.Plugin
   def register_late_workers(_ctx), do: [Barkpark.Plugins.Sheets.Supervisor]
 
+  # An open sheet must not be saved back after it is deleted.
+  @impl Barkpark.Plugin
+  def document_hold, do: Barkpark.Plugins.Sheets.SessionHold
+
   @impl Barkpark.Plugin
   def lifecycle_hooks do
     %{before_save: [&validate_sheet_doc/1]}

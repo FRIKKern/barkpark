@@ -72,6 +72,7 @@ defmodule Barkpark.Content.Mutations do
     CallerContext,
     ClientFieldChecks,
     DiffMatchPatch,
+    DocumentHold,
     DraftId,
     Envelope,
     Lifecycle,
@@ -149,11 +150,10 @@ defmodule Barkpark.Content.Mutations do
             # write inside the batch resets it.
             # A batch Postgres aborted with 40P01 runs again (DeadlockRetry).
             WriteScope.with_process_memo(fn ->
-              DeadlockRetry.run(
-                dataset,
-                opts,
-                &apply_with_stale_retry(mutations, dataset, opts, &1)
-              )
+              DocumentHold.run_batch(mutations, dataset, opts, fn ->
+                attempt = &apply_with_stale_retry(mutations, dataset, opts, &1)
+                DeadlockRetry.run(dataset, opts, attempt)
+              end)
             end)
           end)
 

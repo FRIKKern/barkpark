@@ -10,11 +10,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
 
   alias Barkpark.Content
   alias Barkpark.Content.Edges
-  alias Barkpark.Plugins.Sheets.Session
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.PaneBuilder
-  alias BarkparkWeb.Studio.SheetGrid.GridData
   alias BarkparkWeb.Studio.StudioLive.Shared
 
   def delete_doc(socket) do
@@ -88,7 +86,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
           {opts, 0}
         end
 
-      result = delete_open_doc(socket, doc, type, opts)
+      result = Content.delete_document(doc.doc_id, type, socket.assigns.dataset, opts)
       delete_result(result, socket, doc, type, removed)
     else
       {:noreply, socket}
@@ -143,23 +141,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
       {:error, _} ->
         {:noreply, put_flash(socket, :error, gettext("Failed to delete"))}
     end
-  end
-
-  # A sheet's live session would persist its unflushed ops after the delete
-  # (debounce or terminate) and upsert the sheet back. `Session.replace/5` holds
-  # it meanwhile and ends it after; a delete that is refused leaves it, and
-  # every edit in it, as it was.
-  defp delete_open_doc(socket, doc, "sheet", opts) do
-    slug = Content.published_id(doc.doc_id)
-    scope = GridData.session_scope(%{doc: doc})
-
-    Session.replace(slug, socket.assigns.dataset, scope, :delete, fn ->
-      Content.delete_document(doc.doc_id, "sheet", socket.assigns.dataset, opts)
-    end)
-  end
-
-  defp delete_open_doc(socket, doc, type, opts) do
-    Content.delete_document(doc.doc_id, type, socket.assigns.dataset, opts)
   end
 
   # The editor that held focus is gone after a delete, so focus fell to

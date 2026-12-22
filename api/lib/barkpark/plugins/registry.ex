@@ -568,6 +568,7 @@ defmodule Barkpark.Plugins.Registry do
     })
 
     publish_pre_write_fences(plugins)
+    publish_document_holds(plugins)
     publish_pre_publish_fences(plugins)
     publish_pre_write_transforms(plugins)
     publish_paper_task_resolvers(plugins)
@@ -599,6 +600,17 @@ defmodule Barkpark.Plugins.Registry do
     end
   rescue
     _ -> []
+  end
+
+  # Who keeps documents open outside the database (`Content.DocumentHold`).
+  defp publish_document_holds(plugins) do
+    for(
+      %{module: mod} <- plugins,
+      Code.ensure_loaded?(mod) and function_exported?(mod, :document_hold, 0),
+      holder = mod.document_hold(),
+      do: holder
+    )
+    |> Barkpark.Content.DocumentHold.publish()
   end
 
   # Publish every registered plugin's `pre_write_fences/0` declaration to the
@@ -790,6 +802,7 @@ defmodule Barkpark.Plugins.Registry do
     # the kill-switch boot never registers, and a `:persistent_term` left by a
     # previous start of the app in the same VM must not survive it.
     publish_pre_write_fences([])
+    publish_document_holds([])
     publish_pre_publish_fences([])
     publish_pre_write_transforms([])
     publish_paper_task_resolvers([])

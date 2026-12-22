@@ -56,7 +56,7 @@ defmodule Barkpark.Content.Lifecycle do
     WriteScope
   }
 
-  alias Barkpark.Content.{DocumentOpsLock, DocumentSaveRequest}
+  alias Barkpark.Content.{DocumentHold, DocumentOpsLock, DocumentSaveRequest}
   alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
   alias Barkpark.Content.Validation.{ApiPublish, ReadableFindings}
   alias Barkpark.Content.Writer.{CollectionShare, CreateDestination}
@@ -1551,7 +1551,9 @@ defmodule Barkpark.Content.Lifecycle do
   def discard_draft(published_doc_id, type, dataset, opts \\ []) do
     with :ok <- Writer.refuse_repeated_draft_prefix(published_doc_id) do
       span_write(:discard_draft, opts, fn ->
-        do_discard_draft(published_doc_id, type, dataset, opts)
+        held(published_doc_id, type, dataset, opts, :discard, fn ->
+          do_discard_draft(published_doc_id, type, dataset, opts)
+        end)
       end)
     end
   end
@@ -1650,12 +1652,21 @@ defmodule Barkpark.Content.Lifecycle do
   exists and the draft otherwise.
   """
   def delete_document(doc_id, type, dataset, opts \\ []) do
-    # A listed fixed document is not deleted (Content.FixedDocuments); bulk
-    # dataset/workspace removal and the sync mirror pass `fixed_documents: :skip`.
-    with :ok <- Writer.refuse_repeated_draft_prefix(doc_id),
-         :ok <- Barkpark.Content.FixedDocuments.check_delete(doc_id, type, dataset, opts),
-         do: span_write(:delete, opts, fn -> do_delete_document(doc_id, type, dataset, opts) end)
+    with :ok <- Writer.refuse_repeated_draft_prefix(doc_id) do
+      span_write(:delete, opts, fn ->
+        held(doc_id, type, dataset, opts, :delete, fn ->
+          # A listed fixed document is not deleted (Content.FixedDocuments); bulk
+          # dataset/workspace removal and the sync mirror pass `fixed_documents: :skip`.
+          with :ok <- Barkpark.Content.FixedDocuments.check_delete(doc_id, type, dataset, opts),
+               do: do_delete_document(doc_id, type, dataset, opts)
+        end)
+      end)
+    end
   end
+
+  # Whoever has the document open outside the database must not save it back.
+  defp held(doc_id, type, dataset, opts, kind, fun),
+    do: DocumentHold.run([DocumentHold.document(type, doc_id, dataset, opts)], kind, fun)
 
   defp do_delete_document(doc_id, type, dataset, opts) do
     pid = DraftId.published_id(doc_id)
@@ -1686,6 +1697,12 @@ defmodule Barkpark.Content.Lifecycle do
   end
 
   defp delete_variants(doc_id, type, dataset, opts, resolve) do
+    held(doc_id, type, dataset, opts, :delete, fn ->
+      do_delete_variants(doc_id, type, dataset, opts, resolve)
+    end)
+  end
+
+  defp do_delete_variants(doc_id, type, dataset, opts, resolve) do
     result =
       Broadcast.with_deferred_queue(fn ->
         Repo.transaction(fn ->
@@ -1801,46 +1818,48 @@ defmodule Barkpark.Content.Lifecycle do
   def delete_exact_draft("drafts." <> suffix = doc_id, type, dataset, expected_rev, opts)
       when suffix != "" and is_binary(expected_rev) and byte_size(expected_rev) > 0 do
     span_write(:delete_exact_draft, opts, fn ->
-      Broadcast.write_atomically(fn ->
-        DocumentOpsLock.lock!(doc_id, type, dataset)
+      held(doc_id, type, dataset, opts, :discard, fn ->
+        Broadcast.write_atomically(fn ->
+          DocumentOpsLock.lock!(doc_id, type, dataset)
 
-        with {:ok, doc} <- Content.get_document(doc_id, type, dataset, opts),
-             :ok <- exact_delete_revision(doc, expected_rev) do
-          payload = %{
-            event: :before_delete,
-            doc: doc,
-            prev_doc: doc,
-            dataset: dataset,
-            ctx: WriteScope.build_ctx(opts)
-          }
+          with {:ok, doc} <- Content.get_document(doc_id, type, dataset, opts),
+               :ok <- exact_delete_revision(doc, expected_rev) do
+            payload = %{
+              event: :before_delete,
+              doc: doc,
+              prev_doc: doc,
+              dataset: dataset,
+              ctx: WriteScope.build_ctx(opts)
+            }
 
-          case Barkpark.Plugins.Hooks.fire(:before_delete, payload) do
-            {:halt, reason} ->
-              {:error, {:halted, reason}}
+            case Barkpark.Plugins.Hooks.fire(:before_delete, payload) do
+              {:halt, reason} ->
+                {:error, {:halted, reason}}
 
-            :ok ->
-              # Keep the caller's checked snapshot all the way to the SQL fence.
-              # Rereading here would authorize removal of a newer human edit.
-              with :ok <- fenced_delete(doc) do
-                {:ok, _} = DocumentSaveRequest.block_unused!(doc)
+              :ok ->
+                # Keep the caller's checked snapshot all the way to the SQL fence.
+                # Rereading here would authorize removal of a newer human edit.
+                with :ok <- fenced_delete(doc) do
+                  {:ok, _} = DocumentSaveRequest.block_unused!(doc)
 
-                result =
-                  Broadcast.tap_broadcast(
-                    {:ok, doc},
-                    dataset,
-                    type,
-                    "delete",
-                    doc.rev,
-                    Keyword.get(opts, :source, :api),
-                    Keyword.get(opts, :user_id),
-                    require_revision: true,
-                    caller_context: Keyword.get(opts, :caller_context)
-                  )
+                  result =
+                    Broadcast.tap_broadcast(
+                      {:ok, doc},
+                      dataset,
+                      type,
+                      "delete",
+                      doc.rev,
+                      Keyword.get(opts, :source, :api),
+                      Keyword.get(opts, :user_id),
+                      require_revision: true,
+                      caller_context: Keyword.get(opts, :caller_context)
+                    )
 
-                WriteScope.fire_after(result, :after_delete, payload)
-              end
+                  WriteScope.fire_after(result, :after_delete, payload)
+                end
+            end
           end
-        end
+        end)
       end)
     end)
   end

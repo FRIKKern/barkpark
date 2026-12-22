@@ -15,7 +15,6 @@ defmodule Barkpark.Tenancy do
   alias Barkpark.Audit.ExportSink
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Content
-  alias Barkpark.Content.Broadcast
   alias Barkpark.Media
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.OwnedTables
@@ -2094,13 +2093,11 @@ defmodule Barkpark.Tenancy do
     # line. `with_deferred_queue/1` claims the queue, flushes on `{:ok, _}` and
     # clears on rollback; it is a no-op when an enclosing owner already exists.
     result =
-      Broadcast.with_deferred_queue(fn ->
-        DefaultScopeCache.transaction(fn ->
-          case do_delete_workspace(workspace) do
-            {:ok, ws} -> ws
-            {:error, reason} -> Repo.rollback(reason)
-          end
-        end)
+      WorkspaceDocuments.delete_scope(workspace.id, fn ->
+        case do_delete_workspace(workspace) do
+          {:ok, ws} -> ws
+          {:error, reason} -> Repo.rollback(reason)
+        end
       end)
 
     case result do

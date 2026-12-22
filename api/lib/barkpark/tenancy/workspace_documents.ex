@@ -17,9 +17,21 @@ defmodule Barkpark.Tenancy.WorkspaceDocuments do
   import Ecto.Query
 
   alias Barkpark.Content
-  alias Barkpark.Content.{Document, DocumentAccess, Lifecycle}
+  alias Barkpark.Content.{Broadcast, Document, DocumentAccess, DocumentHold, Lifecycle}
   alias Barkpark.Repo
-  alias Barkpark.Tenancy.ScopeTeardownLock
+  alias Barkpark.Tenancy.{DefaultScopeCache, ScopeTeardownLock}
+
+  @doc """
+  Run `fun` in the workspace's delete transaction, with every open document of
+  the workspace held (`Content.DocumentHold`) until it has committed or rolled
+  back, and own the broadcasts it queues.
+  """
+  @spec delete_scope(binary(), (-> term())) :: {:ok, term()} | {:error, term()}
+  def delete_scope(ws_id, fun) do
+    DocumentHold.run([{:workspace, ws_id}], :delete, fn ->
+      Broadcast.with_deferred_queue(fn -> DefaultScopeCache.transaction(fun) end)
+    end)
+  end
 
   @spec delete_all(binary()) :: :ok | {:error, term()}
   def delete_all(ws_id) do

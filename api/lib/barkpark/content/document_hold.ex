@@ -83,6 +83,26 @@ defmodule Barkpark.Content.DocumentHold do
     end
   end
 
+  @doc """
+  Run `fun` with every document held that a `/mutate` batch removes, from before
+  its transaction opens until it has committed or rolled back. A delete that
+  names no type is held whatever its type is.
+  """
+  @spec run_batch([term()], String.t(), keyword(), (-> result)) :: result when result: term()
+  def run_batch(mutations, dataset, opts, fun) do
+    removed =
+      for mutation when is_map(mutation) <- mutations,
+          {verb, %{"id" => id} = op} when is_binary(id) <- mutation,
+          verb in ~w(delete discardDraft deleteExactDraft) do
+        kind = if verb == "delete" and not DraftId.draft?(id), do: :delete, else: :discard
+        {kind, document(op["type"], id, dataset, opts)}
+      end
+
+    run(Keyword.get_values(removed, :delete), :delete, fn ->
+      run(Keyword.get_values(removed, :discard), :discard, fun)
+    end)
+  end
+
   defp own(targets, kind, holders, fun, on_error) do
     Process.put(@held, [])
 

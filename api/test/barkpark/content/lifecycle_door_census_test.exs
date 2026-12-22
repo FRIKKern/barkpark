@@ -95,9 +95,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     "barkpark/content/comment_state.ex publish/4 → update" => :caller,
     "barkpark/content/comment_state.ex update/4 → update_locked" => :caller,
     "barkpark/content/comment_state.ex update_locked/6 → publish_built_draft" => :caller,
-    "barkpark_web/live/studio/studio_live/handlers/delete.ex confirm_delete/2 → delete_open_doc" =>
-      :caller,
-    "barkpark_web/live/studio/studio_live/handlers/delete.ex delete_open_doc/4 → delete_document" =>
+    "barkpark_web/live/studio/studio_live/handlers/delete.ex confirm_delete/2 → delete_document" =>
       :caller,
     # The desk's bulk bar (task-4224c3aa5a788cd9): `work/6` builds its opts
     # from the page's socket (`Shared.hook_opts/1`), `write/5` passes them on.
