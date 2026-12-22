@@ -1,6 +1,6 @@
 defmodule Barkpark.Content.LegacyRichHtmlBlocksTest do
   @moduledoc """
-  task-bb19ab06ab1e87b2: what a top-level rich text editor draws for a field
+  task-80969198796a51dd: what a top-level rich text editor draws for a field
   that holds Portable Text (`LegacyRichHtml.for_editor/3`). The custom blocks,
   inline objects and marks are drawn, from the stored value alone, and the
   scrub of a stored HTML string is as it was.

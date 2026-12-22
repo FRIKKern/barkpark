@@ -1,6 +1,6 @@
 defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
   @moduledoc """
-  task-bb19ab06ab1e87b2 without a browser: the post is the HTML the page drew,
+  task-80969198796a51dd without a browser: the post is the HTML the page drew,
   with one word typed in it. `top_level_rich_text_browser_test.exs` does the
   same in Chrome.
   """

@@ -35,7 +35,7 @@ defmodule Barkpark.Content.LegacyRichHtml do
   the one `PortableText.to_html/1` makes. The scrub takes off the attributes
   that name a custom block, an inline object or a mark, and the editor then
   posted each as plain words: one word typed in the text lost them all
-  (task-bb19ab06ab1e87b2). `for_editor/3` does not let them through. It draws
+  (task-80969198796a51dd). `for_editor/3` does not let them through. It draws
   such a field from its stored blocks, as a rich text in an object is drawn,
   and uses the string only for the words in it.
   """
