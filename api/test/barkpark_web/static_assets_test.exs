@@ -60,12 +60,16 @@ defmodule BarkparkWeb.StaticAssetsTest do
       {hashed, other} = Enum.split_with(urls, &String.starts_with?(&1, "/assets/v/"))
 
       # The Studio layout links its own (bp-studio-leave.js,
-      # task-c4b59891f88686e0), hashed the same way. The root layout links
-      # bp-rejoin-words.js after bp-array-focus.js (task-293499f7e5ae7607).
+      # task-c4b59891f88686e0, and bp-others-saved.js), hashed the same way. The
+      # root layout links bp-rejoin-words.js after bp-array-focus.js
+      # (task-293499f7e5ae7607).
       names = Enum.map(hashed, &Path.basename/1)
       assert "bp-studio-leave.js" in names
+      assert "bp-others-saved.js" in names
       assert "bp-rejoin-words.js" in names
-      assert names -- ["bp-studio-leave.js", "bp-rejoin-words.js"] == @root_files
+
+      assert names -- ["bp-studio-leave.js", "bp-others-saved.js", "bp-rejoin-words.js"] ==
+               @root_files
 
       for url <- hashed do
         ["", "assets", "v", hash, name] = String.split(url, "/")

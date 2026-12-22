@@ -1082,6 +1082,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
           type={@editor_type || ""}
         />
         </div>
+        <BarkparkWeb.Studio.StudioLive.OthersSaved.line doc={@editor_doc} parent_assigns={@parent_assigns} />
       </div>
     <% else %>
       <%= if @empty_state != [] do %>

@@ -17,6 +17,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
 
   alias BarkparkWeb.Studio.StudioLive.{
     LeaveScope,
+    OthersSaved,
     PaperCanvas,
     PostBases,
     PostedEdits,
@@ -88,6 +89,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
       # A dialog a document action opened goes with its document.
       |> BarkparkWeb.Studio.StudioLive.PostIdentity.leave(shown)
       |> BarkparkWeb.Studio.StudioLive.DocSwap.start(shown)
+      |> OthersSaved.opened(shown)
       # The same document read again (a Discard, a link back to it): each row
       # rich text the read replaced is drawn anew (`RowMounts`).
       |> then(fn s ->
@@ -201,7 +203,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
           end
 
         socket = if clashed == :all, do: socket, else: PostBases.remember(socket, doc_data)
-        {:noreply, socket |> took_frame(doc_data, raw_doc_data) |> named_as_seen()}
+
+        {:noreply,
+         socket
+         |> took_frame(doc_data, raw_doc_data)
+         |> named_as_seen()
+         |> OthersSaved.heard(msg)}
 
       true ->
         schema = socket.assigns[:editor_schema]
@@ -239,7 +246,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
            save_status: if(lost?, do: "Updated by another user", else: "")
          )
          |> TextConfirmed.redrawn(socket)
-         |> named_as_seen()}
+         |> named_as_seen()
+         |> OthersSaved.heard(msg)}
     end
   end
 

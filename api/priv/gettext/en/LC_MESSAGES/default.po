@@ -17097,3 +17097,33 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "What you write here is no longer saved. Copy anything you wrote just now, then reload."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/others_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else has saved this document since you opened it."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/others_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Copy my text"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/others_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Copies the text of the fields shown here, also what is not saved yet. Fields on other tabs are not in it."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/others_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Copied what is shown here."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/others_saved.ex
+#, elixir-autogen, elixir-format
+msgid "There is no text here to copy."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/others_saved.ex
+#, elixir-autogen, elixir-format
+msgid "The browser did not let Studio copy. Select the text and copy it yourself."
+msgstr ""

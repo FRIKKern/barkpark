@@ -270,4 +270,6 @@
         editor form's `data-studio-held`. Here, not in root.html.heex: it is
         Studio's alone. Runs once per page load; a live patch keeps it. --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-studio-leave.js")} defer></script>
+  <%!-- The line that says that somebody else has saved the open document. --%>
+  <script src={BarkparkWeb.StaticAssets.path("bp-others-saved.js")} defer></script>
 </.studio_shell>
