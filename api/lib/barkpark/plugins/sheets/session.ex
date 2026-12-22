@@ -523,8 +523,8 @@ defmodule Barkpark.Plugins.Sheets.Session do
     do: replace(slug, dataset, workspace_id, :restore, write)
 
   @doc """
-  Run `write`, which replaces (`:restore`) or removes (`:delete`) the stored
-  sheet, with the sheet held (`SessionHold`, `Barkpark.Content.DocumentHold`).
+  Run `write`, which replaces (`:restore`, `:import`) or removes (`:delete`) the
+  stored sheet, with the sheet held (`SessionHold`, `Barkpark.Content.DocumentHold`).
 
   An open session first saves what is waiting, so it is a version in the history
   before anything is written over it. Then, until `write` is over, every edit is
@@ -535,17 +535,17 @@ defmodule Barkpark.Plugins.Sheets.Session do
   Returns `write`'s result, or `{:error, {:halted, reason}}` with nothing written:
   the waiting edits could not be saved, or somebody else is replacing the sheet.
   """
-  @spec replace(String.t(), String.t(), scope(), :restore | :delete, (-> result)) ::
+  @spec replace(String.t(), String.t(), scope(), :restore | :import | :delete, (-> result)) ::
           result | {:error, {:halted, String.t()}}
         when result: term()
   def replace(slug, dataset, workspace_id, kind, write)
-      when kind in [:restore, :delete] and is_function(write, 0) do
+      when kind in [:restore, :import, :delete] and is_function(write, 0) do
     {ws, project} = scope_parts(workspace_id)
     scope = [workspace_id: ws, project_id: project]
     target = DocumentHold.document("sheet", slug, dataset, scope)
 
     if SessionHold.held_by_other?(target),
-      do: {:error, {:halted, "somebody else is restoring or deleting this sheet right now"}},
+      do: {:error, {:halted, "somebody else is replacing or deleting this sheet right now"}},
       else: DocumentHold.run([target], kind, write, holders: [SessionHold])
   end
 

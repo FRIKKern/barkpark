@@ -17132,3 +17132,18 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "The new name “%{title}” was not saved: this sheet's draft is being discarded. Check the sheet and rename it again."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/sheet_grid/ops.ex
+#, elixir-autogen, elixir-format
+msgid "“%{text}” was not saved: a file is being imported over this sheet. Check the sheet and type it again."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/sheet_grid/ops.ex
+#, elixir-autogen, elixir-format
+msgid "Your last change was not saved: a file is being imported over this sheet. Check the sheet and make it again."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/sheet_grid/ops.ex
+#, elixir-autogen, elixir-format
+msgid "The new name “%{title}” was not saved: a file is being imported over this sheet. Check the sheet and rename it again."
+msgstr ""

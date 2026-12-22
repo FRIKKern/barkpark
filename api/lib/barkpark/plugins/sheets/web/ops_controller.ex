@@ -205,6 +205,7 @@ defmodule Barkpark.Plugins.Sheets.Web.OpsController do
             :delete -> "deleted"
             :discard -> "changed back to its published version"
             :restore -> "restored to an older version"
+            :import -> "replaced by an imported file"
           end
 
         ErrorResponse.emit_fields(conn, :conflict, %{

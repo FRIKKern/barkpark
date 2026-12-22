@@ -15,6 +15,9 @@ defmodule Barkpark.Plugins.Sheets.Web.ImportControllerTest do
 
   use BarkparkWeb.ConnCase, async: false
 
+  alias Barkpark.Content
+  alias Barkpark.Plugins.Sheets.Session
+
   @token "barkpark-test-ingest-token"
   @import_path "/v1/plugins/sheets/import"
   @dataset "import_ctrl_test"
@@ -88,6 +91,54 @@ defmodule Barkpark.Plugins.Sheets.Web.ImportControllerTest do
     assert body["type"] == "sheet"
     assert body["tabs"] == 1
     assert body["cells"] == 4
+  end
+
+  # ── 4a. Over a sheet that somebody has open ─────────────────────────────────
+
+  @tag :tmp_dir
+  @tag :requires_plugins
+  test "the file stands also while the sheet is open, and the next word lands on it",
+       %{conn: conn, tmp_dir: tmp_dir} do
+    slug = "open-#{System.unique_integer([:positive])}"
+
+    import_file = fn text ->
+      upload = write_upload!(tmp_dir, "#{slug}.csv", text)
+
+      conn
+      |> authed()
+      |> post(@import_path, %{"file" => upload, "dataset" => @dataset, "slug" => slug})
+      |> json_response(200)
+    end
+
+    stored = fn ->
+      {:ok, doc} =
+        Enum.find_value(["drafts." <> slug, slug], fn id ->
+          with {:error, _} <- Content.get_document(id, "sheet", @dataset), do: nil
+        end)
+
+      Map.new(get_in(doc.content, ["tabs", Access.at(0), "cells"]), fn {k, c} -> {k, c["v"]} end)
+    end
+
+    edit = fn ref, word ->
+      ops = [%{"op" => "set_cell", "tab" => 0, "ref" => ref, "raw" => word}]
+      assert {:ok, _} = Session.apply_ops(slug, @dataset, ops)
+    end
+
+    Application.put_env(:barkpark, Session, debounce_ms: 60_000, idle_stop_ms: 60_000)
+    on_exit(fn -> Application.delete_env(:barkpark, Session) end)
+
+    import_file.("first\r\n")
+    edit.("B1", "waiting")
+    session = Process.monitor(Session.whereis(slug, @dataset))
+
+    import_file.("second\r\n")
+    assert_receive {:DOWN, ^session, _, _, :normal}
+    assert stored.() == %{"A1" => "second"}
+
+    edit.("C1", "next")
+    assert :ok = Session.flush(slug, @dataset, nil)
+    assert stored.() == %{"A1" => "second", "C1" => "next"}
+    GenServer.stop(Session.whereis(slug, @dataset))
   end
 
   # ── 4b. UTF-16LE+BOM TSV transcodes and imports a 2×2 grid ──────────────────

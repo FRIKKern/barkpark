@@ -17164,3 +17164,18 @@ msgstr "Det nye navnet «%{title}» ble ikke lagret: en eldre versjon av dette a
 #, elixir-autogen, elixir-format
 msgid "The new name “%{title}” was not saved: this sheet's draft is being discarded. Check the sheet and rename it again."
 msgstr "Det nye navnet «%{title}» ble ikke lagret: utkastet til dette arket blir forkastet nå. Se over arket og gi det nytt navn igjen."
+
+#: lib/barkpark_web/live/studio/sheet_grid/ops.ex
+#, elixir-autogen, elixir-format
+msgid "“%{text}” was not saved: a file is being imported over this sheet. Check the sheet and type it again."
+msgstr "«%{text}» ble ikke lagret: en fil blir importert over dette arket nå. Se over arket og skriv det på nytt."
+
+#: lib/barkpark_web/live/studio/sheet_grid/ops.ex
+#, elixir-autogen, elixir-format
+msgid "Your last change was not saved: a file is being imported over this sheet. Check the sheet and make it again."
+msgstr "Den siste endringen din ble ikke lagret: en fil blir importert over dette arket nå. Se over arket og gjør den på nytt."
+
+#: lib/barkpark_web/live/studio/sheet_grid/ops.ex
+#, elixir-autogen, elixir-format
+msgid "The new name “%{title}” was not saved: a file is being imported over this sheet. Check the sheet and rename it again."
+msgstr "Det nye navnet «%{title}» ble ikke lagret: en fil blir importert over dette arket nå. Se over arket og gi det nytt navn igjen."

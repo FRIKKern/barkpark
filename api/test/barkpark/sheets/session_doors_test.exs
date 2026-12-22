@@ -1,7 +1,8 @@
 defmodule Barkpark.Sheets.SessionDoorsTest do
   @moduledoc """
-  A sheet that is deleted stays deleted, whichever door it goes through, also
-  while somebody has it open (`Barkpark.Content.DocumentHold`).
+  A sheet that is deleted stays deleted, and one that is restored stays restored,
+  whichever door it goes through, also while somebody has it open
+  (`Barkpark.Content.DocumentHold`). A file import: `ImportControllerTest`.
   """
   use Barkpark.DataCase, async: false
 
@@ -130,6 +131,61 @@ defmodule Barkpark.Sheets.SessionDoorsTest do
     assert {:ok, _} = edit(c, "a", "B1", "next")
     assert :ok = Session.flush("a", "doors", c.scope)
     assert rows(c, "a") == [{"drafts.a", ["B1"]}, {"a", []}]
+  end
+
+  describe "the API restore" do
+    setup c do
+      for word <- ["old", "new"] do
+        {:ok, _} = edit(c, "a", "A1", word)
+        :ok = Session.flush("a", "doors", c.scope)
+      end
+
+      old = Enum.find(versions(c), &(word(&1.content, "A1") == "old"))
+      {:ok, _} = edit(c, "a", "B1", "waiting")
+      %{old: old.id}
+    end
+
+    defp versions(c),
+      do: Content.list_revisions("drafts.a", "sheet", "doors", c.scope ++ [limit: 50])
+
+    defp word(content, ref), do: get_in(content, ["tabs", Access.at(0), "cells", ref, "v"])
+
+    defp draft(c) do
+      {:ok, doc} = Content.get_document("drafts.a", "sheet", "doors", c.scope)
+      doc
+    end
+
+    defp restore(c, fence \\ []),
+      do: Content.restore_revision(c.old, "sheet", "doors", c.scope ++ fence)
+
+    test "stands, the next word lands on it, and what was waiting is in the history", c do
+      session = Process.monitor(pid(c, "a"))
+      assert {:ok, _} = restore(c)
+      assert_receive {:DOWN, ^session, _, _, :normal}
+
+      assert {:ok, _} = edit(c, "a", "C1", "next")
+      assert :ok = Session.flush("a", "doors", c.scope)
+      now = draft(c).content
+      assert {word(now, "A1"), word(now, "B1"), word(now, "C1")} == {"old", nil, "next"}
+      assert Enum.any?(versions(c), &(word(&1.content, "B1") == "waiting"))
+    end
+
+    test "that names a rev is refused when edits were waiting, and they are saved", c do
+      assert {:error, {:rev_mismatch, _}} = restore(c, if_rev: draft(c).rev)
+      assert {word(draft(c).content, "A1"), word(draft(c).content, "B1")} == {"new", "waiting"}
+      assert {:ok, _} = edit(c, "a", "C1", "next")
+      assert :ok = Session.flush("a", "doors", c.scope)
+
+      assert {:ok, _} = restore(c, if_rev: draft(c).rev)
+      assert word(draft(c).content, "A1") == "old"
+    end
+
+    test "is refused when what is waiting cannot be saved, and it is kept", c do
+      assert {{:error, {:halted, reason}}, _} = cannot_save(fn -> restore(c) end)
+      assert reason =~ "could not be saved first"
+      assert :ok = Session.flush("a", "doors", c.scope)
+      assert {word(draft(c).content, "A1"), word(draft(c).content, "B1")} == {"new", "waiting"}
+    end
   end
 
   test "a batch holds every sheet to its end, and one that is rolled back leaves them as they were",

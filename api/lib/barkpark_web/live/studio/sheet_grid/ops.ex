@@ -576,6 +576,13 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
     )
   end
 
+  defp name_not_saved(:import, title) do
+    gettext(
+      "The new name “%{title}” was not saved: a file is being imported over this sheet. Check the sheet and rename it again.",
+      title: title
+    )
+  end
+
   defp name_not_saved(:discard, title) do
     gettext(
       "The new name “%{title}” was not saved: this sheet's draft is being discarded. Check the sheet and rename it again.",
@@ -583,7 +590,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
     )
   end
 
-  # Refused because somebody is restoring or deleting the sheet right now
+  # Refused because somebody is replacing or deleting the sheet right now
   # (`Sheets.SessionHold`). The cell goes back to what is stored, so one typed
   # word is repeated here in full for the person to copy.
   defp not_saved(:restore, [%{"op" => "set_cell", "raw" => raw}]) do
@@ -601,6 +608,19 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
     gettext(
       "“%{text}” was not saved: this sheet's draft is being discarded. Check the sheet and type it again.",
       text: to_string(raw)
+    )
+  end
+
+  defp not_saved(:import, [%{"op" => "set_cell", "raw" => raw}]) do
+    gettext(
+      "“%{text}” was not saved: a file is being imported over this sheet. Check the sheet and type it again.",
+      text: to_string(raw)
+    )
+  end
+
+  defp not_saved(:import, _ops) do
+    gettext(
+      "Your last change was not saved: a file is being imported over this sheet. Check the sheet and make it again."
     )
   end
 

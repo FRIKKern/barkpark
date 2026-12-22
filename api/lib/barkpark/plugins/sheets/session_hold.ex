@@ -79,9 +79,11 @@ defmodule Barkpark.Plugins.Sheets.SessionHold do
     :ok
   end
 
-  # A restore is announced also when nobody had an edit open: a grid that only
-  # shows the sheet refetches on it.
-  defp announced(:restore, {:document, _, id, ds, ws, project}, []), do: [{ds, ws, project, id}]
+  # A restore or an import is announced also when nobody had an edit open: a grid
+  # that only shows the sheet refetches on it.
+  defp announced(kind, {:document, _, id, ds, ws, project}, []) when kind in [:restore, :import],
+    do: [{ds, ws, project, id}]
+
   defp announced(_kind, _target, ended), do: ended
 
   @doc "The holds that may cover a sheet, as `{holder, ref, kind, target}`."

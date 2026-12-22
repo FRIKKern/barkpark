@@ -46,7 +46,7 @@ defmodule Barkpark.Plugins.Sheets.Web.ImportController do
 
   alias Barkpark.Content
   alias Barkpark.Plugins.Sheets
-  alias Barkpark.Plugins.Sheets.{Csv, XlsxImport}
+  alias Barkpark.Plugins.Sheets.{Csv, Session, XlsxImport}
   alias Barkpark.Tenancy
   alias BarkparkWeb.ErrorResponse
 
@@ -78,7 +78,7 @@ defmodule Barkpark.Plugins.Sheets.Web.ImportController do
         conn
         |> ErrorResponse.emit_fields(status, %{code: code, message: message})
 
-      {:error, {:quota_exceeded, _} = reason} ->
+      {:error, {tag, _} = reason} when tag in [:quota_exceeded, :halted] ->
         env = Barkpark.Content.Errors.to_envelope({:error, reason}, conn)
 
         conn
@@ -287,20 +287,37 @@ defmodule Barkpark.Plugins.Sheets.Web.ImportController do
   # resolves to none or several. It is never collapsed to nil and never stamps
   # the seeded Default — that arm is reserved for callers that omit the key
   # entirely (seeds, workers, sockets), which this door is not.
+  #
+  # A sheet that somebody has open is held meanwhile (`Session.replace/5`), or
+  # their next edit would save the old sheet over the file.
   defp save(conn, slug, title, dataset, content) do
-    case Content.upsert_document(
-           "sheet",
-           %{"doc_id" => slug, "title" => title, "content" => content},
-           dataset,
-           [source: "sheets_import"] ++ scope_opts(conn)
-         ) do
+    scope = scope_opts(conn)
+    attrs = %{"doc_id" => slug, "title" => title, "content" => content}
+
+    result =
+      Session.replace(slug, dataset, scope, :import, fn ->
+        with {:error, reason} <-
+               Content.upsert_document(
+                 "sheet",
+                 attrs,
+                 dataset,
+                 [source: "sheets_import"] ++ scope
+               ),
+             do: {:error, {:not_stored, reason}}
+      end)
+
+    case result do
       {:ok, doc} ->
         {:ok, doc}
 
-      {:error, {:halted, reason}} ->
+      # Not held: their waiting edits could not be saved first. Nothing was written.
+      {:error, {:halted, _}} = refused ->
+        refused
+
+      {:error, {:not_stored, {:halted, reason}}} ->
         {:error, :unprocessable_entity, "invalid_sheet", to_string(reason)}
 
-      {:error, _changeset} ->
+      {:error, {:not_stored, _changeset}} ->
         {:error, :unprocessable_entity, "invalid_sheet", "could not store sheet"}
     end
   end

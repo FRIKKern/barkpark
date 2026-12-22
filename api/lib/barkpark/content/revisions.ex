@@ -83,7 +83,7 @@ defmodule Barkpark.Content.Revisions do
 
   alias Barkpark.Repo
   alias Barkpark.Content
-  alias Barkpark.Content.{InsertOnly, Revision, Writer}
+  alias Barkpark.Content.{DocumentHold, InsertOnly, Revision, Writer}
   alias Barkpark.Content.Papers.PushRevision
 
   import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
@@ -558,28 +558,42 @@ defmodule Barkpark.Content.Revisions do
 
   With neither, nothing is compared. The HTTP door refuses a call that names
   both.
+
+  Whoever has the document open outside the database is held meanwhile
+  (`Content.DocumentHold`), so the restored version is not saved over. Edits
+  waiting there are saved first and are then a version in the history. A call
+  that names a rev is compared after that, so it is refused if there were any.
   """
   def restore_revision(revision_id, type, dataset, opts \\ []) do
     with {:ok, rev} <- restorable(revision_id, type, dataset, opts) do
-      # A writer can project the column into a preview or a seeded title block.
-      rev = Content.Envelope.revision_source(rev, :restore)
+      target = DocumentHold.document(type, rev.doc_id, dataset, opts)
 
-      attrs = %{
-        "doc_id" => Content.draft_id(rev.doc_id),
-        "title" => rev.title,
-        "content" => rev.content
-      }
-
-      InsertOnly.seam!(:restore_after_state_check)
-      # It puts back what was stored: the link-href fence does not re-check
-      # it (`LinkHrefFence`, task-b923a915151d2038 r2).
-      opts = Keyword.put(opts, :restore_revision, true)
-      opts = if type == "paper", do: paper_restore_floor(opts, rev, dataset), else: opts
-
-      type
-      |> Content.upsert_document(attrs, dataset, write_opts(opts))
-      |> InsertOnly.conflict_on_duplicate()
+      DocumentHold.run([target], :restore, fn ->
+        with :ok <- assert_current_rev(rev.doc_id, type, dataset, opts),
+             do: write_restored(rev, type, dataset, opts)
+      end)
     end
+  end
+
+  defp write_restored(rev, type, dataset, opts) do
+    # A writer can project the column into a preview or a seeded title block.
+    rev = Content.Envelope.revision_source(rev, :restore)
+
+    attrs = %{
+      "doc_id" => Content.draft_id(rev.doc_id),
+      "title" => rev.title,
+      "content" => rev.content
+    }
+
+    InsertOnly.seam!(:restore_after_state_check)
+    # It puts back what was stored: the link-href fence does not re-check
+    # it (`LinkHrefFence`, task-b923a915151d2038 r2).
+    opts = Keyword.put(opts, :restore_revision, true)
+    opts = if type == "paper", do: paper_restore_floor(opts, rev, dataset), else: opts
+
+    type
+    |> Content.upsert_document(attrs, dataset, write_opts(opts))
+    |> InsertOnly.conflict_on_duplicate()
   end
 
   # The draft may have been discarded or the document deleted. Include

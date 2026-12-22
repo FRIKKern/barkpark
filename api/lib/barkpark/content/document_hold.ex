@@ -34,7 +34,7 @@ defmodule Barkpark.Content.DocumentHold do
            workspace_id :: String.t() | nil, project_id :: String.t() | nil}
           | {:dataset, slug :: String.t(), workspace_id :: String.t(), project_id :: String.t()}
           | {:workspace, String.t()}
-  @type kind :: :delete | :discard | :restore
+  @type kind :: :delete | :discard | :restore | :import
 
   @doc "Hold `target`. `nil` when there is nothing to hold."
   @callback take(target(), kind()) :: term() | nil | {:refused, String.t()}
