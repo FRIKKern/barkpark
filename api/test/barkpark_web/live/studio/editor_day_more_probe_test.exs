@@ -39,76 +39,88 @@ defmodule BarkparkWeb.Studio.EditorDayMoreProbeTest do
 
   defp obj, do: %{"type" => "composite", "fields" => [%{"name" => "a", "type" => "string"}, %{"name" => "b", "type" => "string"}]}
 
+  @t %{"name" => "title", "type" => "string"}
+  @n %{"name" => "note", "type" => "string"}
+  @i %{"name" => "intro", "type" => "text"}
+  @table "<table><tr><td>Name</td><td>Price</td></tr></table><p>x <img src=\"/cat.png\"></p>"
+
+  defp late(b, name, value), do: b |> whole() |> deep_merge(decoded(name, value)) |> Map.put("_target", name |> String.split(["[", "]"], trim: true))
+  defp send_late(b, post), do: (try do render_hook(b.page, "autosave", post) catch _, e -> obs("-", "send", String.slice(inspect(e), 0, 200)) end)
+  defp rows_of(c), do: for(id <- ["drafts." <> c.id, c.id], do: (case Barkpark.Content.get_document(id, c.type, dataset()) do {:ok, d} -> d.content; _ -> nil end))
+
   for v <- [:desk, :classic] do
     @v v
-    test "#{v}: round two" do
+    test "#{v}: round three" do
       v = @v
-      t = %{"name" => "title", "type" => "string"}
-      rows = Map.merge(%{"name" => "rows", "type" => "arrayOf"}, %{"of" => obj()})
-      r = [%{"_key" => "r1", "a" => "one"}, %{"_key" => "r2", "a" => "two"}, %{"_key" => "r3", "a" => "three", "note" => "kept"}]
+      sub = %{"type" => "composite", "fields" => [%{"name" => "a", "type" => "string"}, %{"name" => "rt", "type" => "richText"}]}
+      f = [@t, @n, Map.put(sub, "name", "obj"), %{"name" => "rows", "type" => "arrayOf", "of" => sub},
+           %{"name" => "loc", "type" => "localizedText", "languages" => ["nob", "eng"], "format" => "rich"}]
 
-      for {name, act, i, key} <- [{"removed the first", "remove_row", 0, "r1"}, {"removed this", "remove_row", 2, "r3"}, {"moved the first down", "move_down", 0, "r1"}] do
-        step(v, "late post, other #{name}", fn ->
-          c = day([t, rows], %{"rows" => r})
+      step(v, "nested html", fn ->
+        c = day(f, %{"obj" => %{"a" => "x", "rt" => @table}, "rows" => [%{"_key" => "r", "a" => "x", "rt" => @table}], "loc" => %{"nob" => @table}}) |> open(v)
+        was = stored(c)
+        obs(v, "nested HTML, note saved", diff(was, edit(c, "doc[note]", "n")))
+        obs(v, "nested HTML, sibling saved", diff(was, edit(c, "doc[obj].a", "y")))
+        obs(v, "nested HTML, row sibling saved", diff(was, edit(c, "doc[rows][0].a", "y")))
+      end)
+
+      for {what, act} <- [
+            {"discards", fn a -> BarkparkWeb.EditorPost.press(a.page, "discard-draft"); BarkparkWeb.EditorPost.press(a.page, "confirm-discard") end},
+            {"publishes", fn a -> BarkparkWeb.PublishReviewTestHelpers.publish(a.page) end},
+            {"unpublishes", fn a -> BarkparkWeb.EditorPost.press(a.page, "unpublish"); if(v == :desk, do: BarkparkWeb.EditorPost.press(a.page, "confirm-unpublish")) end},
+            {"deletes", fn a -> BarkparkWeb.EditorPost.press(a.page, "delete-doc"); BarkparkWeb.EditorPost.press(a.page, "confirm-delete") end}
+          ] do
+        step(v, "A #{what} while B types", fn ->
+          c = day([@t, @n, @i], %{"note" => "P", "intro" => "P"})
           a = open(c, v)
+          BarkparkWeb.PublishReviewTestHelpers.publish(a.page)
+          edit(a, "doc[intro]", "D")
           b = open(c, v)
-          late = b |> whole() |> deep_merge(decoded("doc[rows][2].a", "three by B")) |> Map.put("_target", ["doc[rows][2].a"])
-          row(a, act, "rows", i, %{"key" => key})
-          render_hook(b.page, "autosave", late)
-          obs(v, "late post, other #{name}", {Enum.map(stored(c)["rows"], &{&1["_key"], &1["a"], &1["note"]}), say(b)})
+          post = late(b, "doc[note]", "typed by B")
+          act.(a)
+          send_late(b, post)
+          obs(v, "A #{what} while B types (draft, published)", {rows_of(c), (try do say(b) catch _, _ -> "page gone" end)})
         end)
       end
 
-      ticks = %{"name" => "ticks", "type" => "arrayOf", "of" => %{"type" => "select", "options" => ["red", "blue"]}}
-      strs = %{"name" => "ticks", "type" => "arrayOf", "of" => %{"type" => "string"}, "options" => %{"list" => ["red", "blue"]}}
-      for {n, f} <- [{"select", ticks}, {"list", strs}], stored_ticks <- [["red", "green"], ["blue", "red"], ["red", 5]] do
-        step(v, "tick #{n}", fn ->
-          c = day([t, f], %{"ticks" => stored_ticks}) |> open(v)
-          names = names(c) |> Enum.filter(&(&1 =~ "ticks"))
-          boxes = c.page |> render() |> LazyHTML.from_document() |> LazyHTML.query(~s(#editor-form input[type=checkbox])) |> Enum.map(&LazyHTML.attribute(&1, "value")) |> List.flatten()
-          obs(v, "tick #{n} #{inspect(stored_ticks)} draws", {names, boxes})
-          drawn = Enum.filter(boxes, &(&1 in Enum.map(stored_ticks, fn x -> to_string(x) end)))
-          name = List.last(names)
-          now = edit(c, name, [""] ++ Enum.uniq(drawn ++ ["blue"]))
-          obs(v, "tick #{n} #{inspect(stored_ticks)} + blue", now["ticks"])
-        end)
-      end
-
-      loc = %{"name" => "loc", "type" => "localizedText", "languages" => ["nob", "eng"], "format" => "plain"}
-      step(v, "language", fn ->
-        c = day([t, loc], %{"loc" => %{"nob" => "a", "deu" => "b"}}) |> open(v)
-        obs(v, "language taken off the schema, typed in another", edit(c, "doc[loc].nob", "aa")["loc"])
-        obs(v, "and cleared", edit(c, "doc[loc].nob", "")["loc"])
+      step(v, "one line, two people", fn ->
+        c = day([@t, @n, @i], %{"note" => "P", "intro" => "One line"})
+        a = open(c, v)
+        b = open(c, v)
+        post = late(b, "doc[intro]", "One line by B")
+        edit(a, "doc[intro]", "A: One line")
+        send_late(b, post)
+        obs(v, "one line, two people", stored(c)["intro"])
+        post = late(b, "doc[title]", "T by B")
+        edit(a, "doc[title]", "A T")
+        send_late(b, post)
+        obs(v, "title, two people", doc(c).title)
       end)
 
-      o = Map.put(obj(), "name", "obj")
-      step(v, "object cleared", fn ->
-        c = day([t, o], %{"obj" => %{"a" => "x", "extra" => %{"k" => 1}}}) |> open(v)
-        obs(v, "object's one field cleared", edit(c, "doc[obj].a", "")["obj"])
-        obs(v, "and typed again", edit(c, "doc[obj].a", "y")["obj"])
+      step(v, "another document opened before the save", fn ->
+        c = day([@t, @n], %{"note" => "first"})
+        {:ok, _} = Barkpark.Content.upsert_document(c.type, %{"doc_id" => "drafts.other-" <> c.id, "title" => "O", "content" => %{"note" => "second"}}, dataset(), source: :api)
+        b = open(c, v)
+        post = late(b, "doc[note]", "typed, then away")
+        path = if v == :desk, do: "_desk/#{c.type};other-#{c.id}", else: "#{c.type}/other-#{c.id}"
+        render_patch(b.page, BarkparkWeb.ConnCase.scoped_studio("/d/#{dataset()}/studio/#{path}"))
+        send_late(b, post)
+        o = %{c | id: "other-" <> c.id}
+        obs(v, "another document opened before the save", {stored(c)["note"], stored(o)["note"], say(b)})
       end)
 
-      img = %{"name" => "img", "type" => "image"}
-      step(v, "image", fn ->
-        c = day([t, %{"name" => "note", "type" => "string"}, img], %{"img" => %{"_type" => "image", "asset" => %{"_ref" => "image-a", "_type" => "reference"}, "hotspot" => %{"x" => 0.5}, "crop" => %{"top" => 0.1}, "alt" => "A"}}) |> open(v)
-        was = stored(c)["img"]
-        obs(v, "image untouched", diff(was, edit(c, "doc[note]", "n")["img"]))
+      step(v, "live edit", fn ->
+        c = day([@t, @n, @i], %{"note" => "P", "intro" => "I"}, schema: %{"live_edit" => true}) |> open(v)
+        obs(v, "live edit", {edit(c, "doc[note]", "now")["note"], rows_of(c)})
       end)
 
-      step(v, "lapsed", fn ->
-        c = day([t, %{"name" => "note", "type" => "string"}], %{"note" => "old"}) |> open(v)
-        import Ecto.Query
-        Repo.delete_all(from x in Barkpark.Auth.ApiToken, where: x.label == "day")
-        r = try do edit(c, "doc[note]", "typed") rescue e -> Exception.message(e) catch _, e -> inspect(e) end
-        obs(v, "lapsed", {if(is_map(r), do: r, else: String.slice(r, 0, 300)), stored(c)})
-        obs(v, "lapsed says", try do {say(c), render(c.page) =~ ~s(value="typed"), render(c.page) =~ ~r/don.t have access|not saved|Save failed|sign in/i} catch _, e -> String.slice(inspect(e), 0, 200) end)
-      end)
-
-      step(v, "big", fn ->
-        c = day([t, %{"name" => "note", "type" => "text"}], %{"note" => "old"}) |> open(v)
-        big = String.duplicate("0123456789", 600_000)
-        now = edit(c, "doc[note]", big)
-        obs(v, "6 MB pasted", {byte_size(now["note"]), say(c)})
+      step(v, "link end", fn ->
+        l = %{"_type" => "link", "_key" => "l1", "href" => "/a", "rel" => "nofollow"}
+        body = [%{"_type" => "block", "_key" => "k", "style" => "normal", "markDefs" => [l], "children" => [%{"_type" => "span", "_key" => "s", "text" => "see this", "marks" => ["l1", "highlight"]}]}]
+        c = day([@t, %{"name" => "body", "type" => "richText"}], %{"body" => body}) |> open(v)
+        drawn = Barkpark.Content.PortableText.to_html(body)
+        obs(v, "link with a mark of its own, a letter typed", diff(body, edit(c, "doc[body]", String.replace(drawn, "this", "thisx"))["body"]))
+        obs(v, "moved to a list", edit(c, "doc[body]", "<ul><li>" <> (drawn |> String.replace(~r"</?p>", "")) <> "</li></ul>")["body"])
       end)
     end
   end
