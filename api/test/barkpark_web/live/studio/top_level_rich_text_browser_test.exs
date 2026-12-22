@@ -336,11 +336,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
       wrong = Enum.flat_map(edits, &round(browser, type, &1))
       said(browser, "closed\n")
 
-      for {what, lost, page} <- wrong do
-        IO.puts("\n== #{what}\n#{inspect(lost, pretty: true, limit: :infinity)}\n#{page}")
-      end
-
-      assert Enum.map(wrong, &elem(&1, 0)) == []
+      assert wrong == []
     after
       if Port.info(browser), do: Port.close(browser)
     end
@@ -350,15 +346,21 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
   defp round(browser, type, {what, id, name, steps}) do
     looks = for {kind, value} <- steps, do: {kind, value}
 
-    wrong =
-      for {{kind, want}, i} <- Enum.with_index(looks, 1) do
+    for {{kind, want}, i} <- Enum.with_index(looks, 1), reduce: [] do
+      wrong ->
         page = said(browser, "look\n")
         saved = look(kind, type, id, want)
         assert Port.command(browser, "go\n")
-        {"#{what}, look #{i}", differences(want, saved, name), page}
-      end
+        lost = differences(want, saved, name)
+        what = "#{what}, look #{i}"
 
-    Enum.reject(wrong, fn {_, lost, _} -> lost == [] end)
+        if lost == [] do
+          wrong
+        else
+          IO.puts("\n== #{what}\n#{inspect(lost, pretty: true, limit: :infinity)}\n#{page}")
+          wrong ++ [what]
+        end
+    end
   end
 
   defp look(:stored, type, id, want) do

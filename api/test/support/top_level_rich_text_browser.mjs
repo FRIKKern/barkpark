@@ -30,7 +30,8 @@ try {
     await page.locator('[data-phx-main].phx-connected').waitFor();
     const input = page.locator(`input[name="${name}"]`);
     await input.waitFor({ state: 'attached' });
-    const id = await input.getAttribute('id');
+    // A row's id holds quotes (`rows[_key=="r1"]`).
+    const id = (await input.getAttribute('id')).replace(/["\\]/g, '\\$&');
     const text = page.locator(`bp-rich-text-editor[data-bridge-target="${id}"] .bp-rte-body`);
     const drawn = async () => say(`${name} draws ${await text.evaluate((el) => el.innerHTML)}`);
     await text.waitFor();
