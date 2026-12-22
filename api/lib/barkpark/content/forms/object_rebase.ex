@@ -169,7 +169,7 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
         |> untouched_theirs(rich, b, t)
         |> then(&rebase(subs, &1, b, t, {seen, at ++ [i]}))
       else
-        {%{} = image, _subs} -> image
+        {{:whole, image}, _subs} -> image
         _ -> row
       end
     end)
@@ -187,8 +187,8 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
     cond do
       mine == was and now == was -> :mixed
       was == nil and (mine == nil or now == nil) -> :mixed
-      mine == was -> theirs
-      true -> row
+      mine == was -> {:whole, theirs}
+      true -> {:whole, row}
     end
   end
 

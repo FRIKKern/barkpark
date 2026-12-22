@@ -117,6 +117,21 @@ defmodule Barkpark.Content.PictureWholeTest do
     end
   end
 
+  test "a save: a row the store does not have is written as posted, of any kind" do
+    for image <- shapes() do
+      [old, new] = [image.("a", %{}), Map.put(image.("b", @parts), "_key", "k2")]
+      assert save([old, new], [old], [old]) == [old, new]
+      assert save([new], [], []) == [new]
+    end
+
+    list = %{"name" => "pics", "type" => "arrayOf", "of" => %{"type" => "string"}}
+    [row, schema] = [%{"_key" => "k", "title" => "Kept"}, %{fields: [list]}]
+
+    assert ObjectRebase.onto(%{"pics" => [row]}, %{"pics" => []}, %{"pics" => []}, schema) == %{
+             "pics" => [row]
+           }
+  end
+
   # A row with no `_key` goes by its place, and may be another row by now.
   test "a save: a row without a key is written as posted, as before" do
     [_, image] = shapes()
