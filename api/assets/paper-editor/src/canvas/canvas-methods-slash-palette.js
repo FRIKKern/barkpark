@@ -9,6 +9,7 @@ import {
   insertSectionPresetAtSelection,
   insertSlashTypeAtSelection,
 } from "./command-palette.js";
+import { isOff, typingRulesOff } from "./host-switches.js";
 import { insertInlineObject, openObjectBlockInsert } from "./inline-object.js";
 import {
   CANVAS_SLASH_TYPES,
@@ -17,7 +18,7 @@ import {
   serverBuildsInsert,
   slashTriggerAllowsParent,
 } from "./slash-insert.js";
-import { parseVocabulary, quoteTypeFor, slashItemsForVocabulary } from "./vocabulary.js";
+import { allowedBlockTypes, parseVocabulary, quoteTypeFor, slashItemsForVocabulary } from "./vocabulary.js";
 import { TextSelection } from "@tiptap/pm/state";
 
   // ── P4 `/` slash menu (canvas DIRECT-INSERT variant) ───────────────────────
@@ -120,7 +121,7 @@ import { TextSelection } from "@tiptap/pm/state";
   }
 
 export function _maybeBlockShorthand() {
-    if (!this._editable || !this._editor) return false;
+    if (!this._editable || !this._editor || typingRulesOff(this)) return false;
     const { selection } = this._editor.state;
     if (!selection.empty) return false;
     const $from = selection.$from;
@@ -139,6 +140,9 @@ export function _maybeBlockShorthand() {
       return this._replaceTopBlockWithQuote(quoteTypeFor(parseVocabulary(this.getAttribute("data-vocabulary"))));
     }
     if (!divider && !code) return false;
+    // The fence goes before the block comes, so a field without code blocks keeps it as typed.
+    const vocab = code ? this._toolbarVocabulary() : null;
+    if (vocab && !allowedBlockTypes(vocab).has("code")) return false;
     if (code) {
       // Clear the fence text, then reuse the slash-insert seam so the code atom takes the
       // caret exactly as it does from the menu (its own editing surface, not a PM text hole).
@@ -175,7 +179,7 @@ export function _maybeBlockShorthand() {
 
 export function _maybeCalloutShorthand() {
     if (!this._editable) return false; // read mode: no shorthand
-    if (!this._editor) return false;
+    if (!this._editor || typingRulesOff(this)) return false;
 
     const { selection } = this._editor.state;
 
@@ -246,7 +250,7 @@ export function _maybeCalloutShorthand() {
 
 export function _openSlash(query = "") {
     const mode = this.getAttribute("slash-menu");
-    if (mode === "off") return;
+    if (isOff(this, "slash-menu")) return;
     if (!this._slash) {
       this._slash = new SlashMenu({
         items: [],
