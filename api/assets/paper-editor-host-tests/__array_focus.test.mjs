@@ -145,6 +145,34 @@ try {
       hook.destroyed();
     }
 
+    // On to an editor: the block editor's captions are "plaintext-only". A part of
+    // one that is not editable, and a button, are no places to type.
+    for (const [what, html, keeps] of [
+      ["a caption", `<figcaption id="at" tabindex="0" contenteditable="plaintext-only">c</figcaption>`, true],
+      ["a caption, in capitals", `<p id="at" tabindex="0" contenteditable="PLAINTEXT-ONLY">c</p>`, true],
+      ["an editor with no value", `<div id="at" tabindex="0" contenteditable="">c</div>`, true],
+      ["a part of an editor", `<div contenteditable="true"><p id="at" tabindex="0">c</p></div>`, true],
+      ["an island", `<div contenteditable="true"><span id="at" tabindex="0" contenteditable="false">c</span></div>`, false],
+      ["a part of an island", `<div contenteditable="true"><b contenteditable="false"><i id="at" tabindex="0">c</i></b></div>`, false],
+      ["a button in an editor", `<div contenteditable="true"><button id="at" type="button">c</button></div>`, false],
+      ["a button", `<button id="at" type="button">c</button>`, false],
+      ["a link", `<a id="at" href="#x">c</a>`, false],
+    ]) {
+      const { el, hook } = mount(["a", "b", "c"]);
+      const place = document.createElement("section");
+      place.innerHTML = html;
+      document.body.append(place);
+      const at = place.querySelector("#at");
+      click(el.querySelector(".bp-array-btn-remove"));
+      at.focus();
+      assert.equal(document.activeElement, at, `${what} took the focus`);
+      el.querySelector("li").remove();
+      await settle();
+      if (keeps) assert.equal(document.activeElement, at, `${what} keeps the focus`);
+      else assert.equal(document.activeElement.value, "b", `${what}: the next row takes the focus, as before`);
+      hook.destroyed();
+    }
+
     {
       // Nowhere: still on the button, which goes with its row.
       const { el, hook } = mount(["a", "b", "c"]);

@@ -64,6 +64,13 @@ const caret = (page) => page.evaluate(() => {
   return `caret in ${el.tagName} ${at}; now ${Math.round(performance.now())} ms; seen: ${window.testLost.slice(-14).join(' | ')}`;
 });
 
+// What `page` has sent the server with `text` in it, one line for each.
+const sent = pages.map((page) => {
+  const frames = [];
+  page.on('websocket', (ws) => ws.on('framesent', ({ payload }) => frames.push(String(payload))));
+  return frames;
+});
+
 const quoted = (s) => JSON.stringify(s);
 
 // Opens what the control sits in, as a person does: a folded row, a row's dialog
@@ -127,6 +134,14 @@ const act = {
     }, find);
     await page.keyboard.type(text);
     return caret(page);
+  },
+  // Whether the page has shown `text` in an editor, and has posted it.
+  async posted(page, { text }) {
+    const shown = await page.evaluate((words) =>
+      [...document.querySelectorAll('.bp-rte-body')].some((el) => el.innerText.includes(words)), text);
+    const posts = sent[pages.indexOf(page)].filter((frame) => frame.includes(text));
+    const events = posts.map((frame) => (frame.match(/"event":"([^"]+)"/g) || ['?']).join(' '));
+    return `${shown ? 'shown' : 'not shown'} in an editor, ${posts.length ? 'posted' : 'not posted'} (${events.join(', ')}); ${await caret(page)}`;
   },
   // Goes on typing where the caret is.
   async keys(page, { text }) {
