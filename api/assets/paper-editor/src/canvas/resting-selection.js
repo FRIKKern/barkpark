@@ -16,7 +16,8 @@ import { AllSelection, Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 // bold, a heading, a list. Any other change collapses it to the first text position: a
 // page that loads, another person's edit, and whatever does not say that it is the
 // author's. Those must never end up selected, or the next key deletes words the author
-// has not seen. A change the canvas makes to the author's own blocks (an id stamp in
+// has not seen. For the same reason nothing is kept while such an edit is on hold and
+// does not show (canvas-server.js drops the selection when one is put on hold). A change the canvas makes to the author's own blocks (an id stamp in
 // canvas-server.js, an upload that ends in canvas-methods-paste-media.js) keeps the
 // selection by setting it again.
 const key = new PluginKey("restingSelection");
@@ -28,13 +29,14 @@ const authored = (tr) => tr.getMeta("addToHistory") !== false && tr.getMeta("pre
 export const RestingSelection = Extension.create({
   name: "restingSelection",
   addProseMirrorPlugins() {
+    const onHold = () => this.editor.options.pendingInput?.host._pendingServerBlocks != null;
     return [new Plugin({
       key,
       // Did somebody set the AllSelection the state holds, and has only the author changed the text since?
       state: {
         init: () => false,
         apply: (tr, chosen) => tr.selection instanceof AllSelection &&
-          (tr.selectionSet || (chosen && (!tr.docChanged || authored(tr)))),
+          (tr.selectionSet || (chosen && (!tr.docChanged || (authored(tr) && !onHold())))),
       },
       appendTransaction(transactions, _oldState, newState) {
         if (!(newState.selection instanceof AllSelection) || key.getState(newState)) return null;

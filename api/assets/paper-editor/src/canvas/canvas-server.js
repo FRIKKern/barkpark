@@ -2,7 +2,7 @@ import { installInput, reconcileInput } from "./pending-resolution.js";
 import { normalizeCanvasDoc, replaceTopNode } from "./canvas-document.js";
 import { nodeContentEqual, withObjectOverrides } from "./run-convert.js";
 import { deepCloneBlocks } from "./source-realign.js";
-import { TextSelection } from "@tiptap/pm/state";
+import { AllSelection, Selection, TextSelection } from "@tiptap/pm/state";
 
 
 // S4a: ECHO-DRIVEN BASELINE — the server's confirmed-blocks echo lands here.
@@ -89,7 +89,7 @@ function applyServerBlocks(blocks, echoMeta = null) {
     if ((!foreignOwnRequest && exactInflightEcho) || correlatedOwnEcho) {
       this._inflightOps.echoSeen = true;
       if (!exactInflightEcho) {
-        this._queueServerBlocks(next);
+        holdServerBlocks(this, next);
       } else if (echoMode !== "own-stale") {
         this._clearPendingServerBlocks();
       }
@@ -119,7 +119,7 @@ function applyServerBlocks(blocks, echoMeta = null) {
     if (this._liveRemote) {
       this._takeServerBlocks(next);
     } else if (this._isEditingNow()) {
-      this._queueServerBlocks(next);
+      holdServerBlocks(this, next);
     } else {
       this._blocks = deepCloneBlocks(next);
       this._clearPendingServerBlocks();
@@ -147,12 +147,12 @@ function applyServerBlocks(blocks, echoMeta = null) {
   // later own echo carries the server's newest folded state and supersedes it.
   if (this._inflightOps || this._dirtyWhileInflight || this._awaitingOwnEchoes.length > 0) {
     if (this._liveRemote) this._takeServerBlocks(next);
-    else this._queueServerBlocks(next);
+    else holdServerBlocks(this, next);
     return;
   }
 
   if (this._pendingInput.retained || this._pendingInput.held) {
-    this._queueServerBlocks(next);
+    holdServerBlocks(this, next);
     return;
   }
   if (ownEcho) {
@@ -175,7 +175,7 @@ function applyServerBlocks(blocks, echoMeta = null) {
   if (this._liveRemote) {
     this._takeServerBlocks(next);
   } else if (this._isEditingNow()) {
-    this._queueServerBlocks(next);
+    holdServerBlocks(this, next);
   } else {
     this._blocks = next;
     this._clearPendingServerBlocks();
@@ -383,6 +383,20 @@ function _applyExternalContent(blocks) {
 function _takeServerBlocks(remote) {
   this._queueServerBlocks(remote);
   this._flushPendingServerBlocks();
+  if (this._pendingServerBlocks) dropSelectAll(this._editor);
+}
+
+function holdServerBlocks(canvas, remote) {
+  canvas._queueServerBlocks(remote);
+  dropSelectAll(canvas._editor);
+}
+
+// An edit on hold does not show, so with everything selected the author's next key
+// would take the block it is for. As when an edit does show, that falls to a caret.
+function dropSelectAll({ state, view }) {
+  if (!(state.selection instanceof AllSelection)) return;
+  const caret = Selection.findFrom(state.doc.resolve(0), 1, true);
+  if (caret) view.dispatch(state.tr.setSelection(caret).setMeta("addToHistory", false));
 }
 
 // Merge the pending snapshot now. False when it cannot merge here; the

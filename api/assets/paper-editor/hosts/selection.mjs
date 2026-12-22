@@ -137,18 +137,32 @@ inEachBrowser(async (t, browser) => {
     const page = await open(browser);
     await page.keyboard.press("Control+a");
     if (first) await page.keyboard.press(first);
-    await page.evaluate(() => {
-      const { host } = window;
-      host.flushPendingChanges();
+    await page.evaluate((text) => {
       const says = (id, value) => ({ id, type: "paragraph", content: [{ type: "text", value }] });
-      host.liveRemote = true;
-      host.applyServerBlocks([says("p-0", "Before."), ...structuredClone(host.recoverySnapshot().blocks), says("p-2", "After.")]);
-    });
+      window.host.liveRemote = true;
+      window.host.applyServerBlocks([says("p-0", "Before."), says("p-1", text), says("p-2", "After.")]);
+    }, OLD);
     await page.waitForTimeout(60); // the browser's own selectionchange has reached the editor
     await page.keyboard.type("+");
     const now = await words(page);
     assert.equal(now.split("+").length, 2, now);
     assert.deepEqual(now.replace("+", "").split(/\n+/), ["Before.", OLD, "After."]);
+    await page.close();
+  });
+
+  for (const key of ["+", "Backspace"]) await t.test(`select all, bold, and another person's word on hold until that is saved: ${key} deletes nothing`, async () => {
+    const page = await open(browser);
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Control+b");
+    await page.evaluate(() => {
+      window.host.liveRemote = true;
+      window.host.flushPendingChanges();
+      window.host.applyServerBlocks([{ id: "p-1", type: "paragraph", content: [{ type: "text", value: "The new old words." }] }]);
+    });
+    assert.equal(await words(page), OLD, "the edit does not show yet");
+    await page.waitForTimeout(60);
+    await page.keyboard.press(key);
+    assert.equal((await words(page)).replace("+", ""), OLD);
     await page.close();
   });
 

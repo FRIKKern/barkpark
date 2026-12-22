@@ -253,6 +253,108 @@ for (const mode of ["idle", "live, focused", "live, not focused"]) for (const [n
     } finally { canvas.remove(); }
   });
 }
+// The same when the edit does not show yet: the author's bold is not saved, so the canvas may hold the edit back.
+// What the page is after the author's next step is what 18ee0615 gives.
+const press = (view, key, keyCode) => view.dom.dispatchEvent(new window.KeyboardEvent("keydown", { key, code: key, keyCode, bubbles: true, cancelable: true }));
+const STEPS = {
+  "a key": (view) => view.dispatch(view.state.tr.insertText("k")),
+  Backspace: (view) => press(view, "Backspace", 8),
+  Enter: (view) => press(view, "Enter", 13),
+  paste: (view) => {
+    const event = new window.Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { types: ["text/plain"], files: [], getData: (kind) => (kind === "text/plain" ? "PASTED" : "") } });
+    view.dom.dispatchEvent(event);
+  },
+};
+const UNSAVED = {
+  "changes a word": [ONE, said("b-1", "Two Theirs mid"), THREE],
+  "adds a paragraph": [ONE, TWO, THREE, THEIRS],
+  "removes a paragraph": [ONE, THREE],
+};
+const AFTER = {
+  "live, focused | not sent | changes a word | a key": ["kOne first", "Two mid", "Three last"],
+  "live, focused | not sent | changes a word | Backspace": ["One first", "Two mid", "Three last"],
+  "live, focused | not sent | changes a word | Enter": ["paragraph", "One first", "Two mid", "Three last"],
+  "live, focused | not sent | changes a word | paste": ["PASTEDOne first", "Two mid", "Three last"],
+  "live, focused | not sent | adds a paragraph | a key": ["kOne first", "Two mid", "Three last", "Theirs"],
+  "live, focused | not sent | adds a paragraph | Backspace": ["One first", "Two mid", "Three last", "Theirs"],
+  "live, focused | not sent | adds a paragraph | Enter": ["paragraph", "One first", "Two mid", "Three last", "Theirs"],
+  "live, focused | not sent | adds a paragraph | paste": ["PASTEDOne first", "Two mid", "Three last", "Theirs"],
+  "live, focused | not sent | removes a paragraph | a key": ["kOne first", "Two mid", "Three last"],
+  "live, focused | not sent | removes a paragraph | Backspace": ["One first", "Two mid", "Three last"],
+  "live, focused | not sent | removes a paragraph | Enter": ["paragraph", "One first", "Two mid", "Three last"],
+  "live, focused | not sent | removes a paragraph | paste": ["PASTEDOne first", "Two mid", "Three last"],
+  "live, focused | sent, not answered | changes a word | a key": ["kOne first", "Two mid", "Three last"],
+  "live, focused | sent, not answered | changes a word | Backspace": ["One first", "Two mid", "Three last"],
+  "live, focused | sent, not answered | changes a word | Enter": ["paragraph", "One first", "Two mid", "Three last"],
+  "live, focused | sent, not answered | changes a word | paste": ["PASTEDOne first", "Two mid", "Three last"],
+  "live, focused | sent, not answered | adds a paragraph | a key": ["kOne first", "Two mid", "Three last"],
+  "live, focused | sent, not answered | adds a paragraph | Backspace": ["One first", "Two mid", "Three last"],
+  "live, focused | sent, not answered | adds a paragraph | Enter": ["paragraph", "One first", "Two mid", "Three last"],
+  "live, focused | sent, not answered | adds a paragraph | paste": ["PASTEDOne first", "Two mid", "Three last"],
+  "live, focused | sent, not answered | removes a paragraph | a key": ["kOne first", "Two mid", "Three last"],
+  "live, focused | sent, not answered | removes a paragraph | Backspace": ["One first", "Two mid", "Three last"],
+  "live, focused | sent, not answered | removes a paragraph | Enter": ["paragraph", "One first", "Two mid", "Three last"],
+  "live, focused | sent, not answered | removes a paragraph | paste": ["PASTEDOne first", "Two mid", "Three last"],
+  "live, not focused | not sent | changes a word | a key": ["kOne first", "Two mid", "Three last"],
+  "live, not focused | not sent | changes a word | Backspace": ["One first", "Two mid", "Three last"],
+  "live, not focused | not sent | changes a word | Enter": ["paragraph", "One first", "Two mid", "Three last"],
+  "live, not focused | not sent | changes a word | paste": ["PASTEDOne first", "Two mid", "Three last"],
+  "live, not focused | not sent | adds a paragraph | a key": ["kOne first", "Two mid", "Three last", "Theirs"],
+  "live, not focused | not sent | adds a paragraph | Backspace": ["One first", "Two mid", "Three last", "Theirs"],
+  "live, not focused | not sent | adds a paragraph | Enter": ["paragraph", "One first", "Two mid", "Three last", "Theirs"],
+  "live, not focused | not sent | adds a paragraph | paste": ["PASTEDOne first", "Two mid", "Three last", "Theirs"],
+  "live, not focused | not sent | removes a paragraph | a key": ["kOne first", "Two mid", "Three last"],
+  "live, not focused | not sent | removes a paragraph | Backspace": ["One first", "Two mid", "Three last"],
+  "live, not focused | not sent | removes a paragraph | Enter": ["paragraph", "One first", "Two mid", "Three last"],
+  "live, not focused | not sent | removes a paragraph | paste": ["PASTEDOne first", "Two mid", "Three last"],
+  "live, not focused | sent, not answered | changes a word | a key": ["kOne first", "Two mid", "Three last"],
+  "live, not focused | sent, not answered | changes a word | Backspace": ["One first", "Two mid", "Three last"],
+  "live, not focused | sent, not answered | changes a word | Enter": ["paragraph", "One first", "Two mid", "Three last"],
+  "live, not focused | sent, not answered | changes a word | paste": ["PASTEDOne first", "Two mid", "Three last"],
+  "live, not focused | sent, not answered | adds a paragraph | a key": ["kOne first", "Two mid", "Three last"],
+  "live, not focused | sent, not answered | adds a paragraph | Backspace": ["One first", "Two mid", "Three last"],
+  "live, not focused | sent, not answered | adds a paragraph | Enter": ["paragraph", "One first", "Two mid", "Three last"],
+  "live, not focused | sent, not answered | adds a paragraph | paste": ["PASTEDOne first", "Two mid", "Three last"],
+  "live, not focused | sent, not answered | removes a paragraph | a key": ["kOne first", "Two mid", "Three last"],
+  "live, not focused | sent, not answered | removes a paragraph | Backspace": ["One first", "Two mid", "Three last"],
+  "live, not focused | sent, not answered | removes a paragraph | Enter": ["paragraph", "One first", "Two mid", "Three last"],
+  "live, not focused | sent, not answered | removes a paragraph | paste": ["PASTEDOne first", "Two mid", "Three last"],
+};
+for (const mode of ["live, focused", "live, not focused"]) for (const sent of [false, true]) for (const [edit, theirs] of Object.entries(UNSAVED)) for (const [step, take] of Object.entries(STEPS)) {
+  const when = sent ? "sent, not answered" : "not sent";
+  await check(`select all, bold (${when}), another person ${edit}, then ${step} (${mode}): as before`, async () => {
+    const { canvas } = await mountHydrated();
+    try {
+      canvas.blocks = structuredClone([ONE, TWO, THREE]);
+      canvas.liveRemote = true;
+      const { view } = canvas._editor;
+      if (mode === "live, focused") { view.focus(); await wait(30); }
+      canvas._editor.commands.selectAll();
+      canvas._editor.commands.toggleBold();
+      if (sent) canvas.flushPendingChanges();
+      canvas.applyServerBlocks(structuredClone(theirs));
+      assert.equal(canvas._editor.state.selection.empty, true, "a caret");
+      take(view);
+      assert.deepEqual(page(canvas), AFTER[`${mode} | ${when} | ${edit} | ${step}`]);
+    } finally { canvas.remove(); }
+  });
+}
+await check("another person's edit is on hold, then select all and bold: a caret", async () => {
+  const { canvas } = await mountHydrated();
+  try {
+    canvas.blocks = structuredClone([ONE, TWO]);
+    canvas.liveRemote = true;
+    canvas._editor.commands.setTextSelection(3);
+    canvas._editor.commands.insertContent("x");
+    canvas.flushPendingChanges();
+    canvas.applyServerBlocks(structuredClone([ONE, said("b-1", "Two Theirs mid")]));
+    assert.equal(text(canvas).join().includes("Theirs"), false, "it does not show");
+    canvas._editor.commands.selectAll();
+    canvas._editor.commands.toggleBold();
+    assert.equal(canvas._editor.state.selection.empty, true);
+  } finally { canvas.remove(); }
+});
 for (const [name, before] of [
   ["select all", (canvas) => canvas._editor.commands.selectAll()],
   ["focus", (canvas) => canvas._editor.view.focus()],
