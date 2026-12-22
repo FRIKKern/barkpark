@@ -1,4 +1,4 @@
-# `<bp-paper-editor>` and `<bp-paper-canvas>` — Embed Contract (v1.26.0)
+# `<bp-paper-editor>` and `<bp-paper-canvas>` — Embed Contract (v1.27.0)
 
 The normative spec of the editor's host seam. `<bp-paper-editor>` and
 `<bp-paper-canvas>` are framework-neutral custom elements: any host (the LiveView
@@ -6,7 +6,7 @@ hook, a React `useEffect`, plain JS) drives them through exactly the surfaces
 below. This documents what `src/index.js` and `src/canvas/index.js` implement;
 `src/contract.js` pins the version.
 
-`BpPaperEditor.CONTRACT_VERSION === "1.26.0"` (also exported as `CONTRACT_VERSION`).
+`BpPaperEditor.CONTRACT_VERSION === "1.27.0"` (also exported as `CONTRACT_VERSION`).
 Build identity, the Surface index of every name below, a dated census of what each
 host uses, and the reach-ins hosts still make are at the end.
 
@@ -18,6 +18,7 @@ unchanged from 1.0.0. 1.2.0 adds the canvas's toolbar commands, `state()` and
 1.24.0 adds `data-paper-packs`. By default the canvas offers only inserts that the public PortableDoc validator accepts.
 1.25.0 adds seed-bound recovery and scoped conflict resolution on the canvas.
 1.26.0 adds host slash menus and block move and table commands.
+1.27.0 adds the attributes a host turns the canvas's typing helpers, block handle and shortcuts off with: `typing-rules`, `block-handle`, `palette-key`, `markdown-key`, `duplicate-key`, `move-key`, and `helpers` for them all. In a field without tables or lists, a pasted table or nested list keeps every word.
 
 ## The element
 
@@ -169,9 +170,13 @@ instance. Barkdown and Studio mount it.
 | `format-bubble` attribute | `"off"` hides the floating format bubble, for a host that draws its own toolbar (Toolbar commands). Observed: setting or clearing it after mount drops or brings back the bubble. With it off, Mod+K and the link card's Edit fire `bp-canvas-link-request` instead |
 | `block-cards` attribute | present: an image block is a card, as Sanity's block object: its file name and a … menu (Edit opens its alt, URL and width; Remove takes the block out, one undo step) over the picture. Absent: the picture alone. CSS only, so setting it after mount works at once (1.11.0). A declared object block (a field vocabulary's `of`, e.g. a callout) is a card too: a 33 px tile with its icon, its preview title, and a … with Edit (its own dialog) and Remove (1.12.0)  From 1.14.0 the link card is Sanity's annotation pill there: it follows the caret (not the pointer), shows above the link, names the annotation by its schema title (`blocks.annotations[].title`; else "Link", or "Internal Link" for a document link), and offers Edit and Remove, plus Open for a document link only |
 | `mention-trigger` attribute | the literal `"off"` (any other value, or none, keeps `@`): `@` stays plain text and only `[[` opens the `wikilinkSource` menu. Absent: `@` opens it too, at the block start or after a space or `(`/`[`, and the query runs to the caret across spaces (multi-word titles). Per element, and read on every keystroke, so setting it after mount works at once (1.16.0) |
+| `typing-rules` attribute | `"off"`: what is stored is what was typed. Any other value, or none, keeps the canvas's typing rules: replaced characters (`--`, `...`, `->`, `(c)`, `1/2`, quotes), Markdown shorthands (`# `, `- `, `1. `, `[ ] `, `> `, `---`, a code fence, `> [!note] `, `**bold**`, `*italic*`, `` `code` ``, `==mark==`, `~~strike~~`), a link made of a typed address or `[[Title]]`, a link that takes in the letter typed straight after it, and the `:` emoji menu. Pasted plain text then goes in as it is too (an empty line starts a new paragraph, a single line break stays one): it is not read as Markdown, and no address or `[[Title]]` in it becomes a link. Pasted HTML, the format bubble, the shortcuts and the commands are unchanged. Read on every keystroke, so setting it after mount works at once (1.27.0) |
+| `block-handle` attribute | `"off"` takes away the plus button and the grip beside a block, with the grip's menu and drop line, for mouse, touch and keyboard; no element is left. Observed: setting or clearing it after mount works at once in an editable canvas (1.27.0) |
+| `palette-key`, `markdown-key`, `duplicate-key`, `move-key` attributes | each `"off"` gives one shortcut to the host: Mod+P (command menu), Mod+Shift+M (Markdown view, to open and to close), Mod+D (duplicate the block), Mod+Shift+Up and Down (move the block). Mod is Ctrl or Cmd. The canvas and its editor then do nothing with the key and do not prevent its default, and the keydown bubbles out. Only the key goes: `toggleSourceMode()`, the `moveBlock` command and the block menu still work. Read on every key press, so a change after mount works at once (1.27.0) |
+| `helpers` attribute | `"off"`, for a host that wants only the text: the same as `"off"` on each of the six attributes above, `format-bubble` and `slash-menu`, where the host sets none itself (`helpers="off" typing-rules="on"` keeps the typing rules). It does nothing of its own. Observed: setting or clearing it after mount works at once. The menus of a source the host sets (`wikilinkSource`, `tagSource`) are not part of it (1.27.0) |
 | `data-strings` attribute | on the canvas or an ancestor (`<bp-paper-editor>` reads it too): a JSON map from the canvas's English words to the host's (`{"Link to page": "Link to note", "No matching pages": "No matching notes"}`); a word it leaves out stays English, and a map that is not JSON is ignored. Read when the canvas connects; one map serves the page. The picker's words are `Link to page` (its label, also the `#` menu's), `Searching…` and `No matching pages`, and its footer's `insert link`, `navigate` and `dismiss` |
 | `data-field-caps` attribute | the type's Expectation as JSON, `{fieldName: max | null}`: a bound field block (one carrying `fieldName`) shows its n/max badge (the blocks bound to that name / the max; `n` alone when null) and an unbind × that emits one `patch-block {fieldName: null}`, as LiveView Beta's Properties row. Absent: field blocks unchanged (1.13.0) |
-| `data-vocabulary` attribute | a field's block declaration (its `blocks`) as JSON: the slash menu and toolbar offer only what it declares, and an edit that brings in anything else (a node, heading level, list kind or mark) is a no-op. Read on every edit. Absent: nothing refused |
+| `data-vocabulary` attribute | a field's block declaration (its `blocks`) as JSON: the slash menu and toolbar offer only what it declares, and an edit that brings in anything else (a node, heading level, list kind or mark) is a no-op. A paste keeps its words: what the field does not hold becomes paragraphs, and in Markdown pasted as plain text its characters stay as written (1.27.0). Read on every edit. Absent: nothing refused |
 | `data-constraints` attribute | a paper's constraint declarations as JSON (`[{ kind, role, presence, count, position, locked }]`): a remove or move that takes a kind below its count or out of its place is a no-op. Read on every edit |
 | `data-locked-tail` attribute | `"true"`: the block after this run is locked, so an edit that grows the run at its end is a no-op. Read on every edit |
 | `data-dataset`, `data-token`, `data-scope-prefix`, `data-picker-browse` attributes | the scope the canvas hands the picker elements it mounts (Host-supplied pieces): the dataset they search, the token the media picker uploads with, the API prefix they fetch under, and `"false"` to keep the value without a browser |
@@ -1059,7 +1064,7 @@ Both element classes carry three statics:
 
 | Static | Value |
 |---|---|
-| `CONTRACT_VERSION` | this document's version, `"1.26.0"`. `<bp-paper-editor>` had it before 1.21.0 |
+| `CONTRACT_VERSION` | this document's version, `"1.27.0"`. `<bp-paper-editor>` had it before 1.21.0 |
 | `EDITOR_VERSION` | since 1.21.0: the npm package version, `package.json`'s `version` (today `"0.1.0-alpha.2"`). It is not bumped per contract release |
 | `BUILD_SHA` | since 1.21.0: 12 hex of the sha-256 over esbuild's version and every input file of the bundle. The same source builds the same bytes and sha; a change to a test leaves it alone. Build options are not hashed: `npm run build` and `npm run build:dev` give the same sha and different bytes. `null` where `src/contract.js` runs unbuilt (plain Node, `dist/contract.js`) |
 
@@ -1158,7 +1163,7 @@ element classes).
 | attribute | picker | `chrome`, `data-strings`, `data-token`, `dataset`, `ref-type`, `scope-prefix`, `value` |
 | member | mermaid | `runMermaid` |
 | member | editor | `applyTableProjection`, `block`, `flushPendingChanges`, `focusSelection`, `hasPendingChanges`, `resolveConflictWithServerBlock`, `tableMutationResult`, `tagSource`, `trackTableMutation`, `waitForTableSettlement`, `wikilinkSource` |
-| attribute | canvas | `block-cards`, `data-constraints`, `data-dataset`, `data-field-caps`, `data-locked-tail`, `data-media-strings`, `data-picker-browse`, `data-reference-strings`, `data-scope-prefix`, `data-token`, `data-vocabulary`, `editable`, `format-bubble`, `mention-trigger`, `slash-menu` |
+| attribute | canvas | `block-cards`, `block-handle`, `data-constraints`, `data-dataset`, `data-field-caps`, `data-locked-tail`, `data-media-strings`, `data-picker-browse`, `data-reference-strings`, `data-scope-prefix`, `data-token`, `data-vocabulary`, `duplicate-key`, `editable`, `format-bubble`, `helpers`, `markdown-key`, `mention-trigger`, `move-key`, `palette-key`, `slash-menu`, `typing-rules` |
 | attribute | editor | `data-block`, `data-editor-mode`, `editable` |
 | ancestor attribute | canvas | `data-bp-theme`, `data-expected-fields`, `data-field-name`, `data-paper-container-kind`, `data-paper-doc-key`, `data-paper-masters`, `data-paper-packs`, `data-paper-palette`, `data-server-insert`, `data-strings`, `data-theme` |
 | DOM attribute | canvas | `alias`, `data-bp-fleet-body`, `data-bp-fleet-id`, `data-bp-id`, `data-bp-role`, `data-comment-id`, `data-media-picker`, `data-missing`, `data-mount-failed`, `data-wikilink`, `docid`, `target` |
