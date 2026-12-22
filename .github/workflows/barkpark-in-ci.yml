@@ -60,7 +60,8 @@ jobs:
             shift 3
             status="$(curl -sS -o answer.json -w '%{http_code}' -H "authorization: Bearer $key" \
               -H 'content-type: application/json' ${1:+--data-binary "$1"} "$API/data/$path")"
-            answer="$(cat answer.json)"
+            # A document is read as {"result": {...}}; keep the document itself.
+            answer="$(jq -c 'if .result._id? then .result else . end' answer.json)"
             if [ "$status" != "$want" ]; then echo "::error::$path answered $status, not $want: $answer"; exit 1; fi
             echo "$status $path"
           }

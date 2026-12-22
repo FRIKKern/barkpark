@@ -2,6 +2,7 @@
 # first boot, then one workspace, two page types and two keys.
 alias Barkpark.{Auth, Content, Release, Tenancy}
 
+Logger.configure(level: :warning)
 Release.migrate()
 Release.seed()
 

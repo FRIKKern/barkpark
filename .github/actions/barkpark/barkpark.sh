@@ -18,6 +18,7 @@ find_commit() {
   [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "$(uname -sm)" = "Linux x86_64" ] ||
     die "This action only runs on GitHub's own Linux x86_64 runners (runs-on: ubuntu-latest)."
   out started "$(date +%s)"
+  out image "${ImageOS:-unknown}"
 
   local sha="$COMMIT" found tools
   if [ -z "$sha" ]; then

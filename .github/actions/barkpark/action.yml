@@ -48,7 +48,7 @@ runs:
     - uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/barkpark-src
-        key: barkpark-in-ci-1-${{ runner.os }}-${{ runner.arch }}-${{ steps.find.outputs.sha }}
+        key: barkpark-in-ci-1-${{ steps.find.outputs.image }}-${{ steps.find.outputs.sha }}
     - uses: erlef/setup-beam@v1
       with:
         otp-version: ${{ steps.find.outputs.otp }}
