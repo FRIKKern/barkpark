@@ -19,6 +19,7 @@
 # A new pull_request workflow must have the rule or be named in QUICK below.
 #
 # USAGE   draft-round-check.sh [--dir DIR]   check DIR (default .github/workflows)
+#         draft-round-check.sh --without FILE  print FILE as the full round sees it, for the gate shape tests
 #         draft-round-check.sh --selftest    break copies of the real workflows, one way at a time
 # EXIT    0 the rule holds · 1 it does not · 2 could not measure
 set -euo pipefail
@@ -148,6 +149,12 @@ print(f"draft-round-check: OK, {held} workflows wait for the full round and {len
 PY
 }
 
+without() { # FILE
+  sed -e '/^      # A draft gets the quick checks only/,/^          exit 1$/d' \
+      -e '/^    if: github\.event\.pull_request\.draft != true$/d' \
+      -e 's/github\.event\.pull_request\.draft != true && //' "$1"
+}
+
 selftest() {
   . "$ROOT/scripts/lib/harness.sh"
   harness_tmpdir draft-round || exit 2
@@ -212,6 +219,12 @@ PY
   fresh; printf '# github.event.pull_request.draft != true\n' >> "$TMP/w/security.yml"
   expect 1 "security.yml: listed as quick" "a quick workflow that starts to read the draft state"
 
+  section "--without leaves no trace of the rule"
+  for f in architecture barkdown-parity cloud console-harness elixir; do
+    out="$(without "$real/$f.yml")"
+    if [[ "$out" != *"pull_request.draft"* && "$out" == *"Decide (fail-closed"* ]]; then ok "$f"; else bad "$f still has the rule, or lost its Decide step"; fi
+  done
+
   section "nothing to measure is not a pass"
   rm -rf "$TMP/w"; mkdir "$TMP/w"; expect 2 "cannot measure" "an empty folder"
 
@@ -221,6 +234,7 @@ PY
 case "${1:-}" in
   --selftest) selftest ;;
   --dir) scan "${2:?--dir needs a folder}" ;;
+  --without) without "${2:?--without needs a file}" ;;
   "") scan "$ROOT/.github/workflows" ;;
-  *) echo "usage: draft-round-check.sh [--dir DIR | --selftest]" >&2; exit 2 ;;
+  *) echo "usage: draft-round-check.sh [--dir DIR | --without FILE | --selftest]" >&2; exit 2 ;;
 esac

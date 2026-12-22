@@ -1832,7 +1832,8 @@ echo
 # These are the ones a reviewer's eye slides over and a required-check spec
 # cannot recover from. Asserted mechanically, against the real file.
 echo "case 8: elixir.yml structural invariants"
-WF="$REAL_ROOT/.github/workflows/elixir.yml"
+WF="$TMPROOT/elixir.yml"  # the full round; draft-round-check.sh judges the draft rule
+bash "$REAL_ROOT/scripts/draft-round-check.sh" --without "$REAL_ROOT/.github/workflows/elixir.yml" >"$WF" || exit 1
 if [ ! -f "$WF" ]; then
   bad "elixir.yml not found at $WF"
 else
