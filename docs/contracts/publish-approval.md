@@ -51,7 +51,8 @@ At a terminal, `bp doc publish <type> <id>` fetches the review, prints every dif
 
 ```bash
 bp doc publish event havlys --review -o json > review.json
-bp doc publish event havlys --confirm-review review.json   # or - for stdin
+# read review.json, then:
+bp doc publish event havlys --confirm-review review.json --yes   # or - for stdin; --yes: a production server
 ```
 
 `bp doc schedule` takes the same two flags. The MCP tools `bp_doc_publish` and `bp_doc_schedule` take `review` and `confirm_review`. Without a review, a script gets 428. Neither `--yes` nor an idempotency key confirms a publication, and bp never renews a stale review.
