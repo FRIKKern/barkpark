@@ -3,8 +3,9 @@
 // with a value nobody knows, which does what it always did.
 // Run: node src/canvas/__host_switches_mounted.test.mjs
 import assert from "node:assert/strict";
+import Typography from "@tiptap/extension-typography";
 import { Plugin } from "@tiptap/pm/state";
-import { mount, paragraph, paste, press, run, select, type, window } from "./__mounted_canvas.mjs";
+import { mount, paragraph, paste, press, run, select, tick, type, window } from "./__mounted_canvas.mjs";
 
 const cases = [];
 const test = (name, check) => cases.push([name, check]);
@@ -256,6 +257,60 @@ test("helpers can change after mount", async () => {
   const keys = await mount({ helpers: "off" }, PAIR);
   keys.removeAttribute("helpers");
   pressAll(keys, []);
+});
+
+// ── more than one canvas, and one that moves ─────────────────────────────────
+test("two canvases on one page keep their own switches", async () => {
+  const quiet = await mount({ "typing-rules": "off", "block-handle": "off", "move-key": "off" }, PAIR);
+  const loud = await mount({ "palette-key": "off" }, PAIR);
+  assert.deepEqual([quiet, loud].map((canvas) => canvas.querySelectorAll(".bp-block-handle").length), [0, 1]);
+  for (let round = 0; round < 2; round += 1) {
+    pressAll(quiet, ["move-key"]);
+    pressAll(loud, ["palette-key"]);
+  }
+  for (const canvas of [quiet, loud]) canvas._editor.commands.clearContent();
+  assert.deepEqual([typedText(quiet), typedText(loud)], [PLAIN, SMART]);
+  for (const canvas of [quiet, loud]) canvas._editor.commands.clearContent();
+  assert.deepEqual([typedAddress(quiet), typedAddress(loud)], ["", "example.com"]);
+  quiet.setAttribute("typing-rules", "on");
+  loud.setAttribute("typing-rules", "off");
+  for (const canvas of [quiet, loud]) canvas._editor.commands.clearContent();
+  assert.deepEqual([typedText(quiet), typedText(loud)], [SMART, PLAIN]);
+  loud.remove();
+  await tick(20);
+  quiet._editor.commands.clearContent();
+  assert.equal(typedText(quiet), SMART, "one leaving the page does not touch the other");
+});
+
+test("a canvas taken out of the page and put back keeps its switches", async () => {
+  const canvas = await mount({ "typing-rules": "off", "block-handle": "off", "duplicate-key": "off" }, PAIR);
+  const box = document.createElement("div");
+  document.body.append(box);
+  const { _editor: editor } = canvas;
+  box.append(canvas);
+  await tick(20);
+  assert.equal(canvas._editor, editor, "moved in one go, it is the same editor");
+  pressAll(canvas, ["duplicate-key"]);
+  canvas.remove();
+  await tick(20);
+  assert.equal(canvas._editor, null, "taken out, the editor is gone");
+  assert.equal(gutter(), 0);
+  canvas.removeAttribute("block-handle");
+  canvas.setAttribute("palette-key", "off");
+  assert.equal(gutter(), 0, "a switch cleared meanwhile waits for the page");
+  box.append(canvas);
+  await tick(30);
+  assert.equal(gutter(), 2, "one gutter and one drop line");
+  pressAll(canvas, ["duplicate-key", "palette-key"]);
+  canvas._editor.commands.clearContent();
+  assert.equal(typedText(canvas), PLAIN);
+  canvas.remove();
+  box.remove();
+});
+
+test("a canvas leaves nothing of itself on the shared Tiptap extension", async () => {
+  await mount();
+  assert.equal(Typography.child, null);
 });
 
 await run(cases);

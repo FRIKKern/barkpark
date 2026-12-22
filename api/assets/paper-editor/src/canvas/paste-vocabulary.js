@@ -107,6 +107,20 @@ function partInline(part) {
   return part == null ? [] : [{ type: "text", value: String(part) }];
 }
 
+// The items of a list the field holds, each fitted, and the items of the lists nested in it.
+function fitItems(items, allowed) {
+  return items.map((it) => {
+    if (Array.isArray(it)) return fitInline(it, allowed);
+    if (!it || typeof it !== "object") return it;
+    const out = { ...it };
+    if (Array.isArray(it.content)) out.content = fitInline(it.content, allowed);
+    if (Array.isArray(it.children)) {
+      out.children = it.children.map((child) => (Array.isArray(child?.items) ? { ...child, items: fitItems(child.items, allowed) } : child));
+    }
+    return out;
+  });
+}
+
 // Every item's inline content, each followed by the items of the lists nested in it.
 function itemInlines(items) {
   if (!Array.isArray(items)) return [];
@@ -147,7 +161,7 @@ export function fitBlocksToVocabulary(blocks, vocab) {
       const items = Array.isArray(block.items) ? block.items : [];
       if (vocab.lists.length) {
         const kind = vocab.lists.includes(want) ? want : vocab.lists.includes("bullet") ? "bullet" : "number";
-        out.push({ ...block, ordered: kind === "number", items: items.map((it) => (Array.isArray(it) ? fitInline(it, allowed) : it)) });
+        out.push({ ...block, ordered: kind === "number", items: fitItems(items, allowed) });
       } else {
         itemInlines(items).forEach((inline, i) => {
           const fitted = fitInline(inline, allowed);

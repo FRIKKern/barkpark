@@ -7,8 +7,9 @@
 // answer turns every rule off for a host that asks (`typing-rules`, host-switches.js), at once and
 // for as long as it asks.
 import { typingRulesOff } from "./host-switches.js";
-import { parseVocabulary, transactionVetoesVocabulary } from "./vocabulary.js";
-import { getExtensionField } from "@tiptap/core";
+import { markAllowed, parseVocabulary, transactionVetoesVocabulary } from "./vocabulary.js";
+import { Extension, getExtensionField } from "@tiptap/core";
+import { Plugin } from "@tiptap/pm/state";
 
 export function withTypingRules(host, extensions) {
   const wrap = (extension) => {
@@ -20,11 +21,33 @@ export function withTypingRules(host, extensions) {
       addInputRules() { return own("addInputRules", this).map((rule) => ask(host, rule)); },
       ...(links && { addProseMirrorPlugins() { return askLinks(host, this.type, own("addProseMirrorPlugins", this)); } }),
     });
-    // As Tiptap's configure(): the same extension, not a child that runs its fields twice.
+    // As Tiptap's configure(): the same extension, not a child that runs its fields twice, and no
+    // way back to this canvas from an extension every canvas shares.
     wrapped.parent = extension.parent;
+    extension.child = null;
     return wrapped;
   };
-  return extensions.map(wrap);
+  return [...extensions.map(wrap), marksToType(host)];
+}
+
+// Mod+B with nothing selected marks what is typed next. A mark the field refuses would have the veto
+// drop those letters, so it never waits there: such a press changes nothing. After an edit the marks of
+// the text around the caret may still wait, as in bold text the document came with.
+function marksToType(host) {
+  return Extension.create({
+    name: "bpMarksToType",
+    addProseMirrorPlugins: () => [new Plugin({
+      appendTransaction(changes, before, { storedMarks, selection, tr }) {
+        const vocab = storedMarks?.length ? parseVocabulary(host.getAttribute("data-vocabulary")) : null;
+        if (!vocab) return null;
+        const around = selection.$from.marks();
+        const kept = storedMarks.filter((mark) => markAllowed(mark.type.name, vocab) || mark.isInSet(around));
+        if (kept.length === storedMarks.length) return null;
+        const pressed = !changes.some((change) => change.docChanged) && before.selection.eq(selection);
+        return tr.setStoredMarks(pressed ? before.storedMarks : kept);
+      },
+    })],
+  });
 }
 
 function ask(host, rule) {

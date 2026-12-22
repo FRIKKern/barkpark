@@ -280,26 +280,26 @@ export interface BpPaperCanvasAttributes {
   /** Only `"false"` mounts read-only. Observed. */
   editable?: string;
   /** `"off"` hides the format bubble. Observed. */
-  "format-bubble"?: "off";
-  "slash-menu"?: "host" | "off";
+  "format-bubble"?: "on" | "off";
+  "slash-menu"?: "on" | "host" | "off";
   /** Present: images and declared object blocks are cards. */
   "block-cards"?: "";
   /** `"off"`: only `[[` opens the document menu. */
   "mention-trigger"?: "off";
   /** 1.27.0: `"off"` stores what was typed: no character replacement, Markdown shorthand, checklist, code or link comes of it. */
-  "typing-rules"?: "off";
+  "typing-rules"?: "on" | "off";
   /** 1.27.0: `"off"` takes the plus button, the grip and their menu away. Observed. */
-  "block-handle"?: "off";
+  "block-handle"?: "on" | "off";
   /** 1.27.0: `"off"` leaves Mod+P (the command menu) to the host. */
-  "palette-key"?: "off";
+  "palette-key"?: "on" | "off";
   /** 1.27.0: `"off"` leaves Mod+Shift+M (the Markdown view) to the host. */
-  "markdown-key"?: "off";
+  "markdown-key"?: "on" | "off";
   /** 1.27.0: `"off"` leaves Mod+D (duplicate the block) to the host. */
-  "duplicate-key"?: "off";
+  "duplicate-key"?: "on" | "off";
   /** 1.27.0: `"off"` leaves Mod+Shift+Up and Down (move the block) to the host. */
-  "move-key"?: "off";
-  /** 1.27.0: `"off"` is each switch from `typing-rules` to here, `format-bubble` and `slash-menu`, where the host sets none itself. Observed. */
-  helpers?: "off";
+  "move-key"?: "on" | "off";
+  /** 1.27.0: `"off"` is each switch from `typing-rules` to here, `format-bubble` and `slash-menu`, where the host sets none itself (`"on"` keeps one). Observed. */
+  helpers?: "on" | "off";
   /** The type's Expectation, `{fieldName: max | null}`, as JSON. */
   "data-field-caps"?: string;
   /** A field's block declaration (`blocks`) as JSON: edits outside it are refused. */
