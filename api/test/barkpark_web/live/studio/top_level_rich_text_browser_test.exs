@@ -14,8 +14,8 @@ end
 
 defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
   @moduledoc """
-  task-80969198796a51dd, in Chrome: a word typed in a top-level rich text, or
-  a paragraph deleted, changes that and nothing else in the stored value:
+  task-80969198796a51dd, in Chrome: a word typed in a rich text (at the top, in an object, in a
+  row), or a paragraph deleted, changes that and nothing else in the stored value:
   custom blocks, inline objects, annotations, marks and links with every
   field and key they had. So too when the editor is drawn again between two
   edits: another tab of the form, another editor's save, a refused save.
@@ -208,13 +208,29 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
 
   @blurb ~s(<p>One</p><p>say <a href="https://x.example/">two</a> <strong>three</strong></p>)
 
+  # Each kind of place a rich text has: the name of its input, and its path.
+  @places [
+    {"doc[text]", ["text"]},
+    {"doc[body]", ["body"]},
+    {"doc[meta].rt", ["meta", "rt"]},
+    {"doc[meta].rows[0].rt", ["meta", "rows", 0, "rt"]},
+    {"doc[items][1].rt", ["items", 1, "rt"]}
+  ]
+
   @tag :studio_browser
-  @tag timeout: 300_000
-  test "one edit in a top-level rich text changes that and nothing else" do
+  @tag timeout: 600_000
+  test "one edit in a rich text changes that and nothing else" do
     type = "top_rt_#{System.unique_integer([:positive])}"
 
     text = fn name ->
       %{"name" => name, "title" => name, "type" => "richText", "group" => "main"}
+    end
+
+    rt = %{"name" => "rt", "title" => "rt", "type" => "richText"}
+    row = %{"type" => "composite", "name" => "row", "title" => "Row", "fields" => [rt]}
+
+    object = fn name, fields ->
+      %{"name" => name, "type" => "composite", "fields" => fields, "group" => "main"}
     end
 
     {:ok, _} =
@@ -233,6 +249,8 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
             text.("text"),
             # A legacy field: its value, not its schema, says it holds blocks.
             text.("body"),
+            object.("meta", [rt, %{"name" => "rows", "type" => "arrayOf", "of" => row}]),
+            %{"name" => "items", "type" => "arrayOf", "of" => row, "group" => "main"},
             %{
               "name" => "blurb",
               "title" => "Blurb",
@@ -246,17 +264,25 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
         @dataset
       )
 
-    before = %{"text" => value(), "body" => value(), "blurb" => %{"nob" => @blurb}}
+    above = [block("s1", [span("a", "The row above")])]
+
+    before = %{
+      "text" => value(),
+      "body" => value(),
+      "blurb" => %{"nob" => @blurb},
+      "meta" => %{"rt" => value(), "rows" => [%{"_key" => "r1", "rt" => value()}]},
+      "items" => [%{"_key" => "i1", "rt" => above}, %{"_key" => "i2", "rt" => value()}]
+    }
 
     edits =
-      for {{what, steps}, i} <- Enum.with_index(rounds()), field <- ["text", "body"] do
+      for {{what, steps}, i} <- Enum.with_index(rounds()), {name, path} <- @places do
         steps =
           Enum.map(steps, fn
-            {kind, value} -> {kind, %{before | field => value}}
+            {kind, value} -> {kind, put_in(before, keys(path), value)}
             step -> step
           end)
 
-        {what <> ", in " <> field, "#{type}-#{i}-#{field}", "doc[#{field}]", steps}
+        {"#{what}, in #{name}", "#{type}-#{i}-#{:erlang.phash2(name)}", name, steps}
       end
 
     # A language is stored as the HTML the browser posts, and Chrome writes the
@@ -282,6 +308,10 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
     prior = Barkpark.PluginEnv.capture()
     Barkpark.PluginEnv.put!([BarkparkWeb.Studio.TopLevelRichTextBrowser.Halt])
     on_exit(fn -> Barkpark.PluginEnv.restore(prior) end)
+
+    # Who ended the test's database connection is only said at this level.
+    Logger.put_module_level(DBConnection.Connection, :info)
+    on_exit(fn -> Logger.delete_module_level(DBConnection.Connection) end)
 
     server = start_supervised!({Bandit, plug: @endpoint, ip: {127, 0, 0, 1}, port: 0})
     assert {:ok, {_, port}} = ThousandIsland.listener_info(server)
@@ -312,29 +342,32 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
       wrong = Enum.flat_map(edits, &round(browser, type, &1))
       said(browser, "closed\n")
 
-      for {what, lost, page} <- wrong do
-        IO.puts("\n== #{what}\n#{inspect(lost, pretty: true, limit: :infinity)}\n#{page}")
-      end
-
-      assert Enum.map(wrong, &elem(&1, 0)) == []
+      assert wrong == []
     after
       if Port.info(browser), do: Port.close(browser)
     end
   end
 
   # One document's steps; each look that found another value than it should.
-  defp round(browser, type, {what, id, _name, steps}) do
+  defp round(browser, type, {what, id, name, steps}) do
     looks = for {kind, value} <- steps, do: {kind, value}
 
-    wrong =
-      for {{kind, want}, i} <- Enum.with_index(looks, 1) do
+    for {{kind, want}, i} <- Enum.with_index(looks, 1), reduce: [] do
+      wrong ->
         page = said(browser, "look\n")
         saved = look(kind, type, id, want)
+        quiet()
         assert Port.command(browser, "go\n")
-        {"#{what}, look #{i}", differences(want, saved), page}
-      end
+        lost = differences(want, saved, name)
+        what = "#{what}, look #{i}"
 
-    Enum.reject(wrong, fn {_, lost, _} -> lost == [] end)
+        if lost == [] do
+          wrong
+        else
+          IO.puts("\n== #{what}\n#{inspect(lost, pretty: true, limit: :infinity)}\n#{page}")
+          wrong ++ [what]
+        end
+    end
   end
 
   defp look(:stored, type, id, want) do
@@ -361,17 +394,57 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
     want
   end
 
-  # The blocks that should be stored and are not, and those stored instead.
-  defp differences(want, saved) do
-    for {field, was} <- want, now = saved[field], was != now do
-      {field,
-       missing: List.wrap(was) -- List.wrap(now), instead: List.wrap(now) -- List.wrap(was)}
-    end
+  # The blocks that should be stored and are not, and those stored instead, in
+  # the text edited; else whatever else differs.
+  defp differences(want, want, _name), do: []
+
+  defp differences(want, saved, name) do
+    {_, path} = List.keyfind(@places, name, 0, {name, ["blurb"]})
+    {was, now} = {List.wrap(get_in(want, keys(path))), List.wrap(get_in(saved, keys(path)))}
+
+    if was == now,
+      do: [elsewhere: for({k, v} <- want, saved[k] != v, do: {k, saved[k]})],
+      else: [missing: was -- now, instead: now -- was]
   end
+
+  defp keys(path), do: Enum.map(path, &if(is_integer(&1), do: Access.at(&1), else: &1))
 
   defp stored(type, id) do
     {doc, _, _} = Content.fetch_doc_with_draft(type, id, @dataset)
-    Map.take(doc.content, ["text", "body", "blurb"])
+    Map.take(doc.content, ["text", "body", "blurb", "meta", "items"])
+  end
+
+  # Leaving a page ends the reads of its lists, and one ended in the middle of
+  # a query takes the test's database connection with it: every page after it
+  # was refused. So a page is left when none of them reads, twice in a row.
+  # This hides no fault: it is after a look, and a page that reads on, or one
+  # that never connects, ends the test red.
+  defp quiet do
+    still? = fn ->
+      Process.sleep(50)
+      not Enum.any?(Phoenix.LiveView.Debug.list_liveviews(), &reads?(&1.pid))
+    end
+
+    assert eventually(fn -> still?.() and still?.() end)
+  end
+
+  # The page handles what it was sent first; a read is a task it started.
+  defp reads?(page) do
+    _ = Phoenix.LiveView.Debug.socket(page)
+
+    case Process.info(page, :links) do
+      {:links, links} -> Enum.any?(links, &(is_pid(&1) and started_by?(&1, page)))
+      nil -> false
+    end
+  end
+
+  defp started_by?(pid, page) do
+    with {:dictionary, dictionary} <- Process.info(pid, :dictionary),
+         {_, ancestors} <- List.keyfind(dictionary, :"$ancestors", 0) do
+      page in ancestors
+    else
+      _ -> false
+    end
   end
 
   defp cookies do
