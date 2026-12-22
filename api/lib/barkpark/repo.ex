@@ -86,7 +86,7 @@ defmodule Barkpark.Repo do
       `CONCURRENTLY` build on `mutation_events` (2.2 GB) will NOT.
 
   Waiting for a LOCK has its own limit during a migration run: `transact/2` has
-  `SET LOCAL lock_timeout` put first in the transaction Ecto opens around a
+  a limit on lock waits put first in the transaction Ecto opens around a
   migration, so a change that waits for a long read lets the saves behind it
   through. A migration that runs outside a transaction, and a transaction it
   opens itself, get no limit. See `Barkpark.MigrationLocks`.

@@ -162,7 +162,7 @@ defmodule Barkpark.MigrationLocks do
   end
 
   # `set_config(..., true)` does what `SET LOCAL` does, as a query that takes
-  # parameters. See the moduledoc for what a query first means.
+  # parameters. After a query, a migration cannot set its isolation level.
   defp set!(repo, ms) when is_integer(ms) do
     repo.query!("SELECT set_config('lock_timeout', $1, true)", ["#{ms}ms"], log: false)
     :ok
