@@ -478,16 +478,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
       # rejoin is read against the digest the page kept (`TextConfirmed`,
       # task-fe9d8741f0641f97) before a hold's view: typing on A's view
       # stays held until a Save or Reload.
-      #
-      # One a former version drew does not show all of the value
-      # (`TextConfirmed.old_drawings/3`): a Save does not end its hold either,
-      # or it stored the text without what the page never showed.
       rejoin =
-        if MapSet.member?(TextConfirmed.old_drawn(socket), name),
-          do: :unknown,
-          else:
-            (mode == :autosave or not Map.has_key?(holds, name)) && seen &&
-              TextConfirmed.rejoin_seen(socket, name, Map.get(content, key), seen)
+        (mode == :autosave or not Map.has_key?(holds, name)) && seen &&
+          TextConfirmed.rejoin_seen(socket, name, Map.get(content, key), seen)
 
       case {rejoin, holds} do
         {:unknown, _} ->

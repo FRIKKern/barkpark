@@ -2244,8 +2244,12 @@ defmodule BarkparkWeb.Router do
   scope "/w/:workspace_slug/p/:project_slug/d/:dataset/studio", BarkparkWeb.Studio do
     pipe_through(:shared_studio_browser)
 
+    # `OldPage`: the page's number, and first of all the stop for a page that
+    # was open while the server was updated.
     live_session :scoped_studio,
+      session: {BarkparkWeb.Studio.OldPage, :session, []},
       on_mount: [
+        {BarkparkWeb.Studio.OldPage, :gate},
         {BarkparkWeb.LiveAuth, :fetch_api_token},
         {BarkparkWeb.LiveAuth, :require_org_mfa},
         {BarkparkWeb.LiveScope, :resolve},

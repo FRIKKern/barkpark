@@ -17119,3 +17119,18 @@ msgstr "Ingen utkast å publisere."
 
 msgid "Approve and publish"
 msgstr "Godkjenn og publiser"
+
+#: lib/barkpark_web/live/studio/old_page.ex
+#, elixir-autogen, elixir-format
+msgid "Barkpark has been updated."
+msgstr "Barkpark er oppdatert."
+
+#: lib/barkpark_web/live/studio/old_page.ex
+#, elixir-autogen, elixir-format
+msgid "Reload to go on."
+msgstr "Last inn siden på nytt for å fortsette."
+
+#: lib/barkpark_web/live/studio/old_page.ex
+#, elixir-autogen, elixir-format
+msgid "Copy what you have just written, then reload."
+msgstr "Kopier det du nettopp skrev, og last deretter inn siden på nytt."

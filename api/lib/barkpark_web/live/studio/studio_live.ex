@@ -112,6 +112,7 @@ defmodule BarkparkWeb.Studio.StudioLive do
 
     socket =
       socket
+      |> BarkparkWeb.Studio.OldPage.watch()
       # A desk-default admin's old-shape document URL opens on the desk.
       |> BarkparkWeb.Studio.DeskDefault.attach_doc_redirect(session)
       |> reset_read_memo_per_callback()

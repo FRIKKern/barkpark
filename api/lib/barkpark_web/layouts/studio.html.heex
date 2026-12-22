@@ -22,7 +22,8 @@
         builds). Reads :instance_env from config internally, so no assign to
         plumb; renders nothing on prod/dev. Layout chrome, outside the diff. --%>
   <BarkparkWeb.StudioComponents.Nav.studio_env_banner />
-  <BarkparkWeb.StudioComponents.Nav.studio_asset_update changed?={assigns[:studio_assets_changed?] == true} />
+  <BarkparkWeb.StudioComponents.Nav.studio_asset_update changed?={assigns[:studio_assets_changed?] == true and !assigns[:old_page]} />
+  <BarkparkWeb.Studio.OldPage.cover page={assigns[:old_page]} />
 
   <link :if={assigns[:desk_chrome?]} rel="stylesheet" href="/barkui/tokens.css" />
   <BarkparkWeb.Studio.Desk.NavbarStyle.sheet :if={assigns[:desk_chrome?]} />
@@ -241,7 +242,9 @@
   <%!-- The skip link's target: a zero-size focus anchor right before the page
         content, so it lands past the top bar on every Studio page. --%>
   <span id="studio-content" tabindex="-1" class="bp-skip-target"></span>
-  {@inner_content}
+  <%= if !BarkparkWeb.Studio.OldPage.alone?(assigns[:old_page]) do %>
+    {@inner_content}
+  <% end %>
 
   <%!-- Build-version footer: last child of the shell flex column, so it
         pins to the bottom on every Studio + admin surface. The vitals slot
