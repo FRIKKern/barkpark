@@ -1148,6 +1148,30 @@ defmodule Barkpark.Content.Forms do
   def with_seen_blocks(coerced, _raw, _seen, _schema), do: coerced
 
   @doc """
+  The top-level rich texts of `form`, a form buffer, as blocks: `name =>
+  blocks`, each read against its value in `seen`. A text as `seen` draws it is
+  that value.
+  """
+  @spec seen_rich_texts(map(), map(), map() | nil) :: %{String.t() => [map()]}
+  def seen_rich_texts(form, seen, %{fields: _} = schema) when is_map(form) and is_map(seen) do
+    for %{"type" => "richText", "name" => name} = field <-
+          CanonicalShapes.for_type(schema, nil).fields || [],
+        stored = seen[name],
+        portable_text_field?(field, stored),
+        value = form[name],
+        is_list(value) or is_binary(value),
+        into: %{} do
+      cond do
+        is_list(value) -> {name, value}
+        value == PortableText.to_html(stored) -> {name, stored}
+        true -> {name, PortableText.from_html(value, stored, field: field)}
+      end
+    end
+  end
+
+  def seen_rich_texts(_form, _seen, _schema), do: %{}
+
+  @doc """
   `coerced` (from `coerce_params/2`) with every richText value put back to the
   HTML the editor posted in `raw`, at the top level and inside objects and
   list rows (task-eba86f7ba252cb20).

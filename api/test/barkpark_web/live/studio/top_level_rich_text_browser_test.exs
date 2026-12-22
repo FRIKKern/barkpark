@@ -213,8 +213,8 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
     {"doc[text]", ["text"]},
     {"doc[body]", ["body"]},
     {"doc[meta].rt", ["meta", "rt"]},
-    {"doc[meta].rows[0].rt", ["meta", "rows", Access.at(0), "rt"]},
-    {"doc[items][1].rt", ["items", Access.at(1), "rt"]}
+    {"doc[meta].rows[0].rt", ["meta", "rows", 0, "rt"]},
+    {"doc[items][1].rt", ["items", 1, "rt"]}
   ]
 
   @tag :studio_browser
@@ -276,7 +276,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
       for {{what, steps}, i} <- Enum.with_index(rounds()), {name, path} <- @places do
         steps =
           Enum.map(steps, fn
-            {kind, value} -> {kind, put_in(before, path, value)}
+            {kind, value} -> {kind, put_in(before, keys(path), value)}
             step -> step
           end)
 
@@ -391,12 +391,14 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
 
   defp differences(want, saved, name) do
     {_, path} = List.keyfind(@places, name, 0, {name, ["blurb"]})
-    {was, now} = {List.wrap(get_in(want, path)), List.wrap(get_in(saved, path))}
+    {was, now} = {List.wrap(get_in(want, keys(path))), List.wrap(get_in(saved, keys(path)))}
 
     if was == now,
       do: [elsewhere: for({k, v} <- want, saved[k] != v, do: {k, saved[k]})],
       else: [missing: was -- now, instead: now -- was]
   end
+
+  defp keys(path), do: Enum.map(path, &if(is_integer(&1), do: Access.at(&1), else: &1))
 
   defp stored(type, id) do
     {doc, _, _} = Content.fetch_doc_with_draft(type, id, @dataset)

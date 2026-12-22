@@ -1,0 +1,220 @@
+defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
+  @moduledoc """
+  task-80969198796a51dd, a rich text in an object, in a list row, and in a row
+  of a list in an object: after one typed word is saved, the editor drawn
+  again, a second word, and each button of a list leave its custom blocks,
+  inline objects, annotations and links as they were stored.
+  """
+  use BarkparkWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+  import BarkparkWeb.ObjectRichText
+
+  alias Barkpark.Content
+  alias Barkpark.Content.PortableText
+  alias BarkparkWeb.EditorPost
+
+  @moduletag :studio_live
+
+  # The input's name, and the path of its value.
+  @places [
+    {"doc[meta].rt", ["meta", "rt"]},
+    {"doc[meta].rows[0].rt", ["meta", "rows", 0, "rt"]},
+    {"doc[items][0].rt", ["items", 0, "rt"]}
+  ]
+
+  setup %{conn: conn} do
+    c = setup_doc(conn)
+    rt = %{"name" => "rt", "title" => "rt", "type" => "richText"}
+    row = %{"type" => "composite", "name" => "row", "title" => "Row", "fields" => [rt]}
+    list = %{"name" => "rows", "title" => "Rows", "type" => "arrayOf", "of" => row}
+
+    fields = [
+      %{"name" => "title", "title" => "Title", "type" => "string"},
+      %{"name" => "meta", "title" => "Meta", "type" => "composite", "fields" => [rt, list]},
+      %{list | "name" => "items"},
+      %{"name" => "links", "type" => "arrayOf", "of" => %{"type" => "string"}}
+    ]
+
+    other = %{"name" => "note", "title" => "Note", "type" => "string", "group" => "other"}
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => c.type,
+          "title" => "O",
+          "visibility" => "public",
+          "groups" => [
+            %{"name" => "main", "title" => "Main"},
+            %{"name" => "other", "title" => "Other"}
+          ],
+          "fields" => Enum.map(fields, &Map.put(&1, "group", "main")) ++ [other]
+        },
+        "production"
+      )
+
+    {:ok, c}
+  end
+
+  defp value(first \\ "intro") do
+    span = fn key, text, marks ->
+      %{"_type" => "span", "_key" => key, "text" => text, "marks" => marks}
+    end
+
+    [
+      block("k0", first),
+      %{"_type" => "pic", "_key" => "p1", "caption" => "Pic", "crop" => %{"x" => 0.5}},
+      Map.merge(block("k2", ""), %{
+        "children" => [
+          span.("a", "say ", []),
+          %{"_type" => "chip", "_key" => "o1", "label" => "Chip", "ref" => %{"id" => 7}},
+          span.("b", " noted", ["m1"]),
+          span.("c", " linked", ["m2"]),
+          span.("d", " marked", ["big"])
+        ],
+        "markDefs" => [
+          %{"_type" => "note", "_key" => "m1", "text" => "n"},
+          %{"_type" => "link", "_key" => "m2", "href" => "https://x.example/", "why" => "w"}
+        ]
+      })
+    ]
+  end
+
+  defp content do
+    row = &%{"_key" => &1, "rt" => value()}
+
+    %{
+      "meta" => %{"rt" => value(), "rows" => [row.("m1"), row.("m2")]},
+      "items" => [row.("i1"), row.("i2")],
+      "links" => ["a", "b"]
+    }
+  end
+
+  defp keys(path), do: Enum.map(path, &if(is_integer(&1), do: Access.at(&1), else: &1))
+
+  defp tab(c, surface) do
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content()},
+        "production"
+      )
+
+    path =
+      if surface == :desk,
+        do: "#{c.root}/_desk/#{c.type};#{c.id}",
+        else: "#{c.root}/#{c.type}/#{c.id}"
+
+    {:ok, view, _} = live(c.conn, path)
+    render_async(view, 5_000)
+    assert eventually(fn -> has_element?(view, "#editor-form") end)
+    view
+  end
+
+  defp drawn(view, name) do
+    [html] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([data-pt-subfield="#{name}"] bp-rich-text-editor))
+      |> LazyHTML.attribute("value")
+
+    html
+  end
+
+  # The post of the text as the page draws it, spelled as Chrome does, with
+  # its first word changed.
+  defp edit(view, name, from, to) do
+    html = drawn(view, name)
+    assert html =~ from, html
+
+    typed =
+      html
+      |> String.replace(" <span data-pt-object", "&nbsp;<span data-pt-object")
+      |> String.replace(from, to)
+
+    view
+    |> element("#editor-form")
+    |> render_change(%{"doc" => %{"title" => "T0"}, "_target" => [name], name => typed})
+  end
+
+  defp press(view, list, action, params) do
+    params = Map.merge(params, %{"action" => action, "path" => list, "field" => list})
+    EditorPost.press(view, "array_op", params)
+  end
+
+  for surface <- [:desk, :studio], {name, path} <- @places do
+    @surface surface
+    @name name
+    @path path
+
+    test "#{surface}: #{name} is drawn again between two edits", c do
+      view = tab(c, @surface)
+      edit(view, @name, "intro", "introXX")
+      once = put_in(content(), keys(@path), value("introXX"))
+      assert stored(c) == once
+
+      view |> element("#bp-group-tab-other") |> render_click()
+      refute has_element?(view, "bp-rich-text-editor")
+      view |> element("#bp-group-tab-main") |> render_click()
+      assert drawn(view, @name) == PortableText.to_html(value("introXX"))
+
+      edit(view, @name, "introXX", "introYY")
+      assert stored(c) == put_in(content(), keys(@path), value("introYY"))
+    end
+
+    test "#{surface}: the buttons of another list, after a word in #{name}", c do
+      for {action, params, links} <- [
+            {"add_row", %{}, ["a", "b", ""]},
+            {"remove_row", %{"index" => "0"}, ["b"]},
+            {"move_down", %{"index" => "0"}, ["b", "a"]},
+            {"duplicate_row", %{"index" => "0"}, ["a", "a", "b"]}
+          ] do
+        view = tab(c, @surface)
+        edit(view, @name, "intro", "introXX")
+        press(view, "doc[links]", action, params)
+
+        want = content() |> put_in(keys(@path), value("introXX")) |> Map.put("links", links)
+        assert stored(c) == want, action
+      end
+    end
+  end
+
+  for surface <- [:desk, :studio],
+      {list, path} <- [{"doc[items]", ["items"]}, {"doc[meta].rows", ["meta", "rows"]}] do
+    @surface surface
+    @list list
+    @path path
+
+    test "#{surface}: the buttons of the text's own list, #{list}", c do
+      for {action, params} <- [
+            {"add_row", %{}},
+            {"remove_row", %{"index" => "1"}},
+            {"move_down", %{"index" => "0"}},
+            {"duplicate_row", %{"index" => "0"}}
+          ] do
+        view = tab(c, @surface)
+        edit(view, "#{@list}[0].rt", "intro", "introXX")
+        press(view, @list, action, params)
+        [first, second] = get_in(content(), @path)
+        typed = %{first | "rt" => value("introXX")}
+        rows = get_in(stored(c), @path)
+
+        case action do
+          "add_row" ->
+            assert [^typed, ^second, _new] = rows
+
+          "remove_row" ->
+            assert rows == [typed]
+
+          "move_down" ->
+            assert rows == [second, typed]
+
+          "duplicate_row" ->
+            assert [^typed, %{"rt" => copy}, ^second] = rows
+            assert copy == typed["rt"]
+        end
+      end
+    end
+  end
+end

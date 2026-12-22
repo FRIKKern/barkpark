@@ -578,6 +578,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     doc = Lifecycle.post_base(socket, origin)
     schema = socket.assigns[:editor_schema]
     type = socket.assigns[:editor_type]
+    params = if origin == :page, do: params, else: PostedEdits.built(params, socket)
 
     # Storage shape BEFORE the write and before the buffer merge below: the
     # browser posts `doc[featuredPublications][0]` rows as an index-keyed map
