@@ -133,19 +133,22 @@ inEachBrowser(async (t, browser) => {
     await page.close();
   });
 
-  await t.test("select all, then another person adds a paragraph first and last: the next key leaves both", async () => {
+  for (const [name, first] of [["nothing else", null], ["bold", "Control+b"]]) await t.test(`select all, ${name}, then another person's paragraphs come: the next key deletes nothing`, async () => {
     const page = await open(browser);
     await page.keyboard.press("Control+a");
-    await page.evaluate((text) => {
+    if (first) await page.keyboard.press(first);
+    await page.evaluate(() => {
+      const { host } = window;
+      host.flushPendingChanges();
       const says = (id, value) => ({ id, type: "paragraph", content: [{ type: "text", value }] });
-      window.host.liveRemote = true;
-      window.host.applyServerBlocks([says("p-0", "Before."), says("p-1", text), says("p-2", "After.")]);
-    }, OLD);
+      host.liveRemote = true;
+      host.applyServerBlocks([says("p-0", "Before."), ...structuredClone(host.recoverySnapshot().blocks), says("p-2", "After.")]);
+    });
     await page.waitForTimeout(60); // the browser's own selectionchange has reached the editor
-    await page.keyboard.type("Typed.");
-    assert.deepEqual((await words(page)).split(/\n+/), ["Before.", "Typed.", "After."]);
-    await page.keyboard.press("Control+z");
-    assert.deepEqual((await words(page)).split(/\n+/), ["Before.", OLD, "After."]);
+    await page.keyboard.type("+");
+    const now = await words(page);
+    assert.equal(now.split("+").length, 2, now);
+    assert.deepEqual(now.replace("+", "").split(/\n+/), ["Before.", OLD, "After."]);
     await page.close();
   });
 

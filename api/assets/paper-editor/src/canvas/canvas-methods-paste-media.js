@@ -166,9 +166,9 @@ export function _patchUploadNode(key, receipt) {
     // Completion owns the pending upload, not those subsequent edits.
     if (hit.node.attrs.src || hit.node.attrs.uploadSrcEdited) delete patch.src;
     if (hit.node.attrs.uploadAltEdited || hit.node.attrs.alt !== receipt.initialAlt) delete patch.alt;
-    editor.view.dispatch(editor.state.tr
-      .setNodeMarkup(hit.pos, undefined, { ...hit.node.attrs, ...patch })
-      .setMeta("addToHistory", false));
+    const tr = editor.state.tr.setNodeMarkup(hit.pos, undefined, { ...hit.node.attrs, ...patch });
+    // The selection is kept on purpose, or resting-selection.js takes this for a page load.
+    editor.view.dispatch(tr.setSelection(tr.selection).setMeta("addToHistory", false));
   }
 
 export function _restoreUploadResults() {

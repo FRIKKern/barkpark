@@ -183,34 +183,76 @@ await check("select all, bold, italic: both, on every word, and undo takes them 
     assert.deepEqual([marks(canvas), all(canvas)], [["", ""], true]);
   } finally { canvas.remove(); }
 });
-// Another person's edit: the selection stays on the words that were selected, by both ways such an edit comes in.
-const said = (value) => [{ type: "text", value }];
-const [ONE, TWO, THREE] = ["One first", "Two mid", "Three last"].map((value, i) => ({ id: `b-${i}`, type: "paragraph", content: said(value) }));
-const THEIRS = { id: "theirs", type: "paragraph", content: said("Theirs") };
-for (const live of [false, true]) for (const [name, blocks, words, left] of [
-  ["a paragraph first", [THEIRS, ONE, TWO, THREE], "One first/Two mid/Three last", ["Theirs", "k"]],
-  ["a paragraph last", [ONE, TWO, THREE, THEIRS], "One first/Two mid/Three last", ["k", "Theirs"]],
-  ["a paragraph in the middle", [ONE, THEIRS, TWO, THREE], "One first/Theirs/Two mid/Three last", ["k"]],
-  ["a word before the first", [{ ...ONE, content: said("Theirs One first") }, TWO, THREE], "One first/Two mid/Three last", ["Theirs k"]],
-  ["a word after the last", [ONE, TWO, { ...THREE, content: said("Three last Theirs") }], "One first/Two mid/Three last", ["k Theirs"]],
-  ["another word among them", [ONE, { ...TWO, content: said("Two Theirs") }, THREE], "One first/Two Theirs/Three last", ["k"]],
-]) await check(`select all, then another person writes ${name} (${live ? "live" : "idle"}): the next key takes the selected words, and one undo brings all back`, async () => {
-  const { canvas } = await mountHydrated();
-  try {
-    canvas.blocks = structuredClone([ONE, TWO, THREE]);
-    canvas.liveRemote = live;
-    canvas._editor.commands.selectAll();
-    if (live) canvas.applyServerBlocks(structuredClone(blocks));
-    else canvas.applyServerBlocksIfIdle(structuredClone(blocks));
-    const { state, view } = canvas._editor;
-    const both = text(canvas);
-    assert.equal(state.doc.textBetween(state.selection.from, state.selection.to, "/"), words);
-    view.dispatch(state.tr.insertText("k"));
-    assert.deepEqual(text(canvas), left);
-    canvas.undo();
-    assert.deepEqual(text(canvas), both);
-  } finally { canvas.remove(); }
-});
+// Another person's edit: everything falls to a caret, so the next key deletes nothing. The expected pages and
+// carets are what 18ee0615, the version before an author's select-all was kept, gives for the same input.
+const said = (id, value) => ({ id, type: "paragraph", content: [{ type: "text", value }] });
+const [ONE, TWO, THREE, THEIRS, EXTRA] = [said("b-0", "One first"), said("b-1", "Two mid"), said("b-2", "Three last"), said("theirs", "Theirs"), said("extra", "Extra")];
+const RULE = { id: "d-0", type: "divider" };
+const PICTURE = { id: "i-0", type: "image", src: "/x.png", alt: "x" };
+const ARRIVALS = [
+  ["a page of one divider gets a paragraph first", [RULE], [[THEIRS, RULE]]],
+  ["a page of one divider gets a paragraph last", [RULE], [[RULE, THEIRS]]],
+  ["a page of one image gets a paragraph first", [PICTURE], [[THEIRS, PICTURE]]],
+  ["a page of one image gets a paragraph last", [PICTURE], [[PICTURE, THEIRS]]],
+  ["a page of one image becomes a paragraph", [PICTURE], [[THEIRS]]],
+  ["the last block is swapped for two", [ONE, TWO, THREE], [[ONE, TWO, THEIRS, EXTRA]]],
+  ["the first block is swapped", [ONE, TWO, THREE], [[THEIRS, TWO, THREE]]],
+  ["two edits in a row, the second before the first word", [ONE, TWO], [[ONE, TWO, THEIRS], [said("b-0", "Beta One first"), TWO, THEIRS]]],
+];
+const BEFORE = {
+  "idle": {
+    "a page of one divider gets a paragraph first": [["Theirs", "divider"], {"type": "text", "anchor": 1, "head": 1}, ["kTheirs", "divider"]],
+    "a page of one divider gets a paragraph last": [["divider", "Theirs"], {"type": "text", "anchor": 2, "head": 2}, ["divider", "kTheirs"]],
+    "a page of one image gets a paragraph first": [["Theirs", "bpImage"], {"type": "text", "anchor": 1, "head": 1}, ["kTheirs", "bpImage"]],
+    "a page of one image gets a paragraph last": [["bpImage", "Theirs"], {"type": "text", "anchor": 2, "head": 2}, ["bpImage", "kTheirs"]],
+    "a page of one image becomes a paragraph": [["Theirs"], {"type": "text", "anchor": 1, "head": 1}, ["kTheirs"]],
+    "the last block is swapped for two": [["One first", "Two mid", "Theirs", "Extra"], {"type": "text", "anchor": 1, "head": 1}, ["kOne first", "Two mid", "Theirs", "Extra"]],
+    "the first block is swapped": [["Theirs", "Two mid", "Three last"], {"type": "text", "anchor": 1, "head": 1}, ["kTheirs", "Two mid", "Three last"]],
+    "two edits in a row, the second before the first word": [["Beta One first", "Two mid", "Theirs"], {"type": "text", "anchor": 6, "head": 6}, ["Beta kOne first", "Two mid", "Theirs"]],
+  },
+  "live, focused": {
+    "a page of one divider gets a paragraph first": [["Theirs", "divider"], {"type": "text", "anchor": 1, "head": 1}, ["kTheirs", "divider"]],
+    "a page of one divider gets a paragraph last": [["divider", "Theirs"], {"type": "text", "anchor": 2, "head": 2}, ["divider", "kTheirs"]],
+    "a page of one image gets a paragraph first": [["Theirs", "bpImage"], {"type": "text", "anchor": 1, "head": 1}, ["kTheirs", "bpImage"]],
+    "a page of one image gets a paragraph last": [["bpImage", "Theirs"], {"type": "text", "anchor": 2, "head": 2}, ["bpImage", "kTheirs"]],
+    "a page of one image becomes a paragraph": [["bpImage", "Theirs"], {"type": "text", "anchor": 2, "head": 2}, ["bpImage", "kTheirs"]],
+    "the last block is swapped for two": [["One first", "Two mid", "Three last", "Theirs", "Extra"], {"type": "text", "anchor": 1, "head": 1}, ["kOne first", "Two mid", "Three last", "Theirs", "Extra"]],
+    "the first block is swapped": [["One first", "Theirs", "Two mid", "Three last"], {"type": "text", "anchor": 1, "head": 1}, ["kOne first", "Theirs", "Two mid", "Three last"]],
+    "two edits in a row, the second before the first word": [["Beta One first", "Two mid", "Theirs"], {"type": "text", "anchor": 1, "head": 1}, ["kBeta One first", "Two mid", "Theirs"]],
+  },
+  "live, not focused": {
+    "a page of one divider gets a paragraph first": [["Theirs", "divider"], {"type": "text", "anchor": 1, "head": 1}, ["kTheirs", "divider"]],
+    "a page of one divider gets a paragraph last": [["divider", "Theirs"], {"type": "text", "anchor": 2, "head": 2}, ["divider", "kTheirs"]],
+    "a page of one image gets a paragraph first": [["Theirs", "bpImage"], {"type": "text", "anchor": 1, "head": 1}, ["kTheirs", "bpImage"]],
+    "a page of one image gets a paragraph last": [["bpImage", "Theirs"], {"type": "text", "anchor": 2, "head": 2}, ["bpImage", "kTheirs"]],
+    "a page of one image becomes a paragraph": [["Theirs"], {"type": "text", "anchor": 1, "head": 1}, ["kTheirs"]],
+    "the last block is swapped for two": [["One first", "Two mid", "Theirs", "Extra"], {"type": "text", "anchor": 1, "head": 1}, ["kOne first", "Two mid", "Theirs", "Extra"]],
+    "the first block is swapped": [["Theirs", "Two mid", "Three last"], {"type": "text", "anchor": 1, "head": 1}, ["kTheirs", "Two mid", "Three last"]],
+    "two edits in a row, the second before the first word": [["Beta One first", "Two mid", "Theirs"], {"type": "text", "anchor": 1, "head": 1}, ["kBeta One first", "Two mid", "Theirs"]],
+  },
+};
+const page = (canvas) => canvas._editor.getJSON().content.map((node) => (node.content || []).map((t) => t.text).join("") || node.type);
+for (const mode of ["idle", "live, focused", "live, not focused"]) for (const [name, blocks, steps] of ARRIVALS) {
+  await check(`select all, then ${name} (${mode}): the next key deletes nothing`, async () => {
+    const { canvas } = await mountHydrated();
+    try {
+      canvas.blocks = structuredClone(blocks);
+      canvas.liveRemote = mode !== "idle";
+      if (mode === "live, focused") { canvas._editor.view.focus(); await wait(30); }
+      canvas._editor.commands.selectAll();
+      for (const step of steps) {
+        if (mode === "idle") assert.equal(canvas.applyServerBlocksIfIdle(structuredClone(step)), true);
+        else canvas.applyServerBlocks(structuredClone(step));
+      }
+      const { selection } = canvas._editor.state;
+      const arrived = page(canvas);
+      canvas._editor.view.dispatch(canvas._editor.state.tr.insertText("k"));
+      const typed = page(canvas);
+      canvas.undo();
+      assert.deepEqual([arrived, selection.toJSON(), typed, page(canvas)], [...BEFORE[mode][name], arrived]);
+    } finally { canvas.remove(); }
+  });
+}
 for (const [name, before] of [
   ["select all", (canvas) => canvas._editor.commands.selectAll()],
   ["focus", (canvas) => canvas._editor.view.focus()],
