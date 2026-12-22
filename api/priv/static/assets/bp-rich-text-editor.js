@@ -222,10 +222,11 @@ class BpRichTextEditor extends HTMLElement {
   // The editor HTML without the attributes the editor adds for display: a
   // link's document title (`_loadLinkTitles`) and what `_decorateBlocks` adds
   // to make a block box a button. A post carries the server's markup.
-  _serialize() {
+  _serialize(change) {
     if (!this._editor) return "";
-    if (!this._editor.querySelector("[data-bp-title], .bp-pt-block[data-pt-decorated]")) return this._editor.innerHTML;
+    if (!change && !this._editor.querySelector("[data-bp-title], .bp-pt-block[data-pt-decorated]")) return this._editor.innerHTML;
     const copy = this._editor.cloneNode(true);
+    if (change) change(copy);
     for (const a of copy.querySelectorAll("[data-bp-title]")) {
       a.removeAttribute("title");
       a.removeAttribute("data-bp-title");
@@ -256,12 +257,56 @@ class BpRichTextEditor extends HTMLElement {
     });
   }
 
+  // Several annotations, objects or boxes can have one key, each in its own
+  // paragraph (task-0d92fbfe339e82d6). The one a dialog is opened for is
+  // remembered, and the host is told where it is in the HTML it gets: the number
+  // of bytes before it, found with a word put in front of it in a copy.
+  _press(el, key, same) {
+    this._pressed = { el, key };
+    if (same.every((n) => this._place(n) === this._place(el))) return undefined;
+    const word = "bphere" + this._newKey() + this._newKey();
+    const at = Array.from(this._editor.querySelectorAll("*")).indexOf(el);
+    const html = this._serialize((copy) => {
+      const twin = copy.querySelectorAll("*")[at];
+      twin.parentNode.insertBefore(document.createTextNode(word), twin);
+    });
+    const before = html.indexOf(word);
+    return before < 0 ? undefined : new TextEncoder().encode(html.slice(0, before)).length;
+  }
+
+  // Of the elements with a key, those the answer to a dialog is for. `text` comes
+  // when others have the key too: then the pressed one, with what is marked by the
+  // same key in its paragraph, or null when it is no longer on the page.
+  _answered(key, same, text) {
+    if (typeof text !== "string") return same;
+    const el = this._pressed && this._pressed.key === key ? this._pressed.el : null;
+    if (!el || !same.includes(el)) return null;
+    return same.filter((n) => this._place(n) === this._place(el));
+  }
+
+  // The paragraph an element is in; a block box stands by itself.
+  _place(el) {
+    return el.closest(".bp-pt-block") || el.closest("li, p, h1, h2, h3, h4, h5, h6, blockquote, div");
+  }
+
+  // The text as the host has it, for when what it changed cannot be found here.
+  _repaint(text) {
+    this._paint(text);
+    this._emit();
+  }
+
+  _boxes(key) {
+    return Array.from(this._editor.querySelectorAll('.bp-pt-block[data-pt-block="' + CSS.escape(key) + '"]'));
+  }
+
   _openBlock(box) {
+    const key = box.dataset.ptBlock;
+    const here = this._press(box, key, this._boxes(key));
     this.dispatchEvent(
       new CustomEvent("bp-pt-block-open", {
         bubbles: true,
         composed: false,
-        detail: { key: box.dataset.ptBlock, type: box.dataset.ptType, html: this._serialize() }
+        detail: { key, type: box.dataset.ptType, html: this._serialize(), here }
       })
     );
   }
@@ -318,9 +363,12 @@ class BpRichTextEditor extends HTMLElement {
   }
 
   // A saved block's box shows its new summary.
-  ptBlockUpdate(key, html) {
+  ptBlockUpdate(key, html, text) {
     if (!this._editor) return;
-    const old = this._editor.querySelector('.bp-pt-block[data-pt-block="' + CSS.escape(key) + '"]');
+    const boxes = this._boxes(key);
+    const pressed = typeof text === "string" ? (this._pressed && boxes.find((b) => b === this._pressed.el)) : boxes[0];
+    if (!pressed && typeof text === "string") return this._repaint(text);
+    const old = pressed;
     const box = this._boxFrom(html);
     if (old && box) {
       old.replaceWith(box);
@@ -418,11 +466,13 @@ class BpRichTextEditor extends HTMLElement {
     if (!this._editor) return;
     const existing = this._closestAtSelection("[data-pt-def]");
     if (existing) {
+      const key = existing.getAttribute("data-pt-def");
+      const here = this._press(existing, key, this._defs(key));
       this.dispatchEvent(
         new CustomEvent("bp-pt-def-open", {
           bubbles: true,
           composed: false,
-          detail: { key: existing.getAttribute("data-pt-def"), html: this._serialize() }
+          detail: { key, html: this._serialize(), here }
         })
       );
       return;
@@ -456,17 +506,21 @@ class BpRichTextEditor extends HTMLElement {
   }
 
   // A saved annotation: a link shows its new address.
-  ptDefUpdate(key, href) {
+  ptDefUpdate(key, href, text) {
     if (!this._editor) return;
-    for (const el of this._defs(key)) {
+    const defs = this._answered(key, this._defs(key), text);
+    if (!defs) return this._repaint(text);
+    for (const el of defs) {
       if (el.tagName === "A" && typeof href === "string" && linkHref(href) !== null) el.setAttribute("href", href);
     }
   }
 
   // A removed annotation: its text stays, unmarked.
-  ptDefRemove(key) {
+  ptDefRemove(key, text) {
     if (!this._editor) return;
-    this._defs(key).forEach((el) => this._unwrap(el));
+    const defs = this._answered(key, this._defs(key), text);
+    if (!defs) return this._repaint(text);
+    defs.forEach((el) => this._unwrap(el));
     this._emit();
   }
 
@@ -479,16 +533,22 @@ class BpRichTextEditor extends HTMLElement {
     }
   }
 
+  _inlines(key) {
+    return Array.from(this._editor.querySelectorAll("[data-pt-object]")).filter((el) => this._inlineKey(el) === key);
+  }
+
   _inlineByKey(key) {
-    return Array.from(this._editor.querySelectorAll("[data-pt-object]")).find((el) => this._inlineKey(el) === key) || null;
+    return this._inlines(key)[0] || null;
   }
 
   _openInline(el) {
+    const key = this._inlineKey(el);
+    const here = this._press(el, key, this._inlines(key));
     this.dispatchEvent(
       new CustomEvent("bp-pt-inline-open", {
         bubbles: true,
         composed: false,
-        detail: { key: this._inlineKey(el), html: this._serialize() }
+        detail: { key, html: this._serialize(), here }
       })
     );
   }
@@ -526,8 +586,7 @@ class BpRichTextEditor extends HTMLElement {
     this._emit();
   }
 
-  _replaceInline(key, html) {
-    const old = this._inlineByKey(key);
+  _replaceInline(key, html, old = this._inlineByKey(key)) {
     if (!old) return;
     const next = html ? this._boxFrom(html) : null;
     if (next) old.replaceWith(next);
@@ -540,8 +599,12 @@ class BpRichTextEditor extends HTMLElement {
     if (this._editor) this._replaceInline(key, html);
   }
 
-  ptInlineUpdate(key, html) {
-    if (this._editor && html) this._replaceInline(key, html);
+  ptInlineUpdate(key, html, text) {
+    if (!this._editor || !html) return;
+    if (typeof text !== "string") return this._replaceInline(key, html);
+    const pressed = this._pressed && this._inlines(key).find((el) => el === this._pressed.el);
+    if (pressed) this._replaceInline(key, html, pressed);
+    else this._repaint(text);
   }
 
   // ── Toolbar (B / I / Link) ────────────────────────────────────────────

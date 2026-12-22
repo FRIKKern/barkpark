@@ -1,0 +1,157 @@
+defmodule Barkpark.Content.PortableTextPlaceTest do
+  @moduledoc """
+  Which annotation, inline object or custom block a dialog is for, when several
+  paragraphs use one `_key` (task-0d92fbfe339e82d6). Where it cannot be known, the
+  answer says so, and never names the first one.
+
+  Synthetic fixtures only.
+  """
+  use ExUnit.Case, async: true
+
+  alias Barkpark.Content.PortableText
+  alias Barkpark.Content.PortableText.Place
+
+  @kinds [:annotation, :inline, :block]
+
+  defp value(:annotation, n), do: %{"_type" => "note", "_key" => "m", "text" => "N#{n}"}
+  defp value(:inline, n), do: %{"_type" => "chip", "_key" => "m", "label" => "C#{n}"}
+  defp value(:block, n), do: %{"_type" => "pic", "_key" => "m", "caption" => "P#{n}"}
+
+  defp paragraph(key, n, defs, more) do
+    words = %{"_type" => "span", "_key" => "a", "text" => "før#{n} ", "marks" => []}
+
+    %{
+      "_type" => "block",
+      "_key" => key,
+      "style" => "normal",
+      "markDefs" => defs,
+      "children" => [words | more]
+    }
+  end
+
+  defp text(kind, ns, key \\ &"k#{&1}") do
+    Enum.flat_map(ns, fn n ->
+      value = value(kind, n)
+      marked = %{"_type" => "span", "_key" => "b", "text" => "mark#{n}", "marks" => ["m"]}
+
+      case kind do
+        :annotation -> [paragraph(key.(n), n, [value], [marked])]
+        :inline -> [paragraph(key.(n), n, [], [value])]
+        :block -> [paragraph(key.(n), n, [], []), value]
+      end
+    end)
+  end
+
+  # Where the page says number `n` of them is in the text it posts.
+  defp here(html, kind, n) do
+    tag = %{
+      annotation: "<span data-pt-def=",
+      inline: "<span data-pt-object=",
+      block: "<div data-pt-block="
+    }
+
+    html |> :binary.matches(tag[kind]) |> Enum.at(n - 1) |> elem(0)
+  end
+
+  defp pressed(blocks, kind, n, html \\ nil) do
+    html = html || PortableText.to_html(blocks)
+    Place.pressed(blocks, kind, "m", html, here(html, kind, n), [])
+  end
+
+  test "each of several is the one pressed, and only it is replaced" do
+    for kind <- @kinds, n <- 1..3 do
+      blocks = text(kind, 1..3)
+      want = value(kind, n)
+      assert {:ok, %{value: ^want, only: false} = place} = pressed(blocks, kind, n)
+      assert {:ok, entry} = Place.find(blocks, place)
+      new = Map.put(want, "new", "å")
+      saved = Place.put(blocks, entry, place, new)
+
+      assert for({_i, _k, v} <- Place.all(saved, kind, "m"), do: v) ==
+               for(i <- 1..3, do: if(i == n, do: new, else: value(kind, i)))
+
+      assert Place.put(saved, {elem(entry, 0), nil, new}, place, want) == blocks
+    end
+  end
+
+  test "as a browser spells the text, with letters of more than one byte before it" do
+    blocks = text(:annotation, 1..3)
+    html = blocks |> PortableText.to_html() |> String.replace(" <", "&nbsp;<")
+    want = value(:annotation, 3)
+    assert {:ok, %{value: ^want}} = pressed(blocks, :annotation, 3, html)
+  end
+
+  test "the only one needs no place; one of several without a right place is not guessed" do
+    for kind <- @kinds do
+      blocks = text(kind, 1..2)
+      html = PortableText.to_html(blocks)
+      want = value(kind, 1)
+
+      assert {:ok, %{value: ^want, only: true}} =
+               Place.pressed(text(kind, [1]), kind, "m", nil, nil, [])
+
+      for bad <- [nil, -1, 0, 5, byte_size(html), "7", 1.5],
+          do: assert(Place.pressed(blocks, kind, "m", html, bad, []) == :unsure)
+
+      assert Place.pressed(blocks, kind, "m", nil, 3, []) == :unsure
+      assert Place.pressed(blocks, kind, "other", html, 3, []) == :gone
+      # The page shows two and the text has one.
+      assert Place.pressed(text(kind, [1]), kind, "m", html, here(html, kind, 2), []) == :unsure
+    end
+  end
+
+  test "a text changed since: moved, edited, taken out" do
+    for kind <- [:annotation, :inline] do
+      blocks = [one, two, three] = text(kind, 1..3)
+      {:ok, place} = pressed(blocks, kind, 2)
+      want = value(kind, 2)
+
+      assert {:ok, {0, "k2", ^want}} = Place.find([two, one, three], place)
+      assert Place.find([one, three], place) == :gone
+      assert Place.find([one], place) == :gone
+      assert Place.find([], place) == :gone
+
+      # Somebody else edited it: still that paragraph's.
+      edited = put_in(place.value["by"], "other")
+      assert {:ok, {1, "k2", ^want}} = Place.find(blocks, edited)
+    end
+  end
+
+  test "the only one, in a paragraph that got another key" do
+    [one] = text(:annotation, [1])
+    {:ok, place} = Place.pressed([one], :annotation, "m", nil, nil, [])
+    renamed = %{one | "_key" => "new"}
+    assert {:ok, {0, "new", _}} = Place.find([renamed], place)
+    # Another one with that key in another paragraph is not it.
+    assert Place.find(text(:annotation, [2]), place) == :gone
+  end
+
+  test "paragraphs with one key, or with none, are told apart by what was opened" do
+    for kind <- [:annotation, :inline], key <- ["same", nil] do
+      blocks = text(kind, 1..3, fn _n -> key end)
+      want = value(kind, 2)
+      assert {:ok, %{value: ^want, paragraph: nil} = place} = pressed(blocks, kind, 2)
+      assert {:ok, {1, ^key, ^want}} = Place.find(blocks, place)
+
+      twins = text(kind, [1, 1], fn _n -> key end)
+      assert pressed(twins, kind, 2) == :unsure
+      assert Place.find([Enum.at(blocks, 1), Enum.at(blocks, 1)], place) == :unsure
+    end
+  end
+
+  test "two with one key in one paragraph" do
+    [block] = text(:inline, [1])
+    block = Map.update!(block, "children", &(&1 ++ [value(:inline, 2)]))
+    assert pressed([block], :inline, 2) == :unsure
+  end
+
+  test "taking one off leaves its words, and the others" do
+    blocks = [one, two, three] = text(:annotation, 1..3)
+    {:ok, place} = pressed(blocks, :annotation, 2)
+    {:ok, entry} = Place.find(blocks, place)
+    assert [^one, without, ^three] = Place.drop(blocks, entry)
+    assert without["markDefs"] == []
+    assert Enum.map(without["children"], & &1["text"]) == Enum.map(two["children"], & &1["text"])
+    assert Enum.all?(without["children"], &(&1["marks"] == []))
+  end
+end

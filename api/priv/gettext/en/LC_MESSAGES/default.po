@@ -13381,6 +13381,21 @@ msgstr ""
 msgid "This item cannot be inserted here."
 msgstr ""
 
+#: lib/barkpark_web/live/studio/studio_live/handlers/object_blocks.ex:479
+#, elixir-autogen, elixir-format
+msgid "Not opened: several places in this text have the same key, and it cannot be known which one you pressed. Reload the page and try again."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/object_blocks.ex:462
+#, elixir-autogen, elixir-format
+msgid "Not saved: this is no longer in the text. Copy what you need from here before you close."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/object_blocks.ex:471
+#, elixir-autogen, elixir-format
+msgid "Not saved: the text was changed, and it cannot be known which one this was. Copy what you need from here before you close."
+msgstr ""
+
 #: lib/barkpark_web/studio_locale.ex:661
 #, elixir-autogen, elixir-format
 msgid "E = mc^2"
