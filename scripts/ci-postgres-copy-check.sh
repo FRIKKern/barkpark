@@ -31,28 +31,49 @@ cd -- "$ROOT"
 red() { echo "::error::$*"; exit 1; }
 cannot() { echo "::error::ci-postgres-copy-check could not look: $*"; exit 2; }
 
-# <file>:<line>:<image> for every place that names the copy. Comments name it
-# too; ci-postgres-image.yml makes the copy, so it is not one of its users.
+# Reads one file and finds every image of the package on every line, comments
+# left out (a whole line, or what follows a blank and a #). With `new` empty it
+# prints <file>:<line>:<image> for each. With a digest it prints the file, and
+# each image that carries a tag or a checksum gets that digest.
+# shellcheck disable=SC2016 # an awk program
+READ='{
+  code = $0; note = ""
+  if (match(code, /(^|[ \t])#/)) { note = substr(code, RSTART); code = substr(code, 1, RSTART - 1) }
+  out = ""
+  while ((at = index(code, name)) > 0) {
+    out = out substr(code, 1, at - 1 + length(name)); code = substr(code, at + length(name))
+    if (code ~ /^[A-Za-z0-9._\/-]/) continue # another package whose name starts the same
+    ref = ""
+    if (match(code, /^[@:][A-Za-z0-9._:@-]*/)) { ref = substr(code, 1, RLENGTH); code = substr(code, RLENGTH + 1) }
+    if (new == "") print FILENAME ":" FNR ":" name ref
+    out = out (new != "" && ref != "" ? "@" new : ref)
+  }
+  if (new != "") print out code note
+}'
+image() { awk -v name="ghcr.io/$PACKAGE" -v new="$1" "$READ" "$2"; } # image NEW FILE
+
+# Every place that names the copy. ci-postgres-image.yml makes it, so it is not
+# one of its users.
 places() {
-  grep -rnE --include='*.yml' --include='*.yaml' "ghcr\.io/$PACKAGE" .github |
-    grep -v '^\.github/workflows/ci-postgres-image\.yml:' |
-    grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' |
-    sed -E "s#^([^:]+:[0-9]+:).*(ghcr\.io/${PACKAGE}[^'\" ]*).*#\1\2#"
+  find .github -type f \( -name '*.yml' -o -name '*.yaml' \) ! -path .github/workflows/ci-postgres-image.yml |
+    LC_ALL=C sort | while IFS= read -r f; do image "" "$f"; done
 }
 
 # The registry's answer to a job without a login: ok, or the HTTP code.
 fetch() { # fetch DIGEST
-  local body token code accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json'
+  local body token code accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
   body="$(curl -sS -m 20 -w '\n%{http_code}' "https://ghcr.io/token?service=ghcr.io&scope=repository:$PACKAGE:pull" 2>/dev/null)" || { echo 000; return; }
   code="${body##*$'\n'}"
   [ "$code" = 200 ] || { echo "$code"; return; }
   token="$(sed -nE 's/.*"token" *: *"([^"]+)".*/\1/p' <<<"$body")"
+  [ -n "$token" ] || { echo "200 without a token"; return; }
   code="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" -H "Accept: $accept" "https://ghcr.io/v2/$PACKAGE/manifests/$1" 2>/dev/null)" || code=000
   if [ "$code" = 200 ]; then echo ok; else echo "$code"; fi
 }
 
 pull() { # pull DIGEST
   local answer try
+  command -v curl >/dev/null || cannot "there is no curl here."
   for try in 1 2 3; do
     answer="$(fetch "$1")"
     [ "$answer" != ok ] || { echo "The copy can be fetched without a login: $1"; return 0; }
@@ -72,12 +93,16 @@ case "${1:-}" in
 esac
 if [ "${1:-}" = --pull ]; then pull "$2"; exit; fi
 
-all="$(places)" || cannot "no workflow names ghcr.io/$PACKAGE. If CI has stopped using the copy, remove this check with it."
+all="$(places)"
+[ -n "$all" ] || cannot "no workflow names ghcr.io/$PACKAGE. If CI has stopped using the copy, remove this check with it."
 if [ "${1:-}" = --set ]; then
   printf '%s\n' "$2" >"$FILE"
   cut -d: -f1 <<<"$all" | sort -u | while IFS= read -r f; do
-    sed -E "s#(ghcr\.io/$PACKAGE)[@:][^'\" ]*#\1@$2#" "$f" >"$f.new" && cat "$f.new" >"$f" && rm "$f.new"
+    image "$2" "$f" >"$f.new" && cat "$f.new" >"$f" && rm "$f.new"
   done
+  all="$(places)"
+fi
+if [ "${1:-}" = --set ] && ! grep -qvE ":ghcr\.io/$PACKAGE@$2\$" <<<"$all"; then
   echo "$FILE and $(grep -c . <<<"$all") places now name $2"
   exit
 fi
