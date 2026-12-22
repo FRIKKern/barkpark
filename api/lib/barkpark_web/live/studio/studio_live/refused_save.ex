@@ -365,7 +365,21 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   defp key_taken?({key, old}, new), do: takes_away?(old, Map.get(new, key))
 
   defp zip_taken?(old, new),
-    do: old |> Enum.zip(new) |> Enum.any?(fn {o, n} -> takes_away?(o, n) end)
+    do:
+      old
+      |> Enum.zip(new)
+      |> Enum.any?(fn {o, n} -> not kept_row?(o, n) and takes_away?(o, n) end)
+
+  # A stored object or list in a list of plain values has no input: the page
+  # posts it back as its JSON, and `KeptRows` lets no other row through than the
+  # one the form holds. Nobody can take text from it, and its JSON is not the
+  # row with its keys gone: read so, a word refused beside it was put back to the
+  # stored text.
+  defp kept_row?(old, %{"_json" => json} = new),
+    do:
+      is_binary(json) and json != "" and map_size(new) == 1 and (plain_map?(old) or is_list(old))
+
+  defp kept_row?(_old, _new), do: false
 
   defp blank?(value) when value in [nil, "", []], do: true
   defp blank?(%Forms.Unset{}), do: true
