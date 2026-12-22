@@ -68,6 +68,66 @@ test("a document that came with such a list can be edited, and is still held to 
   assert.equal(live(canvas).at(-1).type, "paragraph", "no heading");
 });
 
+test("undo and redo go back to what the document came with, also what the field does not hold", async () => {
+  const task = { id: "l-1", type: "list", ordered: false, task: true, items: [{ content: [{ type: "text", value: "Milk" }], checked: true }] };
+  for (const [held, blocks] of [["bullet", [...NESTED(true), paragraph("p-1", "Boots")]], ["number", [task, paragraph("p-1", "Boots")]], ["bullet", [{ id: "h-1", type: "heading", level: 2, text: "Coat" }, paragraph("p-1", "Boots")]]]) {
+    const canvas = await mount(field({ lists: [held] }), blocks);
+    const came = [text(live(canvas)), kinds(canvas)];
+    canvas._editor.commands.selectAll();
+    canvas._editor.commands.deleteSelection();
+    assert.equal(text(live(canvas)), "");
+    for (const step of ["first", "second"]) {
+      canvas.undo();
+      assert.deepEqual([text(live(canvas)), kinds(canvas)], came, `${step} undo`);
+      canvas.redo();
+      assert.equal(text(live(canvas)), "", `${step} redo`);
+    }
+    canvas.remove();
+  }
+});
+
+// ── items with more than a line and lists ────────────────────────────────────
+// The stored form has no place for the rest of such an item, so the lists in it are not converted: each
+// of these pastes as it did before lists were fitted at every depth, or is refused as it was.
+const CELLS = "<table><tr><td>North</td><td>South</td></tr></table>";
+const IMAGE = '<figure data-bp-type="image"><img src="/x.png" alt="lamp"></figure>';
+const PARAS = "<li><p>Coat</p><p>Wool</p></li>";
+for (const [name, html, inBullets, inNumbers] of [
+  ["a table in an inner item", `<ul><li>Outer<ol><li>Inner${CELLS}</li></ol></li></ul>`, "", "OuterInner"],
+  ["two paragraphs in an inner item", `<ul><li>Outer<ol>${PARAS}</ol></li></ul>`, "", "OuterCoat"],
+  ["an image in an inner item", `<ul><li>Outer<ol><li>Inner${IMAGE}</li></ol></li></ul>`, "", "OuterInner"],
+  ["a quote in an inner item", "<ul><li>Outer<ol><li>Inner<blockquote>Said</blockquote></li></ol></li></ul>", "", "OuterInner"],
+  ["two paragraphs before an inner list", "<ul><li><p>Coat</p><p>Wool</p><ol><li>Red</li></ol></li></ul>", "", "CoatRed"],
+  ["a table in an item", `<ol><li>Outer${CELLS}</li><li>Boots</li></ol>`, "OuterBoots", ""],
+  ["two paragraphs in an item", `<ol>${PARAS}<li>Boots</li></ol>`, "CoatBoots", "CoatWoolBoots"],
+  ["an image in an item", `<ol><li>Outer${IMAGE}</li><li>Boots</li></ol>`, "OuterBoots", ""],
+]) {
+  test(`${name}: as before`, async () => {
+    for (const [held, want] of [["bullet", inBullets], ["number", inNumbers]]) {
+      const canvas = await pasted(field({ lists: [held] }), html, "x", { blocks: [paragraph("p-1", "A")], at: 2 });
+      assert.equal(text(live(canvas)), `A${want}`, held);
+      canvas.remove();
+    }
+  });
+}
+test("a table in an inner item is refused in words", async () => {
+  const canvas = await pasted(field({ lists: ["bullet"] }), `<ul><li>Outer<ol><li>Inner${CELLS}</li></ol></li></ul>`, "x");
+  assert.match(canvas.querySelector("[data-bp-text-boundary]")?.textContent ?? "", /This edit was not applied/);
+});
+
+test("an item that starts with a list, as a browser copies an inner one, keeps its words", async () => {
+  for (const outer of ["ol", "ul"]) for (const inner of ["ol", "ul"]) for (const lists of [["bullet"], ["number"], []]) {
+    const canvas = await pasted(field({ lists }), `<${outer}><li><${inner}><li>Coat</li><li>Boots</li></${inner}></li></${outer}>`, "x", { blocks: [paragraph("p-1", "A")], at: 2 });
+    assert.equal(text(live(canvas)), "ACoatBoots", `${outer} ${inner} in ${lists}`);
+    assert.ok(kinds(canvas).every((kind) => lists.includes(kind)), `${outer} ${inner} in ${lists}: ${kinds(canvas)}`);
+    canvas.remove();
+  }
+});
+test("an inner list that becomes bulleted has no first number", async () => {
+  const canvas = await pasted(field({ lists: ["bullet"] }), '<ol start="5"><li>Coat<ol start="9"><li>Wool</li></ol></li></ol>', "x");
+  assert.equal(JSON.stringify(live(canvas)).includes('"start"'), false);
+});
+
 // ── checklists ───────────────────────────────────────────────────────────────
 // A checklist is stored, and counted by the server, as a bulleted list.
 const TASKS = ["- [x] Coat\n- [ ] Boots", '<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>Coat</p></li><li data-type="taskItem"><p>Boots</p></li></ul>'];

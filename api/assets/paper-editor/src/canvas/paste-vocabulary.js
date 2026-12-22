@@ -12,9 +12,9 @@
 // into the nearest shape the field admits, keeping its text:
 //
 //   heading at a level the field lacks → the nearest admitted level, else a paragraph
-//   a list kind the field lacks        → the other kind, at every level (a checklist counts
-//                                        as bulleted), else one paragraph per item, nested
-//                                        items after their own
+//   a list kind the field lacks        → the other kind, at every level of a simple list (a
+//                                        checklist counts as bulleted), else one paragraph
+//                                        per item, nested items after their own
 //   blockquote / pullquote             → the field's quote block, else a paragraph
 //   code                               → a paragraph with a code mark (plain when the
 //                                        field has no code mark)
@@ -108,23 +108,45 @@ function partInline(part) {
   return part == null ? [] : [{ type: "text", value: String(part) }];
 }
 
-// A list in a field that holds one kind or both: of a kind it holds, with its items and the lists nested in them.
-function fitList(list, vocab, allowed) {
+const EVERY_KIND = { lists: ["bullet", "number"] };
+const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
+
+// A pasted list (editor JSON) whose items each hold one line and then only such lists. An item that
+// starts with a list, as a browser copies an inner one, gets the empty line it lacks. Null for any other
+// list: the stored form has no place for the rest of its items, so the lists in it are left as they are.
+// A node that is no list is answered as it is.
+export function simpleList(node) {
+  if (!LISTS.has(node.type)) return node;
+  const content = [];
+  for (const item of node.content ?? []) {
+    const parts = item.content ?? [];
+    const line = parts[0]?.type === "paragraph" ? parts[0] : { type: "paragraph" };
+    const inner = (parts[0] === line ? parts.slice(1) : parts).map((part) => (LISTS.has(part.type) ? simpleList(part) : null));
+    if (inner.includes(null)) return null;
+    content.push({ ...item, content: [line, ...inner] });
+  }
+  return { ...node, content };
+}
+
+// A list in a field that holds one kind or both: of a kind it holds, with its items. `deep`: the lists
+// nested in it too, and a checklist where only numbers are held.
+function fitList(list, vocab, allowed, deep) {
   const want = list.ordered ? "number" : "bullet";
   const kind = vocab.lists.includes(want) ? want : vocab.lists.includes("bullet") ? "bullet" : "number";
   // A checklist is a bulleted list with boxes: a numbered one has none.
-  const unboxed = list.task === true && kind === "number";
+  const unboxed = deep && list.task === true && kind === "number";
   const items = (Array.isArray(list.items) ? list.items : []).map((it) => {
     if (Array.isArray(it)) return fitInline(it, allowed);
     if (!it || typeof it !== "object") return it;
     const out = { ...it };
     if (unboxed) delete out.checked;
     if (Array.isArray(it.content)) out.content = fitInline(it.content, allowed);
-    if (Array.isArray(it.children)) out.children = it.children.map((child) => (Array.isArray(child?.items) ? fitList(child, vocab, allowed) : child));
+    if (Array.isArray(it.children)) out.children = it.children.map((child) => (Array.isArray(child?.items) ? fitList(child, deep ? vocab : EVERY_KIND, allowed, deep) : child));
     return out;
   });
   const out = { ...list, ordered: kind === "number", items };
   if (unboxed) delete out.task;
+  if (deep && kind !== "number") delete out.start;
   return out;
 }
 
@@ -144,7 +166,8 @@ function nearestLevel(level, levels) {
 
 const DROP_NAMES = { image: "an image", figure: "an image", video: "a video", embed: "an embed" };
 
-export function fitBlocksToVocabulary(blocks, vocab) {
+// `simple(index)`: is the list at that index one that may be converted at every level?
+export function fitBlocksToVocabulary(blocks, vocab, simple = () => true) {
   if (!vocab || !Array.isArray(blocks)) return { blocks: blocks || [], dropped: [] };
   const types = allowedBlockTypes(vocab);
   const levels = allowedHeadingLevels(vocab);
@@ -153,7 +176,7 @@ export function fitBlocksToVocabulary(blocks, vocab) {
   const out = [];
   const dropped = [];
 
-  for (const block of blocks) {
+  for (const [index, block] of blocks.entries()) {
     if (!block || typeof block !== "object") continue;
     const t = block.type;
 
@@ -165,7 +188,7 @@ export function fitBlocksToVocabulary(blocks, vocab) {
       else out.push(paragraph(block.id, [{ type: "text", value: block.text || plainText(block.content) }]));
     } else if (t === "list") {
       if (vocab.lists.length) {
-        out.push(fitList(block, vocab, allowed));
+        out.push(fitList(block, vocab, allowed, simple(index)));
       } else {
         itemInlines(block.items).forEach((inline, i) => {
           const fitted = fitInline(inline, allowed);
@@ -200,9 +223,9 @@ export function fitBlocksToVocabulary(blocks, vocab) {
 
 // Would these blocks need fitting? A cheap pre-check so an in-vocabulary paste
 // keeps ProseMirror's native slice (and its open ends) untouched.
-export function blocksNeedFitting(blocks, vocab) {
+export function blocksNeedFitting(blocks, vocab, simple) {
   if (!vocab || !Array.isArray(blocks)) return false;
-  const fitted = fitBlocksToVocabulary(blocks, vocab);
+  const fitted = fitBlocksToVocabulary(blocks, vocab, simple);
   return fitted.dropped.length > 0 || JSON.stringify(fitted.blocks) !== JSON.stringify(blocks);
 }
 

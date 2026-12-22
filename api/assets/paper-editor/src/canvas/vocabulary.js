@@ -177,19 +177,17 @@ export function pdTypeOf(node) {
 }
 
 // A checklist is stored as a bulleted list, and the server counts it as one.
-function listKindViolation(node, vocab) {
+function listKind(node, vocab) {
   const kind = node.type === "orderedList" ? "number" : "bullet";
   return vocab.lists.includes(kind) ? null : `${kind === "number" ? "numbered" : "bulleted"} list`;
 }
 
 const LIST_NODES = new Set(["bulletList", "orderedList", "taskList"]);
 
-// Every list nested in the list `node`, depth-first.
-function* nestedListsOf(node) {
-  for (const child of Array.isArray(node.content) ? node.content : []) {
-    if (LIST_NODES.has(child.type)) yield child;
-    yield* nestedListsOf(child);
-  }
+// The list `node` and every list nested in it, depth-first.
+function* listsOf(node) {
+  if (LIST_NODES.has(node.type)) yield node;
+  for (const child of Array.isArray(node.content) ? node.content : []) yield* listsOf(child);
 }
 
 // Every text node's marks under `node`, depth-first.
@@ -218,19 +216,20 @@ function* inlineAtomTypesOf(node) {
 // The FIRST vocabulary violation in a doc JSON ({ type:"doc", content:[…] }), as
 // a short reason string — or null when the doc is inside the vocabulary. Pure.
 export function docVocabularyViolation(docJson, vocab) {
-  return blockViolation(docJson, vocab) ?? nestedListViolation(docJson, vocab);
+  return blockViolation(docJson, vocab) ?? listViolation(docJson, vocab);
 }
 
 const topNodes = (docJson) => (docJson && Array.isArray(docJson.content) && docJson.content) || [];
 
-// The server does not look at lists in lists, so a document may come with one of a kind the field
-// lacks. It is judged apart: such a document is still held to the rest of its vocabulary.
-function nestedListViolation(docJson, vocab) {
+// The kinds of the lists inside lists, and of checklists. The server does not look inside a list, so a
+// document may come with one of a kind the field lacks. It is judged apart: such a document is still
+// held to the rest of its vocabulary.
+function listViolation(docJson, vocab) {
   if (!vocab) return null;
   for (const node of topNodes(docJson)) {
     if (!LIST_NODES.has(node.type)) continue;
-    for (const list of nestedListsOf(node)) {
-      const violation = listKindViolation(list, vocab);
+    for (const list of listsOf(node)) {
+      const violation = listKind(list, vocab);
       if (violation) return violation;
     }
   }
@@ -250,7 +249,7 @@ function blockViolation(docJson, vocab) {
       const level = Number((node.attrs && node.attrs.level) || 1);
       if (!levels.has(level)) return `heading level ${level}`;
     }
-    const listed = t === "list" ? listKindViolation(node, vocab) : null;
+    const listed = t === "list" && node.type !== "taskList" ? listKind(node, vocab) : null;
     if (listed) return listed;
     for (const markName of marksOf(node)) {
       const pd = MARK_TO_PD[markName] || markName;
@@ -271,9 +270,13 @@ function blockViolation(docJson, vocab) {
 export function transactionVetoesVocabulary(tr, state, vocab) {
   if (!vocab) return false;
   if (!tr || !tr.docChanged) return false;
+  // Undo and redo go back to what the document already was, also what it came with.
+  if (tr.getMeta?.("history$")) return false;
+  // A paste is fitted before it gets here (paste-vocabulary.js). A list it left alone lands as it is.
+  const pasted = tr.getMeta?.("paste") || tr.getMeta?.("bpPasted") || tr.getMeta?.("uiEvent") === "drop";
   const after = tr.doc.toJSON();
   let before;
-  return [blockViolation, nestedListViolation].some((violation) => {
+  return [blockViolation, ...(pasted ? [] : [listViolation])].some((violation) => {
     if (violation(after, vocab) == null) return false;
     before ??= state && state.doc ? state.doc.toJSON() : {};
     return violation(before, vocab) == null;

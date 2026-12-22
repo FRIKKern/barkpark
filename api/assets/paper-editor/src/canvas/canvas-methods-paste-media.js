@@ -6,7 +6,7 @@ import { isFigureSingletonCanvas } from "./figure-context.js";
 import { typingRulesOff } from "./host-switches.js";
 import { prepareHTMLTablePaste, preparePastedHTML } from "./html-table-paste.js";
 import { markdownForField } from "./paste-markdown.js";
-import { blocksNeedFitting, droppedNotice, fitBlocksToVocabulary } from "./paste-vocabulary.js";
+import { blocksNeedFitting, droppedNotice, fitBlocksToVocabulary, simpleList } from "./paste-vocabulary.js";
 import { docToBlocks } from "./run-convert.js";
 import { allowedBlockTypes, markAllowed, parseVocabulary } from "./vocabulary.js";
 import { markdownWikilinksAsBrackets, wikilinkInputKey } from "./wikilink-input.js";
@@ -230,7 +230,7 @@ export function _pasteHTMLTables(view, event) {
     const fitted = this._fitPastedNodes(parsed.content, imagesLeftOut);
     const tr = asText ? insertLines(view.state, fitted ? fitted.slice.content : parsed.content)
       : view.state.tr.replaceSelection(fitted ? fitted.slice : new Slice(parsed.content, 0, 0));
-    view.dispatch(tr.scrollIntoView());
+    view.dispatch(tr.scrollIntoView().setMeta("bpPasted", true));
     if (fitted) this._noticeLeftOut(fitted.dropped);
     return true;
   }
@@ -362,9 +362,12 @@ export function _fitPastedSlice(slice) {
     const vocab = parseVocabulary(this.getAttribute("data-vocabulary"));
     const leftOut = Array(imagesLeftOut).fill("an image");
     if (!vocab) return leftOut.length ? { slice: new Slice(fragment, 0, 0), dropped: leftOut } : null;
-    const blocks = docToBlocks({ type: "doc", content: fragment.toJSON() || [] });
-    if (!blocksNeedFitting(blocks, vocab)) return leftOut.length ? { slice: new Slice(fragment, 0, 0), dropped: leftOut } : null;
-    const fit = fitBlocksToVocabulary(blocks, vocab);
+    const pasted = fragment.toJSON() || [];
+    const simple = pasted.map(simpleList);
+    const isSimple = (index) => simple[index] !== null;
+    const blocks = docToBlocks({ type: "doc", content: simple.map((node, index) => node ?? pasted[index]) });
+    if (!blocksNeedFitting(blocks, vocab, isSimple)) return leftOut.length ? { slice: new Slice(fragment, 0, 0), dropped: leftOut } : null;
+    const fit = fitBlocksToVocabulary(blocks, vocab, isSimple);
     const schema = this._editor.schema;
     // Fresh nodes: an id the paste carried (copied from this or another paper)
     // must not collide with a block the doc already holds.
