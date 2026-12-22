@@ -163,15 +163,16 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
   # bp-rt-leaving.js know, so the text follows its row on the page and words not
   # posted yet still go out when a patch takes the editor away.
   def lang_control(assigns) do
-    row = assigns.row
+    {row, stem} = LanguageRows.wrapper(assigns.row, assigns.field_name)
 
     assigns =
       assign(assigns,
+        row: row,
         wrap_id:
           if(row,
             do: "bp-rt-lang-#{row.id}-#{assigns.lang}#{LanguageRows.suffix(row, assigns.lang)}",
             else:
-              "bp-rt-wrap-#{assigns.field_name}-#{assigns.lang}" <>
+              "bp-rt-wrap-#{stem}-#{assigns.lang}" <>
                 if(assigns.wrap_key == "", do: "", else: "-" <> assigns.wrap_key)
           ),
         hidden_id: if(row, do: "bp-rt-hidden-lang-#{row.id}-#{assigns.lang}", else: assigns.id)

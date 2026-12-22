@@ -144,13 +144,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
 
     # A page drawn before inner item containers took the outer rows' keys
     # (task-8fcca3149813ccb9): its item ids keep the outer indexes.
-    if assigns[:editor_item_index_ids] == true,
-      do: Map.put(counts, :item_index_ids, true),
+    counts =
+      if assigns[:editor_item_index_ids] == true,
+        do: Map.put(counts, :item_index_ids, true),
+        else: counts
+
+    # A stopped page drawn before a formatted language text was named by its row
+    # (task-90caad34d3ee6304): its editors keep the names they had.
+    if assigns[:editor_field_language_ids] == true,
+      do: Map.put(counts, :field_language_ids, true),
       else: counts
   end
 
   @doc """
-  `data-bp-rt-ids` on the editor form: \"items\" when so and the ids of
+  `data-bp-rt-ids` on the editor form: \"languages\" when so and a formatted
+  language text in an object or a row is named by it too
+  (task-90caad34d3ee6304), \"items\" when so but that text by its field alone
+  and the ids of
   inner item containers name their outer rows by key too
   (task-8fcca3149813ccb9), \"dialogs\" when so but those by the outer
   indexes and the desk's
@@ -172,7 +182,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
       assigns[:editor_shared_index_ids] == true -> "paths"
       assigns[:editor_dialog_index_ids] == true -> "copies"
       assigns[:editor_item_index_ids] == true -> "dialogs"
-      true -> "items"
+      assigns[:editor_field_language_ids] == true -> "items"
+      true -> "languages"
     end
   end
 

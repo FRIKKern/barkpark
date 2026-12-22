@@ -24,7 +24,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
     * **The stop** (`split/1`, `place/4`): in a list whose rows have keys of
       their own, each editor posts which rows it was drawn in. A text whose rows
       are other ones in the form now is not written, and words someone typed in
-      it are shown in the banner. Rows without keys of their own have the guards
+      it are shown in the banner; what keys the other rows have got since is
+      nothing to a row. Rows without keys of their own have the guards
       they had (`KeylessRowDraw`, `RowAt`, `PostedRows.index/5`).
 
   Two rows without keys that hold the same text, or none, look the same here:
@@ -45,7 +46,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
   is one (a list of them).
   """
   @spec row(String.t(), String.t() | nil, map() | nil, map() | nil, String.t() | nil) ::
-          %{id: String.t(), name: String.t(), mounts: map(), rows: [String.t() | nil]} | nil
+          %{
+            id: String.t(),
+            name: String.t(),
+            path: String.t(),
+            field: String.t() | nil,
+            mounts: map(),
+            rows: [String.t() | nil]
+          }
+          | nil
   def row(path, field, root, mounts, doc)
 
   def row("doc[" <> _ = path, field, root, mounts, doc) do
@@ -55,12 +64,35 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
     %{
       id: "#{String.replace(name, ~r/[^A-Za-z0-9_-]+/, "-")}-#{:erlang.phash2({doc, name})}",
       name: name,
+      path: path,
+      field: field,
       mounts: mounts,
       rows: drawn(root, path)
     }
   end
 
   def row(_path, _field, _root, _mounts, _doc), do: nil
+
+  @doc """
+  `{row, stem}`: what one language's wrapper is named by, `row` or the stem of
+  `bp-rt-wrap-…`. A stopped page drawn before the row named it (`OldPage`,
+  `RejoinForm.loaded/1`) gets the stem it drew: the field alone, a row that is
+  the text itself by its place. It keeps its editors, and the words in them can
+  be copied.
+  """
+  def wrapper(%{mounts: %{field_language_ids: true}} = row, stem), do: {nil, former(row, stem)}
+  def wrapper(row, stem), do: {row, stem}
+
+  defp former(%{field: field}, _stem) when is_binary(field), do: field
+
+  defp former(%{path: path, rows: rows}, stem) do
+    [place] = Regex.run(~r/\[\d+\]$/, path)
+
+    # The desk's stem is a path (`texts[_key=="t1"]`), the classic view's an id.
+    if String.contains?(stem, "["),
+      do: String.replace_suffix(stem, ~s([_key=="#{List.last(rows)}"]), place),
+      else: "f-" <> (path |> String.replace(~r/[^A-Za-z0-9_-]+/, "-") |> String.trim("-"))
+  end
 
   @doc "The end of one language's wrapper id: how many times its text was replaced."
   def suffix(%{name: name, mounts: mounts}, lang) do
@@ -162,8 +194,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
     now =
       for {i, n} <- Enum.with_index(path), is_integer(i), do: {Enum.take(path, n), i}
 
-    other? = fn {key, {list, i}} -> is_binary(key) and own_key(form, list, i) != key end
+    other? = fn {key, {list, i}} -> is_binary(key) and not still?(form, list, i, key) end
     if languages |> Map.get(name, []) |> Enum.zip(now) |> Enum.any?(other?), do: :drop, else: :ok
+  end
+
+  # The row at `i` has `key`, and no other row of the list has it.
+  defp still?(form, list, i, key) do
+    keys = form |> FormPath.get(list) |> keys()
+    Enum.at(keys, i) == key and Enum.count(keys, &(&1 == key)) == 1
   end
 
   @doc """
