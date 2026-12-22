@@ -28,6 +28,11 @@ defmodule Barkpark.MigrationLocks do
   (`bound/2`). No migration file has to ask for it. A migration that sets its own
   `lock_timeout` keeps it, because that statement comes later.
 
+  The limit is set by a query, so it is the first query in the transaction.
+  Postgres refuses `SET TRANSACTION ISOLATION LEVEL` after a query. A migration
+  that needs another isolation level must open its own transaction, with
+  `@disable_ddl_transaction true`, and then gets no limit.
+
   ## Where it does not
 
   A migration with `@disable_ddl_transaction true` is left alone: no limit, and
@@ -156,7 +161,8 @@ defmodule Barkpark.MigrationLocks do
     match?({Ecto.Migrator, _, _, _}, caller)
   end
 
-  # `set_config(..., true)` is `SET LOCAL`, as a query that takes parameters.
+  # `set_config(..., true)` does what `SET LOCAL` does, as a query that takes
+  # parameters. See the moduledoc for what a query first means.
   defp set!(repo, ms) when is_integer(ms) do
     repo.query!("SELECT set_config('lock_timeout', $1, true)", ["#{ms}ms"], log: false)
     :ok
