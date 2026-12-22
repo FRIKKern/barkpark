@@ -73,7 +73,7 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
   import Phoenix.Component, only: [assign: 2]
 
   alias BarkparkWeb.Components.FieldInputs
-  alias BarkparkWeb.Studio.StudioLive.{Path, PostedRows, PostIdentity}
+  alias BarkparkWeb.Studio.StudioLive.{Path, PostedReferences, PostedRows, PostIdentity}
 
   @types ~w(reference image)
   @nested "_bp_drawn_in"
@@ -98,7 +98,10 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
     picks = picked(params, {drawn, drawing}, socket, {schema, form}, own_now)
     socket = assign(socket, editor_post_picks: picks)
 
-    case fun.(params, socket) do
+    # What is left is the page's own: each id as the reference it stands for.
+    whole = PostedReferences.whole(params, form, fields(schema))
+
+    case fun.(whole, socket) do
       {:noreply, socket} ->
         {:noreply, socket |> done() |> redraw(dropped) |> wrote(params, {drawn, at})}
 

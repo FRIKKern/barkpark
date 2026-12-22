@@ -1,0 +1,286 @@
+defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
+  @moduledoc """
+  task-4a756d15b1672d5a: a posted id is the reference the form holds
+  for that row, or stays an id. A row is matched by `_key` when all have one of
+  their own, by place when none has, else not at all. Pure: no page, no store.
+  """
+  use ExUnit.Case, async: true
+
+  alias BarkparkWeb.Studio.StudioLive.PostedReferences
+
+  @reference %{"type" => "reference", "refType" => "x"}
+  @weak Map.put(@reference, "weak", true)
+
+  # The two ways a list is named: a field, and inside an object.
+  @lists [{"doc[refs]", ["refs"]}, {"doc[box].refs", ["box", "refs"]}]
+
+  defp field(name, decl), do: Map.put(decl, "name", name)
+  defp list(of), do: %{"type" => "arrayOf", "of" => of}
+  defp object(fields), do: %{"type" => "composite", "fields" => fields}
+
+  defp fields do
+    inside = object([field("ref", @reference), field("refs", list(@reference))])
+    # The same names, weak in one kind of row and strong in the other.
+    weak = object([field("ref", @weak), field("refs", list(@weak))])
+
+    [
+      field("ref", @reference),
+      field("weak", @weak),
+      field("refs", list(@reference)),
+      field("words", list(%{"type" => "string"})),
+      field("box", inside),
+      field("rows", list(inside)),
+      field("kinds", list([Map.put(inside, "name", "strong"), Map.put(weak, "name", "weak")]))
+    ]
+  end
+
+  defp ref(id, key, note \\ nil) do
+    stored = %{
+      "_type" => "reference",
+      "_ref" => id,
+      "_weak" => true,
+      "note" => note || "of #{key}"
+    }
+
+    if key, do: Map.put(stored, "_key", key), else: stored
+  end
+
+  defp picked(ref, id), do: ref |> Map.put("_ref", id) |> Map.delete("_weak")
+
+  # A post as the browser sends it: names and values, read by Plug.
+  defp post(inputs), do: inputs |> URI.encode_query() |> Plug.Conn.Query.decode()
+  defp whole(inputs, form), do: PostedReferences.whole(post(inputs), form, fields())
+
+  defp form(["refs"], rows), do: %{"refs" => rows}
+  defp form(["box", "refs"], rows), do: %{"box" => %{"refs" => rows}}
+
+  # `{key, id}` for each row, as the page posts them; no key input for nil.
+  defp rows(list, posted) do
+    posted
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {{key, id}, i} ->
+      [{"#{list}[#{i}]", id}] ++ if(key, do: [{"#{list}[#{i}]._key", key}], else: [])
+    end)
+  end
+
+  defp read(result, "doc[refs]"), do: result["doc"]["refs"]
+  defp read(result, "doc[box].refs"), do: result["doc[box].refs"]
+
+  # Left as the page posted it, without the rows' keys.
+  defp left?(inputs, form) do
+    without = Enum.reject(inputs, fn {name, _} -> String.ends_with?(name, "._key") end)
+    whole(inputs, form) == PostedReferences.whole(post(without), %{}, fields())
+  end
+
+  test "a reference of its own: the same, another, another on a weak field, removed" do
+    form = %{"ref" => ref("a", nil), "weak" => ref("a", nil), "box" => %{"ref" => ref("a", nil)}}
+
+    assert whole([{"doc[ref]", "a"}, {"doc[weak]", "b"}, {"doc[box].ref", "b"}], form) ==
+             %{
+               "doc" => %{"ref" => form["ref"], "weak" => %{form["weak"] | "_ref" => "b"}},
+               "doc[box].ref" => picked(form["box"]["ref"], "b")
+             }
+
+    assert whole([{"doc[box].ref", ""}], form) == %{"doc[box].ref" => ""}
+    assert whole([{"doc[ref]", "b"}], %{}) == %{"doc" => %{"ref" => "b"}}
+  end
+
+  for {name, path} <- @lists do
+    describe "#{name}:" do
+      @describetag name: name, path: path
+
+      test "by key, though all point at the same document and stand elsewhere now", c do
+        [one, two] = [ref("a", "k1"), ref("a", "k2")]
+        posted = rows(c.name, [{"k1", "b"}, {"k2", "a"}])
+
+        assert posted |> whole(form(c.path, [one, two])) |> read(c.name) == [
+                 picked(one, "b"),
+                 two
+               ]
+
+        assert posted |> whole(form(c.path, [two, one])) |> read(c.name) == [
+                 two,
+                 picked(one, "b")
+               ]
+      end
+
+      test "a row another editor added stays; one they removed makes it no match", c do
+        [one, two, new] = [ref("a", "k1"), ref("a", "k2"), ref("c", "k3")]
+        posted = rows(c.name, [{"k1", "b"}, {"k2", "a"}])
+
+        assert posted |> whole(form(c.path, [new, one, two])) |> read(c.name) ==
+                 [new, picked(one, "b"), two]
+
+        assert left?(posted, form(c.path, [two]))
+      end
+
+      test "a row whose document is taken away keeps its key, and is filled again", c do
+        empty = %{"_key" => "k1", "_type" => "reference"}
+
+        assert rows(c.name, [{"k1", ""}]) |> whole(form(c.path, [ref("a", "k1")])) |> read(c.name) ==
+                 [empty]
+
+        assert rows(c.name, [{"k1", "b"}]) |> whole(form(c.path, [empty])) |> read(c.name) ==
+                 [Map.put(empty, "_ref", "b")]
+      end
+
+      test "no key on either side: by place, in a list as long", c do
+        [one, two] = [ref("a", nil, "1"), ref("a", nil, "2")]
+        posted = rows(c.name, [{nil, "b"}, {nil, "a"}])
+
+        assert posted |> whole(form(c.path, [one, two])) |> read(c.name) == [
+                 picked(one, "b"),
+                 two
+               ]
+
+        assert left?(posted, form(c.path, [one]))
+        assert left?(posted, form(c.path, [one, two, two]))
+        assert rows(c.name, [{nil, "b"}]) |> whole(form(c.path, [nil])) |> read(c.name) == ["b"]
+      end
+
+      test "any mix is no match, for the whole list", c do
+        [one, two] = [ref("a", "k1"), ref("a", "k2")]
+        bare = ref("a", nil)
+
+        for {posted, stored} <- [
+              # some posted rows with a key and some without
+              {[{"k1", "b"}, {nil, "a"}], [one, two]},
+              {[{nil, "b"}, {nil, "a"}], [one, two]},
+              {[{"k1", "b"}, {"k2", "a"}], [one, bare]},
+              {[{"k1", "b"}, {"k2", "a"}], [bare, bare]},
+              {[{nil, "b"}, {nil, "a"}], [one, bare]},
+              # a key twice, posted or stored
+              {[{"k1", "b"}, {"k1", "a"}], [one, two]},
+              {[{"k1", "b"}, {"k2", "a"}], [one, one]},
+              {[{"k1", "b"}, {"k1", "a"}], [one, one]},
+              # an unknown key, an empty one
+              {[{"k1", "b"}, {"k9", "a"}], [one, two]},
+              {[{"", "b"}, {"k2", "a"}], [one, two]},
+              {[{"", "b"}, {"", "a"}], [bare, bare]},
+              {[{nil, "b"}, {nil, "a"}], [Map.put(bare, "_key", ""), bare]},
+              {[{nil, "b"}, {nil, "a"}], [Map.put(bare, "_key", 7), bare]}
+            ] do
+          assert left?(rows(c.name, posted), form(c.path, stored)), inspect({posted, stored})
+        end
+      end
+
+      test "an index that is no row's, a value that is no text: no match, no exception", c do
+        form = form(c.path, [ref("a", "k1"), ref("a", "k2")])
+        keyless = form(c.path, [ref("a", nil), ref("a", nil)])
+
+        for i <- ["-1", "01", "x", "2", "1.0", " 1", "9999999999999999999999", "é"] do
+          posted = [
+            {"#{c.name}[0]", "b"},
+            {"#{c.name}[0]._key", "k1"},
+            {"#{c.name}[#{i}]", "c"},
+            {"#{c.name}[#{i}]._key", "k2"}
+          ]
+
+          assert left?(posted, form), i
+          assert left?(Enum.reject(posted, &String.ends_with?(elem(&1, 0), "_key")), keyless), i
+        end
+
+        assert left?([{"#{c.name}[1]", "b"}, {"#{c.name}[1]._key", "k2"}], form)
+
+        for name <- ["#{c.name}[]", "#{c.name}[0][x]", "#{c.name}[0][]", "#{c.name}[", c.name],
+            do: assert(is_map(whole([{name, "b"}, {"#{c.name}[0]._key", "k1"}], form)), name)
+
+        for form <- [%{}, form(c.path, nil), form(c.path, "x"), form(c.path, %{"0" => "a"})],
+            do: assert(left?(rows(c.name, [{"k1", "b"}]), form))
+      end
+
+      test "a key that is not text", c do
+        params = %{
+          "doc" => %{"refs" => %{"0" => "b"}},
+          "doc[box].refs[0]" => "b",
+          "#{c.name}[0]._key" => %{"x" => "k1"}
+        }
+
+        form = form(c.path, [ref("a", "k1")])
+
+        assert PostedReferences.whole(params, form, fields()) ==
+                 Map.delete(params, "#{c.name}[0]._key")
+      end
+    end
+  end
+
+  test "in a row of objects: the row first, then the list in it, each by its own keys" do
+    [one, two] = [ref("a", "k1"), ref("a", "k2")]
+    row = %{"_key" => "r", "ref" => ref("a", nil), "refs" => [one, two]}
+    other = %{"_key" => "o", "ref" => ref("a", nil, "other"), "refs" => [ref("a", "k1", "other")]}
+
+    posted =
+      [
+        {"doc[rows][0]._key", "r"},
+        {"doc[rows][0].ref", "b"},
+        {"doc[rows][1]._key", "o"},
+        {"doc[rows][1].ref", "a"},
+        {"doc[rows][1].refs[0]", "a"},
+        {"doc[rows][1].refs[0]._key", "k1"}
+      ] ++ rows("doc[rows][0].refs", [{"k1", "b"}, {"k2", "a"}])
+
+    assert whole(posted, %{"rows" => [other, row]}) == %{
+             "doc[rows][0]._key" => "r",
+             "doc[rows][0].ref" => picked(row["ref"], "b"),
+             "doc[rows][0].refs" => [picked(one, "b"), two],
+             "doc[rows][1]._key" => "o",
+             "doc[rows][1].ref" => other["ref"],
+             "doc[rows][1].refs" => other["refs"]
+           }
+
+    # A row with no sure match: nothing in it is matched either.
+    assert left_in_row?(posted, %{"rows" => [other, Map.delete(row, "_key")]})
+    assert left_in_row?(posted, %{"rows" => [row, row]})
+  end
+
+  # Another row's key, posted for a row inside this one, reaches nothing.
+  test "a key does not reach outside its own list" do
+    row = fn key, ref -> %{"_key" => key, "ref" => ref, "refs" => [ref("a", "in-#{key}")]} end
+    form = %{"rows" => [row.("r1", ref("a", nil, "1")), row.("r2", ref("a", nil, "2"))]}
+
+    for key <- ["r1", "r2", "in-r2"] do
+      posted = [
+        {"doc[rows][0]._key", "r1"},
+        {"doc[rows][0].refs[0]", "b"},
+        {"doc[rows][0].refs[0]._key", key},
+        {"doc[rows][1]._key", "r2"}
+      ]
+
+      assert left_in_row?(posted, form), key
+    end
+  end
+
+  # The rows keep their own `_key` inputs: the save finds them by it.
+  defp left_in_row?(posted, form) do
+    without = Enum.reject(posted, fn {name, _} -> name =~ ~r/refs\[\d+\]\._key$/ end)
+    whole(posted, form) == PostedReferences.whole(post(without), %{}, fields())
+  end
+
+  test "in a list of several kinds of row, weak by the kind of the row matched" do
+    strong = %{"_key" => "s", "_type" => "strong", "ref" => ref("a", nil), "refs" => []}
+    weak = %{"_key" => "w", "_type" => "weak", "ref" => ref("a", nil), "refs" => [ref("a", "k")]}
+
+    posted = [
+      {"doc[kinds][0]._key", "s"},
+      {"doc[kinds][0].ref", "b"},
+      {"doc[kinds][1]._key", "w"},
+      {"doc[kinds][1].ref", "b"},
+      {"doc[kinds][1].refs[0]", "b"},
+      {"doc[kinds][1].refs[0]._key", "k"}
+    ]
+
+    for rows <- [[strong, weak], [weak, strong]] do
+      now = whole(posted, %{"kinds" => rows})
+      assert now["doc[kinds][0].ref"] == picked(strong["ref"], "b")
+      assert now["doc[kinds][1].ref"] == %{weak["ref"] | "_ref" => "b"}
+      assert now["doc[kinds][1].refs"] == [%{hd(weak["refs"]) | "_ref" => "b"}]
+      refute is_map_key(now, "doc[kinds][1].refs[0]._key")
+    end
+  end
+
+  test "other inputs, and a list of words, are as posted" do
+    posted = [{"doc[words][0]", "a"}, {"doc[box].own", "x"}, {"title", "t"}, {"doc[title]", "T"}]
+    assert whole(posted, %{"words" => ["b"]}) == post(posted)
+    assert PostedReferences.whole(post(posted), %{}, nil) == post(posted)
+  end
+end

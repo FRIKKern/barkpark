@@ -727,6 +727,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           ref_filter_params: ref_filter_params,
           wrap_id: reference_row_id(assigns.field, row_path, row_value, idx),
           input_name: row_path,
+          key: posted_key(row_path, row_value),
           row_value: BarkparkWeb.Components.FieldInputs.reference_id(row_value),
           row_label: row_label(assigns, idx),
           ref_type: ref_type_of(item),
@@ -1301,10 +1302,17 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
   defp sanitize_id(s), do: s |> String.replace(~r/[^A-Za-z0-9_-]+/, "-") |> String.trim("-")
 
+  # The `_key` a row of references posts beside its id, under the name a row
+  # of objects posts its own (`PostedReferences`). It sits outside the ignored
+  # wrapper, so a patch keeps it current. Nil outside a document's form.
+  defp posted_key("doc[" <> _, row), do: row_key(row)
+  defp posted_key(_input_name, _row), do: nil
+
   # mediaAsset references browse/select from the media library; everything
   # else gets the generic document typeahead.
   defp reference_row(%{ref_type: "mediaAsset"} = assigns) do
     ~H"""
+    <input :if={@key} type="hidden" name={"#{@input_name}._key"} value={@key} />
     <div id={@wrap_id} phx-update="ignore" phx-hook="BarkparkFieldBridge" class="bp-array-ref-row" data-filter-params={@ref_filter_params}>
       <input
         type="hidden"
@@ -1327,6 +1335,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
   defp reference_row(assigns) do
     ~H"""
+    <input :if={@key} type="hidden" name={"#{@input_name}._key"} value={@key} />
     <div id={@wrap_id} phx-update="ignore" phx-hook="BarkparkFieldBridge" class="bp-array-ref-row">
       <input
         type="hidden"

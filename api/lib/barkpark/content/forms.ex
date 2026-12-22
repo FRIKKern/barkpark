@@ -21,6 +21,7 @@ defmodule Barkpark.Content.Forms do
 
   alias Barkpark.Content
   alias Barkpark.Content.Forms.ObjectRebase
+  alias Barkpark.Content.Forms.PickedReference
   alias Barkpark.Content.Forms.Unset
   alias Barkpark.Content.PortableText.ParseMemo
 
@@ -217,16 +218,15 @@ defmodule Barkpark.Content.Forms do
       # seeded post rewrote `author: {"_ref": "seed-author-3"}` to
       # `"seed-author-3"` and every `post.author?._ref` reader dropped the post.
       # An untouched `{_ref}` reference keeps its stored value byte-identical;
-      # an EDITED one keeps its object (`_ref` replaced, sibling keys kept).
+      # an EDITED one keeps its object, pointed at the new document
+      # (`PickedReference`).
       # A bare-id stored value is rewritten as `{_ref}` on this save (owner
       # ruling #42: `coerce_field_value/2` + `restore_untouched/3`); a cleared
       # ("") post is left exactly as before.
-      %{"type" => "reference", "name" => key}, acc when is_binary(key) ->
+      %{"type" => "reference", "name" => key} = field, acc when is_binary(key) ->
         case {Map.fetch(acc, key), Map.get(base_content, key)} do
-          {{:ok, posted}, %{"_ref" => ref} = stored} when is_binary(posted) and posted != "" ->
-            if posted == ref,
-              do: Map.put(acc, key, stored),
-              else: Map.put(acc, key, Map.put(stored, "_ref", posted))
+          {{:ok, posted}, %{"_ref" => _} = stored} when is_binary(posted) and posted != "" ->
+            Map.put(acc, key, PickedReference.put(field, stored, posted))
 
           _ ->
             acc
