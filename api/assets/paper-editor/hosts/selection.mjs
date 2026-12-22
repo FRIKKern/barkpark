@@ -133,6 +133,22 @@ inEachBrowser(async (t, browser) => {
     await page.close();
   });
 
+  await t.test("select all, then another person adds a paragraph first and last: the next key leaves both", async () => {
+    const page = await open(browser);
+    await page.keyboard.press("Control+a");
+    await page.evaluate((text) => {
+      const says = (id, value) => ({ id, type: "paragraph", content: [{ type: "text", value }] });
+      window.host.liveRemote = true;
+      window.host.applyServerBlocks([says("p-0", "Before."), says("p-1", text), says("p-2", "After.")]);
+    }, OLD);
+    await page.waitForTimeout(60); // the browser's own selectionchange has reached the editor
+    await page.keyboard.type("Typed.");
+    assert.deepEqual((await words(page)).split(/\n+/), ["Before.", "Typed.", "After."]);
+    await page.keyboard.press("Control+z");
+    assert.deepEqual((await words(page)).split(/\n+/), ["Before.", OLD, "After."]);
+    await page.close();
+  });
+
   await t.test("a page that has just loaded rests at the start", async () => {
     const page = await open(browser);
     await page.keyboard.type("+");

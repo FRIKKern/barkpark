@@ -183,12 +183,32 @@ await check("select all, bold, italic: both, on every word, and undo takes them 
     assert.deepEqual([marks(canvas), all(canvas)], [["", ""], true]);
   } finally { canvas.remove(); }
 });
-await check("select all, then another person's edit arrives: all is still selected", async () => {
+// Another person's edit: the selection stays on the words that were selected, by both ways such an edit comes in.
+const said = (value) => [{ type: "text", value }];
+const [ONE, TWO, THREE] = ["One first", "Two mid", "Three last"].map((value, i) => ({ id: `b-${i}`, type: "paragraph", content: said(value) }));
+const THEIRS = { id: "theirs", type: "paragraph", content: said("Theirs") };
+for (const live of [false, true]) for (const [name, blocks, words, left] of [
+  ["a paragraph first", [THEIRS, ONE, TWO, THREE], "One first/Two mid/Three last", ["Theirs", "k"]],
+  ["a paragraph last", [ONE, TWO, THREE, THEIRS], "One first/Two mid/Three last", ["k", "Theirs"]],
+  ["a paragraph in the middle", [ONE, THEIRS, TWO, THREE], "One first/Theirs/Two mid/Three last", ["k"]],
+  ["a word before the first", [{ ...ONE, content: said("Theirs One first") }, TWO, THREE], "One first/Two mid/Three last", ["Theirs k"]],
+  ["a word after the last", [ONE, TWO, { ...THREE, content: said("Three last Theirs") }], "One first/Two mid/Three last", ["k Theirs"]],
+  ["another word among them", [ONE, { ...TWO, content: said("Two Theirs") }, THREE], "One first/Two Theirs/Three last", ["k"]],
+]) await check(`select all, then another person writes ${name} (${live ? "live" : "idle"}): the next key takes the selected words, and one undo brings all back`, async () => {
   const { canvas } = await mountHydrated();
   try {
+    canvas.blocks = structuredClone([ONE, TWO, THREE]);
+    canvas.liveRemote = live;
     canvas._editor.commands.selectAll();
-    canvas.applyServerBlocksIfIdle([RUN[0], { ...RUN[1], content: [{ type: "text", value: "Their words." }] }, { id: "bc-new", type: "paragraph", content: [{ type: "text", value: "More." }] }]);
-    assert.deepEqual([text(canvas), all(canvas)], [["Canvas end check", "Their words.", "More."], true]);
+    if (live) canvas.applyServerBlocks(structuredClone(blocks));
+    else canvas.applyServerBlocksIfIdle(structuredClone(blocks));
+    const { state, view } = canvas._editor;
+    const both = text(canvas);
+    assert.equal(state.doc.textBetween(state.selection.from, state.selection.to, "/"), words);
+    view.dispatch(state.tr.insertText("k"));
+    assert.deepEqual(text(canvas), left);
+    canvas.undo();
+    assert.deepEqual(text(canvas), both);
   } finally { canvas.remove(); }
 });
 for (const [name, before] of [
