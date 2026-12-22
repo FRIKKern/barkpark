@@ -83,7 +83,8 @@ defmodule BarkparkWeb.Studio.EditorDayTest do
             {"a table's cells apart",
              "<table><tr><td>Name</td><td>Price</td></tr><tr><td>Tea</td><td>30</td></tr></table>",
              ["Name.+Price.+Tea.+30"]},
-            {"an image", ~s(<p>Before</p><img src="/cat.png" alt="A cat"><p>After</p>), ["cat.png"]},
+            {"an image", ~s(<p>Before</p><img src="/cat.png" alt="A cat"><p>After</p>),
+             ["cat.png"]},
             {"letters written as entities", "<p>Bl&aring;b&aelig;r &ndash; 5 kr</p>",
              ["Blåbær – 5 kr"]},
             {"the bullets", "<ul><li><p>One</p></li><li><p>Two</p></li></ul>",
@@ -110,6 +111,26 @@ defmodule BarkparkWeb.Studio.EditorDayTest do
       end
     end
 
+    describe "#{view}, rich text stored as HTML in a list row" do
+      # The page draws such a text in a plain text box, so nothing here rests
+      # on the page's script: the box posts the text it was drawn with.
+      test "any other field saved first, then one in the row: the words stay" do
+        story = %{"name" => "story", "type" => "richText"}
+        of = %{"type" => "composite", "fields" => [@note, story]}
+        rows = %{"name" => "rows", "type" => "arrayOf", "of" => of}
+        html = "<p>Hello there</p>"
+        row = fn key -> %{"_key" => key, "note" => "a", "story" => html} end
+        c = day([@title, @note, rows], %{"rows" => [row.("r1"), row.("r2")]}) |> open(@view)
+        assert ~s(doc[rows][0].story) in names(c)
+        assert edit(c, "doc[note]", "first")["rows"] == [row.("r1"), row.("r2")]
+        now = edit(c, "doc[rows][0].note", "b")
+        assert [%{"note" => "b", "story" => first}, %{"story" => second}] = now["rows"]
+        assert in_history?(c, "rows", [row.("r1"), row.("r2")])
+        assert inspect(second) =~ "Hello there"
+        assert inspect(first) =~ "Hello there"
+      end
+    end
+
     describe "#{view}, duplicate" do
       test "the copy has the words another editor saved, as the page shows them" do
         c = day([@title, @note], %{"note" => "Old words"})
@@ -124,7 +145,12 @@ defmodule BarkparkWeb.Studio.EditorDayTest do
       end
 
       test "a field the editor cleared is empty in the copy too" do
-        c = day([@title, @note], %{"note" => "Words"}, schema: %{"initial_values" => %{"note" => "Write here"}}) |> open(@view)
+        c =
+          day([@title, @note], %{"note" => "Words"},
+            schema: %{"initial_values" => %{"note" => "Write here"}}
+          )
+          |> open(@view)
+
         assert edit(c, "doc[note]", "")["note"] in [nil, ""]
         known = ids(c)
         EditorPost.press(c.page, "duplicate-doc")
@@ -140,7 +166,13 @@ defmodule BarkparkWeb.Studio.EditorDayTest do
             {"text to a list of ticks", "Mondays",
              %{"type" => "arrayOf", "of" => %{"type" => "select", "options" => ["red", "blue"]}}},
             {"text to an object with a switch", "old words",
-             %{"type" => "composite", "fields" => [%{"name" => "a", "type" => "string"}, %{"name" => "on", "type" => "boolean"}]}},
+             %{
+               "type" => "composite",
+               "fields" => [
+                 %{"name" => "a", "type" => "string"},
+                 %{"name" => "on", "type" => "boolean"}
+               ]
+             }},
             {"a list of images to one image", [%{"url" => "/a.png"}], %{"type" => "image"}}
           ] do
         test "#{name}: another field saved keeps the old value" do
