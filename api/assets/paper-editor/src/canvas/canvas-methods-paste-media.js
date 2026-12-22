@@ -374,8 +374,8 @@ export function _fitPastedSlice(slice) {
     // must not collide with a block the doc already holds.
     const nodes = this._rt(fit.blocks).content.map((json) =>
       schema.nodeFromJSON({ ...json, attrs: { ...(json.attrs || {}), bpId: null } }));
-    // A table's cells stay lines of their own; anything else flows into the text it lands in.
-    const cells = blocks.some((block) => block.type === "table") && !allowedBlockTypes(vocab).has("table");
+    // A table stands on its own, as do the lines its cells become; anything else flows into the text it lands in.
+    const cells = blocks.some((block) => block.type === "table");
     const content = Fragment.from(nodes);
     return { slice: cells ? new Slice(content, 0, 0) : Slice.maxOpen(content), dropped: leftOut.concat(fit.dropped) };
   }

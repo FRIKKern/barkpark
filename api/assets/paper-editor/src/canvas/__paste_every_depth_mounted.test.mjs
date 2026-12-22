@@ -166,6 +166,17 @@ test("a table pasted over a selection that starts in a list goes in, wherever th
   }
 });
 
+test("a held table pasted with something that had to be fitted leaves the text around it alone", async () => {
+  for (const other of [`<ul><li>Red<ol><li>Dye</li></ol></li></ul>`, "<h2>Head</h2>"]) for (const html of [other + CELLS, CELLS + other]) for (const [at, before, after] of [[1, "", "Alamp"], [3, "A", "lamp"], [7, "Alamp", ""]]) {
+    const canvas = await pasted(field({ lists: ["bullet"], of: ["table"] }), html, "x", { blocks: [paragraph("p-1", "A lamp")], at });
+    const blocks = live(canvas);
+    assert.equal(text(blocks.filter((block) => block.type === "table")), "NorthSouth", `the table alone, at ${at}`);
+    const words = text(blocks.filter((block) => block.type !== "table"));
+    assert.equal(words, before + (other.startsWith("<ul") ? "RedDye" : "Head") + after, `the words, in order, at ${at}`);
+    canvas.remove();
+  }
+});
+
 // ── a mark the field lacks around one it holds ───────────────────────────────
 const inline = (canvas) => live(canvas).flatMap((block) => block.content);
 const link = (value) => ({ type: "link", href: "https://example.com", children: [{ type: "text", value }] });
