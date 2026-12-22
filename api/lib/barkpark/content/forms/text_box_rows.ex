@@ -7,9 +7,11 @@ defmodule Barkpark.Content.Forms.TextBoxRows do
   Posted as it was drawn, no one touched the row. Read as the row's words, a
   rich text became its own JSON, once more at every save of any field.
   `Barkpark.Content.Forms` asks here in the save, and the page's form holds what
-  the save made of such a list (`in?/1`). After a refused save it holds what was
-  typed (`as_typed/4`).
+  the save made of such a list (`in?/1`, `as_stored/3`). After a refused save it
+  holds what was typed (`as_typed/4`).
   """
+
+  alias Barkpark.Content.Forms.StoredRows
 
   @own_input ~w(string text number boolean url email date datetime image reference codelist) ++
                ~w(localizedText select composite arrayOf)
@@ -45,6 +47,57 @@ defmodule Barkpark.Content.Forms.TextBoxRows do
     do: is_binary(posted) and posted == row
 
   def untouched?(_of, _posted, _row), do: false
+
+  @doc """
+  `form`, the fields of a post that was stored, as the page's form holds them,
+  with each list drawn in text boxes as `stored` holds it. Else the next post is
+  an edit no one made: with another editor's save in between, the save and the
+  form read a row against two versions, and a text was wrapped once more.
+
+  Nothing else is taken from `stored`. Which stored row an object in a list is,
+  `StoredRows` says; one that is none of them stays as it is.
+  """
+  @spec as_stored(map(), map(), map() | nil) :: map()
+  def as_stored(form, stored, %{fields: fields}) when is_list(fields),
+    do: subfields(fields, form, stored)
+
+  def as_stored(form, _stored, _schema), do: form
+
+  defp subfields(fields, form, stored) do
+    Enum.reduce(fields, form, fn
+      %{"name" => name} = field, acc when is_map_key(acc, name) and is_map_key(stored, name) ->
+        if in?(field), do: Map.put(acc, name, lists(field, acc[name], stored[name])), else: acc
+
+      _field, acc ->
+        acc
+    end)
+  end
+
+  defp lists(%{"type" => "composite", "fields" => subs}, %{} = value, %{} = stored)
+       when is_list(subs),
+       do: subfields(subs, value, stored)
+
+  defp lists(%{"type" => "arrayOf", "of" => of}, rows, stored)
+       when is_list(rows) and is_list(stored) do
+    if boxes_only?(of) do
+      stored
+    else
+      Enum.zip_with(rows, StoredRows.find(rows, stored, &is_map/1), fn
+        %{} = row, {:ok, %{} = one} -> lists(member(of, row), row, one)
+        row, _found -> row
+      end)
+    end
+  end
+
+  defp lists(_field, value, _stored), do: value
+
+  # A list of such rows, or of such lists: nothing else is in it.
+  defp boxes_only?(%{"type" => "arrayOf", "of" => of}), do: boxes_only?(of)
+  defp boxes_only?(of), do: box?(of)
+
+  defp member([one], _row), do: one
+  defp member(of, row) when is_list(of), do: Enum.find(of, %{}, &(&1["name"] == row["_type"]))
+  defp member(of, _row), do: of
 
   @doc """
   The row the form holds after a refused save: the stored row if no one touched

@@ -62,6 +62,33 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
     assert TextBoxRows.in?(%{"type" => "composite", "fields" => [list.(%{"type" => "slug"})]})
   end
 
+  test "after a save, only the lists drawn in text boxes are taken from what was stored" do
+    slugs = %{"name" => "slugs", "type" => "arrayOf", "of" => %{"type" => "slug"}}
+    text = %{"name" => "text", "type" => "string"}
+    deep = %{"name" => "deep", "type" => "composite", "fields" => [text, slugs]}
+    row = %{"name" => "row", "type" => "composite", "fields" => [text, slugs, deep]}
+    schema = %{fields: [%{"name" => "rows", "type" => "arrayOf", "of" => row}]}
+
+    row = fn key, text, slugs ->
+      own = %{"text" => text, "slugs" => slugs}
+      Map.merge(own, %{"_type" => "row", "_key" => key, "deep" => own})
+    end
+
+    rows = fn form, stored ->
+      form = TextBoxRows.as_stored(%{"rows" => form}, %{"rows" => stored}, schema)
+      form["rows"]
+    end
+
+    form = [row.("a", "form a", ["1"]), row.("b", "form b", ["2"])]
+    stored = [row.("b", "stored b", ["B"]), row.("a", "stored a", ["A"])]
+    assert rows.(form, stored) == [row.("a", "form a", ["A"]), row.("b", "form b", ["B"])]
+
+    # A row that is not stored, and rows no key tells apart after one was added.
+    assert rows.(form, [hd(stored)]) == [row.("a", "form a", ["1"]), row.("b", "form b", ["B"])]
+    bare = &Enum.map(&1, fn row -> Map.delete(row, "_key") end)
+    assert rows.(bare.(form), bare.([hd(stored) | stored])) == bare.(form)
+  end
+
   setup do
     was = Application.get_env(:barkpark, :canonical_shape_writes)
     on_exit(fn -> Application.put_env(:barkpark, :canonical_shape_writes, was) end)
@@ -75,19 +102,11 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
     inner = list.("inner", of)
 
     fields = [
-      %{"name" => "title", "title" => "Title", "type" => "string"},
-      %{"name" => "note", "title" => "Note", "type" => "string"},
       list.("rows", of),
       object.("object", [inner]),
       list.("lists", %{"type" => "arrayOf", "of" => of}),
       list.("objects", object.("item", [inner]))
     ]
-
-    {:ok, _} =
-      Content.upsert_schema(
-        %{"name" => c.type, "title" => "Rows", "visibility" => "public", "fields" => fields},
-        "production"
-      )
 
     content = %{
       "note" => "a",
@@ -96,6 +115,64 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
       "lists" => [rows],
       "objects" => [%{"_key" => "o", "_type" => "item", "inner" => rows}]
     }
+
+    open_page(c, view, fields, content)
+  end
+
+  # The list in an object and in a row, beside a rich text, a text field that
+  # holds an object, and a part the type does not name.
+  defp open_beside(conn, view, of, rows) do
+    subs = [
+      %{"name" => "words", "title" => "Words", "type" => "richText"},
+      %{"name" => "inner", "title" => "inner", "type" => "arrayOf", "of" => of},
+      %{"name" => "undrawn", "title" => "Undrawn", "type" => "string"}
+    ]
+
+    object = &%{"name" => &1, "title" => &1, "type" => "composite", "fields" => subs}
+    list = &%{"name" => &1, "title" => &1, "type" => "arrayOf", "of" => &2}
+
+    fields = [
+      object.("box"),
+      list.("items", object.("item")),
+      list.("tags", %{"type" => "string"})
+    ]
+
+    content = Map.merge(beside("old", rows), %{"note" => "a", "tags" => ["t1", "t2"]})
+    open_page(setup_doc(conn), view, fields, content)
+  end
+
+  defp beside(word, rows) do
+    # The other editor's words have one more custom block.
+    own = if word == "new", do: [%{"_type" => "pic", "_key" => "n", "caption" => "New"}], else: []
+
+    object = %{
+      "words" => [block("k", word), @picture | own],
+      "inner" => rows,
+      "undrawn" => %{"by" => word},
+      "unnamed" => word
+    }
+
+    %{"box" => object, "items" => [Map.merge(object, %{"_key" => "o", "_type" => "item"})]}
+  end
+
+  defp stored_object(content, "items"), do: hd(content["items"])
+  defp stored_object(content, name), do: content[name]
+  defp without_inner(content, name), do: content |> stored_object(name) |> Map.delete("inner")
+
+  defp save_other(c, was, change) do
+    attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => Map.merge(was, change)}
+    {:ok, _} = Content.upsert_document(c.type, attrs, "production")
+  end
+
+  defp open_page(c, view, fields, content) do
+    text = &%{"name" => &1, "title" => &1, "type" => "string"}
+    fields = [text.("title"), text.("note") | fields]
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => c.type, "title" => "Rows", "visibility" => "public", "fields" => fields},
+        "production"
+      )
 
     attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content}
     {:ok, _} = Content.upsert_document(c.type, attrs, "production")
@@ -129,6 +206,8 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
   defp boxes(page, at), do: for(i <- 0..1, do: page |> box("#{at}[#{i}]") |> hd())
   defp in_box(row), do: if(is_binary(row), do: row, else: Jason.encode!(row))
 
+  defp old_boxes(a, b), do: %{"0" => in_box(a), "1" => in_box(b)}
+
   defp row_text(%{"current" => text}), do: text
   defp row_text(row), do: if(is_binary(row), do: row, else: hd(words(row)))
 
@@ -148,11 +227,11 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
     end
   end
 
-  defp press(page, action) do
+  defp press(page, action, field \\ "rows") do
     EditorPost.press(page, "array_op", %{
       "action" => action,
-      "field" => "rows",
-      "path" => "doc[rows]",
+      "field" => field,
+      "path" => "doc[#{field}]",
       "index" => "0"
     })
   end
@@ -257,14 +336,39 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
 
       for {_kind, of, [a, b | _]} <- @kinds do
         {c, page, was} = open(conn, @view, of, [a, b])
-        content = %{was | "rows" => [b, a, b]}
-        attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content}
-        {:ok, _} = Content.upsert_document(c.type, attrs, "production")
+        save_other(c, was, %{"rows" => [b, a, b]})
         assert eventually(fn -> form(page)["rows"] == [b, a, b] end)
 
-        old = %{"0" => in_box(a), "1" => in_box(b)}
-        change(page, %{"doc[note]" => "b", "doc[rows]" => old}, ["doc", "note"])
+        change(page, %{"doc[note]" => "b", "doc[rows]" => old_boxes(a, b)}, ["doc", "note"])
         only_notes_change(c, page, stored_and_held(c, page))
+      end
+    end
+
+    # The object beside the list is what the other editor wrote, also a part the
+    # page does not draw (an object in a text field) and one the type does not
+    # name. A press on another list writes the whole form.
+    test "#{@on}: another editor's object with such a list, this page's old rows, and a press",
+         %{conn: conn} do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+
+      for {_kind, of, [a, b | _]} <- @kinds, {name, at} <- [{"box", ""}, {"items", "[0]"}] do
+        {c, page, old} = open_beside(conn, @view, of, [a, b])
+        theirs = beside("new", [b, a, b])
+        save_other(c, old, theirs)
+        assert eventually(fn -> stored_object(form(page), name)["inner"] == [b, a, b] end)
+
+        list = "doc[#{name}]#{at}.inner"
+        change(page, %{"doc[note]" => "b", list => old_boxes(a, b)}, ["doc", "note"])
+        assert stored(c)["note"] == "b"
+        inner = &(&1 |> stored_object(name) |> Map.fetch!("inner"))
+        kept = inner.(stored(c))
+        assert inner.(form(page)) == kept
+
+        press(page, "remove_row", "tags")
+        now = stored(c)
+        assert now["tags"] == ["t2"]
+        assert inner.(now) == kept
+        assert without_inner(now, name) == without_inner(theirs, name)
       end
     end
 

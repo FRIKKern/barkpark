@@ -40,6 +40,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   import Phoenix.Component, only: [assign: 2, assign: 3]
 
   alias Barkpark.Content.Forms
+  alias Barkpark.Content.Forms.TextBoxRows
   alias BarkparkWeb.Components.FieldInputs
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.PostPath
@@ -68,17 +69,21 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   @doc """
   The form buffer after `params` was written. `socket` is the socket from
   before the save, `params` the post in storage shape and `raw_params` the
-  post as the browser sent it, both as `Forms.upsert_draft/6` was given them,
-  and `on` the document the save was made on.
+  post as the browser sent it, both as `Forms.upsert_draft/6` was given them.
   """
-  def into_form(socket, params, raw_params, saved_doc, on) do
+  def into_form(socket, params, raw_params, saved_doc) do
     waiting = waiting(socket, socket.assigns[:editor_form] || %{}) -- target(socket)
     kept = old_values(socket, params, raw_params, waiting)
-    params = with_seen_blocks(params, raw_params, socket, on.content || %{})
+    stored = saved_doc.content || %{}
+
+    params =
+      params
+      |> with_seen_blocks(raw_params, socket, true)
+      |> TextBoxRows.as_stored(stored, socket.assigns[:editor_schema])
 
     socket
     |> merge(PostPath.into_buffer(params, socket), kept)
-    |> keep_references(saved_doc.content || %{}, socket.assigns[:editor_schema])
+    |> keep_references(stored, socket.assigns[:editor_schema])
   end
 
   @doc """
@@ -87,7 +92,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   the one the post is a change of stops waiting.
   """
   def unchanged(socket, params, raw_params) do
-    params = with_seen_blocks(params, raw_params, socket, :seen)
+    params = with_seen_blocks(params, raw_params, socket, true)
     form = socket.assigns[:editor_form] || %{}
     values = Map.drop(waiting_values(socket), target(socket))
     posted_form = merge(socket, PostPath.into_buffer(params, socket), waiting(socket, form))
@@ -138,7 +143,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   def shape(raw, socket) do
     raw
     |> Forms.coerce_params(socket.assigns[:editor_schema])
-    |> with_seen_blocks(raw, socket, nil)
+    |> with_seen_blocks(raw, socket, false)
   end
 
   @doc """
@@ -167,11 +172,11 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
     end
   end
 
-  defp with_seen_blocks(params, raw, socket, on) do
+  defp with_seen_blocks(params, raw, socket, saved?) do
     case Lifecycle.base_doc(socket) do
       %{content: %{} = seen} ->
         raw = Map.reject(raw, fn {name, _value} -> whole?(socket, name) end)
-        Forms.with_seen_blocks(params, raw, seen, socket.assigns[:editor_schema], on)
+        Forms.with_seen_blocks(params, raw, seen, socket.assigns[:editor_schema], saved?)
 
       _ ->
         params

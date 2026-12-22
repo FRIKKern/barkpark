@@ -1123,23 +1123,20 @@ defmodule Barkpark.Content.Forms do
   took it drew an editor without them: the next post stored the text so.
   A legacy `body` stays HTML, as the form holds it.
 
-  `on` is the content the save was made on, which can be older than `seen`
-  (`:seen` for `seen` itself). A list drawn in text boxes (`TextBoxRows`) is what
-  the save made of it: of anything else, the next post is an edit no one made.
-  After a refused save it is nil, and each box keeps what was typed.
+  `saved?` says that the post is in the store. A list drawn in text boxes
+  (`TextBoxRows`) is then what the save made of it: of anything else, the next
+  post is an edit no one made. After a refused save each box keeps what was typed.
   """
-  @spec with_seen_blocks(map(), map(), map(), map() | nil, map() | :seen | nil) :: map()
-  def with_seen_blocks(coerced, raw, seen, schema, on \\ :seen)
+  @spec with_seen_blocks(map(), map(), map(), map() | nil, boolean()) :: map()
+  def with_seen_blocks(coerced, raw, seen, schema, saved? \\ true)
 
-  def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema, on)
+  def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema, saved?)
       when is_map(coerced) and is_map(raw) and is_map(seen) do
-    on = if on == :seen, do: seen, else: on
-
     Enum.reduce(CanonicalShapes.for_type(schema, nil).fields || [], coerced, fn
       %{"name" => name} = field, acc when is_map_key(acc, name) and is_map_key(raw, name) ->
         read =
-          if on && TextBoxRows.in?(field),
-            do: as_saved(field, acc[name], raw[name], on[name]),
+          if saved? and TextBoxRows.in?(field),
+            do: as_saved(field, acc[name], raw[name], seen[name]),
             else: seen_blocks(field, acc[name], raw[name], seen[name])
 
         html? = is_binary(acc[name]) and is_list(read)
@@ -1150,7 +1147,7 @@ defmodule Barkpark.Content.Forms do
     end)
   end
 
-  def with_seen_blocks(coerced, _raw, _seen, _schema, _on), do: coerced
+  def with_seen_blocks(coerced, _raw, _seen, _schema, _saved?), do: coerced
 
   # As `preserve_untouched_fields/3` and `build_content/2`: a field with no edit
   # is as stored, one with an edit is in storage shape throughout.
