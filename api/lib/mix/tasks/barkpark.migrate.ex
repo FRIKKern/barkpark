@@ -29,8 +29,8 @@ defmodule Mix.Tasks.Barkpark.Migrate do
   run returns, before anything after it in an alias (`mix test`) starts the
   repo.
 
-  A change waits at most 5 seconds for a table another session is using, and is
-  then tried again (`Barkpark.MigrationLocks`).
+  A change that runs in a transaction waits at most 5 seconds for a table
+  another session is using, and is then tried again (`Barkpark.MigrationLocks`).
   """
 
   use Mix.Task

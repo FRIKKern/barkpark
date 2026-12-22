@@ -23,21 +23,20 @@ defmodule Barkpark.MigrationLocks do
   ## Where it applies
 
   `run/2` wraps both migrate paths, `Barkpark.Release.migrate/1` and
-  `Mix.Tasks.Barkpark.Migrate`. While it runs, `Barkpark.Repo` puts
-  `SET LOCAL lock_timeout` first in the transaction Ecto opens for a migration.
-  No migration file has to ask for it. A migration that sets its own
+  `Mix.Tasks.Barkpark.Migrate`. While it runs, `SET LOCAL lock_timeout` comes
+  first in the transaction Ecto opens around a migration, and in no other
+  (`bound/2`). No migration file has to ask for it. A migration that sets its own
   `lock_timeout` keeps it, because that statement comes later.
 
   ## Where it does not
 
   A migration with `@disable_ddl_transaction true` is left alone: no limit, and
   no new try. Nothing rolls it back whole, so a new try would run its first
-  steps twice. That is right for an index build that runs beside the saves
-  (`CONCURRENTLY`), which does not hold them up while it waits. It is wrong for
-  anything else, so `test/barkpark/migration_outside_transaction_test.exs`
-  allows only such index builds there. Some older migrations also alter a table
-  or a trigger outside a transaction. They are listed in that test, and a
-  database that has yet to run them can still have saves wait behind them.
+  steps twice. An index build that runs beside the saves (`CONCURRENTLY`) does
+  not hold them up while it waits. Anything else in such a migration can, so
+  put it in a migration of its own. Some older ones do alter a table or a
+  trigger there, and a database that has yet to run them can still have saves
+  wait behind them.
   """
 
   require Logger
@@ -81,8 +80,9 @@ defmodule Barkpark.MigrationLocks do
   rescue
     error in Postgrex.Error ->
       cond do
-        # Only a change that `limited/3` saw refused is known to be undone whole.
-        not Application.get_env(:barkpark, @refused_key, false) ->
+        # A refused lock, and in the transaction Ecto opened: only then is the
+        # change known to be undone whole.
+        not (lock_refused?(error) and Application.get_env(:barkpark, @refused_key, false)) ->
           reraise error, __STACKTRACE__
 
         number >= opts[:attempts] ->
@@ -122,15 +122,15 @@ defmodule Barkpark.MigrationLocks do
   defp lock_refused?(_error), do: false
 
   @doc """
-  Called by `Barkpark.Repo.prepare_transaction/2` for every transaction.
-  Changes only the one Ecto opens around a migration, during a migration run.
-  Any other comes back as it was, also one that a migration opens itself.
+  Called by `Barkpark.Repo.transact/2` for every transaction. Changes only the
+  one Ecto opens around a migration, during a migration run. Any other comes
+  back as it was, also one that a migration opens itself, in any process.
   """
   @spec bound(fun() | Ecto.Multi.t(), module()) :: fun() | Ecto.Multi.t()
   def bound(fun_or_multi, repo) do
     ms = Application.get_env(:barkpark, @env_key)
 
-    if is_integer(ms) and ms > 0 and is_function(fun_or_multi, 0) and not in_a_migration?(),
+    if is_integer(ms) and ms > 0 and is_function(fun_or_multi, 0) and opened_by_ecto?(repo),
       do: fn -> limited(fun_or_multi, repo, ms) end,
       else: fun_or_multi
   end
@@ -144,12 +144,16 @@ defmodule Barkpark.MigrationLocks do
       reraise error, __STACKTRACE__
   end
 
-  # Ecto opens a migration's transaction before it starts the migration's code.
-  # A transaction opened from inside that code is the migration's own.
-  defp in_a_migration? do
-    is_atom(Ecto.Migration.direction())
-  rescue
-    RuntimeError -> false
+  # `Ecto.Migrator` opens the transaction around a migration, and nothing marks
+  # it, so this looks at who called the repo. A migration's own code is called
+  # from `Ecto.Migration.Runner`, or runs in a process of its own.
+  defp opened_by_ecto?(repo) do
+    {:current_stacktrace, stack} = Process.info(self(), :current_stacktrace)
+
+    caller =
+      Enum.find(stack, fn {module, _, _, _} -> module not in [Process, __MODULE__, repo] end)
+
+    match?({Ecto.Migrator, _, _, _}, caller)
   end
 
   # `SET` takes no bind parameters. The value is an integer from this module's

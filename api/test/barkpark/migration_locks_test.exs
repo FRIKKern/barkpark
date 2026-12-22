@@ -187,6 +187,81 @@ defmodule Barkpark.MigrationLocksTest do
            "the limit outlived the migration run"
   end
 
+  test "a transaction such a change opens in another process is left alone too", ctx do
+    write_migration!(
+      ctx,
+      """
+      #{count_try()}
+      execute("CREATE TABLE first_step (id int)", "SELECT 1")
+      execute(fn ->
+        task = Task.async(fn ->
+          try do
+            Barkpark.Repo.transaction(fn ->
+              :persistent_term.put(:inner, Barkpark.Repo.query!("SHOW lock_timeout").rows)
+              Barkpark.Repo.query!("LOCK TABLE documents_probe IN ACCESS EXCLUSIVE MODE NOWAIT")
+            end)
+          rescue
+            error in Postgrex.Error -> error.postgres.code
+          end
+        end)
+        # Refused there, and taken care of. What fails is something else.
+        :lock_not_available = Task.await(task)
+        repo().query!("SELECT no_such_column FROM documents_probe")
+      end, fn -> :ok end)
+      """,
+      attributes: "@disable_ddl_transaction true\n@disable_migration_lock true"
+    )
+
+    limit!(ctx.peer, lock_timeout_ms: 200, pause_ms: 50, attempts: 5)
+    read_done = open_reader(ctx)
+
+    assert Task.await(start_migration(ctx, :release), @never) == {:error, :undefined_column}
+    assert tries(ctx) == 1
+    assert :peer.call(ctx.peer, :persistent_term, :get, [:inner, :not_run]) == [["0"]]
+    read_done.()
+  end
+
+  describe "a new try" do
+    # A refused lock in Ecto's own transaction leaves this mark.
+    @mark :migration_lock_refused
+
+    test "comes after a refused lock in Ecto's own transaction" do
+      assert runs(:lock_not_available, true) == 3
+    end
+
+    test "does not come after another error, whatever was refused before it" do
+      assert runs(:undefined_column, true) == 1
+    end
+
+    test "does not come after a lock refused elsewhere" do
+      assert runs(:lock_not_available, false) == 1
+    end
+
+    defp runs(code, mark) do
+      counter = :counters.new(1, [])
+
+      assert_raise Postgrex.Error, fn ->
+        ExUnit.CaptureLog.capture_log(fn ->
+          Barkpark.MigrationLocks.run(
+            fn ->
+              :counters.add(counter, 1, 1)
+              if mark, do: Application.put_env(:barkpark, @mark, true)
+
+              raise %Postgrex.Error{
+                postgres: %{code: code, pg_code: "x", severity: "ERROR", message: "refused"}
+              }
+            end,
+            pause_ms: 1,
+            attempts: 3
+          )
+        end)
+      end
+
+      assert Application.get_env(:barkpark, @mark) == nil
+      :counters.get(counter, 1)
+    end
+  end
+
   test "outside a migration run a transaction keeps the server's own lock limit" do
     fun = fn -> :unchanged end
     assert Barkpark.MigrationLocks.bound(fun, @repo) == fun

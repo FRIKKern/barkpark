@@ -13,8 +13,8 @@ defmodule Barkpark.Release do
   `Ecto.Migrator.with_repo/3` (a running test repo must not be restarted), and
   the rest goes to `run_migrations/2`.
 
-  A change waits at most 5 seconds for a table another session is using, and is
-  then tried again (`Barkpark.MigrationLocks`).
+  A change that runs in a transaction waits at most 5 seconds for a table
+  another session is using, and is then tried again (`Barkpark.MigrationLocks`).
   """
   def migrate(opts \\ []) do
     load_app()
