@@ -1320,6 +1320,7 @@
                   "session_restarting",
                   "session_start_failed",
                   "share_expired",
+                  "sheet_being_replaced",
                   "slug_mismatch",
                   "slug_taken",
                   "source_not_found",

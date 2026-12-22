@@ -1735,8 +1735,8 @@ defmodule BarkparkWeb.Studio.SheetGrid do
                status: gettext("Renamed to %{title}", title: title)
              )}
 
-          {:error, _} ->
-            {:noreply, assign(socket, notice: "the new name could not be saved — try again")}
+          {:error, reason} ->
+            {:noreply, BarkparkWeb.Studio.SheetGrid.Ops.refuse_title(socket, reason, title)}
         end
     end
   end

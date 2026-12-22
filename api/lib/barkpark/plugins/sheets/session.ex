@@ -347,6 +347,8 @@ defmodule Barkpark.Plugins.Sheets.Session do
   require Logger
 
   alias Barkpark.Content
+  alias Barkpark.Content.{DocumentHold, DocumentOpsLock}
+  alias Barkpark.Plugins.Sheets.SessionHold
   alias Barkpark.Plugins.Sheets.Session.Ops
   alias Barkpark.Plugins.Sheets.Session.ReplayRing
 
@@ -354,6 +356,9 @@ defmodule Barkpark.Plugins.Sheets.Session do
   @supervisor Barkpark.Plugins.Sheets.SessionSupervisor
 
   @call_timeout 30_000
+  # A delete waits this long for a busy session, then goes on.
+  @hold_timeout 5_000
+  @end_again_ms 1_000
 
   # Per-call batch bound: one apply_ops call carries at most this many ops.
   # Refused outright ({:error, :batch_too_large, n}) before the call reaches
@@ -508,88 +513,89 @@ defmodule Barkpark.Plugins.Sheets.Session do
   end
 
   @doc """
-  Restore the sheet from OUTSIDE the session (task-1eaa2c0dc6e60047): `write`
-  runs through `replace/5`, then a fresh session starts from the restored row
-  and is announced, so every open grid sees a new epoch and refetches. Returns
-  `write`'s result; on an error the old session goes on as it was.
+  Restore the sheet from OUTSIDE the session (task-1eaa2c0dc6e60047): `replace/5`
+  with `:restore`. A fresh session then starts from the restored row and is
+  announced, so every open grid refetches.
   """
   @spec restore(String.t(), String.t(), scope(), (-> {:ok, term()} | {:error, term()})) ::
           {:ok, term()} | {:error, term()}
-  def restore(slug, dataset, workspace_id, write) when is_function(write, 0) do
-    with {:ok, _} = ok <- replace(slug, dataset, workspace_id, :restore, write) do
-      _ = call_session(slug, dataset, workspace_id, :announce_reload)
-      ok
-    end
-  end
+  def restore(slug, dataset, workspace_id, write),
+    do: replace(slug, dataset, workspace_id, :restore, write)
 
   @doc """
   Run `write`, which replaces (`:restore`) or removes (`:delete`) the stored
-  sheet, with the sheet's session held for as long as it takes.
+  sheet, with the sheet held (`SessionHold`, `Barkpark.Content.DocumentHold`).
 
-  A held session is the lock: the registry allows one per sheet, so nobody can
-  start another from the old row. While it is held it saves nothing and refuses
-  `apply_ops` and `set_title` with `{:error, {:being_replaced, kind}}`, so an
-  edit that arrives in the middle gets a true answer.
+  An open session first saves what is waiting, so it is a version in the history
+  before anything is written over it. Then, until `write` is over, every edit is
+  refused with `{:error, {:being_replaced, kind}}`, and nobody can start from the
+  old row. A write that succeeds ends the session; one that is refused leaves it
+  as it was.
 
-    * `write` returns `{:ok, _}`: the session ends unsaved. What it held is what
-      the write replaced.
-    * `write` returns `{:error, _}`: nothing was written, and the session goes on
-      with every edit it had.
-    * `write` raises, or the caller dies: the stored row decides. Untouched, the
-      session goes on; changed, it ends unsaved.
-
-  Returns `write`'s result, or the refusal when somebody else holds the sheet.
-  With no stored sheet, or Sheets off, there is no session to hold.
+  Returns `write`'s result, or `{:error, {:halted, reason}}` with nothing written:
+  the waiting edits could not be saved, or somebody else is replacing the sheet.
   """
   @spec replace(String.t(), String.t(), scope(), :restore | :delete, (-> result)) ::
-          result | {:error, term()}
-        when result: {:ok, term()} | {:error, term()}
+          result | {:error, {:halted, String.t()}}
+        when result: term()
   def replace(slug, dataset, workspace_id, kind, write)
       when kind in [:restore, :delete] and is_function(write, 0) do
-    case hold(slug, dataset, workspace_id, kind) do
-      {:ok, pid} ->
-        result = write_held(pid, write)
+    {ws, project} = scope_parts(workspace_id)
+    scope = [workspace_id: ws, project_id: project]
+    target = DocumentHold.document("sheet", slug, dataset, scope)
 
-        case result do
-          {:ok, _} -> end_held(pid, slug, dataset, workspace_id)
-          {:error, _} -> safe_call(pid, {:replace_end, :kept})
-        end
-
-        result
-
-      :nothing_to_hold ->
-        write.()
-
-      {:error, _} = error ->
-        error
-    end
+    if SessionHold.held_by_other?(target),
+      do: {:error, {:halted, "somebody else is restoring or deleting this sheet right now"}},
+      else: DocumentHold.run([target], kind, write, holders: [SessionHold])
   end
 
-  defp hold(slug, dataset, workspace_id, kind) do
-    if running?() do
-      case call_session(slug, dataset, workspace_id, {:replace_begin, kind, self()}) do
-        {:error, :not_found} -> :nothing_to_hold
-        held_or_error -> held_or_error
-      end
+  @doc false
+  # `SessionHold` only: the session saves what is waiting and is held. `:ok`,
+  # `{:error, reason}` when it could not save, or `:busy` or `:gone`. One too busy to answer reads this when it is done, too late to
+  # save: the write may have landed.
+  def begin_hold(pid, holder, ref, kind, target) do
+    deadline = System.monotonic_time(:millisecond) + @hold_timeout
+    hold_call(pid, {:hold, {holder, ref, kind, target}, deadline})
+  end
+
+  @doc false
+  # `SessionHold` only: `:ended` or `:goes_on`. Inside a transaction the session
+  # must not be waited for: it waits for that transaction before it ends.
+  def end_hold(pid, ref, outcome) do
+    if Barkpark.Repo.in_transaction?() do
+      GenServer.cast(pid, {:let_go, ref, outcome})
+      :later
     else
-      :nothing_to_hold
+      monitor = Process.monitor(pid)
+      answer = hold_call(pid, {:let_go, ref, outcome})
+
+      # The answer comes just before the exit, as for `discard/3`.
+      if answer == :ended do
+        receive do
+          {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+        after
+          @hold_timeout -> :ok
+        end
+      end
+
+      Process.demonitor(monitor, [:flush])
+      answer
     end
   end
 
-  defp write_held(pid, write) do
-    write.()
+  defp hold_call(pid, msg) do
+    GenServer.call(pid, msg, @hold_timeout)
   catch
-    class, reason ->
-      safe_call(pid, {:replace_end, :look})
-      :erlang.raise(class, reason, __STACKTRACE__)
+    :exit, {:timeout, _} -> :busy
+    :exit, _gone -> :gone
   end
 
-  # The held session ended by itself only if something killed it. One started
-  # since then may hold the old row, so that one is discarded instead.
-  defp end_held(pid, slug, dataset, workspace_id) do
-    if Process.alive?(pid),
-      do: end_and_wait(pid, {:replace_end, :replaced}),
-      else: discard(slug, dataset, workspace_id)
+  @doc false
+  # `SessionHold` only: a fresh session from the stored row, and every open grid
+  # refetches from it.
+  def announce_reload({dataset, workspace_id, project_id, slug}) do
+    scope = [workspace_id: workspace_id, project_id: project_id]
+    call_session(slug, dataset, scope, :announce_reload)
   end
 
   @doc """
@@ -630,7 +636,9 @@ defmodule Barkpark.Plugins.Sheets.Session do
   @spec running?() :: boolean()
   def running?, do: is_pid(Process.whereis(@registry)) and is_pid(Process.whereis(@supervisor))
 
-  defp live_sessions do
+  @doc false
+  # Every live session, `{key, pid}`. Also read by `SessionHold`.
+  def live_sessions do
     if running?(),
       do: Registry.select(@registry, [{{:"$1", :"$2", :_}, [], [{{:"$1", :"$2"}}]}]),
       else: []
@@ -842,98 +850,125 @@ defmodule Barkpark.Plugins.Sheets.Session do
     # persist) instead of killing the process outright.
     Process.flag(:trap_exit, true)
 
+    # Before the row is read: a hold taken after this finds this session.
+    holds = SessionHold.holds(dataset, pubid)
+
     case load_doc(pubid, dataset, scope_ws, scope_proj) do
       {:ok, doc} ->
         # Charts the save gate would refuse are dropped here, so a stored
         # junk value cannot halt every later flush.
         content = Barkpark.Plugins.Sheets.Charts.clean_content(doc.content || %{})
 
-        {:ok,
-         schedule_idle(%{
-           # MISNAMED, deliberately left alone: this holds a PUBLISHED-ID, not
-           # a slug. `init/1` is called with the registry key's third element,
-           # which `key/3` built as `Content.published_id(slug)`, and every
-           # reader here (`load_doc/3`, the ring key, the persist's `doc_id`)
-           # wants exactly that. `published_id/1` is idempotent and the two
-           # forms coincide for a plain slug, so the tuple the moduledoc
-           # documents — `{dataset, workspace_id, published-id}` — is CORRECT
-           # and this FIELD NAME is the drift, not the doc. Reported once as a
-           # key mismatch; it is not one.
-           #
-           # Not renamed to `published_id` because `Session.Ops` reads
-           # `state.slug` too (`ops.ex` `sheet_id:` and the `topic/3` call), so
-           # the rename is a cross-module change and this task's fence is
-           # session.ex + replay_ring.ex. Rename both together or not at all.
-           slug: pubid,
-           dataset: dataset,
-           title: doc.title,
-           # The registry-key half: the tenant the CALLER declared. Drives every
-           # read this session makes and the ReplayRing key. `nil` = unscoped.
-           scope_ws: scope_ws,
-           scope_proj: scope_proj,
-           # The ROW's own workspace — the topic key (`Content.doc_topic/4`
-           # normalizes a nil), unchanged by this fix.
-           workspace_id: doc.workspace_id,
-           # The row's own project, threaded into the debounced persist so the
-           # write resolves the sheet's OWN dataset row instead of the seeded
-           # Default project's.
-           project_id: Map.get(doc, :project_id),
-           content: content,
-           rev: 0,
-           # Incarnation stamp: rev restarts at 0 with every new session
-           # process, so clients must be able to tell "same counter, new
-           # incarnation" apart from a stale frame. Wall-clock microseconds
-           # (NOT unique_integer — that also restarts with the BEAM, the
-           # exact case this disambiguates) — two incarnations of the same
-           # sheet cannot init in the same microsecond.
-           epoch: System.system_time(:microsecond),
-           persisted_doc_id: doc.doc_id,
-           persisted_rev: doc.rev,
-           dirty?: false,
-           ops_since_flush: 0,
-           # Batch-scoped: tab_idx => the tab's cells BEFORE the current batch
-           # first touched it. Cell ops defer their recompute+broadcast here;
-           # flush_pending/1 settles each dirty tab once at the batch boundary.
-           # Always drained back to %{} before handle_call returns.
-           dirty_tabs: %{},
-           flush_timer: nil,
-           idle_timer: nil,
-           # nil, or `%{kind: kind, ref: ref}` while `replace/5` holds the sheet.
-           replacing: nil,
-           nonempty: Ops.count_nonempty(content),
-           formula_counts: Ops.count_formulas(content),
-           # Cross-tab precedent index (CT / wave-1):
-           # %{target_tab_idx => MapSet(dependent_tab_idx)} — "tab d references
-           # tab t by name". Drives cross-tab dirty propagation + the whole-doc
-           # recompute path in `Ops.flush_pending/1`; rebuilt on every settled
-           # formula/layout change. See `Ops.build_cross_tab_index/1`.
-           cross_tab_index: Ops.build_cross_tab_index(content),
-           undo: %{},
-           redo: %{},
-           cfg: config()
-         })}
+        state =
+          schedule_idle(%{
+            # MISNAMED, deliberately left alone: this holds a PUBLISHED-ID, not
+            # a slug. `init/1` is called with the registry key's third element,
+            # which `key/3` built as `Content.published_id(slug)`, and every
+            # reader here (`load_doc/3`, the ring key, the persist's `doc_id`)
+            # wants exactly that. `published_id/1` is idempotent and the two
+            # forms coincide for a plain slug, so the tuple the moduledoc
+            # documents — `{dataset, workspace_id, published-id}` — is CORRECT
+            # and this FIELD NAME is the drift, not the doc. Reported once as a
+            # key mismatch; it is not one.
+            #
+            # Not renamed to `published_id` because `Session.Ops` reads
+            # `state.slug` too (`ops.ex` `sheet_id:` and the `topic/3` call), so
+            # the rename is a cross-module change and this task's fence is
+            # session.ex + replay_ring.ex. Rename both together or not at all.
+            slug: pubid,
+            dataset: dataset,
+            title: doc.title,
+            # The registry-key half: the tenant the CALLER declared. Drives every
+            # read this session makes and the ReplayRing key. `nil` = unscoped.
+            scope_ws: scope_ws,
+            scope_proj: scope_proj,
+            # The ROW's own workspace — the topic key (`Content.doc_topic/4`
+            # normalizes a nil), unchanged by this fix.
+            workspace_id: doc.workspace_id,
+            # The row's own project, threaded into the debounced persist so the
+            # write resolves the sheet's OWN dataset row instead of the seeded
+            # Default project's.
+            project_id: Map.get(doc, :project_id),
+            content: content,
+            rev: 0,
+            # Incarnation stamp: rev restarts at 0 with every new session
+            # process, so clients must be able to tell "same counter, new
+            # incarnation" apart from a stale frame. Wall-clock microseconds
+            # (NOT unique_integer — that also restarts with the BEAM, the
+            # exact case this disambiguates) — two incarnations of the same
+            # sheet cannot init in the same microsecond.
+            epoch: System.system_time(:microsecond),
+            persisted_doc_id: doc.doc_id,
+            persisted_rev: doc.rev,
+            dirty?: false,
+            ops_since_flush: 0,
+            # Batch-scoped: tab_idx => the tab's cells BEFORE the current batch
+            # first touched it. Cell ops defer their recompute+broadcast here;
+            # flush_pending/1 settles each dirty tab once at the batch boundary.
+            # Always drained back to %{} before handle_call returns.
+            dirty_tabs: %{},
+            flush_timer: nil,
+            idle_timer: nil,
+            # nil, or the hold this sheet is under (`SessionHold`).
+            replacing: nil,
+            nonempty: Ops.count_nonempty(content),
+            formula_counts: Ops.count_formulas(content),
+            # Cross-tab precedent index (CT / wave-1):
+            # %{target_tab_idx => MapSet(dependent_tab_idx)} — "tab d references
+            # tab t by name". Drives cross-tab dirty propagation + the whole-doc
+            # recompute path in `Ops.flush_pending/1`; rebuilt on every settled
+            # formula/layout change. See `Ops.build_cross_tab_index/1`.
+            cross_tab_index: Ops.build_cross_tab_index(content),
+            undo: %{},
+            redo: %{},
+            cfg: config()
+          })
+
+        case SessionHold.covering(holds, state) do
+          nil -> {:ok, state}
+          hold -> {:ok, hold(state, hold)}
+        end
 
       {:error, :not_found} ->
         {:stop, :not_found}
     end
   end
 
-  # Held by `replace/5`: refuse every edit, and a second holder. This runs
-  # before the replay ring is asked, so a refused batch leaves no trace there.
+  # Held: refuse every edit. This runs before the replay ring is asked, so a
+  # refused batch leaves no trace there.
   @impl true
   def handle_call(msg, _from, %{replacing: %{kind: kind}} = state)
-      when elem(msg, 0) in [:apply_ops, :set_title, :replace_begin] do
+      when elem(msg, 0) in [:apply_ops, :set_title] do
     {:reply, {:error, {:being_replaced, kind}}, state}
   end
 
-  def handle_call({:replace_begin, kind, holder}, _from, state) do
-    {:reply, {:ok, self()}, %{state | replacing: %{kind: kind, ref: Process.monitor(holder)}}}
+  def handle_call({:hold, {_, _, _, target} = hold, deadline}, _from, state) do
+    cond do
+      state.replacing != nil or not SessionHold.covers?(target, state) ->
+        {:reply, :ok, state}
+
+      System.monotonic_time(:millisecond) > deadline ->
+        {:reply, :ok, hold(state, hold)}
+
+      true ->
+        case persist_result(state) do
+          {:ok, state} ->
+            {:reply, :ok, hold(state, hold)}
+
+          # One sheet is then not deleted. A whole dataset or workspace is.
+          {{:error, reason}, state} when elem(target, 0) == :document ->
+            {:reply, {:error, reason}, state}
+
+          {{:error, reason}, state} ->
+            {:reply, {:error, reason}, hold(state, hold)}
+        end
+    end
   end
 
-  def handle_call({:replace_end, outcome}, _from, state) do
-    case end_replacing(state, outcome) do
-      {:goes_on, state} -> {:reply, :ok, schedule_idle(state)}
-      {:ends, state} -> {:stop, :normal, :ok, state}
+  def handle_call({:let_go, ref, outcome}, _from, state) do
+    case let_go(state, ref, outcome) do
+      {:goes_on, state} -> {:reply, :goes_on, schedule_idle(state)}
+      {:ends, state} -> {:stop, :normal, :ended, state}
     end
   end
 
@@ -1141,6 +1176,13 @@ defmodule Barkpark.Plugins.Sheets.Session do
   end
 
   @impl true
+  # From inside a transaction: whether it commits is not known yet.
+  def handle_cast({:let_go, ref, _outcome}, %{replacing: %{ref: ref}} = state),
+    do: end_after_commit(state)
+
+  def handle_cast({:let_go, _ref, _outcome}, state), do: {:noreply, state}
+
+  @impl true
   def handle_info(:flush_debounce, state) do
     {:noreply, persist(%{state | flush_timer: nil})}
   end
@@ -1148,12 +1190,11 @@ defmodule Barkpark.Plugins.Sheets.Session do
   def handle_info(:idle_stop, %{replacing: %{}} = state), do: {:noreply, schedule_idle(state)}
 
   # The process that held the sheet died in the middle of its write.
-  def handle_info({:DOWN, ref, :process, _, _}, %{replacing: %{ref: ref}} = state) do
-    case end_replacing(state, :look) do
-      {:goes_on, state} -> {:noreply, schedule_idle(state)}
-      {:ends, state} -> {:stop, :normal, state}
-    end
-  end
+  def handle_info({:DOWN, monitor, :process, _, _}, %{replacing: %{monitor: monitor}} = state),
+    do: end_after_commit(state)
+
+  def handle_info({:end_again, ref}, %{replacing: %{ref: ref}} = state),
+    do: end_after_commit(state)
 
   def handle_info(:idle_stop, state) do
     {:stop, :normal, state}
@@ -1162,11 +1203,13 @@ defmodule Barkpark.Plugins.Sheets.Session do
   def handle_info(_msg, state), do: {:noreply, state}
 
   @impl true
-  # Stopped while held: save only if the write never landed.
-  def terminate(reason, %{replacing: %{}} = state) do
-    case end_replacing(state, :look) do
-      {:goes_on, state} -> terminate(reason, state)
-      {:ends, _state} -> :ok
+  # Held: what it had is saved already, and the row may be another by now.
+  def terminate(_reason, %{replacing: %{}} = state) do
+    if state.dirty? do
+      Logger.error(
+        "[Sheets.Session] #{state.dataset}/#{state.slug} was replaced while it was too busy to " <>
+          "save: its last edits are lost"
+      )
     end
   end
 
@@ -1225,11 +1268,12 @@ defmodule Barkpark.Plugins.Sheets.Session do
     state
   end
 
-  defp persist_result(%{dirty?: false} = state), do: {:ok, state}
-
-  # Held: a save now would write over what is being restored or deleted.
+  # Held: a save now would write over what is being restored or deleted. A
+  # caller that flushes before it publishes is told, also with nothing waiting.
   defp persist_result(%{replacing: %{kind: kind}} = state),
-    do: {{:error, {:being_replaced, kind}}, arm_debounce(state)}
+    do: {{:error, {:being_replaced, kind}}, state}
+
+  defp persist_result(%{dirty?: false} = state), do: {:ok, state}
 
   defp persist_result(state) do
     case write_content(state, []) do
@@ -1336,26 +1380,48 @@ defmodule Barkpark.Plugins.Sheets.Session do
 
   # ── timers + counters ────────────────────────────────────────────────────
 
-  # How a hold ends: `:replaced`, `:kept`, or `:look` at the stored row when
-  # nobody can say. `:ends` never saves.
-  defp end_replacing(%{replacing: nil} = state, _outcome), do: {:goes_on, state}
+  # ── held by somebody who deletes or replaces the sheet (`SessionHold`) ────
 
-  defp end_replacing(state, outcome) do
-    Process.demonitor(state.replacing.ref, [:flush])
+  # A held session has saved what it had, so ending it loses nothing. It goes on
+  # only when it is known that nothing was written.
+  defp hold(state, {holder, ref, kind, _target}) do
+    %{state | replacing: %{kind: kind, ref: ref, monitor: Process.monitor(holder)}}
+  end
+
+  defp let_go(%{replacing: %{ref: ref}} = state, ref, :kept) do
+    Process.demonitor(state.replacing.monitor, [:flush])
     state = %{state | replacing: nil}
+    state = if state.dirty?, do: arm_debounce(state), else: state
 
-    if outcome == :kept or (outcome == :look and row_untouched?(state)) do
-      {:goes_on, if(state.dirty?, do: arm_debounce(state), else: state)}
-    else
-      {:ends, cancel_debounce(%{state | dirty?: false})}
+    case SessionHold.current(state) do
+      nil -> {:goes_on, state}
+      other -> {:goes_on, hold(state, other)}
     end
   end
 
-  defp row_untouched?(state) do
-    case load_doc(state.slug, state.dataset, state.scope_ws, state.scope_proj) do
-      {:ok, doc} -> {doc.doc_id, doc.rev} == {state.persisted_doc_id, state.persisted_rev}
-      {:error, :not_found} -> false
-    end
+  # Also when another hold is on: this write may have landed.
+  defp let_go(%{replacing: %{}} = state, _ref, :written), do: {:ends, cancel_debounce(state)}
+  defp let_go(state, _ref, _outcome), do: {:goes_on, state}
+
+  # Wait for the transaction that may be deleting this sheet: a delete holds this
+  # lock to its commit. A session that ended before that would let the next one
+  # start from the old row.
+  defp end_after_commit(state) do
+    {:ok, :ok} =
+      Barkpark.Repo.transaction(fn ->
+        DocumentOpsLock.lock!(state.slug, "sheet", state.dataset)
+      end)
+
+    {:stop, :normal, cancel_debounce(state)}
+  rescue
+    error ->
+      Logger.warning(
+        "[Sheets.Session] #{state.dataset}/#{state.slug}: the database did not answer, still held: " <>
+          Exception.message(error)
+      )
+
+      Process.send_after(self(), {:end_again, state.replacing.ref}, @end_again_ms)
+      {:noreply, state}
   end
 
   defp arm_debounce(state) do

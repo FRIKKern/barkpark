@@ -1,3 +1,10 @@
+defmodule Barkpark.Plugins.Sheets.SessionReplaceTest.HaltingPersist do
+  @moduledoc false
+  def lifecycle_hooks, do: %{before_save: [&__MODULE__.halt/1]}
+  def halt(%{ctx: %{source: "sheets_session"}}), do: {:halt, "no room"}
+  def halt(_payload), do: :ok
+end
+
 defmodule Barkpark.Plugins.Sheets.SessionReplaceTest do
   @moduledoc """
   An edit during a restore or a delete is answered truthfully
@@ -158,15 +165,17 @@ defmodule Barkpark.Plugins.Sheets.SessionReplaceTest do
     end
   end
 
-  test "a new name is refused too, and a second restore", c do
+  test "a new name is refused too, and somebody else's restore", c do
     replace(c.slug, :restore, fn ->
       send(self(), {:name, Session.set_title(c.slug, @dataset, "T", nil)})
-      send(self(), {:second, replace(c.slug, :delete, fn -> flunk("both ran") end)})
+      other = colleague(fn -> replace(c.slug, :delete, fn -> flunk("both ran") end) end)
+      send(self(), {:second, other})
       write(:restore, c.slug, c.old)
     end)
 
     assert_received {:name, {:error, {:being_replaced, :restore}}}
-    assert_received {:second, {:error, {:being_replaced, :restore}}}
+    assert_received {:second, {:error, {:halted, reason}}}
+    assert reason =~ "somebody else"
   end
 
   test "a refused batch leaves no trace: the same request applies afterwards", c do
@@ -180,23 +189,134 @@ defmodule Barkpark.Plugins.Sheets.SessionReplaceTest do
     assert shown(c.slug, "B1") == "x"
   end
 
-  test "waiting edits are not saved while the sheet is held, and publish is told so", c do
-    {:ok, _} = edit(c.slug, "B1", "waiting")
+  for kind <- [:restore, :delete] do
+    @kind kind
+    test "#{kind}: what is waiting becomes a version in the history first", c do
+      {:ok, _} = edit(c.slug, "B1", "waiting")
+      refute Enum.any?(versions(c.slug), &(cell(&1.content, "B1") == "waiting"))
 
+      assert {:ok, _} = replace(c.slug, @kind, fn -> write(@kind, c.slug, c.old) end)
+
+      version = Enum.find(versions(c.slug), &(cell(&1.content, "B1") == "waiting"))
+      assert cell(version.content, "A1") == "new"
+
+      # And it can be brought back.
+      assert {:ok, _} = replace(c.slug, :restore, fn -> write(:restore, c.slug, version.id) end)
+      assert {stored(c.slug, "A1"), stored(c.slug, "B1")} == {"new", "waiting"}
+    end
+
+    test "#{kind}: refused when what is waiting cannot be saved, and nothing is lost", c do
+      {:ok, _} = edit(c.slug, "B1", "waiting")
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        Barkpark.PluginEnv.run_with([__MODULE__.HaltingPersist, Barkpark.Plugins.Sheets], fn ->
+          assert {:error, {:halted, reason}} = replace(c.slug, @kind, fn -> flunk("it ran") end)
+          assert reason =~ "could not be saved first"
+        end)
+      end)
+
+      assert {:ok, _} = edit(c.slug, "C1", "next")
+      assert :ok = Session.flush(c.slug, @dataset, nil)
+      assert {stored(c.slug, "B1"), stored(c.slug, "C1")} == {"waiting", "next"}
+    end
+  end
+
+  test "a held sheet is not saved or stopped by its timers, and publish is refused with nothing waiting",
+       c do
     replace(c.slug, :restore, fn ->
       assert {:error, {:being_replaced, :restore}} = Session.flush(c.slug, @dataset, nil)
-      send(Session.whereis(c.slug, @dataset), :flush_debounce)
-      send(Session.whereis(c.slug, @dataset), :idle_stop)
+      pid = Session.whereis(c.slug, @dataset)
+      send(pid, :flush_debounce)
+      send(pid, :idle_stop)
       assert {:ok, _} = Session.peek(c.slug, @dataset)
-      assert stored(c.slug, "B1") == nil
+      assert Session.whereis(c.slug, @dataset) == pid
       {:error, :no}
     end)
 
     assert :ok = Session.flush(c.slug, @dataset, nil)
-    assert stored(c.slug, "B1") == "waiting"
   end
 
-  describe "a write nobody can answer for: the stored row decides" do
+  test "whatever the write answers, the sheet is let go", c do
+    for odd <- [:ok, nil, :error, {:ok}] do
+      assert replace(c.slug, :restore, fn -> odd end) == odd
+      assert {:ok, _} = edit(c.slug, "B1", "free")
+    end
+  end
+
+  test "a session that dies in the middle: nobody starts from the old version", c do
+    assert {:ok, _} =
+             replace(c.slug, :restore, fn ->
+               pid = Session.whereis(c.slug, @dataset)
+               ref = Process.monitor(pid)
+               Process.exit(pid, :kill)
+               assert_receive {:DOWN, ^ref, _, _, _}
+               eventually(fn -> Session.whereis(c.slug, @dataset) == nil end)
+               early = colleague(fn -> edit(c.slug, "B1", "early") end)
+               assert early == {:error, {:being_replaced, :restore}}
+               write(:restore, c.slug, c.old)
+             end)
+
+    {:ok, _} = edit(c.slug, "C1", "mine")
+    assert {shown(c.slug, "A1"), shown(c.slug, "B1"), shown(c.slug, "C1")} == {"old", nil, "mine"}
+  end
+
+  test "a session too busy to answer: a restore is refused, and it is not held afterwards", c do
+    pid = Session.whereis(c.slug, @dataset)
+    {:ok, _} = edit(c.slug, "B1", "waiting")
+    :sys.suspend(pid)
+    on_exit(fn -> if Process.alive?(pid), do: :sys.resume(pid) end)
+
+    me = self()
+
+    spawn_link(fn ->
+      send(me, {:answer, replace(c.slug, :restore, fn -> flunk("it ran") end)})
+      Process.sleep(:infinity)
+    end)
+
+    # It asks for 5 s, then lets go for 5 s: both messages wait in the mailbox.
+    assert_receive {:answer, {:error, {:halted, reason}}}, 15_000
+    assert reason =~ "busy"
+    :sys.resume(pid)
+    assert {:ok, _} = edit(c.slug, "C1", "next")
+    assert {shown(c.slug, "B1"), shown(c.slug, "C1")} == {"waiting", "next"}
+  end
+
+  test "the database does not answer when the one restoring has died: held, and it tries again",
+       c do
+    {:ok, _} = edit(c.slug, "B1", "waiting")
+    pid = Session.whereis(c.slug, @dataset)
+    me = self()
+
+    holder =
+      spawn(fn ->
+        replace(c.slug, :restore, fn ->
+          send(me, :held)
+          Process.sleep(:infinity)
+        end)
+      end)
+
+    assert_receive :held, 5_000
+
+    # With no slug its next database call raises.
+    slug = c.slug
+    :sys.replace_state(pid, &%{&1 | slug: nil})
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        Process.exit(holder, :kill)
+        eventually(fn -> not Process.alive?(holder) end)
+        Process.sleep(100)
+        assert %{replacing: %{kind: :restore}} = :sys.get_state(pid)
+      end)
+
+    assert log =~ "still held"
+    :sys.replace_state(pid, &%{&1 | slug: slug})
+    eventually(fn -> not Process.alive?(pid) end)
+    assert {:ok, _} = edit(c.slug, "C1", "next")
+    assert {shown(c.slug, "B1"), shown(c.slug, "C1")} == {"waiting", "next"}
+  end
+
+  describe "a write that never answers" do
     test "it raised before it wrote: every edit is kept", c do
       {:ok, _} = edit(c.slug, "B1", "waiting")
       assert_raise RuntimeError, fn -> replace(c.slug, :restore, fn -> raise "no" end) end
@@ -235,12 +355,11 @@ defmodule Barkpark.Plugins.Sheets.SessionReplaceTest do
         gone = Process.monitor(session)
         Process.exit(pid, :kill)
         assert_receive {:DOWN, ^ref, _, _, _}, 5_000
+        assert_receive {:DOWN, ^gone, _, _, :normal}, 5_000
 
         if @wrote do
-          assert_receive {:DOWN, ^gone, _, _, :normal}, 5_000
           assert {stored(c.slug, "A1"), stored(c.slug, "B1")} == {"old", nil}
         else
-          # The session reads the DOWN before this call: both come from here on.
           eventually(fn -> match?({:ok, _}, edit(c.slug, "C1", "next")) end)
           assert {shown(c.slug, "B1"), shown(c.slug, "C1")} == {"waiting", "next"}
         end
@@ -272,7 +391,7 @@ defmodule Barkpark.Plugins.Sheets.SessionReplaceTest do
     assert {:error, :nope} = replace("no-such-sheet", :delete, fn -> {:error, :nope} end)
   end
 
-  defp eventually(fun, left \\ 200) do
+  defp eventually(fun, left \\ 500) do
     cond do
       fun.() -> :ok
       left == 0 -> flunk("it never happened")

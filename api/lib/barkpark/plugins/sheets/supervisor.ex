@@ -37,6 +37,8 @@ defmodule Barkpark.Plugins.Sheets.Supervisor do
   def init(:ok) do
     children = [
       {Registry, keys: :unique, name: Barkpark.Plugins.Sheets.SessionRegistry},
+      # Before the sessions: each looks here when it starts (`SessionHold`).
+      {Registry, keys: :duplicate, name: Barkpark.Plugins.Sheets.SessionHoldRegistry},
       {DynamicSupervisor,
        name: Barkpark.Plugins.Sheets.SessionSupervisor, strategy: :one_for_one},
       # `self()` IS this supervisor: `Supervisor.init/2` runs in the supervisor

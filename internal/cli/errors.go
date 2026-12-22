@@ -520,6 +520,7 @@ var codeExit = map[string]int{
 	// in known_codes/0 via #17933 without this bucket; TestCodeExitCoversKnownAPICodes red on main.
 	"export_already_running": exitConflict,
 	"session_start_failed":   exitValidation, // 422, sheets/ops_controller.ex (session could not start — PERMANENT)
+	"sheet_being_replaced":   exitConflict,   // 409, no retry-after, sheets/ops_controller.ex (being restored or deleted; batch NOT applied — read it again)
 	"replay_unavailable":     exitServer,     // 503 + retry-after, sheets/ops_controller.ex (exactly-once ring unreadable; batch NOT applied — RETRY)
 }
 

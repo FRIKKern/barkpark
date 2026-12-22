@@ -297,6 +297,8 @@ defmodule Barkpark.Content.Errors do
                          # token rather than `session_restarting` because the
                          # SESSION is fine — only the ring is gone.
                          "replay_unavailable",
+                         # 409, no retry-after: ops may mean another row after it.
+                         "sheet_being_replaced",
                          # Media collection share link expired — v1/media_collections_controller.ex
                          "share_expired",
                          # Access-grant claim + token / ticket-key create (422) —

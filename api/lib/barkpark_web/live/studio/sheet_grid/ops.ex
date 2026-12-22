@@ -542,15 +542,49 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
         assign(socket, notice: "#{length(errors)} op(s) rejected: #{message}")
 
       {:error, {:being_replaced, kind}} ->
-        assign(socket, notice: not_saved(kind, ops))
+        refused(socket, kind, not_saved(kind, ops))
 
       {:error, reason} ->
         assign(socket, notice: "edit failed: #{inspect(reason)}")
     end
   end
 
+  # A delete takes this grid off the page a moment later, and its notice with it.
+  # So the page says it then.
+  defp refused(socket, :delete, message) do
+    send(self(), {:sheet_edit_not_saved, message})
+    socket
+  end
+
+  defp refused(socket, _kind, message), do: assign(socket, notice: message)
+
+  @doc "A new name that was not saved, and why."
+  def refuse_title(socket, {:being_replaced, kind}, title),
+    do: refused(socket, kind, name_not_saved(kind, title))
+
+  def refuse_title(socket, _reason, _title),
+    do: assign(socket, notice: "the new name could not be saved — try again")
+
+  defp name_not_saved(:delete, title) do
+    gettext("The new name “%{title}” was not saved: this sheet is being deleted.", title: title)
+  end
+
+  defp name_not_saved(:restore, title) do
+    gettext(
+      "The new name “%{title}” was not saved: an older version of this sheet is being restored. Check the sheet and rename it again.",
+      title: title
+    )
+  end
+
+  defp name_not_saved(:discard, title) do
+    gettext(
+      "The new name “%{title}” was not saved: this sheet's draft is being discarded. Check the sheet and rename it again.",
+      title: title
+    )
+  end
+
   # Refused because somebody is restoring or deleting the sheet right now
-  # (`Session.replace/5`). The cell goes back to what is stored, so one typed
+  # (`Sheets.SessionHold`). The cell goes back to what is stored, so one typed
   # word is repeated here in full for the person to copy.
   defp not_saved(:restore, [%{"op" => "set_cell", "raw" => raw}]) do
     gettext(
@@ -561,6 +595,19 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
 
   defp not_saved(:delete, [%{"op" => "set_cell", "raw" => raw}]) do
     gettext("“%{text}” was not saved: this sheet is being deleted.", text: to_string(raw))
+  end
+
+  defp not_saved(:discard, [%{"op" => "set_cell", "raw" => raw}]) do
+    gettext(
+      "“%{text}” was not saved: this sheet's draft is being discarded. Check the sheet and type it again.",
+      text: to_string(raw)
+    )
+  end
+
+  defp not_saved(:discard, _ops) do
+    gettext(
+      "Your last change was not saved: this sheet's draft is being discarded. Check the sheet and make it again."
+    )
   end
 
   defp not_saved(:restore, _ops) do

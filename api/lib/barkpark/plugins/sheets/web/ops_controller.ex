@@ -196,16 +196,21 @@ defmodule Barkpark.Plugins.Sheets.Web.OpsController do
           message: "the sheet session is restarting — retry shortly"
         })
 
-      # Somebody is restoring or deleting the sheet right now. Nothing was
-      # applied, and it is over in a moment: the same answer as a restart.
+      # Somebody is restoring or deleting the sheet right now. A 409 with no
+      # `retry-after`: the same ops sent again blindly would land on another
+      # version, where row 5 may be another row.
       {:error, {:being_replaced, kind}} ->
-        doing = if kind == :delete, do: "deleted", else: "restored to an older version"
+        doing =
+          case kind do
+            :delete -> "deleted"
+            :discard -> "changed back to its published version"
+            :restore -> "restored to an older version"
+          end
 
-        conn
-        |> put_resp_header("retry-after", "2")
-        |> ErrorResponse.emit_fields(:service_unavailable, %{
-          code: "session_restarting",
-          message: "the sheet is being #{doing} — nothing was applied; read it again, then retry"
+        ErrorResponse.emit_fields(conn, :conflict, %{
+          code: "sheet_being_replaced",
+          message:
+            "the sheet is being #{doing} — nothing was applied; read it again before you send ops"
         })
 
       # The exactly-once ring has no table to read, so the session refuses the

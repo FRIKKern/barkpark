@@ -91,7 +91,7 @@ defmodule BarkparkWeb.Studio.StudioSheetReplaceEditTest do
   end
 
   # Runs `fun` once, in the middle of what `view` does: on its first query after
-  # it has taken hold of the sheet.
+  # the open session has been held, or thrown away.
   defp in_the_middle(view, slug, fun, press) do
     {pid, once} = {view.pid, :atomics.new(1, [])}
     id = {__MODULE__, make_ref()}
@@ -123,10 +123,13 @@ defmodule BarkparkWeb.Studio.StudioSheetReplaceEditTest do
 
   # Without `Session.whereis/2`: that one queries, and this runs on each query.
   defp held?(slug) do
-    Enum.any?(Barkpark.SheetsSessionTestHelpers.session_children(), fn {_, pid, _, _} ->
-      state = :sys.get_state(pid)
-      state.slug == slug and state.replacing != nil
-    end)
+    sessions =
+      for {_, pid, _, _} <- Barkpark.SheetsSessionTestHelpers.session_children(),
+          state = :sys.get_state(pid),
+          state.slug == slug,
+          do: state
+
+    sessions == [] or Enum.any?(sessions, &Map.get(&1, :replacing))
   end
 
   defp notice(view) do
@@ -180,27 +183,82 @@ defmodule BarkparkWeb.Studio.StudioSheetReplaceEditTest do
       assert {stored(c.slug, "A1"), stored(c.slug, "C3")} == {"old", "Gulrot & løk"}
     end
 
-    test "a word typed during a delete by an #{who} editor is said aloud", c do
-      {boss, _} = open!(c.admin, c.slug)
-      {_view, grid} = open!(Map.fetch!(c, @who), c.slug)
-      me = self()
+    test "a word typed during a delete by an #{who} editor is said aloud, and still there after it",
+         c do
+      {boss, boss_grid} = open!(c.admin, c.slug)
+      {view, grid} = open!(Map.fetch!(c, @who), c.slug)
+      type_cell!(boss_grid, "A1", "x")
       EditorPost.press_on(boss, element(boss, ~s([data-test-id="sheet-delete"])))
 
-      in_the_middle(
-        boss,
-        c.slug,
-        fn -> send(me, {:page, type_cell!(grid, "C3", "Gulrot")}) end,
-        fn ->
-          EditorPost.press(boss, "confirm-delete", %{})
-        end
-      )
+      in_the_middle(boss, c.slug, fn -> type_cell!(grid, "C3", "<b>Gulrot</b>") end, fn ->
+        EditorPost.press(boss, "confirm-delete", %{})
+      end)
 
-      assert_received {:page, page}
-      assert page =~ "“Gulrot” was not saved: this sheet is being deleted."
+      # The grid has left the page by now.
+      page = render(view)
+      refute has_element?(view, "#sheet-grid-#{c.slug}")
+      assert page =~ "“&lt;b&gt;Gulrot&lt;/b&gt;” was not saved: this sheet is being deleted."
+
+      stop_all_sessions()
 
       assert {:error, :not_found} =
                Content.get_document(Content.draft_id(c.slug), "sheet", @dataset)
     end
+  end
+
+  test "a new name during a restore is said aloud, with the name", c do
+    {boss, boss_grid} = open!(c.admin, c.slug)
+    {view, grid} = open!(c.ordinary, c.slug)
+    type_cell!(boss_grid, "A1", "old")
+    assert :ok = Session.flush(c.slug, @dataset, nil)
+    [old | _] = Content.list_revisions(c.slug, "sheet", @dataset, limit: 1)
+    render_click(boss, "show-history", %{})
+
+    rename = fn -> render_hook(grid, "title-rename", %{"title" => "Budsjett"}) end
+
+    in_the_middle(boss, c.slug, rename, fn ->
+      EditorPost.press(boss, "restore-revision", %{"id" => old.id})
+    end)
+
+    assert notice(view) =~ "The new name “Budsjett” was not saved"
+  end
+
+  test "a restore asked for before a colleague's waiting word: refused in plain words, then it works",
+       c do
+    {boss, boss_grid} = open!(c.admin, c.slug)
+    type_cell!(boss_grid, "A1", "old")
+    assert :ok = Session.flush(c.slug, @dataset, nil)
+    [old | _] = Content.list_revisions(c.slug, "sheet", @dataset, limit: 1)
+    type_cell!(boss_grid, "A1", "new")
+    assert :ok = Session.flush(c.slug, @dataset, nil)
+
+    ask = fn ->
+      render_click(boss, "show-history", %{})
+      EditorPost.press(boss, "ask-restore-revision", %{"id" => old.id})
+
+      [button] =
+        boss
+        |> render()
+        |> LazyHTML.from_document()
+        |> LazyHTML.query(~s(#history-list button[phx-click="confirm-restore-revision"]))
+        |> Enum.to_list()
+
+      [rev] = LazyHTML.attribute(button, "phx-value-if_rev")
+      %{"id" => old.id, "if_rev" => rev}
+    end
+
+    pressed = ask.()
+    {_view, grid} = open!(c.admin, c.slug)
+    type_cell!(grid, "B1", "waiting")
+
+    assert EditorPost.press(boss, "confirm-restore-revision", pressed) =~
+             "The document changed since you loaded it"
+
+    assert {stored(c.slug, "A1"), stored(c.slug, "B1")} == {"new", "waiting"}
+
+    # The page has read it again: asked once more, it is restored.
+    assert EditorPost.press(boss, "confirm-restore-revision", ask.()) =~ "Restored from history"
+    assert {stored(c.slug, "A1"), stored(c.slug, "B1")} == {"old", nil}
   end
 
   test "a delete that is refused keeps the words that were waiting", c do
