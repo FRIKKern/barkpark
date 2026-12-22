@@ -530,7 +530,7 @@ defmodule Barkpark.Content.ScheduledPublishes do
   defp failure_reason({:not_found, message}) when is_binary(message), do: message
   defp failure_reason({:rev_mismatch, _}), do: "the draft changed after it was scheduled"
 
-  defp failure_reason({:schema_validation_failed, errors}),
+  defp failure_reason({:schema_validation_failed, errors, _findings}),
     do: errors |> FieldErrors.format_field_errors() |> String.slice(0, 200)
 
   defp failure_reason(reason), do: reason |> inspect() |> String.slice(0, 200)

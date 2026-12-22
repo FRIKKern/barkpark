@@ -209,7 +209,9 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
   defp reason({:halted, why}) when is_binary(why), do: why
   # Another project owns the paper's public URL (`Papers.SlugOwner`).
   defp reason({:slug_taken, %{slug: slug}}) when is_binary(slug), do: BulkTally.taken_reason(slug)
-  defp reason({:schema_validation_failed, errors}), do: Shared.format_field_errors(errors)
+
+  defp reason({:schema_validation_failed, errors, _findings}),
+    do: Shared.format_field_errors(errors)
 
   # Edited since its slugs were checked: the single save's words.
   defp reason({:rev_mismatch, _}),

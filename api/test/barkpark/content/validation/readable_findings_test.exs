@@ -1,0 +1,141 @@
+defmodule Barkpark.Content.Validation.ReadableFindingsTest do
+  @moduledoc """
+  Which findings of a refused publish its caller may see: exactly those at a
+  field the caller's own read of the draft would show (task-e9084f271efa4439).
+  """
+  use ExUnit.Case, async: true
+
+  alias Barkpark.Content.{CallerContext, Document}
+  alias Barkpark.Content.Validation.ReadableFindings
+
+  @owner "0b7c7f0e-1111-4111-8111-000000000001"
+
+  defp person(id), do: %CallerContext{principal_type: :user, user_id: id}
+  defp stranger, do: person("0b7c7f0e-2222-4222-8222-000000000002")
+  defp admin, do: %{stranger() | is_admin: true}
+
+  defp at(path, extra \\ %{}),
+    do: Map.merge(%{path: path, message: "Required", code: :required, params: %{}}, extra)
+
+  defp shown(fields, content, findings, caller) do
+    draft = %Document{title: "T", content: content, owner_id: @owner}
+
+    findings
+    |> ReadableFindings.filter(draft, %{"fields" => fields}, caller)
+    |> Enum.map(& &1.path)
+  end
+
+  test "a private field, set or missing, is dropped for everyone but an admin" do
+    fields = [
+      %{"name" => "title", "type" => "string", "private" => true},
+      %{"name" => "open", "type" => "string"},
+      %{"name" => "shut", "type" => "string", "private" => true}
+    ]
+
+    findings = [at("/title"), at("/open"), at("/shut")]
+
+    for content <- [%{}, %{"open" => "a", "shut" => "b"}] do
+      assert shown(fields, content, findings, stranger()) == ["/open"]
+      assert shown(fields, content, findings, nil) == ["/open"]
+      assert shown(fields, content, findings, admin()) == ["/title", "/open", "/shut"]
+    end
+  end
+
+  test "an owner-only field is shown to the owner, a readable_by field to those it names" do
+    fields = [
+      %{"name" => "mine", "type" => "string", "visibility" => "owner_only"},
+      %{"name" => "ours", "type" => "string", "readable_by" => [@owner]}
+    ]
+
+    findings = [at("/mine"), at("/ours")]
+    assert shown(fields, %{}, findings, person(@owner)) == ["/mine", "/ours"]
+    assert shown(fields, %{}, findings, stranger()) == []
+  end
+
+  test "an array item is judged by its own member type" do
+    member = fn name, private? ->
+      %{
+        "name" => name,
+        "type" => "composite",
+        "fields" => [%{"name" => "note", "type" => "string", "private" => private?}]
+      }
+    end
+
+    fields = [
+      %{
+        "name" => "rows",
+        "type" => "arrayOf",
+        "of" => [member.("open", false), member.("shut", true)]
+      }
+    ]
+
+    content = %{"rows" => [%{"_type" => "open"}, %{"_type" => "shut", "note" => "x"}]}
+    findings = [at("/rows/0/note"), at("/rows/1/note")]
+    assert shown(fields, content, findings, stranger()) == ["/rows/0/note"]
+  end
+
+  test "a block's private field is dropped in both stored shapes of a rich text value" do
+    callout = %{
+      "name" => "callout",
+      "fields" => [
+        %{"name" => "text", "type" => "text"},
+        %{"name" => "memo", "type" => "text", "private" => true}
+      ]
+    }
+
+    fields = [
+      %{
+        "name" => "body",
+        "type" => "richText",
+        "editor" => "blocks",
+        "blocks" => %{"of" => [callout]}
+      }
+    ]
+
+    blocks = [%{"type" => "paragraph", "content" => []}, %{"type" => "callout"}]
+    findings = [at("/body/1/text"), at("/body/1/memo")]
+
+    for body <- [blocks, %{"blocks" => blocks}] do
+      assert shown(fields, %{"body" => body}, findings, stranger()) == ["/body/1/text"]
+    end
+  end
+
+  test "a private field of an image stored as its address is dropped" do
+    fields = [
+      %{
+        "name" => "cover",
+        "type" => "image",
+        "fields" => [
+          %{"name" => "alt", "type" => "string"},
+          %{"name" => "rights", "type" => "string", "private" => true}
+        ]
+      }
+    ]
+
+    findings = [at("/cover/alt"), at("/cover/rights")]
+    content = %{"cover" => "https://example.com/a.png"}
+    assert shown(fields, content, findings, stranger()) == ["/cover/alt"]
+  end
+
+  test "a JSON schema finding is judged by the spot its params name" do
+    fields = [
+      %{
+        "name" => "spec",
+        "type" => "composite",
+        "fields" => [
+          %{"name" => "open", "type" => "string"},
+          %{"name" => "shut", "type" => "string", "private" => true}
+        ]
+      }
+    ]
+
+    findings =
+      for spot <- ["#/open", "#/shut"],
+          do: at("/spec", %{code: :json_schema, params: %{path: spot}})
+
+    draft = %Document{title: "T", content: %{"spec" => %{"shut" => 1}}, owner_id: @owner}
+
+    assert [%{params: %{path: "#/open"}}] =
+             ReadableFindings.filter(findings, draft, %{"fields" => fields}, stranger())
+  end
+end

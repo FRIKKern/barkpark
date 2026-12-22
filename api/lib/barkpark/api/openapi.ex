@@ -931,10 +931,11 @@ defmodule Barkpark.Api.OpenApi do
                 "type" => "array",
                 "description" =>
                   "Structured form of `details`, on content-schema `validation_failed` " <>
-                    "responses: one entry per finding, `message` byte-identical to the " <>
-                    "string under `details`, plus a stable `code` and a `params` map " <>
-                    "(task-1dac662bed153203). Additive — a client reading only `details` " <>
-                    "is unaffected.",
+                    "responses, for a refused save and a refused publish: one entry per " <>
+                    "finding, `message` byte-identical to the string under `details`, plus " <>
+                    "a stable `code` and a `params` map (task-1dac662bed153203). A refused " <>
+                    "publish leaves out a finding at a field the caller may not read. " <>
+                    "Additive — a client reading only `details` is unaffected.",
                 "items" => %{
                   "type" => "object",
                   "required" => ["path", "message", "code"],
