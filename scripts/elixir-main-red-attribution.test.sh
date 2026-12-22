@@ -90,7 +90,7 @@ outsider=""
 while IFS= read -r t; do
   [ -n "$t" ] || continue
   grep -qxF -- "$t" "$TMP/sel" || { outsider="$t"; break; }
-done <<<"$(cd "$ROOT/api" && find test -name '*_test.exs' | LC_ALL=C sort)"
+done <<<"$(bash "$HERE/elixir-test-files.sh" | grep '^test/')"
 [ -n "$outsider" ] && ok "harness setup: $outsider is OUTSIDE the selection (the miss fixture)" \
   || bad "harness setup: a test outside the selection exists" "the selection covers the entire suite — §2 cannot run"
 
@@ -134,6 +134,11 @@ if [ -n "$outsider" ]; then
   run "$TMP/log.missed" "$TMP/diff.all"
   expect "the same failure on an ALL diff reports SELECTION_ALL, not a skip" 0 SELECTION_ALL
 fi
+
+# A plugin's test is a test: its locator must be read like a core one.
+mklog "$TMP/log.plugin" "priv/plugins/barkifact/test/frame_test.exs"
+run "$TMP/log.plugin" "$TMP/diff.narrow"
+expect "a failing PLUGIN test outside the selection reports SKIPPED (rc 3)" 3 SKIPPED
 
 echo
 echo "=== §3  REDS THAT ARE NOT THE SELECTOR'S FAULT"

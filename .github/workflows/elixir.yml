@@ -368,18 +368,20 @@ jobs:
       # main; a test it would have caught reds main, and
       # elixir-main-red-attribution.yml files that red against the merge.
       #
-      # It narrows ONLY when every changed path is one of: an api/test
-      # *_test.exs file; an api/lib .ex file that has a mirror test and is NOT
-      # a door (`elixir-impacted-tests.sh --is-door`: auth, tokens, tenancy,
-      # write scope — the modules the selector always widens to ALL); or a
+      # It narrows ONLY when every changed path is one of: a test file
+      # (`elixir-test-files.sh --is-test`: api/test, or a plugin's own
+      # api/priv/plugins/<plugin>/test); an api/lib .ex file that has a
+      # mirror test and is NOT a door (`elixir-impacted-tests.sh --is-door`:
+      # auth, tokens, tenancy, write scope — the modules the selector always widens to ALL); or a
       # path outside the Elixir TEST path set (`elixir-path-escape-check.sh
       # --match test`, the same classifier `sets` uses), which adds the tests
       # `--route` names for it (a workflow file adds the two tests that read
       # every workflow; gh-36553). When routed tests are the ONLY tests, the
       # cell runs just them (test_mode=routed), not the ALWAYS set: no Elixir
       # code changed for that set to catch. Anything else — a
-      # door, an unmirrored lib file, config, priv, test/support, mix.lock, a
-      # cross-tree read, an unreadable diff, a quoted path, the `full-ci`
+      # door, an unmirrored lib file, config, priv (a plugin's lib too, so
+      # its tests run with the rest), test/support, mix.lock, a cross-tree
+      # read, an unreadable diff, a quoted path, the `full-ci`
       # label (read when a run starts: push after labelling), or any event
       # that is not a pull request — keeps today's three cells and the
       # impacted selector.
@@ -412,12 +414,20 @@ jobs:
           git -c core.quotepath=false diff -z --name-only --no-renames "${BASE_SHA}...HEAD" >"$changed_z" \
             || full "the PR diff could not be read"
           [ -s "$changed_z" ] || full "the PR diff is empty"
-          # Both classifiers are read from the head, so a PR that edits one
-          # tests its own edit. A head whose merge base predates one gets the
-          # base's copy, rooted at this checkout; in neither, three cells.
+          # All three classifiers are read from the head, so a PR that edits
+          # one tests its own edit. A head whose merge base predates one gets
+          # the base's copy, rooted at this checkout; in neither, three cells.
+          # The door predicate calls its sibling elixir-test-files.sh, which is
+          # newer: a head without the first has not got the second either.
+          files_sh="scripts/elixir-test-files.sh"
           door_sh="scripts/elixir-impacted-tests.sh"
           match_sh="scripts/elixir-path-escape-check.sh"
           mkdir -p "$tmp/scope-base/scripts"
+          [ -f "$files_sh" ] || {
+            git show "${BASE_SHA}:scripts/elixir-test-files.sh" >"$tmp/scope-base/$files_sh" 2>/dev/null \
+              || full "$files_sh is in neither the head nor the base"
+            files_sh="$tmp/scope-base/$files_sh"
+          }
           [ -f "$door_sh" ] || {
             git show "${BASE_SHA}:scripts/elixir-impacted-tests.sh" >"$tmp/scope-base/$door_sh" 2>/dev/null \
               || full "$door_sh is in neither the head nor the base"
@@ -437,10 +447,12 @@ jobs:
             case "$f" in
               *[!A-Za-z0-9_./-]*) full "changed path '$f' holds a character this step does not pass through an output" ;;
             esac
-            case "$f" in
-              api/test/*_test.exs)
+            is_test=0; bash "$files_sh" --is-test "$f" </dev/null || is_test=$?
+            [ "$is_test" -le 1 ] || full "$files_sh could not classify $f (rc=$is_test)"
+            case "${is_test}:$f" in
+              0:*)
                 t="$f" ;;
-              api/lib/*.ex)
+              1:api/lib/*.ex)
                 [ -f "$f" ] || full "$f is deleted (the selector runs the whole suite for a removed module)"
                 rc=0; bash "$door_sh" --is-door "$f" </dev/null >/dev/null 2>&1 || rc=$?
                 case "$rc" in
@@ -470,7 +482,7 @@ jobs:
               || full "the TEST path-set classifier failed"
             case "$reach" in
               false) ;;
-              true) full "a changed path outside api/test and api/lib is in the Elixir TEST path set" ;;
+              true) full "a changed path that is no test file and not under api/lib is in the Elixir TEST path set" ;;
               *) full "the TEST path-set classifier answered '$reach'" ;;
             esac
             # gh-36553: a path the TEST set does not hold may still be READ by
@@ -478,15 +490,14 @@ jobs:
             routed="$(bash "$match_sh" --route --null <"$others_z")" \
               || full "the routing table could not be read"
             for t in $routed; do
-              case "$t" in
-                api/test/*_test.exs) direct="${direct}${t#api/}"$'\n' ;;
-                *) full "the routing table named '$t', which is not an api/test *_test.exs file" ;;
-              esac
+              bash "$files_sh" --is-test "$t" </dev/null \
+                || full "the routing table named '$t', which is not a test file"
+              direct="${direct}${t#api/}"$'\n'
             done
           fi
           direct="$(printf '%s' "$direct" | sed '/^$/d' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
           [ -n "$direct" ] || full "the diff names no Elixir test this step can run"
-          # No api/test or api/lib file changed: every test here is ROUTED, so
+          # No test file or api/lib file changed: every test here is ROUTED, so
           # the selector runs just these (TEST_MODE=routed), not the ALWAYS set.
           if [ -n "$own" ]; then
             mode=direct
@@ -2460,7 +2471,7 @@ jobs:
               if [ -f "api/$t" ]; then printf '%s\n' "$t" >>"$sel"; fi
             done
             sort -u -o "$sel" "$sel"
-            echo "selection (direct): $(grep -c . "$sel") of $(find api/test -name '*_test.exs' | wc -l) test files — this PR's own tests and the ALWAYS set; main runs the full suite."
+            echo "selection (direct): $(grep -c . "$sel") of $(bash scripts/elixir-test-files.sh --count) test files — this PR's own tests and the ALWAYS set; main runs the full suite."
             cat "$sel"
             exit 0
           fi
@@ -2481,7 +2492,7 @@ jobs:
               exit 0
             fi
             sort -u -o "$sel" "$sel"
-            echo "selection (routed): $(grep -c . "$sel") of $(find api/test -name '*_test.exs' | wc -l) test files — the tests that read this PR's changed paths; main runs the full suite."
+            echo "selection (routed): $(grep -c . "$sel") of $(bash scripts/elixir-test-files.sh --count) test files — the tests that read this PR's changed paths; main runs the full suite."
             cat "$sel"
             exit 0
           fi
@@ -2517,7 +2528,7 @@ jobs:
           if grep -qxF 'ALL' "$sel"; then
             echo "selection: ALL — the full suite."
           else
-            echo "selection: $(grep -c . "$sel") of $(find api/test -name '*_test.exs' | wc -l) test files."
+            echo "selection: $(grep -c . "$sel") of $(bash scripts/elixir-test-files.sh --count) test files."
             cat "$sel"
           fi
 
@@ -2571,17 +2582,17 @@ jobs:
           sel="$GITHUB_WORKSPACE/elixir-impacted-selection.txt"
           echo "partition ${MIX_TEST_PARTITION} of ${TEST_PARTITIONS}"
           # THE CANDIDATES: every test file (the FULL suite) or the impacted
-          # selection. `find` mirrors mix's own discovery (test/**/*_test.exs,
-          # dot-paths excluded, as Path.wildcard does).
+          # selection. scripts/elixir-test-files.sh is the one list of them:
+          # api/test and every plugin's own test directory, as in mix.exs.
           cands="$RUNNER_TEMP/elixir-test-candidates.txt"
           if [ ! -s "$sel" ] || grep -qxF 'ALL' "$sel"; then
-            echo "running the FULL suite"
-            find test -name '*_test.exs' -not -path '*/.*' >"$cands"
+            echo "running the FULL suite: $(bash ../scripts/elixir-test-files.sh --count) test files, $(bash ../scripts/elixir-test-files.sh | grep -c '^priv/plugins/' || true) of them in plugins"
+            bash ../scripts/elixir-test-files.sh >"$cands"
           else
             sed '/^$/d' "$sel" >"$cands"
             if [ ! -s "$cands" ]; then
               echo "::warning::the selection file held no usable paths — running the FULL suite."
-              find test -name '*_test.exs' -not -path '*/.*' >"$cands"
+              bash ../scripts/elixir-test-files.sh >"$cands"
             else
               echo "the selection holds $(wc -l <"$cands" | tr -d ' ') test files"
             fi

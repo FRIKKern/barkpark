@@ -578,6 +578,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     doc = Lifecycle.post_base(socket, origin)
     schema = socket.assigns[:editor_schema]
     type = socket.assigns[:editor_type]
+    params = if origin == :page, do: params, else: PostedEdits.built(params, socket)
 
     # Storage shape BEFORE the write and before the buffer merge below: the
     # browser posts `doc[featuredPublications][0]` rows as an index-keyed map
@@ -701,7 +702,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       # the one `Fields.do_save/2` reads to clear the dirty flag on an explicit
       # save of an untouched form. A socket with no doc/type still falls through
       # untouched, exactly as before.
-      if doc && type, do: PostedEdits.unchanged(socket, params), else: socket
+      if doc && type, do: PostedEdits.unchanged(socket, params, raw_params), else: socket
     end
   end
 

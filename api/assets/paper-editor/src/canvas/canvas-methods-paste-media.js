@@ -1,15 +1,17 @@
 import { markdownToBlocks } from "../markdown.js";
 import { paragraphAfterSelectedBlock } from "./block-boundary.js";
-import { clipboardPastePolicy, stripPastedImages } from "./clipboard-paste-policy.js";
+import { clipboardPastePolicy } from "./clipboard-paste-policy.js";
 import { exactSliceFromClipboard } from "./clipboard-slice.js";
 import { isFigureSingletonCanvas } from "./figure-context.js";
-import { prepareHTMLTablePaste } from "./html-table-paste.js";
-import { cleanPastedHTML } from "./paste-html.js";
+import { typingRulesOff } from "./host-switches.js";
+import { prepareHTMLTablePaste, preparePastedHTML } from "./html-table-paste.js";
+import { markdownForField } from "./paste-markdown.js";
 import { blocksNeedFitting, droppedNotice, fitBlocksToVocabulary } from "./paste-vocabulary.js";
 import { docToBlocks } from "./run-convert.js";
-import { markAllowed, parseVocabulary } from "./vocabulary.js";
-import { markdownWikilinksAsBrackets } from "./wikilink-input.js";
+import { allowedBlockTypes, markAllowed, parseVocabulary } from "./vocabulary.js";
+import { markdownWikilinksAsBrackets, wikilinkInputKey } from "./wikilink-input.js";
 import { Fragment, DOMParser as PMDOMParser, Slice } from "@tiptap/pm/model";
+import { Selection } from "@tiptap/pm/state";
 
 // The key that makes a drag copy instead of move, as prosemirror-view reads it.
 const DRAG_COPY_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "altKey" : "ctrlKey";
@@ -42,8 +44,44 @@ function figurePastePlan(slice) {
   return { inline: new Slice(Fragment.from(paragraph.content), 0, 0) };
 }
 
+// Pasted cells go in as lines of their own. In an empty (or wholly selected) paragraph the first cell
+// fills it; at the edge of one they go beside it, so no empty line is left; a list's items hold one
+// paragraph each, so there they go after the list.
+function insertLines(state, lines) {
+  const { $from, $to, empty } = state.selection;
+  const first = $from.parentOffset === 0;
+  const last = $to.parentOffset === $to.parent.content.size;
+  const tr = state.tr;
+  if ($from.depth === 1 && first && last && $from.sameParent($to)) return tr.replaceSelection(Slice.maxOpen(lines));
+  if ($from.depth === 0 || ($from.depth === 1 && (!empty || (!first && !last)))) return tr.replaceSelection(new Slice(lines, 0, 0));
+  if (!empty) tr.deleteSelection();
+  const at = $from.depth === 1 && first ? $from.before(1) : tr.selection.$from.after(1);
+  tr.insert(at, lines);
+  return tr.setSelection(Selection.near(tr.doc.resolve(at + lines.size), -1));
+}
+
+// The text of one pasted line with no formatting of its own, or null.
+const plainLine = (nodes) => {
+  const [node] = nodes;
+  const lone = nodes.length === 1 && node.type.name === "paragraph" && node.childCount === 1 ? node.firstChild : null;
+  return lone?.isText && !lone.marks.length ? lone.text : null;
+};
+
+// Such a line is part of the text it lands in: it takes the marks that wait for the next letter, else
+// those of the text the caret, or the selection's start, stands in. Where a link or italic begins it is
+// still outside.
+function insertLine({ tr, schema, selection: { $from }, storedMarks }, line) {
+  const marks = storedMarks || ($from.parentOffset ? $from.marks() : []);
+  return tr.replaceSelectionWith(schema.text(line, marks), false);
+}
+
+const holdsImages = (host) => {
+  const vocab = parseVocabulary(host.getAttribute("data-vocabulary"));
+  return !vocab || allowedBlockTypes(vocab).has("image");
+};
+
 export function _onPaste(view, _event, slice) {
-    const policy = this._editable ? clipboardPastePolicy(view, _event, slice) : null;
+    const policy = this._editable ? clipboardPastePolicy(view, _event, slice, holdsImages(this)) : null;
     if (this._editable) {
       if (policy?.blocked) {
         this._showHTMLPasteNotice(`Nothing was pasted. ${policy.blocked}`);
@@ -179,8 +217,8 @@ export function _pasteHTMLTables(view, event) {
     // Shift-paste deliberately chooses the native plain-text path.
     if ((view.input?.shiftKey && view.input.lastKeyCode !== 45) || view.state.selection.$from.parent.type.spec.code) return false;
     const raw = event?.clipboardData?.getData("text/html");
-    const { html, count: imagesLeftOut } = stripPastedImages(cleanPastedHTML(raw));
-    const plan = prepareHTMLTablePaste(html);
+    const { html, count: imagesLeftOut, asText } = preparePastedHTML(raw, parseVocabulary(this.getAttribute("data-vocabulary")));
+    const plan = asText ? { dom: new DOMParser().parseFromString(html, "text/html").body } : prepareHTMLTablePaste(html);
     if (!plan) return false;
     const insideTable = [...Array(view.state.selection.$from.depth).keys()]
       .some((depth) => view.state.selection.$from.node(depth + 1).type.name === "bpTable");
@@ -190,7 +228,9 @@ export function _pasteHTMLTables(view, event) {
     }
     const parsed = PMDOMParser.fromSchema(view.state.schema).parse(plan.dom);
     const fitted = this._fitPastedNodes(parsed.content, imagesLeftOut);
-    view.dispatch(view.state.tr.replaceSelection(fitted ? fitted.slice : new Slice(parsed.content, 0, 0)).scrollIntoView());
+    const tr = asText ? insertLines(view.state, fitted ? fitted.slice.content : parsed.content)
+      : view.state.tr.replaceSelection(fitted ? fitted.slice : new Slice(parsed.content, 0, 0));
+    view.dispatch(tr.scrollIntoView());
     if (fitted) this._noticeLeftOut(fitted.dropped);
     return true;
   }
@@ -200,7 +240,8 @@ export function _pasteMarkdown(view, event) {
     if (!data) return false;
     const html = data.getData("text/html");
     const text = data.getData("text/plain");
-    if (html || !text) return false;
+    // With the typing rules off, plain text goes in as it is written (_pastePlainText).
+    if (html || !text || typingRulesOff(this)) return false;
     const lines = text.split(/\r?\n/);
     const blockish = /^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```|---\s*$)/;
     // A GFM pipe table announces itself by a delimiter row (dashes with a pipe) under a header line.
@@ -213,12 +254,12 @@ export function _pasteMarkdown(view, event) {
     let nodes;
     let dropped = [];
     try {
-      let blocks = markdownToBlocks(text);
+      const vocab = parseVocabulary(this.getAttribute("data-vocabulary"));
+      let blocks = vocab ? markdownForField(text, vocab) : markdownToBlocks(text);
       if (!blocks.length) return false;
       if (typeof this._wikilinkSource === "function") blocks = markdownWikilinksAsBrackets(blocks);
       // A field admits only its vocabulary: a `> quote` becomes the field's quote
       // block (or a paragraph) instead of vetoing the whole paste.
-      const vocab = parseVocabulary(this.getAttribute("data-vocabulary"));
       if (vocab) ({ blocks, dropped } = fitBlocksToVocabulary(blocks, vocab));
       nodes = this._rt(blocks).content.map((json) => view.state.schema.nodeFromJSON(json));
     } catch (_e) {
@@ -229,8 +270,9 @@ export function _pasteMarkdown(view, event) {
     // land as blocks.
     const single = nodes.length === 1 && nodes[0].type.name === "paragraph";
     const slice = single ? Slice.maxOpen(Fragment.from(nodes)) : new Slice(Fragment.from(nodes), 0, 0);
-    const tr = view.state.tr.replaceSelection(slice).scrollIntoView();
-    view.dispatch(tr);
+    const line = parseVocabulary(this.getAttribute("data-vocabulary")) ? plainLine(nodes) : null;
+    const tr = line === null ? view.state.tr.replaceSelection(slice) : insertLine(view.state, line);
+    view.dispatch(tr.scrollIntoView());
     this._noticeLeftOut(dropped);
     return true;
   }
@@ -239,11 +281,14 @@ export function _pasteMarkdown(view, event) {
   // block, a single newline is a soft break inside the block. ProseMirror's own
   // plain-text paste made every line its own paragraph. `force` is Paste as plain
   // text (Shift), which takes this path even when the clipboard also holds HTML.
+  // With the typing rules off, every plain text takes it: its characters as they came, and
+  // nothing in it made a link or a mark afterwards.
   export function _pastePlainText(view, event, force = false) {
     const data = event && event.clipboardData;
     if (!data) return false;
     const text = data.getData("text/plain");
-    if (!text || (!force && data.getData("text/html")) || !/\r?\n/.test(text)) return false;
+    const written = typingRulesOff(this);
+    if (!text || (!force && data.getData("text/html")) || (!written && !/\r?\n/.test(text))) return false;
     if (view.state.selection.$from.parent.type.spec.code) return false;
     const { schema } = view.state;
     const breakType = schema.nodes.hardBreak;
@@ -267,7 +312,9 @@ export function _pasteMarkdown(view, event) {
       if (inline.length) nodes.push(paragraph.create(null, inline));
     }
     if (!nodes.length) return false;
-    view.dispatch(view.state.tr.replaceSelection(Slice.maxOpen(Fragment.from(nodes))).scrollIntoView());
+    const line = written ? plainLine(nodes) : null;
+    const tr = (line === null ? view.state.tr.replaceSelection(Slice.maxOpen(Fragment.from(nodes))) : insertLine(view.state, line)).scrollIntoView();
+    view.dispatch(written ? tr.setMeta(wikilinkInputKey, { add: [] }) : tr);
     return true;
   }
 
@@ -323,7 +370,10 @@ export function _fitPastedSlice(slice) {
     // must not collide with a block the doc already holds.
     const nodes = this._rt(fit.blocks).content.map((json) =>
       schema.nodeFromJSON({ ...json, attrs: { ...(json.attrs || {}), bpId: null } }));
-    return { slice: Slice.maxOpen(Fragment.from(nodes)), dropped: leftOut.concat(fit.dropped) };
+    // A table's cells stay lines of their own; anything else flows into the text it lands in.
+    const cells = blocks.some((block) => block.type === "table") && !allowedBlockTypes(vocab).has("table");
+    const content = Fragment.from(nodes);
+    return { slice: cells ? new Slice(content, 0, 0) : Slice.maxOpen(content), dropped: leftOut.concat(fit.dropped) };
   }
 
 export function _noticeLeftOut(dropped) {

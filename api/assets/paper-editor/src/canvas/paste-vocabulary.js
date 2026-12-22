@@ -12,7 +12,8 @@
 // into the nearest shape the field admits, keeping its text:
 //
 //   heading at a level the field lacks → the nearest admitted level, else a paragraph
-//   a list kind the field lacks        → the other kind, else one paragraph per item
+//   a list kind the field lacks        → the other kind, else one paragraph per item,
+//                                        nested items after their own
 //   blockquote / pullquote             → the field's quote block, else a paragraph
 //   code                               → a paragraph with a code mark (plain when the
 //                                        field has no code mark)
@@ -99,6 +100,36 @@ function textParagraphs(block, allowed) {
   return out.map((p, i) => ({ ...p, id: childId(block.id, i) }));
 }
 
+// The inline content of a table cell or list item: an inline array, a map that holds one, or plain text.
+function partInline(part) {
+  if (Array.isArray(part)) return part;
+  if (part && typeof part === "object") return blockInline({ ...part, children: null }) || partInline(part.content);
+  return part == null ? [] : [{ type: "text", value: String(part) }];
+}
+
+// The items of a list the field holds, each fitted, and the items of the lists nested in it.
+function fitItems(items, allowed) {
+  return items.map((it) => {
+    if (Array.isArray(it)) return fitInline(it, allowed);
+    if (!it || typeof it !== "object") return it;
+    const out = { ...it };
+    if (Array.isArray(it.content)) out.content = fitInline(it.content, allowed);
+    if (Array.isArray(it.children)) {
+      out.children = it.children.map((child) => (Array.isArray(child?.items) ? { ...child, items: fitItems(child.items, allowed) } : child));
+    }
+    return out;
+  });
+}
+
+// Every item's inline content, each followed by the items of the lists nested in it.
+function itemInlines(items) {
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((it) => [
+    partInline(it),
+    ...(Array.isArray(it?.children) ? it.children.flatMap((child) => itemInlines(child?.items)) : []),
+  ]);
+}
+
 function nearestLevel(level, levels) {
   const sorted = [...levels].sort((a, b) => Math.abs(a - level) - Math.abs(b - level) || b - a);
   return sorted[0];
@@ -130,10 +161,9 @@ export function fitBlocksToVocabulary(blocks, vocab) {
       const items = Array.isArray(block.items) ? block.items : [];
       if (vocab.lists.length) {
         const kind = vocab.lists.includes(want) ? want : vocab.lists.includes("bullet") ? "bullet" : "number";
-        out.push({ ...block, ordered: kind === "number", items: items.map((it) => (Array.isArray(it) ? fitInline(it, allowed) : it)) });
+        out.push({ ...block, ordered: kind === "number", items: fitItems(items, allowed) });
       } else {
-        items.forEach((it, i) => {
-          const inline = Array.isArray(it) ? it : blockInline(it || {}) || [];
+        itemInlines(items).forEach((inline, i) => {
           const fitted = fitInline(inline, allowed);
           if (plainText(fitted).trim()) out.push(paragraph(childId(block.id, i), fitted));
         });
@@ -150,7 +180,7 @@ export function fitBlocksToVocabulary(blocks, vocab) {
       const cells = [...(Array.isArray(block.head) ? block.head : []), ...(Array.isArray(block.rows) ? block.rows.flat() : [])];
       let i = 0;
       for (const cell of cells) {
-        const fitted = fitInline(Array.isArray(cell) ? cell : blockInline(cell || {}) || [], allowed);
+        const fitted = fitInline(partInline(cell), allowed);
         if (plainText(fitted).trim()) out.push(paragraph(childId(block.id, i++), fitted));
       }
     } else if (types.has(t)) {
