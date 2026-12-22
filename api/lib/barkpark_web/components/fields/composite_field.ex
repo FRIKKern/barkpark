@@ -730,6 +730,30 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
     """
   end
 
+  # A colour subfield, as the top-level one (`FieldInputs`): the hidden input
+  # carries the stored text, and the picker beside it posts nothing. A native
+  # picker with a name posts the colour in lower case, and black for one that
+  # was never set, with every change of the form (task-d044767b9fb2b1f4).
+  defp leaf_input(%{field: %{type: "color"}} = assigns) do
+    assigns = Map.put(assigns, :stored, to_string(assigns.value || ""))
+
+    ~H"""
+    <span id={"#{@input_id}-color"} phx-hook="BarkparkColorField" data-value={@stored} data-doc={assigns[:switch_doc]} style="display:flex;align-items:center;gap:10px;">
+      <input type="hidden" data-color-value name={@input_name} value={@stored} phx-change={@on_change} phx-debounce="300" disabled={@readonly} />
+      <input
+        type="color"
+        id={@input_id}
+        value={if @stored == "", do: "#000000", else: @stored}
+        data-color-unset={to_string(@stored == "")}
+        disabled={@readonly}
+        style={"width:36px;height:36px;border:1px solid var(--input);border-radius:6px;cursor:pointer;background:transparent;" <> if(@stored == "", do: "opacity:0.4;", else: "")}
+      />
+      <span style="font-family:var(--font-mono);font-size:13px;"><%= if @stored == "", do: gettext("No color"), else: @stored %></span>
+      <button :if={@stored != "" and not @readonly} type="button" data-color-clear class="btn btn-sm" style="font-size:12px;"><%= gettext("Clear") %></button>
+    </span>
+    """
+  end
+
   defp leaf_input(assigns) do
     ~H"""
     <input
@@ -1239,6 +1263,5 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
   defp input_type("boolean"), do: "checkbox"
   defp input_type("datetime"), do: "datetime-local"
-  defp input_type("color"), do: "color"
   defp input_type(_), do: "text"
 end
