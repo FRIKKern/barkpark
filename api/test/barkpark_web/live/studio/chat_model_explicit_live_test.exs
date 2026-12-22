@@ -1,0 +1,258 @@
+defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
+  @moduledoc """
+  What a person sees in Studio about the model of a chat
+  (task-d0fa3f8e9d43fce5): the server's default by name before the first
+  message, a plain sentence when there is no model to run on, the model that
+  answered, and one line when that is another model than the chosen one.
+  """
+  use BarkparkWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+
+  @moduletag :requires_plugins
+
+  alias Barkpark.Auth
+  alias Barkpark.Repo
+  alias Barkpark.StudioChat
+  alias Barkpark.StudioChat.Recorder
+  alias Barkpark.StudioChat.Runtime.Claude
+  alias Barkpark.StudioChat.Runtime.Event
+
+  @admin_token "chat-model-explicit-admin"
+
+  defmodule Probe do
+    @behaviour Barkpark.StudioChat.Runtime.Adapter
+
+    def start(opts), do: opened(opts)
+    def resume(opts), do: opened(opts)
+    def send_turn(_runtime, _content), do: :ok
+    def steer(_runtime, _command), do: {:ok, "steer"}
+    def interrupt(_runtime), do: {:ok, "interrupt"}
+    def answer_approval(_runtime, _approval_id, _decision), do: :ok
+    def close(_runtime), do: :ok
+    def readiness(_opts), do: %{binary: true, authed?: true}
+
+    defdelegate capabilities(), to: Claude
+    defdelegate enabled?(), to: Claude
+    defdelegate cwd(), to: Claude
+    defdelegate normalize_mode(value), to: Claude
+    defdelegate normalize_model(value), to: Claude
+    defdelegate normalize_effort(value), to: Claude
+    defdelegate auth_failure?(event), to: Claude
+    defdelegate result_success?(event), to: Claude
+
+    defp opened(opts) do
+      if pid = Application.get_env(:barkpark, :chat_model_test_pid),
+        do: send(pid, {:opened, opts.session_opts})
+
+      {:ok, :probe}
+    end
+  end
+
+  defmodule NullTitle do
+    def post(_url, _body, _headers), do: {:error, :disabled_in_tests}
+    def run(_binary, _args), do: {:error, :disabled_in_tests}
+  end
+
+  setup %{conn: conn} do
+    Barkpark.ChatSessionResidue.purge!()
+
+    {:ok, _} =
+      Auth.create_token(
+        @admin_token,
+        "chat model admin",
+        "production",
+        ["read", "write", "admin"],
+        Barkpark.TenancyFixtures.default_workspace_id!()
+      )
+
+    keys = [
+      :claude_chat,
+      :public_demo_studio,
+      :studio_chat_runtime_adapters,
+      :studio_chat,
+      :chat_model_test_pid,
+      :studio_chat_title_http_adapter,
+      :studio_chat_title_cli
+    ]
+
+    prev = Map.new(keys, &{&1, Application.get_env(:barkpark, &1)})
+    adapters = prev.studio_chat_runtime_adapters || %{}
+
+    Application.put_env(:barkpark, :claude_chat, enabled: true, command: {"cat", []})
+    Application.put_env(:barkpark, :public_demo_studio, false)
+    Application.put_env(:barkpark, :chat_model_test_pid, self())
+    Application.put_env(:barkpark, :studio_chat_title_http_adapter, NullTitle)
+    Application.put_env(:barkpark, :studio_chat_title_cli, NullTitle)
+
+    Application.put_env(
+      :barkpark,
+      :studio_chat_runtime_adapters,
+      Map.put(adapters, :claude, Probe)
+    )
+
+    on_exit(fn ->
+      if pid = Process.whereis(Barkpark.StudioChat.RuntimeSupervisor) do
+        for {_, child, _, _} <- DynamicSupervisor.which_children(pid), is_pid(child) do
+          DynamicSupervisor.terminate_child(pid, child)
+        end
+      end
+
+      for {key, value} <- prev do
+        if is_nil(value),
+          do: Application.delete_env(:barkpark, key),
+          else: Application.put_env(:barkpark, key, value)
+      end
+    end)
+
+    {:ok, conn: init_test_session(conn, %{"api_token" => @admin_token})}
+  end
+
+  defp server_default(model) do
+    config = Application.get_env(:barkpark, :studio_chat, [])
+    Application.put_env(:barkpark, :studio_chat, Keyword.put(config, :default_model, model))
+  end
+
+  defp lv_assigns(view), do: :sys.get_state(view.pid).socket.assigns
+
+  defp submit(view, text) do
+    render_submit(element(view, "form[phx-submit=send]"), %{"message" => text})
+    render(view)
+  end
+
+  defp picked(view),
+    do: view |> element(~s(select[name="model"] option[selected])) |> render() |> text()
+
+  defp text(html), do: html |> String.replace(~r/<[^>]*>/, "") |> String.trim()
+
+  defp frames(sid, frames) do
+    recorder = Recorder.whereis(sid)
+    for frame <- frames, do: send(recorder, {:claude_chat_event, frame})
+    :sys.get_state(recorder)
+  end
+
+  defp answer(model) do
+    [
+      %{"type" => "system", "subtype" => "init", "model" => "claude-sonnet-5-6"},
+      %{
+        "type" => "assistant",
+        "message" => %{"model" => model, "content" => [%{"type" => "text", "text" => "Hi."}]}
+      },
+      %{"type" => "result", "subtype" => "success", "modelUsage" => %{model => %{}}}
+    ]
+  end
+
+  test "a new chat names the default before the first message, and keeps it", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    assert picked(view) == "Default: Sonnet"
+
+    submit(view, "hello")
+    assert_receive {:opened, %{model: "sonnet", resume: false}}
+    assert picked(view) == "Sonnet"
+    assert StudioChat.get_session(lv_assigns(view).store_session_id).model_choice == "sonnet"
+  end
+
+  test "a model picked before the first message is stored on the chat", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    render_change(element(view, "form[phx-change=set-model]"), %{"model" => "opus"})
+
+    submit(view, "hello")
+    assert_receive {:opened, %{model: "opus"}}
+    assert StudioChat.get_session(lv_assigns(view).store_session_id).model_choice == "opus"
+  end
+
+  test "with no model to run on, the person is told where to choose one", %{conn: conn} do
+    server_default(nil)
+    before = length(StudioChat.list_sessions())
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    assert picked(view) == "Choose a model"
+
+    html = submit(view, "my words")
+
+    assert html =~ "Choose a model in the menu below the message box, then send again."
+    assert html =~ "Your words were kept."
+    refute_received {:opened, _}
+    assert length(StudioChat.list_sessions()) == before
+    assert %{composer_draft: "my words", status: :new} = lv_assigns(view)
+
+    render_change(element(view, "form[phx-change=set-model]"), %{"model" => "haiku"})
+    submit(view, "my words")
+    assert_receive {:opened, %{model: "haiku"}}
+  end
+
+  test "an older chat with no choice resumes on the default, and says so", %{conn: conn} do
+    sid = Ecto.UUID.generate()
+    {:ok, session} = StudioChat.create_session(%{id: sid, mode: "plan"})
+    session |> Ecto.Changeset.change(model: "claude-opus-4-8") |> Repo.update!()
+    {:ok, _} = StudioChat.append_message(sid, %{role: "user", source_markdown: "before"})
+
+    {:ok, view, _html} = live(conn, "/studio/chat/#{sid}")
+    html = submit(view, "go on")
+
+    assert_receive {:opened, %{model: "sonnet", resume: true}}
+    line = "No model was chosen for this chat. It now uses Sonnet"
+    assert length(String.split(html, line)) == 2
+    assert picked(view) == "Sonnet"
+  end
+
+  test "the model that answered is shown, and told when it is another one", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    submit(view, "hello")
+    sid = lv_assigns(view).store_session_id
+
+    frames(sid, answer("claude-sonnet-5-6"))
+    html = render(view)
+    assert has_element?(view, "form[phx-change=set-model] span", "claude-sonnet-5-6")
+    refute html =~ "but the answer comes from"
+
+    frames(sid, answer("claude-opus-4-8"))
+    html = render(view)
+    line = "This chat is set to Sonnet, but the answer comes from claude-opus-4-8."
+    assert html =~ line
+    assert has_element?(view, "form[phx-change=set-model] span", "claude-opus-4-8")
+
+    # The same after a reload: the line and the name are stored.
+    {:ok, reloaded, html} = live(conn, "/studio/chat/#{sid}")
+    assert html =~ line
+    assert has_element?(reloaded, "form[phx-change=set-model] span", "claude-opus-4-8")
+    assert picked(reloaded) == "Sonnet"
+  end
+
+  test "the model a registered host reports is shown the same way", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    submit(view, "hello")
+    sid = lv_assigns(view).store_session_id
+    recorder = Recorder.whereis(sid)
+
+    # What `ChatHosts.accept_event/2` hands the Recorder for a host's event.
+    event = %Event{
+      provider: "claude",
+      session_id: sid,
+      kind: :session_started,
+      observed_model: "claude-fable-5-2"
+    }
+
+    GenServer.call(recorder, {:project_runtime_event, event, Ecto.UUID.generate()})
+
+    assert render(view) =~
+             "This chat is set to Sonnet, but the answer comes from claude-fable-5-2."
+
+    assert has_element?(view, "form[phx-change=set-model] span", "claude-fable-5-2")
+  end
+
+  test "a new chat never takes over another conversation's model", %{conn: conn} do
+    other = Ecto.UUID.generate()
+    {:ok, _} = StudioChat.create_session(%{id: other, mode: "plan"})
+    {:ok, _} = StudioChat.set_model_choice(other, "fable")
+
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    assert picked(view) == "Default: Sonnet"
+
+    # The model picked in this tab does follow to its next new chat.
+    render_change(element(view, "form[phx-change=set-model]"), %{"model" => "haiku"})
+    render_patch(view, "/studio/chat/#{other}")
+    assert picked(view) == "Fable"
+    render_patch(view, "/studio/chat")
+    assert picked(view) == "Haiku"
+  end
+end
