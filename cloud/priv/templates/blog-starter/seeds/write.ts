@@ -89,8 +89,8 @@ export async function seed(content: { live: SeedDocument[]; drafts?: SeedDocumen
   if (waiting.length > 0) {
     console.error(
       `\n${waiting.length} of them are drafts that are not published, so the site does not show them.\n` +
-        'Read and publish each one in Studio, or with:\n' +
-        waiting.map((doc) => `  bp doc publish ${doc._type} ${doc._id}`).join('\n'),
+        `Open each one in Studio (${API}/studio), read the review and publish it:\n` +
+        waiting.map((doc) => `  ${doc._type} ${doc._id}`).join('\n'),
     )
     process.exitCode = 1
   }

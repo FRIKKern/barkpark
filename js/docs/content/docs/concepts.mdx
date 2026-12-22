@@ -65,11 +65,11 @@ curl -X POST http://localhost:4000/v1/data/mutate/production \
   -H "Authorization: Bearer barkpark-dev-token" \
   -H "Content-Type: application/json" \
   -d '{"mutations":[
-        {"create":{"_id":"p1","_type":"post","title":"Hello"}},
-        {"publish":{"id":"p1","type":"post"}}]}'
+        {"create":{"_id":"my-first-post","_type":"post","title":"Hello"}},
+        {"publish":{"id":"my-first-post","type":"post"}}]}'
 ```
 
-A new document that is created and published in one request like this needs no review.
+A document that is created and published in one request like this needs no review. It must be new: with an `_id` that is already published, you get HTTP 428, and with one that has a draft, HTTP 409.
 
 Mutations in a single request apply inside one Postgres transaction. If any mutation fails, all rollback and no SSE events are emitted.
 

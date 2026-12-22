@@ -224,7 +224,7 @@ class PaperStructureAuditTest(unittest.TestCase):
         self.assertEqual(manifest["post_repair_notes"], 0)
         # A plan cannot publish: the server wants each change reviewed first.
         self.assertEqual([list(m) for m in chunk["mutations"]], [["patch"]])
-        self.assertEqual(manifest["then_publish"], ["bp doc publish paper spacer-1"])
+        self.assertEqual(manifest["then_review_and_publish_in_studio"], ["spacer-1"])
         patch = chunk["mutations"][0]["patch"]
         self.assertEqual(patch["ifRevisionID"], "rev-9")
         self.assertEqual(patch["set"]["blocks"], [blocks[1]])

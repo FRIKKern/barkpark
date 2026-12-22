@@ -1231,10 +1231,10 @@ def write_repair_plan(
         "chunk_size": chunk_size,
         "revision_fenced": True,
         "backup_documents": len(repairs),
-        # The mutations save drafts. Each one goes live only after somebody has
-        # read its review: this shows the change and asks.
-        "then_publish": [
-            f"bp doc publish paper {group[0]['patch']['id']}" for group in repairs
+        # The mutations save drafts. Somebody reads the review of each one in
+        # Studio and publishes it there.
+        "then_review_and_publish_in_studio": [
+            group[0]["patch"]["id"] for group in repairs
         ],
         "inventory_sha256": hashlib.sha256(inventory_bytes).hexdigest(),
         "post_repair_violations": post_repair["violations"],

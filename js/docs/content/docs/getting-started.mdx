@@ -139,7 +139,7 @@ curl -X POST http://localhost:4000/v1/data/mutate/production \
   --data-binary @-
 ```
 
-In a terminal, `bp doc publish post hello` does the same: it shows the change and asks. A new document can also go live at once, without a review, when `create` and `publish` are the only two mutations in one request.
+Studio does the same with its **Publish** button: it shows the review and asks. A new document can also go live at once, without a review, when `create` and `publish` are the only two mutations in one request.
 
 Now `curl http://localhost:4000/v1/data/query/production/post` returns the published copy.
 

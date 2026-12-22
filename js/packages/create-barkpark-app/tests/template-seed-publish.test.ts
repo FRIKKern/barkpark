@@ -16,6 +16,8 @@ type Doc = Record<string, unknown>
 const live = new Map<string, Doc>()
 const drafts = new Map<string, Doc>()
 let writes = 0
+/** The server fails once this many writes have landed. */
+let breakAfter = -1
 const refused: number[] = []
 
 const server = http.createServer((req, res) => {
@@ -34,7 +36,14 @@ const server = http.createServer((req, res) => {
       return doc ? answer(200, { result: doc }) : answer(404, { error: { code: 'not_found' } })
     }
     const { mutations } = JSON.parse(raw) as { mutations: Record<string, Doc>[] }
-    const newPair = mutations.length === 2 && mutations[0]!.create && mutations[1]!.publish
+    if (breakAfter === writes) return answer(503, { error: { code: 'storage_unavailable' } })
+    const [first, second] = mutations
+    const newPair =
+      mutations.length === 2 &&
+      Object.keys(first!).join() === 'create' &&
+      Object.keys(second!).join() === 'publish' &&
+      first!.create!._id === second!.publish!.id &&
+      first!.create!._type === second!.publish!.type
     const nextLive = new Map(live)
     const nextDrafts = new Map(drafts)
     const refuse = (status: number) => {
@@ -134,8 +143,26 @@ describe.each([
     live.delete(one)
     const third = await runSeed(template)
     expect(third.failed).toBe(true)
-    expect(third.out).toContain('bp doc publish post post-welcome')
+    expect(third.out).toContain('/studio')
+    expect(third.out).toContain('post post-welcome')
+    expect(writes).toBe(written)
     expect(live.has(one)).toBe(false)
     expect(refused).toEqual([])
+  })
+
+  it('goes on where it stopped', async () => {
+    live.clear()
+    drafts.clear()
+    writes = 0
+    breakAfter = 4
+    const broken = await runSeed(template)
+    breakAfter = -1
+    expect(broken.failed, broken.out).toBe(true)
+    expect([live.size, drafts.size]).toEqual([4, 0])
+
+    const resumed = await runSeed(template)
+    expect(resumed.failed, resumed.out).toBe(false)
+    expect([live.size, drafts.size]).toEqual([published, draftCount])
+    expect(writes).toBe(published + draftCount)
   })
 })
