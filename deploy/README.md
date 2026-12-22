@@ -62,8 +62,10 @@ logs `guerrilla deploy skipped` and `instance` is skipped. The convergence check
 then reports the instance as `PAUSED` and does not count it as stranded. Set
 the flag with `bp cloud autoupdate pause guerrilla` and clear it with `bp cloud
 autoupdate resume guerrilla`; the next relevant push deploys again. A manual
-`workflow_dispatch` ignores the flag. When the flag cannot be read, the job
-logs a warning and the deploy runs. To see who paused or resumed a Cloud box
+`workflow_dispatch` ignores the flag. When the flag cannot be read, or the
+`instance-pause` job does not finish, `instance` is skipped too: the job
+`instance-not-deployed` warns, and says in the run summary why and how to
+deploy by hand. To see who paused or resumed a Cloud box
 and when (the rollout itself, or a person), run cp-ops' read-only
 `cloud-autoupdate-audit`, optionally with `box` set to a box id or slug.
 

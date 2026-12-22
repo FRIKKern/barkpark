@@ -27,10 +27,12 @@ harness_tmpdir || exit 2
 # wf step JOB [ID]  the run: body of that job's step (its only one with no ID)
 # wf runs JOB EVENT INSTANCE PAUSE_RESULT PAUSED [INSTANCE_RESULT CP_RESULT CANCELLED]
 #                   "yes" or "no": would GitHub run JOB?
+# wf env JOB/NAME EVENT ...   the same for an expression in the env of JOB's step
 # wf text JOB       every string of the job, joined
 cat > "$TMP/wf.py" <<'PY'
 import importlib.util, sys, yaml
 wf, what, job, *rest = sys.argv[1:]
+job, _, env_name = job.partition("/")
 job_def = yaml.safe_load(open(wf))["jobs"].get(job)
 if job_def is None:
     print("no job " + job); sys.exit(3)
@@ -58,7 +60,10 @@ else:
     needs = [needs] if isinstance(needs, str) else needs
     status = {"always": True, "cancelled": cancelled == "yes", "success": all(results[n] == "success" for n in needs),
               "failure": any(results[n] == "failure" for n in needs)}
-    print("yes" if ev.evaluate(job_def.get("if"), ctx, status) else "no")
+    expr = job_def.get("if")
+    if what == "env":
+        expr, status = next(s["env"][env_name] for s in job_def["steps"] if env_name in s.get("env", {})), {"success": True}
+    print("yes" if ev.evaluate(expr, ctx, status) else "no")
 PY
 wf() { python3 "$TMP/wf.py" "$WORKFLOW" "$@"; }
 
@@ -137,6 +142,10 @@ expect "A18 CP_HOST is missing"              unknown no  CP_HOST= T_BODY="$(row 
 expect "A19 GUERRILLA_HOST is missing"       unknown no  GUERRILLA_HOST= T_BODY="$(row ',"autoupdate_paused":false')"
 expect "A20 two rows, one of them paused"    true    no  T_BODY='{"barkparks":[{"host":"'"$HOST"'","autoupdate_paused":false},{"host":"'"$HOST"'","autoupdate_paused":true}]}'
 expect "A21 two rows, one without the field" unknown no  T_BODY='{"barkparks":[{"host":"'"$HOST"'","autoupdate_paused":false},{"host":"'"$HOST"'"}]}'
+expect "A22 two good answers in one"         unknown no  T_BODY="$(row ',"autoupdate_paused":false')$(row ',"autoupdate_paused":false')"
+expect "A23 an answer that forges an output" unknown no  T_HTTP=$'500\nPAUSE_ERROR=x\nPAUSE_ERROR=paused=false'
+if [ "$(grep -c . "$TMP/output")" = 2 ] && [ "$REASON" = "x paused=false" ]; then ok "A24 its reason stays on one line, as text"
+else bad "A24 the reason broke out of its line: $(tr '\n' '|' < "$TMP/output")"; fi
 
 runs() { # name, want, args for wf runs
   local name="$1" want="$2" got; shift 2
@@ -158,7 +167,7 @@ runs "B10 a dispatch for the box deploys"                   yes instance workflo
 runs "B11 a dispatch for the control plane alone does not"  no  instance workflow_dispatch false skipped ""
 
 section "C. what the run says when the box was not deployed"
-J=instance-not-deployed
+J="instance-not-deployed"
 runs "C1 unknown: the run says so"                          yes $J push true success unknown
 runs "C2 instance-pause failed: the run says so"            yes $J push true failure ""
 runs "C3 it timed out: the run says so"                     yes $J push true cancelled "" skipped skipped yes
@@ -181,6 +190,10 @@ for case in "success|the control plane could not be reached over SSH|over SSH" "
     else bad "C10 ($result) the $where does not"; fi
   done
 done
+# shellcheck disable=SC2016 # the reason is text, and must stay text
+if say_it success '$(echo ran) `echo ran` "; echo ran; "' && ! grep -qx 'ran' "$TMP/log" && grep -qF '$(echo ran) `echo ran` "; echo ran; "' "$TMP/summary"; then
+  ok "C10b a reason with shell in it is printed, not run"
+else bad "C10b a reason with shell in it is not printed as it is"; fi
 runs "C11 no delivery is recorded for a push where both were skipped" no  record-delivery push true success unknown skipped skipped
 runs "C12 the control plane's own delivery is still recorded"         yes record-delivery push true success unknown skipped success
 runs "C13 the control plane's success still checks the box"           yes convergence push true success unknown skipped success
@@ -195,6 +208,18 @@ else bad "C15 the failure report calls every skip legitimate"; fi
 TEXT="$(wf text convergence)"
 if [[ "$TEXT" == *'NOT DEPLOYED by this run (pause state unknown)'* ]]; then ok "C16 the convergence verdict says this run did not deploy the box"
 else bad "C16 the convergence verdict does not say it"; fi
+# The convergence step and instance-not-deployed must agree on what "unknown" is.
+differ="" tried=0
+for event in push workflow_dispatch; do for instance in true false; do for result in success failure cancelled skipped; do for paused in true false unknown ""; do
+  tried=$((tried + 1))
+  a="$(wf runs $J $event $instance $result "$paused")"; b="$(wf env convergence/INSTANCE_UNREAD $event $instance $result "$paused")"
+  [ "$a" = "$b" ] || differ="$differ [$event $instance $result '$paused': $a/$b]"
+done; done; done; done
+if [ "$tried" = 64 ] && [ -z "$differ" ]; then ok "C17 convergence calls the state unknown exactly when the run says so ($tried combinations)"
+else bad "C17 they differ:$differ"; fi
+if [ "$(wf env convergence/INSTANCE_PAUSED push true success true)$(wf env convergence/INSTANCE_PAUSED push true failure true)" = yesno ]; then
+  ok "C18 convergence calls the box paused only after a read that finished"
+else bad "C18 convergence calls the box paused after a read that did not finish"; fi
 
 echo
 harness_finish "deploy-instance-pause.test.sh"

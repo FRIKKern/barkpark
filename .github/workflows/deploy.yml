@@ -2263,11 +2263,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CP_RESULT: ${{ needs.control-plane.result }}
           INSTANCE_RESULT: ${{ needs.instance.result }}
-          # "true" only when instance-pause read guerrilla's autoupdate as
-          # paused in Cloud. A paused box is not owed this run's commits.
-          INSTANCE_PAUSED: ${{ needs.instance-pause.outputs.paused }}
-          # "true" when this push wanted the box and the pause state is unknown.
-          INSTANCE_UNREAD: ${{ github.event_name == 'push' && needs.changes.outputs.instance == 'true' && needs.instance.result == 'skipped' && needs.instance-pause.outputs.paused != 'true' }}
+          # "true" only when instance-pause finished and read guerrilla's
+          # autoupdate as paused in Cloud. A paused box is not owed this run's commits.
+          INSTANCE_PAUSED: ${{ needs.instance-pause.result == 'success' && needs.instance-pause.outputs.paused == 'true' }}
+          # "true" when this push wanted the box and its pause state is unknown:
+          # the condition of `instance-not-deployed`.
+          INSTANCE_UNREAD: >-
+            ${{ github.event_name == 'push' && needs.changes.outputs.instance == 'true' &&
+            !(needs.instance-pause.result == 'success' &&
+            (needs.instance-pause.outputs.paused == 'true' || needs.instance-pause.outputs.paused == 'false')) }}
         run: |
           # shellcheck disable=SC1091
           . scripts/lib/bp-curl.sh   # 429 backoff, shared (task-c2f96f8121c64601)

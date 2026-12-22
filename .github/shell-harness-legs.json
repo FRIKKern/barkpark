@@ -331,6 +331,11 @@
         "env": {}
       },
       {
+        "name": "deploy-instance-pause.test.sh syntax check",
+        "run": "bash -n scripts/deploy-instance-pause.test.sh",
+        "env": {}
+      },
+      {
         "name": "a push deploys the content server only after its pause state reads not paused",
         "run": "bash scripts/deploy-instance-pause.test.sh",
         "env": {}
