@@ -28,6 +28,7 @@ import {
   toggleMark as hcToggleMark,
   toolbarState,
 } from "./host-commands.js";
+import { isOff } from "./host-switches.js";
 import { insertInlineObject } from "./inline-object.js";
 import { LinkPreview } from "./link-preview.js";
 import { pointsFromSelection, setRemoteSelections as rsSet } from "./remote-selections.js";
@@ -99,7 +100,7 @@ import { isHistoryTransaction, redoDepth, undoDepth } from "@tiptap/pm/history";
   }
 
 export function _wantsBubble() {
-    return this.getAttribute("format-bubble") !== "off";
+    return !isOff(this, "format-bubble");
   }
 
   // With the bubble off, the host opens its own link input: a cancelable
