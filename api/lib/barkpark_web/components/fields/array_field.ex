@@ -46,7 +46,6 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowDrew
-  alias BarkparkWeb.Studio.StudioLive.PostedReferences
 
   attr :field, :map, required: true
   attr :value, :list, default: []
@@ -661,7 +660,6 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
             image_row(%{
               wrap_id: ref_row_id(assigns.field, row_path, map, idx),
               input_name: row_path,
-              mark: row_mark(row_path, map, nil),
               row_value: if(map == %{}, do: "", else: Jason.encode!(map)),
               hotspot: image_opt(opts, "hotspot"),
               alt: image_opt(opts, "alt"),
@@ -729,7 +727,6 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           ref_filter_params: ref_filter_params,
           wrap_id: reference_row_id(assigns.field, row_path, row_value, idx),
           input_name: row_path,
-          mark: row_mark(row_path, row_value),
           row_value: BarkparkWeb.Components.FieldInputs.reference_id(row_value),
           row_label: row_label(assigns, idx),
           ref_type: ref_type_of(item),
@@ -907,7 +904,6 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       field: assigns.field.name,
       path: assigns.path,
       input_name: "#{assigns.path}[#{idx}]",
-      mark: row_mark("#{assigns.path}[#{idx}]", row_value),
       value: value,
       target: target,
       link: ref_open(link, id, target, item_stem(assigns.field.name, row_value, idx, dupes)),
@@ -1305,22 +1301,10 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
   defp sanitize_id(s), do: s |> String.replace(~r/[^A-Za-z0-9_-]+/, "-") |> String.trim("-")
 
-  # Which row a reference or image input was drawn for (`PostedReferences`).
-  # It sits outside the ignored wrapper, so a patch keeps it current. Nil
-  # outside a document's form.
-  defp row_mark(input_name, row),
-    do: row_mark(input_name, row, BarkparkWeb.Components.FieldInputs.reference_id(row))
-
-  defp row_mark("doc[" <> _ = input_name, row, drawn),
-    do: PostedReferences.mark(input_name, row, drawn)
-
-  defp row_mark(_input_name, _row, _drawn), do: nil
-
   # mediaAsset references browse/select from the media library; everything
   # else gets the generic document typeahead.
   defp reference_row(%{ref_type: "mediaAsset"} = assigns) do
     ~H"""
-    <input :if={@mark} type="hidden" name={PostedReferences.mark_name()} value={@mark} />
     <div id={@wrap_id} phx-update="ignore" phx-hook="BarkparkFieldBridge" class="bp-array-ref-row" data-filter-params={@ref_filter_params}>
       <input
         type="hidden"
@@ -1343,7 +1327,6 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
   defp reference_row(assigns) do
     ~H"""
-    <input :if={@mark} type="hidden" name={PostedReferences.mark_name()} value={@mark} />
     <div id={@wrap_id} phx-update="ignore" phx-hook="BarkparkFieldBridge" class="bp-array-ref-row">
       <input
         type="hidden"
@@ -1432,7 +1415,6 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
   defp image_row(assigns) do
     ~H"""
-    <input :if={@mark} type="hidden" name={PostedReferences.mark_name()} value={@mark} />
     <div id={@wrap_id} phx-update="ignore" phx-hook="BarkparkFieldBridge" class="bp-array-image-row">
       <input
         type="hidden"

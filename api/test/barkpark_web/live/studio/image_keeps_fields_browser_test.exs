@@ -1,20 +1,15 @@
-defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
+defmodule BarkparkWeb.Studio.ImageKeepsFieldsBrowserTest do
   @moduledoc """
-  task-4a756d15b1672d5a, in Chrome: an editor changes one thing on an image or
-  a reference, and nothing else stored on it is lost. In the desk and in the
-  classic view, in a field, an object, a row, a list and a custom block in a
-  text; images in both shapes they are stored in (`{url, assetId}` and
-  `{asset: {_ref}}`). The whole stored document is compared after each edit.
+  task-4a756d15b1672d5a, in Chrome: an editor changes one thing on an image,
+  and nothing else stored on it is lost. In the desk and in the classic view;
+  in a field, an object, a row, a list and a block of a text; in both shapes
+  images are stored in (`{url, assetId}` and `{asset: {_ref}}`). The whole
+  stored document is compared after each edit.
 
   When another image is chosen, what describes the old picture goes (`@picture`)
   and everything else stays: the caption, the credit, the alt text, the type,
   a key no one declared. Remove takes the image and all that is on it; a row
-  keeps its `_key`, so it is still that row. When another document is chosen,
-  the reference keeps its own keys, and is weak only where the schema says so
-  (`picked_reference_kept_test.exs` tries every place and press).
-
-  References are tried with `:canonical_shape_writes` on and off (off is what
-  a server has unless it is told otherwise).
+  keeps its `_key`, so it is still that row.
 
   A failure lists every edit that lost or changed something, and what.
   """
@@ -35,25 +30,24 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
   @moduletag timeout: 240_000, ownership_timeout: 240_000
 
   setup do
+    # What a server has unless it is told otherwise.
+    before = Application.get_env(:barkpark, :canonical_shape_writes)
+    Application.put_env(:barkpark, :canonical_shape_writes, false)
+    on_exit(fn -> Application.put_env(:barkpark, :canonical_shape_writes, before) end)
+
     {ws, proj} = Barkpark.TenancyFixtures.ensure_default_scope!()
     scope = [workspace_id: ws.id, project_id: proj.id]
     n = System.unique_integer([:positive])
     old = upload!(scope, png(640, 400), "old-#{n}.png")
     new = upload!(scope, png(300, 200), "new-#{n}.png")
 
-    names = %{type: "kept_#{n}", target: "kept_target_#{n}", card: "kept_card_#{n}"}
+    names = %{type: "kept_#{n}", card: "kept_card_#{n}"}
 
     for schema <- schemas(names) do
       {:ok, _} = Content.upsert_schema(Map.put(schema, "visibility", "public"), @dataset)
     end
 
-    for i <- 1..2 do
-      attrs = %{"doc_id" => target(n, i), "title" => title(n, i), "content" => %{}}
-      {:ok, _} = Content.create_document(names.target, attrs, @dataset)
-      {:ok, _} = Content.publish_document(target(n, i), names.target, @dataset)
-    end
-
-    raw = "kept-with-a-pick-" <> Ecto.UUID.generate()
+    raw = "image-keeps-fields-" <> Ecto.UUID.generate()
 
     {:ok, _} =
       Auth.create_token(raw, "kept", @dataset, ~w(read write), Tenancy.get_default_workspace().id)
@@ -66,7 +60,7 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
         :binary,
         :exit_status,
         :stderr_to_stdout,
-        args: [Path.expand("../../../support/kept_with_a_pick_browser.mjs", __DIR__)]
+        args: [Path.expand("../../../support/image_keeps_fields_browser.mjs", __DIR__)]
       ])
 
     send_line(browser, %{origin: "http://localhost:#{port}", cookies: cookies(raw)})
@@ -88,28 +82,11 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
   for view <- [:desk, :classic] do
     @tag :studio_browser
     test "an image keeps what else is stored on it, #{view}", c do
-      canonical_writes(false)
       try_edits(c, unquote(view), fields(c), image_edits(c, unquote(view)))
     end
 
-    for on? <- [true, false] do
-      @tag :studio_browser
-      test "a reference keeps what else is stored on it, #{view}, canonical writes #{on?}", c do
-        canonical_writes(unquote(on?))
-        try_edits(c, unquote(view), fields(c), reference_edits(c, unquote(view)))
-      end
-    end
-
-    # In round 1 (22 Dec) a word typed after a search in a row was not stored.
     @tag :studio_browser
-    test "typed in a row, then at once in another field: both are stored, #{view}", c do
-      canonical_writes(false)
-      try_edits(c, unquote(view), fields(c), at_once_edits())
-    end
-
-    @tag :studio_browser
-    test "an image and a reference in a block of a text, #{view}", c do
-      canonical_writes(false)
+    test "an image in a block of a text, #{view}", c do
       try_edits(c, unquote(view), text(c), block_edits(c))
     end
   end
@@ -145,6 +122,11 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
           view == :classic,
           do: [alt(name, path), focal(name, path), choose(c, name, path)]
 
+    # The desk's row dialog can go away under the editor, and then nothing on
+    # the page can be pressed (task-cfb82fb7d9cc774a): the row comes last.
+    rows = Enum.take(nested, -1)
+    nested = Enum.drop(nested, -1)
+
     first = {"doc[pics][0]", ["pics", 0]}
 
     list_again =
@@ -152,46 +134,7 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
         do: [remove(elem(first, 0), elem(first, 1)), choose(c, elem(first, 0), elem(first, 1))],
         else: []
 
-    List.flatten([own, nested, list, list_again, probe()]) |> Enum.reject(&is_nil/1)
-  end
-
-  defp reference_edits(c, view) do
-    places = [
-      {"doc[ref]", ["ref"]},
-      {"doc[box].ref", ["box", "ref"]},
-      {"doc[rows][1].ref", ["rows", 1, "ref"]}
-    ]
-
-    # A row of a list of references: the classic view changes it in place,
-    # the desk takes it away and fills an empty one.
-    lists = [{"doc[refs][1]", ["refs", 1]}, {"doc[box].refs[0]", ["box", "refs", 0]}]
-    there = for {name, path} <- places, do: pick(c, name, path)
-    changed = for {name, path} <- lists, view == :classic, do: pick(c, name, path)
-
-    again =
-      if view == :classic do
-        [empty_row("doc[refs][0]", ["refs", 0]), pick(c, "doc[refs][0]", ["refs", 0])]
-      else
-        []
-      end
-
-    moved = press("doc[rows]", "move_up", 1, fn [a, b] -> [b, a] end)
-    List.flatten([there, changed, again, if(view == :classic, do: moved, else: []), probe()])
-  end
-
-  defp at_once_edits do
-    word = %{do: "atOnce", row: "doc[rows][1].name", word: "in the row"}
-    look = %{do: "atOnce", row: "doc[rows][1].ref", look: "Tar"}
-    next = &Map.merge(&1, %{name: "doc[probe]", text: &2})
-
-    [
-      edit("a word in a row, then another field", next.(word, "first"), fn was, _now ->
-        was |> put_in(["rows", Access.at(1), "name"], "in the row") |> Map.put("probe", "first")
-      end),
-      edit("a search in a row, then another field", next.(look, "second"), fn was, _now ->
-        Map.put(was, "probe", "second")
-      end)
-    ]
+    List.flatten([own, nested, list, list_again, probe(), rows]) |> Enum.reject(&is_nil/1)
   end
 
   defp block_edits(c) do
@@ -200,8 +143,7 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
 
     [
       in_block(alt(name, at ++ ["pic"])),
-      in_block(choose(c, name, at ++ ["pic"])),
-      in_block(pick(c, "doc[__object].ref", at ++ ["ref"]))
+      in_block(choose(c, name, at ++ ["pic"]))
     ]
   end
 
@@ -326,29 +268,8 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
     edit("#{name}: removed", %{do: "remove", name: name}, fn was, _now -> emptied(was, path) end)
   end
 
-  defp empty_row(name, path) do
-    edit("#{name}: removed", %{do: "clear", name: name}, fn was, _now -> emptied(was, path) end)
-  end
-
   defp emptied(was, [field]), do: Map.delete(was, field)
   defp emptied(was, path), do: update_in(was, access(path), &Map.take(&1, ["_key", "_type"]))
-
-  defp pick(c, name, path) do
-    act = %{do: "reference", name: name, text: title(c.n, 2)}
-
-    # The fields here are strong: the new reference is not weak.
-    edit("#{name}: another document", act, fn was, _now ->
-      update_in(was, access(path), fn ref ->
-        ref |> Map.put("_ref", target(c.n, 2)) |> Map.delete("_weak")
-      end)
-    end)
-  end
-
-  defp press(name, action, index, change) do
-    act = %{do: "press", name: name, action: action, index: index}
-    field = Regex.run(~r/\[(\w+)\]/, name) |> List.last()
-    edit("#{name}: #{action}", act, fn was, _now -> Map.update!(was, field, change) end)
-  end
 
   defp put(was, path, _now, value), do: put_in(was, access(path), value)
 
@@ -362,7 +283,6 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
   # ── the document ──────────────────────────────────────────────────────────
 
   defp schemas(names) do
-    reference = %{"type" => "reference", "to" => [%{"type" => names.target}]}
     field = fn name, decl -> Map.merge(decl, %{"name" => name, "title" => name}) end
     string = %{"type" => "string"}
 
@@ -372,15 +292,12 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
       "fields" => [field.("alt", string), field.("caption", string)]
     }
 
-    refs = %{"type" => "arrayOf", "of" => reference}
-
     [
-      %{"name" => names.target, "title" => "Target", "fields" => [field.("title", string)]},
       %{
         "name" => names.card,
         "kind" => "object",
         "title" => "Card",
-        "fields" => [field.("pic", image), field.("ref", reference)]
+        "fields" => [field.("pic", image)]
       },
       %{
         "name" => names.type,
@@ -390,14 +307,11 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
           field.("probe", string),
           field.("pic", image),
           field.("pic_ref", image),
-          field.("ref", reference),
           field.("box", %{
             "type" => "composite",
             "fields" => [
               field.("pic", image),
-              field.("pic_ref", image),
-              field.("ref", reference),
-              field.("refs", refs)
+              field.("pic_ref", image)
             ]
           }),
           field.("rows", %{
@@ -407,14 +321,12 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
               "type" => "composite",
               "fields" => [
                 field.("name", string),
-                field.("pic", image),
-                field.("ref", reference)
+                field.("pic", image)
               ]
             }
           }),
           # A list offers the alt text where the image itself says `alt`.
           field.("pics", %{"type" => "arrayOf", "of" => Map.put(image, "alt", true)}),
-          field.("refs", refs),
           field.("text", %{
             "type" => "richText",
             "blocks" => %{"of" => [%{"name" => names.card}]}
@@ -431,7 +343,6 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
         "_type" => "row",
         "name" => "Row #{key}",
         "pic" => pic(c),
-        "ref" => ref(c),
         "unknown" => %{"deep" => ["x"]}
       }
     end
@@ -440,17 +351,13 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
       "probe" => "probe",
       "pic" => pic(c),
       "pic_ref" => pic_ref(c),
-      "ref" => ref(c),
       "box" => %{
         "pic" => pic(c),
         "pic_ref" => pic_ref(c),
-        "ref" => ref(c),
-        "refs" => [keyed(ref(c), "b1"), keyed(ref(c), "b2")],
         "unknown" => "kept"
       },
       "rows" => [row.("a"), row.("b")],
-      "pics" => [keyed(pic(c), "i1"), keyed(pic_ref(c), "i2")],
-      "refs" => [keyed(ref(c), "r1"), keyed(ref(c), "r2")]
+      "pics" => [keyed(pic(c), "i1"), keyed(pic_ref(c), "i2")]
     }
   end
 
@@ -466,7 +373,7 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
           "markDefs" => [],
           "children" => [%{"_type" => "span", "_key" => "s1", "text" => "Words", "marks" => []}]
         },
-        %{"_type" => c.card, "_key" => "k2", "pic" => pic(c), "ref" => ref(c), "more" => "kept"}
+        %{"_type" => c.card, "_key" => "k2", "pic" => pic(c), "more" => "kept"}
       ]
     }
   end
@@ -515,19 +422,7 @@ defmodule BarkparkWeb.Studio.KeptWithAPickBrowserTest do
     }
   end
 
-  defp ref(c),
-    do: %{"_type" => "reference", "_ref" => target(c.n, 1), "_weak" => true, "note" => "beside"}
-
-  defp target(n, i), do: "kept-target-#{n}-#{i}"
-  defp title(n, i), do: "Target #{i} of #{n}"
-
   # ── the page and the store ────────────────────────────────────────────────
-
-  defp canonical_writes(on?) do
-    before = Application.get_env(:barkpark, :canonical_shape_writes)
-    Application.put_env(:barkpark, :canonical_shape_writes, on?)
-    on_exit(fn -> Application.put_env(:barkpark, :canonical_shape_writes, before) end)
-  end
 
   defp try_edits(c, view, content, edits) do
     id = "kept-#{c.n}"

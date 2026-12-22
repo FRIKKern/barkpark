@@ -970,10 +970,10 @@ class BpMediaPicker extends HTMLElement {
   }
 
   _clearValue() {
-    this._value = "";
     // The stored object goes with the image, all but the row it is in; the
     // shape stays (_assetRefShape).
     const row = bpRowOf(this._meta.source);
+    this._value = row ? JSON.stringify(row) : "";
     this._meta = { url: "", assetId: "", alt: "", focalX: null, focalY: null, width: null, height: null, lqip: null, mime: "", assetRef: "", source: row, hotspot: null, crop: null, parts: {} };
     this._renderPreview();
     this._emit();

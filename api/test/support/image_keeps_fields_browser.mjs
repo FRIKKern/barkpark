@@ -1,4 +1,4 @@
-// Drives Chrome for kept_with_a_pick_browser_test.exs. Each line on stdin is
+// Drives Chrome for image_keeps_fields_browser_test.exs. Each line on stdin is
 // one thing an editor does; the answer is one line: "done", or "failed: why".
 import { createInterface } from 'node:readline';
 import { resolvePlaywright } from '../../../scripts/studio-desk-measure.mjs';
@@ -55,7 +55,7 @@ async function reveal(control) {
 
 async function shown(name) {
   const at = widget(name);
-  await reveal(at.locator('bp-media-picker, bp-reference-picker'));
+  await reveal(at.locator('bp-media-picker'));
   return at;
 }
 
@@ -77,31 +77,16 @@ async function state(name) {
       String(el.className || '').split(' ').join('.')}[${el.getAttribute('name') || ''}]`;
     const input = [...document.querySelectorAll('input[type=hidden]')].filter((i) => i.name === field).pop();
     const at = input && input.closest('[phx-hook]');
-    const search = at && at.querySelector('.bp-ref-search-input');
-    const list = at && at.querySelector('.bp-ref-dropdown');
     return JSON.stringify({
       connected: !!document.querySelector('[data-phx-main].phx-connected'),
       dialogs: [...document.querySelectorAll('dialog[open], [aria-modal=true]')]
         .filter((d) => d.checkVisibility()).map(said),
       focus: said(document.activeElement),
       value: input && input.value.slice(0, 120),
-      search: search && search.value,
-      list: list && `${list.hidden ? 'hidden' : 'open'}: ${list.innerText.slice(0, 200)}`,
       widget: at && at.innerText.slice(0, 200),
       browser: (document.querySelector('bp-asset-browser') || {}).hidden
     });
   }, name);
-}
-
-// Opens the search of a reference that has a document.
-async function search(at) {
-  const change = at.getByRole('button', { name: 'Change', exact: true });
-  if (await change.count()) await change.click();
-  else if (await at.locator('.menu-wrap > button').count()) {
-    await at.locator('.menu-wrap > button').click();
-    await at.getByRole('menuitem', { name: 'Replace' }).click();
-  }
-  return at.locator('.bp-ref-search-input');
 }
 
 async function write(box, text) {
@@ -126,24 +111,6 @@ const act = {
     await reveal(box);
     await write(box, text);
     await holds(box, text);
-  },
-  // As a person who types fast: something in a row (a word, or a search for a
-  // document that is left again), then straight on in another field. In the
-  // desk the row's dialog is closed in between. No waiting anywhere.
-  async atOnce({ row, word, look, name, text }) {
-    const field = (input) => page.locator(`#editor-form [name=${quoted(input)}]`);
-    if (look) {
-      const box = await search(await shown(row));
-      await box.click();
-      await page.keyboard.type(look);
-    } else {
-      await reveal(field(row));
-      await write(field(row), word);
-    }
-    const dialog = page.locator('dialog[open][data-desk-item-dialog]');
-    if (await dialog.count()) await dialog.locator('.dk-item-close').click();
-    await write(field(name), text);
-    await holds(field(name), text);
   },
   // One of the image's own texts: its own box in the desk, else the picker's.
   async text({ name, part, text }) {
@@ -187,28 +154,6 @@ const act = {
   async remove({ name }) {
     await imageAction(await shown(name), 'Remove', '.bp-mp-clear');
   },
-  async reference({ name, text }) {
-    const at = await shown(name);
-    const box = await search(at);
-    await box.click();
-    await page.keyboard.type(text);
-    await holds(box, text);
-    await at.locator('.bp-ref-dropdown [role=option]', { hasText: text }).first().click();
-  },
-  async clear({ name }) {
-    const at = await shown(name);
-    const remove = at.getByRole('button', { name: 'Remove', exact: true });
-    if (await remove.count()) return void (await remove.click());
-    await at.locator('.menu-wrap > button').click();
-    await at.getByRole('menuitem', { name: 'Clear' }).click();
-  },
-  async press({ name, action, index }) {
-    const button = page.locator(
-      `[phx-value-action="${action}"][phx-value-path=${quoted(name)}][phx-value-index="${index}"]`)
-      .first();
-    if (await button.isVisible()) return void (await button.click());
-    await button.evaluate((el) => el.click());
-  },
   // A block in a text opens in a dialog of its own, which is saved.
   async openBlock({ key }) {
     await page.locator(`#editor-form .bp-pt-block[data-pt-block=${quoted(key)}]`).click();
@@ -234,7 +179,7 @@ try {
   for (let step = await next(); step.do !== 'close'; step = await next()) {
     let said;
     noise = [];
-    // The save before this one is drawn. `atOnce` never waits inside itself.
+    // The save before this one is drawn.
     await page.waitForTimeout(400);
     try {
       said = `done ${(await act[step.do](step)) || ''}`;

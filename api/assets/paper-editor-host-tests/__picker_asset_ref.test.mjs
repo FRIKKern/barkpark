@@ -240,8 +240,12 @@ for (const [shape, stored] of [["{url, assetId}", BY_URL], ["{asset: {_ref}}", B
   check(`${shape}: Remove takes all of it; the next image is in the same row`, () => {
     const el = holding(stored);
     el._clearValue();
-    assert.equal(el.value, "");
+    assert.deepEqual(JSON.parse(el.value), { _key: "i1", _type: "image" }, "the row is left, empty");
+    // The list is drawn again with that value: a new element.
+    const again = holding(JSON.parse(el.value), stored.url ? {} : { "value-shape": "asset-ref" });
+    again._select(NEW);
     el._select(NEW);
+    assert.deepEqual(JSON.parse(again.value), JSON.parse(el.value));
     const picture = stored.url
       ? { url: NEW.url, assetId: "8aa97e08", width: 300, height: 200 }
       : { asset: { _ref: "asset-8aa97e08", _type: "reference" } };
