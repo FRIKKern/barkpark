@@ -58,6 +58,31 @@ defmodule BarkparkWeb.Components.RichTextBlocksValueTest do
     assert html =~ ~s(name="doc[content]")
   end
 
+  # What a save stores when all the text is deleted (task-e3b226e2f1f90700).
+  test "a text stored empty gets the editor, empty, and posts what reads as empty" do
+    html = render_rt([])
+
+    assert html =~ ~r/<bp-rich-text-editor[^>]* value=""/
+    assert [_, posted] = Regex.run(~r/name="doc\[content\]" value="([^"]*)"/, html)
+
+    assert Barkpark.Content.PortableText.from_html(
+             String.replace(posted, "&lt;", "<")
+             |> String.replace("&gt;", ">")
+           ) == []
+
+    refute html =~ "data-readonly-field"
+  end
+
+  test "an empty list in a field that holds block-editor blocks stays read-only" do
+    html =
+      render_component(&FieldInputs.input/1, %{
+        field: %{"type" => "richText", "name" => "content", "format" => "portableDoc"},
+        editor_form: %{"content" => []}
+      })
+
+    assert html =~ ~s(data-readonly-field="content")
+  end
+
   test "an absent value gets the editor, empty" do
     html =
       render_component(&FieldInputs.input/1, %{
