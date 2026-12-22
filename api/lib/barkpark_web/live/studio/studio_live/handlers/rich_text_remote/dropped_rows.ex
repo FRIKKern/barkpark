@@ -35,6 +35,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
   alias Barkpark.Content.PortableText
   alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
+  alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Path
 
   @doc """
@@ -53,7 +54,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
         not MapSet.member?(removed, key),
         not keyless_removed?(removed, name),
         blocks <- [PortableText.from_html(html, [])],
-        not drawn?(blocks, digest),
+        not drawn?(blocks, digest, html),
         texts <- [texts(blocks)],
         texts != [],
         do: {name, texts}
@@ -215,11 +216,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
   defp drawn(owners) do
     for entry <- List.wrap(owners),
         is_binary(entry),
-        {:ok, [name, key, digest | _]} <- [Jason.decode(entry)],
+        {:ok, [name, key, digest | more]} <- [Jason.decode(entry)],
         is_binary(name),
         into: %{},
-        do: {name, {key, digest}}
+        do: {name, {key, if(match?([_, "language"], more), do: {:html, digest}, else: digest)}}
   end
+
+  # A language's text is stored as its HTML, and drawn as it is (`LanguageRows`).
+  defp drawn?(_blocks, {:html, digest}, html), do: TextConfirmed.digest(html) == digest
+  defp drawn?(blocks, digest, _html), do: drawn?(blocks, digest)
 
   # A page drawn before the hex digest posts the old number
   # (`RowDraws`): read as it was drawn.

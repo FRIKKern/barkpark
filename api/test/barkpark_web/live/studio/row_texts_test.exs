@@ -10,8 +10,6 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
-  @moduletag :studio_browser
-
   import Phoenix.LiveViewTest
 
   alias Barkpark.{Auth, Content}
@@ -176,6 +174,21 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
     assert now["probe"] == "again"
     assert Enum.map(now["rows"], & &1["intro"]) == Enum.map(~w(Two One Three), &text/1)
     assert render(page) =~ "Ingress One, typed"
+  end
+
+  for view <- [:desk, :classic] do
+    test "another editor's text in a row stays, #{view}", c do
+      page = open(c, unquote(view))
+      theirs = put_in(content(), ["rows", Access.at(1), "intro", "eng"], "<p>Theirs</p>")
+      attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T", "content" => theirs}
+      {:ok, _} = Content.upsert_document(c.type, attrs, @dataset, source: :api)
+      render(page)
+
+      for word <- ["one", "two"] do
+        post_page(page, %{"doc[probe]" => word})
+        assert stored(c) == Map.put(theirs, "probe", word)
+      end
+    end
   end
 
   describe "changed/3" do

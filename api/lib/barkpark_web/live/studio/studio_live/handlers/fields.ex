@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldSeed
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowPost
+  alias BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows
   alias BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
@@ -297,8 +298,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # The fold's dropped row leaves, `[{input name, value}]` (`fold_dot_paths/2`).
   @dropped "_bp_rt_dropped"
 
+  # The rows each formatted language text was drawn in, by its input name
+  # (`LanguageRows`). Written here on every post, so a page cannot send it.
+  @languages "_bp_languages"
+
+  defp language_rows(params) do
+    {languages, params} = LanguageRows.split(params)
+    Map.put(params, @languages, languages)
+  end
+
   defp save_open(params, socket) do
-    params = PostIdentity.no_marks(params)
+    params = params |> PostIdentity.no_marks() |> language_rows()
     socket = track_touched(socket, params)
 
     case params
@@ -380,7 +390,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     folded_out = Map.get(folded, @dropped, [])
     # And a row the save did not write back over another editor's removal.
     leaves = folded_out ++ RichTextRemote.SaveDropped.leaves(socket, params, folded_out)
-    owners = params["_bp_rt_owner"]
+    owners = List.wrap(params["_bp_rt_owner"]) ++ LanguageRows.entries(params[@languages])
     # A keyless row A removed, posted from before the page redrew (`RowAt`).
     removed =
       MapSet.union(
@@ -817,7 +827,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     do: ParseMemo.around(fn -> autosave_post(params, socket, origin) end)
 
   defp autosave_post(params, socket, origin) do
-    params = PostIdentity.no_marks(params)
+    params = params |> PostIdentity.no_marks() |> language_rows()
     socket = socket |> track_touched(params) |> assign(editor_write_landed: nil)
 
     case params
@@ -952,7 +962,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   defp autosave(socket, params, trigger, origin) do
     before = socket.assigns[:editor_form]
     written = ParseMemo.around(fn -> Shared.do_autosave(socket, params, trigger, origin) end)
-    if origin == :page, do: written, else: RowMounts.replaced(written, before)
+
+    if origin == :page,
+      # Unless the save took another editor's text into the form: the page's
+      # editor of a language shows its own post, and would write it back.
+      do:
+        RowMounts.languages(
+          written,
+          Map.merge(before || %{}, params),
+          written.assigns[:editor_form]
+        ),
+      else: RowMounts.replaced(written, before)
   end
 
   # Each row rich text the form now holds is a draw the page may show once a
@@ -1058,6 +1078,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
       {doc, dropped} =
         Enum.reduce(dotted, {doc, []}, fn {key, value}, {acc, dropped} ->
           with [_ | _] = posted <- StudioLive.parse_path(key),
+               :ok <- LanguageRows.place(params[@languages] || %{}, key, row_keys),
                {:ok, path} <-
                  row_path(posted, {row_keys, over}, seed, socket.assigns[:editor_schema]),
                false <- HeldSeed.moved_hold?(socket, posted, path) do

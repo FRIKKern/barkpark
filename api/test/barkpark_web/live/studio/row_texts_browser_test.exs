@@ -359,7 +359,7 @@ defmodule BarkparkWeb.Studio.RowTextsBrowserTest do
     doc.content
   end
 
-  defp wait(done?, n \\ 25)
+  defp wait(done?, n \\ 40)
   defp wait(_done?, 0), do: false
   defp wait(done?, n), do: done?.() or (Process.sleep(100) && wait(done?, n - 1))
 

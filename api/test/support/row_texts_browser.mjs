@@ -92,7 +92,9 @@ const act = {
       `[phx-value-action="${action}"][phx-value-path=${quoted(path)}]${at}${more}`).first();
     if (await button.count()) {
       if (await button.isVisible()) return void (await button.click());
-      return void (await button.evaluate((el) => el.click()));
+      await button.evaluate((el) => el.click());
+      // The desk gives the focus to the row now there, a moment later.
+      return void (await page.waitForTimeout(500));
     }
     // The desk moves a row with the keys on its handle.
     const handle = page.locator(
@@ -101,6 +103,7 @@ const act = {
     await handle.focus();
     const arrow = action === 'move_up' ? 'ArrowUp' : 'ArrowDown';
     for (const key of ['Space', arrow, 'Space']) await handle.press(key);
+    await page.waitForTimeout(500);
   },
   // Each formatted text as the editors show it, by its input's name.
   async shown(page) {

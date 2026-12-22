@@ -24,6 +24,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
 
   import Phoenix.Component, only: [assign: 2]
 
+  alias BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RowDraws
@@ -40,7 +41,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
   by the remote push (`RichTextRemote`).
   """
   def replaced(socket, old_form),
-    do: socket |> remounts(old_form) |> RowAt.replaced(old_form)
+    do:
+      socket
+      |> remounts(old_form)
+      |> languages(old_form, socket.assigns[:editor_form])
+      |> RowAt.replaced(old_form)
+
+  @doc """
+  The socket after `new_form` took the place of `old_form` by any other hand
+  than the page's: each formatted localized field whose texts differ counts one
+  more under its own input path, so its editors are drawn anew. Another editor's
+  save too: no script brings its texts to these editors (`LanguageRows`).
+  """
+  def languages(socket, old_form, new_form) when is_map(old_form) and is_map(new_form),
+    do: bump(socket, LanguageRows.changed(socket.assigns[:editor_schema], old_form, new_form))
+
+  def languages(socket, _old_form, _new_form), do: socket
 
   defp remounts(socket, old_form) do
     new_form = socket.assigns[:editor_form]
