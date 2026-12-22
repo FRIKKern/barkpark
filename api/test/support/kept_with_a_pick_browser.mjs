@@ -14,6 +14,46 @@ const context = await browser.newContext({
 context.setDefaultTimeout(5_000);
 await context.addCookies(
   Object.entries(cookies).map(([name, value]) => ({ name, value, url: origin })));
+// Who takes `open` off a dialog, or closes it: said with the call it came from.
+await context.addInitScript(() => {
+  window.__trace = [];
+  const note = (what, el) => {
+    if (!(el instanceof HTMLDialogElement)) return;
+    const from = new Error().stack.split('\n').slice(3, 24)
+      .map((l) => l.trim().replace(/https?:\/\/[^/]+\/assets\//, '').replace(/^at /, '').replace(/v\/[^/]+\//, '').slice(0, 60)).join(' < ');
+    const kept = el.phxPrivate ? Object.keys(el.phxPrivate).join(',') : 'nothing';
+    window.__trace.push(`${Math.round(performance.now())}ms ${what} ${el.id} ${
+      el.isConnected ? 'IN THE PAGE' : 'in a copy'}, LiveView keeps ${kept}: ${from}`);
+  };
+  const { removeAttribute, removeAttributeNS } = Element.prototype;
+  Element.prototype.removeAttribute = function (name) {
+    if (name === 'open' && this.hasAttribute('open')) note('removeAttribute', this);
+    return removeAttribute.call(this, name);
+  };
+  Element.prototype.removeAttributeNS = function (ns, name) {
+    if (name === 'open' && this.hasAttribute('open')) note('removeAttributeNS', this);
+    return removeAttributeNS.call(this, ns, name);
+  };
+  const { close } = HTMLDialogElement.prototype;
+  HTMLDialogElement.prototype.close = function (...args) {
+    note('close()', this);
+    return close.apply(this, args);
+  };
+  // A dialog drawn anew, or taken out with the row it is in.
+  const dialogs = (nodes) => [...nodes].flatMap((n) => (n.querySelectorAll
+    ? [...(n.matches('dialog') ? [n] : []), ...n.querySelectorAll('dialog')] : []));
+  new MutationObserver((changes) => {
+    for (const c of changes) {
+      const at = `${Math.round(performance.now())}ms`;
+      if (c.type === 'attributes' && c.target.matches('dialog'))
+        window.__trace.push(`${at} open is ${c.target.hasAttribute('open')} ${c.target.id}`);
+      for (const d of dialogs(c.removedNodes))
+        window.__trace.push(`${at} out of the page ${d.id} open ${d.hasAttribute('open')}`);
+      for (const d of dialogs(c.addedNodes)) window.__trace.push(`${at} into the page ${d.id}`);
+    }
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+});
+
 const page = await context.newPage();
 let noise = [];
 page.on('pageerror', (e) => noise.push(`page error: ${e.message}`));
@@ -80,6 +120,7 @@ async function state(name) {
     const search = at && at.querySelector('.bp-ref-search-input');
     const list = at && at.querySelector('.bp-ref-dropdown');
     return JSON.stringify({
+      trace: window.__trace.filter((l) => !/ dk-/.test(l)).slice(-14),
       connected: !!document.querySelector('[data-phx-main].phx-connected'),
       dialogs: [...document.querySelectorAll('dialog[open], [aria-modal=true]')]
         .filter((d) => d.checkVisibility()).map(said),
