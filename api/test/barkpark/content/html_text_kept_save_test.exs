@@ -215,6 +215,44 @@ defmodule Barkpark.Content.HtmlTextKeptSaveTest do
     assert saved.content == content(:top, "a", @table)
   end
 
+  # The form buffer after a save, from the post as the browser sent it.
+  defp buffer(was, posted, now) do
+    raw = post(posted)
+
+    raw
+    |> Forms.coerce_params(@schema)
+    |> Forms.with_seen_blocks(raw, was, @schema)
+    |> Forms.with_html_strings(raw, was, now, @schema)
+  end
+
+  describe "the form after a save" do
+    test "holds what is stored, a string as its HTML, also where another editor wrote" do
+      for place <- @places, place != :object, html <- [@table, @plain] do
+        was = content(place, "a", html)
+        now = doc!(was) |> save!(content(place, "b", html)) |> Map.fetch!(:content)
+        assert buffer(was, content(place, "b", html), now) == now
+
+        theirs = content(place, "b", html <> "<hr>")
+        assert buffer(was, content(place, "b", html), theirs) == theirs
+      end
+    end
+
+    test "holds the HTML that was posted while the store has not taken it" do
+      was = content(:rows, "a", @table)
+      typed = content(:rows, "a", @table <> "<p>x</p>")
+      assert buffer(was, typed, was) == typed
+    end
+
+    test "an object's text made into blocks beside the changed field is blocks there too" do
+      was = Map.merge(content(:object, "a", @plain), content(:top, "a", @plain))
+      now = Map.merge(content(:object, "b", blocks(@plain)), content(:top, "a", blocks(@plain)))
+      form = Map.merge(content(:object, "b", @plain), content(:top, "a", "<p>not saved</p>"))
+
+      assert Forms.follow_html_strings(form, was, now, @schema) ==
+               Map.merge(now, content(:top, "a", "<p>not saved</p>"))
+    end
+  end
+
   describe "HtmlRichText" do
     test "run(apply: true) converts what blocks can hold and leaves the rest, at any depth" do
       kept = for p <- @places, do: {p, doc!(content(p, "a", @table))}

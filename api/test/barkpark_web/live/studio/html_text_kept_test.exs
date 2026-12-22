@@ -40,7 +40,8 @@ defmodule BarkparkWeb.Studio.HtmlTextKeptTest do
   @note %{"name" => "note", "type" => "string"}
   @story %{"name" => "story", "title" => "Story", "type" => "richText"}
   @inside %{"type" => "composite", "fields" => [@note, @story]}
-  @list &%{"name" => &1, "type" => "arrayOf", "of" => &2}
+
+  defp list(name, of), do: %{"name" => name, "type" => "arrayOf", "of" => of}
 
   # The fields, the inputs of the note and the text beside it, and the document.
   defp place(:top),
@@ -52,19 +53,19 @@ defmodule BarkparkWeb.Studio.HtmlTextKeptTest do
   end
 
   defp place(:row) do
-    {[@title, @list.("rows", @inside)], "doc[rows][0].note", "doc[rows][0].story",
+    {[@title, list("rows", @inside)], "doc[rows][0].note", "doc[rows][0].story",
      &%{
        "rows" => [
          %{"_key" => "a", "note" => &1, "story" => &2},
-         %{"_key" => "b", "note" => "x", "story" => &2}
+         %{"_key" => "b", "note" => "x", "story" => @table}
        ]
      }}
   end
 
   defp place(:row_in_row) do
-    row = %{"type" => "composite", "fields" => [@note, @list.("in", @inside)]}
+    row = %{"type" => "composite", "fields" => [@note, list("in", @inside)]}
 
-    {[@title, @list.("deep", row)], "doc[deep][0].in[0].note", "doc[deep][0].in[0].story",
+    {[@title, list("deep", row)], "doc[deep][0].in[0].note", "doc[deep][0].in[0].story",
      &%{
        "deep" => [
          %{

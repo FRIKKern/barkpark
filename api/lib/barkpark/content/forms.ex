@@ -1226,6 +1226,17 @@ defmodule Barkpark.Content.Forms do
   def with_html_strings(coerced, _raw, _was, _now, _schema), do: coerced
 
   @doc """
+  `form` after a save that turned the content `was` into `now`: a rich text it
+  still holds as `was`'s HTML string holds what was stored (`HtmlStrings.follow/4`).
+  """
+  @spec follow_html_strings(map(), map() | nil, map() | nil, map() | nil) :: map()
+  def follow_html_strings(form, was, now, schema)
+      when is_map(form) and is_map(was) and is_map(now) and is_map(schema),
+      do: HtmlStrings.follow(form, was, now, CanonicalShapes.for_type(schema, nil))
+
+  def follow_html_strings(form, _was, _now, _schema), do: form
+
+  @doc """
   The top-level rich texts of `form`, a form buffer, as blocks: `name =>
   blocks`, each read against its value in `seen`. A text as `seen` draws it is
   that value.

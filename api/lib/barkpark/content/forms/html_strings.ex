@@ -175,22 +175,36 @@ defmodule Barkpark.Content.Forms.HtmlStrings do
   posted.
   """
   @spec into_form(map(), map(), map(), map(), map() | nil) :: map()
-  def into_form(coerced, raw, was, now, %{fields: fields})
-      when is_map(coerced) and is_map(raw) and is_map(was) and is_map(now) and is_list(fields) do
-    Enum.reduce(fields, coerced, fn
+  def into_form(coerced, raw, was, now, schema),
+    do: walk_fields(coerced, raw, {was, now}, schema, &posted/5)
+
+  @doc """
+  `form`, a form buffer, after a save that turned the content `was` into `now`:
+  a rich text it still holds as `was`'s string holds what was stored. A post
+  puts only the changed part of an object into the form, and the text beside it
+  was made into blocks by the same save.
+  """
+  @spec follow(map(), map(), map(), map() | nil) :: map()
+  def follow(form, was, now, schema),
+    do: walk_fields(form, form, {was, now}, schema, &untouched/5)
+
+  defp walk_fields(values, raw, {was, now}, %{fields: fields}, leaf)
+       when is_map(values) and is_map(raw) and is_map(was) and is_map(now) and is_list(fields) do
+    Enum.reduce(fields, values, fn
       %{"name" => name} = field, acc when is_map_key(acc, name) and is_map_key(raw, name) ->
         if strings(field, was[name]) == [] and strings(field, now[name]) == [],
           do: acc,
-          else: Map.put(acc, name, shown(field, acc[name], raw[name], was[name], now[name]))
+          else:
+            Map.put(acc, name, walk(field, acc[name], raw[name], {was[name], now[name]}, leaf))
 
       _field, acc ->
         acc
     end)
   end
 
-  def into_form(coerced, _raw, _was, _now, _schema), do: coerced
+  defp walk_fields(values, _raw, _contents, _schema, _leaf), do: values
 
-  defp shown(%{"type" => "richText"} = field, value, raw, was, now) when is_binary(raw) do
+  defp posted(field, value, raw, was, now) do
     cond do
       not string?(field, raw) -> value
       string?(field, was) and HtmlString.same?(raw, was) -> now
@@ -201,18 +215,27 @@ defmodule Barkpark.Content.Forms.HtmlStrings do
     end
   end
 
-  defp shown(%{"type" => "composite", "fields" => subs}, %{} = value, %{} = raw, was, now)
+  defp untouched(field, value, raw, was, now) do
+    if string?(field, was) and string?(field, raw) and HtmlString.same?(raw, was),
+      do: now,
+      else: value
+  end
+
+  defp walk(%{"type" => "richText"} = field, value, raw, {was, now}, leaf) when is_binary(raw),
+    do: leaf.(field, value, raw, was, now)
+
+  defp walk(%{"type" => "composite", "fields" => subs}, %{} = value, %{} = raw, {was, now}, leaf)
        when is_list(subs) and not is_struct(value) do
     Enum.reduce(subs, value, fn
       %{"name" => name} = sub, acc when is_map_key(acc, name) and is_map_key(raw, name) ->
-        Map.put(acc, name, shown(sub, acc[name], raw[name], at(was, name), at(now, name)))
+        Map.put(acc, name, walk(sub, acc[name], raw[name], {at(was, name), at(now, name)}, leaf))
 
       _sub, acc ->
         acc
     end)
   end
 
-  defp shown(%{"type" => "arrayOf"} = field, value, raw, was, now) when is_list(value) do
+  defp walk(%{"type" => "arrayOf"} = field, value, raw, {was, now}, leaf) when is_list(value) do
     raw = rows(raw)
 
     if is_list(raw) and length(raw) == length(value) do
@@ -222,14 +245,14 @@ defmodule Barkpark.Content.Forms.HtmlStrings do
       |> Enum.zip()
       |> Enum.with_index()
       |> Enum.map(fn {{row, r}, i} ->
-        shown(row_field(field, row), row, r, row_in(was, row, i), row_in(now, row, i))
+        walk(row_field(field, row), row, r, {row_in(was, row, i), row_in(now, row, i)}, leaf)
       end)
     else
       value
     end
   end
 
-  defp shown(_field, value, _raw, _was, _now), do: value
+  defp walk(_field, value, _raw, _contents, _leaf), do: value
 
   defp stored_blocks(field, raw, now) do
     blocks = PortableText.from_html(raw, now, field: field)
