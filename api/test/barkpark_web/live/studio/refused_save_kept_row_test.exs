@@ -123,16 +123,69 @@ defmodule BarkparkWeb.Studio.RefusedSaveKeptRowTest do
     assert {[], ["meta"], ^own} = refused(own, meta("two", %{"_json" => ""}), built: true)
   end
 
-  test "an object, or a row of fields, with a `_json` of its own and another key emptied" do
+  test "an object with a `_json` of its own and another key emptied" do
     for own <- ["x", %{"a" => 1}, [1]] do
       stored = %{"word" => "one", "_json" => own}
       assert {[], ["meta"], ^stored} = refused(stored, %{stored | "word" => ""}, built: true)
     end
+  end
 
-    word = %{"name" => "word", "title" => "Word", "type" => "string"}
-    of = %{"type" => "composite", "name" => "row", "fields" => [word]}
-    stored = meta("one", %{"word" => "w", "_json" => [1]})
-    posted = meta("one", %{"word" => "", "_json" => [1]})
-    assert {[], ["meta"], ^stored} = refused(stored, posted, of: of)
+  # A list of objects with fields, one of them named `_json`: its rows have
+  # inputs, and their text can be taken away.
+  describe "a row of fields" do
+    @row %{"_key" => "r1", "word" => "w", "_json" => "hello"}
+
+    defp of_fields do
+      field = &%{"name" => &1, "title" => &1, "type" => "string"}
+      fields = [field.("word"), field.("_json")]
+      %{"type" => "composite", "name" => "row", "fields" => fields}
+    end
+
+    for {what, change} <- [
+          emptied: Macro.escape(%{@row | "word" => ""}),
+          edited: Macro.escape(%{@row | "word" => "new"})
+        ] do
+      test "with its word #{what} on the page: the stored row stays in the form" do
+        stored = meta("one", @row)
+        posted = meta("one", unquote(change))
+        assert {_, _, ^stored} = refused(stored, posted, of: of_fields())
+      end
+    end
+
+    test "with a `_json` that is no text, and its word emptied" do
+      stored = meta("one", %{@row | "_json" => [1]})
+      posted = meta("one", %{@row | "_json" => [1], "word" => ""})
+      assert {[], ["meta"], ^stored} = refused(stored, posted, of: of_fields())
+    end
+
+    for text <- ["hello", "world", ~s({"a":1})] do
+      @text text
+      test "posted by the server without its word, with the `_json` #{text}" do
+        for of <- [of_fields(), %{"type" => "string"}] do
+          stored = meta("one", @row)
+          posted = meta("one", %{"_json" => @text})
+          assert {[], ["meta"], ^stored} = refused(stored, posted, of: of, built: true)
+        end
+      end
+    end
+  end
+
+  # No such post passes `KeptRows`. Were there one, the stored row stands.
+  for text <- [
+        ~s({}),
+        ~s(null),
+        ~s(7),
+        ~s([1]),
+        ~s({"word":),
+        ~s({"_key":"n1","word":""}),
+        ~s([{"_json":"{}"}])
+      ] do
+    @text text
+
+    test "past `KeptRows`, JSON that is not the row, #{text}, is a clear" do
+      stored = meta("one", @object)
+      posted = meta("two", %{"_json" => @text})
+      assert {[], ["meta"], ^stored} = refused(stored, posted, built: true)
+    end
   end
 end

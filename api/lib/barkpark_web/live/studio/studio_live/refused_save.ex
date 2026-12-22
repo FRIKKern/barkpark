@@ -68,6 +68,8 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   alias BarkparkWeb.Studio.StudioLive.Shared
 
   @failed ["Save failed", "Save cancelled"]
+  # The rows `Forms` reads back from their JSON.
+  @plain_row_types ~w(string text number boolean url email date datetime)
   @reason_max 300
 
   @doc """
@@ -308,10 +310,20 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
     named = said[:editor_save_error_fields]
     reason = fn key -> (is_map(named) && named[key]) || said[:editor_save_error] end
     stored = stored_form(socket.assigns)
+    form = socket.assigns[:editor_form] || %{}
 
     # A clear is never held, whichever field the refusal names.
     {clears, keys} =
-      Enum.split_with(keys, &clear?(socket.assigns, Map.get(stored, &1), Map.get(params, &1)))
+      Enum.split_with(
+        keys,
+        &clear?(
+          socket.assigns,
+          schema_field(socket.assigns, &1),
+          Map.get(stored, &1),
+          Map.get(params, &1),
+          Map.get(form, &1)
+        )
+      )
 
     socket = refuse_clears(socket, clears, stored, reason)
     keys = if is_map(named), do: Enum.filter(keys, &Map.has_key?(named, &1)), else: keys
@@ -343,43 +355,87 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
   # A clear: the posted value takes text away from the stored one. Only in
   # the desk, the one host that unsets.
-  defp clear?(%{desk_base: base}, stored, value) when is_binary(base),
-    do: takes_away?(stored, value)
+  defp clear?(%{desk_base: base}, field, stored, value, form) when is_binary(base),
+    do: takes_away?(stored, value, form, field)
 
-  defp clear?(_assigns, _stored, _value), do: false
+  defp clear?(_assigns, _field, _stored, _value, _form), do: false
 
   # `new` leaves blank, or leaves out, something `old` holds. An array is
   # compared row by row only while it keeps its length; a row's `_key` and
-  # `_type` are not text.
-  defp takes_away?(old, new) do
+  # `_type` are not text. `form` is what the form holds there, `field` its schema.
+  defp takes_away?(old, new, form \\ nil, field \\ nil) do
     cond do
-      blank?(old) -> false
-      blank?(new) -> true
-      plain_map?(old) and plain_map?(new) -> Enum.any?(old, &key_taken?(&1, new))
-      is_list(old) and is_list(new) and length(old) == length(new) -> zip_taken?(old, new)
-      true -> false
+      blank?(old) ->
+        false
+
+      blank?(new) ->
+        true
+
+      plain_map?(old) and plain_map?(new) ->
+        Enum.any?(old, &key_taken?(&1, new, form, field))
+
+      is_list(old) and is_list(new) and length(old) == length(new) ->
+        zip_taken?(old, new, form, field)
+
+      true ->
+        false
     end
   end
 
-  defp key_taken?({key, _old}, _new) when key in ["_key", "_type"], do: false
-  defp key_taken?({key, old}, new), do: takes_away?(old, Map.get(new, key))
+  defp key_taken?({key, _old}, _new, _form, _field) when key in ["_key", "_type"], do: false
 
-  defp zip_taken?(old, new),
-    do:
-      old
-      |> Enum.zip(new)
-      |> Enum.any?(fn {o, n} -> not kept_row?(o, n) and takes_away?(o, n) end)
+  defp key_taken?({key, old}, new, form, field) do
+    form_val = if plain_map?(form), do: Map.get(form, key)
+    takes_away?(old, Map.get(new, key), form_val, subfield(field, key))
+  end
+
+  defp zip_taken?(old, new, form, field),
+    do: zip_rows?(old, new, if(is_list(form), do: form, else: []), field)
+
+  defp zip_rows?([], [], _form, _field), do: false
+
+  defp zip_rows?([o | os], [n | ns], form, field) do
+    {f, fs} =
+      case form do
+        [head | tail] -> {head, tail}
+        _ -> {nil, []}
+      end
+
+    row_field = row_schema(field, o)
+
+    (not kept_row?(o, n, f, row_field) and takes_away?(o, n, f, row_field)) or
+      zip_rows?(os, ns, fs, field)
+  end
 
   # A stored object or list in a list of plain values has no input: the page
-  # posts it back as its JSON, and `KeptRows` lets no other row through than the
-  # one the form holds. Nobody can take text from it, and its JSON is not the
-  # row with its keys gone: read so, a word refused beside it was put back to the
-  # stored text.
-  defp kept_row?(old, %{"_json" => json} = new),
-    do:
-      is_binary(json) and json != "" and map_size(new) == 1 and (plain_map?(old) or is_list(old))
+  # posts it back as its JSON. While that is the very row the form holds, nothing
+  # was taken from it, though none of its keys are in the post. Read as gone, a
+  # word refused beside it was put back to the stored text.
+  defp kept_row?(old, %{"_json" => json} = new, form_row, %{"type" => type})
+       when type in @plain_row_types and is_binary(json) and map_size(new) == 1 do
+    (plain_map?(old) or is_list(old)) and
+      (plain_map?(form_row) or is_list(form_row)) and
+      not blank?(old) and
+      match?({:ok, ^form_row}, Jason.decode(json))
+  end
 
-  defp kept_row?(_old, _new), do: false
+  defp kept_row?(_old, _new, _form_row, _field), do: false
+
+  defp schema_field(assigns, key),
+    do: Enum.find(schema_fields(assigns), &(is_map(&1) and &1["name"] == key))
+
+  defp subfield(%{"type" => "composite", "fields" => subs}, key) when is_list(subs),
+    do: Enum.find(subs, &(is_map(&1) and &1["name"] == key))
+
+  defp subfield(_field, _key), do: nil
+
+  defp row_schema(%{"type" => "arrayOf", "of" => %{} = of}, _row), do: of
+
+  defp row_schema(%{"type" => "arrayOf", "of" => members}, %{"_type" => type})
+       when is_list(members) and is_binary(type),
+       do: Forms.member_for(members, type)
+
+  defp row_schema(_field, _row), do: nil
 
   defp blank?(value) when value in [nil, "", []], do: true
   defp blank?(%Forms.Unset{}), do: true
