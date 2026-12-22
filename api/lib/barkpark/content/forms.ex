@@ -397,11 +397,8 @@ defmodule Barkpark.Content.Forms do
       # an untouched row keeps its stored bytes after a reorder, an insert or a
       # removal elsewhere in the list (task-e24e33a2a1a4fe10).
       field["type"] == "arrayOf" and is_list(coerced) and is_list(stored) ->
-        rows = posted_rows(posted, coerced)
-        found = stored_rows(field, coerced, stored)
-
-        [coerced, TextBoxRows.with_line_breaks(field, rows, found), found]
-        |> Enum.zip()
+        field
+        |> rows_beside(coerced, posted, stored)
         |> Enum.map(fn
           {row, raw, {:ok, was}} -> restore_positional_row(field, row, raw, was)
           {row, _raw, :error} -> row
@@ -429,6 +426,13 @@ defmodule Barkpark.Content.Forms do
     if TextBoxRows.untouched?(of, raw, stored),
       do: stored,
       else: restore_untouched(of, raw, stored)
+  end
+
+  # Each row, as coerced and as posted, and the stored row it is.
+  defp rows_beside(field, coerced, posted, stored) do
+    rows = posted_rows(posted, coerced)
+    found = stored_rows(field, coerced, stored)
+    Enum.zip([coerced, TextBoxRows.with_line_breaks(field, rows, found), found])
   end
 
   # The rows as posted, beside the coerced ones, so a row is restored from what
@@ -1118,17 +1122,21 @@ defmodule Barkpark.Content.Forms do
   inline object or a mark, so those were not in the result, and the form that
   took it drew an editor without them: the next post stored the text so.
   A legacy `body` stays HTML, as the form holds it.
-  """
-  @spec with_seen_blocks(map(), map(), map(), map() | nil) :: map()
-  def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema)
-      when is_map(coerced) and is_map(raw) and is_map(seen) do
-    posted = with_posted_rich_text(coerced, raw, schema)
 
+  `saved?` says that the post is in the store. A list drawn in text boxes
+  (`TextBoxRows`) is then what the save made of it: of anything else, the next
+  post is an edit no one made. After a refused save each box keeps what was typed.
+  """
+  @spec with_seen_blocks(map(), map(), map(), map() | nil, boolean()) :: map()
+  def with_seen_blocks(coerced, raw, seen, schema, saved? \\ true)
+
+  def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema, saved?)
+      when is_map(coerced) and is_map(raw) and is_map(seen) do
     Enum.reduce(CanonicalShapes.for_type(schema, nil).fields || [], coerced, fn
       %{"name" => name} = field, acc when is_map_key(acc, name) and is_map_key(raw, name) ->
         read =
-          if TextBoxRows.in?(field) and not is_nil(seen[name]),
-            do: as_saved(field, posted[name], seen[name]),
+          if saved? and TextBoxRows.in?(field),
+            do: as_saved(field, acc[name], raw[name], seen[name]),
             else: seen_blocks(field, acc[name], raw[name], seen[name])
 
         html? = is_binary(acc[name]) and is_list(read)
@@ -1139,14 +1147,14 @@ defmodule Barkpark.Content.Forms do
     end)
   end
 
-  def with_seen_blocks(coerced, _raw, _seen, _schema), do: coerced
+  def with_seen_blocks(coerced, _raw, _seen, _schema, _saved?), do: coerced
 
-  # The form holds what the save makes of a list drawn in text boxes: of anything
-  # else, the next post is an edit no one made. As `preserve_untouched_fields/3`
-  # and `build_content/2`: a field with no edit
+  # As `preserve_untouched_fields/3` and `build_content/2`: a field with no edit
   # is as stored, one with an edit is in storage shape throughout.
-  defp as_saved(field, posted, stored) do
-    restored = restore_untouched(field, posted, stored)
+  defp as_saved(_field, coerced, _raw, nil), do: coerced
+
+  defp as_saved(field, coerced, raw, stored) do
+    restored = restore_untouched(field, posted_html(field, coerced, raw), stored)
     if restored === stored, do: stored, else: coerce_field_value(field, restored)
   end
 
@@ -1168,7 +1176,7 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp seen_blocks(%{"type" => "composite", "fields" => subs}, %{} = coerced, %{} = raw, seen)
-       when is_list(subs) and is_map(seen) do
+       when is_list(subs) and (is_map(seen) or is_nil(seen)) do
     Enum.reduce(subs, coerced, fn
       %{"name" => name} = sub, acc when is_map_key(acc, name) and is_map_key(raw, name) ->
         Map.put(acc, name, seen_inside(sub, acc[name], raw[name], seen[name]))
@@ -1179,12 +1187,17 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp seen_blocks(%{"type" => "arrayOf"} = field, coerced, raw, seen)
-       when is_list(coerced) and is_list(seen) do
-    [coerced, posted_rows(raw, coerced), stored_rows(field, coerced, seen)]
-    |> Enum.zip()
-    |> Enum.map(fn
-      {row, posted, {:ok, was}} -> seen_inside(array_row_field(field, row), row, posted, was)
-      {row, _posted, :error} -> row
+       when is_list(coerced) and (is_list(seen) or is_nil(seen)) do
+    field
+    |> rows_beside(coerced, raw, seen || [])
+    |> Enum.map(fn {row, posted, one} ->
+      of = array_row_field(field, row)
+
+      cond do
+        TextBoxRows.box?(of) -> TextBoxRows.as_typed(of, row, posted, one)
+        one == :error -> row
+        true -> seen_inside(of, row, posted, elem(one, 1))
+      end
     end)
   end
 

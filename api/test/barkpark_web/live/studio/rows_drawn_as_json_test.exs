@@ -1,3 +1,17 @@
+defmodule BarkparkWeb.Studio.RowsDrawnAsJson.Halt do
+  @moduledoc false
+  # A before_save hook that refuses a document with "FAIL" in it.
+  def lifecycle_hooks, do: %{before_save: [&__MODULE__.halt/1]}
+
+  def halt(%{doc: doc}) do
+    if inspect(doc, limit: :infinity, printable_limit: :infinity) =~ "FAIL",
+      do: {:halt, "forced by the test"},
+      else: :ok
+  end
+
+  def halt(_), do: :ok
+end
+
 defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
   @moduledoc """
   A list row whose kind has no input of its own is drawn in a one-line text box,
@@ -11,6 +25,7 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
   import Phoenix.LiveViewTest
 
   alias Barkpark.Content
+  alias Barkpark.Content.Forms.TextBoxRows
   alias BarkparkWeb.EditorPost
 
   @moduletag :studio_live
@@ -39,6 +54,13 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
     {"slugs", %{"type" => "slug"}, [@slug, %{"_type" => "slug", "current" => "b"}]},
     {"files", %{"type" => "file"}, [@file_row, %{"url" => "/b.pdf"}]}
   ]
+
+  test "a list of choices is not drawn in text boxes" do
+    choices = %{"type" => "select", "options" => ["a", "b"]}
+    list = &%{"name" => "list", "type" => "arrayOf", "of" => &1}
+    refute TextBoxRows.in?(%{"type" => "composite", "fields" => [list.(choices)]})
+    assert TextBoxRows.in?(%{"type" => "composite", "fields" => [list.(%{"type" => "slug"})]})
+  end
 
   setup do
     was = Application.get_env(:barkpark, :canonical_shape_writes)
@@ -91,6 +113,10 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
 
   defp type_in(page, doc), do: page |> form("#editor-form") |> render_change(%{"doc" => doc})
 
+  # The same, saying which input the change was in.
+  defp change(page, fields, target),
+    do: page |> form("#editor-form", fields) |> render_change(%{"_target" => target})
+
   # The row's text box, and what it shows.
   defp box(page, at \\ "doc[rows][0]") do
     page
@@ -99,6 +125,12 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
     |> LazyHTML.query(~s(#editor-form input[type="text"][name="#{at}"]))
     |> LazyHTML.attribute("value")
   end
+
+  defp boxes(page, at), do: for(i <- 0..1, do: page |> box("#{at}[#{i}]") |> hd())
+  defp in_box(row), do: if(is_binary(row), do: row, else: Jason.encode!(row))
+
+  defp row_text(%{"current" => text}), do: text
+  defp row_text(row), do: if(is_binary(row), do: row, else: hd(words(row)))
 
   # What is stored is what the page's form holds: else the next post of the
   # form is an edit no one made.
@@ -135,13 +167,55 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
       @rows rows
       @first first
 
+      # A refused save stored nothing, so each box shows what it did: what was
+      # typed in one, and the stored row in the other.
+      test "#{@on}: a word in a list of #{kind}, refused, drawn again and saved", %{conn: conn} do
+        Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+        prior = Barkpark.PluginEnv.capture()
+        on_exit(fn -> Barkpark.PluginEnv.restore(prior) end)
+
+        for {at, name, path} <- [
+              {"doc[rows]", "rows", ["rows"]},
+              {"doc[object].inner", "object", ["object", "inner"]}
+            ] do
+          {c, page, was} = open(conn, @view, @of, @rows)
+          [_, other | _] = @rows
+          Barkpark.PluginEnv.put!([BarkparkWeb.Studio.RowsDrawnAsJson.Halt])
+
+          target = if name == "rows", do: ["doc", "rows", "0"], else: ["#{at}[0]"]
+          change(page, %{at => %{"0" => "FAIL"}}, target)
+          assert stored(c) == was
+          assert boxes(page, at) == ["FAIL", in_box(other)]
+
+          for note <- ["b", "c"] do
+            change(page, %{"doc[note]" => note}, ["doc", "note"])
+            assert stored(c) == %{was | "note" => note}
+            assert boxes(page, at) == ["FAIL", in_box(other)]
+          end
+
+          Barkpark.PluginEnv.restore(prior)
+          page |> form("#editor-form") |> render_submit()
+          now = stored_and_held(c, page)
+          assert [row | rest] = get_in(now, path)
+          assert row_text(row) == "FAIL"
+
+          # With canonical writes, the row beside becomes blocks (ruling #44).
+          if @writes and is_binary(other),
+            do: assert([[%{"children" => [%{"text" => "three"}]}], ""] = rest),
+            else: assert(rest == tl(@rows))
+
+          assert Map.drop(now, [name, "note"]) == Map.drop(was, [name, "note"])
+          only_notes_change(c, page, now)
+        end
+      end
+
       test "#{@on}: a list of #{kind} stays as stored", %{conn: conn} do
         Application.put_env(:barkpark, :canonical_shape_writes, @writes)
         {c, page, was} = open(conn, @view, @of, @rows)
         assert was["rows"] == @rows
 
         for at <- ["doc[rows][0]", "doc[object].inner[0]", "doc[lists][0][0]"] do
-          assert box(page, at) == [if(is_binary(@first), do: @first, else: Jason.encode!(@first))]
+          assert box(page, at) == [in_box(@first)]
         end
 
         only_notes_change(c, page, was)
