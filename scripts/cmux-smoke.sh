@@ -459,7 +459,10 @@ echo "--- E. met-flip (patch + publish) then Stop closes the task ---"
 "$BP" doc patch task "$T1" --yes \
   --set 'acceptance_criteria:=[{"criterion":"smoke","met":true}]' >/dev/null 2>&1 \
   || bad "doc patch (met-flip) failed"
-"$BP" doc publish task "$T1" --yes >/dev/null 2>&1 \
+# The publish of a stored draft needs its review: fetch it, then confirm it.
+REVIEW="$(mktemp "${TMPDIR:-/tmp}/cmux-smoke-review.XXXXXX")"
+{ "$BP" doc publish task "$T1" --review -o json >"$REVIEW" 2>/dev/null \
+  && "$BP" doc publish task "$T1" --confirm-review "$REVIEW" --yes >/dev/null 2>&1; } \
   || bad "doc publish (met-flip) failed"
 run_hook '{}' Stop BARKPARK_TASK="$T1"
 [ "$HOOK_RC" = "0" ] && ok "Stop rc==0" || bad "Stop rc=$HOOK_RC (must be 0)"

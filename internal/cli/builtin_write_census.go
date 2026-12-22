@@ -120,12 +120,6 @@ var builtinWriteCensus = []builtinWriteReceipt{
 		Why:         "Hetzner's DNS API, not Barkpark.",
 	},
 	{
-		File: "internal/cli/cloud_support_cmd.go", Func: "stepRosterRow", Sites: 1,
-		Endpoint: "POST /v1/data/mutate/:dataset", Class: humanOnly,
-		Disposition: dispOutOfFence,
-		Why:         "the cloud/support surface carries its own receipt census (hzResDone); classified here, screened there.",
-	},
-	{
 		File: "internal/cli/cloud_support_cmd.go", Func: "stepBind", Sites: 2,
 		Endpoint: "POST /v1/fleet/support-tokens; POST <cp>/v1/fleet/supports", Class: humanOnly,
 		Disposition: dispOutOfFence,
@@ -342,8 +336,8 @@ var builtinWriteCensus = []builtinWriteReceipt{
 	},
 	// ---- seed ------------------------------------------------------------
 	{
-		File: "internal/cli/seed_cmd.go", Func: "runSeed", Sites: 2,
-		Endpoint: "POST /v1/data/mutate/:dataset (batch, then --publish batch)", Class: machineRendered,
+		File: "internal/cli/seed_cmd.go", Func: "runSeed", Sites: 1,
+		Endpoint: "POST /v1/data/mutate/:dataset (drafts; --publish goes through newDocTarget, which screens too)", Class: machineRendered,
 		Disposition: dispScreened,
 		Why: "the LOUDEST hole in the population: both counts in the receipt are LOCAL (len(docs), and ids read off " +
 			"the documents we sent), so `{\"ok\":true,\"count\":3,\"ids\":[…],\"published\":true}` printed at rc=0 " +
@@ -430,11 +424,10 @@ var builtinWriteCensus = []builtinWriteReceipt{
 		Why:         "`✓ schema applied` is printed off the 2xx status alone.",
 	},
 	{
-		File: "internal/cli/vercel_cmd.go", Func: "vercelSeed", Sites: 2,
-		Endpoint: "POST /v1/data/mutate/:dataset (seed, then publish)", Class: humanOnly,
+		File: "internal/cli/vercel_cmd.go", Func: "vercelSeed", Sites: 1,
+		Endpoint: "POST /v1/data/mutate/:dataset (drafts; publishing goes through newDocTarget, which screens too)", Class: humanOnly,
 		Disposition: dispScreened,
-		Why: "`✓ seeded` and `✓ published %d document(s)` are both printed off the 2xx status; the published count " +
-			"is len(ids) read out of the LOCAL seed file, never out of the response.",
+		Why:         "`✓ seeded` is printed off the 2xx status alone.",
 	},
 	{
 		File: "internal/cli/vercel_cmd.go", Func: "vercelMintReadToken", Sites: 1,

@@ -54,6 +54,7 @@ package provisioner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -66,6 +67,7 @@ import (
 	"github.com/FRIKKern/barkpark/deploy"
 	"github.com/FRIKKern/barkpark/internal/cli/cloud"
 	"github.com/FRIKKern/barkpark/internal/cli/setup"
+	"github.com/FRIKKern/barkpark/internal/firstpublish"
 	"github.com/FRIKKern/barkpark/internal/fleetruntime"
 	"github.com/FRIKKern/barkpark/internal/textcut"
 )
@@ -370,6 +372,10 @@ func SupportProvisionWith(ctx context.Context, seams SupportSeams, spec SupportJ
 
 	// ── create ──────────────────────────────────────────────────────────────
 	report("create", "started", "")
+	if err := r.checkRosterWrite(ctx); err != nil {
+		report("create", "failed", err.Error())
+		return "", "", "", nil, fmt.Errorf("create support box for %q: nothing was ordered: %w", name, err)
+	}
 	host, err := seams.CreateServer(ctx, name)
 	if err != nil {
 		// PDF-D58: a placement failure writes NOTHING — no box, no roster row,
@@ -627,12 +633,10 @@ func (r *supportRun) pollPublicHealth(ctx context.Context, target, token string)
 
 // ── content sub-steps ────────────────────────────────────────────────────────
 
-// contentRosterRow publishes listener-<name> {status:provisioning} on the
-// parent main via the dataset-in-path mutate route (PDF-D56: the row is written
-// ONLY after a box exists; content.status, never top-level). The admin token
-// satisfies the write gate (PDF-D93).
-func (r *supportRun) contentRosterRow(ctx context.Context) error {
-	doc := map[string]any{
+// rosterDoc is the provisioning row for the parent main's roster
+// (content.status, never top-level).
+func (r *supportRun) rosterDoc() map[string]any {
+	return map[string]any{
 		"_id":    "listener-" + r.name,
 		"_type":  "listener",
 		"_draft": false,
@@ -643,16 +647,48 @@ func (r *supportRun) contentRosterRow(ctx context.Context) error {
 			"ttl_s":     supportProvisioningTTL,
 		},
 	}
-	body := map[string]any{"mutations": []any{
-		map[string]any{"createOrReplace": doc},
-		map[string]any{"publish": map[string]any{"id": "listener-" + r.name, "type": "listener"}},
-	}}
-	status, resp, err := r.mainJSON(ctx, http.MethodPost, r.parentURL+"/v1/data/mutate/"+url.PathEscape(r.spec.Support.Dataset), body)
-	if err != nil {
-		return fmt.Errorf("roster row: cannot reach the main: %w", err)
+}
+
+func (r *supportRun) rosterTarget() firstpublish.Target {
+	return firstpublish.Target{Base: r.parentURL, Dataset: r.spec.Support.Dataset,
+		Do: func(ctx context.Context, method, u string, body []byte) (int, []byte, error) {
+			var payload any
+			if body != nil {
+				payload = json.RawMessage(body)
+			}
+			return r.mainJSON(ctx, method, u, payload)
+		}}
+}
+
+func rosterError(err error) error {
+	var refused *firstpublish.StatusError
+	if errors.As(err, &refused) {
+		return fmt.Errorf("roster row: main answered %d: %s", refused.Status, supportTrimBody(refused.Body))
 	}
-	if status < 200 || status >= 300 {
-		return fmt.Errorf("roster row: main answered %d: %s", status, supportTrimBody(resp))
+	return fmt.Errorf("roster row: cannot reach the main: %w", err)
+}
+
+// checkRosterWrite asks the parent main whether it would take the roster row,
+// before a box is ordered. It writes nothing. An older main cannot answer; the
+// chain then goes on and the content step finds out.
+func (r *supportRun) checkRosterWrite(ctx context.Context) error {
+	if _, err := r.rosterTarget().Check(ctx, r.rosterDoc()); err != nil {
+		return rosterError(err)
+	}
+	return nil
+}
+
+// contentRosterRow creates and publishes listener-<name> {status:provisioning}
+// on the parent main in one atomic batch (PDF-D56: the row is written ONLY
+// after a box exists). The admin token satisfies the write gate (PDF-D93). A
+// row that is already there is kept: the box's own beats bring it up to date.
+func (r *supportRun) contentRosterRow(ctx context.Context) error {
+	outcome, err := r.rosterTarget().Publish(ctx, r.rosterDoc())
+	if err != nil {
+		return rosterError(err)
+	}
+	if outcome != firstpublish.Published {
+		r.report("content", "progress", "the roster row is already on the main; left as it is, the box's first beat updates it")
 	}
 	return nil
 }

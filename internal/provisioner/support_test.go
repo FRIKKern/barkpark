@@ -11,6 +11,7 @@ package provisioner
 // fakes captured.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/FRIKKern/barkpark/internal/cli/cloud"
 	"github.com/FRIKKern/barkpark/internal/cli/setup"
+	"github.com/FRIKKern/barkpark/internal/firstpublish/publishtest"
 )
 
 // supportFakeRunner is the recording cloud.SupportRunner: every step script,
@@ -106,8 +108,9 @@ var _ cloud.CaddyStepper = (*supportFakeCaddy)(nil)
 type supportHarness struct {
 	mu sync.Mutex
 
-	cp   *httptest.Server
-	main *httptest.Server
+	cp    *httptest.Server
+	main  *httptest.Server
+	store *publishtest.Store // the main's documents, under the publish review rule
 
 	claims     int
 	claimJSON  func() string // built lazily so it can reference main.URL
@@ -143,6 +146,7 @@ type supportHarness struct {
 func newSupportHarness(t *testing.T) *supportHarness {
 	t.Helper()
 	h := &supportHarness{
+		store:       publishtest.New(),
 		rosterLive:  true,
 		mintToken:   "sup-ledger-tok-abc123",
 		mintTokenID: "tid-1",
@@ -166,13 +170,21 @@ func newSupportHarness(t *testing.T) *supportHarness {
 			return
 		}
 		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/data/doc/"):
+			h.store.ServeHTTP(w, r)
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/data/mutate/"):
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(`"dryRun":true`)) {
+				h.store.ServeHTTP(w, r)
+				return
+			}
 			h.add("mutate")
 			if h.failEchoLeg == "mutate" {
 				echoFail(w)
 				return
 			}
-			fmt.Fprint(w, `{"ok":true}`)
+			h.store.ServeHTTP(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/fleet/support-tokens":
 			h.add("mint")
 			if h.failEchoLeg == "mint" {

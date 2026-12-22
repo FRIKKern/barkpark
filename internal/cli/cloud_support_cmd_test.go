@@ -41,6 +41,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -51,6 +52,7 @@ import (
 	"time"
 
 	"github.com/FRIKKern/barkpark/internal/cli/cloud"
+	"github.com/FRIKKern/barkpark/internal/firstpublish/publishtest"
 )
 
 // supportEnvIsolate clears the ambient content-context env + config so the run
@@ -209,7 +211,8 @@ type supportMainRecorder struct {
 	bodies   map[string][]byte // path -> last body
 	tarBytes string
 
-	mutateStatus int // 0 => 200
+	mutateStatus int                // non-zero: the real write answers this
+	store        *publishtest.Store // documents, under the publish review rule
 	mintStatus   int
 	rosterRow    map[string]any // nil => empty roster
 
@@ -227,6 +230,7 @@ func newSupportMainRecorder() *supportMainRecorder {
 	return &supportMainRecorder{
 		bodies:   map[string][]byte{},
 		tarBytes: "SCRUBBED-DATASET-TAR-\x00\x01-bytes",
+		store:    publishtest.New(),
 	}
 }
 
@@ -246,6 +250,15 @@ func (m *supportMainRecorder) serve(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte(`"dryRun":true`)) {
+			// The check before the box is ordered; not a write.
+			m.mu.Lock()
+			m.requests = append(m.requests, "DRYRUN "+r.URL.Path)
+			m.mu.Unlock()
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			m.store.ServeHTTP(w, r)
+			return
+		}
 		m.mu.Lock()
 		m.requests = append(m.requests, r.Method+" "+r.URL.Path)
 		m.bodies[r.URL.Path] = body
@@ -255,6 +268,11 @@ func (m *supportMainRecorder) serve(t *testing.T) *httptest.Server {
 		m.mu.Unlock()
 
 		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/data/doc/"):
+			m.store.ServeHTTP(w, r)
+		case m.mutateStatus == 0 && r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/data/mutate/") && bytes.Contains(body, []byte(`"publish"`)):
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			m.store.ServeHTTP(w, r)
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/data/mutate/"):
 			m.mu.Lock()
 			if m.rosterDeleteHonest && strings.Contains(string(body), `"delete"`) {
@@ -660,11 +678,11 @@ func TestCloudSupportAddHappyPath(t *testing.T) {
 		t.Fatalf("mutate body not JSON: %v", err)
 	}
 	if len(mutate.Mutations) != 2 {
-		t.Fatalf("want createOrReplace+publish, got %d mutations", len(mutate.Mutations))
+		t.Fatalf("want create+publish, got %d mutations", len(mutate.Mutations))
 	}
 	var doc map[string]any
-	if err := json.Unmarshal(mutate.Mutations[0]["createOrReplace"], &doc); err != nil {
-		t.Fatalf("first mutation is not createOrReplace: %v", err)
+	if err := json.Unmarshal(mutate.Mutations[0]["create"], &doc); err != nil {
+		t.Fatalf("first mutation is not create: %v", err)
 	}
 	if doc["_id"] != "listener-hex" || doc["_type"] != "listener" {
 		t.Fatalf("roster doc identity wrong: %v", doc)
@@ -887,6 +905,54 @@ func TestCloudSupportAddRosterRowFailure(t *testing.T) {
 	}
 	if got := cp.count("POST /v1/fleet/supports"); got != 0 {
 		t.Fatalf("register ran after a roster-row failure (%d register calls)", got)
+	}
+}
+
+// A main that would refuse the row says so before a box is ordered and billed.
+func TestCloudSupportAddChecksTheMainBeforeOrdering(t *testing.T) {
+	supportEnvIsolate(t)
+	supportHappyWiring(t, newFakeSupportRunner())
+	ordered := false
+	supportCreateServer = func(context.Context, cloud.CloudProvider, string, string) (cloud.Server, error) {
+		ordered = true
+		return cloud.Server{}, errors.New("must not be called")
+	}
+	main := newSupportMainRecorder()
+	main.store.Refuse = http.StatusForbidden
+	srv := main.serve(t)
+	supportSeedCP(t, srv.URL)
+
+	_, stderr, code := runSupport(t, globals{server: srv.URL, token: "op-tok"}, "add", "hex")
+	if code == exitOK || ordered {
+		t.Fatalf("exit=%d ordered=%v, want a refusal before the order\n%s", code, ordered, stderr)
+	}
+	for _, want := range []string{"would not take the roster row", "main answered 403", "nothing was created"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, stderr)
+		}
+	}
+}
+
+// A row from an earlier run stays as it is, and the run goes on.
+func TestCloudSupportAddKeepsAnExistingRosterRow(t *testing.T) {
+	supportEnvIsolate(t)
+	supportHappyWiring(t, newFakeSupportRunner())
+	main := newSupportMainRecorder()
+	main.rosterRow = map[string]any{"worker": "hex", "status": "idle",
+		"capacity": map[string]any{"size_class": "standard", "slots_total": 1, "slots_free": 1}}
+	main.store.Live["listener/listener-hex"] = map[string]any{"worker": "hex", "status": "idle"}
+	srv := main.serve(t)
+	supportSeedCP(t, srv.URL)
+
+	stdout, stderr, code := runSupport(t, globals{server: srv.URL, token: "op-tok"}, "add", "hex")
+	if code != exitOK {
+		t.Fatalf("exit=%d\n%s", code, stderr)
+	}
+	if n := main.count("POST /v1/data/mutate/"); n != 0 {
+		t.Errorf("%d write(s) over an existing row", n)
+	}
+	if !strings.Contains(stdout+stderr, "listener-hex is already on the main") {
+		t.Errorf("the kept row is not mentioned:\n%s%s", stdout, stderr)
 	}
 }
 

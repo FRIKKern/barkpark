@@ -337,7 +337,7 @@ $SELF — MANUAL-RUN-ONLY live proof. No side effects in --plan.
                  published, drafts AND raw. REFUSE to start otherwise.
   2  create      bp doc create $DOC_TYPE --set _id=${ID_PREFIX}<stamp>
   3  patch       bp doc patch  — receipt _rev must MOVE
-  4  publish     bp doc publish
+  4  publish     bp doc publish --review, then --confirm-review
   5  unpublish   bp doc unpublish
   6  delete      bp doc delete
                  After EACH of 2-6: an INDEPENDENT curl of
@@ -501,7 +501,9 @@ run() {
   ok "_rev moved $rev_create -> $LAST_REV, and the INDEPENDENT read moved with it"
 
   step "4 PUBLISH — the document must appear under the PUBLISHED perspective"
-  verb_and_verify publish published doc publish "$DOC_TYPE" "$id" -d "$DATASET" --yes
+  "$BP" doc publish "$DOC_TYPE" "$id" -d "$DATASET" --review -o json >"$ART/review.json" \
+    || failed "the publish review could not be fetched"
+  verb_and_verify publish published doc publish "$DOC_TYPE" "$id" -d "$DATASET" --yes --confirm-review "$ART/review.json"
   local pub_counts
   pub_counts="$(count_all)"
   case "$pub_counts" in

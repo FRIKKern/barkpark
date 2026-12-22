@@ -1,15 +1,18 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/FRIKKern/barkpark/internal/firstpublish/publishtest"
 	"github.com/FRIKKern/barkpark/internal/provisioner/catalog"
 	"github.com/FRIKKern/barkpark/internal/template"
 )
@@ -22,11 +25,12 @@ import (
 type fakeInstance struct {
 	mu         sync.Mutex
 	workspaces map[string]bool
-	schemas    []json.RawMessage // every schema body posted (re-posts append)
-	mutates    []json.RawMessage // every mutate body posted (seed + publish)
-	mints      int               // token mints — the duplicate-mint counter
-	authSeen   map[string]bool   // Authorization header values observed
-	failStep   string            // "schema"|"mutate"|"token"|"webhook" → that step 500s
+	schemas    []json.RawMessage  // every schema body posted (re-posts append)
+	mutates    []json.RawMessage  // every mutate body posted
+	store      *publishtest.Store // the documents, under the publish review rule
+	mints      int                // token mints — the duplicate-mint counter
+	authSeen   map[string]bool    // Authorization header values observed
+	failStep   string             // "schema"|"mutate"|"token"|"webhook" → that step 500s
 
 	webhooks       []*webhookRow // registered webhook endpoints (upsert by name)
 	webhookCreates int           // POST /v1/webhooks — the duplicate-create counter
@@ -42,7 +46,7 @@ type webhookRow struct {
 }
 
 func newFakeInstance() *fakeInstance {
-	return &fakeInstance{workspaces: map[string]bool{}, authSeen: map[string]bool{}}
+	return &fakeInstance{store: publishtest.New(), workspaces: map[string]bool{}, authSeen: map[string]bool{}}
 }
 
 func (f *fakeInstance) handler() http.Handler {
@@ -77,6 +81,8 @@ func (f *fakeInstance) handler() http.Handler {
 		var raw json.RawMessage
 		_ = json.NewDecoder(r.Body).Decode(&raw)
 		switch {
+		case strings.Contains(p, "/v1/data/doc/"):
+			f.store.ServeHTTP(w, r)
 		case strings.Contains(p, "/v1/schemas/"):
 			if f.failStep == "schema" {
 				http.Error(w, "boom", http.StatusInternalServerError)
@@ -90,7 +96,8 @@ func (f *fakeInstance) handler() http.Handler {
 				return
 			}
 			f.mutates = append(f.mutates, raw)
-			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			f.store.ServeHTTP(w, r)
 		case strings.HasSuffix(p, "/v1/tokens"):
 			if f.failStep == "token" {
 				http.Error(w, "boom", http.StatusInternalServerError)
@@ -233,33 +240,25 @@ func TestRunHappyPath(t *testing.T) {
 	if len(inst.schemas) != 1 {
 		t.Fatalf("schemas posted = %d, want 1", len(inst.schemas))
 	}
-	if len(inst.mutates) != 2 {
-		t.Fatalf("mutate posts = %d, want 2 (seed + publish)", len(inst.mutates))
+	// ── every seeded document is live, each through one create + publish: the
+	// only form a server with publish review takes without a person ──
+	docs, err := seedDocs(runSpec(t).SeedFile)
+	if err != nil || len(docs) == 0 {
+		t.Fatalf("seed fixture: %d docs, %v", len(docs), err)
+	}
+	if len(inst.store.Live) != len(docs) || len(inst.store.Drafts) != 0 {
+		t.Fatalf("live=%d drafts=%d, want %d live", len(inst.store.Live), len(inst.store.Drafts), len(docs))
+	}
+	for _, d := range docs {
+		if inst.store.Live["place/"+d.ID] == nil {
+			t.Errorf("%s is not live as a place", d.ID)
+		}
 	}
 	if inst.mints != 1 {
 		t.Errorf("token mints = %d, want 1", inst.mints)
 	}
 	if !inst.authSeen["Bearer bp_admin_test"] {
 		t.Error("requests did not carry the admin bearer")
-	}
-
-	// ── the SECOND mutate is the explicit publish pass with {id,type} pairs
-	// (createOrReplace lands drafts — gotcha #2) ──
-	var pub struct {
-		Mutations []struct {
-			Publish map[string]string `json:"publish"`
-		} `json:"mutations"`
-	}
-	if err := json.Unmarshal(inst.mutates[1], &pub); err != nil {
-		t.Fatalf("parse publish payload: %v", err)
-	}
-	if len(pub.Mutations) == 0 {
-		t.Fatal("publish payload carries no mutations")
-	}
-	for _, m := range pub.Mutations {
-		if m.Publish["id"] == "" || m.Publish["type"] != "place" {
-			t.Errorf("publish mutation %+v, want both id and type=place", m.Publish)
-		}
 	}
 
 	// ── webhook endpoint registered for ISR revalidation (dwb-5) ──
@@ -365,10 +364,9 @@ func TestRunIsIdempotent(t *testing.T) {
 		}
 	}
 
-	// ── seed re-applied (createOrReplace is the idempotent upsert; 2 mutate
-	// posts per run: seed + publish) ──
-	if len(inst.mutates) != 4 {
-		t.Errorf("mutate posts across two runs = %d, want 4 (seed+publish twice — both idempotent server-side)", len(inst.mutates))
+	// ── the seed is written once: the second run finds every document there ──
+	if len(inst.mutates) != len(inst.store.Live) {
+		t.Errorf("mutate posts across two runs = %d, want %d (one per document)", len(inst.mutates), len(inst.store.Live))
 	}
 }
 
@@ -672,28 +670,20 @@ func multiTypeSpec(t *testing.T, publishType string, schemaNames []string, seedT
 	}
 }
 
-// publishTypesByID reads the publish pass out of the fake and returns id→type.
-func publishTypesByID(t *testing.T, raw json.RawMessage) map[string]string {
-	t.Helper()
-	var pub struct {
-		Mutations []struct {
-			Publish map[string]string `json:"publish"`
-		} `json:"mutations"`
-	}
-	if err := json.Unmarshal(raw, &pub); err != nil {
-		t.Fatalf("parse publish payload: %v", err)
-	}
+// publishTypesByID returns id→type of what is live on the fake.
+func publishTypesByID(inst *fakeInstance) map[string]string {
 	got := map[string]string{}
-	for _, m := range pub.Mutations {
-		got[m.Publish["id"]] = m.Publish["type"]
+	for key := range inst.store.Live {
+		typ, id, _ := strings.Cut(key, "/")
+		got[id] = typ
 	}
 	return got
 }
 
 // TestRunPublishesEachDocumentUnderItsOwnType is the multi-type acceptance arm:
 // a connected author+post+post corpus publishes each document under the type it
-// declares, NOT under the manifest's single seed.publishType. Reverting
-// publishPayload to the global type reds this.
+// declares, NOT under the manifest's single seed.publishType. Publishing
+// all of them under the global type reds this.
 func TestRunPublishesEachDocumentUnderItsOwnType(t *testing.T) {
 	inst := newFakeInstance()
 	srv := httptest.NewServer(inst.handler())
@@ -722,10 +712,7 @@ func TestRunPublishesEachDocumentUnderItsOwnType(t *testing.T) {
 	if _, err := Run(context.Background(), c, spec); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(inst.mutates) != 2 {
-		t.Fatalf("mutate posts = %d, want 2 (seed + publish)", len(inst.mutates))
-	}
-	got := publishTypesByID(t, inst.mutates[1])
+	got := publishTypesByID(inst)
 	if len(got) != len(want) {
 		t.Fatalf("published %d document(s), want %d: %v", len(got), len(want), got)
 	}
@@ -750,10 +737,7 @@ func TestRunFallsBackToManifestPublishType(t *testing.T) {
 	if _, err := Run(context.Background(), c, spec); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(inst.mutates) != 2 {
-		t.Fatalf("mutate posts = %d, want 2 (seed + publish)", len(inst.mutates))
-	}
-	got := publishTypesByID(t, inst.mutates[1])
+	got := publishTypesByID(inst)
 	if len(got) != 2 {
 		t.Fatalf("published %d document(s), want 2: %v", len(got), got)
 	}
@@ -805,5 +789,34 @@ func TestRunRefusesSeedBeforeMutatingOnBadTypes(t *testing.T) {
 				t.Errorf("mutate posts = %d, want 0 — the seed was applied before its types were checked", len(inst.mutates))
 			}
 		})
+	}
+}
+
+// An editor's document and an unpublished draft from an earlier run are left
+// alone and named, and the rest of the bootstrap goes on.
+func TestRunLeavesDocumentsThatAreAlreadyThere(t *testing.T) {
+	inst := newFakeInstance()
+	inst.store.Live["post/doc-0"] = map[string]any{"title": "Edited by Kari"}
+	inst.store.Drafts["post/doc-1"] = map[string]any{"title": "Doc 1"}
+	srv := httptest.NewServer(inst.handler())
+	defer srv.Close()
+
+	var log strings.Builder
+	c := Client{BaseURL: srv.URL, AdminToken: "bp_admin_test", HTTPClient: srv.Client(),
+		Logf: func(f string, a ...any) { fmt.Fprintf(&log, f+"\n", a...) }}
+	spec := multiTypeSpec(t, "post", []string{"post"}, []string{"post", "post", "post"})
+	if _, err := Run(context.Background(), c, spec); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := inst.store.Live["post/doc-0"]["title"]; got != "Edited by Kari" {
+		t.Errorf("the editor's text was replaced by %v", got)
+	}
+	if inst.store.Live["post/doc-1"] != nil || inst.store.Live["post/doc-2"] == nil {
+		t.Errorf("want the draft kept back and doc-2 live, got %v", inst.store.Live)
+	}
+	for _, want := range []string{"doc-0 is already there with other content", "bp doc publish post doc-1", "published 1 of 3"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, log.String())
+		}
 	}
 }

@@ -15,7 +15,8 @@ system where it hurt you, (3) leave the ledger and git telling the truth.
 - EVERY write against the prod ledger (claim, pulse, stamp, release, close, create, doc patch)
   needs `--yes` or it aborts with "prod write needs confirmation". Add it to every write below.
 - `bp task create --publish` needs a REGISTERED tag (`bp doc ls tag --all`); never invent one.
-- `bp doc patch` writes a DRAFT; follow it with `bp doc publish <type> <id> --yes` or the
+- `bp doc patch` writes a DRAFT; publish it with `bp doc publish <type> <id>
+  --review -o json > r.json`, read it, then `--confirm-review r.json --yes`, or the
   published row never changes.
 - The ready backlog is huge (thousands of rows). You are judged on VALUE closed, not count.
   P0 before P1. A row that names a security hole, a red main, or a lying gate outranks

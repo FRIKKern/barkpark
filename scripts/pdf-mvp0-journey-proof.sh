@@ -703,8 +703,8 @@ if [ "$MODE" = "negctl" ]; then
   PH_STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   MUT_OUT="$WORKDIR/negctl-publish.json"
   PHANTOM_PUBLISHED=1
-  CODE="$(mutate "$MAIN_BASE" "$ADMIN_TOKEN" "[{\"createOrReplace\":{\"_id\":\"$PHANTOM_ROW_ID\",\"_type\":\"listener\",\"_draft\":false,\"content\":{\"worker\":\"$PHANTOM_WORKER\",\"status\":\"provisioning\",\"last_seen\":\"$PH_STAMP\",\"ttl_s\":$TTL_S}}},{\"publish\":{\"id\":\"$PHANTOM_ROW_ID\",\"type\":\"listener\"}}]" "$MUT_OUT")"
-  info "mutate createOrReplace+publish -> HTTP ${CODE:-000}"
+  CODE="$(mutate "$MAIN_BASE" "$ADMIN_TOKEN" "[{\"create\":{\"_id\":\"$PHANTOM_ROW_ID\",\"_type\":\"listener\",\"_draft\":false,\"content\":{\"worker\":\"$PHANTOM_WORKER\",\"status\":\"provisioning\",\"last_seen\":\"$PH_STAMP\",\"ttl_s\":$TTL_S}}},{\"publish\":{\"id\":\"$PHANTOM_ROW_ID\",\"type\":\"listener\"}}]" "$MUT_OUT")"
+  info "mutate create+publish -> HTTP ${CODE:-000}"
   if [ "${CODE:-000}" -lt 200 ] || [ "${CODE:-000}" -ge 300 ]; then
     info "body: $(head -c 300 "$MUT_OUT" | tr -d '\n')"
     fail N1 "the phantom row publish did not land"
@@ -728,7 +728,7 @@ if [ "$MODE" = "negctl" ]; then
     if fcmp "$(fsub "$TNOW" "$LAST_NEG_BEAT")" '>=' "$NEG_BEAT_EVERY"; then
       BEAT_STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
       NBOUT="$WORKDIR/negctl-beat.json"
-      NBCODE="$(mutate "$MAIN_BASE" "$ADMIN_TOKEN" "[{\"createOrReplace\":{\"_id\":\"$PHANTOM_ROW_ID\",\"_type\":\"listener\",\"_draft\":false,\"content\":{\"worker\":\"$PHANTOM_WORKER\",\"status\":\"idle\",\"last_seen\":\"$BEAT_STAMP\",\"ttl_s\":$TTL_S,\"capacity\":{\"size_class\":\"light\",\"slots_total\":1,\"slots_free\":1}}}},{\"publish\":{\"id\":\"$PHANTOM_ROW_ID\",\"type\":\"listener\"}}]" "$NBOUT")"
+      NBCODE="$(main_post_code "$MAIN_BASE/v1/fleet/beat?dataset=$DATASET" "{\"worker\":\"$PHANTOM_WORKER\",\"status\":\"idle\",\"ttl_s\":$TTL_S,\"capacity\":{\"size_class\":\"light\",\"slots_total\":1,\"slots_free\":1}}" "$NBOUT" "$ADMIN_TOKEN")"
       if [ "${NBCODE:-000}" -ge 200 ] && [ "${NBCODE:-000}" -lt 300 ]; then
         NEG_BEATS=$((NEG_BEATS + 1))
         say "      negctl beat #$NEG_BEATS at elapsed=${ELAPSED}s -> idle+capacity published (last_seen=$BEAT_STAMP)"
@@ -1224,8 +1224,8 @@ head_rung 3 "NEGCTL — stuck-provisioning phantom (ttl_s=$TTL_S) never onlines;
 PH_STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 MUT_OUT="$WORKDIR/phantom-publish.json"
 PHANTOM_PUBLISHED=1
-CODE="$(mutate "$JMAIN_URL" "$JMAIN_TOKEN" "[{\"createOrReplace\":{\"_id\":\"$PHANTOM_ROW_ID\",\"_type\":\"listener\",\"_draft\":false,\"content\":{\"worker\":\"$PHANTOM_WORKER\",\"status\":\"provisioning\",\"last_seen\":\"$PH_STAMP\",\"ttl_s\":$TTL_S}}},{\"publish\":{\"id\":\"$PHANTOM_ROW_ID\",\"type\":\"listener\"}}]" "$MUT_OUT")"
-info "phantom publish on the JOURNEY main (createOrReplace+publish, the stepRosterRow shape) -> HTTP ${CODE:-000}, ttl_s=$TTL_S (NEVER the production 1800)"
+CODE="$(mutate "$JMAIN_URL" "$JMAIN_TOKEN" "[{\"create\":{\"_id\":\"$PHANTOM_ROW_ID\",\"_type\":\"listener\",\"_draft\":false,\"content\":{\"worker\":\"$PHANTOM_WORKER\",\"status\":\"provisioning\",\"last_seen\":\"$PH_STAMP\",\"ttl_s\":$TTL_S}}},{\"publish\":{\"id\":\"$PHANTOM_ROW_ID\",\"type\":\"listener\"}}]" "$MUT_OUT")"
+info "phantom publish on the JOURNEY main (create+publish, the stepRosterRow shape) -> HTTP ${CODE:-000}, ttl_s=$TTL_S (NEVER the production 1800)"
 if [ "${CODE:-000}" -lt 200 ] || [ "${CODE:-000}" -ge 300 ]; then
   info "body: $(head -c 300 "$MUT_OUT" | tr -d '\n')"
   fail 3 "the phantom row publish did not land"
@@ -1354,7 +1354,7 @@ if [ "${APCODE:-000}" != "200" ] || [ -z "$APP_TOKEN" ]; then
   exit 1
 fi
 
-# 4c. file the order app-token-direct on the MAIN (createOrReplace OPEN → publish).
+# 4c. file the order app-token-direct on the MAIN (create OPEN + publish, one request).
 ORDER_TITLE="mvp0proof-$TS offload order"
 ORDER_DESC="MVP-0 journey offload probe (PDF-D87): an app-token-direct order routed to support $SUPPORT_NAME; filed and watched by scripts/pdf-mvp0-journey-proof.sh and deleted by the same run. Reply with exactly: pong"
 MUT_OUT="$WORKDIR/order-publish.json"
@@ -1364,7 +1364,7 @@ import json, sys
 i, t, w, d = sys.argv[1:5]
 doc = {"_id": i, "_type": "task", "kind": "task", "lifecycle_status": "open",
        "title": t, "description": d, "assignee": w, "priority": 2}
-print(json.dumps([{"createOrReplace": doc}, {"publish": {"id": i, "type": "task"}}]))
+print(json.dumps([{"create": doc}, {"publish": {"id": i, "type": "task"}}]))
 PY
 )"
 CODE="$(mutate "$MAIN_URL" "$APP_TOKEN" "$ORDER_JSON" "$MUT_OUT")"
@@ -1372,7 +1372,7 @@ info "order publish app-token-direct on the MAIN ($MAIN_URL) -> HTTP ${CODE:-000
 if [ "${CODE:-000}" = "422" ] && grep -qiE 'label_spine|unknown_tag' "$MUT_OUT"; then
   info "the fresh main's publish wall wants a seeded tag — seeding the 'order' tag and retrying (PDF-D42 precedent)"
   SEED_OUT="$WORKDIR/order-tagseed.json"
-  mutate "$MAIN_URL" "$APP_TOKEN" '[{"createOrReplace":{"_id":"order","_type":"tag","title":"order"}},{"publish":{"id":"order","type":"tag"}}]' "$SEED_OUT" >/dev/null 2>&1 || true
+  mutate "$MAIN_URL" "$APP_TOKEN" '[{"create":{"_id":"order","_type":"tag","title":"order"}},{"publish":{"id":"order","type":"tag"}}]' "$SEED_OUT" >/dev/null 2>&1 || true
   ORDER_JSON="$(python3 - "$ORDER_ID" "$ORDER_TITLE" "$SUPPORT_NAME" "$ORDER_DESC" <<'PY'
 import json, sys
 i, t, w, d = sys.argv[1:5]
@@ -1380,7 +1380,7 @@ doc = {"_id": i, "_type": "task", "kind": "task", "lifecycle_status": "open",
        "title": t, "description": d, "assignee": w, "priority": 2,
        "tags": [{"tag": "order", "strength": 80,
                 "rationale": "fleet order routed to the support listener by the MVP-0 journey proof"}]}
-print(json.dumps([{"createOrReplace": doc}, {"publish": {"id": i, "type": "task"}}]))
+print(json.dumps([{"create": doc}, {"publish": {"id": i, "type": "task"}}]))
 PY
 )"
   CODE="$(mutate "$MAIN_URL" "$APP_TOKEN" "$ORDER_JSON" "$MUT_OUT")"

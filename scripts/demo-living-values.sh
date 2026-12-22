@@ -114,10 +114,9 @@ check "API" "server reachable + token accepted (admin tier)" '"auth_tier":"admin
 # ── STEP 1: canonical value doc + TWO published papers (wire §Authoring) ─────
 say "STEP 1 — canonical value + two published inline-referencing papers"
 bp_curl_body -s -X POST "${AUTH[@]}" "${JSON[@]}" "$BP_SERVER/v1/data/mutate/$DATASET" -d "{
-  \"mutations\":[{\"createOrReplace\":{\"_type\":\"metric\",\"_id\":\"$METRIC\",
-    \"title\":\"$PREFIX launch metrics\",\"launch_delay\":\"$V1\"}}]}" >/dev/null
-bp_curl_body -s -X POST "${AUTH[@]}" "${JSON[@]}" "$BP_SERVER/v1/data/mutate/$DATASET" \
-  -d "{\"mutations\":[{\"publish\":{\"id\":\"$METRIC\",\"type\":\"metric\"}}]}" >/dev/null
+  \"mutations\":[{\"create\":{\"_type\":\"metric\",\"_id\":\"$METRIC\",
+    \"title\":\"$PREFIX launch metrics\",\"launch_delay\":\"$V1\"}},
+                 {\"publish\":{\"id\":\"$METRIC\",\"type\":\"metric\"}}]}" >/dev/null
 
 # Paper A — the wire §Authoring worked payload (valueref + D6 dual-written child).
 bp_curl_body -s -X POST "${AUTH[@]}" "${JSON[@]}" "$BP_SERVER/v1/plugins/bulldocs/papers" -d "{
@@ -163,8 +162,12 @@ NEG=$(cat "$NEGF"); rm -f "$NEGF"
 check "API" "negative control: bogus ifRevisionID rejected BEFORE write" "precondition_failed" "$NEG"
 REV=$(bp_curl_body -s "${AUTH[@]}" "$BP_SERVER/v1/data/doc/$DATASET/metric/$METRIC" | python3 -c "import json,sys;d=json.load(sys.stdin);print((d.get('result') or d)['_rev'])")
 bp_curl_body -s -X POST "${AUTH[@]}" "${JSON[@]}" "$BP_SERVER/v1/data/mutate/$DATASET" -d "{
-  \"mutations\":[{\"patch\":{\"id\":\"$METRIC\",\"type\":\"metric\",\"set\":{\"launch_delay\":\"$V2\"},\"ifRevisionID\":\"$REV\"}},
-                 {\"publish\":{\"id\":\"$METRIC\",\"type\":\"metric\"}}]}" >/dev/null
+  \"mutations\":[{\"patch\":{\"id\":\"$METRIC\",\"type\":\"metric\",\"set\":{\"launch_delay\":\"$V2\"},\"ifRevisionID\":\"$REV\"}}]}" >/dev/null
+# The publish of an edit needs its review (docs/contracts/publish-approval.md).
+bp_curl_body -s -X POST "${AUTH[@]}" "${JSON[@]}" "$BP_SERVER/v1/data/publish-review/$DATASET" \
+  -d "{\"id\":\"$METRIC\",\"type\":\"metric\"}" \
+  | python3 -c 'import json,sys; print(json.dumps({"mutations":[{"publish":{"id":sys.argv[1],"type":"metric","publishApproval":{"review":json.load(sys.stdin)["review"],"confirm":True}}}]}))' "$METRIC" \
+  | bp_curl_body -s -X POST "${AUTH[@]}" "${JSON[@]}" "$BP_SERVER/v1/data/mutate/$DATASET" --data-binary @- >/dev/null
 
 check "public reader" "paper A re-renders new value (per-page-load, D2)" ">$V2" "$(reader_span "$PAPER_A" "$METRIC")"
 check "public reader" "paper B re-renders new value (per-page-load, D2)" ">$V2" "$(reader_span "$PAPER_B" "$METRIC")"
@@ -254,7 +257,7 @@ check "API" "ONLY fallback + D6 text child changed" "changed=['blocks[1].content
 # ── STEP 5 (appendix, t8/t9 scope): expectation demo ─────────────────────────
 say "STEP 5 (appendix) — paper claim drives a task; close-with-criteria flips it"
 bp_curl_body -s -X POST "${AUTH[@]}" "${JSON[@]}" "$BP_SERVER/v1/data/mutate/$DATASET" -d "{
- \"mutations\":[{\"createOrReplace\":{\"_type\":\"task\",\"_id\":\"$TASK\",
+ \"mutations\":[{\"create\":{\"_type\":\"task\",\"_id\":\"$TASK\",
   \"title\":\"$PREFIX: verify rollout capacity claim\",\"kind\":\"task\",\"lifecycle_status\":\"open\",\"priority\":3,
   \"design_doc\":\"$PAPER_A\",
   \"acceptance_criteria\":[{\"criterion\":\"Rollout capacity re-verified against the new launch delay\",\"met\":false,\"evidence\":\"\"}]}},

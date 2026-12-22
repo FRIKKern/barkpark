@@ -226,22 +226,39 @@ fi
 if [ -n "$SEED" ]; then
   [ -f "$SEED" ] || die "seed file not found: $SEED"
   log "3/6  Seed content from $(basename "$SEED")"
-  code="$(bp_curl_code -s -o /dev/null -X POST "$SCOPED/v1/data/mutate/$DATASET" \
-    -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
-    --data-binary @"$SEED")"
-  [ "$code" = "200" ] || die "seed mutate failed (HTTP $code)"
-  ok "seeded (createOrReplace lands as drafts)"
-
-  if [ -n "$PUBLISH_TYPE" ]; then
-    # publish needs BOTH id AND type, else 400 malformed.
-    PUB="$(jq -c --arg t "$PUBLISH_TYPE" '{mutations: [
-      .mutations[] | (.createOrReplace._id // .create._id) | select(.) | {publish:{id:., type:$t}}
-    ]}' "$SEED")"
+  if [ -z "$PUBLISH_TYPE" ]; then
     code="$(bp_curl_code -s -o /dev/null -X POST "$SCOPED/v1/data/mutate/$DATASET" \
-      -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data "$PUB")"
-    [ "$code" = "200" ] || die "publish failed (HTTP $code)"
-    n="$(echo "$PUB" | jq '.mutations | length')"
-    ok "published $n document(s) of type '$PUBLISH_TYPE'"
+      -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+      --data-binary @"$SEED")"
+    [ "$code" = "200" ] || die "seed mutate failed (HTTP $code)"
+    ok "seeded (createOrReplace lands as drafts)"
+  else
+    # A new document may go live without a review only when it is created and
+    # published in one request of exactly these two operations. One that is
+    # already there is left as it is, on any server.
+    jq -e '.mutations | length > 0 and all((.createOrReplace // .create) | ._id?)' "$SEED" >/dev/null \
+      || die "$SEED must hold only documents with an _id when --publish-type is set"
+    n=0 kept=0
+    while IFS= read -r PAIR; do
+      id="$(printf '%s' "$PAIR" | jq -r '.mutations[1].publish.id')"
+      type="$(printf '%s' "$PAIR" | jq -r '.mutations[1].publish.type')"
+      doc_url="$SCOPED/v1/data/doc/$DATASET/$(jq -rn --arg v "$type" '$v|@uri')/$(jq -rn --arg v "$id" '$v|@uri')?perspective"
+      code="$(bp_curl_code -s -o /dev/null "$doc_url=drafts" -H "Authorization: Bearer $ADMIN_TOKEN")"
+      if [ "$code" = "200" ]; then
+        code="$(bp_curl_code -s -o /dev/null "$doc_url=published" -H "Authorization: Bearer $ADMIN_TOKEN")"
+        if [ "$code" = "200" ]; then ok "$id is already published; left as it is"
+        else ok "$id is there as a draft that is not published; read and publish it with: bp doc publish $type $id"; fi
+        kept=$((kept + 1))
+        continue
+      fi
+      [ "$code" = "404" ] || die "could not look for $id (HTTP $code)"
+      code="$(bp_curl_code -s -o /dev/null -X POST "$SCOPED/v1/data/mutate/$DATASET" \
+        -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data "$PAIR")"
+      [ "$code" = "200" ] || die "publish of $id failed (HTTP $code)"
+      n=$((n + 1))
+    done < <(jq -c --arg t "$PUBLISH_TYPE" '.mutations[] | (.createOrReplace // .create) | ._type //= $t
+      | {mutations: [{create: .}, {publish: {id: (._id | ltrimstr("drafts.")), type: ._type}}]}' "$SEED")
+    ok "published $n document(s), $kept already there"
   fi
 else
   log "3/6  (no --seed — skipping)"

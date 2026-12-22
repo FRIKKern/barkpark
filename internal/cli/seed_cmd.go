@@ -3,10 +3,12 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 
+	"github.com/FRIKKern/barkpark/internal/firstpublish"
 	"github.com/FRIKKern/barkpark/internal/manifest"
 )
 
@@ -118,6 +120,10 @@ func runSeed(out *writer, g globals, ctx manifest.Context, args []string) int {
 		}
 	}
 
+	if publish {
+		return seedAndPublishDocs(out, ctx, typ, dataset, docs)
+	}
+
 	// 4. POST the mutations as createOrReplace.
 	mutations := make([]map[string]any, 0, len(docs))
 	for _, d := range docs {
@@ -156,62 +162,88 @@ func runSeed(out *writer, g globals, ctx manifest.Context, args []string) int {
 		ids[i], _ = d["_id"].(string)
 	}
 
-	// 5. --publish: a second mutate batch publishing each seeded id, so the docs
-	// are visible to the published API (the default public read) — not just as
-	// drafts. Matches the create-then-publish flow the starter seed scripts use.
-	if publish {
-		pstatus, prespBody, perr := doRequest("POST", u, headers, seedPublishBody(ids, typ))
-		if perr != nil {
-			if !renderErrorEnvelope(out, "request_failed", "publish request failed: "+perr.Error(), "", "") {
-				out.userErr("publish request failed: %v", perr)
+	return renderSeedReceipt(out, typ, dataset, ids, true, false, nil)
+}
+
+// seedAndPublishDocs is `--publish`: each sample is created and published in
+// one request. One that is already there is left alone and named. A sample that
+// stays an unpublished draft fails the command, since it asked for a live one.
+func seedAndPublishDocs(out *writer, ctx manifest.Context, typ, dataset string, docs []map[string]any) int {
+	target := newDocTarget(ctxScopedURL(ctx, ""), dataset, ctxAuthHeaders(ctx))
+	badStatus, badBody := 0, []byte(nil)
+	target.Screen = func(status int, body []byte) error {
+		err := builtinWriteReceiptErr("seed publish", status, body)
+		if err != nil {
+			badStatus, badBody = status, body
+		}
+		return err
+	}
+
+	ids := make([]string, 0, len(docs))
+	var notes []string
+	live := true
+	for i, d := range docs {
+		outcome, err := publishNewDoc(target, d)
+		if err != nil {
+			if i > 0 {
+				out.errf("%d of %d sample documents were handled before this error; run the same command again to continue", i, len(docs))
+			}
+			if badStatus != 0 {
+				if rc, handled := screenBuiltinWriteReceipt(out, "seed publish", badStatus, badBody); handled {
+					return rc
+				}
+			}
+			var refused *publishRefusedError
+			if errors.As(err, &refused) {
+				renderError(out, refused.ae)
+				return refused.ae.exit
+			}
+			if !renderErrorEnvelope(out, "request_failed", "publish request failed: "+err.Error(), "", "") {
+				out.userErr("publish request failed: %v", err)
 				humanErrorCode(out, "request_failed")
 			}
 			return exitGeneric
 		}
-		if pstatus < 200 || pstatus >= 300 {
-			ae := classifyError(pstatus, prespBody)
-			renderError(out, ae)
-			return ae.exit
+		ids = append(ids, firstpublish.ID(d))
+		if outcome != firstpublish.Published {
+			notes = append(notes, notPublishedNote(d, outcome))
 		}
-		// The publish batch is a SECOND write with its own receipt, and
-		// `published: true` in the payload below is asserted off this response
-		// alone. Screening only the create batch would leave the receipt saying
-		// "published" over a publish nobody heard back from.
-		if rc, handled := screenBuiltinWriteReceipt(out, "seed publish", pstatus, prespBody); handled {
-			return rc
-		}
+		live = live && outcome.Live()
 	}
+	return renderSeedReceipt(out, typ, dataset, ids, live, live, notes)
+}
 
+// renderSeedReceipt prints what `bp seed` left on the server.
+func renderSeedReceipt(out *writer, typ, dataset string, ids []string, ok, published bool, notes []string) int {
 	state := "draft(s)"
-	if publish {
+	if published {
 		state = "published doc(s)"
 	}
-	payload := map[string]any{"ok": true, "type": typ, "dataset": dataset, "count": len(docs), "ids": ids, "published": publish}
+	rc := exitOK
+	if !ok {
+		rc = exitGeneric
+		state = "doc(s), not all published,"
+	}
+	payload := map[string]any{"ok": ok, "type": typ, "dataset": dataset, "count": len(ids), "ids": ids, "published": published}
+	if len(notes) > 0 {
+		payload["notes"] = notes
+	}
 	switch out.output {
 	case "json":
 		out.renderJSON(payload)
-		return exitOK
+		return rc
 	case "yaml":
 		out.renderYAML(toGeneric(payload))
-		return exitOK
+		return rc
 	}
-	out.outf("seeded %d %s %s into %s", len(docs), typ, state, dataset)
+	out.outf("seeded %d %s %s into %s", len(ids), typ, state, dataset)
 	for _, id := range ids {
 		out.outf("  %s", id)
 	}
-	return exitOK
-}
-
-// seedPublishBody builds the mutate batch that publishes each seeded id. The
-// publish op takes the published (drafts-prefix-free) id, which is exactly the
-// `seed-<type>-<n>` id createOrReplace was given. Pure — unit-tested.
-func seedPublishBody(ids []string, typ string) []byte {
-	muts := make([]map[string]any, 0, len(ids))
-	for _, id := range ids {
-		muts = append(muts, map[string]any{"publish": map[string]any{"id": id, "type": typ}})
+	for _, n := range notes {
+		out.outf("note: %s", n)
 	}
-	body, _ := json.Marshal(map[string]any{"mutations": muts})
-	return body
+	return rc
 }
 
 // seedField is the subset of a schema field the generator needs. It is parsed
@@ -598,8 +630,10 @@ func usageSeed(out *writer, toStdout bool) {
 	p("flags:")
 	p("  --count N         how many documents to create (default 3)")
 	p("  --dataset <ds>    target dataset (default: resolved dataset / production)")
-	p("  --publish         also publish each doc, so it's visible to the published API")
+	p("  --publish         create and publish each new doc, so it's visible to the published API;")
+	p("                    a doc that is already there is left as it is")
 	p("  --yes             skip the prod write confirmation")
 	p("")
-	p("ids are deterministic (seed-<type>-<n>): re-running overwrites, never duplicates.")
+	p("ids are deterministic (seed-<type>-<n>): re-running never duplicates.")
+	p("without --publish a re-run writes the drafts over again.")
 }
