@@ -6,8 +6,9 @@ defmodule Barkpark.Content.FormsRowMatchTest do
   block or an inline object by its `_key`, and rows can hold the same keys: read
   against another row, a row takes that row's picture. Its own, or none.
   """
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
+  alias Barkpark.Content.CanonicalShapes
   alias Barkpark.Content.Forms
   alias Barkpark.Content.PortableText
 
@@ -20,6 +21,11 @@ defmodule Barkpark.Content.FormsRowMatchTest do
       %{"type" => "composite", "name" => "cta", "fields" => [@rt]}
     ]
   }
+
+  setup do
+    before = Application.get_env(:barkpark, :canonical_shape_writes)
+    on_exit(fn -> Application.put_env(:barkpark, :canonical_shape_writes, before) end)
+  end
 
   # The same block keys in every row; what they hold names the row.
   defp blocks(name) do
@@ -50,7 +56,9 @@ defmodule Barkpark.Content.FormsRowMatchTest do
   end
 
   defp read(:save, rows, stored, list) do
+    # The document save reads the schema by the setting, as here.
     member = %{"type" => "composite", "name" => "o", "fields" => [list]}
+    [member] = CanonicalShapes.for_type(%{fields: [member]}, "t").fields
     Forms.object_from_form(member, %{"items" => rows}, %{"items" => stored})["items"]
   end
 
@@ -92,13 +100,17 @@ defmodule Barkpark.Content.FormsRowMatchTest do
   defp cell(_keys, :same, :same), do: :own
   defp cell(_keys, _list, _type), do: :none
 
-  for keys <- [:all, :none, :some, :doubled, :empty],
+  # Barkpark ships with the setting off; the tests have it on.
+  for writes <- [true, false],
+      keys <- [:all, :none, :some, :doubled, :empty],
       list <- [:same, :shorter, :longer, :reordered],
       type <- [:same, :changed],
       {keys, list, type} not in [{:none, :reordered, :same}, {:empty, :reordered, :same}] do
     @cell {keys, list, type}
+    @writes writes
 
-    test "keys: #{keys}, list: #{list}, _type: #{type}" do
+    test "keys: #{keys}, list: #{list}, _type: #{type}, canonical writes: #{writes}" do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
       {keys, list, type} = @cell
       names = ["A", "B", "C"]
       stored = Enum.zip_with(names, @keys[keys], &row(&1, &2))
@@ -113,6 +125,7 @@ defmodule Barkpark.Content.FormsRowMatchTest do
 
         for {was, now} <- Enum.zip(rows, got) do
           [%{"caption" => name} | _] = was["rt"]
+          assert is_list(now["rt"]), "#{how}, row #{name}: #{inspect(now)}"
           says = if name == "N", do: :none, else: cell(keys, list, type)
 
           case says do
@@ -124,6 +137,71 @@ defmodule Barkpark.Content.FormsRowMatchTest do
           assert inspect(now["rt"]) =~ "words of #{name}"
         end
       end
+    end
+  end
+
+  for writes <- [true, false] do
+    @writes writes
+
+    # Two rows with one key and a new order: none is known to be a stored row.
+    test "no stored row, canonical writes: #{writes}: a text deeper in it is blocks too" do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+      inner = %{"type" => "composite", "name" => "part", "fields" => [@rt]}
+      parts = %{"name" => "parts", "type" => "arrayOf", "of" => inner}
+      hero = %{"type" => "composite", "name" => "hero", "fields" => [inner, parts]}
+      list = %{@list | "of" => hero}
+
+      holds = fn value, key ->
+        %{"_key" => key, "part" => %{"rt" => value}, "parts" => [%{"_key" => "p", "rt" => value}]}
+      end
+
+      stored =
+        for {name, key} <- [{"A", "x"}, {"B", "x"}, {"C", "c"}], do: holds.(blocks(name), key)
+
+      posted =
+        for {{name, key}, i} <- Enum.with_index([{"C", "c"}, {"A", "x"}, {"B", "x"}]),
+            into: %{} do
+          {to_string(i), holds.(PortableText.to_html(blocks(name)), key)}
+        end
+
+      for how <- [:save, :form] do
+        for {got, name} <- Enum.zip(read(how, posted, stored, list), ["C", "A", "B"]),
+            text <- [got["part"]["rt"], hd(got["parts"])["rt"]] do
+          assert is_list(text), "#{how}: #{inspect(text)}"
+          assert whose(text) == []
+          assert inspect(text) =~ "words of #{name}"
+        end
+      end
+    end
+  end
+
+  # With the setting off a text can be HTML. One in no stored row stays so where
+  # the list holds HTML, and where it is one of the stored texts itself.
+  test "no stored row, canonical writes off: HTML that is stored stays HTML" do
+    Application.put_env(:barkpark, :canonical_shape_writes, false)
+    table = "<table><tr><td>Tea</td><td>30</td></tr></table>"
+    text = &%{"_type" => "hero", "_key" => "x", "rt" => &1}
+
+    for {stored, moved} <- [
+          {[text.("<p>A</p>"), %{text.(table) | "_key" => "y"}, text.("")], [1, 0, 2]},
+          {[text.(blocks("A")), text.(table), %{text.("") | "_key" => "y"}], [2, 1, 0]}
+        ],
+        how <- [:save, :form] do
+      rows = Enum.map(moved, &Enum.at(stored, &1))
+
+      posted =
+        for {row, i} <- Enum.with_index(rows), into: %{} do
+          html = if is_list(row["rt"]), do: PortableText.to_html(row["rt"]), else: row["rt"]
+          {to_string(i), %{row | "rt" => html}}
+        end
+
+      got = read(how, posted, stored, @list)
+
+      for {was, now} <- Enum.zip(rows, got),
+          is_binary(was["rt"]),
+          do: assert(now["rt"] == was["rt"], to_string(how))
+
+      for {was, now} <- Enum.zip(rows, got), is_list(was["rt"]), do: assert(is_list(now["rt"]))
     end
   end
 

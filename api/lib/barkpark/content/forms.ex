@@ -399,7 +399,7 @@ defmodule Barkpark.Content.Forms do
         |> Enum.zip()
         |> Enum.map(fn
           {row, raw, {:ok, was}} -> restore_positional_row(field, row, raw, was)
-          {row, _raw, :error} -> row
+          {row, _raw, :error} -> read_alone(array_row_field(field, row), row, stored)
         end)
 
       true ->
@@ -420,6 +420,34 @@ defmodule Barkpark.Content.Forms do
 
   defp restore_positional_row(field, row, raw, stored),
     do: restore_untouched(array_row_field(field, row), raw, stored)
+
+  # A row that is no stored row (`stored_rows/3`) has no blocks to be read
+  # against. Where the list holds blocks for a text, the row's HTML is blocks
+  # too, its own words and nobody's picture: with `:canonical_shape_writes` off
+  # the HTML itself was stored, and the field changed shape. `others` is what
+  # the stored rows hold in the same place. HTML one of them holds stays HTML.
+  defp read_alone(%{"type" => "richText"} = field, html, others) when is_binary(html) do
+    if String.trim(html) != "" and html not in others and
+         Enum.any?(others, &portable_text_field?(field, &1)),
+       do: PortableText.from_html(html, [], field: field),
+       else: html
+  end
+
+  defp read_alone(%{"type" => "composite", "fields" => subs}, %{} = value, others)
+       when is_list(subs) and not is_struct(value) do
+    for %{"name" => name} = sub <- subs, is_map_key(value, name), reduce: value do
+      acc ->
+        theirs = for %{^name => held} <- others, do: held
+        Map.put(acc, name, read_alone(sub, acc[name], theirs))
+    end
+  end
+
+  defp read_alone(%{"type" => "arrayOf"} = field, rows, others) when is_list(rows) do
+    theirs = others |> Enum.filter(&is_list/1) |> Enum.concat()
+    Enum.map(rows, &read_alone(array_row_field(field, &1), &1, theirs))
+  end
+
+  defp read_alone(_field, value, _others), do: value
 
   # The rows as posted, beside the coerced ones, so a row is restored from what
   # the form sent (a richText subfield's HTML, see `posted_rich_text/3`). When
@@ -1208,7 +1236,7 @@ defmodule Barkpark.Content.Forms do
     |> Enum.zip()
     |> Enum.map(fn
       {row, posted, {:ok, was}} -> seen_inside(array_row_field(field, row), row, posted, was)
-      {row, _posted, :error} -> row
+      {row, _posted, :error} -> read_alone(array_row_field(field, row), row, seen)
     end)
   end
 
