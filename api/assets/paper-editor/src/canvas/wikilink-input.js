@@ -16,6 +16,7 @@ import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { closeHistory } from "@tiptap/pm/history";
 import { splitAlias } from "../wikilink-trigger.js";
+import { typingRulesOff } from "./host-switches.js";
 
 export const wikilinkInputKey = new PluginKey("bpWikilinkInput");
 
@@ -170,7 +171,7 @@ export function wikilinkInput(host) {
         },
         props: {
           handleTextInput(view, from, to, text) {
-            if (!live() || from !== to || !text.endsWith("]")) return false;
+            if (!live() || typingRulesOff(host) || from !== to || !text.endsWith("]")) return false;
             const $from = view.state.doc.resolve(from);
             const before = blockText($from.parent).slice(0, $from.parentOffset);
             const m = CLOSED_AT_END.exec(before + text);

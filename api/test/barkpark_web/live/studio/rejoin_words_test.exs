@@ -1,0 +1,270 @@
+defmodule BarkparkWeb.Studio.RejoinWordsTest do
+  @moduledoc """
+  Words written while the connection was down, posted one field at a time when
+  it is back (`RejoinWords`, task-39a0fec32d005c71): the field is written or
+  held as a post of it is, and nothing else in the post is read.
+
+  Each post is the old page's own: every input as it drew it before the drop,
+  with A's words, its numbers and digests. B saved while A was away.
+  `rejoin_words_browser_test.exs` has it in Chrome.
+  """
+  use BarkparkWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+  import BarkparkWeb.ObjectRichText, only: [block: 2, words: 1]
+  import BarkparkWeb.RowRejoinPage, except: [store: 2]
+
+  alias Barkpark.Content
+  alias BarkparkWeb.EditorPost
+  alias BarkparkWeb.Studio.StudioLive.RejoinWords
+
+  @moduletag :studio_live
+  @one "doc[rows][0].note"
+  @two "doc[rows][1].note"
+  @rich "doc[rows][0].rt"
+
+  setup %{conn: conn} do
+    c = setup_rows(conn, :list)
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => c.type, "title" => "W", "visibility" => "public", "fields" => fields()},
+        "production"
+      )
+
+    store(c, content())
+    c
+  end
+
+  defp field(name, type, more \\ %{}),
+    do: Map.merge(%{"name" => name, "title" => name, "type" => type}, more)
+
+  defp fields do
+    row =
+      field("row", "composite", %{
+        "fields" => [field("note", "string"), field("rt", "richText"), field("day", "date")]
+      })
+
+    [
+      field("title", "string"),
+      field("intro", "text"),
+      field("body", "richText"),
+      field("blurb", "localizedText", %{"languages" => ["en"], "format" => "rich"}),
+      field("day", "date"),
+      field("rows", "arrayOf", %{"of" => [row]})
+    ]
+  end
+
+  defp content(changes \\ %{}) do
+    Map.merge(
+      %{
+        "intro" => "i0",
+        "blurb" => %{"en" => "<p>l0</p>"},
+        "rows" => [row("r1", "n1", "one"), row("r2", "n2", "two")]
+      },
+      changes
+    )
+  end
+
+  defp row(key, note, text),
+    do: %{"_type" => "row", "_key" => key, "note" => note, "rt" => [block("b" <> key, text)]}
+
+  defp store(c, content) do
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content},
+        "production"
+      )
+  end
+
+  defp stored(c) do
+    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
+    Map.put(doc.content, "title", doc.title)
+  end
+
+  defp texts(c), do: Enum.map(stored(c)["rows"], &{&1["_key"], &1["note"], words(&1["rt"])})
+
+  # A's page as it keeps itself through the drop: its inputs, the numbers and
+  # digests it was sent (bp-array-focus.js, bp-rt-remote.js), its owner entries.
+  defp page(c, surface) do
+    a = tab(c, surface)
+    [_, drawn_seen] = Regex.run(~r/name="_bp_seen"[^>]*value="([^"]*)"/, render(a))
+    drawn_seen = drawn_seen |> String.replace("&quot;", ~s(")) |> Jason.decode!()
+    assert_push_event(a, "bp:form-born", %{seqs: seqs, oks: oks}, 3_000)
+    assert_push_event(a, "bp:rt-remote", %{values: %{@rich => %{seq: seq}}}, 3_000)
+
+    owners =
+      for [_, entry] <- Regex.scan(~r/name="_bp_rt_owner\[\]" value="([^"]*)"/, render(a)),
+          do: String.replace(entry, "&quot;", ~s("))
+
+    said =
+      for entry <- owners, [name, _key, digest | _] = Jason.decode!(entry), do: {name, digest}
+
+    marks = %{
+      "_bp_seen" =>
+        drawn_seen
+        |> Map.merge(seqs)
+        |> Map.merge(%{"v" => 2, "ok" => Map.merge(drawn_seen["ok"] || %{}, oks)})
+        |> Jason.encode!(),
+      "_bp_rt_owner" => owners,
+      "_bp_rt_seen" => for({name, _} <- said, do: "#{name}|#{seq}"),
+      "_bp_rt_drew" => for({name, digest} <- said, do: "#{name}|#{digest}")
+    }
+
+    {a, drawn(a), marks}
+  end
+
+  # The line drops, B saves `theirs`, and A's page joins again.
+  defp away(c, surface, theirs) do
+    {a, inputs, marks} = page(c, surface)
+    join = join_params(a)
+    GenServer.stop(a.pid, :normal)
+    store(c, theirs)
+    {rejoined(c, surface, join), inputs, marks}
+  end
+
+  # The page's post of the field `name` alone: the whole form rides along.
+  defp send_alone(view, inputs, marks, name) do
+    target =
+      case Regex.run(~r/^doc\[([^\]]+)\]$/, name) do
+        [_, key] -> ["doc", key]
+        nil -> [name]
+      end
+
+    params =
+      inputs
+      |> URI.encode_query()
+      |> Plug.Conn.Query.decode()
+      |> Map.merge(marks)
+      |> Map.merge(%{"_target" => target, "_bp_only" => "1"})
+
+    EditorPost.hook(view, "autosave", params)
+  end
+
+  defp conflict?(view), do: assigns(view)[:doc_conflict] == true
+
+  for surface <- [:desk, :studio] do
+    @surface surface
+
+    test "#{surface}: what B saved meanwhile in the fields A left alone is kept", c do
+      theirs =
+        content(%{
+          "blurb" => %{"en" => "<p>B's words</p>"},
+          "rows" => [row("r1", "n1", "one"), row("r2", "nB", "two B")]
+        })
+
+      {a, inputs, marks} = away(c, @surface, theirs)
+      # The page still has its old texts, and one of them in every post.
+      assert inputs["doc[blurb].en"] =~ "l0"
+
+      inputs =
+        Map.merge(inputs, %{"doc[title]" => "T0 A", @one => "n1 A", @rich => "<p>one A</p>"})
+
+      for name <- ["doc[title]", @one, @rich], do: send_alone(a, inputs, marks, name)
+
+      assert stored(c)["title"] == "T0 A"
+      assert texts(c) == [{"r1", "n1 A", ["one A"]}, {"r2", "nB", ["two B"]}]
+      assert stored(c)["blurb"] == theirs["blurb"]
+      assert stored(c)["intro"] == "i0"
+      refute conflict?(a)
+    end
+
+    # Either may come first: a hold stays through the next field's save, and a
+    # save confirms no other field, so the next one is still read as typed on
+    # what A saw.
+    for {first, second} <- [{@one, @two}, {@two, @one}] do
+      @first first
+      @second second
+
+      test "#{surface}: #{first}, then #{second}: the one B saved too is held, the other stored",
+           c do
+        theirs = content(%{"rows" => [row("r1", "nB", "one"), row("r2", "n2", "two")]})
+        {a, inputs, marks} = away(c, @surface, theirs)
+        inputs = Map.merge(inputs, %{@one => "n1 A", @two => "n2 A"})
+        for name <- [@first, @second], do: send_alone(a, inputs, marks, name)
+
+        assert texts(c) == [{"r1", "nB", ["one"]}, {"r2", "n2 A", ["two"]}]
+        assert conflict?(a)
+        assert held?(a)
+        assert Enum.map(assigns(a).editor_form["rows"], & &1["note"]) == ["n1 A", "n2 A"]
+
+        assert_push_event(a, "bp:form-confirmed", %{oks: oks}, 3_000)
+        assert Map.keys(oks) == [@two]
+      end
+    end
+
+    test "#{surface}: a rich text B saved too is held, and A's words are in the form", c do
+      theirs = content(%{"rows" => [row("r1", "n1", "one B"), row("r2", "n2", "two")]})
+      {a, inputs, marks} = away(c, @surface, theirs)
+      inputs = Map.merge(inputs, %{@rich => "<p>one A</p>", @two => "n2 A"})
+      for name <- [@rich, @two], do: send_alone(a, inputs, marks, name)
+
+      assert texts(c) == [{"r1", "n1", ["one B"]}, {"r2", "n2 A", ["two"]}]
+      assert conflict?(a)
+      assert Map.has_key?(assigns(a).editor_rt_held, @rich)
+      assert inspect(hd(assigns(a).editor_form["rows"])["rt"]) =~ "one A"
+    end
+
+    test "#{surface}: a text emptied while away is stored empty, in its own row", c do
+      theirs = content(%{"rows" => [row("r2", "n2", "two")]})
+      {a, inputs, marks} = away(c, @surface, theirs)
+      send_alone(a, Map.put(inputs, @two, ""), marks, @two)
+      assert [{"r2", note, ["two"]}] = texts(c)
+      assert note in ["", nil]
+    end
+
+    test "#{surface}: the form names the fields to the page", c do
+      a = tab(c, @surface)
+      [_, names] = Regex.run(~r/data-bp-words="([^"]*)"/, render(a))
+
+      assert names |> String.replace("&quot;", ~s(")) |> Jason.decode!() ==
+               ["doc[body]", "doc[intro]", "doc[rows][].note", "doc[title]"]
+    end
+  end
+
+  test "the fields the server can tell about, and no other" do
+    row =
+      field("row", "composite", %{
+        "fields" => [
+          field("note", "string"),
+          field("same", "string"),
+          field("rt", "richText"),
+          field("in", "composite", %{"fields" => [field("deep", "text")]}),
+          field("items", "arrayOf", %{
+            "of" => [field("item", "composite", %{"fields" => [field("label", "string")]})]
+          })
+        ]
+      })
+
+    other = field("other", "composite", %{"fields" => [field("same", "number")]})
+    list = &field(&1, "arrayOf", %{"of" => [row, other]})
+
+    schema = %{
+      fields: [
+        field("intro", "text"),
+        field("body", "richText"),
+        field("canvas", "richText", %{"editor" => "blocks"}),
+        field("kind", "string", %{"options" => %{"list" => ["a", "b"]}}),
+        field("lang", "localizedText", %{"format" => "plain"}),
+        field("tags", "arrayOf", %{"of" => %{"type" => "string"}}),
+        # A list in an object at the top is not read by the rejoin (`RowPath`).
+        field("meta", "composite", %{"fields" => [field("label", "string"), list.("rows")]}),
+        list.("rows")
+        | for(type <- ~w(slug url email number date datetime codelist), do: field(type, type))
+      ]
+    }
+
+    assert RejoinWords.names(schema) == [
+             "doc[body]",
+             "doc[intro]",
+             "doc[meta].label",
+             "doc[rows][].in.deep",
+             "doc[rows][].items[].label",
+             "doc[rows][].note",
+             "doc[title]"
+           ]
+
+    assert RejoinWords.names(nil) == []
+  end
+end

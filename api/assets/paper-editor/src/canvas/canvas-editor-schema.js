@@ -52,7 +52,6 @@ import { CardKeys } from "./card-menu.js";
 // precedent). See ./card-node.js.
 import { Card } from "./card-node.js";
 import { CaretBeforeKeys } from "./caret-before-keys.js";
-import { stripPastedImages } from "./clipboard-paste-policy.js";
 import { exactClipboardSerializer, sliceWithFreshIds } from "./clipboard-slice.js";
 
 // S3.3: the code block as a canvas ATTR-ATOM node — an atom (no PM-managed body,
@@ -119,6 +118,8 @@ import { Expandable } from "./expandable-node.js";
 import { Field } from "./field-node.js";
 import { Figure } from "./figure-node.js";
 import { findReplace } from "./find-replace.js";
+import { shortcutForHost } from "./host-switches.js";
+import { preparePastedHTML } from "./html-table-paste.js";
 
 // editable-image: the `image` block as a self-painting atom with alt + url inputs.
 import { Image } from "./image-node.js";
@@ -146,7 +147,6 @@ import { Note } from "./note-node.js";
 // section, or a composite/codelist/localizedText) as a read-only verbatim carry
 // instead of PM lifting it out of the section. See ./opaque-node.js.
 import { Opaque } from "./opaque-node.js";
-import { cleanPastedHTML } from "./paste-html.js";
 
 // Find in the paper + replace one/all: a decoration plugin driven by the host's bar.
 import { remoteSelections } from "./remote-selections.js";
@@ -200,6 +200,7 @@ import { Diff, Filetree } from "./technical-node.js";
 // rides a read-only bpTerminalAtom. bpTerminal's node-view references `document` lazily
 // (imports DOM-free). No StarterKit collision. See ./terminal-node.js.
 import { Terminal, TerminalAtom } from "./terminal-node.js";
+import { withTypingRules } from "./typing-rules.js";
 import { parseVocabulary, transactionVetoesVocabulary } from "./vocabulary.js";
 
 // A typed or pasted [[Title]] that names a known document becomes a link; see ./wikilink-input.js.
@@ -245,7 +246,7 @@ function createCanvasEditor() {
     element: this._mount,
     pendingInput: this._pendingInput,
     editable: this._editable,
-    extensions: [
+    extensions: withTypingRules(this, [
     ListItemSource,
     HeadingSource,
     ParagraphSource,
@@ -632,7 +633,7 @@ function createCanvasEditor() {
       // See ./terminal-node.js.
       Terminal,
       TerminalAtom,
-    ],
+    ]),
     content: this._rt(this._blocks),
     editorProps: {
       // The editable root is ProseMirror's role=textbox: name it, or a screen
@@ -647,9 +648,10 @@ function createCanvasEditor() {
       handleKeyDown: (_view, event) => this._onKeyDown(event),
       // ProseMirror prevents the default of every Escape. Hand a bare Escape
       // to the host instead, unless one of the canvas's menus is open to use it.
-      // Mod+Enter goes to the host too, and edits nothing if the host leaves it.
+      // Mod+Enter goes to the host too, and edits nothing if the host leaves it. So does a
+      // shortcut the host turned off (host-switches.js).
       handleDOMEvents: {
-        keydown: (view, event) => this._modEnterForHost(view, event) || this._escapeForHost(view, event),
+        keydown: (view, event) => this._modEnterForHost(view, event) || this._escapeForHost(view, event) || shortcutForHost(this, event),
         beforeinput: (_view, event) => this._swallowModEnter(event),
         drop: (view, event) => this._noteDropMoves(view, event),
       },
@@ -664,7 +666,9 @@ function createCanvasEditor() {
       // Then images the schema cannot hold are left out (counted, and named in
       // a notice by _fitPastedSlice) instead of refusing the whole paste.
       transformPastedHTML: (html) => {
-        const { html: clean, count } = stripPastedImages(cleanPastedHTML(normalizeWordListHTML(html)));
+        // Where the field holds no table, its cells become paragraphs (html-table-paste.js).
+        const vocab = parseVocabulary(this.getAttribute("data-vocabulary"));
+        const { html: clean, count } = preparePastedHTML(normalizeWordListHTML(html), vocab);
         this._pasteImagesLeftOut = count;
         return clean;
       },

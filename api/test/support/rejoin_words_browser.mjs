@@ -1,0 +1,179 @@
+// Drives Chrome for rejoin_words_browser_test.exs: a person writes in a row of
+// a document while the line is down.
+import { createInterface } from 'node:readline';
+import { resolvePlaywright } from '../../../scripts/studio-desk-measure.mjs';
+
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const next = async () => JSON.parse((await lines.next()).value);
+const ask = async (what) => {
+  process.stdout.write(`@@${JSON.stringify(what)}\n`);
+  return next();
+};
+const { origin, cookies, desk } = await next();
+
+const { pw } = resolvePlaywright();
+const browser = await pw.chromium.launch();
+
+const DIALOG = 'dialog[data-desk-item-dialog][open]';
+const NAME = `${DIALOG} input[name$="].name"]`;
+const TEXT = `${DIALOG} .bp-rte-body`;
+const BANNER = '[data-test-id="doc-conflict-banner"]';
+
+const wrong = [];
+let current;
+const check = (what, seen, want) => {
+  if (JSON.stringify(seen) === JSON.stringify(want)) return;
+  const line = `${current}: ${what}: ${JSON.stringify(seen)}, not ${JSON.stringify(want)}`;
+  console.log(`WRONG  ${line}`);
+  wrong.push(line);
+};
+
+const words = (blocks) => blocks.map((b) => b.children.map((c) => c.text).join('')).join('\n');
+const read = async (id) => {
+  const { rows, blurb } = await ask({ ask: 'stored', id });
+  return { rows: rows.map((r) => [r._key, r.name, words(r.text)]), blurb: blurb.en };
+};
+// What is stored once it is `want`, or after a while when it never is.
+const comes = async (id, want) => {
+  let last;
+  for (let i = 0; i < 50; i += 1) {
+    last = await read(id);
+    if (JSON.stringify(last) === JSON.stringify(want)) break;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  return last;
+};
+
+async function visit(path) {
+  const context = await browser.newContext({ viewport: { width: 1500, height: 1000 }, locale: 'en-GB' });
+  context.setDefaultTimeout(10_000);
+  await context.addCookies(
+    Object.entries(cookies).map(([name, value]) => ({ name, value, url: origin })));
+  await context.addInitScript(() => {
+    // The line. While it is cut, no socket opens.
+    const sockets = new Set();
+    let cut = false;
+    window.WebSocket = class extends window.WebSocket {
+      constructor(url, protocols) {
+        super(cut ? String(url).replace('/live/', '/cut/') : url, protocols);
+        sockets.add(this);
+      }
+    };
+    window.__line = (on) => {
+      cut = !on;
+      if (cut) for (const socket of sockets) socket.close(4000, 'cut');
+      sockets.clear();
+    };
+  });
+  const page = await context.newPage();
+  await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
+  await page.locator('[data-phx-main].phx-connected').waitFor();
+  return page;
+}
+
+async function cut(page) {
+  await ask({ ask: 'quiet' });
+  await page.evaluate(() => window.__line(false));
+  await page.locator('[data-phx-main].phx-client-error').waitFor();
+}
+
+async function back(page) {
+  await page.evaluate(() => window.__line(true));
+  await page.locator('[data-phx-main].phx-connected').waitFor();
+}
+
+// The first row open, the line cut, a word typed in its short text and in its
+// rich text, and what `other` saves meanwhile.
+async function writes(page, id, other) {
+  await page.locator('[data-desk-item-open]').first().click();
+  await page.locator(DIALOG).waitFor();
+  await cut(page);
+  await page.locator(NAME).click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' offline');
+  await page.locator(TEXT).click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type(' offline');
+  await ask({ ask: 'other', id, ...other });
+  await back(page);
+}
+
+const shown = async (page) => ({
+  name: await page.locator(NAME).inputValue(),
+  text: (await page.locator(TEXT).innerText()).trim().replace(/\u00a0/g, ' '),
+});
+const MINE = { name: 'First offline', text: 'Some words offline' };
+
+const leave = async (page) => {
+  await ask({ ask: 'quiet' });
+  await page.context().close();
+};
+
+async function alone() {
+  // The line has already gone and come back on a page with no form.
+  const page = await visit(desk);
+  const row = page.locator('a[data-desk-row][href*="alone"]').first();
+  await row.waitFor();
+  await cut(page);
+  await back(page);
+  await row.click();
+  await writes(page, 'alone', { rows: { b: { name: 'Their second', text: 'Their other words' } } });
+
+  const want = {
+    rows: [['a', MINE.name, MINE.text], ['b', 'Their second', 'Their other words']],
+    blurb: '<p>Their blurb</p>',
+  };
+  check('both are stored, and theirs in the fields left alone', await comes('alone', want), want);
+  check('the page shows them', await shown(page), MINE);
+  check('no conflict', await page.locator(BANNER).count(), 0);
+  await leave(page);
+}
+
+async function same() {
+  const page = await visit(`${desk};same`);
+  await writes(page, 'same', { rows: { a: { name: 'Their first', text: 'Their words' } } });
+  await page.locator(BANNER).waitFor({ state: 'attached' }).catch(() => {});
+  await page.waitForTimeout(2_500);
+  const want = {
+    rows: [['a', 'Their first', 'Their words'], ['b', 'Second', 'Other words']],
+    blurb: '<p>Their blurb</p>',
+  };
+  check('theirs stays stored', await read('same'), want);
+  check('mine are still on the page', await shown(page), MINE);
+  check('the page says so', await page.locator(BANNER).count(), 1);
+  await leave(page);
+}
+
+async function moved() {
+  const page = await visit(`${desk};moved`);
+  await writes(page, 'moved', { front: true, rows: {} });
+  const want = ['a', MINE.text];
+  let last;
+  for (let i = 0; i < 50; i += 1) {
+    last = await read('moved');
+    if (last.rows[1][2] === MINE.text) break;
+    await page.waitForTimeout(100);
+  }
+  check('the rich text is stored in its own row', [last.rows[1][0], last.rows[1][2]], want);
+  check('their new row is as they made it', last.rows[0], ['z', 'Their row', 'Their row\'s words']);
+  check('the row after it too', last.rows[2], ['b', 'Second', 'Other words']);
+  check('the page shows what I wrote', await shown(page), MINE);
+  await leave(page);
+}
+
+for (const [what, step] of [
+  ['another editor saved other fields', alone],
+  ['another editor saved the same fields', same],
+  ['another editor put a row in front', moved],
+]) {
+  current = what;
+  try {
+    await step();
+    console.log(`done   ${current}`);
+  } catch (e) {
+    check('ended', e.message.slice(0, 1_500), 'as it should');
+  }
+}
+await browser.close();
+process.stdout.write(`@@${JSON.stringify({ ask: 'done', wrong })}\n`);
+process.exit(0);
