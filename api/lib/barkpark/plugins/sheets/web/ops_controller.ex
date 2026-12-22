@@ -196,6 +196,18 @@ defmodule Barkpark.Plugins.Sheets.Web.OpsController do
           message: "the sheet session is restarting — retry shortly"
         })
 
+      # Somebody is restoring or deleting the sheet right now. Nothing was
+      # applied, and it is over in a moment: the same answer as a restart.
+      {:error, {:being_replaced, kind}} ->
+        doing = if kind == :delete, do: "deleted", else: "restored to an older version"
+
+        conn
+        |> put_resp_header("retry-after", "2")
+        |> ErrorResponse.emit_fields(:service_unavailable, %{
+          code: "session_restarting",
+          message: "the sheet is being #{doing} — nothing was applied; read it again, then retry"
+        })
+
       # The exactly-once ring has no table to read, so the session refuses the
       # batch rather than risk re-applying a non-idempotent op it can no longer
       # recognise (Session.ReplayRing's fail-CLOSED backstop). NOTHING was

@@ -17119,3 +17119,23 @@ msgstr "Ingen utkast å publisere."
 
 msgid "Approve and publish"
 msgstr "Godkjenn og publiser"
+
+#: lib/barkpark_web/live/studio/sheet_grid/ops.ex
+#, elixir-autogen, elixir-format
+msgid "“%{text}” was not saved: an older version of this sheet is being restored. Check the sheet and type it again."
+msgstr "«%{text}» ble ikke lagret: en eldre versjon av dette arket blir gjenopprettet nå. Se over arket og skriv det på nytt."
+
+#: lib/barkpark_web/live/studio/sheet_grid/ops.ex
+#, elixir-autogen, elixir-format
+msgid "“%{text}” was not saved: this sheet is being deleted."
+msgstr "«%{text}» ble ikke lagret: dette arket blir slettet nå."
+
+#: lib/barkpark_web/live/studio/sheet_grid/ops.ex
+#, elixir-autogen, elixir-format
+msgid "Your last change was not saved: an older version of this sheet is being restored. Check the sheet and make it again."
+msgstr "Den siste endringen din ble ikke lagret: en eldre versjon av dette arket blir gjenopprettet nå. Se over arket og gjør den på nytt."
+
+#: lib/barkpark_web/live/studio/sheet_grid/ops.ex
+#, elixir-autogen, elixir-format
+msgid "Your last change was not saved: this sheet is being deleted."
+msgstr "Den siste endringen din ble ikke lagret: dette arket blir slettet nå."

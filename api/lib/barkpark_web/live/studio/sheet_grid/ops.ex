@@ -13,6 +13,8 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
   (pds-w42; the per-event verdicts are in the SheetGrid moduledoc). Each function takes `socket` as the explicit first arg.
   """
 
+  use Gettext, backend: BarkparkWeb.Gettext
+
   import Phoenix.Component, only: [assign: 2]
 
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
@@ -539,9 +541,36 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
       {:ok, [%{message: message} | _] = errors} ->
         assign(socket, notice: "#{length(errors)} op(s) rejected: #{message}")
 
+      {:error, {:being_replaced, kind}} ->
+        assign(socket, notice: not_saved(kind, ops))
+
       {:error, reason} ->
         assign(socket, notice: "edit failed: #{inspect(reason)}")
     end
+  end
+
+  # Refused because somebody is restoring or deleting the sheet right now
+  # (`Session.replace/5`). The cell goes back to what is stored, so one typed
+  # word is repeated here in full for the person to copy.
+  defp not_saved(:restore, [%{"op" => "set_cell", "raw" => raw}]) do
+    gettext(
+      "“%{text}” was not saved: an older version of this sheet is being restored. Check the sheet and type it again.",
+      text: to_string(raw)
+    )
+  end
+
+  defp not_saved(:delete, [%{"op" => "set_cell", "raw" => raw}]) do
+    gettext("“%{text}” was not saved: this sheet is being deleted.", text: to_string(raw))
+  end
+
+  defp not_saved(:restore, _ops) do
+    gettext(
+      "Your last change was not saved: an older version of this sheet is being restored. Check the sheet and make it again."
+    )
+  end
+
+  defp not_saved(:delete, _ops) do
+    gettext("Your last change was not saved: this sheet is being deleted.")
   end
 
   # The importer convention: a leading "=" means formula (passes through as

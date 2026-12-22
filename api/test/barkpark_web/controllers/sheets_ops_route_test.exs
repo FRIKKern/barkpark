@@ -160,6 +160,26 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
       assert json_response(conn, 503)["error"]["code"] == "session_restarting"
       assert get_resp_header(conn, "retry-after") == ["2"]
     end
+
+    test "503 while the sheet is being restored, and nothing is applied", %{conn: conn} do
+      create_sheet("ops-held", %{})
+
+      Session.restore("ops-held", @dataset, nil, fn ->
+        conn =
+          conn
+          |> authed()
+          |> post(ops_path("ops-held"), %{"ops" => [set_cell("A1", 2)], "dataset" => @dataset})
+
+        error = json_response(conn, 503)["error"]
+        assert error["code"] == "session_restarting"
+        assert error["message"] =~ "nothing was applied"
+        assert get_resp_header(conn, "retry-after") == ["2"]
+        {:error, :no}
+      end)
+
+      {:ok, content} = Session.peek("ops-held", @dataset)
+      assert get_in(content, ["tabs", Access.at(0), "cells"]) == %{}
+    end
   end
 
   describe "ops" do

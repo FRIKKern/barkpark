@@ -146,19 +146,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
   end
 
   # A sheet's live session would persist its unflushed ops after the delete
-  # (debounce or terminate) and upsert the sheet back. Discard it on both
-  # sides of the delete: before, so nothing is pending; after, in case a
-  # collaborator's edit restarted it in between.
+  # (debounce or terminate) and upsert the sheet back. `Session.replace/5` holds
+  # it meanwhile and ends it after; a delete that is refused leaves it, and
+  # every edit in it, as it was.
   defp delete_open_doc(socket, doc, "sheet", opts) do
     slug = Content.published_id(doc.doc_id)
     scope = GridData.session_scope(%{doc: doc})
 
-    :ok = Session.discard(slug, socket.assigns.dataset, scope)
-
-    result = Content.delete_document(doc.doc_id, "sheet", socket.assigns.dataset, opts)
-
-    :ok = Session.discard(slug, socket.assigns.dataset, scope)
-    result
+    Session.replace(slug, socket.assigns.dataset, scope, :delete, fn ->
+      Content.delete_document(doc.doc_id, "sheet", socket.assigns.dataset, opts)
+    end)
   end
 
   defp delete_open_doc(socket, doc, type, opts) do

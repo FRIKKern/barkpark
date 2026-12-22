@@ -484,23 +484,23 @@ defmodule Barkpark.Plugins.Sheets.Session do
   def discard(slug, dataset, workspace_id) do
     case whereis(slug, dataset, workspace_id) do
       nil -> :ok
-      pid -> discard_and_wait(pid)
+      pid -> end_and_wait(pid, :discard)
     end
   end
 
   # A GenServer answers a `{:stop, _, reply, _}` call just BEFORE it exits, so
   # the answer alone does not mean the session is gone.
-  defp discard_and_wait(pid) do
+  defp end_and_wait(pid, msg) do
     ref = Process.monitor(pid)
 
     try do
-      :ok = safe_call(pid, :discard)
+      :ok = safe_call(pid, msg)
 
       receive do
         {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
       after
         # The same limit and the same exit as the call above.
-        @call_timeout -> exit({:timeout, {GenServer, :call, [pid, :discard, @call_timeout]}})
+        @call_timeout -> exit({:timeout, {GenServer, :call, [pid, msg, @call_timeout]}})
       end
     after
       Process.demonitor(ref, [:flush])
@@ -508,34 +508,88 @@ defmodule Barkpark.Plugins.Sheets.Session do
   end
 
   @doc """
-  Replace the sheet from OUTSIDE the session — a revision restore
-  (task-1eaa2c0dc6e60047). A live session would treat the restored row as an
-  external write and overwrite it on its next persist, so: discard the session
-  (its unflushed edits are what the restore replaces), run `write`, discard
-  again (a collaborator's edit may have restarted it from the old row in
-  between), then start a fresh session from the restored row and announce it,
-  so every open grid sees a new epoch and refetches. Returns `write`'s result.
-  On an error nothing was written, but the session is gone: it is started
-  again from the stored row and announced, so the open grids refetch rather
-  than edit a session that no longer exists. Its unflushed edits are lost, so
-  a caller that can refuse checks first (`Content.check_restore/4`,
-  task-5b74471e6a2d6de8).
+  Restore the sheet from OUTSIDE the session (task-1eaa2c0dc6e60047): `write`
+  runs through `replace/5`, then a fresh session starts from the restored row
+  and is announced, so every open grid sees a new epoch and refetches. Returns
+  `write`'s result; on an error the old session goes on as it was.
   """
   @spec restore(String.t(), String.t(), scope(), (-> {:ok, term()} | {:error, term()})) ::
           {:ok, term()} | {:error, term()}
   def restore(slug, dataset, workspace_id, write) when is_function(write, 0) do
-    :ok = discard(slug, dataset, workspace_id)
+    with {:ok, _} = ok <- replace(slug, dataset, workspace_id, :restore, write) do
+      _ = call_session(slug, dataset, workspace_id, :announce_reload)
+      ok
+    end
+  end
 
-    case write.() do
-      {:ok, _} = ok ->
-        :ok = discard(slug, dataset, workspace_id)
-        _ = call_session(slug, dataset, workspace_id, :announce_reload)
-        ok
+  @doc """
+  Run `write`, which replaces (`:restore`) or removes (`:delete`) the stored
+  sheet, with the sheet's session held for as long as it takes.
 
-      error ->
-        _ = call_session(slug, dataset, workspace_id, :announce_reload)
+  A held session is the lock: the registry allows one per sheet, so nobody can
+  start another from the old row. While it is held it saves nothing and refuses
+  `apply_ops` and `set_title` with `{:error, {:being_replaced, kind}}`, so an
+  edit that arrives in the middle gets a true answer.
+
+    * `write` returns `{:ok, _}`: the session ends unsaved. What it held is what
+      the write replaced.
+    * `write` returns `{:error, _}`: nothing was written, and the session goes on
+      with every edit it had.
+    * `write` raises, or the caller dies: the stored row decides. Untouched, the
+      session goes on; changed, it ends unsaved.
+
+  Returns `write`'s result, or the refusal when somebody else holds the sheet.
+  With no stored sheet, or Sheets off, there is no session to hold.
+  """
+  @spec replace(String.t(), String.t(), scope(), :restore | :delete, (-> result)) ::
+          result | {:error, term()}
+        when result: {:ok, term()} | {:error, term()}
+  def replace(slug, dataset, workspace_id, kind, write)
+      when kind in [:restore, :delete] and is_function(write, 0) do
+    case hold(slug, dataset, workspace_id, kind) do
+      {:ok, pid} ->
+        result = write_held(pid, write)
+
+        case result do
+          {:ok, _} -> end_held(pid, slug, dataset, workspace_id)
+          {:error, _} -> safe_call(pid, {:replace_end, :kept})
+        end
+
+        result
+
+      :nothing_to_hold ->
+        write.()
+
+      {:error, _} = error ->
         error
     end
+  end
+
+  defp hold(slug, dataset, workspace_id, kind) do
+    if running?() do
+      case call_session(slug, dataset, workspace_id, {:replace_begin, kind, self()}) do
+        {:error, :not_found} -> :nothing_to_hold
+        held_or_error -> held_or_error
+      end
+    else
+      :nothing_to_hold
+    end
+  end
+
+  defp write_held(pid, write) do
+    write.()
+  catch
+    class, reason ->
+      safe_call(pid, {:replace_end, :look})
+      :erlang.raise(class, reason, __STACKTRACE__)
+  end
+
+  # The held session ended by itself only if something killed it. One started
+  # since then may hold the old row, so that one is discarded instead.
+  defp end_held(pid, slug, dataset, workspace_id) do
+    if Process.alive?(pid),
+      do: end_and_wait(pid, {:replace_end, :replaced}),
+      else: discard(slug, dataset, workspace_id)
   end
 
   @doc """
@@ -844,6 +898,8 @@ defmodule Barkpark.Plugins.Sheets.Session do
            dirty_tabs: %{},
            flush_timer: nil,
            idle_timer: nil,
+           # nil, or `%{kind: kind, ref: ref}` while `replace/5` holds the sheet.
+           replacing: nil,
            nonempty: Ops.count_nonempty(content),
            formula_counts: Ops.count_formulas(content),
            # Cross-tab precedent index (CT / wave-1):
@@ -862,7 +918,25 @@ defmodule Barkpark.Plugins.Sheets.Session do
     end
   end
 
+  # Held by `replace/5`: refuse every edit, and a second holder. This runs
+  # before the replay ring is asked, so a refused batch leaves no trace there.
   @impl true
+  def handle_call(msg, _from, %{replacing: %{kind: kind}} = state)
+      when elem(msg, 0) in [:apply_ops, :set_title, :replace_begin] do
+    {:reply, {:error, {:being_replaced, kind}}, state}
+  end
+
+  def handle_call({:replace_begin, kind, holder}, _from, state) do
+    {:reply, {:ok, self()}, %{state | replacing: %{kind: kind, ref: Process.monitor(holder)}}}
+  end
+
+  def handle_call({:replace_end, outcome}, _from, state) do
+    case end_replacing(state, outcome) do
+      {:goes_on, state} -> {:reply, :ok, schedule_idle(state)}
+      {:ends, state} -> {:stop, :normal, :ok, state}
+    end
+  end
+
   def handle_call({:apply_ops, ops, request_id, guarded?}, _from, state) do
     ring_key = {state.dataset, state.scope_ws, state.scope_proj, state.slug}
 
@@ -1071,6 +1145,16 @@ defmodule Barkpark.Plugins.Sheets.Session do
     {:noreply, persist(%{state | flush_timer: nil})}
   end
 
+  def handle_info(:idle_stop, %{replacing: %{}} = state), do: {:noreply, schedule_idle(state)}
+
+  # The process that held the sheet died in the middle of its write.
+  def handle_info({:DOWN, ref, :process, _, _}, %{replacing: %{ref: ref}} = state) do
+    case end_replacing(state, :look) do
+      {:goes_on, state} -> {:noreply, schedule_idle(state)}
+      {:ends, state} -> {:stop, :normal, state}
+    end
+  end
+
   def handle_info(:idle_stop, state) do
     {:stop, :normal, state}
   end
@@ -1078,6 +1162,14 @@ defmodule Barkpark.Plugins.Sheets.Session do
   def handle_info(_msg, state), do: {:noreply, state}
 
   @impl true
+  # Stopped while held: save only if the write never landed.
+  def terminate(reason, %{replacing: %{}} = state) do
+    case end_replacing(state, :look) do
+      {:goes_on, state} -> terminate(reason, state)
+      {:ends, _state} -> :ok
+    end
+  end
+
   def terminate(_reason, state) do
     case persist_result(state) do
       {:ok, _state} ->
@@ -1134,6 +1226,10 @@ defmodule Barkpark.Plugins.Sheets.Session do
   end
 
   defp persist_result(%{dirty?: false} = state), do: {:ok, state}
+
+  # Held: a save now would write over what is being restored or deleted.
+  defp persist_result(%{replacing: %{kind: kind}} = state),
+    do: {{:error, {:being_replaced, kind}}, arm_debounce(state)}
 
   defp persist_result(state) do
     case write_content(state, []) do
@@ -1239,6 +1335,28 @@ defmodule Barkpark.Plugins.Sheets.Session do
   end
 
   # ── timers + counters ────────────────────────────────────────────────────
+
+  # How a hold ends: `:replaced`, `:kept`, or `:look` at the stored row when
+  # nobody can say. `:ends` never saves.
+  defp end_replacing(%{replacing: nil} = state, _outcome), do: {:goes_on, state}
+
+  defp end_replacing(state, outcome) do
+    Process.demonitor(state.replacing.ref, [:flush])
+    state = %{state | replacing: nil}
+
+    if outcome == :kept or (outcome == :look and row_untouched?(state)) do
+      {:goes_on, if(state.dirty?, do: arm_debounce(state), else: state)}
+    else
+      {:ends, cancel_debounce(%{state | dirty?: false})}
+    end
+  end
+
+  defp row_untouched?(state) do
+    case load_doc(state.slug, state.dataset, state.scope_ws, state.scope_proj) do
+      {:ok, doc} -> {doc.doc_id, doc.rev} == {state.persisted_doc_id, state.persisted_rev}
+      {:error, :not_found} -> false
+    end
+  end
 
   defp arm_debounce(state) do
     state = cancel_debounce(state)
