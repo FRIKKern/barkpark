@@ -85,8 +85,8 @@ defmodule BarkparkWeb.Studio.OldPageTest do
 
   defp list(c, :desk), do: "#{c.root}/_desk/#{c.type}"
   defp list(c, :studio), do: "#{c.root}/#{c.type}"
-  defp path(c, :desk), do: "#{c.root}/_desk/#{c.type};#{c.id}"
-  defp path(c, :studio), do: "#{c.root}/#{c.type}/#{c.id}"
+  defp address(c, :desk), do: "#{c.root}/_desk/#{c.type};#{c.id}"
+  defp address(c, :studio), do: "#{c.root}/#{c.type}/#{c.id}"
 
   # A page another version rendered: its session has no number, or that one.
   defp rendered_by(c, page), do: %{c | conn: Plug.Conn.put_private(c.conn, :studio_page, page)}
@@ -102,7 +102,7 @@ defmodule BarkparkWeb.Studio.OldPageTest do
       update_in(state.socket.assigns, &(&1 |> Map.merge(flags) |> Map.put(:old_page, old)))
     end)
 
-    render_patch(view, path(c, surface))
+    render_patch(view, address(c, surface))
     assert has_element?(view, "#old-page-asking")
     assert has_element?(view, "#editor-form")
     view
@@ -124,7 +124,7 @@ defmodule BarkparkWeb.Studio.OldPageTest do
       before = whole(c)
       view = reconnected(c, @surface)
       answer(view)
-      assert_redirect(view, path(c, @surface))
+      assert_redirect(view, address(c, @surface))
       assert whole(c) == before
     end
 
@@ -152,7 +152,7 @@ defmodule BarkparkWeb.Studio.OldPageTest do
       assert LazyHTML.text(page) =~ "Copy what you have just written, then reload."
 
       assert page |> LazyHTML.query("a[data-old-page-reload]") |> LazyHTML.attribute("href") ==
-               [path(c, @surface)]
+               [address(c, @surface)]
 
       # Nothing else can be used.
       refute has_element?(view, "#editor-form")
@@ -230,7 +230,7 @@ defmodule BarkparkWeb.Studio.OldPageTest do
 
   test "a page's first connect is never loaded again by itself, only told", c do
     before = whole(c)
-    {:ok, view, _} = live(rendered_by(c, nil).conn, path(c, :desk))
+    {:ok, view, _} = live(rendered_by(c, nil).conn, address(c, :desk))
     render_hook(view, "old-page-asked", %{})
     assert has_element?(view, "#old-page", "Barkpark has been updated.")
     assert has_element?(view, "a[data-old-page-reload]")
@@ -251,7 +251,7 @@ defmodule BarkparkWeb.Studio.OldPageTest do
     assert OldPage.old?(%{key => version - 1})
     assert OldPage.old?(%{})
 
-    {:ok, view, html} = live(c.conn, path(c, :studio))
+    {:ok, view, html} = live(c.conn, address(c, :studio))
     render_async(view, 5_000)
     refute html =~ "old-page"
 
