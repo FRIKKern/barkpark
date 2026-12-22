@@ -418,8 +418,28 @@ defmodule Barkpark.Content.Forms do
               not is_map_key(blank, "_ref"),
        do: Map.merge(blank, picked)
 
-  defp restore_positional_row(field, row, raw, stored),
-    do: restore_untouched(array_row_field(field, row), raw, stored)
+  defp restore_positional_row(field, row, raw, stored) do
+    of = array_row_field(field, row)
+    if untouched_row?(of, raw, stored), do: stored, else: restore_untouched(of, raw, stored)
+  end
+
+  # A row whose kind has no input of its own is drawn in a one-line text box
+  # (`ArrayField`): a list or an object as its JSON, a rich text stored as HTML
+  # as that HTML, which such a box holds without its line breaks. Posted as it
+  # was drawn, no one touched it. Read as the row's words, a rich text became
+  # its own JSON, once more at every save of any field. The save and the page's
+  # form (`seen_blocks/4`) both ask here.
+  defp untouched_row?(_field, posted, row)
+       when is_binary(posted) and (is_list(row) or is_map(row)),
+       do: posted == Jason.encode!(row)
+
+  defp untouched_row?(%{"type" => "richText"}, posted, html)
+       when is_binary(posted) and is_binary(html),
+       do: one_line(posted) == one_line(html)
+
+  defp untouched_row?(_field, _posted, _row), do: false
+
+  defp one_line(text), do: String.replace(text, ["\r", "\n"], "")
 
   # The rows as posted, beside the coerced ones, so a row is restored from what
   # the form sent (a richText subfield's HTML, see `posted_rich_text/3`). When
@@ -1207,8 +1227,12 @@ defmodule Barkpark.Content.Forms do
     [coerced, posted_rows(raw, coerced), stored_rows(field, coerced, seen)]
     |> Enum.zip()
     |> Enum.map(fn
-      {row, posted, {:ok, was}} -> seen_inside(array_row_field(field, row), row, posted, was)
-      {row, _posted, :error} -> row
+      {row, posted, {:ok, was}} ->
+        of = array_row_field(field, row)
+        if untouched_row?(of, posted, was), do: was, else: seen_inside(of, row, posted, was)
+
+      {row, _posted, :error} ->
+        row
     end)
   end
 
