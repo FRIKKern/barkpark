@@ -26,7 +26,7 @@ defmodule BarkparkWeb.ChatApprovalDeliveryTest do
   defmodule ScriptedAdapter do
     @moduledoc false
 
-    def capabilities, do: %{modes: ["default"], models: ["gpt-5.6"], efforts: ["high"]}
+    def capabilities, do: %{modes: ["default"], models: [], efforts: ["high"]}
     def cwd, do: "/tmp/codex-managed"
 
     def answer_approval(_ref, request_id, _decision) do

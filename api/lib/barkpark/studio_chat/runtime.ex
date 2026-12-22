@@ -321,16 +321,21 @@ defmodule Barkpark.StudioChat.Runtime do
   lease's `command_key`, so the caller can find and end that lease if it cannot
   stand behind the send (`ChatHosts.withdraw_turn/2`). Without it the key is
   minted here. `opts[:api_token_id]` is recorded on that lease: the token whose
-  request started the turn. A managed runtime takes no lease and ignores both.
+  request started the turn. `opts[:model]` is the conversation's model now: a host
+  starts its program for every turn, so it need not be the one the handle was
+  opened with. A managed runtime takes no lease and ignores all three.
   """
   def send_turn(provider, runtime_ref, content, opts \\ [])
 
-  def send_turn(_provider, %RemoteRef{} = runtime_ref, content, opts),
-    do:
-      dispatch_remote(runtime_ref, :send_turn, %{content: content},
-        idempotency_key: opts[:idempotency_key],
-        api_token_id: opts[:api_token_id]
-      )
+  def send_turn(_provider, %RemoteRef{} = runtime_ref, content, opts) do
+    dispatch_remote(
+      %{runtime_ref | model: opts[:model] || runtime_ref.model},
+      :send_turn,
+      %{content: content},
+      idempotency_key: opts[:idempotency_key],
+      api_token_id: opts[:api_token_id]
+    )
+  end
 
   def send_turn(provider, runtime_ref, content, _opts),
     do: adapter(provider).send_turn(runtime_ref, content)

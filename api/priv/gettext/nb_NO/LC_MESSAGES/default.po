@@ -8224,8 +8224,7 @@ msgstr "Administrert"
 msgid "Message Claude to resume this chat…"
 msgstr "Skriv til Claude for å fortsette denne chatten …"
 
-#: lib/barkpark_web/live/studio/chat_live.ex:3930
-#: lib/barkpark_web/live/studio/chat_live.ex:3933
+#: lib/barkpark_web/live/studio/chat_model.ex
 #, elixir-autogen, elixir-format
 msgid "Model"
 msgstr "Modell"
@@ -8419,7 +8418,7 @@ msgstr "`claude`-programmet er ikke installert på denne verten. Installer Claud
 msgid "The agent is asking you"
 msgstr "Agenten spør deg"
 
-#: lib/barkpark_web/live/studio/chat_live.ex:3944
+#: lib/barkpark_web/live/studio/chat_model.ex
 #, elixir-autogen, elixir-format
 msgid "The answering model, as reported by the CLI"
 msgstr "Modellen som svarer, slik CLI-en oppgir den"
@@ -17119,3 +17118,18 @@ msgstr "Ingen utkast å publisere."
 
 msgid "Approve and publish"
 msgstr "Godkjenn og publiser"
+
+#: lib/barkpark_web/live/studio/chat_model.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a model"
+msgstr "Velg en modell"
+
+#: lib/barkpark_web/live/studio/chat_model.ex
+#, elixir-autogen, elixir-format
+msgid "Default: %{model}"
+msgstr "Standard: %{model}"
+
+#: lib/barkpark_web/live/studio/chat_model.ex
+#, elixir-autogen, elixir-format
+msgid "The host does not report which model answers"
+msgstr "Verten oppgir ikke hvilken modell som svarer"

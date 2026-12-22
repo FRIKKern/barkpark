@@ -55,7 +55,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
     def answer_approval(_runtime, _approval_id, _decision), do: :ok
     def close(_runtime), do: :ok
     def readiness(_opts), do: %{binary: true, authed?: true}
-    def capabilities, do: %{modes: ["read-only"], models: ["gpt-5.6"], efforts: ["high"]}
+    def capabilities, do: %{modes: ["read-only"], models: [], efforts: ["high"]}
     def normalize_mode(value), do: if(value == "read-only", do: value, else: "read-only")
     def normalize_model(value), do: if(value == "gpt-5.6", do: value)
     def normalize_effort(value), do: if(value == "high", do: value)
@@ -6607,15 +6607,15 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
       assert StudioChat.get_session(sid).model_choice == "opus"
     end
 
-    test "an unknown model value fail-closes to the CLI default", %{view: view} do
+    test "an unknown model value fail-closes to the server's default", %{view: view} do
       render_submit(element(view, "form[phx-submit=send]"), %{"message" => "hello"})
       sid = store_id(view)
 
       html =
         render_change(element(view, ~s(form[phx-change=set-model])), %{"model" => "evil-model"})
 
-      assert html =~ "Model → the CLI default."
-      assert StudioChat.get_session(sid).model_choice == nil
+      assert html =~ "Model → Sonnet, this server"
+      assert StudioChat.get_session(sid).model_choice == "sonnet"
     end
 
     test "a stored choice reloads with the session", %{view: view} do
@@ -7571,7 +7571,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
       assert lv_assigns(view)[:model_choice] == "opus"
     end
 
-    test "an explicit /model default resets to the CLI default", %{conn: conn} do
+    test "an explicit /model default resets to the server's default", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/studio/chat")
       render_submit(element(view, "form[phx-submit=send]"), %{"message" => "/model fable"})
       assert lv_assigns(view)[:model_choice] == "fable"
@@ -7579,7 +7579,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
       html =
         render_submit(element(view, "form[phx-submit=send]"), %{"message" => "/model default"})
 
-      assert html =~ "Model → the CLI default"
+      assert html =~ "Model → Sonnet, this server"
       assert lv_assigns(view)[:model_choice] == "default"
     end
 
@@ -7634,14 +7634,20 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
       assert StudioChat.get_session(a).draft == nil
     end
 
-    test "a new chat inherits the last non-default model choice (sticky model)",
+    test "a new chat keeps the model picked in this tab, never another chat's",
          %{conn: conn} do
       prev = seed_session("picked opus")
       {:ok, _} = StudioChat.set_model_choice(prev, "opus")
 
       {:ok, view, _html} = live(conn, "/studio/chat")
+      assert lv_assigns(view)[:model_choice] == "default"
 
+      render_change(element(view, ~s(form[phx-change=set-model])), %{"model" => "haiku"})
+      render_patch(view, "/studio/chat/#{prev}")
       assert lv_assigns(view)[:model_choice] == "opus"
+
+      render_patch(view, "/studio/chat")
+      assert lv_assigns(view)[:model_choice] == "haiku"
     end
   end
 

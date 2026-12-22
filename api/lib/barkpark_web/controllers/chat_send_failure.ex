@@ -9,7 +9,14 @@ defmodule BarkparkWeb.ChatSendFailure do
   `studio_text/1` is the Studio chat's wording for the same failures.
   """
 
-  @type class :: :capacity | :unavailable | :unsupported | :host_cannot_receive_attachments
+  alias Barkpark.StudioChat.ModelChoice
+
+  @type class ::
+          :capacity
+          | :unavailable
+          | :unsupported
+          | :model_required
+          | :host_cannot_receive_attachments
 
   @spec classify(term()) :: class()
   # Capacity: admission refused the spawn — the runtime pool is full or two
@@ -46,6 +53,10 @@ defmodule BarkparkWeb.ChatSendFailure do
   # binary is updated.
   def classify({:host_cannot_use_bot_folder, _}), do: :unsupported
 
+  # Nothing chosen and no server default (StudioChat.ModelChoice): nothing was
+  # started. Permanent until somebody chooses a model.
+  def classify(:no_chat_model), do: :model_required
+
   # The turn names attachments and the session's registered host does not list
   # their type (Paper chat-host-attachments-plan). Permanent for this host until
   # its binary is updated; its own code so a client can say why, and offer to
@@ -71,6 +82,15 @@ defmodule BarkparkWeb.ChatSendFailure do
   def public_error(:unsupported),
     do:
       {422, "chat_unsupported", "chat is not supported for this session's provider or operation"}
+
+  # The public code is `chat_unsupported`: the same "cannot succeed as asked, do
+  # not retry" clients already handle. The message says what to do.
+  def public_error(:model_required),
+    do:
+      {422, "chat_unsupported",
+       "Choose a model for this chat, then send again: PATCH /v1/chat/sessions/:id with " <>
+         "model_choice (#{ModelChoice.offered_phrase("claude")}). This server has no default " <>
+         "model; an administrator can set one with BARKPARK_CHAT_DEFAULT_MODEL."}
 
   def public_error(:host_cannot_receive_attachments),
     do:

@@ -25,6 +25,8 @@ defmodule Barkpark.StudioChat.Recorder do
   alias Barkpark.Content.Broadcast
   alias Barkpark.Plugins.Enablement
   alias Barkpark.{ChatHosts.EventText, CycleFleet, StudioChat, StudioChat.Recorder.DisplacedAsks}
+  alias Barkpark.StudioChat.ModelChoice
+  alias Barkpark.StudioChat.Recorder.AnsweringModel
   alias Barkpark.StudioChat.Runtime
   alias Barkpark.StudioChat.Runtime.Event
   alias Barkpark.StudioChat.{Recorder.TurnOwner, RuntimeAdmission, RuntimeTelemetry, RuntimeUsage}
@@ -252,7 +254,15 @@ defmodule Barkpark.StudioChat.Recorder do
   # ── GenServer ──────────────────────────────────────────────────────────────
 
   @impl true
-  def init(%{session_id: id} = opts) do
+  # No runtime starts without a model where the provider offers one (ModelChoice).
+  def init(opts) do
+    case ModelChoice.for_spawn(Map.get(opts, :provider, "claude"), Map.get(opts, :model)) do
+      {:ok, model} -> record(Map.put(opts, :model, model))
+      {:error, reason} -> {:stop, {:shutdown, reason}}
+    end
+  end
+
+  defp record(%{session_id: id} = opts) do
     provider = Map.get(opts, :provider, "claude")
     runtime_attempt = CycleFleet.get_runtime_attempt_by_session(id)
     runtime_ingress_token = make_ref()
@@ -677,7 +687,7 @@ defmodule Barkpark.StudioChat.Recorder do
     blocks = get_in(ev, ["message", "content"])
     # A thinking bout that preceded these blocks flushes FIRST (charter D41), so
     # replay reconstructs the ✻ pulse row in the same order it streamed live.
-    state = flush_thinking(state)
+    state = state |> flush_thinking() |> AnsweringModel.note_frame(ev)
     state = persist_assistant_blocks(state, blocks, ev)
     # The message boundary IS the live document's boundary (the web resets its
     # bubble here too), and this frame carries the durable text the D61 self-check
@@ -691,7 +701,7 @@ defmodule Barkpark.StudioChat.Recorder do
     # Edge case: a turn that thought then produced NO assistant blocks (straight
     # to result) still flushes its pulse row so the thought is never lost.
     state = flush_thinking(state)
-    record_result(state.session_id, ev)
+    record_result(state, ev)
     # The TURN SETTLED — stamp every unsettled tool row of this session so a
     # reopened transcript (Studio replay AND the Go TUI, which reads the same
     # row metadata off message_json) draws the outcome glyph instead of a
@@ -760,7 +770,7 @@ defmodule Barkpark.StudioChat.Recorder do
 
     # The live document's turn boundary too (D59: turn identity is
     # SERVER-authored, minted at the existing per-turn reset).
-    state = stable_start(state)
+    state = state |> stable_start() |> AnsweringModel.turn_started()
 
     broadcast(state, msg)
 
@@ -1351,8 +1361,10 @@ defmodule Barkpark.StudioChat.Recorder do
     })
   end
 
-  defp record_result(session_id, ev) do
+  defp record_result(%{session_id: session_id} = state, ev) do
     ev = EventText.replace_nul(ev)
+    {model, context_window} = AnsweringModel.from_result(state, ev)
+    ModelChoice.observe(session_id, model, state[:asked_model])
 
     StudioChat.record_result_metrics(session_id, %{
       input_tokens: get_in(ev, ["usage", "input_tokens"]),
@@ -1360,8 +1372,8 @@ defmodule Barkpark.StudioChat.Recorder do
       cache_read_input_tokens: get_in(ev, ["usage", "cache_read_input_tokens"]),
       cache_creation_input_tokens: get_in(ev, ["usage", "cache_creation_input_tokens"]),
       total_cost_usd: ev["total_cost_usd"],
-      model: result_model(ev),
-      context_window: result_context_window(ev)
+      model: model,
+      context_window: context_window
     })
 
     StudioChat.update_status(session_id, "active")
@@ -1369,6 +1381,7 @@ defmodule Barkpark.StudioChat.Recorder do
 
   defp capture_runtime_event(state, %Event{} = event, trusted_managed_ingress?, lease_id) do
     RuntimeTelemetry.observe(state.session_id, event)
+    state = AnsweringModel.note_event(state, event)
     trusted_source? = trusted_managed_ingress? and trusted_runtime_source?(state, event)
 
     state =
@@ -2515,22 +2528,5 @@ defmodule Barkpark.StudioChat.Recorder do
       ((is_binary(input["old_string"]) and is_binary(input["new_string"])) or
          is_binary(input["content"]) or
          (is_list(input["edits"]) and input["edits"] != []))
-  end
-
-  defp result_model(ev) do
-    case ev["modelUsage"] do
-      usage when is_map(usage) and map_size(usage) > 0 -> usage |> Map.keys() |> List.first()
-      _ -> nil
-    end
-  end
-
-  defp result_context_window(ev) do
-    case ev["modelUsage"] do
-      usage when is_map(usage) and map_size(usage) > 0 ->
-        usage |> Map.values() |> List.first() |> Kernel.||(%{}) |> Map.get("contextWindow")
-
-      _ ->
-        nil
-    end
   end
 end

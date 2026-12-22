@@ -326,6 +326,9 @@ services:
       # name refuses the boot.
       - BARKPARK_CAPABILITIES_OFF
       - BARKPARK_CLAUDE_CHAT
+      # The model a Studio chat runs on when nobody chose one: haiku, sonnet, opus
+      # or fable. Unset keeps Sonnet; none means no default.
+      - BARKPARK_CHAT_DEFAULT_MODEL
       - BARKPARK_TMUX_CONSOLE
       # Write admission for a dedicated managed instance (Barkdown C083).
       # Passthrough-only: unset keeps admission OFF; INSTANCE and JOURNAL must

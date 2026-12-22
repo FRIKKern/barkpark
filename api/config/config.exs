@@ -58,7 +58,13 @@ config :barkpark, BarkparkWeb.Endpoint,
 # keeps core free of any compile-time or runtime dependency on the web layer —
 # a headless consumer just leaves this unset (or overrides :endpoint_url /
 # :endpoint_port) and `Barkpark.StudioChat.Endpoints` still answers.
-config :barkpark, :studio_chat, endpoint: BarkparkWeb.Endpoint
+#
+# `default_model` is the model a chat runs on when nobody chose one, for chats on
+# this server and on a registered host. One of the models Studio's menu offers:
+# haiku, sonnet, opus or fable. Any other value means no default, and a chat then
+# asks the person to choose. Set it per host with BARKPARK_CHAT_DEFAULT_MODEL
+# (runtime.exs); Studio's model menu shows it as "Default: Sonnet".
+config :barkpark, :studio_chat, endpoint: BarkparkWeb.Endpoint, default_model: "sonnet"
 
 # Configure Elixir's Logger
 # Tenant scope keys (workspace_id/workspace_slug/project_id/dataset) are stamped

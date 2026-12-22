@@ -8221,8 +8221,7 @@ msgstr ""
 msgid "Message Claude to resume this chat…"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/chat_live.ex:3930
-#: lib/barkpark_web/live/studio/chat_live.ex:3933
+#: lib/barkpark_web/live/studio/chat_model.ex
 #, elixir-autogen, elixir-format
 msgid "Model"
 msgstr ""
@@ -8416,7 +8415,7 @@ msgstr ""
 msgid "The agent is asking you"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/chat_live.ex:3944
+#: lib/barkpark_web/live/studio/chat_model.ex
 #, elixir-autogen, elixir-format
 msgid "The answering model, as reported by the CLI"
 msgstr ""
@@ -17083,4 +17082,19 @@ msgstr ""
 #: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:632
 #, elixir-autogen, elixir-format
 msgid "Remove made no changes. Check the current code and try again."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/chat_model.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a model"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/chat_model.ex
+#, elixir-autogen, elixir-format
+msgid "Default: %{model}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/chat_model.ex
+#, elixir-autogen, elixir-format
+msgid "The host does not report which model answers"
 msgstr ""

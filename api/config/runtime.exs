@@ -218,6 +218,16 @@ if System.get_env("BARKPARK_CLAUDE_CHAT") in ["0", "false", "no", "off"] do
   config :barkpark, :claude_chat, enabled: false
 end
 
+# The model a chat runs on when nobody chose one: haiku, sonnet, opus or fable.
+# Unset or empty keeps the shipped default (config.exs); `none` means no default.
+case System.get_env("BARKPARK_CHAT_DEFAULT_MODEL") do
+  model when is_binary(model) and model != "" ->
+    config :barkpark, :studio_chat, default_model: String.trim(model)
+
+  _ ->
+    :ok
+end
+
 # Capability switches for the non-plugin subsystems (task-2f59ba23bcad333e,
 # `Barkpark.Capability`): studio_chat, cycle_fleet, epic_fleet. All ON unless
 # listed here, e.g. BARKPARK_CAPABILITIES_OFF=studio_chat,cycle_fleet. An OFF
