@@ -1128,6 +1128,10 @@
     {
       "context": "Drift guard (weekly)",
       "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: codebase-intel.yml job `drift-guard` checks the research ledgers and README grade on the weekly schedule or via workflow_dispatch. The workflow has no pull_request trigger, so requiring this check would leave PRs waiting for a result that never arrives (D18)."
+    },
+    {
+      "context": "selftest",
+      "reason": "S4 PATHS-FILTERED: gh-retry-selftest.yml has `paths:` filters on both `on: pull_request:` and `on: push:`, so on a PR that touches none of those files this name is ABSENT, and a required absent context reports 'expected' forever (D18). Job `selftest`: the harness for scripts/gh-retry.sh and scripts/release-prebuilt.sh, both run against a stub `gh`. ADDED BY HAND 2026-12-22 (task-7311a40352fb9236): #37410 changed the workflow, so its head rendered the name with no row here."
     }
   ]
 }
