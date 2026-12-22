@@ -1002,6 +1002,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
               data-bp-form-gen={@editor_form_gen}
               data-bp-row-mounts={BarkparkWeb.Studio.StudioLive.Handlers.RowMounts.attr(@parent_assigns)}
               data-bp-rt-ids={BarkparkWeb.Studio.StudioLive.Handlers.RowMounts.ids_attr(@parent_assigns)}
+              data-bp-words={BarkparkWeb.Studio.StudioLive.RejoinWords.attr(@editor_schema)}
               data-desk-undo-keys={desk?(@parent_assigns) && BarkparkWeb.Studio.Desk.DocUndo.names(@editor_schema)}
               data-studio-held={not desk?(@parent_assigns) && BarkparkWeb.Studio.Desk.LeaveGuard.message(@parent_assigns)}
               phx-value-_bp_doc={BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, @editor_doc.type, @editor_doc.doc_id)}
