@@ -29,25 +29,27 @@ defmodule BarkparkWeb.Studio.FieldPasteReferenceFormTest do
     on_exit(fn -> Application.put_env(:barkpark, :canonical_shape_writes, before) end)
   end
 
-  defp pasted(stored) do
+  defp clip(field, value) do
+    Jason.encode!(%{
+      "type" => "sanityClipboardItem",
+      "barkpark" => %{
+        "kind" => "field",
+        "field" => %{"sig" => FieldClip.sig(field), "value" => value}
+      }
+    })
+  end
+
+  defp pasted(stored, field \\ @field) do
     value = %{
       "ref" => %{"_ref" => "b", "_weak" => true, "_key" => "evil"},
       "words" => "new",
       "inner" => %{"ref" => %{"_ref" => "b"}}
     }
 
-    clip = %{
-      "type" => "sanityClipboardItem",
-      "barkpark" => %{
-        "kind" => "field",
-        "field" => %{"sig" => FieldClip.sig(@field), "value" => value}
-      }
-    }
-
     {:save, %{"doc" => doc, :bases => %{"box" => :whole}}} =
-      FieldPaste.plan(@field, stored, Jason.encode!(clip), fn "x", "b" -> true end)
+      FieldPaste.plan(field, stored, clip(field, value), fn "x", "b" -> true end)
 
-    Forms.coerce_params(doc, %{name: "t", fields: [@field]})["box"]
+    Forms.coerce_params(doc, %{name: "t", fields: [field]})["box"]
   end
 
   test "an object stays an object, an id an id, and a new one is the id" do
@@ -65,6 +67,35 @@ defmodule BarkparkWeb.Studio.FieldPasteReferenceFormTest do
 
       assert pasted(stored) == %{"ref" => want, "words" => "new", "inner" => %{"ref" => want}},
              "setting #{on?}: #{inspect(stored)}"
+    end
+  end
+
+  # A strong one there would keep the document from being deleted.
+  test "on a field declared weak, the object is weak" do
+    weak = Map.put(@ref, "weak", true)
+
+    field = %{
+      @field
+      | "fields" => [weak, %{"name" => "words", "type" => "string"}, List.last(@field["fields"])]
+    }
+
+    was = %{"ref" => %{"_ref" => "a", "_type" => "reference"}}
+
+    for on? <- [false, true] do
+      Application.put_env(:barkpark, :canonical_shape_writes, on?)
+      assert pasted(was, field)["ref"] == Map.put(@object, "_weak", true)
+    end
+  end
+
+  # The save reads it against the stored one, which keeps its own keys.
+  test "a reference of the document is the id, as a choice of it is" do
+    stored = %{"_ref" => "a", "_type" => "reference", "_weak" => true, "note" => "n"}
+
+    for field <- [@ref, Map.put(@ref, "weak", true)] do
+      assert {:save, %{"doc" => %{"ref" => "b"}}} =
+               FieldPaste.plan(field, stored, clip(field, %{"_ref" => "b"}), fn "x", "b" ->
+                 true
+               end)
     end
   end
 end

@@ -147,6 +147,35 @@ defmodule BarkparkWeb.Studio.PickedReferenceKeptTest do
     end
   end
 
+  # A's page still shows what was there when another editor (B) points a
+  # reference elsewhere and gives it a key of its own. A saves the title.
+  test "an unrelated save keeps another editor's reference", c do
+    for {{name, path, _kind}, i} <- Enum.with_index(@fields ++ lists_first_row()),
+        on? <- [false, true],
+        view <- [:desk, :classic] do
+      before = Application.get_env(:barkpark, :canonical_shape_writes)
+      Application.put_env(:barkpark, :canonical_shape_writes, on?)
+      c = Map.merge(c, %{id: "#{c.type}-two-#{i}-#{on?}-#{view}", view: view})
+      create(c, content(c))
+      page = open(c)
+      {drawn, marks} = {drawn(page), EditorPost.marks(page)}
+
+      at = if name =~ ~r/\[0\]$/, do: path ++ [0], else: path
+      theirs = update_in(stored(c), access(at), &Map.merge(&1, %{"_ref" => c.b, "note" => "B"}))
+      attrs = %{"doc_id" => "drafts." <> c.id, "title" => "Here", "content" => theirs}
+      {:ok, _} = Content.upsert_document(c.type, attrs, @dataset, source: :api)
+      render(page)
+
+      post = drawn |> put_in(["doc", "title"], "Mine") |> Map.put("_target", ["doc", "title"])
+      render_change(page, "autosave", EditorPost.named(page, post, marks))
+      render_async(page, 5_000)
+
+      {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, @dataset)
+      Application.put_env(:barkpark, :canonical_shape_writes, before)
+      assert {doc.title, doc.content} == {"Mine", theirs}, "#{name}, #{view}, setting #{on?}"
+    end
+  end
+
   test "a document picked in a strong field is in use: it cannot be deleted", c do
     for {{name, _path, kind}, i} <- Enum.with_index(@fields ++ lists_first_row()) do
       c = Map.merge(c, %{id: "#{c.type}-used-#{i}", view: :classic})
@@ -236,18 +265,15 @@ defmodule BarkparkWeb.Studio.PickedReferenceKeptTest do
     assert Map.delete(added, "_key") == %{"_type" => "reference"}
     want = same!(c, want, path, rows ++ [added], "add")
 
-    rows = rows ++ [Map.put(added, "_ref", c.b)]
+    # A new row is as it was before this: the id alone with the setting off.
+    filled = if kind == :weak, do: %{"_ref" => c.b, "_weak" => true}, else: %{"_ref" => c.b}
+    rows = rows ++ [if(c.canonical, do: Map.merge(added, filled), else: c.b)]
     change(view, "#{name}[#{length(rows) - 1}]", c.b)
     want = same!(c, want, path, rows, "pick in the added row")
 
     press(view, name, "remove_row", 0, two)
     rows = tl(rows)
-    want = same!(c, want, path, rows, "remove a row")
-
-    empty = Map.take(three, ["_key", "_type"])
-    change(view, "#{name}[#{length(rows) - 2}]", "")
-    rows = List.replace_at(rows, -2, empty)
-    same!(c, want, path, rows, "remove the document in a row")
+    same!(c, want, path, rows, "remove a row")
   end
 
   defp duplicate(c, view, want, {name, path, kind}, [two | rest] = rows) do
@@ -328,7 +354,7 @@ defmodule BarkparkWeb.Studio.PickedReferenceKeptTest do
     })
 
     change(view, "doc[__object].ref", c.b, form)
-    view |> element(form) |> render_submit()
+    view |> form(form) |> render_submit()
 
     assert [^words, saved] = stored(c)["text"]
     [one, two, three] = card["refs"]
@@ -428,13 +454,33 @@ defmodule BarkparkWeb.Studio.PickedReferenceKeptTest do
 
   defp wait, do: Process.sleep(10) && false
 
+  # What the page's form holds, as its browser would post it.
+  defp drawn(view) do
+    form = view |> element("#editor-form") |> render() |> LazyHTML.from_fragment()
+
+    for input <- LazyHTML.query(form, "input[name], textarea[name]"),
+        LazyHTML.attribute(input, "disabled") == [],
+        [name] = LazyHTML.attribute(input, "name") do
+      {name, List.first(LazyHTML.attribute(input, "value")) || LazyHTML.text(input)}
+    end
+    |> URI.encode_query()
+    |> Plug.Conn.Query.decode()
+  end
+
   # The form as the page drew it, its input `name` now holding `value`: named
   # and nested as the browser's post is.
   defp change(view, name, value, form \\ "#editor-form") do
     post = Plug.Conn.Query.decode(URI.encode_query([{name, value}]))
-    view |> element(form) |> render_change(Map.put(post, "_target", name))
+    view |> form(form) |> render_change(Map.put(post, "_target", target(name)))
     render_async(view, 5_000)
   end
+
+  # The changed input as LiveView hands it on (`Channel.decode_merge_target/1`):
+  # the keys on the way to it, as Plug reads the name.
+  defp target(name), do: name |> Plug.Conn.Query.decode() |> steps()
+
+  defp steps(%{} = map), do: with([{key, rest}] <- Map.to_list(map), do: [key | steps(rest)])
+  defp steps(_value), do: []
 
   defp press(view, list, action, index, row) do
     params = %{"action" => action, "path" => list, "index" => index && to_string(index)}

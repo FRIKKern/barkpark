@@ -24,6 +24,25 @@ defmodule Barkpark.Content.Forms.PickedReferenceTest do
              Map.put(@strong, "_weak", true)
   end
 
+  # A strong one there would keep the document from being deleted.
+  test "a weak field: a reference that was strong, or is new, is weak" do
+    weak = %{"type" => "reference", "weak" => true}
+
+    for stored <- [Map.delete(@stored, "_weak"), %{@stored | "_weak" => false}],
+        do: assert(PickedReference.put(weak, stored, "b")["_weak"] == true)
+
+    assert PickedReference.new(weak, "b") ==
+             %{"_type" => "reference", "_ref" => "b", "_weak" => true}
+
+    assert PickedReference.new(%{weak | "weak" => false}, "b") ==
+             %{"_type" => "reference", "_ref" => "b"}
+
+    # What the save makes of an id with `:canonical_shape_writes` on.
+    list = %{"name" => "l", "type" => "arrayOf", "of" => weak}
+    params = Barkpark.Content.Forms.object_from_form(%{"fields" => [list]}, %{"l" => ["b"]}, nil)
+    assert params == %{"l" => [%{"_type" => "reference", "_ref" => "b", "_weak" => true}]}
+  end
+
   test "the same document again changes nothing" do
     for field <- [%{"type" => "reference"}, %{"type" => "reference", "weak" => true}],
         do: assert(PickedReference.put(field, @stored, "a") == @stored)

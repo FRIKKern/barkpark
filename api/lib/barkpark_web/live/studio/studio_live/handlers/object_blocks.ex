@@ -52,6 +52,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
 
   alias Barkpark.Content.{Forms, LinkHref, PortableText, Schema}
   alias BarkparkWeb.Components.Fields.ArrayField
+  alias BarkparkWeb.Components.FieldInputs
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Plugins.Adapter
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
@@ -690,7 +691,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
     |> Enum.reduce(dialog.value, fn {k, v}, acc ->
       case Path.parse_path(k) do
         [@root | [_ | _] = path] ->
-          if keep?(k, v, path, dialog), do: Path.put_value_at(acc, path, v), else: acc
+          if keep?(k, v, path, dialog) and not same_reference?(v, path, dialog),
+            do: Path.put_value_at(acc, path, v),
+            else: acc
 
         _ ->
           acc
@@ -704,6 +707,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
     MapSet.member?(dialog.touched, key) or not is_nil(get_path(dialog.stored, path)) or
       (v not in ["", "false"] and not untouched_default?(v, path, dialog))
   end
+
+  # A reference posts its id alone. One that is as the dialog holds it stays the
+  # object it is there: chosen in an earlier change, it is not the stored one yet.
+  defp same_reference?(id, path, dialog) when is_binary(id) and id != "" do
+    match?(
+      %{"type" => "reference"},
+      Path.field_at(dialog.member_raw["fields"] || [], path, dialog.value)
+    ) and FieldInputs.reference_id(get_path(dialog.value, path)) == id
+  end
+
+  defp same_reference?(_value, _path, _dialog), do: false
 
   # A select or radio that shows its declared default posts it untouched.
   defp untouched_default?(v, path, dialog) do

@@ -1,8 +1,9 @@
 defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
   @moduledoc """
-  task-084d5e8471b6e403: a posted id is the reference the form holds
-  for that row, or stays an id. Which row it is, `Forms.stored_rows/3` says
-  (`FormsRowMatchTest`); here is what a post makes of it. Pure: no page, no store.
+  task-084d5e8471b6e403: a reference the person points at another document is
+  the stored one, pointed there. Every other id is left as it was posted. Which
+  row it is, `Forms.stored_rows/3` says (`FormsRowMatchTest`); here is what a
+  post makes of it. Pure: no page, no store.
   """
   use ExUnit.Case, async: true
 
@@ -50,7 +51,9 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
 
   # A post as the browser sends it: names and values, read by Plug.
   defp post(inputs), do: inputs |> URI.encode_query() |> Plug.Conn.Query.decode()
-  defp whole(inputs, form), do: PostedReferences.whole(post(inputs), form, fields())
+
+  defp whole(inputs, form, drawn \\ []),
+    do: PostedReferences.whole(post(inputs), form, fields(), drawn)
 
   defp form(["refs"], rows), do: %{"refs" => rows}
   defp form(["box", "refs"], rows), do: %{"box" => %{"refs" => rows}}
@@ -68,9 +71,9 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
   defp read(result, "doc[box].refs"), do: result["doc[box].refs"]
 
   # Left as the page posted it, without the rows' keys.
-  defp left?(inputs, form) do
+  defp left?(inputs, form, drawn \\ []) do
     without = Enum.reject(inputs, fn {name, _} -> String.ends_with?(name, "._key") end)
-    whole(inputs, form) == PostedReferences.whole(post(without), %{}, fields())
+    whole(inputs, form, drawn) == PostedReferences.whole(post(without), %{}, fields())
   end
 
   test "a reference of its own: the same, another, another on a weak field, removed" do
@@ -78,7 +81,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
 
     assert whole([{"doc[ref]", "a"}, {"doc[weak]", "b"}, {"doc[box].ref", "b"}], form) ==
              %{
-               "doc" => %{"ref" => form["ref"], "weak" => %{form["weak"] | "_ref" => "b"}},
+               "doc" => %{"ref" => "a", "weak" => %{form["weak"] | "_ref" => "b"}},
                "doc[box].ref" => picked(form["box"]["ref"], "b")
              }
 
@@ -115,14 +118,71 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
         assert left?(posted, form(c.path, [two]))
       end
 
-      test "a row whose document is taken away keeps its key, and is filled again", c do
-        empty = %{"_key" => "k1", "_type" => "reference"}
+      test "nothing pointed elsewhere: left as posted, for the save to read", c do
+        [one, two] = [ref("a", "k1"), ref("a", "k2")]
+        new = %{"_key" => "k2", "_type" => "reference"}
 
-        assert rows(c.name, [{"k1", ""}]) |> whole(form(c.path, [ref("a", "k1")])) |> read(c.name) ==
-                 [empty]
+        for {posted, stored} <- [
+              {[{"k1", "a"}, {"k2", "a"}], [one, two]},
+              {[{"k1", ""}, {"k2", "a"}], [one, two]},
+              {[{"k1", "a"}, {"k2", "b"}], [one, new]},
+              {[{"k1", "a"}, {nil, "b"}], [one, nil]},
+              {[{nil, "b"}, {"k2", "a"}], ["a", two]},
+              {[{nil, "b"}, {nil, "c"}], ["a", "c"]},
+              {[{nil, "b"}], [nil]}
+            ] do
+          assert left?(rows(c.name, posted), form(c.path, stored)), inspect({posted, stored})
+        end
+      end
 
-        assert rows(c.name, [{"k1", "b"}]) |> whole(form(c.path, [empty])) |> read(c.name) ==
-                 [Map.put(empty, "_ref", "b")]
+      # The other rows of a list are the stored ones, each other change as posted.
+      test "beside a choice: a row emptied, a new one filled, an id changed", c do
+        [one, two] = [ref("a", "k1"), ref("a", "k2")]
+        new = %{"_key" => "k3", "_type" => "reference", "note" => "kept"}
+        posted = rows(c.name, [{"k1", "b"}, {"k2", ""}, {"k3", "c"}, {nil, "d"}])
+        stored = [one, two, new, "a"]
+
+        assert posted |> whole(form(c.path, stored)) |> read(c.name) ==
+                 [picked(one, "b"), "", "c", "d"]
+
+        posted = rows(c.name, [{"k1", "b"}, {"k2", "a"}, {"k3", ""}, {nil, "a"}])
+
+        assert posted |> whole(form(c.path, stored)) |> read(c.name) ==
+                 [picked(one, "b"), two, new, "a"]
+      end
+
+      # Another editor (B) saved while this page still shows what was there.
+      test "an id from before another editor's save is no choice", c do
+        [one, two, new] = [ref("a", "k1"), ref("a", "k2"), ref("c", "k3")]
+        theirs = Map.merge(one, %{"_ref" => "x", "note" => "theirs"})
+        drawn = [form(c.path, [one, two])]
+        same = rows(c.name, [{"k1", "a"}, {"k2", "a"}])
+
+        for stored <- [[theirs, two], [new, theirs, two], [two, theirs]] do
+          stored = form(c.path, stored)
+          assert left?(same, stored, drawn)
+          # Also when the page was drawn several times since.
+          assert left?(same, stored, [stored, form(c.path, [two]) | drawn])
+        end
+
+        # A choice in the other row: B's own stays, in its place.
+        posted = rows(c.name, [{"k1", "a"}, {"k2", "b"}])
+
+        assert posted |> whole(form(c.path, [new, theirs, two]), drawn) |> read(c.name) ==
+                 [new, theirs, picked(two, "b")]
+
+        # The input the post is a change of, set back to what it was: a choice.
+        target =
+          case c.name do
+            "doc[refs]" -> ["doc", "refs", "0"]
+            "doc[box].refs" -> ["doc", "box].refs[0"]
+          end
+
+        assert same
+               |> post()
+               |> Map.put("_target", target)
+               |> PostedReferences.whole(form(c.path, [theirs, two]), fields(), drawn)
+               |> read(c.name) == [picked(theirs, "a"), two]
       end
 
       test "no key on either side: by place, in a list as long", c do
@@ -136,7 +196,6 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
 
         assert left?(posted, form(c.path, [one]))
         assert left?(posted, form(c.path, [one, two, two]))
-        assert rows(c.name, [{nil, "b"}]) |> whole(form(c.path, [nil])) |> read(c.name) == ["b"]
       end
 
       test "one row in doubt is no match, for the whole list", c do
@@ -239,8 +298,8 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
              "doc[rows][0].ref" => picked(row["ref"], "b"),
              "doc[rows][0].refs" => [picked(one, "b"), two],
              "doc[rows][1]._key" => "o",
-             "doc[rows][1].ref" => other["ref"],
-             "doc[rows][1].refs" => other["refs"]
+             "doc[rows][1].ref" => "a",
+             "doc[rows][1].refs[0]" => "a"
            }
 
     # A row with no sure match: nothing in it is matched either.
@@ -286,10 +345,8 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
       assert Forms.object_from_form(box, %{"refs" => refs}, was["box"]) ==
                %{"refs" => [picked(hd(stored), "b") | tl(stored)]}
 
-      # Untouched, it is what is stored, byte for byte.
-      same = for {key, _id} <- posted, do: {key, "a"}
-      %{"doc[box].refs" => refs} = rows("doc[box].refs", same) |> whole(was)
-      assert Forms.object_from_form(box, %{"refs" => refs}, was["box"]) == was["box"]
+      # Untouched, it reaches the save as it always has.
+      assert left?(rows("doc[box].refs", for({key, _id} <- posted, do: {key, "a"})), was)
     end
   end
 
@@ -318,80 +375,55 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
   defp posted_id(id), do: id
 
   @object %{"_key" => "k1", "_type" => "reference", "_ref" => "a", "note" => "n"}
-  @new %{"_key" => "k2", "_type" => "reference"}
-  @bare %{"_type" => "reference", "_ref" => "b"}
+  @named %{"_key" => "k2", "_type" => "authorRef", "_ref" => "a"}
 
-  # `{rows, the row picked "b" in, what it is then with the setting off, and on}`
+  # `{rows, the row pointed at "b", what it is then with the setting off, and on}`
   @forms [
-    {[@object, @new], 0, %{@object | "_ref" => "b"}, %{@object | "_ref" => "b"}},
-    {[%{"_ref" => "a"}], 0, %{"_ref" => "b"}, @bare},
-    {["a", "c"], 0, "b", @bare},
+    {[@object, @named], 0, %{@object | "_ref" => "b"}, %{@object | "_ref" => "b"}},
+    {[@object, @named], 1, %{@named | "_ref" => "b"}, %{@named | "_ref" => "b"}},
     {["a", @object], 1, %{@object | "_ref" => "b"}, %{@object | "_ref" => "b"}},
-    # A row just added: as the others are, and an id where none says.
-    {[@object, @new], 1, Map.put(@new, "_ref", "b"), Map.put(@new, "_ref", "b")},
-    {["a", @new], 1, "b", Map.put(@new, "_ref", "b")},
-    {["a", @object, @new], 2, "b", Map.put(@new, "_ref", "b")},
-    {[@new], 0, "b", Map.put(@new, "_ref", "b")}
+    {[%{"_ref" => "a"}], 0, %{"_ref" => "b"}, %{"_ref" => "b", "_type" => "reference"}}
   ]
 
-  test "a pick in a list takes the form of what is stored" do
+  test "the form it is stored in is kept, with `:canonical_shape_writes` off and on" do
     for {name, path} <- @lists, {rows, i, off, on} <- @forms do
-      now = picked_in(off(fields()), name, path, rows, i, "b")
-      assert Enum.at(now, i) == off, "off, #{name}: #{inspect({rows, i})}"
-      # Off, the other rows are as they were, whatever they are.
-      assert List.delete_at(now, i) == List.delete_at(rows, i)
-
-      now = picked_in(fields(), name, path, rows, i, "b")
-      assert Enum.at(now, i) == on, "on, #{name}: #{inspect({rows, i})}"
-    end
-  end
-
-  test "a pick in a field or an object: an object stays one, an id an id, nothing is the id" do
-    for {stored, off, on} <- [
-          {ref("a", nil), picked(ref("a", nil), "b"), picked(ref("a", nil), "b")},
-          {%{"_ref" => "a"}, %{"_ref" => "b"}, @bare},
-          {%{"_type" => "reference"}, @bare, @bare},
-          # The save makes these an object with the setting on.
-          {"a", "b", "b"},
-          {"", "b", "b"},
-          {nil, "b", "b"},
-          {%{}, "b", "b"}
-        ] do
-      posted = post([{"doc[ref]", "b"}, {"doc[box].ref", "b"}])
-      form = %{"ref" => stored, "box" => %{"ref" => stored}}
-
       for {fields, want} <- [{off(fields()), off}, {fields(), on}] do
-        assert PostedReferences.whole(posted, form, fields) ==
-                 %{"doc" => %{"ref" => want}, "doc[box].ref" => want}
+        now = picked_in(fields, name, path, rows, i, "b")
+        assert Enum.at(now, i) == want, "#{name}: #{inspect({rows, i})}"
+        assert List.delete_at(now, i) == List.delete_at(rows, i)
       end
     end
   end
 
-  test "a row that names no document keeps its own keys when another is picked" do
-    new = Map.put(@new, "note", "kept")
+  # An object names a document. Anything else is the save's to read.
+  test "in a field or an object: only an object that names a document" do
+    posted = post([{"doc[ref]", "b"}, {"doc[box].ref", "b"}])
 
-    for {name, path} <- @lists,
-        do: assert([_, ^new] = picked_in(fields(), name, path, [@object, new], 0, "b"))
-  end
-
-  # Another row's key, posted for a row inside this one, reaches nothing.
-  test "a key does not reach outside its own list" do
-    row = fn key, ref -> %{"_key" => key, "ref" => ref, "refs" => [ref("a", "in-#{key}")]} end
-    form = %{"rows" => [row.("r1", ref("a", nil, "1")), row.("r2", ref("a", nil, "2"))]}
-
-    for key <- ["r1", "r2", "in-r2"] do
-      posted = [
-        {"doc[rows][0]._key", "r1"},
-        {"doc[rows][0].refs[0]", "b"},
-        {"doc[rows][0].refs[0]._key", key},
-        {"doc[rows][1]._key", "r2"}
-      ]
-
-      assert left_in_row?(posted, form), key
+    for stored <- ["a", "", nil, %{}, %{"_type" => "reference"}, %{"_key" => "k"}, ["a"]],
+        fields <- [off(fields()), fields()] do
+      form = %{"ref" => stored, "box" => %{"ref" => stored}}
+      assert PostedReferences.whole(posted, form, fields) == posted, inspect(stored)
     end
   end
 
-  # The rows keep their own `_key` inputs: the save finds them by it.
+  # B points the reference at x, and A's page, still
+  # showing a, saves another field.
+  test "in a field or an object: an id from before another editor's save" do
+    [was, theirs] = [ref("a", nil), Map.put(ref("x", nil), "_weak", false)]
+    drawn = [%{"ref" => was, "box" => %{"ref" => was}}]
+    stored = %{"ref" => theirs, "box" => %{"ref" => theirs}}
+    posted = post([{"doc[ref]", "a"}, {"doc[box].ref", "a"}])
+    assert PostedReferences.whole(posted, stored, fields(), drawn) == posted
+
+    for {target, at} <- [
+          {["doc", "ref"], & &1["doc"]["ref"]},
+          {["doc[box].ref"], & &1["doc[box].ref"]}
+        ] do
+      now = PostedReferences.whole(Map.put(posted, "_target", target), stored, fields(), drawn)
+      assert at.(now) == picked(theirs, "a")
+    end
+  end
+
   defp left_in_row?(posted, form) do
     without = Enum.reject(posted, fn {name, _} -> name =~ ~r/refs\[\d+\]\._key$/ end)
     whole(posted, form) == PostedReferences.whole(post(without), %{}, fields())

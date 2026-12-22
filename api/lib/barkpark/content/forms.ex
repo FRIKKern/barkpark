@@ -936,7 +936,7 @@ defmodule Barkpark.Content.Forms do
        when is_binary(val) and not is_map_key(field, @keep_shape) do
     case String.trim(val) do
       "" -> val
-      id -> %{"_ref" => id, "_type" => "reference"}
+      id -> PickedReference.new(field, id)
     end
   end
 

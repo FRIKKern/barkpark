@@ -99,31 +99,54 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   end
 
   # The picker posts each target id. When the buffer shows the same references
-  # in the same order, keep their store shape, including the key on a blank row.
-  defp keep_references(form, stored, %{fields: fields}) when is_list(fields) do
+  # in the same order, keep their store shape, including the key on a blank row:
+  # also inside an object, or the list there is drawn without its rows' keys and
+  # the next choice in it cannot tell which row it is (task-084d5e8471b6e403).
+  defp keep_references(form, stored, %{fields: fields}) when is_list(fields),
+    do: keep_in(form, stored, fields)
+
+  defp keep_references(form, _stored, _schema), do: form
+
+  defp keep_in(form, stored, fields) do
     Enum.reduce(fields, form, fn
-      %{"name" => name, "type" => "reference"}, acc when is_map_key(acc, name) ->
-        if FieldInputs.reference_id(acc[name]) == FieldInputs.reference_id(stored[name]),
-          do: Map.put(acc, name, stored[name]),
-          else: acc
+      %{"name" => name} = field, acc when is_map_key(acc, name) and is_map_key(stored, name) ->
+        Map.update!(acc, name, &kept_reference(field, &1, stored[name]))
 
-      %{"name" => name, "type" => "arrayOf", "of" => %{"type" => "reference"}}, acc ->
-        with rows when is_list(rows) <- acc[name],
-             saved when is_list(saved) <- stored[name],
-             true <-
-               Enum.map(rows, &FieldInputs.reference_id/1) ==
-                 Enum.map(saved, &FieldInputs.reference_id/1) do
-          Map.put(acc, name, saved)
-        else
-          _ -> acc
-        end
-
-      _, acc ->
+      _field, acc ->
         acc
     end)
   end
 
-  defp keep_references(form, _stored, _schema), do: form
+  defp kept_reference(%{"type" => "reference"}, now, stored) do
+    if FieldInputs.reference_id(now) == FieldInputs.reference_id(stored), do: stored, else: now
+  end
+
+  defp kept_reference(%{"type" => "arrayOf", "of" => %{"type" => "reference"}}, now, stored)
+       when is_list(now) and is_list(stored) do
+    ids = fn rows -> Enum.map(rows, &FieldInputs.reference_id/1) end
+    if ids.(now) == ids.(stored), do: stored, else: now
+  end
+
+  defp kept_reference(%{"type" => "composite", "fields" => subs}, %{} = now, %{} = stored)
+       when is_list(subs) and not is_struct(now),
+       do: keep_in(now, stored, subs)
+
+  # Rows of objects, when they are the same rows in the same places.
+  defp kept_reference(%{"type" => "arrayOf", "of" => of}, now, stored)
+       when is_list(now) and is_list(stored) and length(now) == length(stored) do
+    keys = fn rows -> Enum.map(rows, &(is_map(&1) && &1["_key"])) end
+
+    if keys.(now) == keys.(stored),
+      do: Enum.zip_with(now, stored, &kept_reference(member(of, &2), &1, &2)),
+      else: now
+  end
+
+  defp kept_reference(_field, now, _stored), do: now
+
+  defp member(of, row) when is_list(of),
+    do: Forms.member_for(of, is_map(row) && row["_type"]) || %{}
+
+  defp member(of, _row), do: of
 
   @doc """
   `values` (coerced posted fields) put into the form buffer. Every path

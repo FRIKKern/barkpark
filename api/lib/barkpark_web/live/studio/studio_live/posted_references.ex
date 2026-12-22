@@ -1,48 +1,43 @@
 defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
   @moduledoc """
-  The references a post names, whole (task-084d5e8471b6e403).
+  A reference the person points at another document keeps what else is stored on
+  it (task-084d5e8471b6e403).
 
-  The page posts a reference as the id its picker holds, for every reference
-  in the form and at every change. The save made a new `{_ref, _type}` of
-  each, and the form buffer took them: a list lost its rows' `_key`, a
-  reference its own keys, also where nobody had touched it, and the next Add,
-  Remove or move stored that.
+  The page posts a reference as the id its picker holds, for every reference in
+  the form and at every change. The save made a new `{_ref, _type}` of a changed
+  one, and with `:canonical_shape_writes` off, as Barkpark is delivered, the id
+  alone in a list or an object: a row's `_key` and the reference's own keys went.
 
-  `whole/3` runs before a post is read. An id becomes the reference the form
-  buffer holds for that row: as it is when it names the same document, else
-  pointed at the one posted (`Barkpark.Content.Forms.PickedReference`).
+  `whole/4` runs before a post is read. It makes a posted id the reference that
+  is stored there, as this tab last heard (`Lifecycle.base_doc/1`: the form
+  buffer can hold ids alone), pointed at the new document
+  (`Barkpark.Content.Forms.PickedReference`), only where both are certain:
 
-  ## Which row
+    * the person chose it: it is another id than the stored one, and either the
+      post names that input as the changed one, or this page was never drawn with
+      that id there (`PostBases.contents/1`);
+    * what is stored there is an object that names a document.
 
-  `Barkpark.Content.Forms.stored_rows/3` says, as for the save and the form: by
-  `_key`, else by place in a list whose keys are the same in the same places,
-  else none. References are asked about as objects are, since their rows post
-  their keys too.
+  Every other id is left as it was posted, and the save reads it as it always
+  has. It alone decides that a field is untouched: an id the page still showed
+  from before another editor's save must reach it as an id.
 
-  A list of references is written as one value, so one row with no match there
-  leaves the whole list. A list of objects is not: each row stands alone.
-
-  With no match the id is left as posted, and the save writes it as it did
-  before. So is a list with an index that is no row's (`-1`, `01`, `x`, a gap),
-  and a value that is not text.
-
-  ## Which form
-
-  The one stored. With `:canonical_shape_writes` off, as Barkpark is delivered,
-  an object stays an object and an id an id, in a list and in an object too,
-  and a pick where nothing was stored is the id (owner ruling #42,
-  `CanonicalShapes`). A row that names no document yet becomes an object beside
-  objects, and an id in any other list: its readers know ids. With the setting
-  on, every reference written is an object.
+  A list with such a choice in it is written as one value: the stored rows, with
+  the changed ones changed, since a post adds, removes and moves none.
+  Which row a posted one is, `Barkpark.Content.Forms.stored_rows/3` says, as for
+  the save and the form: by `_key`, else by place in a list whose keys are the
+  same in the same places, else none. References are asked about as objects are,
+  since their rows post their keys too. With a row in doubt, or an index that is
+  no row's (`-1`, `01`, `x`, a gap), the whole list is left as posted.
 
   A row of references posts its key as a row of objects does,
   `doc[refs][1]._key`. That input finds the row and is taken off here, matched
-  or not: it is never written. The list written is the form's own, with the
-  picks in it, since a post adds, removes and moves no rows.
+  or not: it is never written.
   """
 
-  alias Barkpark.Content.{CanonicalShapes, Forms}
+  alias Barkpark.Content.Forms
   alias Barkpark.Content.Forms.PickedReference
+  alias BarkparkWeb.Components.FieldInputs
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Path
 
@@ -50,26 +45,43 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
   @rows %{"type" => "arrayOf", "of" => %{"type" => "composite"}}
 
   @doc """
-  `params` (the page's post) with its references whole, read in `form` (the
-  form buffer) by the schema's `fields`, marked for their stored shapes
-  (`CanonicalShapes.for_type/2`).
+  `params` (the page's post) with each reference it changes whole, read in
+  `stored` (the document's content) by the schema's `fields`, marked for their
+  stored shapes (`CanonicalShapes.for_type/2`). `drawn`: the contents this page
+  has been drawn with.
   """
-  @spec whole(map(), map(), [map()] | nil) :: map()
-  def whole(params, form, fields) when is_map(params) and is_map(form) and is_list(fields) do
+  @spec whole(map(), map(), [map()] | nil, [map()]) :: map()
+  def whole(params, stored, fields, drawn \\ [])
+
+  def whole(params, stored, fields, drawn)
+      when is_map(params) and is_map(stored) and is_list(fields) do
     params = Path.unmangle_params(params, for(%{"name" => name} <- fields, do: name))
-    lists = matched(params, form)
+
+    page = %{
+      now: {stored, matched(params, stored)},
+      drawn: for(content <- drawn, is_map(content), do: {content, matched(params, content)}),
+      target: target(params),
+      fields: fields
+    }
+
     params = take_keys(params)
 
     params
-    |> objects_lists(lists, fields, form)
+    |> objects_lists(page)
     |> Map.new(fn
-      {"doc", %{} = doc} -> {"doc", top(doc, lists, fields, form)}
-      {"doc[" <> _ = name, id} when is_binary(id) -> {name, single(name, id, lists, fields, form)}
+      {"doc", %{} = doc} -> {"doc", top(doc, page)}
+      {"doc[" <> _ = name, id} when is_binary(id) -> {name, single(name, id, page)}
       other -> other
     end)
   end
 
-  def whole(params, _form, _fields), do: params
+  def whole(params, _stored, _fields, _drawn), do: params
+
+  # The changed input's own name. LiveView hands on `doc[box].refs[0]` as Plug
+  # reads it, `["doc", "box].refs[0"]`.
+  defp target(%{"_target" => ["doc" | [_ | _] = rest]}), do: "doc[#{Enum.join(rest, "][")}]"
+  defp target(%{"_target" => [name]}), do: name
+  defp target(_params), do: nil
 
   # A row of references posts itself, `doc[refs][1]`, and its key beside it. A
   # row of objects never posts itself, so its key is another matter: it stays.
@@ -179,19 +191,47 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
     end
   end
 
+  # ── what the person chose ─────────────────────────────────────────────────
+
+  # The reference stored at the input `name`, when the post points it at
+  # another document; else nil.
+  defp chosen(name, id, page) do
+    with true <- is_binary(id) and id != "",
+         %{"_ref" => _} = held <- held(name, page.now),
+         true <- FieldInputs.reference_id(held) != id,
+         false <- stale?(name, id, page) do
+      held
+    else
+      _ -> nil
+    end
+  end
+
+  # An id this page has shown there, and the post is no change of that input: it
+  # can be what another editor's save has since replaced.
+  defp stale?(name, id, page),
+    do: name != page.target and Enum.any?(page.drawn, &(shows(name, &1) == id))
+
+  # The id the input `name` shows for a content; nil where it has no such place.
+  defp shows(name, {_content, lists} = seen),
+    do: if(place(name, lists), do: name |> held(seen) |> FieldInputs.reference_id())
+
+  defp held(name, {content, lists}) do
+    case place(name, lists) do
+      [_ | _] = at -> FormPath.get(content, at)
+      _ -> nil
+    end
+  end
+
   # ── what is written ───────────────────────────────────────────────────────
 
   # Each list of references inside an object, as one value under its own name.
-  defp objects_lists(params, lists, fields, form) do
-    Enum.reduce(lists, params, fn {list, %{at: at, posted: rows, places: places}}, acc ->
-      inputs = for i <- rows, do: "#{list}[#{i}]"
-      posted = Map.take(acc, inputs)
+  defp objects_lists(params, %{now: {stored, lists}} = page) do
+    Enum.reduce(lists, params, fn {list, %{at: at, posted: rows}}, acc ->
+      ids = for i <- rows, into: %{}, do: {i, acc["#{list}[#{i}]"]}
 
-      with true <- map_size(posted) == length(inputs),
-           %{"of" => %{"type" => "reference"} = of} <- Path.field_at(fields, at, form),
-           ids = Map.new(rows, &{&1, posted["#{list}[#{&1}]"]}),
-           rows when is_list(rows) <- list(of, ids, places, FormPath.get(form, at)) do
-        acc |> Map.drop(inputs) |> Map.put(list, rows)
+      with %{"of" => %{"type" => "reference"} = of} <- Path.field_at(page.fields, at, stored),
+           rows when is_list(rows) <- list(list, of, ids, page) do
+        acc |> Map.drop(Enum.map(ids, fn {i, _id} -> "#{list}[#{i}]" end)) |> Map.put(list, rows)
       else
         _ -> acc
       end
@@ -199,78 +239,59 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
   end
 
   # The names Plug nests under `doc`: a field, or a list that is one.
-  defp top(doc, lists, fields, form) do
-    Enum.reduce(fields, doc, fn
-      %{"name" => name, "type" => "reference"} = field, acc when is_map_key(acc, name) ->
-        Map.update!(acc, name, &picked(field, form[name], &1))
+  defp top(doc, page) do
+    Enum.reduce(page.fields, doc, fn
+      %{"name" => name, "type" => "reference"}, acc when is_map_key(acc, name) ->
+        Map.update!(acc, name, &single("doc[#{name}]", &1, page))
 
       %{"name" => name, "type" => "arrayOf", "of" => %{"type" => "reference"} = of}, acc
-      when is_map_key(acc, name) ->
-        with %{places: places} <- lists["doc[#{name}]"],
-             %{} = posted <- acc[name],
-             ids = Map.reject(posted, fn {i, _id} -> unused?(i) end),
-             rows when is_list(rows) <- list(of, ids, places, form[name]) do
-          Map.put(acc, name, rows)
-        else
-          _ -> acc
-        end
+      when is_map(:erlang.map_get(name, acc)) ->
+        ids = Map.reject(acc[name], fn {i, _id} -> unused?(i) end)
+        rows = list("doc[#{name}]", of, ids, page)
+        if rows, do: Map.put(acc, name, rows), else: acc
 
       _field, acc ->
         acc
     end)
   end
 
-  # The form's list with the posted ids in it; nil when one is not text, or
-  # names no row there.
-  defp list(of, ids, places, stored) do
-    if Enum.all?(ids, fn {i, id} -> is_binary(id) and is_map_key(places, i) end) do
-      blank = if canonical?(of) or objects?(stored), do: :object, else: :id
+  # The stored list with what the person changed in it. Nil when no reference in
+  # it is pointed elsewhere, or a row is in doubt.
+  defp list(list, of, ids, %{now: {stored, lists}} = page) do
+    with %{at: at, places: places} <- lists[list],
+         true <- Enum.all?(ids, fn {i, id} -> is_binary(id) and is_map_key(places, i) end),
+         chosen = for({i, id} <- ids, held = chosen("#{list}[#{i}]", id, page), do: {i, held}),
+         true <- chosen != [] do
+      chosen = Map.new(chosen)
 
-      Enum.reduce(ids, stored, fn {i, id}, rows ->
-        List.update_at(rows, places[i], &row(of, &1, id, blank))
+      Enum.reduce(ids, FormPath.get(stored, at), fn {i, id}, rows ->
+        List.replace_at(rows, places[i], row(of, "#{list}[#{i}]", id, chosen[i], page))
       end)
+    else
+      _ -> nil
     end
   end
 
-  # A reference that is a field of an object.
-  defp single(name, id, lists, fields, form) do
-    with [_ | _] = at <- place(name, lists),
+  # A row left alone is as stored; any other change of one is as posted.
+  defp row(of, _name, id, %{} = held, _page), do: PickedReference.put(of, held, id)
+
+  defp row(_of, name, id, nil, page) do
+    if shows(name, page.now) == id or stale?(name, id, page),
+      do: held(name, page.now),
+      else: id
+  end
+
+  # A reference that is a field, of the document or of an object.
+  defp single(name, id, %{now: {stored, lists}} = page) do
+    with %{} = held <- chosen(name, id, page),
+         at = place(name, lists),
          true <- is_binary(List.last(at)),
-         %{"type" => "reference"} = field <- Path.field_at(fields, at, form) do
-      picked(field, FormPath.get(form, at), id)
+         %{"type" => "reference"} = field <- Path.field_at(page.fields, at, stored) do
+      PickedReference.put(field, held, id)
     else
       _ -> id
     end
   end
-
-  # A row whose document is taken away is still that row; one that had none
-  # is as it was.
-  defp row(_of, %{"_key" => _, "_ref" => _} = stored, "", _blank),
-    do: Map.take(stored, ["_key", "_type"])
-
-  defp row(_of, %{"_key" => _} = stored, "", _blank), do: stored
-  defp row(_of, %{} = stored, id, :id) when not is_map_key(stored, "_ref"), do: id
-
-  # A bare id: only with the setting on, which makes it an object at any save.
-  defp row(_of, stored, id, :object) when is_binary(stored) and id != "",
-    do: %{"_ref" => id, "_type" => "reference"}
-
-  defp row(of, stored, id, _blank), do: picked(of, stored, id)
-
-  # Its rows are objects: one names a document, and none is a bare id.
-  defp objects?(rows),
-    do: Enum.any?(rows, &match?(%{"_ref" => _}, &1)) and not Enum.any?(rows, &is_binary/1)
-
-  defp picked(field, %{} = stored, id)
-       when is_binary(id) and id != "" and
-              (is_map_key(stored, "_ref") or :erlang.map_get("_type", stored) == "reference") do
-    now = PickedReference.put(field, stored, id)
-    if now != stored and canonical?(field), do: Map.put_new(now, "_type", "reference"), else: now
-  end
-
-  defp picked(_field, _stored, posted), do: posted
-
-  defp canonical?(field), do: not is_map_key(field, CanonicalShapes.keep_key())
 
   defp unused?(name), do: is_binary(name) and String.starts_with?(name, "_unused_")
 end

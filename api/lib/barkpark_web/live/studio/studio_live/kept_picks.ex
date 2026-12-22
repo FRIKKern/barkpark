@@ -74,7 +74,15 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
 
   alias Barkpark.Content.CanonicalShapes
   alias BarkparkWeb.Components.FieldInputs
-  alias BarkparkWeb.Studio.StudioLive.{Path, PostedReferences, PostedRows, PostIdentity}
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
+
+  alias BarkparkWeb.Studio.StudioLive.{
+    Path,
+    PostBases,
+    PostedReferences,
+    PostedRows,
+    PostIdentity
+  }
 
   @types ~w(reference image)
   @nested "_bp_drawn_in"
@@ -99,8 +107,13 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
     picks = picked(params, {drawn, drawing}, socket, {schema, form}, own_now)
     socket = assign(socket, editor_post_picks: picks)
 
-    # What is left is the page's own: each id as the reference it stands for.
-    whole = PostedReferences.whole(params, form, fields(CanonicalShapes.for_type(schema, nil)))
+    # A reference the person chose keeps what else is stored on it.
+    shapes = CanonicalShapes.for_type(schema, socket.assigns[:editor_type])
+
+    seen =
+      with %{content: %{} = content} <- Lifecycle.base_doc(socket), do: content, else: (_ -> %{})
+
+    whole = PostedReferences.whole(params, seen, fields(shapes), PostBases.contents(socket))
 
     case fun.(whole, socket) do
       {:noreply, socket} ->
