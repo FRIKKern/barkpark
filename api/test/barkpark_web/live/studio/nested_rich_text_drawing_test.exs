@@ -193,6 +193,69 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
     EditorPost.press(view, "array_op", params)
   end
 
+  # Another editor changes a picture while this page's post, drawn before that, is
+  # on its way. A press on another list then writes the whole form: the picture
+  # was not in it, and went out of the store.
+  #
+  # The post names the version it was drawn from, or not (a page without
+  # bp-rt-remote.js). Without canonical writes the first two lose the picture at
+  # the press, as before, so they are not here.
+  @new %{"_type" => "pic", "_key" => "new", "caption" => "New"}
+
+  for surface <- [:desk, :studio],
+      {name, path} <- @places,
+      {what, writes, number?} <- [
+        {:in_its_place, true, true},
+        {:one_more, true, false},
+        {:one_more, true, true},
+        {:one_more, false, true},
+        {:and_other_words, true, true},
+        {:and_other_words, false, true}
+      ] do
+    @surface surface
+    @name name
+    @path path
+    @what what
+    @writes writes
+    @number? number?
+
+    test "#{surface}: a new picture in #{name} under a late post, #{what}, writes #{writes}, number #{number?}",
+         c do
+      was = Application.get_env(:barkpark, :canonical_shape_writes)
+      on_exit(fn -> Application.put_env(:barkpark, :canonical_shape_writes, was) end)
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+
+      name = @name
+      view = tab(c, @surface)
+      assert_push_event(view, "bp:rt-remote", %{values: %{^name => %{born: true, seq: n}}}, 2_000)
+      late = if @number?, do: %{"_bp_rt_seen" => ["#{name}|#{n}"]}, else: %{}
+
+      theirs =
+        case @what do
+          # The same words, the same looks, another key: the page is not told.
+          :in_its_place -> List.update_at(value(), 1, &Map.put(&1, "_key", "p9"))
+          :one_more -> value() ++ [@new]
+          :and_other_words -> value("other words") ++ [@new]
+        end
+
+      content = put_in(content(), keys(@path), theirs)
+      attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content}
+      {:ok, _} = Content.upsert_document(c.type, attrs, "production")
+      assert eventually(fn -> get_in(form(view), keys(@path)) == theirs end)
+
+      view
+      |> element("#editor-form")
+      |> render_change(
+        Map.merge(late, %{"doc" => %{"title" => "T1"}, "_target" => ["doc", "title"]})
+      )
+
+      assert get_in(stored(c), keys(@path)) == theirs
+      press(view, "doc[links]", "remove_row", %{"index" => "0"})
+      assert stored(c)["links"] == ["b"]
+      assert get_in(stored(c), keys(@path)) == theirs
+    end
+  end
+
   for surface <- [:desk, :studio], {name, path} <- @places do
     @surface surface
     @name name

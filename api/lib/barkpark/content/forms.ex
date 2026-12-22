@@ -1152,9 +1152,16 @@ defmodule Barkpark.Content.Forms do
   defp seen_inside(field, coerced, raw, seen), do: seen_blocks(field, coerced, raw, seen)
 
   defp seen_blocks(%{"type" => "richText"} = field, coerced, html, seen) when is_binary(html) do
-    if portable_text_field?(field, seen) and String.trim(html) != "",
-      do: PortableText.from_html(html, seen, field: field),
-      else: coerced
+    if portable_text_field?(field, seen) and String.trim(html) != "" do
+      read = PortableText.from_html(html, seen, field: field)
+
+      # Something that is there now is not in the post: read as it was before
+      # this rule. A post from before another editor put a picture in took it out
+      # at the next press.
+      if lacks?(read, seen), do: coerced, else: read
+    else
+      coerced
+    end
   end
 
   defp seen_blocks(%{"type" => "composite", "fields" => subs}, %{} = coerced, %{} = raw, seen)
@@ -1186,6 +1193,20 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp seen_blocks(_field, coerced, _raw, _seen), do: coerced
+
+  # Whether a custom block, an inline object or an annotation of `seen` is not in
+  # `read`. The person can give an annotation a new key, so those are counted.
+  defp lacks?(read, seen) do
+    marks = fn blocks -> Enum.sum_by(blocks, &length(List.wrap(&1["markDefs"]))) end
+    marks.(read) < marks.(seen) or object_keys(seen) -- object_keys(read) != []
+  end
+
+  defp object_keys(blocks) do
+    for block <- blocks,
+        one <- if(block["_type"] == "block", do: List.wrap(block["children"]), else: [block]),
+        one["_type"] != "span",
+        do: one["_key"]
+  end
 
   @doc """
   The top-level rich texts of `form`, a form buffer, as blocks: `name =>
