@@ -250,6 +250,24 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
       end
     end
 
+    # The rows the page drew before are read as words then, and only once: the
+    # form holds what was stored, not another reading of the same post.
+    test "#{@on}: a row in front from another editor, and this page's old rows", %{conn: conn} do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+
+      for {_kind, of, [a, b | _]} <- @kinds do
+        {c, page, was} = open(conn, @view, of, [a, b])
+        content = %{was | "rows" => [b, a, b]}
+        attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content}
+        {:ok, _} = Content.upsert_document(c.type, attrs, "production")
+        assert eventually(fn -> form(page)["rows"] == [b, a, b] end)
+
+        old = %{"0" => in_box(a), "1" => in_box(b)}
+        change(page, %{"doc[note]" => "b", "doc[rows]" => old}, ["doc", "note"])
+        only_notes_change(c, page, stored_and_held(c, page))
+      end
+    end
+
     # With canonical writes, an edit of the list makes slugs of them (ruling #43).
     test "#{@on}: slugs stored as plain text", %{conn: conn} do
       Application.put_env(:barkpark, :canonical_shape_writes, @writes)
