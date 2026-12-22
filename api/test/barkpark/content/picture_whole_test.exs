@@ -12,12 +12,25 @@ defmodule Barkpark.Content.PictureWholeTest do
 
   @caption %{"name" => "caption", "type" => "string"}
   @image %{"type" => "image", "fields" => [@caption, %{"name" => "alt", "type" => "string"}]}
-  @list %{"name" => "pics", "type" => "arrayOf", "of" => @image}
+
+  # Every way a list of images is declared: a kind of image with fields of its own,
+  # a plain one, and beside other kinds, by its name or its named type.
+  @card %{"type" => "composite", "name" => "card", "fields" => [@caption]}
+  @lists [
+    {"image", @image},
+    {"image", %{"type" => "image", "alt" => true, "hotspot" => true}},
+    {"image", [@image]},
+    {"photo", [@card, Map.put(@image, "name", "photo")]},
+    {"hero", [@card, Map.put(@image, "namedType", "hero")]},
+    {"image", [@card, @image]}
+  ]
 
   @crop %{"top" => 0.2, "bottom" => 0, "left" => 0, "right" => 0}
   @hotspot %{"x" => 0.1, "y" => 0.1, "width" => 0.2, "height" => 0.2}
   @parts %{"crop" => @crop, "hotspot" => @hotspot, "caption" => "Old", "alt" => "Old alt"}
-  @key %{"_key" => "k1"}
+
+  # A row as Studio writes it, and one with no `_type`, from before.
+  @key %{"_key" => "k1", "_type" => "image"}
 
   # The two shapes an image is stored in.
   defp shapes do
@@ -28,11 +41,39 @@ defmodule Barkpark.Content.PictureWholeTest do
         do: fn id, more -> @key |> Map.merge(ref.(id)) |> Map.merge(more) end
   end
 
-  defp undo(from, to, now), do: ValueUndo.revert_steps([{from, to}], now, @list)
+  # The answer in every kind of list, which must be one and the same.
+  defp undo(from, to, now),
+    do:
+      in_every_list([from, to, now], fn [from, to, now], list ->
+        ValueUndo.revert_steps([{from, to}], now, list)
+      end)
 
-  defp save(mine, base, theirs) do
-    schema = %{fields: [@list]}
-    ObjectRebase.onto(%{"pics" => mine}, %{"pics" => base}, %{"pics" => theirs}, schema)["pics"]
+  defp save(mine, base, theirs),
+    do:
+      in_every_list([mine, base, theirs], fn [mine, base, theirs], list ->
+        schema = %{fields: [list]}
+
+        ObjectRebase.onto(%{"pics" => mine}, %{"pics" => base}, %{"pics" => theirs}, schema)[
+          "pics"
+        ]
+      end)
+
+  defp in_every_list(rows, fun) do
+    typed = for {type, of} <- @lists, do: {&Map.put(&1, "_type", type), of}
+    untyped = [{&Map.delete(&1, "_type"), @image}]
+
+    answers =
+      for {as, of} <- typed ++ untyped do
+        list = %{"name" => "pics", "type" => "arrayOf", "of" => of}
+
+        rows
+        |> Enum.map(&Enum.map(&1, as))
+        |> fun.(list)
+        |> Enum.map(&Map.put(&1, "_type", "image"))
+      end
+
+    assert [answer] = Enum.uniq(answers)
+    answer
   end
 
   test "A removed the image, B chose another there, A undoes: B's image is as B left it" do
@@ -65,17 +106,11 @@ defmodule Barkpark.Content.PictureWholeTest do
         do: assert(undo([@key], [image.("a", @parts)], [@key]) == [image.("a", @parts)])
   end
 
-  test "an image in an object, or a list of several kinds, is one whole as well" do
+  test "an image in an object is one whole as well" do
     [image | _] = shapes()
     box = %{"type" => "composite", "fields" => [Map.put(@image, "name", "pic")]}
     [was, theirs] = [%{"pic" => image.("a", @parts)}, %{"pic" => image.("b", %{}), "note" => "B"}]
     assert ValueUndo.revert(%{"pic" => image.("c", %{})}, was, theirs, box) == theirs
-
-    kinds = %{"type" => "arrayOf", "of" => [Map.put(@image, "name", "photo"), box]}
-    typed = &Map.put(&1, "_type", "photo")
-    theirs = [typed.(image.("b", %{}))]
-    from = [typed.(@key)]
-    assert ValueUndo.revert(from, [typed.(image.("a", @parts))], theirs, kinds) == theirs
   end
 
   test "a save: A removed or chose the picture, B had changed the old one" do
@@ -104,6 +139,16 @@ defmodule Barkpark.Content.PictureWholeTest do
       both = Map.put(mine, "crop", @crop)
       assert save([mine], [base], [theirs]) == [both]
       assert save([theirs], [base], [mine]) == [both]
+    end
+  end
+
+  test "a save: A changed another row, B this one: B's stands, whatever it was" do
+    for image <- shapes(), was <- [@key, image.("a", %{"caption" => "Was"})] do
+      two = %{image.("t", %{}) | "_key" => "k2"}
+      changed = Map.put(two, "caption", "A's")
+
+      for theirs <- [@key, image.("b", @parts), Map.put(image.("a", %{}), "crop", @crop)],
+          do: assert(save([was, changed], [was, two], [theirs, two]) == [theirs, changed])
     end
   end
 

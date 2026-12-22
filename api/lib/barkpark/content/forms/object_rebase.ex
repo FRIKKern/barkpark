@@ -33,6 +33,7 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   written as posted, as before.
   """
 
+  alias Barkpark.Content.Forms
   alias Barkpark.Content.Forms.HtmlBody
   alias Barkpark.Content.Forms.RowOrder
   alias Barkpark.Content.Picture
@@ -161,7 +162,8 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
            false <- is_struct(row),
            {b, %{} = t} <- pair(row, i, base, theirs),
            %{} = member <- member(field["of"], row),
-           {:mixed, [_ | _] = subs} <- {whole_image(member, row, b, t), member["fields"]} do
+           {:mixed, subs} <- {whole_image(member, row, b, t), List.wrap(member["fields"])},
+           true <- subs != [] or member["type"] == "image" do
         rich = for %{"name" => n, "type" => "richText"} when is_binary(n) <- subs, do: n
 
         rich
@@ -278,14 +280,12 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
     end
   end
 
-  # The row's member type, by its `_type` (the one member when the row names
-  # none).
-  defp member(of, row) do
-    of = if is_list(of), do: of, else: [of]
-    type = Map.get(row, "_type")
-
-    Enum.find(of, &(is_map(&1) and (&1["name"] == type or (is_nil(type) and length(of) == 1))))
-  end
+  # The row's member type: the one there is, whatever the row's `_type` says (an
+  # image's is "image", and its member has no name), else the one it names.
+  defp member(%{} = of, _row), do: of
+  defp member([%{} = one], _row), do: one
+  defp member(of, row) when is_list(of), do: Forms.member_for(of, Map.get(row, "_type"))
+  defp member(_of, _row), do: nil
 
   # A top-level rich text the post changed, with what the page showed
   # (`seen`, `UnderLock.top/3`), task-fa07c64d344638fb: read as an object's

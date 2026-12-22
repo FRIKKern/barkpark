@@ -101,6 +101,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayRefRow do
         {@search}
       </div>
       <div :if={@state != "empty"} class="dk-ref-value" id={@stem} tabindex="-1">
+        <input :if={@key} type="hidden" name={"#{@input_name}._key"} value={@key} />
         <input type="hidden" name={@input_name} value={@value} />
         <.target_link
           :if={@state in ["found", "hidden"] and @link}

@@ -73,6 +73,16 @@ defmodule BarkparkWeb.Studio.StudioLive.PostBases do
 
   def untouched_keys(_socket, _posted), do: []
 
+  @doc "The contents this page can have been drawn with: this tab's own row and the ones above."
+  def contents(socket) do
+    own =
+      with %{content: %{} = content} <- socket.assigns[:editor_doc],
+           do: [content],
+           else: (_ -> [])
+
+    own ++ for(%{content: content} <- bases(socket), do: content)
+  end
+
   # The title input draws an empty string for a nil column.
   defp snapshot(doc) do
     %{
