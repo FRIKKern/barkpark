@@ -163,11 +163,18 @@ func parseGlobals(args []string) (globals, []string, error) {
 			continue
 		}
 
+		// Short flags written together: -qh is -q -h.
+		if short := shortFlags(a); short != nil {
+			args = append(short, args[i+1:]...)
+			i = 0
+			continue
+		}
+
 		// Support --flag=value form.
 		key := a
 		inlineVal := ""
 		hasInline := false
-		if eq := strings.IndexByte(a, '='); eq >= 0 && strings.HasPrefix(a, "--") {
+		if eq := strings.IndexByte(a, '='); eq >= 0 && (strings.HasPrefix(a, "--") || boolFlags[a[:eq]]) {
 			key = a[:eq]
 			inlineVal = a[eq+1:]
 			hasInline = true
@@ -217,6 +224,23 @@ func parseGlobals(args []string) (globals, []string, error) {
 		i++
 	}
 	return g, rest, nil
+}
+
+// shortFlags is -qh as -q and -h, when every letter is a short global flag. Any
+// other word that begins with one dash is left alone: it may be text.
+func shortFlags(a string) []string {
+	if len(a) < 3 || a[0] != '-' {
+		return nil
+	}
+	var short []string
+	for _, letter := range a[1:] {
+		flag := "-" + string(letter)
+		if !valueFlags[flag] && !boolFlags[flag] {
+			return nil
+		}
+		short = append(short, flag)
+	}
+	return short
 }
 
 // set applies one parsed flag. Bool flags ignore val.

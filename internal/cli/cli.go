@@ -88,7 +88,7 @@ func Execute(args []string) int {
 		return runVersion(out, g)
 	}
 
-	if g.help && len(rest) == 0 {
+	if g.help && (len(rest) == 0 || len(rest) == 1 && rest[0] == "help") {
 		usageTop(out.asked())
 		return exitOK
 	}
@@ -185,7 +185,9 @@ func Execute(args []string) int {
 	// THROUGH to the normal manifest dispatch — the same shape as the `server
 	// ls`→`servers` and `task tui` precedents. Task-noun-only by design.
 	if alias, ok := taskVerbAliases[verb]; ok && noun == "task" {
-		out.errf("note: `task %s` is not a verb — running `barkpark task %s`", verb, alias)
+		if !g.help {
+			out.errf("note: `task %s` is not a verb — running `barkpark task %s`", verb, alias)
+		}
 		verb = alias
 	}
 

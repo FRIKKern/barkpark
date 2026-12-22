@@ -30,20 +30,80 @@ import (
 
 const helpChildEnv = "BP_TEST_HELP_COMMANDS"
 
-var helpCommandToken = regexp.MustCompile(`^[a-z][a-z-]*$`)
+var (
+	runsRe       = regexp.MustCompile(`return (run[A-Za-z0-9_]+)\(`)
+	firstWordRe  = regexp.MustCompile(`(?m)^\s*if .*$`)
+	comparedRe   = regexp.MustCompile(`\b(?:args|rest|tail)\[\d\] == "([a-z][a-z0-9-]*)"`)
+	commandToken = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+)
 
-// commandsBelow follows the dispatch switches from the handler down.
+// dispatched reads a dispatcher's source: the words it picks a command by, in a
+// `case "word":` or an `if args[0] == "word"`, and the handlers each may run. What
+// it runs outside of both is under "".
+func dispatched(body string) map[string][]string {
+	found := map[string][]string{}
+	add := func(word string, handlers [][]string) {
+		if _, ok := found[word]; !ok {
+			found[word] = nil
+		}
+		for _, h := range handlers {
+			found[word] = append(found[word], h[1])
+		}
+	}
+	block := func(words []string, text string) {
+		for _, at := range firstWordRe.FindAllStringIndex(text, -1) {
+			for _, word := range comparedRe.FindAllStringSubmatch(text[at[0]:at[1]], -1) {
+				if h := runsRe.FindAllStringSubmatch(text[at[1]:], 1); h != nil {
+					for _, before := range words {
+						add(strings.TrimSpace(before+" "+word[1]), h)
+					}
+				}
+			}
+		}
+		for _, word := range words {
+			if word != "" {
+				add(word, runsRe.FindAllStringSubmatch(text, -1))
+			}
+		}
+	}
+	cases := caseTokensRe.FindAllStringSubmatchIndex(body, -1)
+	if cases == nil {
+		block([]string{""}, body)
+		return found
+	}
+	block([]string{""}, body[:cases[0][0]])
+	for i, at := range cases {
+		end := len(body)
+		if i+1 < len(cases) {
+			end = cases[i+1][0]
+		}
+		var words []string
+		for _, word := range quotedRe.FindAllStringSubmatch(body[at[2]:at[3]], -1) {
+			if commandToken.MatchString(word[1]) {
+				words = append(words, word[1])
+			}
+		}
+		block(words, body[at[1]:end])
+	}
+	return found
+}
+
+// commandsBelow follows the dispatchers from the handler down.
 func commandsBelow(bodies map[string]string, handler string, path []string, found map[string][]string) {
 	if len(path) > 5 {
 		return
 	}
-	for token, next := range dispatchCaseHandlers(bodies[handler]) {
-		if !helpCommandToken.MatchString(token) || next == handler {
-			continue
+	for words, handlers := range dispatched(bodies[handler]) {
+		if handlers == nil && len(path) > 0 {
+			continue // a flag's value, or a word this dispatcher answers itself
 		}
-		command := append(append([]string{}, path...), token)
+		command := append(append([]string{}, path...), strings.Fields(words)...)
 		found[strings.Join(command, " ")] = command
-		commandsBelow(bodies, next, command, found)
+		for _, next := range handlers {
+			if next != handler {
+				commandsBelow(bodies, next, command, found)
+			}
+		}
 	}
 }
 
@@ -52,9 +112,6 @@ func everyCommand(t *testing.T) map[string][][]string {
 	t.Helper()
 	bodies := packageFuncBodies(t)
 	found := map[string][]string{}
-	for _, noun := range dispatchCaseVerbs(bodies["Execute"]) {
-		found[noun] = []string{noun}
-	}
 	commandsBelow(bodies, "Execute", nil, found)
 	for _, b := range nounBuiltins {
 		command := []string{b.Noun, b.Verb}
@@ -86,11 +143,16 @@ func everyCommand(t *testing.T) map[string][][]string {
 		}
 	}
 	// Fewer means that the reading broke, not that bp lost commands.
-	if builtin < 300 || len(found)-builtin < 80 {
+	if builtin < 600 || len(found)-builtin < 200 {
 		t.Fatalf("read %d built-in commands and %d of the server's; the way they are read no longer fits the source",
 			builtin, len(found)-builtin)
 	}
-	delete(found, "help")
+	// Picked by an if, not a switch, and with a digit in the name.
+	for _, command := range []string{"doctor", "barkparks adopt", "barkparks remove", "barkparks backfill-media-sha1"} {
+		if found[command] == nil {
+			t.Fatalf("did not read %q; the way the commands are read no longer fits the source", command)
+		}
+	}
 	byNoun := map[string][][]string{}
 	for _, command := range found {
 		byNoun[command[0]] = append(byNoun[command[0]], command)
@@ -98,9 +160,13 @@ func everyCommand(t *testing.T) map[string][][]string {
 	return byNoun
 }
 
-// asksForHelp is the ways to ask: alone, after arguments and flags, and before them.
+// asksForHelp is the ways to ask: alone, after arguments and flags, before them,
+// before the command, and written together with another short flag.
 func asksForHelp(command []string) [][]string {
 	with := func(more ...string) []string { return append(append([]string{}, command...), more...) }
+	if command[0] == "help" {
+		return [][]string{with("--help"), with("-h"), with("-qh")}
+	}
 	flags := append([]string{"one", "two", "three", "--yes"}, builtinPathCandidates(strings.Join(command, " "))...)
 	return [][]string{
 		with("--help"),
@@ -109,6 +175,9 @@ func asksForHelp(command []string) [][]string {
 		with("one", "two", "--help"),
 		with(append(flags, "--help")...),
 		with("--help", "one", "two", "three"),
+		append([]string{"-h"}, command...),
+		with("-qh"),
+		with("one", "-hv"),
 	}
 }
 
@@ -232,12 +301,32 @@ func filesBelow(t *testing.T, dir, but string) string {
 
 // A `--help` that is somebody's text is not a request for help.
 func TestHelpAsText(t *testing.T) {
-	g, rest, err := parseGlobals([]string{"search", "query", "--", "--help"})
-	if err != nil || g.help || fmt.Sprint(rest) != "[search query -- --help]" {
-		t.Errorf("after --: help=%v rest=%v err=%v", g.help, rest, err)
+	for _, c := range []struct {
+		args []string
+		rest string
+	}{
+		{[]string{"search", "query", "--", "--help", "-h", "-qh"}, "[search query -- --help -h -qh]"},
+		{[]string{"--token=--help", "doc", "patch", "--set=title=--help"}, "[doc patch --set=title=--help]"},
+		{[]string{"search", "query", "-fixed", "-helpful", "-5"}, "[search query -fixed -helpful -5]"},
+	} {
+		if g, rest, err := parseGlobals(c.args); err != nil || g.help || fmt.Sprint(rest) != c.rest {
+			t.Errorf("%v: help=%v rest=%v err=%v; want no help and %s", c.args, g.help, rest, err, c.rest)
+		}
 	}
-	g, rest, err = parseGlobals([]string{"--token=--help", "doc", "patch", "--set=title=--help"})
-	if err != nil || g.help || g.token != "--help" || fmt.Sprint(rest) != "[doc patch --set=title=--help]" {
-		t.Errorf("as a value: help=%v token=%q rest=%v err=%v", g.help, g.token, rest, err)
+	if g, _, err := parseGlobals([]string{"--token=--help", "whoami"}); err != nil || g.token != "--help" {
+		t.Errorf("the token is %q, err=%v", g.token, err)
+	}
+}
+
+func TestShortFlagsTogether(t *testing.T) {
+	g, rest, err := parseGlobals([]string{"task", "next", "-qo", "json", "me"})
+	if err != nil || !g.quiet || g.output != "json" || fmt.Sprint(rest) != "[task next me]" {
+		t.Errorf("-qo json: quiet=%v output=%q rest=%v err=%v", g.quiet, g.output, rest, err)
+	}
+	// Refused, as --help=1 and -p without a value are: never an argument.
+	for _, arg := range []string{"-h=1", "-h=true", "--help=1", "-ph"} {
+		if _, rest, err := parseGlobals([]string{"task", "next", arg}); err == nil {
+			t.Errorf("%s was taken as an argument: %v", arg, rest)
+		}
 	}
 }
