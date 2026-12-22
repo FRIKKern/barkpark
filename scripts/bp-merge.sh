@@ -641,52 +641,65 @@ read_sigpipe_check() {
 # control fooled two agents on 2026-09-22 — one of them while building the very
 # fix this block exists to have caught. Pinning it is not belt-and-braces.
 #
-# IT SCANS ONLY THIS PR'S OWN CHANGED FILES, and that is a cost decision as
-# well as a correctness one. The ratchet is a whole-tree number, so a red can be
-# INHERITED from main, and printing 85 pre-existing sites would bury the one
-# line the author is answerable for. MEASURED on this tree 2026-09-22: the whole
-# corpus is 36.9s over 473 files; the scanner takes explicit targets, and one
-# file is 0.109s. So the refusal path costs a tenth of a second, not half a
-# minute. An empty result is therefore informative, not a failure, and the
-# refusal says which of the two it means.
+# IT PRINTS ONLY WHAT THIS PR ANSWERS FOR. The ratchet is a whole-tree number,
+# so a red can be INHERITED from main, and printing every banked site would bury
+# the one line the author owns. An empty answer is therefore information, and
+# that is why it may only be given by scans that finished.
+#
+# IT TAKES TWO SCANS. A shell module that never sets pipefail itself inherits it
+# from the script that sources it, so the module scanned ALONE has no finding.
+# scripts/lib/pds-live-lib.sh:94 is such a site: a PR changing only that file was
+# told "no site, may be inherited, record the override". So:
+#   1. the changed files alone, which also follows what they source;
+#   2. the scanner's own whole tree, as CI runs it, kept to the changed files.
+# The second takes about half a minute, and only on a PR that is already red.
 #
 # A DELETED file is skipped rather than passed to find(1), which would abort the
 # scan and turn a naming step into a crash on exactly the PR that removed a bad
 # reader.
+#
+# RETURNS 2 when a scan did not finish; what it could name is still printed.
+sigpipe_scan() { # $@ = targets, none = the scanner's own roots -> its report; 2 = did not finish
+  local out errf rc=0
+  errf="$(mktemp "${TMPDIR:-/tmp}/bp-merge-sigpipe.XXXXXX")" || return 2
+  out="$(PIPEFAIL_SCAN_ROOT="$REPO_ROOT" bash "$SIGPIPE_SCRIPT" --min-confidence high "$@" 2>"$errf")" || rc=$?
+  printf '%s\n' "$out"
+  # The summary line is the scanner's last word. Without it, or with anything on
+  # stderr, an empty report is a scan that broke and not a clean file.
+  if [ "$rc" != "0" ] || [ -s "$errf" ] || [[ "$out" != *"pipefail-sigpipe-scan: "*" finding(s)"* ]]; then
+    {
+      echo "bp-merge: the pipefail scanner did not finish (exit $rc). Its stderr:"
+      if [ -s "$errf" ]; then sed 's/^/            /' "$errf"; else echo "            <nothing on stderr>"; fi
+    } >&2
+    rc=2
+  fi
+  rm -f "$errf"
+  return "$rc"
+}
+
 sigpipe_sites_in_changed_files() { # $1 = changed files under a scanned root -> finding lines, or nothing
-  local args=() f out errf="" rc=0
-  [ -f "$SIGPIPE_SCRIPT" ] || return 0
+  local args=() f own tree rc=0
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     [ -f "$REPO_ROOT/$f" ] || continue
     args+=("$REPO_ROOT/$f")
   done <<<"$1"
   [ "${#args[@]}" -gt 0 ] || return 0
-  # THE SCANNER'S STDERR IS KEPT, not thrown away. When the scanner cannot read
-  # a file or refuses its input, the site list comes back short or empty, and
-  # the refusal below then says "no site found" without saying why. Harness row
-  # 91 flaked once on febb33ee with no visible cause; the next one should show
-  # it. The pass/fail result does not change: a failed scan still names what it
-  # could, as before. The scanner's message and exit code go to stderr, right
-  # above the refusal. A temp file, not `2>&1`: the finding lines must stay
-  # clean on stdout.
-  errf="$(mktemp "${TMPDIR:-/tmp}/bp-merge-sigpipe.XXXXXX" 2>/dev/null)" || errf=""
-  out="$(PIPEFAIL_SCAN_ROOT="$REPO_ROOT" bash "$SIGPIPE_SCRIPT" --min-confidence high "${args[@]}" 2>"${errf:-/dev/null}")" || rc=$?
-  if [ "$rc" != "0" ] || { [ -n "$errf" ] && [ -s "$errf" ]; }; then
+  own="$(sigpipe_scan "${args[@]}")" || rc=2
+  tree="$(sigpipe_scan)" || rc=2
+  # A finding is "path:line: [tier] ..." with its source line indented under it.
+  CHANGED="$(printf '%s\n' "${args[@]}")" awk '
+    BEGIN { n = split(ENVIRON["CHANGED"], c, "\n"); for (i = 1; i <= n; i++) changed[c[i]] = 1 }
+    $0 == "== tree ==" { tree = 1; keep = 0; next }
+    /^pipefail-sigpipe-scan:/ || /^$/ { next }
+    /^ / { if (keep) print; next }
     {
-      echo "bp-merge: the pipefail scanner exited $rc while naming sites; the site list may be incomplete. Its stderr:"
-      if [ -n "$errf" ] && [ -s "$errf" ]; then
-        sed 's/^/            /' "$errf"
-      else
-        echo "            <nothing on stderr>"
-      fi
-    } >&2
-  fi
-  [ -z "$errf" ] || rm -f "$errf"
-  [ -n "$out" ] || return 0
-  # Drop the scanner's own summary line and the blank around it; what is left is
-  # the finding lines and the offending source line under each.
-  grep -v -e '^pipefail-sigpipe-scan:' -e '^$' <<<"$out" || true
+      site = $0; sub(/: \[.*/, "", site)
+      path = site; sub(/:[0-9]+$/, "", path)
+      keep = !(site in seen) && (!tree || (path in changed))
+      if (keep) { seen[site] = 1; print }
+    }' <<<"$own"$'\n== tree ==\n'"$tree" || rc=2
+  return "$rc"
 }
 
 sigpipe_refuse_or_override() { # $1 = html_url  $2 = changed-file list
@@ -712,8 +725,8 @@ sigpipe_refuse_or_override() { # $1 = html_url  $2 = changed-file list
     } >&2
     exit 9
   fi
-  local sites
-  sites="$(sigpipe_sites_in_changed_files "$files")"
+  local sites scan_rc=0
+  sites="$(sigpipe_sites_in_changed_files "$files")" || scan_rc=$?
   {
     echo "bp-merge: REFUSED — SIGPIPE SCAN RED: '$SIGPIPE_CHECK_NAME' concluded FAILURE on $HEAD_SHA."
     echo "          This PR touches a path the scanner reads, and the scan on THIS HEAD is red."
@@ -730,7 +743,12 @@ sigpipe_refuse_or_override() { # $1 = html_url  $2 = changed-file list
       echo "          RESOLVE: replace the truncating reader with \`grep -m1\`. That removes the"
       echo "          PIPE, not the truncation: the producer stops, nothing closes a downstream"
       echo "          read, and there is no 141. Behaviour is byte-identical."
-    else
+    fi
+    if [ "$scan_rc" != "0" ]; then
+      echo "          THE SCAN HERE DID NOT FINISH, so whether this PR adds a site is UNKNOWN."
+      echo "          Its message is above. This is no sign that the red is inherited: fix the"
+      echo "          scan and run this script again."
+    elif [ -z "$sites" ]; then
       echo "          NO high-confidence site was found in the files this PR changed."
       echo "          The ratchet is a WHOLE-TREE count, so this red may be INHERITED from main."
       echo "          Check before you decide whose it is:"
