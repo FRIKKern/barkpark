@@ -1955,6 +1955,10 @@ defmodule BarkparkCloud.ReaderLessInstrumentCensusTest do
       "the staleness stamp for the apply-arming probe, written at registry.ex:4786 and :5259. barkpark.ex:330 says it plainly: it records HOW STALE the arming reading is, and only the arming decision in cloud/lib consults it. No envelope carries it.",
     "autoupdate_halted" =>
       "the fleet-wide autoupdate kill switch, read by Registry.autoupdate_halted?/0 (registry.ex:5405) and flipped by set_autoupdate_halted/1. It gates a worker and has no wire surface at all — an operator throws it by function call, which is why nothing in five trees names it.",
+    "autoupdate_asked_release" =>
+      "the release a server in flight was asked to update to, set and cleared with autoupdate_triggered_at. The rollout worker reads it to tell that the server got there, also when a newer one is out, and to name it in the reason it stops with. A person reads it there, as part of halted_reason.",
+    "autoupdate_halted_reason" =>
+      "why the rollout stopped by itself, in words for the person who resumes it. The rollout routes send it as `halted_reason` (router.ex, rollout_state_json/1), and under that name the console's banner and `bp cloud rollout status` show it. Only the column's own name is read by nobody.",
     "box_refusal_code" =>
       "the BOX's own code word for a refusal (sites/deploy.ex:1750). It is TRANSLATED, not dark: deploy_ledger.ex:1202 buckets it into the ledger's named cause, and that cause is `failure_class` — a registered row with real readers. The raw code word reaching a terminal would add vocabulary nobody outside the box owns.",
     "build_sha256" =>

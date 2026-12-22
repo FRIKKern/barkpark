@@ -5538,7 +5538,7 @@ defmodule BarkparkCloud.Web.Router do
     if conn.halted do
       conn
     else
-      json(conn, 200, rollout_state_json(Registry.autoupdate_halted?()))
+      json(conn, 200, rollout_state_json(Registry.autoupdate_halt()))
     end
   end
 
@@ -5548,8 +5548,8 @@ defmodule BarkparkCloud.Web.Router do
     if conn.halted do
       conn
     else
-      {:ok, _} = Registry.set_autoupdate_halted(true)
-      json(conn, 200, rollout_state_json(true))
+      {:ok, now} = Registry.set_autoupdate_halted(true)
+      json(conn, 200, rollout_state_json(Registry.autoupdate_halt(now)))
     end
   end
 
@@ -5559,8 +5559,8 @@ defmodule BarkparkCloud.Web.Router do
     if conn.halted do
       conn
     else
-      {:ok, _} = Registry.set_autoupdate_halted(false)
-      json(conn, 200, rollout_state_json(false))
+      {:ok, now} = Registry.set_autoupdate_halted(false)
+      json(conn, 200, rollout_state_json(Registry.autoupdate_halt(now)))
     end
   end
 
@@ -5587,7 +5587,7 @@ defmodule BarkparkCloud.Web.Router do
     if conn.halted do
       conn
     else
-      json(conn, 200, rollout_state_json(Registry.autoupdate_halted?()))
+      json(conn, 200, rollout_state_json(Registry.autoupdate_halt()))
     end
   end
 
@@ -5597,8 +5597,8 @@ defmodule BarkparkCloud.Web.Router do
     if conn.halted do
       conn
     else
-      {:ok, _} = Registry.set_autoupdate_halted(true)
-      json(conn, 200, rollout_state_json(true))
+      {:ok, now} = Registry.set_autoupdate_halted(true)
+      json(conn, 200, rollout_state_json(Registry.autoupdate_halt(now)))
     end
   end
 
@@ -6005,8 +6005,8 @@ defmodule BarkparkCloud.Web.Router do
     if conn.halted do
       conn
     else
-      {:ok, _} = Registry.set_autoupdate_halted(false)
-      json(conn, 200, rollout_state_json(false))
+      {:ok, now} = Registry.set_autoupdate_halted(false)
+      json(conn, 200, rollout_state_json(Registry.autoupdate_halt(now)))
     end
   end
 
@@ -14893,8 +14893,11 @@ defmodule BarkparkCloud.Web.Router do
   # `halted` is passed in rather than re-read: the halt/resume twins have just
   # WRITTEN it, and re-reading would race their own write. The counters are read
   # fresh either way — they are a measurement, not an echo.
-  defp rollout_state_json(halted) when is_boolean(halted) do
-    Registry.autoupdate_rollout_counts() |> Map.put(:halted, halted)
+  #
+  # `halted_reason` is set when the rollout stopped by itself: which server, why and
+  # what to do. The console's banner and `bp cloud rollout status` show it as it is.
+  defp rollout_state_json(%{halted: _, halted_reason: _} = halt) do
+    Map.merge(Registry.autoupdate_rollout_counts(), halt)
   end
 
   # One fleet row for GET /v1/operator/fleet — the cross-team operator roll-up.

@@ -376,6 +376,8 @@ defmodule BarkparkCloud.Registry.Barkpark do
     field :autoupdate_paused, :boolean, default: false
     field :pinned_release, :string
     field :autoupdate_triggered_at, :utc_datetime_usec
+    # The release it was asked to update to, for as long as it is in flight.
+    field :autoupdate_asked_release, :string
 
     # isu-w5.2 rollout CHANNEL — "prod" (fleet default) or "staging" (the canary
     # boxes the AutoupdateRolloutWorker advances FIRST and health-gates prod
@@ -1015,12 +1017,12 @@ defmodule BarkparkCloud.Registry.Barkpark do
 
   @doc """
   Narrow changeset for the isu-w4 in-flight marker — ONLY `autoupdate_triggered_at`
-  is castable, so the rollout worker can stamp/clear "a self-update is in flight
+  and the release asked for are castable, so the rollout worker can stamp/clear "a self-update is in flight
   for this instance" without touching policy or identity. Written only by
   `Registry.mark_autoupdate_triggered/1` and `Registry.clear_autoupdate_triggered/1`.
   """
   def autoupdate_trigger_changeset(barkpark, attrs) do
-    cast(barkpark, attrs, [:autoupdate_triggered_at])
+    cast(barkpark, attrs, [:autoupdate_triggered_at, :autoupdate_asked_release])
   end
 
   @doc """

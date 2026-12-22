@@ -5,7 +5,8 @@ defmodule BarkparkCloud.RegistryAutoupdateTest do
   honours every gate, the in-flight query + markers behave, and the narrow
   policy setter can touch nothing but its three fields.
   """
-  use BarkparkCloud.DataCase, async: true
+  # Not async: the rollout's settings are one row, which these tests lock.
+  use BarkparkCloud.DataCase, async: false
 
   alias BarkparkCloud.{Accounts, Registry, Repo}
   alias BarkparkCloud.Registry.{Barkpark, Vault}

@@ -13397,7 +13397,7 @@
           ? {
               role: "warn",
               label: "SETTLE — overdue past " + OPERATOR_SETTLE_MIN + "m",
-              note: "The next rollout tick pauses this instance instead of retrying it.",
+              note: "The next rollout tick stops the whole rollout until someone resumes it.",
             }
           : {
               role: "info",
@@ -13643,12 +13643,12 @@
   }
 
   // The rollout's own vocabulary, verbatim from the worker (GR40/GR50): serial
-  // cohort-of-1, a 20-minute settle grace, pause-not-retry on a wave that never
+  // cohort-of-1, a 20-minute settle grace, a full stop at an instance that never
   // landed. Never "30m" — that number exists only in the design mock.
   function operatorCanaryFootHtml() {
     return '<p class="op-foot">Gates: SETTLE ' + OPERATOR_SETTLE_MIN +
       "m &rarr; health GATE &rarr; ADVANCE. An instance that hasn't reported itself current within " +
-      OPERATOR_SETTLE_MIN + " minutes is paused, not retried. " +
+      OPERATOR_SETTLE_MIN + " minutes stops the whole rollout until someone resumes it. " +
       "The rollout is serial — one instance at a time, and an unsettled wave blocks the next.</p>";
   }
 

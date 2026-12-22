@@ -5,7 +5,8 @@ defmodule BarkparkCloud.Workers.AutoupdateRolloutWorkerTest do
   then advance ONE eligible instance. Uses the isu-6 `StudioLinkFakeHttpClient`
   seam — the worker's real HTTP (status refresh GET, trigger POST) is programmed.
   """
-  use BarkparkCloud.DataCase, async: true
+  # Not async: the settings are one row, which these tests lock.
+  use BarkparkCloud.DataCase, async: false
 
   alias BarkparkCloud.{Accounts, Registry, Repo}
   alias BarkparkCloud.Registry.Vault
@@ -51,6 +52,13 @@ defmodule BarkparkCloud.Workers.AutoupdateRolloutWorkerTest do
       state: "idle",
       check: %{state: state, running_release: "v0.2.24", latest_release: "v0.3.0"}
     })
+  end
+
+  # The same body from a box whose last run, one that has just ended, failed.
+  defp failed_body(body) do
+    failure = %{phase: "build", source: "exit_code", exit_code: 1, tail: []}
+    run = %{mode: "self_update", finished_at: DateTime.utc_now(), failure: failure}
+    body |> Jason.decode!() |> Map.merge(run) |> Jason.encode!()
   end
 
   # The same body PLUS the `apply_enabled` SIBLING of `check` (#12995) — the key
@@ -121,7 +129,9 @@ defmodule BarkparkCloud.Workers.AutoupdateRolloutWorkerTest do
     stale = DateTime.add(DateTime.utc_now(), -30 * 60, :second)
     bp = live_behind(%{autoupdate_triggered_at: stale})
 
-    StudioLinkFakeHttpClient.program([{:ok, %{status: 200, body: check_body("behind")}}])
+    StudioLinkFakeHttpClient.program([
+      {:ok, %{status: 200, body: failed_body(check_body("behind"))}}
+    ])
 
     tick()
 
@@ -137,7 +147,9 @@ defmodule BarkparkCloud.Workers.AutoupdateRolloutWorkerTest do
     stale = DateTime.add(DateTime.utc_now(), -30 * 60, :second)
     bp = live_behind(%{autoupdate_triggered_at: stale})
 
-    StudioLinkFakeHttpClient.program([{:ok, %{status: 200, body: check_body("behind")}}])
+    StudioLinkFakeHttpClient.program([
+      {:ok, %{status: 200, body: failed_body(check_body("behind"))}}
+    ])
 
     tick()
 
@@ -238,7 +250,10 @@ defmodule BarkparkCloud.Workers.AutoupdateRolloutWorkerTest do
     settled_late = live_behind(%{autoupdate_triggered_at: stale})
 
     # ARMED, and still behind after the grace → a measured failure to land.
-    StudioLinkFakeHttpClient.program([{:ok, %{status: 200, body: armed_check_body("behind")}}])
+    StudioLinkFakeHttpClient.program([
+      {:ok, %{status: 200, body: failed_body(armed_check_body("behind"))}}
+    ])
+
     tick()
 
     latched = reload(settled_late)
@@ -248,9 +263,15 @@ defmodule BarkparkCloud.Workers.AutoupdateRolloutWorkerTest do
            "and it is on record as ARMED — so refuse_unarmed_resume/2 lets the " <>
              "operator resume it, rather than 409'ing with an irrelevant remedy"
 
-    # The 503 box is the other condition: unarmed, and NOT paused.
+    # The 503 box is the other condition: unarmed, and NOT paused. The rollout
+    # stopped at the first one, so a person resumes it.
+    {:ok, _} = Registry.set_autoupdate_halted(false)
     unarmed = live_behind()
-    StudioLinkFakeHttpClient.program([{:ok, %{status: 503, body: ~s({"error":{}})}}])
+
+    StudioLinkFakeHttpClient.program([
+      {:ok, %{status: 503, body: ~s({"error":{"code":"feature_not_configured"}})}}
+    ])
+
     tick()
 
     other = reload(unarmed)
@@ -274,7 +295,10 @@ defmodule BarkparkCloud.Workers.AutoupdateRolloutWorkerTest do
   # latched per 5-minute tick until the whole fleet was off autoupdate.
   test "a 503 records the box unarmed and does NOT latch it off autoupdate" do
     bp = live_behind()
-    StudioLinkFakeHttpClient.program([{:ok, %{status: 503, body: ~s({"error":{}})}}])
+
+    StudioLinkFakeHttpClient.program([
+      {:ok, %{status: 503, body: ~s({"error":{"code":"feature_not_configured"}})}}
+    ])
 
     tick()
 
@@ -301,7 +325,7 @@ defmodule BarkparkCloud.Workers.AutoupdateRolloutWorkerTest do
     other = live_behind()
 
     StudioLinkFakeHttpClient.program([
-      {:ok, %{status: 503, body: ~s({"error":{}})}},
+      {:ok, %{status: 503, body: ~s({"error":{"code":"feature_not_configured"}})}},
       {:ok, %{status: 202, body: ~s({"ok":true})}}
     ])
 
@@ -319,7 +343,11 @@ defmodule BarkparkCloud.Workers.AutoupdateRolloutWorkerTest do
     # into the skipped set is automatic AND so is the exit. Nothing here calls a
     # resume verb, PATCHes a policy column, or touches autoupdate_paused.
     bp = live_behind()
-    StudioLinkFakeHttpClient.program([{:ok, %{status: 503, body: ~s({"error":{}})}}])
+
+    StudioLinkFakeHttpClient.program([
+      {:ok, %{status: 503, body: ~s({"error":{"code":"feature_not_configured"}})}}
+    ])
+
     tick()
 
     assert reload(bp).apply_arming == "unarmed"

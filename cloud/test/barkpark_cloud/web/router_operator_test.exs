@@ -382,6 +382,19 @@ defmodule BarkparkCloud.Web.RouterOperatorTest do
     assert Registry.autoupdate_halted?() == false
   end
 
+  test "a rollout that stopped by itself says why, until it is resumed" do
+    assert Registry.stop_autoupdate("The rollout stopped at acme.") == :stopped
+
+    status = json_body(call(:get, "/v1/admin/autoupdate", @worker_token))
+    assert status["halted"] and status["halted_reason"] == "The rollout stopped at acme."
+
+    halt = json_body(call(:post, "/v1/admin/autoupdate/halt", @worker_token))
+    assert halt["halted_reason"] == "The rollout stopped at acme."
+
+    resume = json_body(call(:post, "/v1/admin/autoupdate/resume", @worker_token))
+    assert {resume["halted"], resume["halted_reason"]} == {false, nil}
+  end
+
   test "a WORKER token is refused on every /v1/operator/autoupdate route, and moves nothing" do
     # 401, NOT 403, and the distinction is load-bearing:
     # `require_platform_operator/2` runs `require_user/2` FIRST, and a worker
