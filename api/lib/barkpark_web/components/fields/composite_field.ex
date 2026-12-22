@@ -738,7 +738,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
     assigns = Map.put(assigns, :stored, to_string(assigns.value || ""))
 
     ~H"""
-    <span id={"#{@input_id}-color"} phx-hook="BarkparkColorField" data-value={@stored} data-doc={assigns[:switch_doc]} style="display:flex;align-items:center;gap:10px;">
+    <span id={"#{@input_id}-color"} phx-hook="BarkparkColorField" data-value={@stored} data-doc={colour_of(assigns)} style="display:flex;align-items:center;gap:10px;">
       <input type="hidden" data-color-value name={@input_name} value={@stored} phx-change={@on_change} phx-debounce="300" disabled={@readonly} />
       <input
         type="color"
@@ -766,6 +766,18 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       disabled={@readonly}
     />
     """
+  end
+
+  # Whose colour it is: the document, and in a row the row. The page keeps a
+  # colour not posted yet through a redraw only while this stays the same, so it
+  # never goes to the row that came under this one's place. nil keeps none.
+  defp colour_of(%{field: field, input_name: input} = assigns) do
+    case {assigns[:switch_doc], switch_row_identity(assigns[:id_segments] || [], field.name)} do
+      {nil, _row} -> nil
+      {_doc, ""} -> nil
+      {doc, nil} -> if String.match?(input, ~r/\[\d+\]/), do: nil, else: doc
+      {doc, row} -> doc <> row
+    end
   end
 
   defp child_id_segments([_ | _] = base, child), do: [child | base]
