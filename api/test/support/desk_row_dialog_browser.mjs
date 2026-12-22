@@ -36,15 +36,30 @@ await context.addInitScript(() => {
     note('close()', this);
     return close.apply(this, args);
   };
+  // A dialog drawn anew, or taken out with the row it is in.
+  const dialogs = (nodes) => [...nodes].flatMap((n) => (n.querySelectorAll
+    ? [...(n.matches('dialog') ? [n] : []), ...n.querySelectorAll('dialog')] : []));
+  new MutationObserver((changes) => {
+    for (const c of changes) {
+      const at = `${Math.round(performance.now())}ms`;
+      if (c.type === 'attributes' && c.target.matches('dialog'))
+        window.__trace.push(`${at} open is ${c.target.hasAttribute('open')} ${c.target.id}`);
+      for (const d of dialogs(c.removedNodes))
+        window.__trace.push(`${at} out of the page ${d.id} open ${d.hasAttribute('open')}`);
+      for (const d of dialogs(c.addedNodes)) window.__trace.push(`${at} into the page ${d.id}`);
+    }
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
 });
 
 const DIALOG = 'dialog[data-desk-item-dialog]';
 const name = '#editor-form [name="doc[rows][0].name"]';
 const other = '#editor-form [name="doc[other]"]';
 
-// The dialog as it stands, and the first thing round it that is not drawn.
+// The dialog as it stands (the one held open, else the first), and the first
+// thing round it that is not drawn.
 const stands = (page) => page.evaluate((selector) => {
-  const d = document.querySelector(selector);
+  const all = [...document.querySelectorAll(selector)];
+  const d = all.find((one) => one.open || one.matches(':modal')) || all[0];
   let hidden = null;
   for (let el = d; el && !hidden; el = el.parentElement)
     if (getComputedStyle(el).display === 'none') hidden = `${el.tagName}#${el.id}.${el.className}`;
@@ -52,9 +67,20 @@ const stands = (page) => page.evaluate((selector) => {
     focus: document.activeElement.tagName, trace: window.__trace };
 }, DIALOG);
 
-async function row(page) {
-  await page.locator('[data-desk-item-open]').first().click();
+async function row(page, nth = 0) {
+  await page.locator('[data-desk-item-open]').nth(nth).click();
   await page.locator(`${DIALOG}[open]`).waitFor();
+}
+
+// Picks a document in a reference outside the rows, as in #37454.
+async function pick(page, field) {
+  const at = page.locator('#editor-form [phx-hook="BarkparkFieldBridge"]',
+    { has: page.locator(`input[name="${field}"]`) }).last();
+  await at.locator('.menu-wrap > button').click();
+  await at.getByRole('menuitem', { name: 'Replace' }).click();
+  await page.keyboard.type('Another');
+  await at.locator('.bp-ref-dropdown-item').first().click();
+  await page.waitForTimeout(1_500);
 }
 
 async function write(page, selector, text) {
@@ -63,8 +89,8 @@ async function write(page, selector, text) {
   await page.keyboard.type(text);
 }
 
-async function look(page) {
-  const at = page.locator(DIALOG).first();
+async function look(page, nth = 0) {
+  const at = page.locator(DIALOG).nth(nth);
   await at.locator('.menu-wrap > button').click();
   await at.getByRole('menuitem', { name: 'Replace' }).click();
   await page.keyboard.type('Row');
@@ -110,6 +136,32 @@ const cases = {
     }
     return false;
   },
+  // The cases above open the row on a page where nothing was saved before.
+  'opened after a save in another field, and left alone': async (page) => {
+    await write(page, other, 'saved first');
+    await page.waitForTimeout(1_500);
+    await row(page);
+    await page.waitForTimeout(3_000);
+    return true;
+  },
+  'opened a second time, after a save from it, with a search': async (page) => {
+    await row(page);
+    await write(page, name, 'saved from the row');
+    await page.locator('.dk-item-close').first().click();
+    await page.waitForTimeout(1_500);
+    await row(page);
+    await look(page);
+    await page.waitForTimeout(1_000);
+    return true;
+  },
+  'the second row opened after two picks elsewhere, with a search': async (page) => {
+    await pick(page, 'doc[ref]');
+    await pick(page, 'doc[box].ref');
+    await row(page, 1);
+    await look(page, 1);
+    await page.waitForTimeout(1_000);
+    return true;
+  },
   // Last: the test reads both words in the store.
   'a word, a pause while it is saved, another word, closed with the cross': async (page) => {
     await row(page);
@@ -122,6 +174,7 @@ const cases = {
 };
 
 const said = {};
+const traces = {};
 for (const [what, run] of Object.entries(cases)) {
   const page = await context.newPage();
   const wrong = [];
@@ -133,7 +186,8 @@ for (const [what, run] of Object.entries(cases)) {
     const open = await run(page);
     const now = await stands(page);
     if (now.seen !== open || now.modal !== open) wrong.push(`the dialog: ${JSON.stringify(now)}`);
-    if (now.seen) await page.locator('.dk-item-close').first().click();
+    traces[what] = now.trace;
+    if (now.seen) await page.locator('dialog[open] .dk-item-close').click();
     const after = `after: ${what}`;
     await write(page, other, after);
     const held = await page.locator(other).inputValue();
@@ -147,5 +201,5 @@ for (const [what, run] of Object.entries(cases)) {
   await page.close();
 }
 await browser.close();
-process.stdout.write(`${JSON.stringify(said)}\n`);
+process.stdout.write(`${JSON.stringify({ said, traces })}\n`);
 process.exit(0);

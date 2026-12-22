@@ -18,7 +18,7 @@ defmodule BarkparkWeb.Studio.DeskRowDialogBrowserTest do
     @moduletag skip: "Set BP_STUDIO_BROWSER_TEST=1 and install Playwright to run the browser test"
   end
 
-  @moduletag timeout: 120_000, ownership_timeout: 120_000
+  @moduletag timeout: 180_000, ownership_timeout: 180_000
 
   @tag :studio_browser
   test "it stays, and it can be left" do
@@ -34,6 +34,22 @@ defmodule BarkparkWeb.Studio.DeskRowDialogBrowserTest do
           "fields" => [
             %{"name" => "title", "title" => "Title", "type" => "string"},
             %{"name" => "other", "title" => "Other", "type" => "string"},
+            %{"name" => "ref", "title" => "Ref", "type" => "reference", "refType" => type},
+            %{
+              "name" => "pic",
+              "title" => "Pic",
+              "type" => "image",
+              "options" => %{"hotspot" => true},
+              "fields" => [%{"name" => "alt", "title" => "Alt", "type" => "string"}]
+            },
+            %{
+              "name" => "box",
+              "title" => "Box",
+              "type" => "composite",
+              "fields" => [
+                %{"name" => "ref", "title" => "Ref", "type" => "reference", "refType" => type}
+              ]
+            },
             %{
               "name" => "rows",
               "title" => "Rows",
@@ -42,6 +58,7 @@ defmodule BarkparkWeb.Studio.DeskRowDialogBrowserTest do
                 "type" => "composite",
                 "fields" => [
                   %{"name" => "name", "title" => "Name", "type" => "string"},
+                  %{"name" => "pic", "title" => "Pic", "type" => "image"},
                   %{"name" => "ref", "title" => "Ref", "type" => "reference", "refType" => type}
                 ]
               }
@@ -52,13 +69,20 @@ defmodule BarkparkWeb.Studio.DeskRowDialogBrowserTest do
       )
 
     ref = %{"_type" => "reference", "_ref" => "#{type}-target"}
-    rows = [%{"_key" => "a", "name" => "First", "ref" => ref}]
 
-    for {doc, content} <- [
-          {"#{type}-target", %{}},
-          {id, %{"other" => "before", "rows" => rows}}
+    rows = [
+      %{"_key" => "a", "name" => "First", "ref" => ref},
+      %{"_key" => "b", "name" => "Second", "ref" => ref}
+    ]
+
+    content = %{"other" => "before", "ref" => ref, "box" => %{"ref" => ref}, "rows" => rows}
+
+    for {doc, title, content} <- [
+          {"#{type}-target", "Row target", %{}},
+          {"#{type}-another", "Another target", %{}},
+          {id, "Row dialog", content}
         ] do
-      attrs = %{"doc_id" => "drafts." <> doc, "title" => "Row dialog", "content" => content}
+      attrs = %{"doc_id" => "drafts." <> doc, "title" => title, "content" => content}
       {:ok, _} = Content.upsert_document(type, attrs, @dataset, source: :api)
     end
 
@@ -86,7 +110,8 @@ defmodule BarkparkWeb.Studio.DeskRowDialogBrowserTest do
     }
 
     Port.command(browser, Jason.encode!(page) <> "\n")
-    said = heard(browser, "")
+    %{"said" => said, "traces" => traces} = heard(browser, "")
+    for {what, trace} <- traces, do: IO.puts("\n-- #{what}\n  " <> Enum.join(trace, "\n  "))
 
     for {what, [_ | _] = wrong} <- said,
         do: IO.puts("\n== #{what}\n  " <> Enum.join(wrong, "\n  "))
@@ -94,9 +119,9 @@ defmodule BarkparkWeb.Studio.DeskRowDialogBrowserTest do
     {doc, _, _} = Content.fetch_doc_with_draft(type, id, @dataset)
     IO.puts("\nstored at the end: #{Jason.encode!(Map.take(doc.content, ~w(rows other)))}")
     assert for({what, [_ | _]} <- said, do: what) == []
-    assert map_size(said) == 7
+    assert map_size(said) == 10
     last = "a word, a pause while it is saved, another word, closed with the cross"
-    assert [%{"name" => "one word and another"}] = doc.content["rows"]
+    assert [%{"name" => "one word and another"}, _] = doc.content["rows"]
     assert doc.content["other"] == "after: #{last}"
   end
 
@@ -111,7 +136,7 @@ defmodule BarkparkWeb.Studio.DeskRowDialogBrowserTest do
       {^browser, {:exit_status, status}} ->
         flunk("The browser script ended (#{status}): #{output}")
     after
-      100_000 -> flunk("The browser script went quiet: #{output}")
+      160_000 -> flunk("The browser script went quiet: #{output}")
     end
   end
 end
