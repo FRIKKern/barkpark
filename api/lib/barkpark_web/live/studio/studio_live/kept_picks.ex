@@ -72,6 +72,7 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
 
   import Phoenix.Component, only: [assign: 2]
 
+  alias Barkpark.Content.CanonicalShapes
   alias BarkparkWeb.Components.FieldInputs
   alias BarkparkWeb.Studio.StudioLive.{Path, PostedReferences, PostedRows, PostIdentity}
 
@@ -99,7 +100,7 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
     socket = assign(socket, editor_post_picks: picks)
 
     # What is left is the page's own: each id as the reference it stands for.
-    whole = PostedReferences.whole(params, form, fields(schema))
+    whole = PostedReferences.whole(params, form, fields(CanonicalShapes.for_type(schema, nil)))
 
     case fun.(whole, socket) do
       {:noreply, socket} ->

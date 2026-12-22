@@ -6,7 +6,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
   """
   use ExUnit.Case, async: true
 
-  alias Barkpark.Content.Forms
+  alias Barkpark.Content.{CanonicalShapes, Forms}
   alias BarkparkWeb.Studio.StudioLive.PostedReferences
 
   @reference %{"type" => "reference", "refType" => "x"}
@@ -291,6 +291,87 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
       %{"doc[box].refs" => refs} = rows("doc[box].refs", same) |> whole(was)
       assert Forms.object_from_form(box, %{"refs" => refs}, was["box"]) == was["box"]
     end
+  end
+
+  # The form of what is stored, with `:canonical_shape_writes` off and on.
+  # `off` marks the fields as `CanonicalShapes.for_type/2` does then.
+  defp off(fields) when is_list(fields), do: Enum.map(fields, &off/1)
+
+  defp off(%{} = field) do
+    for {key, value} <- field, into: %{CanonicalShapes.keep_key() => true} do
+      {key, if(key in ["fields", "of"], do: off(value), else: value)}
+    end
+  end
+
+  defp picked_in(fields, name, path, rows, i, id) do
+    posted =
+      for {row, j} <- Enum.with_index(rows),
+          now = if(j == i, do: id, else: posted_id(row)),
+          pair <- [{"#{name}[#{j}]", now}, {"#{name}[#{j}]._key", is_map(row) && row["_key"]}],
+          elem(pair, 1),
+          do: pair
+
+    post(posted) |> PostedReferences.whole(form(path, rows), fields) |> read(name)
+  end
+
+  defp posted_id(%{} = row), do: row["_ref"] || ""
+  defp posted_id(id), do: id
+
+  @object %{"_key" => "k1", "_type" => "reference", "_ref" => "a", "note" => "n"}
+  @new %{"_key" => "k2", "_type" => "reference"}
+  @bare %{"_type" => "reference", "_ref" => "b"}
+
+  # `{rows, the row picked "b" in, what it is then with the setting off, and on}`
+  @forms [
+    {[@object, @new], 0, %{@object | "_ref" => "b"}, %{@object | "_ref" => "b"}},
+    {[%{"_ref" => "a"}], 0, %{"_ref" => "b"}, @bare},
+    {["a", "c"], 0, "b", @bare},
+    {["a", @object], 1, %{@object | "_ref" => "b"}, %{@object | "_ref" => "b"}},
+    # A row just added: as the others are, and an id where none says.
+    {[@object, @new], 1, Map.put(@new, "_ref", "b"), Map.put(@new, "_ref", "b")},
+    {["a", @new], 1, "b", Map.put(@new, "_ref", "b")},
+    {["a", @object, @new], 2, "b", Map.put(@new, "_ref", "b")},
+    {[@new], 0, "b", Map.put(@new, "_ref", "b")}
+  ]
+
+  test "a pick in a list takes the form of what is stored" do
+    for {name, path} <- @lists, {rows, i, off, on} <- @forms do
+      now = picked_in(off(fields()), name, path, rows, i, "b")
+      assert Enum.at(now, i) == off, "off, #{name}: #{inspect({rows, i})}"
+      # Off, the other rows are as they were, whatever they are.
+      assert List.delete_at(now, i) == List.delete_at(rows, i)
+
+      now = picked_in(fields(), name, path, rows, i, "b")
+      assert Enum.at(now, i) == on, "on, #{name}: #{inspect({rows, i})}"
+    end
+  end
+
+  test "a pick in a field or an object: an object stays one, an id an id, nothing is the id" do
+    for {stored, off, on} <- [
+          {ref("a", nil), picked(ref("a", nil), "b"), picked(ref("a", nil), "b")},
+          {%{"_ref" => "a"}, %{"_ref" => "b"}, @bare},
+          {%{"_type" => "reference"}, @bare, @bare},
+          # The save makes these an object with the setting on.
+          {"a", "b", "b"},
+          {"", "b", "b"},
+          {nil, "b", "b"},
+          {%{}, "b", "b"}
+        ] do
+      posted = post([{"doc[ref]", "b"}, {"doc[box].ref", "b"}])
+      form = %{"ref" => stored, "box" => %{"ref" => stored}}
+
+      for {fields, want} <- [{off(fields()), off}, {fields(), on}] do
+        assert PostedReferences.whole(posted, form, fields) ==
+                 %{"doc" => %{"ref" => want}, "doc[box].ref" => want}
+      end
+    end
+  end
+
+  test "a row that names no document keeps its own keys when another is picked" do
+    new = Map.put(@new, "note", "kept")
+
+    for {name, path} <- @lists,
+        do: assert([_, ^new] = picked_in(fields(), name, path, [@object, new], 0, "b"))
   end
 
   # Another row's key, posted for a row inside this one, reaches nothing.

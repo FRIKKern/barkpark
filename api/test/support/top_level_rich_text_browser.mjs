@@ -23,6 +23,33 @@ try {
   await context.addCookies(
     Object.entries(cookies).map(([name, value]) => ({ name, value, url: origin })));
 
+  // Who shuts a dialog, for `shown`: a call of close(), its `open` taken off,
+  // or the dialog taken out of the page.
+  await context.addInitScript(() => {
+    const why = (window.__shut = []);
+    const at = (how) => why.push(`${how} ${new Error().stack.split('\n').slice(2, 9).join(' <')}`);
+    const item = (el) => el.matches?.('dialog[data-desk-item-dialog]');
+    const { close } = HTMLDialogElement.prototype;
+    HTMLDialogElement.prototype.close = function (...args) {
+      if (item(this)) at('close()');
+      return close.apply(this, args);
+    };
+    const { removeAttribute } = Element.prototype;
+    Element.prototype.removeAttribute = function (name) {
+      if (name === 'open' && this.isConnected && item(this)) at('open taken off');
+      return removeAttribute.call(this, name);
+    };
+    new MutationObserver((changes) => {
+      for (const { removedNodes } of changes) {
+        for (const node of removedNodes) {
+          const gone = node.nodeType === 1 && !node.isConnected &&
+            (item(node) ? node : node.querySelector('dialog[data-desk-item-dialog][open]'));
+          if (gone) why.push(`taken out of the page: ${node.tagName} ${node.id} (${gone.id})`);
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
+
   const page = await context.newPage();
   const say = (words) => process.stdout.write(`${words}\n`);
   // What the browser says of the page it is on, told if that never connects.
@@ -53,11 +80,19 @@ try {
     const open = async () => {
       if (inItem) await page.locator(`[data-desk-item-open="${await dialog.getAttribute('id')}"]`).click();
       await text.waitFor();
+      await page.evaluate(() => { window.__shut.length = 0; });
       await drawn();
     };
-    // Only the test shuts it: nothing Studio does may take the text away.
-    const shown = async (step) => assert.ok(
-      await text.isVisible(), `${name} was hidden before ${JSON.stringify(step)}`);
+    // Only the test shuts it: nothing Studio does may take the text away. It
+    // says who did.
+    const shown = async (step) => {
+      if (await text.isVisible()) return;
+      const why = await page.evaluate(() => window.__shut);
+      const state = await dialog.evaluateAll((all) => all.map((d) => `${d.id} open=${d.open}`));
+      say(`${name} was hidden, not by the test, before ${JSON.stringify(step)}: ` +
+        JSON.stringify({ state, why }));
+      assert.fail(`${name} was hidden before ${JSON.stringify(step)}`);
+    };
     await open();
 
     // The caret after `words`; with `whole`, the paragraph they end is

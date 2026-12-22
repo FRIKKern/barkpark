@@ -192,9 +192,27 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste do
     with :ok <- held,
          :ok <- same(sig, value, target),
          {:ok, clean} <- fit(field, value, ref?, 0) do
-      {:ok, placed(clean, current, append)}
+      {:ok, clean |> placed(current, append) |> stored_form(field, current)}
     end
   end
+
+  # An object is written whole, so the save does not read its references
+  # against the stored ones: one stored as an object is pasted as one. An id
+  # stays an id, and one that is new is the id (`CanonicalShapes`).
+  defp stored_form(%{} = value, %{"type" => "composite", "fields" => subs}, %{} = stored) do
+    Enum.reduce(subs, value, fn
+      %{"name" => name} = sub, acc when is_map_key(acc, name) and is_map_key(stored, name) ->
+        Map.update!(acc, name, &stored_form(&1, sub, stored[name]))
+
+      _sub, acc ->
+        acc
+    end)
+  end
+
+  defp stored_form(id, %{"type" => "reference"}, %{"_ref" => _}) when is_binary(id),
+    do: %{"_ref" => id, "_type" => "reference"}
+
+  defp stored_form(value, _field, _stored), do: value
 
   defp in_range?(n) when is_integer(n), do: abs(n) <= @max_integer
   defp in_range?(n) when is_float(n), do: true

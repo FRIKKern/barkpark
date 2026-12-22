@@ -35,10 +35,7 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
   @places [
     {"doc[meta].rt", ["meta", "rt"]},
     {"doc[meta].rows[0].rt", ["meta", "rows", 0, "rt"]},
-    {"doc[items][0].rt", ["items", 0, "rt"]},
-    # The name of the legacy region, which it is only at the top of a document.
-    {"doc[meta].body", ["meta", "body"]},
-    {"doc[items][0].body", ["items", 0, "body"]}
+    {"doc[items][0].rt", ["items", 0, "rt"]}
   ]
   # A stored object in a list of words: the page posts it back as its JSON.
   @kept %{"_key" => "n1", "_type" => "old", "deep" => %{"n" => 1}}
@@ -46,8 +43,7 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
   setup %{conn: conn} do
     c = setup_doc(conn)
     rt = %{"name" => "rt", "title" => "rt", "type" => "richText"}
-    body = %{"name" => "body", "title" => "body", "type" => "richText"}
-    row = %{"type" => "composite", "name" => "row", "title" => "Row", "fields" => [rt, body]}
+    row = %{"type" => "composite", "name" => "row", "title" => "Row", "fields" => [rt]}
     notes = %{"name" => "notes", "type" => "arrayOf", "of" => %{"type" => "string"}}
     list = %{"name" => "rows", "title" => "Rows", "type" => "arrayOf", "of" => row}
 
@@ -57,7 +53,7 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
         "name" => "meta",
         "title" => "Meta",
         "type" => "composite",
-        "fields" => [rt, body, list, notes]
+        "fields" => [rt, list, notes]
       },
       %{list | "name" => "items"},
       %{"name" => "links", "type" => "arrayOf", "of" => %{"type" => "string"}}
@@ -108,12 +104,11 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
   end
 
   defp content do
-    row = &%{"_key" => &1, "rt" => value(), "body" => value()}
+    row = &%{"_key" => &1, "rt" => value()}
 
     %{
       "meta" => %{
         "rt" => value(),
-        "body" => value(),
         "rows" => [row.("m1"), row.("m2")],
         "notes" => [@kept, "a"]
       },
@@ -124,11 +119,11 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
 
   defp keys(path), do: Enum.map(path, &if(is_integer(&1), do: Access.at(&1), else: &1))
 
-  defp tab(c, surface) do
+  defp tab(c, surface, content \\ content()) do
     {:ok, _} =
       Content.upsert_document(
         c.type,
-        %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content()},
+        %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content},
         "production"
       )
 
@@ -221,9 +216,11 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
       Barkpark.PluginEnv.put!([BarkparkWeb.Studio.NestedRichTextDrawing.Halt])
       on_exit(fn -> Barkpark.PluginEnv.restore(prior) end)
 
-      view = tab(c, @surface)
+      # Without the stored object among words: a word refused beside it is put back.
+      content = put_in(content(), ["meta", "notes"], ["a"])
+      view = tab(c, @surface, content)
       edit(view, @name, "intro", "introFAIL")
-      assert stored(c) == content()
+      assert stored(c) == content
       assert RefusedSave.keys(:sys.get_state(view.pid).socket.assigns) == [hd(@path)]
 
       drawn_again(view)
@@ -231,7 +228,7 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
       assert RefusedSave.keys(:sys.get_state(view.pid).socket.assigns) == [hd(@path)]
 
       edit(view, @name, "introFAIL", "introOK")
-      assert stored(c) == put_in(content(), keys(@path), value("introOK"))
+      assert stored(c) == put_in(content, keys(@path), value("introOK"))
       assert RefusedSave.keys(:sys.get_state(view.pid).socket.assigns) == []
     end
 

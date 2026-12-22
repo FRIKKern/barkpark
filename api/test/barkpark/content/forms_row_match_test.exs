@@ -151,38 +151,130 @@ defmodule Barkpark.Content.FormsRowMatchTest do
     end
   end
 
-  # `body` and `blocks` name a region only at the top of a document.
-  test "a rich text named body or blocks in a row is blocks, in the save and in the form" do
-    for name <- ["body", "blocks"] do
-      field = %{"type" => "richText", "name" => name}
-      list = %{@list | "of" => %{"type" => "composite", "name" => "hero", "fields" => [field]}}
-      stored = [%{"_type" => "hero", "_key" => "a", name => blocks("A")}]
+  # One change each in the HTML the editor drew.
+  @edits [
+    {"nothing", "", ""},
+    {"a word", "last", "last word"},
+    {"a custom block taken out", ~r{<div data-pt-block="p1".*?</div>}, ""},
+    {"an inline object taken out", ~r{<span data-pt-object=.*?</span>}, ""},
+    {"a mark taken off", ~r{</?strong>(?= ?marked|</p>|<)}, ""},
+    {"an annotation taken off", ~r{<span data-pt-def="m1">(.*?)</span>}, "\\1"},
+    {"a link taken off", ~r{<a [^>]*>(.*?)</a>}, "\\1"},
+    {"another link address", "old.example", "new.example"},
+    {"a link to a document", "https://old.example", "#internal:doc-42"},
+    {"another style", ~r{<p>last</p>}, "<h2>last</h2>"},
+    {"a list", ~r{<p>last</p>}, "<ul><li>last</li></ul>"},
+    {"two blocks swapped", ~r{(<p>A .*?</p>)(<p>last</p>)}, "\\2\\1"},
+    {"a new paragraph", ~r{$}, "<p>new</p>"},
+    {"all of it cleared", ~r{^.*$}s, ""}
+  ]
 
-      for how <- [:save, :form] do
-        assert read(how, posted(stored, name), stored, list) == stored, "#{how} #{name}"
-        # The first words of an empty one.
-        empty = [%{"_type" => "hero", "_key" => "a", name => []}]
-        rows = %{"0" => %{"_type" => "hero", "_key" => "a", name => "<p>new</p>"}}
-        assert [%{^name => [%{"_type" => "block"}]}] = read(how, rows, empty, list)
+  # NOT COVERED: a rich text named `body` or `blocks`, with no declared format,
+  # inside an object or a row. It is as it was: the save compares it as HTML and
+  # reads a `body` against its stored blocks, a `blocks` is stored as the HTML
+  # posted, and the form takes the HTML.
+  describe "a rich text named body or blocks in an object or a row, as before" do
+    setup do
+      span = &%{"_type" => "span", "_key" => &1, "text" => &2, "marks" => &3}
+      text = &Map.merge(%{"_type" => "block", "_key" => &1, "style" => "normal"}, &2)
+
+      {:ok,
+       stored: [
+         %{"_type" => "pic", "_key" => "p1", "caption" => "Pic"},
+         text.("k1", %{
+           "markDefs" => [%{"_type" => "note", "_key" => "m1", "text" => "n"}],
+           "children" => [
+             span.("a", "say ", []),
+             %{"_type" => "chip", "_key" => "o1", "label" => "Chip"},
+             span.("b", " noted", ["m1"]),
+             span.("c", " marked", ["strong"])
+           ]
+         }),
+         text.("k2", %{
+           "markDefs" => [%{"_type" => "link", "_key" => "m2", "href" => "https://old.example"}],
+           "children" => [span.("a", "A ", []), span.("b", "link", ["m2"])]
+         }),
+         text.("k3", %{"markDefs" => [], "children" => [span.("a", "last", [])]})
+       ]}
+    end
+
+    # The value in an object and in a keyed row, saved and in the form.
+    defp both(field, html, stored) do
+      name = field["name"]
+      member = %{"type" => "composite", "name" => "hero", "fields" => [field]}
+      list = %{@list | "of" => member}
+      was = %{"_type" => "hero", "_key" => "a", name => stored}
+      now = %{was | name => html}
+
+      saved = [
+        Forms.object_from_form(member, now, was),
+        hd(read(:save, %{"0" => now}, [was], list))
+      ]
+
+      schema = %{name: "t", fields: [%{member | "name" => "o"}]}
+      coerced = Forms.coerce_params(%{"o" => now}, schema)
+      form = Forms.with_seen_blocks(coerced, %{"o" => now}, %{"o" => was}, schema)["o"]
+
+      {Enum.map(saved, & &1[name]),
+       Enum.map([form, hd(read(:form, %{"0" => now}, [was], list))], & &1[name])}
+    end
+
+    for {what, from, to} <- @edits, vocabulary <- [nil, %{"styles" => ["normal", "h2"]}] do
+      @what what
+      @from from
+      @to to
+      @vocabulary vocabulary
+
+      test "#{what}, vocabulary: #{inspect(vocabulary)}", %{stored: stored} do
+        drawn = PortableText.to_html(stored)
+        html = if @what == "nothing", do: drawn, else: String.replace(drawn, @from, @to)
+        assert @what == "nothing" or html != drawn, "the edit changed nothing: #{drawn}"
+
+        for name <- ["body", "blocks"] do
+          field = %{"type" => "richText", "name" => name}
+          field = if @vocabulary, do: Map.put(field, "blocks", @vocabulary), else: field
+          {saved, form} = both(field, html, stored)
+          assert form == [html, html], name
+
+          wanted =
+            cond do
+              name == "blocks" -> html
+              html == drawn -> stored
+              html == "" -> ""
+              true -> PortableText.from_html(html, stored, field: field)
+            end
+
+          assert saved == [wanted, wanted], name
+        end
       end
+    end
+
+    test "what it says of three of them in full", %{stored: [pic, k1, k2, k3] = stored} do
+      body = %{"type" => "richText", "name" => "body"}
+      drawn = PortableText.to_html(stored)
+
+      assert {[[^k1, ^k2, ^k3], [^k1, ^k2, ^k3]], _} =
+               both(body, PortableText.to_html([k1, k2, k3]), stored)
+
+      {[saved, saved], _} =
+        both(body, String.replace(drawn, "old.example", "new.example"), stored)
+
+      assert [^pic, ^k1, %{"markDefs" => [%{"href" => "https://new.example"}]}, ^k3] = saved
+
+      # An empty one that nobody touched stays, so another editor's words do too.
+      assert {[[], []], _} = both(body, "", [])
+      assert {["", ""], _} = both(%{body | "name" => "blocks"}, "", [])
     end
   end
 
-  # Only a custom block taken out, nothing else changed. In a text named `body`
-  # that is stored, as before. NOT WANTED, what happens today, and before: in any
-  # other the block stays (task-b053fb1c828b5f2c).
+  # NOT WANTED, what happens today, and before: only a custom block taken out,
+  # nothing else changed, and the block stays (task-b053fb1c828b5f2c).
   test "a post that only takes a custom block out of a text in an object" do
-    for {name, left} <- [{"body", []}, {"blocks", []}, {"rt", ["A"]}] do
-      field = %{"type" => "richText", "name" => name}
-      member = %{"type" => "composite", "name" => "hero", "fields" => [field]}
-      [pic, words] = blocks("A")
-      stored = %{"_type" => "hero", name => [pic, words]}
-      posted = %{stored | name => PortableText.to_html([words])}
-
-      now = Forms.object_from_form(member, posted, stored)[name]
-      assert for(%{"_type" => "pic", "caption" => c} <- now, do: c) == left, name
-      assert List.last(now) == words, name
-    end
+    member = %{"type" => "composite", "name" => "hero", "fields" => [@rt]}
+    [pic, words] = blocks("A")
+    stored = %{"_type" => "hero", "rt" => [pic, words]}
+    posted = %{stored | "rt" => PortableText.to_html([words])}
+    assert Forms.object_from_form(member, posted, stored) == stored
   end
 
   # A stored object in a list of plain words is posted back as its JSON

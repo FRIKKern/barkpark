@@ -5614,10 +5614,8 @@
         the heavy xterm.js (~290KB) is lazy-loaded from /assets/xterm.bundle.js
         the first time the hook mounts, so non-tmux pages never fetch it
         (Golden Rule #4). Non-defer so window.BarkparkTmuxTerminal exists before
-        the Hooks registration and LiveSocket connect below.
-        (Re-added after a stale-branch merge dropped this line — see
-        docs / the tmux console; without it the hook never registers → black
-        terminal.) --%>
+        the Hooks registration and LiveSocket connect below; without this line
+        the hook never registers → black terminal. --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-tmux-terminal.js")}></script>
   <%!-- Mermaid for `diagram` blocks in Studio surfaces (Claude chat
         transcript). The hook asset fetches the engine named in
@@ -5657,6 +5655,8 @@
         socket was down (task-293499f7e5ae7607), via onBeforeElUpdated below. Bottom of <body>, never <head> (Golden Rule #4). --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-array-focus.js")}></script>
   <script src={BarkparkWeb.StaticAssets.path("bp-rejoin-words.js")}></script>
+  <%!-- Keeps a dialog open that was drawn while the page waited for an answer. Before the LiveSocket connects. --%>
+  <script src={BarkparkWeb.StaticAssets.path("bp-kept-attributes.js")}></script>
   <script src={BarkparkWeb.StaticAssets.path("bp-pending-switch.js")}></script>
   <%!-- Arrow keys for the editor's group tab bar (task-9bf415c3d78b42d6), the same document-level listener shape. Bottom of <body> (Golden Rule #4). --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-tab-keys.js")}></script>

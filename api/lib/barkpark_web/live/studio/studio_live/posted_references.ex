@@ -26,13 +26,22 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
   before. So is a list with an index that is no row's (`-1`, `01`, `x`, a gap),
   and a value that is not text.
 
+  ## Which form
+
+  The one stored. With `:canonical_shape_writes` off, as Barkpark is delivered,
+  an object stays an object and an id an id, in a list and in an object too,
+  and a pick where nothing was stored is the id (owner ruling #42,
+  `CanonicalShapes`). A row that names no document yet becomes an object beside
+  objects, and an id in any other list: its readers know ids. With the setting
+  on, every reference written is an object.
+
   A row of references posts its key as a row of objects does,
   `doc[refs][1]._key`. That input finds the row and is taken off here, matched
   or not: it is never written. The list written is the form's own, with the
   picks in it, since a post adds, removes and moves no rows.
   """
 
-  alias Barkpark.Content.Forms
+  alias Barkpark.Content.{CanonicalShapes, Forms}
   alias Barkpark.Content.Forms.PickedReference
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Path
@@ -42,7 +51,8 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
 
   @doc """
   `params` (the page's post) with its references whole, read in `form` (the
-  form buffer) by the schema's `fields`.
+  form buffer) by the schema's `fields`, marked for their stored shapes
+  (`CanonicalShapes.for_type/2`).
   """
   @spec whole(map(), map(), [map()] | nil) :: map()
   def whole(params, form, fields) when is_map(params) and is_map(form) and is_list(fields) do
@@ -214,8 +224,10 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
   # names no row there.
   defp list(of, ids, places, stored) do
     if Enum.all?(ids, fn {i, id} -> is_binary(id) and is_map_key(places, i) end) do
+      blank = if canonical?(of) or objects?(stored), do: :object, else: :id
+
       Enum.reduce(ids, stored, fn {i, id}, rows ->
-        List.update_at(rows, places[i], &row(of, &1, id))
+        List.update_at(rows, places[i], &row(of, &1, id, blank))
       end)
     end
   end
@@ -231,14 +243,34 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
     end
   end
 
-  # A row whose document is taken away is still that row.
-  defp row(_of, %{"_key" => _} = stored, ""), do: Map.take(stored, ["_key", "_type"])
-  defp row(of, stored, id), do: picked(of, stored, id)
+  # A row whose document is taken away is still that row; one that had none
+  # is as it was.
+  defp row(_of, %{"_key" => _, "_ref" => _} = stored, "", _blank),
+    do: Map.take(stored, ["_key", "_type"])
 
-  defp picked(field, %{} = stored, id) when is_binary(id) and id != "",
-    do: PickedReference.put(field, stored, id)
+  defp row(_of, %{"_key" => _} = stored, "", _blank), do: stored
+  defp row(_of, %{} = stored, id, :id) when not is_map_key(stored, "_ref"), do: id
+
+  # A bare id: only with the setting on, which makes it an object at any save.
+  defp row(_of, stored, id, :object) when is_binary(stored) and id != "",
+    do: %{"_ref" => id, "_type" => "reference"}
+
+  defp row(of, stored, id, _blank), do: picked(of, stored, id)
+
+  # Its rows are objects: one names a document, and none is a bare id.
+  defp objects?(rows),
+    do: Enum.any?(rows, &match?(%{"_ref" => _}, &1)) and not Enum.any?(rows, &is_binary/1)
+
+  defp picked(field, %{} = stored, id)
+       when is_binary(id) and id != "" and
+              (is_map_key(stored, "_ref") or :erlang.map_get("_type", stored) == "reference") do
+    now = PickedReference.put(field, stored, id)
+    if now != stored and canonical?(field), do: Map.put_new(now, "_type", "reference"), else: now
+  end
 
   defp picked(_field, _stored, posted), do: posted
+
+  defp canonical?(field), do: not is_map_key(field, CanonicalShapes.keep_key())
 
   defp unused?(name), do: is_binary(name) and String.starts_with?(name, "_unused_")
 end
