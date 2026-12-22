@@ -1730,7 +1730,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     if socket.assigns[:save_status] in ["Save failed", "Save cancelled"] do
       posted =
         posted
-        |> Barkpark.Content.Forms.coerce_params(socket.assigns[:editor_schema])
+        |> PostedEdits.shown(socket)
         |> Map.take(keys -- RefusedSave.clears(socket))
 
       PostedEdits.put(socket, posted)

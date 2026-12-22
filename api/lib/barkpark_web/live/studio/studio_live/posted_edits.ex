@@ -126,6 +126,25 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   """
   def put(socket, values), do: assign(socket, editor_form: buffer(socket, values))
 
+  @doc """
+  `raw`, a post as the page sent it, in the shape the buffer holds: storage
+  shape, each rich text with the custom blocks it shows
+  (`Forms.with_stored_blocks/4`, read against the open document).
+  """
+  def shown(raw, socket) do
+    schema = socket.assigns[:editor_schema]
+
+    content =
+      case socket.assigns[:editor_doc] do
+        %{content: %{} = content} -> content
+        _ -> %{}
+      end
+
+    params = Forms.coerce_params(raw, schema)
+    posted = Forms.with_posted_rich_text(params, raw, schema)
+    Forms.with_stored_blocks(params, posted, content, schema)
+  end
+
   @doc "New values from a refused submit, excluding stale echoes of a remote save."
   def submit_changes(socket, raw) do
     form = socket.assigns[:editor_form] || %{}
@@ -135,8 +154,8 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
     # those before parsing HTML can give unchanged blocks new keys. A previous
     # post may already have put storage values in the buffer.
     raw = Map.reject(raw, fn {key, value} -> value == form[key] end)
-    params = Forms.coerce_params(raw, schema)
-    buffered = form |> Map.take(Map.keys(raw)) |> Forms.coerce_params(schema)
+    params = shown(raw, socket)
+    buffered = form |> Map.take(Map.keys(raw)) |> shown(socket)
     stale = old_values(socket, params, raw, waiting(socket, form))
 
     params

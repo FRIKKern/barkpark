@@ -38,7 +38,8 @@ defmodule Barkpark.Content.PortableText do
   `mediaModule` or `quote` of a Sanity body) rides as an inert
   `<div data-pt-block="key" contenteditable="false">` that names its type and
   a short summary, and comes back as the stored block by `_key`. Removing the
-  box removes the block. A Sanity `linkAnnotation` shows as a link to its
+  box removes the block when the post says this page drew it and the person
+  took it out (`PortableText.TakenOut`). A Sanity `linkAnnotation` shows as a link to its
   target (`#internal:<id>` for a document link) and keeps every field until its
   address is changed. A new link in a value whose links are `linkAnnotation`s
   is one too (task-5fe67fc396077304). A link to `#internal:<id>`, which the
@@ -69,6 +70,7 @@ defmodule Barkpark.Content.PortableText do
 
   alias Barkpark.Content.LinkHref
   alias Barkpark.Content.PortableText.ParseMemo
+  alias Barkpark.Content.PortableText.TakenOut
   alias Barkpark.Content.{PortableTextAlign, PortableTextPairing}
 
   @decorators %{
@@ -315,10 +317,12 @@ defmodule Barkpark.Content.PortableText do
   a rebuilt block that renders to the same HTML as a stored one is that stored
   block. `opts`: `:field` (the field map, whose declared annotations decide
   what a link is), `:defs` and `:objects` (new mark definitions and inline
-  objects by `_key`).
+  objects by `_key`). The editor's mark before the HTML is not read here.
   """
   @spec from_html(String.t(), [map()], keyword()) :: [map()]
   def from_html(html, stored \\ [], opts \\ []) when is_binary(html) do
+    html = TakenOut.html(html)
+
     # The field counts only by its declared annotations, so the save's parse
     # (`field:`) and the desk's read of the same post with the same blocks
     # (none) are one parse (task-6a5c3e075299d4bc).
@@ -1608,6 +1612,11 @@ defmodule Barkpark.Content.PortableText do
   end
 
   defp block_html(_), do: ""
+
+  @doc "The words the box of a custom block shows (`to_html/1`)."
+  @spec box_words(map()) :: String.t()
+  def box_words(%{"_type" => type} = object),
+    do: [type, block_summary(object)] |> Enum.reject(&is_nil/1) |> Enum.join(" ")
 
   @summary_keys ~w(title heading label quote text bodyText caption alt name anchorId url)
 

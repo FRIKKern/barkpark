@@ -318,7 +318,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
     values =
       params
-      |> Forms.coerce_params(socket.assigns[:editor_schema])
+      |> PostedEdits.shown(socket)
       |> Map.take(keys)
       |> Forms.unset_as_nil()
 

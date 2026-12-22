@@ -51,6 +51,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   import Phoenix.LiveView
 
   alias Barkpark.Content.{Forms, LinkHref, PortableText, Schema}
+  alias Barkpark.Content.PortableText.TakenOut
   alias BarkparkWeb.Components.Fields.ArrayField
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Plugins.Adapter
@@ -101,7 +102,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
       box = PortableText.to_html([block])
       html = replace_pending(html, pending, box)
       stored = stored_body(socket, field)
-      blocks = PortableText.from_html(html, stored ++ [block], field: field_def)
+      blocks = read_text(html, stored ++ [block], field: field_def)
 
       socket =
         socket
@@ -160,7 +161,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
          {:ok, raw} <- member_raw_for(socket, field_def, :annotation, type) do
       def = new_object(raw, type, key)
       stored = stored_body(socket, field)
-      blocks = PortableText.from_html(html, stored, field: field_def, defs: %{key => def})
+      blocks = read_text(html, stored, field: field_def, defs: %{key => def})
 
       socket =
         socket
@@ -213,7 +214,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
          {:ok, raw} <- member_raw_for(socket, field_def, :inline, type) do
       object = new_object(raw, type, key)
       stored = stored_body(socket, field)
-      blocks = PortableText.from_html(html, stored, field: field_def, objects: %{key => object})
+      blocks = read_text(html, stored, field: field_def, objects: %{key => object})
 
       socket =
         socket
@@ -648,6 +649,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   end
 
   defp flush_html(socket, _field, _html), do: socket
+
+  # The page's text with what it adds. A custom block the page never drew is
+  # not in it, and stays (`TakenOut`, task-b053fb1c828b5f2c).
+  defp read_text(html, stored, opts) do
+    html
+    |> PortableText.from_html(stored, opts)
+    |> TakenOut.keep(TakenOut.onto(stored, html), html)
+  end
 
   # Write the body as blocks, then keep the form buffer an HTML string: the
   # Classic input is a contenteditable that edits HTML.

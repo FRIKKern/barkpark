@@ -135,4 +135,86 @@ check("a saved block's box shows its new summary", () => {
   el.remove();
 });
 
+// What a post of an editor drawn from blocks says the person did
+// (task-b053fb1c828b5f2c): `[mark, html]`.
+const said = (value) => {
+  const [, mark, rest] = value.match(/^<i data-pt-out="([^"]*)"><\/i>([\s\S]*)$/);
+  const tmp = document.createElement("textarea");
+  tmp.innerHTML = mark;
+  return [JSON.parse(tmp.value), rest];
+};
+const type = (el) => el.querySelector(".bp-rte-body").dispatchEvent(new window.Event("input", { bubbles: true }));
+const KEY = "a11bc9226269";
+
+check("a post names a box the person took out, and one put back", () => {
+  const el = mount({ "data-pt-marks": "" });
+  const posts = collect(el, "bp-change");
+  const b = el.querySelector(".bp-pt-block");
+  const after = b.nextSibling;
+
+  type(el);
+  const [first, drawn] = said(posts[0].value);
+  assert.deepEqual([first.out, first.back, drawn], [{}, [], html]);
+
+  b.remove();
+  type(el);
+  const [gone, left] = said(posts[1].value);
+  assert.deepEqual([gone.out, gone.back], [{ [KEY]: "quote Anna" }, []]);
+  assert.equal(left, "<p>Første</p><p>Andre</p>");
+
+  after.before(b);
+  type(el);
+  const [undone, back] = said(posts[2].value);
+  assert.deepEqual([undone.out, undone.back, back], [{}, [KEY], html]);
+  assert.equal(undone.ed, first.ed);
+
+  b.remove();
+  type(el);
+  assert.deepEqual(said(posts[3].value)[0].out, { [KEY]: "quote Anna" });
+  el.remove();
+});
+
+check("a value drawn anew starts over: the box it lacks was not taken out", () => {
+  const el = mount({ "data-pt-marks": "" });
+  const posts = collect(el, "bp-change");
+  type(el);
+  el.value = "<p>Første</p>";
+  type(el);
+  const [mark, text] = said(posts[1].value);
+  assert.deepEqual([mark.out, mark.back, text], [{}, [], "<p>Første</p>"]);
+  assert.notEqual(mark.ed, said(posts[0].value)[0].ed);
+  el.remove();
+});
+
+check("a box the server inserts counts as drawn, a placeholder does not", () => {
+  const el = mount({ "data-pt-marks": "", "data-block-types": JSON.stringify([{ name: "quote" }]) });
+  const inserts = collect(el, "bp-pt-block-insert");
+  const posts = collect(el, "bp-change");
+  const menu = el.querySelector(".bp-rte-insert");
+  menu.value = "quote";
+  menu.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.deepEqual(said(inserts[0].html)[0].out, {});
+  el.ptBlockReady(inserts[0].pending, "n1", box("n1", "quote", "Ny"));
+  el.querySelector('[data-pt-block="n1"]').remove();
+  type(el);
+  assert.deepEqual(said(posts[1].value)[0].out, { n1: "quote Ny" });
+  el.remove();
+});
+
+check("an emptied text, and an editor not drawn from blocks, post no mark", () => {
+  const el = mount({ "data-pt-marks": "" });
+  const posts = collect(el, "bp-change");
+  el.querySelector(".bp-rte-body").innerHTML = "";
+  type(el);
+  assert.equal(posts[0].value, "");
+  el.remove();
+
+  const plain = mount();
+  const values = collect(plain, "bp-change");
+  plain.querySelector(".bp-pt-block").remove();
+  type(plain);
+  assert.equal(values[0].value, "<p>Første</p><p>Andre</p>");
+  plain.remove();
+});
+
 console.log(`\nall ${passed} rich-text block checks passed`);

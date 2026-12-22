@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   alias Barkpark.{Content, Tenancy}
   alias Barkpark.Content.Forms
+  alias Barkpark.Content.PortableText.TakenOut
   alias BarkparkWeb.Studio.StudioLive.DocTopic
   alias Barkpark.Content.Warnings
   alias Barkpark.Media.SanityImageAssetDoc
@@ -35,6 +36,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     Paths,
     PostBases,
     PostedEdits,
+    PostIdentity,
     PostPath,
     RefusedSave
   }
@@ -573,7 +575,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   defp sanity_asset_ids(_doc, _schema), do: []
 
+  # The blocks this page took out of its rich texts, for its undo
+  # (`TakenOut`): they belong to the open document.
   defp autosave_write(socket, params, trigger, origin) do
+    known =
+      case socket.assigns[:editor_rt_taken_out] do
+        {doc, known} when not is_nil(doc) ->
+          if doc == PostIdentity.of(socket), do: known, else: []
+
+        _ ->
+          []
+      end
+
+    TakenOut.around(known, fn -> write_autosave(socket, params, trigger, origin) end)
+  end
+
+  defp write_autosave(socket, params, trigger, origin) do
     # This tab's row, the post's own field as the store last showed it.
     doc = Lifecycle.post_base(socket, origin)
     schema = socket.assigns[:editor_schema]
@@ -607,8 +624,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     untouched = if origin == :page, do: PostBases.untouched_keys(socket, posted), else: []
     params = Map.drop(params, untouched)
     raw_params = Map.drop(raw_params, untouched)
+    posted = Map.drop(posted, untouched)
 
-    changed? = autosave_changes_something?(doc, schema, params)
+    # A post that only took a custom block out coerces to what is stored.
+    changed? =
+      autosave_changes_something?(doc, schema, params) or
+        (TakenOut.marked?(posted) and Forms.edited_keys(doc, type, schema, posted) != [])
 
     # task-512fec7116c519e5 crit 0 — THE PHANTOM'S FLIGHT RECORDER.
     #
@@ -637,12 +658,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              doc,
              type,
              schema,
-             Map.drop(posted, untouched),
+             posted,
              socket.assigns.dataset,
              RemoteValues.write_opts(socket) ++ hook_opts(socket) ++ NewDoc.write_opts(socket)
            ) do
         {:ok, saved_doc, errs} ->
           ensure_sanity_image_assets(socket, schema, saved_doc)
+          params = with_stored_text(params, saved_doc, schema)
 
           # The persisted title, not the posted one: a titleless type's column
           # is derived on write (Gyldendal parity E1.8), and the desk row must
@@ -683,6 +705,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             cross_violations: compute_cross_violations(schema, form)
           )
           |> PostBases.remember(saved_doc)
+          |> assign(editor_rt_taken_out: {PostIdentity.of(socket), TakenOut.now()})
           |> RemoteValues.push_rows(posted_form, form)
           |> maybe_refresh_content_preview()
           |> assign_page_title()
@@ -701,9 +724,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       # the one `Fields.do_save/2` reads to clear the dirty flag on an explicit
       # save of an untouched form. A socket with no doc/type still falls through
       # untouched, exactly as before.
-      if doc && type, do: PostedEdits.unchanged(socket, params), else: socket
+      if doc && type,
+        do: PostedEdits.unchanged(socket, with_stored_text(params, doc, schema)),
+        else: socket
     end
   end
+
+  # The post for the form buffer, each rich text as the store holds it now.
+  # Read from the HTML alone it had no custom blocks, and an editor drawn
+  # again from the buffer showed the text without them (`TakenOut`).
+  defp with_stored_text(params, doc, schema),
+    do: Forms.with_posted_rich_text(params, Map.get(doc, :content) || %{}, schema)
 
   # ── task-512fec7116c519e5 crit 1 — AN AUTOSAVE THAT CHANGES NOTHING ────────
   #

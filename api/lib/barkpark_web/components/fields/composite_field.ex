@@ -280,6 +280,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             mount_suffix(assigns),
         owner: owner_entry(child_path(assigns.path, sub.name), owner_key, value, outer),
         html: drawn_html(value),
+        # Only a post of the document form is read for the mark (`TakenOut`).
+        marks: value not in [nil, "", []] and String.starts_with?(assigns.path, "doc["),
         label: title_for(sub),
         vocabulary:
           case Barkpark.Content.PortableText.editor_vocabulary(Map.get(sub, :raw) || %{},
@@ -341,6 +343,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       <bp-rich-text-editor value={@html} data-bridge-target={"bp-rt-hidden-#{@input_id}"}
         data-strings={BarkparkWeb.StudioLocale.component_strings(:rich_text)} data-label={@label}
         data-vocabulary={@vocabulary}
+        data-pt-marks={@marks}
       ></bp-rich-text-editor>
     </div>
     """
