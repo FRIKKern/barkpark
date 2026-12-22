@@ -12,7 +12,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
   alias Barkpark.Plugins.Sheets.Session
   alias BarkparkWeb.Studio.PublishReview
   alias BarkparkWeb.ScopeHelpers
+  alias BarkparkWeb.Studio.Desk.LeaveGuard
   alias BarkparkWeb.Studio.SheetGrid.GridData
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.RefusedSave
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
@@ -526,8 +528,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
       else: duplicated_message(new_doc, pub_id)
   end
 
+  # Words the store has not taken are not in the copy. The old Studio asks
+  # before it leaves them (`LeaveAsk`); the desk goes to the copy at once, so
+  # it names them there.
+  defp name_left_out(socket) do
+    case desk?(socket) && LeaveGuard.message(socket.assigns) do
+      words when is_binary(words) -> put_flash(socket, :error, words)
+      _ -> socket
+    end
+  end
+
   def duplicate_doc(socket) do
-    doc = socket.assigns[:editor_doc]
+    doc = Lifecycle.copied_doc(socket.assigns)
     type = socket.assigns[:editor_type]
 
     if doc && type do
@@ -547,6 +559,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
           {:noreply,
            socket
            |> put_flash(:info, copied_message(socket, new_doc, pub_id))
+           |> name_left_out()
            |> push_patch(to: Shared.studio_path(socket, new_path, socket.assigns.dataset))}
 
         {:error, {:halted, reason}} ->

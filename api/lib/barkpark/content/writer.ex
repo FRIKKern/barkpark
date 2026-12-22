@@ -992,6 +992,8 @@ defmodule Barkpark.Content.Writer do
   else `generate_id/1`'s), and inserts via `create_document/4` so the draft
   prefix, status, and PubSub broadcast all go through the canonical write path.
   An existing draft or published row with that identity returns `{:error, :conflict}`.
+  A field the source leaves empty is empty in the copy: the schema's initial
+  values are for a new document, not for a copy (`initial_values/4`).
 
   `:title_suffix` (task-141c0bba8070ef02) replaces the English `" (copy)"`
   with the caller's own (the Studio passes it in the workspace language). A
@@ -1120,7 +1122,7 @@ defmodule Barkpark.Content.Writer do
     initial =
       case schema_for_create(type, dataset, attrs) do
         {:ok, %SchemaDefinition{initial_values: iv} = s} when is_map(iv) and map_size(iv) > 0 ->
-          Today.resolve(iv, today(attrs, s, opts))
+          initial_values(iv, attrs, s, opts)
 
         _ ->
           nil
@@ -1137,6 +1139,14 @@ defmodule Barkpark.Content.Writer do
   end
 
   defp apply_initial_values(attrs, _type, _dataset, _opts), do: attrs
+
+  # What a create fills in where its content has nothing, with today's date. A
+  # copy (`clone_document/4`) has what its source has, so nothing is filled in.
+  defp initial_values(values, attrs, schema, opts) do
+    if opts[:exclusive] == :clone,
+      do: %{},
+      else: Today.resolve(values, today(attrs, schema, opts))
+  end
 
   # Today in the write's stamped workspace, else the schema's.
   defp today(attrs, schema, opts),
@@ -1288,7 +1298,7 @@ defmodule Barkpark.Content.Writer do
   # content["title"] by projection (mirroring synthesize_blocks/3).
   defp scaffold_expectation(attrs, %SchemaDefinition{} = schema, dataset, opts) do
     %{layout: layout, prefill: prefill} = Content.resolve_expectation(schema)
-    resolved = Today.resolve(prefill, today(attrs, schema, opts))
+    resolved = initial_values(prefill, attrs, schema, opts)
     {prefill, provided} = Content.InitialValues.cancel(resolved, attrs["content"])
 
     values =

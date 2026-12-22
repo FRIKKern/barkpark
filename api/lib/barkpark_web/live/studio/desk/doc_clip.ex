@@ -10,7 +10,8 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   the words that refuse a document with nothing in it. The document copied
   is the one the pane shows: the old revision while one is shown
   (`RevisionView`), the published version in the published perspective
-  (`PublishedView`), else the open document as the editor holds it (for a
+  (`PublishedView`), else the newest stored version of the open document this
+  page has seen, another editor's save too (`Lifecycle.copied_doc/1`; for a
   viewer already redacted, as the form is). `bp-desk-doc-clip.js` writes the
   clipboard, since only the browser can.
 
@@ -51,6 +52,7 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   alias BarkparkWeb.Studio.Desk.PublishedView
   alias BarkparkWeb.Studio.Desk.RevisionView
   alias BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
@@ -176,7 +178,7 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
     cond do
       RevisionView.shown?(assigns) -> assigns.desk_revision
       PublishedView.shown?(assigns) -> assigns.desk_published_view
-      true -> %{doc: assigns.editor_doc, form: assigns[:editor_form] || %{}}
+      true -> %{doc: Lifecycle.copied_doc(assigns), form: assigns[:editor_form] || %{}}
     end
   end
 
