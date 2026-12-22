@@ -119,11 +119,11 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
 
   defp keys(path), do: Enum.map(path, &if(is_integer(&1), do: Access.at(&1), else: &1))
 
-  defp tab(c, surface) do
+  defp tab(c, surface, content \\ content()) do
     {:ok, _} =
       Content.upsert_document(
         c.type,
-        %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content()},
+        %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content},
         "production"
       )
 
@@ -216,9 +216,11 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
       Barkpark.PluginEnv.put!([BarkparkWeb.Studio.NestedRichTextDrawing.Halt])
       on_exit(fn -> Barkpark.PluginEnv.restore(prior) end)
 
-      view = tab(c, @surface)
+      # Without the stored object among words: a word refused beside it is put back.
+      content = put_in(content(), ["meta", "notes"], ["a"])
+      view = tab(c, @surface, content)
       edit(view, @name, "intro", "introFAIL")
-      assert stored(c) == content()
+      assert stored(c) == content
       assert RefusedSave.keys(:sys.get_state(view.pid).socket.assigns) == [hd(@path)]
 
       drawn_again(view)
@@ -226,7 +228,7 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
       assert RefusedSave.keys(:sys.get_state(view.pid).socket.assigns) == [hd(@path)]
 
       edit(view, @name, "introFAIL", "introOK")
-      assert stored(c) == put_in(content(), keys(@path), value("introOK"))
+      assert stored(c) == put_in(content, keys(@path), value("introOK"))
       assert RefusedSave.keys(:sys.get_state(view.pid).socket.assigns) == []
     end
 
