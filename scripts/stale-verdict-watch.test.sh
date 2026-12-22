@@ -116,7 +116,8 @@ pr_row() { # <number> <mergeable> <mergeStateStatus> <entries json>
       updatedAt: "2026-08-01T00:00:00Z",
       statusCheckRollup: [ $e[] | {__typename: "CheckRun", name: .name,
                                    status: "COMPLETED", conclusion: .conclusion,
-                                   completedAt: .completedAt} ]}'
+                                   completedAt: .completedAt,
+                                   databaseId: .databaseId, checkSuite: .checkSuite} ]}'
 }
 
 # Every required context, all SUCCESS, all completed at <when>.
