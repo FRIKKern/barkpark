@@ -118,6 +118,7 @@ import { Expandable } from "./expandable-node.js";
 import { Field } from "./field-node.js";
 import { Figure } from "./figure-node.js";
 import { findReplace } from "./find-replace.js";
+import { shortcutForHost } from "./host-switches.js";
 import { preparePastedHTML } from "./html-table-paste.js";
 
 // editable-image: the `image` block as a self-painting atom with alt + url inputs.
@@ -647,9 +648,10 @@ function createCanvasEditor() {
       handleKeyDown: (_view, event) => this._onKeyDown(event),
       // ProseMirror prevents the default of every Escape. Hand a bare Escape
       // to the host instead, unless one of the canvas's menus is open to use it.
-      // Mod+Enter goes to the host too, and edits nothing if the host leaves it.
+      // Mod+Enter goes to the host too, and edits nothing if the host leaves it. So does a
+      // shortcut the host turned off (host-switches.js).
       handleDOMEvents: {
-        keydown: (view, event) => this._modEnterForHost(view, event) || this._escapeForHost(view, event),
+        keydown: (view, event) => this._modEnterForHost(view, event) || this._escapeForHost(view, event) || shortcutForHost(this, event),
         beforeinput: (_view, event) => this._swallowModEnter(event),
         drop: (view, event) => this._noteDropMoves(view, event),
       },

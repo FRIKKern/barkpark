@@ -4,7 +4,7 @@
 // a side-effect `import "@portable-doc/editor"`) registers two custom
 // elements on `customElements`. These declarations type those elements, their
 // attributes, events, globals, public classes and theme tokens. EMBED-CONTRACT.md
-// (v1.26.0) is the normative spec for both elements; these types follow
+// (v1.27.0) is the normative spec for both elements; these types follow
 // src/index.js and src/canvas/index.js. src/__contract_truth.test.mjs fails when
 // this file, EMBED-CONTRACT.md's surface index and the element classes disagree.
 
@@ -286,6 +286,20 @@ export interface BpPaperCanvasAttributes {
   "block-cards"?: "";
   /** `"off"`: only `[[` opens the document menu. */
   "mention-trigger"?: "off";
+  /** 1.27.0: `"off"` stores what was typed: no character replacement, Markdown shorthand, checklist, code or link comes of it. */
+  "typing-rules"?: "off";
+  /** 1.27.0: `"off"` takes the plus button, the grip and their menu away. Observed. */
+  "block-handle"?: "off";
+  /** 1.27.0: `"off"` leaves Mod+P (the command menu) to the host. */
+  "palette-key"?: "off";
+  /** 1.27.0: `"off"` leaves Mod+Shift+M (the Markdown view) to the host. */
+  "markdown-key"?: "off";
+  /** 1.27.0: `"off"` leaves Mod+D (duplicate the block) to the host. */
+  "duplicate-key"?: "off";
+  /** 1.27.0: `"off"` leaves Mod+Shift+Up and Down (move the block) to the host. */
+  "move-key"?: "off";
+  /** 1.27.0: `"off"` is each switch from `typing-rules` to here, `format-bubble` and `slash-menu`, where the host sets none itself. Observed. */
+  helpers?: "off";
   /** The type's Expectation, `{fieldName: max | null}`, as JSON. */
   "data-field-caps"?: string;
   /** A field's block declaration (`blocks`) as JSON: edits outside it are refused. */

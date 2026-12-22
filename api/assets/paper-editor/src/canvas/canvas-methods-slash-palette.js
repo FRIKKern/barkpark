@@ -9,6 +9,7 @@ import {
   insertSectionPresetAtSelection,
   insertSlashTypeAtSelection,
 } from "./command-palette.js";
+import { isOff, typingRulesOff } from "./host-switches.js";
 import { insertInlineObject, openObjectBlockInsert } from "./inline-object.js";
 import {
   CANVAS_SLASH_TYPES,
@@ -120,7 +121,7 @@ import { TextSelection } from "@tiptap/pm/state";
   }
 
 export function _maybeBlockShorthand() {
-    if (!this._editable || !this._editor) return false;
+    if (!this._editable || !this._editor || typingRulesOff(this)) return false;
     const { selection } = this._editor.state;
     if (!selection.empty) return false;
     const $from = selection.$from;
@@ -178,7 +179,7 @@ export function _maybeBlockShorthand() {
 
 export function _maybeCalloutShorthand() {
     if (!this._editable) return false; // read mode: no shorthand
-    if (!this._editor) return false;
+    if (!this._editor || typingRulesOff(this)) return false;
 
     const { selection } = this._editor.state;
 
@@ -249,7 +250,7 @@ export function _maybeCalloutShorthand() {
 
 export function _openSlash(query = "") {
     const mode = this.getAttribute("slash-menu");
-    if (mode === "off") return;
+    if (isOff(this, "slash-menu")) return;
     if (!this._slash) {
       this._slash = new SlashMenu({
         items: [],
