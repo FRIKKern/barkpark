@@ -52,13 +52,21 @@ async function visit(path) {
   await context.addCookies(
     Object.entries(cookies).map(([name, value]) => ({ name, value, url: origin })));
   await context.addInitScript(() => {
-    // The line. While it is cut, no socket opens.
+    // The line. While it is cut, no socket opens. The page hears of the cut as
+    // of a line that is gone (1006), not of a goodbye (1000): after that one
+    // LiveView loads the page again.
     const sockets = new Set();
     let cut = false;
+    window.__opened = 0;
     window.WebSocket = class extends window.WebSocket {
       constructor(url, protocols) {
         super(cut ? String(url).replace('/live/', '/cut/') : url, protocols);
         sockets.add(this);
+        if (!cut) this.addEventListener('open', () => { window.__opened += 1; });
+      }
+
+      set onclose(hear) {
+        super.onclose = () => hear.call(this, new CloseEvent('close', { code: 1006 }));
       }
     };
     window.__line = (on) => {
@@ -75,13 +83,16 @@ async function visit(path) {
 
 async function cut(page) {
   await ask({ ask: 'quiet' });
-  await page.evaluate(() => window.__line(false));
+  await page.evaluate(() => { window.__same = window.__opened; window.__line(false); });
   await page.locator('[data-phx-main].phx-client-error').waitFor();
 }
 
 async function back(page) {
   await page.evaluate(() => window.__line(true));
   await page.locator('[data-phx-main].phx-connected').waitFor();
+  // Else the test has seen a page loaded anew, or one that never lost its line.
+  const line = await page.evaluate(() => [window.__same > 0, window.__opened > window.__same]);
+  check('the same page, on a new line', line, [true, true]);
 }
 
 // The first row open, the line cut, a word typed in its short text and in its
