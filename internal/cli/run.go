@@ -693,7 +693,13 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 			if err != nil {
 				return useError(out, "validation_failed", err.Error()+". Nothing was "+publishing.done()+".", exitValidation)
 			}
-		case reviewOpts.show && !g.dryRun:
+		case reviewOpts.show && g.dryRun:
+			u, headers, body, err := publishReviewRequest(req, publishing)
+			if err != nil {
+				return useError(out, "failed", err.Error(), exitGeneric)
+			}
+			return dryRun(out, cmd, u, headers, body)
+		case reviewOpts.show:
 			return showPublishReview(out, req, publishing)
 		default:
 			askAboutPublish = canAskAboutPublish(out)
@@ -4744,6 +4750,11 @@ func redactBody(cmd manifest.Command, body []byte) []byte {
 					t[k] = "****"
 					changed = true
 					continue
+				}
+				// A signed review is a permission to publish for 30 minutes.
+				if a, ok := val.(map[string]any); ok && k == "publishApproval" && a["review"] != nil {
+					a["review"] = "****"
+					changed = true
 				}
 				t[k] = walk(val)
 			}

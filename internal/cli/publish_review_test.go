@@ -84,7 +84,9 @@ func newReviewServer(t *testing.T) *reviewServer {
 		if strings.Contains(r.URL.Path, "/v1/data/publish-review/") {
 			switch {
 			case s.old:
-				answer(404, `{"error":{"code":"not_found","message":"no route"}}`)
+				answer(404, `{"error":{"code":"not_found","message":"document not found"}}`)
+			case s.status == 404:
+				answer(404, `{"error":{"code":"not_found","message":"workspace \"acme\" not found"}}`)
 			case s.status != 0:
 				answer(s.status, `{"error":{"code":"forbidden","message":"you cannot read the whole document"}}`)
 			default:
@@ -316,7 +318,96 @@ func TestAFirstPublicationSaysSo(t *testing.T) {
 	s.review = `{"id":"n","type":"event","review":"` + signedReview + `","before":null,"result":{"title":"New","content":{"venue":"Sal A","title":"inner"}}}`
 	terminal(t, "n\n")
 	_, _, stderr := s.run(human, "publish", "event", "n")
-	wantText(t, "the review", stderr, "never published before", `+ title  "New"`, `venue`, `"Sal A"`, `"inner"`)
+	wantText(t, "the review", stderr, "never published before", `+ title  "New"`, `venue`, `"Sal A"`, `+ content.title  "inner"`)
+	s.review = strings.Replace(s.review, `"title":"inner"`, `"content":"inner","titles":"both"`, 1)
+	terminal(t, "n\n")
+	_, _, stderr = s.run(human, "publish", "event", "n")
+	wantText(t, "a field named content", stderr, `+ content.content  "inner"`, `+ titles  "both"`)
+}
+
+// A 404 that names a wrong address is shown. It is not an older server.
+func TestAWrongWorkspaceIsNamedAndNothingIsSent(t *testing.T) {
+	for _, tail := range [][]string{{"event", "havlys"}, {"event", "havlys", "--review"}} {
+		s := newReviewServer(t)
+		s.status = 404
+		terminal(t, "y\n")
+		code, stdout, stderr := s.run(human, "publish", tail...)
+		if code != exitNotFound || s.paths() != "publish-review/production" {
+			t.Errorf("%v: exit %d, requests %s", tail, code, s.paths())
+		}
+		wantText(t, "the server's message", stdout+stderr, `workspace "acme" not found`)
+		if strings.Contains(stdout+stderr, "before reviews") {
+			t.Errorf("%v blames an older server:\n%s", tail, stdout+stderr)
+		}
+	}
+}
+
+func TestReviewAsYAML(t *testing.T) {
+	s := newReviewServer(t)
+	code, stdout, _ := s.run(globals{output: "yaml", outputSet: true}, "publish", "event", "havlys", "--review")
+	if code != exitOK {
+		t.Fatalf("exit %d", code)
+	}
+	wantText(t, "yaml", stdout, "type: event", "id: havlys", "review: ")
+}
+
+func TestDryRunShowsNoSignedReview(t *testing.T) {
+	s := newReviewServer(t)
+	file := filepath.Join(t.TempDir(), "review.json")
+	if err := os.WriteFile(file, []byte(s.review), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := globals{dryRun: true}
+	_, stdout, stderr := s.run(g, "publish", "event", "havlys", "--confirm-review", file)
+	wantText(t, "the publish", stdout+stderr, "/v1/data/mutate/", "publishApproval", "****")
+	if strings.Contains(stdout+stderr, signedReview) {
+		t.Errorf("the signed review is printed:\n%s", stdout+stderr)
+	}
+	_, stdout, stderr = s.run(g, "publish", "event", "havlys", "--review")
+	wantText(t, "the review", stdout+stderr, "/v1/data/publish-review/")
+	if strings.Contains(stdout+stderr, "/v1/data/mutate/") || len(s.sent) != 0 {
+		t.Errorf("sent %d request(s):\n%s", len(s.sent), stdout+stderr)
+	}
+}
+
+// echo y | bp doc publish: no person read anything, so nothing is published.
+func TestAPipedYesIsNotAPerson(t *testing.T) {
+	s := newReviewServer(t)
+	in, tty := destroyStdin, destroyStdinIsTTY
+	destroyStdin, destroyStdinIsTTY = strings.NewReader("y\n"), func(io.Reader) bool { return false }
+	defer func() { destroyStdin, destroyStdinIsTTY = in, tty }()
+	if code, _, _ := s.run(human, "publish", "event", "havlys"); code != exitConflict || s.paths() != "mutate/production" {
+		t.Errorf("exit %d, requests %s, want the server's 428", code, s.paths())
+	}
+}
+
+func TestMCPNeverCutsAReview(t *testing.T) {
+	s := newReviewServer(t)
+	cs := newBridgeSession(t, globals{yes: true}, s.ctx, s.m)
+	call := func(args map[string]any) (string, bool) {
+		args["type"], args["id"] = "event", "havlys"
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "bp_doc_publish", Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text, res.IsError
+	}
+	good := s.review
+	s.review = strings.Replace(good, `"result":{`, `"result":{"long":"`+strings.Repeat("x", mcpToolResultMaxBytes)+`",`, 1)
+	text, isErr := call(map[string]any{"review": true})
+	if !isErr || len(text) > 1000 || strings.Contains(text, signedReview) {
+		t.Errorf("error=%v, %d bytes", isErr, len(text))
+	}
+	wantText(t, "too large", text, "never cut", "bp doc publish event havlys")
+	for _, bad := range []string{`{"ok":true}`, strings.Replace(good, `"havlys"`, `"other"`, 1)} {
+		s.review = bad
+		if text, isErr := call(map[string]any{"review": true}); !isErr {
+			t.Errorf("%s passed as a review", text)
+		}
+	}
+	if text, isErr := call(map[string]any{"confirm_review": 7}); !isErr || !strings.Contains(text, "must be") {
+		t.Errorf("a number was taken as a review: %s", text)
+	}
 }
 
 func TestDocScheduleNeedsTheSameReview(t *testing.T) {

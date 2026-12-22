@@ -218,7 +218,9 @@ func publishReviewRequest(req *manifestRequest, t publishTarget) (string, map[st
 }
 
 // fetchPublishReview asks for the review. supported is false when the server
-// has no review for this: an older server, or a document with no draft.
+// has no review for this: an older server, or a document with no draft. The
+// server answers both with the same plain 404. A 404 that names something else,
+// such as a workspace that does not exist, is an answer to show.
 func fetchPublishReview(req *manifestRequest, t publishTarget) (raw []byte, supported bool, status int, err error) {
 	u, headers, body, err := publishReviewRequest(req, t)
 	if err != nil {
@@ -228,7 +230,31 @@ func fetchPublishReview(req *manifestRequest, t publishTarget) (raw []byte, supp
 	if err != nil {
 		return nil, false, 0, err
 	}
-	return raw, status != 404 && status != 405, status, nil
+	return raw, !noReviewHere(status, raw), status, nil
+}
+
+func noReviewHere(status int, raw []byte) bool {
+	if status != 404 {
+		return status == 405
+	}
+	var env struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(raw, &env) != nil || env.Error.Message == "" || env.Error.Message == "document not found"
+}
+
+// readFetchedReview reads the server's review and checks it is for t.
+func readFetchedReview(raw []byte, t publishTarget) (*publishReview, error) {
+	r, err := parsePublishReview(raw)
+	if err != nil {
+		return nil, err
+	}
+	if r.Type != t.typ || strings.TrimPrefix(r.ID, draftIDPrefix) != t.id {
+		return nil, fmt.Errorf("it is for %s %s", docdiff.Visible(r.Type), docdiff.Visible(r.ID))
+	}
+	return r, nil
 }
 
 // attachPublishApproval puts the confirmed review on the publish request.
@@ -300,21 +326,37 @@ func (r *publishReview) changes() []docdiff.Change {
 			b, _ := c.Before.(map[string]any)
 			a, _ := c.After.(map[string]any)
 			if fields := docdiff.DiffExact(b, a); len(fields) > 0 {
-				out = append(out, fields...)
+				for _, f := range fields {
+					f.Path = shortContentPath("content." + f.Path)
+					out = append(out, f)
+				}
 				continue
 			}
 		}
-		if rest, ok := strings.CutPrefix(c.Path, "content."); ok && rest != "title" && !strings.HasPrefix(rest, "title.") && !strings.HasPrefix(rest, "title[") {
-			c.Path = rest
-		}
+		c.Path = shortContentPath(c.Path)
 		out = append(out, c)
 	}
 	return out
 }
 
+// shortContentPath drops the "content." in front of a field, except where the
+// short name would be taken for one of the document's own two: title, content.
+func shortContentPath(path string) string {
+	rest, ok := strings.CutPrefix(path, "content.")
+	if !ok {
+		return path
+	}
+	if name := rest[:len(rest)-len(strings.TrimLeft(rest, "abcdefghijklmnopqrstuvwxyz"))]; name == "title" || name == "content" {
+		if after := rest[len(name):]; after == "" || after[0] == '.' || after[0] == '[' {
+			return path
+		}
+	}
+	return rest
+}
+
 // lines is the review as a person reads it.
 func (r *publishReview) lines(t publishTarget, color bool) []string {
-	lines := []string{fmt.Sprintf("%s %s: what changes for readers", t.typ, t.id)}
+	lines := []string{fmt.Sprintf("%s %s: what changes for readers", docdiff.Visible(t.typ), docdiff.Visible(t.id))}
 	if r.first {
 		lines = append(lines, "never published before: every field is new")
 	}
@@ -348,7 +390,7 @@ func showPublishReview(out *writer, req *manifestRequest, t publishTarget) int {
 		renderError(out, ae)
 		return ae.exit
 	}
-	r, err := parsePublishReview(raw)
+	r, err := readFetchedReview(raw, t)
 	if err != nil {
 		return useError(out, "failed", "the server's review could not be read: "+err.Error(), exitServer)
 	}
@@ -364,7 +406,11 @@ func showPublishReview(out *writer, req *manifestRequest, t publishTarget) int {
 	case "json":
 		out.renderRaw(raw)
 	case "yaml":
-		out.renderYAML(json.RawMessage(raw))
+		v, err := docdiff.Decode(raw)
+		if err != nil {
+			return useError(out, "failed", "the server's review could not be read: "+err.Error(), exitServer)
+		}
+		out.renderYAML(v)
 	default:
 		for _, l := range r.lines(t, out.color) {
 			out.outf("%s", l)
@@ -398,16 +444,14 @@ func confirmPublishReview(out *writer, req *manifestRequest, t publishTarget, se
 		renderError(out, ae)
 		return false, ae.exit, true
 	}
-	r, err := parsePublishReview(raw)
-	if err == nil && (r.Type != t.typ || strings.TrimPrefix(r.ID, draftIDPrefix) != t.id) {
-		err = fmt.Errorf("it is for %s %s", docdiff.Visible(r.Type), docdiff.Visible(r.ID))
-	}
+	r, err := readFetchedReview(raw, t)
 	if err != nil {
 		return false, useError(out, "failed", "the server's review could not be read, so nothing was "+t.done()+": "+err.Error(), exitServer), true
 	}
 	for _, l := range r.lines(t, out.color) {
 		out.errf("%s", l)
 	}
+	server = docdiff.Visible(server)
 	question := "Publish exactly this to " + server + "?"
 	if t.cmd.ID == docScheduleCommandID {
 		question = "Schedule exactly this on " + server + "?"
@@ -457,7 +501,10 @@ func addPublishReviewProperties(cmd manifest.Command, schema map[string]any) {
 // mcpPublish runs a publish or schedule tool call.
 func mcpPublish(g globals, ctx manifest.Context, m *manifest.Manifest, cmd manifest.Command, tail []string, args map[string]any) *mcp.CallToolResult {
 	show := isTruthy(args["review"])
-	confirm, _ := args["confirm_review"].(string)
+	confirm, isText := args["confirm_review"].(string)
+	if args["confirm_review"] != nil && !isText {
+		return mcpArgError(errors.New("confirm_review must be the `review` text from step 1"))
+	}
 	if show && confirm != "" {
 		return mcpArgError(errors.New("pass review to read the change, then confirm_review to publish it, not both"))
 	}
@@ -474,7 +521,19 @@ func mcpPublish(g globals, ctx manifest.Context, m *manifest.Manifest, cmd manif
 		if err == nil && !supported {
 			return mcpTextError(fmt.Sprintf("no review: %s %s has no draft, or this server is from before reviews (then call this tool without review)", t.typ, t.id))
 		}
-		return mcpRunFor(status, raw, err, false)
+		if err != nil || status < 200 || status >= 300 {
+			return mcpRunFor(status, raw, err, false)
+		}
+		if _, err := readFetchedReview(raw, t); err != nil {
+			return mcpTextError("the server's review could not be read, so there is nothing to confirm: " + err.Error())
+		}
+		// Every other tool result is cut at this size. Half a change must never
+		// be what somebody says yes to.
+		if len(raw) > mcpToolResultMaxBytes {
+			return mcpTextError(fmt.Sprintf("the change is too large to show here (%d bytes, the limit is %d), and a review is never cut. The publisher can read all of it and publish at a terminal with: %s",
+				len(raw), mcpToolResultMaxBytes, t.command("")))
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}
 	}
 	if confirm != "" {
 		if err := attachPublishApproval(req, t, confirm); err != nil {

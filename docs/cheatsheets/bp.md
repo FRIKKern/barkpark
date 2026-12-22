@@ -11,7 +11,7 @@
 | `bp doc ls <type>`/`get`/`diff <type> <id>` | list / one doc / draft vs published, exits 1 on a difference | `bp doc diff post p1` |
 | `bp doc query <type>` | filtered read | `bp doc query post --filter 'status=draft'` |
 | `bp doc create <type>`/`patch`/`duplicate <type> <id>` | create / edit / copy as a draft | `bp doc patch post p1 --set title=New` |
-| `bp doc mutate` | atomic batch; `publish` shows the change, asks | `bp doc publish post p1` |
+| `bp doc mutate` | batch: `publish` (asks)/`unpublish`/`delete` | `bp doc publish post p1` |
 | `bp make schema <type>` | v2 skeleton | `bp make schema product --out product.json` |
 | `bp schema get/apply` | read / upsert schema | `bp schema apply --file product.json` |
 | `bp schema pull/diff/push <dir>` | schema files; diff exits 1 | `bp schema diff ./schemas` |

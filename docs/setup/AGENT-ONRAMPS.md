@@ -104,12 +104,11 @@ bp doc ls note --perspective raw
 # rationale ≥20 chars}] whose every `tag` is already a registered tag doc — else
 # 422 `label_spine` or 422 `unknown_tag`. A FRESH instance registers NO tags;
 # register one by publishing a `type:tag` doc whose id IS the tag string.
-# A publish needs a review of the change. At a terminal, `bp doc publish tag docs`
-# shows it and asks. In a script, write the review, read it, then confirm it:
+# A new document goes live without a review when it is created and published in
+# one request. A saved draft needs one: `bp doc publish <type> <id>` shows the
+# change and asks (docs/contracts/publish-approval.md).
 for tag in docs search; do
-  bp doc create tag --yes --set _id=$tag --set title=$tag
-  bp doc publish tag $tag --review -o json > review-$tag.json
-  bp doc publish tag $tag --yes --confirm-review review-$tag.json
+  bp doc mutate --yes --file '{"mutations":[{"create":{"_id":"'$tag'","_type":"tag","title":"'$tag'"}},{"publish":{"id":"'$tag'","type":"tag"}}]}'
 done
 bp doc ls tag                                    # both now registered
 
