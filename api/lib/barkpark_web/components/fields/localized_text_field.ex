@@ -169,7 +169,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
       assign(assigns,
         wrap_id:
           if(row,
-            do: "bp-rt-lang-#{row.id}-#{assigns.lang}#{row.mounts}",
+            do: "bp-rt-lang-#{row.id}-#{assigns.lang}#{LanguageRows.suffix(row, assigns.lang)}",
             else:
               "bp-rt-wrap-#{assigns.field_name}-#{assigns.lang}" <>
                 if(assigns.wrap_key == "", do: "", else: "-" <> assigns.wrap_key)
@@ -188,7 +188,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
           phx-debounce="500"
           data-lang={@lang}
         />
-        <input :if={@row} type="hidden" name="_bp_rt_owner[]" value={LanguageRows.entry(@name, @row, @value)} />
+        <input :if={@row} type="hidden" name="_bp_rt_owner[]" value={LanguageRows.entry(@name, @row)} />
         <%!-- The row's label names the hidden input, so the editor body
               is named here: "<field> (<lang>)" (task-05710d91d03d7fc9). --%>
         <bp-rich-text-editor

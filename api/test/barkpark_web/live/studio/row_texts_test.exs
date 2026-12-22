@@ -14,6 +14,7 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
 
   alias Barkpark.{Auth, Content}
   alias BarkparkWeb.{EditorPost, PageRename}
+  alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows
 
   @dataset "production"
@@ -65,6 +66,13 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
     }
   end
 
+  # Barkpark ships with this off; the test config turns it on.
+  setup c do
+    was = Application.get_env(:barkpark, :canonical_shape_writes)
+    Application.put_env(:barkpark, :canonical_shape_writes, Map.get(c, :canonical, false))
+    on_exit(fn -> Application.put_env(:barkpark, :canonical_shape_writes, was) end)
+  end
+
   setup do
     type = "row_texts_#{System.unique_integer([:positive])}"
 
@@ -105,7 +113,9 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
   end
 
   # The page's whole form as it stands, with `edits` made in it.
-  defp post_page(page, edits, owners \\ nil) do
+  defp post_page(page, edits, owners \\ nil, drew \\ nil) do
+    {target, edits} = Map.pop(edits, "_target", ["doc", "probe"])
+
     params =
       page
       |> PageRename.inputs()
@@ -113,15 +123,39 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
       |> URI.encode_query()
       |> Plug.Conn.Query.decode()
       |> Map.merge(%{
-        "_target" => ["doc", "probe"],
+        "_target" => target,
         "_bp_rt_owner" => owners || PageRename.owners(page)
       })
+      |> Map.merge(drew || drew(page))
 
     EditorPost.hook(page, "autosave", params)
   end
 
-  for view <- [:desk, :classic] do
-    describe "#{view}: every row keeps its own texts" do
+  # What the page says of its rows without a key.
+  defp drew(page) do
+    html = page |> render() |> LazyHTML.from_document()
+
+    for name <- ["_bp_row_drew", "_bp_row_at"], into: %{} do
+      inputs = LazyHTML.query(html, ~s(#editor-form input[name="#{name}[]"]))
+      {name, Enum.flat_map(inputs, &LazyHTML.attribute(&1, "value"))}
+    end
+  end
+
+  # Each editor's wrapper id, by its input's name.
+  defp editors(page) do
+    ~r/<div id="(bp-rt-lang-[^"]+)"[^>]*data-pt-subfield="([^"]+)"/
+    |> Regex.scan(render(page))
+    |> Map.new(fn [_, id, name] -> {name, id} end)
+  end
+
+  defp save(c, content) do
+    attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T", "content" => content}
+    {:ok, _} = Content.upsert_document(c.type, attrs, @dataset, source: :api)
+  end
+
+  for view <- [:desk, :classic], canonical <- [true, false] do
+    describe "#{view}, canonical shapes #{canonical}: every row keeps its own texts" do
+      @describetag canonical: canonical
       for {what, path, action, index, place, change} <- [
             {"the first removed", "doc[rows]", "remove_row", 0, ["rows"], quote(do: &tl/1)},
             {"the middle one removed", "doc[rows]", "remove_row", 1, ["rows"],
@@ -168,7 +202,8 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
       Enum.filter(owners, &match?([^name | _], Jason.decode!(&1)))
 
     assert [_] = old
-    post_page(page, %{"doc[probe]" => "again", name => "<p>Ingress One, typed</p>"}, old)
+    typed = %{name => "<p>Ingress One, typed</p>", "_target" => [name]}
+    post_page(page, Map.put(typed, "doc[probe]", "again"), old)
 
     now = stored(c)
     assert now["probe"] == "again"
@@ -181,16 +216,17 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
          c do
       field = unquote(field)
       page = open(c, unquote(view))
-      {inputs, owners} = {PageRename.inputs(page), PageRename.owners(page)}
+      {inputs, owners, drew} = {PageRename.inputs(page), PageRename.owners(page), drew(page)}
       theirs = Map.update!(content(), field, &tl/1)
-      attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T", "content" => theirs}
-      {:ok, _} = Content.upsert_document(c.type, attrs, @dataset, source: :api)
+      save(c, theirs)
       render(page)
 
-      post_page(page, Map.put(inputs, "doc[probe]", "again"), owners)
+      post_page(page, Map.put(inputs, "doc[probe]", "again"), owners, drew)
       now = stored(c)
       assert now["probe"] == "again"
       assert Enum.map(now[field], & &1["intro"]) == Enum.map(theirs[field], & &1["intro"])
+      # Nobody typed in those rows, so there is nothing to show.
+      refute render(page) =~ "Ingress One</"
     end
   end
 
@@ -198,8 +234,7 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
     test "another editor's text in a row stays, #{view}", c do
       page = open(c, unquote(view))
       theirs = put_in(content(), ["rows", Access.at(1), "intro", "eng"], "<p>Theirs</p>")
-      attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T", "content" => theirs}
-      {:ok, _} = Content.upsert_document(c.type, attrs, @dataset, source: :api)
+      save(c, theirs)
       render(page)
 
       for word <- ["one", "two"] do
@@ -207,49 +242,92 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
         assert stored(c) == Map.put(theirs, "probe", word)
       end
     end
+
+    test "an editor is drawn anew when its own text was replaced, and only then, #{view}", c do
+      page = open(c, unquote(view))
+      first = editors(page)
+      two = "doc[rows][1].intro.nob"
+
+      # The page's own words, and an edit beside them that left before the
+      # first came back: nothing is drawn anew.
+      post_page(page, %{two => "<p>Mine</p>"})
+      assert editors(page) == first
+      post_page(page, %{two => "<p>Mine</p>", "doc[rows][1].title" => "Mine"})
+      post_page(page, %{"doc[rows][1].intro.eng" => "<p>Mine too</p>"})
+      post_page(page, %{two => "<p>Ingress Two</p>"})
+      assert editors(page) == first
+
+      # Another editor's text in one language: that one, and no other.
+      theirs = put_in(stored(c), ["rows", Access.at(1), "intro", "nob"], "<p>v2</p>")
+      save(c, theirs)
+      second = editors(page)
+      assert for({name, id} <- second, first[name] != id, do: name) == [two]
+
+      # The row above goes, with nothing else: each editor follows its row.
+      save(c, Map.update!(theirs, "rows", &tl/1))
+      moved = editors(page)
+      assert moved["doc[rows][0].intro.nob"] == second[two]
+      assert moved["doc[rows][1].intro.eng"] == second["doc[rows][2].intro.eng"]
+
+      # A row that moves up and gets a new text in one save is drawn anew too.
+      save(c, theirs)
+      assert editors(page)[two] == second[two]
+
+      both =
+        theirs
+        |> Map.update!("rows", &tl/1)
+        |> put_in(["rows", Access.at(0), "intro", "nob"], "<p>v3</p>")
+
+      save(c, both)
+      refute editors(page)["doc[rows][0].intro.nob"] in Map.values(second)
+      post_page(page, %{"doc[probe]" => "again"})
+      assert stored(c) == Map.put(both, "probe", "again")
+    end
+
+    test "one person alone: words typed in a list without keys, then Add: saved, no banner, #{view}",
+         c do
+      for field <- ~w(bare twins texts) do
+        page = open(c, unquote(view))
+        name = if field == "texts", do: "doc[texts][0].nob", else: "doc[#{field}][0].intro.nob"
+        {inputs, owners, drew} = {PageRename.inputs(page), PageRename.owners(page), drew(page)}
+        press(page, "doc[#{field}]", "add_row", "")
+        # The post was on its way when Add was pressed.
+        post_page(page, Map.put(inputs, name, "<p>Mine</p>"), owners, drew)
+        row = hd(stored(c)[field])
+        assert (row["intro"] || row)["nob"] == "<p>Mine</p>"
+        refute render(page) =~ "Your text was in a row"
+      end
+    end
   end
 
-  describe "changed/3" do
-    test "names each text another hand replaced, a row found by its key" do
+  describe "changed/4" do
+    # The name an editor's id is made of: a row by its key, else by its place.
+    defp keyed(form, path), do: CompositeField.outer_keyed_path(path, form, %{})
+
+    test "names each language another hand replaced, a row found by its key" do
       schema = %{fields: fields()}
       old = content()
       assert LanguageRows.changed(schema, old, old) == []
 
       # A keyed row that moved is itself; one without a key is its place.
-      moved = &(&1 |> tl() |> Kernel.++([hd(&1)]))
-      new = %{old | "rows" => moved.(old["rows"])}
+      new = Map.update!(old, "rows", fn [a, b, c] -> [c, a, b] end)
       assert LanguageRows.changed(schema, old, new) == []
-      new = %{old | "bare" => tl(old["bare"])}
+      new = Map.update!(old, "rows", &tl/1)
+      assert LanguageRows.changed(schema, old, new) == []
+      new = Map.update!(old, "bare", &tl/1)
 
-      assert LanguageRows.changed(schema, old, new) == [
-               "doc[bare][0].intro",
-               "doc[bare][1].intro"
-             ]
+      assert Enum.sort(LanguageRows.changed(schema, old, new)) ==
+               for(i <- 0..1, lang <- ~w(eng nob), do: "doc[bare][#{i}].intro.#{lang}")
+
+      # A row put at the end leaves the editors before it alone.
+      new = Map.update!(old, "bare", &(&1 ++ [row("Four", nil)]))
+      assert LanguageRows.changed(schema, old, new) == []
 
       new = put_in(old, ["rows", Access.at(1), "items", Access.at(0), "intro", "eng"], "<p>x</p>")
-      assert LanguageRows.changed(schema, old, new) == ["doc[rows][1].items[0].intro"]
+      at = keyed(new, "doc[rows][1].items[0]")
+      assert LanguageRows.changed(schema, old, new) == [at <> ".intro.eng"]
       new = put_in(old, ["texts", Access.at(2), "nob"], "<p>x</p>")
-      assert LanguageRows.changed(schema, old, new) == ["doc[texts][2]"]
-    end
-
-    # The save's own rule (`Forms.stored_rows/3`).
-    test "a list whose keys do not tell its rows apart: by place, while no key has moved" do
-      schema = %{fields: fields()}
-      changed = &LanguageRows.changed(schema, %{"twins" => &1}, %{"twins" => &2})
-      all = &for(i <- 0..(&1 - 1), do: "doc[twins][#{i}].intro")
-      [one, two, three] = for word <- ~w(One Two Three), do: row(word, "same")
-      other = row("Other", "k")
-
-      assert changed.([one, two], [one, two]) == []
-      assert changed.([one, two], [two, one]) == all.(2)
-      assert changed.([one, two], [one, three]) == ["doc[twins][1].intro"]
-      # Longer, shorter, or a key in another place: no row is a row of before.
-      assert changed.([one, two], [one, two, three]) == all.(3)
-      assert changed.([one, two, three], [one, two]) == all.(2)
-      assert changed.([one, two, other], [one, other, two]) == all.(3)
-      # From telling them apart to not, and back.
-      assert changed.([one, other], [one, two, other]) == all.(3)
-      assert changed.([one, two, other], [one, other]) == all.(2)
+      assert LanguageRows.changed(schema, old, new) == [keyed(new, "doc[texts][2]") <> ".nob"]
     end
   end
 end

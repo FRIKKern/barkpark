@@ -710,7 +710,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         keyed_row_body(%{
           key: row_key(row_value),
           name: "#{row_path}._key",
-          at: nil,
+          at: row_at(assigns, idx),
+          drew: row_drew(assigns, idx, row_value),
           body:
             LocalizedTextField.localized_text_field(%{
               field: item,

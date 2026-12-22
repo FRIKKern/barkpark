@@ -48,13 +48,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
       |> RowAt.replaced(old_form)
 
   @doc """
-  The socket after `new_form` took the place of `old_form` by any other hand
-  than the page's: each formatted localized field whose texts differ counts one
-  more under its own input path, so its editors are drawn anew. Another editor's
-  save too: no script brings its texts to these editors (`LanguageRows`).
+  The socket after `new_form` took the place of `old_form` by another hand than
+  the page's: each language of a formatted text in an object or a row whose text
+  differs counts one more, and its editor is drawn anew. Another editor's save
+  too: no script brings its texts to these editors (`LanguageRows`). Never called
+  for what the page posted itself, landed or refused.
   """
-  def languages(socket, old_form, new_form) when is_map(old_form) and is_map(new_form),
-    do: bump(socket, LanguageRows.changed(socket.assigns[:editor_schema], old_form, new_form))
+  def languages(socket, old_form, new_form) when is_map(old_form) and is_map(new_form) do
+    schema = socket.assigns[:editor_schema]
+    bump(socket, LanguageRows.changed(schema, old_form, new_form, drawn(socket.assigns)))
+  end
 
   def languages(socket, _old_form, _new_form), do: socket
 

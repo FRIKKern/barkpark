@@ -115,11 +115,21 @@ defmodule BarkparkWeb.Studio.RowTextsBrowserTest do
   end
 
   setup do
+    # As Barkpark ships; the test config turns it on.
+    canonical = Application.get_env(:barkpark, :canonical_shape_writes)
+    Application.put_env(:barkpark, :canonical_shape_writes, false)
+    on_exit(fn -> Application.put_env(:barkpark, :canonical_shape_writes, canonical) end)
+
     type = "row_texts_#{System.unique_integer([:positive])}"
 
     {:ok, _} =
       Content.upsert_schema(
-        %{"name" => type, "title" => "Row texts", "visibility" => "public", "fields" => fields()},
+        %{
+          "name" => type,
+          "title" => "Row texts",
+          "visibility" => "public",
+          "fields" => fields()
+        },
         @dataset
       )
 
@@ -264,6 +274,8 @@ defmodule BarkparkWeb.Studio.RowTextsBrowserTest do
             want = update_in(strip(stored(c, id)), [field], &tl/1)
             said = say(c, press("doc[#{field}]", "remove_row", 0))
             wait(fn -> strip(stored(c, id)) == want end)
+            # The person sees two rows before they type in one.
+            said = "#{said} #{say(c, %{do: "left", field: field, rows: 2})}"
             name = "doc[#{field}][#{at}].intro.#{lang}"
             typed = say(c, %{do: "rich", name: name, find: find, text: "XX"})
             place = [field, Access.at(at), "intro", lang]
@@ -308,8 +320,7 @@ defmodule BarkparkWeb.Studio.RowTextsBrowserTest do
       wrong =
         for {field, lang, find} <- [
               {"rows", "nob", "Ingress"},
-              {"rows", "eng", "Intro"},
-              {"twins", "nob", "Ingress"}
+              {"rows", "eng", "Intro"}
             ],
             reduce: [] do
           wrong ->
@@ -335,6 +346,31 @@ defmodule BarkparkWeb.Studio.RowTextsBrowserTest do
 
       done(c, wrong)
     end
+  end
+
+  # Rows that share a key cannot be told apart once one is gone: the words are not
+  # written in another row, and the page shows them.
+  @tag :studio_browser
+  test "one removes a row while another types in one below, rows with one key for all", c do
+    id = create(c, "both-twins")
+    open(c, 0, :desk, id)
+    open(c, 1, :desk, id)
+    was = strip(stored(c, id))
+    say(c, %{do: "rich", name: "doc[twins][2].intro.nob", find: "Ingress", text: "XX"})
+    say(c, Map.put(press("doc[twins]", "remove_row", 0), :page, 1))
+    Process.sleep(1_500)
+    page = say(c, %{do: "text"})
+    edit(c)
+    left = was |> Map.update!("twins", &tl/1) |> Map.put("probe", "probeXX")
+    place = ["twins", Access.at(1), "intro", "nob"]
+    saved = put_in(left, place, "<p>IngressXX Twin Three</p>")
+
+    # The words were saved before the row went, or they are on the page.
+    wait(fn -> strip(stored(c, id)) in [left, saved] end)
+    now = strip(stored(c, id))
+    assert now in [left, saved], Enum.join(differences(left, now, ""), "\n")
+    assert now == saved or page =~ "IngressXX Twin Three"
+    done(c, [])
   end
 
   # ── the page and the store ────────────────────────────────────────────────

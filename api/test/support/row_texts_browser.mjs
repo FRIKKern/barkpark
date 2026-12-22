@@ -86,6 +86,20 @@ const act = {
   // Goes on typing where the caret is.
   async keys(page, { text }) {
     await page.keyboard.type(text);
+    const at = await page.evaluate(() => {
+      const el = document.activeElement;
+      return `${el.tagName}.${el.className} ${el.closest('[data-pt-subfield]')?.id || ''}`;
+    });
+    return `typed in ${at}`;
+  },
+  // Waits until the page shows `rows` rows of a list, and has settled the focus.
+  async left(page, { field, rows }) {
+    await page.waitForFunction(([field, rows]) => {
+      const name = new RegExp(`^doc\\[${field}\\]\\[\\d+\\]\\.intro\\.nob$`);
+      const inputs = [...document.querySelectorAll('#editor-form input[type=hidden]')];
+      return inputs.filter((i) => name.test(i.name)).length === rows;
+    }, [field, rows]);
+    await page.waitForTimeout(500);
   },
   // A row's button, clicked where it is on the page. In the desk it sits in the
   // row's menu, closed, and there the script presses it.
@@ -108,6 +122,10 @@ const act = {
     const arrow = action === 'move_up' ? 'ArrowUp' : 'ArrowDown';
     for (const key of ['Space', arrow, 'Space']) await handle.press(key);
     await page.waitForTimeout(500);
+  },
+  // The words on the page, the banner's too.
+  async text(page) {
+    return page.evaluate(() => document.body.innerText);
   },
   // Each formatted text as the editors show it, by its input's name.
   async shown(page) {
