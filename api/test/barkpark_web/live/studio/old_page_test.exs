@@ -1,10 +1,9 @@
 defmodule BarkparkWeb.Studio.OldPageTest do
   @moduledoc """
   `OldPage`: a page that was open while the server was updated stores nothing,
-  whatever it sends, and the person gets their words (task-80969198796a51dd).
+  whatever it sends, stays as it is, and says so (task-80969198796a51dd).
 
-  `setup` runs each test with `canonical_shape_writes` on and off: it is off as
-  Barkpark is delivered.
+  `old_page_browser_test.exs` has the same in Chrome, where a reconnect is one.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -14,48 +13,57 @@ defmodule BarkparkWeb.Studio.OldPageTest do
   alias Barkpark.Content
   alias Barkpark.Content.LegacyRichHtml
   alias Barkpark.Content.PortableText
+  alias BarkparkWeb.Studio.ComponentReadMemo
   alias BarkparkWeb.Studio.DeskLive
   alias BarkparkWeb.Studio.OldPage
   alias BarkparkWeb.Studio.StudioLive
+  alias Phoenix.LiveView.Lifecycle
+  alias Phoenix.LiveView.Socket
 
   @moduletag :studio_live
   @views [DeskLive, StudioLive]
+  @flag {OldPage, :old}
 
-  setup %{conn: conn} = ctx do
-    shapes = Application.get_env(:barkpark, :canonical_shape_writes)
-    Application.put_env(:barkpark, :canonical_shape_writes, Map.get(ctx, :shapes, true))
-    on_exit(fn -> Application.put_env(:barkpark, :canonical_shape_writes, shapes) end)
-
+  setup %{conn: conn} do
+    on_exit(fn -> Application.delete_env(:barkpark, OldPage) end)
     c = setup_doc(conn)
     text = &%{"name" => &1, "title" => String.capitalize(&1), "type" => "richText"}
     row = %{"type" => "composite", "name" => "row", "title" => "Row", "fields" => [text.("rt")]}
 
+    schema!(c.type, [
+      %{"name" => "title", "title" => "Title", "type" => "string"},
+      text.("text"),
+      Map.put(text.("canvas"), "editor", "blocks"),
+      %{"name" => "items", "title" => "Items", "type" => "arrayOf", "of" => row},
+      %{"name" => "links", "type" => "arrayOf", "of" => %{"type" => "string"}}
+    ])
+
+    content = %{
+      "text" => blocks(),
+      "canvas" => %{"blocks" => [paragraph("Canvas words")]},
+      "items" => [%{"_key" => "i1", "rt" => blocks()}],
+      "links" => ["a", "b"]
+    }
+
+    document!(c.type, c.id, content)
+    {:ok, c}
+  end
+
+  defp schema!(type, fields) do
     {:ok, _} =
       Content.upsert_schema(
-        %{
-          "name" => c.type,
-          "title" => "O",
-          "visibility" => "public",
-          "fields" => [
-            %{"name" => "title", "title" => "Title", "type" => "string"},
-            text.("text"),
-            text.("body"),
-            %{"name" => "meta", "type" => "composite", "fields" => [text.("rt")]},
-            %{"name" => "items", "type" => "arrayOf", "of" => row},
-            %{"name" => "links", "type" => "arrayOf", "of" => %{"type" => "string"}}
-          ]
-        },
+        %{"name" => type, "title" => type, "visibility" => "public", "fields" => fields},
         "production"
       )
+  end
 
+  defp document!(type, id, content) do
     {:ok, _} =
       Content.upsert_document(
-        c.type,
-        %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content()},
+        type,
+        %{"doc_id" => "drafts." <> id, "title" => "T0", "content" => content},
         "production"
       )
-
-    {:ok, c}
   end
 
   defp blocks do
@@ -68,15 +76,12 @@ defmodule BarkparkWeb.Studio.OldPageTest do
     ]
   end
 
-  defp content do
-    %{
-      "text" => blocks(),
-      "body" => blocks(),
-      "meta" => %{"rt" => blocks()},
-      "items" => [%{"_key" => "i1", "rt" => blocks()}],
-      "links" => ["a", "b"]
+  defp paragraph(text),
+    do: %{
+      "id" => "p1",
+      "type" => "paragraph",
+      "content" => [%{"type" => "text", "value" => text}]
     }
-  end
 
   defp whole(c) do
     {doc, draft?, published?} = Content.fetch_doc_with_draft(c.type, c.id, "production")
@@ -88,83 +93,43 @@ defmodule BarkparkWeb.Studio.OldPageTest do
   defp address(c, :desk), do: "#{c.root}/_desk/#{c.type};#{c.id}"
   defp address(c, :studio), do: "#{c.root}/#{c.type}/#{c.id}"
 
-  # A page another version rendered: its session has no number, or that one.
-  defp rendered_by(c, page), do: %{c | conn: Plug.Conn.put_private(c.conn, :studio_page, page)}
-
-  # That page on a new socket. LiveViewTest always joins as a first connect, so
-  # a reconnect is the state its mount would have, before the document loads.
-  defp reconnected(c, surface, page \\ nil) do
-    {:ok, view, _} = live(rendered_by(c, page).conn, list(c, surface))
+  # A page that was open while the server was updated, on its new socket.
+  # LiveViewTest always joins as a first connect, so a reconnect is the state
+  # its mount would have, before the document loads.
+  defp reconnected(c, surface) do
+    Application.delete_env(:barkpark, OldPage)
+    conn = get(c.conn, list(c, surface))
+    Application.put_env(:barkpark, OldPage, :next)
+    {:ok, view, _} = live(conn)
 
     :sys.replace_state(view.pid, fn state ->
+      Process.put(@flag, :arriving)
       flags = %{desk_rejoin?: true, editor_rejoined?: true}
-      old = %{state.socket.assigns.old_page | again?: true, uri: nil}
-      update_in(state.socket.assigns, &(&1 |> Map.merge(flags) |> Map.put(:old_page, old)))
+      update_in(state.socket.assigns, &Map.merge(&1, flags))
     end)
 
     render_patch(view, address(c, surface))
-    assert has_element?(view, "#old-page-asking")
-    assert has_element?(view, "#editor-form")
+    assert told?(view)
     view
   end
 
-  # What the cover has LiveView send: the form, then that it has asked.
-  defp answer(view, fields \\ %{}) do
-    view |> element("#editor-form") |> render_submit(fields)
+  defp told?(view), do: has_element?(view, "[data-old-page]", "What you write here is no longer")
+
+  # The page sent nowhere, and the document it shows is still the one it had.
+  defp stays(view) do
+    _ = render(view)
+    refute_redirected(view)
+    assert told?(view)
   end
 
   defp old_drawing, do: blocks() |> PortableText.to_html() |> LegacyRichHtml.for_editor()
 
-  for shapes <- [true, false], surface <- [:desk, :studio] do
-    @surface surface
-    @tag shapes: shapes
-
-    test "#{surface}, shapes #{shapes}: nothing typed, the page is loaded again at its address",
-         c do
-      before = whole(c)
-      view = reconnected(c, @surface)
-      answer(view)
-      assert_redirect(view, address(c, @surface))
-      assert whole(c) == before
-    end
-
-    @tag shapes: shapes
-    test "#{surface}, shapes #{shapes}: words not stored are shown to copy, and nothing is stored",
-         c do
-      before = whole(c)
-      view = reconnected(c, @surface)
-
-      answer(view, %{
-        "doc" => %{
-          "title" => "T0 more",
-          "text" => String.replace(old_drawing(), "intro", "introXX &amp; so")
-        },
-        "doc[meta].rt" => "<p>in an object</p>",
-        "doc[items][0].rt" => "<p>in a row</p>"
-      })
-
-      page = view |> element("#old-page") |> render() |> LazyHTML.from_fragment()
-      shown = page |> LazyHTML.query("pre") |> Enum.map(&LazyHTML.text/1)
-      assert [title, text, object, row] = shown
-      assert title == "T0 more"
-      assert text =~ "introXX & so"
-      assert {object, row} == {"in an object", "in a row"}
-      assert LazyHTML.text(page) =~ "Copy what you have just written, then reload."
-
-      assert page |> LazyHTML.query("a[data-old-page-reload]") |> LazyHTML.attribute("href") ==
-               [address(c, @surface)]
-
-      # Nothing else can be used.
-      refute has_element?(view, "#editor-form")
-      assert whole(c) == before
-    end
-  end
-
-  # The five ways the first version was got around, on one page after another.
   for surface <- [:desk, :studio] do
     @surface surface
 
-    test "#{surface}: no way of writing gets through", c do
+    # The five ways the first version was got around, each alone and then all
+    # of them on one page.
+    test "#{surface}: no way of writing gets through, and the page stays", c do
       before = whole(c)
       typed = String.replace(old_drawing(), "intro", "introXX")
       # A `data-` attribute in the text (2) is no way past, nor a number of
@@ -173,31 +138,30 @@ defmodule BarkparkWeb.Studio.OldPageTest do
 
       sends = [
         &render_hook(&1, "autosave", %{"doc" => %{"text" => marked}, "_target" => ["doc", "text"]}),
-        &answer(&1, %{"doc" => %{"text" => typed}}),
+        &(&1 |> element("#editor-form") |> render_submit(%{"doc" => %{"text" => typed}})),
         # The toolbar (3).
         &render_hook(&1, "pt-block-insert", %{"field" => "text", "type" => "pic", "html" => typed}),
         &render_hook(&1, "pt-inline-insert", %{"field" => "text", "html" => typed}),
+        # The text on a canvas.
+        &render_hook(&1, "field-block-ops", %{"field" => "canvas", "ops" => []}),
         # A list button (4).
         &render_hook(&1, "array_op", %{"action" => "add_row", "path" => "doc[links]"}),
         &render_hook(&1, "publish", %{}),
-        &render_hook(&1, "reload-remote-doc", %{})
+        &render_hook(&1, "reload-remote-doc", %{}),
+        # A message a component sends.
+        &send(&1.pid, {:tree_codelist_pick, %{name: "doc[text]", value: "x", press: %{}}})
       ]
 
-      # Each alone, and all of them in turn on one page.
       for send <- sends do
-        send.(reconnected(c, @surface))
+        view = reconnected(c, @surface)
+        send.(view)
+        stays(view)
         assert whole(c) == before
       end
 
       view = reconnected(c, @surface)
-
-      for send <- Enum.reject(sends, &(&1 == Enum.at(sends, 1))) do
-        send.(view)
-      end
-
-      # Another tab's save, and a message a component sends: neither reaches it.
-      send(view.pid, {:tree_codelist_pick, %{name: "doc[text]", value: "x", press: %{}}})
-      _ = render(view)
+      for send <- sends, do: send.(view)
+      stays(view)
       assert whole(c) == before
     end
 
@@ -206,15 +170,12 @@ defmodule BarkparkWeb.Studio.OldPageTest do
     test "#{surface}: no event of the views does anything", c do
       before = whole(c)
       view = reconnected(c, @surface)
-      # Told, so nothing is waited for while the events are sent.
-      send(view.pid, {OldPage, :no_answer})
       drawn = render(view)
 
       events =
         for file <- ["desk_live.ex", "studio_live.ex"],
             source = File.read!(Path.join("lib/barkpark_web/live/studio", file)),
             [_, event] <- Regex.scan(~r/def handle_event\(\s*"([^"]+)"/, source),
-            event != "save",
             uniq: true,
             do: event
 
@@ -224,49 +185,91 @@ defmodule BarkparkWeb.Studio.OldPageTest do
         assert render_hook(view, event, %{"id" => c.id, "type" => c.type}) == drawn, event
       end
 
+      stays(view)
       assert whole(c) == before
     end
   end
 
-  test "a page's first connect is never loaded again by itself, only told", c do
+  test "another document pressed, or Back: not followed", c do
+    view = reconnected(c, :desk)
+    drawn = render(view)
+    render_patch(view, list(c, :desk))
+    assert render(view) == drawn
+    stays(view)
+  end
+
+  test "an open item's dialog has the message and the button too", c do
+    view = reconnected(c, :desk)
+    assert has_element?(view, "[data-desk-item-dialog] [data-old-page] a[href='']", "Reload")
+    assert has_element?(view, ".studio-shell > [data-old-page] a[href='']", "Reload")
+  end
+
+  test "a paper stays too", c do
+    schema!("paper", [%{"name" => "title", "title" => "Title", "type" => "string"}])
+    c = %{c | type: "paper"}
+
+    {:ok, _} =
+      Content.upsert_paper(
+        Barkpark.LabelFixtures.paper_attrs(%{
+          slug: c.id,
+          dataset: "production",
+          title: "T0",
+          blocks: [paragraph("Paper words")]
+        })
+      )
+
     before = whole(c)
-    {:ok, view, _} = live(rendered_by(c, nil).conn, address(c, :desk))
-    render_hook(view, "old-page-asked", %{})
-    assert has_element?(view, "#old-page", "Barkpark has been updated.")
-    assert has_element?(view, "a[data-old-page-reload]")
+    view = reconnected(c, :desk)
+
+    for event <- ~w(paper-op paper-ops paper-save-master save publish) do
+      render_hook(view, event, %{"op" => %{"op" => "delete-block", "id" => "p1"}, "ops" => []})
+    end
+
+    stays(view)
     assert whole(c) == before
   end
 
-  test "no answer: the message over the page as it is, to read and copy", c do
-    view = reconnected(c, :desk)
-    send(view.pid, {OldPage, :no_answer})
-    assert has_element?(view, ~s(#old-page[data-old-page="readable"]))
-    assert has_element?(view, "#editor-form")
+  # Plugins-off: the Sheets session runtime.
+  @tag :requires_plugins
+  test "a sheet stays too, and its component's events are stopped", c do
+    schema!("sheet", [%{"name" => "title", "title" => "Title", "type" => "string"}])
+    c = %{c | type: "sheet"}
+    cells = %{"A1" => %{"v" => "One"}, "B2" => %{"v" => "Two"}}
+    document!("sheet", c.id, %{"tabs" => [%{"name" => "Data", "cells" => cells}]})
+
+    before = whole(c)
+    view = reconnected(c, :studio)
+    grid = with_target(view, "#sheet-grid-#{c.id}")
+    drawn = render(view)
+    assert render_hook(grid, "cell-click", %{"ref" => "B2", "shift" => false}) == drawn
+    stays(view)
+    assert whole(c) == before
+  after
+    for {_, pid, _, _} <- Barkpark.SheetsSessionTestHelpers.session_children(),
+        is_pid(pid),
+        do: GenServer.stop(pid)
   end
 
-  test "a page of this version is left alone, a page of a lower one is not", c do
+  test "a page of this version is left alone; one of any other, or with no number, is not", c do
     today = OldPage.session(c.conn)
     refute OldPage.old?(today)
     [{key, version}] = Map.to_list(today)
-    assert OldPage.old?(%{key => version - 1})
+    for page <- [version - 1, version + 1, nil], do: assert(OldPage.old?(%{key => page}))
     assert OldPage.old?(%{})
 
-    {:ok, view, html} = live(c.conn, address(c, :studio))
+    {:ok, view, _} = live(c.conn, address(c, :studio))
     render_async(view, 5_000)
-    refute html =~ "old-page"
+    refute has_element?(view, "[data-old-page]")
 
     view
     |> form("#editor-form", %{"doc" => %{"title" => "T1"}})
     |> render_change(%{"_target" => ["doc", "title"]})
 
     assert {"T1", _, _, _, _} = whole(c)
-
-    # Another version's page, by its number.
-    reconnected(c, :desk, version - 1)
   end
 
-  # Without the number, every page of the route would be locked; without the
-  # gate, none would be stopped.
+  # Without the number, every page of the route would be stopped; without the
+  # gate, none would.
   test "each route to the two views gives its page the number and has the gate first" do
     routes =
       for %{metadata: %{phoenix_live_view: {view, _, _, live_session}}, path: path} <-
@@ -305,10 +308,43 @@ defmodule BarkparkWeb.Studio.OldPageTest do
           do: module
 
     assert missing == []
+
+    # First of the component's hooks, and only on an old page.
+    hooks = fn ->
+      socket = ComponentReadMemo.attach(%Socket{private: %{lifecycle: %Lifecycle{}}})
+      Enum.map(socket.private.lifecycle.handle_event, & &1.id)
+    end
+
+    assert hooks.() == [:read_memo_reset_event]
+    Process.put(@flag, :drawn)
+    assert hooks.() == [:old_page, :read_memo_reset_event]
+    Process.delete(@flag)
   end
 
-  test "the stop a component gets: only on an old page's process" do
-    socket = %Phoenix.LiveView.Socket{}
-    assert OldPage.attach_component(socket) == socket
+  # An open page keeps what its editors drew, and posts it back. When this is
+  # red, today's page draws the same text otherwise: raise `@version` in
+  # `OldPage` if a page with the former drawing must not save, and write the
+  # new drawing and the number here.
+  test "what the text editors draw goes with the page's number" do
+    text = [
+      %{
+        "_type" => "block",
+        "_key" => "k1",
+        "style" => "normal",
+        "markDefs" => [%{"_type" => "note", "_key" => "m1", "text" => "n"}],
+        "children" => [
+          %{"_type" => "span", "_key" => "s1", "text" => "say ", "marks" => []},
+          %{"_type" => "chip", "_key" => "c1", "label" => "Chip"},
+          %{"_type" => "span", "_key" => "s2", "text" => "noted", "marks" => ["m1", "highlight"]}
+        ]
+      },
+      %{"_type" => "pic", "_key" => "p1", "caption" => "Pic"}
+    ]
+
+    assert {OldPage.session(nil), PortableText.to_html(text)} ==
+             {%{"studio_page" => 1},
+              ~S(<p>say <span data-pt-object="{&quot;_key&quot;:&quot;c1&quot;,&quot;_type&quot;:&quot;chip&quot;,&quot;label&quot;:&quot;Chip&quot;}" contenteditable="false">Chip</span>) <>
+                ~S(<span data-pt-def="m1"><span data-pt-mark="highlight">noted</span></span></p>) <>
+                ~S(<div data-pt-block="p1" data-pt-type="pic" class="bp-pt-block" contenteditable="false"><strong>pic</strong> Pic</div>)}
   end
 end

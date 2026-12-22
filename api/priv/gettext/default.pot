@@ -17087,15 +17087,10 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/old_page.ex
 #, elixir-autogen, elixir-format
-msgid "Barkpark has been updated."
+msgid "Studio has been updated."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/old_page.ex
 #, elixir-autogen, elixir-format
-msgid "Reload to go on."
-msgstr ""
-
-#: lib/barkpark_web/live/studio/old_page.ex
-#, elixir-autogen, elixir-format
-msgid "Copy what you have just written, then reload."
+msgid "What you write here is no longer saved. Copy anything you wrote just now, then reload."
 msgstr ""
