@@ -2495,6 +2495,222 @@ check "rollback: exit 0 and the record says restart applied for the rolled-back 
   "[ '$rc' = '0' ] && status_has '\"phase\":\"restart\",\"outcome\":\"applied\",\"sha\":\"v1sha\"'"
 rm -rf "$TMP" "$CGDIR"
 
+echo "== Case: a chosen version (DEPLOY_VERSION) is installed exactly, or refused before anything changes =="
+# The rules and words are scripts/lib/chosen-version.sh, which a box without slots
+# uses too (scripts/deploy-rebuild.test.sh). REAL git; everything else is faked.
+# The fake build records the commit it was built from and the fake server reports
+# it, so "serving" is read back, not assumed.
+. "$HERE/../scripts/lib/testdata/chosen-version-fixture.sh"
+setup_version_case() { # the box runs M1 in blue (:4000) and has never made a choice
+  setup_case
+  rm -f "$FAKE/git"
+  cat > "$FAKE/mix" <<'EOF'
+#!/usr/bin/env bash
+echo "mix $*" >> "$MIXLOG"
+[ -n "${MIX_FAIL:-}" ] && [ "$1" = "${MIX_FAIL}" ] && exit 1
+if [ "$1" = compile ]; then mkdir -p "$MIX_BUILD_ROOT/prod"; git rev-parse --short HEAD > "$MIX_BUILD_ROOT/prod/COMMIT"; fi
+exit 0
+EOF
+  cat > "$FAKE/curl" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in *" -w "*) case "$*" in *--resolve*) printf '%s' "${PUBLIC_HEALTH_CODE:-200}" ;; *) printf '%s' "${HEALTH_CODE:-200}" ;; esac; exit 0 ;; esac
+case "$*" in
+  *localhost:4000*) slot=blue ;;
+  *localhost:4001*) slot=green ;;
+  *) grep -q 'localhost:4001' "$BARKPARK_CADDYFILE" && slot=green || slot=blue ;;
+esac
+[ "${SERVED_COMMIT:-}" = none ] && exit 0
+printf '{"status":"ok","commit":"%s"}' "${SERVED_COMMIT:-$(cat "$BARKPARK_APP_DIR/api/_build_$slot/prod/COMMIT" 2>/dev/null)}"
+EOF
+  cat > "$FAKE/systemctl" <<'EOF'
+#!/usr/bin/env bash
+echo "systemctl $*" >> "$SYSCTLLOG"
+[ "${1:-}" = is-active ] && echo active
+# The flip is on disk and Caddy is told about it: the run dies here.
+[ "$*" = "reload caddy" ] && [ -n "${KILL_AFTER_FLIP:-}" ] && grep -q localhost:4001 "$BARKPARK_CADDYFILE" && kill -KILL "$PPID"
+exit 0
+EOF
+  # FLOCK_FIRST=<script>: this run finds the deploy lock taken, and the holder's
+  # whole deploy happens while it waits. fd 8 (the Caddyfile lock) is always free.
+  cat > "$FAKE/flock" <<'EOF'
+#!/usr/bin/env bash
+if [ -n "${FLOCK_FIRST:-}" ] && [ "${*: -1}" = 9 ]; then
+  [ "$1" = -n ] && exit 1
+  bash "$FLOCK_FIRST"
+fi
+exit 0
+EOF
+  printf '#!/usr/bin/env bash\necho "make $*" >> "$SYSCTLLOG"\n' > "$FAKE/make"
+  chmod +x "$FAKE"/*
+  cp "$SCRIPT" "$APP/deploy/"; cp "$SELF_UPDATE" "$APP/scripts/"; cp "$HERE/../scripts/lib/chosen-version.sh" "$APP/scripts/lib/"
+  version_fixture "$APP" "$TMP" || fail "chosen version: the git fixture could not be built"
+  mkdir -p "$APP/.slots" "$APP/api/_build_blue/prod"; echo "$M1" > "$APP/.slots/blue.sha"; echo "$M1" > "$APP/.instance-deploy-last"
+  git -C "$APP" rev-parse --short HEAD > "$APP/api/_build_blue/prod/COMMIT"
+}
+vhead() { git -C "$APP" rev-parse HEAD; }
+live() { if [ "$(first_upstream)" = localhost:4001 ]; then echo green; else echo blue; fi; }
+# Nothing moved: checkout, live slot, its stamp and the last-healthy record.
+untouched() { # $1 = the commit the box ran before
+  [ "$(vhead)" = "$1" ] && [ "$(cat "$APP/.slots/$(live).sha")" = "$1" ] && [ "$(cat "$APP/.instance-deploy-last")" = "$1" ] &&
+    [ ! -s "$MIXLOG" ] && ! grep -q 'barkpark-slot' "$SYSCTLLOG"
+}
+installed() { # $1 = commit, $2 = what was asked for: every place that names a version agrees
+  [ "$(vhead)" = "$1" ] && [ "$(cat "$APP/.slots/$(live).sha")" = "$1" ] && [ "$(cat "$APP/.instance-deploy-last")" = "$1" ] &&
+    grep -qx "asked=$2" "$APP/.slots/$(live).version" && grep -qx "commit=$1" "$APP/.slots/$(live).version" &&
+    grep -qF "asked for: $2 ($1)" "$TMP/out.log" && grep -qF "serving:   ${1:0:7}" "$TMP/out.log"
+}
+refused() { # $1 = exit code wanted, $2 = got, $3 = text of the sentence
+  [ "$2" = "$1" ] && untouched "$M1" && [ "$(grep -c 'refusing DEPLOY_VERSION' "$TMP/out.log")" = 1 ] && grep -qF "$3" "$TMP/out.log"
+}
+
+setup_version_case
+rc="$(DEPLOY_VERSION="$M2" run_deploy 200 x)"
+check "commit on main, not its tip: exit 0 and exactly that commit is installed" "[ '$rc' = 0 ] && installed '$M2' '$M2'"
+check "the optional wasm build waited until the chosen version was live" "awk '/^make wasm/{m=NR} /disable --now barkpark-slot@blue/{d=NR} END{exit !(m && d && d < m)}' '$SYSCTLLOG'"
+: > "$MIXLOG"; : > "$SYSCTLLOG"
+rc="$(DEPLOY_VERSION=v1.0.2 run_deploy 200 x)"
+check "asked again by its tag: coalesces on the chosen commit, no build, and records the new request" "[ '$rc' = 0 ] && [ ! -s '$MIXLOG' ] && grep -q 'already deployed healthy' '$TMP/out.log' && installed '$M2' v1.0.2"
+perl -pi -e 's/localhost:4001/localhost:4000/g' "$CADDY"
+rc="$(DEPLOY_VERSION="$M2" run_deploy 200 x)"
+check "asked again after Caddy was pointed back by hand: not coalesced, built and installed" "[ '$rc' = 0 ] && [ -s '$MIXLOG' ] && installed '$M2' '$M2'"
+rc="$(run_deploy 200 x)"
+check "then an ordinary deploy: goes to the tip of main and claims no choice" "[ '$rc' = 0 ] && [ \"\$(vhead)\" = '$M3' ] && [ ! -e \"$APP/.slots/\$(live).version\" ] && ! grep -qE 'asked for|chosen' '$TMP/out.log'"
+rm -rf "$TMP"
+
+setup_version_case
+rc="$(DEPLOY_VERSION=v1.0.2 run_deploy 200 x)"
+check "release tag: exit 0 and the tagged commit is installed" "[ '$rc' = 0 ] && installed '$M2' v1.0.2"
+rc="$(run_rollback 200 x)"
+check "rollback after a chosen version: back on the previous commit" "[ '$rc' = 0 ] && [ \"\$(vhead)\" = '$M1' ] && [ \"\$(live)\" = blue ] && [ \"\$(cat '$APP/.instance-deploy-last')\" = '$M1' ] && [ ! -e '$APP/.slots/blue.version' ]"
+rm -rf "$TMP"
+
+setup_version_case
+while IFS='|' read -r asked why; do
+  : > "$MIXLOG"; : > "$SYSCTLLOG"
+  rc="$(DEPLOY_VERSION="$asked" run_deploy 200 x)"
+  check "refused, exit 16, nothing changed: '$asked' ($why)" "refused 16 '$rc' '$why'"
+done <<< "$(version_refusals)"
+git -C "$APP" fetch -q origin hotfix/x
+rc="$(DEPLOY_VERSION="$H1" run_deploy 200 x)"
+check "refused, exit 16: the same commit when the checkout knows it, on neither" "refused 16 '$rc' 'is neither on origin/main nor the tip'"
+rc="$(DEPLOY_VERSION="$M2" DEPLOY_REMOTE=fork run_deploy 200 x)"
+check "refused, exit 16: a chosen version together with a foreign remote" "refused 16 '$rc' 'always comes from origin'"
+git -C "$APP" remote set-url origin "$TMP/gone.git"
+rc="$(DEPLOY_VERSION="$M2" run_deploy 200 x)"
+check "refused, exit 16: origin cannot be read" "refused 16 '$rc' 'origin could not be read'"
+rm -rf "$TMP"
+
+setup_version_case
+rc="$(DEPLOY_VERSION="$R1" run_deploy 200 x)"
+check "tip of release/v1.0.1: exit 0 and installed" "[ '$rc' = 0 ] && installed '$R1' '$R1' && grep -q 'from release/v1.0.1' '$TMP/out.log'"
+git -C "$DEV" checkout -q release/v1.0.1; R2="$(vcommit fix.txt R2)"; vpush
+rc="$(DEPLOY_VERSION="$R2" run_deploy 200 x)"
+check "the branch's next tip: exit 0 and installed" "[ '$rc' = 0 ] && installed '$R2' '$R2'"
+rc="$(DEPLOY_VERSION="$R1" run_deploy 200 x)"
+check "a commit that is no longer the branch tip: exit 16" "[ '$rc' = 16 ] && grep -q 'is neither on' '$TMP/out.log' && [ \"\$(vhead)\" = '$R2' ]"
+rc="$(DEPLOY_VERSION="$M1" run_deploy 200 x)"
+check "from a branch version back to the commit it was cut from: exit 17" "[ '$rc' = 17 ] && [ \"\$(vhead)\" = '$R2' ]"
+echo edited >> "$APP/app.txt"
+rc="$(RUN_ENTRY="$APP/scripts/self-update.sh" run_deploy 200 x)"
+check "self-update from a branch version with a local edit: still REFUSED, the edit is kept" "[ '$rc' = 2 ] && grep -q 'REFUSED: cannot fast-forward' '$TMP/out.log' && grep -q edited '$APP/app.txt'"
+git -C "$APP" commit -qam local
+rc="$(RUN_ENTRY="$APP/scripts/self-update.sh" run_deploy 200 x)"
+check "self-update from a local commit on top of it: still REFUSED" "[ '$rc' = 2 ] && grep -q 'REFUSED: cannot fast-forward' '$TMP/out.log'"
+git -C "$APP" reset -q --hard "$R2"; git -C "$DEV" push -q origin --delete release/v1.0.1
+rc="$(RUN_ENTRY="$APP/scripts/self-update.sh" run_deploy 200 x)"
+check "self-update from a branch version, branch since deleted: on to the tip of main" "[ '$rc' = 0 ] && grep -q 'moving it to origin/main' '$TMP/out.log' && [ \"\$(vhead)\" = '$M3' ] && [ \"\$(cat \"$APP/.slots/\$(live).sha\")\" = '$M3' ]"
+rm -rf "$TMP"
+
+setup_version_case
+DEPLOY_VERSION="$R1" run_deploy 200 x >/dev/null
+rc="$(DEPLOY_VERSION=v1.0.2 run_deploy 200 x)"
+check "from a branch version to a later chosen commit on main: exit 0, no extra yes needed" "[ '$rc' = 0 ] && installed '$M2' v1.0.2"
+DEPLOY_VERSION="$MIG" run_deploy 200 x >/dev/null
+rc="$(DEPLOY_VERSION="$M3" run_deploy 200 x)"
+check "from a branch version with a migration that main lacks, on to main: exit 17" "[ '$rc' = 17 ] && [ \"\$(vhead)\" = '$MIG' ]"
+git -C "$APP" reset -q --hard "$M2"; echo "$M2" > "$APP/.slots/$(live).sha"
+rc="$(DEPLOY_VERSION="$R1" run_deploy 200 x)"
+check "from main to a branch cut before it: exit 17" "[ '$rc' = 17 ] && [ \"\$(vhead)\" = '$M2' ]"
+rm -rf "$TMP"
+
+setup_version_case
+run_deploy 200 x >/dev/null   # green runs M3
+: > "$MIXLOG"; : > "$SYSCTLLOG"
+rc="$(DEPLOY_VERSION=v1.0.2 run_deploy 200 x)"
+check "older than running: exit 17, nothing changed, and the text says migrations stay forward" "[ '$rc' = 17 ] && untouched '$M3' && grep -q 'none is run backwards' '$TMP/out.log'"
+rc="$(DEPLOY_VERSION=v1.0.2 DEPLOY_VERSION_ALLOW_OLDER=yes run_deploy 200 x)"
+check "older, a yes that is not the literal 1: exit 17" "[ '$rc' = 17 ] && untouched '$M3'"
+rc="$(DEPLOY_VERSION=v1.0.2 DEPLOY_VERSION_ALLOW_OLDER=1 FAKE_V2_SEALS=3 run_deploy 200 x)"
+check "older with the yes, but it cannot open this box's field seals: exit 25, nothing changed" "[ '$rc' = 25 ] && untouched '$M3'"
+rc="$(DEPLOY_VERSION=v1.0.2 DEPLOY_VERSION_ALLOW_OLDER=1 run_deploy 200 x)"
+check "older with the explicit yes: exit 0, installed, with a warning" "[ '$rc' = 0 ] && installed '$M2' v1.0.2 && grep -q 'WARNING: it is older than the running version' '$TMP/out.log'"
+rm -rf "$TMP"
+
+setup_version_case
+rc="$(DEPLOY_VERSION="$M2" MIX_FAIL=compile run_deploy 200 x)"
+check "the build fails: exit 12, the running version and the checkout stay" "[ '$rc' = 12 ] && [ \"\$(vhead)\" = '$M1' ] && [ \"\$(live)\" = blue ] && [ ! -e '$APP/.slots/green.sha' ]"
+rc="$(DEPLOY_VERSION="$M2" run_deploy 503 x)"
+check "the new slot is unhealthy: exit 14, no flip" "[ '$rc' = 14 ] && [ \"\$(vhead)\" = '$M1' ] && [ \"\$(live)\" = blue ] && [ ! -e '$APP/.slots/green.sha' ]"
+rc="$(DEPLOY_VERSION="$M2" PUBLIC_HEALTH_CODE=502 run_deploy 200 x)"
+check "health fails after the flip: exit 14, flipped back" "[ '$rc' = 14 ] && [ \"\$(vhead)\" = '$M1' ] && [ \"\$(live)\" = blue ] && [ ! -e '$APP/.slots/green.sha' ] && [ ! -e '$APP/.slots/green.version' ]"
+rc="$(DEPLOY_VERSION="$M2" SERVED_COMMIT="${M1:0:9}" run_deploy 200 x)"
+check "the new slot answers as another commit: exit 18, no flip" "[ '$rc' = 18 ] && [ \"\$(vhead)\" = '$M1' ] && [ \"\$(live)\" = blue ] && grep -q 'does not answer as the chosen version $M2' '$TMP/out.log'"
+rc="$(DEPLOY_VERSION="$M2" SERVED_COMMIT=none run_deploy 200 x)"
+check "the new slot does not say its commit: exit 18, no flip" "[ '$rc' = 18 ] && [ \"\$(vhead)\" = '$M1' ] && [ \"\$(live)\" = blue ]"
+rm -rf "$TMP"
+
+# A run cut off during the build leaves the checkout ahead of what serves.
+setup_version_case
+git -C "$APP" fetch -q origin && git -C "$APP" reset -q --hard "$M3"
+rc="$(DEPLOY_VERSION=v1.0.2 run_deploy 200 x)"
+check "the checkout is ahead of the running version: judged against what is running, exit 0" "[ '$rc' = 0 ] && installed '$M2' v1.0.2"
+rm -rf "$TMP"
+
+# Asked and installed differ at the end: something flipped Caddy back mid-run.
+setup_version_case
+printf '#!/usr/bin/env bash\n[ "$1" = 5 ] && perl -pi -e "s/localhost:4001/localhost:4000/g" "$BARKPARK_CADDYFILE"\nexit 0\n' > "$FAKE/sleep"
+rc="$(DEPLOY_VERSION="$M2" run_deploy 200 x)"
+check "asked and installed differ at the end: exit 18, both are printed, not recorded as healthy" "[ '$rc' = 18 ] && grep -q 'asked for: $M2' '$TMP/out.log' && grep -q 'serving:   ${M1:0:7}' '$TMP/out.log' && grep -q 'FAILED: the version that is serving' '$TMP/out.log' && ! grep -q HEALTHY '$TMP/out.log' && [ \"\$(cat '$APP/.instance-deploy-last')\" = '$M1' ]"
+rm -rf "$TMP"
+
+setup_version_case
+rc="$(DEPLOY_VERSION="$R1" KILL_AFTER_FLIP=1 run_deploy 200 x)"
+check "cut off right after the flip: the chosen version serves, and no result is claimed" "[ '$rc' = 137 ] && [ \"\$(live)\" = green ] && [ \"\$(cat '$APP/.slots/green.sha')\" = '$R1' ] && [ \"\$(cat '$APP/.instance-deploy-last')\" = '$M1' ]"
+rc="$(DEPLOY_VERSION="$R1" run_deploy 200 x)"
+check "started again with the same choice: exit 0 and installed" "[ '$rc' = 0 ] && installed '$R1' '$R1'"
+rm -rf "$TMP"
+setup_version_case
+DEPLOY_VERSION="$R1" KILL_AFTER_FLIP=1 run_deploy 200 x >/dev/null
+rc="$(RUN_ENTRY="$APP/scripts/self-update.sh" run_deploy 200 x)"
+check "cut off right after the flip, then an ordinary self-update: on to the tip of main" "[ '$rc' = 0 ] && [ \"\$(vhead)\" = '$M3' ] && [ \"\$(cat '$APP/.instance-deploy-last')\" = '$M3' ]"
+rm -rf "$TMP"
+
+# Two updates at once: the second waits, and judges what the first one left.
+setup_version_case
+printf 'env -u FLOCK_FIRST DEPLOY_VERSION=%s bash "%s" > "%s" 2>&1\n' "$M2" "$SCRIPT" "$TMP/first.log" > "$TMP/first.sh"
+rc="$(DEPLOY_VERSION="$M3" FLOCK_FIRST="$TMP/first.sh" run_deploy 200 x)"
+check "two at once, the second newer: both install their own choice, in order" "[ '$rc' = 0 ] && grep -q 'HEALTHY' '$TMP/first.log' && [ \"\$(cat '$APP/.slots/green.sha')\" = '$M2' ] && installed '$M3' '$M3'"
+rm -rf "$TMP"
+setup_version_case
+printf 'env -u FLOCK_FIRST DEPLOY_VERSION=%s bash "%s" > "%s" 2>&1\n' "$M3" "$SCRIPT" "$TMP/first.log" > "$TMP/first.sh"
+rc="$(DEPLOY_VERSION=v1.0.2 FLOCK_FIRST="$TMP/first.sh" run_deploy 200 x)"
+check "two at once, the second older than what the first installed: exit 17, the first one stands" "[ '$rc' = 17 ] && grep -q 'HEALTHY' '$TMP/first.log' && [ \"\$(vhead)\" = '$M3' ] && [ \"\$(cat '$APP/.slots/green.sha')\" = '$M3' ] && [ \"\$(live)\" = green ]"
+rm -rf "$TMP"
+
+setup_version_case
+rc="$(DEPLOY_VERSION=v1.0.2 RUN_ENTRY="$APP/scripts/self-update.sh" run_deploy 200 x)"
+check "self-update passes the choice through: the tag is installed, not the tip of main" "[ '$rc' = 0 ] && installed '$M2' v1.0.2"
+rc="$(DEPLOY_VERSION='' RUN_ENTRY="$APP/scripts/self-update.sh" run_deploy 200 x)"
+check "self-update with a set but empty choice: exit 16, not the tip of main" "[ '$rc' = 16 ] && [ \"\$(vhead)\" = '$M2' ]"
+rm -rf "$APP/.slots"
+rc="$(DEPLOY_VERSION="$M3" run_deploy 200 x)"
+check "this script on a box without slots: exit 16, the layout is not changed" "[ '$rc' = 16 ] && [ ! -d '$APP/.slots' ] && grep -q 'has no .slots' '$TMP/out.log' && [ \"\$(vhead)\" = '$M2' ]"
+mkdir "$APP/.slots"; rm -f "$APP/scripts/lib/chosen-version.sh"
+rc="$(DEPLOY_VERSION="$M3" run_deploy 200 x)"
+check "a checkout without the rules file: exit 16, the choice is not ignored" "[ '$rc' = 16 ] && grep -q 'update the checkout first' '$TMP/out.log' && [ \"\$(vhead)\" = '$M2' ]"
+rm -rf "$TMP"
+unset GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+
 echo
 echo "[selftest] $((TESTS - fails))/$TESTS checks passed"
 # --- deploy/README.md count guard (ssw8-selftest-count-guard) ---------------

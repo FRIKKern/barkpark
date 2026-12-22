@@ -47,7 +47,19 @@
 # instance-deploy.sh's exit-13 convention) · 15 RESTART UNVERIFIED (the swap
 # and the migrate SUCCEEDED and the new build IS installed; systemd accepted
 # the restart and the app never answered 200 — do not report this as a build
-# failure) · 3 slot box.
+# failure) · 3 slot box · 16, 17, 18 and 25 only with a chosen version.
+#
+# DEPLOY_VERSION=<full commit sha | vX.Y.Z> installs that version instead of what
+# the checkout holds (scripts/lib/chosen-version.sh has the rules and the exit
+# codes). It is looked up, judged and checked out under the lock below, so two
+# runs with different choices cannot build each other's commit. Three things
+# differ from a run without a choice, and nothing else:
+#   * a failed build or migrate puts the checkout back where it was;
+#   * the restart and its health check come BEFORE the optional builds (client,
+#     wasm, static siblings, agent), so a slow one cannot delay the new version.
+#     A time limit on each would still add up in front of the restart;
+#   * the run ends by asking the server which commit it serves, and fails unless
+#     that is the chosen one. The service is started if it was down.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -56,6 +68,12 @@ REPO="$PWD"
 if [ -d "$REPO/.slots" ]; then
   echo "[deploy-rebuild] blue/green slot layout detected — use deploy/instance-deploy.sh"
   exit 3
+fi
+
+if [ -n "${DEPLOY_VERSION+set}" ]; then
+  version_log() { echo "[deploy-rebuild] $*"; }
+  . scripts/lib/chosen-version.sh
+  version_check_request
 fi
 
 # Run the whole engine under scripts/build-guard.sh (task-15e2eb3aa36b240b):
@@ -87,6 +105,20 @@ export MIX_ENV=prod
 # any local user could pre-create and squat the predictable path forever.
 exec 8>"$REPO/.deploy-build.lock"
 flock 8
+
+BP_HEALTH_URL="${BP_HEALTH_URL:-http://localhost:4000/status.json}"
+VERSION_RECORD="$REPO/.git/barkpark-chosen-version"   # what was asked for and what served, for the last chosen install
+if [ -n "${DEPLOY_VERSION+set}" ]; then
+  version_back="$(git rev-parse HEAD)"
+  version_resolve
+  version_running="$(version_served "$BP_HEALTH_URL")"
+  version_running="$(git rev-parse --verify --quiet "${version_running:-$version_back}^{commit}" || echo "$version_running")"
+  version_check_older "$version_running"   # a server that is down is judged by the checkout
+  version_checkout || { version_log "git could not move the checkout to $VERSION_SHA"; exit 16; }
+fi
+version_put_back() { # a build that will not be installed: sources back in step with what serves
+  if [ -n "${DEPLOY_VERSION+set}" ]; then git -c core.hooksPath=/dev/null reset --hard "$version_back" || true; fi
+}
 
 # ── Machine-readable apply record (flight recorder) ──────────────────────────
 # The final `systemctl restart` SIGTERMs this script's own cgroup (see header),
@@ -145,6 +177,7 @@ elif ! {
 }; then
   echo "[deploy-rebuild] BUILD FAILED — api/_build/prod is untouched and still restartable. NOT restarting."
   write_status build failed
+  version_put_back
   exit 1
 fi
 
@@ -163,6 +196,7 @@ write_status migrate running
 if ! (cd api && MIX_ENV=prod MIX_BUILD_ROOT=_build_next mix ecto.migrate); then
   echo "[deploy-rebuild] MIGRATE FAILED — swap aborted; api/_build/prod (old code) is untouched and keeps serving. NOT restarting."
   write_status migrate failed
+  version_put_back
   exit 13
 fi
 
@@ -174,7 +208,11 @@ rm -rf api/_build/prod
 mkdir -p api/_build
 mv api/_build_next/prod api/_build/prod
 rm -rf api/_build_next
+rm -f "$VERSION_RECORD"
 
+# The optional builds, in one function so that a chosen version can run them
+# after its restart. Without a choice they run here, exactly as before.
+optional_builds() {
 # Go TUI client — NON-FATAL by design (the server runs the API, not the TUI).
 # Before the restart on purpose: after it we may not exist (cgroup kill).
 echo "[deploy-rebuild] Building Go TUI client (non-fatal)..."
@@ -297,6 +335,13 @@ if [ -f /etc/barkpark/agent.token ]; then
   fi
 fi
 
+} # end optional_builds
+if [ -z "${DEPLOY_VERSION+set}" ]; then
+  optional_builds
+else
+  version_drop_stale_siblings "${BP_STATIC_ASSETS_DIR:-$REPO/api/priv/static/assets}"
+fi
+
 # Restart LAST — see the header comment. Nothing may follow this block.
 # The record goes down BEFORE the restart because nothing after it may run:
 # outcome=applied here means "swapped + migrated, restart queued", not "boot
@@ -304,18 +349,17 @@ fi
 # detects (applied record + box not serving the recorded sha).
 write_status restart applied
 
-# The probe target and its bound. Defaults are the prod values; the harness
+# The probe target ($BP_HEALTH_URL, set above) and its bound. Defaults are the prod values; the harness
 # shrinks the loop so the refusal arm is provable in ~0s.
 # /status.json, NOT /api/schemas: the legacy route carries a published
 # `sunset: Wed, 31 Dec 2026 23:59:59 GMT` (BarkparkWeb.Plugs.LegacyDeprecation),
 # and this loop GATES on `= 200`, so on removal day a healthy box would exit 15
 # on every deploy. /status.json is `pipe_through(:api)` only and is strictly
 # stronger: Status.health/0 runs bare Repo.all/1, so a dead DB is a 500, not a 200.
-BP_HEALTH_URL="${BP_HEALTH_URL:-http://localhost:4000/status.json}"
 BP_HEALTH_ATTEMPTS="${BP_HEALTH_ATTEMPTS:-40}"
 BP_HEALTH_SLEEP="${BP_HEALTH_SLEEP:-3}"
 
-if systemctl is-active barkpark > /dev/null 2>&1; then
+if [ -n "${DEPLOY_VERSION+set}" ] || systemctl is-active barkpark > /dev/null 2>&1; then
   echo "[deploy-rebuild] Restarting service..."
   sudo systemctl restart barkpark
   # Ported from deploy/instance-deploy.sh's post-flip probe: bounded
@@ -335,8 +379,18 @@ if systemctl is-active barkpark > /dev/null 2>&1; then
   else
     write_status restart unverified
     echo "[deploy-rebuild] RESTART UNVERIFIED — systemd accepted the restart but $BP_HEALTH_URL never answered 200 in $BP_HEALTH_ATTEMPTS attempts (last: '$probe_code'). The new build IS installed; the app is NOT known to be serving. Check: make logs"
+    if [ -n "${DEPLOY_VERSION+set}" ]; then
+      version_log "asked for: $DEPLOY_VERSION ($VERSION_SHA). To return to the code that ran before: DEPLOY_VERSION=$version_running DEPLOY_VERSION_ALLOW_OLDER=1. No migration is run backwards."
+    fi
     exit 15
   fi
 else
   echo "[deploy-rebuild] Service not running. Start with: systemctl start barkpark"
+fi
+
+if [ -n "${DEPLOY_VERSION+set}" ]; then
+  version_confirm "$(version_served "$BP_HEALTH_URL")" "$VERSION_RECORD" || exit 18
+  version_log "the optional builds run now, with the chosen version already serving"
+  optional_builds || true
+  version_confirm "$(version_served "$BP_HEALTH_URL")" "$VERSION_RECORD" || exit 18
 fi
