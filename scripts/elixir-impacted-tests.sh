@@ -129,6 +129,19 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${BP_IMPACTED_ROOT:-$(cd -- "$SCRIPT_DIR/.." && pwd)}"
 API_DIR="${BP_IMPACTED_XREF_DIR:-$REPO_ROOT/api}"
 
+# WHICH FILES ARE TESTS is answered by scripts/elixir-test-files.sh and nowhere
+# else: api/test AND every plugin's api/priv/plugins/<plugin>/test. The scans
+# below read TEST_DIRS, so a plugin's test is found by the same rules as a core
+# one. `test` stands in when a tree has no test directory (the harness's empty
+# fixtures), so a scan never falls back to reading stdin or all of api/.
+TEST_FILES_SH="$SCRIPT_DIR/elixir-test-files.sh"
+TEST_DIRS=""
+if [ -d "$API_DIR" ] && ! TEST_DIRS="$(BP_ELIXIR_API_DIR="$API_DIR" bash "$TEST_FILES_SH" --dirs </dev/null)"; then
+  echo "elixir-impacted-tests: $TEST_FILES_SH could not say where the tests are." >&2
+  exit 2
+fi
+TEST_DIRS="${TEST_DIRS:-test}"
+
 # ---------------------------------------------------------------------------
 # THE NARROWABLE WHITELIST — the fail-safe, and the whole safety argument
 # ---------------------------------------------------------------------------
@@ -139,14 +152,15 @@ API_DIR="${BP_IMPACTED_XREF_DIR:-$REPO_ROOT/api}"
 #
 #     api/lib/**/*.ex          — Elixir source, has a compile closure
 #     api/test/**/*_test.exs   — an ExUnit file, which is its own impact
+#     api/priv/plugins/*/test/**/*_test.exs — the same, for a plugin's tests
 #
 # EVERYTHING ELSE THE DISPATCHER CAN LET THROUGH SELECTS `ALL`. Not by an
 # enumerated blast list that can fall behind the tree — by the polarity of the
-# match. api/config/**, api/mix.exs, api/mix.lock, api/priv/**,
-# api/test/test_helper.exs, api/test/support/**, api/test/fixtures/**,
+# match. api/config/**, api/mix.exs, api/mix.lock, api/priv/**
+# (a plugin's lib included), api/test/test_helper.exs, api/test/support/**, api/test/fixtures/**,
 # api/assets/**, api/lib/**/*.heex, design/**, web/**, internal/**, scripts/**,
 # docs/openapi.json, .github/workflows/elixir.yml and every path added to
-# either set in future all fall through to ALL because they are not in the two
+# either set in future all fall through to ALL because they are not in the
 # patterns above. A NEW path set entry cannot narrow this gate by accident; it
 # can only ever make it run more.
 #
@@ -322,7 +336,7 @@ EOT
 }
 
 is_narrowable_lib() { case "$1" in api/lib/*.ex) return 0 ;; *) return 1 ;; esac; }
-is_narrowable_test() { case "$1" in api/test/*_test.exs) return 0 ;; *) return 1 ;; esac; }
+is_narrowable_test() { case "$1" in api/*) bash "$TEST_FILES_SH" --is-test "$1" </dev/null ;; *) return 1 ;; esac; }
 
 # ---------------------------------------------------------------------------
 # THE ALWAYS SET — the net, DERIVED where it can be and PINNED where it cannot
@@ -388,7 +402,8 @@ scan_always_derived() {
     # tree with zero matches exits 1, which `|| true` absorbs so `set -e` does
     # not read "no matches" as a crash. The emptiness that would matter is
     # caught by the non-empty assertion in `always_set`, not here.
-    grep -rlE "$ALWAYS_SCAN_ERE" test --include='*_test.exs' 2>/dev/null || true
+    # TEST_DIRS is unquoted on purpose: one directory per word.
+    grep -rlE "$ALWAYS_SCAN_ERE" $TEST_DIRS --include='*_test.exs' 2>/dev/null || true
   )
 }
 
@@ -618,10 +633,19 @@ xref_probe() {
   return 0
 }
 
-# lib/a/b.ex -> test/a/b_test.exs, when it exists. The convention half.
+# lib/a/b.ex -> test/a/b_test.exs, when it exists. The convention half. A
+# plugin's lib file (it reaches here through another file's compile closure)
+# maps to that plugin's own tests, all of them: they have no mirror names.
 convention_test() {
   local rel="$1" cand
-  case "$rel" in lib/*) ;; *) return 0 ;; esac
+  case "$rel" in
+    lib/*) ;;
+    priv/plugins/*/lib/*)
+      BP_ELIXIR_API_DIR="$API_DIR" bash "$TEST_FILES_SH" --plugin-tests "$rel" </dev/null
+      return
+      ;;
+    *) return 0 ;;
+  esac
   cand="test/${rel#lib/}"
   cand="${cand%.ex}_test.exs"
   [ -f "$API_DIR/$cand" ] && printf '%s\n' "$cand"
@@ -652,7 +676,7 @@ tests_naming_modules() {
   local mods
   mods="$(LC_ALL=C sort -u | sed '/^$/d')"
   [ -n "$mods" ] || return 0
-  (cd -- "$API_DIR" && printf '%s\n' "$mods" | grep -rlF -f - test --include='*_test.exs' 2>/dev/null || true)
+  (cd -- "$API_DIR" && printf '%s\n' "$mods" | grep -rlF -f - $TEST_DIRS --include='*_test.exs' 2>/dev/null || true)
 }
 
 # ---------------------------------------------------------------------------
@@ -926,13 +950,13 @@ IMPACTED_BY_ERE='^[[:space:]]*#[[:space:]]*@impacted-by[[:space:]]+lib/'
 # like the second, so a failed scan narrowed the selection as if no test had a
 # marker and let `--check-pins` pass without checking one. On rc >= 2 this
 # returns 2 with the reason on stderr; `--select` widens to ALL and
-# `--check-pins` goes red. A tree with no `test/` directory has no markers.
+# `--check-pins` goes red. A tree with no test directory has no markers.
 impacted_by_rows() {
   local raw rc=0
-  [ -d "$API_DIR/test" ] || return 0
-  raw="$(cd -- "$API_DIR" || exit 2; grep -rHE "$IMPACTED_BY_ERE" test --include='*_test.exs')" || rc=$?
+  [ "$TEST_DIRS" != test ] || [ -d "$API_DIR/test" ] || return 0
+  raw="$(cd -- "$API_DIR" || exit 2; grep -rHE "$IMPACTED_BY_ERE" $TEST_DIRS --include='*_test.exs')" || rc=$?
   if [ "$rc" -ge 2 ]; then
-    echo "elixir-impacted-tests: the @impacted-by scan of $API_DIR/test FAILED (grep exit $rc) — RULE 5's markers are unknown." >&2
+    echo "elixir-impacted-tests: the @impacted-by scan of the tests under $API_DIR FAILED (grep exit $rc) — RULE 5's markers are unknown." >&2
     return 2
   fi
   [ -n "$raw" ] || return 0

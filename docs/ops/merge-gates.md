@@ -181,8 +181,8 @@ require — `Test (…)` is a job underneath it.
 `ELIXIR_WAITS_FOR_RATCHET` is exactly `false`; costs and the twin: elixir.yml's switch step.
 
 **What `mix-test` runs on a PR (since 2026-12-04).** Main runs the full suite in
-three cells at every sha. A PR runs ONE cell only when every changed path is an
-`api/test/**/*_test.exs` file, a non-door `api/lib/**.ex` with a mirror test, or
+three cells at every sha. A PR runs ONE cell only when every changed path is a
+test file (core or a plugin's own), a non-door `api/lib/**.ex` with a mirror test, or
 outside the Elixir test path set; the cell runs those tests, the mirrors, and the
 selector's whole ALWAYS set (`--print-always`: pins plus the derived tenancy,
 token, authz and secret censuses). A door, an unmirrored lib file, config, priv,
@@ -255,7 +255,7 @@ the PR side survivable: a PR-time selector reads compile-time edges and cannot
 see a runtime-only caller, so main-per-sha plus the nightly is the net under it.
 
 **The fail-safe is a polarity, not a list.** Exactly two path shapes can narrow —
-`api/lib/**/*.ex` and `api/test/**/*_test.exs`. Everything else selects `ALL`,
+`api/lib/**/*.ex` and test files (`elixir-test-files.sh`). Everything else selects `ALL`,
 along with an empty diff, an unresolvable `HEAD^1`, a failed `mix xref`, a lib
 file with no module in it, and a missing or empty selection file. Nothing is
 enumerated, so a new kind of path can only ever make this run more. Since an
