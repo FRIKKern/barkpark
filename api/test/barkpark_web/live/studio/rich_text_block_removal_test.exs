@@ -219,9 +219,9 @@ defmodule BarkparkWeb.Studio.RichTextBlockRemovalTest do
         view = tab(c, @surface)
         post(view, @how, place, String.replace(html(body()), "two", "twoA"))
 
-        assert [k1, p1, e1, k2] = value(c, place), inspect(place)
-        assert [k1, p1, e1] == Enum.take(body(), 3), inspect(place)
-        assert words([k2]) == ["twoA"] and k2["_key"] == "k2"
+        {first, last} = c |> value(place) |> Enum.split(3)
+        assert first == Enum.take(body(), 3), inspect(place)
+        assert words(last) == ["twoA"] and blocks_of(last) == ["k2"], inspect(place)
       end
     end
 
