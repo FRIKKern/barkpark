@@ -863,13 +863,6 @@ jobs:
     needs: [changes, compile, test, census, path-escape]
     runs-on: ubuntu-latest
     steps:
-      # A draft gets the quick checks only, so this gate is red until the full round has run.
-      # Shared rule: scripts/draft-round-check.sh.
-      - name: A draft has not had its full round
-        if: github.event.pull_request.draft == true
-        run: |
-          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
-          exit 1
       - name: Decide (fail-closed over every upstream result)
         env:
           R_CHANGES: ${{ needs.changes.result }}
@@ -1061,6 +1054,14 @@ jobs:
             echo "::notice title=Cloud gate: green — nothing ran::NOTHING CLOUD RAN on this head.%0ACloud gate is green because this diff touched none of its declared path sets, NOT because anything was tested.%0ANot dispatched:${not_dispatched}%0AGreen here means NOT APPLICABLE to this diff. Read it as 'no Cloud job executed', never as 'the Cloud suite passed'."
           fi
           echo "Cloud gate: every upstream job either succeeded or was legitimately not dispatched."
+
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: always() && github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
 
   report-main-failure:
     # ── THE RED THAT REACHES A HUMAN ─────────────────────────────────────────

@@ -5,7 +5,7 @@
 # THE RULE, the same words in every workflow that has it:
 #   * a slow job starts with      if: github.event.pull_request.draft != true
 #   * its workflow listens for    ready_for_review
-#   * a required gate starts with a step that fails while the PR is a draft
+#   * a required gate has a step that fails while the PR is a draft
 #
 # WHY THE GATE FAILS AND IS NOT SKIPPED. GitHub counts a job skipped by `if:` as passed. A PR that
 # leaves draft keeps its head, so a skipped gate from the draft would let it merge before the full
@@ -92,13 +92,15 @@ def waits(jobs, jid):
 
 
 def is_red_on_draft(job):
-    """The gate runs on a draft, and its first step stops it."""
+    """The gate runs on a draft, and one of its steps always fails there."""
     if expr(job) != "always()" or job.get("continue-on-error"):
         return False
-    step = (job.get("steps") or [{}])[0]
-    if expr(step) != DRAFT or step.get("continue-on-error") or "run" not in step:
-        return False
-    return subprocess.run(["bash", "-e", "-c", step["run"]], stdout=subprocess.DEVNULL).returncode != 0
+    for i, step in enumerate(job["steps"]):
+        # The first step always runs. A later one runs after a failure only with always().
+        if expr(step) in ((DRAFT, "always() && " + DRAFT) if i == 0 else ("always() && " + DRAFT,)) \
+                and "run" in step and not step.get("continue-on-error"):
+            return subprocess.run(["bash", "-e", "-c", step["run"]], stdout=subprocess.DEVNULL).returncode != 0
+    return False
 
 
 folder, spec = sys.argv[1], sys.argv[2]
@@ -130,7 +132,7 @@ for name in sorted(os.listdir(folder)):
     for jid, job in jobs.items():
         if job.get("name") in required:
             if not is_red_on_draft(job):
-                bad.append(f"{name}: the required gate '{job['name']}' can pass on a draft. Its first step must fail there.")
+                bad.append(f"{name}: the required gate '{job['name']}' can pass on a draft. It needs the step that fails there.")
         elif jid not in QUICK_JOBS.get(wf, ()) and not waits(jobs, jid):
             bad.append(f"{name}: job '{jid}' runs on a draft. Give it `if: {RULE}`.")
 
@@ -185,11 +187,12 @@ PY
   for g in architecture:boundary-gate barkdown-parity:parity-gate ci:web-gate cloud:cloud-gate \
            console-harness:console-gate elixir:elixir-gate lane-gates:compose-gate lane-gates:go-gate; do
     f="${g%%:*}.yml"; j="${g##*:}"
-    fresh; change "$f" "$j" "if: github.event.pull_request.draft == true" "if: false"
+    fresh; change "$f" "$j" "github.event.pull_request.draft == true" "false"
     expect 1 "can pass on a draft" "$j without its draft step"
     fresh; change "$f" "$j" "    if: always()" "    if: github.event.pull_request.draft != true"
     expect 1 "can pass on a draft" "$j skipped on a draft (GitHub counts that as passed)"
-    fresh; change "$f" "$j" "          exit 1" "          exit 0"
+    fresh; change "$f" "$j" "ready <number> --undo\"
+          exit 1" "ready <number> --undo\""
     expect 1 "can pass on a draft" "$j whose draft step does not fail"
   done
   fresh; change ci.yml web-gate "        if: github.event.pull_request.draft == true" "        continue-on-error: true
