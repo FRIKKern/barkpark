@@ -47,7 +47,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.BulkTally do
   def add(t, {:error, {:slug_taken, %{slug: slug}}}) when is_binary(slug),
     do: %{t | taken: [slug | t.taken]}
 
-  def add(t, {:error, {:schema_validation_failed, errors}}),
+  def add(t, {:error, {:schema_validation_failed, errors, _findings}}),
     do: %{t | err: t.err + 1, err_detail: t.err_detail || Shared.format_field_errors(errors)}
 
   # Nothing to do is not a failure: publishing a document with no draft

@@ -109,6 +109,44 @@ defmodule BarkparkWeb.ProposalControllerTest do
     assert replay["_rev"] == published["_rev"]
   end
 
+  test "a publish the type's field rules refuse lists each error in findings", ctx do
+    doc = create_draft(ctx, "refused-publish")
+    proposal = propose(ctx, doc, "Approved title")
+    action(ctx, proposal["id"], "apply", %{}, idempotency_key: "apply-refused-publish")
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => @type_name,
+          "title" => "Proposal HTTP article",
+          "fields" => [
+            %{"name" => "title", "type" => "string", "validation" => %{"max" => 5}},
+            %{"name" => "note", "type" => "string"}
+          ]
+        },
+        @dataset,
+        ctx.opts
+      )
+
+    approval = approval(ctx, published_id(doc))
+    response = action_response(ctx, proposal["id"], "publish", approval)
+
+    assert %{
+             "code" => "validation_failed",
+             "details" => %{"title" => ["Must be at most 5 characters"]},
+             "findings" => [
+               %{
+                 "path" => "/title",
+                 "message" => "Must be at most 5 characters",
+                 "code" => "string_too_long",
+                 "params" => %{"max" => 5}
+               }
+             ]
+           } = json_response(response, 422)["error"]
+
+    assert {:error, :not_found} = read(ctx, published_id(doc))
+  end
+
   test "an explicit rejection records its reason and permanently blocks apply and publish", ctx do
     doc = create_draft(ctx, "reject")
     original_rev = doc.rev

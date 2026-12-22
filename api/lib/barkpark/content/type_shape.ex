@@ -75,6 +75,26 @@ defmodule Barkpark.Content.TypeShape do
   def add_number_type_errors(errs, _content, _schema), do: errs
 
   @doc """
+  The errors `add_number_type_errors/3` adds, as findings, in the fields'
+  order. Same code and params as `Validation` gives a nested number field.
+  """
+  @spec number_type_findings(map() | nil, map() | nil) :: [finding()]
+  def number_type_findings(content, schema) when is_map(content) do
+    for %{"type" => "number", "name" => name} <- fields(schema),
+        value = Map.get(content, name),
+        is_binary(value) and value != "" do
+      %{
+        path: "/" <> name,
+        message: "Must be a number",
+        code: :not_a_number,
+        params: %{expected: "number"}
+      }
+    end
+  end
+
+  def number_type_findings(_content, _schema), do: []
+
+  @doc """
   What is wrong with `value` as an address, or nil: `:url_invalid` when it
   is not an absolute URL, `:url_scheme` when it is not http or https,
   `:url_credentials` when it names a user or a password.

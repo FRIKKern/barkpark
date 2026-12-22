@@ -1282,7 +1282,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         {:error, {:slug_taken, %{slug: slug}}} ->
           put_flash(socket, :error, Shared.BulkTally.publish_blocked(slug))
 
-        {:error, {:schema_validation_failed, errors}} ->
+        {:error, {:schema_validation_failed, errors, _findings}} ->
           put_flash(socket, :error, Shared.format_field_errors(errors))
 
         {:error, :publish_review_stale} ->
