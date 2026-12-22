@@ -355,6 +355,19 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/committed-symlink-check.sh
 
+      # ── ci-postgres-copy-check ────────────────────────────────────────────────
+      # Every CI job that starts Postgres pulls our own copy, without a login.
+      # Red here when the copy cannot be fetched that way, or when a workflow
+      # names another copy than .github/ci-postgres.digest. The nightly run of
+      # this file asks too, so a package gone private is noticed without a PR.
+      - name: The Postgres copy check can fail (self-test, no network)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash scripts/ci-postgres-copy-check.test.sh
+
+      - name: CI's Postgres copy can be fetched without a login, and every place names the same one
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash scripts/ci-postgres-copy-check.sh
+
       # ── run-level-reader-census ───────────────────────────────────────────────
       # A run conclusion and its job conclusions are different facts:
       # `continue-on-error` makes a job report `failure` while its run reports

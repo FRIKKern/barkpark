@@ -7,22 +7,31 @@ name: ci-postgres-image
 # IP. GitHub's hosted runners share addresses, so a job can meet "Data limit
 # exceeded" whatever this repository pulls. It turned main red on 2026-12-21.
 #
-# WHICH IMAGE. The digest in `.github/ci-postgres.digest`. The whole image index
-# is copied, so the copy has the same digest as the official image.
+# WHICH IMAGE. The digest you give, or else the one in `.github/ci-postgres.digest`.
+# A new digest is copied BEFORE the pull request that uses it: CI in that pull
+# request already pulls the new copy. The whole image index is copied, so the
+# copy has the same digest as the official image.
 #
 # WHEN. By hand, from main. No event of a pull request, a push or a schedule
 # starts it. ci-postgres-update.yml says when the file is behind the official
-# image; the Barkpark Core lead then updates it through a pull request.
+# image, and what to do then.
 #
 # ACCESS. The workflow's own GITHUB_TOKEN. Only the copy job may write packages.
 # That right reaches every package linked to this repository, so the target is
 # fixed here, and the job fails if any tag of the server image has moved.
+# CI pulls the copy WITHOUT a login, so the package must be public. A package
+# that is made anew starts private; the last step of the copy job then goes red.
 #
 # UNDO. First switch the workflows that use the copy back to public.ecr.aws, then
 # delete the package `ci-postgres`. No other package is touched.
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: "New digest of the official postgres:15 (empty: the one in .github/ci-postgres.digest)"
+        type: string
+        default: ""
 
 concurrency:
   group: ci-postgres-image
@@ -44,6 +53,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.copy.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -80,10 +91,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy the image and compare the digests
+        id: copy
+        env:
+          NEW_DIGEST: ${{ inputs.digest }}
         run: |
           set -euo pipefail
-          digest=$(cat .github/ci-postgres.digest)
+          digest="${NEW_DIGEST:-$(cat .github/ci-postgres.digest)}"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if [ -n "$NEW_DIGEST" ]; then
+            official=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$SOURCE:15" | jq -er .digest)
+            if [ "$digest" != "$official" ]; then
+              echo "::error::$digest is not the official postgres:15, which is $official now."
+              exit 1
+            fi
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           docker buildx imagetools create --tag "$TARGET" "$SOURCE@$digest"
           copy=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$TARGET" | jq -er .digest)
           echo "official $digest"
@@ -95,20 +117,21 @@ jobs:
           set -euo pipefail
           bash "$RUNNER_TEMP/server-tags.sh" > "$RUNNER_TEMP/after.txt"
           diff "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt"
+      - name: The copy can be fetched without a login
+        env:
+          DIGEST: ${{ steps.copy.outputs.digest }}
+        run: bash scripts/ci-postgres-copy-check.sh --pull "$DIGEST"
 
   pull:
     name: Pull the copy as CI does
     needs: copy
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      packages: read
+    # As CI does: by digest, with no login and no right to read packages.
+    permissions: {}
     services:
       postgres:
-        image: ghcr.io/frikkern/ci-postgres:15
-        credentials:
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+        image: ghcr.io/frikkern/ci-postgres@${{ needs.copy.outputs.digest }}
         env:
           POSTGRES_PASSWORD: postgres
         options: >-
