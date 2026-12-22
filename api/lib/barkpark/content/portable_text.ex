@@ -58,6 +58,11 @@ defmodule Barkpark.Content.PortableText do
   the dialog has just made, by `_key`. `editor_vocabulary/2` is what the
   toolbar offers.
 
+  An edit of one word changes that word: every object, link and mark comes back
+  as stored, whatever its values hold (`PortableText.Html` reads the HTML as
+  browsers write it). A `_key` is one block's own, so a name two blocks use is
+  read against the stored block the posted one replaces (`PortableText.Named`).
+
   Keys are derived from position (`"b0"`, `"b0s1"`, `"b0m0"`), so converting
   the same HTML twice gives the same blocks. That is what lets an untouched
   field keep its stored value byte for byte. An edited field keeps it per
@@ -67,9 +72,13 @@ defmodule Barkpark.Content.PortableText do
   `Barkpark.Content.PortableTextPairing`.
   """
 
-  alias Barkpark.Content.LinkHref
-  alias Barkpark.Content.PortableText.ParseMemo
+  alias Barkpark.Content.PortableText.{Html, ParseMemo}
   alias Barkpark.Content.{PortableTextAlign, PortableTextPairing}
+
+  import Barkpark.Content.PortableText.Html,
+    except: [canonical: 1, plain: 1, tokens: 1]
+
+  import Barkpark.Content.PortableText.Named
 
   @decorators %{
     "strong" => "strong",
@@ -307,27 +316,6 @@ defmodule Barkpark.Content.PortableText do
 
   # ── HTML → blocks ────────────────────────────────────────────────────────
 
-  # A tag ends at the first `>` outside a quoted attribute value. A browser
-  # may post a `>` in a value as it is (its `innerHTML` escaped only `&`, `"`
-  # and the no-break space there until 2025), so `[^>]*` cut such a tag short:
-  # the object or link was lost and the rest of its attribute became text. A
-  # quote that opens no whole value (`a="x>`) ends the tag as before.
-  @token ~r/<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:[^>"'=]++|=\s*+(?:"[^"]*+"|'[^']*+')(?=[\s\/>])|["'=])*+)>|([^<]+)|(<)/
-
-  # One attribute of a tag: its name, then a value in double quotes, in single
-  # quotes or in none. Read in order, so a name inside a value is not one.
-  @attribute ~r/([^\s"'=<>\/]++)(?:\s*+=\s*+(?:"([^"]*+)"|'([^']*+)'|([^\s>]++)))?+/
-
-  # A value with a `<` as it is, which `normalize/1` spells as `to_html/1` does.
-  @raw_lt ~r/="[^"<]*+</
-
-  # A link with none of the link row's fields (`link_extra/1`).
-  @no_extra %{kind: nil, file_name: nil, params: nil, new_tab: nil}
-
-  # How many stored definitions with one key and one address are read for the
-  # words they mark, at most.
-  @max_same 100
-
   @doc """
   Convert the editor's HTML to Portable Text blocks. `stored` is the field's
   current value: its mark definitions are what a `data-pt-def` span names, and
@@ -351,6 +339,7 @@ defmodule Barkpark.Content.PortableText do
 
   defp parse_html(html, stored, annotations, {new_defs, new_objects}) do
     stored = if value?(stored), do: stored, else: []
+    html = Html.canonical(html)
 
     # The inline objects the stored blocks hold, by `_key`. The editor HTML only
     # NAMES an object (its `_key` in `data-pt-object`); the object itself is
@@ -418,10 +407,10 @@ defmodule Barkpark.Content.PortableText do
     # Each token's byte range rides along, so a block knows the HTML it was
     # read from (`:src`), which `keep_stored/3` compares with a stored block.
     final =
-      @token
-      |> Regex.scan(html, return: :index)
-      |> Enum.reduce(state, fn [{at, len} | parts], st ->
-        step([nil | Enum.map(parts, &part(html, &1))], %{st | at: at, till: at + len})
+      html
+      |> Html.tokens()
+      |> Enum.reduce(state, fn {token, at, len}, st ->
+        step(token, %{st | at: at, till: at + len})
       end)
       |> Map.merge(%{at: byte_size(html), till: byte_size(html)})
       |> flush()
@@ -439,38 +428,6 @@ defmodule Barkpark.Content.PortableText do
     |> Enum.map(fn {block, i} -> finalize(block, i, read, {:beside, []}) end)
     |> keep_stored(stored, read)
   end
-
-  defp part(_html, {-1, _len}), do: ""
-  defp part(html, {at, len}), do: binary_part(html, at, len)
-
-  defp object_name(%{"_key" => k}) when is_binary(k), do: k
-  defp object_name(object), do: {:keyless, object}
-
-  # `%{name => {stored index, value}}`. A key is unique in its own block only.
-  # A name that stands for different values in the stored blocks holds them
-  # all, `{:many, …}`: in stored order, by stored block, and by how the editor
-  # shows them (`shown`). `pick/4` says which one a posted block means.
-  defp by_key(entries, shown) do
-    {map, many} =
-      Enum.reduce(entries, {%{}, []}, fn {name, {_j, value} = entry}, {acc, many} ->
-        case acc do
-          %{^name => {:many, all}} -> {%{acc | name => {:many, [entry | all]}}, many}
-          %{^name => {_, ^value}} -> {acc, many}
-          %{^name => first} -> {%{acc | name => {:many, [entry, first]}}, [name | many]}
-          _ -> {Map.put(acc, name, entry), many}
-        end
-      end)
-
-    Enum.reduce(many, map, fn name, acc ->
-      Map.update!(acc, name, fn {:many, all} ->
-        all = Enum.reverse(all)
-        shown = Enum.group_by(all, fn {_j, value} -> shown.(value) end)
-        {:many, %{all: all, block: Map.new(all, &{elem(&1, 0), &1}), shown: shown}}
-      end)
-    end)
-  end
-
-  defp made(new), do: Map.new(new, fn {k, value} -> {k, {nil, value}} end)
 
   # The annotations the field declares, as `%{name => fields}`, or `:open`
   # when it declares none (no `blocks`, or `blocks` without annotations and
@@ -557,8 +514,10 @@ defmodule Barkpark.Content.PortableText do
     end)
   end
 
-  defp read_again(block, nil, _read, _near), do: block
-  defp read_again(_block, {cur, i}, read, near), do: cur |> finalize(i, read, near.()) |> elem(0)
+  defp read_again(%{"_type" => "block"}, {cur, i}, read, near),
+    do: cur |> finalize(i, read, near.()) |> elem(0)
+
+  defp read_again(block, _open, _read, _near), do: block
 
   defp keep(blocks, stored, again) do
     seen =
@@ -605,7 +564,7 @@ defmodule Barkpark.Content.PortableText do
   defp same_block?({src, html}, {frag, stored_html}),
     do: (src != nil and src == frag) or drawn(html) == stored_html
 
-  # A posted block's HTML, drawn once (`keep_stored/2` runs in a `ParseMemo`).
+  # A posted block's HTML, drawn once (`keep_stored/3` runs in a `ParseMemo`).
   defp drawn({:draw, block}), do: ParseMemo.parsed({:draw, block}, fn -> to_html([block]) end)
 
   # The line-up's table at most, rebuilt × stored blocks between the blocks
@@ -706,34 +665,13 @@ defmodule Barkpark.Content.PortableText do
 
   # A browser serialises a `"` in text as is and a no-break space as
   # `&nbsp;`; `escape/1` writes `&quot;` and the character itself. In an
-  # attribute it writes a `'` as is, and a `<` and a `>` as is or escaped, by
-  # its age. A `>` is the same character either way. A `<` as it is counts
-  # only inside a value (`escape_raw_lt/1`): in text it would read as a tag.
+  # attribute it writes a `'` as is, and a `>` as is or escaped, by its age.
   defp normalize(html) do
     html
-    |> then(&if Regex.match?(@raw_lt, &1), do: escape_raw_lt(&1), else: &1)
-    |> String.replace(["&quot;", "&nbsp;", "&gt;", "&#39;", "&#13;"], fn
-      "&quot;" -> "\""
-      "&nbsp;" -> "\u00A0"
-      "&gt;" -> ">"
-      "&#39;" -> "'"
-      "&#13;" -> "\r"
-    end)
+    |> Html.plain()
     |> then(fn
       "<li>" <> _ = li -> String.replace_suffix(li, "</li>", "")
       other -> other
-    end)
-  end
-
-  defp escape_raw_lt(html) do
-    Regex.replace(@token, html, fn
-      whole, close, tag, attrs when tag != "" and attrs != "" ->
-        if :binary.match(attrs, "<") == :nomatch,
-          do: whole,
-          else: "<#{close}#{tag}#{String.replace(attrs, "<", "&lt;")}>"
-
-      whole, _close, _tag, _attrs ->
-        whole
     end)
   end
 
@@ -820,19 +758,22 @@ defmodule Barkpark.Content.PortableText do
     |> elem(0)
   end
 
-  # The stored blocks of the blocks before and after position `p`.
+  # The stored blocks of the blocks before and after position `p`, an edited one
+  # first: the other half of a split was edited, a block kept as it was is whole.
   defp beside(kept, pairs, p) do
     find = fn range ->
       Enum.find_value(range, fn q ->
         case elem(kept, q) do
-          {:rebuilt, _block} -> pairs[q]
-          {_kind, _block, i} -> i
+          {:rebuilt, _block} -> pairs[q] && {0, pairs[q]}
+          {_kind, _block, i} -> {1, i}
         end
       end)
     end
 
-    near = [find.((p - 1)..0//-1), find.((p + 1)..(tuple_size(kept) - 1)//1)]
-    {:beside, Enum.reject(near, &is_nil/1)}
+    [find.((p - 1)..0//-1), find.((p + 1)..(tuple_size(kept) - 1)//1)]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> then(&{:beside, for({_whole, i} <- &1, do: i)})
   end
 
   defp fresh_block_key(key, n, used, stored_keys) do
@@ -1003,7 +944,9 @@ defmodule Barkpark.Content.PortableText do
   # the two are the same character when a span is matched. A line break is
   # drawn as `<br>` whether it was stored as `\n`, `\r\n` or `\r`.
   defp fold_space(text) when is_binary(text) do
-    String.replace(text, ["\u00A0", "\r\n", "\r"], &if(&1 == "\u00A0", do: " ", else: "\n"))
+    if :binary.match(text, ["\u00A0", "\r"]) == :nomatch,
+      do: text,
+      else: text |> String.replace("\u00A0", " ") |> String.replace(["\r\n", "\r"], "\n")
   end
 
   defp fold_space(_), do: nil
@@ -1049,12 +992,12 @@ defmodule Barkpark.Content.PortableText do
   end
 
   defp step([_, close, tag | rest], state) when tag != "" do
-    attrs = attributes(Enum.at(rest, 0, ""))
+    attrs = Enum.at(rest, 0, "")
     tag = String.downcase(tag)
 
     case {close, tag} do
-      {"", "div"} when attrs != [] ->
-        case attr(attrs, "data-pt-block") do
+      {"", "div"} when is_binary(attrs) and attrs != "" ->
+        case attrs |> attributes() |> attr("data-pt-block") do
           nil -> start_block(flush(state), "normal", nil, 0)
           key -> open_block_object(state, key)
         end
@@ -1087,7 +1030,7 @@ defmodule Barkpark.Content.PortableText do
         %{state | marks: drop_last(state.marks, @decorators[t])}
 
       {"", "a"} ->
-        open_link(state, attrs)
+        open_link(state, attributes(attrs))
 
       {"/", "a"} ->
         %{state | marks: drop_last(state.marks, {:link, nil, nil})}
@@ -1168,9 +1111,6 @@ defmodule Barkpark.Content.PortableText do
     %{state | marks: state.marks ++ [mark]}
   end
 
-  # An empty address is drawn and read as before.
-  defp drawable_href?(href), do: href == "" or LinkHref.allowed?(href)
-
   defp link_mark(nil, href, extra), do: {:link, href, extra}
   defp link_mark(key, href, extra), do: {:link_def, key, href, extra}
 
@@ -1190,11 +1130,15 @@ defmodule Barkpark.Content.PortableText do
   # the span is read as a plain one without reading its JSON. A post read
   # against no stored value (the coerce of a whole post) skipped nothing
   # else (task-6a5c3e075299d4bc).
-  defp open_span(%{skip: 0, objects: objects} = state, attrs) when map_size(objects) == 0,
-    do: open_mark_span(state, attrs)
+  defp open_span(%{skip: 0, objects: objects} = state, attrs) when map_size(objects) == 0 do
+    {_json, attrs} = object_span(attrs)
+    open_mark_span(state, attrs)
+  end
 
   defp open_span(%{skip: 0} = state, attrs) do
-    case attr(attrs, "data-pt-object") do
+    {json, attrs} = object_span(attrs)
+
+    case json do
       nil ->
         open_mark_span(state, attrs)
 
@@ -1249,44 +1193,6 @@ defmodule Barkpark.Content.PortableText do
     do: %{state | marks: drop_last(state.marks, mark), spans: rest}
 
   defp close_span(state), do: state
-
-  # A tag's attributes in order, `{name, quoted?, value as written}`. Read once
-  # per tag, so a value that looks like an attribute (`?q=data-pt-def='x'`) is
-  # never read as one.
-  @names ~w(contenteditable data-file-name data-link-kind data-link-params data-new-tab
-            data-pt-block data-pt-def data-pt-mark data-pt-object href)
-
-  defp attributes(""), do: []
-
-  defp attributes(attrs) do
-    for [_ | parts] <- Regex.scan(@attribute, attrs) do
-      case parts do
-        [name] -> {attr_name(name), false, nil}
-        [name, dq] -> {attr_name(name), true, dq}
-        [name, "", sq] -> {attr_name(name), true, sq}
-        [name, "", "", bare] -> {attr_name(name), false, bare}
-      end
-    end
-  end
-
-  defp attr_name(name) when name in @names, do: name
-  defp attr_name(name), do: String.downcase(name)
-
-  defp attr(attrs, name) do
-    case attr_present(attrs, name) do
-      "" -> nil
-      value -> value
-    end
-  end
-
-  # Like `attr/2`, but an attribute set to "" reads as "" and only a missing
-  # one as nil: an empty `data-link-params` clears the stored parameters.
-  defp attr_present(attrs, name) do
-    case List.keyfind(attrs, name, 0) do
-      {_name, true, value} -> decode(value)
-      _ -> nil
-    end
-  end
 
   # The link fields the editor's link row sets beside the address
   # (task-025d7af119d6f0b8): a file link (`data-link-kind="dam"` and
@@ -1344,7 +1250,7 @@ defmodule Barkpark.Content.PortableText do
   defp flush(%{cur: nil} = state), do: state
 
   # An empty block is kept only while editing a stored value, so
-  # `keep_stored/2` can match it to a stored empty paragraph.
+  # `keep_stored/3` can match it to a stored empty paragraph.
   defp flush(%{cur: cur} = state) do
     text = cur.spans |> Enum.map_join(&Map.get(&1, :text, "")) |> String.trim()
     has_object = Enum.any?(cur.spans, &Map.has_key?(&1, :object))
@@ -1425,10 +1331,6 @@ defmodule Barkpark.Content.PortableText do
     {block, cur[:src], if(acc.open, do: {cur, i})}
   end
 
-  defp def_name({:link_def, k, _href, _extra}), do: k
-  defp def_name({:def, k}), do: k
-  defp def_name(_mark), do: nil
-
   # One posted mark as the span's mark: `{name or nil, acc}`.
   defp read_mark({:link, :refused, _extra}, acc, _text, _ctx), do: {nil, acc}
   defp read_mark({:link, href, extra}, acc, _text, ctx), do: add_link(href, extra, acc, ctx)
@@ -1500,105 +1402,6 @@ defmodule Barkpark.Content.PortableText do
   end
 
   defp edited_def(_use, def, _annotations), do: def
-
-  # Which of the stored definitions with this key the block means: the one in
-  # the stored block it replaces, whatever address the editor gave it. But when
-  # that one is also in the block with its own address, this one was moved here.
-  # A new block means one with the address shown, first the one whose marked
-  # words these are, then one beside it.
-  defp pick_def(many, use, address, _text, %{near: {:own, j}} = ctx)
-       when is_map_key(many.block, j) do
-    {_j, own} = many.block[j]
-    shown = address(own)
-
-    if address == shown or not shown_too?(ctx.spans, def_name(use), shown),
-      do: own,
-      else: elem(hd(many.shown[address] || [{j, own}]), 1)
-  end
-
-  defp pick_def(many, use, address, text, ctx) do
-    same = Map.get(many.shown, address, [])
-    near = near(many, ctx.near)
-    near_same = Enum.filter(near, fn {_j, def} -> address(def) == address end)
-    k = def_name(use)
-    words = fn {j, _def} -> String.contains?(marked_text(elem(ctx.stored, j), k), text) end
-
-    {_j, def} =
-      Enum.find(near_same, words) || same |> Enum.take(@max_same) |> Enum.find(words) ||
-        List.first(near_same ++ Enum.take(same, 1) ++ near ++ Enum.take(many.all, 1))
-
-    def
-  end
-
-  # An inline object's attribute holds all of the object as it was drawn, so
-  # the one that is the same is meant; else (it was edited since) the one of
-  # the stored block this one replaces, or beside it.
-  defp pick_object(many, posted, near) do
-    [{_j, object} | _] = Map.get(many.shown, posted, []) ++ near(many, near) ++ many.all
-    object
-  end
-
-  defp near(many, {:own, j}), do: near(many, {:beside, [j]})
-  defp near(many, {:beside, js}), do: for(j <- js, entry = many.block[j], do: entry)
-
-  # The stored definition behind a key's second address: one with that key, or,
-  # after a save that gave it a key of its own, one of the block's own.
-  defp moved_def({:many, %{shown: %{} = shown}}, address, _ctx) when is_map_key(shown, address),
-    do: shown[address] |> hd() |> elem(1)
-
-  defp moved_def(_entry, address, %{near: {:own, j}} = ctx) do
-    case elem(ctx.stored, j) do
-      %{"markDefs" => defs} when is_list(defs) -> Enum.find(defs, &(address(&1) == address))
-      _ -> nil
-    end
-  end
-
-  defp moved_def(_entry, _address, _ctx), do: nil
-
-  defp shown_too?(spans, k, address) do
-    Enum.any?(spans, fn span ->
-      Enum.any?(Map.get(span, :marks, []), &(def_name(&1) == k and address(&1) == address))
-    end)
-  end
-
-  defp marked_text(%{"children" => children}, k) when is_list(children) do
-    Enum.map_join(children, fn
-      %{"text" => text, "marks" => marks} when is_binary(text) and is_list(marks) ->
-        if k in marks, do: text, else: ""
-
-      _child ->
-        ""
-    end)
-  end
-
-  defp marked_text(_block, _k), do: ""
-
-  # The address and the link fields a mark is shown with in the editor, posted
-  # or stored; nil for one that is not shown as a link (`wrap/3`).
-  defp address({:link_def, _k, href, extra}), do: {href, extra}
-  defp address({:def, _k}), do: nil
-
-  defp address(%{} = def) do
-    href = link_def_href(def)
-
-    if is_binary(href) and drawable_href?(href),
-      do: {href, Map.merge(@no_extra, shown_extra(def))},
-      else: nil
-  end
-
-  defp shown_extra(%{"_type" => "linkAnnotation"} = def) do
-    dam? = def["linkType"] == "dam"
-    params = def["linkParams"]
-
-    %{
-      kind: if(dam?, do: "dam"),
-      file_name: if(dam? and is_binary(def["damFileName"]), do: def["damFileName"]),
-      params: if(link_kind(def) == "internal" and is_binary(params) and params != "", do: params),
-      new_tab: if(is_boolean(def["openInNewTab"]), do: def["openInNewTab"])
-    }
-  end
-
-  defp shown_extra(_def), do: %{}
 
   # A field that declares its annotations and none can hold an address: the
   # link's text is kept without a mark.
@@ -1736,36 +1539,6 @@ defmodule Barkpark.Content.PortableText do
   defp internal_href?("#internal:" <> id), do: Regex.match?(~r/\A[^\s"'<>]+\z/, id)
   defp internal_href?(_href), do: false
 
-  # The address a link mark definition shows in the editor. A Sanity
-  # `linkAnnotation` keeps its target in one of four fields by `linkType`; an
-  # internal link names a document, shown as `#internal:<id>`.
-  defp link_def_href(%{"_type" => "link", "href" => href}) when is_binary(href), do: href
-
-  defp link_def_href(%{"_type" => "linkAnnotation"} = def) do
-    cond do
-      def["linkType"] == "email" or def["isMailto"] == true ->
-        if is_binary(def["email"]), do: "mailto:" <> def["email"], else: nil
-
-      def["linkType"] == "dam" ->
-        def["damFileUrl"]
-
-      match?(%{"_ref" => ref} when is_binary(ref), def["internalLink"]) and
-          def["linkType"] in [nil, "internal"] ->
-        "#internal:" <> def["internalLink"]["_ref"]
-
-      is_binary(def["url"]) ->
-        def["url"]
-
-      is_binary(def["href"]) ->
-        def["href"]
-
-      true ->
-        nil
-    end
-  end
-
-  defp link_def_href(_def), do: nil
-
   defp free_key(key, defs, held, n \\ 0) do
     k = "#{key}m#{n}"
 
@@ -1793,38 +1566,6 @@ defmodule Barkpark.Content.PortableText do
     do: %{span | text: String.replace(text, ~r/[ \t\r\n\f]+\z/, "")}
 
   defp trim_span(object, _side), do: object
-
-  # Every entity starts with "&": a text with none is as it is.
-  defp decode(text) do
-    if :binary.match(text, "&") == :nomatch, do: text, else: entities(text)
-  end
-
-  # One pass over the text's "&"s. As the replaces it stands for, in the
-  # same order: an entity holds no "&", and "&amp;" is read last, so
-  # "&amp;lt;" is "&lt;" (task-6a5c3e075299d4bc: eight passes over each
-  # inline object's JSON were a fifth of a large post's save).
-  defp entities(text) do
-    [head | rest] = :binary.split(text, "&", [:global])
-    IO.iodata_to_binary([head | Enum.map(rest, &entity/1)])
-  end
-
-  for {name, char} <- [
-        {"nbsp;", "\u00A0"},
-        {"#160;", "\u00A0"},
-        {"#xA0;", "\u00A0"},
-        {"#xa0;", "\u00A0"},
-        {"lt;", "<"},
-        {"gt;", ">"},
-        {"quot;", "\""},
-        {"#13;", "\r"},
-        {"#39;", "'"},
-        {"#x27;", "'"},
-        {"amp;", "&"}
-      ] do
-    defp entity(unquote(name) <> rest), do: [unquote(char), rest]
-  end
-
-  defp entity(rest), do: ["&", rest]
 
   # ── blocks → HTML ────────────────────────────────────────────────────────
 
@@ -1913,10 +1654,10 @@ defmodule Barkpark.Content.PortableText do
        when is_binary(type) and is_binary(key) do
     ~s(<div data-pt-block="#{value(key)}" data-pt-type="#{value(type)}" ) <>
       ~s(class="bp-pt-block" contenteditable="false">) <>
-      ~s(<strong>#{escape(type)}</strong>) <>
+      ~s(<strong>#{value(type)}</strong>) <>
       case block_summary(object) do
         nil -> ""
-        text -> " " <> escape(text)
+        text -> " " <> value(text)
       end <> "</div>"
   end
 
@@ -1958,7 +1699,7 @@ defmodule Barkpark.Content.PortableText do
     Enum.map_join(children, fn
       %{"_type" => type} = object when is_binary(type) and type != "span" ->
         ~s(<span data-pt-object="#{attr_escape(Jason.encode!(object))}" contenteditable="false">) <>
-          escape(object_label(object)) <> "</span>"
+          value(object_label(object)) <> "</span>"
 
       %{"text" => text} = span when is_binary(text) ->
         inner = text |> escape() |> String.replace(["\r\n", "\n", "\r"], "<br>")
@@ -2038,34 +1779,5 @@ defmodule Barkpark.Content.PortableText do
     ]
     |> Enum.filter(&is_binary/1)
     |> Enum.join()
-  end
-
-  defp link_kind(def) do
-    case link_def_href(def) do
-      "#internal:" <> _ -> "internal"
-      _ -> def["linkType"]
-    end
-  end
-
-  # An attribute value (the object's JSON) through Phoenix.HTML's escaper, which
-  # also escapes `'`; `decode/1` reads every entity it emits back.
-  defp attr_escape(text), do: text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
-
-  # A value in a double-quoted attribute. A browser reads a carriage return in
-  # the HTML as a line feed, so it is written as a reference.
-  defp value(text), do: text |> escape() |> String.replace("\r", "&#13;")
-
-  # Text with none of the four characters is as it is: a 50k-object block
-  # drew 200k replaces of nothing (task-6a5c3e075299d4bc).
-  defp escape(text) do
-    if :binary.match(text, ["&", "<", ">", "\""]) == :nomatch, do: text, else: escaped(text)
-  end
-
-  defp escaped(text) do
-    text
-    |> String.replace("&", "&amp;")
-    |> String.replace("<", "&lt;")
-    |> String.replace(">", "&gt;")
-    |> String.replace("\"", "&quot;")
   end
 end
