@@ -484,26 +484,7 @@ defmodule Barkpark.Plugins.Sheets.Session do
   def discard(slug, dataset, workspace_id) do
     case whereis(slug, dataset, workspace_id) do
       nil -> :ok
-      pid -> discard_and_wait(pid)
-    end
-  end
-
-  # A GenServer answers a `{:stop, _, reply, _}` call just BEFORE it exits, so
-  # the answer alone does not mean the session is gone.
-  defp discard_and_wait(pid) do
-    ref = Process.monitor(pid)
-
-    try do
-      :ok = safe_call(pid, :discard)
-
-      receive do
-        {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
-      after
-        # The same limit and the same exit as the call above.
-        @call_timeout -> exit({:timeout, {GenServer, :call, [pid, :discard, @call_timeout]}})
-      end
-    after
-      Process.demonitor(ref, [:flush])
+      pid -> safe_call(pid, :discard)
     end
   end
 
@@ -565,7 +546,12 @@ defmodule Barkpark.Plugins.Sheets.Session do
   @doc "The live session pid for `{dataset, workspace_id, project_id, slug}`, or `nil`."
   @spec whereis(String.t(), String.t(), scope()) :: pid() | nil
   def whereis(slug, dataset, workspace_id \\ nil) do
-    if running?(), do: live_pid(key(slug, dataset, workspace_id))
+    if running?() do
+      case Registry.lookup(@registry, key(slug, dataset, workspace_id)) do
+        [{pid, _}] -> pid
+        [] -> nil
+      end
+    end
   end
 
   @doc """
@@ -744,27 +730,16 @@ defmodule Barkpark.Plugins.Sheets.Session do
   end
 
   defp start_or_find(session_key) do
-    case live_pid(session_key) do
-      pid when is_pid(pid) ->
+    case Registry.lookup(@registry, session_key) do
+      [{pid, _}] ->
         {:ok, pid}
 
-      nil ->
+      [] ->
         case DynamicSupervisor.start_child(@supervisor, {__MODULE__, session_key}) do
           {:ok, pid} -> {:ok, pid}
           {:error, {:already_started, pid}} -> {:ok, pid}
           {:error, reason} -> {:error, reason}
         end
-    end
-  end
-
-  # `Registry.lookup/2` still returns a session that has exited until the
-  # registry has read its exit, which a busy machine does late. A caller handed
-  # that pid got `:session_unavailable` for a sheet that was fine, twice in a
-  # row, so its one retry did not help. `whereis_name/1` skips a dead process.
-  defp live_pid(session_key) do
-    case Registry.whereis_name({@registry, session_key}) do
-      :undefined -> nil
-      pid -> pid
     end
   end
 
