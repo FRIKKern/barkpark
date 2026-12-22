@@ -37,7 +37,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   `desk:field-copied`, the item as a clipboard item
   (`FieldClip.item_copy/5`), which `bp-desk-field-actions.js` writes to the
   clipboard as it writes a field's copy. Only an item of an array the open
-  document's schema declares, as the editor's buffer holds it, is copied.
+  document's schema declares is copied, as the store has it at the press
+  (`DocClip.to_copy/1`), as Copy field and Copy document do.
   """
   use Gettext, backend: BarkparkWeb.Gettext
 
@@ -46,8 +47,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   require Logger
 
   alias Barkpark.Content.DraftId
-  alias Barkpark.Content.Envelope
   alias BarkparkWeb.Components.FieldInputs
+  alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.FieldClip
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.StudioLive
@@ -301,16 +302,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   @doc false
   def copy_for_viewer(%{"field" => echo, "index" => index} = params, socket, viewer)
       when is_binary(echo) do
-    with %{} = doc <- socket.assigns[:editor_doc],
+    with %{editor_doc: %{}} = assigns <- DocClip.to_copy(socket),
          {field, path} <- key_path(socket, params),
-         form =
-           redacted_form(
-             socket.assigns[:editor_form] || %{},
-             doc,
-             socket.assigns[:editor_schema],
-             viewer
-           ),
-         list when is_list(list) <- StudioLive.list_value_at(form, path),
+         doc =
+           ViewerClamp.for_viewer(DocClip.shown_doc(assigns), assigns[:editor_schema], viewer),
+         content = doc.content || %{},
+         list when is_list(list) <- StudioLive.list_value_at(content, path),
          idx when is_integer(idx) <- copy_idx(list, Shared.parse_idx(index), params["key"]),
          true <- idx >= 0 and idx < length(list) do
       id = DraftId.published_id(to_string(doc.doc_id))
@@ -324,13 +321,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
           idx,
           id,
           socket.assigns[:editor_type],
-          segments(form, path)
+          segments(content, path)
         )
         |> Map.put(:field, echo)
 
       {:noreply, push_event(socket, @copied, answer)}
     else
-      _ -> {:noreply, socket}
+      %{editor_doc: nil} ->
+        gone = %{field: echo, empty: gettext("The document is no longer there")}
+        {:noreply, push_event(socket, @copied, gone)}
+
+      _ ->
+        {:noreply, socket}
     end
   end
 
@@ -382,9 +384,4 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
 
       :error
   end
-
-  defp redacted_form(form, _doc, _schema, nil), do: form
-
-  defp redacted_form(form, doc, schema, viewer),
-    do: Envelope.redact(form, schema, viewer, Map.get(doc, :owner_id))
 end

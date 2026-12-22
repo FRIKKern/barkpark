@@ -22,8 +22,8 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
   waiting input before the click (`bp-array-focus.js`). What the store refused
   is not in the copy, and the page says so.
 
-  Duplicate is in the desk and the classic view; the two Copy items are the
-  desk's.
+  Duplicate is in the desk and the classic view; Copy document, Copy field and
+  a row's Copy are the desk's.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -145,6 +145,14 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
     doc |> Ecto.Changeset.change(content: Map.merge(doc.content, more)) |> Repo.update!()
   end
 
+  # The document deleted, and the marks a press made just before carries: the
+  # desk can find out by itself, and then draws no form to read them from.
+  defp gone!(c, page) do
+    marks = EditorPost.marks(page)
+    c |> stored() |> Repo.delete!()
+    marks
+  end
+
   # The other editor: a row more, then two texts.
   defp another_editor_saves(c, page) do
     EditorPost.press(page, "array_op", %{
@@ -243,9 +251,9 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
       test "a document that is gone is not copied, and the page says so", c do
         seed!(c, full())
         a = open(c, @view)
-        c |> stored() |> Repo.delete!()
+        marks = gone!(c, a)
 
-        EditorPost.press(a, "duplicate-doc")
+        EditorPost.press(a, "duplicate-doc", %{}, marks)
         assert render(a) =~ @gone
         assert all(c) == []
       end
@@ -341,11 +349,32 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
       assert copy_field(a, "note") == "New words"
       assert copy_document(a)["note"] == "New words"
 
-      c |> stored() |> Repo.delete!()
-      EditorPost.press(a, "desk-field-copy", %{"field" => "note"})
+      marks = gone!(c, a)
+      EditorPost.press(a, "desk-field-copy", %{"field" => "note"}, marks)
       assert_push_event(a, "desk:field-copied", %{field: "note", empty: @gone})
-      EditorPost.press(a, "desk-doc-copy")
+      EditorPost.press(a, "desk-doc-copy", %{}, marks)
       assert_push_event(a, "desk:doc-copied", %{empty: @gone})
+    end
+
+    test "a row's Copy takes the row as it is stored, also before the page has drawn it", c do
+      seed!(c, full())
+      a = open(c, :desk)
+
+      store_silently(c, %{
+        "rows" => [
+          %{"_key" => "r0", "label" => "Zero"},
+          %{"_key" => "r1", "label" => "New words"}
+        ]
+      })
+
+      row = %{"field" => "rows", "path" => "doc[rows]", "index" => "0", "key" => "r1"}
+      EditorPost.press(a, "desk-item-copy", row)
+      assert_push_event(a, "desk:field-copied", %{field: "rows", json: json})
+      assert [%{"_key" => "r1", "label" => "New words"}] = Jason.decode!(json)["value"]
+
+      marks = gone!(c, a)
+      EditorPost.press(a, "desk-item-copy", row, marks)
+      assert_push_event(a, "desk:field-copied", %{field: "rows", empty: @gone})
     end
 
     test "words the store refused stay on the page as not saved, and the stored ones are copied",
