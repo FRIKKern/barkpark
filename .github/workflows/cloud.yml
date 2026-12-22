@@ -555,7 +555,7 @@ jobs:
     services:
       postgres:
         # Colima starts Postgres in the runner image. An empty image skips this service.
-        image: ${{ !(vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 'public.ecr.aws/docker/library/postgres:15' || '' }}
+        image: ${{ !(vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 'ghcr.io/frikkern/ci-postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -754,7 +754,7 @@ jobs:
       # crash on the first api-only PR.
       postgres:
         # Colima starts Postgres in the runner image. An empty image skips this service.
-        image: ${{ !(vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 'public.ecr.aws/docker/library/postgres:15' || '' }}
+        image: ${{ !(vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 'ghcr.io/frikkern/ci-postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
