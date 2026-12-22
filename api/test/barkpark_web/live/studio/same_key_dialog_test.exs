@@ -194,6 +194,42 @@ defmodule BarkparkWeb.Studio.SameKeyDialogTest do
     end
   end
 
+  test "a refused press stores nothing of what the page posted", c do
+    view = open(c, false)
+    html = c |> stored() |> PortableText.to_html() |> String.replace("før1", "før1 og mer")
+
+    for {field, key} <- [{"body", "m"}, {"body", "gone"}, {"title", "m"}] do
+      BarkparkWeb.EditorPost.push(view, "pt-def-open", %{
+        "field" => field,
+        "key" => key,
+        "html" => html,
+        "here" => -1
+      })
+
+      refute has_element?(view, "#bp-object-dialog")
+    end
+
+    assert stored(c) == Enum.map(1..3, &block/1)
+    {:ok, doc} = Content.get_document("drafts.sk-1", "samekey", @dataset, c.scope)
+    assert doc.title == "T"
+  end
+
+  test "a link with its own key opens after Enter at its end", c do
+    store(c, [block(1)])
+    view = open(c, false)
+    empty = ~s(<p><a href="https://1.example/" data-pt-def="m"><br></a></p>)
+    html = (c |> stored() |> PortableText.to_html()) <> empty
+
+    BarkparkWeb.EditorPost.push(view, "pt-def-open", %{
+      "field" => "body",
+      "key" => "m",
+      "html" => html,
+      "here" => html |> :binary.match("<a ") |> elem(0)
+    })
+
+    assert has_element?(view, ~s(#bp-object-dialog input[value="w1"]))
+  end
+
   test "Remove takes off its own alone", c do
     view = open(c, false)
     press(view, c, 2)

@@ -95,9 +95,43 @@ defmodule Barkpark.Content.PortableTextPlaceTest do
 
       assert Place.pressed(blocks, kind, "m", nil, 3, []) == :unsure
       assert Place.pressed(blocks, kind, "other", html, 3, []) == :gone
-      # The page shows two and the text has one.
-      assert Place.pressed(text(kind, [1]), kind, "m", html, here(html, kind, 2), []) == :unsure
     end
+
+    # The page shows two boxes and the text has one: which one is not known.
+    html = PortableText.to_html(text(:block, 1..2))
+    one = text(:block, [1])
+    assert Place.pressed(one, :block, "m", html, here(html, :block, 2), []) == :unsure
+  end
+
+  # A browser leaves the link in the new paragraph too, with no words in it.
+  test "a link with its own key opens after Enter at its end" do
+    link = %{"_type" => "link", "_key" => "m", "href" => "https://1.example/"}
+    marked = %{"_type" => "span", "_key" => "b", "text" => "world", "marks" => ["m"]}
+    stored = [paragraph("p1", 1, [link], [marked])]
+    a = ~s(<a href="https://1.example/" data-pt-def="m">)
+
+    for empty <- ["<br>", " ", "&nbsp;"], n <- [1, 2] do
+      html = "<p>før1 #{a}world</a></p><p>#{a}#{empty}</a></p>"
+      {at, _} = html |> :binary.matches("<a ") |> Enum.at(n - 1)
+      assert {:ok, %{value: ^link}} = Place.pressed(stored, :annotation, "m", html, at, [])
+    end
+
+    # And when it is split in two with words in both, before the split is stored.
+    html = "<p>før1 #{a}wor</a></p><p>#{a}ld</a></p>"
+
+    for {at, _} <- :binary.matches(html, "<a "),
+        do: assert({:ok, %{value: ^link}} = Place.pressed(stored, :annotation, "m", html, at, []))
+  end
+
+  test "one just made is known by the paragraph it was made in" do
+    blocks = [one, two] = text(:annotation, 1..2)
+    place = Place.made([one], :annotation, "m", value(:annotation, 1))
+    copied = %{two | "markDefs" => one["markDefs"]}
+    changed = put_in(one, ["markDefs", Access.at(0), "text"], "by another")
+    assert {:ok, {0, "k1", _}} = Place.find([changed, copied], place)
+    assert Place.find([two], place) == :gone
+    assert Place.find([], Place.made([], :annotation, "m", value(:annotation, 1))) == :gone
+    assert length(blocks) == 2
   end
 
   test "a text changed since: moved, edited, taken out" do

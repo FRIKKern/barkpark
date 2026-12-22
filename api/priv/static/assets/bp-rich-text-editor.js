@@ -284,9 +284,11 @@ class BpRichTextEditor extends HTMLElement {
     return same.filter((n) => this._place(n) === this._place(el));
   }
 
-  // The paragraph an element is in; a block box stands by itself.
+  // The paragraph an element is in. A block box stands by itself, and so does an
+  // element that is in no paragraph, right in the editor.
   _place(el) {
-    return el.closest(".bp-pt-block") || el.closest("li, p, h1, h2, h3, h4, h5, h6, blockquote, div");
+    const place = el.closest(".bp-pt-block") || el.closest("li, p, h1, h2, h3, h4, h5, h6, blockquote, div");
+    return place === this._editor ? el : place;
   }
 
   // The text as the host has it, for when what it changed cannot be found here.

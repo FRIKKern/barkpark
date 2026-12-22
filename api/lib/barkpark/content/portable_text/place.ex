@@ -40,34 +40,66 @@ defmodule Barkpark.Content.PortableText.Place do
   defp held(_block, _kind), do: []
 
   @doc """
-  The one the editor pressed: the only one with the key, or, when the page shows
-  the key in several places, the one drawn at byte `here` of `html`, the text it
-  posted with the press. `blocks` is that text as stored, `opts` those of
-  `PortableText.from_html/3`.
+  The text as the page shows it: `html`, read against the stored text. It is the
+  stored one when it is drawn from that, when there is no HTML, and when only a
+  `_key` differs: a reading gives the second of two blocks with one key a new one.
+  """
+  @spec shown([map()], term(), keyword()) :: [map()]
+  def shown(stored, html, opts) do
+    if is_binary(html) and html != "" and html != PortableText.to_html(stored) do
+      read = PortableText.from_html(html, stored, opts)
+      if keyless(read) == keyless(stored), do: stored, else: read
+    else
+      stored
+    end
+  end
+
+  defp keyless(blocks),
+    do: Enum.map(blocks, &if(is_map(&1), do: Map.delete(&1, "_key"), else: &1))
+
+  @doc """
+  The one the editor pressed, in the text the page posted with the press: the only
+  one with the key, or, where several have it, the one drawn at byte `here` of
+  `html`. `opts` are those of `PortableText.from_html/3`. Nothing is stored here.
   """
   @spec pressed([map()], atom(), String.t(), term(), term(), keyword()) ::
           {:ok, t()} | :gone | :unsure
-  def pressed(blocks, kind, key, html, here, opts) do
+  def pressed(stored, kind, key, html, here, opts) do
+    blocks = shown(stored, html, opts)
+
     case all(blocks, kind, key) do
       [] ->
         :gone
 
-      [entry] when is_nil(here) ->
+      # Of words, another place the page shows holds none: Enter at the end of a
+      # link leaves such a paragraph.
+      [entry] when kind != :block ->
         {:ok, place(blocks, kind, key, entry, true)}
 
-      # The page shows several and the text has one: they are not the same text.
-      [_one] ->
-        :unsure
+      # Of two boxes with one key a reading may give one another key.
+      [entry] ->
+        if is_nil(here) and length(all(stored, kind, key)) < 2,
+          do: {:ok, place(blocks, kind, key, entry, true)},
+          else: :unsure
 
       _several ->
         with {:ok, {_i, _paragraph, value} = entry} <-
-               drawn_at(blocks, kind, key, html, here, opts),
+               drawn_at({stored, blocks}, kind, key, html, here, opts),
              place = place(blocks, kind, key, entry, false),
              {:ok, {_, _, ^value}} <- find(blocks, place) do
           {:ok, place}
         else
           _ -> :unsure
         end
+    end
+  end
+
+  @doc "The place of one just made and put in `blocks`, under a key no other has."
+  @spec made([map()], atom(), String.t(), map()) :: t()
+  def made(blocks, kind, key, value) do
+    case all(blocks, kind, key) do
+      [entry] -> place(blocks, kind, key, entry, true)
+      _ -> %{kind: kind, key: key, paragraph: nil, only: false, value: value}
     end
   end
 
@@ -80,17 +112,15 @@ defmodule Barkpark.Content.PortableText.Place do
   # The text is read once more with a word of our own put in just before what was
   # pressed: the block with that word is the one it is in. A custom block stands
   # by itself, so there the word makes a block of its own, right before it.
-  defp drawn_at(blocks, kind, key, html, here, opts)
+  defp drawn_at({stored, blocks}, kind, key, html, here, opts)
        when is_binary(html) and is_integer(here) and here >= 0 and here < byte_size(html) do
     word = "bphere" <> Base.encode16(:crypto.strong_rand_bytes(12), case: :lower)
     <<before::binary-size(here), rest::binary>> = html
 
     with "<" <> _ <- rest,
-         read = PortableText.from_html(html, blocks, opts),
-         marked = PortableText.from_html(before <> word <> rest, blocks, opts),
+         marked = PortableText.from_html(before <> word <> rest, stored, opts),
          i when is_integer(i) <- Enum.find_index(marked, &has_word?(&1, word)),
-         true <- length(marked) == length(read) + if(kind == :block, do: 1, else: 0),
-         true <- length(read) == length(blocks) and same?(Enum.at(read, i), Enum.at(blocks, i)),
+         true <- length(marked) == length(blocks) + if(kind == :block, do: 1, else: 0),
          [entry] <- Enum.filter(all(blocks, kind, key), &(elem(&1, 0) == i)) do
       {:ok, entry}
     else
@@ -98,12 +128,7 @@ defmodule Barkpark.Content.PortableText.Place do
     end
   end
 
-  defp drawn_at(_blocks, _kind, _key, _html, _here, _opts), do: :unsure
-
-  # A block as read is the stored one, but for a `_key` another block has too,
-  # which a reading gives the second one anew.
-  defp same?(%{} = read, %{} = stored), do: Map.delete(read, "_key") == Map.delete(stored, "_key")
-  defp same?(_read, _stored), do: false
+  defp drawn_at(_texts, _kind, _key, _html, _here, _opts), do: :unsure
 
   defp has_word?(%{"children" => children}, word) when is_list(children),
     do: Enum.any?(children, &(is_binary(&1["text"]) and String.contains?(&1["text"], word)))

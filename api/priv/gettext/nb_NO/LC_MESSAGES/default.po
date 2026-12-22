@@ -13381,17 +13381,17 @@ msgstr "Dette elementet kan ikke åpnes i et skjema."
 msgid "This item cannot be inserted here."
 msgstr "Dette elementet kan ikke settes inn her."
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/object_blocks.ex:479
+#: lib/barkpark_web/live/studio/studio_live/handlers/object_blocks.ex:463
 #, elixir-autogen, elixir-format
 msgid "Not opened: several places in this text have the same key, and it cannot be known which one you pressed. Reload the page and try again."
 msgstr "Ikke åpnet: flere steder i denne teksten har samme nøkkel, og det er ikke mulig å vite hvilket du trykket på. Last siden på nytt og prøv igjen."
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/object_blocks.ex:462
+#: lib/barkpark_web/live/studio/studio_live/handlers/object_blocks.ex:446
 #, elixir-autogen, elixir-format
 msgid "Not saved: this is no longer in the text. Copy what you need from here before you close."
 msgstr "Ikke lagret: dette er ikke lenger i teksten. Kopier det du trenger herfra før du lukker."
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/object_blocks.ex:471
+#: lib/barkpark_web/live/studio/studio_live/handlers/object_blocks.ex:455
 #, elixir-autogen, elixir-format
 msgid "Not saved: the text was changed, and it cannot be known which one this was. Copy what you need from here before you close."
 msgstr "Ikke lagret: teksten er endret, og det er ikke mulig å vite hvilket sted dette var. Kopier det du trenger herfra før du lukker."

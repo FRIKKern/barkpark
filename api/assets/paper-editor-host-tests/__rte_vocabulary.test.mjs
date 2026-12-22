@@ -238,6 +238,16 @@ check("one alone, also cut in parts by bold words, says nothing", () => {
   assert.equal(pressOne(el, body(el).querySelector("a"), "bp-pt-def-open").here, undefined);
 });
 
+check("two that are in no paragraph, on each side of a box, say where they are", () => {
+  const el = mountOne("");
+  body(el).innerHTML = `${link(1, "one")}${box(1)}${link(2, "two")}`;
+  const d = pressOne(el, body(el).querySelectorAll("a")[1], "bp-pt-def-open");
+  assert.ok(from(d).startsWith(link(2, "two")), from(d));
+  el.ptDefUpdate("m", "https://new.example/", "<p>unused</p>");
+  assert.deepEqual(Array.from(body(el).querySelectorAll("a")).map((a) => a.getAttribute("href")),
+    ["https://1.example/", "https://new.example/"]);
+});
+
 check("an object and a box say where they are, in the HTML without what a box is dressed in", () => {
   const el = mountOne(`<p>x ${chip(1)}</p><p>y ${chip(2)}</p>${box(1)}<p>z</p>${box(2)}`);
   const d = pressOne(el, body(el).querySelectorAll("[data-pt-object]")[1], "bp-pt-inline-open");
