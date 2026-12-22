@@ -24,8 +24,9 @@
 # nights were all cancelled at 60:00 with no verdict; the one on 2026-12-21
 # (50780804849) had run 27,900 tests and already held six failures. The files
 # are now split by the same list and the same partitioner as elixir.yml's
-# Test job, about 30 minutes a cell. `--slowest 100` stays, because this is the
-# only run that prints the slowest TESTS; it is now 100 per cell.
+# Test job; the first run (50973085034) took 22 to 28 minutes a cell.
+# `--slowest 100` stays, because this is the only run that prints the slowest
+# TESTS; it is now 100 per cell.
 #
 # NOT a PR check, NOT required, NOT in any aggregator. One run per sha; a manual
 # dispatch never cancels a scheduled run.
