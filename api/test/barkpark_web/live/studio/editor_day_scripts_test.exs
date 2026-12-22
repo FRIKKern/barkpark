@@ -20,6 +20,8 @@ defmodule BarkparkWeb.Studio.EditorDayScriptsTest do
 
   alias Barkpark.Content
 
+  setup :as_delivered
+
   @moduletag timeout: 300_000
 
   @v1 "/v1/data/mutate/production"

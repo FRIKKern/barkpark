@@ -20,6 +20,16 @@ defmodule BarkparkWeb.EditorDay do
 
   def dataset, do: @dataset
 
+  @doc """
+  The setting a server is delivered with (`config/config.exs`):
+  `canonical_shape_writes: false`. The test environment has it on.
+  """
+  def as_delivered(_context \\ %{}) do
+    before = Application.get_env(:barkpark, :canonical_shape_writes)
+    Application.put_env(:barkpark, :canonical_shape_writes, false)
+    ExUnit.Callbacks.on_exit(fn -> Application.put_env(:barkpark, :canonical_shape_writes, before) end)
+  end
+
   @doc "A type with `fields` and one document of it; the map the others take."
   def day(fields, content, opts \\ []) do
     n = System.unique_integer([:positive])

@@ -17,6 +17,8 @@ defmodule BarkparkWeb.Studio.EditorDayTest do
   alias Barkpark.Content.{ScheduledPublish, ScheduledPublishes}
   alias BarkparkWeb.{EditorPost, PublishReviewTestHelpers}
 
+  setup :as_delivered
+
   @title %{"name" => "title", "type" => "string"}
   @note %{"name" => "note", "type" => "string"}
   @body %{"name" => "body", "type" => "richText"}

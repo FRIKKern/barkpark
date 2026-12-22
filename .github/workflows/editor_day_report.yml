@@ -1,0 +1,104 @@
+name: editor_day_report
+
+# Lives on the test branch o2/editor-day only; never for main. A report, not a
+# gate: the tests show what an editor loses in Studio on today's main, so they
+# are red where something is lost, and the log is the result.
+on:
+  push:
+    branches: ["o2/editor-day"]
+    paths:
+      - ".github/workflows/editor_day_report.yml"
+      - "api/test/**/editor_day*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: editor-day-report
+  cancel-in-progress: true
+
+jobs:
+  report:
+    name: What an editor loses (${{ matrix.part.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { name: connection, only: "connection" }
+          - { name: "images, languages, references, no Chrome", only: "image|language|reference" }
+    services:
+      postgres:
+        image: ghcr.io/frikkern/ci-postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: barkpark_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      BP_STUDIO_BROWSER_TEST: "1"
+      MIX_ENV: test
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Lay the branch's tests over main
+        run: |
+          echo "main is $(git rev-parse HEAD)"
+          git fetch -q --depth 1 origin "$GITHUB_SHA"
+          git ls-tree -r --name-only FETCH_HEAD api/test | grep editor_day | xargs git checkout FETCH_HEAD --
+
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: js/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+
+      - name: Install Playwright and Chromium
+        working-directory: js
+        run: |
+          pnpm --filter barkpark-js install --frozen-lockfile --ignore-scripts
+          pnpm exec playwright install --with-deps chromium
+
+      - name: Compile
+        working-directory: api
+        run: mix deps.get && mix compile
+
+      - name: The Chrome cases (red is a loss)
+        continue-on-error: true
+        working-directory: api
+        env:
+          ONLY: ${{ matrix.part.only }}
+        run: |
+          file=test/barkpark_web/live/studio/editor_day_losses_browser_test.exs
+          mapfile -t lines < <(grep -nE "^ +test \"($ONLY)" "$file" | cut -d: -f1)
+          args=(); for line in "${lines[@]}"; do args+=("$file:$line"); done
+          echo "${args[@]}"
+          mix test "${args[@]}"
+
+      - name: The cases without Chrome (red is a loss)
+        if: ${{ matrix.part.name != 'connection' && always() }}
+        continue-on-error: true
+        working-directory: api
+        run: mix test test/barkpark_web/live/studio/editor_day_test.exs test/barkpark_web/live/studio/editor_day_scripts_test.exs
