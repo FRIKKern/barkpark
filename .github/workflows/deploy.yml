@@ -2241,9 +2241,18 @@ jobs:
     # Nothing is hidden by that. Both-skipped means this run attempted no deploy
     # at all, so there is no attempt whose outcome could be concealed — which is
     # what separates it from a leg that ran and failed.
+    #
+    # ONE EXCEPTION: a push that touches the content server and could not read its
+    # pause state. It skips `instance` too, and when it touches nothing of the
+    # control plane, both legs. That is no decision to leave the box alone, so the
+    # box is checked. The condition is that of `instance-not-deployed`. A paused
+    # box, and a superseded run (its `changes` says instance=false), stay out.
     if: >-
       always() && github.ref == 'refs/heads/main' &&
-      !(needs.control-plane.result == 'skipped' && needs.instance.result == 'skipped')
+      (!(needs.control-plane.result == 'skipped' && needs.instance.result == 'skipped') ||
+      (github.event_name == 'push' && needs.changes.outputs.instance == 'true' &&
+      !(needs.instance-pause.result == 'success' &&
+      (needs.instance-pause.outputs.paused == 'true' || needs.instance-pause.outputs.paused == 'false'))))
     runs-on: ubuntu-latest
     timeout-minutes: 8
     outputs:
@@ -2265,9 +2274,9 @@ jobs:
           INSTANCE_RESULT: ${{ needs.instance.result }}
           # "true" only when instance-pause read guerrilla's autoupdate as
           # paused in Cloud. A paused box is not owed this run's commits.
-          INSTANCE_PAUSED: ${{ needs.instance-pause.outputs.paused }}
+          INSTANCE_PAUSED: ${{ needs.instance-pause.result == 'success' && needs.instance-pause.outputs.paused == 'true' }}
           # "true" when this push wanted the box and the pause state is unknown.
-          INSTANCE_UNREAD: ${{ github.event_name == 'push' && needs.changes.outputs.instance == 'true' && needs.instance.result == 'skipped' && needs.instance-pause.outputs.paused != 'true' }}
+          INSTANCE_UNREAD: ${{ github.event_name == 'push' && needs.changes.outputs.instance == 'true' && needs.instance.result == 'skipped' && !(needs.instance-pause.result == 'success' && needs.instance-pause.outputs.paused == 'true') }}
         run: |
           # shellcheck disable=SC1091
           . scripts/lib/bp-curl.sh   # 429 backoff, shared (task-c2f96f8121c64601)
