@@ -14,12 +14,12 @@ import { Plugin } from "@tiptap/pm/state";
 export function withTypingRules(host, extensions) {
   const wrap = (extension) => {
     const own = (field, context) => getExtensionField(extension, field, context)?.() ?? [];
-    const links = extension.name === "link";
-    if (!links && !["addInputRules", "addExtensions"].some((field) => getExtensionField(extension, field))) return extension;
+    if (extension.name !== "link" && !["addInputRules", "addExtensions"].some((field) => getExtensionField(extension, field))) return extension;
+    const askPlugins = { link: askLinks, orderedList: askPastedLists }[extension.name];
     const wrapped = extension.extend({
       addExtensions() { return own("addExtensions", this).map(wrap); },
       addInputRules() { return own("addInputRules", this).map((rule) => ask(host, rule)); },
-      ...(links && { addProseMirrorPlugins() { return askLinks(host, this.type, own("addProseMirrorPlugins", this)); } }),
+      ...(askPlugins && { addProseMirrorPlugins() { return askPlugins(host, own("addProseMirrorPlugins", this), this.type); } }),
     });
     // As Tiptap's configure(): the same extension, not a child that runs its fields twice, and no
     // way back to this canvas from an extension every canvas shares.
@@ -63,7 +63,7 @@ function ask(host, rule) {
 
 // Tiptap's `autolink` makes a link of a typed address and lets a link take in the letter typed after
 // it. It settles both when the editor is made; here the host's answer counts each time.
-function askLinks(host, type, plugins) {
+function askLinks(host, plugins, type) {
   const { inclusive } = type.spec;
   Object.defineProperty(type.spec, "inclusive", { get: () => inclusive && !typingRulesOff(host) });
   for (const { spec } of plugins) {
@@ -71,6 +71,20 @@ function askLinks(host, type, plugins) {
     if (!appendTransaction) continue;
     spec.appendTransaction = function (...change) {
       return typingRulesOff(host) ? null : appendTransaction.apply(this, change);
+    };
+  }
+  return plugins;
+}
+
+// Tiptap makes a numbered list of pasted plain text whose lines start `1.` or `A.`. Where the field holds
+// none the list was refused and the text (`A. Hansen wrote`) went with it, so there it is left as text.
+function askPastedLists(host, plugins) {
+  for (const { props } of plugins) {
+    const { handlePaste } = props;
+    if (!handlePaste) continue;
+    props.handlePaste = (...paste) => {
+      const vocab = parseVocabulary(host.getAttribute("data-vocabulary"));
+      return (!vocab || vocab.lists.includes("number")) && handlePaste(...paste);
     };
   }
   return plugins;

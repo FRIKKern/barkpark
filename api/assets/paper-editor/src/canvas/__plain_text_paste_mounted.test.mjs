@@ -38,6 +38,7 @@ const CASES = {
   "table row": { text: "| a | b |\n| --- | --- |\n| 1 | 2 |", made: "bpTable" },
   "three backticks": { text: "```\nlet a = 1\n```", made: "bpCode" },
   "a first item": { text: "1. first", made: "orderedList" },
+  "a name": { text: "A. Hansen wrote", made: "orderedList" },
   italic: { text: "*word*", mark: "italic", held: true },
   "underscores in a word": { text: "a_b_c", held: true },
   quote: { text: "> said", made: "blockquote" },
@@ -100,7 +101,7 @@ test("with the typing rules off: blank lines, spaces, backslashes and addresses"
   const canvas = await pasted({ "typing-rules": "off" }, "  two  spaces\r\n\r\n \n\\*star\\*\ttab\nhttps://example.com/a and me@example.com\n");
   assert.deepEqual(lines(canvas), ["  two  spaces", "\\*star\\*\ttab", "https://example.com/a and me@example.com"]);
   canvas.remove();
-  const address = await pasted({ "typing-rules": "off" }, "https://example.com", { blocks: [paragraph("p-1", "A lamp here")], at: [[3, 7]] });
+  const address = await pasted({ "typing-rules": "off" }, "https://example.com", { blocks: [paragraph("p-1", "A lamp here")], at: [3, 7] });
   assert.deepEqual(marks(address), [["A https://example.com here"]], "over selected words it replaces them");
 });
 
