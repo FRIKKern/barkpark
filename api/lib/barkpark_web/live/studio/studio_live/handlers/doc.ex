@@ -14,10 +14,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.LeaveGuard
   alias BarkparkWeb.Studio.SheetGrid.GridData
-  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.RefusedSave
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   # A sheet's cells live in its session, not in `editor_form`, and the session
   # persists on a debounce. Flush it first so the published row carries the
@@ -528,21 +528,56 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
       else: duplicated_message(new_doc, pub_id)
   end
 
-  # Words the store has not taken are not in the copy. The old Studio asks
-  # before it leaves them (`LeaveAsk`); the desk goes to the copy at once, so
-  # it names them there.
+  @doc """
+  The open document read from the store now, for a copy of it, as the page
+  reads it when it opens: in the socket's scope, the draft if there is one,
+  else the published version, redacted for a viewer (`ViewerClamp`). nil when
+  the store no longer has the document the page holds.
+  """
+  def stored(%{assigns: %{editor_doc: %{doc_id: id} = held, editor_type: type}} = socket) do
+    scope = ScopeHelpers.scope_opts(socket)
+    {doc, _, _} = Content.fetch_doc_with_draft(type, id, socket.assigns.dataset, scope)
+
+    if doc && place(doc) == place(held),
+      do: ViewerClamp.doc(doc, socket.assigns[:editor_schema], socket)
+  end
+
+  def stored(_socket), do: nil
+
+  defp place(doc), do: {Map.get(doc, :workspace_id), Map.get(doc, :project_id)}
+
+  # What the editor typed or cleared that the store has not taken is not in the
+  # copy, and the page may leave it: both are said.
   defp name_left_out(socket) do
-    case desk?(socket) && LeaveGuard.message(socket.assigns) do
-      words when is_binary(words) -> put_flash(socket, :error, words)
-      _ -> socket
+    case LeaveGuard.not_stored(socket.assigns) do
+      nil ->
+        socket
+
+      fields ->
+        put_flash(
+          socket,
+          :error,
+          gettext(
+            "Not saved, so not in the copy: %{fields}. The original stays as it was last saved.",
+            fields: fields
+          )
+        )
     end
   end
 
-  def duplicate_doc(socket) do
-    doc = Lifecycle.copied_doc(socket.assigns)
-    type = socket.assigns[:editor_type]
+  # The type's rules refused the copy: each field by its title, with its words.
+  defp refused_fields(errors, assigns) do
+    errors
+    |> BarkparkWeb.StudioLocale.localize_findings()
+    |> Enum.reduce(%{}, fn {name, said}, acc ->
+      Map.update(acc, LeaveGuard.title(assigns, name), List.wrap(said), &(&1 ++ List.wrap(said)))
+    end)
+    |> Shared.format_field_errors()
+  end
 
-    if doc && type do
+  def duplicate_doc(%{assigns: %{editor_doc: %{}, editor_type: type}} = socket)
+      when is_binary(type) do
+    if doc = stored(socket) do
       opts = Shared.hook_opts(socket) ++ copy_opts(socket)
 
       dataset = socket.assigns.dataset
@@ -577,12 +612,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
              )
            )}
 
+        {:error, {:schema_validation_failed, errors, _findings}} ->
+          why = refused_fields(errors, socket.assigns)
+          {:noreply, put_flash(socket, :error, gettext("Failed to duplicate") <> ": " <> why)}
+
         {:error, _} ->
           {:noreply, put_flash(socket, :error, gettext("Failed to duplicate"))}
       end
     else
-      {:noreply,
-       put_flash(socket, :error, gettext("Nothing to duplicate — open a document first"))}
+      {:noreply, put_flash(socket, :error, gettext("The document is no longer there"))}
     end
+  end
+
+  def duplicate_doc(socket) do
+    {:noreply, put_flash(socket, :error, gettext("Nothing to duplicate — open a document first"))}
   end
 end

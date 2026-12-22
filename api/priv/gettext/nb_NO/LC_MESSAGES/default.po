@@ -17119,3 +17119,8 @@ msgstr "Ingen utkast å publisere."
 
 msgid "Approve and publish"
 msgstr "Godkjenn og publiser"
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:567
+#, elixir-autogen, elixir-format
+msgid "Not saved, so not in the copy: %{fields}. The original stays as it was last saved."
+msgstr "Ikke lagret, så ikke med i kopien: %{fields}. Originalen er som den sist ble lagret."

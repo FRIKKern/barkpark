@@ -654,21 +654,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   end
 
   @doc """
-  The open document as the page shows it stored, for a copy of it: this
-  tab's own row with the title and content of `seen_doc/1`. The row keeps its
-  type, owner and workspace, which a frame does not carry: a viewer's
-  redaction and a sealed field's copy read them. Words not saved are not in it.
-  """
-  def copied_doc(assigns) do
-    own = assigns[:editor_doc]
-
-    case seen_doc(assigns) do
-      ^own -> own
-      seen -> Map.merge(own, Map.take(seen, [:title, :content]))
-    end
-  end
-
-  @doc """
   Whether a document frame (`doc_updated`, a desk discard) is from another
   project than the document the editor holds: the doc topic is keyed by id,
   type, workspace and dataset name, which a same-id document in a sibling

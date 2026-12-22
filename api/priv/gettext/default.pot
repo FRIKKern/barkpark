@@ -17084,3 +17084,8 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Remove made no changes. Check the current code and try again."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:567
+#, elixir-autogen, elixir-format
+msgid "Not saved, so not in the copy: %{fields}. The original stays as it was last saved."
+msgstr ""

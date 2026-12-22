@@ -1,11 +1,12 @@
 defmodule BarkparkWeb.Studio.CopyIsThePage.HaltOnFail do
   @moduledoc false
-  # Refuses any write whose note holds "FAIL": the note typed is not saved.
+  # Refuses a write whose note holds "FAIL" or is empty: what the editor typed,
+  # or cleared, is not saved.
   def lifecycle_hooks, do: %{before_save: [&__MODULE__.halt/1]}
 
   def halt(%{doc: doc}) do
     note = get_in(doc, ["content", "note"])
-    if is_binary(note) and String.contains?(note, "FAIL"), do: {:halt, "test"}, else: :ok
+    if note in [nil, ""] or String.contains?(note, "FAIL"), do: {:halt, "test"}, else: :ok
   end
 
   def halt(_), do: :ok
@@ -13,13 +14,13 @@ end
 
 defmodule BarkparkWeb.Studio.CopyIsThePageTest do
   @moduledoc """
-  Duplicate, Copy document and Copy field give the document the page shows
-  (task-3c0fcdca06d25299): another editor's save is in it, and a field that is
-  empty on the page is empty in the copy.
+  Duplicate, Copy document and Copy field read the document from the store at
+  the press (task-3c0fcdca06d25299): another editor's save is in the copy, a
+  draft that was discarded is not, and a field that is empty is empty there.
 
   Words typed just before the press are saved first: the page's script posts a
-  waiting input before the click (`bp-array-focus.js`). Words the store refused
-  are not in the copy, and the page says so.
+  waiting input before the click (`bp-array-focus.js`). What the store refused
+  is not in the copy, and the page says so.
 
   Duplicate is in the desk and the classic view; the two Copy items are the
   desk's.
@@ -28,12 +29,14 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
 
   import Phoenix.LiveViewTest
 
-  alias Barkpark.{Auth, Content}
+  alias Barkpark.{Auth, Content, Repo}
+  alias Barkpark.Content.Validation
   alias BarkparkWeb.EditorPost
   alias BarkparkWeb.Studio.CopyIsThePage.HaltOnFail
 
   @dataset "production"
-  @not_saved "Not saved: Note. What you typed there will be lost."
+  @left_out "Not saved, so not in the copy: Note. The original stays as it was last saved."
+  @gone "The document is no longer there"
 
   @fields [
     %{"name" => "title", "title" => "Title", "type" => "string"},
@@ -128,9 +131,18 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
     |> render_change(%{"doc" => %{name => value}, "_target" => ["doc", name]})
   end
 
+  # The draft, else the published document.
   defp stored(c) do
-    {:ok, doc} = Content.get_document("drafts." <> c.id, c.type, @dataset)
+    {doc, _draft?, _published?} = Content.fetch_doc_with_draft(c.type, c.id, @dataset)
     doc
+  end
+
+  defp all(c), do: Content.list_documents(c.type, @dataset, perspective: :raw)
+
+  # A change the page has not heard of.
+  defp store_silently(c, more) do
+    doc = stored(c)
+    doc |> Ecto.Changeset.change(content: Map.merge(doc.content, more)) |> Repo.update!()
   end
 
   # The other editor: a row more, then two texts.
@@ -152,16 +164,14 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
   # The one copy the press made. The original is the same document as before.
   defp duplicate(c, page) do
     before = stored(c)
+    known = Enum.map(all(c), & &1.doc_id)
     EditorPost.press(page, "duplicate-doc")
     assert_patch(page, 2_000)
 
     now = stored(c)
     assert {now.rev, now.title, now.content} == {before.rev, before.title, before.content}
 
-    assert [copy] =
-             c.type
-             |> Content.list_documents(@dataset, perspective: :raw)
-             |> Enum.reject(&(&1.doc_id == before.doc_id))
+    assert [copy] = Enum.reject(all(c), &(&1.doc_id in known))
 
     assert Content.draft?(copy.doc_id)
     copy
@@ -207,6 +217,39 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
         assert fields(copy.content) == fields(stored(c).content)
       end
 
+      test "a save the page has not drawn yet is in the copy", c do
+        seed!(c, full())
+        a = open(c, @view)
+        store_silently(c, %{"note" => "New words"})
+
+        copy = duplicate(c, a)
+        assert copy.content["note"] == "New words"
+        assert fields(copy.content) == fields(stored(c).content)
+      end
+
+      test "a draft another editor made and discarded is not copied", c do
+        seed!(c, full())
+        {:ok, _} = Content.publish_document(c.id, c.type, @dataset)
+        a = open(c, @view)
+        type(open(c, @view), "note", "Draft words")
+        assert render(a) =~ "Draft words"
+        assert Content.draft?(stored(c).doc_id)
+        {:ok, _} = Content.discard_draft(c.id, c.type, @dataset)
+        render(a)
+
+        assert duplicate(c, a).content["note"] == "Old words"
+      end
+
+      test "a document that is gone is not copied, and the page says so", c do
+        seed!(c, full())
+        a = open(c, @view)
+        c |> stored() |> Repo.delete!()
+
+        EditorPost.press(a, "duplicate-doc")
+        assert render(a) =~ @gone
+        assert all(c) == []
+      end
+
       test "a slug and a date with a value are copied, not made anew", c do
         seed!(c, full())
         copy = duplicate(c, open(c, @view))
@@ -240,7 +283,39 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
         copy = duplicate(c, a)
         assert copy.content["note"] == "Old words"
         assert copy.content["summary"] == "New summary"
-        assert render(a) =~ @not_saved
+        assert render(a) =~ @left_out
+      end
+
+      test "a clear the store refused is not in the copy, and the page names the field", c do
+        refuse_fail()
+        seed!(c, full())
+        a = open(c, @view)
+        type(a, "note", "")
+        assert stored(c).content["note"] == "Old words"
+
+        assert duplicate(c, a).content["note"] == "Old words"
+        assert render(a) =~ @left_out
+      end
+
+      test "a copy the type's rules refuse names the field", c do
+        c = %{c | type: c.type <> "r", id: c.id <> "r"}
+        note = %{"name" => "note", "title" => "Note", "type" => "string"}
+
+        schema!(c.type, %{
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            Map.put(note, "validation", %{"required" => true})
+          ],
+          "initial_values" => %{"note" => "Write here"}
+        })
+
+        seed!(c, %{})
+        a = open(c, @view)
+        enforce_rules()
+
+        EditorPost.press(a, "duplicate-doc")
+        assert render(a) =~ "Failed to duplicate: Note: "
+        assert [_the_original] = all(c)
       end
     end
   end
@@ -257,6 +332,20 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
       for {name, value} <- fields(now), do: assert(copied[name] == value)
 
       for name <- ["note", "rows"], do: assert(copy_field(a, name) == now[name])
+    end
+
+    test "a save the page has not drawn yet is copied, and a document that is gone is not", c do
+      seed!(c, full())
+      a = open(c, :desk)
+      store_silently(c, %{"note" => "New words"})
+      assert copy_field(a, "note") == "New words"
+      assert copy_document(a)["note"] == "New words"
+
+      c |> stored() |> Repo.delete!()
+      EditorPost.press(a, "desk-field-copy", %{"field" => "note"})
+      assert_push_event(a, "desk:field-copied", %{field: "note", empty: @gone})
+      EditorPost.press(a, "desk-doc-copy")
+      assert_push_event(a, "desk:doc-copied", %{empty: @gone})
     end
 
     test "words the store refused stay on the page as not saved, and the stored ones are copied",
@@ -323,6 +412,17 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
     EditorPost.press(page, "desk-field-copy", %{"field" => name})
     assert_push_event(page, "desk:field-copied", %{field: ^name, json: json})
     Jason.decode!(json)["value"]
+  end
+
+  defp enforce_rules do
+    prior = Application.get_env(:barkpark, Validation)
+    Application.put_env(:barkpark, Validation, enforce_datasets: [@dataset])
+
+    on_exit(fn ->
+      if prior,
+        do: Application.put_env(:barkpark, Validation, prior),
+        else: Application.delete_env(:barkpark, Validation)
+    end)
   end
 
   defp refuse_fail do
