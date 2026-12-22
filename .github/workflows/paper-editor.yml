@@ -81,6 +81,7 @@ on:
       - "web/public/assets/bp-paper-editor.css"
       - ".github/workflows/paper-editor.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "api/assets/paper-editor/**"
       - "api/assets/paper-editor-host-tests/**"
@@ -143,6 +144,7 @@ concurrency:
 jobs:
   smoke-and-bundle:
     name: Round-trip smoke + bundle freshness
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -467,6 +469,7 @@ jobs:
   # merge. That is the same advisory shape as the doc-budget job.
   narrow-render:
     name: Narrow-viewport rendered sweep
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     permissions:
       contents: read

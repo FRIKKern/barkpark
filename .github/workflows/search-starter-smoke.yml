@@ -42,6 +42,7 @@ on:
       - "tooling/chrome/**"
       - ".github/workflows/search-starter-smoke.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "templates/search-starter/**"
       - "tooling/search-smoke/**"
@@ -67,7 +68,7 @@ jobs:
     name: Journey smoke — self-test (fixtures, no network)
     # Skip on the schedule: there is no diff to certify at 06:20, and the live
     # job below is the only thing that run exists for.
-    if: github.event_name != 'schedule'
+    if: github.event.pull_request.draft != true && github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -98,7 +99,7 @@ jobs:
     # smoke certifies the JOURNEY, not the pure helpers the journey depends on.
     # `curatePopularQueries` decides what the Popular chip row promises, and the
     # only way to prove "an all-noise pool renders NO row" is to feed it one.
-    if: github.event_name != 'schedule'
+    if: github.event.pull_request.draft != true && github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -160,7 +161,7 @@ jobs:
     # ADVISORY. `.github/required-checks.json`'s required set excludes this name and no required
     # aggregator lists this job in `needs:`, so a red here reds
     # the PR page and blocks no merge.
-    if: github.event_name != 'schedule'
+    if: github.event.pull_request.draft != true && github.event_name != 'schedule'
     # Playwright 1.59.1 has no Chromium build for Ubuntu 26.04.
     runs-on: ubuntu-24.04
     steps:

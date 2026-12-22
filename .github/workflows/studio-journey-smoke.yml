@@ -150,6 +150,7 @@ on:
       - "scripts/studio-journey-smoke.sh"
       - ".github/workflows/studio-journey-smoke.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "tooling/studio-journey/**"
       - "tooling/chrome/**"
@@ -177,6 +178,7 @@ concurrency:
 jobs:
   harness-self-test:
     name: Studio journey — self-test (fixtures, no network)
+    if: github.event.pull_request.draft != true
     # RUNS ON EVERY EVENT, THE CRON INCLUDED. It used to carry
     # `if: github.event_name != 'schedule'`, reasoning that there is no diff to
     # certify at 06:40. That reasoning was sound only while the live job below

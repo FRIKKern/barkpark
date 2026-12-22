@@ -2,6 +2,7 @@ name: studio-browser
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/studio-browser.yml"
       - ".tool-versions"
@@ -46,6 +47,7 @@ concurrency:
 jobs:
   browser:
     name: Studio browser regressions
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:

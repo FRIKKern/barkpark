@@ -57,6 +57,7 @@ name: ci
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
     # PATHS-FILTERED ON THE push ARM ONLY (the same distinction
@@ -159,6 +160,13 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
       # THE DISPATCHER'S CHECKOUT — the PR HEAD, not the merge ref. With no
       # `ref:`, checkout lands on `refs/pull/N/merge` — a commit that already
       # contains main's advance — while `pull_request.base.sha` LAGS the base

@@ -66,6 +66,7 @@ on:
       - "pnpm-workspace.yaml"
       - ".github/workflows/mobile.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "apps/mobile/**"
       - "internal/pdrender/testdata/**"
@@ -100,6 +101,7 @@ concurrency:
 jobs:
   test:
     name: Typecheck + lint + jest
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

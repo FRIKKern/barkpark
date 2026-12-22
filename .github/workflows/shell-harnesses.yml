@@ -133,6 +133,7 @@ on:
   # everything, exactly like a push.
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "scripts/doctor.sh"
       - "scripts/doctor.test.sh"
@@ -1773,6 +1774,7 @@ jobs:
     # a row here (a harness that would never fire) reds, and so does a row here
     # that names a path the workflow does not even trigger on.
     name: Dispatch (shell-harness paths)
+    if: github.event.pull_request.draft != true
     runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:

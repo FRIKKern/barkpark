@@ -72,6 +72,7 @@ name: console-harness
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
     # PATHS-FILTERED ON THE push ARM ONLY (2026-09-10, task-7ef9d81ed33d2b9c).
@@ -196,6 +197,7 @@ jobs:
     # skip the entire console harness and publish a green required context.
     # Never a silent false: fail, or run everything.
     name: Dispatch (console paths)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     # ── THE VERDICT CHANNEL, EXTENDED TO THE DISPATCHER (D776, wave 64) ─────
     # Same contract as every other channel in this file — read only to choose
@@ -455,6 +457,7 @@ jobs:
     # reads, so gating it on that same set would let it go dark exactly when it
     # is needed (charter D26). It costs a few seconds of bash.
     name: Console path-escape ratchet
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     # ── THE VERDICT CHANNEL, EXTENDED TO THE LAST EXIT-2-CAPABLE JOB (D776) ──
     # Same contract as console-unit's and cssom-parity's channels below: read
@@ -3514,6 +3517,13 @@ jobs:
     needs: [changes, console-unit, cssom-parity, tier-floor-render, overflow-guard, modal-oracle, adjacency-guard, path-escape]
     runs-on: ubuntu-latest
     steps:
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
       - name: Decide (fail-closed over every upstream result)
         env:
           R_CHANGES: ${{ needs.changes.result }}

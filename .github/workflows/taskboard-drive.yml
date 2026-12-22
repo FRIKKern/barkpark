@@ -37,6 +37,7 @@ name: taskboard-drive
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "internal/taskboard/**"
       - "scripts/taskboard-drive/**"
@@ -69,6 +70,7 @@ concurrency:
 jobs:
   hermetic-drive:
     name: taskboard hermetic drive (ADVISORY)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     # ADVISORY until promoted — see the header block. A red here is a signal to
     # read, never a merge blocker.

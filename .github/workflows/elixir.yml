@@ -66,6 +66,7 @@ name: elixir
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -505,6 +506,7 @@ jobs:
     # it is needed (charter D26: scripts/pr-task-gate.test.sh was 30 green
     # fixtures executed by nothing). It costs a few seconds of bash.
     name: Elixir path-escape ratchet
+    if: github.event.pull_request.draft != true
     outputs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last step. Read by `elixir-gate` as V_ESCAPE.
@@ -1781,7 +1783,7 @@ jobs:
     # `!cancelled()`, so a RED ratchet never skips the shards: they still run
     # and `elixir-gate` reds on the ratchet by name. A cost to know: "Re-run
     # failed jobs" after a red ratchet re-runs the shards as well.
-    if: ${{ !cancelled() && needs.changes.outputs.test == 'true' }}
+    if: ${{ github.event.pull_request.draft != true && !cancelled() && needs.changes.outputs.test == 'true' }}
     outputs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last steps. Read by `elixir-gate` as V_TEST. This
@@ -2904,7 +2906,7 @@ jobs:
     # compile output was literally 'false' — degrades from load-bearing to
     # belt-and-braces. It stays: the aggregator must not depend on the shape of
     # the `needs` graph to stay fail-closed.
-    if: needs.changes.outputs.compile == 'true'
+    if: github.event.pull_request.draft != true && needs.changes.outputs.compile == 'true'
     outputs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last step. Read by `elixir-gate` as V_PROD.
@@ -3172,7 +3174,7 @@ jobs:
     # Pure api/** compute (bench/validation_perf.exs against the rule
     # evaluator), so it rides the COMPILE set. NOTE for the aggregator: this job
     # does NOT carry continue-on-error, so it is a genuine blocking gate.
-    if: needs.changes.outputs.compile == 'true'
+    if: github.event.pull_request.draft != true && needs.changes.outputs.compile == 'true'
     # ubuntu-latest-4-core is a PAID larger-runner label — on this personal
     # account it never gets a runner, so every run containing this job sat
     # queued forever (no completed elixir run since 2026-04-26, masked by
@@ -3399,6 +3401,13 @@ jobs:
     needs: [changes, mix-test, mix-prod-compile, validation-perf, path-escape, path-escape-beside, format]
     runs-on: ubuntu-latest
     steps:
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
       # ── THE TEST PARTITIONS' RECORDS (task-8345bf4c2ca2b989) ─────────────
       # `needs.mix-test.result` folds the matrix: any failed or cancelled cell
       # makes it non-success. It cannot say that EVERY partition existed, and a
