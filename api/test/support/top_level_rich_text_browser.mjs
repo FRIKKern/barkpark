@@ -30,7 +30,7 @@ try {
   page.on('console', (message) => heard.push(`${message.type()}: ${message.text()}`));
   page.on('pageerror', (error) => heard.push(`page error: ${error.message}`));
   page.on('requestfailed', (request) =>
-    heard.push(`no answer: ${request.url()} ${request.failure()?.errorText}`));
+    heard.push(`no answer: ${request.url().split('?')[0]} ${request.failure()?.errorText}`));
   for (const { path, name, steps } of edits) {
     heard = [];
     const answer = await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
