@@ -111,6 +111,38 @@ test("paste: in a list, a table lands after the list", async () => {
   assert.equal(bare(textOf(leaves(live(canvas)))), "CoatNorthSouth");
 });
 
+test("paste: a Google Docs table", async () => {
+  const cell = (text, style = "") => `<td style="border:solid #000 1pt;vertical-align:top"><p dir="ltr" style="line-height:1.2"><span style="font-size:11pt;font-family:Arial;${style}">${text}</span></p></td>`;
+  const canvas = await only();
+  select(canvas, 1);
+  paste(canvas, `<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><div dir="ltr" align="left"><table style="border:none"><colgroup><col width="300" /><col width="300" /></colgroup><tbody>` +
+    `<tr style="height:0pt">${cell("Wing", "font-weight:700")}${cell("Rooms")}</tr><tr style="height:0pt">${cell("North", "font-style:italic")}${cell("12")}</tr></tbody></table></div></b>`, "Wing\tRooms\nNorth\t12");
+  assert.deepEqual(live(canvas).map((block) => block.content), [
+    [{ type: "text", value: "Wing" }], [{ type: "text", value: "Rooms" }],
+    [{ type: "em", children: [{ type: "text", value: "North" }] }], [{ type: "text", value: "12" }],
+  ]);
+});
+
+for (const [name, html, text, want] of [
+  ["two levels", "<ul><li>Coat <b>warm</b><ul><li><b>Wool</b> <em>soft</em></li></ul></li><li>Boots</li></ul>", "Coat warm\nWool soft\nBoots", "Coat warm Wool soft Boots"],
+  ["three levels", "<ol><li><b>Coat</b><ul><li>Wool<ul><li>Red <b>dye</b></li></ul></li></ul></li><li>Boots</li></ol>", "Coat\nWool\nRed dye\nBoots", "Coat Wool Red dye Boots"],
+  ["a checklist", "", "- [ ] **Coat** warm\n- [x] Boots", "Coat warm Boots"],
+]) {
+  test(`paste: a list with bold in it where lists are allowed and bold is not: ${name}`, async () => {
+    const canvas = await mount({ "data-vocabulary": JSON.stringify({ styles: ["normal"], lists: ["bullet", "number"], marks: ["em"], annotations: [], of: [] }) });
+    select(canvas, 1);
+    paste(canvas, html, text);
+    const [block, ...rest] = live(canvas);
+    const all = leaves([block]);
+    assert.deepEqual([block.type, rest.length], ["list", 0], "still one list");
+    assert.equal(bare(textOf(all)), bare(want));
+    assert.ok(!all.some((leaf) => leaf.bold), "without the bold");
+    if (html.includes("<em>")) assert.ok(look(all, "soft").every((leaf) => leaf.italic), "the italic stays");
+    assert.equal(canvas.undo(), true);
+    assert.equal(bare(textOf(leaves(live(canvas)))), "", "one undo takes it back");
+  });
+}
+
 test("paste: without a vocabulary a table is still a table, and an odd one is still refused", async () => {
   const canvas = await mount();
   select(canvas, 1);
@@ -185,6 +217,64 @@ test("a checklist is refused by every way in: pasted, by command, turned into", 
   canvas._editor.commands.toggleTaskList();
   assert.deepEqual(plainLines(canvas), ["Coat"]);
 });
+
+// ── 3. a mark shortcut with nothing selected ─────────────────────────────────
+// Each marks what is typed next. A mark the field refuses would take those letters with it.
+const MARK_CHORDS = [
+  ["Mod+B", "bold", "b", 66], ["Mod+U", "underline", "u", 85], ["Mod+E", "code", "e", 69],
+  ["Mod+Shift+S", "strike", "S", 83, true], ["Mod+Shift+H", "highlight", "H", 72, true],
+  ["Mod+,", "subscript", ",", 188], ["Mod+.", "superscript", ".", 190],
+];
+const marked = (canvas) => canvas._editor.getJSON().content.flatMap((node) => (node.content ?? []).map((leaf) => [leaf.text, ...(leaf.marks ?? []).map((mark) => mark.type)]));
+const BOLD = [paragraph("p-1", "A ", { type: "strong", children: [{ type: "text", value: "lamp" }] })];
+for (const [name, mark, key, keyCode, shiftKey = false] of MARK_CHORDS) {
+  const chord = (canvas) => press(canvas, key, { keyCode, shiftKey, ...MOD });
+  test(`${name} and then a word: the word stays, without the mark`, async () => {
+    const canvas = await only([paragraph("p-1", "A lamp ")]);
+    select(canvas, 8);
+    chord(canvas);
+    type(canvas, "word");
+    assert.deepEqual(marked(canvas), [["A lamp word"]]);
+    canvas.remove();
+
+    const legacy = await only(BOLD);
+    select(legacy, 5);
+    chord(legacy);
+    type(legacy, "xx");
+    assert.deepEqual(marked(legacy), mark === "bold" ? [["A "], ["la", "bold"], ["xx"], ["mp", "bold"]] : [["A "], ["laxxmp", "bold"]], "inside bold text the document came with");
+    select(legacy, 2);
+    chord(legacy);
+    type(legacy, "yy");
+    assert.equal(marked(legacy)[0][0], "Ayy ", "and beside it");
+    legacy.remove();
+
+    const paper = await mount({}, [paragraph("p-1", "A lamp ")]);
+    select(paper, 8);
+    assert.equal(chord(paper).prevented, true);
+    type(paper, "word");
+    assert.deepEqual(marked(paper), [["A lamp "], ["word", mark]], "without a vocabulary it marks the word");
+  });
+}
+test("Mod+I and then a word is italic, in bold text the document came with too", async () => {
+  const canvas = await only(BOLD);
+  select(canvas, 2);
+  press(canvas, "i", { keyCode: 73, ...MOD });
+  type(canvas, "x");
+  assert.deepEqual(marked(canvas).slice(0, 2), [["A"], ["x", "italic"]]);
+  select(canvas, 6);
+  press(canvas, "i", { keyCode: 73, ...MOD });
+  type(canvas, "y");
+  assert.deepEqual(marked(canvas).find(([text]) => text === "y").slice(1).sort(), ["bold", "italic"]);
+});
+test("a word typed where the last bold text was deleted stays", async () => {
+  const canvas = await only(BOLD);
+  const { view, schema } = canvas._editor;
+  // As ProseMirror reads a deletion off the page: the deleted text's marks wait for the next letter.
+  view.dispatch(view.state.tr.delete(3, 7).ensureMarks([schema.marks.bold.create()]));
+  type(canvas, "bulb");
+  assert.deepEqual(marked(canvas), [["A bulb"]]);
+});
+
 test("typed *italic* is still italic: the vocabulary holds it", async () => {
   const canvas = await only();
   select(canvas, 1);
