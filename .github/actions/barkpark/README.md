@@ -1,0 +1,23 @@
+<!-- doc-tier: human | canonical-for: barkpark-in-ci | budget: 700tok -->
+# Barkpark in CI
+
+One step gives a GitHub job a real Barkpark to test against. **For tests only.** It listens on the runner itself, its database is thrown away with the job, and nothing in it is set up for real use. To run Barkpark, see [SELF-HOST.md](../../../docs/setup/SELF-HOST.md).
+
+```yaml
+runs-on: ubuntu-latest
+steps:
+  - id: barkpark
+    uses: FRIKKern/barkpark/.github/actions/barkpark@<full commit SHA>
+    with:
+      commit: <the Barkpark commit to test against>
+  - run: npm test
+    env:
+      BARKPARK_API: ${{ steps.barkpark.outputs.api-url }}
+      EDITOR_KEY: ${{ steps.barkpark.outputs.editor-key }}
+      PUBLISHER_KEY: ${{ steps.barkpark.outputs.publisher-key }}
+```
+
+- **Pages**, all published, no drafts: `home` and `about` (type `page`), and `live-home` (type `livePage`, `liveEdit`: a save is public at once). Dataset `production`.
+- **Keys**, made for this job and masked in the log: `editor-key` saves drafts and gets 403 on publish, `publisher-key` may publish. Pass them inside the job only.
+- **Commit**: leave `commit` out for the newest commit with a ready-made build. Main keeps the newest 15. For any other commit the step says so and builds it, which takes a few minutes once; after that your repository's cache has it.
+- Other outputs: `url`, `workspace`, `project`, `dataset`, `commit`, `seconds`. The server log is `$RUNNER_TEMP/barkpark-run/barkpark.log`.
