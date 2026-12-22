@@ -80,6 +80,7 @@ async function reveal(page, control) {
     });
     await page.waitForTimeout(100);
   }
+  if (!(await control.isVisible())) throw new Error('it cannot be brought to view');
 }
 
 // The formatted text drawn beside the hidden input `name`.
@@ -175,6 +176,8 @@ const act = {
     if (await menu.count()) {
       await menu.click();
       await at.locator('.dk-menu-item').filter({ hasText: /replace|change/i }).first().click();
+    } else if (await at.locator('.bp-ref-search-input').isVisible()) {
+      // Nothing chosen yet: the search is there at once.
     } else await at.locator('.ref-selected .btn:not(.btn-destructive), .bp-ref-selected-wrap .btn:not(.btn-destructive)').first().click();
     await at.locator('.bp-ref-search-input').fill(words);
     await at.locator('.bp-ref-dropdown-item, .bp-ref-suggest-item').filter({ hasText: words }).first().click();

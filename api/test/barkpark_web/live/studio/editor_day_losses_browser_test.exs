@@ -321,12 +321,20 @@ defmodule BarkparkWeb.Studio.EditorDayLossesBrowserTest do
       wrong =
         for {action, lang, find} <- [
               {"remove_row", "nob", "Ingress"},
+              {"remove_row", "nob", "Ingress"},
+              {"remove_row", "nob", "Ingress"},
               {"remove_row", "eng", "Intro"},
               {"move_down", "nob", "Ingress"}
             ],
             reduce: [] do
           wrong ->
-            id = create(c, "#{view}-both-#{action}-#{lang}", language_content())
+            id =
+              create(
+                c,
+                "#{view}-both-#{action}-#{System.unique_integer([:positive])}",
+                language_content()
+              )
+
             open(c, 0, view, id)
             open(c, 1, view, id)
             was = Map.put(stored(c, id), "probe", "probeXX")
@@ -338,6 +346,8 @@ defmodule BarkparkWeb.Studio.EditorDayLossesBrowserTest do
 
             Process.sleep(1_500)
             more = say(c, %{do: "type", name: "doc[probe]", text: "XX"})
+            Process.sleep(1_500)
+            seen = say(c, %{do: "see", name: "doc[probe]"})
             last = ["rows", Access.at(2), "intro", lang]
             want = update_in(was, last, &String.replace(&1, find, find <> "XX"))
 
@@ -347,7 +357,7 @@ defmodule BarkparkWeb.Studio.EditorDayLossesBrowserTest do
               end)
 
             label = "one types in #{name}, the other: #{action} on the first"
-            wrong ++ compare(c, id, "language", view, label, want, [typed, gone, more])
+            wrong ++ compare(c, id, "language", view, label, want, [typed, gone, more, seen])
         end
 
       done(c, wrong)
@@ -421,7 +431,8 @@ defmodule BarkparkWeb.Studio.EditorDayLossesBrowserTest do
     ]
   end
 
-  for view <- [:desk, :classic], seconds <- [5, 60] do
+  # 0 seconds: the connection is never cut, so the acts themselves are shown to work.
+  for view <- [:desk, :classic], seconds <- [0, 5, 60] do
     test "connection: written while it is gone for #{seconds} seconds, #{view}", c do
       {view, seconds} = {unquote(view), unquote(seconds)}
       schema(c, offline_fields())
@@ -443,8 +454,12 @@ defmodule BarkparkWeb.Studio.EditorDayLossesBrowserTest do
 
       quiet()
       was = Enum.map(docs, &stored(c, &1))
-      assert say(c, %{do: "cut"}) =~ "done"
-      for {_, i} <- cases, do: assert(say(c, %{do: "lost", page: i}) =~ "done")
+
+      if seconds > 0 do
+        assert say(c, %{do: "cut"}) =~ "done"
+        for {_, i} <- cases, do: assert(say(c, %{do: "lost", page: i}) =~ "done")
+      end
+
       acted =
         for {{_, act, _, _}, i} <- cases do
           said = say(c, Map.put(act, :page, i))
@@ -529,6 +544,23 @@ defmodule BarkparkWeb.Studio.EditorDayLossesBrowserTest do
         "rows" => [row.("a"), row.("b")]
       }
 
+      # What a first choice stores, as the shape to compare with.
+      empty = %{
+        "probe" => "probe",
+        "box" => %{"name" => "Box"},
+        "rows" => [%{"_key" => "a", "name" => "Row"}]
+      }
+
+      id = create(c, "#{view}-ref-first", empty)
+      open(c, 0, view, id)
+
+      for name <- ["doc[who]", "doc[box].who", "doc[rows][0].who"] do
+        said = say(c, %{do: "refer", name: name, words: "Nyberg"})
+        Process.sleep(1_500)
+        now = stored(c, id)
+        say_it("reference", view, "a first choice in #{name}", "#{inspect(now)} #{said}")
+      end
+
       wrong =
         for {name, place} <- [
               {"doc[who]", ["who"]},
@@ -575,9 +607,16 @@ defmodule BarkparkWeb.Studio.EditorDayLossesBrowserTest do
   end
 
   defp compare(c, id, group, view, label, want, said) do
-    wait(fn -> stored(c, id) == want end)
+    # Any save fills in an image's tiny preview and names its hotspot's type.
+    differs = fn ->
+      want
+      |> BarkparkWeb.EditorDay.diff(stored(c, id))
+      |> Enum.reject(&(&1 =~ ~r/(\.lqip|\.hotspot\._type): \(none\) ->/))
+    end
 
-    case BarkparkWeb.EditorDay.diff(want, stored(c, id)) do
+    wait(fn -> differs.() == [] end)
+
+    case differs.() do
       [] ->
         say_it(group, view, label, "safe")
         []
@@ -638,7 +677,7 @@ defmodule BarkparkWeb.Studio.EditorDayLossesBrowserTest do
 
   defp wait(done?, n \\ 40)
   defp wait(_done?, 0), do: false
-  defp wait(done?, n), do: done?.() or (Process.sleep(100) && wait(done?, n - 1))
+  defp wait(done?, n), do: (done?.() && true) || (Process.sleep(100) && wait(done?, n - 1))
 
   defp send_line(browser, line), do: assert(Port.command(browser, Jason.encode!(line) <> "\n"))
 
