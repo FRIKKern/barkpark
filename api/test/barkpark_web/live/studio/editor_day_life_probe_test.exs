@@ -118,7 +118,7 @@ defmodule BarkparkWeb.Studio.EditorDayLifeProbeTest do
         a = open(c, v)
         b = open(c, v)
         # B's page is stale: A's words landed and B posts the page it had
-        post_b = post(b, "doc[intro]")
+        post_b = posted(b, "doc[intro]")
         edit(a, "doc[rows][0].a", "one by A")
         edit(a, "doc[body]", "Body by A")
         b.page |> form("#editor-form") |> render_change(deep_merge(post_b, decoded("doc[intro]", "Intro by B")))

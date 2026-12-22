@@ -4,7 +4,7 @@ defmodule BarkparkWeb.EditorDay do
   document of their own, opened in the desk or the classic view, and posts
   that are the ones a browser sends.
 
-  A post is the drawn form with every value as a browser holds it (`post/2`):
+  A post is the drawn form with every value as a browser holds it (`posted/2`):
   a line box has no line breaks, a text area drops a first one, a select with
   no chosen option stands on its first one, a tick posts its value. The
   changed input is put on top. These are the browser's own rules, so a case
@@ -81,13 +81,13 @@ defmodule BarkparkWeb.EditorDay do
 
   @doc "One input changed, everything else as the page holds it; then the stored content."
   def edit(c, name, value, also \\ %{}) do
-    post = c |> post(name) |> deep_merge(also) |> deep_merge(decoded(name, value))
+    post = c |> posted(name) |> deep_merge(also) |> deep_merge(decoded(name, value))
     c.page |> form("#editor-form") |> render_change(post)
     stored(c)
   end
 
   @doc "The drawn form's values that a browser holds otherwise than the page states them."
-  def post(c, name) do
+  def posted(c, name) do
     c.page
     |> render()
     |> LazyHTML.from_document()
