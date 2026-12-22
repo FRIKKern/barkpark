@@ -344,7 +344,9 @@ defmodule Barkpark.Content.PortableTextDrawnReviewTest do
           more <- ["", ~s( contenteditable="false")] do
         html = ~s|<p><span data-pt-object="#{json}"#{more}>keep3</span></p>|
 
-        assert ["keep1", second] = html |> PortableText.from_html(stored) |> words(), html
+        read = html |> PortableText.from_html(stored) |> words()
+        assert match?(["keep1", _], read), "#{html} was read as #{inspect(read)}"
+        second = List.last(read)
         assert second =~ "keep2" and second =~ "keep3"
       end
 

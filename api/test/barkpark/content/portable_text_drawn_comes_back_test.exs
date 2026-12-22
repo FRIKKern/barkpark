@@ -654,9 +654,13 @@ defmodule Barkpark.Content.PortableTextDrawnComesBackTest do
             ~s|<p><span title=" data-pt-def='m1' ">new</span></p>|,
             ~s|<p><span title=" data-pt-mark='strong' ">new</span></p>|
           ] do
-        assert [%{"children" => [%{"text" => "new", "marks" => []}], "markDefs" => []}] =
-                 PortableText.from_html(html, c.stored),
-               html
+        read = PortableText.from_html(html, c.stored)
+
+        assert match?(
+                 [%{"children" => [%{"text" => "new", "marks" => []}], "markDefs" => []}],
+                 read
+               ),
+               "#{html} was read as #{inspect(read)}"
       end
 
       words = ~s|<span data-pt-object="{&quot;_key&quot;:&quot;o1&quot;}">x</span>|
@@ -687,9 +691,13 @@ defmodule Barkpark.Content.PortableTextDrawnComesBackTest do
             ~s|<p><a data-refused-href="javascript:alert(1)">new</a></p>|,
             ~s|<p><a title="href='https://ok.example/'" href="javascript:alert(1)">new</a></p>|
           ] do
-        assert [%{"children" => [%{"text" => "new", "marks" => []}], "markDefs" => []}] =
-                 PortableText.from_html(html, c.stored),
-               html
+        read = PortableText.from_html(html, c.stored)
+
+        assert match?(
+                 [%{"children" => [%{"text" => "new", "marks" => []}], "markDefs" => []}],
+                 read
+               ),
+               "#{html} was read as #{inspect(read)}"
       end
     end
 
