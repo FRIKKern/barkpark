@@ -1,7 +1,7 @@
 {
   "contract": "1.27.0",
   "editor": "0.1.0-alpha.2",
-  "build": "7afaeda9b54d",
+  "build": "2dd2e2a8648b",
   "declared": {
     "canvas": {
       "DOM attribute": [

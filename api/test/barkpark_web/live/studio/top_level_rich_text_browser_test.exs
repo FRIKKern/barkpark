@@ -330,6 +330,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
       for {{kind, want}, i} <- Enum.with_index(looks, 1) do
         page = said(browser, "look\n")
         saved = look(kind, type, id, want)
+        BarkparkWeb.QuietPages.wait()
         assert Port.command(browser, "go\n")
         {"#{what}, look #{i}", differences(want, saved), page}
       end
