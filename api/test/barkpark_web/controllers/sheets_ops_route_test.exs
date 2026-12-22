@@ -149,24 +149,13 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
 
     test "503 session_restarting when the session dies twice in the call window", %{conn: conn} do
       create_sheet("ops-dead", %{})
-      {:ok, _} = Session.apply_ops("ops-dead", @dataset, [set_cell("A1", 1)])
-      pid = Session.whereis("ops-dead", @dataset)
-
-      # Suspend registry cleanup so the dead pid stays registered across the
-      # call AND its single retry — the bounded double-death window.
-      partitions = registry_partitions()
-      Enum.each(partitions, &:sys.suspend/1)
 
       conn =
-        try do
-          GenServer.stop(pid, :normal, 5_000)
-
+        Barkpark.DyingSheetSession.while_dying(fn ->
           conn
           |> authed()
           |> post(ops_path("ops-dead"), %{"ops" => [set_cell("A1", 2)], "dataset" => @dataset})
-        after
-          Enum.each(partitions, &:sys.resume/1)
-        end
+        end)
 
       assert json_response(conn, 503)["error"]["code"] == "session_restarting"
       assert get_resp_header(conn, "retry-after") == ["2"]
@@ -479,14 +468,5 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
       [BarkparkWeb.SheetsOpsRouteTest.HaltingPersist, Barkpark.Plugins.Sheets],
       fun
     )
-  end
-
-  defp registry_partitions do
-    Barkpark.Plugins.Sheets.SessionRegistry
-    |> Supervisor.which_children()
-    |> Enum.flat_map(fn
-      {_, pid, :worker, _} when is_pid(pid) -> [pid]
-      _ -> []
-    end)
   end
 end

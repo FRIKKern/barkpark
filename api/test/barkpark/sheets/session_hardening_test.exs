@@ -178,35 +178,47 @@ defmodule Barkpark.Plugins.Sheets.SessionHardeningTest do
   describe "call_session retry bound" do
     test "a session dying twice in the call window yields {:error, :session_unavailable}, not a raw exit" do
       create_sheet("hd-dead", %{})
-      {:ok, _} = Session.apply_ops("hd-dead", @dataset, [set_cell("A1", 1)])
-      pid = Session.whereis("hd-dead", @dataset)
-      assert is_pid(pid)
 
-      # Suspend the registry partition so the dead session's entry cannot be
-      # cleaned up: BOTH the call and its single retry deterministically meet
-      # the stale pid (:noproc) — the exact double-death window. Before the
-      # bound, the second :noproc propagated as a raw exit to the caller.
-      partitions = registry_partitions()
-      Enum.each(partitions, &:sys.suspend/1)
-
-      try do
-        GenServer.stop(pid, :normal, 5_000)
-
+      # No session is live. The call starts one, it dies, the single retry
+      # starts another, and that dies too.
+      Barkpark.DyingSheetSession.while_dying(fn ->
         assert {:error, :session_unavailable} =
                  Session.apply_ops("hd-dead", @dataset, [set_cell("A1", 2)])
-      after
-        Enum.each(partitions, &:sys.resume/1)
-      end
+      end)
 
-      # Transient by construction: once the registry catches up, the next
-      # call starts a fresh session (state reloaded from the persisted row).
-      wait_until(fn -> Session.whereis("hd-dead", @dataset) == nil end)
-      assert {:ok, %{applied: 1}} = Session.apply_ops("hd-dead", @dataset, [set_cell("A1", 3)])
+      # Refused means not applied, and the next call gets a session that lives.
+      assert {:ok, %{applied: 1}} = Session.apply_ops("hd-dead", @dataset, [set_cell("B1", 3)])
+      assert {:ok, content} = Session.peek("hd-dead", @dataset)
+      assert %{"B1" => %{"v" => 3}} = cells = get_in(content, ["tabs", Access.at(0), "cells"])
+      refute Map.has_key?(cells, "A1")
+    end
+
+    test "an edit after a session has ended keeps the unsaved words that were in it" do
+      create_sheet("hd-words", %{})
+      {:ok, _} = Session.apply_ops("hd-words", @dataset, [set_cell("A1", "mine")])
+      pid = Session.whereis("hd-words", @dataset)
+
+      assert persisted_cell("hd-words", "A1") == nil,
+             "the words must still be only in the session"
+
+      # The registry still lists the ended session, as on a busy machine.
+      partitions = registry_partitions()
+      assert partitions != []
+      on_exit(fn -> Enum.each(partitions, &:sys.resume/1) end)
+      Enum.each(partitions, &:sys.suspend/1)
+      GenServer.stop(pid, :normal, 5_000)
+
+      assert {:ok, %{applied: 1}} =
+               Session.apply_ops("hd-words", @dataset, [set_cell("B1", "yours")])
+
+      assert {:ok, content} = Session.peek("hd-words", @dataset)
+      cells = get_in(content, ["tabs", Access.at(0), "cells"])
+      assert %{"A1" => %{"v" => "mine"}, "B1" => %{"v" => "yours"}} = cells
     end
   end
 
-  # The registry's partition workers — suspending them delays dead-pid
-  # cleanup, which is exactly the lookup↔call race the retry bound guards.
+  # The registry's partition workers. Suspended, they do not read a dead
+  # session's exit, so it stays listed.
   defp registry_partitions do
     Barkpark.Plugins.Sheets.SessionRegistry
     |> Supervisor.which_children()
