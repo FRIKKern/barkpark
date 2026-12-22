@@ -350,14 +350,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
   # `new` leaves blank, or leaves out, something `old` holds. An array is
   # compared row by row only while it keeps its length; a row's `_key` and
-  # `_type` are not text. A stored object in a list of words is posted back as
-  # its JSON (`KeptRows`): it is all there, though none of its keys are. Read as
-  # taken away, a word refused beside it was put back to the stored text.
+  # `_type` are not text.
   defp takes_away?(old, new) do
     cond do
       blank?(old) -> false
       blank?(new) -> true
-      match?(%{"_json" => _}, new) -> false
       plain_map?(old) and plain_map?(new) -> Enum.any?(old, &key_taken?(&1, new))
       is_list(old) and is_list(new) and length(old) == length(new) -> zip_taken?(old, new)
       true -> false
@@ -368,7 +365,22 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   defp key_taken?({key, old}, new), do: takes_away?(old, Map.get(new, key))
 
   defp zip_taken?(old, new),
-    do: old |> Enum.zip(new) |> Enum.any?(fn {o, n} -> takes_away?(o, n) end)
+    do: old |> Enum.zip(new) |> Enum.any?(fn {o, n} -> row_taken?(o, n) end)
+
+  # A stored object or list in a list of plain values is posted back as its
+  # JSON, and as nothing else (`KeptRows`). It is that row, not a row whose keys
+  # are gone: read so, a word refused beside it was put back to the stored text.
+  # JSON that is no such row has lost it.
+  defp row_taken?(old, %{"_json" => json} = new)
+       when (is_map(old) or is_list(old)) and map_size(new) == 1 and is_binary(json) do
+    case Jason.decode(json) do
+      {:ok, ^old} -> false
+      {:ok, row} when is_map(row) or is_list(row) -> takes_away?(old, row)
+      _ -> not blank?(old)
+    end
+  end
+
+  defp row_taken?(old, new), do: takes_away?(old, new)
 
   defp blank?(value) when value in [nil, "", []], do: true
   defp blank?(%Forms.Unset{}), do: true
