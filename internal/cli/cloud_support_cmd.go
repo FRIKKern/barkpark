@@ -839,7 +839,7 @@ func (r *supportAddRun) checkRosterWrite() (int, bool) {
 			exitGeneric)
 	}
 	if known {
-		r.state("create", "the main accepts the roster row")
+		r.state("create", "the main accepts writes")
 	}
 	return exitOK, false
 }

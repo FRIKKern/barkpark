@@ -163,11 +163,9 @@ func (t Target) Publish(ctx context.Context, doc map[string]any) (Outcome, error
 
 // Check asks whether Publish would be accepted, and writes nothing. known is
 // false when the server cannot answer that: an older one ignored dryRun and
-// wrote for real, so an empty batch is tried first to see that it is honoured.
+// wrote for real, so an empty batch is always tried first. It shows whether
+// dryRun is honoured, and whether the server takes writes from this caller.
 func (t Target) Check(ctx context.Context, doc map[string]any) (known bool, err error) {
-	if _, found, err := t.look(ctx, doc); err != nil || found {
-		return err == nil, err
-	}
 	probe, _ := json.Marshal(map[string]any{"mutations": []any{}, "dryRun": true})
 	status, body, err := t.send(ctx, http.MethodPost, t.mutateURL(), probe)
 	if err != nil {
@@ -183,6 +181,11 @@ func (t Target) Check(ctx context.Context, doc map[string]any) (known bool, err 
 	}
 	if !honoursDryRun(body) {
 		return false, nil
+	}
+	// The empty batch showed that the server takes writes from us at all. A
+	// document that is already there is not written, so it needs no more.
+	if _, found, err := t.look(ctx, doc); err != nil || found {
+		return err == nil, err
 	}
 	status, body, err = t.write(ctx, doc, true)
 	if err != nil {

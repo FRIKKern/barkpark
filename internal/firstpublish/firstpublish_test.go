@@ -147,3 +147,29 @@ func TestPublishCommandNamesTheRightPlace(t *testing.T) {
 		}
 	}
 }
+
+// The document's own dry run is the one that sees a fault in the document.
+func TestCheckReportsWhatTheDocumentIsRefusedFor(t *testing.T) {
+	s := publishtest.New()
+	task := map[string]any{"_id": "t1", "_type": "task", "title": "No brief"}
+	if _, err := target(t, s).Check(context.Background(), task); err == nil || !strings.Contains(err.Error(), "409") {
+		t.Errorf("err = %v, want the server's 409", err)
+	}
+	if len(s.Writes) != 0 {
+		t.Errorf("the check wrote %v", s.Writes)
+	}
+}
+
+// A document that is there does not mean that the server takes our writes.
+func TestCheckAsksAlsoWhenTheDocumentIsThere(t *testing.T) {
+	s := publishtest.New()
+	s.Live["post/p1"] = map[string]any{"title": "Hi"}
+	tg := target(t, s)
+	if known, err := tg.Check(context.Background(), post("Hi")); err != nil || !known {
+		t.Errorf("known=%v err=%v", known, err)
+	}
+	s.Refuse, s.RefuseCode = 403, "forbidden"
+	if _, err := tg.Check(context.Background(), post("Hi")); err == nil {
+		t.Error("the refusal is hidden by the document that is there")
+	}
+}

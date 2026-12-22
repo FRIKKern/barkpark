@@ -583,13 +583,13 @@ type seedDoc struct {
 }
 
 // seedDocs extracts (id, _type) pairs from a {"mutations":[…]} seed payload —
-// createOrReplace first, then create (the same extraction the CLI quick-setup
-// performs).
+// from the three operations firstpublish.Docs takes a document from.
 func seedDocs(seed []byte) ([]seedDoc, error) {
 	var env struct {
 		Mutations []struct {
 			CreateOrReplace map[string]json.RawMessage `json:"createOrReplace"`
 			Create          map[string]json.RawMessage `json:"create"`
+			IfNotExists     map[string]json.RawMessage `json:"createIfNotExists"`
 		} `json:"mutations"`
 	}
 	if err := json.Unmarshal(seed, &env); err != nil {
@@ -597,7 +597,7 @@ func seedDocs(seed []byte) ([]seedDoc, error) {
 	}
 	var docs []seedDoc
 	for _, m := range env.Mutations {
-		for _, doc := range []map[string]json.RawMessage{m.CreateOrReplace, m.Create} {
+		for _, doc := range []map[string]json.RawMessage{m.CreateOrReplace, m.Create, m.IfNotExists} {
 			if id := rawString(doc, "_id"); id != "" {
 				docs = append(docs, seedDoc{ID: id, Type: rawString(doc, "_type")})
 				break

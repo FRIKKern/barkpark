@@ -1345,10 +1345,23 @@ func TestSupportSeams_HealthDefaults(t *testing.T) {
 
 // A main that would refuse the roster row says so before a box is ordered.
 func TestRunOnceSupport_RefusalComesBeforeTheOrder(t *testing.T) {
-	for status, code := range map[int]string{403: "forbidden", 404: "not_found", 422: "workspace_scope_required"} {
-		t.Run(code, func(t *testing.T) {
+	type refusal struct {
+		status     int
+		code       string
+		rowIsThere bool
+	}
+	var cases []refusal
+	for status, code := range map[int]string{402: "quota_exceeded", 403: "forbidden", 404: "not_found", 422: "workspace_scope_required"} {
+		cases = append(cases, refusal{status, code, false}, refusal{status, code, true})
+	}
+	for _, c := range cases {
+		status := c.status
+		t.Run(fmt.Sprintf("%s, row there: %v", c.code, c.rowIsThere), func(t *testing.T) {
 			h := newSupportHarness(t)
-			h.store.Refuse, h.store.RefuseCode = status, code
+			h.store.Refuse, h.store.RefuseCode = c.status, c.code
+			if c.rowIsThere {
+				h.store.Live["listener/listener-helper"] = map[string]any{"worker": "helper", "status": "idle"}
+			}
 			ordered := false
 			w := h.worker(&supportFakeRunner{}, &[]string{})
 			w.SupportProvision = DefaultSupportProvision(SupportSeams{

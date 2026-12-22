@@ -826,3 +826,10 @@ func TestRunLeavesDocumentsThatAreAlreadyThere(t *testing.T) {
 		t.Errorf("log lacks %q:\n%s", want, log.String())
 	}
 }
+
+func TestSeedDocsReadsEveryKindOfCreate(t *testing.T) {
+	docs, err := seedDocs([]byte(`{"mutations":[{"createOrReplace":{"_id":"a","_type":"x"}},{"create":{"_id":"b","_type":"y"}},{"createIfNotExists":{"_id":"c","_type":"ghost"}}]}`))
+	if err != nil || len(docs) != 3 || docs[2].Type != "ghost" {
+		t.Errorf("docs = %v, %v: a type nobody declared would be published", docs, err)
+	}
+}

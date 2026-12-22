@@ -1,6 +1,7 @@
 package firstpublish
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -62,5 +63,37 @@ func fileOrders(t *testing.T, review bool) {
 	}
 	if raw, _ := os.ReadFile(index); strings.TrimSpace(string(raw)) != "order-1" {
 		t.Errorf("the index holds %q, want only the filed order", raw)
+	}
+}
+
+// A look-alike refusal is retried once, naming every order the server compared
+// this one with.
+func TestFileOrderNamesEveryLookAlike(t *testing.T) {
+	s := publishtest.New()
+	posts, retry := 0, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts++
+			if posts == 1 {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, `{"error":{"code":"duplicate_task","message":"looks like an existing one","details":{"advise":[{"id":"b-2"}],"similar":[{"id":"a-1"}]}}}`)
+				return
+			}
+			raw, _ := io.ReadAll(r.Body)
+			retry = string(raw)
+			r.Body = io.NopCloser(strings.NewReader(retry))
+		}
+		s.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	cmd := exec.Command("bash", "../../.claude/skills/fleet-orchestrator/helpers/file-order.sh",
+		"order-9", "A title", "worker-1", "Do the thing.", "The thing is done")
+	cmd.Env = append(os.Environ(), "BP_FLEET_SERVER="+srv.URL, "BP_FLEET_DATASET=production",
+		"BP_FLEET_TOKEN=test", "FLEET_ORDER_INDEX="+filepath.Join(t.TempDir(), "index"))
+	if out, err := cmd.CombinedOutput(); err != nil || posts != 2 || s.Live["task/order-9"] == nil {
+		t.Fatalf("%v, %d posts\n%s", err, posts, out)
+	}
+	if !strings.Contains(retry, `"distinct_from": ["a-1", "b-2"]`) {
+		t.Errorf("the retry does not name both: %s", retry)
 	}
 }

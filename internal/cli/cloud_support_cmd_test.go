@@ -915,12 +915,13 @@ func TestCloudSupportAddRosterRowFailure(t *testing.T) {
 
 // A main that would refuse the row says so before a box is ordered and billed.
 func TestCloudSupportAddChecksTheMainBeforeOrdering(t *testing.T) {
-	for status, code := range map[int]string{403: "forbidden", 404: "not_found", 422: "workspace_scope_required"} {
-		t.Run(code, func(t *testing.T) { refusedBeforeTheOrder(t, status, code) })
+	for status, code := range map[int]string{402: "quota_exceeded", 403: "forbidden", 404: "not_found", 422: "workspace_scope_required"} {
+		t.Run(code, func(t *testing.T) { refusedBeforeTheOrder(t, status, code, false) })
+		t.Run(code+", the row is there", func(t *testing.T) { refusedBeforeTheOrder(t, status, code, true) })
 	}
 }
 
-func refusedBeforeTheOrder(t *testing.T, status int, code string) {
+func refusedBeforeTheOrder(t *testing.T, status int, code string, rowIsThere bool) {
 	supportEnvIsolate(t)
 	supportHappyWiring(t, newFakeSupportRunner())
 	ordered := false
@@ -930,6 +931,9 @@ func refusedBeforeTheOrder(t *testing.T, status int, code string) {
 	}
 	main := newSupportMainRecorder()
 	main.store.Refuse, main.store.RefuseCode = status, code
+	if rowIsThere {
+		main.store.Live["listener/listener-hex"] = map[string]any{"worker": "hex", "status": "idle"}
+	}
 	srv := main.serve(t)
 	supportSeedCP(t, srv.URL)
 

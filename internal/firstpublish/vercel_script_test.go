@@ -19,7 +19,7 @@ func TestTheVercelScriptOnlyCallsBP(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	got := run("echo", "--site", "acme", "--admin-token", "s3cret", "--token-ssh", "root@box", "--seed", "my seed.json", "--no-deploy")
+	got := run("echo", "--site", "acme", "--token-ssh", "root@box", "--seed", "my seed.json", "--no-deploy")
 	if want := "-s barkpark vercel quick-setup --site acme --seed my seed.json --no-deploy"; got != want {
 		t.Errorf("bp got %q, want %q", got, want)
 	}
