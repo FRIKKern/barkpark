@@ -26,6 +26,7 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
 
   alias Barkpark.Content
   alias Barkpark.Content.Forms.TextBoxRows
+  alias Barkpark.Content.PortableText
   alias BarkparkWeb.EditorPost
 
   @moduletag :studio_live
@@ -159,6 +160,13 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
   defp stored_object(content, name), do: content[name]
   defp without_inner(content, name), do: content |> stored_object(name) |> Map.delete("inner")
 
+  defp shown_words(%{"box" => %{"words" => words}}) do
+    html = PortableText.to_html(words)
+    names = ["doc[box].words", "doc[items][0].words"]
+    seen = for name <- names, do: "#{name}|9000000000000000000"
+    names |> Map.new(&{&1, html}) |> Map.put("_bp_rt_seen", seen)
+  end
+
   defp save_other(c, was, change) do
     attrs = %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => Map.merge(was, change)}
     {:ok, _} = Content.upsert_document(c.type, attrs, "production")
@@ -191,8 +199,8 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
   defp type_in(page, doc), do: page |> form("#editor-form") |> render_change(%{"doc" => doc})
 
   # The same, saying which input the change was in.
-  defp change(page, fields, target),
-    do: page |> form("#editor-form", fields) |> render_change(%{"_target" => target})
+  defp change(page, fields, target, more \\ %{}),
+    do: page |> form("#editor-form", fields) |> render_change(Map.put(more, "_target", target))
 
   # The row's text box, and what it shows.
   defp box(page, at \\ "doc[rows][0]") do
@@ -357,8 +365,11 @@ defmodule BarkparkWeb.Studio.RowsDrawnAsJsonTest do
         save_other(c, old, theirs)
         assert eventually(fn -> stored_object(form(page), name)["inner"] == [b, a, b] end)
 
-        list = "doc[#{name}]#{at}.inner"
-        change(page, %{"doc[note]" => "b", list => old_boxes(a, b)}, ["doc", "note"])
+        # The browser's editor shows the other editor's words by now
+        # (`bp-rt-remote.js`). LiveViewTest leaves an ignored element as it was.
+        shown = shown_words(theirs)
+        fields = %{"doc[note]" => "b", "doc[#{name}]#{at}.inner" => old_boxes(a, b)}
+        change(page, fields, ["doc", "note"], shown)
         assert stored(c)["note"] == "b"
         inner = &(&1 |> stored_object(name) |> Map.fetch!("inner"))
         kept = inner.(stored(c))
