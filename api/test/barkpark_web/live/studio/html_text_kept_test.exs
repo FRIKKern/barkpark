@@ -34,7 +34,7 @@ defmodule BarkparkWeb.Studio.HtmlTextKeptTest do
 
   @table "<table><tr><td>Name</td><td>Price</td></tr><tr><td>Tea</td><td>30</td></tr></table>"
   @image ~s(<p>Before</p>\n<img src="/cat.png" alt="A cat"><p>After</p>)
-  @plain "<p>Bl&aring;b&aelig;r</p>\n<ul><li><p>One</p></li><li><p>Two</p></li></ul>"
+  @plain "<p>Bl&aring;b&aelig;r\nog</p>\n<ul><li><p>One</p></li><li><p>Two</p></li></ul>"
 
   @title %{"name" => "title", "type" => "string"}
   @note %{"name" => "note", "type" => "string"}
@@ -102,19 +102,19 @@ defmodule BarkparkWeb.Studio.HtmlTextKeptTest do
         {fields, note, story, content} = place(@place)
         c = day(fields, content.("a", @html)) |> open(@view)
         assert drawn(c, story) == ["textarea"]
+        assert render(c.page) =~ "saved as it stands"
         assert edit(c, note, "b") == content.("b", @html)
         assert edit(c, note, "c") == content.("c", @html)
         assert drawn(c, story) == ["textarea"]
       end
     end
 
-    test "#{view}, #{place}: a word changed in the box, the table stays; then a save beside it" do
+    test "#{view}, #{place}: a word changed in its HTML, the table stays; then a save beside it" do
       {fields, note, story, content} = place(@place)
       c = day(fields, content.("a", @table)) |> open(@view)
       edited = String.replace(@table, "Tea", "Green tea")
       assert edit(c, story, edited) == content.("a", edited)
-      # LiveViewTest never lets a page it does not draw anew hold typed words.
-      assert edit(c, note, "b", decoded(story, edited)) == content.("b", edited)
+      assert edit(c, note, "b") == content.("b", edited)
     end
 
     test "#{view}, #{place}: a text blocks can hold becomes blocks once, with all of it" do
@@ -134,8 +134,8 @@ defmodule BarkparkWeb.Studio.HtmlTextKeptTest do
       assert edit(a, note, "b") == content.("b", theirs)
     end
 
-    test "#{view}, #{place}: a refused save, then one that lands" do
-      Barkpark.PluginEnv.put!([BarkparkWeb.Studio.HtmlTextKept.Halt])
+    test "#{view}, #{place}: a refused save, then one that lands", ctx do
+      :ok = Barkpark.PluginEnv.with_plugins([BarkparkWeb.Studio.HtmlTextKept.Halt], ctx)
       {fields, note, story, content} = place(@place)
       c = day(fields, content.("a", @table)) |> open(@view)
 
@@ -182,25 +182,43 @@ defmodule BarkparkWeb.Studio.HtmlTextKeptTest do
       assert now == content.("a", blocks(String.replace(@plain, "Two", "Two!")))
     end
 
-    test "#{view}: the table deleted in the box: blocks, and the editor" do
-      {fields, _note, story, content} = place(:top)
+    # The field is not another one under the caret of the person who took the
+    # table out; whoever opens the document next has the editor.
+    test "#{view}: the table deleted in its HTML: the same field, and the editor next time" do
+      {fields, note, story, content} = place(:top)
       c = day(fields, content.("a", "<p>One</p>" <> @table)) |> open(@view)
-      assert edit(c, story, "<p>One</p>") == content.("a", blocks("<p>One</p>"))
+      assert edit(c, story, "<p>One</p>") == content.("a", "<p>One</p>")
+      assert drawn(c, story) == ["textarea"]
+      assert edit(c, note, "b") == content.("b", "<p>One</p>")
+
+      c = open(c, @view)
       assert drawn(c, story) == ["input"]
+      assert edit(c, note, "c") == content.("c", blocks("<p>One</p>"))
     end
 
-    test "#{view}: the box says why it is there, and nothing stored runs on the page" do
+    test "#{view}: an empty text can still be written in after a save beside it" do
+      for empty <- ["<p><br></p>", "<p></p>", []] do
+        {fields, note, story, content} = place(:top)
+        c = day(fields, content.("a", empty)) |> open(@view)
+        assert drawn(c, story) == ["input"]
+        assert edit(c, note, "b") == content.("b", [])
+        assert drawn(c, story) == ["input"]
+        assert edit(c, note, "c") == content.("c", [])
+        assert [%{"children" => [%{"text" => "Hi"}]}] = edit(c, story, "<p>Hi</p>")["story"]
+      end
+    end
+
+    test "#{view}: nothing stored runs on the page" do
       {fields, note, story, content} = place(:top)
 
       html =
-        ~s(<img src=x onerror="alert\(1\)"><script>alert\(2\)</script></textarea><i id="out">x</i>)
+        ~s|<img src=x onerror="alert(1)"><script>alert(2)</script></textarea><i id="out">x</i>|
 
       c = day(fields, content.("a", html)) |> open(@view)
       page = c.page |> render() |> LazyHTML.from_document()
       assert drawn(c, story) == ["textarea"]
       assert page |> LazyHTML.query("#editor-form textarea") |> LazyHTML.text() == html
       assert Enum.empty?(LazyHTML.query(page, "[onerror], #out"))
-      assert page |> LazyHTML.query("[data-html-text]") |> LazyHTML.text() =~ "saved as it stands"
       assert edit(c, note, "b") == content.("b", html)
     end
   end

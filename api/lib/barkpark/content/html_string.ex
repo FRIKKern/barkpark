@@ -52,12 +52,24 @@ defmodule Barkpark.Content.HtmlString do
   """
   @spec blocks(String.t(), map() | nil) :: {:ok, [map()]} | :lossy
   def blocks(html, field \\ nil) when is_binary(html) do
-    ParseMemo.parsed({:html_string, html, field}, fn -> read(html, field) end)
+    # What of the field the answer rests on: the annotations it declares.
+    declared = field && Map.take(field, ["blocks", "format"])
+    ParseMemo.parsed({:html_string, html, declared}, fn -> read(html, field) end)
   end
 
   @doc "Whether `html` must stay a string (`blocks/2`)."
   @spec lossy?(String.t(), map() | nil) :: boolean()
   def lossy?(html, field \\ nil), do: blocks(html, field) == :lossy
+
+  @doc "Whether `blocks` hold all of `html` and nothing else, whatever their keys and kinds of link."
+  @spec holds?(String.t(), term()) :: boolean()
+  def holds?(html, blocks) when is_binary(html) and is_list(blocks) do
+    outline(html) == Enum.map(blocks, &block_outline/1)
+  catch
+    :lossy -> false
+  end
+
+  def holds?(_html, _blocks), do: false
 
   @doc """
   Whether a posted string is the stored one, as a page holds it that nobody
@@ -76,7 +88,7 @@ defmodule Barkpark.Content.HtmlString do
   end
 
   defp read(html, field) do
-    outline = html |> tokens([]) |> tree() |> flow(1) |> touching()
+    outline = outline(html)
 
     # Nothing but empty paragraphs: an empty text.
     if Enum.all?(outline, &match?({kind, []} when is_binary(kind), &1)) do
@@ -91,6 +103,8 @@ defmodule Barkpark.Content.HtmlString do
   catch
     :lossy -> :lossy
   end
+
+  defp outline(html), do: html |> tokens([]) |> tree() |> flow(1) |> touching()
 
   # ── The string as tags and text ──────────────────────────────────────────
 
@@ -221,6 +235,8 @@ defmodule Barkpark.Content.HtmlString do
 
   defp block({list, _, nodes}, level) when is_map_key(@lists, list) do
     items = Enum.reject(nodes, &blank?([&1]))
+    # Nothing is drawn, but it keeps the lists on its two sides apart.
+    if items == [], do: throw(:lossy)
 
     items =
       Enum.flat_map(items, fn
@@ -332,22 +348,31 @@ defmodule Barkpark.Content.HtmlString do
 
   defp trim_end(acc), do: acc
 
-  defp drop_last_br([:br | rest]), do: rest |> trim_end() |> Enum.reverse()
+  # One line break at the end is not drawn. One more is an empty line, which
+  # the reader of blocks trims off.
+  defp drop_last_br([:br | rest]) do
+    case trim_end(rest) do
+      [:br | _] -> throw(:lossy)
+      rest -> Enum.reverse(rest)
+    end
+  end
+
   defp drop_last_br(runs), do: Enum.reverse(runs)
 
   # ── The same outline, of blocks ──────────────────────────────────────────
 
-  defp block_outline(%{"_type" => "block", "children" => children} = block) do
+  defp block_outline(%{"_type" => "block", "children" => [_ | _] = children} = block) do
     links = Map.new(block["markDefs"] || [], &{&1["_key"], {:link, address(&1)}})
 
     runs =
-      Enum.flat_map(children, fn %{"_type" => "span", "text" => text, "marks" => marks} ->
-        marks = Enum.map(marks, &Map.get(links, &1, &1))
+      Enum.flat_map(children, fn
+        %{"_type" => "span", "text" => text} = span when is_binary(text) ->
+          marks = Enum.map(span["marks"] || [], &Map.get(links, &1, &1))
+          text |> String.split("\n") |> Enum.map(&{&1, marks}) |> Enum.intersperse(:br)
 
-        text
-        |> String.split("\n")
-        |> Enum.map(&{&1, marks})
-        |> Enum.intersperse(:br)
+        # An inline object.
+        child ->
+          [{" ", [child]}]
       end)
 
     kind =
@@ -362,5 +387,8 @@ defmodule Barkpark.Content.HtmlString do
 
   defp block_outline(_block), do: :unknown
 
+  # A link's address, when the link still is one: an address read as another
+  # document's id or as a file of the library is another kind of link.
+  defp address(%{"linkType" => type}) when type in ["internal", "dam"], do: nil
   defp address(def), do: PortableText.def_href(def)
 end

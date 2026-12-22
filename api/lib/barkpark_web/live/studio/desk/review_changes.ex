@@ -265,7 +265,10 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   """
   def compare(assigns, published, revisions) do
     doc = assigns.editor_doc
-    fields = FieldDiff.fields(assigns[:editor_schema])
+
+    fields =
+      assigns[:editor_schema] |> BarkparkWeb.Studio.EditorSchema.stored() |> FieldDiff.fields()
+
     draft? = assigns[:editor_is_draft] == true
     {drafts, publish} = since_last_publish(revisions)
     publishes = Enum.filter(revisions, &(&1.action == "publish"))

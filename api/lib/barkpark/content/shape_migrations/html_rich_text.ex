@@ -39,31 +39,27 @@ defmodule Barkpark.Content.ShapeMigrations.HtmlRichText do
   alias Barkpark.Content.ShapeMigrations.FieldScan
 
   @doc false
-  # `:html` for a Portable Text field, `{:nested, field}` for a composite or
-  # array with one inside (`PortableTextPaths`, task-9dabc249e8881015).
+  # `{:html, field}` for a Portable Text field, `{:nested, field}` for a
+  # composite or array with one inside (`PortableTextPaths`,
+  # task-9dabc249e8881015).
   def kind(f) do
     cond do
-      PortableTextPaths.portable_text?(f) -> :html
+      PortableTextPaths.portable_text?(f) -> {:html, f}
       PortableTextPaths.holds_portable_text?(f) -> {:nested, f}
       true -> nil
     end
   end
 
-  # `convert` gives a string's blocks, or the string back to leave it.
-  defp rewrite(:html, value, convert) when is_binary(value) do
-    if String.trim(value) == "", do: :keep, else: changed(value, convert.(value))
+  # `convert` gives the blocks of a field's string, or the string to leave it.
+  defp rewrite({_where, f}, value, convert) do
+    case PortableTextPaths.map_strings(f, value, convert) do
+      ^value -> :keep
+      to -> {:rewrite, to}
+    end
   end
 
-  defp rewrite({:nested, f}, value, convert),
-    do: changed(value, PortableTextPaths.map_strings(f, value, convert))
-
-  defp rewrite(_kind, _value, _convert), do: :keep
-
-  defp changed(value, value), do: :keep
-  defp changed(_value, to), do: {:rewrite, to}
-
-  defp blocks(html) do
-    case HtmlString.blocks(html) do
+  defp blocks(html, field) do
+    case HtmlString.blocks(html, field) do
       {:ok, blocks} -> blocks
       :lossy -> html
     end
@@ -79,13 +75,20 @@ defmodule Barkpark.Content.ShapeMigrations.HtmlRichText do
   @spec run(keyword()) :: map()
   def run(opts \\ []) do
     kept = kept()
-    result = FieldScan.convert(&kind/1, &rewrite(&1, &2, fn html -> blocks(html) end), opts)
+
+    result =
+      FieldScan.convert(
+        &kind/1,
+        &rewrite(&1, &2, fn html, field -> blocks(html, field) end),
+        opts
+      )
+
     result |> Map.put(:rows, per_string(result)) |> Map.put(:kept, kept)
   end
 
   # The strings blocks cannot hold, found by giving each a list in its place.
   defp kept do
-    mark = fn html -> if HtmlString.lossy?(html), do: [], else: html end
+    mark = fn html, field -> if HtmlString.lossy?(html, field), do: [], else: html end
     result = FieldScan.convert(&kind/1, &rewrite(&1, &2, mark), [])
     for row <- per_string(result), do: Map.delete(row, :to)
   end

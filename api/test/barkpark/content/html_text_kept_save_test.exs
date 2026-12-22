@@ -10,6 +10,7 @@ defmodule Barkpark.Content.HtmlTextKeptSaveTest do
   alias Barkpark.Content
   alias Barkpark.Content.{Forms, HtmlString, PortableText}
   alias Barkpark.Content.ShapeMigrations.HtmlRichText
+  alias BarkparkWeb.Studio.EditorSchema
 
   @ds "html-text-kept"
 
@@ -81,9 +82,9 @@ defmodule Barkpark.Content.HtmlTextKeptSaveTest do
     doc
   end
 
-  defp save!(doc, content, opts \\ []) do
+  defp save!(doc, content, opts \\ [], schema \\ @schema) do
     {:ok, saved, _} =
-      Forms.upsert_draft(doc, "kept", @schema, Map.put(post(content), "title", "T"), @ds, opts)
+      Forms.upsert_draft(doc, "kept", schema, Map.put(post(content), "title", "T"), @ds, opts)
 
     saved
   end
@@ -118,6 +119,11 @@ defmodule Barkpark.Content.HtmlTextKeptSaveTest do
       stored = String.replace(@table, "\n", "\r\n")
       doc = doc!(content(@place, "a", stored))
       assert save!(doc, content(@place, "b", @table)).content == content(@place, "b", stored)
+      # And as Studio posts it, where its own schema calls it a long text.
+      studio = EditorSchema.html_texts(@schema, doc.content)
+
+      assert save!(doc, content(@place, "b", @table), [], studio).content ==
+               content(@place, "b", stored)
     end
 
     test "#{place}: an edit of its HTML is stored as posted" do
@@ -126,11 +132,13 @@ defmodule Barkpark.Content.HtmlTextKeptSaveTest do
       assert save!(doc, content(@place, "a", edited)).content == content(@place, "a", edited)
     end
 
-    test "#{place}: the table taken out, the rest becomes blocks" do
+    test "#{place}: the table taken out: as posted, and blocks at the next save beside it" do
       doc = doc!(content(@place, "a", "<p>One</p>" <> @table))
+      once = save!(doc, content(@place, "a", "<p>One</p>"))
+      assert once.content == content(@place, "a", "<p>One</p>")
 
-      assert save!(doc, content(@place, "a", "<p>One</p>")).content ==
-               content(@place, "a", blocks("<p>One</p>"))
+      assert save!(once, content(@place, "b", "<p>One</p>")).content ==
+               content(@place, "b", blocks("<p>One</p>"))
     end
 
     test "#{place}: a text blocks can hold becomes blocks once, whole, and the next save changes nothing" do
@@ -140,9 +148,6 @@ defmodule Barkpark.Content.HtmlTextKeptSaveTest do
 
       drawn = content(@place, "c", PortableText.to_html(blocks(@plain)))
       assert save!(once, drawn).content == content(@place, "c", blocks(@plain))
-      # A page drawn before the save still posts the string.
-      assert save!(once, content(@place, "c", @plain)).content ==
-               content(@place, "c", blocks(@plain))
     end
 
     # Both read the document first; B's save is in the store when A's lands.
@@ -176,6 +181,14 @@ defmodule Barkpark.Content.HtmlTextKeptSaveTest do
     now = %{"rows" => [row, %{row | "_key" => "z"}, %{"_key" => "y", "note" => "new"}]}
     assert save!(doc, now).content == now
 
+    # Its table changed before the first save took the copy.
+    copy = %{row | "_key" => "z", "story" => String.replace(@table, "Tea", "Green tea")}
+
+    assert save!(doc!(%{"rows" => [row]}), %{"rows" => [row, copy]}).content["rows"] == [
+             row,
+             copy
+           ]
+
     bare = Map.delete(row, "_key")
     doc = doc!(%{"keyless" => [bare]})
     now = %{"keyless" => [%{"note" => "new"}, bare]}
@@ -191,6 +204,19 @@ defmodule Barkpark.Content.HtmlTextKeptSaveTest do
     assert save!(doc, now).content["deep"] |> List.last() |> Map.get("in") == [row]
   end
 
+  test "a copied row's text is found by the rule for the same text: line ends and all" do
+    for stored <- ["\n" <> String.replace(@table, "\n", "\r\n"), "<p>one\r\ntwo</p>"] do
+      row = %{"_key" => "a", "note" => "n", "story" => stored}
+      # A text area drops a first line end and posts plain ones.
+      posted = %{row | "story" => stored |> String.replace("\r\n", "\n") |> String.trim("\n")}
+      doc = doc!(%{"rows" => [row]})
+      [a, z] = save!(doc, %{"rows" => [posted, %{posted | "_key" => "z"}]}).content["rows"]
+      assert z == %{a | "_key" => "z"}
+      if HtmlString.lossy?(stored), do: assert(a["story"] == stored)
+      refute inspect(a) =~ ~S("one\ntwo")
+    end
+  end
+
   # Two saves of a row's text that the page drew as blocks over a stored string.
   test "a row's text is never read as empty: the words stay" do
     doc = doc!(content(:rows, "a", "<p>Hello there</p>"))
@@ -199,14 +225,58 @@ defmodule Barkpark.Content.HtmlTextKeptSaveTest do
     assert saved.content == content(:rows, "b", blocks("<p>Hello there</p>"))
   end
 
-  test "two editors change one table in two places: both changes are kept" do
-    doc = doc!(content(:rows, "a", @table))
-    theirs = String.replace(@table, "Tea", "Green tea")
-    attrs = %{"doc_id" => doc.doc_id, "title" => "T", "content" => content(:rows, "a", theirs)}
-    {:ok, _} = Content.upsert_document("kept", attrs, @ds)
-    saved = save!(doc, content(:rows, "a", String.replace(@table, "Name", "Goods")))
-    both = String.replace(theirs, "Name", "Goods")
-    assert saved.content == content(:rows, "a", both)
+  test "HTML typed into a text that was blocks' own does not make it a string" do
+    for place <- @places do
+      doc = doc!(content(place, "a", "<p>Hello</p>"))
+      now = save!(doc, content(place, "a", "<p>Hello</p><script>x()</script>")).content
+      refute inspect(now) =~ "<script"
+      assert inspect(now) =~ "Hello"
+    end
+  end
+
+  test "an empty rich text stays empty under a save beside it" do
+    for place <- [:top, :object, :rows] do
+      doc = doc!(content(place, "a", []))
+      assert save!(doc, content(place, "b", "")).content == content(place, "b", [])
+    end
+  end
+
+  # The top level and an object, where Studio's own copy of the schema calls
+  # such a text a long text: what two people type in it is joined, or kept
+  # apart, by the rule every long text has.
+  describe "two people in one table" do
+    setup do
+      {:ok, places: [{:top, "story"}, {:object, ["object", "story"]}]}
+    end
+
+    defp beside(place, key, was, theirs, mine) do
+      doc = doc!(content(place, "a", was))
+      attrs = %{"doc_id" => doc.doc_id, "title" => "T", "content" => content(place, "a", theirs)}
+      {:ok, _} = Content.upsert_document("kept", attrs, @ds)
+      schema = EditorSchema.html_texts(@schema, doc.content)
+      post = place |> content("a", mine) |> post() |> Map.put("title", "T")
+      told = [field_bases: %{key => was}, text_seen: %{key => was}]
+      {:ok, saved, _} = Forms.upsert_draft(doc, "kept", schema, post, @ds, told)
+      saved.content
+    end
+
+    test "in two cells: both changes", c do
+      for {place, key} <- c.places do
+        theirs = String.replace(@table, "Tea", "Green tea")
+        mine = String.replace(@table, "Name", "Goods")
+        both = String.replace(theirs, "Name", "Goods")
+        assert beside(place, key, @table, theirs, mine) == content(place, "a", both)
+      end
+    end
+
+    # Held for the one who typed (`TextUnderLock`), as any long text is.
+    test "one took the table out while the other typed in it: the store as it was saved", c do
+      for {place, key} <- c.places do
+        mine = String.replace("<p>One</p>" <> @table, "Tea", "Green tea")
+        saved = beside(place, key, "<p>One</p>" <> @table, "<p>One</p>", mine)
+        assert saved == content(place, "a", "<p>One</p>")
+      end
+    end
   end
 
   test "an undo writes a table back over blocks" do
@@ -223,6 +293,7 @@ defmodule Barkpark.Content.HtmlTextKeptSaveTest do
     |> Forms.coerce_params(@schema)
     |> Forms.with_seen_blocks(raw, was, @schema)
     |> Forms.with_html_strings(raw, was, now, @schema)
+    |> Forms.follow_html_strings(was, now, @schema)
   end
 
   describe "the form after a save" do
@@ -254,6 +325,24 @@ defmodule Barkpark.Content.HtmlTextKeptSaveTest do
   end
 
   describe "HtmlRichText" do
+    test "reads a string as the save does, by what its field declares" do
+      # No annotation: a link has no place in such a text.
+      bare = Map.put(@story, "blocks", %{"annotations" => []})
+      row = %{"type" => "composite", "fields" => [bare]}
+      fields = [bare, %{"name" => "rows", "type" => "arrayOf", "of" => row}]
+      schema = %{"name" => "bare", "title" => "B", "visibility" => "public", "fields" => fields}
+      {:ok, _} = Content.upsert_schema(schema, @ds)
+      link = ~s(<p><a href="/x">a</a></p>)
+      content = %{"story" => link, "rows" => [%{"_key" => "a", "story" => link}]}
+      attrs = %{"doc_id" => "drafts.bare-1", "title" => "T", "content" => content}
+      {:ok, _} = Content.upsert_document("bare", attrs, @ds)
+
+      kept = HtmlRichText.run(apply: true).kept |> Enum.filter(&(&1.type == "bare"))
+      assert Enum.sort(Enum.map(kept, & &1.field)) == ["rows[].story", "story"]
+      {:ok, now} = Content.get_document("drafts.bare-1", "bare", @ds)
+      assert now.content == content
+    end
+
     test "run(apply: true) converts what blocks can hold and leaves the rest, at any depth" do
       kept = for p <- @places, do: {p, doc!(content(p, "a", @table))}
       made = for p <- @places, do: {p, doc!(content(p, "a", @plain))}

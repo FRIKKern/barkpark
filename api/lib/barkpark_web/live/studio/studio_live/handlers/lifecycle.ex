@@ -13,6 +13,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
   alias BarkparkWeb.Studio.PresenceState
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
+  alias BarkparkWeb.Studio.StudioLive.HtmlTexts
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   alias BarkparkWeb.Studio.StudioLive.{
@@ -180,6 +181,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
       socket.assigns[:editor_dirty] ->
         raw_doc_data = doc_data
         doc_data = viewer_clamp(doc_data, socket)
+        socket = HtmlTexts.drawn(socket, doc_data.content)
         {socket, clashed} = keep_unsaved_fields(socket, doc_data)
 
         # The fields it rewrote are named in the save region, as TanStack's
@@ -203,8 +205,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         {:noreply, socket |> took_frame(doc_data, raw_doc_data) |> named_as_seen()}
 
       true ->
-        schema = socket.assigns[:editor_schema]
         doc_data = viewer_clamp(doc_data, socket)
+        socket = HtmlTexts.drawn(socket, doc_data.content)
+        schema = socket.assigns[:editor_schema]
         updated_form = Content.doc_to_form(doc_data, schema)
 
         # [server-replaced-widget-values] (Shared): the rich text / reference /

@@ -45,6 +45,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   alias BarkparkWeb.Studio.Desk.PublishedCanvas
   alias BarkparkWeb.Studio.Desk.RevisionView
   alias BarkparkWeb.Studio.DocTitle
+  alias BarkparkWeb.Studio.EditorSchema
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @doc """
@@ -111,7 +112,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   # row is never clamped: a paper's HTML is drawn from it (`PublishedCanvas`).
   defp read(%{assigns: assigns} = socket, {dataset, type, id, _, _, _, _, _} = key, doc, viewer) do
     opts = ScopeHelpers.scope_opts(socket)
-    schema = assigns[:editor_schema]
+    schema = EditorSchema.stored(assigns[:editor_schema])
 
     case Content.get_document(Content.published_id(id), type, dataset, opts) do
       {:ok, %{status: "published"} = stored} ->
@@ -170,6 +171,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
         schema,
         %Barkpark.Content.CallerContext{} = viewer
       ) do
+    schema = EditorSchema.stored(schema)
     clamped = ViewerClamp.for_viewer(doc, schema, viewer)
     same_viewer? = match?({_, _, _, _, _, _, _, ^viewer}, view[:key])
     had_html? = Map.has_key?(view, :html)
@@ -199,7 +201,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   with every field and no dialog.
   """
   def shell_assigns(%{desk_published_view: %{doc: doc, form: form}} = assigns) do
-    schema = assigns[:editor_schema]
+    schema = EditorSchema.stored(assigns[:editor_schema])
 
     {doc, form} =
       case assigns[:desk_viewer] do
@@ -283,7 +285,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   no version to show.
   """
   def title(%{desk_published_view: %{published?: true, doc: %{} = doc}} = assigns) do
-    schema = assigns[:editor_schema]
+    schema = EditorSchema.stored(assigns[:editor_schema])
     doc |> ViewerClamp.for_viewer(schema, assigns[:desk_viewer]) |> DocTitle.header(schema)
   end
 

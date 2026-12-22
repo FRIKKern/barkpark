@@ -30,6 +30,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
 
   alias BarkparkWeb.Studio.StudioLive.{
+    HtmlTexts,
     Mount,
     Path,
     Paths,
@@ -610,7 +611,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     params = PostPath.only_changed(params, socket, doc)
     raw_params = PostPath.only_changed(raw_params, socket, doc)
     posted = Forms.with_posted_rich_text(params, raw_params, schema)
-    untouched = if origin == :page, do: PostBases.untouched_keys(socket, posted), else: []
+
+    untouched =
+      if origin == :page,
+        do: PostBases.untouched_keys(socket, posted) ++ HtmlTexts.still_drawn(socket, raw_params),
+        else: []
+
     params = Map.drop(params, untouched)
     raw_params = Map.drop(raw_params, untouched)
 
@@ -673,7 +679,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           # was warned "A finished task should record an outcome summary").
           # An untouched row subfield follows what the save kept (`MergedRows`).
           posted_form = PostedEdits.into_form(socket, params, raw_params, saved_doc)
-          form = MergedRows.follow(posted_form, doc, saved_doc, schema)
+
+          form =
+            posted_form
+            |> MergedRows.follow(doc, saved_doc, schema)
+            |> Forms.follow_html_strings(stored, saved_doc.content, schema)
 
           assign(socket,
             panes: panes,
@@ -688,6 +698,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             validation_warnings: findings.warnings,
             cross_violations: compute_cross_violations(schema, form)
           )
+          |> HtmlTexts.made(stored, saved_doc.content)
+          |> HtmlTexts.drawn(saved_doc.content)
           |> PostBases.remember(saved_doc)
           |> RemoteValues.push_rows(posted_form, form)
           |> maybe_refresh_content_preview()
@@ -782,6 +794,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   end
 
   defp same_value?(a, a), do: true
+  # An empty rich text (`[]`) posts "".
+  defp same_value?(a, b) when a in ["", []] and b in ["", []], do: true
 
   defp same_value?(%{"_ref" => id}, id) when is_binary(id), do: true
   defp same_value?(id, %{"_ref" => id}) when is_binary(id), do: true
@@ -1649,6 +1663,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     new_schema = editor && BarkparkWeb.Studio.EditorSchema.load(editor[:schema])
     old_schema = socket.assigns[:editor_schema]
     editor_doc = editor && editor[:doc]
+
+    new_schema =
+      BarkparkWeb.Studio.EditorSchema.html_texts(
+        new_schema,
+        editor_doc && Map.get(editor_doc, :content)
+      )
+
     same_doc? = same_editor_doc?(socket.assigns[:editor_doc], editor_doc)
 
     nav_group =
@@ -1709,7 +1730,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             do: socket.assigns[:editor_link_types],
             else:
               internal_link_types(
-                new_schema,
+                BarkparkWeb.Studio.EditorSchema.stored(new_schema),
                 socket.assigns.dataset,
                 ScopeHelpers.scope_opts(socket)
               )

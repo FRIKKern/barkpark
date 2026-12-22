@@ -103,15 +103,15 @@ defmodule Barkpark.Content.PortableTextPaths do
 
   @doc """
   `value` of `field` with `fun` applied to each Portable Text string inside
-  it (the census's convert).
+  it and the field it is the value of (the census's convert).
   """
-  @spec map_strings(map(), term(), (String.t() -> term())) :: term()
+  @spec map_strings(map(), term(), (String.t(), map() -> term())) :: term()
   def map_strings(field, value, fun), do: map_strings(field, value, fun, false)
 
   defp map_strings(field, value, fun, nested?) do
     cond do
       pt?(field, nested?) and not blank?(value) ->
-        fun.(value)
+        fun.(value, stringify(field))
 
       is_map(value) and kind(field) == :composite ->
         Enum.reduce(members(field), value, fn f, acc ->

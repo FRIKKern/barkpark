@@ -60,6 +60,12 @@ defmodule Barkpark.Content.HtmlStringTest do
     "<ul><li>a<ul><li>b</li></ul></li></ul><ul><li>c</li></ul>",
     "<ul><li>a</li></ul><div><ul><li>b</li></ul></div>",
     "<ul><li><p>a</p><p>b</p></li></ul>",
+    "<ol><li>a</li></ol><ul></ul><ol><li>b</li></ol>",
+    "<p><b>a<br></b><br></p>",
+    "<p>a<b><br></b><br></p>",
+    "<p>a<br><b><br></b></p>",
+    ~s(<p><a href="#internal:sec1">a</a></p>),
+    ~s(<p><a href="https://a.no/?data-link-kind='dam'">a</a></p>),
     "<blockquote><p>a</p><p>b</p></blockquote>",
     "<p>H<sub>2</sub>O</p>",
     "<p>a</p><hr><p>b</p>",
@@ -133,7 +139,15 @@ defmodule Barkpark.Content.HtmlStringTest do
     "<td>a</td>",
     "<p>a"
   ]
-  @links ["/x", "https://a.no/?a=1&amp;b=2", "javascript:x", "", "mailto:a@b.no"]
+  @links [
+    "/x",
+    "https://a.no/?a=1&amp;b=2",
+    "javascript:x",
+    "",
+    "mailto:a@b.no",
+    "#internal:sec1",
+    "https://a.no/?data-link-kind='dam'"
+  ]
 
   test "random texts: a whole one says what the parser reads, and none is whole by luck" do
     :rand.seed(:exsss, {17, 71, 1567})
@@ -142,6 +156,7 @@ defmodule Barkpark.Content.HtmlStringTest do
       for _ <- 1..5_000, html = blocks(2), {:ok, blocks} <- [HtmlString.blocks(html)] do
         out = PortableText.to_html(blocks)
         assert facts(out) == facts(html), "#{html}\nbecame\n#{out}"
+        refute Jason.encode!(blocks) =~ ~r/"linkType":"(internal|dam)"/, html
         assert PortableText.from_html(out, blocks) == blocks, html
       end
 
@@ -154,7 +169,11 @@ defmodule Barkpark.Content.HtmlStringTest do
   defp inline(0), do: Enum.random(@words)
 
   defp inline(n) do
-    case Enum.random(1..14) do
+    case Enum.random(1..15) do
+      15 ->
+        # A line break in a mark and one after it.
+        Enum.random(["<b>a<br></b><br>", "<br><i><br></i>", "a<br><br>"])
+
       k when k in 1..7 ->
         Enum.random(@words)
 
@@ -179,7 +198,8 @@ defmodule Barkpark.Content.HtmlStringTest do
   defp blocks(n), do: many(3, fn -> block(n - 1) end)
 
   defp block(n) do
-    case Enum.random(1..9) do
+    case Enum.random(1..10) do
+      10 -> Enum.random(["<ul></ul>", "<ol>\n</ol>"])
       1 -> "<p>#{words(2)}</p>"
       2 -> "<h2>#{words(1)}</h2>"
       3 -> "<div>#{Enum.random([words(1), blocks(n)])}</div>"
@@ -205,16 +225,16 @@ defmodule Barkpark.Content.HtmlStringTest do
     "<#{tag}>#{items}</#{tag}>"
   end
 
-  # Every word with the elements around it, as the parser builds them, with how
-  # many lists and items there are. `b` is `strong`; a paragraph, a div and a
-  # span say nothing.
+  # Every word and drawn line break with the elements around it, as the parser
+  # builds them, with how many lists and items there are. `b` is `strong`; a
+  # paragraph, a div and a span say nothing.
   @same %{"b" => "strong", "i" => "em", "strike" => "s", "del" => "s"}
 
   defp facts(html) do
     tree = html |> LazyHTML.from_fragment() |> LazyHTML.to_tree()
     count = fn tag -> html |> LazyHTML.from_fragment() |> LazyHTML.query(tag) |> Enum.count() end
 
-    {tree |> around([]) |> Enum.reject(&match?({_, ""}, &1)) |> joined(),
+    {tree |> lines([]) |> Enum.reject(&match?({_, ""}, &1)) |> joined(),
      Enum.map(~w(ul ol li), count)}
   end
 
@@ -227,14 +247,33 @@ defmodule Barkpark.Content.HtmlStringTest do
     |> Enum.reverse()
   end
 
+  @block ~w(p div ul ol li h2 blockquote hr td)
+
+  # What stands between two blocks is a line of its own; a browser does not
+  # draw one break at the end of a line.
+  defp lines(nodes, in_) do
+    nodes
+    |> Enum.chunk_by(&match?({tag, _, _} when tag in @block, &1))
+    |> Enum.flat_map(&(&1 |> around(in_) |> undrawn()))
+  end
+
+  defp undrawn(words) do
+    case words |> Enum.reverse() |> Enum.drop_while(&match?({_, ""}, &1)) do
+      [{_, "⏎"} | rest] -> Enum.reverse(rest)
+      _ -> words
+    end
+  end
+
   defp around(nodes, in_), do: Enum.flat_map(nodes, &one(&1, in_))
 
   defp one(text, in_) when is_binary(text),
     do: [{in_ |> Enum.uniq() |> Enum.sort(), String.replace(text, ~r/[ \n]+/, "")}]
 
   defp one({:comment, text}, _in), do: [{[:comment], text}]
-  defp one({"br", _, _}, _in), do: []
-  defp one({tag, _, nodes}, in_) when tag in ~w(p div span), do: around(nodes, in_)
+  # Its marks say nothing: it is drawn the same in and out of them.
+  defp one({"br", _, _}, _in), do: [{[:br], "⏎"}]
+  defp one({"span", _, nodes}, in_), do: around(nodes, in_)
+  defp one({tag, _, nodes}, in_) when tag in ~w(p div), do: lines(nodes, in_)
 
   defp one({tag, _, nodes}, in_) when tag in ~w(ul ol),
     do: around(nodes, [{tag, Enum.count(in_, &is_tuple/1)} | in_])
@@ -243,5 +282,6 @@ defmodule Barkpark.Content.HtmlStringTest do
     do: around(nodes, ["a " <> (attrs |> Map.new() |> Map.get("href", "")) | in_])
 
   defp one({tag, _, []}, _in) when tag in ~w(hr img), do: [{[tag], "!"}]
+  defp one({tag, _, nodes}, in_) when tag in @block, do: lines(nodes, [tag | in_])
   defp one({tag, _, nodes}, in_), do: around(nodes, [Map.get(@same, tag, tag) | in_])
 end

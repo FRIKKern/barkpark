@@ -57,6 +57,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.LiveRefresh
+  alias BarkparkWeb.Studio.EditorSchema
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
@@ -132,7 +133,8 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
          true <-
            rev.type == type and Content.published_id(rev.doc_id) == Content.published_id(id),
          %{} = doc <- socket.assigns[:editor_doc] do
-      schema = socket.assigns[:editor_schema]
+      # This version's rich texts are not the open one's (`EditorSchema.html_texts/3`).
+      schema = EditorSchema.stored(socket.assigns[:editor_schema])
       rev = ViewerClamp.revision_for_viewer(rev, schema, viewer)
       shown = %{doc | title: rev.title, content: rev.content || %{}}
 
@@ -167,6 +169,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
         schema,
         %Barkpark.Content.CallerContext{} = viewer
       ) do
+    schema = EditorSchema.stored(schema)
     clamped = ViewerClamp.revision_for_viewer(doc, schema, viewer)
     rev = %{rev | doc: clamped, form: Content.doc_to_form(clamped, schema)}
 
@@ -187,7 +190,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   and no dialog.
   """
   def shell_assigns(%{desk_revision: %{doc: doc, form: form}} = assigns) do
-    schema = assigns[:editor_schema]
+    schema = EditorSchema.stored(assigns[:editor_schema])
 
     {doc, form} =
       case assigns[:desk_viewer] do
@@ -223,8 +226,10 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   a text field keeps its input (`readonly`), any other is display-only. The
   published view draws its form the same way (`PublishedView`).
   """
-  def locked(%{fields: fields} = schema) when is_list(fields),
-    do: %{schema | fields: Enum.map(fields, &lock/1)}
+  def locked(%{fields: fields} = schema) when is_list(fields) do
+    schema = EditorSchema.stored(schema)
+    %{schema | fields: Enum.map(schema.fields, &lock/1)}
+  end
 
   def locked(schema), do: schema
 

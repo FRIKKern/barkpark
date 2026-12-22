@@ -41,9 +41,9 @@ defmodule Barkpark.Content.LegacyRichHtml do
 
   A stored string that can be Portable Text (`Content.HtmlString`) is drawn from
   its blocks too, so what the person edits is what the save writes. One that
-  cannot be is not drawn here: the field shows its HTML in a plain text box
-  (`FieldInputs`), or an edit would lose what the scrub and the blocks leave out
-  (task-17e71e1567aa0ab3).
+  cannot be is not drawn here: Studio shows it as a long text
+  (`BarkparkWeb.Studio.EditorSchema`), or an edit would lose what the scrub and
+  the blocks leave out (task-17e71e1567aa0ab3).
   """
 
   alias Barkpark.Content.Forms.HtmlStrings

@@ -44,7 +44,6 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   alias Barkpark.Content.HtmlString
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
-  alias Barkpark.Content.TextRebase
 
   @doc """
   `params` with each object field rebased onto `theirs`. Only a field the
@@ -227,20 +226,9 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   # when the store holds another one than that string now.
   defp theirs?(value, base, theirs, name) do
     value === base or
-      (is_binary(base) and is_list(value) and Map.fetch(theirs, name) != {:ok, base} and
-         reads_as?(base, value))
+      (is_binary(base) and Map.fetch(theirs, name) != {:ok, base} and
+         HtmlString.holds?(base, value))
   end
-
-  # Whether a stored value draws as `blocks`; a string only when blocks hold
-  # all of it.
-  defp reads_as?(stored, blocks) when is_binary(stored) do
-    case HtmlString.blocks(stored) do
-      {:ok, read} -> PortableTextMerge.same_drawn?(read, blocks)
-      :lossy -> false
-    end
-  end
-
-  defp reads_as?(_stored, _blocks), do: false
 
   # An empty editor posts "" (its draw of no blocks): read as no blocks, so
   # another editor's words in the row are merged, not written over (#29235
@@ -306,10 +294,9 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   defp top_theirs(params, fields, base, theirs) do
     Enum.reduce(fields, params, fn
       %{"name" => key, "type" => "richText"}, acc when is_map_key(acc, key) ->
-        if is_list(acc[key]) and is_binary(base[key]) and
-             theirs?(acc[key], base[key], theirs, key),
-           do: Map.delete(acc, key),
-           else: acc
+        if is_binary(base[key]) and theirs?(acc[key], base[key], theirs, key),
+          do: Map.delete(acc, key),
+          else: acc
 
       _field, acc ->
         acc
@@ -361,11 +348,6 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
 
           {{:ok, was}, {:ok, mine}, stored} when is_binary(mine) ->
             cond do
-              # A string that cannot be blocks (`HtmlString`), drawn as its
-              # HTML and posted as one: read by the exact string too.
-              html_string?(field, stored) or html_string?(field, was) ->
-                if was === stored, do: acc, else: Map.delete(acc, key)
-
               HtmlBody.field?(field, stored) ->
                 Map.put(acc, key, HtmlBody.rebase(mine, stored, was))
 
@@ -407,9 +389,6 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
         acc
     end)
   end
-
-  defp html_string?(field, value),
-    do: HtmlBody.stored_string?(field, value) and String.trim(value) != ""
 
   # Blocks whose spans hold no words, and nothing else: no image, no
   # custom block, no inline object.
@@ -468,27 +447,12 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
     rebase(subs, kept, base, theirs, {seen, at})
   end
 
-  # A text one of them holds as an HTML string (task-17e71e1567aa0ab3). It is
-  # merged as text between two strings, and by blocks where all of it can be;
-  # what cannot be merged is written as posted, or, when the page's own value
-  # is known and the store moved on from it, the store is kept.
+  # The store's text is an HTML string (`HtmlString`): kept unless the page's
+  # own value is it. Never merged: a merge gives blocks.
   defp rich_text(_base, mine, theirs, {:ok, was}) when is_binary(theirs) and theirs != "" do
-    if mine === theirs or was === theirs or (is_list(was) and reads_as?(theirs, was)) or
-         (is_list(mine) and reads_as?(theirs, mine)),
-       do: mine,
-       else: theirs
-  end
-
-  defp rich_text(base, mine, theirs, :error)
-       when is_binary(base) and is_binary(mine) and is_binary(theirs),
-       do: merge_strings(base, mine, theirs)
-
-  defp rich_text(base, mine, theirs, :error)
-       when is_binary(base) and is_list(mine) and is_list(theirs) do
-    case HtmlString.blocks(base) do
-      {:ok, blocks} -> rich_text(blocks, mine, theirs, :error)
-      :lossy -> mine
-    end
+    if was === theirs or HtmlString.holds?(theirs, was) or HtmlString.holds?(theirs, mine),
+      do: mine,
+      else: theirs
   end
 
   # What the tab believed stored: the store still holds it, or the post is
@@ -527,12 +491,4 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   end
 
   defp rich_text(_base, mine, _theirs, _seen), do: mine
-
-  # Two changes of one string in two places both land; in one place the later
-  # post does, as for any text (`TextRebase`).
-  defp merge_strings(base, mine, theirs) do
-    if Enum.any?([base, mine, theirs], &(byte_size(&1) > TextRebase.max_bytes())),
-      do: mine,
-      else: TextRebase.merge3(base, mine, theirs)
-  end
 end

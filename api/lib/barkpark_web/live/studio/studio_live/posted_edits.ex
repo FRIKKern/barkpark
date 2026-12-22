@@ -77,19 +77,10 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
     waiting = waiting(socket, socket.assigns[:editor_form] || %{}) -- target(socket)
     kept = old_values(socket, params, raw_params, waiting)
     params = with_seen_blocks(params, raw_params, socket)
-    {schema, now} = {socket.assigns[:editor_schema], saved_doc.content}
-
-    was =
-      case Lifecycle.base_doc(socket) do
-        %{content: %{} = content} -> content
-        _ -> nil
-      end
-
-    params = Forms.with_html_strings(params, raw_params, was, now, schema)
+    params = with_html_strings(params, raw_params, socket, saved_doc.content)
 
     socket
     |> merge(PostPath.into_buffer(params, socket), kept)
-    |> Forms.follow_html_strings(was, now, schema)
     |> keep_references(saved_doc.content || %{}, socket.assigns[:editor_schema])
   end
 
@@ -187,7 +178,17 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
 
         params
         |> Forms.with_seen_blocks(raw, seen, schema)
-        |> Forms.with_html_strings(raw, seen, seen, schema)
+        |> with_html_strings(raw, socket, seen)
+
+      _ ->
+        params
+    end
+  end
+
+  defp with_html_strings(params, raw, socket, now) do
+    case Lifecycle.base_doc(socket) do
+      %{content: was} ->
+        Forms.with_html_strings(params, raw, was, now, socket.assigns[:editor_schema])
 
       _ ->
         params
