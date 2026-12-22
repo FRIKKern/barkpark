@@ -7,6 +7,9 @@ defmodule BarkparkWeb.MutateAddedItemTypeTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # @impacted-by lib/barkpark/content/item_types.ex
+  # @impacted-by lib/barkpark/content/mutations/added_item_types.ex
+
   alias Barkpark.{Auth, Content, QueryCounter, Tenancy}
   alias Barkpark.Content.CallerContext
   alias Barkpark.Tenancy.Auth, as: TenancyAuth

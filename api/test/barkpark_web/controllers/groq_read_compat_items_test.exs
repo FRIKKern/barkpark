@@ -10,6 +10,8 @@ defmodule BarkparkWeb.GroqReadCompatItemsTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # @impacted-by lib/barkpark/content/item_types.ex
+
   alias Barkpark.{Auth, Content, Tenancy}
 
   @dataset "groq_items_ds"
