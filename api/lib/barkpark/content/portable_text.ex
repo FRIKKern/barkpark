@@ -699,7 +699,7 @@ defmodule Barkpark.Content.PortableText do
       |> Enum.with_index()
       |> Enum.map_reduce(taken, fn
         {{kind, block, _i}, _p}, taken when kind in [:kept, :moved] ->
-          {{:fixed, block}, taken}
+          {{if(match?(%{"_type" => "block"}, block), do: :fixed, else: :box), block}, taken}
 
         {{:rebuilt, block}, p}, taken ->
           j = pairs[p]
@@ -722,13 +722,17 @@ defmodule Barkpark.Content.PortableText do
       end)
 
     # A block kept twice (a value stored with one key on two blocks) holds
-    # that key once: the later one is unpaired.
+    # that key once: the later one is unpaired. A custom block keeps its own: the
+    # page names it by that, and in the next save it would be another one, or none.
     {blocks, held} =
       Enum.map_reduce(blocks, MapSet.new(), fn
         {:fixed, %{"_key" => k} = block}, held when is_binary(k) ->
           if MapSet.member?(held, k),
             do: {{:unpaired, block}, held},
             else: {{:fixed, block}, MapSet.put(held, k)}
+
+        {:box, %{"_key" => k}} = box, held when is_binary(k) ->
+          {box, MapSet.put(held, k)}
 
         other, held ->
           {other, held}

@@ -145,7 +145,14 @@ defmodule Barkpark.Content.PortableTextMerge do
   defp lined_up(base, mine, theirs, m, t, opts) do
     if crossed?(m, t),
       do: crossed_view(base, mine, theirs, m, t),
-      else: three_way(base, m, t, Keyword.get(opts, :inline, true) && keys(mine, theirs))
+      else:
+        three_way(
+          base,
+          m,
+          t,
+          Keyword.get(opts, :inline, true) && keys(mine, theirs),
+          doubled(theirs)
+        )
   end
 
   # The base with each block one side changed taken as the other side's
@@ -248,7 +255,7 @@ defmodule Barkpark.Content.PortableTextMerge do
   # `keys`: how many times the field uses each key, for an inline object of
   # a block merged inside it (`Inline`, task-8619a5423030aca8); false
   # leaves the merge inside one block out.
-  defp three_way(base, m, t, keys) do
+  defp three_way(base, m, t, keys, doubled) do
     budget = if keys, do: @inline_bytes, else: -1
 
     {at, _left} =
@@ -261,8 +268,8 @@ defmodule Barkpark.Content.PortableTextMerge do
       end)
 
     case for({:clash, _, {:changed, b}} <- at, do: text(b)) do
-      [] -> {:ok, build(at, m.ins, t.ins)}
-      texts -> {:clash, texts, build(at, m.ins, t.ins)}
+      [] -> {:ok, build(at, m.ins, t.ins, doubled)}
+      texts -> {:clash, texts, build(at, m.ins, t.ins, doubled)}
     end
   end
 
@@ -311,7 +318,7 @@ defmodule Barkpark.Content.PortableTextMerge do
         end
       end)
 
-    view = build(at, m.ins, t.ins)
+    view = build(at, m.ins, t.ins, doubled(theirs))
 
     if bounded?(view, mine, theirs),
       do: {:clash, banner(view, theirs), view},
@@ -437,7 +444,7 @@ defmodule Barkpark.Content.PortableTextMerge do
 
   # Mine for a clashed block. Inserts at one place come from one side only
   # (`certain?/2`).
-  defp build(at, m_ins, t_ins) do
+  defp build(at, m_ins, t_ins, doubled) do
     head = Map.get(t_ins, -1, []) ++ Map.get(m_ins, -1, [])
 
     body =
@@ -456,7 +463,7 @@ defmodule Barkpark.Content.PortableTextMerge do
         block ++ Map.get(t_ins, i, []) ++ Map.get(m_ins, i, [])
       end)
 
-    (head ++ body) |> unique_keys() |> unique_objects()
+    (head ++ body) |> unique_keys(doubled) |> unique_objects()
   end
 
   # What a side did, against the base:
@@ -572,12 +579,13 @@ defmodule Barkpark.Content.PortableTextMerge do
   # A merge can put two blocks with one `_key` side by side (each side kept
   # the key of the base block it changed): the later one gets a new key.
   # `next` carries each key's counter, so d blocks sharing a key cost d
-  # tries, not d² (task-d1eb66738fe73ed0, as `unique_objects/1`).
-  defp unique_keys(blocks) do
+  # tries, not d² (task-d1eb66738fe73ed0, as `unique_objects/1`). A custom block
+  # that is stored under a key another one has keeps it: a page names it by that.
+  defp unique_keys(blocks, doubled) do
     {out, _} =
       Enum.map_reduce(blocks, {MapSet.new(), %{}}, fn
         %{"_key" => k} = b, {seen, next} when is_binary(k) ->
-          if MapSet.member?(seen, k) do
+          if MapSet.member?(seen, k) and not MapSet.member?(doubled, b) do
             {k2, n} = fresh_n(k, seen, Map.get(next, k, 1))
             {Map.put(b, "_key", k2), {MapSet.put(seen, k2), Map.put(next, k, n + 1)}}
           else
@@ -589,6 +597,16 @@ defmodule Barkpark.Content.PortableTextMerge do
       end)
 
     out
+  end
+
+  # The custom blocks of a stored value whose key another block has too.
+  defp doubled(blocks) do
+    keys = Enum.frequencies(for %{"_key" => k} <- blocks, do: k)
+
+    for %{"_type" => type, "_key" => k} = b <- blocks,
+        type != "block" and keys[k] > 1,
+        into: MapSet.new(),
+        do: b
   end
 
   # An inline object key is unique in the whole field (task-1f8cff9d0bb3af3e,
