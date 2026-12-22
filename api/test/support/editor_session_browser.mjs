@@ -155,12 +155,15 @@ async function person() {
     window.addEventListener('phx:page-loading-start', (e) => note(`loading-${e.detail?.kind}`));
     window.WebSocket = class extends window.WebSocket {
       send(data) {
-        if (typeof data === 'string' && data.includes('"autosave"')) note('posts');
+        const post = typeof data === 'string' && data.includes('"autosave"');
+        if (window.testDeadLine) return post && note('unheard');
+        if (post) note('posts');
         return super.send(data);
       }
 
       constructor(...args) {
         super(...args);
+        this.addEventListener('message', (e) => window.testDeadLine && e.stopImmediatePropagation());
         this.addEventListener('open', () => note('open'));
         this.addEventListener('close', (e) => note(`closed(${e.code}${e.reason && ` ${e.reason}`})`));
       }
@@ -440,6 +443,22 @@ step('delete a row and undo it', async (context) => {
   await check('undone', page, id, BASE);
 });
 
+step('drag a row on the last letter', async (context) => {
+  const id = await doc();
+  const page = await open(context, id);
+  await at(page, 'doc[title]');
+  await page.keyboard.type(' last');
+  const from = await row(page, 0).locator('[data-desk-item-handle]').boundingBox();
+  const to = await row(page, 1).boundingBox();
+  const x = from.x + from.width / 2;
+  await page.mouse.move(x, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, to.y + to.height / 2, { steps: 8 });
+  await page.mouse.move(x, to.y + to.height - 2, { steps: 4 });
+  await page.mouse.up();
+  await check('dragged', page, id, { ...BASE, title: 'The first title last', rows: [BASE.rows[1], BASE.rows[0]] });
+});
+
 current = 'the line';
 for (const how of ['cut', 'restart']) {
   step(`${how} while writing a title and an intro`, async (context) => {
@@ -469,6 +488,46 @@ for (const how of ['cut', 'restart']) {
     await check('back', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. Online. Offline words.'] });
   });
 }
+
+// A line that dies with no word: what is sent goes nowhere, and the page
+// finds out later (longer ago than the page calls "just now", 1.5 s).
+step('a dead line nobody noticed yet', async (context) => {
+  const id = await doc();
+  const page = await open(context, id);
+  await page.evaluate(() => { window.testDeadLine = true; });
+  await at(page, 'doc[title]');
+  await page.keyboard.type(' unheard');
+  await at(page, MAIN);
+  await page.keyboard.type(' Unheard.');
+  await named(page, 'doc[main].kicker').focus();
+  await page.waitForFunction(() => (sessionStorage.getItem('test-line').match(/unheard(?!\))/g) || []).length > 1);
+  await page.waitForTimeout(1_600);
+  await down(page);
+  await page.evaluate(() => { window.testDeadLine = false; });
+  await back(page);
+  await check('back', page, id, { ...BASE, title: 'The first title unheard', main: [BASE.main[0], 'normal: Second paragraph. Unheard.'] });
+});
+
+step('two people, one on a cut line', async (context) => {
+  const id = await doc();
+  const other = await person();
+  const [a, b] = [await open(context, id), await open(other, id)];
+  await a.evaluate(() => { window.testDeadLine = true; });
+  await at(a, MAIN);
+  await a.keyboard.type(' From A.');
+  await named(a, 'doc[title]').focus();
+  await at(b, 'doc[intro]');
+  await b.keyboard.type(' From B.');
+  await check('B', b, id, { ...BASE, intro: 'The intro. From B.' });
+  await down(a);
+  await a.evaluate(() => { window.testDeadLine = false; });
+  await back(a);
+  const want = { ...BASE, intro: 'The intro. From B.', main: [BASE.main[0], 'normal: Second paragraph. From A.'] };
+  await check('back, A', a, id, want);
+  await joined(b);
+  await check('back, B', b, id, want);
+  await other.close();
+});
 
 step('cut on the last letter in a text', async (context) => {
   const id = await doc();
@@ -508,12 +567,8 @@ step('signed out while writing', async (context) => {
   await page.keyboard.type(' before');
   await check('before', page, id, { ...BASE, title: 'The first title before' });
   await ask('expire');
-  await page.keyboard.type(' after').catch(() => {});
-  const out = await until(async () => ({
-    kept: (await newest(id)).title.endsWith(' after'),
-    told: /\/login/.test(page.url()) || /signed out|sign in again|expired|no longer|not saved|failed/i.test((await told(page)).join(' ')),
-  }), (v) => v.kept || v.told);
-  if (!out.ok) throw new Error(`neither\n  the page says: ${JSON.stringify(await told(page))}`);
+  await page.waitForURL(/\/login/);
+  await page.getByText(/sign in again/i).first().waitFor();
 });
 
 current = 'leaving';
@@ -589,6 +644,24 @@ step('two people in one document', async (context) => {
   await other.close();
 });
 
+// Both in one paragraph at once: both are stored, or the one held is told.
+step('two people in one paragraph', async (context) => {
+  const id = await doc();
+  const other = await person();
+  const [a, b] = [await open(context, id), await open(other, id)];
+  await at(a, MAIN);
+  await at(b, MAIN);
+  await Promise.all([a.keyboard.type(' Alpha words.'), b.keyboard.type(' Beta words.')]);
+  const banner = '[data-test-id="doc-conflict-banner"]';
+  const out = await until(async () => ({
+    text: textOf((await newest(id)).content.main.text).join('\n'),
+    told: await a.locator(banner).count() + await b.locator(banner).count(),
+  }), (v) => v.told || (/Alpha words\./.test(v.text) && /Beta words\./.test(v.text)));
+  log(`        ${out.value.told ? 'held, and told' : 'both stored'}`);
+  if (!out.ok) throw new Error(`neither stored nor told: ${JSON.stringify(out.value)}\n  A: ${JSON.stringify(await told(a))}\n  B: ${JSON.stringify(await told(b))}`);
+  await other.close();
+});
+
 step('write on right after publish', async (context) => {
   const id = await doc();
   const page = await open(context, id);
@@ -644,7 +717,9 @@ step('publish, change, discard, duplicate, change language', async (context) => 
   await check('duplicated on the last letter', null, id, { ...live, title: 'The first title again' });
 });
 
-step('unpublish on the last letter', async (context) => {
+// The words make a draft, and a document with a draft offers no Unpublish:
+// the press does nothing, the words stay.
+step('unpublish on the last letter, then for real', async (context) => {
   const id = await doc();
   const page = await open(context, id);
   await publish(page);
@@ -653,10 +728,18 @@ step('unpublish on the last letter', async (context) => {
   await at(page, MAIN);
   await page.keyboard.type(' last');
   await menu(page, 'unpublish');
+  const want = { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. last'] };
+  await check('kept', page, id, want);
+  await check('still published', null, id, BASE, published);
+  if (await page.locator('[data-desk-confirm="unpublish"]').count()) throw new Error('asked to unpublish a document with a draft');
+  await publish(page);
+  await check('published again', null, id, want, published);
+  await page.locator('#publish-review').waitFor({ state: 'detached' });
+  await menu(page, 'unpublish');
   await page.locator('[data-desk-confirm="unpublish"]').click();
-  await until(() => published(id), (d) => !d);
-  if (await published(id)) throw new Error('still published');
-  await check('unpublished', page, id, { ...BASE, main: [BASE.main[0], 'normal: Second paragraph. last'] });
+  const gone = await until(() => published(id), (d) => !d);
+  if (!gone.ok) throw new Error('still published');
+  await check('unpublished', page, id, want);
 });
 
 step('restore the first version on the last letter', async (context) => {
@@ -674,9 +757,7 @@ step('restore the first version on the last letter', async (context) => {
   await page.locator('[data-desk-revision-footer] [id$="-revert"]').click();
   await page.locator('[data-desk-revert-confirm]').click();
   await check('restored', null, id, BASE);
-  await page.reload();
-  await ready(page, id);
-  await check('restored, loaded again', page, id, BASE);
+  await check('restored, opened again', await open(context, id), id, BASE);
 });
 
 // ── Run them ───────────────────────────────────────────────────────────────
