@@ -350,11 +350,14 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
   # `new` leaves blank, or leaves out, something `old` holds. An array is
   # compared row by row only while it keeps its length; a row's `_key` and
-  # `_type` are not text.
+  # `_type` are not text. A stored object in a list of words is posted back as
+  # its JSON (`KeptRows`): it is all there, though none of its keys are. Read as
+  # taken away, a word refused beside it was put back to the stored text.
   defp takes_away?(old, new) do
     cond do
       blank?(old) -> false
       blank?(new) -> true
+      match?(%{"_json" => _}, new) -> false
       plain_map?(old) and plain_map?(new) -> Enum.any?(old, &key_taken?(&1, new))
       is_list(old) and is_list(new) and length(old) == length(new) -> zip_taken?(old, new)
       true -> false

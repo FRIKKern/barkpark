@@ -269,7 +269,9 @@ defmodule Barkpark.Sync.PusherTest do
   describe "payload_mutations/3 (F2 fail-closed seam)" do
     test "nil base → fail-closed create (no ifRevisionID, NOT createOrReplace)" do
       doc = %{"_id" => "d", "_type" => "post", "_rev" => "r1"}
-      assert Pusher.payload_mutations(doc, "post", nil) == [%{"create" => doc}]
+
+      assert Pusher.payload_mutations(doc, "post", nil) ==
+               [%{"create" => %{"_id" => "d", "_type" => "post", "content" => %{}}}]
     end
 
     test "known base → createOrReplace carrying ifRevisionID" do
@@ -279,6 +281,68 @@ defmodule Barkpark.Sync.PusherTest do
       assert create["ifRevisionID"] == "rev1"
       assert create["_id"] == "d"
       refute Map.has_key?(create, "create")
+    end
+
+    # Older servers store a guard that stands beside the fields. They read the
+    # outer key as the guard and `content` as the document, as this one does.
+    test "the fields go under content, with the guard outside" do
+      doc = %{
+        "_id" => "d",
+        "_type" => "post",
+        "_rev" => "r1",
+        "_draft" => true,
+        "title" => nil,
+        "body" => "hi",
+        "status" => "sold",
+        "ifRevisionID" => "mine",
+        "ifMatch" => "too"
+      }
+
+      fields = Map.take(doc, ~w(body status ifRevisionID ifMatch))
+      body = %{"_id" => "d", "_type" => "post", "title" => nil, "content" => fields}
+
+      assert Pusher.payload_mutations(doc, "post", nil) == [%{"create" => body}]
+
+      assert Pusher.payload_mutations(doc, "post", "rev1") ==
+               [%{"createOrReplace" => Map.put(body, "ifRevisionID", "rev1")}]
+    end
+
+    test "a field of the document's own named content stays a field" do
+      doc = %{"_id" => "d", "_type" => "post", "content" => %{"a" => 1}, "body" => "hi"}
+      assert [%{"create" => %{"content" => fields}}] = Pusher.payload_mutations(doc, "post", nil)
+      assert fields == %{"content" => %{"a" => 1}, "body" => "hi"}
+    end
+
+    test "also when the document's other fields are all named as columns" do
+      keys = %{"_id" => "d", "_type" => "post", "title" => "T"}
+      content = %{"content" => %{"a" => 1}}
+
+      for more <- [%{}, %{"status" => "review"}, %{"doc_id" => "INV-42", "type" => "x"}] do
+        fields = Map.merge(content, more)
+        doc = keys |> Map.merge(fields) |> Map.merge(%{"_rev" => "r1", "_draft" => true})
+        body = Map.put(keys, "content", fields)
+
+        assert Pusher.payload_mutations(doc, "post", nil) == [%{"create" => body}]
+
+        assert Pusher.payload_mutations(doc, "post", "rev1") ==
+                 [%{"createOrReplace" => Map.put(body, "ifRevisionID", "rev1")}]
+      end
+    end
+
+    test "an event document that has its fields under content is sent as it is" do
+      doc = %{
+        "doc_id" => "d",
+        "type" => "task",
+        "title" => "T",
+        "status" => "draft",
+        "rev" => "r1",
+        "content" => %{"kind" => "task"}
+      }
+
+      assert Pusher.payload_mutations(doc, "task", nil) == [%{"create" => doc}]
+
+      assert Pusher.payload_mutations(doc, "task", "rev1") ==
+               [%{"createOrReplace" => Map.put(doc, "ifRevisionID", "rev1")}]
     end
   end
 
