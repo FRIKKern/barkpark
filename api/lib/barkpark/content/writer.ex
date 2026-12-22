@@ -31,6 +31,7 @@ defmodule Barkpark.Content.Writer do
     TitleDerivation,
     Today,
     Warnings,
+    WriteGuard,
     WriteScope
   }
 
@@ -593,7 +594,8 @@ defmodule Barkpark.Content.Writer do
          :ok <- refuse_colliding_status(attrs, shape),
          :ok <- FixedDocuments.check_create(type, attrs, dataset, opts) do
       opts = TitleIntent.capture(opts, type, attrs)
-      do_create_document_from_attrs(type, from_envelope(attrs, shape), dataset, opts)
+      attrs = attrs |> from_envelope(shape) |> WriteGuard.drop(type, dataset, opts)
+      do_create_document_from_attrs(type, attrs, dataset, opts)
     end
   end
 
@@ -2367,8 +2369,11 @@ defmodule Barkpark.Content.Writer do
   @reserved_in Envelope.reserved_keys() ++ ~w(doc_id type dataset rev title status content)
 
   @doc false
-  def from_envelope(attrs, type, dataset, opts),
-    do: from_envelope(attrs, envelope_shape(type, attrs, dataset, opts))
+  def from_envelope(attrs, type, dataset, opts) do
+    attrs
+    |> from_envelope(envelope_shape(type, attrs, dataset, opts))
+    |> WriteGuard.drop(type, dataset, opts)
+  end
 
   @doc false
   def from_envelope(%{"content" => content} = attrs) when is_map(content),
@@ -2424,7 +2429,8 @@ defmodule Barkpark.Content.Writer do
   #
   # The exemption list also includes optimistic-lock controls (ifMatch and
   # ifRevisionID) and scope columns. Keep those separate from @reserved_in,
-  # which controls what flat inputs fold into content.
+  # which controls what flat inputs fold into content: a type may declare a
+  # field with a lock control's name (`WriteGuard`).
   @document_columns ~w(workspace_id project_id dataset_id owner_id)
 
   @collide_exempt @reserved_in ++ ~w(ifMatch ifRevisionID) ++ @document_columns
@@ -2577,12 +2583,13 @@ defmodule Barkpark.Content.Writer do
 
   defp refuse_colliding_status(_attrs, _shape), do: :ok
 
-  defp envelope_shape(type, %{"content" => content} = attrs, dataset, opts)
-       when is_map(content) do
+  @doc false
+  def envelope_shape(type, %{"content" => content} = attrs, dataset, opts)
+      when is_map(content) do
     if flat_export?(type, attrs, dataset, opts), do: :flat_authored, else: :nested
   end
 
-  defp envelope_shape(type, _attrs, dataset, opts) do
+  def envelope_shape(type, _attrs, dataset, opts) do
     if opts[:restore] == true or schema_declares_status?(type, dataset, opts),
       do: :flat_authored,
       else: :flat_lifecycle

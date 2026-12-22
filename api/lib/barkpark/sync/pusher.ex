@@ -41,6 +41,7 @@ defmodule Barkpark.Sync.Pusher do
 
   require Logger
 
+  alias Barkpark.Content.WriteGuard
   alias Barkpark.Sync.{PushConflict, PushCursor, PushDocRev}
 
   @type ctx :: %{
@@ -259,7 +260,9 @@ defmodule Barkpark.Sync.Pusher do
           {:ok, String.t()} | {:error, {:rev_mismatch, map()}} | {:error, :transient}
   def push(ctx, event, if_revision_id) do
     doc = event.document || %{}
-    mutations = payload_mutations(doc, event.type, if_revision_id)
+    scope = if ws = ws_id(ctx), do: [workspace_id: ws], else: []
+    declared = WriteGuard.declared(event.type, ctx.dataset, scope)
+    mutations = payload_mutations(doc, event.type, if_revision_id, declared)
 
     request(ctx, mutate_url(ctx, event), %{"mutations" => mutations})
     |> case do
@@ -316,18 +319,27 @@ defmodule Barkpark.Sync.Pusher do
   Pure mutation-payload builder (testability seam): the primary mutation plus a
   conditional `publish`. `base_rev == nil` → fail-CLOSED `create`;
   `base_rev` known → `createOrReplace`+`ifRevisionID`.
+
+  `declared` is `WriteGuard.declared/3` for the type. A guard name an older
+  server stored in the document is not sent; a declared one is the document's
+  own, so the guard takes the other name. With both declared nothing can guard
+  the write, and it falls back to the fail-CLOSED `create`.
   """
-  @spec payload_mutations(map(), String.t() | nil, String.t() | nil) :: [map()]
-  def payload_mutations(doc, type, base_rev),
-    do: [primary_mutation(doc, base_rev)] ++ maybe_publish(doc, type)
+  @spec payload_mutations(map(), String.t() | nil, String.t() | nil, [String.t()]) :: [map()]
+  def payload_mutations(doc, type, base_rev, declared \\ []),
+    do: [primary_mutation(doc, base_rev, declared)] ++ maybe_publish(doc, type)
 
   # base_rev unknown (never acked, never primed) → fail-CLOSED create:
   # a genuinely-new doc lands, a doc that unexpectedly exists on the remote
   # returns 409 → PushConflict (invariant #5), NEVER an unconditional overwrite.
-  defp primary_mutation(doc, nil), do: %{"create" => doc}
+  defp primary_mutation(doc, nil, declared), do: %{"create" => WriteGuard.strip(doc, declared)}
 
-  defp primary_mutation(doc, rev) when is_binary(rev),
-    do: %{"createOrReplace" => Map.put(doc, "ifRevisionID", rev)}
+  defp primary_mutation(doc, rev, declared) when is_binary(rev) do
+    case WriteGuard.put(doc, rev, declared) do
+      {:ok, guarded} -> %{"createOrReplace" => guarded}
+      :error -> primary_mutation(doc, nil, declared)
+    end
+  end
 
   defp maybe_publish(%{"_draft" => false} = doc, type) when is_binary(type) do
     case doc["_publishedId"] || doc["_id"] do
