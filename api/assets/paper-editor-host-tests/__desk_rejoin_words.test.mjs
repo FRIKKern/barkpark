@@ -47,12 +47,18 @@ async function check(name, fn) {
   }
 }
 
-// The editor form as the server draws it: a title and one row string.
-const form = ({ doc = "d1", title = "T0", note = "n1" } = {}) =>
+const RICH = "doc[main].text";
+
+// The editor form as the server draws it: a title, one row string, a text
+// area, a rich text's hidden input and a reference's.
+const form = ({ doc = "d1", title = "T0", note = "n1", rt = "g0", kind = "a" } = {}) =>
   `<div id="pane-form-holder"><form id="editor-form" phx-value-_bp_doc="${doc}">` +
   `<input type="text" id="f-title" name="doc[title]" value="${title}">` +
   `<div id="row-r1"><input type="text" id="f-doc-rows-0-row-note" name="doc[rows][0].note" value="${note}"></div>` +
   `<textarea id="f-body" name="doc[body]">b0</textarea>` +
+  `<select id="f-kind" name="doc[kind]">${["a", "b", "c"].map((v) => `<option value="${v}"${v === kind ? " selected" : ""}>${v}</option>`).join("")}</select>` +
+  `<div id="rt-${rt}" phx-update="ignore"><input type="hidden" name="${RICH}" value="r0"><bp-rich-text-editor></bp-rich-text-editor></div>` +
+  `<div id="ref" phx-update="ignore"><input type="hidden" name="doc[ref]" value="p1"></div>` +
   `</form></div>`;
 
 // Another LiveView on the page (the server vitals): it rejoins with its own patch.
@@ -78,6 +84,9 @@ function page(first = form()) {
   const el = (name) => document.querySelector(`[name="${name}"]`);
   const posts = [];
   document.addEventListener("input", (e) => posts.push(e.target.name));
+  // LiveView posts a waiting input at once on this event, which does not bubble.
+  const flushed = [];
+  document.addEventListener("blur", (e) => e.isTrusted || flushed.push(e.target.name), true);
 
   const patch = (next, root = "pane-form-holder") => {
     const focused = document.activeElement;
@@ -87,6 +96,7 @@ function page(first = form()) {
       getNodeKey: (node) => node.id,
       onBeforeElUpdated: (fromEl, toEl) => {
         onBeforeElUpdated(fromEl, toEl);
+        if (fromEl.getAttribute("phx-update") === "ignore") return false;
         const formInput = /^(INPUT|TEXTAREA|SELECT)$/.test(fromEl.tagName);
         if (focused && fromEl.isSameNode(focused) && formInput && fromEl.type !== "hidden") {
           for (const { name, value } of [...toEl.attributes]) if (name !== "value") fromEl.setAttribute(name, value);
@@ -102,10 +112,15 @@ function page(first = form()) {
     el(name).value = text;
     el(name).dispatchEvent(new window.Event("input", { bubbles: true }));
   };
+  // A rich text editor writes its words to its hidden input.
+  const write = (name, text) => {
+    el(name).value = text;
+    el(name).dispatchEvent(new window.Event("input", { bubbles: true }));
+  };
   const drop = () =>
     window.dispatchEvent(new window.CustomEvent("phx:page-loading-start", { detail: { kind: "error", to: "http://localhost/" } }));
   const settle = () => new Promise((r) => window.setTimeout(r, 5));
-  return { window, document, el, patch, type, drop, settle, posts };
+  return { window, document, el, patch, type, write, drop, settle, posts, flushed };
 }
 
 const ROW = "doc[rows][0].note";
@@ -256,6 +271,127 @@ await check("a read-only field takes the server's value", async () => {
   p.el("doc[title]").focus();
   p.patch(form().replace('value="n1">', 'value="n1" readonly>'));
   assert.equal(p.el(ROW).value, "n1");
+});
+
+await check("the kept words are posted at once, before a second patch can draw the stored value", async () => {
+  const p = page();
+  p.drop();
+  p.type("doc[title]", "T0 Y");
+  p.el(ROW).focus();
+  p.posts.length = 0;
+  p.flushed.length = 0;
+  p.patch(form());
+  await null;
+  assert.deepEqual(p.posts, ["doc[title]"], "posted before the next message is read");
+  assert.deepEqual(p.flushed, ["doc[title]"], "and without its delay");
+});
+
+await check("a post the server never answered, long before the drop was noticed: kept and posted", async () => {
+  const p = page();
+  const real = p.window.Date.now;
+  p.window.Date.now = () => real() - 60_000;
+  p.type("doc[title]", "T0 Y");
+  p.write(RICH, "r0 Y");
+  p.window.Date.now = real;
+  p.el("doc[title]").setAttribute("data-phx-ref-lock", "3");
+  p.el(RICH).setAttribute("data-phx-ref-lock", "4");
+  p.el(ROW).focus();
+  p.drop();
+  p.posts.length = 0;
+  p.patch(form());
+  assert.equal(p.el("doc[title]").value, "T0 Y");
+  await p.settle();
+  assert.deepEqual(p.posts, ["doc[title]", RICH]);
+});
+
+await check("a rich text typed while down: posted once after the rejoin, at once", async () => {
+  const p = page();
+  p.drop();
+  p.write(RICH, "r0 Y");
+  p.write(RICH, "r0 YY");
+  p.posts.length = 0;
+  p.flushed.length = 0;
+  p.patch(form());
+  await p.settle();
+  assert.equal(p.el(RICH).value, "r0 YY");
+  assert.deepEqual(p.posts, [RICH]);
+  assert.deepEqual(p.flushed, [RICH]);
+});
+
+await check("a rich text typed just before the drop: posted; one typed long before and answered: not", async () => {
+  const p = page();
+  p.write(RICH, "r0 Y");
+  p.drop();
+  p.posts.length = 0;
+  p.patch(form());
+  await p.settle();
+  assert.deepEqual(p.posts, [RICH]);
+
+  const old = page();
+  const real = old.window.Date.now;
+  old.window.Date.now = () => real() - 60_000;
+  old.write(RICH, "r0 old");
+  old.window.Date.now = real;
+  old.drop();
+  old.posts.length = 0;
+  old.patch(form());
+  await old.settle();
+  assert.deepEqual(old.posts, []);
+});
+
+await check("the rejoin draws another document: its rich text is not posted", async () => {
+  const p = page();
+  p.drop();
+  p.write(RICH, "r0 Y");
+  p.posts.length = 0;
+  p.patch(form({ doc: "d2" }));
+  await p.settle();
+  assert.deepEqual(p.posts, []);
+});
+
+await check("the rejoin draws the rich text anew: the input that went is not posted", async () => {
+  const p = page();
+  p.drop();
+  p.write(RICH, "r0 Y");
+  p.posts.length = 0;
+  p.patch(form({ rt: "g1" }));
+  await p.settle();
+  assert.equal(p.el(RICH).value, "r0");
+  assert.deepEqual(p.posts, []);
+});
+
+await check("a choice made while down: kept and posted", async () => {
+  const p = page();
+  p.drop();
+  p.type("doc[kind]", "b");
+  p.el(ROW).focus();
+  p.posts.length = 0;
+  p.patch(form());
+  assert.equal(p.el("doc[kind]").value, "b");
+  await p.settle();
+  assert.deepEqual(p.posts, ["doc[kind]"]);
+});
+
+await check("a choice made while down, another editor chose too: theirs, nothing posted", async () => {
+  const p = page();
+  p.drop();
+  p.type("doc[kind]", "b");
+  p.el(ROW).focus();
+  p.posts.length = 0;
+  p.patch(form({ kind: "c" }));
+  assert.equal(p.el("doc[kind]").value, "c");
+  await p.settle();
+  assert.deepEqual(p.posts, []);
+});
+
+await check("a hidden input that is no rich text's (a reference) is not posted again", async () => {
+  const p = page();
+  p.drop();
+  p.write("doc[ref]", "p2");
+  p.posts.length = 0;
+  p.patch(form());
+  await p.settle();
+  assert.deepEqual(p.posts, []);
 });
 
 if (failures) {
