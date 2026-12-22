@@ -1,0 +1,126 @@
+name: barkpark-in-ci
+# Tries .github/actions/barkpark the way another repository uses it: the job has
+# the step's own folder and nothing else from this repository. Two commits: the
+# newest with a ready-made build, and one that never had one (it changed no api/
+# file), so the build-it-here path is tried as well.
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/barkpark/**"
+      - ".github/workflows/barkpark-in-ci.yml"
+  workflow_dispatch:
+  push:
+    branches: [o2/barkpark-in-ci]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: barkpark-in-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  try:
+    name: Save and publish against Barkpark (${{ matrix.build }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: ready-made
+            commit: ""
+          - build: built in the job
+            commit: 10531811b22cd729c7219d40126fc5f132bd9efa
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions/barkpark
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - id: barkpark
+        uses: ./.github/actions/barkpark
+        with:
+          commit: ${{ matrix.commit }}
+
+      - name: Read, save a draft, publish
+        env:
+          API: ${{ steps.barkpark.outputs.api-url }}
+          EDITOR: ${{ steps.barkpark.outputs.editor-key }}
+          PUBLISHER: ${{ steps.barkpark.outputs.publisher-key }}
+          COMMIT: ${{ steps.barkpark.outputs.commit }}
+          SECONDS_TO_READY: ${{ steps.barkpark.outputs.seconds }}
+        run: |
+          set -euo pipefail
+          # call WANTED-STATUS KEY PATH [BODY] -> the answer in $answer
+          call() {
+            local want="$1" key="$2" path="$3" status
+            shift 3
+            status="$(curl -sS -o answer.json -w '%{http_code}' -H "authorization: Bearer $key" \
+              -H 'content-type: application/json' ${1:+--data-binary "$1"} "$API/data/$path")"
+            answer="$(cat answer.json)"
+            if [ "$status" != "$want" ]; then echo "::error::$path answered $status, not $want: $answer"; exit 1; fi
+            echo "$status $path"
+          }
+          is() { jq -e "$1" <<<"$answer" > /dev/null || { echo "::error::not true: $1 in $answer"; exit 1; }; }
+
+          echo "1. $COMMIT was ready after $SECONDS_TO_READY s"
+
+          echo "2. a published page, with no draft"
+          call 200 "$EDITOR" doc/production/page/home
+          is '.title == "Home" and (.sections | length) == 2 and .sections[0].blocks[0].binding.field == "ingress"'
+          is '.fields[0].name == "ingress" and (.values.ingress | length) == 1'
+          rev="$(jq -r ._rev <<<"$answer")"
+          call 404 "$EDITOR" doc/production/page/drafts.home
+
+          echo "3. the first save makes a draft and leaves the published page alone"
+          call 200 "$EDITOR" mutate/production "$(jq -nc --arg rev "$rev" \
+            '{mutations: [{patch: {id: "home", ifRevisionID: $rev, set: {title: "New title"}}}]}')"
+          is '.results[0].id == "drafts.home"'
+          call 200 "$EDITOR" doc/production/page/drafts.home
+          is '.title == "New title" and (.sections | length) == 2'
+          call 200 "$EDITOR" doc/production/page/home
+          is '.title == "Home"'
+          [ "$(jq -r ._rev <<<"$answer")" = "$rev" ]
+
+          echo "4. publishing: refused for one key, reviewed and done with the other"
+          call 403 "$EDITOR" mutate/production '{"mutations":[{"publish":{"id":"home","type":"page"}}]}'
+          call 200 "$PUBLISHER" publish-review/production '{"id":"home","type":"page"}'
+          is '.before.title == "Home" and .result.title == "New title"'
+          call 200 "$PUBLISHER" mutate/production "$(jq -c \
+            '{mutations: [{publish: {id: "home", type: "page", publishApproval: {review: .review, confirm: true}}}]}' <<<"$answer")"
+          call 200 "$EDITOR" doc/production/page/home
+          is '.title == "New title"'
+          call 404 "$EDITOR" doc/production/page/drafts.home
+
+          echo "5. a liveEdit page has no draft: a save is public, so the key without publish is refused"
+          live='{"mutations":[{"patch":{"id":"live-home","type":"livePage","set":{"title":"Changed at once"}}}]}'
+          call 403 "$EDITOR" mutate/production "$live"
+          call 200 "$PUBLISHER" mutate/production "$live"
+          call 200 "$EDITOR" doc/production/livePage/live-home
+          is '.title == "Changed at once"'
+          call 404 "$EDITOR" doc/production/livePage/drafts.live-home
+
+          echo "$COMMIT: ready after $SECONDS_TO_READY s; read, draft, 403, publish and liveEdit as expected" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Server log
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP"/barkpark-run/*.log || true
+
+  other-repo:
+    name: The line another repository pastes (no checkout)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - id: barkpark
+        uses: FRIKKern/barkpark/.github/actions/barkpark@33d0857d5d992ce8b8dfb7380d9aa34811ef6ee0
+        with:
+          commit: 2d0ce54a65707217cb8c4a9d48f0c561e980e542
+      - run: |
+          curl -fsS -H "authorization: Bearer $EDITOR_KEY" "$BARKPARK_API/data/doc/production/page/home"
+          echo; tail -n 40 "$RUNNER_TEMP"/barkpark-run/*.log; ss -ltnp
+        env:
+          BARKPARK_API: ${{ steps.barkpark.outputs.api-url }}
+          EDITOR_KEY: ${{ steps.barkpark.outputs.editor-key }}
