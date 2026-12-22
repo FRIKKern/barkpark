@@ -34,6 +34,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.Content.LocalizedText
+  alias BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows
 
   # Mirrors the sentinel in `Barkpark.Content.LocalizedText` — used as the
   # DISPLAY fallback when a field has no configured `fallback_chain`.
@@ -55,6 +56,9 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
   # An array row's own id stem (`ArrayField`), so each row's language inputs
   # differ; nil keeps `f-<field name>`, which every row of an array shares.
   attr :row_id, :string, default: nil
+  # Inside an object or a row: what the formatted text's editors are named by
+  # (`LanguageRows.row/5`), so each stays with its row. nil at the top level.
+  attr :row, :map, default: nil
 
   def localized_text_field(%{id_base: id_base} = assigns) when is_binary(id_base),
     do: BarkparkWeb.Components.Fields.LocalizedTabs.localized_tabs(defaults(assigns))
@@ -123,6 +127,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
             on_change={@on_change}
             readonly={@readonly}
             wrap_key={@wrap_key}
+            row={@row}
             title={@title}
           />
           <%= for err <- lang_errors(@errors, lang) do %>
@@ -149,26 +154,46 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
   attr :on_change, :string, default: nil
   attr :readonly, :boolean, default: false
   attr :wrap_key, :string, default: ""
+  attr :row, :map, default: nil
   attr :title, :string, default: ""
   attr :aria_label, :string, default: nil
 
+  # Inside an object or a row (`row`) the wrapper carries `data-pt-subfield`, the
+  # place its row has now, and the hidden input the id bp-rt-rename.js and
+  # bp-rt-leaving.js know, so the text follows its row on the page and words not
+  # posted yet still go out when a patch takes the editor away.
   def lang_control(assigns) do
+    row = assigns.row
+
+    assigns =
+      assign(assigns,
+        wrap_id:
+          if(row,
+            do: "bp-rt-lang-#{row.id}-#{assigns.lang}#{LanguageRows.suffix(row, assigns.lang)}",
+            else:
+              "bp-rt-wrap-#{assigns.field_name}-#{assigns.lang}" <>
+                if(assigns.wrap_key == "", do: "", else: "-" <> assigns.wrap_key)
+          ),
+        hidden_id: if(row, do: "bp-rt-hidden-lang-#{row.id}-#{assigns.lang}", else: assigns.id)
+      )
+
     ~H"""
     <%= if @format == :rich do %>
-      <div id={"bp-rt-wrap-#{@field_name}-#{@lang}" <> if(@wrap_key == "", do: "", else: "-" <> @wrap_key)} phx-update="ignore" phx-hook="BarkparkFieldBridge">
+      <div id={@wrap_id} phx-update="ignore" phx-hook="BarkparkFieldBridge" data-pt-subfield={@row && @name}>
         <input
           type="hidden"
-          id={@id}
+          id={@hidden_id}
           name={@name}
           value={@value}
           phx-debounce="500"
           data-lang={@lang}
         />
+        <input :if={@row} type="hidden" name="_bp_rt_owner[]" value={LanguageRows.entry(@name, @row)} />
         <%!-- The row's label names the hidden input, so the editor body
               is named here: "<field> (<lang>)" (task-05710d91d03d7fc9). --%>
         <bp-rich-text-editor
           value={Barkpark.Content.LegacyRichHtml.for_editor(@value)}
-          data-bridge-target={@id}
+          data-bridge-target={@hidden_id}
           data-lang={@lang}
           data-strings={BarkparkWeb.StudioLocale.component_strings(:rich_text)}
           data-label={"#{@title} (#{@lang})"}
@@ -200,6 +225,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
     |> Map.put_new(:wrap_key, "")
     |> Map.put_new(:id_base, nil)
     |> Map.put_new(:row_id, nil)
+    |> Map.put_new(:row, nil)
   end
 
   # ─── private ────────────────────────────────────────────────────────────────

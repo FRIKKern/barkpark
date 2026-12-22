@@ -26,7 +26,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.{Desk.NewDoc, GraphPane, PaneBuilder, PresenceState}
-  alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues, TextConfirmed}
+  alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues, RowMounts, TextConfirmed}
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
 
   alias BarkparkWeb.Studio.StudioLive.{
@@ -685,6 +685,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           )
           |> PostBases.remember(saved_doc)
           |> RemoteValues.push_rows(posted_form, form)
+          # What the save kept of another editor's row, in a language's editor.
+          |> RowMounts.languages(posted_form, form)
           |> maybe_refresh_content_preview()
           |> assign_page_title()
 

@@ -224,6 +224,7 @@ function _stampOwnEchoIds(idWrites, serverBlocks) {
     mutated = true;
   });
   if (!mutated) return;
+  tr.setSelection(tr.selection); // kept on purpose, or resting-selection.js takes this for a page load
   // Attr-only change → no content change → selection maps through → caret
   // does NOT move. addToHistory:false keeps it out of undo.
   tr.setMeta("addToHistory", false);
@@ -272,6 +273,7 @@ function _stampMaterializedIds(stableDoc, nextDoc, { dryRun = false } = {}) {
     }
   });
   if (!mutated || dryRun) return mutated;
+  tr.setSelection(tr.selection); // kept on purpose, or resting-selection.js takes this for a page load
   tr.setMeta("addToHistory", false);
   view.dispatch(tr);
   return true;

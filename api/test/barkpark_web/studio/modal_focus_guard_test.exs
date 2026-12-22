@@ -12,7 +12,9 @@ defmodule BarkparkWeb.Studio.ModalFocusGuardTest do
   the scan from passing by finding nothing, and the control proves the check
   can fail.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @lib Path.expand("../../../lib", __DIR__)
   @asset Path.expand("../../../priv/static/assets/bp-modal-focus.js", __DIR__)

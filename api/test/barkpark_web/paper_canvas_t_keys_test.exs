@@ -11,9 +11,9 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
   alias BarkparkWeb.StudioLocale
 
   @pinned_misses %{
-    {"canvas/canvas-editor-schema.js:348", "an expression it cannot follow"} =>
-      "PLACEHOLDER.heading is a function; a heading returns at line 346, before this line",
-    {"canvas/paste-vocabulary.js:212", "a list built at run time"} =>
+    {"canvas/canvas-editor-schema.js:350", "an expression it cannot follow"} =>
+      "PLACEHOLDER.heading is a function; a heading returns at line 348, before this line",
+    {"canvas/paste-vocabulary.js:239", "a list built at run time"} =>
       "the names a paste left out: DROP_NAMES values and block:<type>, collected while pasting",
     {"slash-menu.js:125", "a parameter of an anonymous function"} =>
       "a chord part PC_WORD has no word for is shown as written",
