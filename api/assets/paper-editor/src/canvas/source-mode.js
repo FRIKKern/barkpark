@@ -9,6 +9,7 @@ import {
 } from "./source-realign.js";
 import { sentinelRefusal, settledBlocks, sourceStored, sourceWallLoss } from "./source-save.js";
 import { isFigureSingletonCanvas } from "./figure-context.js";
+import { isOff } from "./host-switches.js";
 
   // ── P5 MARKDOWN SOURCE-MODE (Mod-Shift-m / palette "Toggle Markdown source") ──
   //
@@ -119,7 +120,8 @@ export function sourceModeEnter() {
         (e.metaKey || e.ctrlKey) &&
         e.shiftKey &&
         !e.altKey &&
-        (e.key === "m" || e.key === "M")
+        (e.key === "m" || e.key === "M") &&
+        !isOff(this, "markdown-key")
       ) {
         e.preventDefault();
         this.toggleSourceMode();

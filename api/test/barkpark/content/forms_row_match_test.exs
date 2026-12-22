@@ -168,6 +168,23 @@ defmodule Barkpark.Content.FormsRowMatchTest do
     end
   end
 
+  # Only a custom block taken out, nothing else changed. In a text named `body`
+  # that is stored, as before. NOT WANTED, what happens today, and before: in any
+  # other the block stays (task-b053fb1c828b5f2c).
+  test "a post that only takes a custom block out of a text in an object" do
+    for {name, left} <- [{"body", []}, {"blocks", []}, {"rt", ["A"]}] do
+      field = %{"type" => "richText", "name" => name}
+      member = %{"type" => "composite", "name" => "hero", "fields" => [field]}
+      [pic, words] = blocks("A")
+      stored = %{"_type" => "hero", name => [pic, words]}
+      posted = %{stored | name => PortableText.to_html([words])}
+
+      now = Forms.object_from_form(member, posted, stored)[name]
+      assert for(%{"_type" => "pic", "caption" => c} <- now, do: c) == left, name
+      assert List.last(now) == words, name
+    end
+  end
+
   # A stored object in a list of plain words is posted back as its JSON
   # (`ArrayField`'s kept row).
   test "a kept row in a list of words in an object is stored as it was, never as `_json`" do
