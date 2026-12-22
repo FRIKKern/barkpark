@@ -27,8 +27,11 @@ defmodule Barkpark.Sync.DocumentBody do
     end
   end
 
-  defp nested?(%{"content" => %{}} = doc),
-    do: Map.drop(doc, Envelope.reserved_keys() ++ @columns) == %{}
+  # `Tasks.Internal.envelope_document/1` always has `doc_id` and never `_rev`.
+  # A rendered document always has `_rev`, and its `content` is a field.
+  defp nested?(%{"doc_id" => id, "content" => %{}} = doc)
+       when is_binary(id) and not is_map_key(doc, "_rev"),
+       do: Map.drop(doc, Envelope.reserved_keys() ++ @columns) == %{}
 
   defp nested?(_doc), do: false
 end

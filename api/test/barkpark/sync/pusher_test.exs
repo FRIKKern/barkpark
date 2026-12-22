@@ -313,6 +313,22 @@ defmodule Barkpark.Sync.PusherTest do
       assert fields == %{"content" => %{"a" => 1}, "body" => "hi"}
     end
 
+    test "also when the document's other fields are all named as columns" do
+      keys = %{"_id" => "d", "_type" => "post", "title" => "T"}
+      content = %{"content" => %{"a" => 1}}
+
+      for more <- [%{}, %{"status" => "review"}, %{"doc_id" => "INV-42", "type" => "x"}] do
+        fields = Map.merge(content, more)
+        doc = keys |> Map.merge(fields) |> Map.merge(%{"_rev" => "r1", "_draft" => true})
+        body = Map.put(keys, "content", fields)
+
+        assert Pusher.payload_mutations(doc, "post", nil) == [%{"create" => body}]
+
+        assert Pusher.payload_mutations(doc, "post", "rev1") ==
+                 [%{"createOrReplace" => Map.put(body, "ifRevisionID", "rev1")}]
+      end
+    end
+
     test "an event document that has its fields under content is sent as it is" do
       doc = %{
         "doc_id" => "d",

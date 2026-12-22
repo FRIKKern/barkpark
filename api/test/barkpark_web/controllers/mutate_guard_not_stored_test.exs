@@ -12,6 +12,7 @@ defmodule BarkparkWeb.MutateGuardNotStoredTest do
   # @impacted-by lib/barkpark/sync/document_body.ex
 
   alias Barkpark.{Auth, Content, Repo, Tenancy}
+  alias Barkpark.Content.Envelope
   alias Barkpark.Sync
   alias Barkpark.Sync.Pusher
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
@@ -21,19 +22,22 @@ defmodule BarkparkWeb.MutateGuardNotStoredTest do
   @server_keys ~w(_rev _draft _publishedId _createdAt _updatedAt)
 
   setup do
-    suffix = System.unique_integer([:positive])
-    {:ok, ws} = Tenancy.create_workspace(%{slug: "gns-ws-#{suffix}", name: "Guards"})
-    {:ok, proj} = Tenancy.create_project(ws, %{slug: "default", name: "Default"})
-    scope = [workspace_id: ws.id, project_id: proj.id]
-
-    schema!(scope, "note", [])
-    schema!(scope, "both", @names)
-
-    raw = "gns-#{suffix}"
+    {ws, scope} = workspace!()
+    raw = "gns-#{System.unique_integer([:positive])}"
     {:ok, token} = Auth.create_token(raw, "gns", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ws.id, token.id)
 
     {:ok, c: %{slug: ws.slug, scope: scope, token: raw}}
+  end
+
+  defp workspace! do
+    slug = "gns-ws-#{System.unique_integer([:positive])}"
+    {:ok, ws} = Tenancy.create_workspace(%{slug: slug, name: "Guards"})
+    {:ok, proj} = Tenancy.create_project(ws, %{slug: "default", name: "Default"})
+    scope = [workspace_id: ws.id, project_id: proj.id]
+    schema!(scope, "note", [])
+    schema!(scope, "both", @names)
+    {ws, scope}
   end
 
   defp schema!(scope, name, declared) do
@@ -358,6 +362,37 @@ defmodule BarkparkWeb.MutateGuardNotStoredTest do
 
         assert {[{^id, {:ok, :applied}}], _} = Sync.apply_frames(frame, ctx)
         assert Map.take(row(c, "drafts." <> type, type).content, Map.keys(@own)) == @own
+      end
+    end
+
+    test "a published document is the same after a push and a pull", %{c: c} do
+      for {id, fields} <- [
+            {"own", Map.merge(@own, %{"content" => %{"a" => 1}, "status" => "review"})},
+            {"columns", %{"content" => %{"a" => 1}, "status" => "review"}}
+          ] do
+        attrs = %{"_id" => id, "title" => "T", "content" => fields}
+        {:ok, _} = Content.create_document("both", attrs, @dataset, c.scope)
+        {:ok, here} = Content.publish_document(id, "both", @dataset, c.scope)
+
+        {_, there} = workspace!()
+        there = %{scope: there}
+        assert {:ok, _} = push(there, Envelope.render(here, nil, :internal), nil)
+        pushed = row(there, id, "both")
+        assert {pushed.title, Map.take(pushed.content, Map.keys(fields))} == {"T", fields}
+
+        # Only a document with a guard's name is nested on the way in.
+        if id == "own" do
+          {ws, back} = workspace!()
+          back = %{scope: back}
+          ctx = %{source: "gns-#{ws.slug}", dataset: @dataset, scope: back.scope}
+          result = Envelope.render(pushed, nil, :internal)
+          data = Jason.encode!(%{"result" => result, "type" => "both"})
+          frame = "id: 1\nevent: mutation\ndata: #{data}\n\n"
+
+          assert {[{1, {:ok, :applied}}], _} = Sync.apply_frames(frame, ctx)
+          pulled = row(back, id, "both")
+          assert {pulled.title, Map.take(pulled.content, Map.keys(fields))} == {"T", fields}
+        end
       end
     end
   end
