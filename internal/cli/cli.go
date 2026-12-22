@@ -89,7 +89,7 @@ func Execute(args []string) int {
 	}
 
 	if g.help && len(rest) == 0 {
-		usageTop(out)
+		usageTop(out.asked())
 		return exitOK
 	}
 	if len(rest) == 0 {
@@ -106,12 +106,26 @@ func Execute(args []string) int {
 		tail = rest[2:]
 	}
 
+	// With --help nothing is carried out: print the page bp has for the command, or
+	// go on to the server's page below, past everything that runs a command.
+	if g.help {
+		if b, ok := lookupNounBuiltin(noun, verb, g, tail); ok && b.Help != nil {
+			b.Help(out.asked())
+			return exitOK
+		}
+		if printHelpPage(out.asked(), rest) {
+			return exitOK
+		}
+	}
+
 	// Quiet update notice (update_notice.go): the rare release lookup STARTS
 	// here so it overlaps the command's own runtime, and the deferred finish
 	// prints after the command — at most one stderr line, never stdout or the
 	// exit code.
-	pendingUpdate := startUpdateCheck(noun)
-	defer finishUpdateNotice(os.Stderr, pendingUpdate)
+	if !g.help {
+		pendingUpdate := startUpdateCheck(noun)
+		defer finishUpdateNotice(os.Stderr, pendingUpdate)
+	}
 
 	// A broken repo context file (.barkpark.json) fails LOUDLY before any
 	// dispatch — above all one carrying a "token" field, which is a credential
@@ -157,14 +171,32 @@ func Execute(args []string) int {
 	// printing from the same slice is what makes that state unreachable.
 	// A gated entry (task next --frontier) that declines falls through here
 	// untouched, exactly as its `if` did.
-	if b, ok := lookupNounBuiltin(noun, verb, g, tail); ok {
+	if b, ok := lookupNounBuiltin(noun, verb, g, tail); ok && !g.help {
 		return b.Run(out, g, ctx, tail)
+	}
+
+	// Task-noun verb aliases (charter decision 12; census: 2,428 `task show`
+	// + 329 `task list` typed errors — 1.19 MB of pure context waste). The
+	// manifest declares `get`/`ls`, not the `show`/`list` spellings muscle
+	// memory reaches for; `show` is not even Levenshtein-reachable from `get`,
+	// so a bare did-you-mean cannot cover it. Rewrite the local verb IN PLACE,
+	// note the rewrite on stderr ONLY (proven invisible to `-o json` stdout,
+	// so machine output stays byte-identical to the canonical verb), and FALL
+	// THROUGH to the normal manifest dispatch — the same shape as the `server
+	// ls`→`servers` and `task tui` precedents. Task-noun-only by design.
+	if alias, ok := taskVerbAliases[verb]; ok && noun == "task" {
+		out.errf("note: `task %s` is not a verb — running `barkpark task %s`", verb, alias)
+		verb = alias
 	}
 
 	// Built-ins are CLI-native and do not consult the manifest tree for
 	// dispatch (capabilities/version need no command; whoami composes /v1/meta
-	// + the manifest's caller auth_tier).
-	switch noun {
+	// + the manifest's caller auth_tier). With --help none of them runs.
+	run := noun
+	if g.help {
+		run = ""
+	}
+	switch run {
 	case "version":
 		return runVersion(out, g)
 	case "upgrade":
@@ -183,10 +215,6 @@ func Execute(args []string) int {
 		// `bp signup` — create a Barkpark Cloud account and log in (cloud-12). The
 		// registration sibling of `bp login`. Its flags (--email/--team/--password/
 		// --url) are not globals, so they arrive in rest.
-		if g.help {
-			printSignupHelp(out)
-			return exitOK
-		}
 		return runSignupCloud(out, rest[1:])
 	case "logout":
 		// `bp logout` — clear the stored Barkpark Cloud session (cloud-12): the
@@ -254,19 +282,6 @@ func Execute(args []string) int {
 		// verbs, and enroll prints a command built from the minted code.
 		return runChatHost(out, g, ctx, rest[1:])
 	case "task":
-		// Task-noun verb aliases (charter decision 12; census: 2,428 `task show`
-		// + 329 `task list` typed errors — 1.19 MB of pure context waste). The
-		// manifest declares `get`/`ls`, not the `show`/`list` spellings muscle
-		// memory reaches for; `show` is not even Levenshtein-reachable from `get`,
-		// so a bare did-you-mean cannot cover it. Rewrite the local verb IN PLACE,
-		// note the rewrite on stderr ONLY (proven invisible to `-o json` stdout,
-		// so machine output stays byte-identical to the canonical verb), and FALL
-		// THROUGH to the normal manifest dispatch — the same shape as the `server
-		// ls`→`servers` and `task tui` precedents. Task-noun-only by design.
-		if alias, ok := taskVerbAliases[verb]; ok {
-			out.errf("note: `task %s` is not a verb — running `barkpark task %s`", verb, alias)
-			verb = alias
-		}
 		// `bp task tui` / `frontier` / `lint` / `create`, and `next --frontier`,
 		// are VERB-LEVEL BUILT-INS: they dispatch from the nounBuiltins registry
 		// above (noun_builtins.go), which is the same table `bp task --help`
@@ -283,7 +298,7 @@ func Execute(args []string) int {
 		// is skipped in machine mode. Best-effort — a snapshot fetch error just
 		// drops the header, never blocking the ready list. Then FALL THROUGH to the
 		// manifest dispatch (no return) so `bp task ready` renders exactly as before.
-		if verb == "ready" && !g.help && !out.machineOut() {
+		if verb == "ready" && !out.machineOut() {
 			printReadyFrontierHeader(out, ctx)
 		}
 		// `bp task` bare (a noun with no verb) — prepend ONE live counts line above
@@ -293,7 +308,7 @@ func Execute(args []string) int {
 		// any fetch error simply drops the line, the usage block still prints, and the
 		// exit stays exitUsage. Machine output (-o json|yaml) is left byte-identical.
 		// Then FALL THROUGH (no return) to the manifest usage path below.
-		if verb == "" && !g.help && !out.machineOut() {
+		if verb == "" && !out.machineOut() {
 			if counts, err := fetchTaskCounts(ctx); err == nil {
 				if line := formatTaskCountsLine(counts); line != "" {
 					out.errf("%s", line)
@@ -319,7 +334,7 @@ func Execute(args []string) int {
 		// manifest ONCE (inside runMCPServe, honouring --manifest/$BARKPARK_MANIFEST)
 		// and reuses the manifest-driven request machinery to back each MCP tool.
 		// `serve` itself dispatches from the nounBuiltins registry above.
-		if g.help || verb == "" {
+		if verb == "" {
 			printMCPServeHelp(out)
 			return exitOK
 		}
@@ -345,7 +360,7 @@ func Execute(args []string) int {
 		// gists, public defs, observed reference edges) and routes every
 		// trust-boundary sentence to an authoritative laws sidecar.
 		// Both verbs dispatch from the nounBuiltins registry above.
-		if g.help || verb == "" {
+		if verb == "" {
 			printContextPackHelp(out)
 			out.outf("\n")
 			printContextMapHelp(out)
@@ -362,27 +377,15 @@ func Execute(args []string) int {
 		// `bp teams` — list the Cloud team memberships (GET /v1/me), starring the
 		// active team. The switcher's read half; the write half is `bp team use`.
 		// Requires `bp login`.
-		if g.help {
-			printTeamsHelp(out)
-			return exitOK
-		}
 		return runTeams(out, rest[1:])
 	case "team":
 		// `bp team use <slug|id>` — switch the active Cloud team (persists
 		// cfg.CloudTeam). The switcher's write half. Requires `bp login`.
-		if g.help {
-			printTeamHelp(out)
-			return exitOK
-		}
 		return runTeam(out, rest[1:])
 	case "barkparks":
 		// `bp barkparks` — the fleet view. AUTHORITATIVE control-plane registry
 		// (cloud-12) when a Cloud token is present; the local KnownServers view
 		// (cloud-11) as the no-token fallback. The branch lives in runBarkparks.
-		if g.help {
-			printBarkparksHelp(out)
-			return exitOK
-		}
 		if len(rest) > 1 && rest[1] == "remove" {
 			return runBarkparksRemove(out, rest[2:], g.yes)
 		}
@@ -400,52 +403,28 @@ func Execute(args []string) int {
 	case "provider":
 		// `bp provider add hetzner --token <t> [--label <l>]` — connect a cloud
 		// account to the control plane (cloud-12). Requires `bp login`.
-		if g.help {
-			printProviderHelp(out)
-			return exitOK
-		}
 		return runProvider(out, rest[1:])
 	case "launch":
 		// `bp launch hetzner --name <n>` — provision a Barkpark into a connected
 		// provider via the control plane (cloud-12). Requires `bp login`.
-		if g.help {
-			printLaunchHelp(out)
-			return exitOK
-		}
 		return runLaunch(out, rest[1:])
 	case "go-live":
 		// `bp go-live --name <n> [--plan supporter]` — provision a fully-managed
 		// Barkpark via the control plane (cloud-12). Requires `bp login`.
-		if g.help {
-			printGoLiveHelp(out)
-			return exitOK
-		}
 		return runGoLive(out, rest[1:])
 	case "instance":
 		// `bp instance credentials <id>` — retrieve the per-instance admin token the
 		// platform minted at provision time (instance-admin-token), team-admin-gated.
 		// `bp instance admin-token <id>` — use it only to mint a NEW admin token.
 		// Requires `bp login`.
-		if g.help {
-			printInstanceHelp(out)
-			return exitOK
-		}
 		return runInstance(out, g, rest[1:])
 	case "sites":
 		// `bp sites <verb> …` — the P6 hosted-site surface (create / list /
 		// deployments / env / domain / logs). Requires `bp login`.
-		if g.help {
-			printSitesHelp(out)
-			return exitOK
-		}
 		return runSites(out, g, rest[1:])
 	case "deploy":
 		// `bp deploy <site> --artifact-url <url>` — enqueue a deployment for a
 		// hosted site through the control plane (P6). Requires `bp login`.
-		if g.help {
-			printDeployHelp(out)
-			return exitOK
-		}
 		return runDeploy(out, rest[1:])
 	case "cloud":
 		// `bp cloud hetzner <resource> <verb> …` — direct provider control over
@@ -458,28 +437,16 @@ func Execute(args []string) int {
 		// `bp subscribe --plan <tier>` — start a subscription checkout for the
 		// team (POST /v1/billing/checkout) and print the URL the customer opens
 		// to add a card (billing). Requires `bp login`.
-		if g.help {
-			printSubscribeHelp(out)
-			return exitOK
-		}
 		return runSubscribe(out, rest[1:])
 	case "attach", "register":
 		// `bp attach root@<host> --name <name>` / `bp register ssh root@<host>
 		// --name <name>` — upsert a self-hosted Barkpark into local config. No
 		// network call. Pass the noun through so the executor knows which form ran.
-		if g.help {
-			printRegisterHelp(out)
-			return exitOK
-		}
 		return runAttach(out, noun, rest[1:])
 	case "agent":
 		// `bp agent disable|uninstall [--name <handle>]` — the LOCAL command
 		// surface for the agent (cloud-10). Renders the SSH command it WOULD run;
 		// does not execute it. verb is the action, tail the flags.
-		if g.help {
-			printAgentHelp(out)
-			return exitOK
-		}
 		return runAgent(out, verb, tail)
 	case "doctor":
 		// `bp doctor [--name <handle>] [--url <url>]` — run the post-deploy health
@@ -494,10 +461,6 @@ func Execute(args []string) int {
 		if doctorOnboardingRequested(rest[1:]) {
 			return runDoctorOnboarding(out, g, ctx, rest[1:], prov)
 		}
-		if g.help {
-			printDoctorHelp(out)
-			return exitOK
-		}
 		return runDoctor(out, rest[1:])
 	case "latency":
 		// `bp latency [--name <handle>] [--url <url>] [--token <tok>]` — name
@@ -505,10 +468,6 @@ func Execute(args []string) int {
 		// already serves at GET /v1/instance/metrics and nothing read. Its own
 		// flags are not globals, so they arrive in rest. Refuses (non-zero, no
 		// figure) when the slot is too young for a since-boot cumulative read.
-		if g.help {
-			printRouteLatencyHelp(out)
-			return exitOK
-		}
 		return runRouteLatency(out, g, rest[1:])
 	case "server":
 		// `bp server ls` is an alias for `bp servers`; it dispatches from the
@@ -516,10 +475,6 @@ func Execute(args []string) int {
 		// manifest help would ever list that verb — print the registry's block
 		// here instead of falling through to "unknown command". Any other
 		// `server <verb>` still falls through to the manifest tree below.
-		if g.help {
-			printServerNounHelp(out)
-			return exitOK
-		}
 	case "setup":
 		// setup's own --flags are not global flags, so parseGlobals passed them
 		// through into rest as verb+tail. Hand setup everything after the noun.
@@ -625,17 +580,24 @@ func Execute(args []string) int {
 	}
 	tree := m.Tree()
 
+	// A page somebody asked for goes to stdout. One that answers a command that
+	// cannot be run stays on stderr.
+	page := out
+	if g.help || noun == "help" {
+		page = out.asked()
+	}
+
 	if noun == "help" {
 		// `barkpark help <noun>` scopes usage to that noun (like git/gh/stripe);
 		// bare `barkpark help` still prints the full tree.
 		if verb != "" {
 			if _, ok := lookupNoun(tree, verb); ok {
-				usageNoun(out, tree, verb)
+				usageNoun(page, tree, verb)
 				return exitOK
 			}
 			return suggestUnknownNoun(out, tree, m.AuthTier, verb, prov, manifestOverridePath(g))
 		}
-		usageTreeTop(out, m, tree)
+		usageTreeTop(page, m, tree)
 		return exitOK
 	}
 
@@ -648,14 +610,14 @@ func Execute(args []string) int {
 		// (like git/gh/stripe), not the whole noun overview.
 		if verb != "" {
 			if cmd, ok := tree.Lookup(noun, verb); ok {
-				usageCommand(out, *cmd)
+				usageCommand(page, *cmd)
 				// `bp task close --help` renders the manifest's arguments, which
 				// say nothing about what the REASON must NAME to stay checkable
 				// by the tree. The close-prose contract is appended here because
 				// this is the one page the next writer of a close reads before
 				// writing one. See tasks_close_evidence_contract.go.
 				if noun == "task" && verb == "close" {
-					printCloseEvidenceContract(out)
+					printCloseEvidenceContract(page)
 				}
 				return exitOK
 			}
@@ -675,7 +637,7 @@ func Execute(args []string) int {
 				out.errf("")
 			}
 		}
-		usageNoun(out, tree, noun)
+		usageNoun(page, tree, noun)
 		if verb == "" && !g.help {
 			return exitUsage // a noun with no verb is incomplete usage
 		}

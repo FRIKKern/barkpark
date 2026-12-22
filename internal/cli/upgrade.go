@@ -560,6 +560,14 @@ func performUpgrade(base, latest, exePath string) error {
 // the exact contradiction this slice exists to remove.
 const upgradeDevBuildRefusal = "bp upgrade: this is a dev build (go build); upgrade with `" + onbCLIDevRemedy + "`"
 
+func printUpgradeHelp(out *writer) {
+	out.outf("usage: bp upgrade [--check] [-o json|yaml]")
+	out.outf("  self-update bp from the latest cli-v* GitHub release")
+	out.outf("  --check   print current vs latest only; exit 1 when behind")
+	out.outf("            a dev build reports status=unreported and exits 0 —")
+	out.outf("            it cannot be compared, so no verdict is claimed")
+}
+
 // runUpgrade is the `bp upgrade` builtin: self-update from the cli-v*
 // GitHub Releases. --check reports current vs latest without touching the
 // binary (exit 1 when behind). Refuses on dev builds (no release to compare
@@ -585,13 +593,7 @@ func runUpgrade(out *writer, g globals, args []string) int {
 		}
 	}
 	if g.help {
-		// Explicit --help goes to stdout and exits 0 (parity with the other
-		// built-ins: migrate/seed/make/tinker/doctor).
-		out.outf("usage: bp upgrade [--check] [-o json|yaml]")
-		out.outf("  self-update bp from the latest cli-v* GitHub release")
-		out.outf("  --check   print current vs latest only; exit 1 when behind")
-		out.outf("            a dev build reports status=unreported and exits 0 —")
-		out.outf("            it cannot be compared, so no verdict is claimed")
+		printUpgradeHelp(out)
 		return exitOK
 	}
 

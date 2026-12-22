@@ -267,6 +267,14 @@ func (w *writer) outf(format string, a ...any) {
 	fmt.Fprintf(w.stdout, format+"\n", a...)
 }
 
+// asked is w for a page somebody asked for: what the page writes as usage, on
+// stderr, goes to stdout.
+func (w *writer) asked() *writer {
+	page := *w
+	page.stderr = w.stdout
+	return &page
+}
+
 // errf writes a line to stderr.
 func (w *writer) errf(format string, a ...any) {
 	fmt.Fprintf(w.stderr, format+"\n", a...)
