@@ -103,11 +103,14 @@ bp doc ls note --perspective raw
 # `description` (≥20 chars) AND weighted `tags` [{tag, strength 1–100 distinct,
 # rationale ≥20 chars}] whose every `tag` is already a registered tag doc — else
 # 422 `label_spine` or 422 `unknown_tag`. A FRESH instance registers NO tags;
-# register one by publishing a `type:tag` doc whose id IS the tag string:
-bp doc create tag --yes --set _id=docs --set title="Docs"
-bp doc publish tag docs --yes
-bp doc create tag --yes --set _id=search --set title="Search"
-bp doc publish tag search --yes
+# register one by publishing a `type:tag` doc whose id IS the tag string.
+# A publish needs a review of the change. At a terminal, `bp doc publish tag docs`
+# shows it and asks. In a script, write the review, read it, then confirm it:
+for tag in docs search; do
+  bp doc create tag --yes --set _id=$tag --set title=$tag
+  bp doc publish tag $tag --review -o json > review-$tag.json
+  bp doc publish tag $tag --yes --confirm-review review-$tag.json
+done
 bp doc ls tag                                    # both now registered
 
 bp task create "Draft the launch note" --publish \

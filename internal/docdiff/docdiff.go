@@ -56,19 +56,28 @@ func Decode(raw []byte) (map[string]any, error) {
 // value is null counts as a key that is not there.
 func Diff(before, after map[string]any) []Change {
 	var out []Change
-	diffMap("", before, after, &out)
+	differ{}.diffMap("", before, after, &out)
 	return out
 }
 
-func diffMap(path string, b, a map[string]any, out *[]Change) {
+// differ walks two values. With exact, a null value is a value of its own
+// (DiffExact); without, it counts as a key that is not there (Diff).
+type differ struct{ exact bool }
+
+func (d differ) has(m map[string]any, k string) bool {
+	v, ok := m[k]
+	return ok && (d.exact || v != nil)
+}
+
+func (d differ) diffMap(path string, b, a map[string]any, out *[]Change) {
 	keys := map[string]bool{}
-	for k, v := range b {
-		if v != nil {
+	for k := range b {
+		if d.has(b, k) {
 			keys[k] = true
 		}
 	}
-	for k, v := range a {
-		if v != nil {
+	for k := range a {
+		if d.has(a, k) {
 			keys[k] = true
 		}
 	}
@@ -81,20 +90,20 @@ func diffMap(path string, b, a map[string]any, out *[]Change) {
 		p := joinPath(path, k)
 		bv, av := b[k], a[k]
 		switch {
-		case bv == nil:
+		case !d.has(b, k):
 			*out = append(*out, Change{Path: p, Kind: Added, After: av})
-		case av == nil:
+		case !d.has(a, k):
 			*out = append(*out, Change{Path: p, Kind: Removed, Before: bv})
 		default:
-			diffValue(p, bv, av, out)
+			d.diffValue(p, bv, av, out)
 		}
 	}
 }
 
-func diffValue(path string, b, a any, out *[]Change) {
+func (d differ) diffValue(path string, b, a any, out *[]Change) {
 	if bm, ok := b.(map[string]any); ok {
 		if am, ok := a.(map[string]any); ok {
-			diffMap(path, bm, am, out)
+			d.diffMap(path, bm, am, out)
 			return
 		}
 	}
@@ -103,9 +112,9 @@ func diffValue(path string, b, a any, out *[]Change) {
 			bk, bKeyed := rowKeys(bs)
 			ak, aKeyed := rowKeys(as)
 			if bKeyed && aKeyed && len(bs)+len(as) > 0 {
-				diffKeyed(path, bs, as, bk, ak, out)
+				d.diffKeyed(path, bs, as, bk, ak, out)
 			} else {
-				diffIndexed(path, bs, as, out)
+				d.diffIndexed(path, bs, as, out)
 			}
 			return
 		}
@@ -135,7 +144,7 @@ func rowKeys(rows []any) ([]string, bool) {
 	return keys, true
 }
 
-func diffIndexed(path string, b, a []any, out *[]Change) {
+func (d differ) diffIndexed(path string, b, a []any, out *[]Change) {
 	for i := 0; i < len(b) || i < len(a); i++ {
 		p := path + "[" + strconv.Itoa(i) + "]"
 		switch {
@@ -144,14 +153,14 @@ func diffIndexed(path string, b, a []any, out *[]Change) {
 		case i >= len(a):
 			*out = append(*out, Change{Path: p, Kind: Removed, Before: b[i]})
 		default:
-			diffValue(p, b[i], a[i], out)
+			d.diffValue(p, b[i], a[i], out)
 		}
 	}
 }
 
 // diffKeyed matches rows by `_key`, so a row that moved is compared to itself
 // and not to the row that took its place.
-func diffKeyed(path string, b, a []any, bk, ak []string, out *[]Change) {
+func (d differ) diffKeyed(path string, b, a []any, bk, ak []string, out *[]Change) {
 	bIndex := map[string]int{}
 	for i, k := range bk {
 		bIndex[k] = i
@@ -182,7 +191,7 @@ func diffKeyed(path string, b, a []any, bk, ak []string, out *[]Change) {
 	for i, k := range ak {
 		p := path + "[" + strconv.Itoa(i) + "]"
 		if j, ok := bIndex[k]; ok {
-			diffValue(p, b[j], a[i], out)
+			d.diffValue(p, b[j], a[i], out)
 		} else {
 			*out = append(*out, Change{Path: p, Kind: Added, After: a[i]})
 		}

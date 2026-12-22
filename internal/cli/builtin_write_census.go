@@ -216,6 +216,13 @@ var builtinWriteCensus = []builtinWriteReceipt{
 			"the server's read_post is the GET's read action; there is no write receipt to lie, and the answer prints " +
 			"through the same docGroqRun as the GET's.",
 	},
+	{
+		File: "internal/cli/publish_review.go", Func: "fetchPublishReview", Sites: 1,
+		Endpoint: "POST /v1/data/publish-review/:dataset", Class: machineRendered,
+		Disposition: dispCannotLie,
+		Why: "it writes nothing: the route returns a review and saves none. Its callers go on only when parsePublishReview " +
+			"finds id, type, a signed review, before and result; {}, null or HTML is `the server's review could not be read`.",
+	},
 	// ---- hetzner control plane -------------------------------------------
 	{
 		File: "internal/cli/hetzner_instance_cmd.go", Func: "Deprovision", Sites: 1,

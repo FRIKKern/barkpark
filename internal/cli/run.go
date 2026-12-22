@@ -463,6 +463,16 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 		discardDeleteUnpublished, tail = extractDiscardDraftDeleteFlag(tail)
 	}
 
+	// `bp doc publish|schedule --review` and `--confirm-review <file|->`
+	// (publish_review.go), stripped here for the same reason.
+	var reviewOpts publishReviewOpts
+	if needsPublishReview(cmd) {
+		var rerr error
+		if reviewOpts, tail, rerr = extractPublishReviewFlags(tail); rerr != nil {
+			return useError(out, "usage", rerr.Error(), exitUsage)
+		}
+	}
+
 	// `bp doc patch --edit-claimed-draft`: the FOURTH additive, opt-in flag the
 	// manifest never declares, stripped here for the same reason as the ones
 	// above — it must never reach splitArgs. See claimed_draft_patch_guard.go
@@ -645,6 +655,9 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 	// document; before the dry-run branch, because --dry-run is exactly where a
 	// user is looking for what bp resolved.
 	for _, warning := range req.warnings {
+		if reviewOpts.confirm == "-" {
+			break // stdin is the review; the one notice today says it is unused
+		}
 		out.errf("bp: warning: %s", warning)
 	}
 
@@ -664,6 +677,29 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 	// single send and the --all walk so every page renders the same columns.
 	out.requestedColumns = requestedColumnsFromURL(cmd, req.url)
 
+	// The publish review (publish_review.go). A review the caller confirmed goes
+	// on the request here, so --dry-run shows it. Reading one publishes nothing,
+	// so it asks no production question.
+	var publishing publishTarget
+	askAboutPublish := false
+	if needsPublishReview(cmd) {
+		publishing, _ = publishTargetOf(g, cmd, tail)
+		switch {
+		case reviewOpts.confirm != "":
+			review, err := readConfirmedReview(reviewOpts.confirm, publishing)
+			if err == nil {
+				err = attachPublishApproval(req, publishing, review.Review)
+			}
+			if err != nil {
+				return useError(out, "validation_failed", err.Error()+". Nothing was "+publishing.done()+".", exitValidation)
+			}
+		case reviewOpts.show && !g.dryRun:
+			return showPublishReview(out, req, publishing)
+		default:
+			askAboutPublish = canAskAboutPublish(out)
+		}
+	}
+
 	// --dry-run: print the resolved request and exit 0 WITHOUT sending (A1).
 	if g.dryRun {
 		return dryRun(out, cmd, req.url, req.headers, req.body)
@@ -674,7 +710,10 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 	// /v1/meta (absence of the field falls back fail-closed). (scoped_admin still
 	// attempts — the guard is local UX, not the client preflight-refuse that
 	// rule #2 forbids.)
-	if cmd.Writes && isProd(ctx, m) && !g.yes && !serverDeclaredNonProd(ctx.Server) {
+	askAboutProd := cmd.Writes && isProd(ctx, m) && !g.yes && !serverDeclaredNonProd(ctx.Server)
+	// A publish at a terminal asks one question, below, with the change and the
+	// server's name in it.
+	if askAboutProd && !askAboutPublish {
 		if !confirmProdWrite(out, cmd, ctx) {
 			out.errf("aborted: prod write not confirmed")
 			return exitUsage
@@ -768,6 +807,19 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 	// send, so the refusal arrives BEFORE the write rather than one audit later.
 	if code, refused := guardStageRerunOrphan(out, g, ctx, m, cmd, tail, stageKeepRerun); refused {
 		return code
+	}
+
+	// The person reads the change and answers, last of all the gates, so what
+	// they say yes to is what is sent next.
+	if askAboutPublish {
+		confirmed, code, handled := confirmPublishReview(out, req, publishing, ctx.Server)
+		if handled {
+			return code
+		}
+		if !confirmed && askAboutProd && !confirmProdWrite(out, cmd, ctx) {
+			out.errf("aborted: prod write not confirmed")
+			return exitUsage
+		}
 	}
 
 	// Stale-cite advisory (publish_cites_guard.go), PRE-WRITE half: read the
@@ -951,6 +1003,10 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 	var hinter func() string
 	if typed := taskGetTypedID(cmd, tail); typed != "" {
 		hinter = func() string { return taskGetNotFoundHint(out, m, ctx, typed) }
+	}
+	out.publishing = nil
+	if needsPublishReview(cmd) {
+		out.publishing = &publishing
 	}
 	code := handleResponseHinted(out, m, cmd, status, respBody, hinter)
 
@@ -3259,6 +3315,9 @@ func handleResponseHinted(out *writer, m *manifest.Manifest, cmd manifest.Comman
 	// correct, and the very thing being translated — it names `?dataset=`, which
 	// a bp caller has nowhere to type. So this is an ADDITIONAL line below the
 	// hint, never a replacement for it.
+	if out.publishing != nil {
+		ae.publishHint = out.publishing.refusalHint(ae.code)
+	}
 	if ae.code == ambiguousDatasetCode {
 		ae.datasetRemedy = ambiguousDatasetRemedy(cmd, manifestRoster(m), ae.details)
 	}

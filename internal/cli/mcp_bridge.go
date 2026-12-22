@@ -136,7 +136,9 @@ func registerBridgeToolsFiltered(srv *mcp.Server, g globals, ctx manifest.Contex
 // byte-identical in name, description, schema and annotations to the ones
 // `--tools all` produces — one generator, so the two surfaces can never drift.
 func registerOneBridgeTool(srv *mcp.Server, g globals, ctx manifest.Context, m *manifest.Manifest, cmd manifest.Command) error {
-	schema, err := json.Marshal(bridgeInputSchema(cmd))
+	input := bridgeInputSchema(cmd)
+	addPublishReviewProperties(cmd, input)
+	schema, err := json.Marshal(input)
 	if err != nil {
 		return fmt.Errorf("derive schema for %s: %w", cmd.ID, err)
 	}
@@ -154,6 +156,9 @@ func registerOneBridgeTool(srv *mcp.Server, g globals, ctx manifest.Context, m *
 			return mcpArgError(err), nil
 		}
 		tail := buildCommandTail(cmd, args)
+		if needsPublishReview(cmd) {
+			return mcpPublish(g, ctx, m, cmd, tail, args), nil
+		}
 		// The asset id `media upload` returns resolves to its media file here
 		// too, as it does for `bp media delete` (task-a0fcebddfe95deea). stdout
 		// is the JSON-RPC stream, so the CLI's stderr note is dropped; the
