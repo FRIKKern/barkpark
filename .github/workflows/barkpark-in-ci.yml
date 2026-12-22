@@ -11,8 +11,6 @@ on:
       - ".github/actions/barkpark/**"
       - ".github/workflows/barkpark-in-ci.yml"
   workflow_dispatch:
-  push:
-    branches: [o2/barkpark-in-ci]
 
 permissions:
   contents: read
@@ -30,6 +28,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - build: ready-made
+            commit: ""
+          - build: built in the job
+            commit: 10531811b22cd729c7219d40126fc5f132bd9efa
           - build: an older version
             commit: 382b4a590b3ee09234e6cd366ac8f72615619ba0
             older: true
