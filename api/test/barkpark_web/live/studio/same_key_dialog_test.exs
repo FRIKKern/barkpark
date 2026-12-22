@@ -197,6 +197,36 @@ defmodule BarkparkWeb.Studio.SameKeyDialogTest do
       assert stored(c) == [block(1), block(3)]
     end
 
+    # Backspace between the two first paragraphs. The save gives the second link a key
+    # of its own; the page still has "m" on both, and says -1.
+    test "canonical shapes #{shapes}: two links brought together: told, and neither is touched",
+         c do
+      view = open(c, @shapes)
+      [one, two, three] = String.split(PortableText.to_html(stored(c)), ~r"(?<=</p>)", trim: true)
+      joined = String.trim_trailing(one, "</p>") <> " " <> String.trim_leading(two, "<p>")
+
+      for _before_and_after_the_save <- 1..2 do
+        kept = stored(c)
+
+        BarkparkWeb.EditorPost.push(view, "pt-def-open", %{
+          "field" => "body",
+          "key" => "m",
+          "html" => joined <> three,
+          "here" => -1
+        })
+
+        refute has_element?(view, "#bp-object-dialog")
+        assert render(view) =~ "Not opened"
+        assert stored(c) == kept
+
+        store(c, PortableText.from_html(joined <> three, kept, []))
+        _ = :sys.get_state(view.pid)
+      end
+
+      whys = for block <- stored(c), do: Enum.map(block["markDefs"], & &1["why"])
+      assert whys == [["w1", "w2"], ["w3"]]
+    end
+
     test "canonical shapes #{shapes}: a page that does not say where is told, and opens none",
          c do
       view = open(c, @shapes)

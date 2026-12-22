@@ -123,6 +123,80 @@ defmodule Barkpark.Content.PortableTextPlaceTest do
         do: assert({:ok, %{value: ^link}} = Place.pressed(stored, :annotation, "m", html, at, []))
   end
 
+  # Backspace between two paragraphs, or a link dragged into the paragraph of a note:
+  # the text as read keeps both, the second under a key of its own, and the page has
+  # "m" on both. It says so with -1.
+  test "two brought together in one paragraph are not opened, before and after the save" do
+    a = fn n -> ~s(<a href="https://#{n}.example/" data-pt-def="m">words#{n}</a>) end
+
+    link =
+      &%{"_type" => "link", "_key" => "m", "href" => "https://#{&1}.example/", "why" => "w#{&1}"}
+
+    words = %{"_type" => "span", "_key" => "b", "text" => "words", "marks" => ["m"]}
+    links = for n <- 1..3, do: paragraph("p#{n}", n, [link.(n)], [words])
+    note = paragraph("p2", 2, [value(:annotation, 2)], [words])
+    span = ~s(<span data-pt-def="m">second</span>)
+    opts = [field: %{"blocks" => %{"annotations" => ["link", "note"]}}]
+
+    for {stored, html} <- [
+          {Enum.take(links, 2), "<p>før1 #{a.(1)} før2 #{a.(2)}</p>"},
+          {links, "<p>før1 #{a.(1)} før2 #{a.(2)}</p><p>før3 #{a.(3)}</p>"},
+          {[hd(links), note], "<p>før1 </p><p>#{a.(1)} #{span}</p>"},
+          {[hd(links), note], "<p>før1 </p><p>#{span} #{a.(1)}</p>"}
+        ] do
+      saved = PortableText.from_html(html, stored, opts)
+      defs = Enum.flat_map(saved, & &1["markDefs"])
+      assert length(defs) == length(stored), html
+      assert Enum.count(defs, &(&1["_key"] == "m")) == length(stored) - 1
+
+      for text <- [stored, saved],
+          do: assert(Place.pressed(text, :annotation, "m", html, -1, opts) == :unsure)
+    end
+  end
+
+  # The words of two notes carry nothing but the key. Until the text is saved the
+  # stored one has both, and the page does not say whose words were pressed.
+  test "two notes brought together are not opened until one is stored for both" do
+    stored = text(:annotation, 1..3)
+    span = ~s(<span data-pt-def="m">)
+    joined = "<p>før1 #{span}mark1</span> før2 #{span}mark2</span></p>"
+    html = joined <> "<p>før3 #{span}mark3</span></p>"
+
+    for {at, _} <- :binary.matches(html, span),
+        do: assert(Place.pressed(stored, :annotation, "m", html, at, []) == :unsure)
+
+    saved = PortableText.from_html(html, stored, [])
+
+    assert [one, one, three] =
+             for(
+               {at, _} <- :binary.matches(html, span),
+               do: Place.pressed(saved, :annotation, "m", html, at, [])
+             )
+
+    assert {:ok, %{value: %{"text" => "N1"}}} = one
+    assert {:ok, %{value: %{"text" => "N3"}}} = three
+  end
+
+  test "one note cut in pieces by bold words, right in the text and in no paragraph" do
+    link = %{"_type" => "link", "_key" => "m", "href" => "https://1.example/"}
+    a = ~s(<a href="https://1.example/" data-pt-def="m">)
+
+    html =
+      "#{a}one</a><strong>#{a}bold</a></strong><p>før2 <span data-pt-def=\"m\">two</span></p>"
+
+    stored = PortableText.from_html(html, [], defs: %{"m" => link})
+    [first, second] = [hd(stored), hd(text(:annotation, [2]))]
+
+    for {at, _} <- :binary.matches(html, "<a ") do
+      assert {:ok, %{value: ^link} = place} =
+               Place.pressed([first, second], :annotation, "m", html, at, [])
+
+      assert {:ok, entry} = Place.find([first, second], place)
+      assert [without, ^second] = Place.drop([first, second], entry)
+      assert Enum.map(without["children"], & &1["marks"]) == [[], ["strong"]]
+    end
+  end
+
   test "one just made is known by the paragraph it was made in" do
     blocks = [one, two] = text(:annotation, 1..2)
     place = Place.made([one], :annotation, "m", value(:annotation, 1))

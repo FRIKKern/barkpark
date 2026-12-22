@@ -233,9 +233,67 @@ check("a press in one of several says where it is, in bytes", () => {
   }
 });
 
-check("one alone, also cut in parts by bold words, says nothing", () => {
-  const el = mountOne(`<p>x ${link(2, "two")}<strong>${link(2, "bold")}</strong></p>`);
-  assert.equal(pressOne(el, body(el).querySelector("a"), "bp-pt-def-open").here, undefined);
+check("one alone says nothing; one cut in parts by bold words, or on two words, says where", () => {
+  const alone = mountOne(`<p>x ${link(2, "two")}</p>`);
+  assert.equal(pressOne(alone, body(alone).querySelector("a"), "bp-pt-def-open").here, undefined);
+  for (const more of [`<strong>${link(2, "bold")}</strong>`, ` and ${link(2, "again")}`]) {
+    const el = mountOne(`<p>x ${link(2, "two")}${more}</p>`);
+    const d = pressOne(el, body(el).querySelector("a"), "bp-pt-def-open");
+    assert.ok(from(d).startsWith(link(2, "two")), from(d));
+  }
+});
+
+// Backspace between two paragraphs, or a link dragged into another one's paragraph.
+// The host stores the second one under a key of its own; the page still has "m" on both.
+check("two brought together in one paragraph: the page says it does not know which", () => {
+  const span = '<span data-pt-def="m">second</span>';
+  const texts = [
+    `<p>x ${link(1, "one")} y ${link(2, "two")}</p>`,
+    `<p>x ${link(1, "one")} y ${link(2, "two")}</p><p>${link(3, "three")}</p>`,
+    `<p>${link(1, "dragged")} ${span}</p>`,
+    `<p>${span} ${link(1, "dragged")}</p>`,
+    `${link(1, "one")} ${link(2, "two")}<p>x</p>`
+  ];
+  for (const html of texts) for (const i of [0, 1]) {
+    const el = mountOne("");
+    body(el).innerHTML = html;
+    assert.equal(pressOne(el, body(el).querySelectorAll("[data-pt-def]")[i], "bp-pt-def-open").here, -1, html);
+  }
+  const el = mountOne("");
+  body(el).innerHTML = texts[1];
+  const d = pressOne(el, body(el).querySelectorAll("a")[2], "bp-pt-def-open");
+  assert.ok(from(d).startsWith(link(3, "three")), from(d));
+});
+
+check("brought together while the dialog was open: neither is touched, the text is the host's", () => {
+  const joined = `<p>x ${link(1, "one")} y ${link(2, "two")}</p>`;
+  for (const answer of [
+    (el, text) => el.ptDefRemove("m", text),
+    (el, text) => el.ptDefUpdate("m", "https://new.example/", text)
+  ]) for (const text of [undefined, "<p>the host's</p>"]) {
+    const el = mountOne("");
+    body(el).innerHTML = joined;
+    pressOne(el, body(el).querySelector("a"), "bp-pt-def-open");
+    answer(el, text);
+    assert.equal(body(el).innerHTML, text || joined);
+  }
+});
+
+check("one in no paragraph, cut in parts by bold words: Save and Remove take all of it, and no other", () => {
+  const html = `${link(1, "one")}<strong>${link(1, "bold")}</strong><p>${link(2, "two")}</p>`;
+  for (const i of [0, 1]) {
+    const saved = mountOne("");
+    body(saved).innerHTML = html;
+    pressOne(saved, body(saved).querySelectorAll("a")[i], "bp-pt-def-open");
+    saved.ptDefUpdate("m", "https://new.example/", "<p>unused</p>");
+    assert.deepEqual(Array.from(body(saved).querySelectorAll("a")).map((a) => a.getAttribute("href")),
+      ["https://new.example/", "https://new.example/", "https://2.example/"]);
+    const el = mountOne("");
+    body(el).innerHTML = html;
+    pressOne(el, body(el).querySelectorAll("a")[i], "bp-pt-def-open");
+    el.ptDefRemove("m", "<p>unused</p>");
+    assert.equal(body(el).innerHTML, `one<strong>bold</strong><p>${link(2, "two")}</p>`);
+  }
 });
 
 check("two that are in no paragraph, on each side of a box, say where they are", () => {

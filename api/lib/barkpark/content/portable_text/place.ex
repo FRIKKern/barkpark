@@ -61,13 +61,32 @@ defmodule Barkpark.Content.PortableText.Place do
   The one the editor pressed, in the text the page posted with the press: the only
   one with the key, or, where several have it, the one drawn at byte `here` of
   `html`. `opts` are those of `PortableText.from_html/3`. Nothing is stored here.
+
+  `here` is -1 when the page shows several in one paragraph that are not one: two
+  links with one key, brought together. It is nil when the page shows only one.
   """
   @spec pressed([map()], atom(), String.t(), term(), term(), keyword()) ::
           {:ok, t()} | :gone | :unsure
+  def pressed(_stored, _kind, _key, _html, -1, _opts), do: :unsure
+
   def pressed(stored, kind, key, html, here, opts) do
     blocks = shown(stored, html, opts)
+    all = all(blocks, kind, key)
 
-    case all(blocks, kind, key) do
+    if kind == :annotation and here != nil and lost?(all(stored, kind, key), all),
+      do: :unsure,
+      else: pressed(all, {stored, blocks}, kind, key, html, here, opts)
+  end
+
+  # One that is stored is no longer in the text. Two paragraphs brought together
+  # leave one note for both, and the words do not say whose they were.
+  defp lost?(stored, all) do
+    values = Enum.map(all, &elem(&1, 2))
+    Enum.any?(stored, &(elem(&1, 2) not in values))
+  end
+
+  defp pressed(all, {stored, blocks}, kind, key, html, here, opts) do
+    case all do
       [] ->
         :gone
 

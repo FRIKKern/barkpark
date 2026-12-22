@@ -260,10 +260,12 @@ class BpRichTextEditor extends HTMLElement {
   // Several annotations, objects or boxes can have one key, each in its own
   // paragraph (task-0d92fbfe339e82d6). The one a dialog is opened for is
   // remembered, and the host is told where it is in the HTML it gets: the number
-  // of bytes before it, found with a word put in front of it in a copy.
+  // of bytes before it, found with a word put in front of it in a copy. -1 when
+  // its paragraph shows several that are not one: which is which is not known.
   _press(el, key, same) {
     this._pressed = { el, key };
-    if (same.every((n) => this._place(n) === this._place(el))) return undefined;
+    if (same.length < 2) return undefined;
+    if (!this._one(this._beside(el, same))) return -1;
     const word = "bphere" + this._newKey() + this._newKey();
     const at = Array.from(this._editor.querySelectorAll("*")).indexOf(el);
     const html = this._serialize((copy) => {
@@ -276,23 +278,49 @@ class BpRichTextEditor extends HTMLElement {
 
   // Of the elements with a key, those the answer to a dialog is for. `text` comes
   // when others have the key too: then the pressed one, with what is marked by the
-  // same key in its paragraph, or null when it is no longer on the page.
+  // same key in its paragraph. Null when it is no longer on the page, or when they
+  // are not one.
   _answered(key, same, text) {
-    if (typeof text !== "string") return same;
-    const el = this._pressed && this._pressed.key === key ? this._pressed.el : null;
-    if (!el || !same.includes(el)) return null;
-    return same.filter((n) => this._place(n) === this._place(el));
+    if (typeof text === "string") {
+      const el = this._pressed && this._pressed.key === key ? this._pressed.el : null;
+      if (!el || !same.includes(el)) return null;
+      same = this._beside(el, same);
+    }
+    return this._one(same) ? same : null;
   }
 
-  // The paragraph an element is in. A block box stands by itself, and so does an
-  // element that is in no paragraph, right in the editor.
+  // Those of `same` in the paragraph `el` is in.
+  _beside(el, same) {
+    const place = this._place(el);
+    return same.filter((n) => this._place(n) === place);
+  }
+
+  // Whether these are one annotation or object, cut in pieces by bold words or
+  // drawn on several: the tag and all it carries are the same. Two links with one
+  // key, brought together in a paragraph, have an address each.
+  _one(els) {
+    const drawn = (el) => el.tagName + Array.from(el.attributes, (a) => a.name + "=" + a.value)
+      .filter((a) => !/^(title|style|class|data-bp-title)=/.test(a)).sort().join("\n");
+    return els.every((el) => drawn(el) === drawn(els[0]));
+  }
+
+  // The paragraph an element is in. A block box stands by itself. Words right in
+  // the editor are in none: those between two blocks go together, known by the
+  // first of them.
   _place(el) {
-    const place = el.closest(".bp-pt-block") || el.closest("li, p, h1, h2, h3, h4, h5, h6, blockquote, div");
-    return place === this._editor ? el : place;
+    const blocks = "p, h1, h2, h3, h4, h5, h6, blockquote, div";
+    const place = el.closest(".bp-pt-block") || el.closest("li, " + blocks);
+    if (place !== this._editor) return place;
+    let first = el;
+    while (first.parentNode !== this._editor) first = first.parentNode;
+    for (let n = first; n && !(n.matches && n.matches("ul, ol, " + blocks)); n = n.previousSibling) first = n;
+    return first;
   }
 
   // The text as the host has it, for when what it changed cannot be found here.
+  // Without one, nothing is touched.
   _repaint(text) {
+    if (typeof text !== "string") return;
     this._paint(text);
     this._emit();
   }
