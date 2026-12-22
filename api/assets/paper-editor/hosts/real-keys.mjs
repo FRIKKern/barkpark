@@ -11,9 +11,13 @@ import { assertBrowserAllowed } from "./no-browser.mjs";
 assertBrowserAllowed();
 const playwright = createRequire(import.meta.url)(process.env.PLAYWRIGHT_DIR || "playwright");
 const dir = mkdtempSync(join(tmpdir(), "bp-real-keys-")); // each check builds its own: they run side by side
-await buildLocal({ outDir: dir, logLevel: "warning" });
-const BUNDLE = readFileSync(join(dir, "bp-paper-editor.bundle.js"), "utf8");
-rmSync(dir, { recursive: true, force: true });
+let BUNDLE;
+try {
+  await buildLocal({ outDir: dir, logLevel: "warning" });
+  BUNDLE = readFileSync(join(dir, "bp-paper-editor.bundle.js"), "utf8");
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
 
 /** Runs `check(t, browser)` once in each browser. */
 export function inEachBrowser(check) {
