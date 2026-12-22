@@ -342,7 +342,7 @@ defmodule Barkpark.Content.PortableText do
 
   defp parse_html(html, stored, annotations, {new_defs, new_objects}) do
     stored = if value?(stored), do: stored, else: []
-    html = Html.canonical(html, fn -> shown(stored) end)
+    html = Html.canonical(html, stored)
 
     # The inline objects the stored blocks hold, by `_key`. The editor HTML only
     # NAMES an object (its `_key` in `data-pt-object`); the object itself is
@@ -1274,10 +1274,9 @@ defmodule Barkpark.Content.PortableText do
     held =
       if read.defs == %{},
         do: %{},
-        else:
-          for(%{marks: marks} <- spans, use <- marks, k = def_name(use), into: %{}, do: {k, use})
+        else: named_in(spans)
 
-    ctx = Map.merge(read, %{key: key, own: own, spans: spans, held: held})
+    ctx = Map.merge(read, %{key: key, own: own, held: held})
 
     # `defs`: the block's mark definitions. `named`: the `_key` here of each
     # posted definition, by its posted key and by that key and its address.
@@ -1351,9 +1350,7 @@ defmodule Barkpark.Content.PortableText do
         {here, acc}
 
       %{^k => first} ->
-        shown = Enum.find(acc.defs, &(&1["_key"] == first))
-
-        if address in [nil, address(shown)],
+        if address == address(Enum.find(acc.defs, &(&1["_key"] == first))),
           do: {first, acc},
           else: opened(second_mark(use, k, first, address, acc, ctx))
 
@@ -1375,10 +1372,19 @@ defmodule Barkpark.Content.PortableText do
   end
 
   defp second_mark(use, k, first, address, acc, ctx) do
-    case second_def(use, address, ctx) do
-      nil when ctx.annotations == :open -> link_as_shown(use, address, acc, ctx)
-      nil -> {first, acc}
-      def -> name_def(use, k, address, def, acc, ctx)
+    case {second_def(use, address, ctx), ctx.defs[k]} do
+      {nil, {:many, _}} when ctx.annotations == :open and address != nil ->
+        link_as_shown(use, address, acc, ctx)
+
+      # As for a new block, when nothing tells which.
+      {nil, {:many, many}} ->
+        name_def(use, k, address, many.last, acc, ctx)
+
+      {nil, _} ->
+        {first, acc}
+
+      {def, _} ->
+        name_def(use, k, address, def, acc, ctx)
     end
   end
 
@@ -1717,7 +1723,7 @@ defmodule Barkpark.Content.PortableText do
           value(object_label(object)) <> "</span>"
 
       %{"text" => text} = span when is_binary(text) ->
-        inner = text |> escape() |> String.replace(["\r\n", "\n", "\r"], "<br>")
+        inner = text |> escape() |> breaks()
 
         (span["marks"] || [])
         |> Enum.reverse()
@@ -1729,6 +1735,16 @@ defmodule Barkpark.Content.PortableText do
   end
 
   defp spans_html(_), do: ""
+
+  # A list of patterns is prepared anew for each text it is looked for in, which
+  # took half the time of a drawing.
+  defp breaks(text) do
+    cond do
+      :binary.match(text, "\r") != :nomatch -> String.replace(text, ["\r\n", "\n", "\r"], "<br>")
+      :binary.match(text, "\n") != :nomatch -> String.replace(text, "\n", "<br>")
+      true -> text
+    end
+  end
 
   # The label an inline object shows: the readers' rule (inline.ex
   # inline_object_text/1), else its type.

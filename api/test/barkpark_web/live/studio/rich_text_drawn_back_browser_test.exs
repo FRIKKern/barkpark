@@ -248,7 +248,12 @@ defmodule BarkparkWeb.Studio.RichTextDrawnBackBrowserTest do
 
   # The page handles what it was sent first; a read is a task it started.
   defp reads?(page) do
-    _ = Phoenix.LiveView.Debug.socket(page)
+    try do
+      Phoenix.LiveView.Debug.socket(page)
+    catch
+      # It ended since the pages were listed.
+      :exit, _reason -> :ended
+    end
 
     case Process.info(page, :links) do
       {:links, links} -> Enum.any?(links, &(is_pid(&1) and started_by?(&1, page)))

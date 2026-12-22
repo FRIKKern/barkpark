@@ -11,6 +11,10 @@ defmodule Barkpark.Content.PortableText.Html do
   first `>`, so a quote that never ends takes nothing after its tag with it.
   """
 
+  alias Barkpark.Content.PortableText.Named
+
+  @compile {:inline, has?: 2, special?: 1}
+
   @token ~r/<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>|([^<]+)|(<)/
 
   # One attribute of a tag: its name, then a value in double quotes, in single
@@ -21,6 +25,10 @@ defmodule Barkpark.Content.PortableText.Html do
   # value with a `<` or a `>` as it is.
   @drawn ~r/<(?:span data-pt-(?:object|def|mark)|a href|div data-pt-block)="[^"]*+"(?: (?:data-[a-z-]++|class|contenteditable|title|target|rel)="[^"]*+")*+>/
   @raw_value ~r/="[^"<>]*+[<>]/
+  @raw_object ~r/ data-pt-object="[^"<>]*+[<>]/
+
+  # A whole text as a browser posts it: every value in double quotes, no comment.
+  @posted ~r/\A(?:[^<]++|<\/[a-zA-Z][^\s<>"'=\/]*+>|<[a-zA-Z][^\s<>"'=\/]*+(?: [^\s<>"'=\/]++="[^"]*+")*+>)*+\z/
 
   # The names a browser posts for what `to_html/1` draws, in lower case.
   @names ~w(contenteditable data-file-name data-link-kind data-link-params data-new-tab
@@ -31,15 +39,17 @@ defmodule Barkpark.Content.PortableText.Html do
   escaped, as `to_html/1` writes them.
 
   A value with one of them could also be a quote that never ended, closed by one
-  in the words after it. So a tag is read this way only when each such value is
-  one Studio drew: a stored one (`known`, `Named.shown/1`, asked only when there
-  is a value to escape), or the JSON of an object. Any other tag stays as posted
-  and ends at its first `>`.
+  in the words after it. So it is done only in a text that is spelled as a browser
+  posts one, all of it, and in a tag where each such value is one Studio drew: a
+  stored one, or for an object the JSON of a stored object. Any other tag stays as
+  posted and ends at its first `>`.
   """
-  @spec canonical(String.t(), (-> MapSet.t(String.t()))) :: String.t()
-  def canonical(html, known) do
-    if :binary.match(html, "=\"") != :nomatch and Regex.match?(@raw_value, html) do
-      known = known.()
+  @spec canonical(String.t(), [map()]) :: String.t()
+  def canonical(html, stored) do
+    if stored != [] and :binary.match(html, "=\"") != :nomatch and Regex.match?(@raw_value, html) and
+         Regex.match?(@posted, html) do
+      objects = if Regex.match?(@raw_object, html), do: Named.shown_objects(stored), else: %{}
+      known = {Named.shown(stored), objects}
       Regex.replace(@drawn, html, &escape_values(&1, known))
     else
       html
@@ -57,17 +67,25 @@ defmodule Barkpark.Content.PortableText.Html do
 
   defp drawn?([_end], _known), do: true
 
-  defp drawn?("<span data-pt-object=", json, _known),
-    do: match?({:ok, %{}}, json |> decode() |> Jason.decode())
+  defp drawn?("<span data-pt-object=", json, {_values, objects}) do
+    case json |> decode() |> Jason.decode() do
+      {:ok, %{} = object} -> object in Map.get(objects, Named.object_name(object), [])
+      _ -> false
+    end
+  end
 
-  defp drawn?(_name, value, known), do: MapSet.member?(known, decode(value))
+  defp drawn?(_name, value, {values, _objects}), do: MapSet.member?(values, decode(value))
 
   defp escaped_values([name, value | parts]),
     do: [name, if(raw?(value), do: escape_raw(value), else: value) | escaped_values(parts)]
 
   defp escaped_values(last), do: last
 
-  defp raw?(value), do: :binary.match(value, ["<", ">"]) != :nomatch
+  defp raw?(value), do: has?(value, "<") or has?(value, ">")
+
+  # One pattern at a time: a list of them is prepared anew for each text, which
+  # takes longer than to look for each.
+  defp has?(text, pattern), do: :binary.match(text, pattern) != :nomatch
   defp escape_raw(value), do: value |> String.replace("<", "&lt;") |> String.replace(">", "&gt;")
 
   @doc """
@@ -192,7 +210,7 @@ defmodule Barkpark.Content.PortableText.Html do
   def plain(html), do: html |> String.replace("&quot;", "\"") |> plain_references()
 
   defp plain_references(html) do
-    if :binary.match(html, ["&nbsp;", "&gt;", "&#39;", "&#13;"]) == :nomatch do
+    if not has?(html, "&") do
       html
     else
       html
@@ -209,7 +227,7 @@ defmodule Barkpark.Content.PortableText.Html do
   """
   @spec escape(String.t()) :: String.t()
   def escape(text) do
-    if :binary.match(text, ["&", "<", ">", "\""]) == :nomatch, do: text, else: escaped(text)
+    if special?(text), do: escaped(text), else: text
   end
 
   @doc """
@@ -218,10 +236,12 @@ defmodule Barkpark.Content.PortableText.Html do
   """
   @spec value(String.t()) :: String.t()
   def value(text) do
-    if :binary.match(text, ["&", "<", ">", "\"", "\r"]) == :nomatch,
-      do: text,
-      else: text |> escaped() |> String.replace("\r", "&#13;")
+    text = escape(text)
+    if has?(text, "\r"), do: String.replace(text, "\r", "&#13;"), else: text
   end
+
+  defp special?(text),
+    do: has?(text, "&") or has?(text, "<") or has?(text, ">") or has?(text, "\"")
 
   @doc """
   An attribute value (the object's JSON) through Phoenix.HTML's escaper, which

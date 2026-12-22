@@ -259,6 +259,60 @@ defmodule Barkpark.Content.PortableTextDrawnReviewTest do
              String.replace(PortableText.to_html(only), "one ", "oneXX ")
   end
 
+  describe "a link moved into a paragraph whose own annotation has the same key" do
+    test "both are kept, whichever comes first, also in the next save of the same page" do
+      field = %{"type" => "richText", "blocks" => %{"annotations" => ["link", "note"]}}
+      [moved, own] = [link("m1", "https://a.example/", "B0"), note("m1", "NOTE_1")]
+
+      stored = [
+        block("k0", [span("a", "first", ["m1"])], [moved]),
+        block("k1", [span("a", "second", ["m1"])], [own])
+      ]
+
+      a = ~s(<a href="https://a.example/" data-pt-def="m1">)
+      note = ~s(<span data-pt-def="m1">second</span>)
+
+      for words <- ["#{a}dragged</a> #{note}", "#{note} #{a}dragged</a>"],
+          opts <- [[], [field: field]] do
+        html = "<p>#{a}first</a></p><p>#{words}</p>"
+        saved = PortableText.from_html(html, stored, opts)
+        again = PortableText.from_html(String.replace(html, "first", "firstXX"), saved, opts)
+
+        for [_first, second] <- [saved, again] do
+          under = fn text ->
+            [key] = Enum.find(second["children"], &(&1["text"] == text))["marks"]
+            second["markDefs"] |> Enum.find(&(&1["_key"] == key)) |> Map.delete("_key")
+          end
+
+          assert under.("second") == Map.delete(own, "_key"), html
+          assert under.("dragged") == Map.delete(moved, "_key"), html
+          assert length(second["markDefs"]) == 2
+        end
+      end
+    end
+
+    test "an annotation nobody named does not come in the place of another" do
+      [link, other] = [link("m1", "https://a.example/", "w"), note("m2", "OTHER")]
+      stored = [block("k", [span("a", "one", ["m1"]), span("b", "two", ["m2"])], [link, other])]
+
+      html =
+        ~s(<p><a href="https://a.example/" data-pt-def="m1">one</a> ) <>
+          ~s(<span data-pt-def="m1">more</span></p>)
+
+      assert [%{"markDefs" => [^link]}] = PortableText.from_html(html, stored)
+    end
+
+    test "one annotation shown as a link and as words is one annotation" do
+      stored = [block("k", [span("a", "alpha beta", ["m1"])], [note("m1", "MY_NOTE")])]
+
+      html =
+        ~s(<p><span data-pt-def="m1">alpha</span> <a href="https://x.example/" data-pt-def="m1">beta</a></p>)
+
+      assert [%{"markDefs" => [def]}] = PortableText.from_html(html, stored)
+      assert def == note("m1", "MY_NOTE")
+    end
+  end
+
   describe "a quote that never ends, in a tag as Studio's own" do
     test "takes no words, whatever comes after it" do
       for {html, want} <- [
@@ -277,6 +331,28 @@ defmodule Barkpark.Content.PortableTextDrawnReviewTest do
           stored <- [[], [block("p", [span("a", "old", ["x"])], [note("x", "N")])]] do
         assert html |> PortableText.from_html(stored) |> words() == want, html
       end
+    end
+
+    test "an object counts only when it is a stored one, whole" do
+      chip = %{"_type" => "chip", "_key" => "o", "label" => "a > b"}
+
+      for stored <- [[], [block("p", [span("a", "old"), chip])]],
+          json <- [
+            ~s({&quot;a&quot;:&quot;1>keep1</p><p>keep2&quot;}),
+            ~s({&quot;_key&quot;:&quot;o&quot;,&quot;a&quot;:&quot;1>keep1</p><p>keep2&quot;})
+          ],
+          more <- ["", ~s( contenteditable="false")] do
+        html = ~s|<p><span data-pt-object="#{json}"#{more}>keep3</span></p>|
+
+        assert ["keep1", second] = html |> PortableText.from_html(stored) |> words(), html
+        assert second =~ "keep2" and second =~ "keep3"
+      end
+
+      stored = [block("p", [span("a", "old "), chip])]
+      raw = stored |> PortableText.to_html() |> String.replace("&gt;", ">")
+
+      assert [%{"children" => [_, ^chip]}] =
+               raw |> String.replace("old", "new") |> PortableText.from_html(stored)
     end
 
     test "a value Studio did not draw is read as before" do

@@ -18,6 +18,9 @@ defmodule Barkpark.Content.PortableText.Named do
   # A link with none of the link row's fields (`link_extra/1`).
   @no_extra %{kind: nil, file_name: nil, params: nil, new_tab: nil}
 
+  # A key made from a place (`b0m1`), as a save gives the second of two.
+  @made_key ~r/\Ab\d+m\d+\z/
+
   @doc "The name of an inline object: its `_key`, or with none all it holds."
   def object_name(%{"_key" => k}) when is_binary(k), do: k
   def object_name(object), do: {:keyless, object}
@@ -69,6 +72,8 @@ defmodule Barkpark.Content.PortableText.Named do
   @doc "Values the Studio has just made, as `by_key/2` holds a stored one."
   def made(new), do: Map.new(new, fn {k, value} -> {k, {[], value}} end)
 
+  defp list(value), do: if(is_list(value), do: value, else: [])
+
   @doc """
   Every value the stored blocks have in an attribute the editor's HTML shows, but
   for an object's JSON (`Html.canonical/2`).
@@ -79,6 +84,16 @@ defmodule Barkpark.Content.PortableText.Named do
         is_binary(value),
         into: MapSet.new(),
         do: value
+  end
+
+  @doc "The stored inline objects, by the name the editor's HTML gives them."
+  def shown_objects(stored) do
+    for(
+      %{"_type" => "block", "children" => children} <- stored,
+      %{"_type" => type} = object when is_binary(type) and type != "span" <- list(children),
+      do: object
+    )
+    |> Enum.group_by(&object_name/1)
   end
 
   defp shown_values(%{"_type" => "block"} = block) do
@@ -94,12 +109,20 @@ defmodule Barkpark.Content.PortableText.Named do
 
   defp shown_values(object), do: [object["_key"], object["_type"]]
 
-  defp list(value), do: if(is_list(value), do: value, else: [])
-
   @doc "The posted key of a mark that names a definition, or nil."
   def def_name({:link_def, k, _href, _extra}), do: k
   def def_name({:def, k}), do: k
   def def_name(_mark), do: nil
+
+  @doc """
+  The stored definitions a block's posted spans name: each posted key, and each
+  key with the address it is shown with.
+  """
+  def named_in(spans) do
+    for %{marks: marks} <- spans, use <- marks, k = def_name(use), reduce: %{} do
+      acc -> acc |> Map.put(k, true) |> Map.put({k, address(use)}, true)
+    end
+  end
 
   @doc """
   Which of the stored definitions with this key the block means: `{:stored,
@@ -117,7 +140,7 @@ defmodule Barkpark.Content.PortableText.Named do
         shown = address(own)
 
         cond do
-          address == shown or not shown_too?(ctx.spans, def_name(use), shown) -> {:stored, own}
+          address == shown or not is_map_key(ctx.held, {def_name(use), shown}) -> {:stored, own}
           one != nil -> {:stored, one}
           true -> {:unsure, own}
         end
@@ -129,16 +152,16 @@ defmodule Barkpark.Content.PortableText.Named do
 
   @doc """
   The stored definition behind a key's second address in a block, or nil: one of
-  the stored block it replaces that no other name in the post is for (a save gave
-  the second one a key of its own), or the only one there is with the posted key.
+  the stored block it replaces, with that key or with one a save made for it that
+  no name in the post is for, or the only link there is with the posted key.
   """
   def second_def(use, address, ctx) do
     k = def_name(use)
     own = if ctx.own, do: list(elem(ctx.stored, ctx.own)["markDefs"]), else: []
 
     own =
-      for %{"_key" => key} = def <- own,
-          key == k or not is_map_key(ctx.held, key),
+      for %{"_key" => key} = def when is_binary(key) <- own,
+          key == k or (Regex.match?(@made_key, key) and not is_map_key(ctx.held, key)),
           address(def) == address,
           uniq: true,
           do: def
@@ -146,7 +169,7 @@ defmodule Barkpark.Content.PortableText.Named do
     case {own, ctx.defs[k]} do
       {[def], _} -> def
       {[], {:many, many}} -> one(many, address)
-      {[], {_js, def}} when ctx.annotations == :open -> def
+      {[], {_js, def}} when ctx.annotations == :open -> if address && address(def), do: def
       _ -> nil
     end
   end
@@ -165,12 +188,6 @@ defmodule Barkpark.Content.PortableText.Named do
   """
   def pick_object(many, posted, own),
     do: one(many, posted) || Map.get(many.block, own) || many.last
-
-  defp shown_too?(spans, k, address) do
-    Enum.any?(spans, fn span ->
-      Enum.any?(Map.get(span, :marks, []), &(def_name(&1) == k and address(&1) == address))
-    end)
-  end
 
   @doc """
   The address and the link fields a mark is shown with in the editor, posted or

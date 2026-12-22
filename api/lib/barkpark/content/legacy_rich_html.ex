@@ -42,7 +42,7 @@ defmodule Barkpark.Content.LegacyRichHtml do
 
   alias Barkpark.Content.LinkHref
   alias Barkpark.Content.PortableText
-  alias Barkpark.Content.PortableText.{Html, Named}
+  alias Barkpark.Content.PortableText.Html
   alias Barkpark.PortableDoc.HtmlSanitizer
 
   @doc "The HTML the editor draws for a stored string. Any other value is returned as it is."
@@ -85,7 +85,7 @@ defmodule Barkpark.Content.LegacyRichHtml do
 
     Regex.match?(tag, html) or
       (String.contains?(html, " data-") and
-         Regex.match?(tag, Html.canonical(html, fn -> Named.shown(stored) end)))
+         Regex.match?(tag, Html.canonical(html, stored)))
   end
 
   # An empty address is drawn as before, as the Portable Text path draws it.
