@@ -75,7 +75,7 @@ defmodule Barkpark.Content.PortableText do
   `Barkpark.Content.PortableTextPairing`.
   """
 
-  alias Barkpark.Content.PortableText.{Html, ParseMemo}
+  alias Barkpark.Content.PortableText.{Boxes, Html, ParseMemo}
   alias Barkpark.Content.{PortableTextAlign, PortableTextPairing}
 
   import Barkpark.Content.PortableText.Html,
@@ -379,14 +379,11 @@ defmodule Barkpark.Content.PortableText do
     # the annotation dialog: the editor names it like a stored one.
     stored_defs = Map.merge(stored_defs, made(new_defs))
 
-    # The custom blocks (a `mediaModule`, a `quote`) the stored value holds, by
-    # `_key`. The editor shows each as an inert `<div data-pt-block="key">`;
-    # like an inline object, the block itself is always the stored one. Two
-    # blocks can hold one key: their boxes take them in stored order.
-    stored_blocks =
-      stored
-      |> Enum.filter(&match?(%{"_type" => t, "_key" => _} when t != "block", &1))
-      |> Enum.group_by(& &1["_key"])
+    # The `_key`s of the custom blocks (a `mediaModule`, a `quote`) the stored
+    # value holds. The editor shows each as an inert `<div data-pt-block="key">`;
+    # like an inline object, the block itself is always the stored one (`Boxes`).
+    stored_boxes =
+      for %{"_type" => t, "_key" => k} when t != "block" <- stored, into: MapSet.new(), do: k
 
     state = %{
       blocks: [],
@@ -403,7 +400,7 @@ defmodule Barkpark.Content.PortableText do
       keep_empty: stored != [],
       objects: stored_objects,
       defs: stored_defs,
-      stored_blocks: stored_blocks,
+      stored_boxes: stored_boxes,
       link_type: link_type(annotations, stored, html)
     }
 
@@ -429,6 +426,7 @@ defmodule Barkpark.Content.PortableText do
     |> Enum.reverse()
     |> Enum.with_index()
     |> Enum.map(fn {block, i} -> finalize(block, i, read, nil) end)
+    |> Boxes.read(stored)
     |> keep_stored(stored, read)
   end
 
@@ -502,10 +500,10 @@ defmodule Barkpark.Content.PortableText do
   # `{:kept, block, i}`, the fixed points the pairing reads gaps between. A
   # block that matches a stored block out of that order was moved:
   # `{:moved, block, i}`, kept too, but not a fixed point (#28714 review S4).
-  defp keep_stored(blocks, [], _read),
+  defp keep_stored({blocks, _own}, [], _read),
     do: for({block, _src, _open} <- blocks, not empty?(block), do: block)
 
-  defp keep_stored(blocks, stored, read) do
+  defp keep_stored({blocks, own}, stored, read) do
     # The blocks that name a mark or an object more than one stored block has
     # under that key, by the position key they were read with: read again when
     # it is known that they replace a stored block, and which (`adopt_keys/3`).
@@ -513,7 +511,7 @@ defmodule Barkpark.Content.PortableText do
     again = fn block, j -> read_again(block, open[block["_key"]], read, j) end
 
     ParseMemo.around(fn ->
-      blocks |> Enum.map(fn {block, src, _open} -> {block, src} end) |> keep(stored, again)
+      blocks |> Enum.map(fn {block, src, _open} -> {block, src} end) |> keep(stored, own, again)
     end)
   end
 
@@ -522,20 +520,29 @@ defmodule Barkpark.Content.PortableText do
 
   defp read_again(block, _open, _read, _j), do: block
 
-  defp keep(blocks, stored, again) do
+  # `own`: the indexes of the custom blocks known by themselves (`Boxes`), not by
+  # their HTML, which another one with the same key may share.
+  defp keep(blocks, stored, own, again) do
     seen =
-      Enum.map(stored, fn b ->
-        html = to_html([b])
-        frag = if Map.has_key?(b, "listItem"), do: fragment_html(b), else: html
-        {{normalize(frag), drawn_list(b)}, html}
+      stored
+      |> Enum.with_index()
+      |> Enum.map(fn {b, j} ->
+        if MapSet.member?(own, j) do
+          {nil, {:own, j}}
+        else
+          html = to_html([b])
+          frag = if Map.has_key?(b, "listItem"), do: fragment_html(b), else: html
+          {{normalize(frag), drawn_list(b)}, html}
+        end
       end)
 
     # A posted block is drawn only when its source matches no stored block
     # (`drawn/1`): a 50k-object block read from a stored one's HTML was drawn
     # for nothing (task-6a5c3e075299d4bc).
     posted =
-      Enum.map(blocks, fn {block, src} ->
-        {src && {normalize(src), drawn_list(block)}, {:draw, block}}
+      Enum.map(blocks, fn
+        {_block, {:own, j}} -> {nil, {:own, j}}
+        {block, src} -> {src && {normalize(src), drawn_list(block)}, {:draw, block}}
       end)
 
     fixed = posted |> line_up(seen) |> Map.new()
@@ -559,7 +566,7 @@ defmodule Barkpark.Content.PortableText do
     end)
     |> elem(0)
     |> Enum.reject(&match?({:rebuilt, %{"_type" => "block", "children" => []}}, &1))
-    |> adopt_keys(stored, again)
+    |> adopt_keys(stored, own, again)
   end
 
   # A posted block is a stored one when it was read from that block's editor
@@ -568,6 +575,7 @@ defmodule Barkpark.Content.PortableText do
     do: (src != nil and src == frag) or drawn(html) == stored_html
 
   # A posted block's HTML, drawn once (`keep_stored/3` runs in a `ParseMemo`).
+  defp drawn({:own, _j} = own), do: own
   defp drawn({:draw, block}), do: ParseMemo.parsed({:draw, block}, fn -> to_html([block]) end)
 
   # The line-up's table at most, rebuilt × stored blocks between the blocks
@@ -686,7 +694,7 @@ defmodule Barkpark.Content.PortableText do
   #
   # `again.(block, j)` reads a block whose marks or objects have a key that more
   # than one stored block has against the one it replaces.
-  defp adopt_keys(kept, stored, again) do
+  defp adopt_keys(kept, stored, own, again) do
     taken =
       for {kind, %{"_key" => k}, _i} when kind in [:kept, :moved] <- kept,
           into: MapSet.new(),
@@ -698,8 +706,8 @@ defmodule Barkpark.Content.PortableText do
       kept
       |> Enum.with_index()
       |> Enum.map_reduce(taken, fn
-        {{kind, block, _i}, _p}, taken when kind in [:kept, :moved] ->
-          {{:fixed, block}, taken}
+        {{kind, block, i}, _p}, taken when kind in [:kept, :moved] ->
+          {{if(MapSet.member?(own, i), do: :own, else: :fixed), block}, taken}
 
         {{:rebuilt, block}, p}, taken ->
           j = pairs[p]
@@ -722,13 +730,17 @@ defmodule Barkpark.Content.PortableText do
       end)
 
     # A block kept twice (a value stored with one key on two blocks) holds
-    # that key once: the later one is unpaired.
+    # that key once: the later one is unpaired. Custom blocks (`:own`) keep it:
+    # the page knows them by it, and would name the first one for both.
     {blocks, held} =
       Enum.map_reduce(blocks, MapSet.new(), fn
         {:fixed, %{"_key" => k} = block}, held when is_binary(k) ->
           if MapSet.member?(held, k),
             do: {{:unpaired, block}, held},
             else: {{:fixed, block}, MapSet.put(held, k)}
+
+        {:own, %{"_key" => k}} = own, held ->
+          {own, MapSet.put(held, k)}
 
         other, held ->
           {other, held}
@@ -973,6 +985,7 @@ defmodule Barkpark.Content.PortableText do
   defp step([_, close, tag | _], %{block_skip: n} = state) when n > 0 and tag != "" do
     case {close, String.downcase(tag)} do
       {"", "div"} -> %{state | block_skip: n + 1}
+      {"/", "div"} when n == 1 -> close_box(state)
       {"/", "div"} -> %{state | block_skip: n - 1}
       _ -> state
     end
@@ -984,9 +997,11 @@ defmodule Barkpark.Content.PortableText do
 
     case {close, tag} do
       {"", "div"} when is_binary(attrs) and attrs != "" ->
-        case attrs |> attributes() |> attr("data-pt-block") do
+        attrs = attributes(attrs)
+
+        case attr(attrs, "data-pt-block") do
           nil -> start_block(flush(state), "normal", nil, 0)
-          key -> open_block_object(state, key)
+          key -> open_box(state, key, attr(attrs, "data-pt-type"))
         end
 
       {"", "br"} ->
@@ -1045,25 +1060,25 @@ defmodule Barkpark.Content.PortableText do
   defp list_item(["ul" | _]), do: "bullet"
   defp list_item(_), do: nil
 
-  # A custom block: the stored block with that `_key` takes its place in the
-  # list, and its label is skipped. An unknown or forged key adds nothing.
-  defp open_block_object(state, key) do
+  # A custom block: the stored block with that `_key` takes its place in the list
+  # (`Boxes`), and its label is no text. An unknown or forged key adds nothing.
+  defp open_box(state, key, type) do
     state = flush(state)
 
-    {blocks, stored} =
-      case state.stored_blocks do
-        %{^key => [object, next | rest]} = stored ->
-          {[{:block_object, object} | state.blocks], %{stored | key => [next | rest]}}
+    blocks =
+      if MapSet.member?(state.stored_boxes, key),
+        do: [{:open_box, key, type || "", state.till} | state.blocks],
+        else: state.blocks
 
-        %{^key => [object]} = stored ->
-          {[{:block_object, object} | state.blocks], stored}
-
-        stored ->
-          {state.blocks, stored}
-      end
-
-    %{state | blocks: blocks, stored_blocks: stored, block_skip: 1}
+    %{state | blocks: blocks, block_skip: 1}
   end
+
+  defp close_box(%{blocks: [{:open_box, key, type, from} | blocks]} = state) do
+    label = state.html |> binary_part(from, state.at - from) |> Html.plain()
+    %{state | blocks: [{:box, key, {type, label}} | blocks], block_skip: 0}
+  end
+
+  defp close_box(state), do: %{state | block_skip: 0}
 
   defp start_block(state, style, list_item, level) do
     cur = %{
@@ -1262,7 +1277,11 @@ defmodule Barkpark.Content.PortableText do
   # object by a key more than one stored block has, or shows one key with two
   # addresses. `own` is the index of that stored block, or nil: not known yet, or
   # a new block.
-  defp finalize({:block_object, object}, _i, _read, _own), do: {object, nil, nil}
+  defp finalize({:box, _key, _shown} = box, _i, _read, _own), do: {box, nil, nil}
+
+  # Its close was not posted: everything after it was its label.
+  defp finalize({:open_box, key, type, _from}, _i, _read, _own),
+    do: {{:box, key, {type, ""}}, nil, nil}
 
   defp finalize(cur, i, read, own) do
     key = "b#{i}"
