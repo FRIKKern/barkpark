@@ -162,6 +162,12 @@ defmodule BarkparkWeb.Components.Fields.ObjectForm do
                 api_token_raw={@api_token_raw}
               />
             </div>
+            <p
+              :if={Map.get(@dialog, :notice)}
+              role="alert"
+              data-object-dialog-notice
+              style="margin:0;padding:8px 16px;color:var(--destructive);"
+            ><%= @dialog.notice %></p>
             <div class="modal-footer bp-object-dialog-actions">
               <button
                 :if={Map.get(@dialog, :kind) == :annotation}
