@@ -31,7 +31,6 @@ defmodule Barkpark.Content.Writer do
     TitleDerivation,
     Today,
     Warnings,
-    WriteGuard,
     WriteScope
   }
 
@@ -594,8 +593,7 @@ defmodule Barkpark.Content.Writer do
          :ok <- refuse_colliding_status(attrs, shape),
          :ok <- FixedDocuments.check_create(type, attrs, dataset, opts) do
       opts = TitleIntent.capture(opts, type, attrs)
-      attrs = attrs |> from_envelope(shape) |> WriteGuard.drop(type, dataset, opts)
-      do_create_document_from_attrs(type, attrs, dataset, opts)
+      do_create_document_from_attrs(type, from_envelope(attrs, shape), dataset, opts)
     end
   end
 
@@ -2368,12 +2366,15 @@ defmodule Barkpark.Content.Writer do
 
   @reserved_in Envelope.reserved_keys() ++ ~w(doc_id type dataset rev title status content)
 
+  # Beside a flat document's fields these guard the write (`Mutations.if_rev/1`)
+  # and are never stored: a stored one came back as the guard of the next write
+  # and refused it (task-6d627ae2752ff188). Under `content` they are the
+  # caller's own fields.
+  @write_guards ~w(ifMatch ifRevisionID)
+
   @doc false
-  def from_envelope(attrs, type, dataset, opts) do
-    attrs
-    |> from_envelope(envelope_shape(type, attrs, dataset, opts))
-    |> WriteGuard.drop(type, dataset, opts)
-  end
+  def from_envelope(attrs, type, dataset, opts),
+    do: from_envelope(attrs, envelope_shape(type, attrs, dataset, opts))
 
   @doc false
   def from_envelope(%{"content" => content} = attrs) when is_map(content),
@@ -2398,7 +2399,7 @@ defmodule Barkpark.Content.Writer do
     id = Map.get(attrs, "_id") || Map.get(attrs, "doc_id")
     title = Map.get(attrs, "title")
     reserved = if shape == :flat_authored, do: @reserved_in -- ["status"], else: @reserved_in
-    content = attrs |> Map.drop(reserved) |> keep_own_content_field(attrs)
+    content = attrs |> Map.drop(reserved ++ @write_guards) |> keep_own_content_field(attrs)
     envelope = %{"doc_id" => id, "title" => title, "content" => content}
 
     if shape == :flat_authored,
@@ -2427,13 +2428,11 @@ defmodule Barkpark.Content.Writer do
   # enforcing lifecycle and read-only guards, so accepting extra fields here
   # would let them bypass those guards.
   #
-  # The exemption list also includes optimistic-lock controls (ifMatch and
-  # ifRevisionID) and scope columns. Keep those separate from @reserved_in,
-  # which controls what flat inputs fold into content: a type may declare a
-  # field with a lock control's name (`WriteGuard`).
+  # The exemption list also includes the write guards and scope columns. Keep
+  # those separate from @reserved_in.
   @document_columns ~w(workspace_id project_id dataset_id owner_id)
 
-  @collide_exempt @reserved_in ++ ~w(ifMatch ifRevisionID) ++ @document_columns
+  @collide_exempt @reserved_in ++ @write_guards ++ @document_columns
 
   # [bare-id-refusal] task-eeaf3a622b6c74c7: a top-level `id` is NOT an address
   # on this door, and until now it was not an error either.
@@ -2583,13 +2582,12 @@ defmodule Barkpark.Content.Writer do
 
   defp refuse_colliding_status(_attrs, _shape), do: :ok
 
-  @doc false
-  def envelope_shape(type, %{"content" => content} = attrs, dataset, opts)
-      when is_map(content) do
+  defp envelope_shape(type, %{"content" => content} = attrs, dataset, opts)
+       when is_map(content) do
     if flat_export?(type, attrs, dataset, opts), do: :flat_authored, else: :nested
   end
 
-  def envelope_shape(type, _attrs, dataset, opts) do
+  defp envelope_shape(type, _attrs, dataset, opts) do
     if opts[:restore] == true or schema_declares_status?(type, dataset, opts),
       do: :flat_authored,
       else: :flat_lifecycle

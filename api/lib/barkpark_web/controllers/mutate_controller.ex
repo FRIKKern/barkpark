@@ -49,8 +49,7 @@ defmodule BarkparkWeb.MutateController do
           contract_version: BarkparkWeb.Plugs.DocumentContract.representation(conn),
           dry_run: dry_run,
           visibility: visibility,
-          restore: restore,
-          if_match: if_match_header(conn)
+          restore: restore
         ] ++
           exact_ids(conn) ++
           scope ++ [in_transaction: fn -> finish_batch(workspace_id, needed, dry_run) end]
@@ -410,11 +409,7 @@ defmodule BarkparkWeb.MutateController do
 
   # Single-op batch: the one HTTP If-Match ETag unambiguously targets the one
   # document, so inject it as that op's ifMatch (a per-op ifMatch/ifRevisionID in
-  # the body still wins — Map.put_new never overwrites it). A whole document
-  # is left alone: the key would stand among its fields. Its guard travels as
-  # `opts[:if_match]` (`Content.WriteGuard.rev/4`).
-  @whole_document_verbs ~w(create createOrReplace createIfNotExists replace)
-
+  # the body still wins — Map.put_new never overwrites it).
   defp apply_if_match_header(conn, [mutation] = _mutations) do
     case if_match_header(conn) do
       nil -> {:ok, [mutation]}
@@ -446,7 +441,6 @@ defmodule BarkparkWeb.MutateController do
 
   defp inject_if_match(mutation, rev) when is_map(mutation) do
     Enum.into(mutation, %{}, fn
-      {op, _} = pair when op in @whole_document_verbs -> pair
       {op, %{} = payload} -> {op, Map.put_new(payload, "ifMatch", rev)}
       pair -> pair
     end)

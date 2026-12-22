@@ -91,8 +91,7 @@ defmodule Barkpark.Content.Envelope do
     Forms,
     PreviewText,
     RichTextFormat,
-    SchemaDefinition,
-    WriteGuard
+    SchemaDefinition
   }
 
   alias Barkpark.Content.Papers.ReaderTitle
@@ -143,7 +142,6 @@ defmodule Barkpark.Content.Envelope do
     user_fields =
       content
       |> drop_reserved()
-      |> WriteGuard.hide(schema, caller_context)
       |> Map.put("title", emitted_title(doc.title, content))
 
     user_fields
@@ -912,17 +910,10 @@ defmodule Barkpark.Content.Envelope do
   end
 
   @doc "Redact a frozen listen result when the original document is gone."
-  def redact_snapshot(%{content: %{} = content} = snapshot, schema, caller) do
-    content = WriteGuard.hide(content, schema, caller)
-    redact_frozen(%{snapshot | content: content}, schema, caller)
-  end
-
-  def redact_snapshot(snapshot, schema, caller), do: redact_frozen(snapshot, schema, caller)
-
-  defp redact_frozen(snapshot, schema, %CallerContext{is_admin: true} = caller),
+  def redact_snapshot(snapshot, schema, %CallerContext{is_admin: true} = caller),
     do: redact_content(snapshot, schema, caller)
 
-  defp redact_frozen(%{type: "paper", doc_id: id, content: content} = snapshot, schema, caller) do
+  def redact_snapshot(%{type: "paper", doc_id: id, content: content} = snapshot, schema, caller) do
     # A flattened title may come from a heading that no longer exists. Only
     # the separately recorded field can stand in for content["title"]. Run
     # it through the same visibility checks as the blocks before choosing.
@@ -937,7 +928,7 @@ defmodule Barkpark.Content.Envelope do
     |> snapshot_preview(title, content["title"])
   end
 
-  defp redact_frozen(snapshot, schema, caller), do: redact_content(snapshot, schema, caller)
+  def redact_snapshot(snapshot, schema, caller), do: redact_content(snapshot, schema, caller)
 
   # The preview can copy a stale title twice, once as the image fallback.
   defp snapshot_preview(%{"preview" => %{} = preview} = fields, title, column) do

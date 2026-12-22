@@ -81,7 +81,6 @@ defmodule Barkpark.Content.Mutations do
     ReferenceIntegrity,
     TitleDerivation,
     Warnings,
-    WriteGuard,
     WriteScope,
     Writer
   }
@@ -888,7 +887,7 @@ defmodule Barkpark.Content.Mutations do
 
     case existing do
       %_{} = doc ->
-        case WriteGuard.rev(attrs, type, dataset, opts) do
+        case if_rev(attrs) do
           nil ->
             {:error, :conflict}
 
@@ -948,7 +947,7 @@ defmodule Barkpark.Content.Mutations do
   defp apply_one(%{"createOrReplace" => attrs}, dataset, opts) do
     type = attrs["_type"] || attrs["type"]
     id = attrs["_id"] || attrs["doc_id"]
-    expected = WriteGuard.rev(attrs, type, dataset, opts)
+    expected = if_rev(attrs)
 
     existing =
       case id && Content.get_document(DraftId.draft_id(id), type, dataset, opts) do
@@ -968,7 +967,7 @@ defmodule Barkpark.Content.Mutations do
            run_mutate_door_fences(:before_rev, type, existing, incoming, attrs, dataset, opts),
          :ok <- ensure_rev(existing, expected, id && DraftId.draft_id(id)),
          :ok <- TitleIntent.check_confirmation(existing, incoming, expected),
-         :ok <- ensure_task_close_is_cas(type, existing, incoming, expected, opts),
+         :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
          :ok <- ensure_claim_not_dropped(type, existing, incoming, opts),
          :ok <-
            run_mutate_door_fences(:after_claim, type, existing, incoming, attrs, dataset, opts),
@@ -987,7 +986,7 @@ defmodule Barkpark.Content.Mutations do
 
     case Content.get_document(id, type, dataset, opts) do
       {:ok, existing} ->
-        create_if_not_exists_noop(existing, attrs, dataset, opts)
+        create_if_not_exists_noop(existing, attrs)
 
       {:error, :not_found} when type in @direct_publish_refused_types ->
         {:error, {:direct_publish_unsupported, type}}
@@ -1010,7 +1009,7 @@ defmodule Barkpark.Content.Mutations do
 
       case id && type && CreateDestination.find_for_create_if_not_exists(id, type, dataset, opts) do
         {:ok, existing} ->
-          create_if_not_exists_noop(existing, attrs, dataset, opts)
+          create_if_not_exists_noop(existing, attrs)
 
         _ ->
           with incoming = incoming_content(attrs, type, dataset, opts),
@@ -1023,7 +1022,7 @@ defmodule Barkpark.Content.Mutations do
               warn_create_over_published("createIfNotExists", type, id, dataset, opts, doc)
               {:ok, doc, op}
             else
-              create_if_not_exists_noop(doc, attrs, dataset, opts)
+              create_if_not_exists_noop(doc, attrs)
             end
           end
       end
@@ -1204,17 +1203,17 @@ defmodule Barkpark.Content.Mutations do
     # nil heads are load-bearing only for `createOrReplace` above.
     # `test "replace against a non-existent id is 404"` pins the contract.
     with {:ok, existing} <- Content.get_document(id && DraftId.draft_id(id), type, dataset, opts),
-         expected = WriteGuard.rev(attrs, type, dataset, opts),
-         :ok <- ensure_rev(existing, expected),
+         :ok <- ensure_rev(existing, if_rev(attrs)),
          attrs = AddedItemTypes.drop_from_attrs(attrs, existing, type, dataset, opts),
          incoming = incoming_content(attrs, type, dataset, opts),
-         :ok <- TitleIntent.check_confirmation(existing, incoming, expected),
-         :ok <- ensure_task_close_is_cas(type, existing, incoming, expected, opts),
+         :ok <- TitleIntent.check_confirmation(existing, incoming, if_rev(attrs)),
+         :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
          :ok <- ensure_claim_not_dropped(type, existing, incoming, opts),
          :ok <-
            run_mutate_door_fences(:after_claim, type, existing, incoming, attrs, dataset, opts),
          :ok <- ensure_read_only_unchanged(type, existing, incoming, id, dataset, opts),
-         {:ok, doc} <- Content.create_document(type, attrs, dataset, with_if_rev(opts, expected)) do
+         {:ok, doc} <-
+           Content.create_document(type, attrs, dataset, with_if_rev(opts, if_rev(attrs))) do
       {:ok, doc, "replace"}
     end
   end
@@ -1270,7 +1269,7 @@ defmodule Barkpark.Content.Mutations do
         "content" => merged
       }
 
-      with :ok <- ensure_task_close_is_cas(type, existing, merged, if_rev(patch), opts),
+      with :ok <- ensure_task_close_is_cas(type, existing, merged, patch, opts),
            :ok <- ensure_claim_not_dropped(type, existing, merged, opts),
            :ok <-
              run_mutate_door_fences(:after_claim, type, existing, merged, patch, dataset, opts),
@@ -1317,7 +1316,7 @@ defmodule Barkpark.Content.Mutations do
         "content" => merged
       }
 
-      with :ok <- ensure_task_close_is_cas(type, existing, merged, if_rev(patch), opts),
+      with :ok <- ensure_task_close_is_cas(type, existing, merged, patch, opts),
            :ok <- ensure_claim_not_dropped(type, existing, merged, opts),
            :ok <-
              run_mutate_door_fences(:after_claim, type, existing, merged, patch, dataset, opts),
@@ -1379,12 +1378,11 @@ defmodule Barkpark.Content.Mutations do
   defp apply_one(_, _, _), do: {:error, :malformed}
 
   defp direct_publish(type, attrs, id, existing, dataset, opts) do
-    with expected = WriteGuard.rev(attrs, type, dataset, opts),
-         attrs = AddedItemTypes.drop_from_attrs(attrs, existing, type, dataset, opts),
+    with attrs = AddedItemTypes.drop_from_attrs(attrs, existing, type, dataset, opts),
          incoming = incoming_content(attrs, type, dataset, opts),
          :ok <-
            run_mutate_door_fences(:before_rev, type, existing, incoming, attrs, dataset, opts),
-         :ok <- ensure_rev(existing, expected, id && DraftId.published_id(id)),
+         :ok <- ensure_rev(existing, if_rev(attrs), id && DraftId.published_id(id)),
          :ok <-
            run_mutate_door_fences(:after_claim, type, existing, incoming, attrs, dataset, opts),
          :ok <- ensure_read_only_unchanged(type, existing, incoming, id, dataset, opts),
@@ -1392,7 +1390,7 @@ defmodule Barkpark.Content.Mutations do
          {:ok, draft} <- Writer.build_document(type, attrs, dataset, opts) do
       case Content.publish_built_draft(draft, type, dataset, [incumbent: existing] ++ opts) do
         {:ok, published} -> {:ok, published, "createOrReplace"}
-        {:noop, existing} -> create_if_not_exists_noop(existing, attrs, dataset, opts)
+        {:noop, existing} -> create_if_not_exists_noop(existing, attrs)
         {:error, _} = error -> error
       end
     end
@@ -1402,9 +1400,8 @@ defmodule Barkpark.Content.Mutations do
   @spec mutation_verbs() :: [String.t()]
   def mutation_verbs, do: @mutation_verbs
 
-  defp create_if_not_exists_noop(existing, attrs, dataset, opts) do
-    expected = WriteGuard.rev(attrs, existing.type, dataset, opts)
-    with :ok <- ensure_rev(existing, expected), do: {:ok, existing, "noop"}
+  defp create_if_not_exists_noop(existing, attrs) do
+    with :ok <- ensure_rev(existing, if_rev(attrs)), do: {:ok, existing, "noop"}
   end
 
   # The first @id_type_verbs key present with a MAP payload that omits `id` or
@@ -1521,9 +1518,9 @@ defmodule Barkpark.Content.Mutations do
   # mirrors an upstream close verbatim, because a replica must be able to
   # reflect a close it did not perform. Both doors are CHOSEN. Neither is a
   # claim that what walks through them is attributed — see the warning above.
-  defp ensure_task_close_is_cas("task", nil, _merged, _rev, _opts), do: :ok
+  defp ensure_task_close_is_cas("task", nil, _merged, _attrs, _opts), do: :ok
 
-  defp ensure_task_close_is_cas("task", existing, merged, rev, opts) do
+  defp ensure_task_close_is_cas("task", existing, merged, patch, opts) do
     was = (existing.content || %{})["lifecycle_status"]
     now = merged["lifecycle_status"]
 
@@ -1533,12 +1530,12 @@ defmodule Barkpark.Content.Mutations do
       # Replication mirrors upstream closes verbatim.
       Keyword.get(opts, :source, :api) != :api -> :ok
       # A revision precondition proves the caller read the row it is closing.
-      is_binary(rev) and rev != "" -> :ok
+      is_binary(if_rev(patch)) and if_rev(patch) != "" -> :ok
       true -> {:error, {:invalid_task_content, close_bypass_error(now)}}
     end
   end
 
-  defp ensure_task_close_is_cas(_type, _existing, _merged, _rev, _opts), do: :ok
+  defp ensure_task_close_is_cas(_type, _existing, _merged, _patch, _opts), do: :ok
 
   # Reuses the existing `invalid_task_content` family (422 `validation_failed`
   # with a per-field details map) that `Content.Errors` already builds and
@@ -1571,7 +1568,7 @@ defmodule Barkpark.Content.Mutations do
   # `ensure_task_close_is_cas` (D51). Proven by mutation, not by reading: a
   # claim-drop branch APPENDED to that cond is DEAD CODE. Two earlier branches
   # short-circuit `:ok` above it —
-  #   * `is_binary(rev)`: a caller carrying a CORRECT `ifRevisionID`
+  #   * `is_binary(if_rev(patch))`: a caller carrying a CORRECT `ifRevisionID`
   #     returns `:ok` before the claim is ever inspected (measured: HTTP 200,
   #     `claim=nil`); and
   #   * `now == was or now not in @terminal_lifecycle_statuses`: a claim drop
@@ -1841,7 +1838,7 @@ defmodule Barkpark.Content.Mutations do
   @spec ensure_content_write_guards(String.t(), map() | nil, map(), String.t(), keyword()) ::
           :ok | {:error, term()}
   def ensure_content_write_guards(type, existing, merged, dataset, opts) do
-    no_revision_precondition = nil
+    no_revision_precondition = %{}
 
     with :ok <- ensure_task_close_is_cas(type, existing, merged, no_revision_precondition, opts),
          :ok <- ensure_claim_not_dropped(type, existing, merged, opts),
@@ -2347,8 +2344,6 @@ defmodule Barkpark.Content.Mutations do
     end)
   end
 
-  # An operation's own guard. A whole document's is `WriteGuard.rev/4`: there the
-  # same names can be the document's.
   defp if_rev(%{} = attrs), do: attrs["ifRevisionID"] || attrs["ifMatch"]
   defp if_rev(_), do: nil
 

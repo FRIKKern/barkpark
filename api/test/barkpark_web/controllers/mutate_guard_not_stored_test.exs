@@ -3,13 +3,16 @@ defmodule BarkparkWeb.MutateGuardNotStoredTest do
   task-6d627ae2752ff188: `ifRevisionID` and `ifMatch` guard a whole-document
   write and are not part of the document. They used to be stored as fields, so
   a document read and sent back whole was refused by its own old revision.
+  Beside the fields they always guard; under `content` and in a patch's `set`
+  they are the caller's own fields.
   """
   use BarkparkWeb.ConnCase, async: false
 
-  # @impacted-by lib/barkpark/content/write_guard.ex
+  # @impacted-by lib/barkpark/content/writer.ex
+  # @impacted-by lib/barkpark/sync/document_body.ex
 
   alias Barkpark.{Auth, Content, Repo, Tenancy}
-  alias Barkpark.Content.{CallerContext, Envelope}
+  alias Barkpark.Sync
   alias Barkpark.Sync.Pusher
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
@@ -24,7 +27,6 @@ defmodule BarkparkWeb.MutateGuardNotStoredTest do
     scope = [workspace_id: ws.id, project_id: proj.id]
 
     schema!(scope, "note", [])
-    schema!(scope, "one", ["ifRevisionID"])
     schema!(scope, "both", @names)
 
     raw = "gns-#{suffix}"
@@ -69,16 +71,6 @@ defmodule BarkparkWeb.MutateGuardNotStoredTest do
     body["result"] || body["document"] || body
   end
 
-  defp export(c, id) do
-    resp = get(conn(c), "/w/#{c.slug}/p/default/v1/data/export/#{@dataset}?perspective=raw")
-    assert resp.status == 200
-
-    resp.resp_body
-    |> String.split("\n", trim: true)
-    |> Enum.map(&Jason.decode!/1)
-    |> Enum.find(&(&1["_id"] == id))
-  end
-
   defp row(c, id, type \\ "note") do
     case Content.get_document(id, type, @dataset, c.scope) do
       {:ok, %{doc_id: ^id} = doc} -> doc
@@ -103,6 +95,14 @@ defmodule BarkparkWeb.MutateGuardNotStoredTest do
   defp with_leftover(doc) do
     content = Map.merge(doc.content, %{"ifRevisionID" => "old-rev", "ifMatch" => "old-rev"})
     doc |> Ecto.Changeset.change(content: content) |> Repo.update!()
+  end
+
+  # A document of a type that declares both names, with a value in each.
+  @own %{"words" => "old", "ifRevisionID" => "mine", "ifMatch" => "too"}
+  defp both!(c, id) do
+    body = %{"_id" => id, "_type" => "both", "title" => "T", "content" => @own}
+    ok!(send_to(c, %{"createOrReplace" => body}))
+    row(c, "drafts." <> id, "both")
   end
 
   defp as_read(doc, words), do: doc |> Map.drop(@server_keys) |> Map.put("words", words)
@@ -179,13 +179,6 @@ defmodule BarkparkWeb.MutateGuardNotStoredTest do
       assert_written(row(c, "a"), "newer")
     end
 
-    test "what server sync pushes", %{c: c} do
-      old = draft!(c, "a")
-      pushed = Pusher.payload_mutations(doc("a", "new"), "note", old.rev)
-      {:ok, _} = Content.apply_mutations(pushed, @dataset, [source: :api] ++ c.scope)
-      assert_written(row(c, "drafts.a"), "new")
-    end
-
     test "a script can guard, read and write the document again", %{c: c} do
       draft!(c, "a")
 
@@ -246,130 +239,126 @@ defmodule BarkparkWeb.MutateGuardNotStoredTest do
       assert send_to(c, %{"createOrReplace" => doc("gone", "new")}, if_match: "r").status == 412
       refute row(c, "drafts.gone")
     end
+
+    test "with restore: true", %{c: c} do
+      old = draft!(c, "a")
+      restore = [body: %{"restore" => true}]
+
+      for name <- @names do
+        body = %{"createOrReplace" => doc("a", "new", %{name => "wrong"})}
+        assert_untouched(c, old, send_to(c, body, restore))
+      end
+
+      body = %{"createOrReplace" => doc("a", "new")}
+      assert_untouched(c, old, send_to(c, body, [if_match: "wrong"] ++ restore))
+
+      ok!(send_to(c, %{"createOrReplace" => doc("a", "new", %{"ifMatch" => old.rev})}, restore))
+      assert_written(row(c, "drafts.a"), "new")
+    end
+
+    test "on a type that declares fields with the names", %{c: c} do
+      old = both!(c, "a")
+
+      for name <- @names do
+        body = doc("a", "new", %{"_type" => "both", name => "wrong"})
+        assert_untouched(c, old, send_to(c, %{"createOrReplace" => body}))
+      end
+
+      body = doc("a", "new", %{"_type" => "both", "ifRevisionID" => old.rev})
+      ok!(send_to(c, %{"createOrReplace" => body}))
+      assert_written(row(c, "drafts.a", "both"), "new")
+    end
+
+    test "outside a content map", %{c: c} do
+      old = both!(c, "a")
+      body = %{"_id" => "a", "_type" => "both", "title" => "T", "content" => @own}
+
+      for name <- @names do
+        stale = %{"createOrReplace" => Map.put(body, name, "wrong")}
+        assert_untouched(c, old, send_to(c, stale))
+      end
+    end
+  end
+
+  describe "the caller's own fields with the names are kept" do
+    test "under content, on any type, with and without a guard", %{c: c} do
+      for type <- ["note", "both"] do
+        body = %{"_id" => type, "_type" => type, "title" => "T", "content" => @own}
+        ok!(send_to(c, %{"createOrReplace" => body}))
+        first = row(c, "drafts." <> type, type)
+        assert Map.take(first.content, Map.keys(@own)) == @own
+
+        fields = %{@own | "words" => "new"}
+        next = %{body | "content" => fields} |> Map.put("ifRevisionID", first.rev)
+        ok!(send_to(c, %{"createOrReplace" => next}))
+        assert Map.take(row(c, "drafts." <> type, type).content, Map.keys(@own)) == fields
+
+        header = [if_match: row(c, "drafts." <> type, type).rev]
+        ok!(send_to(c, %{"replace" => body}, header))
+        assert Map.take(row(c, "drafts." <> type, type).content, Map.keys(@own)) == @own
+      end
+    end
+
+    test "in a patch's set, and they are read as stored", %{c: c} do
+      old = draft!(c, "a")
+      patch = %{"id" => "a", "type" => "note", "ifRevisionID" => old.rev, "set" => @own}
+      ok!(send_to(c, %{"patch" => patch}))
+      assert Map.take(row(c, "drafts.a").content, Map.keys(@own)) == @own
+      assert Map.take(read(c, "drafts.a"), Map.keys(@own)) == @own
+    end
   end
 
   describe "a document that holds the names from before" do
-    test "is read and exported without them, and is not changed by that", %{c: c} do
-      old = c |> draft!("a") |> with_leftover()
-
-      assert Map.take(read(c, "drafts.a"), @names) == %{}
-      assert Map.take(export(c, "drafts.a"), @names) == %{}
-
-      snapshot = Map.take(old, ~w(doc_id type content dataset workspace_id project_id)a)
-
-      for caller <- [CallerContext.anonymous(), %CallerContext{is_admin: true}] do
-        assert Map.take(Envelope.redact_snapshot(snapshot, nil, caller), @names) == %{}
-      end
-
-      now = row(c, "drafts.a")
-      assert {now.rev, now.content} == {old.rev, old.content}
-    end
-
-    test "is written back as read, with and without a guard, and loses them", %{c: c} do
-      for {id, guard} <- [{"plain", false}, {"guarded", true}] do
-        old = c |> draft!(id) |> with_leftover()
-        body = %{"createOrReplace" => as_read(read(c, old.doc_id), "new")}
-        ok!(send_to(c, body, if_match: guard && old.rev))
-        assert_written(row(c, old.doc_id), "new")
-      end
-    end
-
-    test "is still guarded", %{c: c} do
+    test "is refused as read until a patch unsets them", %{c: c} do
       old = c |> draft!("a") |> with_leftover()
       body = %{"createOrReplace" => as_read(read(c, "drafts.a"), "new")}
-      assert_untouched(c, old, send_to(c, body, if_match: "wrong"))
-    end
+      assert_untouched(c, old, send_to(c, body))
 
-    test "loses them at a patch", %{c: c} do
-      c |> draft!("a") |> with_leftover()
-      patch = %{"id" => "a", "type" => "note", "set" => %{"words" => "new"}}
-      ok!(send_to(c, %{"patch" => patch}))
+      ok!(send_to(c, %{"patch" => %{"id" => "a", "type" => "note", "unset" => @names}}))
+      ok!(send_to(c, %{"createOrReplace" => as_read(read(c, "drafts.a"), "new")}))
       assert_written(row(c, "drafts.a"), "new")
-    end
-
-    test "is imported from its export, also from a backup made before", %{c: c} do
-      c |> draft!("a") |> with_leftover()
-      line = as_read(export(c, "drafts.a"), "new")
-      before = Map.merge(line, %{"ifRevisionID" => "old-rev", "ifMatch" => "old-rev"})
-      restore = [body: %{"restore" => true}]
-
-      ok!(send_to(c, %{"createOrReplace" => %{line | "_id" => "b"}}, restore))
-      assert_written(row(c, "drafts.b"), "new")
-      ok!(send_to(c, %{"createOrReplace" => %{before | "_id" => "c"}}, restore))
-      assert_written(row(c, "drafts.c"), "new")
-      ok!(send_to(c, %{"createOrReplace" => before}, restore))
-      now = row(c, "drafts.a")
-      assert_written(now, "new")
-
-      stale = send_to(c, %{"createOrReplace" => before}, [if_match: "wrong"] ++ restore)
-      assert_untouched(c, now, stale)
-    end
-
-    test "is mirrored and pushed by server sync", %{c: c} do
-      held = doc("a", "new", %{"ifRevisionID" => "old-rev", "ifMatch" => "old-rev"})
-      sync = [source: :sync] ++ c.scope
-      {:ok, _} = Content.apply_mutations([%{"createOrReplace" => held}], @dataset, sync)
-      assert_written(row(c, "drafts.a"), "new")
-
-      assert [%{"create" => created}] = Pusher.payload_mutations(held, "note", nil)
-      assert Map.take(created, @names) == %{}
-      assert [%{"createOrReplace" => replaced}] = Pusher.payload_mutations(held, "note", "r1")
-      assert Map.take(replaced, @names) == %{"ifRevisionID" => "r1"}
     end
   end
 
-  describe "a type that declares a field with the name" do
-    test "keeps it as a field, which does not guard", %{c: c} do
-      draft!(c, "a", %{"_type" => "one", "ifRevisionID" => "mine"})
-      assert row(c, "drafts.a", "one").content["ifRevisionID"] == "mine"
-
-      read = read(c, "drafts.a", "one")
-      assert read["ifRevisionID"] == "mine"
-      ok!(send_to(c, %{"createOrReplace" => as_read(read, "new")}))
-
-      now = row(c, "drafts.a", "one")
-
-      assert Map.take(now.content, ["words" | @names]) == %{
-               "words" => "new",
-               "ifRevisionID" => "mine"
-             }
+  describe "server sync" do
+    defp push(c, doc, base_rev) do
+      pushed = Pusher.payload_mutations(doc, doc["_type"], base_rev)
+      Content.apply_mutations(pushed, @dataset, [source: :api] ++ c.scope)
     end
 
-    test "is guarded by the other name, the header, or beside content", %{c: c} do
-      old = draft!(c, "a", %{"_type" => "one", "ifRevisionID" => "mine"})
-      body = doc("a", "new", %{"_type" => "one", "ifRevisionID" => "mine"})
-      {fields, keys} = Map.split(body, ["words", "ifRevisionID"])
-      nested = Map.merge(keys, %{"content" => fields, "ifRevisionID" => "wrong"})
-
-      other = Map.put(body, "ifMatch", "wrong")
-      assert_untouched(c, old, send_to(c, %{"createOrReplace" => other}))
-      assert_untouched(c, old, send_to(c, %{"createOrReplace" => body}, if_match: "wrong"))
-      assert_untouched(c, old, send_to(c, %{"createOrReplace" => nested}))
-
-      ok!(send_to(c, %{"createOrReplace" => %{nested | "ifRevisionID" => old.rev}}))
-      assert row(c, "drafts.a", "one").content["ifRevisionID"] == "mine"
+    test "pushes a guarded write and stores no guard", %{c: c} do
+      old = draft!(c, "a")
+      assert {:error, {:rev_mismatch, _}} = push(c, doc("a", "new"), "wrong")
+      assert row(c, "drafts.a").rev == old.rev
+      assert {:ok, _} = push(c, doc("a", "new"), old.rev)
+      assert_written(row(c, "drafts.a"), "new")
     end
 
-    test "both names declared: the header guards and changes neither field", %{c: c} do
-      fields = %{"_type" => "both", "ifRevisionID" => "x", "ifMatch" => "y"}
-      old = draft!(c, "a", fields)
-      body = %{"createOrReplace" => doc("a", "new", fields)}
+    test "pushes updates of a type that declares both names", %{c: c} do
+      fields = Map.merge(@own, %{"_type" => "both", "words" => "new"})
+      assert {:ok, _} = push(c, doc("a", "old", fields), nil)
+      old = row(c, "drafts.a", "both")
 
-      assert_untouched(c, old, send_to(c, body, if_match: "wrong"))
-      ok!(send_to(c, body, if_match: old.rev))
+      newer = %{fields | "words" => "newer"}
+      assert {:error, {:rev_mismatch, _}} = push(c, doc("a", "old", newer), "wrong")
+      assert row(c, "drafts.a", "both").rev == old.rev
+      assert {:ok, _} = push(c, doc("a", "old", newer), old.rev)
 
-      assert Map.take(row(c, "drafts.a", "both").content, @names) ==
-               %{"ifRevisionID" => "x", "ifMatch" => "y"}
+      assert Map.take(row(c, "drafts.a", "both").content, Map.keys(@own)) ==
+               %{@own | "words" => "newer"}
     end
 
-    test "server sync guards by the name that is free, else only creates" do
-      held = doc("a", "new", %{"ifRevisionID" => "x", "ifMatch" => "y"})
+    test "pulls a document that has fields with the names", %{c: c} do
+      ctx = %{source: "gns-#{c.slug}", dataset: @dataset, scope: c.scope}
 
-      assert [%{"createOrReplace" => one}] =
-               Pusher.payload_mutations(held, "one", "r1", ["ifRevisionID"])
+      for {type, id} <- [{"note", 1}, {"both", 2}] do
+        remote = doc(type, "old", Map.merge(@own, %{"_type" => type, "_rev" => "r1"}))
+        data = Jason.encode!(%{"result" => remote, "type" => type})
+        frame = "id: #{id}\nevent: mutation\ndata: #{data}\n\n"
 
-      assert Map.take(one, @names) == %{"ifRevisionID" => "x", "ifMatch" => "r1"}
-      assert [%{"create" => ^held}] = Pusher.payload_mutations(held, "both", "r1", @names)
+        assert {[{^id, {:ok, :applied}}], _} = Sync.apply_frames(frame, ctx)
+        assert Map.take(row(c, "drafts." <> type, type).content, Map.keys(@own)) == @own
+      end
     end
   end
 end
