@@ -172,7 +172,7 @@ defmodule BarkparkWeb.Studio.OldPageTest do
     test "#{surface}: no event of the views does anything", c do
       before = whole(c)
       view = reconnected(c, @surface)
-      drawn = render(view)
+      drawn = render_hook(view, "no-such-event", %{})
 
       events =
         for file <- ["desk_live.ex", "studio_live.ex"],
@@ -248,7 +248,7 @@ defmodule BarkparkWeb.Studio.OldPageTest do
     before = whole(c)
     view = reconnected(c, :studio)
     grid = with_target(view, "#sheet-grid-#{c.id}")
-    drawn = render(view)
+    drawn = render_hook(grid, "no-such-event", %{})
     assert render_hook(grid, "cell-click", %{"ref" => "B2", "shift" => false}) == drawn
     stays(view)
     assert whole(c) == before

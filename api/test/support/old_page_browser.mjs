@@ -57,10 +57,12 @@ async function open(doc) {
     // LiveView loads the page again.
     const sockets = new Set();
     let cut = false;
+    window.__opened = 0;
     window.WebSocket = class extends window.WebSocket {
       constructor(url, protocols) {
         super(cut ? String(url).replace('/live/', '/cut/') : url, protocols);
         sockets.add(this);
+        if (!cut) this.addEventListener('open', () => { window.__opened += 1; });
       }
 
       set onclose(hear) {
@@ -83,13 +85,16 @@ async function open(doc) {
 // The line goes, `meanwhile` is done, and the line comes back to a server of
 // another version.
 async function updated(page, meanwhile) {
-  await page.evaluate(() => { window.__same = true; });
+  await page.evaluate(() => { window.__same = window.__opened; });
   await ask({ ask: 'quiet' });
   await page.evaluate(() => window.__line(false));
   await page.locator('[data-phx-main].phx-client-error').waitFor();
   await ask({ ask: 'server', version: 'next' });
   await meanwhile();
   await page.evaluate(() => window.__line(true));
+  await page.waitForFunction(() => window.__opened > (window.__same || 0));
+  // Else the test has seen a page loaded anew, or one that never lost its line.
+  check('the same page, on a new line', await same(page));
   await page.locator(MESSAGE).first().waitFor({ state: 'attached' });
 }
 
@@ -101,7 +106,7 @@ async function stillOpen(page) {
   if (open === 0) await page.locator('[data-desk-item-open]').first().click();
 }
 
-const same = (page) => page.evaluate(() => window.__same === true);
+const same = (page) => page.evaluate(() => window.__same > 0);
 const close = async (page) => {
   await ask({ ask: 'quiet' });
   await page.context().close();
