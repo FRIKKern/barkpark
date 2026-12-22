@@ -161,6 +161,7 @@ scripts/elixir-path-escape-check.sh
 scripts/elixir-path-escape-check.test.sh
 scripts/elixir-impacted-tests.sh
 scripts/elixir-impacted-tests.test.sh
+scripts/elixir-test-files.sh
 scripts/elixir-test-partition.sh
 scripts/elixir-test-partition.test.sh
 scripts/ci-test-watchdog.sh
