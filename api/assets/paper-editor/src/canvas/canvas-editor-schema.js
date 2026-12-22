@@ -52,7 +52,6 @@ import { CardKeys } from "./card-menu.js";
 // precedent). See ./card-node.js.
 import { Card } from "./card-node.js";
 import { CaretBeforeKeys } from "./caret-before-keys.js";
-import { stripPastedImages } from "./clipboard-paste-policy.js";
 import { exactClipboardSerializer, sliceWithFreshIds } from "./clipboard-slice.js";
 
 // S3.3: the code block as a canvas ATTR-ATOM node — an atom (no PM-managed body,
@@ -119,6 +118,7 @@ import { Expandable } from "./expandable-node.js";
 import { Field } from "./field-node.js";
 import { Figure } from "./figure-node.js";
 import { findReplace } from "./find-replace.js";
+import { preparePastedHTML } from "./html-table-paste.js";
 
 // editable-image: the `image` block as a self-painting atom with alt + url inputs.
 import { Image } from "./image-node.js";
@@ -146,7 +146,6 @@ import { Note } from "./note-node.js";
 // section, or a composite/codelist/localizedText) as a read-only verbatim carry
 // instead of PM lifting it out of the section. See ./opaque-node.js.
 import { Opaque } from "./opaque-node.js";
-import { cleanPastedHTML } from "./paste-html.js";
 
 // Find in the paper + replace one/all: a decoration plugin driven by the host's bar.
 import { remoteSelections } from "./remote-selections.js";
@@ -664,7 +663,9 @@ function createCanvasEditor() {
       // Then images the schema cannot hold are left out (counted, and named in
       // a notice by _fitPastedSlice) instead of refusing the whole paste.
       transformPastedHTML: (html) => {
-        const { html: clean, count } = stripPastedImages(cleanPastedHTML(normalizeWordListHTML(html)));
+        // Where the field holds no table, its cells become paragraphs (html-table-paste.js).
+        const vocab = parseVocabulary(this.getAttribute("data-vocabulary"));
+        const { html: clean, count } = preparePastedHTML(normalizeWordListHTML(html), vocab);
         this._pasteImagesLeftOut = count;
         return clean;
       },

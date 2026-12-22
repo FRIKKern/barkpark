@@ -1,3 +1,82 @@
+import { stripPastedImages } from "./clipboard-paste-policy.js";
+import { cleanPastedHTML } from "./paste-html.js";
+import { allowedBlockTypes } from "./vocabulary.js";
+import { normalizeWordListHTML } from "./word-paste.js";
+
+// Pasted HTML, ready to parse: `html`, how many images were left out (`count`), and `asText` when
+// it held a table and the vocabulary holds none, so its cells are paragraphs now.
+export function preparePastedHTML(raw, vocab) {
+  if (!raw || !/<table[\s>]/i.test(raw) || !vocab || allowedBlockTypes(vocab).has("table")) {
+    return { ...stripPastedImages(cleanPastedHTML(raw)), asText: false };
+  }
+  // Before the cleaning, which takes a table inside a quote apart.
+  const { html, count } = stripPastedImages(normalizeWordListHTML(raw));
+  return { html: cleanPastedHTML(tablesAsParagraphs(html)), count, asText: true };
+}
+
+const LINE = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|CAPTION|CENTER|DD|DETAILS|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|UL)$/;
+const UNSEEN = /^(NOSCRIPT|SCRIPT|STYLE|SVG|TEMPLATE|TITLE)$/i;
+
+// Every table as paragraphs: the caption, then each cell once in reading order, one paragraph per
+// line of blocks inside it. Inline markup stays, whatever the cell holds and however it is merged.
+function tablesAsParagraphs(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const table of doc.querySelectorAll("table")) {
+    if (doc.contains(table)) table.replaceWith(...tableLines(doc, table));
+  }
+  return doc.body.innerHTML;
+}
+
+function tableLines(doc, table) {
+  const lines = [];
+  let line = null;
+  let breaks = 0;
+  let copies = new Map();
+  const end = () => {
+    if (line) lines.push(line);
+    line = null;
+    breaks = 0;
+    copies = new Map();
+  };
+  // The open line's copy of an element: inline markup as it is, a block for its text style alone.
+  const place = (el) => {
+    if (el === table) return (line ??= doc.createElement("p"));
+    if (copies.has(el)) return copies.get(el);
+    const at = place(el.parentNode);
+    const style = LINE.test(el.tagName) ? textStyle(el) : null;
+    if (style === "") return at;
+    const copy = style === null ? el.cloneNode(false) : doc.createElement("span");
+    if (style !== null) copy.setAttribute("style", style);
+    at.append(copy);
+    copies.set(el, copy);
+    return copy;
+  };
+  const walk = (node) => {
+    if (node.nodeType === 3) {
+      const blank = !node.data.trim();
+      if (blank && (!line || breaks)) return;
+      const at = place(node.parentNode);
+      for (; breaks; breaks -= 1) at.append(doc.createElement("br"));
+      at.append(node.cloneNode());
+    } else if (node.nodeType === 1 && !UNSEEN.test(node.tagName)) {
+      // A line break counts once text follows it on the same line.
+      if (node.tagName === "BR") breaks += line ? 1 : 0;
+      const block = LINE.test(node.tagName);
+      if (block) end();
+      const parts = node.tagName === "TABLE" ? [node.caption, ...node.rows].filter(Boolean) : node.childNodes;
+      for (const child of parts) walk(child);
+      if (block) end();
+    }
+  };
+  walk(table);
+  return lines;
+}
+
+const textStyle = (el) => ["font-style", "font-weight", "text-decoration"]
+  .filter((name) => el.style.getPropertyValue(name))
+  .map((name) => `${name}:${el.style.getPropertyValue(name)}`)
+  .join(";");
+
 // Clipboard-only normalization into the existing inline-cell table schema.
 // Source identities and private metadata never come from foreign HTML.
 export function prepareHTMLTablePaste(html) {

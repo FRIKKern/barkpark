@@ -86,14 +86,18 @@ test("paste: at the edges of a paragraph a table leaves no empty line", async ()
   }
 });
 
-test("paste: a table a paper's canvas copied keeps its words too", async () => {
-  const paper = await mount({}, [{ id: "t-1", type: "table", head: ["Wing", "Rooms"], rows: [["North", "12"]] }]);
+test("paste: a table and a list a paper's canvas copied keep their words too", async () => {
+  const nested = { type: "list", ordered: false, items: ["Wool"] };
+  const paper = await mount({}, [
+    { id: "t-1", type: "table", head: ["Wing", "Rooms"], rows: [["North", { content: "12", align: "right" }]] },
+    { id: "l-1", type: "list", ordered: false, items: [{ content: [{ type: "text", value: "Coat" }], children: [nested] }, "Boots"] },
+  ]);
   const { view } = paper._editor;
   const { dom, text } = view.serializeForClipboard(paper._editor.state.doc.slice(0, paper._editor.state.doc.content.size));
   const canvas = await only(SENTENCE);
   select(canvas, 18);
   paste(canvas, dom.innerHTML, text);
-  assert.match(textOf(leaves(live(canvas))), /Before the table\s+Wing\s+Rooms\s+North\s+12\s+and after it\./);
+  assert.match(textOf(leaves(live(canvas))), /Before the table\s+Wing\s+Rooms\s+North\s+12\s+Coat\s+Wool\s+Boots\s+and after it\./);
 });
 
 test("paste: in a list, a table lands after the list", async () => {
@@ -119,22 +123,6 @@ test("paste: without a vocabulary a table is still a table, and an odd one is st
   assert.equal(bare(textOf(leaves(live(other)))), "");
   assert.match(other.querySelector("[data-bp-paste-notice]").textContent, /Nothing was pasted/);
 });
-
-// Printed only on this first run: do the pasted blocks keep their ids through undo and redo?
-for (const vocabulary of [true, false]) for (const name of ["web, two by two", "formatted cells"]) for (const settle of [20, 700]) {
-  test(`ids after redo: ${name}, ${vocabulary ? "with" : "without"} a vocabulary, ${settle} ms`, async () => {
-    const each = PASTES.find((other) => other.name === name);
-    const canvas = await (vocabulary ? only([paragraph("p-1", "")]) : mount());
-    select(canvas, 1);
-    paste(canvas, each.html, each.plain);
-    await tick(settle);
-    const before = live(canvas).map((block) => block.id);
-    canvas.undo();
-    canvas.redo();
-    const after = live(canvas).map((block) => block.id);
-    console.log(`INFO  ${JSON.stringify(before) === JSON.stringify(after) ? "same" : "new"} ids: ${JSON.stringify([before, after])}`);
-  });
-}
 
 // ── 2. block shortcuts and Markdown typing ───────────────────────────────────
 const MOD = { ctrlKey: true };

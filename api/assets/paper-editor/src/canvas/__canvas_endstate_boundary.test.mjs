@@ -261,7 +261,6 @@ const IMPORTS = [
   {"consumer":"canvas-editor-schema.js","source":"./card-menu.js","kind":"named","imported":"CardKeys","local":"CardKeys"},
   {"consumer":"canvas-editor-schema.js","source":"./card-node.js","kind":"named","imported":"Card","local":"Card"},
   {"consumer":"canvas-editor-schema.js","source":"./caret-before-keys.js","kind":"named","imported":"CaretBeforeKeys","local":"CaretBeforeKeys"},
-  {"consumer":"canvas-editor-schema.js","source":"./clipboard-paste-policy.js","kind":"named","imported":"stripPastedImages","local":"stripPastedImages"},
   {"consumer":"canvas-editor-schema.js","source":"./clipboard-slice.js","kind":"named","imported":"exactClipboardSerializer","local":"exactClipboardSerializer"},
   {"consumer":"canvas-editor-schema.js","source":"./clipboard-slice.js","kind":"named","imported":"sliceWithFreshIds","local":"sliceWithFreshIds"},
   {"consumer":"canvas-editor-schema.js","source":"./code-node.js","kind":"named","imported":"Code","local":"Code"},
@@ -290,7 +289,6 @@ const IMPORTS = [
   {"consumer":"canvas-editor-schema.js","source":"./locks.js","kind":"named","imported":"transactionVetoesLock","local":"transactionVetoesLock"},
   {"consumer":"canvas-editor-schema.js","source":"./note-node.js","kind":"named","imported":"Note","local":"Note"},
   {"consumer":"canvas-editor-schema.js","source":"./opaque-node.js","kind":"named","imported":"Opaque","local":"Opaque"},
-  {"consumer":"canvas-editor-schema.js","source":"./paste-html.js","kind":"named","imported":"cleanPastedHTML","local":"cleanPastedHTML"},
   {"consumer":"canvas-editor-schema.js","source":"./remote-selections.js","kind":"named","imported":"remoteSelections","local":"remoteSelections"},
   {"consumer":"canvas-editor-schema.js","source":"./resting-scaffolds.js","kind":"named","imported":"restingScaffolds","local":"restingScaffolds"},
   {"consumer":"canvas-editor-schema.js","source":"./resting-selection.js","kind":"named","imported":"RestingSelection","local":"RestingSelection"},
@@ -394,6 +392,7 @@ const IMPORTS = [
   {"consumer":"canvas-ops.js","source":"./pending-input.js","kind":"named","imported":"operationIds","local":"operationIds"},
   {"consumer":"canvas-server.js","source":"./pending-resolution.js","kind":"named","imported":"installInput","local":"installInput"},
   {"consumer":"canvas-server.js","source":"./pending-resolution.js","kind":"named","imported":"reconcileInput","local":"reconcileInput"},
+  {"consumer":"canvas-editor-schema.js","source":"./html-table-paste.js","kind":"named","imported":"preparePastedHTML","local":"preparePastedHTML"},
 ];
 const EXPORTS = [
   {"owner":"canvas-document.js","exported":"_inlineObjectDialog","local":"_inlineObjectDialog"},
@@ -498,8 +497,8 @@ const DAG_EDGES = [
 ];
 const FILES = {
   "canvas-editor-schema.js": [
-    767,
-    "0f2af257c9d2e8e919fc16e6fa00ab00b416704d0d3ff242db01d8fa94d1df45"
+    768,
+    "3e2dc6adf812cf3dc50c3aff88b9ea9287cb8d5e06c46dc7e3e2a4e9a4bc8f52"
   ],
   "canvas-editor-policy.js": [
     73,
@@ -534,11 +533,11 @@ const FILES = {
     "7d3d7f2e0cf406bdbc40583a141a15f919339009a91aa6495f001b70dce351fe"
   ]
 };
-const COMMENTS = {"count":1184,"multisetSha256":"6560b3023bdbdb100cb59f701a9796c68564a5bca363741f6198f6215f47bb8f"};
+const COMMENTS = {"count":1185,"multisetSha256":"22c0df3e95849d1ce6932c2b0fe982a47174123e3accf86c82a1d86a4066fd89"};
 const COMMENT_OWNERS = {
   "canvas-editor-schema.js": {
-    "count": 436,
-    "sequenceSha256": "03910ece25ada7704dda031def32364327e2715bedd2385c3953fcb1a322e37a"
+    "count": 437,
+    "sequenceSha256": "787dd7cb53815edaa72389db80b45c3eb372844697ef0774a25bb3a8c3eb9c58"
   },
   "canvas-editor-policy.js": {
     "count": 20,
@@ -577,9 +576,9 @@ const COMMENT_OWNERS = {
 assert.equal(DEFINITIONS.length, 205, "all class definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.exportSymbol).length, 77, "all newly moved definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.bodySha256).length, 202, "every non-field body is hash-locked");
-assert.equal(IMPORTS.length, 175, "complete lexical import closure is specified");
+assert.equal(IMPORTS.length, 174, "complete lexical import closure is specified");
 assert.equal(EXPORTS.length, 86, "complete leaf export surface is specified");
-assert.deepEqual(COMMENTS, { count: 1184, multisetSha256: "6560b3023bdbdb100cb59f701a9796c68564a5bca363741f6198f6215f47bb8f" });
+assert.deepEqual(COMMENTS, { count: 1185, multisetSha256: "22c0df3e95849d1ce6932c2b0fe982a47174123e3accf86c82a1d86a4066fd89" });
 
 // The predecessor's complete historical source/runtime locks pass before the
 // first final-topology requirement. The test-first commit then fails only here.
