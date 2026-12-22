@@ -290,7 +290,9 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
           end
       })
     else
-      render_subfield(assigns, sub)
+      # One stored as an HTML string is shown as its HTML. In a text area: a
+      # one-line box takes the line ends out, and "one\ntwo" was "onetwo".
+      render_subfield(assigns, if(is_binary(value), do: %{sub | type: "text"}, else: sub))
     end
   end
 

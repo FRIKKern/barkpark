@@ -283,6 +283,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
   # What A's page shows after its post: the post, in the store's shape.
   defp shown(html, _was, stored) when is_binary(stored), do: html
 
+  # Posted over a string, and blocks now: the save made them of this post. Read
+  # here as an editor's HTML, a line end in the string was a line break, and A's
+  # next letter clashed with A's own save.
+  defp shown(_html, was, stored) when is_binary(was) and is_list(stored), do: stored
+
   defp shown(html, was, _stored),
     do: PortableText.from_html(html, if(is_list(was), do: was, else: []))
 

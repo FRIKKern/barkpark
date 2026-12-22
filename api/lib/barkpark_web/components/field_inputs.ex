@@ -224,10 +224,18 @@ defmodule BarkparkWeb.Components.FieldInputs do
       # link as its words, no handlers); the form posts it as stored. Portable
       # Text is an HTML string in the form too, and is drawn from its blocks.
       val when is_binary(val) or is_nil(val) ->
-        shown =
-          Barkpark.Content.LegacyRichHtml.for_editor(val, assigns[:stored], assigns.field)
+        # One that blocks cannot hold (a table, an image, a class) is shown as
+        # its HTML, as a text in a list row is: the editor would draw it
+        # without those, and the next letter typed would save it so
+        # (task-17e71e1567aa0ab3).
+        if is_binary(val) and html_only?(assigns.field, assigns[:stored]) do
+          html_box(assign(assigns, n: name, v: val))
+        else
+          shown =
+            Barkpark.Content.LegacyRichHtml.for_editor(val, assigns[:stored], assigns.field)
 
-        rich_text_editor(assign(assigns, n: name, v: val, shown: shown))
+          rich_text_editor(assign(assigns, n: name, v: val, shown: shown))
+        end
 
       # Portable Text (owner ruling #44) edits as HTML in the contenteditable;
       # the save turns it back into blocks.
@@ -806,6 +814,24 @@ defmodule BarkparkWeb.Components.FieldInputs do
     do: title
 
   defp rich_text_label(_field, name), do: name
+
+  defp html_only?(field, stored) do
+    Barkpark.Content.Forms.HtmlStrings.string?(field, stored) and
+      Barkpark.Content.HtmlString.lossy?(stored, field)
+  end
+
+  # The HTML of a rich text the editor cannot show whole. In a wrapper of its
+  # own that LiveView leaves alone, as the editor's is: the box is drawn anew
+  # when the server replaced its value, and gives way to the editor once the
+  # text can be shown there.
+  defp html_box(assigns) do
+    ~H"""
+    <div id={doc_wrap_id("bp-rt-html", @n, @doc_key, @form_gen)} phx-update="ignore" data-html-text={@n}>
+      <textarea name={"doc[#{@n}]"} class="form-input" aria-label={rich_text_label(@field, @n)} rows="8" readonly={FieldLock.locked?(@field)} phx-debounce="500"><%= @v %></textarea>
+      <span style="display:block;margin-top:4px;font-size:11px;"><%= gettext("This text holds something the text editor cannot show, such as a table or an image. You see its HTML here, and it is saved as it stands.") %></span>
+    </div>
+    """
+  end
 
   # With link types (task-088575052b459f3e) the editor also carries the
   # dataset and scope its document picker searches in, and the media library's

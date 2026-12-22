@@ -35,8 +35,16 @@ defmodule Mix.Tasks.Barkpark.Shape.HtmlRichText do
       )
     end
 
+    for row <- result.kept do
+      Mix.shell().info(
+        "#{row.type}/#{row.doc_id}.#{row.field}: left as HTML, blocks cannot hold all of it: " <>
+          inspect(row.from)
+      )
+    end
+
     Mix.shell().info(
-      "scanned=#{result.scanned} changed=#{result.changed} applied=#{result.applied?}"
+      "scanned=#{result.scanned} changed=#{result.changed} " <>
+        "kept=#{length(result.kept)} applied=#{result.applied?}"
     )
 
     unless apply?,

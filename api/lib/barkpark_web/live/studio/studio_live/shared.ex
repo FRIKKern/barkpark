@@ -588,6 +588,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     raw_params = params
     params = Barkpark.Content.Forms.coerce_params(params, schema)
 
+    # A rich text stored as an HTML string is compared and shown as that
+    # string: as blocks, an image put into it was no change (`HtmlStrings`).
+    stored = doc && Map.get(doc, :content)
+    params = Forms.with_html_strings(params, raw_params, stored, stored, schema)
+
     # Denormalised image metadata (Gyldendal parity E1.7): a freshly picked
     # asset arrives as {url, assetId, alt, focal…}; the site needs width /
     # height / lqip on the stored value. Filled from the asset, never
@@ -803,7 +808,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       content: Map.get(doc, :content)
     }
 
-    Forms.coerce_params(Forms.doc_to_form(shim, schema), schema)
+    form = Forms.doc_to_form(shim, schema)
+
+    form
+    |> Forms.coerce_params(schema)
+    |> Forms.with_html_strings(form, shim.content, shim.content, schema)
   rescue
     _ -> :unprojectable
   end

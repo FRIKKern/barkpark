@@ -22,8 +22,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
 
   alias Barkpark.Content.Forms.HtmlBody
   alias Barkpark.Content.Forms.RowOrder
+  alias Barkpark.Content.HtmlString
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
+  alias Barkpark.Content.TextRebase
   alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
@@ -601,15 +603,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
     before = Map.fetch!(over, key)
     posted = FormPath.get(doc, path)
 
+    string? = string_field?(s, key, before) or (is_binary(was) and string_field?(s, key, was))
+
     held? =
-      if string_field?(s, key, before) or (is_binary(was) and string_field?(s, key, was)),
+      if string?,
         do: HtmlBody.string_held?(before, was),
         else: HtmlBody.held?(posted, before, was)
+
+    hold = if string?, do: &string_hold(field(s, key), &1, &2, &3), else: &html_hold/3
 
     if is_binary(posted) and not holds?(acts, name) and held?,
       do:
         {keep_string(s, name, before),
-         [{:held, name, path, html_hold(posted, before, was)} | drop(acts, name)]},
+         [{:held, name, path, hold.(posted, before, was)} | drop(acts, name)]},
       else: {s, acts}
   end
 
@@ -751,6 +757,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
     end
   end
 
+  # The view A goes on typing on is HTML where blocks cannot hold one of the two
+  # texts (`HtmlString`): as blocks it had no table and no image, and A's next
+  # letter saved it so. Both changes where they do not touch, else A's text.
+  defp string_hold(field, posted, before, was) do
+    {base, theirs, view, texts} = html_hold(posted, before, was)
+    lossy? = fn html -> is_binary(html) and HtmlString.lossy?(html, field) end
+    both = Enum.all?([was, before], &is_binary/1) && TextRebase.merge3_both(was, posted, before)
+
+    cond do
+      not lossy?.(posted) and not lossy?.(before) -> {base, theirs, view, texts}
+      is_binary(both) -> {base, theirs, both, texts}
+      lossy?.(posted) -> {base, theirs, posted, texts}
+      true -> {base, theirs, view, texts}
+    end
+  end
+
   defp html_hold(posted, before, was) do
     base = HtmlBody.blocks(if was == :unknown, do: before, else: was)
     theirs = HtmlBody.blocks(before)
@@ -776,6 +798,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
       Enum.any?(acts, &match?({kind, ^name, _, _} when kind in [:held], &1)) or
         Enum.any?(acts, &match?({:still, ^name, _}, &1))
 
-  defp list(value) when is_list(value), do: value
+  # A row's or an object's text the store holds as an HTML string is its words,
+  # not none: a hold over it showed A an empty text as theirs.
+  defp list(value) when is_list(value) or is_binary(value), do: HtmlBody.blocks(value)
   defp list(_value), do: []
 end
