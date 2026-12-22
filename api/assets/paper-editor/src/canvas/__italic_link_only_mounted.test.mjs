@@ -268,6 +268,7 @@ test("Mod+I and then a word is italic, in bold text the document came with too",
 });
 test("a word typed where the last bold text was deleted stays", async () => {
   const canvas = await only(BOLD);
+  select(canvas, 7);
   const { view, schema } = canvas._editor;
   // As ProseMirror reads a deletion off the page: the deleted text's marks wait for the next letter.
   view.dispatch(view.state.tr.delete(3, 7).ensureMarks([schema.marks.bold.create()]));
