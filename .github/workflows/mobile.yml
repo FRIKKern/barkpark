@@ -5,7 +5,7 @@ name: mobile
 # file it is a member of, and this workflow — hundesteder is the live
 # zero-CI silent-skip precedent this paths block prevents.
 #
-# THREE PATHS OUTSIDE apps/mobile ARE IN SCOPE, each for the same reason: the
+# PATHS OUTSIDE apps/mobile ARE IN SCOPE, each for the same reason: the
 # mobile jest suite consumes a generator-owned or canonical artifact DIRECTLY, so
 # a change to that artifact can break mobile without touching a single
 # apps/mobile file. Without the path, the break goes invisible here and lands
@@ -34,6 +34,12 @@ name: mobile
 #     took in #15404: without the path, a vocabulary bump regenerated
 #     engine-side never runs this gate and the mobile mirror goes stale green —
 #     which is exactly how `#NAME?` (#15374) reached main unmirrored here.
+#   Five more sources the jest suite reads off disk:
+#     internal/pdrender/sheet.go, api/priv/portable_doc_app_packs/**,
+#     api/test/support/fixtures/chat_context_band_vocabulary.json,
+#     design/status-manifest.json, tooling/webview-spike/assets/capstone.json.
+#     The packs are read through portable_doc/conformance/conformance.mjs; the
+#     tests name the other four.
 #
 # Churn cost of the two additions was measured before taking it: ~1.2% more
 # mobile-gate runs.
@@ -52,6 +58,11 @@ on:
       - "api/priv/portable_doc/**"
       - "api/test/support/fixtures/nested-list-carriers.json"
       - "web/__tests__/fixtures/engine-errors.json"
+      - "internal/pdrender/sheet.go"
+      - "api/priv/portable_doc_app_packs/**"
+      - "api/test/support/fixtures/chat_context_band_vocabulary.json"
+      - "design/status-manifest.json"
+      - "tooling/webview-spike/assets/capstone.json"
       - "pnpm-workspace.yaml"
       - ".github/workflows/mobile.yml"
   pull_request:
@@ -63,6 +74,11 @@ on:
       - "api/priv/portable_doc/**"
       - "api/test/support/fixtures/nested-list-carriers.json"
       - "web/__tests__/fixtures/engine-errors.json"
+      - "internal/pdrender/sheet.go"
+      - "api/priv/portable_doc_app_packs/**"
+      - "api/test/support/fixtures/chat_context_band_vocabulary.json"
+      - "design/status-manifest.json"
+      - "tooling/webview-spike/assets/capstone.json"
       - "pnpm-workspace.yaml"
       - ".github/workflows/mobile.yml"
 

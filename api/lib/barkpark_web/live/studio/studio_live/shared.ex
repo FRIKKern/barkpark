@@ -578,6 +578,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     doc = Lifecycle.post_base(socket, origin)
     schema = socket.assigns[:editor_schema]
     type = socket.assigns[:editor_type]
+    params = if origin == :page, do: params, else: PostedEdits.built(params, socket)
 
     # Storage shape BEFORE the write and before the buffer merge below: the
     # browser posts `doc[featuredPublications][0]` rows as an index-keyed map
@@ -701,7 +702,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       # the one `Fields.do_save/2` reads to clear the dirty flag on an explicit
       # save of an untouched form. A socket with no doc/type still falls through
       # untouched, exactly as before.
-      if doc && type, do: PostedEdits.unchanged(socket, params), else: socket
+      if doc && type, do: PostedEdits.unchanged(socket, params, raw_params), else: socket
     end
   end
 
@@ -1104,8 +1105,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         # the stale-claim race — so it is rendered directly, not re-derived. NOTE
         # the field is NOT always "lifecycle_status": "claim" and
         # "acceptance_criteria" emit the same family.
-        {:error, {reason, errors}}
-        when reason in [:invalid_task_content, :schema_validation_failed] and is_map(errors) ->
+        {:error, {:invalid_task_content, errors}} when is_map(errors) ->
+          {:noreply, put_flash(socket, :error, format_field_errors(errors))}
+
+        # The type's field rules, or a slug another document holds.
+        {:error, {:schema_validation_failed, errors, _findings}} ->
           {:noreply, put_flash(socket, :error, format_field_errors(errors))}
 
         # 4. A RAW changeset, from `Repo.rollback(cs)` on the published-row

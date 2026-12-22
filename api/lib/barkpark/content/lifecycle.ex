@@ -58,7 +58,7 @@ defmodule Barkpark.Content.Lifecycle do
 
   alias Barkpark.Content.{DocumentOpsLock, DocumentSaveRequest}
   alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
-  alias Barkpark.Content.Validation.ApiPublish
+  alias Barkpark.Content.Validation.{ApiPublish, ReadableFindings}
   alias Barkpark.Content.Writer.{CollectionShare, CreateDestination}
   alias Barkpark.PortableDoc.Projection
 
@@ -388,17 +388,31 @@ defmodule Barkpark.Content.Lifecycle do
         :ok
 
       Keyword.get(opts, :api_shape_checks, false) ->
-        case ApiPublish.errors(draft.content, draft.title, schema) do
-          errors when errors == %{} -> :ok
-          errors -> {:error, {:schema_validation_failed, errors}}
-        end
+        draft.content
+        |> ApiPublish.check(draft.title, schema)
+        |> publish_verdict(draft, schema, opts)
 
       true ->
         case Validation.validate(draft.content, draft.title, schema) do
           {:ok, _content} -> :ok
-          {:error, errors} -> {:error, {:schema_validation_failed, errors}}
+          {:error, errors} -> publish_verdict({errors, []}, draft, schema, opts)
         end
     end
+  end
+
+  # A refused publish answers as a refused save does (`Writer`'s schema check):
+  # the errors by field, and `Validation.check_findings/3`'s list of them. The
+  # list holds only fields the caller may read; `errors` is what it always was.
+  defp publish_verdict({errors, _publish_only}, _draft, _schema, _opts) when errors == %{},
+    do: :ok
+
+  defp publish_verdict({errors, publish_only}, draft, schema, opts) do
+    %{errors: findings} = Validation.check_findings(draft.content, draft.title, schema)
+
+    readable =
+      ReadableFindings.filter(findings ++ publish_only, draft, schema, opts[:caller_context])
+
+    {:error, {:schema_validation_failed, errors, readable}}
   end
 
   # THE GATE'S SCOPE DESCENDS FROM THE READER, NOT FROM THE WRITER'S KEY.

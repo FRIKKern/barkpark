@@ -67,7 +67,9 @@ defmodule Barkpark.Content.AuthoringWall do
   alias Barkpark.Content.Papers.EpicQuality
   alias Barkpark.PortableDoc.Tiers
 
-  @typep schema_check :: (-> :ok | {:error, {:schema_validation_failed, map()}})
+  @typep schema_refusal ::
+           {:error, {:schema_validation_failed, map(), [Barkpark.Content.Validation.finding()]}}
+  @typep schema_check :: (-> :ok | schema_refusal())
 
   # The publish wall enforces the label spine on Barkpark's own knowledge
   # types — the corpus the epic exists to keep findable. Deliberately a module
@@ -132,8 +134,8 @@ defmodule Barkpark.Content.AuthoringWall do
              {:label_spine
               | :unknown_tag
               | :duplicate_of
-              | :invalid_epic_paper_quality
-              | :schema_validation_failed, term()}}
+              | :invalid_epic_paper_quality, term()}}
+          | schema_refusal()
   def enforce(ref, type, pid, dataset, opts \\ [], validate_schema \\ fn -> :ok end) do
     if enabled?() do
       enforce_wall(ref, type, pid, dataset, opts, validate_schema)
@@ -162,7 +164,7 @@ defmodule Barkpark.Content.AuthoringWall do
       if exempt? and spine_passed?, do: Exemptions.clear(pid, dataset)
       {:ok, stamp_main_tag(content_of(ref), type)}
     else
-      {:error, {:schema_validation_failed, _}} = error ->
+      {:error, {:schema_validation_failed, _errors, _findings}} = error ->
         error
 
       # The wall's FIRST observability (charter D28), CARRIED across the

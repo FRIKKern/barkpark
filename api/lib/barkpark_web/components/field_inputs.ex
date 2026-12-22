@@ -86,6 +86,9 @@ defmodule BarkparkWeb.Components.FieldInputs do
   # The document types an internal link in a Portable Text body may point at
   # (`Shared.internal_link_types/3`). Empty: the link row takes an address only.
   attr :link_types, :list, default: []
+  # The field's value in the newest stored version this tab has seen. A rich
+  # text that holds blocks is drawn from them (`LegacyRichHtml.for_editor/3`).
+  attr :stored, :any, default: nil
 
   # An OPTIONAL select whose stored value matches NO option must NOT drag its
   # first option into autosave. A native <select> always form-serializes SOME
@@ -218,16 +221,18 @@ defmodule BarkparkWeb.Components.FieldInputs do
   def input(%{field: %{"type" => "richText", "name" => name}} = assigns) do
     case Map.get(assigns.editor_form, name, "") do
       # A stored HTML string is drawn through `LegacyRichHtml` (a refused
-      # link as its words, no handlers); the form posts it as stored.
+      # link as its words, no handlers); the form posts it as stored. Portable
+      # Text is an HTML string in the form too, and is drawn from its blocks.
       val when is_binary(val) or is_nil(val) ->
-        rich_text_editor(
-          assign(assigns, n: name, v: val, shown: Barkpark.Content.LegacyRichHtml.for_editor(val))
-        )
+        shown =
+          Barkpark.Content.LegacyRichHtml.for_editor(val, assigns[:stored], assigns.field)
+
+        rich_text_editor(assign(assigns, n: name, v: val, shown: shown))
 
       # Portable Text (owner ruling #44) edits as HTML in the contenteditable;
       # the save turns it back into blocks.
       blocks when is_list(blocks) and blocks != [] ->
-        if Barkpark.Content.RichTextFormat.portable_text?(assigns.field) and
+        if Barkpark.Content.RichTextFormat.stores_portable_text?(assigns.field, blocks) and
              Barkpark.Content.PortableText.value?(blocks),
            do:
              rich_text_editor(

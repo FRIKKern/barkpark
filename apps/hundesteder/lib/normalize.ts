@@ -1,29 +1,9 @@
 /**
- * The PURE normalisation layer for the places data layer — every function that
- * turns a raw upstream `place` document into a `Place`, extracted so the REAL
- * code is the code under test.
+ * Turns a raw upstream `place` document into a `Place`.
  *
- * WHY THIS FILE EXISTS. `places.ts` imports `server-only`, which is not a
- * resolvable package outside the Next.js build, so it cannot be loaded under
- * bare `node --test`. For as long as that was true, `__tests__/places.test.ts`
- * tested HAND-COPIED MIRRORS of `str()`, `coord()` and `normalizePlace()` with
- * a "keep them in sync on any future edit" comment as the only link back to the
- * shipped code. That is a vacuous suite: deleting the `(0,0)` guard from the
- * real `normalizePlace()` left all 24 tests green — including the one named
- * "normalizePlace returns null for a literal (0,0) coordinate". A test that
- * cannot fail when the shipped function breaks is not coverage; it is a report
- * that coverage exists.
- *
- * `lib/paginate.ts` already legislated the remedy for the pagination loop, in
- * its own words: "This module deliberately imports nothing, so the pagination
- * behaviour ships and is tested as ONE artifact." This file finishes the job
- * for normalisation. It imports ONLY `./paper-tags` (itself dependency-free),
- * so it loads under `node --test` and the shipped function is the tested one.
- *
- * THE RULE THIS FILE CARRIES: nothing here may import `server-only`, `next/*`,
- * or anything that reaches the network. Fetching, env reading, caching and the
- * pagination walk stay in `places.ts`; deciding what a document MEANS lives
- * here.
+ * Nothing here may import `server-only`, `next/*` or anything that reaches the
+ * network: that is what lets `node --test` run the shipped code. Fetching, env
+ * reading, caching and the page walk stay in `places.ts`.
  */
 
 import { paperTags, type PaperTag } from "./paper-tags.ts";
@@ -62,27 +42,12 @@ const NUMERIC_LITERAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 /** Coerce a coordinate that arrives as a numeric string (or, defensively, a
  * number). Returns undefined when the value can't be read as a finite number.
  *
- * THE WHOLE STRING OR NOTHING. This used to be `parseFloat`, which stops at the
- * first character it cannot use and returns what it read so far — so a value it
- * only PARTIALLY understood came back looking exactly like a value it fully
- * understood. Measured on the real function:
- *
- *     coord("59,9139")  ->  59        a Norwegian decimal COMMA: ~101 km south
- *     coord("59.9deg")  ->  59.9      a stray unit, silently eaten
- *     coord("12abc")    ->  12
- *
- * The comma is the one that matters, and it is not hypothetical: this is a
- * Norwegian directory, nb-NO writes decimals with a comma, and `geo.latitude`
- * arrives from upstream as a free-text STRING. An editor who types the number
- * the way their locale spells it gets a place pinned about a hundred kilometres
- * from where it is — no error, no warning, and a page that looks entirely
- * normal. A wrong coordinate is worse than an absent one, because the reader
- * acts on it.
- *
- * So the string is a complete numeric literal or it is refused, and a refused
- * coordinate makes normalizePlace() return null — the same outcome the (0,0)
- * guard already produces, for the same reason. `Number()` alone would not do:
- * it reads "0x10" as 16 and "" as 0. */
+ * The whole string must be a number, or it is refused. `parseFloat` would read
+ * the start and ignore the rest: "59,9139" (a Norwegian decimal comma, and
+ * `geo.latitude` is free text) becomes 59, about 100 km too far south, on a page
+ * that looks normal. A wrong coordinate is worse than an absent one, because the
+ * reader acts on it. `Number()` alone would not do either: it reads "0x10" as 16
+ * and "" as 0. */
 export function coord(v: unknown): number | undefined {
   if (typeof v === "number" && Number.isFinite(v)) return v;
   if (typeof v !== "string") return undefined;
@@ -139,10 +104,7 @@ export function normalizePlace(raw: unknown): Place | null {
   };
   const hasAddress = address.street || address.postalCode || address.country;
 
-  // Paper surfaces carry weighted tags (charter D8–D10): a flat-string-only
-  // filter here silently drops any `{tag,strength,rationale}` object, so lean
-  // on the shared `paperTags` normaliser instead (ported from
-  // `web/lib/paper-tags.ts`, which fixed the identical bug in listings.ts).
+  // Tags can be strings or weighted objects; paperTags reads both.
   const tags = paperTags(r.tags as PaperTag[] | undefined);
 
   return {
