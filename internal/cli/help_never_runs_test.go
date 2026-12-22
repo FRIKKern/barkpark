@@ -180,11 +180,13 @@ func waysToAsk(command []string) [][]string {
 		with("-qh"),
 		with("one", "-hv"),
 		with("-qp", "-qh"),
+		with("-p", "--", "--help"),
+		with("-p", "--", "-qh"),
 	}
 }
 
 // refusedWays asks too, in a way that is refused.
-var refusedWays = []string{"--help=1", "-h=1", "-qh=1", "-hv=1", "-hp=1", "-ph=1", "-p -h", "-p -qh", "-p -h=1", "-p -qh=1"}
+var refusedWays = []string{"--help=1", "-h=1", "-qh=1", "-hv=1", "-hp=1", "-ph=1", "-p -h", "-p -qh", "-p -h=1", "-p -qh=1", "-p -- -h=1"}
 
 func TestHelpCarriesNothingOut(t *testing.T) {
 	if os.Getenv(helpChildEnv) != "" {
@@ -261,7 +263,21 @@ func TestHelpChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := filesBelow(t, os.Getenv("HOME"), page.Name())
+	// The working folder, and in it the home and the config this package's TestMain made.
+	home, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home = realPath(t, home)
+	for _, dir := range []string{os.Getenv("HOME"), os.Getenv("XDG_CONFIG_HOME")} {
+		if below, err := filepath.Rel(home, realPath(t, dir)); err != nil || strings.HasPrefix(below, "..") {
+			t.Fatalf("%s is not in %s, where the files are looked at", dir, home)
+		}
+	}
+	files := filesBelow(t, home, realPath(t, page.Name()))
+	if !strings.Contains(files, "config.json") {
+		t.Fatalf("the config is not among the files looked at: %s", files)
+	}
 	for _, command := range commands {
 		asks := waysToAsk(command)
 		pages := len(asks)
@@ -285,12 +301,21 @@ func TestHelpChild(t *testing.T) {
 			if i >= pages && (n != 0 || code != exitUsage) {
 				t.Errorf("%s: %d requests, exit %d; want 0 and %d, a refusal", said, n, code, exitUsage)
 			}
-			if now := filesBelow(t, os.Getenv("HOME"), page.Name()); now != files {
+			if now := filesBelow(t, home, realPath(t, page.Name())); now != files {
 				t.Errorf("%s: the files changed\nfrom %s\nto   %s", said, files, now)
 				files = now
 			}
 		}
 	}
+}
+
+func realPath(t *testing.T, path string) string {
+	t.Helper()
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // filesBelow names every file with its size and time.
@@ -320,6 +345,7 @@ func TestHelpAsText(t *testing.T) {
 		rest string
 	}{
 		{[]string{"search", "query", "--", "--help", "-h", "-qh"}, "[search query -- --help -h -qh]"},
+		{[]string{"doc", "ls", "-p", "--", "--", "--help"}, "[doc ls -- --help]"},
 		{[]string{"--token=--help", "doc", "patch", "--set=title=--help"}, "[doc patch --set=title=--help]"},
 		{[]string{"search", "query", "-fixed", "-help", "-do", "-qo", "-5"}, "[search query -fixed -help -do -qo -5]"},
 	} {

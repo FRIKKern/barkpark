@@ -152,9 +152,14 @@ func asksForHelp(a string) bool {
 func parseGlobals(args []string) (globals, []string, error) {
 	g := globals{}
 	// Help first, so that no spelling of it becomes an argument or a flag's value.
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if a == "--" {
 			break
+		}
+		if valueFlags[a] && i+1 < len(args) && args[i+1] == "--" {
+			i++ // the value of a, as it is read below
+			continue
 		}
 		if flag, _, valued := strings.Cut(a, "="); asksForHelp(flag) {
 			if g.help = true; valued {
