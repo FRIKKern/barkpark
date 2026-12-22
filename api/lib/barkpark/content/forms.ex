@@ -382,10 +382,11 @@ defmodule Barkpark.Content.Forms do
       portable_text_field?(field, stored) and is_binary(posted) and String.trim(posted) != "" ->
         PortableText.from_html(posted, stored, field: field)
 
-      # A legacy `body` holding Portable Text, cleared to `[]` (the
-      # gyldendal twin's shape, decision 0007): A's next words are blocks
-      # too (task-1dd8caaf8ce31309). A post with no words reads as `[]`.
-      stored == [] and portable_text_body?(field) and is_binary(posted) ->
+      # Portable Text cleared to `[]`, in a legacy `body` too (the gyldendal
+      # twin's shape, decision 0007): A's next words are blocks
+      # (task-1dd8caaf8ce31309). A post with no words reads as `[]`.
+      stored == [] and is_binary(posted) and
+          (plain_rich_text?(field) or portable_text_body?(field)) ->
         PortableText.from_html(posted, [], field: field)
 
       field["type"] == "composite" and is_map(coerced) and is_map(stored) ->
@@ -646,6 +647,16 @@ defmodule Barkpark.Content.Forms do
 
   defp absent_image?(%{"type" => "boolean"} = field, value) when is_boolean(value),
     do: value == boolean_default(field)
+
+  # A rich text's editor posts HTML without words for a text that is not there.
+  # Stored where nothing was, it put back a field another editor had taken away
+  # (task-e3b226e2f1f90700). A picture or a table has no words, and is no empty
+  # text: blocks hold none, but a text kept as HTML does.
+  defp absent_image?(%{"type" => "richText"} = field, value)
+       when is_binary(value) and value != "" do
+    plain_rich_text?(field) and PortableText.from_html(value, [], field: field) == [] and
+      not String.match?(value, ~r/<(img|picture|video|audio|iframe|embed|object|svg|table|hr)\b/i)
+  end
 
   defp absent_image?(_field, value), do: value in ["", nil, []] or value == %{}
 

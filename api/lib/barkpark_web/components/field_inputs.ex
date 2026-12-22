@@ -240,6 +240,13 @@ defmodule BarkparkWeb.Components.FieldInputs do
              ),
            else: rich_text_readonly(assign(assigns, n: name, v: readonly_json(blocks)))
 
+      # All its text deleted: an empty editor (task-e3b226e2f1f90700). It posts
+      # an empty paragraph, which reads as `[]`: a save beside it changes nothing.
+      [] ->
+        if Barkpark.Content.RichTextFormat.portable_text?(assigns.field),
+          do: rich_text_editor(assign(assigns, n: name, v: "<p></p>", shown: "")),
+          else: rich_text_readonly(assign(assigns, n: name, v: readonly_json([])))
+
       blocks ->
         rich_text_readonly(assign(assigns, n: name, v: readonly_json(blocks)))
     end
