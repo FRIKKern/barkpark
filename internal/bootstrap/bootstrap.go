@@ -403,7 +403,7 @@ func (c Client) seedAndPublish(ctx context.Context, scopedBase, dataset string, 
 		case firstpublish.Kept:
 			c.logf("bootstrap: %v %s is already there with other content; left as it is", doc["_type"], firstpublish.ID(doc))
 		case firstpublish.Draft:
-			drafts = append(drafts, fmt.Sprintf("bp doc publish %v %s", doc["_type"], firstpublish.ID(doc)))
+			drafts = append(drafts, target.PublishCommand(doc))
 		}
 	}
 	if len(drafts) > 0 {

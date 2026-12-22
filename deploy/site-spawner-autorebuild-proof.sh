@@ -637,7 +637,8 @@ publish_paper() {
     >"$TMP/doc-review-$suffix.json" 2>"$TMP/doc-publish-$suffix.err" || { echo ""; return 0; }
   "$BP" doc publish "$DOC_TYPE" "$id" --yes --confirm-review "$TMP/doc-review-$suffix.json" \
     --workspace "$ws" --project "$proj" --dataset "$ds" \
-    >"$TMP/doc-publish-$suffix.json" 2>"$TMP/doc-publish-$suffix.err" || { echo ""; return 0; }
+    >"$TMP/doc-publish-$suffix.json" 2>"$TMP/doc-publish-$suffix.err" || { rm -f "$TMP/doc-review-$suffix.json"; echo ""; return 0; }
+  rm -f "$TMP/doc-review-$suffix.json" # a signed permission to publish
   PUBLISHED_DOCS="${PUBLISHED_DOCS:+$PUBLISHED_DOCS,}$id"
   echo "$id"
 }

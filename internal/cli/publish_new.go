@@ -52,7 +52,7 @@ func publishNewDoc(t firstpublish.Target, doc map[string]any) (firstpublish.Outc
 }
 
 // notPublishedNote says why a document was left alone.
-func notPublishedNote(doc map[string]any, outcome firstpublish.Outcome) string {
+func notPublishedNote(t firstpublish.Target, doc map[string]any, outcome firstpublish.Outcome) string {
 	id := firstpublish.ID(doc)
 	switch outcome {
 	case firstpublish.Same:
@@ -60,6 +60,6 @@ func notPublishedNote(doc map[string]any, outcome firstpublish.Outcome) string {
 	case firstpublish.Kept:
 		return id + " is already published with other content; left as it is"
 	default:
-		return fmt.Sprintf("%s is there as a draft that is not published; read and publish it with: bp doc publish %v %s", id, doc["_type"], id)
+		return fmt.Sprintf("%s is there as a draft that is not published; read and publish it with: %s", id, t.PublishCommand(doc))
 	}
 }

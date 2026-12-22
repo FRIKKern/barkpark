@@ -130,7 +130,7 @@ func TestVercelIsNotOKWhileADocumentIsADraft(t *testing.T) {
 	if code == exitOK || strings.Contains(out, `"ok":true`) || strings.Contains(out, "✓ published") || s.Live["post/p2"] == nil {
 		t.Errorf("exit %d\n%s", code, out)
 	}
-	if !strings.Contains(out, "bp doc publish post p1") {
+	if !strings.Contains(out, "bp doc publish post p1 -w acme -p default") {
 		t.Errorf("the draft is not named:\n%s", out)
 	}
 	if _, out, code, _ = quickSetup(t, seed, func(*publishtest.Store) {}); code != exitOK || !strings.Contains(out, `"ok":true`) {

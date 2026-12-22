@@ -460,7 +460,7 @@ echo "--- E. met-flip (patch + publish) then Stop closes the task ---"
   --set 'acceptance_criteria:=[{"criterion":"smoke","met":true}]' >/dev/null 2>&1 \
   || bad "doc patch (met-flip) failed"
 # The publish of a stored draft needs its review: fetch it, then confirm it.
-REVIEW="$(mktemp "${TMPDIR:-/tmp}/cmux-smoke-review.XXXXXX")"
+REVIEW="$SCRATCH/review.json"
 { "$BP" doc publish task "$T1" --review -o json >"$REVIEW" 2>/dev/null \
   && "$BP" doc publish task "$T1" --confirm-review "$REVIEW" --yes >/dev/null 2>&1; } \
   || bad "doc publish (met-flip) failed"

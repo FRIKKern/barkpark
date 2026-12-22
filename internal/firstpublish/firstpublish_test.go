@@ -125,12 +125,25 @@ func TestDocsRefusesWhatItCannotPublish(t *testing.T) {
 	if err != nil || len(docs) != 2 || ID(docs[0]) != "a" || docs[0]["_type"] != "post" || docs[1]["_type"] != "tag" {
 		t.Fatalf("docs = %v, %v", docs, err)
 	}
-	for _, bad := range []string{`{"patch":{"id":"a"}}`, `{"create":{"title":"x"}}`, `{"createOrReplace":{"_id":"a"},"publish":true}`, `{"create":{"_id":"drafts."}}`, ``} {
+	for _, bad := range []string{`{"patch":{"id":"a"}}`, `{"create":{"title":"x"}}`, `{"createOrReplace":{"_id":"a"},"publish":true}`, `{"create":{"_id":"drafts."}}`, `{"create":{"_id":"  "}}`, `{"create":{"_id":"drafts. "}}`, `{"nonsense":{"_id":"a"}}`, `{"create":{"_id":"a"},"publish":{"id":"a","type":"post"}}`, ``} {
 		if _, err := Docs([]byte(`{"mutations":[`+bad+`]}`), "post"); err == nil {
 			t.Errorf("%s was accepted", bad)
 		}
 	}
 	if _, err := Docs([]byte(`{"mutations":[{"create":{"_id":"a"}}]}`), ""); err == nil {
 		t.Error("a document without a type was accepted")
+	}
+}
+
+func TestPublishCommandNamesTheRightPlace(t *testing.T) {
+	doc := map[string]any{"_id": "p1", "_type": "post"}
+	for _, c := range []struct{ base, dataset, want string }{
+		{"https://x", "production", "bp doc publish post p1"},
+		{"https://x/w/default/p/default", "production", "bp doc publish post p1"},
+		{"https://x/w/acme/p/default", "staging", "bp doc publish post p1 -w acme -p default -d staging"},
+	} {
+		if got := (Target{Base: c.base, Dataset: c.dataset}).PublishCommand(doc); got != c.want {
+			t.Errorf("%s %s: %s, want %s", c.base, c.dataset, got, c.want)
+		}
 	}
 }

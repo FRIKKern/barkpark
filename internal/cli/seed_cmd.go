@@ -206,7 +206,7 @@ func seedAndPublishDocs(out *writer, ctx manifest.Context, typ, dataset string, 
 		}
 		ids = append(ids, firstpublish.ID(d))
 		if outcome != firstpublish.Published {
-			notes = append(notes, notPublishedNote(d, outcome))
+			notes = append(notes, notPublishedNote(target, d, outcome))
 		}
 		live = live && outcome.Live()
 	}

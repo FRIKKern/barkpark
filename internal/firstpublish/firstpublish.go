@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -103,7 +104,33 @@ func Docs(seed []byte, fallbackType string) ([]map[string]any, error) {
 // ID is the document's id without the draft prefix.
 func ID(doc map[string]any) string {
 	id, _ := doc["_id"].(string)
-	return strings.TrimPrefix(strings.TrimSpace(id), "drafts.")
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(id), "drafts."))
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+-]+$`)
+
+// PublishCommand is the bp command with which a person reads and publishes a
+// draft of doc in this workspace, project and dataset.
+func (t Target) PublishCommand(doc map[string]any) string {
+	typ, _ := doc["_type"].(string)
+	words := []string{"bp", "doc", "publish", typ, ID(doc)}
+	if u, err := url.Parse(t.Base); err == nil {
+		// …/w/<workspace>/p/<project>
+		if s := strings.Split(strings.Trim(u.Path, "/"), "/"); len(s) >= 4 && s[len(s)-4] == "w" && s[len(s)-2] == "p" {
+			if ws, project := s[len(s)-3], s[len(s)-1]; ws != "default" || project != "default" {
+				words = append(words, "-w", ws, "-p", project)
+			}
+		}
+	}
+	if t.Dataset != "production" {
+		words = append(words, "-d", t.Dataset)
+	}
+	for i, w := range words {
+		if !plainWord.MatchString(w) {
+			words[i] = "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // Publish puts doc live if it is new, and otherwise says what is there. The

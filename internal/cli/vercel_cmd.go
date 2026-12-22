@@ -537,7 +537,7 @@ func vercelPublishDocs(out *writer, scopedBase, dataset, token string, docs []ma
 		case !outcome.Live():
 			drafts++
 		}
-		out.progressf("  · %s", notPublishedNote(doc, outcome))
+		out.progressf("  · %s", notPublishedNote(target, doc, outcome))
 	}
 	if drafts > 0 {
 		return fmt.Errorf("%d of %d document(s) are drafts that are not published. Publish them as named above, then run this again", drafts, len(docs))

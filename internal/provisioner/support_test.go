@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1340,4 +1341,38 @@ func TestSupportSeams_HealthDefaults(t *testing.T) {
 			t.Fatalf("the injected Health func must be the one probing, got %d calls", probes)
 		}
 	})
+}
+
+// A main that would refuse the roster row says so before a box is ordered.
+func TestRunOnceSupport_RefusalComesBeforeTheOrder(t *testing.T) {
+	for status, code := range map[int]string{403: "forbidden", 404: "not_found", 422: "workspace_scope_required"} {
+		t.Run(code, func(t *testing.T) {
+			h := newSupportHarness(t)
+			h.store.Refuse, h.store.RefuseCode = status, code
+			ordered := false
+			w := h.worker(&supportFakeRunner{}, &[]string{})
+			w.SupportProvision = DefaultSupportProvision(SupportSeams{
+				CreateServer: func(context.Context, string) (cloud.Server, error) {
+					ordered = true
+					return cloud.Server{}, errors.New("must not be called")
+				},
+				DNS:          h.dns,
+				Caddy:        h.caddy,
+				StepReporter: (&HTTPStepReporter{ControlURL: h.cp.URL, Token: "wtok"}).Report,
+			})
+			if _, err := w.RunOnceSupport(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if ordered || len(h.fails) != 1 || !strings.Contains(h.fails[0], fmt.Sprintf("main answered %d", status)) {
+				t.Errorf("ordered=%v fails=%v, want one refusal and no box", ordered, h.fails)
+			}
+			for _, e := range h.events {
+				if e == "mutate" || e == "mint" {
+					t.Errorf("the run went on after the refusal: %v", h.events)
+				}
+			}
+		})
+	}
 }

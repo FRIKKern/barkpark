@@ -1,5 +1,6 @@
 // Package publishtest is a small stand-in for the server's document routes,
-// with the publish review rule, for tests of commands that publish.
+// with the publish review rule, for tests of commands that publish. Its
+// refusals are the ones a real server gave to the same batches on 2026-12-22.
 package publishtest
 
 import (
@@ -106,16 +107,32 @@ func (s *Store) mutate(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, s.Refuse, "refused")
 		return
 	}
+	if req.Mutations == nil {
+		s.fail(w, 400, "malformed")
+		return
+	}
 	live, drafts := clone(s.Live), clone(s.Drafts)
 	atomicCreate := len(req.Mutations) == 2 && req.Mutations[0]["create"] != nil && req.Mutations[1]["publish"] != nil
 	ops, results := []string{}, []map[string]any{}
 	for _, m := range req.Mutations {
+		if len(m) != 1 { // the real server runs one of them and ignores the rest
+			s.fail(w, 400, "malformed")
+			return
+		}
 		for op, v := range m {
 			ops = append(ops, op)
 			str := func(k string) string { x, _ := v[k].(string); return x }
 			id, typ := strings.TrimPrefix(str("_id"), "drafts."), str("_type")
 			if op == "publish" {
 				id, typ = str("id"), str("type")
+			}
+			if op != "create" && op != "createOrReplace" && op != "publish" {
+				s.fail(w, 400, "malformed")
+				return
+			}
+			if strings.TrimSpace(id) == "" || strings.TrimSpace(typ) == "" {
+				s.fail(w, 422, "validation_failed")
+				return
 			}
 			key := typ + "/" + id
 			switch op {
@@ -128,6 +145,10 @@ func (s *Store) mutate(w http.ResponseWriter, r *http.Request) {
 			case "publish":
 				if drafts[key] == nil {
 					s.fail(w, 404, "not_found")
+					return
+				}
+				if brief, _ := drafts[key]["brief"].(map[string]any); typ == "task" && (brief["version"] == nil || brief["blocks"] == nil) {
+					s.fail(w, 409, "halted")
 					return
 				}
 				if s.Review && (!atomicCreate || live[key] != nil) {

@@ -807,7 +807,7 @@ func TestRunLeavesDocumentsThatAreAlreadyThere(t *testing.T) {
 	spec := multiTypeSpec(t, "post", []string{"post"}, []string{"post", "post", "post"})
 	inst.store.Drafts["post/doc-1"] = map[string]any{"title": "Doc 1"}
 	_, err := Run(context.Background(), c, spec)
-	if err == nil || !strings.Contains(err.Error(), "bp doc publish post doc-1") || inst.mints != 0 {
+	if err == nil || !strings.Contains(err.Error(), "bp doc publish post doc-1 -w acme -p default") || inst.mints != 0 {
 		t.Fatalf("a waiting draft: err=%v mints=%d", err, inst.mints)
 	}
 	if inst.store.Live["post/doc-1"] != nil || inst.store.Live["post/doc-2"] == nil {

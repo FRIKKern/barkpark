@@ -15,13 +15,12 @@ scripts/bp-vercel-quick-setup.sh \
   --schema templates/place-directory/schemas/place.json \
   --seed  templates/place-directory/seed-places.json \
   --publish-type place \
-  --token-ssh root@<your-box> \
   --vercel-team guerrilla
 ```
 
 → creates the workspace, applies the schema, seeds + publishes content, mints a
 read-only token, wires Vercel env, and deploys. The script prints the live URL.
-Run `scripts/bp-vercel-quick-setup.sh --help` for every flag.
+Run `bp vercel --help` for every flag.
 
 ## Static sites (no Barkpark backend)
 
@@ -207,5 +206,4 @@ What the Go implementation does:
 - **Vercel** is a shell-out to the `vercel` CLI (link → env → deploy), guarded by
   a `vercel` presence check.
 
-The bash script (`scripts/bp-vercel-quick-setup.sh`) remains as the legacy path
-and still supports `--token-ssh` for environments without a Go binary.
+The bash script (`scripts/bp-vercel-quick-setup.sh`) only calls this command.
