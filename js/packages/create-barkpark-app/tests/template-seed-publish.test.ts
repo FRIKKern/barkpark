@@ -1,0 +1,141 @@
+// A new project's first `seed` must leave a site with content in it. The server
+// refuses (428) to publish a stored draft nobody has reviewed; only a request of
+// exactly create + publish of a NEW document goes straight through. This runs
+// the seed of every generated starter against a small server with that rule.
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { promises as fs } from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { scaffold } from '../src/scaffold'
+import { AVAILABLE_TEMPLATES, type TemplateName } from '../src/constants'
+
+type Doc = Record<string, unknown>
+const live = new Map<string, Doc>()
+const drafts = new Map<string, Doc>()
+let writes = 0
+const refused: number[] = []
+
+const server = http.createServer((req, res) => {
+  let raw = ''
+  req.on('data', (c) => (raw += c))
+  req.on('end', () => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    const answer = (status: number, body: unknown) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    if (req.method === 'GET') {
+      const key = url.pathname.split('/').slice(-2).join('/')
+      const draft = url.searchParams.get('perspective') === 'drafts' ? drafts.get(key) : undefined
+      const doc = draft ?? live.get(key)
+      return doc ? answer(200, { result: doc }) : answer(404, { error: { code: 'not_found' } })
+    }
+    const { mutations } = JSON.parse(raw) as { mutations: Record<string, Doc>[] }
+    const newPair = mutations.length === 2 && mutations[0]!.create && mutations[1]!.publish
+    const nextLive = new Map(live)
+    const nextDrafts = new Map(drafts)
+    const refuse = (status: number) => {
+      refused.push(status)
+      answer(status, { error: { code: 'refused' } })
+    }
+    for (const m of mutations) {
+      const created = m.create ?? m.createOrReplace
+      if (created) {
+        const key = `${created._type}/${created._id}`
+        if (m.create && nextDrafts.has(key)) return refuse(409)
+        nextDrafts.set(key, created)
+      } else if (m.publish) {
+        const key = `${m.publish.type}/${m.publish.id}`
+        const doc = nextDrafts.get(key)
+        if (!doc) return refuse(404)
+        if (!newPair || nextLive.has(key)) return refuse(428)
+        nextLive.set(key, doc)
+        nextDrafts.delete(key)
+      }
+    }
+    live.clear()
+    drafts.clear()
+    nextLive.forEach((v, k) => live.set(k, v))
+    nextDrafts.forEach((v, k) => drafts.set(k, v))
+    writes += 1
+    answer(200, { results: [] })
+  })
+})
+
+let tmp: string
+const dirs = new Map<TemplateName, string>()
+
+beforeAll(async () => {
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  vi.stubEnv('BARKPARK_API_URL', `http://127.0.0.1:${(server.address() as AddressInfo).port}`)
+  tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'cba-seed-'))
+  for (const template of AVAILABLE_TEMPLATES) {
+    const targetDir = path.join(tmp, template)
+    await scaffold({ template, targetDir, projectName: 'seed-fixture', pmCommand: 'pnpm' })
+    dirs.set(template, targetDir)
+  }
+}, 60_000)
+
+afterAll(async () => {
+  vi.unstubAllEnvs()
+  server.close()
+  await fs.rm(tmp, { recursive: true, force: true })
+})
+
+/** Runs a generated app's seeds/seed.ts, as `pnpm seed` does, and returns its output. */
+async function runSeed(template: TemplateName): Promise<{ out: string; failed: boolean }> {
+  const lines: string[] = []
+  const log = vi.spyOn(console, 'log').mockImplementation((l) => void lines.push(String(l)))
+  const err = vi.spyOn(console, 'error').mockImplementation((l) => void lines.push(String(l)))
+  const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
+  const before = process.exitCode
+  process.exitCode = undefined
+  try {
+    vi.resetModules()
+    await import(/* @vite-ignore */ pathToFileURL(path.join(dirs.get(template)!, 'seeds', 'seed.ts')).href)
+    await vi.waitFor(() => {
+      if (!exit.mock.calls.length && !lines.some((l) => l.startsWith('Seeded '))) throw new Error('still running')
+    }, 10_000)
+    return { out: lines.join('\n'), failed: exit.mock.calls.length > 0 || process.exitCode === 1 }
+  } finally {
+    process.exitCode = before
+    log.mockRestore()
+    err.mockRestore()
+    exit.mockRestore()
+  }
+}
+
+describe.each([
+  ['website-starter', 8, 0, 'post/post-welcome'],
+  ['blog-starter', 11, 1, 'post/post-welcome'],
+] as const)('%s seed under publish review', (template, published, draftCount, one) => {
+  it('publishes every sample, changes nothing the second time, and never touches your edits', async () => {
+    live.clear()
+    drafts.clear()
+    writes = 0
+    refused.length = 0
+
+    const first = await runSeed(template)
+    expect(first.failed, first.out).toBe(false)
+    expect([live.size, drafts.size]).toEqual([published, draftCount])
+
+    live.set(one, { title: 'My own words' })
+    const written = writes
+    const second = await runSeed(template)
+    expect(second.failed, second.out).toBe(false)
+    expect(writes).toBe(written)
+    expect(live.get(one)).toEqual({ title: 'My own words' })
+
+    // What the old seed left behind: saved, but never published.
+    drafts.set(one, live.get(one)!)
+    live.delete(one)
+    const third = await runSeed(template)
+    expect(third.failed).toBe(true)
+    expect(third.out).toContain('bp doc publish post post-welcome')
+    expect(live.has(one)).toBe(false)
+    expect(refused).toEqual([])
+  })
+})

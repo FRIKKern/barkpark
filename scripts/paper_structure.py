@@ -1212,12 +1212,6 @@ def write_repair_plan(
                         "set": {"blocks": normalized},
                         "ifRevisionID": revision,
                     }
-                },
-                {
-                    "publish": {
-                        "id": paper_id,
-                        "type": "paper",
-                    }
                 }
             ]
         )
@@ -1237,6 +1231,11 @@ def write_repair_plan(
         "chunk_size": chunk_size,
         "revision_fenced": True,
         "backup_documents": len(repairs),
+        # The mutations save drafts. Each one goes live only after somebody has
+        # read its review: this shows the change and asks.
+        "then_publish": [
+            f"bp doc publish paper {group[0]['patch']['id']}" for group in repairs
+        ],
         "inventory_sha256": hashlib.sha256(inventory_bytes).hexdigest(),
         "post_repair_violations": post_repair["violations"],
         "post_repair_notes": len(post_repair["notes"]),

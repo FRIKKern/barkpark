@@ -119,16 +119,27 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 
 > **Note:** `?perspective=drafts` and `?perspective=raw` require a valid Bearer token. Anonymous callers are always pinned to the published perspective regardless of the `perspective` parameter.
 
-Publish the draft to make it visible to the public perspective:
+Publish the draft to make it visible to the public perspective. Barkpark first wants the change reviewed: fetch the review, read `before` and `result`, then send it back as confirmed.
 
 ```bash
 TOKEN="barkpark-dev-token"
 
+curl -s -X POST http://localhost:4000/v1/data/publish-review/production \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"id":"hello","type":"post"}' > review.json
+
+jq '{before, result}' review.json   # what readers see now, and what they will see
+
+jq '{mutations: [{publish: {id: "hello", type: "post",
+     publishApproval: {review: .review, confirm: true}}}]}' review.json |
 curl -X POST http://localhost:4000/v1/data/mutate/production \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"mutations":[{"publish":{"id":"hello","type":"post"}}]}'
+  --data-binary @-
 ```
+
+In a terminal, `bp doc publish post hello` does the same: it shows the change and asks. A new document can also go live at once, without a review, when `create` and `publish` are the only two mutations in one request.
 
 Now `curl http://localhost:4000/v1/data/query/production/post` returns the published copy.
 
