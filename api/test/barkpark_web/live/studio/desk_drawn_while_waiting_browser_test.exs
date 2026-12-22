@@ -98,7 +98,15 @@ defmodule BarkparkWeb.Studio.DeskDrawnWhileWaitingBrowserTest do
   defp heard(browser, output) do
     receive do
       {^browser, {:data, data}} ->
-        heard(browser, output <> data)
+        output = output <> data
+
+        if String.ends_with?(output, "leaves\n") do
+          quiet()
+          Port.command(browser, "go\n")
+          heard(browser, String.replace_suffix(output, "leaves\n", ""))
+        else
+          heard(browser, output)
+        end
 
       {^browser, {:exit_status, 0}} ->
         output |> String.trim() |> Jason.decode!()
@@ -107,6 +115,37 @@ defmodule BarkparkWeb.Studio.DeskDrawnWhileWaitingBrowserTest do
         flunk("The browser script ended (#{status}): #{output}")
     after
       110_000 -> flunk("The browser script went quiet: #{output}")
+    end
+  end
+
+  # Leaving a page ends the reads of its lists, and one ended in the middle of
+  # a query takes the test's database connection with it (#37435): every page
+  # after it is refused. So a page is left when none reads, twice in a row.
+  defp quiet do
+    still? = fn ->
+      Process.sleep(50)
+      not Enum.any?(Phoenix.LiveView.Debug.list_liveviews(), &reads?(&1.pid))
+    end
+
+    assert Enum.any?(1..100, fn _ -> still?.() and still?.() end), "a page reads on"
+  end
+
+  # The page handles what it was sent first; a read is a task it started.
+  defp reads?(page) do
+    _ = Phoenix.LiveView.Debug.socket(page)
+
+    case Process.info(page, :links) do
+      {:links, links} -> Enum.any?(links, &(is_pid(&1) and started_by?(&1, page)))
+      nil -> false
+    end
+  end
+
+  defp started_by?(pid, page) do
+    with {:dictionary, dictionary} <- Process.info(pid, :dictionary),
+         {_, ancestors} <- List.keyfind(dictionary, :"$ancestors", 0) do
+      page in ancestors
+    else
+      _ -> false
     end
   end
 end

@@ -5614,10 +5614,8 @@
         the heavy xterm.js (~290KB) is lazy-loaded from /assets/xterm.bundle.js
         the first time the hook mounts, so non-tmux pages never fetch it
         (Golden Rule #4). Non-defer so window.BarkparkTmuxTerminal exists before
-        the Hooks registration and LiveSocket connect below.
-        (Re-added after a stale-branch merge dropped this line — see
-        docs / the tmux console; without it the hook never registers → black
-        terminal.) --%>
+        the Hooks registration and LiveSocket connect below; without this line
+        the hook never registers → black terminal. --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-tmux-terminal.js")}></script>
   <%!-- Mermaid for `diagram` blocks in Studio surfaces (Claude chat
         transcript). The hook asset fetches the engine named in

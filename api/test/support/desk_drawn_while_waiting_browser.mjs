@@ -1,5 +1,5 @@
-// Drives Chrome for desk_drawn_while_waiting_browser_test.exs: one line in,
-// one line out. A person opens a document from the list, on a slow line, with
+// Drives Chrome for desk_drawn_while_waiting_browser_test.exs: the page to
+// open in, what was seen out. A person opens a document from the list, on a slow line, with
 // the mouse passing over the other rows while it is drawn. Then they open a
 // row in it and write.
 import { createInterface } from 'node:readline';
@@ -14,6 +14,12 @@ const browser = await pw.chromium.launch();
 const DIALOG = 'dialog[data-desk-item-dialog]';
 const name = '#editor-form [name="doc[rows][0].name"]';
 const other = '#editor-form [name="doc[other]"]';
+
+// A page is left when the test says that nothing in it reads any more.
+async function leaves() {
+  process.stdout.write('leaves\n');
+  await lines.next();
+}
 
 async function visit(without) {
   const context = await browser.newContext({ viewport: { width: 1500, height: 1200 }, locale: 'en-GB' });
@@ -78,6 +84,7 @@ async function visit(without) {
     await page.keyboard.type(' and after');
     await page.waitForTimeout(1_500);
   }
+  await leaves();
   await context.close();
   return said;
 }

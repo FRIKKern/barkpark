@@ -27,6 +27,12 @@ const stands = (page) => page.evaluate((selector) => {
     focus: document.activeElement.tagName };
 }, DIALOG);
 
+// A page is left when the test says that nothing in it reads any more.
+async function leaves() {
+  process.stdout.write('leaves\n');
+  await lines.next();
+}
+
 async function row(page) {
   await page.locator('[data-desk-item-open]').first().click();
   await page.locator(`${DIALOG}[open]`).waitFor();
@@ -119,6 +125,7 @@ for (const [what, run] of Object.entries(cases)) {
     wrong.push(`${e.message.slice(0, 500)} ${JSON.stringify(await stands(page).catch((x) => x.message))}`);
   }
   said[what] = wrong;
+  await leaves();
   await page.close();
 }
 await browser.close();
