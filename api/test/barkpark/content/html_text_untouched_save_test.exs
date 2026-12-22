@@ -244,6 +244,41 @@ defmodule Barkpark.Content.HtmlTextUntouchedSaveTest do
     end
   end
 
+  # A text named `body` in an object or a row is blocks like any other
+  # (#37435), and its blocks are compared as HTML: a string beside them too.
+  test "a nested body: a string no one edited stays, and a block taken out is an edit" do
+    body = %{@story | "name" => "body"} |> Map.put("blocks", %{"of" => ["card"]})
+    inside = %{"type" => "composite", "fields" => [@note, @story, body]}
+    list = %{"name" => "rows", "type" => "arrayOf", "of" => inside}
+    schema = %{fields: [Map.put(inside, "name", "object"), list]}
+    [hello] = PortableText.from_html("<p>Hello</p>")
+    card = %{"_type" => "card", "_key" => "c", "text" => "Kept"}
+
+    put = fn note, story, body ->
+      row = %{"_key" => "a", "note" => note, "story" => story, "body" => body}
+      %{"object" => Map.delete(row, "_key"), "rows" => [row]}
+    end
+
+    save = fn was, posted ->
+      {:ok, now, _} = Forms.upsert_draft(doc!(was), "kept", schema, post(posted), @ds, [])
+      now.content
+    end
+
+    drawn = as_drawn(:rows, @table)
+    was = put.("a", @table, @table)
+    assert save.(was, put.("b", drawn, drawn)) == put.("b", @table, @table)
+
+    edited = PortableText.from_html("<p>New</p>")
+    assert save.(was, put.("a", drawn, "<p>New</p>")) == put.("a", @table, edited)
+
+    was = put.("a", @table, [hello, card])
+    html = PortableText.to_html([hello, card])
+    assert save.(was, put.("b", drawn, html)) == put.("b", @table, [hello, card])
+
+    taken = PortableText.to_html([hello])
+    assert save.(was, put.("a", drawn, taken)) == put.("a", @table, [hello])
+  end
+
   test "a string no one edited is not parsed, by the save or the form" do
     for place <- @places do
       long = String.duplicate(@table, 2_000)

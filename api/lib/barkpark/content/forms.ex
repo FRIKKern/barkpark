@@ -44,6 +44,8 @@ defmodule Barkpark.Content.Forms do
   @keep_shape "__keep_stored_shape"
   # Marks a rich text in an object or a row: a stored string has a one-line box.
   @in_box "__in_one_line_box"
+  # On a rich text named `body` or `blocks` inside an object or a row (`inner/1`).
+  @was_html "__was_html"
 
   @doc """
   Build a form map from a document and its schema. Returns a map keyed
@@ -506,7 +508,7 @@ defmodule Barkpark.Content.Forms do
     field = Map.put(field, @in_box, true)
 
     if Barkpark.Content.RichTextFormat.format(field) == :legacy,
-      do: Map.put(field, "format", "portableText"),
+      do: Map.merge(field, %{"format" => "portableText", @was_html => true}),
       else: field
   end
 
@@ -623,10 +625,15 @@ defmodule Barkpark.Content.Forms do
   # on every autosave of an untouched field). Any other post is compared as
   # before (#29288 r1 review: a "stored read" compare instead rewrote two
   # blocks of one `_key` on a post that only differed in its quoting).
+  # A nested `body` (`inner/1`) is compared as HTML, as it was before it was read
+  # as blocks: a parse with no stored blocks leaves custom blocks out, so a post
+  # that only took one out read as untouched.
   defp image_post?(%{"type" => "richText"} = field, posted, coerced, stored)
        when is_binary(posted) and is_list(stored) do
     image = form_image(field, stored)
-    posted == image or coerced === coerce_field_value(field, image)
+
+    posted == image or
+      (not is_map_key(field, @was_html) and coerced === coerce_field_value(field, image))
   end
 
   defp image_post?(field, _posted, coerced, stored),

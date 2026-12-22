@@ -667,6 +667,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
       holds?(acts, name) ->
         rehold(s, acts, {name, path}, list(before), FormPath.get(posted_doc, path))
 
+      # A string the post did not edit, as the page posts it: nothing to hold.
+      is_binary(was) and (posted == was or posted == String.replace(was, ["\r", "\n"], "")) ->
+        {s, acts}
+
       true ->
         moved(
           s,
