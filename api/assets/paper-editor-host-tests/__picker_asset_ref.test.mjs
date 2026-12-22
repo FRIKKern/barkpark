@@ -165,6 +165,112 @@ check("an empty field without the declaration keeps writing {url, assetId}", () 
   assert.deepEqual(JSON.parse(el.value), { url: "/media/files/new.jpg", assetId: "8aa97e08" });
 });
 
+// ── What else is stored on the image (task-4a756d15b1672d5a) ────────────────
+// The picker built `{url, assetId}` anew from the keys it knows, so an alt
+// text took the caption, the credit and the type names with it.
+
+const MORE = {
+  _key: "i1",
+  _type: "image",
+  alt: "An alt",
+  caption: "A caption",
+  credit: "A credit",
+  rights: { until: "2030-01-01", by: ["A", "B"] },
+  hotspot: { _type: "sanity.imageHotspot", x: 0.5, y: 0.5, width: 0.5, height: 0.25 },
+  crop: { _type: "sanity.imageCrop", top: 0.125, bottom: 0.125, left: 0.1, right: 0.1 },
+};
+const BY_URL = Object.assign({}, MORE, {
+  url: "/media/files/old.jpg", assetId: "0b7c2f4e", width: 640, height: 400, lqip: "data:old", focalX: 0.5, focalY: 0.5,
+});
+const BY_REF = Object.assign({}, MORE, { asset: { _ref: REF, _type: "reference", note: "beside" } });
+const NEW = { url: "/media/files/new.jpg", assetId: "drafts.asset-8aa97e08", alt: "Its name", width: 300, height: 200 };
+
+// The element as it is once drawn with a stored value.
+function holding(value, attrs) {
+  const el = picker(attrs);
+  el.value = JSON.stringify(value);
+  return el;
+}
+const without = (o, ...keys) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+
+for (const [shape, stored] of [["{url, assetId}", BY_URL], ["{asset: {_ref}}", BY_REF]]) {
+  const centre = stored.url ? { focalX: 0.4, focalY: 0.45 } : {};
+
+  check(`${shape}: a text of the image changes that text alone`, () => {
+    const el = holding(stored);
+    el.setPart("alt", "Another alt");
+    assert.deepEqual(JSON.parse(el.value), Object.assign({}, stored, { alt: "Another alt" }));
+    el.setPart("caption", "Another caption");
+    assert.deepEqual(JSON.parse(el.value), Object.assign({}, stored, { alt: "Another alt", caption: "Another caption" }));
+    el.setPart("alt", "");
+    assert.deepEqual(JSON.parse(el.value), without(Object.assign({}, stored, { caption: "Another caption" }), "alt"));
+  });
+
+  check(`${shape}: the dialog changes the hotspot and the crop alone, their type names kept`, () => {
+    const el = holding(stored);
+    const hotspot = { x: 0.4, y: 0.45, width: 0.3, height: 0.35 };
+    const crop = { top: 0.1, bottom: 0, left: 0.02, right: 0.18 };
+    el.setHotspotCrop(hotspot, crop);
+    assert.deepEqual(JSON.parse(el.value), Object.assign({}, stored, centre, {
+      hotspot: Object.assign({}, stored.hotspot, hotspot),
+      crop: Object.assign({}, stored.crop, crop),
+    }));
+  });
+
+  check(`${shape}: a new focal point moves the hotspot and keeps the rest`, () => {
+    const el = holding(stored);
+    el._meta.focalX = 0.4;
+    el._meta.focalY = 0.45;
+    el._meta.hotspot = null;
+    el._commitValue();
+    assert.deepEqual(JSON.parse(el.value), Object.assign({}, stored, centre, {
+      hotspot: Object.assign({}, stored.hotspot, { x: 0.4, y: 0.45 }),
+    }));
+  });
+
+  check(`${shape}: another image takes the old picture's keys away and no others`, () => {
+    const el = holding(stored);
+    el._select(NEW);
+    const picture = stored.url
+      ? { url: NEW.url, assetId: "8aa97e08", width: 300, height: 200 }
+      : { asset: { _ref: "asset-8aa97e08", _type: "reference" } };
+    assert.deepEqual(JSON.parse(el.value), Object.assign(without(MORE, "hotspot", "crop"), picture));
+  });
+
+  check(`${shape}: Remove takes all of it; the next image is in the same row`, () => {
+    const el = holding(stored);
+    el._clearValue();
+    assert.equal(el.value, "");
+    el._select(NEW);
+    const picture = stored.url
+      ? { url: NEW.url, assetId: "8aa97e08", width: 300, height: 200 }
+      : { asset: { _ref: "asset-8aa97e08", _type: "reference" } };
+    assert.deepEqual(JSON.parse(el.value), Object.assign({ _key: "i1", _type: "image", alt: "Its name" }, picture));
+  });
+}
+
+check("what the picker cannot show is left as it is stored", () => {
+  const odd = { url: "/a.jpg", assetId: "0b7c2f4e", width: "640", alt: { nob: "Bilde", eng: "Image" }, hotspot: { x: 0.2 }, note: null };
+  const el = holding(odd);
+  el.setPart("caption", "A caption");
+  assert.deepEqual(JSON.parse(el.value), Object.assign({}, odd, { caption: "A caption" }));
+  el._select(NEW);
+  assert.deepEqual(JSON.parse(el.value).alt, odd.alt, "nor does another image's name take its place");
+  const bare = { asset: { _ref: REF }, hotspot: { x: 0.2 }, alt: { nob: "Bilde" } };
+  const ref = holding(bare);
+  ref.setPart("caption", "A caption");
+  assert.deepEqual(JSON.parse(ref.value), Object.assign({}, bare, { caption: "A caption" }));
+});
+
+check("an image with an address, in a field declared to write references, is not lost to an alt text", () => {
+  const el = holding(BY_URL, { "value-shape": "asset-ref" });
+  el.setPart("alt", "Another alt");
+  assert.deepEqual(JSON.parse(el.value), Object.assign({}, BY_URL, { alt: "Another alt" }));
+  el._select(NEW);
+  assert.deepEqual(JSON.parse(el.value).asset, { _ref: "asset-8aa97e08", _type: "reference" });
+  assert.equal(JSON.parse(el.value).url, undefined, "the old picture's address is gone");
+});
+
 if (failures) {
   console.log(`\n${failures} failure(s)`);
   process.exit(1);

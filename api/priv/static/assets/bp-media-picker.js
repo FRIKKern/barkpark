@@ -188,6 +188,58 @@ function bpApplyImageParts(o, m, src) {
   return o;
 }
 
+// ── What else is stored on the image (task-4a756d15b1672d5a) ────────────────
+//
+// The picker reads and writes the keys it knows. An image can hold more: a
+// caption, a credit, a rights note, `_type`, a row's `_key`. The stored object
+// is therefore kept (`meta.source`) and every write starts from it. Building
+// the value anew from the known keys took the rest away when only the alt
+// text was changed.
+
+// The stored object, or null for a bare URL and an empty field.
+function bpStoredImage(raw) {
+  if (typeof raw !== "string" || !raw.trim().startsWith("{")) return null;
+  try {
+    return JSON.parse(raw);
+  } catch (_e) {
+    return null;
+  }
+}
+
+// The keys that describe the picture itself. They go when another picture is
+// chosen: an old crop, focal point, size or blur on a new picture is wrong.
+// Everything else was written by a person or a system about this place in the
+// document, and stays: the editor sees the caption and can change it, but
+// cannot get back one that was taken away.
+const BP_PICTURE_KEYS = ["asset", "url", "assetId", "id", "width", "height", "lqip", "focalX", "focalY", "hotspot", "crop"];
+
+function bpWithoutPicture(src) {
+  if (!src) return null;
+  const rest = Object.assign({}, src);
+  for (const k of BP_PICTURE_KEYS) delete rest[k];
+  return Object.keys(rest).length > 0 ? rest : null;
+}
+
+// What is left when the image is removed: nothing, but a row of a list is
+// still the same row (its `_key`, and the `_type` that goes with it).
+function bpRowOf(src) {
+  if (!src || typeof src._key !== "string") return null;
+  return Object.assign({ _key: src._key }, "_type" in src ? { _type: src._type } : {});
+}
+
+// Sets `o[key]` when it does not already read as `value`, so a value nobody
+// changed stays as it is stored ("1600" for a width, an alt text per
+// language). An empty value takes the key off.
+function bpPut(o, key, value, read) {
+  if (read(o[key]) === value) return;
+  if (value == null || value === "") delete o[key];
+  else o[key] = value;
+}
+
+function bpText(v) {
+  return typeof v === "string" ? v : "";
+}
+
 // Sanity's extension for an image's mime type, as the save path writes its id
 // (Barkpark.Media.ImageMetadata): "jpg" for JPEG.
 function bpSanityExt(mime) {
@@ -300,8 +352,11 @@ function bpParseMediaValue(raw) {
 // alt-text or focal-point edit, and a fresh pick carries the dimensions the
 // asset document knows. lqip for a fresh pick is filled server-side on save
 // (Barkpark.Media.ImageMetadata) — the picker never invents one.
+//
+// With `extra.source`, the stored object, every other key on it is kept.
 function bpSerializeMediaValue(url, assetId, extra) {
   const e = extra || {};
+  if (e.source) return bpSerializeStoredMedia(url, assetId, e);
   const alt = typeof e.alt === "string" ? e.alt : "";
   const fx = bpFocalCoord(e.focalX);
   const fy = bpFocalCoord(e.focalY);
@@ -321,6 +376,25 @@ function bpSerializeMediaValue(url, assetId, extra) {
   return JSON.stringify(Object.assign(o, parts));
 }
 
+function bpSerializeStoredMedia(url, assetId, e) {
+  const o = Object.assign({}, e.source);
+  bpPut(o, "url", url || "", bpText);
+  bpPut(o, "assetId", assetId || "", bpCanonicalAssetId);
+  bpPut(o, "alt", bpText(e.alt), bpText);
+  const fx = bpFocalCoord(e.focalX);
+  const fy = bpFocalCoord(e.focalY);
+  bpPut(o, "focalX", fx, bpFocalCoord);
+  bpPut(o, "focalY", fy, bpFocalCoord);
+  bpPut(o, "width", bpDimension(e.width), bpDimension);
+  bpPut(o, "height", bpDimension(e.height), bpDimension);
+  bpPut(o, "lqip", bpLqip(e.lqip), bpLqip);
+  // A click on the preview set a new focal point: the stored hotspot moves
+  // with it and keeps its size.
+  if (!e.hotspot && fx != null && fy != null && bpImagePart(o.hotspot, BP_HOTSPOT_KEYS))
+    o.hotspot = Object.assign({}, o.hotspot, { x: fx, y: fy });
+  return JSON.stringify(bpApplyImageParts(o, e, e.source));
+}
+
 // Sanity's hotspot when only the focal point is known: the whole image is
 // the area, centred on the point (@sanity/image-url's default hotspot size).
 const BP_DEFAULT_HOTSPOT_SIZE = 1;
@@ -329,7 +403,7 @@ const BP_DEFAULT_HOTSPOT_SIZE = 1;
 // `{_type, asset: {_ref, _type: "reference"}, hotspot, alt, …}`. It starts
 // from the stored object, so keys the picker does not edit (`_type`, `crop`,
 // `caption`, a DAM status) survive an alt or focal edit unchanged. A NEW image
-// drops `crop`, which belongs to the old pixels. No `url` or `assetId` is
+// drops what belongs to the old pixels (`BP_PICTURE_KEYS`). No `url` or `assetId` is
 // added: a reader follows `asset._ref`. An empty ref is the empty value.
 function bpSerializeAssetRefValue(meta) {
   const m = meta || {};
@@ -337,25 +411,22 @@ function bpSerializeAssetRefValue(meta) {
   if (ref === "") return "";
   const src = m.source && typeof m.source === "object" ? m.source : {};
   const same = bpIsAssetRefValue(src) && src.asset._ref === ref;
-  const o = Object.assign({}, src);
-  if (!o._type) o._type = "image";
-  o.asset = Object.assign({}, same ? src.asset : {}, { _ref: ref, _type: "reference" });
-  if (!same) delete o.crop;
-  const alt = typeof m.alt === "string" ? m.alt : "";
-  if (alt !== "") o.alt = alt;
-  else delete o.alt;
+  const o = Object.assign({}, same ? src : bpWithoutPicture(src));
+  if (!same) {
+    if (!o._type) o._type = "image";
+    o.asset = { _ref: ref, _type: "reference" };
+  }
+  bpPut(o, "alt", bpText(m.alt), bpText);
   const fx = bpFocalCoord(m.focalX);
   const fy = bpFocalCoord(m.focalY);
-  if (fx != null && fy != null) {
-    const prev = same && src.hotspot && typeof src.hotspot === "object" ? src.hotspot : {};
+  const prev = same && src.hotspot && typeof src.hotspot === "object" ? src.hotspot : {};
+  if (fx != null && fy != null && (fx !== bpFocalCoord(prev.x) || fy !== bpFocalCoord(prev.y))) {
     o.hotspot = Object.assign({ _type: "sanity.imageHotspot" }, prev, {
       x: fx,
       y: fy,
       width: typeof prev.width === "number" ? prev.width : BP_DEFAULT_HOTSPOT_SIZE,
       height: typeof prev.height === "number" ? prev.height : BP_DEFAULT_HOTSPOT_SIZE
     });
-  } else {
-    delete o.hotspot;
   }
   // The dialog's hotspot and crop, and the image's other fields, on top (a
   // new image has none: they belong to the old pixels).
@@ -408,10 +479,16 @@ class BpMediaPicker extends HTMLElement {
       this._meta.lqip = parsed.lqip;
       this._meta.hotspot = parsed.hotspot || null;
       this._meta.crop = parsed.crop || null;
-      this._takeAssetRef(parsed);
+      this._takeStored(parsed, this._value);
     }
 
     this._render();
+  }
+
+  // The stored object, whichever shape it has (`bpStoredImage`).
+  _takeStored(parsed, raw) {
+    this._takeAssetRef(parsed);
+    if (!this._meta.source) this._meta.source = bpStoredImage(raw);
   }
 
   // The reference shape: remember the ref and the stored object, and find a
@@ -573,7 +650,7 @@ class BpMediaPicker extends HTMLElement {
       this._meta.lqip = parsed.lqip;
       this._meta.hotspot = parsed.hotspot || null;
       this._meta.crop = parsed.crop || null;
-      this._takeAssetRef(parsed);
+      this._takeStored(parsed, this._value);
     }
     this._renderPreview();
   }
@@ -646,11 +723,11 @@ class BpMediaPicker extends HTMLElement {
   _commitValue() {
     if (this._isReferenceMode()) {
       this._value = this._meta.assetId || "";
-    } else if (this._isAssetRefShape()) {
+    } else if (this._isAssetRefShape() && (this._meta.assetRef || !(this._meta.url || this._meta.assetId))) {
+      // An image stored as {url, assetId} in a field declared to write
+      // references has no ref: it keeps its shape until another is chosen.
+      // Written as a reference it became the empty value, and was gone.
       this._value = bpSerializeAssetRefValue(this._meta);
-      // What was written is the stored object from now on (its hotspot and
-      // crop belong to this asset).
-      if (this._value) this._meta.source = JSON.parse(this._value);
     } else {
       this._value = bpSerializeMediaValue(this._meta.url, this._meta.assetId, {
         alt: this._meta.alt,
@@ -661,9 +738,13 @@ class BpMediaPicker extends HTMLElement {
         lqip: this._meta.lqip,
         hotspot: this._meta.hotspot,
         crop: this._meta.crop,
-        parts: this._meta.parts
+        parts: this._meta.parts,
+        source: this._meta.source
       });
     }
+    // What was written is the stored object from now on (its hotspot and
+    // crop belong to this asset).
+    if (!this._isReferenceMode()) this._meta.source = bpStoredImage(this._value) || this._meta.source;
   }
 
   _emit() {
@@ -888,8 +969,10 @@ class BpMediaPicker extends HTMLElement {
 
   _clearValue() {
     this._value = "";
-    // The stored object goes with the image; the shape stays (_assetRefShape).
-    this._meta = { url: "", assetId: "", alt: "", focalX: null, focalY: null, width: null, height: null, lqip: null, mime: "", assetRef: "", source: null, hotspot: null, crop: null, parts: {} };
+    // The stored object goes with the image, all but the row it is in; the
+    // shape stays (_assetRefShape).
+    const row = bpRowOf(this._meta.source);
+    this._meta = { url: "", assetId: "", alt: "", focalX: null, focalY: null, width: null, height: null, lqip: null, mime: "", assetRef: "", source: row, hotspot: null, crop: null, parts: {} };
     this._renderPreview();
     this._emit();
   }
@@ -1307,12 +1390,14 @@ class BpMediaPicker extends HTMLElement {
   _select(file) {
     // A NEW image resets the focal point (it belongs to the pixels); the alt
     // text the author typed survives a swap, else the library's own alt seeds it.
-    const keptAlt = this._meta.alt && this._meta.alt !== "" ? this._meta.alt : file.alt || "";
+    // An alt text the picker cannot show (one per language) stays as it is.
+    const keptSource = bpWithoutPicture(this._meta.source);
+    const hiddenAlt = keptSource && keptSource.alt != null && typeof keptSource.alt !== "string";
+    const keptAlt = this._meta.alt && this._meta.alt !== "" ? this._meta.alt : (!hiddenAlt && file.alt) || "";
     const blobId = bpCanonicalAssetId(file.assetId || "");
     // The reference shape points at the asset DOCUMENT (`asset-<blob id>`,
     // docs/contracts/schema-v2.md); the save path turns it into the Sanity
     // image id when the media file has one (Barkpark.Media.ImageMetadata).
-    const keptSource = this._meta.source;
     const keptParts = this._meta.parts || {};
     const refShape = this._isAssetRefShape() && blobId;
     // The desk's preview of a new upload: the dataset's own Sanity-shaped

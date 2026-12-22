@@ -21,6 +21,7 @@ defmodule Barkpark.Content.Forms do
 
   alias Barkpark.Content
   alias Barkpark.Content.Forms.ObjectRebase
+  alias Barkpark.Content.Forms.PickedOver
   alias Barkpark.Content.Forms.Unset
   alias Barkpark.Content.PortableText.ParseMemo
 
@@ -1018,6 +1019,7 @@ defmodule Barkpark.Content.Forms do
   @spec object_from_form(map(), map(), map() | nil) :: map()
   def object_from_form(%{} = member, %{} = posted, stored) do
     stored = if is_map(stored), do: stored, else: %{}
+    posted = PickedOver.keep(posted, posted, stored, member["fields"])
 
     case restore_untouched(Map.put(member, "type", "composite"), posted, stored) do
       %{} = value -> value
@@ -1053,7 +1055,8 @@ defmodule Barkpark.Content.Forms do
   # `%{"0" => a, "2" => c, "1" => b}` → `[a, b, c]`. Only a map whose EVERY key
   # is a non-negative integer string qualifies; anything else is returned
   # untouched so a genuinely map-shaped value is never guessed into a list.
-  defp indexed_map_to_list(%{} = map) do
+  @doc false
+  def indexed_map_to_list(%{} = map) do
     map = drop_unused(map)
     keys = Map.keys(map)
 
@@ -1066,7 +1069,7 @@ defmodule Barkpark.Content.Forms do
     end
   end
 
-  defp indexed_map_to_list(other), do: other
+  def indexed_map_to_list(other), do: other
 
   defp index_key?(k) when is_binary(k), do: k != "" and String.match?(k, ~r/^\d+$/)
   defp index_key?(_), do: false
