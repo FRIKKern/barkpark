@@ -60,6 +60,21 @@ function insertLines(state, lines) {
   return tr.setSelection(Selection.near(tr.doc.resolve(at + lines.size), -1));
 }
 
+// The text of one pasted line with no formatting of its own, or null.
+const plainLine = (nodes) => {
+  const [node] = nodes;
+  const lone = nodes.length === 1 && node.type.name === "paragraph" && node.childCount === 1 ? node.firstChild : null;
+  return lone?.isText && !lone.marks.length ? lone.text : null;
+};
+
+// Such a line is part of the text it lands in: it takes the marks that wait for the next letter, else
+// those of the text the caret, or the selection's start, stands in. Where a link or italic begins it is
+// still outside.
+function insertLine({ tr, schema, selection: { $from }, storedMarks }, line) {
+  const marks = storedMarks || ($from.parentOffset ? $from.marks() : []);
+  return tr.replaceSelectionWith(schema.text(line, marks), false);
+}
+
 const holdsImages = (host) => {
   const vocab = parseVocabulary(host.getAttribute("data-vocabulary"));
   return !vocab || allowedBlockTypes(vocab).has("image");
@@ -255,8 +270,9 @@ export function _pasteMarkdown(view, event) {
     // land as blocks.
     const single = nodes.length === 1 && nodes[0].type.name === "paragraph";
     const slice = single ? Slice.maxOpen(Fragment.from(nodes)) : new Slice(Fragment.from(nodes), 0, 0);
-    const tr = view.state.tr.replaceSelection(slice).scrollIntoView();
-    view.dispatch(tr);
+    const line = parseVocabulary(this.getAttribute("data-vocabulary")) ? plainLine(nodes) : null;
+    const tr = line === null ? view.state.tr.replaceSelection(slice) : insertLine(view.state, line);
+    view.dispatch(tr.scrollIntoView());
     this._noticeLeftOut(dropped);
     return true;
   }
@@ -265,8 +281,8 @@ export function _pasteMarkdown(view, event) {
   // block, a single newline is a soft break inside the block. ProseMirror's own
   // plain-text paste made every line its own paragraph. `force` is Paste as plain
   // text (Shift), which takes this path even when the clipboard also holds HTML.
-  // With the typing rules off, every plain text takes it: a paragraph for each line, its
-  // characters as they came, and nothing in it made a link or a mark afterwards.
+  // With the typing rules off, every plain text takes it: its characters as they came, and
+  // nothing in it made a link or a mark afterwards.
   export function _pastePlainText(view, event, force = false) {
     const data = event && event.clipboardData;
     if (!data) return false;
@@ -281,10 +297,9 @@ export function _pasteMarkdown(view, event) {
     // A soft break needs a block that may hold one (portable-text-boundary.js:
     // paragraphs and headings). Pasted into a quote or another role block, every
     // line becomes its own block instead, as before.
-    const { $from } = view.state.selection;
-    const breakable = ["paragraph", "heading"].includes($from.parent.type.name) && !(written && $from.depth === 1);
+    const breakable = ["paragraph", "heading"].includes(view.state.selection.$from.parent.type.name);
     const normalized = text.replace(/\r\n?/g, "\n");
-    const blocks = breakable ? normalized.split(/\n[ \t]*\n+/) : normalized.split(written ? /\n(?:[ \t]*\n)*/ : /\n+/);
+    const blocks = breakable ? normalized.split(/\n[ \t]*\n+/) : normalized.split(/\n+/);
     const nodes = [];
     for (const block of blocks) {
       const lines = block.split("\n");
@@ -297,7 +312,8 @@ export function _pasteMarkdown(view, event) {
       if (inline.length) nodes.push(paragraph.create(null, inline));
     }
     if (!nodes.length) return false;
-    const tr = view.state.tr.replaceSelection(Slice.maxOpen(Fragment.from(nodes))).scrollIntoView();
+    const line = written ? plainLine(nodes) : null;
+    const tr = (line === null ? view.state.tr.replaceSelection(Slice.maxOpen(Fragment.from(nodes))) : insertLine(view.state, line)).scrollIntoView();
     view.dispatch(written ? tr.setMeta(wikilinkInputKey, { add: [] }) : tr);
     return true;
   }
