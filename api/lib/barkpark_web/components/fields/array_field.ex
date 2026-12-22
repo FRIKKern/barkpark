@@ -99,12 +99,18 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   def array_field(assigns) do
     cond do
       untyped?(assigns.field) -> read_only_list(assigns)
-      typed_members?(assigns.field) -> typed_list(assigns)
+      typed_members?(assigns.field) -> typed_list(listed(assigns))
       # `options.layout: "tags"` in the desk: one input, Enter adds (`TagsField`).
-      TagsField.tags?(assigns) -> TagsField.tags_field(assigns)
+      TagsField.tags?(assigns) -> TagsField.tags_field(listed(assigns))
       select_list?(assigns.field) -> select_list(assigns)
-      true -> row_list(assigns)
+      true -> row_list(listed(assigns))
     end
+  end
+
+  # A value that is no list, in a field inside an object that became one, is
+  # drawn as an empty list. The words in it raised, and no page was drawn.
+  defp listed(assigns) do
+    if is_list(assigns[:value]), do: assigns, else: Map.put(assigns, :value, [])
   end
 
   # Several named member types (`field.of_types`, Sanity's page-builder

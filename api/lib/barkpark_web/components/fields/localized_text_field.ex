@@ -62,7 +62,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
   def localized_text_field(assigns) do
     assigns = defaults(assigns)
     field = assigns.field
-    value_map = assigns.value || %{}
+    value_map = if is_map(assigns.value), do: assigns.value, else: %{}
     languages = field.languages || []
     chain = field.fallback_chain || []
 

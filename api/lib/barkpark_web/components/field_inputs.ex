@@ -517,7 +517,15 @@ defmodule BarkparkWeb.Components.FieldInputs do
   def input(%{field: %{"type" => "slug", "name" => name} = f} = assigns) do
     # Either stored shape edits as its text (owner ruling #43).
     raw = Map.get(assigns.editor_form, name, "")
-    val = if is_map(raw), do: Barkpark.Content.SlugValue.text(raw) || "", else: scalar_text(raw)
+
+    val =
+      cond do
+        is_map(raw) -> Barkpark.Content.SlugValue.text(raw) || ""
+        # A list, in a field that was one: drawn as no slug, not run together.
+        is_list(raw) -> ""
+        true -> scalar_text(raw)
+      end
+
     source = slug_source_of(f)
     assigns = assign(assigns, n: name, v: val, source: source)
 

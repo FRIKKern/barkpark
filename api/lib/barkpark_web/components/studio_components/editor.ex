@@ -457,6 +457,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
          path and would hand a member its subfield inputs
          (task-08b6c963d72ce983). --%>
     <% ro_display? = read_only_display?(@field, @parent_assigns) %>
+    <% unshown? = not ro_display? and unshown?(@field, @parent_assigns) %>
     <%= if self_titled?(type) and not ro_display? do %>
       <%!-- v2 structural types render their own <legend>; skip outer label,
            but keep error display + onix hint as inline rows below the field. --%>
@@ -486,6 +487,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
             ONIX: <code><%= onix %></code>
           </span>
         <% end %>
+        <.unshown_note :if={unshown?} />
         <%= if errors != [] do %>
           <div class="field-errors"><%= Enum.join(errors, ", ") %></div>
         <% end %>
@@ -553,6 +555,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
           />
         <% end %>
         <% end %>
+        <.unshown_note :if={unshown? and not body_in_blocks?} />
       </.editor_field>
     <% end %>
     """
@@ -565,6 +568,24 @@ defmodule BarkparkWeb.StudioComponents.Editor do
       %{content: %{} = content} -> Map.get(content, name)
       _ -> nil
     end
+  end
+
+  # Something is stored that the field's control cannot show, as after the
+  # field's type was changed: without a word the empty control read as an empty
+  # field (task-d044767b9fb2b1f4).
+  defp unshown?(%{"name" => name} = field, parent_assigns) do
+    case Map.get(parent_assigns || %{}, :editor_doc) do
+      %{content: %{} = content} -> Barkpark.Content.Forms.unshown?(field, Map.get(content, name))
+      _ -> false
+    end
+  end
+
+  defp unshown?(_field, _parent_assigns), do: false
+
+  defp unshown_note(assigns) do
+    ~H"""
+    <div class="field-warnings" role="note" data-unshown-value><%= gettext("Something is stored here that this field cannot show. It is kept until you change the field.") %></div>
+    """
   end
 
   # [classic-body-is-blocks] task-310e40394d3b83da. A document that carries a

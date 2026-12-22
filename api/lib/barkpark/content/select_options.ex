@@ -50,6 +50,28 @@ defmodule Barkpark.Content.SelectOptions do
   @spec values(term()) :: [String.t()]
   def values(opts), do: opts |> normalize() |> Enum.map(& &1.value)
 
+  @doc """
+  The declared value whose text is `text`: with the options `[1, 2]`, `"2"`
+  gives `2`. An option that is that text itself comes first, and a text no
+  option has is given back as it is.
+  """
+  @spec declared(term(), String.t()) :: term()
+  def declared(opts, text) when is_binary(text) do
+    values =
+      opts
+      |> list()
+      |> Enum.map(fn
+        %{"value" => v} -> v
+        %{value: v} -> v
+        v -> v
+      end)
+
+    if text in values,
+      do: text,
+      else:
+        Enum.find(values, text, &((is_number(&1) or is_boolean(&1)) and to_string(&1) == text))
+  end
+
   @doc "The declared option list: a bare list, or the `list` inside Sanity's options map."
   @spec list(term()) :: list()
   def list(opts) when is_list(opts), do: opts
