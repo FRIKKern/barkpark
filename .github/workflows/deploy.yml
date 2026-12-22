@@ -701,7 +701,7 @@ jobs:
     # `bp cloud autoupdate pause guerrilla` stops Cloud's rollout from updating
     # the box. Before this job the push deploy below ignored that flag and
     # deployed guerrilla over SSH on every relevant merge. This job reads the
-    # flag first, and the `instance` job skips while it is true.
+    # flag first, and the `instance` job runs only when it reads false.
     #
     # THE READ uses the seam record-delivery already uses: SSH to the control
     # plane with DEPLOY_SSH_KEY, take WORKER_TOKEN from the running container,
@@ -712,18 +712,20 @@ jobs:
     # PUSH ONLY. A workflow_dispatch is a person asking for this deploy by
     # name, so it deploys whatever the flag says.
     #
-    # FAILS OPEN. When the state cannot be read (SSH, container, token, HTTP,
-    # no matching row, or a control plane that does not serve the field yet)
-    # this job warns and the deploy runs as it did before the check existed.
-    # Every command is guarded so the job itself does not fail, and `instance`
-    # also runs when it does (`!cancelled()` below).
+    # FAILS CLOSED. `paused` is `true` or `false` only after a clear read. A
+    # missing secret, SSH, the container, the token, the HTTP answer, a body that
+    # does not parse, no matching row, or a field that is absent or not a boolean
+    # all give `unknown`, and a job that fails, times out or never runs gives
+    # nothing. In each of those the push does not deploy the box, and
+    # `instance-not-deployed` below says so and how to deploy by hand.
     needs: changes
     if: needs.changes.outputs.instance == 'true' && github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 3
     outputs:
-      paused: ${{ steps.read.outputs.paused }}
+      paused: ${{ steps.read.outputs.paused }} # true, false or unknown
+      reason: ${{ steps.read.outputs.reason }} # why it is unknown
     steps:
       # Only for deploy/known_hosts: the SSH below pins the control plane's host
       # key (#36455).
@@ -739,7 +741,7 @@ jobs:
           GUERRILLA_HOST: ${{ secrets.GUERRILLA_HOST }}
         run: |
           set +e
-          paused=false
+          paused=unknown
           reason=""
           install -m 600 /dev/null /tmp/deploy_key
           printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
@@ -758,8 +760,8 @@ jobs:
           echo "PAUSE_BODY=$(tr -d "\n" < "$F")"
           rm -f "$F"
           exit 0'
-          if [ -z "$CP_HOST" ] || [ -z "$GUERRILLA_HOST" ]; then
-            reason="CP_HOST or GUERRILLA_HOST is not set"
+          if [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$CP_HOST" ] || [ -z "$GUERRILLA_HOST" ]; then
+            reason="DEPLOY_SSH_KEY, CP_HOST or GUERRILLA_HOST is not set"
           elif ! out="$($SSH "root@${CP_HOST}" "$REMOTE")"; then
             reason="the control plane could not be reached over SSH"
           else
@@ -774,18 +776,22 @@ jobs:
             else
               # true / false for the matching row, "absent" when the row has no
               # such key (a control plane older than the field), "none" when no
-              # row has this host.
-              state="$(printf '%s' "$body" | jq -r --arg h "$GUERRILLA_HOST" '
+              # row has this host, "unclear" when the value is not a boolean.
+              # jq prints an answer for a good document and then fails on what
+              # follows it, so its exit code counts too.
+              if ! state="$(printf '%s' "$body" | jq -r --arg h "$GUERRILLA_HOST" '
                 [.barkparks[]? | select(.host == $h)] as $rows
                 | if ($rows | length) == 0 then "none"
                   elif any($rows[]; .autoupdate_paused == true) then "true"
-                  elif all($rows[]; has("autoupdate_paused")) then "false"
-                  else "absent" end' 2>/dev/null)"
+                  elif all($rows[]; .autoupdate_paused == false) then "false"
+                  elif all($rows[]; has("autoupdate_paused")) then "unclear"
+                  else "absent" end' 2>/dev/null)"; then state=""; fi
               case "$state" in
                 true) paused=true ;;
-                false) : ;;
+                false) paused=false ;;
                 none) reason="no Cloud row has guerrilla's host" ;;
-                absent) reason="Cloud does not serve autoupdate_paused yet" ;;
+                absent) reason="Cloud does not serve autoupdate_paused" ;;
+                unclear) reason="autoupdate_paused is neither true nor false" ;;
                 *) reason="the fleet list did not parse" ;;
               esac
             fi
@@ -794,21 +800,50 @@ jobs:
           if [ "$paused" = "true" ]; then
             echo "::notice title=guerrilla deploy skipped::guerrilla's autoupdate is paused in Cloud, so this push does not deploy it. Run 'bp cloud autoupdate resume guerrilla' to deploy again."
             echo "guerrilla autoupdate: PAUSED in Cloud. The instance deploy is skipped." >> "$GITHUB_STEP_SUMMARY"
-          elif [ -n "$reason" ]; then
-            echo "::warning title=guerrilla pause state unknown::could not read guerrilla's autoupdate pause state from Cloud (${reason}). Deploying as before."
-          else
+          elif [ "$paused" = "false" ]; then
             echo "guerrilla autoupdate is not paused in Cloud. Deploying."
+          else
+            # One line: a line break here would start a new output.
+            reason="$(printf '%s' "${reason:-no answer}" | tr -s '[:space:]' ' ' | cut -c1-200)"
+            echo "could not read guerrilla's autoupdate pause state from Cloud (${reason}). Not deploying."
+            echo "reason=$reason" >> "$GITHUB_OUTPUT"
           fi
           echo "paused=$paused" >> "$GITHUB_OUTPUT"
           exit 0
 
+  instance-not-deployed:
+    # Says that a push which changes the content server did not reach it because
+    # its pause state is unknown. A job of its own, so it also speaks when
+    # instance-pause failed, timed out or never ran.
+    name: Say that the content server was not deployed
+    needs: [changes, instance-pause]
+    if: >-
+      always() && github.event_name == 'push' && needs.changes.outputs.instance == 'true' &&
+      !(needs.instance-pause.result == 'success' &&
+      (needs.instance-pause.outputs.paused == 'true' || needs.instance-pause.outputs.paused == 'false'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Warn, and say how to deploy by hand
+        env:
+          PAUSE_RESULT: ${{ needs.instance-pause.result }}
+          PAUSE_REASON: ${{ needs.instance-pause.outputs.reason }}
+        run: |
+          why="${PAUSE_REASON:-the instance-pause job ended as ${PAUSE_RESULT:-unknown}}"
+          msg="This push was NOT deployed to the content server: its autoupdate pause state could not be read from Cloud (${why}). To deploy by hand: Actions -> Deploy (production) -> Run workflow on main, with targets: instance. A manual run deploys whatever the pause state is."
+          echo "::warning title=content server not deployed::${msg}"
+          echo "${msg}" >> "$GITHUB_STEP_SUMMARY"
+
   instance:
     needs: [changes, instance-pause]
-    # `!cancelled()` so a skipped or failed instance-pause does not skip this
-    # job. Only a successful read of a paused flag skips it.
+    # A push deploys only after instance-pause has read "not paused". Everything
+    # else skips this job: paused, unknown, and an instance-pause that failed,
+    # timed out or did not run. `!cancelled()` is for a dispatch: instance-pause
+    # is skipped there, and a skipped need would otherwise skip this job too.
     if: >-
       !cancelled() && needs.changes.outputs.instance == 'true' &&
-      needs.instance-pause.outputs.paused != 'true'
+      (github.event_name == 'workflow_dispatch' ||
+      (needs.instance-pause.result == 'success' && needs.instance-pause.outputs.paused == 'false'))
     runs-on: ubuntu-latest
     environment: production
     outputs:
@@ -1141,7 +1176,7 @@ jobs:
     # was told", which is worse than the failure it was reporting and is worth
     # its own red. It runs after both deploy jobs have already published theirs.
     name: Report deploy failure to a human
-    needs: [changes, control-plane, instance]
+    needs: [changes, control-plane, instance, instance-pause]
     # THIS ONE STAYS BARE `failure()`, AND IT IS THE EXCEPTION ON PURPOSE
     # (dr-w33-s4, decided at review). Four other alert guards in this repository
     # widened to `failure() || cancelled()` this wave, because on a SCHEDULED
@@ -1184,10 +1219,13 @@ jobs:
 
             - `changes` (path filter + deploy-target assertion): ${{ needs.changes.result }}
             - `control-plane` (barkpark.cloud, cp-deploy.sh): ${{ needs.control-plane.result }}
+            - `instance-pause` (is guerrilla's autoupdate paused in Cloud?): ${{ needs.instance-pause.result }}
             - `instance` (guerrilla, instance-deploy.sh): ${{ needs.instance.result }}
 
-            `skipped` means that target was legitimately not dispatched for this
-            diff; `failure` is the one to open. The deploy scripts are
+            A `skipped` target did not get this change from this run: the diff
+            does not touch it, or, for `instance` on a push, its autoupdate is
+            paused in Cloud or the pause state could not be read. `failure` is
+            the one to open. The deploy scripts are
             build-before-swap with a health check and auto-rollback, so a failed
             deploy means prod is STALE, not broken — but the exit code is what
             names the stage. Read the failing job's last step: the deploy scripts
@@ -2024,7 +2062,7 @@ jobs:
     # UNION of "the recorder said it lost" and "the recorder did not get to say",
     # and `always()` is what lets a failed dependency be evaluated at all.
     name: Report a delivery that was never recorded
-    needs: record-delivery
+    needs: [record-delivery, control-plane, instance]
     if: >-
       always() && github.ref == 'refs/heads/main' &&
       needs.record-delivery.result != 'skipped' &&
@@ -2043,10 +2081,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_FAILURE_KEY: deploy-recorder
           CI_FAILURE_DETAIL: |
-            **The deploy WORKED and the record of it did NOT land.** Production is
-            running the merged commit; what is missing is the durable row that
-            says so. Nothing about the hosts is stale — do not treat this as an
-            outage, and do not redeploy on account of it.
+            **A deploy WORKED and the record of it did NOT land.** What is missing
+            is the durable row that says so. Do not treat this as an outage, and
+            do not redeploy on account of it.
+
+            - `control-plane`: ${{ needs.control-plane.result }}
+            - `instance`: ${{ needs.instance.result }}
+
+            Only a host that says `success` got the change from this run. This
+            report says nothing about a host that says `skipped`.
 
             Read `record-delivery`'s last step in this run: it prints exactly one
             `::error::` naming the reason, and every reason is one of
@@ -2223,6 +2266,8 @@ jobs:
           # "true" only when instance-pause read guerrilla's autoupdate as
           # paused in Cloud. A paused box is not owed this run's commits.
           INSTANCE_PAUSED: ${{ needs.instance-pause.outputs.paused }}
+          # "true" when this push wanted the box and the pause state is unknown.
+          INSTANCE_UNREAD: ${{ github.event_name == 'push' && needs.changes.outputs.instance == 'true' && needs.instance.result == 'skipped' && needs.instance-pause.outputs.paused != 'true' }}
         run: |
           # shellcheck disable=SC1091
           . scripts/lib/bp-curl.sh   # 429 backoff, shared (task-c2f96f8121c64601)
@@ -2314,6 +2359,10 @@ jobs:
           # adjudicator needs to tell "the box is behind" from "the box would
           # not say", and a substring match on prose cannot carry that.
           inst_state=absent
+          if [ "${INSTANCE_UNREAD:-}" = "true" ]; then
+            echo "content instance: this run did NOT deploy it, because its autoupdate pause state could not be read from Cloud"
+            detail="${detail}instance: NOT DEPLOYED by this run (pause state unknown). "
+          fi
           if [ "${INSTANCE_PAUSED:-}" != "true" ] && body="$(bp_curl_body -s --max-time 15 https://guerrilla.barkpark.cloud/status.json)"; then
             inst_sha="$(printf '%s' "$body" | jq -er '.commit // empty' 2>/dev/null)" || inst_sha=""
           fi
