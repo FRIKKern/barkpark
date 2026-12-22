@@ -275,6 +275,68 @@ check("an image with an address, in a field declared to write references, is not
   assert.equal(JSON.parse(el.value).url, undefined, "the old picture's address is gone");
 });
 
+// ── No picture: a row just emptied, or words written before it is chosen ────
+// Written as a reference with no ref, the whole object became the empty value.
+
+const WORDS = [
+  ["a row just emptied", { _key: "i1", _type: "image" }],
+  ["a caption and a credit alone", { caption: "A caption", credit: "A credit" }],
+  ["the same, with a type", { _type: "image", caption: "A caption", rights: { by: ["A"] } }],
+  ["a reference with no document", { _type: "image", asset: { _type: "reference" }, caption: "A caption" }],
+  ["a reference to nothing", { _type: "image", asset: { _ref: "", _type: "reference" }, hotspot: MORE.hotspot, caption: "A caption" }],
+  ["an address that is empty", { url: "", assetId: "", caption: "A caption", width: 10 }],
+];
+
+for (const [ways, attrs] of [["the picker's own shape", {}], ["value-shape asset-ref", { "value-shape": "asset-ref" }]]) {
+  for (const [what, stored] of WORDS) {
+    check(`${ways}, ${what}: a text typed is added, and nothing goes`, () => {
+      const el = holding(stored, attrs);
+      el.setPart("alt", "An alt");
+      assert.deepEqual(JSON.parse(el.value), Object.assign({}, stored, { alt: "An alt" }));
+      el.setPart("caption", "Another caption");
+      assert.deepEqual(JSON.parse(el.value), Object.assign({}, stored, { alt: "An alt", caption: "Another caption" }));
+      el.setPart("alt", "");
+      assert.deepEqual(JSON.parse(el.value), Object.assign({}, stored, { caption: "Another caption" }));
+    });
+
+    check(`${ways}, ${what}: the image chosen next keeps the words`, () => {
+      const el = holding(stored, attrs);
+      el.setPart("alt", "An alt");
+      el._select(NEW);
+      const now = JSON.parse(el.value);
+      const words = (o) => without(o, "asset", "url", "assetId", "width", "height", "hotspot", "_type");
+      assert.deepEqual(words(now), Object.assign(words(stored), { alt: "An alt" }));
+      assert.equal(now.asset ? now.asset._ref : `asset-${now.assetId}`, "asset-8aa97e08");
+    });
+  }
+
+  check(`${ways}, removed and then written on: the text is there, in the same row`, () => {
+    for (const stored of [BY_URL, BY_REF]) {
+      const el = holding(stored, attrs);
+      el._clearValue();
+      el.setPart("alt", "An alt");
+      assert.deepEqual(JSON.parse(el.value), { _key: "i1", _type: "image", alt: "An alt" });
+      el._clearValue();
+      assert.deepEqual(JSON.parse(el.value), { _key: "i1", _type: "image" }, "Remove takes the text");
+    }
+  });
+
+  check(`${ways}, an empty field: words are on the image chosen next, and taken away it is empty`, () => {
+    const el = holding("", attrs);
+    el.value = "";
+    el.setPart("alt", "An alt");
+    // Words alone would pass for a required image: only the older shape stores them.
+    assert.equal(el.value, attrs["value-shape"] ? "" : JSON.stringify({ url: "", assetId: "", alt: "An alt" }));
+    el.setPart("alt", "");
+    assert.equal(el.value, "");
+    el.setPart("alt", "An alt");
+    el._select(NEW);
+    assert.equal(JSON.parse(el.value).alt, "An alt");
+    el._clearValue();
+    assert.equal(el.value, "");
+  });
+}
+
 if (failures) {
   console.log(`\n${failures} failure(s)`);
   process.exit(1);

@@ -433,6 +433,21 @@ function bpSerializeAssetRefValue(meta) {
   return JSON.stringify(bpApplyImageParts(o, same ? m : { parts: m.parts }, same ? src : null));
 }
 
+// An image with no picture: a row just emptied, or a caption written before
+// the picture is chosen. A text typed there goes on what is stored, and only
+// Remove takes it away. A field that holds nothing stays empty in the
+// reference shape: words alone would pass for a required image. They are on
+// the image chosen next. The {url, assetId} shape stores them, as it did.
+function bpSerializeNoPicture(meta, refShape) {
+  if (!meta.source && refShape) return "";
+  const o = Object.assign({}, meta.source || { url: "", assetId: "" });
+  bpPut(o, "alt", bpText(meta.alt), bpText);
+  bpApplyImageParts(o, { parts: meta.parts }, null);
+  // The text is taken away again: the field is as empty as it was.
+  const empty = Object.keys(o).every((k) => k === "_type" || ((k === "url" || k === "assetId") && !o[k]));
+  return empty ? "" : JSON.stringify(o);
+}
+
 class BpMediaPicker extends HTMLElement {
   constructor() {
     super();
@@ -725,7 +740,9 @@ class BpMediaPicker extends HTMLElement {
   _commitValue() {
     if (this._isReferenceMode()) {
       this._value = this._meta.assetId || "";
-    } else if (this._isAssetRefShape() && (this._meta.assetRef || !(this._meta.url || this._meta.assetId))) {
+    } else if (!this._meta.assetRef && !this._meta.url && !this._meta.assetId) {
+      this._value = bpSerializeNoPicture(this._meta, this._isAssetRefShape());
+    } else if (this._isAssetRefShape() && this._meta.assetRef) {
       // An image stored as {url, assetId} in a field declared to write
       // references has no ref: it keeps its shape until another is chosen.
       // Written as a reference it became the empty value, and was gone.
