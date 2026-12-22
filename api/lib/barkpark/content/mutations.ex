@@ -87,7 +87,7 @@ defmodule Barkpark.Content.Mutations do
 
   alias Barkpark.Content.Papers.TitleIntent
   alias Barkpark.Content.Writer.CreateDestination
-  alias Barkpark.Content.Mutations.{DeadlockRetry, FieldFence}
+  alias Barkpark.Content.Mutations.{AddedItemTypes, DeadlockRetry, FieldFence}
 
   @direct_publish_refused_types ["paper" | Writer.system_types()]
 
@@ -960,7 +960,9 @@ defmodule Barkpark.Content.Mutations do
     # case structurally (see their heads), so the importer shape
     # (migration 20260528100000 seeds already-`done` rows) keeps working while
     # a write ONTO a live claimed/open task is fenced exactly like a patch.
-    with incoming = incoming_content(attrs, type, dataset, opts),
+    with base = existing || {:published, id},
+         attrs = AddedItemTypes.drop_from_attrs(attrs, base, type, dataset, opts),
+         incoming = incoming_content(attrs, type, dataset, opts),
          :ok <-
            run_mutate_door_fences(:before_rev, type, existing, incoming, attrs, dataset, opts),
          :ok <- ensure_rev(existing, expected, id && DraftId.draft_id(id)),
@@ -1195,15 +1197,14 @@ defmodule Barkpark.Content.Mutations do
     # (epic decision D50). `replace` reads FIRST and propagates
     # `{:error, :not_found}` for an absent id — that 404 is the documented
     # contract (`docs/api-v1.md:105`: "overwrites an *existing* draft,
-    # `not_found` if none"). Binding `existing` to nil to "make the guard's nil
-    # fork reachable here" silently converts `replace` into an UPSERT (measured:
-    # HTTP 200 + row created, and the whole mutate + writer-fence suite stayed
-    # green through the regression). `existing` is therefore always a
-    # `%Document{}` by the time the guards run, and their nil heads are simply
-    # dead code on this path — load-bearing only for `createOrReplace` above.
+    # `not_found` if none"). Binding `existing` to nil silently converts
+    # `replace` into an UPSERT (measured: HTTP 200 + row created, suite green).
+    # `existing` is therefore always a `%Document{}` when the guards run; their
+    # nil heads are load-bearing only for `createOrReplace` above.
     # `test "replace against a non-existent id is 404"` pins the contract.
     with {:ok, existing} <- Content.get_document(id && DraftId.draft_id(id), type, dataset, opts),
          :ok <- ensure_rev(existing, if_rev(attrs)),
+         attrs = AddedItemTypes.drop_from_attrs(attrs, existing, type, dataset, opts),
          incoming = incoming_content(attrs, type, dataset, opts),
          :ok <- TitleIntent.check_confirmation(existing, incoming, if_rev(attrs)),
          :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
@@ -1256,13 +1257,10 @@ defmodule Barkpark.Content.Mutations do
 
       merged =
         applied
-        # Bound-block write-through (task-d8785cff163c8013). On a blocks-bearing
-        # document `Writer.maybe_project_document_content/2` re-derives every
-        # `content[fieldName]` from `content["blocks"]`, so a merge alone was
-        # overwritten back to the stale block value on the way to the row. Update
-        # the block projection reads FROM; projection stays its sole writer. A
-        # document with no block list is byte-identical. See BoundFieldSync.
-        |> sync_bound_fields(prior, title, type, dataset, opts)
+        # Bound-block write-through (task-d8785cff163c8013). Where a block list
+        # projects, the writer re-derives `content[fieldName]` from it, so a merge
+        # alone was overwritten by the stale block value. See BoundFieldSync.
+        |> sync_bound_fields(existing, title, type, dataset, opts)
 
       attrs = %{
         "doc_id" => id,
@@ -1309,9 +1307,7 @@ defmodule Barkpark.Content.Mutations do
 
       merged =
         applied
-        # Bound-block write-through — see the ops clause above and
-        # `Barkpark.Content.BoundFieldSync`.
-        |> sync_bound_fields(prior, fields["title"], type, dataset, opts)
+        |> sync_bound_fields(existing, fields["title"], type, dataset, opts)
 
       attrs = %{
         "doc_id" => id,
@@ -1382,7 +1378,8 @@ defmodule Barkpark.Content.Mutations do
   defp apply_one(_, _, _), do: {:error, :malformed}
 
   defp direct_publish(type, attrs, id, existing, dataset, opts) do
-    with incoming = incoming_content(attrs, type, dataset, opts),
+    with attrs = AddedItemTypes.drop_from_attrs(attrs, existing, type, dataset, opts),
+         incoming = incoming_content(attrs, type, dataset, opts),
          :ok <-
            run_mutate_door_fences(:before_rev, type, existing, incoming, attrs, dataset, opts),
          :ok <- ensure_rev(existing, if_rev(attrs), id && DraftId.published_id(id)),
@@ -2416,10 +2413,13 @@ defmodule Barkpark.Content.Mutations do
   end
 
   # Bound-block write-through (`BoundFieldSync`) where the block list projects: never
-  # into a `blocks` array the schema owns, which `Writer` stores as sent.
-  defp sync_bound_fields(merged, prior, title, type, dataset, opts) do
+  # into a `blocks` array the schema owns, which `Writer` stores as sent. Before it, the
+  # item types the client's read added are dropped (`AddedItemTypes`).
+  defp sync_bound_fields(applied, existing, title, type, dataset, opts) do
+    merged = AddedItemTypes.drop(applied, existing, type, dataset, opts)
+
     if is_list(Map.get(merged, "blocks")) and Writer.projects_blocks?(type, dataset, opts),
-      do: BoundFieldSync.sync(merged, prior, title),
+      do: BoundFieldSync.sync(merged, existing.content || %{}, title),
       else: merged
   end
 
