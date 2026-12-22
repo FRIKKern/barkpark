@@ -220,13 +220,6 @@ function bpWithoutPicture(src) {
   return Object.keys(rest).length > 0 ? rest : null;
 }
 
-// What is left when the image is removed: nothing, but a row of a list is
-// still the same row (its `_key`, and the `_type` that goes with it).
-function bpRowOf(src) {
-  if (!src || typeof src._key !== "string") return null;
-  return Object.assign({ _key: src._key }, "_type" in src ? { _type: src._type } : {});
-}
-
 // Sets `o[key]` when it does not already read as `value`, so a value nobody
 // changed stays as it is stored ("1600" for a width, an alt text per
 // language). An empty value takes the key off.
@@ -433,8 +426,8 @@ function bpSerializeAssetRefValue(meta) {
   return JSON.stringify(bpApplyImageParts(o, same ? m : { parts: m.parts }, same ? src : null));
 }
 
-// An image with no picture: a row just emptied, or a caption written before
-// the picture is chosen. A text typed there goes on what is stored, and only
+// An image with no picture, such as a caption written before the picture is
+// chosen. A text typed there goes on what is stored, and only
 // Remove takes it away. A field that holds nothing stays empty in the
 // reference shape: words alone would pass for a required image. They are on
 // the image chosen next. The {url, assetId} shape stores them, as it did.
@@ -762,8 +755,8 @@ class BpMediaPicker extends HTMLElement {
       });
     }
     // What was written is the stored object from now on (its hotspot and
-    // crop belong to this asset).
-    if (!this._isReferenceMode()) this._meta.source = bpStoredImage(this._value) || this._meta.source;
+    // crop belong to this asset). An empty value holds none.
+    this._meta.source = this._isReferenceMode() ? null : bpStoredImage(this._value);
   }
 
   _emit() {
@@ -987,11 +980,9 @@ class BpMediaPicker extends HTMLElement {
   }
 
   _clearValue() {
-    // The stored object goes with the image, all but the row it is in; the
-    // shape stays (_assetRefShape).
-    const row = bpRowOf(this._meta.source);
-    this._value = row ? JSON.stringify(row) : "";
-    this._meta = { url: "", assetId: "", alt: "", focalX: null, focalY: null, width: null, height: null, lqip: null, mime: "", assetRef: "", source: row, hotspot: null, crop: null, parts: {} };
+    this._value = "";
+    // The stored object goes with the image; the shape stays (_assetRefShape).
+    this._meta = { url: "", assetId: "", alt: "", focalX: null, focalY: null, width: null, height: null, lqip: null, mime: "", assetRef: "", source: null, hotspot: null, crop: null, parts: {} };
     this._renderPreview();
     this._emit();
   }

@@ -237,19 +237,18 @@ for (const [shape, stored] of [["{url, assetId}", BY_URL], ["{asset: {_ref}}", B
     assert.deepEqual(JSON.parse(el.value), Object.assign(without(MORE, "hotspot", "crop"), picture));
   });
 
-  check(`${shape}: Remove takes all of it; the next image is in the same row`, () => {
-    const el = holding(stored);
-    el._clearValue();
-    assert.deepEqual(JSON.parse(el.value), { _key: "i1", _type: "image" }, "the row is left, empty");
-    // The list is drawn again with that value: a new element.
-    const again = holding(JSON.parse(el.value), stored.url ? {} : { "value-shape": "asset-ref" });
-    again._select(NEW);
-    el._select(NEW);
-    assert.deepEqual(JSON.parse(again.value), JSON.parse(el.value));
-    const picture = stored.url
-      ? { url: NEW.url, assetId: "8aa97e08", width: 300, height: 200 }
-      : { asset: { _ref: "asset-8aa97e08", _type: "reference" } };
-    assert.deepEqual(JSON.parse(el.value), Object.assign({ _key: "i1", _type: "image", alt: "Its name" }, picture));
+  check(`${shape}: Remove takes all of it, and nothing of it comes back`, () => {
+    for (const without of [[], ["_key"]]) {
+      const el = holding(Object.fromEntries(Object.entries(stored).filter(([k]) => !without.includes(k))));
+      el._clearValue();
+      assert.equal(el.value, "");
+      assert.equal(el.meta.source, null);
+      el._select(NEW);
+      const picture = stored.url
+        ? { url: NEW.url, assetId: "8aa97e08", width: 300, height: 200 }
+        : { _type: "image", asset: { _ref: "asset-8aa97e08", _type: "reference" } };
+      assert.deepEqual(JSON.parse(el.value), Object.assign({ alt: "Its name" }, picture));
+    }
   });
 }
 
@@ -275,11 +274,11 @@ check("an image with an address, in a field declared to write references, is not
   assert.equal(JSON.parse(el.value).url, undefined, "the old picture's address is gone");
 });
 
-// ── No picture: a row just emptied, or words written before it is chosen ────
+// ── No picture: words written before it is chosen ───────────────────────────
 // Written as a reference with no ref, the whole object became the empty value.
 
 const WORDS = [
-  ["a row just emptied", { _key: "i1", _type: "image" }],
+  ["a row with no image yet", { _key: "i1", _type: "image" }],
   ["a caption and a credit alone", { caption: "A caption", credit: "A credit" }],
   ["the same, with a type", { _type: "image", caption: "A caption", rights: { by: ["A"] } }],
   ["a reference with no document", { _type: "image", asset: { _type: "reference" }, caption: "A caption" }],
@@ -310,15 +309,30 @@ for (const [ways, attrs] of [["the picker's own shape", {}], ["value-shape asset
     });
   }
 
-  check(`${ways}, removed and then written on: the text is there, in the same row`, () => {
+  check(`${ways}, removed and then written on: only what is written`, () => {
     for (const stored of [BY_URL, BY_REF]) {
       const el = holding(stored, attrs);
       el._clearValue();
-      el.setPart("alt", "An alt");
-      assert.deepEqual(JSON.parse(el.value), { _key: "i1", _type: "image", alt: "An alt" });
-      el._clearValue();
-      assert.deepEqual(JSON.parse(el.value), { _key: "i1", _type: "image" }, "Remove takes the text");
+      el.setPart("alt", "A new alt");
+      const refs = stored.asset || attrs["value-shape"];
+      assert.equal(el.value, refs ? "" : JSON.stringify({ url: "", assetId: "", alt: "A new alt" }));
+      el.setPart("alt", "");
+      assert.equal(el.value, "");
+      el.setPart("credit", "A new credit");
+      el._select(NEW);
+      const now = JSON.parse(el.value);
+      assert.deepEqual([now.caption, now.rights, now._key, now.credit], [undefined, undefined, undefined, "A new credit"]);
     }
+  });
+
+  check(`${ways}, words taken away one by one: none come back with the next`, () => {
+    const el = holding({ url: "", assetId: "", caption: "Old" }, attrs);
+    el.setPart("caption", "");
+    assert.equal(el.value, "");
+    assert.equal(el.meta.source, null);
+    el.setPart("alt", "New");
+    el._select(NEW);
+    assert.deepEqual([JSON.parse(el.value).caption, JSON.parse(el.value).alt], [undefined, "New"]);
   });
 
   check(`${ways}, an empty field: words are on the image chosen next, and taken away it is empty`, () => {

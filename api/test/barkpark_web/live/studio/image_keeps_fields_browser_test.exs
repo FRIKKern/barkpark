@@ -8,8 +8,7 @@ defmodule BarkparkWeb.Studio.ImageKeepsFieldsBrowserTest do
 
   When another image is chosen, what describes the old picture goes (`@picture`)
   and everything else stays: the caption, the credit, the alt text, the type,
-  a key no one declared. Remove takes the image and all that is on it; a row
-  keeps its `_key`, so it is still that row.
+  a key no one declared. Remove takes the image and all that is on it.
 
   A failure lists every edit that lost or changed something, and what.
   """
@@ -127,14 +126,7 @@ defmodule BarkparkWeb.Studio.ImageKeepsFieldsBrowserTest do
     rows = Enum.take(nested, -1)
     nested = Enum.drop(nested, -1)
 
-    first = {"doc[pics][0]", ["pics", 0]}
-
-    list_again =
-      if view == :classic,
-        do: [remove(elem(first, 0), elem(first, 1)), choose(c, elem(first, 0), elem(first, 1))],
-        else: []
-
-    List.flatten([own, nested, list, list_again, probe(), rows]) |> Enum.reject(&is_nil/1)
+    List.flatten([own, nested, list, probe(), rows]) |> Enum.reject(&is_nil/1)
   end
 
   defp block_edits(c) do
@@ -263,13 +255,11 @@ defmodule BarkparkWeb.Studio.ImageKeepsFieldsBrowserTest do
   defp asset(%{sha1: sha1, width: w, height: h}),
     do: %{"_type" => "reference", "_ref" => "image-#{sha1}-#{w}x#{h}-png"}
 
-  # A field has no image then; a row of a list is still there.
   defp remove(name, path) do
-    edit("#{name}: removed", %{do: "remove", name: name}, fn was, _now -> emptied(was, path) end)
+    edit("#{name}: removed", %{do: "remove", name: name}, fn was, _now ->
+      Map.delete(was, hd(path))
+    end)
   end
-
-  defp emptied(was, [field]), do: Map.delete(was, field)
-  defp emptied(was, path), do: update_in(was, access(path), &Map.take(&1, ["_key", "_type"]))
 
   defp put(was, path, _now, value), do: put_in(was, access(path), value)
 
