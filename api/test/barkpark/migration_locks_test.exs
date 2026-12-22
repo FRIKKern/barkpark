@@ -239,6 +239,14 @@ defmodule Barkpark.MigrationLocksTest do
 
     defp runs(code, mark) do
       counter = :counters.new(1, [])
+      before = Application.fetch_env(:barkpark, @mark)
+
+      on_exit(fn ->
+        case before do
+          {:ok, value} -> Application.put_env(:barkpark, @mark, value)
+          :error -> Application.delete_env(:barkpark, @mark)
+        end
+      end)
 
       assert_raise Postgrex.Error, fn ->
         ExUnit.CaptureLog.capture_log(fn ->
