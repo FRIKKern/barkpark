@@ -16,9 +16,10 @@ split, merge, character deletion and selection deletion. This check needs no
 ffmpeg and writes no capture artifacts. The advisory Linux job in
 `paper-editor.yml` runs it on the editor workflow's existing paths.
 
-`node --test hosts/redo.mjs` presses undo and redo with real keys in Chromium,
-WebKit and Firefox. It needs Playwright and its three browsers, with
-`PLAYWRIGHT_DIR` naming the Playwright package; the same job runs it.
+`node --test hosts/redo.mjs hosts/selection.mjs` presses undo and redo, and
+selects all and writes over it, with real keys in Chromium, WebKit and Firefox.
+They need Playwright and its three browsers, with `PLAYWRIGHT_DIR` naming the
+Playwright package; the same job runs them.
 
 Artifacts default to `hosts/artifacts/{hosts,journeys}`. Use an explicit output
 root when producing the portable-doc evidence set:
