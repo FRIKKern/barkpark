@@ -3,8 +3,7 @@ defmodule BarkparkWeb.Studio.RichTextDrawnBackBrowserTest do
   task-1d3ebe3d1a3d910a, in Chrome: an edit in a rich text changes that and
   nothing else in what is stored, when an object, a link and a file name beside
   it hold a `<` and a `>`, when two paragraphs use one key, when Enter splits a
-  link, in a paragraph with a style of the site's own, and when the page saves in
-  the pause between a space and the next word.
+  link, and in a paragraph with a style of the site's own.
 
   The other tests of this post HTML spelled as Chrome does; here Chrome spells
   it. With `:canonical_shape_writes` off, as Barkpark is delivered, and on. The
@@ -17,7 +16,6 @@ defmodule BarkparkWeb.Studio.RichTextDrawnBackBrowserTest do
   alias Barkpark.{Auth, Content, Tenancy}
 
   @dataset "production"
-  @nbsp "\u00A0"
 
   unless System.get_env("BP_STUDIO_BROWSER_TEST") == "1" do
     @moduletag skip: "Set BP_STUDIO_BROWSER_TEST=1 and install Playwright to run the browser test"
@@ -100,7 +98,6 @@ defmodule BarkparkWeb.Studio.RichTextDrawnBackBrowserTest do
   defp rounds do
     first = block("k0", [span("a", "The opening words")])
     lead = &block(&1, [span(&2, &3)], %{"style" => "lead"})
-    one = &[first, block("k1", [span("a", &1)])]
     r = %{"remark" => "kept"}
     whole = [span("a", "First "), span("b", "annotated", ["m1"]), span("c", " second")]
 
@@ -122,32 +119,19 @@ defmodule BarkparkWeb.Studio.RichTextDrawnBackBrowserTest do
           [
             first
             | split([
-                {"k1", [span("a", "First "), span("b", "anno", ["m1"])], r},
+                {"b1", [span("b1s0", "First "), span("b1s1", "anno", ["m1"])], %{}},
                 {"b2", [span("b2s0", "tated", ["m1"]), span("b2s1", " second")], %{}}
               ])
           ]}
        ]},
-      {"a word and Enter in a paragraph with a style of the site's own",
+      {"a word in a paragraph with a style of the site's own, and a new one after it",
        [first, lead.("k1", "a", "The lead words")],
        [
          %{type: "XX", after: "lead"},
          {:stored, [first, lead.("k1", "a", "The leadXX words")]},
-         %{type: "\n", after: "The le"},
-         {:stored, [first, lead.("k1", "a", "The le"), lead.("b2", "b2s0", "adXX words")]}
-       ]},
-      {"a space, a pause, a word", one.("Hello"),
-       [
-         %{type: " ", after: "Hello"},
-         {:stored, one.("Hello" <> @nbsp)},
-         %{type: "world", after: "Hello" <> @nbsp},
-         {:stored, one.("Hello world")}
-       ]},
-      {"a no-break space between two words", one.("costs 10#{@nbsp}kg"),
-       [
-         %{type: " now", after: "kg"},
-         {:stored, one.("costs 10#{@nbsp}kg now")},
-         %{type: "X", after: "10" <> @nbsp},
-         {:stored, one.("costs 10#{@nbsp}Xkg now")}
+         %{type: "\nNew", after: "leadXX words"},
+         {:stored,
+          [first, lead.("k1", "a", "The leadXX words"), block("b2", [span("b2s0", "New")])]}
        ]}
     ]
   end

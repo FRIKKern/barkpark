@@ -28,14 +28,13 @@ defmodule Barkpark.Content.PortableText.Html do
 
   @doc """
   `html` with every `<` and `>` in the attribute values of Studio's own tags
-  escaped, as `to_html/1` writes them. `known` gives the values the stored text
-  has in such attributes (`Named.shown/1`); it is asked only when there is one to
-  escape.
+  escaped, as `to_html/1` writes them.
 
-  A value is whole when another attribute follows its quote. The last one of a
-  tag could be a quote that never ended, closed by one in the words after it: it
-  counts when it is a stored one, or a new link's address or file name with no
-  `<` in it.
+  A value with one of them could also be a quote that never ended, closed by one
+  in the words after it. So a tag is read this way only when each such value is
+  one Studio drew: a stored one (`known`, `Named.shown/1`, asked only when there
+  is a value to escape), or the JSON of an object. Any other tag stays as posted
+  and ends at its first `>`.
   """
   @spec canonical(String.t(), (-> MapSet.t(String.t()))) :: String.t()
   def canonical(html, known) do
@@ -47,35 +46,29 @@ defmodule Barkpark.Content.PortableText.Html do
     end
   end
 
+  # Between the quotes: a name with its `=`, a value, a name, a value, `>`.
   defp escape_values(tag, known) do
     parts = :binary.split(tag, "\"", [:global])
-    [_end, last, name | _] = Enum.reverse(parts)
-
-    if raw?(last) and not whole?(name, decode(last), known) do
-      tag
-    else
-      parts
-      |> Enum.with_index()
-      |> Enum.map_join("\"", fn {part, i} ->
-        if rem(i, 2) == 1, do: escape_raw(part), else: part
-      end)
-    end
+    if drawn?(parts, known), do: Enum.join(escaped_values(parts), "\""), else: tag
   end
+
+  defp drawn?([name, value | parts], known),
+    do: (not raw?(value) or drawn?(name, value, known)) and drawn?(parts, known)
+
+  defp drawn?([_end], _known), do: true
+
+  defp drawn?("<span data-pt-object=", json, _known),
+    do: match?({:ok, %{}}, json |> decode() |> Jason.decode())
+
+  defp drawn?(_name, value, known), do: MapSet.member?(known, decode(value))
+
+  defp escaped_values([name, value | parts]),
+    do: [name, if(raw?(value), do: escape_raw(value), else: value) | escaped_values(parts)]
+
+  defp escaped_values(last), do: last
 
   defp raw?(value), do: :binary.match(value, ["<", ">"]) != :nomatch
-
-  defp escape_raw(value) do
-    if raw?(value),
-      do: value |> String.replace("<", "&lt;") |> String.replace(">", "&gt;"),
-      else: value
-  end
-
-  defp whole?(name, value, known) do
-    MapSet.member?(known, value) or
-      (not String.contains?(value, "<") and
-         (String.starts_with?(name, " data-file-name") or
-            (name == "<a href=" and not String.match?(value, ~r/\s/))))
-  end
+  defp escape_raw(value), do: value |> String.replace("<", "&lt;") |> String.replace(">", "&gt;")
 
   @doc """
   The tokens of `html` in order, `{parts, at, length}`. The parts are `[nil,

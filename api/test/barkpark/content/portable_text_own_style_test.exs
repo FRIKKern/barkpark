@@ -1,8 +1,9 @@
 defmodule Barkpark.Content.PortableTextOwnStyleTest do
   @moduledoc """
   A paragraph style of the site's own (`lead`), which the rich text editor draws
-  as a plain paragraph, stays on the paragraph when a word in it is edited. It
-  changes only when the editor picks another kind (O2-CORE-OWN-STYLE-KEPT-01).
+  as a plain paragraph, stays on the paragraph that has it when a word in it is
+  edited (O2-CORE-OWN-STYLE-KEPT-01). The paragraph is known by its `_key`. No
+  other paragraph gets the style.
 
   Synthetic fixtures only.
   """
@@ -37,9 +38,6 @@ defmodule Barkpark.Content.PortableTextOwnStyleTest do
     html |> String.replace(from, to) |> PortableText.from_html(stored)
   end
 
-  defp seen(blocks),
-    do: Enum.map(blocks, &{&1["style"], Enum.map_join(&1["children"], fn c -> c["text"] end)})
-
   test "a word typed keeps the style, the key and the fields" do
     assert edit(stored(), "lead words", "leading words") ==
              List.replace_at(
@@ -59,17 +57,6 @@ defmodule Barkpark.Content.PortableTextOwnStyleTest do
              edit(stored(), "The lead words of a page", "Something else")
 
     assert [_, _] = edit(stored(), "<p>The lead words of a page</p>", "")
-  end
-
-  test "a list item keeps any style, also one the editor has a tag for" do
-    item = %{"listItem" => "bullet", "level" => 1}
-
-    for style <- ~w(lead h2 normal) do
-      stored = [block("k1", style, "One point", item), block("k2", "normal", "Two points", item)]
-
-      assert [%{"style" => ^style}, %{"style" => "normal"}] =
-               edit(stored, "One point", "One pointXX")
-    end
   end
 
   describe "the editor picks" do
@@ -94,26 +81,6 @@ defmodule Barkpark.Content.PortableTextOwnStyleTest do
       end
     end
 
-    test "a list, and out of it again" do
-      list =
-        edit(
-          stored(),
-          "<p>The lead words of a page</p>",
-          "<ul><li>The lead words of a page</li></ul>"
-        )
-
-      assert [_, %{"style" => "lead", "listItem" => "bullet"}, _] = list
-
-      assert [_, %{"style" => "lead"} = out, _] =
-               edit(
-                 list,
-                 "<ul><li>The lead words of a page</li></ul>",
-                 "<p>The lead words of a page</p>"
-               )
-
-      refute Map.has_key?(out, "listItem")
-    end
-
     test "paragraph for a heading: a plain paragraph" do
       stored = List.replace_at(stored(), 1, block("k2", "h2", "A heading"))
       stored = stored ++ [block("k4", "lead", "A lead")]
@@ -123,86 +90,75 @@ defmodule Barkpark.Content.PortableTextOwnStyleTest do
     end
   end
 
-  describe "Enter" do
-    test "inside the paragraph: both halves have the style, one the key" do
+  describe "another paragraph does not get the style" do
+    test "the other half after Enter: one half has the key and the style" do
       for {left, right} <- [
             {"The lead words", "of a page"},
             {"The", "lead words of a page"},
-            {"The lead wo", "rds of a page"},
             {"The lead wordsXX", "YY of a page"}
           ] do
         got = edit(stored(), "The lead words of a page", "#{left}</p><p>#{right}")
-
-        assert seen(got) == [
-                 {"normal", "Before it"},
-                 {"lead", left},
-                 {"lead", right},
-                 {"normal", "After it"}
-               ]
-
-        assert Enum.count(got, &(&1["_key"] == "k2")) == 1
-        assert PortableText.from_html(PortableText.to_html(got), got) == got
+        styled = Enum.filter(got, &(&1["style"] == "lead"))
+        assert length(got) == 4
+        assert Enum.map(styled, & &1["_key"]) == ["k2"], inspect({left, right})
       end
     end
 
-    test "twice inside it" do
-      got = edit(stored(), "The lead words of a page", "The lead</p><p>words</p><p>of a page")
-      assert Enum.map(got, & &1["style"]) == ~w(normal lead lead lead normal)
+    test "a new one beside it, also with words it has" do
+      whole = "The quick red fox jumps over the lazy dog"
+      edited = String.replace(whole, "red", "brown")
+      stored = [block("k1", "lead", whole)]
+
+      for new <- ["a", "the", "The cat", "The quick", "dog", "Something else"],
+          html <- ["<p>#{edited}</p><p>#{new}</p>", "<p>#{new}</p><p>#{edited}</p>"] do
+        styles = for b <- PortableText.from_html(html, stored), do: {b["_key"], b["style"]}
+        assert Enum.sort(styles) |> List.last() == {"k1", "lead"}, html
+        assert Enum.count(styles, &(elem(&1, 1) == "lead")) == 1, html
+      end
+
+      many = "<p>First</p><p>Second</p><p>The</p><p>dog</p><p>a</p>"
+
+      assert ["lead" | plain] =
+               "<p>#{edited}</p>#{many}"
+               |> PortableText.from_html(stored)
+               |> Enum.map(& &1["style"])
+
+      assert Enum.uniq(plain) == ["normal"]
     end
 
-    test "at its end or before it: the new paragraph is plain" do
-      whole = "The lead words of a page"
-
-      for {html, styles} <- [
-            {"#{whole}</p><p>New words", ~w(normal lead normal normal)},
-            {"#{whole}!</p><p>New words", ~w(normal lead normal normal)},
-            {"#{whole} XX</p><p>a page", ~w(normal lead normal normal)},
-            {"New words</p><p>#{whole}", ~w(normal normal lead normal)},
-            {"New words</p><p>#{whole}!", ~w(normal normal lead normal)}
+    test "one whose neighbour was deleted keeps its own" do
+      for {first, second, html, want} <- [
+            {{"lead", "The words"}, {"normal", "The words again, longer"},
+             "<p>The wordsXX again, longer</p>", "normal"},
+            {{"h2", "Intro"}, {"lead", "Intro to our new product"},
+             "<p>Intro to our great new product</p>", "lead"},
+            {{"normal", "Intro"}, {"lead", "Intro to our new product"},
+             "<p>Intro to our great new product</p>", "lead"}
           ] do
-        assert stored() |> edit(whole, html) |> Enum.map(& &1["style"]) == styles, html
-      end
-    end
-  end
+        stored =
+          for {{style, text}, i} <- Enum.with_index([first, second], 1),
+              do: block("k#{i}", style, text)
 
-  describe "two paragraphs made one" do
-    test "have the first one's style, whichever is longest" do
-      long = "after it with many more words than the first one has"
-
-      for {first, second, want} <- [
-            {{"lead", "Lead words"}, {"normal", long}, "lead"},
-            {{"lead", "Lead words, quite a few of them here"}, {"normal", "after"}, "lead"},
-            {{"normal", "Plain words"}, {"lead", long}, "normal"},
-            {{"normal", "Plain words, quite a few of them here"}, {"lead", "after"}, "normal"},
-            {{"lead", "Lead words"}, {"intro", long}, "lead"},
-            {{"h2", "A heading"}, {"lead", long}, "h2"}
-          ] do
-        [{s1, t1}, {s2, t2}] = [first, second]
-        stored = [block("k0", "normal", "Zero"), block("k1", s1, t1), block("k2", s2, t2)]
-        tag = if s1 == "h2", do: "h2", else: "p"
-        html = "<p>Zero</p><#{tag}>#{t1}#{t2}</#{tag}>"
-        assert [_, one] = PortableText.from_html(html, stored)
-        assert one["style"] == want, inspect({first, second})
+        assert [%{"_key" => "k2", "style" => ^want}] = PortableText.from_html(html, stored)
       end
     end
 
-    test "deleting the one before is not joining, wherever the other is edited" do
-      stored = [block("k1", "lead", "Gone words"), block("k2", "normal", "Some other words stay")]
+    test "a paragraph made a list item, or a list item made a paragraph" do
+      item = %{"listItem" => "bullet", "level" => 1}
 
-      for words <- ["Some other wordsXX stay", "SomeXX other words stay"] do
-        assert [%{"_key" => "k2", "style" => "normal"}] =
-                 PortableText.from_html("<p>#{words}</p>", stored)
+      for {more, html} <- [{%{}, "<ul><li>The lead</li></ul>"}, {item, "<p>The lead</p>"}] do
+        stored = [block("k1", "lead", "The lead", more)]
+        assert [%{"_key" => "k1", "style" => "normal"}] = PortableText.from_html(html, stored)
       end
     end
 
-    test "a paragraph that begins as the one before it is not made one with it" do
-      stored = [
-        block("k1", "lead", "The words"),
-        block("k2", "normal", "The words again, longer")
-      ]
+    test "a list item, whatever its style: read as a list item" do
+      item = %{"listItem" => "bullet", "level" => 1}
+      stored = [block("k1", "h2", "The quick red fox", item)]
+      html = "<ul><li>The quick brown fox</li><li>The</li></ul>"
 
-      assert ["lead", "normal"] =
-               stored |> edit("words again", "wordsXX again") |> Enum.map(& &1["style"])
+      assert ["normal", "normal"] =
+               html |> PortableText.from_html(stored) |> Enum.map(& &1["style"])
     end
   end
 end

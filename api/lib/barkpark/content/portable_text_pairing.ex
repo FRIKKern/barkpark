@@ -33,9 +33,6 @@ defmodule Barkpark.Content.PortableTextPairing do
     * Then the rebuilt and stored text blocks no gap paired, across the
       value, by their words: a move puts an edited block and its stored
       block in different gaps (#28714 review S4).
-    * Last, a stored block that was split (`Halves.pairs/2`): Enter inside a word
-      leaves two blocks that may each share too few whole words with it. The
-      first of them takes its place, the second is new.
     * The pairing by words has one budget per save, not per gap (#28714
       review): `@max_cells` (rebuilt × stored, summed over the gaps and the
       pass across the value) and `@max_work` (cells × distinct words). A
@@ -45,7 +42,6 @@ defmodule Barkpark.Content.PortableTextPairing do
       (#28714 r2 review: it was spent from the last gap up).
   """
 
-  alias Barkpark.Content.PortableText.Halves
   alias Barkpark.Content.PortableTextAlign
 
   # Rebuilt × stored text blocks, summed over one save's gaps, at most.
@@ -98,17 +94,7 @@ defmodule Barkpark.Content.PortableTextPairing do
     left = left(stored, 0..(tuple_size(stored) - 1)//1, paired)
     {r, l} = {counted_all(rebuilt, :r, words), counted_all(left, :l, words)}
     {rest, _budget} = within(r, l, indexes(r), indexes(l), budget, false)
-    acc = Map.merge(acc, ids(rest, r, l))
-
-    rebuilt = Enum.reject(rebuilt, fn {p, _b} -> is_map_key(acc, p) end)
-
-    if match?([_, _ | _], rebuilt) and left != [] do
-      paired = acc |> Map.values() |> MapSet.new()
-      left = Enum.reject(left, fn {j, _b} -> MapSet.member?(paired, j) end)
-      Map.merge(acc, Halves.pairs(rebuilt, left))
-    else
-      acc
-    end
+    Map.merge(acc, ids(rest, r, l))
   end
 
   # Each gap as {positions in `kept`, stored indexes}, from the line-up of

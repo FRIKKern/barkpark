@@ -60,6 +60,9 @@ defmodule Barkpark.Content.PortableTextDrawnComesBackTest do
     "&nbsp;"
   ]
 
+  # In words a line break is one `<br>`, and an edited paragraph has it as "\n".
+  @words @values -- ["\r", "\r\n"]
+
   defp span(key, text, marks \\ []),
     do: %{"_type" => "span", "_key" => key, "text" => text, "marks" => marks}
 
@@ -241,7 +244,7 @@ defmodule Barkpark.Content.PortableTextDrawnComesBackTest do
         ] do
       @place place
       test place do
-        for v <- @values do
+        for v <- if(@place == "the words beside", do: @words, else: @values) do
           stored = place(@place, v) ++ [block("last9", [span("z", "the last line")])]
           assert_word_only(stored, inspect(v))
         end
@@ -295,6 +298,15 @@ defmodule Barkpark.Content.PortableTextDrawnComesBackTest do
     for age <- @ages do
       typed = stored |> PortableText.to_html() |> browser(age) |> String.replace("word", "wordXX")
       assert LegacyRichHtml.for_editor(typed, stored, nil) == want, "#{age}"
+    end
+  end
+
+  test "a line break of two characters in the words is not doubled by an edit beside it" do
+    stored = [block("p", [span("a", "a word "), span("b", "one\r\ntwo", ["strong"])])]
+
+    for age <- @ages do
+      assert edit(stored, "word", "word", age) == stored
+      assert [%{"children" => [_, %{"text" => "one\ntwo"}]}] = edit(stored, "word", "wordXX", age)
     end
   end
 
@@ -389,28 +401,6 @@ defmodule Barkpark.Content.PortableTextDrawnComesBackTest do
       end
     end
 
-    test "a paragraph rewritten and another deleted: the new words have their own link" do
-      stored = [
-        block("k1", [span("a", "alpha beta "), span("b", "one", ["m1"])], [note("m1", "N1")]),
-        block("k2", [span("a", "gamma delta "), span("b", "two", ["m1"])], [note("m1", "N2")]),
-        block("k3", [span("a", "epsilon zeta "), span("b", "three", ["m1"])], [note("m1", "N3")])
-      ]
-
-      html = ~s(<p>gamma delta eta <span data-pt-def="m1">two</span></p>)
-      assert [%{"_key" => "k2", "markDefs" => [def]}] = PortableText.from_html(html, stored)
-      assert def == note("m1", "N2")
-
-      # Moved to the top with new words around the marked ones.
-      [first, _second, third] = stored
-
-      html =
-        ~s(<p>All new <span data-pt-def="m1">two</span></p>) <>
-          PortableText.to_html([first, third])
-
-      assert [top, ^first, ^third] = PortableText.from_html(html, stored)
-      assert top["markDefs"] == [note("m1", "N2")]
-    end
-
     test "a link dragged into the other paragraph keeps its address and fields, also next time" do
       stored = [
         block(
@@ -441,6 +431,41 @@ defmodule Barkpark.Content.PortableTextDrawnComesBackTest do
         assert def_under(again, "here") == def_under(saved, "here")
         assert def_under(again, "there") == def_under(saved, "there")
       end
+    end
+
+    test "one link cut in two and given another address in one part keeps its fields in both" do
+      [a, b] = [link("m1", "/a", %{"n" => 1}), link("m2", "/a", %{"n" => 2})]
+
+      stored = [
+        block(
+          "k",
+          [
+            span("a", "one", ["m1"]),
+            span("b", "two", ["strong", "m1"]),
+            span("c", "three", ["m2"])
+          ],
+          [a, b]
+        )
+      ]
+
+      html =
+        String.replace(
+          PortableText.to_html(stored),
+          ~s(<a href="/a" data-pt-def="m1">one),
+          ~s(<a href="/b" data-pt-def="m1">one)
+        )
+
+      saved = PortableText.from_html(html, stored)
+      assert %{"href" => "/b", "n" => 1} = def_under(saved, "one")
+      assert %{"href" => "/a", "n" => 1} = def_under(saved, "two")
+      assert def_under(saved, "three") == b
+    end
+
+    test "an annotation inside the link of the same key is that link" do
+      stored = [block("k", [span("a", "one two", ["m1"])], [link("m1", "/a", %{"n" => 1})])]
+      html = ~s(<p><span data-pt-def="m1">one</span> <a href="/a" data-pt-def="m1">two</a></p>)
+      assert [%{"markDefs" => [def]}] = PortableText.from_html(html, stored)
+      assert def == link("m1", "/a", %{"n" => 1})
     end
 
     test "an object dragged into the other paragraph is the one that was dragged" do
@@ -478,42 +503,44 @@ defmodule Barkpark.Content.PortableTextDrawnComesBackTest do
       assert ["Pic", "Pic"] = saved |> Enum.drop(2) |> Enum.map(& &1["caption"])
     end
 
-    test "each half of a split paragraph has that paragraph's link" do
-      stored = [
-        block("k1", [span("a", "one "), span("b", "first link", ["m1"])], [note("m1", "N1")]),
-        block(
-          "k2",
-          [
-            span("a", "two "),
-            span("b", "annotated words", ["m1"]),
-            span("c", " to the end of it")
-          ],
-          [note("m1", "N2")]
-        ),
-        block("k3", [span("a", "three "), span("b", "third link", ["m1"])], [note("m1", "N3")])
-      ]
+    # Which paragraph a new one came from cannot be known. A link says its address.
+    test "a new paragraph with a stored key has the link with the address it shows" do
+      stored =
+        for n <- 1..3 do
+          block("k#{n}", [span("a", "word#{n} "), span("b", "go", ["m1"])], [
+            link("m1", "https://x.example/#{n}", %{"why" => n})
+          ])
+        end
 
-      # Also when the halves are typed in before the save.
-      for {anno, tated} <- [
-            {"anno", "tated words"},
-            {"annotat", "XXed words"},
-            {"annotatYY", "XXed words"}
-          ] do
-        html =
-          stored
-          |> PortableText.to_html()
-          |> String.replace(
-            "annotated words</span>",
-            ~s(#{anno}</span></p><p><span data-pt-def="m1">#{tated}</span>)
-          )
-
-        saved = PortableText.from_html(html, stored)
-        assert length(saved) == 4
-        assert def_under(saved, anno) == note("m1", "N2")
-        assert def_under(saved, tated) == note("m1", "N2")
-        assert hd(saved) == hd(stored)
-        assert List.last(saved) == List.last(stored)
+      for n <- 1..3 do
+        new = ~s(<p>All new <a href="https://x.example/#{n}" data-pt-def="m1">here</a></p>)
+        saved = PortableText.from_html(new <> PortableText.to_html(stored), stored)
+        assert [top | ^stored] = saved
+        assert [%{"href" => "https://x.example/" <> _, "why" => ^n}] = top["markDefs"]
       end
+    end
+
+    test "a link moved here that two stored ones could be is what the page shows" do
+      stored =
+        for {n, href} <- [{1, "one"}, {2, "two"}, {3, "two"}] do
+          block("k#{n}", [span("a", "some words number #{n} "), span("b", "go#{n}", ["m1"])], [
+            link("m1", "https://#{href}.example/", %{"why" => n})
+          ])
+        end
+
+      html =
+        stored
+        |> PortableText.to_html()
+        |> String.replace(
+          "number 1 ",
+          ~s(number 1 <a href="https://two.example/" data-pt-def="m1">moved</a> )
+        )
+
+      [first, second, third] = PortableText.from_html(html, stored)
+      assert [second, third] == Enum.drop(stored, 1)
+      assert def_under([first], "go1") == link("m1", "https://one.example/", %{"why" => 1})
+      assert %{"href" => "https://two.example/"} = moved = def_under([first], "moved")
+      refute Map.has_key?(moved, "why")
     end
   end
 
@@ -600,78 +627,6 @@ defmodule Barkpark.Content.PortableTextDrawnComesBackTest do
     end
   end
 
-  describe "Enter in the middle of" do
-    for {name, open, close, def} <- [
-          {"an annotation", ~s(<span data-pt-def="m1">), "</span>",
-           %{"_type" => "note", "_key" => "m1", "text" => "n"}},
-          {"a link", ~s(<a href="https://x.example/?a=1&gt;2" data-pt-def="m1">), "</a>",
-           %{
-             "_type" => "link",
-             "_key" => "m1",
-             "href" => "https://x.example/?a=1>2",
-             "why" => "w"
-           }}
-        ] do
-      @open open
-      @close close
-      @def def
-
-      test name do
-        stored = [
-          block("p0", [span("a", "Before it")]),
-          block(
-            "p1",
-            [span("a", "First "), span("b", "annotated", ["m1"]), span("c", " second")],
-            [@def],
-            %{"remark" => "editorial note"}
-          ),
-          block("p2", [span("a", "After it")])
-        ]
-
-        html = PortableText.to_html(stored)
-
-        for {cut, first, second} <- [
-              {"anno|tated", "anno", "tated"},
-              {"a|nnotated", "a", "nnotated"},
-              {"annotate|XXd", "annotate", "XXd"}
-            ] do
-          [left, right] = String.split(cut, "|")
-          posted = "#{left}#{@close}</p><p>#{@open}#{right}"
-          assert html =~ @open <> "annotated"
-
-          assert [before, one, two, later] =
-                   html |> String.replace("annotated", posted) |> PortableText.from_html(stored)
-
-          assert {before, later} == {hd(stored), List.last(stored)}
-          assert %{"_key" => "p1", "remark" => "editorial note", "markDefs" => [@def]} = one
-          assert %{"markDefs" => [@def]} = two
-          assert two["_key"] not in ["p0", "p1", "p2"]
-          assert Enum.map(one["children"], & &1["text"]) == ["First ", first]
-          assert Enum.map(two["children"], & &1["text"]) == [second, " second"]
-          assert [%{"_key" => "a"}, _] = one["children"]
-        end
-      end
-    end
-
-    test "a word, twice before the save" do
-      stored = [block("p1", [span("a", "annotated")], [], %{"remark" => "r"})]
-      posted = "<p>ann</p><p>ota</p><p>ted</p>"
-
-      assert [%{"_key" => "p1", "remark" => "r"}, two, three] =
-               PortableText.from_html(posted, stored)
-
-      refute two["remark"] || three["remark"]
-    end
-
-    test "nothing: two new paragraphs in place of a deleted one take no key" do
-      stored = [block("p1", [span("a", "The end")], [], %{"remark" => "r"})]
-      posted = "<p>The story of a boat on a lake</p><p>and how it came to its end</p>"
-      saved = PortableText.from_html(posted, stored)
-      assert length(saved) == 2
-      refute Enum.any?(saved, &(&1["_key"] == "p1" or &1["remark"]))
-    end
-  end
-
   describe "HTML that imitates the editor's own attributes" do
     setup do
       %{
@@ -729,7 +684,6 @@ defmodule Barkpark.Content.PortableTextDrawnComesBackTest do
     test "an address the rules refuse is refused as before", c do
       for html <- [
             ~s|<p><a href="javascript:alert(1)">new</a></p>|,
-            ~s|<p><a href="javascript:a>b" data-pt-def="m1">new</a></p>|,
             ~s|<p><a data-refused-href="javascript:alert(1)">new</a></p>|,
             ~s|<p><a title="href='https://ok.example/'" href="javascript:alert(1)">new</a></p>|
           ] do
@@ -857,7 +811,11 @@ defmodule Barkpark.Content.PortableTextDrawnComesBackTest do
       Enum.take_random(~w(strong em underline code) ++ ["k" <> value()], Enum.random(0..2)) ++
         (defs |> Enum.map(& &1["_key"]) |> Enum.take_random(Enum.random(0..2)))
 
-    %{"_type" => "span", "text" => "w#{i}#{j}w" <> value() <> "e", "marks" => Enum.shuffle(marks)}
+    %{
+      "_type" => "span",
+      "text" => "w#{i}#{j}w" <> Enum.random(@words) <> "e",
+      "marks" => Enum.shuffle(marks)
+    }
     |> Map.merge(if(:rand.uniform(4) == 1, do: %{}, else: %{"_key" => "s#{j}"}))
     |> Map.merge(some(%{"tone" => value()}, 4))
     |> then(&if(marks == [] and :rand.uniform(2) == 1, do: Map.delete(&1, "marks"), else: &1))

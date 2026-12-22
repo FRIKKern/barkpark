@@ -1,6 +1,6 @@
 defmodule Barkpark.Content.PortableTextDrawnReviewTest do
   @moduledoc """
-  The first review of task-1d3ebe3d1a3d910a: what reading the editor's HTML back
+  The reviews of task-1d3ebe3d1a3d910a: what reading the editor's HTML back
   must not cost, and must not take, beside the tests in
   `portable_text_drawn_comes_back_test.exs`.
 
@@ -10,7 +10,6 @@ defmodule Barkpark.Content.PortableTextDrawnReviewTest do
   use ExUnit.Case, async: true
 
   alias Barkpark.Content.{LegacyRichHtml, PortableText, PortableTextPairing}
-  alias Barkpark.Content.PortableText.Halves
 
   defp span(key, text, marks \\ []),
     do: %{"_type" => "span", "_key" => key, "text" => text, "marks" => marks}
@@ -145,16 +144,6 @@ defmodule Barkpark.Content.PortableTextDrawnReviewTest do
       # Ten times as many; the square would be a hundred.
       assert pairing.(5_000) < 20 * pairing.(500)
     end
-
-    test "and so for new paragraphs after an edited one in a style of the site's own" do
-      reading = fn n ->
-        stored = [block("k", [span("a", "The lead words")], [], %{"style" => "lead"})]
-        html = "<p>The leadXX words</p>" <> Enum.map_join(1..n, &"<p>new #{&1}</p>")
-        work(fn -> PortableText.from_html(html, stored) end)
-      end
-
-      assert reading.(4_000) < 20 * reading.(400)
-    end
   end
 
   describe "trimming the end of a text" do
@@ -268,72 +257,90 @@ defmodule Barkpark.Content.PortableTextDrawnReviewTest do
 
     assert LegacyRichHtml.for_editor(typed, only, nil) ==
              String.replace(PortableText.to_html(only), "one ", "oneXX ")
+  end
 
-    # A new link, and a file name just chosen.
-    for {attrs, name, value} <- [
-          {~s(href="https://x.example/?a=1>2"), "href", "https://x.example/?a=1>2"},
-          {~s(href="/f" data-link-kind="dam" data-file-name="a > b.pdf"), "damFileName",
-           "a > b.pdf"}
-        ] do
-      assert [%{"children" => [%{"text" => "new"}], "markDefs" => [%{^name => ^value}]}] =
-               PortableText.from_html("<p><a #{attrs}>new</a></p>", [])
+  describe "a quote that never ends, in a tag as Studio's own" do
+    test "takes no words, whatever comes after it" do
+      for {html, want} <- [
+            {~s|<p><a href="x>keep1</p><p>keep2" class="y">keep3</a></p>|,
+             ["keep1", ~s(keep2" class="y">keep3)]},
+            {~s|<p><span data-pt-def="x>keep1</p><p>keep2" title="y">keep3</span></p>|,
+             ["keep1", ~s(keep2" title="y">keep3)]},
+            {~s|<p><span data-pt-object="x>keep1</p><p>keep2" contenteditable="false">keep3</span></p>|,
+             ["keep1", ~s(keep2" contenteditable="false">keep3)]},
+            {~s|<div data-pt-block="x>keep1</p><p>keep2" class="bp-pt-block">keep3</div>|,
+             ["keep1", ~s(keep2" class="bp-pt-block">keep3)]},
+            {~s|<p><a href="https://x.example/" data-file-name="x>keep1</a> keep2" target="_blank">keep3</a></p>|,
+             [~s(keep1 keep2" target="_blank">keep3)]},
+            {~s|<p><a href="x>keep1" class="y">keep2</a></p>|, [~s(keep1" class="y">keep2)]}
+          ],
+          stored <- [[], [block("p", [span("a", "old", ["x"])], [note("x", "N")])]] do
+        assert html |> PortableText.from_html(stored) |> words() == want, html
+      end
+    end
+
+    test "a value Studio did not draw is read as before" do
+      for attrs <- [
+            ~s(href="#internal:d1" data-link-params="q=a>b"),
+            ~s(href="https://x.example/?a=1>2")
+          ] do
+        [tail] = Regex.run(~r/>(.*)\z/, attrs, capture: :all_but_first)
+        html = "<p><a #{attrs}>go</a></p>"
+        assert html |> PortableText.from_html([]) |> words() == [tail <> ">go"]
+      end
     end
   end
 
-  describe "whole letters" do
-    test "words that share only half a letter are not two halves" do
-      for {word, first, second} <- [
-            {"øve", "å", "e"},
-            {"æve", "ø", "e"},
-            {"eå", "e", "ø"},
-            {"日本", "旦", "本"},
-            {"👍ab", "👎", "ab"},
-            {"e\u0301ab", "e", "ab"}
-          ] do
-        stored = [block("p1", [span("s", word)], [], %{"remark" => "r", "style" => "lead"})]
-        saved = PortableText.from_html("<p>#{first}</p><p>#{second}</p>", stored)
+  # Which stored paragraph a new one came from, and which space was meant, are
+  # not guessed.
+  describe "what is not certain is as before" do
+    test "a paragraph above a split one does not get its key or its fields" do
+      m = link("m1", "https://x.example/", "w")
 
-        refute Enum.any?(saved, &(&1["_key"] == "p1" or &1["remark"])),
-               inspect({word, first, second})
-      end
+      stored = [
+        block(
+          "k1",
+          [span("a", "First "), span("b", "annotated", ["m1"]), span("c", " second")],
+          [m],
+          %{"remark" => "KEEP", "style" => "lead"}
+        )
+      ]
+
+      a = ~s(<a href="https://x.example/" data-pt-def="m1">)
+      html = "<p>Fun</p><p>First #{a}anno</a></p><p>#{a}tated</a> second</p>"
+      assert [fun, first, second] = PortableText.from_html(html, stored)
+
+      assert Map.take(fun, ["remark", "style", "markDefs"]) == %{
+               "style" => "normal",
+               "markDefs" => []
+             }
+
+      refute fun["_key"] == "k1"
+      assert [first["markDefs"], second["markDefs"]] == [[m], [m]]
     end
 
-    test "Enter between two letters of a word is a split" do
-      for {word, first, second} <- [
-            {"blåbær", "blå", "bær"},
-            {"øve", "ø", "ve"},
-            {"日本語", "日", "本語"},
-            {"👍🏽ab", "👍🏽", "ab"},
-            {"ae\u0301", "a", "e\u0301"}
+    test "a no-break space is the one stored, beside anything" do
+      note = %{"_type" => "footnote", "_key" => "f1", "text" => [%{"_type" => "block"}]}
+      box = &PortableText.inline_html/1
+
+      for object <- [
+            note,
+            %{note | "text" => %{"en" => "x"}},
+            %{note | "text" => 7},
+            %{note | "text" => "Chip"}
           ] do
-        stored = [block("p1", [span("s", word)], [], %{"remark" => "r"})]
+        stored = [block("p", [span("a", "Hello\u00A0"), object])]
 
-        assert [%{"_key" => "p1", "remark" => "r"}, second_half] =
-                 PortableText.from_html("<p>#{first}</p><p>#{second}</p>", stored)
-
-        assert words([second_half]) == [second]
+        assert [%{"children" => [%{"text" => "Hello\u00A0world"}, ^object]}] =
+                 PortableText.from_html("<p>Hello world#{box.(object)}</p>", stored)
       end
-    end
 
-    test "what two texts begin and end with" do
-      for {a, b, start, finish} <- [
-            {"øve", "å", 0, 0},
-            {"blå", "blø", 2, 0},
-            {"så", "på", 0, 2},
-            {"å", "å", 2, 2},
-            {"e", "e\u0301", 0, 0},
-            {"å", "ť", 0, 0},
-            {"e\u0301", "a\u0301", 0, 0},
-            {"👍", "👍🏽", 0, 0},
-            {"👨‍👩‍👧", "👨", 0, 0},
-            {"", "a", 0, 0}
-          ] do
-        assert {Halves.common_start(a, b), Halves.common_end(a, b)} == {start, finish},
-               inspect({a, b})
+      stored = [
+        block("p", [span("a", "10\u00A0"), span("b", "", ["em"]), span("c", "kg", ["strong"])])
+      ]
 
-        assert {Halves.common_start(b, a), Halves.common_end(b, a)} == {start, finish},
-               inspect({b, a})
-      end
+      assert ["110\u00A0kg"] =
+               "<p>110 <strong>kg</strong></p>" |> PortableText.from_html(stored) |> words()
     end
   end
 end

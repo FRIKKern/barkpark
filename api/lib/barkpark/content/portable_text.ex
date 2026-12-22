@@ -58,8 +58,8 @@ defmodule Barkpark.Content.PortableText do
   the dialog has just made, by `_key`. `editor_vocabulary/2` is what the
   toolbar offers.
 
-  A style the editor has no tag for stays on its paragraph
-  (`PortableText.OwnStyle`).
+  A style of the site's own, which the editor draws as a plain paragraph, stays
+  on a paragraph that keeps its `_key` (`keep_style/2`).
 
   An edit of one word changes that word: every object, link and mark comes back
   as stored, whatever its values hold (`PortableText.Html` reads the HTML as
@@ -75,7 +75,7 @@ defmodule Barkpark.Content.PortableText do
   `Barkpark.Content.PortableTextPairing`.
   """
 
-  alias Barkpark.Content.PortableText.{Html, OwnStyle, ParseMemo}
+  alias Barkpark.Content.PortableText.{Html, ParseMemo}
   alias Barkpark.Content.{PortableTextAlign, PortableTextPairing}
 
   import Barkpark.Content.PortableText.Html,
@@ -421,7 +421,6 @@ defmodule Barkpark.Content.PortableText do
     read = %{
       defs: stored_defs,
       stored: List.to_tuple(stored),
-      ref: make_ref(),
       link_type: final.link_type,
       annotations: annotations
     }
@@ -429,7 +428,7 @@ defmodule Barkpark.Content.PortableText do
     final.blocks
     |> Enum.reverse()
     |> Enum.with_index()
-    |> Enum.map(fn {block, i} -> finalize(block, i, read, :unknown) end)
+    |> Enum.map(fn {block, i} -> finalize(block, i, read, nil) end)
     |> keep_stored(stored, read)
   end
 
@@ -509,20 +508,19 @@ defmodule Barkpark.Content.PortableText do
   defp keep_stored(blocks, stored, read) do
     # The blocks that name a mark or an object more than one stored block has
     # under that key, by the position key they were read with: read again when
-    # it is known which stored block each replaces (`adopt_keys/3`).
+    # it is known that they replace a stored block, and which (`adopt_keys/3`).
     open = for {%{"_key" => k}, _src, {cur, i}} <- blocks, into: %{}, do: {k, {cur, i}}
-    again = fn block, near -> read_again(block, open[block["_key"]], read, near) end
-    again = {open != %{}, again}
+    again = fn block, j -> read_again(block, open[block["_key"]], read, j) end
 
     ParseMemo.around(fn ->
       blocks |> Enum.map(fn {block, src, _open} -> {block, src} end) |> keep(stored, again)
     end)
   end
 
-  defp read_again(%{"_type" => "block"}, {cur, i}, read, near),
-    do: cur |> finalize(i, read, near.()) |> elem(0)
+  defp read_again(_block, {cur, i}, read, j) when is_integer(j),
+    do: cur |> finalize(i, read, j) |> elem(0)
 
-  defp read_again(block, _open, _read, _near), do: block
+  defp read_again(block, _open, _read, _j), do: block
 
   defp keep(blocks, stored, again) do
     seen =
@@ -686,18 +684,15 @@ defmodule Barkpark.Content.PortableText do
   # does not rekey its paragraph. Anything else keeps the key `from_html/1`
   # gave it, unless another block of the save holds it.
   #
-  # `again.(block, near)` reads a block whose marks or objects have a key that
-  # more than one stored block has against the one it replaces, or, for a new
-  # block (the other half of a split), against the ones it sits beside.
-  defp adopt_keys(kept, stored, {any_open?, again}) do
+  # `again.(block, j)` reads a block whose marks or objects have a key that more
+  # than one stored block has against the one it replaces.
+  defp adopt_keys(kept, stored, again) do
     taken =
       for {kind, %{"_key" => k}, _i} when kind in [:kept, :moved] <- kept,
           into: MapSet.new(),
           do: k
 
     pairs = PortableTextPairing.pairs(kept, stored)
-    styles = OwnStyle.styles(kept, pairs, stored)
-    beside = beside(kept, pairs, any_open?)
 
     {blocks, _taken} =
       kept
@@ -708,8 +703,7 @@ defmodule Barkpark.Content.PortableText do
 
         {{:rebuilt, block}, p}, taken ->
           j = pairs[p]
-          block = again.(block, fn -> if j, do: {:own, j}, else: beside.(p) end)
-          block = if style = styles[p], do: %{block | "style" => style}, else: block
+          block = again.(block, j)
 
           case j && Enum.at(stored, j) do
             nil ->
@@ -718,7 +712,7 @@ defmodule Barkpark.Content.PortableText do
             %{"_key" => k} = old when is_binary(k) ->
               if MapSet.member?(taken, k),
                 do: {{:unpaired, block}, taken},
-                else: {{:fixed, adopt(block, old, k)}, MapSet.put(taken, k)}
+                else: {{:fixed, block |> keep_style(old) |> adopt(old, k)}, MapSet.put(taken, k)}
 
             # A stored block with no key keeps its fields and takes the one
             # this save gave it.
@@ -765,34 +759,6 @@ defmodule Barkpark.Content.PortableText do
     |> elem(0)
   end
 
-  # `fn position -> {:beside, [j]}`: the stored blocks of the blocks before and
-  # after a new one, an edited one first: the other half of a split was edited, a
-  # block kept as it was is whole. Walked once each way, not once per new block.
-  defp beside(_kept, _pairs, false), do: fn _p -> {:beside, []} end
-
-  defp beside(kept, pairs, true) do
-    own =
-      for {block, p} <- Enum.with_index(kept) do
-        case block do
-          {:rebuilt, _block} -> pairs[p] && {0, pairs[p]}
-          {_kind, _block, i} -> {1, i}
-        end
-      end
-
-    before = own |> nearest() |> List.to_tuple()
-    later = own |> Enum.reverse() |> nearest() |> Enum.reverse() |> List.to_tuple()
-
-    fn p ->
-      near =
-        [elem(before, p), elem(later, p)] |> Enum.reject(&is_nil/1) |> Enum.sort_by(&elem(&1, 0))
-
-      {:beside, for({_whole, i} <- near, do: i)}
-    end
-  end
-
-  # For each place the last entry before it.
-  defp nearest(own), do: own |> Enum.map_reduce(nil, &{&2, &1 || &2}) |> elem(0)
-
   defp fresh_block_key(key, n, used, stored_keys) do
     k = "#{key}n#{n}"
 
@@ -837,7 +803,7 @@ defmodule Barkpark.Content.PortableText do
               {%{span | "_key" => k}, MapSet.put(used, k)}
 
             si ->
-              case keep_span(span, Enum.at(stored_spans, si), old_children) do
+              case keep_span(span, Enum.at(stored_spans, si)) do
                 %{"_key" => k} = span when is_binary(k) ->
                   {span, used}
 
@@ -882,23 +848,26 @@ defmodule Barkpark.Content.PortableText do
 
   defp keep_list(block, _old), do: block
 
-  defp keep_span(span, stored, siblings) do
-    text = keep_whitespace(span["text"], stored["text"], fn -> ends(stored, siblings) end)
+  # A paragraph with a style of the site's own (`lead`) is drawn as a plain one,
+  # so read back it is `normal`, whoever typed what. The block that has its key
+  # is still that paragraph. A heading or a quote is the editor's choice.
+  defp keep_style(%{"style" => "normal"} = block, %{"style" => style} = old)
+       when is_binary(style) and style not in @editor_styles and
+              not is_map_key(block, "listItem") and not is_map_key(old, "listItem"),
+       do: %{block | "style" => style}
 
+  defp keep_style(block, _old), do: block
+
+  defp keep_span(span, stored) do
     stored =
       if Enum.sort(span["marks"]) == Enum.sort(stored["marks"] || []),
         do: stored,
         else: Map.put(stored, "marks", span["marks"])
 
-    Map.merge(stored, %{"_type" => "span", "text" => text})
-  end
-
-  # The characters before and after a stored span in its block, nil at the
-  # block's edge and beside an object: there a browser writes a no-break space.
-  defp ends(span, siblings) do
-    {before, rest} = Enum.split_while(siblings, &(&1 != span))
-    [left, right] = [List.last(before), Enum.at(rest, 1)]
-    {left["text"] && String.last(left["text"]), right["text"] && String.first(right["text"])}
+    Map.merge(stored, %{
+      "_type" => "span",
+      "text" => keep_whitespace(span["text"], stored["text"])
+    })
   end
 
   defp fresh_span_key(key, n, used) do
@@ -965,21 +934,14 @@ defmodule Barkpark.Content.PortableText do
   defp same_marks?(s, o), do: Enum.sort(s["marks"] || []) == Enum.sort(o["marks"] || [])
 
   # A browser may write a stored space as a no-break space, or the reverse, so
-  # the two are the same character when a span is matched. A line break is
-  # drawn as `<br>` whether it was stored as `\n`, `\r\n` or `\r`.
-  defp fold_space(text) when is_binary(text) do
-    if :binary.match(text, ["\u00A0", "\r"]) == :nomatch,
-      do: text,
-      else: text |> String.replace("\u00A0", " ") |> String.replace(["\r\n", "\r"], "\n")
-  end
-
+  # the two are the same character when a span is matched.
+  defp fold_space(text) when is_binary(text), do: String.replace(text, "\u00A0", " ")
   defp fold_space(_), do: nil
 
   # The edited text with the stored characters put back where the two agree
   # but for a space the browser swapped: the common start and the common end.
-  # Only the part the edit changed is read from the HTML, and a no-break space
-  # the browser has taken back (`taken_back/3`).
-  defp keep_whitespace(text, stored, ends) when is_binary(text) and is_binary(stored) do
+  # Only the part the edit changed is read from the HTML.
+  defp keep_whitespace(text, stored) when is_binary(text) and is_binary(stored) do
     if fold_space(text) == fold_space(stored) do
       stored
     else
@@ -989,11 +951,6 @@ defmodule Barkpark.Content.PortableText do
       max_tail = min(length(new), length(old)) - head
       tail = min(common_length(Enum.reverse(new), Enum.reverse(old)), max_tail)
 
-      old =
-        if :binary.match(stored, "\u00A0") == :nomatch,
-          do: old,
-          else: taken_back(old, ends.(), {Enum.take(new, head), Enum.take(new, -tail)})
-
       Enum.join(
         Enum.take(old, head) ++
           Enum.slice(new, head, length(new) - head - tail) ++
@@ -1002,27 +959,7 @@ defmodule Barkpark.Content.PortableText do
     end
   end
 
-  defp keep_whitespace(text, _stored, _ends), do: text
-
-  # A space typed at the end of a line, or beside another, is a no-break space
-  # in a browser until the next word is typed, and is then a plain one. A save
-  # in the pause between stored the first, and it stayed for good. So a stored
-  # no-break space in such a place that is posted as a plain one is plain. One
-  # between two words is no space a browser makes: it stays, also when the
-  # browser posts it as plain because a letter was typed beside it.
-  defp taken_back(old, {before, next}, {head, tail}) do
-    posted =
-      head ++ List.duplicate(nil, length(old) - length(head) - length(tail)) ++ tail
-
-    [[before | Enum.drop(old, -1)], old, Enum.drop(old, 1) ++ [next], posted]
-    |> Enum.zip_with(fn
-      [left, "\u00A0", right, " "] -> if blank?(left) or blank?(right), do: " ", else: "\u00A0"
-      [_left, char, _right, _posted] -> char
-    end)
-  end
-
-  defp blank?(nil), do: true
-  defp blank?(char), do: String.trim(char) == "" or char == "\u00A0"
+  defp keep_whitespace(text, _stored), do: text
 
   defp common_length(a, b) do
     a
@@ -1323,11 +1260,11 @@ defmodule Barkpark.Content.PortableText do
   # The block, the HTML it was read from, and `{cur, i}` when it is to be read
   # again once it is known which stored block it replaces: it names a mark or an
   # object by a key more than one stored block has, or shows one key with two
-  # addresses. `near` is that stored block (`{:own, j}`), or for a new block the
-  # ones beside it (`{:beside, [j]}`); `:unknown` at the first reading.
-  defp finalize({:block_object, object}, _i, _read, _near), do: {object, nil, nil}
+  # addresses. `own` is the index of that stored block, or nil: not known yet, or
+  # a new block.
+  defp finalize({:block_object, object}, _i, _read, _own), do: {object, nil, nil}
 
-  defp finalize(cur, i, read, near) do
+  defp finalize(cur, i, read, own) do
     key = "b#{i}"
     spans = cur.spans |> Enum.reverse() |> trim_edges()
 
@@ -1340,7 +1277,7 @@ defmodule Barkpark.Content.PortableText do
         else:
           for(%{marks: marks} <- spans, use <- marks, k = def_name(use), into: %{}, do: {k, use})
 
-    ctx = Map.merge(read, %{key: key, near: near, spans: spans, held: held})
+    ctx = Map.merge(read, %{key: key, own: own, spans: spans, held: held})
 
     # `defs`: the block's mark definitions. `named`: the `_key` here of each
     # posted definition, by its posted key and by that key and its address.
@@ -1349,13 +1286,13 @@ defmodule Barkpark.Content.PortableText do
       |> Enum.with_index()
       |> Enum.map_reduce(%{defs: [], named: %{}, open: false}, fn
         {%{object: {{:many, many}, posted}}, _j}, acc ->
-          {pick_object(many, posted, near), %{acc | open: true}}
+          {pick_object(many, posted, own), %{acc | open: true}}
 
         {%{object: object}, _j}, acc ->
           {object, acc}
 
         {span, j}, acc ->
-          {marks, acc} = Enum.map_reduce(span.marks, acc, &read_mark(&1, &2, span.text, ctx))
+          {marks, acc} = Enum.map_reduce(span.marks, acc, &read_mark(&1, &2, ctx))
           marks = Enum.reject(marks, &is_nil/1)
 
           {%{"_type" => "span", "_key" => "#{key}s#{j}", "text" => span.text, "marks" => marks},
@@ -1382,31 +1319,31 @@ defmodule Barkpark.Content.PortableText do
   end
 
   # One posted mark as the span's mark: `{name or nil, acc}`.
-  defp read_mark({:link, :refused, _extra}, acc, _text, _ctx), do: {nil, acc}
-  defp read_mark({:link, href, extra}, acc, _text, ctx), do: add_link(href, extra, acc, ctx)
+  defp read_mark({:link, :refused, _extra}, acc, _ctx), do: {nil, acc}
+  defp read_mark({:link, href, extra}, acc, ctx), do: add_link(href, extra, acc, ctx)
 
-  defp read_mark({:link_def, k, href, extra} = use, acc, text, ctx) do
+  defp read_mark({:link_def, k, href, extra} = use, acc, ctx) do
     cond do
-      is_map_key(ctx.defs, k) -> stored_mark(use, k, acc, text, ctx)
+      is_map_key(ctx.defs, k) -> stored_mark(use, k, acc, ctx)
       is_map(ctx.annotations) -> {nil, acc}
       true -> add_link(href, extra, acc, ctx)
     end
   end
 
-  defp read_mark({:def, k} = use, acc, text, ctx),
-    do: if(is_map_key(ctx.defs, k), do: stored_mark(use, k, acc, text, ctx), else: {nil, acc})
+  defp read_mark({:def, k} = use, acc, ctx),
+    do: if(is_map_key(ctx.defs, k), do: stored_mark(use, k, acc, ctx), else: {nil, acc})
 
-  defp read_mark(mark, acc, _text, _ctx), do: {mark, acc}
+  defp read_mark(mark, acc, _ctx), do: {mark, acc}
 
   defp add_link(href, extra, acc, ctx) do
     {k, defs} = new_link(ctx, href, extra, acc.defs)
     {k, %{acc | defs: defs}}
   end
 
-  # A posted name of a stored mark definition. One key shown with two addresses
-  # is two links (one of them moved here from another block): the second is the
-  # stored one with that address, under a key of its own.
-  defp stored_mark(use, k, %{named: named} = acc, text, ctx) do
+  # A posted name of a stored mark definition (`Named.pick_def/3`). One key
+  # shown with two addresses is two links, and the second gets a key of its own.
+  # A link that no stored one is certain for is what the HTML says, as a new one.
+  defp stored_mark(use, k, %{named: named} = acc, ctx) do
     address = address(use)
 
     case named do
@@ -1414,21 +1351,40 @@ defmodule Barkpark.Content.PortableText do
         {here, acc}
 
       %{^k => first} ->
-        case moved_def(ctx.defs[k], address, ctx) do
-          nil -> {first, %{acc | open: true}}
-          def -> use |> name_def(k, address, def, acc, ctx) |> opened()
-        end
+        shown = Enum.find(acc.defs, &(&1["_key"] == first))
+
+        if address in [nil, address(shown)],
+          do: {first, acc},
+          else: opened(second_mark(use, k, first, address, acc, ctx))
 
       _ ->
         case ctx.defs[k] do
           {:many, many} ->
-            def = pick_def(many, use, address, text, ctx)
-            use |> name_def(k, address, def, acc, ctx) |> opened()
+            case pick_def(many, use, ctx) do
+              {:unsure, _own} when address != nil and ctx.annotations == :open ->
+                use |> link_as_shown(address, acc, ctx) |> opened()
 
-          {_j, def} ->
+              {_sure, def} ->
+                use |> name_def(k, address, def, acc, ctx) |> opened()
+            end
+
+          {_js, def} ->
             name_def(use, k, address, def, acc, ctx)
         end
     end
+  end
+
+  defp second_mark(use, k, first, address, acc, ctx) do
+    case second_def(use, address, ctx) do
+      nil when ctx.annotations == :open -> link_as_shown(use, address, acc, ctx)
+      nil -> {first, acc}
+      def -> name_def(use, k, address, def, acc, ctx)
+    end
+  end
+
+  defp link_as_shown({:link_def, k, href, extra}, address, acc, ctx) do
+    {here, acc} = add_link(href, extra, acc, ctx)
+    {here, %{acc | named: Map.put(acc.named, {k, address}, here)}}
   end
 
   defp opened({mark, acc}), do: {mark, %{acc | open: true}}

@@ -14,7 +14,6 @@ defmodule Barkpark.Content.RichTextDrawnSaveTest do
   alias Barkpark.Content.{Forms, PortableText}
 
   @ds "rich-text-drawn"
-  @nbsp "\u00A0"
 
   @text %{"name" => "text", "type" => "richText"}
   @object %{"type" => "composite", "fields" => [@text]}
@@ -100,19 +99,6 @@ defmodule Barkpark.Content.RichTextDrawnSaveTest do
     {was.("word"), [{"word", "wordXX"}], was.("wordXX")}
   end
 
-  defp edit("Enter inside a link") do
-    m = [link("m", "https://x.example/")]
-    r = %{"remark" => "r"}
-    was = [span("a", "First "), span("b", "annotated", ["m"]), span("c", " second")]
-    enter = ~s(anno</a></p><p><a href="https://x.example/" data-pt-def="m">tated)
-
-    {[block("p", was, m, r)], [{"annotated", enter}],
-     [
-       block("p", [span("a", "First "), span("b", "anno", ["m"])], m, r),
-       block("b1", [span("b1s0", "tated", ["m"]), span("b1s1", " second")], m)
-     ]}
-  end
-
   defp edit("a new link before the first one made in Studio") do
     old = link("b0m0", "https://old.example/")
     new = %{"_type" => "link", "_key" => "b0m1", "href" => "https://new.example/"}
@@ -131,12 +117,6 @@ defmodule Barkpark.Content.RichTextDrawnSaveTest do
   defp edit("a word in a paragraph with a style of the site's own") do
     was = &[block("p", [span("a", &1)], [], %{"style" => "lead"})]
     {was.("The lead"), [{"The lead", "The leadXX"}], was.("The leadXX")}
-  end
-
-  defp edit("a space, a pause, a word") do
-    {[block("p", [span("a", "Hello")])],
-     [{"Hello", "Hello&nbsp;"}, {"Hello&nbsp;", "Hello world"}],
-     [block("p", [span("a", "Hello world")])]}
   end
 
   defp put(:top, text), do: %{"text" => text}
@@ -174,10 +154,8 @@ defmodule Barkpark.Content.RichTextDrawnSaveTest do
         "a `>` in an object's value and in an address",
         "two paragraphs with one key",
         "an object with no key",
-        "Enter inside a link",
         "a new link before the first one made in Studio",
-        "a word in a paragraph with a style of the site's own",
-        "a space, a pause, a word"
+        "a word in a paragraph with a style of the site's own"
       ] do
     @shapes shapes
     @place place
