@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowPath do
   was read, and a nested row's string was written over B's with no banner.
   """
 
+  alias Barkpark.Content.Forms.HtmlStrings
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
 
   @doc """
@@ -50,8 +51,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowPath do
         do: path
   end
 
-  defp field(%{"name" => name}, subs, value, at) when is_binary(value),
-    do: if(RemoteValues.free_text?(%{fields: subs}, name), do: [at], else: [])
+  # A rich text stored as an HTML string is drawn as a long text
+  # (`CompositeField`), so it is one here (task-17e71e1567aa0ab3).
+  defp field(%{"name" => name} = field, subs, value, at) when is_binary(value) do
+    if RemoteValues.free_text?(%{fields: subs}, name) or HtmlStrings.string?(field, value),
+      do: [at],
+      else: []
+  end
 
   defp field(%{"type" => "arrayOf", "of" => of}, _subs, rows, at) when is_list(rows),
     do: rows(of, rows, at)

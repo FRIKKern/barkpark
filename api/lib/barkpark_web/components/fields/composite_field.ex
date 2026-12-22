@@ -290,7 +290,10 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
           end
       })
     else
-      render_subfield(assigns, sub)
+      # One stored as an HTML string (some rows of a list may hold blocks) is a
+      # long text, as `EditorSchema` makes it elsewhere. A one-line box takes
+      # the line ends out, and "one\ntwo" was "onetwo".
+      render_subfield(assigns, if(is_binary(value), do: %{sub | type: "text"}, else: sub))
     end
   end
 
@@ -474,7 +477,16 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       rows: text_rows(sub)
     }
 
-    textarea_input(leaf_assigns)
+    textarea_input(Map.put(leaf_assigns, :html?, html_text?(sub, leaf_assigns.value)))
+  end
+
+  # Whether the long text shows a rich text's HTML, which needs its line.
+  defp html_text?(sub, value) do
+    raw = Map.get(sub, :raw) || %{}
+
+    BarkparkWeb.Studio.EditorSchema.html_text?(raw) or
+      (Barkpark.Content.Forms.HtmlStrings.string?(raw, value) and
+         Barkpark.Content.HtmlString.lossy?(value, raw))
   end
 
   # Gyldendal parity E1 — an `image` SUBFIELD inside a composite renders the
@@ -852,6 +864,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       phx-change={@on_change}
       disabled={@readonly}
     ><%= to_string(@value || "") %></textarea>
+    <BarkparkWeb.Components.FieldInputs.html_note :if={assigns[:html?]} />
     """
   end
 

@@ -12,6 +12,8 @@ With no `format`, the old rule holds. `editor: "blocks"` means PortableDoc. A fi
 
 A Portable Text field saves the editor's HTML as a Portable Text array from the first edit, including a new or empty field named `body`. A `body` with no `format` still saves an HTML string until it holds blocks.
 
+An HTML string stored in a Portable Text field becomes blocks at the next save only when the blocks hold all of it (`Content.HtmlString`). One with a table, an image or a class stays as stored, and Studio shows its HTML as a long text (`EditorSchema.html_texts/3`).
+
 ## Aliases
 
 The schema save stores both of these as `richText` with `format: "portableText"`, in any position a field can sit:

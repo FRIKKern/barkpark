@@ -12,8 +12,9 @@ defmodule Barkpark.Content.PortableText do
     * `to_html/1` renders stored blocks as the editor's HTML on load;
     * `from_html/1` turns the HTML the editor posts back into blocks.
 
-  A value stored as HTML before the ruling is still read (the editor shows it
-  as is) and becomes blocks the next time its document is saved in Studio.
+  A value stored as HTML before the ruling is still read, and becomes blocks
+  the next time its document is saved in Studio, when the blocks can hold all
+  of it (`Barkpark.Content.HtmlString`).
 
   Supported: paragraphs (`p`, `div`), headings `h1`–`h6`, `blockquote`,
   bulleted and numbered lists (`ul`/`ol` > `li`, a list nested in an item one
@@ -67,6 +68,7 @@ defmodule Barkpark.Content.PortableText do
   `Barkpark.Content.PortableTextPairing`.
   """
 
+  alias Barkpark.Content.HtmlEntities
   alias Barkpark.Content.LinkHref
   alias Barkpark.Content.PortableText.ParseMemo
   alias Barkpark.Content.{PortableTextAlign, PortableTextPairing}
@@ -315,7 +317,10 @@ defmodule Barkpark.Content.PortableText do
   a rebuilt block that renders to the same HTML as a stored one is that stored
   block. `opts`: `:field` (the field map, whose declared annotations decide
   what a link is), `:defs` and `:objects` (new mark definitions and inline
-  objects by `_key`).
+  objects by `_key`), and `:stored_string` (`html` is a stored value, not a post
+  of the editor: a line end in the source is a space, as a browser draws it,
+  and an empty paragraph or list item is a block with no words, not left out:
+  `HtmlString`).
   """
   @spec from_html(String.t(), [map()], keyword()) :: [map()]
   def from_html(html, stored \\ [], opts \\ []) when is_binary(html) do
@@ -324,13 +329,14 @@ defmodule Barkpark.Content.PortableText do
     # (none) are one parse (task-6a5c3e075299d4bc).
     annotations = declared_annotations(Keyword.get(opts, :field))
     made = {Map.new(Keyword.get(opts, :defs, %{})), Map.new(Keyword.get(opts, :objects, %{}))}
+    string? = Keyword.get(opts, :stored_string, false)
 
-    ParseMemo.parsed({html, stored, annotations, made}, fn ->
-      parse_html(html, stored, annotations, made)
+    ParseMemo.parsed({html, stored, annotations, made, string?}, fn ->
+      parse_html(html, stored, annotations, made, string?)
     end)
   end
 
-  defp parse_html(html, stored, annotations, {new_defs, new_objects}) do
+  defp parse_html(html, stored, annotations, {new_defs, new_objects}, string?) do
     stored = if value?(stored), do: stored, else: []
 
     # The inline objects the stored blocks hold, by `_key`. The editor HTML only
@@ -371,6 +377,8 @@ defmodule Barkpark.Content.PortableText do
       at: 0,
       till: 0,
       keep_empty: stored != [],
+      stored_string: string?,
+      quote: false,
       objects: stored_objects,
       stored_blocks: stored_blocks,
       link_type: link_type(annotations, stored, html)
@@ -917,7 +925,7 @@ defmodule Barkpark.Content.PortableText do
     case {close, tag} do
       {"", "div"} when is_binary(attrs) and attrs != "" ->
         case attr(attrs, "data-pt-block") do
-          nil -> start_block(flush(state), "normal", nil, 0)
+          nil -> open_paragraph(state)
           key -> open_block_object(state, key)
         end
 
@@ -934,13 +942,22 @@ defmodule Barkpark.Content.PortableText do
         start_block(flush(state), "normal", list_item(state.lists), length(state.lists))
 
       {"/", "li"} ->
-        flush(state)
+        close_block(state)
+
+      {"", t} when t in ["p", "div"] ->
+        open_paragraph(state)
+
+      {"", "blockquote"} ->
+        %{start_block(flush(state), "blockquote", nil, 0) | quote: true}
+
+      {"/", "blockquote"} ->
+        %{close_block(state) | quote: false}
 
       {"", t} when is_map_key(@block_styles, t) ->
         start_block(flush(state), @block_styles[t], nil, 0)
 
       {"/", t} when is_map_key(@block_styles, t) ->
-        flush(state)
+        close_block(state)
 
       {"", t} when is_map_key(@decorators, t) ->
         %{state | marks: state.marks ++ [@decorators[t]]}
@@ -965,8 +982,13 @@ defmodule Barkpark.Content.PortableText do
     end
   end
 
-  defp step([_, _, _, _, text | _], %{skip: 0, block_skip: 0} = state) when text != "",
-    do: add_text(state, decode(text))
+  defp step([_, _, _, _, text | _], %{skip: 0, block_skip: 0} = state) when text != "" do
+    text = decode(text)
+
+    if state.stored_string,
+      do: add_text(state, String.replace(text, ~r/[ \t\r\n\f]+/, " ")),
+      else: add_text(state, text)
+  end
 
   defp step([_, "", "", "", "", "<"], %{skip: 0, block_skip: 0} = state),
     do: add_text(state, "<")
@@ -996,6 +1018,36 @@ defmodule Barkpark.Content.PortableText do
 
     %{state | blocks: blocks, stored_blocks: stored, block_skip: 1}
   end
+
+  # A paragraph. The one a list item or a quote starts with is that item's or
+  # quote's own words (`<li><p>One</p></li>`, as Markdown and other editors
+  # write them); it was read as a paragraph after an empty item, and the bullet
+  # was gone. Every paragraph in a quote is quoted.
+  defp open_paragraph(state) do
+    if holds_paragraph?(state.cur),
+      do: %{state | cur: %{state.cur | spans: []}},
+      else: start_block(flush(state), if(state.quote, do: "blockquote", else: "normal"), nil, 0)
+  end
+
+  defp holds_paragraph?(%{list_item: item, style: style, spans: spans})
+       when item != nil or style == "blockquote",
+       do: Enum.all?(spans, &(is_map_key(&1, :text) and String.trim(&1.text) == ""))
+
+  defp holds_paragraph?(_cur), do: false
+
+  # A block ended by its own tag. In a stored string one with no words is a
+  # block too; one that only another block's start ended (`<div><p>`) is not.
+  defp close_block(%{stored_string: true, cur: %{} = cur} = state) do
+    case flush(state) do
+      %{blocks: blocks} = flushed when blocks == state.blocks ->
+        %{flushed | blocks: [Map.merge(cur, %{spans: [], blank: true, src: nil}) | blocks]}
+
+      flushed ->
+        flushed
+    end
+  end
+
+  defp close_block(state), do: flush(state)
 
   defp start_block(state, style, list_item, level) do
     cur = %{
@@ -1283,6 +1335,12 @@ defmodule Barkpark.Content.PortableText do
            defs}
       end)
 
+    # A line with no words is stored as Sanity's editor stores one.
+    children =
+      if cur[:blank],
+        do: [%{"_type" => "span", "_key" => "#{key}s0", "text" => "", "marks" => []}],
+        else: children
+
     base = %{
       "_type" => "block",
       "_key" => key,
@@ -1520,7 +1578,16 @@ defmodule Barkpark.Content.PortableText do
     defp entity(unquote(name) <> rest), do: [unquote(char), rest]
   end
 
-  defp entity(rest), do: ["&", rest]
+  # The rest (`&aring;`, `&ndash;`, `&#229;`): an import wrote letters so, and
+  # they were stored as code.
+  defp entity(rest) do
+    with [name, after_name] when byte_size(name) in 2..9 <- :binary.split(rest, ";"),
+         char when is_binary(char) <- HtmlEntities.char(name) do
+      [char, after_name]
+    else
+      _ -> ["&", rest]
+    end
+  end
 
   # ── blocks → HTML ────────────────────────────────────────────────────────
 

@@ -11203,6 +11203,11 @@ msgstr "primæroversettelsen `%{primary}` mangler — bruker reserven `%{using}`
 msgid "read-only — stored as block content, which the rich-text editor (HTML) cannot edit; saved unchanged"
 msgstr "skrivebeskyttet — lagret som blokkinnhold, som riktekstredigereren (HTML) ikke kan redigere; lagres uendret"
 
+#: lib/barkpark_web/components/field_inputs.ex:927
+#, elixir-autogen, elixir-format
+msgid "This text holds something the text editor cannot show, such as a table or an image. You see its HTML here, and it is saved as it stands."
+msgstr "Teksten har noe teksteditoren ikke kan vise, for eksempel en tabell eller et bilde. Her ser du HTML-koden, og den lagres slik den står."
+
 #: lib/barkpark_web/components/field_inputs.ex:144
 #: lib/barkpark_web/components/fields/composite_field.ex:344
 #, elixir-autogen, elixir-format

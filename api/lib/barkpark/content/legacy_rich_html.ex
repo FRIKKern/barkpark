@@ -38,8 +38,16 @@ defmodule Barkpark.Content.LegacyRichHtml do
   (task-80969198796a51dd). `for_editor/3` does not let them through. It draws
   such a field from its stored blocks, as a rich text in an object is drawn,
   and uses the string only for the words in it.
+
+  A stored string that can be Portable Text (`Content.HtmlString`) is drawn from
+  its blocks too, so what the person edits is what the save writes. One that
+  cannot be is not drawn here: Studio shows it as a long text
+  (`BarkparkWeb.Studio.EditorSchema`), or an edit would lose what the scrub and
+  the blocks leave out (task-17e71e1567aa0ab3).
   """
 
+  alias Barkpark.Content.Forms.HtmlStrings
+  alias Barkpark.Content.HtmlString
   alias Barkpark.Content.LinkHref
   alias Barkpark.Content.PortableText
   alias Barkpark.PortableDoc.HtmlSanitizer
@@ -72,6 +80,17 @@ defmodule Barkpark.Content.LegacyRichHtml do
 
       true ->
         html |> PortableText.from_html(stored, field: field) |> PortableText.to_html()
+    end
+  end
+
+  # The stored string itself, not words typed over it.
+  def for_editor(html, html, %{} = field) when is_binary(html) do
+    with true <- HtmlStrings.string?(field, html),
+         {:ok, blocks} <- HtmlString.blocks(html, field) do
+      # Nothing is stored that a link's `data-pt-def` could name yet.
+      blocks |> PortableText.to_html() |> String.replace(~r/ data-pt-def="[^"]*"/, "")
+    else
+      _ -> for_editor(html)
     end
   end
 

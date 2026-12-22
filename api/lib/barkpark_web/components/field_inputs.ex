@@ -231,9 +231,11 @@ defmodule BarkparkWeb.Components.FieldInputs do
 
       # Portable Text (owner ruling #44) edits as HTML in the contenteditable;
       # the save turns it back into blocks.
-      blocks when is_list(blocks) and blocks != [] ->
+      # An empty one is an empty editor: a save makes `<p></p>` no blocks, and
+      # the field was read-only from then on.
+      blocks when is_list(blocks) ->
         if Barkpark.Content.RichTextFormat.stores_portable_text?(assigns.field, blocks) and
-             Barkpark.Content.PortableText.value?(blocks),
+             (blocks == [] or Barkpark.Content.PortableText.value?(blocks)),
            do:
              rich_text_editor(
                assign(assigns, n: name, v: Barkpark.Content.PortableText.to_html(blocks))
@@ -253,6 +255,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
 
     ~H"""
     <textarea id={field_id(@id_prefix, @n)} name={"doc[#{@n}]"} class="form-input" aria-required={aria_required(@field)} rows={@rows} readonly={FieldLock.locked?(@field)} phx-debounce="500"><%= @v %></textarea>
+    <.html_note :if={BarkparkWeb.Studio.EditorSchema.html_text?(@field)} />
     """
   end
 
@@ -806,6 +809,13 @@ defmodule BarkparkWeb.Components.FieldInputs do
     do: title
 
   defp rich_text_label(_field, name), do: name
+
+  @doc "The line under a rich text shown as its HTML (`BarkparkWeb.Studio.EditorSchema`)."
+  def html_note(assigns) do
+    ~H"""
+    <span data-html-text style="display:block;margin-top:4px;font-size:11px;"><%= gettext("This text holds something the text editor cannot show, such as a table or an image. You see its HTML here, and it is saved as it stands.") %></span>
+    """
+  end
 
   # With link types (task-088575052b459f3e) the editor also carries the
   # dataset and scope its document picker searches in, and the media library's

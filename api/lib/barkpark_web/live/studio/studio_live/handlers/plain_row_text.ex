@@ -30,6 +30,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
 
   import Phoenix.LiveView, only: [push_event: 3]
 
+  alias Barkpark.Content.Forms.HtmlStrings
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
 
@@ -49,7 +50,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
         %{"fields" => subs} when is_list(subs) <- [member(of, row)],
         {sub, value} <- row,
         is_binary(sub) and is_binary(value),
-        text?(subs, sub),
+        text?(subs, sub, value),
         do: [key, i, sub]
   end
 
@@ -69,10 +70,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
     end)
   end
 
-  defp text?(subs, sub),
-    do:
-      Enum.any?(subs, &(is_map(&1) and &1["name"] == sub)) and
-        RemoteValues.free_text?(%{fields: subs}, sub)
+  # A rich text stored as an HTML string is one too, as in `RowPath`.
+  defp text?(subs, sub, value) do
+    case Enum.find(subs, &(is_map(&1) and &1["name"] == sub)) do
+      nil ->
+        false
+
+      field ->
+        RemoteValues.free_text?(%{fields: subs}, sub) or HtmlStrings.string?(field, value)
+    end
+  end
 
   @doc """
   How many rows at the head of the list at `key` sit at the same index in
