@@ -43,7 +43,10 @@ defmodule Barkpark.Content.CanonicalShapes do
     :ok
   end
 
-  @doc "The field key that tells `Content.Forms` to keep a value's stored shape."
+  @doc """
+  The field key that tells `Content.Forms` to keep a value's stored shape:
+  `:owned` in a plugin's own type, else `true`.
+  """
   def keep_key, do: @keep
 
   @doc "Every plugin-owned type name: Studio keeps their stored value shapes."
@@ -78,36 +81,42 @@ defmodule Barkpark.Content.CanonicalShapes do
   def for_type(nil, _type), do: nil
 
   def for_type(schema, type) when is_map(schema) do
-    if canonical_write?(type || schema_name(schema)), do: schema, else: mark_schema(schema)
+    type = type || schema_name(schema)
+
+    cond do
+      canonical_write?(type) -> schema
+      exempt?(type) -> mark_schema(schema, :owned)
+      true -> mark_schema(schema, true)
+    end
   end
 
   def for_type(schema, _type), do: schema
 
   defp schema_name(schema), do: Map.get(schema, :name) || Map.get(schema, "name")
 
-  defp mark_schema(schema) do
+  defp mark_schema(schema, mark) do
     schema
-    |> update_existing(:fields, &mark_fields/1)
-    |> update_existing("fields", &mark_fields/1)
+    |> update_existing(:fields, &mark_fields(&1, mark))
+    |> update_existing("fields", &mark_fields(&1, mark))
   end
 
   defp update_existing(map, key, fun) do
     if Map.has_key?(map, key), do: Map.update!(map, key, fun), else: map
   end
 
-  defp mark_fields(fields) when is_list(fields), do: Enum.map(fields, &mark_field/1)
-  defp mark_fields(other), do: other
+  defp mark_fields(fields, mark) when is_list(fields), do: Enum.map(fields, &mark_field(&1, mark))
+  defp mark_fields(other, _mark), do: other
 
-  defp mark_field(%{} = f) do
+  defp mark_field(%{} = f, mark) do
     f
-    |> Map.put(@keep, true)
-    |> update_existing("of", &mark_of/1)
-    |> update_existing("fields", &mark_fields/1)
+    |> Map.put(@keep, mark)
+    |> update_existing("of", &mark_of(&1, mark))
+    |> update_existing("fields", &mark_fields(&1, mark))
   end
 
-  defp mark_field(other), do: other
+  defp mark_field(other, _mark), do: other
 
-  defp mark_of(%{} = of), do: mark_field(of)
-  defp mark_of(ofs) when is_list(ofs), do: Enum.map(ofs, &mark_field/1)
-  defp mark_of(other), do: other
+  defp mark_of(%{} = of, mark), do: mark_field(of, mark)
+  defp mark_of(ofs, mark) when is_list(ofs), do: Enum.map(ofs, &mark_field(&1, mark))
+  defp mark_of(other, _mark), do: other
 end

@@ -327,6 +327,10 @@ defmodule Barkpark.Content.Forms do
       coerced === stored ->
         stored
 
+      # An emptied text of a row (`read_alone/3`) stays as it was stored.
+      stored == "" and is_binary(posted) and plain_rich_text?(field) and wordless?(posted) ->
+        stored
+
       # An array of select values is a checkbox list: it draws the stored
       # values as text, in option order, and a post says only which are
       # ticked. A post that ticks the stored values is untouched, so the
@@ -399,7 +403,7 @@ defmodule Barkpark.Content.Forms do
         |> Enum.zip()
         |> Enum.map(fn
           {row, raw, {:ok, was}} -> restore_positional_row(field, row, raw, was)
-          {row, _raw, :error} -> read_alone(array_row_field(field, row), row, stored)
+          {row, raw, :error} -> row_alone(field, row, raw, stored)
         end)
 
       true ->
@@ -422,15 +426,30 @@ defmodule Barkpark.Content.Forms do
     do: restore_untouched(array_row_field(field, row), raw, stored)
 
   # A row that is no stored row (`stored_rows/3`) has no blocks to be read
-  # against. Where the list holds blocks for a text, the row's HTML is blocks
-  # too, its own words and nobody's picture: with `:canonical_shape_writes` off
-  # the HTML itself was stored, and the field changed shape. `others` is what
-  # the stored rows hold in the same place. HTML one of them holds stays HTML.
+  # against, and with `:canonical_shape_writes` off its HTML was stored in a
+  # list that holds blocks. `read_alone/3` makes it blocks where the stored rows
+  # of its `_type` hold blocks and nothing in the HTML is lost by it. Any other
+  # value is as the coercion leaves it.
+  defp row_alone(field, row, raw, stored) do
+    of = array_row_field(field, row)
+    read_alone(of, posted_html(of, row, raw), Enum.filter(stored, &same_type?(row, {:ok, &1})))
+  end
+
+  # `others`: what the stored rows hold in the same place. A stored text in a
+  # row that only moved is no edit. A plugin's own type keeps its shape, and a
+  # legacy `body` is HTML in the form.
   defp read_alone(%{"type" => "richText"} = field, html, others) when is_binary(html) do
-    if String.trim(html) != "" and html not in others and
-         Enum.any?(others, &portable_text_field?(field, &1)),
-       do: PortableText.from_html(html, [], field: field),
-       else: html
+    ask? =
+      plain_rich_text?(field) and field[@keep_shape] != :owned and html not in others and
+        Enum.any?(others, &PortableText.value?/1)
+
+    blocks = if ask?, do: PortableText.from_html(html, [], field: field)
+
+    cond do
+      ask? and blocks == [] and wordless?(html) -> ""
+      ask? and blocks != [] and drawn_as?(blocks, html) -> blocks
+      true -> coerce_field_value(field, html)
+    end
   end
 
   defp read_alone(%{"type" => "composite", "fields" => subs}, %{} = value, others)
@@ -444,10 +463,37 @@ defmodule Barkpark.Content.Forms do
 
   defp read_alone(%{"type" => "arrayOf"} = field, rows, others) when is_list(rows) do
     theirs = others |> Enum.filter(&is_list/1) |> Enum.concat()
-    Enum.map(rows, &read_alone(array_row_field(field, &1), &1, theirs))
+    Enum.map(rows, &row_alone(field, &1, &1, theirs))
   end
 
   defp read_alone(_field, value, _others), do: value
+
+  # Whether `blocks`, read from `html`, draw that HTML again: then they hold all
+  # of it. A tag, an attribute or a box the reader has no block for is missing
+  # in the drawing, so no list of tags is kept here. A link's `data-pt-def` is
+  # the name of its definition, new in every reading, and space at the edge of a
+  # paragraph is none: Chrome posts one while a word is being typed.
+  defp drawn_as?(blocks, html), do: as_text(PortableText.to_html(blocks)) == as_text(html)
+
+  defp as_text(html) do
+    html
+    |> String.replace("&quot;", "\"")
+    |> String.replace("&nbsp;", "\u00A0")
+    |> String.replace(~r/(<a [^>]*?) data-pt-def="[^"]*"/, "\\1")
+    |> String.replace(~r/\s*(<[^>]*>)\s*/u, "\\1")
+  end
+
+  # HTML with no words and nothing else in it, as Chrome leaves an emptied text:
+  # with a letter in each empty place the reader draws it again.
+  defp wordless?(html) do
+    filled =
+      html
+      |> String.replace(~r/<br>|&nbsp;|\x{A0}/u, "x")
+      |> String.replace(~r/(<[^\/>][^>]*>)(?=<\/)/, "\\1x")
+
+    PortableText.from_html(html) == [] and
+      (filled == "x" or drawn_as?(PortableText.from_html(filled), filled))
+  end
 
   # The rows as posted, beside the coerced ones, so a row is restored from what
   # the form sent (a richText subfield's HTML, see `posted_rich_text/3`). When
@@ -1236,7 +1282,7 @@ defmodule Barkpark.Content.Forms do
     |> Enum.zip()
     |> Enum.map(fn
       {row, posted, {:ok, was}} -> seen_inside(array_row_field(field, row), row, posted, was)
-      {row, _posted, :error} -> read_alone(array_row_field(field, row), row, seen)
+      {row, posted, :error} -> row_alone(field, row, posted, seen)
     end)
   end
 

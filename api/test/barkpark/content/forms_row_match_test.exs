@@ -125,12 +125,19 @@ defmodule Barkpark.Content.FormsRowMatchTest do
 
         for {was, now} <- Enum.zip(rows, got) do
           [%{"caption" => name} | _] = was["rt"]
-          assert is_list(now["rt"]), "#{how}, row #{name}: #{inspect(now)}"
           says = if name == "N", do: :none, else: cell(keys, list, type)
 
           case says do
-            :own -> assert now == was, "#{how}, row #{name}: #{inspect(now)}"
-            :none -> assert whose(now["rt"]) == [], "#{how}, row #{name}: #{inspect(now)}"
+            :own ->
+              assert now == was, "#{how}, row #{name}: #{inspect(now)}"
+
+            # Its boxes name blocks no one can find for it: with the setting off
+            # the HTML posted stays, so nothing of it is lost.
+            :none when @writes ->
+              assert whose(now["rt"]) == [], "#{how}, row #{name}: #{inspect(now)}"
+
+            :none ->
+              assert now["rt"] == PortableText.to_html(was["rt"]), "#{how}, row #{name}"
           end
 
           # The words are the row's own in every cell.
@@ -140,68 +147,214 @@ defmodule Barkpark.Content.FormsRowMatchTest do
     end
   end
 
+  # ── A row that is no stored row, in a list that holds blocks ─────────────
+
+  @table "<table><tr><td>Tea</td><td>30</td></tr></table>"
+
+  # HTML the reader has no blocks for, or not for all of it.
+  @more_than_blocks [
+    table: @table,
+    a_table_after_words: "<p>Menu</p>" <> @table,
+    embed: ~s(<iframe src="https://video.example/1"></iframe>),
+    words_and_an_embed: ~s(<p>See</p><iframe src="https://video.example/1"></iframe>),
+    picture: ~s(<p><img src="/cat.png" alt="A cat"></p>),
+    a_picture_between_words: ~s(<p>Before <img src="/cat.png"> after</p>),
+    figure: "<figure><p>Cat</p><figcaption>A cat</figcaption></figure>",
+    a_tag_no_one_knows: "<p>Take <x-dose>two</x-dose></p>",
+    a_class: ~s(<p class="lead">First</p>),
+    a_line: "<p>One</p><hr><p>Two</p>",
+    a_lost_block: ~s(<div data-pt-block="p9" data-pt-type="pic">Pic</div><p>Words</p>),
+    a_lost_object:
+      ~s(<p>say <span data-pt-object="{&quot;_type&quot;:&quot;chip&quot;,&quot;_key&quot;:&quot;o9&quot;}">Chip</span></p>)
+  ]
+
+  @blocks_hold_it [
+    words: "<p>New words</p>",
+    marks: "<h2>A</h2><p>b <strong>c</strong> <em>d</em></p><blockquote>e</blockquote>",
+    lists: "<ul><li>One<ol><li>Two</li></ol></li><li>Three</li></ul>",
+    a_link: ~s(<p>See <a href="https://x.example/?a=1&amp;b=2">it</a></p>),
+    while_a_word_is_typed: "<p>Hello&nbsp;</p>\n<p> there <strong>you</strong> are</p>",
+    as_chrome_writes_it: "<p>He said \"no\" &nbsp;twice<br>and left &amp; that's it</p>"
+  ]
+
+  @no_words ["<p><br></p>", "<p></p>", "<p>&nbsp;</p>", "<h2><br></h2>", "<br>"] ++
+              ["<ul><li><br></li></ul>", "<p><strong><br></strong></p><p><br></p>"]
+
+  defp text(value, key, type \\ "hero"), do: %{"_type" => type, "_key" => key, "rt" => value}
+  defp words(name), do: PortableText.from_html("<p>Words of #{name}</p>")
+
+  # What the page posts for a value: its blocks drawn, or the HTML itself.
+  defp html(value) when is_list(value), do: PortableText.to_html(value)
+  defp html(value), do: value
+
+  defp as_posted(rows, field \\ "rt") do
+    for {row, i} <- Enum.with_index(rows),
+        into: %{},
+        do: {to_string(i), Map.update!(row, field, &html/1)}
+  end
+
+  # The rows saved, and the page's next save of them, which changes nothing: by
+  # what the form holds, and by what the store does. Both times the form and the
+  # store hold the same.
+  defp saved_twice(rows, stored, list \\ @list) do
+    once = read(:save, as_posted(rows), stored, list)
+    form = read(:form, as_posted(rows), stored, list)
+    assert Enum.map(form, & &1["rt"]) === Enum.map(once, & &1["rt"])
+
+    assert read(:save, as_posted(form), once, list) === once
+    assert read(:form, as_posted(form), once, list) === once
+    once
+  end
+
+  # Each way a row can match none, as {stored, posted, the place of the row}.
+  defp ways(html) do
+    [a, b, c] = for name <- ["A", "B", "C"], do: words(name)
+    keyed = [text(a, "a"), text(b, "b")]
+    doubled = [text(a, "x"), text(b, "x"), text(c, "c")]
+
+    [
+      new: {keyed, keyed ++ [text(html, "n")], 2},
+      pasted: {keyed, [text(html, "n") | keyed], 0},
+      edited: {doubled, [text(c, "c"), text(html, "x"), text(b, "x")], 1},
+      moved: {doubled, [text(b, "x"), text(html, "c"), text(a, "x")], 1}
+    ]
+  end
+
   for writes <- [true, false] do
     @writes writes
 
-    # Two rows with one key and a new order: none is known to be a stored row.
-    test "no stored row, canonical writes: #{writes}: a text deeper in it is blocks too" do
-      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
-      inner = %{"type" => "composite", "name" => "part", "fields" => [@rt]}
-      parts = %{"name" => "parts", "type" => "arrayOf", "of" => inner}
-      hero = %{"type" => "composite", "name" => "hero", "fields" => [inner, parts]}
-      list = %{@list | "of" => hero}
+    for {what, html} <- @more_than_blocks do
+      @html html
 
-      holds = fn value, key ->
-        %{"_key" => key, "part" => %{"rt" => value}, "parts" => [%{"_key" => "p", "rt" => value}]}
-      end
+      test "canonical writes #{writes}, no stored row: #{what} is left as it was before" do
+        Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+        # With the setting on every text becomes blocks (owner ruling #44).
+        left = if @writes, do: PortableText.from_html(@html), else: @html
 
-      stored =
-        for {name, key} <- [{"A", "x"}, {"B", "x"}, {"C", "c"}], do: holds.(blocks(name), key)
+        for {way, {stored, rows, at}} <- ways(@html) do
+          for how <- [:save, :form],
+              do:
+                assert(
+                  Enum.at(read(how, as_posted(rows), stored, @list), at)["rt"] === left,
+                  to_string(way)
+                )
 
-      posted =
-        for {{name, key}, i} <- Enum.with_index([{"C", "c"}, {"A", "x"}, {"B", "x"}]),
-            into: %{} do
-          {to_string(i), holds.(PortableText.to_html(blocks(name)), key)}
-        end
-
-      for how <- [:save, :form] do
-        for {got, name} <- Enum.zip(read(how, posted, stored, list), ["C", "A", "B"]),
-            text <- [got["part"]["rt"], hd(got["parts"])["rt"]] do
-          assert is_list(text), "#{how}: #{inspect(text)}"
-          assert whose(text) == []
-          assert inspect(text) =~ "words of #{name}"
+          unless left == [], do: saved_twice(rows, stored)
         end
       end
     end
+
+    for {what, html} <- @blocks_hold_it do
+      @html html
+
+      test "canonical writes #{writes}, no stored row: #{what} become blocks" do
+        Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+
+        for {way, {stored, rows, at}} <- ways(@html) do
+          now = saved_twice(rows, stored)
+          assert Enum.at(now, at)["rt"] === PortableText.from_html(@html), to_string(way)
+        end
+      end
+    end
+
+    test "canonical writes #{writes}, no stored row: a text with no words is \"\", and stays so" do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+
+      for html <- @no_words, {way, {stored, rows, at}} <- ways(html) do
+        now = saved_twice(rows, stored)
+        assert Enum.at(now, at)["rt"] === "", "#{way}: #{html}"
+
+        # The editor on the page is not drawn again: it posts the same once more.
+        again = rows |> as_posted() |> Map.update!(to_string(at), &%{&1 | "rt" => html})
+        assert read(:save, again, now, @list) === now
+      end
+    end
+
+    test "canonical writes #{writes}, no stored row: a text deeper in it, by the same rule" do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+      inner = %{"type" => "composite", "name" => "part", "fields" => [@rt]}
+      parts = %{"name" => "parts", "type" => "arrayOf", "of" => inner}
+
+      list = %{
+        @list
+        | "of" => %{"type" => "composite", "name" => "hero", "fields" => [inner, parts]}
+      }
+
+      holds =
+        &%{"_key" => &2, "part" => %{"rt" => &1}, "parts" => [%{"_key" => "p", "rt" => &1}]}
+
+      stored = [holds.(words("A"), "a")]
+
+      for {html, now} <- [
+            {"<p>New</p>", PortableText.from_html("<p>New</p>")},
+            {"<p><br></p>", ""},
+            {@table, if(@writes, do: PortableText.from_html(@table), else: @table)}
+          ],
+          how <- [:save, :form] do
+        posted = %{"0" => holds.(html(words("A")), "a"), "1" => holds.(html, "n")}
+        assert [_, row] = read(how, posted, stored, list)
+        assert {row["part"]["rt"], hd(row["parts"])["rt"]} === {now, now}, "#{how}: #{html}"
+      end
+    end
+
+    # A legacy `body` is HTML in the form, so the save leaves it as the form has it.
+    test "canonical writes #{writes}, no stored row: a legacy body stays the HTML posted" do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+      body = %{"type" => "richText", "name" => "body"}
+      list = %{@list | "of" => %{"type" => "composite", "name" => "hero", "fields" => [body]}}
+      row = &%{"_key" => &2, "body" => &1}
+      stored = [row.(words("A"), "a")]
+      rows = [row.("<p>New</p>", "n") | stored]
+
+      for how <- [:save, :form],
+          do:
+            assert(hd(read(how, as_posted(rows, "body"), stored, list))["body"] === "<p>New</p>")
+
+      once = read(:save, as_posted(rows, "body"), stored, list)
+      assert read(:save, as_posted(once, "body"), once, list) === once
+    end
   end
 
-  # With the setting off a text can be HTML. One in no stored row stays so where
-  # the list holds HTML, and where it is one of the stored texts itself.
-  test "no stored row, canonical writes off: HTML that is stored stays HTML" do
-    Application.put_env(:barkpark, :canonical_shape_writes, false)
-    table = "<table><tr><td>Tea</td><td>30</td></tr></table>"
-    text = &%{"_type" => "hero", "_key" => "x", "rt" => &1}
+  describe "canonical writes off, no stored row" do
+    setup do
+      Application.put_env(:barkpark, :canonical_shape_writes, false)
+    end
 
-    for {stored, moved} <- [
-          {[text.("<p>A</p>"), %{text.(table) | "_key" => "y"}, text.("")], [1, 0, 2]},
-          {[text.(blocks("A")), text.(table), %{text.("") | "_key" => "y"}], [2, 1, 0]}
-        ],
-        how <- [:save, :form] do
-      rows = Enum.map(moved, &Enum.at(stored, &1))
+    test "only the rows of its own _type say what the list holds" do
+      stored = [text(words("A"), "a", "hero"), text("<p>B</p>", "b", "cta")]
 
-      posted =
-        for {row, i} <- Enum.with_index(rows), into: %{} do
-          html = if is_list(row["rt"]), do: PortableText.to_html(row["rt"]), else: row["rt"]
-          {to_string(i), %{row | "rt" => html}}
-        end
+      assert [hero, cta | _] =
+               saved_twice(
+                 [text("<p>N</p>", "n", "hero"), text("<p>N</p>", "m", "cta") | stored],
+                 stored
+               )
 
-      got = read(how, posted, stored, @list)
+      assert hero["rt"] === PortableText.from_html("<p>N</p>")
+      assert cta["rt"] === "<p>N</p>"
+    end
 
-      for {was, now} <- Enum.zip(rows, got),
-          is_binary(was["rt"]),
-          do: assert(now["rt"] == was["rt"], to_string(how))
+    test "a mixed list: HTML that is stored stays HTML wherever its row goes" do
+      stored = [text(words("A"), "x"), text(@table, "x"), text("<p>B</p>", "y"), text("", "z")]
+      rows = Enum.reverse(stored)
+      assert Enum.map(saved_twice(rows, stored), & &1["rt"]) === Enum.map(rows, & &1["rt"])
+    end
 
-      for {was, now} <- Enum.zip(rows, got), is_list(was["rt"]), do: assert(is_list(now["rt"]))
+    test "a list that holds no blocks stays HTML" do
+      stored = [text("<p>A</p>", "a"), text("", "b")]
+      rows = [text("<p>N</p>", "n") | stored]
+      assert saved_twice(rows, stored) === rows
+    end
+
+    test "a plugin's own type is left as it was" do
+      before = MapSet.to_list(CanonicalShapes.exempt_types())
+      on_exit(fn -> CanonicalShapes.publish_exempt_types(before) end)
+      CanonicalShapes.publish_exempt_types(["t" | before])
+
+      for writes <- [true, false] do
+        Application.put_env(:barkpark, :canonical_shape_writes, writes)
+        stored = [text(words("A"), "a")]
+        assert [%{"rt" => "<p>N</p>"}, _] = saved_twice([text("<p>N</p>", "n") | stored], stored)
+      end
     end
   end
 
