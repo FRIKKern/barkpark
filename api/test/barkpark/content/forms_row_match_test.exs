@@ -165,19 +165,38 @@ defmodule Barkpark.Content.FormsRowMatchTest do
     a_line: "<p>One</p><hr><p>Two</p>",
     a_lost_block: ~s(<div data-pt-block="p9" data-pt-type="pic">Pic</div><p>Words</p>),
     a_lost_object:
-      ~s(<p>say <span data-pt-object="{&quot;_type&quot;:&quot;chip&quot;,&quot;_key&quot;:&quot;o9&quot;}">Chip</span></p>)
+      ~s(<p>say <span data-pt-object="{&quot;_type&quot;:&quot;chip&quot;,&quot;_key&quot;:&quot;o9&quot;}">Chip</span></p>),
+    # A link's definition is not in the HTML, only its address. The second is
+    # named as the reader names a new one.
+    a_lost_definition: ~s(<p><a href="https://x.example" data-pt-def="m1">Book</a></p>),
+    a_lost_definition_named_as_a_new_one:
+      ~s(<p><a href="https://x.example" data-pt-def="b0m0">Book</a></p>),
+    a_link: ~s(<p>See <a href="https://x.example/?a=1&amp;b=2">it</a></p>),
+    spaces_in_code: "<p><code> a </code></p>",
+    a_space_between_paragraphs: "<p>A</p>&nbsp;<p>B</p>",
+    a_space_at_the_end: "<p>Hello </p>",
+    as_chrome_writes_it: ~s(<p>He said "no" &nbsp;twice</p>),
+    an_empty_paragraph: "<p>One</p><p><br></p><p>Two</p>"
   ]
 
   @blocks_hold_it [
     words: "<p>New words</p>",
     marks: "<h2>A</h2><p>b <strong>c</strong> <em>d</em></p><blockquote>e</blockquote>",
     lists: "<ul><li>One<ol><li>Two</li></ol></li><li>Three</li></ul>",
-    a_link: ~s(<p>See <a href="https://x.example/?a=1&amp;b=2">it</a></p>),
-    while_a_word_is_typed: "<p>Hello&nbsp;</p>\n<p> there <strong>you</strong> are</p>",
-    as_chrome_writes_it: "<p>He said \"no\" &nbsp;twice<br>and left &amp; that's it</p>"
+    a_line_break: "<p>One<br>two &amp; three</p>",
+    quotes_as_drawn: "<p>He said &quot;no&quot;, that's it</p>"
   ]
 
-  @no_words ["<p><br></p>", "<p></p>", "<p>&nbsp;</p>", "<h2><br></h2>", "<br>"] ++
+  @no_words [
+              "<p><br /></p>",
+              "<div><br></div>",
+              "<p> </p>",
+              "<p><br></p>",
+              "<p></p>",
+              "<p>&nbsp;</p>",
+              "<h2><br></h2>",
+              "<br>"
+            ] ++
               ["<ul><li><br></li></ul>", "<p><strong><br></strong></p><p><br></p>"]
 
   defp text(value, key, type \\ "hero"), do: %{"_type" => type, "_key" => key, "rt" => value}
@@ -257,17 +276,30 @@ defmodule Barkpark.Content.FormsRowMatchTest do
       end
     end
 
-    test "canonical writes #{writes}, no stored row: a text with no words is \"\", and stays so" do
+    test "canonical writes #{writes}, no stored row: a text with no words is left as it was before" do
       Application.put_env(:barkpark, :canonical_shape_writes, @writes)
 
       for html <- @no_words, {way, {stored, rows, at}} <- ways(html) do
-        now = saved_twice(rows, stored)
-        assert Enum.at(now, at)["rt"] === "", "#{way}: #{html}"
+        left = if @writes, do: [], else: html
+        posted = as_posted(rows)
+        now = read(:save, posted, stored, @list)
+        assert Enum.at(now, at)["rt"] === left, "#{way}: #{html}"
+        assert Enum.at(read(:form, posted, stored, @list), at)["rt"] === left
 
         # The editor on the page is not drawn again: it posts the same once more.
-        again = rows |> as_posted() |> Map.update!(to_string(at), &%{&1 | "rt" => html})
-        assert read(:save, again, now, @list) === now
+        assert read(:save, posted, now, @list) === now
+        assert read(:form, posted, now, @list) === now
       end
+    end
+
+    # Where an empty text is stored, and another row is changed beside it.
+    test "canonical writes #{writes}: save and form agree on an emptied text beside an edit" do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+      stored = [text(words("A"), "a"), text("", "n")]
+      posted = %{"0" => text("<p>A, edited</p>", "a"), "1" => text("<p><br></p>", "n")}
+      [_, saved] = read(:save, posted, stored, @list)
+      [_, form] = read(:form, posted, stored, @list)
+      assert saved["rt"] === form["rt"]
     end
 
     test "canonical writes #{writes}, no stored row: a text deeper in it, by the same rule" do
@@ -287,7 +319,7 @@ defmodule Barkpark.Content.FormsRowMatchTest do
 
       for {html, now} <- [
             {"<p>New</p>", PortableText.from_html("<p>New</p>")},
-            {"<p><br></p>", ""},
+            {"<p><br></p>", if(@writes, do: [], else: "<p><br></p>")},
             {@table, if(@writes, do: PortableText.from_html(@table), else: @table)}
           ],
           how <- [:save, :form] do
@@ -344,6 +376,37 @@ defmodule Barkpark.Content.FormsRowMatchTest do
       rows = [text("<p>N</p>", "n") | stored]
       assert saved_twice(rows, stored) === rows
     end
+
+    # The save holds the document's lock: a text is read once, and one stored
+    # empty not at all.
+    test "nothing but the reader's own work is added" do
+      long = String.duplicate("<p>Some words with <strong>bold</strong> in it.</p>", 5_000)
+      empty = [text(words("A"), "a"), text("", "n")]
+
+      for html <- [long, String.duplicate(" ", 50_000)] do
+        posted = %{"0" => text(html(words("A")), "a"), "1" => text(html, "n")}
+        assert work(fn -> read(:save, posted, empty, @list) end) < 100_000
+      end
+
+      html = "<p>" <> String.duplicate("<a ", 5_000) <> "hi</p>"
+      stored = [text(words("A"), "a")]
+      posted = %{"0" => text(html(words("A")), "a"), "1" => text(html, "n")}
+
+      {read, saved} =
+        {time(fn -> PortableText.from_html(html) end),
+         time(fn -> read(:save, posted, stored, @list) end)}
+
+      assert saved < 20 * read + 20_000, "#{saved} µs, the reader alone #{read}"
+    end
+
+    defp work(fun) do
+      {:reductions, before} = Process.info(self(), :reductions)
+      fun.()
+      {:reductions, now} = Process.info(self(), :reductions)
+      now - before
+    end
+
+    defp time(fun), do: Enum.min(for _ <- 1..3, do: fun |> :timer.tc() |> elem(0))
 
     test "a plugin's own type is left as it was" do
       before = MapSet.to_list(CanonicalShapes.exempt_types())
