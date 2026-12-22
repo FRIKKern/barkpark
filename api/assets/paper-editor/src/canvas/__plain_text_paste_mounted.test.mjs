@@ -1,9 +1,9 @@
-// Plain text on the clipboard. With `typing-rules="off"` it goes in character for character, a paragraph
-// for each line. In a field, characters that would give a block or a mark it does not hold stay as they
+// Plain text on the clipboard. With `typing-rules="off"` it goes in character for character: an empty line
+// starts a new paragraph, a single line break stays one, and a lone line goes in as typed. In a field, characters that would give a block or a mark it does not hold stay as they
 // are. With neither, Markdown is read as before.
 // Run: node src/canvas/__plain_text_paste_mounted.test.mjs
 import assert from "node:assert/strict";
-import { mount, paragraph, paste, run, select, tick, window } from "./__mounted_canvas.mjs";
+import { mount, paragraph, paste, press, run, select, tick, window } from "./__mounted_canvas.mjs";
 
 const VOCABULARY = JSON.stringify({ styles: ["normal"], lists: [], marks: ["em"], annotations: [{ name: "link" }], of: [] });
 const cases = [];
@@ -18,9 +18,10 @@ const lines = (canvas) => canvas._editor.getJSON().content.flatMap((node) => {
   }).join("").split("\n");
 });
 const marks = (canvas) => canvas._editor.getJSON().content.flatMap((node) => (node.content ?? []).map((leaf) => [leaf.text, ...(leaf.marks ?? []).map((mark) => mark.type)]));
-async function pasted(attributes, text, { html = "", plain = false, blocks, at = 1 } = {}) {
+async function pasted(attributes, text, { html = "", plain = false, blocks, at = 1, first = () => {} } = {}) {
   const canvas = await mount(attributes, blocks);
   select(canvas, ...[at].flat());
+  first(canvas);
   // Paste as plain text: Ctrl or Cmd with Shift and V.
   Object.assign(canvas._editor.view.input, plain ? { shiftKey: true, lastKeyCode: 86 } : { shiftKey: false });
   paste(canvas, html, text);
@@ -58,10 +59,10 @@ for (const [name, { text, made, mark, held }] of Object.entries(CASES)) {
     for (const attributes of [{ "typing-rules": "off" }, { helpers: "off" }, { "typing-rules": "off", "data-vocabulary": VOCABULARY }]) {
       for (const way of [{}, { plain: true }, { plain: true, html: OTHER }]) {
         const canvas = await pasted(attributes, text, way);
-        const written = text.split("\n");
-        assert.deepEqual(lines(canvas), written, JSON.stringify([attributes, way]));
-        assert.equal(canvas._editor.state.doc.childCount, written.length, "a paragraph for each line");
-        assert.deepEqual(canvas.recoverySnapshot().blocks.map((block) => block.content), written.map((value) => [{ type: "text", value }]), "and stored so");
+        assert.deepEqual(lines(canvas), text.split("\n"), JSON.stringify([attributes, way]));
+        const { blocks } = canvas.recoverySnapshot();
+        assert.deepEqual([blocks.length, blocks[0].type, ...new Set(blocks[0].content.map((each) => each.type))], [1, "paragraph", "text"]);
+        assert.equal(blocks[0].content.map((each) => each.value).join(""), text, "and stored so");
         assert.equal(canvas.undo(), true);
         assert.deepEqual([lines(canvas), canvas.can("undo")], [[""], false], "one step to undo");
         canvas.remove();
@@ -77,6 +78,67 @@ for (const [name, { text, made, mark, held }] of Object.entries(CASES)) {
     }
   });
 }
+
+// One line into text that has marks is part of that text; where a link or italic begins, it is outside.
+const link = (value) => ({ type: "link", href: "https://example.com/guide", children: [{ type: "text", value }] });
+const SEE = (inner) => [paragraph("p-1", "See ", inner, " now")];
+const STYLED = { link: SEE(link("the guide")), italic: SEE({ type: "em", children: [{ type: "text", value: "the guide" }] }), bold: SEE({ type: "strong", children: [{ type: "text", value: "the guide" }] }) };
+const OFF = [{ "typing-rules": "off" }, { helpers: "off" }];
+const WAYS = [{}, { plain: true }, { plain: true, html: OTHER }];
+for (const [mark, blocks] of Object.entries(STYLED)) {
+  test(`one line pasted inside ${mark} text is part of it`, async () => {
+    for (const attributes of OFF) for (const way of WAYS) for (const text of ["NEW", "a_b_c", "**x**", "A. Hansen wrote", "# head", "https://example.com"]) {
+      const canvas = await pasted(attributes, text, { ...way, blocks, at: 9 });
+      assert.deepEqual(marks(canvas), [["See "], [`the ${text}guide`, mark], [" now"]], JSON.stringify([attributes, way]));
+      canvas.remove();
+    }
+  });
+}
+// `the guide` stands at 5 to 14, in "See the guide now"; FIRST has it first in the paragraph, at 1 to 10.
+const FIRST = Object.fromEntries(Object.entries(STYLED).map(([mark, [{ id, type, content }]]) => [mark, [{ id, type, content: content.slice(1) }]]));
+const inPlaces = async (rows) => {
+  for (const attributes of OFF) for (const way of WAYS) for (const [blocks, at, want] of rows) {
+    const canvas = await pasted(attributes, "NEW", { ...way, blocks, at });
+    assert.deepEqual(marks(canvas), want, JSON.stringify([attributes, way, at]));
+    canvas.remove();
+  }
+};
+test("over a selected part inside a link, a pasted line is part of the link", () => inPlaces([
+  [STYLED.link, [9, 11], [["See "], ["the NEWide", "link"], [" now"]]],
+  [STYLED.link, [9, 14], [["See "], ["the NEW", "link"], [" now"]]],
+]));
+test("at the end of italic or bold, a pasted line is part of it", () => inPlaces([
+  [STYLED.italic, 14, [["See "], ["the guideNEW", "italic"], [" now"]]],
+  [STYLED.bold, 14, [["See "], ["the guideNEW", "bold"], [" now"]]],
+]));
+test("at the start or end of a link, or over its first word, a pasted line is plain text outside it", () => inPlaces([
+  [STYLED.link, 5, [["See NEW"], ["the guide", "link"], [" now"]]],
+  [STYLED.link, 14, [["See "], ["the guide", "link"], ["NEW now"]]],
+  [STYLED.link, [5, 8], [["See NEW"], [" guide", "link"], [" now"]]],
+  [FIRST.link, 1, [["NEW"], ["the guide", "link"], [" now"]]],
+]));
+test("at the start of italic, a pasted line is plain text", () => inPlaces([
+  [STYLED.italic, 5, [["See NEW"], ["the guide", "italic"], [" now"]]],
+  [FIRST.italic, 1, [["NEW"], ["the guide", "italic"], [" now"]]],
+]));
+test("one line pasted after Mod+B takes the bold that waits, in the middle of a link too", async () => {
+  const first = (canvas) => press(canvas, "b", { ctrlKey: true, keyCode: 66 });
+  for (const way of WAYS) {
+    const canvas = await pasted(OFF[0], "a_b_c", { ...way, first });
+    assert.deepEqual(marks(canvas), [["a_b_c", "bold"]]);
+    canvas.remove();
+    const both = await pasted(OFF[0], "a_b_c", { ...way, first, blocks: STYLED.link, at: 9 });
+    assert.deepEqual(marks(both).map(([text, ...rest]) => [text, ...rest.sort()]), [["See "], ["the ", "link"], ["a_b_c", "bold", "link"], ["guide", "link"], [" now"]]);
+    both.remove();
+  }
+});
+test("in a field, one line it does not read as Markdown is part of the text it is pasted into", async () => {
+  for (const mark of ["link", "italic"]) for (const text of ["NEW", "# head", "1. first", "A. Hansen wrote"]) for (const way of WAYS) {
+    const canvas = await pasted({ "data-vocabulary": VOCABULARY }, text, { ...way, blocks: STYLED[mark], at: 9 });
+    assert.deepEqual(marks(canvas), [["See "], [`the ${text}guide`, mark], [" now"]], JSON.stringify([text, way]));
+    canvas.remove();
+  }
+});
 
 test("a field reads what it holds and leaves the rest as written", async () => {
   const field = { "data-vocabulary": VOCABULARY };
@@ -98,7 +160,8 @@ test("a field reads what it holds and leaves the rest as written", async () => {
 });
 
 test("with the typing rules off: blank lines, spaces, backslashes and addresses", async () => {
-  const canvas = await pasted({ "typing-rules": "off" }, "  two  spaces\r\n\r\n \n\\*star\\*\ttab\nhttps://example.com/a and me@example.com\n");
+  const canvas = await pasted({ "typing-rules": "off" }, "  two  spaces\r\n\r\n\\*star\\*\ttab\nhttps://example.com/a and me@example.com\n");
+  assert.equal(canvas._editor.state.doc.childCount, 2, "a new paragraph after the empty line, a line break after the other");
   assert.deepEqual(lines(canvas), ["  two  spaces", "\\*star\\*\ttab", "https://example.com/a and me@example.com"]);
   canvas.remove();
   const address = await pasted({ "typing-rules": "off" }, "https://example.com", { blocks: [paragraph("p-1", "A lamp here")], at: [3, 7] });
