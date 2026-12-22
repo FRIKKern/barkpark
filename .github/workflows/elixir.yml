@@ -2375,7 +2375,7 @@ jobs:
       - name: DB setup
         id: db
         env:
-          TEST_LANES: ${{ runner.environment == 'github-hosted' && '2' || '1' }}
+          TEST_LANES: '1'
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           mix ecto.create
@@ -2620,7 +2620,13 @@ jobs:
           # the BEAM, prints the top processes, and fails with 124. It never
           # changes the exit code of a run it did not stop.
           #
-          # TWO LANES: scripts/elixir-test-lanes.sh splits this cell's files over
+          # ONE LANE since 2026-12-22 (TEST_LANES here and in DB setup). With two,
+          # #37435 went red on time alone in three rounds: the lanes compile their
+          # files at once while async tests already run, and database connections
+          # waited too long. Two lanes come back after three green full rounds in a
+          # row under load like main's.
+          #
+          # LANES: scripts/elixir-test-lanes.sh can split this cell's files over
           # TEST_LANES BEAMs on this one runner, each with its own Postgres
           # server, working tree and /tmp, and one watchdog each. Files that read
           # a clock run alone afterwards. Self-hosted runners keep one lane.
@@ -2628,7 +2634,7 @@ jobs:
             --out "$RUNNER_TEMP/test-watchdog" -- mix test
         env:
           # The same expression as in DB setup, which starts the lanes' servers.
-          TEST_LANES: ${{ runner.environment == 'github-hosted' && '2' || '1' }}
+          TEST_LANES: '1'
           # Per-file times for the partitioner (gh-36528), one TSV per cell.
           BARKPARK_TEST_TIMINGS: ${{ runner.temp }}/elixir-test-timings/p${{ matrix.partition }}.tsv
 

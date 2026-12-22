@@ -37,7 +37,9 @@ defmodule Barkpark.PubSubSingletonCensusTest do
   that way rather than dressed up. The load-bearing guard here is set equality;
   the `no_repo` check only catches the crudest regression.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   alias Barkpark.PubSubSingletons
 

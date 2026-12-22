@@ -30,7 +30,9 @@ defmodule Barkpark.Receipts.SentinelOkReturnerLensTest do
   PAID (return the write result), DECLARED in code, or adjudicated on the
   ledger — never by silently editing the baseline.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @write_funs [
     :insert,
