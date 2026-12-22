@@ -18,10 +18,11 @@ defmodule BarkparkWeb.Studio.BigObjectRichTextAutosaveCostTest do
   @moduletag timeout: 300_000
   @objects 50_000
   # Was 135M, set when the form lost all 50k objects at each save and drew an
-  # editor without them: 117.5M seen, 129.8M not (main at 6eba5fca). The form
-  # keeps them now and they are drawn: 151.9M seen, 159.8M not, on one machine.
-  # The 264M and 328M this test was made for are still far over it.
-  @bound 175_000_000
+  # editor without them: 114-126M (main at 0fc60ab2). The form keeps them now and
+  # the page draws them: 142-162M, 18 runs on one machine. CI counts up to 8% more,
+  # so the bound is 15% over the highest. The 264M and 328M this test was made for
+  # are still far over it.
+  @bound 186_000_000
 
   defp span(k, t), do: %{"_type" => "span", "_key" => k, "text" => t, "marks" => []}
   defp chip(k), do: %{"_type" => "chip", "_key" => k, "v" => 1}
