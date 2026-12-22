@@ -1164,7 +1164,7 @@ defmodule Barkpark.Content.Forms do
       cond do
         is_list(value) -> {name, value}
         value == PortableText.to_html(stored) -> {name, stored}
-        true -> {name, PortableText.from_html(value, stored, field: field, drawn: true)}
+        true -> {name, PortableText.from_html(value, stored, field: field)}
       end
     end
   end

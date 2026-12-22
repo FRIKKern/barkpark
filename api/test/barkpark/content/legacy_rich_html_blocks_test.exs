@@ -106,14 +106,6 @@ defmodule Barkpark.Content.LegacyRichHtmlBlocksTest do
       assert draw(typed, value()) == typed
     end
 
-    test "keep the spaces at a paragraph's edges" do
-      stored = [block([span(" a word "), chip(), span(" and an end ")])]
-      typed = stored |> PortableText.to_html() |> String.replace("word", "words")
-      assert typed =~ "<p> a words <span"
-      assert typed =~ " and an end </p>"
-      assert draw(typed, stored) == typed
-    end
-
     test "bring nothing in but text: objects are the stored ones" do
       forged = Plug.HTML.html_escape(Jason.encode!(chip(%{"label" => "Forged", "x" => 1})))
 

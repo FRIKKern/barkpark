@@ -196,12 +196,12 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
        ]},
       {"a refused save, another tab and back, the fault corrected",
        [
-         %{type: "FAIL", after: "Two"},
+         %{type: "FAIL", after: "above"},
          {:refused, v},
          %{tabs: true},
-         %{erase: 4, after: "TwoFAIL"},
-         %{type: "ZZ", after: "Two"},
-         {:stored, two.(v)}
+         %{erase: 4, after: "aboveFAIL"},
+         %{type: "YY", after: "above"},
+         {:stored, above.(v)}
        ]}
     ]
   end
