@@ -191,7 +191,9 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       desk_published_view: nil,
       desk_changes: nil,
       desk_review: nil,
-      desk_row_tags: nil
+      desk_row_tags: nil,
+      # Opened again it is new to the person (`OthersSaved`).
+      editor_others_saved: nil
     )
     |> PostBases.reset()
     |> PostIdentity.close_dialogs()

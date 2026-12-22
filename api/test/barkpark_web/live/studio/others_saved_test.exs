@@ -119,35 +119,95 @@ defmodule BarkparkWeb.Studio.OthersSavedTest do
       refute render(a) =~ @words
     end
 
-    test "#{surface}: where the conflict box says it, the line does not, then or later", c do
+    test "#{surface}: where the conflict box has been up, the line does not come after it", c do
       c = %{c | surface: @surface}
-      a = open(c)
       {_, api} = other()
 
-      # A word of A's that is not stored yet, in the field the other rewrites.
-      :sys.replace_state(a.pid, fn state ->
-        assigns = state.socket.assigns
+      # The other saves quietly first, or not, before both have changed the title.
+      for quiet? <- [false, true] do
+        {:ok, _} = title(c, "T0", [])
+        a = open(c)
 
-        assigns = %{
-          assigns
-          | editor_dirty: true,
-            editor_unsaved_keys: MapSet.new(["title"]),
-            editor_form: Map.put(assigns.editor_form, "title", "A's title"),
-            __changed__: %{}
-        }
+        if quiet? do
+          save(c, "quiet", caller_context: api)
+          label(a, "quiet")
+          assert has_element?(a, "[data-others-saved].is-on")
+        end
 
-        put_in(state.socket.assigns, assigns)
-      end)
+        unsaved_title(a)
+        {:ok, _} = title(c, "B's title", caller_context: api)
+        assert eventually(fn -> has_element?(a, "[data-test-id=doc-conflict-banner]") end)
+        refute has_element?(a, "[data-others-saved].is-on")
 
-      attrs = %{"doc_id" => "drafts." <> c.id, "title" => "B's title", "content" => stored(c)}
-      {:ok, _} = Content.upsert_document(c.type, attrs, "production", caller_context: api)
+        render_hook(a, "reload-remote-doc", %{})
+        refute has_element?(a, "[data-test-id=doc-conflict-banner]")
+        refute has_element?(a, "[data-others-saved].is-on")
 
-      assert eventually(fn -> has_element?(a, "[data-test-id=doc-conflict-banner]") end)
-      refute render(a) =~ @words
-
-      render_hook(a, "reload-remote-doc", %{})
-      refute has_element?(a, "[data-test-id=doc-conflict-banner]")
-      refute render(a) =~ @words
+        save(c, "after #{quiet?}", caller_context: api)
+        label(a, "after #{quiet?}")
+        refute has_element?(a, "[data-others-saved].is-on")
+      end
     end
+  end
+
+  test "studio: a document closed to its list and opened again says nothing of before", c do
+    c = %{c | surface: :studio}
+    a = open(c)
+    {_, api} = other()
+    save(c, "while it is open", caller_context: api)
+    label(a, "while it is open")
+    assert has_element?(a, "[data-others-saved].is-on")
+
+    render_patch(a, "#{c.root}/#{c.type}")
+    assert eventually(fn -> not has_element?(a, "#editor-form") end)
+    render_patch(a, "#{c.root}/#{c.type}/#{c.id}")
+    assert eventually(fn -> has_element?(a, "#editor-form") end)
+    refute has_element?(a, "[data-others-saved].is-on")
+  end
+
+  test "desk: a document closed to its list and opened again says nothing of before", c do
+    a = open(c)
+    {_, api} = other()
+    list = "#{c.root}/_desk/#{c.type}"
+    save(c, "while it is open", caller_context: api)
+    label(a, "while it is open")
+    assert has_element?(a, "[data-others-saved].is-on")
+
+    render_patch(a, list)
+    assert eventually(fn -> not has_element?(a, "#editor-form") end)
+    # The desk still hears of the document.
+    save(c, "while it is closed", caller_context: api)
+
+    assert eventually(fn -> form(a)["meta"]["label"] == "while it is closed" end)
+
+    render_patch(a, "#{list};#{c.id}")
+    assert eventually(fn -> has_element?(a, "#editor-form") end)
+    refute has_element?(a, "[data-others-saved].is-on")
+
+    save(c, "after it is opened", caller_context: api)
+    label(a, "after it is opened")
+    assert has_element?(a, "[data-others-saved].is-on")
+  end
+
+  defp title(c, title, opts) do
+    attrs = %{"doc_id" => "drafts." <> c.id, "title" => title, "content" => stored(c)}
+    Content.upsert_document(c.type, attrs, "production", opts)
+  end
+
+  # A word of this page's that is not stored yet.
+  defp unsaved_title(view) do
+    :sys.replace_state(view.pid, fn state ->
+      assigns = state.socket.assigns
+
+      assigns = %{
+        assigns
+        | editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["title"]),
+          editor_form: Map.put(assigns.editor_form, "title", "A's title"),
+          __changed__: %{}
+      }
+
+      put_in(state.socket.assigns, assigns)
+    end)
   end
 end

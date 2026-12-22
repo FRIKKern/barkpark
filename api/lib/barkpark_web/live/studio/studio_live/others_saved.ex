@@ -25,28 +25,43 @@ defmodule BarkparkWeb.Studio.StudioLive.OthersSaved do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  import Phoenix.LiveView, only: [attach_hook: 4]
+
   alias Barkpark.Content.{DraftId, ListenActor}
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.ReadonlyFields
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias Phoenix.LiveView.JS
 
+  @doc """
+  From the page's `mount/3`: a person who has been shown the conflict box has
+  been told, whoever raised it and whatever takes it away.
+  """
+  def watch(socket), do: attach_hook(socket, :others_saved, :after_render, &told/1)
+
+  defp told(%{assigns: %{doc_conflict: true}} = socket) do
+    said = {PostIdentity.of(socket), :said}
+
+    if socket.assigns[:editor_others_saved] == said,
+      do: socket,
+      else: assign(socket, editor_others_saved: said)
+  end
+
+  defp told(socket), do: socket
+
   @doc "The page took in the news `msg` of a save of the open document."
   def heard(socket, msg) do
     open = PostIdentity.of(socket)
 
-    cond do
-      match?({^open, _}, socket.assigns[:editor_others_saved]) ->
-        socket
-
-      not another?(msg[:actor], socket) ->
-        socket
-
-      true ->
-        say = if socket.assigns[:doc_conflict] == true, do: :said, else: :say
-        assign(socket, editor_others_saved: {open, say})
-    end
+    if put_away?(socket.assigns) or match?({^open, _}, socket.assigns[:editor_others_saved]) or
+         not another?(msg[:actor], socket),
+       do: socket,
+       else: assign(socket, editor_others_saved: {open, :say})
   end
+
+  # The desk keeps the last document it edited, and hears of it, after its pane
+  # is closed.
+  defp put_away?(assigns), do: is_binary(assigns[:desk_base]) and is_nil(assigns[:editing])
 
   @doc "The editor holds what the address names; `was` is the document it held."
   def opened(socket, was) do
@@ -77,6 +92,7 @@ defmodule BarkparkWeb.Studio.StudioLive.OthersSaved do
       .bp-others-saved[hidden] { display: none; }
       .bp-others-saved.is-on { padding: 6px 20px; border-top: 1px solid var(--border); }
       .bp-others-saved p { margin: 0; }
+      .bp-others-saved:not(.is-on) [data-others-saved-copied] { display: none; }
       .bp-others-saved-buttons { display: flex; gap: 4px; margin-left: auto; }
       @media (pointer: coarse) { .bp-others-saved .btn { min-height: 44px; } }
     </style>

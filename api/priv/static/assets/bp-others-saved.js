@@ -19,7 +19,8 @@
 
   var LINE = "[data-others-saved]";
   var TEXT = "input, textarea, select, [contenteditable=true]";
-  var NO_TEXT = ["hidden", "checkbox", "radio", "password", "file", "button", "submit", "range", "color"];
+  var NO_TEXT = ["hidden", "checkbox", "radio", "password", "file", "button", "submit", "range", "color",
+    "date", "datetime-local", "time", "month", "week"];
   var from = null;
 
   function at(target, selector) {

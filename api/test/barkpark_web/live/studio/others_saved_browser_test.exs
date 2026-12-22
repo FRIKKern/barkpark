@@ -49,6 +49,8 @@ defmodule BarkparkWeb.Studio.OthersSavedBrowserTest do
             field.("note", "text"),
             field.("body", "richText"),
             Map.put(field.("rows", "arrayOf"), "of", row),
+            # Not text of the person's: not copied.
+            field.("day", "date"),
             field.("last", "string")
           ]
         },
@@ -104,6 +106,7 @@ defmodule BarkparkWeb.Studio.OthersSavedBrowserTest do
       "note" => "A note",
       "body" => [block("b1", "Words in the text")],
       "rows" => [%{"_type" => "row", "_key" => "a", "name" => "In a row"}],
+      "day" => "2026-12-22",
       "last" => last
     }
   end

@@ -126,6 +126,7 @@ defmodule BarkparkWeb.Studio.StudioLive do
       # write's broadcast, not once per callback (task-5ebd32518e2aaae4).
       |> BarkparkWeb.Studio.SchemaWatch.attach()
       |> attach_hook(:studio_leave_follow, :after_render, &leave_follow/1)
+      |> BarkparkWeb.Studio.StudioLive.OthersSaved.watch()
       |> Mount.init()
       |> LeaveAsk.init()
       # Before Caps: no write while the question is open over a patch into
