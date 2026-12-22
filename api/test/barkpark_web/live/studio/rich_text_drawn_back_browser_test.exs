@@ -225,7 +225,7 @@ defmodule BarkparkWeb.Studio.RichTextDrawnBackBrowserTest do
     page = said(browser, "look\n")
     Enum.any?(1..3, fn _ -> eventually(fn -> stored(type, id) == want end) end)
     now = stored(type, id)
-    quiet()
+    BarkparkWeb.QuietPages.wait()
     assert Port.command(browser, "go\n")
     if now != want, do: %{missing: want -- now, instead: now -- want, page: page}
   end
@@ -233,41 +233,6 @@ defmodule BarkparkWeb.Studio.RichTextDrawnBackBrowserTest do
   defp stored(type, id) do
     {doc, _, _} = Content.fetch_doc_with_draft(type, id, @dataset)
     List.wrap(doc.content["text"])
-  end
-
-  # A page left while it reads takes the test's database connection with it, so
-  # it is left when none of them reads, twice in a row.
-  defp quiet do
-    still? = fn ->
-      Process.sleep(50)
-      not Enum.any?(Phoenix.LiveView.Debug.list_liveviews(), &reads?(&1.pid))
-    end
-
-    assert eventually(fn -> still?.() and still?.() end)
-  end
-
-  # The page handles what it was sent first; a read is a task it started.
-  defp reads?(page) do
-    try do
-      Phoenix.LiveView.Debug.socket(page)
-    catch
-      # It ended since the pages were listed.
-      :exit, _reason -> :ended
-    end
-
-    case Process.info(page, :links) do
-      {:links, links} -> Enum.any?(links, &(is_pid(&1) and started_by?(&1, page)))
-      nil -> false
-    end
-  end
-
-  defp started_by?(pid, page) do
-    with {:dictionary, dictionary} <- Process.info(pid, :dictionary),
-         {_, ancestors} <- List.keyfind(dictionary, :"$ancestors", 0) do
-      page in ancestors
-    else
-      _ -> false
-    end
   end
 
   defp cookies do
