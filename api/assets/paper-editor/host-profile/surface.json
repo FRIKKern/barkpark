@@ -1,7 +1,7 @@
 {
-  "contract": "1.26.0",
+  "contract": "1.27.0",
   "editor": "0.1.0-alpha.2",
-  "build": "4e3cd1d0dad2",
+  "build": "408d3bb275a8",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -33,6 +33,7 @@
       ],
       "attribute": [
         "block-cards",
+        "block-handle",
         "data-constraints",
         "data-dataset",
         "data-field-caps",
@@ -43,10 +44,16 @@
         "data-scope-prefix",
         "data-token",
         "data-vocabulary",
+        "duplicate-key",
         "editable",
         "format-bubble",
+        "helpers",
+        "markdown-key",
         "mention-trigger",
-        "slash-menu"
+        "move-key",
+        "palette-key",
+        "slash-menu",
+        "typing-rules"
       ],
       "class": [
         "bp-canvas-mount-failed",
