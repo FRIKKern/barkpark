@@ -27,6 +27,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
   alias Barkpark.Content.PortableText
   alias BarkparkWeb.EditorPost
   alias BarkparkWeb.PageSeen
+  alias BarkparkWeb.Studio.StudioLive.RefusedSave
 
   @moduletag :studio_live
 
@@ -267,29 +268,77 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
 
   # Review changes' Revert writes a published body back as it is stored, also
   # an HTML string over a draft that holds blocks (#26990).
-  test "Revert to a published HTML body stores that string, and it stays so", c do
-    html = ~s(<p>\n  Published <a href="https://x.example/">words</a>\n</p>)
-    store_content(c, %{"body" => html, "note" => "n0"})
+  defp review(c, html) do
+    store_content(c, %{"body" => html})
     {:ok, _} = Content.publish_document(c.id, c.type, "production")
-    {:ok, %{content: %{"body" => published}}} = Content.get_document(c.id, c.type, "production")
-    assert is_binary(published) and published =~ "\n"
-    store_content(c, %{"body" => value(), "note" => "n0"})
+    assert is_binary(published(c)) and published(c) =~ "\n"
+    store_content(c, %{"body" => value()})
 
     review = ",changesInspectorTab=review,inspect=sanity%2Fstructure%2Fhistory"
     {:ok, view, _} = live(c.conn, "#{c.root}/_desk/#{c.type};#{c.id}#{review}")
     render_async(view, 5_000)
     assert eventually(fn -> has_element?(view, "#editor-form") end)
-    EditorPost.push(view, "desk-field-revert", %{"field" => "body"})
-    assert stored(c)["body"] === published
-
-    # The page posts the body as the form now holds it.
     view
-    |> form("[data-pane-editing] #editor-form", %{"doc" => %{"title" => "T1"}})
+  end
+
+  defp published(c) do
+    {:ok, %{content: %{"body" => body}}} = Content.get_document(c.id, c.type, "production")
+    body
+  end
+
+  defp revert(view), do: EditorPost.push(view, "desk-field-revert", %{"field" => "body"})
+
+  # The page posts the body beside the title, as the form now holds it.
+  defp retitle(c, view, title) do
+    view
+    |> form("[data-pane-editing] #editor-form", %{"doc" => %{"title" => title}})
     |> render_change(%{"_target" => ["doc", "title"]})
 
     {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
-    assert doc.title == "T1"
-    assert doc.content["body"] === published
+    assert doc.title == title
+  end
+
+  test "Revert to a published HTML body stores that string, and it stays so", c do
+    html = ~s(<p>\n  Published <a href="https://x.example/">words</a>\n</p>)
+    view = review(c, html)
+    published = published(c)
+    revert(view)
+    assert stored(c)["body"] === published
+    retitle(c, view, "T1")
+    assert stored(c)["body"] === published
+  end
+
+  test "a refused Revert to a published HTML body stays Not saved until one lands", c do
+    view = review(c, ~s(<p>\n  Published FAIL <a href="https://x.example/">words</a>\n</p>))
+    published = published(c)
+
+    prior = Barkpark.PluginEnv.capture()
+    Barkpark.PluginEnv.put!([BarkparkWeb.Studio.TopLevelRichTextDrawing.Halt])
+    on_exit(fn -> Barkpark.PluginEnv.restore(prior) end)
+
+    held = fn step ->
+      assigns = :sys.get_state(view.pid).socket.assigns
+      assert RefusedSave.keys(assigns) == ["body"], step
+      assert RefusedSave.token(assigns) == "Save failed", step
+      assert RefusedSave.status(assigns) == "Not saved: body", step
+      assert assigns.editor_form["body"] === published, step
+      assert has_element?(view, ~s([data-pane-editing][data-desk-save="Save failed"])), step
+      assert stored(c)["body"] == value(), step
+      assert published(c) === published, step
+    end
+
+    revert(view)
+    held.("the refused Revert")
+    # The title is saved, the body beside it is not.
+    retitle(c, view, "T1")
+    held.("an edit in another field")
+
+    Barkpark.PluginEnv.restore(prior)
+    revert(view)
+    assert stored(c)["body"] === published
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assert RefusedSave.keys(assigns) == []
+    assert RefusedSave.token(assigns) == "Saved"
   end
 
   # The Published tab draws no rich text editor: it is locked, and shows the
