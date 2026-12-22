@@ -498,6 +498,9 @@ defmodule Barkpark.Plugins.Sheets.Session do
 
       receive do
         {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+      after
+        # The same limit and the same exit as the call above.
+        @call_timeout -> exit({:timeout, {GenServer, :call, [pid, :discard, @call_timeout]}})
       end
     after
       Process.demonitor(ref, [:flush])
