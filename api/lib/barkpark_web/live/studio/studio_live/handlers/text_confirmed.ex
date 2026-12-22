@@ -36,11 +36,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
   is drawn anew (`redrawn/2`, `loaded/1`). A socket that mounted as a rejoin
   (`_mounts` > 0) reads a top-level post against that digest until it has
   drawn or confirmed the field itself (`rejoin_seen/4`).
+
+  The digest is of the value, not of how the editor drew it. A page opened
+  before an update keeps the editor the former version drew, over the same
+  value: the digest matched, and its first word was stored without the blocks
+  that drawing did not show (`old_drawings/3`). So the page also posts which
+  drawing its editor has (`drawing/1`).
   """
 
   import Phoenix.Component, only: [assign: 2]
   import Phoenix.LiveView, only: [push_event: 3]
 
+  alias Barkpark.Content.LegacyRichHtml
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
   alias BarkparkWeb.Components.Fields.CompositeField
@@ -53,8 +60,73 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
   @event "bp:form-confirmed"
   @key "ok"
 
+  # CHANGE THIS when a top-level rich text's editor is drawn otherwise than
+  # before from the same value, and make `shown_whole?/1` the former drawing.
+  @drawing "1"
+
   @doc "The `_bp_seen` key the digests sit under."
   def key, do: @key
+
+  @doc """
+  What the wrapper of the top-level rich text `name` (`doc[body]`) posts as
+  `_bp_rt_drawing[]`: the drawing its editor has. It sits inside the
+  `phx-update="ignore"` wrapper, so it goes with the editor, never with the
+  server that draws the page around it.
+  """
+  def drawing(name), do: "#{name}|#{@drawing}"
+
+  @doc """
+  The socket with the top-level rich texts whose post (`posted`, the post's
+  doc; `params`, all of it) was typed in an editor a former version drew,
+  which did not show all of the stored value. Their posts are read as typed on
+  a value not known, by an autosave and by a Save (`UnderLock.top/4`): the
+  store is kept and the words are held, until the field is drawn anew.
+
+  Such a page names no drawing, or another one, and its text names no block,
+  object or annotation. A text the former drawing showed whole is not held.
+  """
+  def old_drawings(socket, params, posted) when is_map(posted) do
+    drawn = List.wrap(params["_bp_rt_drawing"])
+    known = seen_oks(params["_bp_seen"])
+    content = stored_content(socket)
+
+    old =
+      for key <- rich_keys(socket.assigns[:editor_schema]),
+          name = RemoteValues.input_name(key),
+          html = Map.get(posted, key),
+          is_binary(html),
+          is_map_key(known, name),
+          drawing(name) not in drawn,
+          not names?(html),
+          not shown_whole?(Map.get(content, key)),
+          into: MapSet.new(),
+          do: name
+
+    if MapSet.size(old) == 0,
+      do: socket,
+      else: assign(socket, editor_rt_old: MapSet.union(old_drawn(socket), old))
+  end
+
+  def old_drawings(socket, _params, _posted), do: socket
+
+  @doc "The input names of the fields `old_drawings/3` found, not drawn anew since."
+  def old_drawn(socket), do: socket.assigns[:editor_rt_old] || MapSet.new()
+
+  # The drawing before the first `@drawing`: the HTML of the blocks, cleaned as
+  # a stored HTML string is (`LegacyRichHtml.for_editor/1`), which takes the
+  # names of blocks, objects and annotations off.
+  defp shown_whole?(stored) do
+    if PortableText.value?(stored) do
+      html = PortableText.to_html(stored)
+
+      not names?(html) or
+        PortableText.from_html(LegacyRichHtml.for_editor(html), stored) == stored
+    else
+      true
+    end
+  end
+
+  defp names?(html), do: Regex.match?(~r/<[^<>]*\sdata-/, html)
 
   @doc "The digest of a free-text value."
   def digest(value) when is_binary(value),
@@ -292,6 +364,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
   load draws the wrappers anew, and the page is sent their digests.
   """
   def loaded(socket) do
+    socket = assign(socket, editor_rt_old: MapSet.new())
+
     if socket.assigns[:editor_rejoined?] == true do
       names = Enum.map(rich_keys(socket.assigns[:editor_schema]), &RemoteValues.input_name/1)
 
@@ -342,12 +416,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
 
   defp push_rich(socket, _form, _except), do: socket
 
-  defp taken(socket, names),
-    do:
-      assign(socket,
-        editor_rt_rejoin:
-          MapSet.difference(socket.assigns[:editor_rt_rejoin] || MapSet.new(), MapSet.new(names))
-      )
+  defp taken(socket, names) do
+    names = MapSet.new(names)
+
+    assign(socket,
+      editor_rt_rejoin:
+        MapSet.difference(socket.assigns[:editor_rt_rejoin] || MapSet.new(), names),
+      editor_rt_old: MapSet.difference(old_drawn(socket), names)
+    )
+  end
 
   @doc """
   The fields a rejoin hold of a top-level rich text paused (`rejoin_seen/4`),

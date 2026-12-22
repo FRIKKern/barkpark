@@ -825,6 +825,10 @@ defmodule BarkparkWeb.Components.FieldInputs do
   # object dialog. A field that declares none renders without it, as before.
   #
   # `shown` is what the editor draws; without it, the value the form posts.
+  #
+  # `_bp_rt_drawing[]` says which drawing this editor has. It is inside the
+  # ignored wrapper, so it goes with the editor: a page opened before an update
+  # posts none, or a former one (`TextConfirmed.old_drawings/3`).
   defp rich_text_editor(assigns) do
     assigns =
       assign(assigns,
@@ -844,6 +848,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
     <div id={"bp-pt-host-" <> doc_wrap_id("bp-rt-wrap", @n, @doc_key, @form_gen)} phx-hook="BarkparkPtBlocks" data-field={@n}>
       <div id={doc_wrap_id("bp-rt-wrap", @n, @doc_key, @form_gen)} phx-update="ignore" phx-hook="BarkparkFieldBridge">
         <input type="hidden" id={"bp-rt-hidden-#{@n}"} name={"doc[#{@n}]"} value={@v} phx-debounce="500" />
+        <input type="hidden" name="_bp_rt_drawing[]" value={BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed.drawing("doc[#{@n}]")} />
         <bp-rich-text-editor value={@shown} data-bridge-target={"bp-rt-hidden-#{@n}"} data-strings={BarkparkWeb.StudioLocale.component_strings(:rich_text)} data-label={rich_text_label(@field, @n)}
           dataset={if @link_types != [], do: @dataset}
           scope-prefix={if @link_types != [], do: @scope_prefix}

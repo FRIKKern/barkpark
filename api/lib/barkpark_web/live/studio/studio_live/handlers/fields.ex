@@ -307,6 +307,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
          |> KeyOnce.only_once(base_form(socket))
          |> KeptCodes.only_touched(base_form(socket), socket.assigns[:editor_schema]) do
       %{"doc" => posted} = folded ->
+        socket = TextConfirmed.old_drawings(socket, params, posted)
+
         # As an autosave: a rich text in an object written over another
         # editor's change is not written over it (#28349 r2 review, V1),
         # and is read again under the lock (`RichTextRemote.UnderLock`,
@@ -826,6 +828,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
          |> KeyOnce.only_once(base_form(socket))
          |> KeptCodes.only_touched(base_form(socket), socket.assigns[:editor_schema]) do
       %{"doc" => posted} = folded ->
+        socket = TextConfirmed.old_drawings(socket, params, posted)
+
         # A rich text in an object written over another editor's change is
         # not written over it (`RichTextRemote`, task-47be2cdf59d0acd5).
         {doc, held} =
