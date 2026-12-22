@@ -178,7 +178,8 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
     render(tab)
   end
 
-  # What the operator's next turn on each row spawns with: {mode, model}.
+  # What the operator's next turn on each row spawns with: {mode, model}. A row
+  # with no model saved runs on the server's default, sonnet.
   defp operator_spawns(op, sids, argv) do
     for sid <- sids do
       args = operator_turn_argv!(op, sid, argv)
@@ -196,11 +197,11 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
       model = patch_session(seat, sid, %{model_choice: "opus", draft: "kept out too"})
 
       args = operator_turn_argv!(op, sid, argv)
-      assert {flag(args, "--permission-mode"), flag(args, "--model")} == {"plan", nil}
+      assert {flag(args, "--permission-mode"), flag(args, "--model")} == {"plan", "sonnet"}
 
       assert refused?(mode), "mode PATCH answered #{mode.status}, the turn door is 403"
       assert refused?(model), "model PATCH answered #{model.status}, the turn door is 403"
-      assert {row(sid).mode, row(sid).model_choice, row(sid).draft} == {"plan", nil, nil}
+      assert {row(sid).mode, row(sid).model_choice, row(sid).draft} == {"plan", "sonnet", nil}
     end
 
     test "a Studio tab on an offline session saves nothing, and the operator's next turn spawns in plan",
@@ -213,7 +214,7 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
       render_change(element(tab, "form[phx-change=set-model]"), %{"model" => "opus"})
 
       args = operator_turn_argv!(op, sid, argv)
-      assert {flag(args, "--permission-mode"), flag(args, "--model")} == {"plan", nil}
+      assert {flag(args, "--permission-mode"), flag(args, "--model")} == {"plan", "sonnet"}
 
       assert html =~ refusal()
       assert lv_assigns(tab)[:mode] == "plan"
