@@ -1,7 +1,7 @@
 defmodule Barkpark.Content.EmptyListMembers do
   @moduledoc """
-  Finds empty rows in scalar and reference list fields, so publish can refuse
-  them (owner ruling #47, task-fe2dcfc7cb681922).
+  Finds empty rows in scalar, reference and image list fields, so publish can
+  refuse them (owner ruling #47, task-fe2dcfc7cb681922).
 
   Studio keeps a freshly added list row as `null` in the draft, so the row
   survives the next autosave while the editor fills it in. Publish used to copy
@@ -10,12 +10,16 @@ defmodule Barkpark.Content.EmptyListMembers do
   refuses with one message per empty row, for example
   `Keywords row 3 is empty, fill it in or remove it`. Drafts are untouched.
 
-  Checks scalar and reference lists declared as `arrayOf` or `array` at the
+  An image row with no picture (`Picture.blank?/2`) is such a row too: the one
+  Remove leaves, one just added, or one with words and no image chosen
+  (task-55c5fa3274ae1182).
+
+  Checks scalar, reference and image lists declared as `arrayOf` or `array` at the
   top level and inside `composite` fields. Implicit republishes also check
   named reference members of mixed lists with an error-level required rule.
   """
 
-  alias Barkpark.Content.{Edges, Validation}
+  alias Barkpark.Content.{Edges, Picture, Validation}
 
   @scalar_types ~w(string text number url email date datetime slug codelist boolean)
   @list_types ~w(arrayOf array)
@@ -92,6 +96,12 @@ defmodule Barkpark.Content.EmptyListMembers do
 
   defp field_findings(_field, _content, _prefix, _top, _include_mixed?), do: []
 
+  defp member_kind(%{"of" => %{"type" => "image"} = of}, _include_mixed?),
+    do: {:image, of["fields"]}
+
+  defp member_kind(%{"of" => [%{"type" => "image"} = of]}, _include_mixed?),
+    do: {:image, of["fields"]}
+
   defp member_kind(%{"of" => %{"type" => t}}, _include_mixed?), do: kind_of(t)
 
   defp member_kind(%{"of" => [_ | _] = descriptors}, include_mixed?) do
@@ -125,6 +135,7 @@ defmodule Barkpark.Content.EmptyListMembers do
     do: Validation.missing_required_reference?(member, Map.get(references, name))
 
   defp empty?(_member, {:mixed, _references}), do: false
+  defp empty?(image, {:image, fields}), do: Picture.blank?(image, fields)
   defp empty?(nil, _kind), do: true
   defp empty?(s, _kind) when is_binary(s), do: String.trim(s) == ""
 

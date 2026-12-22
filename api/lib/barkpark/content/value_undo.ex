@@ -108,7 +108,10 @@ defmodule Barkpark.Content.ValueUndo do
   defp member(%{"of" => [_ | _] = types}, item) do
     name = is_map(item) && item["_type"]
 
-    Enum.find(types, &(is_map(&1) and name != nil and (&1["name"] == name or &1["type"] == name))) ||
+    Enum.find(
+      types,
+      &(is_map(&1) and name != nil and name in [&1["name"], &1["namedType"], &1["type"]])
+    ) ||
       if(length(types) == 1, do: hd(types))
   end
 
