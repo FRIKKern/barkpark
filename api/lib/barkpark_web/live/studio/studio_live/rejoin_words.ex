@@ -27,14 +27,14 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
   confirms its own field and no other (`own/2`): the page may show another value
   in a field the post left out.
 
-  ## What is not sent
+  ## What is never sent
 
-  For a switch, a choice, a date and any other plain input the page itself reads
-  whether the stored value is still the one the change was made from
-  (task-f52ddf06af07cceb). Is it not, or can the change not be sent, the page
-  posts a mark instead (`phx-value-_bp_told`). Nothing is written, and the field
-  says what became of the change (`tell/2`), so the save region never says
-  "Saved" of it.
+  Of a switch, a choice, a date and whatever else is picked, nobody can tell for
+  certain that it was not changed by somebody else meanwhile
+  (task-f52ddf06af07cceb). The page shows what is stored and posts what the
+  person had chosen, marked (`phx-value-_bp_told`). Nothing is written. Each
+  field says it is not saved (`tell/2`, `RefusedSave.tell/2`) until it is changed
+  or the message is closed.
   """
   use Gettext, backend: BarkparkWeb.Gettext
 
@@ -52,6 +52,9 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
 
   @key "_bp_only"
   @told "_bp_told"
+  # Of one post, as it comes from the page.
+  @told_bytes 100_000
+  @told_max 50
 
   @doc "The form's `data-bp-words`: `names/1` as JSON."
   def attr(schema), do: schema |> names() |> Jason.encode!()
@@ -149,46 +152,58 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
     {:noreply, assign(both, editor_text_paused: Enum.uniq(paused))}
   end
 
-  @doc "Whether the post only says what became of a change (`tell/2`)."
+  @doc "Whether the post only says what became of changes that were not sent."
   def told?(params), do: is_map_key(params, @told)
 
   @doc """
-  The field of the post reads "Not saved", with what the person had chosen and
-  what is stored, until it is changed again or loaded anew.
+  Marks the field of each change the page names, `[%{"name", "mine", "stored"}]`,
+  as not saved. An empty list is the message's own Close.
   """
   def tell(params, socket) do
-    case target(params) do
-      [key | rest] = path when is_binary(key) ->
-        field = rest != [] && Shared.find_field_by_path(socket, path)
-        name = if is_map(field), do: (field["title"] || field["name"]) <> ": ", else: ""
-        RefusedSave.tell(socket, key, name <> reason(params[@told]))
-
-      _ ->
-        socket
-    end
-  end
-
-  # The words are the page's own, and are only shown back to it.
-  defp reason(told) do
-    case is_binary(told) and byte_size(told) <= 5_000 and Jason.decode(told) do
-      {:ok, %{"mine" => mine, "stored" => stored}} when is_binary(mine) and is_binary(stored) ->
-        gettext(
-          "while the connection was down you chose “%{mine}”. Somebody else has saved “%{stored}” meanwhile, and that is kept.",
-          mine: words(mine),
-          stored: words(stored)
+    with told when is_binary(told) and byte_size(told) <= @told_bytes <- params[@told],
+         {:ok, changes} when is_list(changes) <- Jason.decode(told) do
+      RefusedSave.tell(
+        socket,
+        for(
+          %{"name" => name} = change when is_binary(name) <- Enum.take(changes, @told_max),
+          [key | rest] when is_binary(key) <- [Path.parse_path(name)],
+          field = Shared.find_field_by_path(socket, [key | rest]),
+          key == "title" or Shared.find_field_by_path(socket, [key]) != nil,
+          do: {key, label(field, rest) <> reason(change)}
         )
-
-      _ ->
-        gettext("changed while the connection was down. Change it once more to save it.")
+      )
+    else
+      _ -> socket
     end
   end
+
+  # In a list or an object the field is named: the message is at the list.
+  defp label(_field, []), do: ""
+  defp label(%{} = field, _rest), do: "#{field["title"] || field["name"]}: "
+  # A language of a text.
+  defp label(_field, rest), do: "#{List.last(rest)}: "
+
+  defp reason(%{"mine" => mine, "stored" => stored}) when is_binary(mine) and is_binary(stored) do
+    gettext("while the connection was down you chose “%{mine}”. “%{stored}” is stored.",
+      mine: words(mine),
+      stored: words(stored)
+    )
+  end
+
+  defp reason(%{"mine" => mine}) when is_binary(mine),
+    do:
+      gettext(
+        "while the connection was down you changed this to “%{mine}”. The field could not be found again.",
+        mine: words(mine)
+      )
+
+  defp reason(_change),
+    do: gettext("you changed this while the connection was down. Change it again to save it.")
 
   defp words(""), do: gettext("nothing")
   defp words(text), do: text
 
-  # A list of plain values names its row in brackets (`doc[tags][0]`): the list
-  # goes as the page posts it.
-  defp target(%{"_target" => ["doc", key | _]}), do: [key]
+  defp target(%{"_target" => ["doc" | path]}), do: path
   defp target(%{"_target" => [name]}) when is_binary(name), do: Path.parse_path(name)
   defp target(_params), do: []
 end

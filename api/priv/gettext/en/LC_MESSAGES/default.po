@@ -17090,15 +17090,25 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
 #, elixir-autogen, elixir-format
-msgid "while the connection was down you chose “%{mine}”. Somebody else has saved “%{stored}” meanwhile, and that is kept."
+msgid "while the connection was down you chose “%{mine}”. “%{stored}” is stored."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
 #, elixir-autogen, elixir-format
-msgid "changed while the connection was down. Change it once more to save it."
+msgid "while the connection was down you changed this to “%{mine}”. The field could not be found again."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you changed this while the connection was down. Change it again to save it."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
 #, elixir-autogen, elixir-format
 msgid "nothing"
+msgstr ""
+
+#: lib/barkpark_web/components/studio_components/editor.ex
+#, elixir-autogen, elixir-format
+msgid "Not everything you changed while the connection was down is saved."
 msgstr ""

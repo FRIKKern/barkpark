@@ -1,9 +1,9 @@
 defmodule BarkparkWeb.Studio.RejoinChoicesTest do
   @moduledoc """
-  A switch, a choice, a date and other plain inputs changed while the connection
-  was down (`RejoinWords`, task-f52ddf06af07cceb). The page sends one that nobody
-  else has changed, alone in its post. Of any other it posts only what the person
-  had chosen: nothing is written, and the field says so, never "Saved".
+  A switch, a choice, a date and whatever else is picked while the connection is
+  down (`RejoinWords`, task-f52ddf06af07cceb). The page sends none of it: it
+  shows what is stored, and posts what the person had chosen. Nothing is written,
+  and each field says it is not saved, until it is changed or the message closed.
 
   `rejoin_words_browser_test.exs` has it in Chrome.
   """
@@ -67,78 +67,96 @@ defmodule BarkparkWeb.Studio.RejoinChoicesTest do
     Map.take(doc.content, Map.keys(@content))
   end
 
-  # The page's post of one field: the whole form rides along, with other fields
-  # at values it should not write.
-  defp posts(view, name, value, mark) do
-    # `drawn/1` reads a switch as on.
-    rest = %{"doc[on]" => "false", "doc[rows][0].on" => "false"}
-    rest = if mark == %{}, do: rest, else: Map.put(rest, "doc[title]", "not mine")
-
+  defp posts(view, name, value) do
     params =
       view
       |> drawn()
-      |> Map.merge(rest)
+      # `drawn/1` reads a switch as on.
+      |> Map.merge(%{"doc[on]" => "false", "doc[rows][0].on" => "false"})
       |> Map.put(name, value)
       |> URI.encode_query()
       |> Plug.Conn.Query.decode()
-      |> Map.merge(mark)
-      |> Map.put("_target", target(name))
+
+    target = if name =~ ".", do: [name], else: ~r/\w+/ |> Regex.scan(name) |> List.flatten()
+    EditorPost.hook(view, "autosave", Map.put(params, "_target", target))
+  end
+
+  # What the page posts when the line is back: with the whole form, at values
+  # from before, none of which is to be written.
+  defp tells(view, changes) do
+    params = %{
+      "_target" => ["_bp_seen"],
+      "_bp_told" => Jason.encode!(changes),
+      "doc" => %{"title" => "not mine", "kind" => "c", "day" => "2020-01-01"}
+    }
 
     EditorPost.hook(view, "autosave", params)
   end
 
-  defp target(name) do
-    if name =~ ".", do: [name], else: Regex.scan(~r/\w+/, name) |> List.flatten()
-  end
+  defp says(view), do: RefusedSave.status(assigns(view))
 
   for surface <- [:desk, :studio] do
     @surface surface
 
-    test "#{surface}: each is stored, alone", c do
-      view = tab(c, @surface)
-
-      for {name, value, path, want} <- [
-            {"doc[kind]", "b", ["kind"], "b"},
-            {"doc[on]", "true", ["on"], true},
-            {"doc[day]", "2026-02-02", ["day"], "2026-02-02"},
-            {"doc[size]", "2", ["size"], 2},
-            {"doc[rows][0].on", "true", ["rows", Access.at(0), "on"], true}
-          ] do
-        before = stored(c)
-        posts(view, name, value, %{"_bp_only" => "1"})
-        assert stored(c) == put_in(before, path, want), name
-      end
-
-      before = stored(c)
-      posts(view, "doc[tags][1]", "z", %{"_bp_only" => "1"})
-      assert stored(c) == %{before | "tags" => ["x", "z"]}
-
-      {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
-      assert doc.title == "T0"
-      assert RefusedSave.status(assigns(view)) == "Saved"
-    end
-
-    test "#{surface}: one somebody else changed is not stored, and says so until it is changed",
+    test "#{surface}: nothing is written; each field says so until it is changed, or all are closed",
          c do
       view = tab(c, @surface)
-      told = &%{"_bp_told" => Jason.encode!(&1)}
-      posts(view, "doc[kind]", "b", told.(%{mine: "Kind b", stored: "Kind a"}))
-      posts(view, "doc[rows][0].on", "true", told.(%{}))
+
+      tells(view, [
+        %{name: "doc[kind]", mine: "Kind b", stored: "Kind a"},
+        %{name: "doc[rows][0].on", mine: "On", stored: "Off"},
+        %{name: "doc[rows][7].note", mine: "a word"},
+        %{name: "doc[day]"}
+      ])
 
       assert stored(c) == @content
-      html = render(view)
-      assert html =~ "you chose “Kind b”. Somebody else has saved “Kind a” meanwhile"
-      assert html =~ "On: changed while the connection was down"
-      assert RefusedSave.status(assigns(view)) == "Not saved: Kind, Rows"
+      assert says(view) == "Not saved: Day, Kind, Rows"
 
-      # Another field's save does not write them, and does not say "Saved".
-      posts(view, "doc[day]", "2026-02-02", %{})
-      assert stored(c) == %{@content | "day" => "2026-02-02"}
-      assert RefusedSave.status(assigns(view)) == "Not saved: Kind, Rows"
+      html =
+        view |> element(~s([data-test-id="told-banner"])) |> render() |> LazyHTML.from_fragment()
 
-      posts(view, "doc[kind]", "c", %{})
-      assert stored(c)["kind"] == "c"
-      assert RefusedSave.status(assigns(view)) == "Not saved: Rows"
+      text = html |> LazyHTML.text() |> String.replace(~r/\s+/, " ")
+      assert text =~ "Kind: while the connection was down you chose “Kind b”. “Kind a” is stored."
+      assert text =~ "Rows: On: while the connection was down you chose “On”. “Off” is stored."
+      assert text =~ "Rows: Note: while the connection was down you changed this to “a word”."
+      assert text =~ "Day: you changed this while the connection was down."
+      # And at the field.
+      assert has_element?(
+               view,
+               ".error",
+               "Not saved: while the connection was down you chose “Kind b”"
+             )
+
+      # Another field's save does not write them, nor say "Saved" of them.
+      posts(view, "doc[size]", "2")
+      assert stored(c) == %{@content | "size" => 2}
+      assert says(view) == "Not saved: Day, Kind, Rows"
+
+      # Changed again, a field is saved.
+      posts(view, "doc[day]", "2026-02-02")
+      assert stored(c)["day"] == "2026-02-02"
+      assert says(view) == "Not saved: Kind, Rows"
+
+      before = stored(c)
+      view |> element(~s([data-test-id="told-banner"] button), "Close") |> render_click()
+      refute has_element?(view, ~s([data-test-id="told-banner"]))
+      assert says(view) == "Saved"
+      assert stored(c) == before
+    end
+
+    test "#{surface}: what the page says is taken for words, whatever it is", c do
+      view = tab(c, @surface)
+
+      for told <- ["", "{}", "7", ~s([7, {"name": 1}, {"name": "x"}, {"name": "doc[nothere]"}])] do
+        EditorPost.hook(view, "autosave", %{"_target" => ["_bp_seen"], "_bp_told" => told})
+        refute has_element?(view, ~s([data-test-id="told-banner"]))
+      end
+
+      tells(view, [%{name: "doc[kind]", mine: "<b>x</b>", stored: ""}])
+      html = view |> element(~s([data-test-id="told-banner"])) |> render()
+      assert html =~ "&lt;b&gt;x&lt;/b&gt;"
+      assert html =~ "“nothing” is stored"
+      assert stored(c) == @content
     end
   end
 end

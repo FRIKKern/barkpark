@@ -17122,15 +17122,25 @@ msgstr "Godkjenn og publiser"
 
 #: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
 #, elixir-autogen, elixir-format
-msgid "while the connection was down you chose “%{mine}”. Somebody else has saved “%{stored}” meanwhile, and that is kept."
-msgstr "du valgte «%{mine}» mens forbindelsen var borte. Noen andre har lagret «%{stored}» i mellomtiden, og det er beholdt."
+msgid "while the connection was down you chose “%{mine}”. “%{stored}” is stored."
+msgstr "du valgte «%{mine}» mens forbindelsen var borte. «%{stored}» er lagret."
 
 #: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
 #, elixir-autogen, elixir-format
-msgid "changed while the connection was down. Change it once more to save it."
-msgstr "endret mens forbindelsen var borte. Endre det én gang til for å lagre det."
+msgid "while the connection was down you changed this to “%{mine}”. The field could not be found again."
+msgstr "mens forbindelsen var borte, endret du dette til «%{mine}». Feltet ble ikke funnet igjen."
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you changed this while the connection was down. Change it again to save it."
+msgstr "du endret dette mens forbindelsen var borte. Endre det igjen for å lagre det."
 
 #: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
 #, elixir-autogen, elixir-format
 msgid "nothing"
 msgstr "ingenting"
+
+#: lib/barkpark_web/components/studio_components/editor.ex
+#, elixir-autogen, elixir-format
+msgid "Not everything you changed while the connection was down is saved."
+msgstr "Ikke alt du endret mens forbindelsen var borte, er lagret."

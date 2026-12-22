@@ -857,6 +857,12 @@ defmodule BarkparkWeb.StudioComponents.Editor do
               paused={paused_titles(@editor_schema, @parent_assigns[:editor_text_paused])}
             />
           </div>
+          <div id="told-slot" style="display: contents;">
+            <.told_banner
+              lines={BarkparkWeb.Studio.StudioLive.RefusedSave.told_lines(@parent_assigns)}
+              doc={BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, @editor_doc.type, @editor_doc.doc_id)}
+            />
+          </div>
           <.paper_halt_banner reason={@paper_halt} />
 
           <%= if @show_diff do %>
@@ -1401,6 +1407,27 @@ defmodule BarkparkWeb.StudioComponents.Editor do
         </ul>
       </div>
     <% end %>
+    """
+  end
+
+  attr :lines, :list, required: true, doc: "`RefusedSave.told_lines/1`"
+  attr :doc, :string, default: nil
+
+  # Changes made while the connection was down that are not saved: at the top,
+  # as the field they were in may be on another tab, or its row gone.
+  defp told_banner(assigns) do
+    ~H"""
+    <div :if={@lines != []} class="bp-violations" role="alert" data-test-id="told-banner">
+      <div class="bp-violations-summary">
+        <span class="bp-violations-warning">
+          {gettext("Not everything you changed while the connection was down is saved.")}
+        </span>
+      </div>
+      <p :for={line <- @lines}>{line}</p>
+      <button type="button" class="btn btn-sm" phx-click="autosave" phx-value-_bp_doc={@doc} phx-value-_bp_told="[]">
+        {gettext("Close")}
+      </button>
+    </div>
     """
   end
 

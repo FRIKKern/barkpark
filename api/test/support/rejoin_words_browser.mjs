@@ -228,8 +228,8 @@ async function language() {
   await leave(page);
 }
 
-// A switch, a date and a choice changed while the line is down; another editor
-// changes the choice too.
+// A switch, a date and a choice picked while the line is down: none is sent, all
+// are told. Another editor changes the choice too.
 const choices = (path, id) => async () => {
   const page = await visit(path);
   const on = page.locator('#editor-form input[type="checkbox"][name="doc[on]"]');
@@ -245,18 +245,31 @@ const choices = (path, id) => async () => {
     [await on.isChecked(), await day.inputValue(), await kind.inputValue()], [true, '2026-02-02', 'b']);
   await ask({ ask: 'other', id, rows: {}, fields: { kind: 'c' } });
   await back(page);
-  let now;
+  const said = page.locator('[data-test-id="told-banner"]');
+  await said.waitFor().catch(() => {});
+  const lines = await said.locator('p').allTextContents();
+  check('each is told, with what I had chosen and what is stored', lines, [
+    'day: while the connection was down you chose “2026-02-02”. “2026-01-01” is stored.',
+    'kind: while the connection was down you chose “b”. “c” is stored.',
+    'on: while the connection was down you chose “On”. “Off” is stored.',
+  ]);
+  await page.waitForTimeout(1_500);
+  const now = await ask({ ask: 'stored', id });
+  check('nothing is written', [now.on, now.day, now.kind], [false, '2026-01-01', 'c']);
+  check('the page shows what is stored',
+    [await on.isChecked(), await day.inputValue(), await kind.inputValue()], [false, '2026-01-01', 'c']);
+
+  // Chosen again, it is saved; the rest is closed.
+  await kind.selectOption('b');
+  let again;
   for (let i = 0; i < 50; i += 1) {
-    now = await ask({ ask: 'stored', id });
-    if (now.on === true && now.day === '2026-02-02') break;
+    again = await ask({ ask: 'stored', id });
+    if (again.kind === 'b') break;
     await page.waitForTimeout(100);
   }
-  check('mine are stored, and theirs is kept', [now.on, now.day, now.kind], [true, '2026-02-02', 'c']);
-  check('the page shows what is stored',
-    [await on.isChecked(), await day.inputValue(), await kind.inputValue()], [true, '2026-02-02', 'c']);
-  const words = 'you chose “b”. Somebody else has saved “c” meanwhile';
-  await page.getByText(words).first().waitFor().catch(() => {});
-  check('I am told what I had chosen, and what is stored', await page.getByText(words).count() > 0, true);
+  check('chosen again, it is stored', [again.on, again.day, again.kind], [false, '2026-01-01', 'b']);
+  await said.getByRole('button', { name: 'Close' }).click();
+  await said.waitFor({ state: 'detached' });
   await leave(page);
 };
 

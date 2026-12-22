@@ -62,6 +62,10 @@ const drawn = ([key, note], i) =>
   `<div id="row-${key}">` +
   (key.startsWith("plain") ? "" : `<input type="hidden" id="key-${key}" name="doc[rows][${i}]._key" value="${key}">`) +
   `<input type="text" id="f-${key}-note" name="doc[rows][${i}].note" value="${note}">` +
+  `<label class="form-switch"><input type="hidden" name="doc[rows][${i}].on" value="false"><input id="f-${key}-on" type="checkbox" name="doc[rows][${i}].on" value="true" data-switch-value="false"><span class="form-switch-state-off">Off</span><span class="form-switch-state-on">On</span></label>` +
+  // Its id is by place, as a code list's is.
+  `<select id="f-rows-${i}-code" name="doc[rows][${i}].code"><option value="A" selected>A</option><option value="B">B</option></select>` +
+  `<label><input type="radio" name="doc[rows][${i}].size" value="s" checked>s</label><label><input type="radio" name="doc[rows][${i}].size" value="m">m</label>` +
   `<input type="text" id="f-${key}-deep" name="doc[rows][${i}].in.deep" value="d0">` +
   editor(`rt-${key}`, ` data-pt-subfield="doc[rows][${i}].rt"`, `doc[rows][${i}].rt`,
     `<input type="hidden" name="_bp_rt_drew[]" data-bp-rt-drew value="doc[rows][${i}].rt|${key}">`) +
@@ -71,6 +75,7 @@ const drawn = ([key, note], i) =>
 // server can tell about (`RejoinWords.attr/1`).
 const form = ({ doc = "d1", title = "T0", note = "n1", rows = [["r1", note]], rt = "g0", kind = "a", on = false, when = "2026-01-01", lang = "l0", size = "" } = {}) =>
   `<div id="pane-form-holder"><form id="editor-form" phx-value-_bp_doc="${doc}" data-bp-words="${quoted(JSON.stringify(WORDS))}">` +
+  `<input type="hidden" name="_bp_seen" id="seen" value="{}">` +
   `<input type="text" id="f-title" name="doc[title]" value="${title}">` +
   rows.map(drawn).join("") +
   `<textarea id="f-body" name="doc[body]">b0</textarea>` +
@@ -112,10 +117,13 @@ function page(first = form()) {
   // LiveView posts a waiting input at once on this event, which does not
   // bubble: whether alone, and the form as it is read then.
   const sent = [];
+  const flushed = [];
+  let down = false;
   document.addEventListener("blur", (e) => {
     if (e.isTrusted) return;
+    if (down) return flushed.push(e.target.name);
     const f = document.getElementById("editor-form");
-    sent.push({ name: e.target.name, only: f.getAttribute("phx-value-_bp_only"), told: JSON.parse(f.getAttribute("phx-value-_bp_told")), form: [...new window.FormData(f)] });
+    sent.push({ name: e.target.name, told: JSON.parse(f.getAttribute("phx-value-_bp_told")), only: f.getAttribute("phx-value-_bp_only"), form: [...new window.FormData(f)] });
   }, true);
 
   const patch = (next, root = "pane-form-holder") => {
@@ -145,8 +153,10 @@ function page(first = form()) {
     el(name).value = text;
     el(name).dispatchEvent(new window.Event("input", { bubbles: true }));
   };
-  const drop = () =>
+  const drop = () => {
+    down = true;
     window.dispatchEvent(new window.CustomEvent("phx:page-loading-start", { detail: { kind: "error", to: "http://localhost/" } }));
+  };
   // A rich text editor, a picker: words or a choice written to a hidden input.
   const write = (name, text) => {
     el(name).value = text;
@@ -154,6 +164,7 @@ function page(first = form()) {
   };
   // The main view has joined again; then what the page does in a moment.
   const back = () => {
+    down = false;
     window.dispatchEvent(new window.CustomEvent("phx:page-loading-stop", { detail: { kind: "initial", to: "http://localhost/" } }));
     return new Promise((r) => window.setTimeout(r, 5));
   };
@@ -165,7 +176,8 @@ function page(first = form()) {
     window.Date.now = real;
   };
   const names = () => sent.map((s) => s.name);
-  return { window, document, el, patch, type, write, drop, back, longAgo, posts, sent, names };
+  const told = () => sent.filter((s) => s.told).map((s) => [s.name, s.told]);
+  return { window, document, el, patch, type, write, drop, back, longAgo, posts, sent, names, flushed, told };
 }
 
 const ROW = "doc[rows][0].note";
@@ -392,7 +404,7 @@ await check("the rejoin draws another document, or the rich text anew: it is not
   anew.patch(form({ rt: "g1" }));
   await anew.back();
   assert.equal(anew.el("doc[main]").value, "r0");
-  assert.deepEqual(anew.names(), []);
+  assert.deepEqual(anew.told(), [["_bp_seen", [{ name: "doc[main]", mine: "r0 Y" }]]]);
 });
 
 await check("another editor puts a row in front meanwhile: the words are sent from their own row's new place", async () => {
@@ -415,15 +427,32 @@ await check("another editor puts a row in front meanwhile: the words are sent fr
   }
 });
 
-// A choice, a date and the like: the page tells itself whether somebody else
-// changed it meanwhile (task-f52ddf06af07cceb).
+// Words the server cannot tell about (`RejoinWords`): as before this script sent
+// anything, with the whole form and after the field's delay. The title is sent
+// alone first.
+for (const [name, value] of [["doc[lang].en", "l0 Y"], ["doc[rows][0].in.deep", "d0 Y"]]) {
+  await check(`${name}, words the server cannot tell about: kept and posted with the whole form, the title alone first`, async () => {
+    const rows = [["plain1", "n1"]];
+    const p = page(form({ rows }));
+    p.drop();
+    p.type(name, value);
+    p.type("doc[title]", "T0 Y");
+    p.el(ROW).focus();
+    p.posts.length = 0;
+    p.patch(form({ rows }));
+    assert.equal(p.el(name).value, value);
+    await p.back();
+    assert.deepEqual(p.sent.map((s) => [s.name, s.only]), [["doc[title]", "1"]]);
+    assert.deepEqual(p.posts, ["doc[title]", name]);
+  });
+}
+
+// What is picked is never sent (task-f52ddf06af07cceb): shown as stored, and told.
 const pick = {
-  on: { css: "#f-on", to: "true", was: { on: false }, theirs: null, words: [] },
-  kind: { css: "#f-kind", to: "b", was: { kind: "a" }, theirs: { kind: "c" }, words: ["Kind b", "Kind c"] },
-  size: { css: '[name="doc[size]"][value="m"]', to: "m", was: { size: "s" }, theirs: { size: "l" }, words: ["Size m", "Size l"] },
-  when: { css: "#f-when", to: "2026-02-02", was: {}, theirs: { when: "2026-03-03" }, words: ["2026-02-02", "2026-03-03"] },
-  lang: { css: "#f-lang", to: "l0 Y", was: {}, theirs: { lang: "their words" }, words: ["l0 Y", "their words"] },
-  deep: { css: "#f-plain1-deep", to: "d0 Y", was: { rows: [["plain1", "n1"]] }, theirs: null, words: [] },
+  on: { css: "#f-on", to: "true", was: "false", said: ["On", "Off"] },
+  kind: { css: "#f-kind", to: "b", was: "a", said: ["Kind b", "Kind a"], theirs: { kind: "c" }, now: ["c", "Kind c"] },
+  size: { css: '[name="doc[size]"][value="m"]', to: "m", was: "s", said: ["Size m", "Size s"], theirs: { size: "l" }, now: ["l", "Size l"] },
+  when: { css: "#f-when", to: "2026-02-02", was: "2026-01-01", said: ["2026-02-02", "2026-01-01"], theirs: { when: "" }, now: ["", ""] },
 };
 const change = (p, { css, to }) => {
   const el = p.document.querySelector(css);
@@ -435,111 +464,115 @@ const change = (p, { css, to }) => {
 };
 const state = (p, { css }) => {
   const el = p.document.querySelector(css);
-  if (el.type === "radio") return p.document.querySelector('[name="doc[size]"]:checked')?.value ?? "";
+  if (el.type === "radio") return p.document.querySelector(`[name="${el.name}"]:checked`)?.value ?? "";
   return el.type === "checkbox" ? String(el.checked) : el.value;
 };
+const drawing = { size: "s" };
 
 for (const [what, it] of Object.entries(pick)) {
   for (const focused of [true, false]) {
-    const p = page(form(it.was));
-    p.drop();
-    const el = change(p, it);
-    if (!focused) p.el("doc[title]").focus();
-    p.patch(form(it.was));
-    p.patch(form(it.was));
-    await p.back();
-    await check(`${what}, ${focused ? "still in it" : "left"}: nobody else changed it, so it is put back and sent alone`, async () => {
-      assert.equal(state(p, it), it.to);
-      assert.deepEqual(p.sent.map((s) => [s.name, s.only, s.told]), [[el.name, "1", null]]);
-      assert.ok(p.sent[0].form.some(([k, v]) => k === el.name && v === it.to));
-    });
-
-    if (!it.theirs) continue;
-    const q = page(form(it.was));
-    q.drop();
-    change(q, it);
-    if (!focused) q.el("doc[title]").focus();
-    q.patch(form(it.theirs));
-    await q.back();
-    await check(`${what}, ${focused ? "still in it" : "left"}: another editor changed it: theirs is shown, and the person is told`, async () => {
-      assert.equal(state(q, it), Object.values(it.theirs)[0]);
-      assert.deepEqual(q.sent.map((s) => [s.name, s.only, s.told]), [[el.name, null, { mine: it.words[0], stored: it.words[1] }]]);
-    });
+    for (const [who, theirs, now, said] of [["nobody", {}, it.was, it.said[1]], ["somebody", it.theirs, ...(it.now || [])]]) {
+      if (!theirs) continue;
+      await check(`${what}, ${focused ? "still in it" : "left"}, ${who} else changed it: what is stored is shown, nothing is sent, and it is told`, async () => {
+        const p = page(form(drawing));
+        p.drop();
+        const { name } = change(p, it);
+        assert.ok(p.flushed.includes(name), "no post waits for the line");
+        if (!focused) p.el("doc[title]").focus();
+        p.posts.length = 0;
+        p.patch(form({ ...drawing, ...theirs }));
+        await p.back();
+        assert.equal(state(p, it), now);
+        assert.deepEqual(p.told(), [["_bp_seen", [{ name, mine: it.said[0], stored: said }]]]);
+        assert.deepEqual(p.posts, ["_bp_seen"]);
+        assert.equal(p.document.getElementById("editor-form").hasAttribute("phx-value-_bp_told"), false);
+      });
+    }
   }
 }
 
-await check("two editors made the same change: nothing to send, nothing to say", async () => {
+await check("the same as what is stored now, or picked back: nothing is said", async () => {
   const p = page();
   p.drop();
   change(p, pick.on);
   change(p, pick.kind);
-  p.patch(form({ on: true, kind: "b" }));
+  change(p, { ...pick.kind, to: "a" });
+  p.patch(form({ on: true }));
   await p.back();
-  assert.deepEqual([state(p, pick.on), state(p, pick.kind)], ["true", "b"]);
+  assert.deepEqual([state(p, pick.on), state(p, pick.kind)], ["true", "a"]);
   assert.deepEqual(p.sent, []);
 });
 
-await check("changed and changed back while down: what is stored, nothing said", async () => {
-  const p = page();
-  p.drop();
-  change(p, pick.kind);
-  change(p, { ...pick.kind, to: "a" });
-  p.patch(form({ kind: "c" }));
-  await p.back();
-  assert.equal(state(p, pick.kind), "c");
-  assert.deepEqual(p.names(), ["doc[kind]"]);
-  assert.deepEqual(p.sent[0].told, { mine: "Kind a", stored: "Kind c" });
-});
-
-await check("a switch and a choice, then the line goes again before the answer: the first drawing still counts", async () => {
-  const p = page();
-  p.drop();
-  change(p, pick.on);
-  change(p, pick.kind);
-  p.patch(form());
-  await p.back();
-  assert.deepEqual(p.names(), ["doc[on]", "doc[kind]"]);
-  for (const css of ["#f-on", "#f-kind"]) p.document.querySelector(css).setAttribute("data-phx-ref-lock", "5");
-  p.sent.length = 0;
-  p.drop();
-  p.patch(form());
-  await p.back();
-  assert.deepEqual([state(p, pick.on), state(p, pick.kind)], ["true", "b"]);
-  assert.deepEqual(p.sent.map((s) => [s.name, s.only]), [["doc[on]", "1"], ["doc[kind]", "1"]]);
-
-  for (const css of ["#f-on", "#f-kind"]) p.document.querySelector(css).setAttribute("data-phx-ref-lock", "6");
-  p.sent.length = 0;
-  p.drop();
-  p.patch(form({ kind: "c" }));
-  await p.back();
-  assert.equal(state(p, pick.kind), "c");
-  assert.deepEqual(p.sent.map((s) => [s.name, s.told]), [["doc[on]", null], ["doc[kind]", { mine: "Kind b", stored: "Kind c" }]]);
-});
-
-await check("a choice made just before the line went counts; one made and answered long before does not", async () => {
+await check("picked just before the line went: told if it did not arrive; long before: nothing", async () => {
   const p = page();
   change(p, pick.kind);
   p.drop();
+  assert.deepEqual(p.flushed, ["doc[kind]"]);
   p.patch(form());
   await p.back();
-  assert.deepEqual(p.names(), ["doc[kind]"]);
+  assert.deepEqual(p.told(), [["_bp_seen", [{ name: "doc[kind]", mine: "Kind b", stored: "Kind a" }]]]);
 
   const old = page();
   old.longAgo(() => change(old, pick.kind));
   old.drop();
   old.patch(form({ kind: "c" }));
   await old.back();
-  assert.deepEqual(old.names(), []);
+  assert.deepEqual(old.sent, []);
 });
 
-await check("a field that can no longer be changed: what is stored, and the person is told", async () => {
+await check("picked in a row: shown as stored in its own row; told without the stored value when its place is not certain", async () => {
+  const at = (key) => ({ on: `#f-${key}-on`, size: `#row-${key} input[value="m"]` });
+  const rows = [["r1", "n1"], ["r2", "n2"]];
+  const p = page(form({ rows }));
+  p.drop();
+  change(p, { css: at("r2").on, to: "true" });
+  p.patch(form({ rows: [["r0", "n0"], ...rows] }));
+  await p.back();
+  assert.deepEqual(p.told(), [["_bp_seen", [{ name: "doc[rows][1].on", mine: "On", stored: "Off" }]]]);
+  assert.equal(p.document.querySelector(at("r2").on).checked, false);
+
+  // The id of a code list is by place: the page's own is another row's now.
+  const q = page(form({ rows }));
+  q.drop();
+  change(q, { css: "#f-rows-1-code", to: "B" });
+  q.patch(form({ rows: [["r0", "n0"], ...rows] }));
+  await q.back();
+  assert.deepEqual(q.told(), [["_bp_seen", [{ name: "doc[rows][1].code", mine: "B" }]]]);
+
+  // The row is gone, and with it words that were written in it.
+  const gone = page(form({ rows }));
+  gone.drop();
+  change(gone, { css: at("r2").size });
+  gone.type("doc[rows][1].note", "n2 Y");
+  gone.write("doc[rows][1].rt", "<p>r2 <b>Y</b></p>");
+  gone.patch(form({ rows: rows.slice(0, 1) }));
+  await gone.back();
+  assert.deepEqual(gone.told(), [["_bp_seen", [
+    { name: "doc[rows][1].size", mine: "m" }, { name: "doc[rows][1].note", mine: "n2 Y" }, { name: "doc[rows][1].rt", mine: "r2 Y" },
+  ]]]);
+
+  // No key: nobody can say which row it is.
+  const plain = page(form({ rows: [["plain1", "n1"]] }));
+  plain.drop();
+  change(plain, { css: "#f-plain1-on", to: "true" });
+  plain.patch(form({ rows: [["plain1", "n1"]] }));
+  await plain.back();
+  assert.deepEqual(plain.told(), [["_bp_seen", [{ name: "doc[rows][0].on", mine: "On" }]]]);
+});
+
+await check("a page of a former version: what was picked and written stays, and nothing is sent", async () => {
   const p = page();
   p.drop();
   change(p, pick.kind);
-  p.patch(form().replace('<select id="f-kind"', '<select disabled id="f-kind"'));
+  change(p, pick.on);
+  p.type("doc[lang].en", "l0 Y");
+  p.type("doc[title]", "T0 Y");
+  p.posts.length = 0;
+  p.patch(form({ kind: "c" }).replace("<form", "<div data-old-page></div><form"));
   await p.back();
-  assert.equal(state(p, pick.kind), "a");
-  assert.deepEqual(p.sent.map((s) => s.told), [{}]);
+  assert.deepEqual([state(p, pick.kind), state(p, pick.on)], ["b", "true"]);
+  assert.deepEqual([p.el("doc[lang].en").value, p.el("doc[title]").value], ["l0 Y", "T0 Y"]);
+  assert.deepEqual([p.posts, p.sent], [[], []]);
 });
 
 await check("a string deep in a row that has its key: sent alone", async () => {
@@ -551,25 +584,17 @@ await check("a string deep in a row that has its key: sent alone", async () => {
   assert.deepEqual(p.names(), ["doc[rows][0].in.deep"]);
 });
 
-await check("a language's rich text and a reference: told as not saved, or along with the whole form when a text was written too", async () => {
+await check("a widget no patch draws, a language's rich text, a reference: told, never sent", async () => {
   const p = page();
   p.drop();
   p.write("doc[blurb].en", "r0 Y");
   p.write("doc[ref]", "p2");
+  p.type("doc[title]", "T0 Y");
+  p.posts.length = 0;
   p.patch(form());
   await p.back();
-  assert.deepEqual(p.sent.map((s) => [s.name, s.only, s.told]), [["doc[blurb].en", null, {}], ["doc[ref]", null, {}]]);
-  assert.equal(p.el("doc[ref]").value, "p2");
-
-  const q = page();
-  q.drop();
-  q.write("doc[ref]", "p2");
-  q.type("doc[title]", "T0 Y");
-  q.posts.length = 0;
-  q.patch(form());
-  await q.back();
-  assert.deepEqual(q.sent.map((s) => [s.name, s.only, s.told]), [["doc[title]", "1", null]]);
-  assert.deepEqual(q.posts, ["doc[title]", "doc[title]"], "alone, then with the whole form as before");
+  assert.deepEqual(p.told(), [["_bp_seen", [{ name: "doc[blurb].en" }, { name: "doc[ref]" }]]]);
+  assert.deepEqual(p.posts, ["doc[title]", "_bp_seen"]);
 });
 
 await check("the line went and came back on a page with no form: the next drop counts", async () => {
