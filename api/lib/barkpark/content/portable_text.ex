@@ -307,7 +307,26 @@ defmodule Barkpark.Content.PortableText do
 
   # ── HTML → blocks ────────────────────────────────────────────────────────
 
-  @token ~r/<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>|([^<]+)|(<)/
+  # A tag ends at the first `>` outside a quoted attribute value. A browser
+  # may post a `>` in a value as it is (its `innerHTML` escaped only `&`, `"`
+  # and the no-break space there until 2025), so `[^>]*` cut such a tag short:
+  # the object or link was lost and the rest of its attribute became text. A
+  # quote that opens no whole value (`a="x>`) ends the tag as before.
+  @token ~r/<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:[^>"'=]++|=\s*+(?:"[^"]*+"|'[^']*+')(?=[\s\/>])|["'=])*+)>|([^<]+)|(<)/
+
+  # One attribute of a tag: its name, then a value in double quotes, in single
+  # quotes or in none. Read in order, so a name inside a value is not one.
+  @attribute ~r/([^\s"'=<>\/]++)(?:\s*+=\s*+(?:"([^"]*+)"|'([^']*+)'|([^\s>]++)))?+/
+
+  # A value with a `<` as it is, which `normalize/1` spells as `to_html/1` does.
+  @raw_lt ~r/="[^"<]*+</
+
+  # A link with none of the link row's fields (`link_extra/1`).
+  @no_extra %{kind: nil, file_name: nil, params: nil, new_tab: nil}
+
+  # How many stored definitions with one key and one address are read for the
+  # words they mark, at most.
+  @max_same 100
 
   @doc """
   Convert the editor's HTML to Portable Text blocks. `stored` is the field's
@@ -336,18 +355,37 @@ defmodule Barkpark.Content.PortableText do
     # The inline objects the stored blocks hold, by `_key`. The editor HTML only
     # NAMES an object (its `_key` in `data-pt-object`); the object itself is
     # always taken from here, never from the client's attribute, which anyone
-    # editing the HTML could rewrite.
+    # editing the HTML could rewrite. One with no `_key` is named by all it
+    # holds (`{:keyless, object}`). A key is one block's own: `by_key/1`.
     stored_objects =
-      for %{"children" => children} <- stored,
+      by_key(
+        for(
+          {%{"_type" => "block", "children" => children}, j} <- Enum.with_index(stored),
           is_list(children),
-          %{"_type" => t, "_key" => k} = o <- children,
-          t != "span",
-          into: %{},
-          do: {k, o}
+          %{"_type" => t} = o when is_binary(t) and t != "span" <- children,
+          do: {object_name(o), {j, o}}
+        ),
+        & &1
+      )
 
     # An inline object the Studio has just made (`:objects`, by `_key`): the
     # editor names it like a stored one.
-    stored_objects = Map.merge(stored_objects, new_objects)
+    stored_objects = Map.merge(stored_objects, made(new_objects))
+
+    stored_defs =
+      by_key(
+        for(
+          {%{"markDefs" => defs}, j} <- Enum.with_index(stored),
+          is_list(defs),
+          %{"_key" => k} = d <- defs,
+          do: {k, {j, d}}
+        ),
+        &address/1
+      )
+
+    # A mark definition the Studio has just made (`:defs`, by `_key`), from
+    # the annotation dialog: the editor names it like a stored one.
+    stored_defs = Map.merge(stored_defs, made(new_defs))
 
     # The custom blocks (a `mediaModule`, a `quote`) the stored value holds, by
     # `_key`. The editor shows each as an inert `<div data-pt-block="key">`;
@@ -372,43 +410,67 @@ defmodule Barkpark.Content.PortableText do
       till: 0,
       keep_empty: stored != [],
       objects: stored_objects,
+      defs: stored_defs,
       stored_blocks: stored_blocks,
       link_type: link_type(annotations, stored, html)
     }
 
-    stored_defs =
-      for %{"markDefs" => defs} <- stored,
-          is_list(defs),
-          %{"_key" => k} = d <- defs,
-          into: %{},
-          do: {k, d}
-
-    # A mark definition the Studio has just made (`:defs`, by `_key`), from
-    # the annotation dialog: the editor names it like a stored one.
-    stored_defs = Map.merge(stored_defs, new_defs)
-
     # Each token's byte range rides along, so a block knows the HTML it was
-    # read from (`:src`), which `keep_stored/2` compares with a stored block.
-    positions = @token |> Regex.scan(html, return: :index) |> Enum.map(&hd/1)
-
+    # read from (`:src`), which `keep_stored/3` compares with a stored block.
     final =
       @token
-      |> Regex.scan(html)
-      |> Enum.zip(positions)
-      |> Enum.reduce(state, fn {token, {at, len}}, st ->
-        step(token, %{st | at: at, till: at + len})
+      |> Regex.scan(html, return: :index)
+      |> Enum.reduce(state, fn [{at, len} | parts], st ->
+        step([nil | Enum.map(parts, &part(html, &1))], %{st | at: at, till: at + len})
       end)
       |> Map.merge(%{at: byte_size(html), till: byte_size(html)})
       |> flush()
 
+    read = %{
+      defs: stored_defs,
+      stored: List.to_tuple(stored),
+      link_type: final.link_type,
+      annotations: annotations
+    }
+
     final.blocks
     |> Enum.reverse()
     |> Enum.with_index()
-    |> Enum.map(fn {block, i} ->
-      finalize(block, i, stored_defs, {final.link_type, annotations})
-    end)
-    |> keep_stored(stored)
+    |> Enum.map(fn {block, i} -> finalize(block, i, read, {:beside, []}) end)
+    |> keep_stored(stored, read)
   end
+
+  defp part(_html, {-1, _len}), do: ""
+  defp part(html, {at, len}), do: binary_part(html, at, len)
+
+  defp object_name(%{"_key" => k}) when is_binary(k), do: k
+  defp object_name(object), do: {:keyless, object}
+
+  # `%{name => {stored index, value}}`. A key is unique in its own block only.
+  # A name that stands for different values in the stored blocks holds them
+  # all, `{:many, …}`: in stored order, by stored block, and by how the editor
+  # shows them (`shown`). `pick/4` says which one a posted block means.
+  defp by_key(entries, shown) do
+    {map, many} =
+      Enum.reduce(entries, {%{}, []}, fn {name, {_j, value} = entry}, {acc, many} ->
+        case acc do
+          %{^name => {:many, all}} -> {%{acc | name => {:many, [entry | all]}}, many}
+          %{^name => {_, ^value}} -> {acc, many}
+          %{^name => first} -> {%{acc | name => {:many, [entry, first]}}, [name | many]}
+          _ -> {Map.put(acc, name, entry), many}
+        end
+      end)
+
+    Enum.reduce(many, map, fn name, acc ->
+      Map.update!(acc, name, fn {:many, all} ->
+        all = Enum.reverse(all)
+        shown = Enum.group_by(all, fn {_j, value} -> shown.(value) end)
+        {:many, %{all: all, block: Map.new(all, &{elem(&1, 0), &1}), shown: shown}}
+      end)
+    end)
+  end
+
+  defp made(new), do: Map.new(new, fn {k, value} -> {k, {nil, value}} end)
 
   # The annotations the field declares, as `%{name => fields}`, or `:open`
   # when it declares none (no `blocks`, or `blocks` without annotations and
@@ -480,11 +542,25 @@ defmodule Barkpark.Content.PortableText do
   # `{:kept, block, i}`, the fixed points the pairing reads gaps between. A
   # block that matches a stored block out of that order was moved:
   # `{:moved, block, i}`, kept too, but not a fixed point (#28714 review S4).
-  defp keep_stored(blocks, []), do: for({block, _src} <- blocks, not empty?(block), do: block)
+  defp keep_stored(blocks, [], _read),
+    do: for({block, _src, _open} <- blocks, not empty?(block), do: block)
 
-  defp keep_stored(blocks, stored), do: ParseMemo.around(fn -> keep(blocks, stored) end)
+  defp keep_stored(blocks, stored, read) do
+    # The blocks that name a mark or an object more than one stored block has
+    # under that key, by the position key they were read with: read again when
+    # it is known which stored block each replaces (`adopt_keys/3`).
+    open = for {%{"_key" => k}, _src, {cur, i}} <- blocks, into: %{}, do: {k, {cur, i}}
+    again = fn block, near -> read_again(block, open[block["_key"]], read, near) end
 
-  defp keep(blocks, stored) do
+    ParseMemo.around(fn ->
+      blocks |> Enum.map(fn {block, src, _open} -> {block, src} end) |> keep(stored, again)
+    end)
+  end
+
+  defp read_again(block, nil, _read, _near), do: block
+  defp read_again(_block, {cur, i}, read, near), do: cur |> finalize(i, read, near.()) |> elem(0)
+
+  defp keep(blocks, stored, again) do
     seen =
       Enum.map(stored, fn b ->
         html = to_html([b])
@@ -521,7 +597,7 @@ defmodule Barkpark.Content.PortableText do
     end)
     |> elem(0)
     |> Enum.reject(&match?({:rebuilt, %{"_type" => "block", "children" => []}}, &1))
-    |> adopt_keys(stored)
+    |> adopt_keys(stored, again)
   end
 
   # A posted block is a stored one when it was read from that block's editor
@@ -629,14 +705,35 @@ defmodule Barkpark.Content.PortableText do
   defp drawn_list(_b), do: nil
 
   # A browser serialises a `"` in text as is and a no-break space as
-  # `&nbsp;`; `escape/1` writes `&quot;` and the character itself.
+  # `&nbsp;`; `escape/1` writes `&quot;` and the character itself. In an
+  # attribute it writes a `'` as is, and a `<` and a `>` as is or escaped, by
+  # its age. A `>` is the same character either way. A `<` as it is counts
+  # only inside a value (`escape_raw_lt/1`): in text it would read as a tag.
   defp normalize(html) do
     html
-    |> String.replace("&quot;", "\"")
-    |> String.replace("&nbsp;", "\u00A0")
+    |> then(&if Regex.match?(@raw_lt, &1), do: escape_raw_lt(&1), else: &1)
+    |> String.replace(["&quot;", "&nbsp;", "&gt;", "&#39;", "&#13;"], fn
+      "&quot;" -> "\""
+      "&nbsp;" -> "\u00A0"
+      "&gt;" -> ">"
+      "&#39;" -> "'"
+      "&#13;" -> "\r"
+    end)
     |> then(fn
       "<li>" <> _ = li -> String.replace_suffix(li, "</li>", "")
       other -> other
+    end)
+  end
+
+  defp escape_raw_lt(html) do
+    Regex.replace(@token, html, fn
+      whole, close, tag, attrs when tag != "" and attrs != "" ->
+        if :binary.match(attrs, "<") == :nomatch,
+          do: whole,
+          else: "<#{close}#{tag}#{String.replace(attrs, "<", "&lt;")}>"
+
+      whole, _close, _tag, _attrs ->
+        whole
     end)
   end
 
@@ -645,13 +742,18 @@ defmodule Barkpark.Content.PortableText do
   # beside an insert) when no kept block holds that key, so editing a word
   # does not rekey its paragraph. Anything else keeps the key `from_html/1`
   # gave it, unless another block of the save holds it.
-  defp adopt_keys(kept, stored) do
+  #
+  # `again.(block, near)` reads a block whose marks or objects have a key that
+  # more than one stored block has against the one it replaces, or, for a new
+  # block (the other half of a split), against the ones it sits beside.
+  defp adopt_keys(kept, stored, again) do
     taken =
       for {kind, %{"_key" => k}, _i} when kind in [:kept, :moved] <- kept,
           into: MapSet.new(),
           do: k
 
     pairs = PortableTextPairing.pairs(kept, stored)
+    at = List.to_tuple(kept)
 
     {blocks, _taken} =
       kept
@@ -661,12 +763,22 @@ defmodule Barkpark.Content.PortableText do
           {{:fixed, block}, taken}
 
         {{:rebuilt, block}, p}, taken ->
-          with j when is_integer(j) <- pairs[p],
-               %{"_key" => k} = old <- Enum.at(stored, j),
-               false <- MapSet.member?(taken, k) do
-            {{:fixed, adopt(block, old)}, MapSet.put(taken, k)}
-          else
-            _ -> {{:unpaired, block}, taken}
+          j = pairs[p]
+          block = again.(block, fn -> if j, do: {:own, j}, else: beside(at, pairs, p) end)
+
+          case j && Enum.at(stored, j) do
+            nil ->
+              {{:unpaired, block}, taken}
+
+            %{"_key" => k} = old when is_binary(k) ->
+              if MapSet.member?(taken, k),
+                do: {{:unpaired, block}, taken},
+                else: {{:fixed, adopt(block, old, k)}, MapSet.put(taken, k)}
+
+            # A stored block with no key keeps its fields and takes the one
+            # this save gave it.
+            old ->
+              {{:unpaired, adopt(block, old, block["_key"])}, taken}
           end
       end)
 
@@ -708,6 +820,21 @@ defmodule Barkpark.Content.PortableText do
     |> elem(0)
   end
 
+  # The stored blocks of the blocks before and after position `p`.
+  defp beside(kept, pairs, p) do
+    find = fn range ->
+      Enum.find_value(range, fn q ->
+        case elem(kept, q) do
+          {:rebuilt, _block} -> pairs[q]
+          {_kind, _block, i} -> i
+        end
+      end)
+    end
+
+    near = [find.((p - 1)..0//-1), find.((p + 1)..(tuple_size(kept) - 1)//1)]
+    {:beside, Enum.reject(near, &is_nil/1)}
+  end
+
   defp fresh_block_key(key, n, used, stored_keys) do
     k = "#{key}n#{n}"
 
@@ -727,10 +854,11 @@ defmodule Barkpark.Content.PortableText do
   # edit added gets a new key. A matched span keeps the stored text's
   # whitespace characters where the edit left the text as it was
   # (`keep_whitespace/2`), the stored order of its marks when the set is the
-  # same, and any field the stored span carries beside them.
-  defp adopt(block, %{"_key" => key} = old) do
+  # same, and any field the stored span carries beside them. A stored span
+  # with no `_key` is matched the same way and gets one.
+  defp adopt(block, old, key) do
     old_children = old["children"] || []
-    stored_spans = for %{"_type" => "span", "_key" => k} = s <- old_children, is_binary(k), do: s
+    stored_spans = for %{"_type" => "span"} = s <- old_children, do: s
     children = block["children"] || []
     matches = match_spans(children, stored_spans)
 
@@ -751,7 +879,14 @@ defmodule Barkpark.Content.PortableText do
               {%{span | "_key" => k}, MapSet.put(used, k)}
 
             si ->
-              {keep_span(span, Enum.at(stored_spans, si)), used}
+              case keep_span(span, Enum.at(stored_spans, si)) do
+                %{"_key" => k} = span when is_binary(k) ->
+                  {span, used}
+
+                span ->
+                  k = fresh_span_key(key, i, used)
+                  {Map.put(span, "_key", k), MapSet.put(used, k)}
+              end
           end
 
         {child, _i}, used ->
@@ -790,15 +925,14 @@ defmodule Barkpark.Content.PortableText do
   defp keep_list(block, _old), do: block
 
   defp keep_span(span, stored) do
-    marks =
+    stored =
       if Enum.sort(span["marks"]) == Enum.sort(stored["marks"] || []),
-        do: stored["marks"],
-        else: span["marks"]
+        do: stored,
+        else: Map.put(stored, "marks", span["marks"])
 
     Map.merge(stored, %{
       "_type" => "span",
-      "text" => keep_whitespace(span["text"], stored["text"]),
-      "marks" => marks
+      "text" => keep_whitespace(span["text"], stored["text"])
     })
   end
 
@@ -866,8 +1000,12 @@ defmodule Barkpark.Content.PortableText do
   defp same_marks?(s, o), do: Enum.sort(s["marks"] || []) == Enum.sort(o["marks"] || [])
 
   # A browser may write a stored space as a no-break space, or the reverse, so
-  # the two are the same character when a span is matched.
-  defp fold_space(text) when is_binary(text), do: String.replace(text, "\u00A0", " ")
+  # the two are the same character when a span is matched. A line break is
+  # drawn as `<br>` whether it was stored as `\n`, `\r\n` or `\r`.
+  defp fold_space(text) when is_binary(text) do
+    String.replace(text, ["\u00A0", "\r\n", "\r"], &if(&1 == "\u00A0", do: " ", else: "\n"))
+  end
+
   defp fold_space(_), do: nil
 
   # The edited text with the stored characters put back where the two agree
@@ -911,11 +1049,11 @@ defmodule Barkpark.Content.PortableText do
   end
 
   defp step([_, close, tag | rest], state) when tag != "" do
-    attrs = Enum.at(rest, 0, "")
+    attrs = attributes(Enum.at(rest, 0, ""))
     tag = String.downcase(tag)
 
     case {close, tag} do
-      {"", "div"} when is_binary(attrs) and attrs != "" ->
+      {"", "div"} when attrs != [] ->
         case attr(attrs, "data-pt-block") do
           nil -> start_block(flush(state), "normal", nil, 0)
           key -> open_block_object(state, key)
@@ -1011,15 +1149,12 @@ defmodule Barkpark.Content.PortableText do
   end
 
   defp open_link(state, attrs) do
+    # `data-refused-href`, which `LegacyRichHtml` writes for an address the
+    # allowlist refused, counts as the address and is refused again.
     href =
-      case Regex.run(~r/href\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i, attrs) do
-        [_, _, dq] -> dq
-        [_, _, "", sq] -> sq
-        [_, _, "", "", bare] -> bare
-        _ -> nil
-      end
-
-    href = decode(href || "")
+      Enum.find_value(attrs, "", fn {name, _quoted?, value} ->
+        if String.ends_with?(name, "href") and value != nil, do: decode(value)
+      end)
 
     extra = link_extra(attrs)
 
@@ -1027,7 +1162,7 @@ defmodule Barkpark.Content.PortableText do
     # stay, without the mark (task-e1584dc1f1516991).
     mark =
       if drawable_href?(href),
-        do: link_mark(attrs, href, extra),
+        do: link_mark(def_key(attrs, state), href, extra),
         else: {:link, :refused, nil}
 
     %{state | marks: state.marks ++ [mark]}
@@ -1036,10 +1171,14 @@ defmodule Barkpark.Content.PortableText do
   # An empty address is drawn and read as before.
   defp drawable_href?(href), do: href == "" or LinkHref.allowed?(href)
 
-  defp link_mark(attrs, href, extra) do
-    case attr(attrs, "data-pt-def") do
-      nil -> {:link, href, extra}
-      key -> {:link_def, key, href, extra}
+  defp link_mark(nil, href, extra), do: {:link, href, extra}
+  defp link_mark(key, href, extra), do: {:link_def, key, href, extra}
+
+  # An empty key counts only where a stored mark definition has it.
+  defp def_key(attrs, state) do
+    case attr_present(attrs, "data-pt-def") do
+      "" -> if is_map_key(state.defs, ""), do: "", else: nil
+      key -> key
     end
   end
 
@@ -1075,13 +1214,15 @@ defmodule Barkpark.Content.PortableText do
   defp open_span(state, _attrs),
     do: %{state | skip: state.skip + 1, spans: [:object | state.spans]}
 
-  # Only the `_key` is read from the client's attribute; the object is the
-  # stored one with that key. An unknown or forged key is `:error`, so the span
-  # falls through to a plain one and its label stays as text.
+  # Only the name is read from the client's attribute; the object is the stored
+  # one with that `_key`, or the stored one with no key that is the same in all
+  # it holds. An unknown or forged name is `:error`, so the span falls through
+  # to a plain one and its label stays as text. Where the stored blocks hold
+  # different objects under one key, the choice waits (`finalize/4`).
   defp stored_object(json, objects) do
-    with {:ok, %{"_key" => k}} when is_binary(k) <- Jason.decode(json),
-         %{} = object <- Map.get(objects, k) do
-      {:ok, object}
+    with {:ok, %{} = posted} <- Jason.decode(json),
+         {from, object} <- Map.get(objects, object_name(posted)) do
+      {:ok, if(from == :many, do: {{:many, object}, posted}, else: object)}
     else
       _ -> :error
     end
@@ -1091,7 +1232,7 @@ defmodule Barkpark.Content.PortableText do
     mark =
       cond do
         name = attr(attrs, "data-pt-mark") -> name
-        key = attr(attrs, "data-pt-def") -> {:def, key}
+        key = def_key(attrs, state) -> {:def, key}
         true -> nil
       end
 
@@ -1109,38 +1250,40 @@ defmodule Barkpark.Content.PortableText do
 
   defp close_span(state), do: state
 
-  # Each attribute's pattern is compiled once, here: built in the call, it
-  # was compiled for every tag, 13 times per inline object of a post
-  # (task-6a5c3e075299d4bc).
-  for name <- ~w(data-link-kind data-pt-block data-pt-def data-pt-mark data-pt-object) do
-    defp attr_re(unquote(name)),
-      do: unquote(Macro.escape(Regex.compile!(name <> ~S{\s*=\s*("([^"]*)"|'([^']*)')}, "i")))
+  # A tag's attributes in order, `{name, quoted?, value as written}`. Read once
+  # per tag, so a value that looks like an attribute (`?q=data-pt-def='x'`) is
+  # never read as one.
+  @names ~w(contenteditable data-file-name data-link-kind data-link-params data-new-tab
+            data-pt-block data-pt-def data-pt-mark data-pt-object href)
+
+  defp attributes(""), do: []
+
+  defp attributes(attrs) do
+    for [_ | parts] <- Regex.scan(@attribute, attrs) do
+      case parts do
+        [name] -> {attr_name(name), false, nil}
+        [name, dq] -> {attr_name(name), true, dq}
+        [name, "", sq] -> {attr_name(name), true, sq}
+        [name, "", "", bare] -> {attr_name(name), false, bare}
+      end
+    end
   end
 
-  for name <- ~w(data-file-name data-link-params data-new-tab) do
-    defp present_re(unquote(name)),
-      do:
-        unquote(
-          Macro.escape(
-            Regex.compile!(~S"(?:^|\s)" <> name <> ~S{\s*=\s*("([^"]*)"|'([^']*)')}, "i")
-          )
-        )
-  end
+  defp attr_name(name) when name in @names, do: name
+  defp attr_name(name), do: String.downcase(name)
 
   defp attr(attrs, name) do
-    case Regex.run(attr_re(name), attrs) do
-      [_, _, dq] when dq != "" -> decode(dq)
-      [_, _, "", sq] when sq != "" -> decode(sq)
-      _ -> nil
+    case attr_present(attrs, name) do
+      "" -> nil
+      value -> value
     end
   end
 
   # Like `attr/2`, but an attribute set to "" reads as "" and only a missing
   # one as nil: an empty `data-link-params` clears the stored parameters.
   defp attr_present(attrs, name) do
-    case Regex.run(present_re(name), attrs) do
-      [_, _, dq] -> decode(dq)
-      [_, _, "", sq] -> decode(sq)
+    case List.keyfind(attrs, name, 0) do
+      {_name, true, value} -> decode(value)
       _ -> nil
     end
   end
@@ -1221,67 +1364,49 @@ defmodule Barkpark.Content.PortableText do
     if to > from, do: binary_part(html, from, to - from), else: ""
   end
 
-  defp finalize({:block_object, object}, _i, _stored_defs, _links), do: {object, nil}
+  # The block, the HTML it was read from, and `{cur, i}` when it is to be read
+  # again once it is known which stored block it replaces: it names a mark or an
+  # object by a key more than one stored block has, or shows one key with two
+  # addresses. `near` is that stored block (`{:own, j}`), or for a new block the
+  # ones beside it (`{:beside, [j]}`).
+  defp finalize({:block_object, object}, _i, _read, _near), do: {object, nil, nil}
 
-  defp finalize(cur, i, stored_defs, {link_type, annotations}) do
+  defp finalize(cur, i, read, near) do
     key = "b#{i}"
     spans = cur.spans |> Enum.reverse() |> trim_edges()
 
-    {children, defs} =
+    # The keys of the stored definitions this block names: a new link takes
+    # none of them (it took `b0m0` from the link after it, which then got the
+    # new link's address).
+    held =
+      if read.defs == %{},
+        do: %{},
+        else:
+          for(%{marks: marks} <- spans, use <- marks, k = def_name(use), into: %{}, do: {k, use})
+
+    ctx = Map.merge(read, %{key: key, near: near, spans: spans, held: held})
+
+    # `defs`: the block's mark definitions. `named`: the `_key` here of each
+    # posted definition, by its posted key and by that key and its address.
+    {children, acc} =
       spans
       |> Enum.with_index()
-      |> Enum.map_reduce([], fn
-        {%{object: object}, _j}, defs ->
-          {object, defs}
+      |> Enum.map_reduce(%{defs: [], named: %{}, open: false}, fn
+        {%{object: {{:many, many}, posted}}, _j}, acc ->
+          {pick_object(many, posted, near), %{acc | open: true}}
 
-        {span, j}, defs ->
-          {marks, defs} =
-            Enum.map_reduce(span.marks, defs, fn
-              {:link, :refused, _extra}, defs ->
-                {nil, defs}
+        {%{object: object}, _j}, acc ->
+          {object, acc}
 
-              {:link, href, extra}, defs ->
-                new_link(key, href, extra, defs, link_type, annotations)
-
-              # In a field that declares its annotations, the annotation
-              # dialog edits a mark definition, never the link's HTML: the
-              # stored def is kept as it is.
-              {:link_def, k, _href, _extra}, defs when is_map(annotations) ->
-                cond do
-                  Enum.any?(defs, &(&1["_key"] == k)) -> {k, defs}
-                  def = stored_defs[k] -> {k, defs ++ [def]}
-                  true -> {nil, defs}
-                end
-
-              {:link_def, k, href, extra}, defs ->
-                cond do
-                  Enum.any?(defs, &(&1["_key"] == k)) ->
-                    {k, defs}
-
-                  def = stored_defs[k] ->
-                    extra = carried_params(extra, def, href)
-                    {k, defs ++ [def |> edited_link_def(href, extra) |> with_link_extra(extra)]}
-
-                  true ->
-                    new_link(key, href, extra, defs, link_type, annotations)
-                end
-
-              {:def, k}, defs ->
-                cond do
-                  Enum.any?(defs, &(&1["_key"] == k)) -> {k, defs}
-                  def = stored_defs[k] -> {k, defs ++ [def]}
-                  true -> {nil, defs}
-                end
-
-              mark, defs ->
-                {mark, defs}
-            end)
-
+        {span, j}, acc ->
+          {marks, acc} = Enum.map_reduce(span.marks, acc, &read_mark(&1, &2, span.text, ctx))
           marks = Enum.reject(marks, &is_nil/1)
 
           {%{"_type" => "span", "_key" => "#{key}s#{j}", "text" => span.text, "marks" => marks},
-           defs}
+           acc}
       end)
+
+    defs = acc.defs
 
     base = %{
       "_type" => "block",
@@ -1297,14 +1422,189 @@ defmodule Barkpark.Content.PortableText do
         item -> Map.merge(base, %{"listItem" => item, "level" => max(cur.level, 1)})
       end
 
-    {block, cur[:src]}
+    {block, cur[:src], if(acc.open, do: {cur, i})}
   end
+
+  defp def_name({:link_def, k, _href, _extra}), do: k
+  defp def_name({:def, k}), do: k
+  defp def_name(_mark), do: nil
+
+  # One posted mark as the span's mark: `{name or nil, acc}`.
+  defp read_mark({:link, :refused, _extra}, acc, _text, _ctx), do: {nil, acc}
+  defp read_mark({:link, href, extra}, acc, _text, ctx), do: add_link(href, extra, acc, ctx)
+
+  defp read_mark({:link_def, k, href, extra} = use, acc, text, ctx) do
+    cond do
+      is_map_key(ctx.defs, k) -> stored_mark(use, k, acc, text, ctx)
+      is_map(ctx.annotations) -> {nil, acc}
+      true -> add_link(href, extra, acc, ctx)
+    end
+  end
+
+  defp read_mark({:def, k} = use, acc, text, ctx),
+    do: if(is_map_key(ctx.defs, k), do: stored_mark(use, k, acc, text, ctx), else: {nil, acc})
+
+  defp read_mark(mark, acc, _text, _ctx), do: {mark, acc}
+
+  defp add_link(href, extra, acc, ctx) do
+    {k, defs} = new_link(ctx, href, extra, acc.defs)
+    {k, %{acc | defs: defs}}
+  end
+
+  # A posted name of a stored mark definition. One key shown with two addresses
+  # is two links (one of them moved here from another block): the second is the
+  # stored one with that address, under a key of its own.
+  defp stored_mark(use, k, %{named: named} = acc, text, ctx) do
+    address = address(use)
+
+    case named do
+      %{{^k, ^address} => here} ->
+        {here, acc}
+
+      %{^k => first} ->
+        case moved_def(ctx.defs[k], address, ctx) do
+          nil -> {first, %{acc | open: true}}
+          def -> use |> name_def(k, address, def, acc, ctx) |> opened()
+        end
+
+      _ ->
+        case ctx.defs[k] do
+          {:many, many} ->
+            def = pick_def(many, use, address, text, ctx)
+            use |> name_def(k, address, def, acc, ctx) |> opened()
+
+          {_j, def} ->
+            name_def(use, k, address, def, acc, ctx)
+        end
+    end
+  end
+
+  defp opened({mark, acc}), do: {mark, %{acc | open: true}}
+
+  defp name_def(use, k, address, def, acc, ctx) do
+    taken? = fn key -> Enum.any?(acc.defs, &(&1["_key"] == key)) end
+    def = edited_def(use, def, ctx.annotations)
+
+    # Under the key it has in the stored block, unless another definition of
+    # this block holds that.
+    here = if taken?.(def["_key"]), do: free_key(ctx.key, acc.defs, ctx.held), else: def["_key"]
+    named = acc.named |> Map.put_new(k, here) |> Map.put({k, address}, here)
+    {here, %{acc | defs: acc.defs ++ [Map.put(def, "_key", here)], named: named}}
+  end
+
+  # In a field that declares its annotations, the annotation dialog edits a
+  # mark definition, never the link's HTML: the stored def is kept as it is.
+  defp edited_def({:link_def, _k, href, extra}, def, :open) do
+    extra = carried_params(extra, def, href)
+    def |> edited_link_def(href, extra) |> with_link_extra(extra)
+  end
+
+  defp edited_def(_use, def, _annotations), do: def
+
+  # Which of the stored definitions with this key the block means: the one in
+  # the stored block it replaces, whatever address the editor gave it. But when
+  # that one is also in the block with its own address, this one was moved here.
+  # A new block means one with the address shown, first the one whose marked
+  # words these are, then one beside it.
+  defp pick_def(many, use, address, _text, %{near: {:own, j}} = ctx)
+       when is_map_key(many.block, j) do
+    {_j, own} = many.block[j]
+    shown = address(own)
+
+    if address == shown or not shown_too?(ctx.spans, def_name(use), shown),
+      do: own,
+      else: elem(hd(many.shown[address] || [{j, own}]), 1)
+  end
+
+  defp pick_def(many, use, address, text, ctx) do
+    same = Map.get(many.shown, address, [])
+    near = near(many, ctx.near)
+    near_same = Enum.filter(near, fn {_j, def} -> address(def) == address end)
+    k = def_name(use)
+    words = fn {j, _def} -> String.contains?(marked_text(elem(ctx.stored, j), k), text) end
+
+    {_j, def} =
+      Enum.find(near_same, words) || same |> Enum.take(@max_same) |> Enum.find(words) ||
+        List.first(near_same ++ Enum.take(same, 1) ++ near ++ Enum.take(many.all, 1))
+
+    def
+  end
+
+  # An inline object's attribute holds all of the object as it was drawn, so
+  # the one that is the same is meant; else (it was edited since) the one of
+  # the stored block this one replaces, or beside it.
+  defp pick_object(many, posted, near) do
+    [{_j, object} | _] = Map.get(many.shown, posted, []) ++ near(many, near) ++ many.all
+    object
+  end
+
+  defp near(many, {:own, j}), do: near(many, {:beside, [j]})
+  defp near(many, {:beside, js}), do: for(j <- js, entry = many.block[j], do: entry)
+
+  # The stored definition behind a key's second address: one with that key, or,
+  # after a save that gave it a key of its own, one of the block's own.
+  defp moved_def({:many, %{shown: %{} = shown}}, address, _ctx) when is_map_key(shown, address),
+    do: shown[address] |> hd() |> elem(1)
+
+  defp moved_def(_entry, address, %{near: {:own, j}} = ctx) do
+    case elem(ctx.stored, j) do
+      %{"markDefs" => defs} when is_list(defs) -> Enum.find(defs, &(address(&1) == address))
+      _ -> nil
+    end
+  end
+
+  defp moved_def(_entry, _address, _ctx), do: nil
+
+  defp shown_too?(spans, k, address) do
+    Enum.any?(spans, fn span ->
+      Enum.any?(Map.get(span, :marks, []), &(def_name(&1) == k and address(&1) == address))
+    end)
+  end
+
+  defp marked_text(%{"children" => children}, k) when is_list(children) do
+    Enum.map_join(children, fn
+      %{"text" => text, "marks" => marks} when is_binary(text) and is_list(marks) ->
+        if k in marks, do: text, else: ""
+
+      _child ->
+        ""
+    end)
+  end
+
+  defp marked_text(_block, _k), do: ""
+
+  # The address and the link fields a mark is shown with in the editor, posted
+  # or stored; nil for one that is not shown as a link (`wrap/3`).
+  defp address({:link_def, _k, href, extra}), do: {href, extra}
+  defp address({:def, _k}), do: nil
+
+  defp address(%{} = def) do
+    href = link_def_href(def)
+
+    if is_binary(href) and drawable_href?(href),
+      do: {href, Map.merge(@no_extra, shown_extra(def))},
+      else: nil
+  end
+
+  defp shown_extra(%{"_type" => "linkAnnotation"} = def) do
+    dam? = def["linkType"] == "dam"
+    params = def["linkParams"]
+
+    %{
+      kind: if(dam?, do: "dam"),
+      file_name: if(dam? and is_binary(def["damFileName"]), do: def["damFileName"]),
+      params: if(link_kind(def) == "internal" and is_binary(params) and params != "", do: params),
+      new_tab: if(is_boolean(def["openInNewTab"]), do: def["openInNewTab"])
+    }
+  end
+
+  defp shown_extra(_def), do: %{}
 
   # A field that declares its annotations and none can hold an address: the
   # link's text is kept without a mark.
-  defp new_link(_key, _href, _extra, defs, nil, %{}), do: {nil, defs}
+  defp new_link(%{link_type: nil, annotations: %{}}, _href, _extra, defs), do: {nil, defs}
 
-  defp new_link(key, href, extra, defs, link_type, annotations) do
+  defp new_link(%{link_type: link_type, annotations: annotations} = ctx, href, extra, defs) do
     # A document link and a file link have no `link` form: each is a
     # `linkAnnotation` in any value whose annotations are not declared.
     link_type =
@@ -1328,7 +1628,7 @@ defmodule Barkpark.Content.PortableText do
         {k, defs}
 
       nil ->
-        k = free_key(key, defs)
+        k = free_key(ctx.key, defs, ctx.held)
         {k, defs ++ [Map.put(candidate, "_key", k)]}
     end
   end
@@ -1466,9 +1766,12 @@ defmodule Barkpark.Content.PortableText do
 
   defp link_def_href(_def), do: nil
 
-  defp free_key(key, defs, n \\ 0) do
+  defp free_key(key, defs, held, n \\ 0) do
     k = "#{key}m#{n}"
-    if Enum.any?(defs, &(&1["_key"] == k)), do: free_key(key, defs, n + 1), else: k
+
+    if is_map_key(held, k) or Enum.any?(defs, &(&1["_key"] == k)),
+      do: free_key(key, defs, held, n + 1),
+      else: k
   end
 
   # Leading/trailing whitespace of a block is markup, not text.
@@ -1513,6 +1816,7 @@ defmodule Barkpark.Content.PortableText do
         {"lt;", "<"},
         {"gt;", ">"},
         {"quot;", "\""},
+        {"#13;", "\r"},
         {"#39;", "'"},
         {"#x27;", "'"},
         {"amp;", "&"}
@@ -1607,7 +1911,7 @@ defmodule Barkpark.Content.PortableText do
   # naming its `_key`; `from_html/2` puts the stored block back in its place.
   defp block_html(%{"_type" => type, "_key" => key} = object)
        when is_binary(type) and is_binary(key) do
-    ~s(<div data-pt-block="#{escape(key)}" data-pt-type="#{escape(type)}" ) <>
+    ~s(<div data-pt-block="#{value(key)}" data-pt-type="#{value(type)}" ) <>
       ~s(class="bp-pt-block" contenteditable="false">) <>
       ~s(<strong>#{escape(type)}</strong>) <>
       case block_summary(object) do
@@ -1657,7 +1961,7 @@ defmodule Barkpark.Content.PortableText do
           escape(object_label(object)) <> "</span>"
 
       %{"text" => text} = span when is_binary(text) ->
-        inner = text |> escape() |> String.replace("\n", "<br>")
+        inner = text |> escape() |> String.replace(["\r\n", "\n", "\r"], "<br>")
 
         (span["marks"] || [])
         |> Enum.reverse()
@@ -1695,26 +1999,26 @@ defmodule Barkpark.Content.PortableText do
       # rides back by key (`{:def, k}`) unchanged (task-e1584dc1f1516991).
       %{"_type" => "link", "href" => href} when is_binary(href) ->
         if drawable_href?(href),
-          do: ~s(<a href="#{escape(href)}" data-pt-def="#{escape(key)}">#{acc}</a>),
-          else: ~s(<span data-pt-def="#{escape(key)}">#{acc}</span>)
+          do: ~s(<a href="#{value(href)}" data-pt-def="#{value(key)}">#{acc}</a>),
+          else: ~s(<span data-pt-def="#{value(key)}">#{acc}</span>)
 
       %{"_type" => "linkAnnotation"} = def ->
         case link_def_href(def) do
           href when is_binary(href) ->
             if drawable_href?(href),
               do:
-                ~s(<a href="#{escape(href)}" data-pt-def="#{escape(key)}"#{link_extra_attrs(def)}>#{acc}</a>),
-              else: ~s(<span data-pt-def="#{escape(key)}">#{acc}</span>)
+                ~s(<a href="#{value(href)}" data-pt-def="#{value(key)}"#{link_extra_attrs(def)}>#{acc}</a>),
+              else: ~s(<span data-pt-def="#{value(key)}">#{acc}</span>)
 
           nil ->
-            ~s(<span data-pt-def="#{escape(key)}">#{acc}</span>)
+            ~s(<span data-pt-def="#{value(key)}">#{acc}</span>)
         end
 
       %{} ->
-        ~s(<span data-pt-def="#{escape(key)}">#{acc}</span>)
+        ~s(<span data-pt-def="#{value(key)}">#{acc}</span>)
 
       nil ->
-        ~s(<span data-pt-mark="#{escape(key)}">#{acc}</span>)
+        ~s(<span data-pt-mark="#{value(key)}">#{acc}</span>)
     end
   end
 
@@ -1727,9 +2031,9 @@ defmodule Barkpark.Content.PortableText do
     [
       def["linkType"] == "dam" && ~s( data-link-kind="dam"),
       (def["linkType"] == "dam" and is_binary(def["damFileName"])) &&
-        ~s( data-file-name="#{escape(def["damFileName"])}"),
+        ~s( data-file-name="#{value(def["damFileName"])}"),
       (link_kind(def) == "internal" and is_binary(def["linkParams"]) and def["linkParams"] != "") &&
-        ~s( data-link-params="#{escape(def["linkParams"])}"),
+        ~s( data-link-params="#{value(def["linkParams"])}"),
       is_boolean(def["openInNewTab"]) && ~s( data-new-tab="#{def["openInNewTab"]}")
     ]
     |> Enum.filter(&is_binary/1)
@@ -1746,6 +2050,10 @@ defmodule Barkpark.Content.PortableText do
   # An attribute value (the object's JSON) through Phoenix.HTML's escaper, which
   # also escapes `'`; `decode/1` reads every entity it emits back.
   defp attr_escape(text), do: text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+
+  # A value in a double-quoted attribute. A browser reads a carriage return in
+  # the HTML as a line feed, so it is written as a reference.
+  defp value(text), do: text |> escape() |> String.replace("\r", "&#13;")
 
   # Text with none of the four characters is as it is: a 50k-object block
   # drew 200k replaces of nothing (task-6a5c3e075299d4bc).

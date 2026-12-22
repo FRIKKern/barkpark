@@ -33,6 +33,9 @@ defmodule Barkpark.Content.PortableTextPairing do
     * Then the rebuilt and stored text blocks no gap paired, across the
       value, by their words: a move puts an edited block and its stored
       block in different gaps (#28714 review S4).
+    * Last, a stored block that was split (`split/2`): Enter inside a word
+      leaves two blocks that may each share too few whole words with it. The
+      first of them takes its place, the second is new.
     * The pairing by words has one budget per save, not per gap (#28714
       review): `@max_cells` (rebuilt × stored, summed over the gaps and the
       pass across the value) and `@max_work` (cells × distinct words). A
@@ -94,7 +97,75 @@ defmodule Barkpark.Content.PortableTextPairing do
     left = left(stored, 0..(tuple_size(stored) - 1)//1, paired)
     {r, l} = {counted_all(rebuilt, :r, words), counted_all(left, :l, words)}
     {rest, _budget} = within(r, l, indexes(r), indexes(l), budget, false)
-    Map.merge(acc, ids(rest, r, l))
+    acc = Map.merge(acc, ids(rest, r, l))
+
+    case for({p, _b} = r <- rebuilt, not is_map_key(acc, p), do: r) do
+      [_, _ | _] = rebuilt when left != [] ->
+        paired = acc |> Map.values() |> MapSet.new()
+        left = Enum.reject(left, fn {j, _b} -> MapSet.member?(paired, j) end)
+
+        if length(rebuilt) * length(left) <= @max_cells,
+          do: Map.merge(acc, Map.new(split(texts(rebuilt), texts(left)))),
+          else: acc
+
+      _ ->
+        acc
+    end
+  end
+
+  # Each stored block, in order, with the first of the rebuilt blocks left that
+  # begins as it begins, where the next one, or the last one in a row (Enter
+  # pressed more than once), ends as it ends: `[{position, stored index}]`.
+  defp split([_, _ | _] = rebuilt, [{j, whole} | left]) do
+    case first_half(rebuilt, whole) do
+      {p, rest} -> [{p, j} | split(rest, left)]
+      nil -> split(rebuilt, left)
+    end
+  end
+
+  defp split(_rebuilt, _left), do: []
+
+  defp first_half([{p, first} | [{q, next} | rest] = later], whole) when q == p + 1 do
+    {last, after_last} = in_a_row(q, next, rest)
+
+    cond do
+      halves?(first, next, whole) -> {p, rest}
+      halves?(first, last, whole) -> {p, after_last}
+      true -> first_half(later, whole)
+    end
+  end
+
+  defp first_half([_ | later], whole), do: first_half(later, whole)
+  defp first_half([], _whole), do: nil
+
+  defp in_a_row(q, _text, [{next, text} | rest]) when next == q + 1,
+    do: in_a_row(next, text, rest)
+
+  defp in_a_row(_q, text, rest), do: {text, rest}
+
+  # The same measure as `score/2`, in characters: what the two have of the
+  # stored block's start and end, against the length of all three.
+  defp halves?(first, last, whole) do
+    start = :binary.longest_common_prefix([first, whole])
+    finish = :binary.longest_common_suffix([last, whole])
+    both = min(start + finish, byte_size(whole))
+    size = byte_size(first) + byte_size(last) + byte_size(whole)
+    start > 0 and finish > 0 and 2 * both >= @min_score * size
+  end
+
+  # A block's text as one string, each inline object in it a character.
+  defp texts(blocks) do
+    for {id, block} <- blocks do
+      children = if is_list(block["children"]), do: block["children"], else: []
+
+      text =
+        Enum.map_join(children, fn
+          %{"text" => text} when is_binary(text) -> text
+          _child -> "\uFFFC"
+        end)
+
+      {id, text |> String.replace("\u00A0", " ") |> String.trim()}
+    end
   end
 
   # Each gap as {positions in `kept`, stored indexes}, from the line-up of
@@ -119,7 +190,7 @@ defmodule Barkpark.Content.PortableTextPairing do
         do: {j, elem(stored, j)}
   end
 
-  defp text_block?(%{"_type" => "block", "_key" => k}) when is_binary(k), do: true
+  defp text_block?(%{"_type" => "block"}), do: true
   defp text_block?(_block), do: false
 
   defp pair([], _left, budget, _words), do: {%{}, budget}
