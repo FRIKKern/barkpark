@@ -20,7 +20,10 @@ defmodule Barkpark.Content.ValueUndo do
     could make a value neither editor chose.
   - A map (an object, a list item): each key the step changed is reverted
     on its own, by its own field, so another editor's change of a sibling
-    key stays.
+    key stays. An image too, but only while it shows the picture the change was
+    made on (`Picture`): a step that chose or removed the picture, or one on
+    a picture that is no longer there, does nothing once someone else changed
+    the image. Undone key by key, it put the old crop on their new image.
   - A list whose items all have a `_key`: an item this editor added goes,
     one it removed comes back after the item it followed (or first), and
     an item both changed is reverted key by key. Another editor's items,
@@ -36,7 +39,7 @@ defmodule Barkpark.Content.ValueUndo do
   keys, `"of"` for a list's items); an unknown field is not free text.
   """
 
-  alias Barkpark.Content.TextUndo
+  alias Barkpark.Content.{Picture, TextUndo}
 
   @doc """
   `now` with the steps applied, each `{from, to}` turning its `from` back
@@ -58,6 +61,13 @@ defmodule Barkpark.Content.ValueUndo do
 
   def revert(from, to, now, field) when is_binary(from) and is_binary(to) and is_binary(now) do
     if free_text?(field), do: TextUndo.revert(from, to, now), else: now
+  end
+
+  def revert(from, to, now, %{"type" => "image"} = field)
+      when is_map(from) and is_map(to) and is_map(now) do
+    if Picture.of(from) == Picture.of(to) and Picture.of(now) == Picture.of(to),
+      do: revert_map(from, to, now, field),
+      else: now
   end
 
   def revert(from, to, now, field) when is_map(from) and is_map(to) and is_map(now),

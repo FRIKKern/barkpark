@@ -2766,13 +2766,17 @@ defmodule Barkpark.PortableDoc.Render.Compose do
   defp media_field_url(v) when is_binary(v) do
     trimmed = String.trim(v)
 
-    if String.starts_with?(trimmed, "{") do
-      case Jason.decode(trimmed) do
-        {:ok, %{"url" => url}} when is_binary(url) and url != "" -> url
-        _ -> trimmed
-      end
-    else
-      trimmed
+    case String.starts_with?(trimmed, "{") && Jason.decode(trimmed) do
+      {:ok, %{"url" => url}} when is_binary(url) and url != "" ->
+        url
+
+      # Words written before a picture is chosen name none. The same in Go
+      # (`mediaFieldURL`) and in @barkpark/react (`media`).
+      {:ok, v} when is_map(v) and not is_map_key(v, "asset") ->
+        if v["assetId"] in [nil, ""], do: "", else: trimmed
+
+      _ ->
+        trimmed
     end
   end
 

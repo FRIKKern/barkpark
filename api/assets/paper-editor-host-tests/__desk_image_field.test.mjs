@@ -156,6 +156,26 @@ for (const shape of ["asset-ref", null]) {
   caption.remove();
 }
 
+// The picker's own alt box follows the image: a removed one's text left in it was
+// written on with the next letter, and went on the next image.
+{
+  const own = document.createElement("bp-media-picker");
+  own.setAttribute("alt", "");
+  own.setAttribute("in-list", "");
+  own.setAttribute("value", JSON.stringify({ _key: "k1", _type: "image", url: "/media/a.png", assetId: "a", alt: "Old alt" }));
+  document.body.append(own);
+  const box = own.querySelector(".bp-mp-alt");
+  assert.equal(box.value, "Old alt");
+  own._clearValue();
+  assert.equal(box.value, "", "Remove empties the alt box");
+  box.value += "!";
+  box.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.deepEqual(JSON.parse(own.value), { _key: "k1", _type: "image", alt: "!" });
+  own.value = JSON.stringify({ url: "/media/b.png", assetId: "b", alt: "Another" });
+  assert.equal(box.value, "Another", "a value set from outside shows its own alt");
+  own.remove();
+}
+
 // ── The dialog ──────────────────────────────────────────────────────────────
 const btn = picker.querySelector(".bp-mp-crop");
 btn.focus();

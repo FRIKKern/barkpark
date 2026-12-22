@@ -230,7 +230,9 @@ func (fieldImageRenderer) Render(b Block, ctx RenderCtx) []string {
 // mediaFieldURL mirrors media_field_url in compose.ex: an image field stores a
 // bare URL (v1) or JSON {"url","assetId"} (v2). A string is trimmed; one that
 // starts with "{" and decodes to an object with a non-empty string url gives
-// that url, else the trimmed text. nil, a number or a bool reads as stringish
+// that url; one that names no picture (no url, assetId or asset: words written
+// before one is chosen) is empty; else the trimmed text. nil, a number or a bool
+// reads as stringish
 // does; any other value (a map, a list) is empty, so it shows "No image".
 func mediaFieldURL(v any) string {
 	switch x := v.(type) {
@@ -241,6 +243,10 @@ func mediaFieldURL(v any) string {
 			if json.Unmarshal([]byte(trimmed), &m) == nil {
 				if url, ok := m["url"].(string); ok && url != "" {
 					return url
+				}
+				_, hasAsset := m["asset"]
+				if id, _ := m["assetId"].(string); id == "" && !hasAsset {
+					return ""
 				}
 			}
 		}

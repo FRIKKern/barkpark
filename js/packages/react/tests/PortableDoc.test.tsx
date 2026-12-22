@@ -1362,6 +1362,26 @@ describe('field blocks (opt-in @barkpark/react/field-blocks)', () => {
 
 // The OPT-IN `embed` emitter (@barkpark/react/embed; rpu-backlog-field-embed-coverage):
 // the walk.ex embed/2 twin at :article.
+// What the picker stores for a caption typed before the image is chosen.
+describe('a field-image that names no picture', () => {
+  const draw = (value: unknown) =>
+    renderPortableDocument([{ type: 'field-image', label: 'Cover', value } as Block], {
+      blocks: fieldBlocks,
+    })
+
+  it.each(['{"_type":"image","caption":"Words"}', '{"url":"","assetId":"","alt":"Words"}', ''])(
+    'shows No image for %s',
+    (value) => {
+      expect(draw(value)).toContain('No image')
+      expect(draw(value)).not.toContain('<img')
+    },
+  )
+
+  it('shows the picture where there is one', () => {
+    expect(draw('{"url":"/a.jpg","caption":"Words"}')).toContain('src="/a.jpg"')
+  })
+})
+
 describe('embed (opt-in @barkpark/react/embed)', () => {
   const block = { type: 'embed', target: 'Field notes' } as Block
 

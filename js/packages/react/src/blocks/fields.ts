@@ -74,8 +74,10 @@ function media(v: unknown): string {
   const t = typeof v === 'string' ? v.trim() : s(v)
   if (t.startsWith('{')) {
     try {
-      const u = (JSON.parse(t) as { url?: unknown }).url
-      if (typeof u === 'string' && u) return u
+      const o = JSON.parse(t) as Record<string, unknown>
+      if (typeof o.url === 'string' && o.url) return o.url
+      // Words written before a picture is chosen name none.
+      if (!('asset' in o) && !o.assetId) return ''
     } catch {
       /* not JSON: the string itself */
     }

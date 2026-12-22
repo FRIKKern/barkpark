@@ -563,6 +563,25 @@ defmodule Barkpark.PortableDoc.Render.ComposeTest do
       assert value_node["children"] == ["No image"]
     end
 
+    # What the picker writes for a caption typed before the image is chosen.
+    test "a field-image with words and no picture is No image, in both styles" do
+      for value <- [
+            ~s({"_type":"image","caption":"Words"}),
+            ~s({"url":"","assetId":"","alt":"Words"}),
+            %{"_type" => "image", "caption" => "Words"}
+          ] do
+        block = %{"type" => "field-image", "label" => "Img", "value" => value}
+        assert [_label, %{"children" => ["No image"]}] = Compose.compose_block(block)["children"]
+        html = inspect(Compose.compose_block(block, :article))
+        assert html =~ "No image" and not (html =~ "<img")
+      end
+
+      for value <- [~s({"url":"/a.jpg","caption":"Words"}), "/a.jpg"] do
+        block = %{"type" => "field-image", "label" => "Img", "value" => value}
+        assert [_label, %{"src" => "/a.jpg"}] = Compose.compose_block(block)["children"]
+      end
+    end
+
     test "field-datetime value as a list degrades to an empty value node (no 500)" do
       result =
         Compose.compose_block(%{"type" => "field-datetime", "label" => "When", "value" => [1, 2]})

@@ -35,6 +35,7 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
 
   alias Barkpark.Content.Forms.HtmlBody
   alias Barkpark.Content.Forms.RowOrder
+  alias Barkpark.Content.Picture
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
 
@@ -159,7 +160,8 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
       with %{} <- row,
            false <- is_struct(row),
            {b, %{} = t} <- pair(row, i, base, theirs),
-           [_ | _] = subs <- member_fields(field["of"], row) do
+           %{} = member <- member(field["of"], row),
+           {:mixed, [_ | _] = subs} <- {whole_image(member, row, b, t), member["fields"]} do
         rich = for %{"name" => n, "type" => "richText"} when is_binary(n) <- subs, do: n
 
         rich
@@ -167,10 +169,30 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
         |> untouched_theirs(rich, b, t)
         |> then(&rebase(subs, &1, b, t, {seen, at ++ [i]}))
       else
+        {%{} = image, _subs} -> image
         _ -> row
       end
     end)
   end
+
+  # An image is one whole (`Picture`): two editors' changes of a keyed row are mixed
+  # only when both are about the same picture. This editor's choice, or removal, of
+  # the picture is written as posted; else, when the picture is another by now,
+  # the image is theirs. A picture chosen where there was none takes the words
+  # written there meanwhile.
+  defp whole_image(%{"type" => "image"}, %{"_key" => k} = row, base, theirs)
+       when is_binary(k) and k != "" do
+    [mine, was, now] = Enum.map([row, base, theirs], &Picture.of/1)
+
+    cond do
+      mine == was and now == was -> :mixed
+      was == nil and (mine == nil or now == nil) -> :mixed
+      mine == was -> theirs
+      true -> row
+    end
+  end
+
+  defp whole_image(_member, _row, _base, _theirs), do: :mixed
 
   # A keyed row's other subfields, read as an object's are (`object/5`): one
   # the post left as the row was drawn takes the store's value, or goes when
@@ -256,19 +278,13 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
     end
   end
 
-  # The fields of the row's member type, by its `_type` (the one member
-  # when the row names none).
-  defp member_fields(of, row) do
+  # The row's member type, by its `_type` (the one member when the row names
+  # none).
+  defp member(of, row) do
     of = if is_list(of), do: of, else: [of]
     type = Map.get(row, "_type")
 
-    case Enum.find(
-           of,
-           &(is_map(&1) and (&1["name"] == type or (is_nil(type) and length(of) == 1)))
-         ) do
-      %{"fields" => subs} when is_list(subs) -> subs
-      _ -> []
-    end
+    Enum.find(of, &(is_map(&1) and (&1["name"] == type or (is_nil(type) and length(of) == 1))))
   end
 
   # A top-level rich text the post changed, with what the page showed

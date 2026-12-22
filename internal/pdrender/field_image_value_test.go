@@ -7,8 +7,9 @@ import (
 
 // TestFieldImageValueMirrorsMediaFieldURL pins the terminal field-image value
 // to the web render's media_field_url (compose.ex): stored asset JSON shows its
-// url, a non-string value shows "No image", JSON without a url keeps the
-// trimmed raw text, and a plain URL is unchanged.
+// url, a non-string value shows "No image", and so does JSON that names no
+// picture; JSON with an asset and no url keeps the trimmed raw text, and a
+// plain URL is unchanged.
 func TestFieldImageValueMirrorsMediaFieldURL(t *testing.T) {
 	ctx := RenderCtx{Width: 80, Theme: DarkTheme(), Profile: NoColor}
 
@@ -23,7 +24,10 @@ func TestFieldImageValueMirrorsMediaFieldURL(t *testing.T) {
 		{"map value shows No image", map[string]any{"url": "https://x/a.jpg"}, "No image", "map["},
 		{"list value shows No image", []any{"https://x/a.jpg"}, "No image", "["},
 		{"JSON without url keeps trimmed raw text", `  {"assetId":"a1"}  `, `🖼 {"assetId":"a1"}`, ""},
-		{"JSON with empty url keeps raw text", `{"url":""}`, `🖼 {"url":""}`, ""},
+		{"JSON with an asset reference keeps raw text", `{"asset":{"_ref":"a"}}`, `🖼 {"asset":{"_ref":"a"}}`, ""},
+		{"JSON with empty url shows No image", `{"url":""}`, "No image", "🖼"},
+		{"words before a picture show No image", `{"_type":"image","caption":"Words"}`, "No image", "🖼"},
+		{"words beside an empty picture show No image", `{"url":"","assetId":"","alt":"Words"}`, "No image", "🖼"},
 		{"broken JSON keeps raw text", `{"url":`, `🖼 {"url":`, ""},
 		{"plain URL is unchanged", " https://x/b.png ", "🖼 https://x/b.png", ""},
 		{"empty string shows No image", "  ", "No image", "🖼"},

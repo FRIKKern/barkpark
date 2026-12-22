@@ -647,8 +647,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
             subtitle: nil,
             media: media_url(map, preview_ctx(assigns))
           },
-          open: empty?,
-          finding: false,
+          open: empty? or row_findings?(assigns, idx),
+          finding: row_findings?(assigns, idx),
           row_id:
             item_row_id(
               assigns,

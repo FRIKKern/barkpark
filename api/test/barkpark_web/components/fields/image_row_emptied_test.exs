@@ -70,12 +70,25 @@ defmodule BarkparkWeb.Components.Fields.ImageRowEmptiedTest do
     end
   end
 
+  defp drawn(rows, more \\ %{}) do
+    %{editor_form: %{"pics" => rows}, editor_schema: %{fields: [@list]}}
+    |> Map.merge(more)
+    |> Adapter.render(@list)
+    |> rendered_to_string()
+    |> LazyHTML.from_fragment()
+  end
+
+  test "a row with a finding is drawn open, as other rows are" do
+    closed = drawn([@one, @two])
+    assert closed |> LazyHTML.query("details[open]") |> Enum.to_list() == []
+
+    html = drawn([@one, @two], %{validation_errors: %{"pics" => %{1 => %{"alt" => ["Required"]}}}})
+    assert [row] = html |> LazyHTML.query("details[open]") |> Enum.to_list()
+    assert LazyHTML.attribute(row, "data-row-finding") != []
+  end
+
   test "an emptied row is drawn open and empty, with its key for the image chosen next" do
-    html =
-      %{editor_form: %{"pics" => [@empty, @two]}, editor_schema: %{fields: [@list]}}
-      |> Adapter.render(@list)
-      |> rendered_to_string()
-      |> LazyHTML.from_fragment()
+    html = drawn([@empty, @two])
 
     pickers = LazyHTML.query(html, "bp-media-picker[in-list]")
     assert [one, two] = LazyHTML.attribute(pickers, "value")

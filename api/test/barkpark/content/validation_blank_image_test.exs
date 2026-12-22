@@ -63,6 +63,18 @@ defmodule Barkpark.Content.ValidationBlankImageTest do
     refute errors(required(named), %{"url" => "/a.jpg"}) =~ "Required"
   end
 
+  # The row stays in the list when its image is taken away.
+  test "an empty row of images that need an alt text needs none; an image, or words, do" do
+    alt = %{"name" => "alt", "type" => "string", "validation" => %{"required" => true}}
+    list = %{"type" => "arrayOf", "of" => %{"type" => "image", "fields" => [alt, @caption]}}
+
+    for row <- [nil, %{"_key" => "k"}, %{"_key" => "k", "_type" => "image"}],
+        do: refute(errors(list, [row]) =~ "Required", inspect(row))
+
+    for row <- ["", %{"_key" => "k", "caption" => "Words"}, %{"_key" => "k", "url" => "/a.jpg"}],
+        do: assert(errors(list, [row]) =~ "/pic/0/alt", inspect(row))
+  end
+
   test "an image that is not required may be blank" do
     for image <- @images, value <- @blank, do: refute(errors(image, value) =~ "Required")
   end

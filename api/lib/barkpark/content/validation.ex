@@ -1464,7 +1464,7 @@ defmodule Barkpark.Content.Validation do
       blank?(value, f) and required?(rules) ->
         Enum.map(apply_message([f("Required", :required)], rules), &pair(path, &1))
 
-      is_nil(value) ->
+      is_nil(value) or (is_map(value) and Map.drop(value, ["_key", "_type"]) == %{}) ->
         []
 
       is_binary(value) ->

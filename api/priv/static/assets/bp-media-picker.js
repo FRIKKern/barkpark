@@ -672,6 +672,7 @@ class BpMediaPicker extends HTMLElement {
       // So did its shape, when the new one is a {url, assetId} or a URL.
       if (!parsed.assetRef && (parsed.url || parsed.assetId)) this._assetRefShape = false;
       this._takeStored(parsed, this._value);
+      if (this._altInput) this._altInput.value = this._meta.alt || "";
     }
     this._renderPreview();
   }
@@ -995,6 +996,7 @@ class BpMediaPicker extends HTMLElement {
     this._value = row ? JSON.stringify(row) : "";
     // The stored object goes with the image; the shape stays (_assetRefShape).
     this._meta = { url: "", assetId: "", alt: "", focalX: null, focalY: null, width: null, height: null, lqip: null, mime: "", assetRef: "", source: row, hotspot: null, crop: null, parts: {} };
+    if (this._altInput) this._altInput.value = "";
     this._renderPreview();
     this._emit();
   }
