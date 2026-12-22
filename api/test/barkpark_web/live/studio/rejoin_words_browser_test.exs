@@ -2,7 +2,8 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
   @moduledoc """
   Words written while the connection was down, in Chrome
   (task-39a0fec32d005c71): the line is cut, a word is typed in a short text and
-  in a rich text of a row, the line comes back. Both are stored. What another
+  in a rich text of a row, or in the texts at the top, and the field is left. The
+  line comes back, and they are stored. What another
   editor saved meanwhile is kept: in the fields left alone, and in the very same
   ones. The steps are in `test/support/rejoin_words_browser.mjs`.
   """
@@ -33,6 +34,12 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
           "visibility" => "public",
           "fields" => [
             field.("title", "string"),
+            field.("short", "string"),
+            field.("long", "text"),
+            Map.merge(field.("lang", "localizedText"), %{
+              "languages" => ["en"],
+              "format" => "plain"
+            }),
             Map.put(field.("rows", "arrayOf"), "of", row),
             Map.merge(field.("blurb", "localizedText"), %{
               "languages" => ["en"],
@@ -43,7 +50,7 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
         @dataset
       )
 
-    for id <- ~w(alone same moved) do
+    for id <- ~w(alone same moved left classic language) do
       {:ok, _} =
         Content.upsert_document(
           type,
@@ -67,7 +74,8 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
     plan = %{
       origin: "http://localhost:#{port}",
       cookies: cookies(),
-      desk: scoped_studio("/d/#{@dataset}/studio/_desk/#{type}")
+      desk: scoped_studio("/d/#{@dataset}/studio/_desk/#{type}"),
+      classic: scoped_studio("/d/#{@dataset}/studio/#{type}")
     }
 
     try do
@@ -80,6 +88,9 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
 
   defp content do
     %{
+      "short" => "Short",
+      "long" => "Long",
+      "lang" => %{"en" => "English"},
       "blurb" => %{"en" => "<p>A blurb</p>"},
       "rows" => [row("a", "First", "Some words"), row("b", "Second", "Other words")]
     }
@@ -134,7 +145,10 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
   # The line is about to go, or the page: when no page reads.
   defp reply(%{"ask" => "quiet"}, _type), do: quiet()
 
-  defp reply(%{"ask" => "stored", "id" => id}, type), do: stored(type, id).content
+  defp reply(%{"ask" => "stored", "id" => id}, type) do
+    doc = stored(type, id)
+    Map.put(doc.content, "title", doc.title)
+  end
 
   # Another editor saves: these fields of these rows, a row in front, the blurb.
   defp reply(%{"ask" => "other", "id" => id} = other, type) do

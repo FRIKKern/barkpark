@@ -9,14 +9,16 @@ const ask = async (what) => {
   process.stdout.write(`@@${JSON.stringify(what)}\n`);
   return next();
 };
-const { origin, cookies, desk } = await next();
+const { origin, cookies, desk, classic } = await next();
 
 const { pw } = resolvePlaywright();
 const browser = await pw.chromium.launch();
 
 const DIALOG = 'dialog[data-desk-item-dialog][open]';
-const NAME = `${DIALOG} input[name$="].name"]`;
-const TEXT = `${DIALOG} .bp-rte-body`;
+// In the first row, wherever it is by now, and whether its dialog is open.
+const ROW = '#editor-form [data-row-key="a"]';
+const NAME = `${ROW} input[name$="].name"]`;
+const TEXT = `${ROW} .bp-rte-body`;
 const BANNER = '[data-test-id="doc-conflict-banner"]';
 
 const wrong = [];
@@ -100,7 +102,7 @@ async function writes(page, id, other) {
 
 const shown = async (page) => ({
   name: await page.locator(NAME).inputValue(),
-  text: (await page.locator(TEXT).innerText()).trim().replace(/\u00a0/g, ' '),
+  text: (await page.locator(TEXT).evaluate((el) => el.textContent)).trim().replace(/\u00a0/g, ' '),
 });
 const MINE = { name: 'First offline', text: 'Some words offline' };
 
@@ -161,16 +163,76 @@ async function moved() {
   await leave(page);
 }
 
+// A word at the end of each field; the last one keeps the caret.
+async function typed(page, names) {
+  for (const name of names) {
+    await page.locator(`#editor-form [name="${name}"]`).click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type(' offline');
+  }
+}
+
+// What each field shows, and what is stored once it is what they show.
+async function kept(page, id, names, want) {
+  const now = ({ title, short, long, lang }) => {
+    const all = { 'doc[title]': title, 'doc[short]': short, 'doc[long]': long, 'doc[lang].en': lang.en };
+    return names.map((name) => all[name]);
+  };
+  let last;
+  for (let i = 0; i < 50; i += 1) {
+    last = now(await ask({ ask: 'stored', id }));
+    if (JSON.stringify(last) === JSON.stringify(want)) break;
+    await page.waitForTimeout(100);
+  }
+  check('all are stored', last, want);
+  const seen = [];
+  for (const name of names) seen.push(await page.locator(`#editor-form [name="${name}"]`).inputValue());
+  check('the page shows them', seen, want);
+}
+
+const left = (path, id) => async () => {
+  const page = await visit(path);
+  const names = ['doc[short]', 'doc[long]', 'doc[title]'];
+  await page.locator(`#editor-form [name="${names[0]}"]`).waitFor();
+  check('the view asked for', new URL(page.url()).pathname, path);
+  await cut(page);
+  await typed(page, names);
+  await back(page);
+  await kept(page, id, names, ['Short offline', 'Long offline', `Document ${id} offline`]);
+  check('no conflict', await page.locator(BANNER).count(), 0);
+  await leave(page);
+};
+
+// The server cannot tell who changed a language's text: it goes with the whole
+// form, and the short text beside it is stored all the same.
+async function language() {
+  const page = await visit(`${desk};language`);
+  const names = ['doc[short]', 'doc[lang].en'];
+  await page.locator(`#editor-form [name="${names[0]}"]`).waitFor();
+  await cut(page);
+  await typed(page, names);
+  await page.locator('#editor-form [name="doc[title]"]').click();
+  await back(page);
+  await kept(page, 'language', names, ['Short offline', 'English offline']);
+  await leave(page);
+}
+
 for (const [what, step] of [
   ['another editor saved other fields', alone],
   ['another editor saved the same fields', same],
   ['another editor put a row in front', moved],
+  ['texts at the top, in the desk', left(`${desk};left`, 'left')],
+  ['texts at the top, in the classic view', left(`${classic}/classic`, 'classic')],
+  ['a language\'s text too', language],
 ]) {
   current = what;
   try {
     await step();
     console.log(`done   ${current}`);
   } catch (e) {
+    // The page is still open: it is left as any other.
+    await ask({ ask: 'quiet' });
+    for (const context of browser.contexts()) await context.close();
     check('ended', e.message.slice(0, 1_500), 'as it should');
   }
 }

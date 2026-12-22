@@ -13,7 +13,7 @@
 // ignored), so it names the row's index now. Each input inside follows it:
 // the hidden value input, the name in the `_bp_rt_owner[]` entry (its key
 // and draw digest stay: they say what the editor was drawn on), and the
-// name in `_bp_rt_seen[]`. The editor is not remounted, so words not posted
+// name in `_bp_rt_seen[]` and `_bp_rt_drew[]`. The editor is not remounted, so words not posted
 // yet stay. A MutationObserver callback runs as a microtask right after the
 // patch that changed the attribute, before any timer or input event, so the
 // next post (the 500 ms debounce, a click) reads the new names.
@@ -44,8 +44,9 @@
       }
     }
 
-    const seen = w.querySelector(":scope > input[data-bp-rt-seen]");
-    if (seen && seen.value.startsWith(was + "|")) seen.value = name + seen.value.slice(was.length);
+    for (const said of w.querySelectorAll(":scope > input[data-bp-rt-seen], :scope > input[data-bp-rt-drew]")) {
+      if (said.value.startsWith(was + "|")) said.value = name + said.value.slice(was.length);
+    }
   };
 
   const followAll = () => {

@@ -398,7 +398,9 @@ await check("another editor puts a row in front meanwhile: the words are sent fr
   p.type("doc[rows][1].note", "n2 Y");
   p.write("doc[rows][1].rt", "r2 Y");
   p.el("doc[title]").focus();
-  p.patch(form({ rows: [["r0", "n0"], ["r1", "n1"], ["r2", "n2"]] }));
+  const theirs = form({ rows: [["r0", "n0"], ["r1", "n1"], ["r2", "n2"]] });
+  p.patch(theirs);
+  p.patch(theirs);
   await p.back();
   assert.deepEqual(p.names(), ["doc[rows][2].note", "doc[rows][2].rt"]);
   for (const { form: posted } of p.sent) {
@@ -411,9 +413,10 @@ await check("another editor puts a row in front meanwhile: the words are sent fr
 });
 
 // The server cannot tell about these (`RejoinWords`): as before this script
-// sent anything, with the whole form and after the field's delay.
+// sent anything, with the whole form and after the field's delay. The title is
+// sent alone first.
 for (const [name, value] of [["doc[when]", "2026-02-02"], ["doc[lang].en", "l0 Y"], ["doc[rows][0].in.deep", "d0 Y"]]) {
-  await check(`${name}, which the server cannot tell about: kept and posted with the whole form, with the title too`, async () => {
+  await check(`${name}, which the server cannot tell about: kept and posted with the whole form, the title alone first`, async () => {
     const rows = [["plain1", "n1"]];
     const p = page(form({ rows }));
     p.drop();
@@ -424,8 +427,9 @@ for (const [name, value] of [["doc[when]", "2026-02-02"], ["doc[lang].en", "l0 Y
     p.patch(form({ rows }));
     assert.equal(p.el(name).value, value);
     await p.back();
-    assert.deepEqual([...p.posts].sort(), [name, "doc[title]"].sort());
-    assert.deepEqual(p.names(), []);
+    assert.deepEqual(p.sent.map((s) => [s.name, s.only]), [["doc[title]", "1"]]);
+    assert.equal(p.posts[0], "doc[title]");
+    assert.deepEqual(p.posts.slice(1).sort(), [name, "doc[title]"].sort());
   });
 }
 
