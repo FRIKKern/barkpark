@@ -1348,7 +1348,7 @@
                 "type": "object"
               },
               "findings": {
-                "description": "Structured form of `details`, on content-schema `validation_failed` responses, for a refused save and a refused publish: one entry per finding, `message` byte-identical to the string under `details`, plus a stable `code` and a `params` map (task-1dac662bed153203). A refused publish leaves out a finding at a field the caller may not read. Additive — a client reading only `details` is unaffected.",
+                "description": "Structured form of `details`, on content-schema `validation_failed` responses, for a refused save and a refused publish: one entry per finding, with the text under `details` as its `message`, plus a stable `code` and a `params` map (task-1dac662bed153203). For a cross-field rule, a slug in use and a refused link address, `details` may put the path and a colon in front of that text. A refused publish, a direct publish included, leaves out a finding at a field the caller may not read. Additive — a client reading only `details` is unaffected.",
                 "items": {
                   "properties": {
                     "code": {

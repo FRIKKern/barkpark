@@ -8,7 +8,12 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
 
   Whether a field is left out is asked of `Envelope.redact/4` itself, on the
   draft's content, so this follows the same rules as a read (private, owner
-  only, `readable_by`, encrypted, at any depth, by an item's own type).
+  only, `readable_by`, at any depth, by an item's own type). A read drops an
+  encrypted field by its sealed value; a finding can sit at one that is unset or
+  not sealed yet, so here a field marked `encrypted` counts as private.
+
+  A cross-field rule's finding names every field of the rule, so it is kept only
+  when the caller may read them all.
   """
 
   alias Barkpark.Content.{Document, Envelope, Validation}
@@ -19,7 +24,7 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
   def filter([], _draft, _schema, _caller), do: []
 
   def filter(findings, %Document{} = draft, schema, caller) do
-    located = Enum.map(findings, &{&1, segments(&1)})
+    located = Enum.map(findings, &{&1, paths(&1)})
 
     # The title is a column, and a missing field has no key to redact: both are
     # put in first, so each finding's field is there for the redaction to drop.
@@ -27,17 +32,81 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
 
     read =
       located
-      |> Enum.reduce(probe, fn {_finding, path}, acc -> place(acc, path) end)
-      |> Envelope.redact(schema, caller, draft.owner_id)
+      |> Enum.flat_map(fn {_finding, paths} -> paths end)
+      |> Enum.reduce(probe, &place(&2, &1))
+      |> Envelope.redact(encrypted_as_private(schema), caller, draft.owner_id)
 
-    for {finding, path} <- located, kept?(read, path), do: finding
+    for {finding, paths} <- located, Enum.all?(paths, &kept?(read, &1)), do: finding
   end
 
-  # A JSON schema rule sits on one field and names the spot inside it in params.
-  defp segments(%{path: path, code: :json_schema, params: %{path: "#" <> inner}}),
-    do: String.split(path <> inner, "/", trim: true)
+  @doc """
+  The write door's schema outcome with a direct publish's findings filtered.
 
-  defp segments(%{path: path}), do: String.split(path, "/", trim: true)
+  On a dataset that enforces its schema, a direct publish (`:build_only`) is
+  refused by the write door, before `Lifecycle` sees it. The errors by field and
+  every other write's outcome pass through as they are.
+  """
+  def on_direct_publish({:error, _, _, _} = outcome, schema, attrs, true, {prev, opts}) do
+    if Keyword.get(opts, :build_only, false) do
+      {:error, errors, findings, warnings} = outcome
+
+      draft = %Document{
+        title: attr(attrs, "title", :title),
+        content: attr(attrs, "content", :content),
+        # The owner the built row gets (`Writer`'s `keep_row_owner/3`).
+        owner_id: if(prev, do: prev.owner_id, else: attr(attrs, "owner_id", :owner_id))
+      }
+
+      {:error, errors, filter(findings, draft, schema, opts[:caller_context]), warnings}
+    else
+      outcome
+    end
+  end
+
+  def on_direct_publish(outcome, _schema, _attrs, _enforce?, _write), do: outcome
+
+  defp attr(attrs, key, atom), do: Map.get(attrs, key) || Map.get(attrs, atom)
+
+  # The fields a finding names, each as its path from the top.
+  #
+  # A JSON schema rule sits on one field and names the spot inside it in params.
+  defp paths(%{path: path, code: :json_schema, params: %{path: "#" <> inner}}),
+    do: [segments(path <> inner)]
+
+  # A cross-field rule's path is the document's or an item's, then its first
+  # field; its other fields sit beside that one.
+  defp paths(%{path: path, code: :cross_validation, params: %{fields: [first | _] = fields}}) do
+    at = path |> String.replace_suffix("/" <> first, "") |> segments()
+    Enum.map(fields, &(at ++ String.split(&1, ".", trim: true)))
+  end
+
+  defp paths(%{path: path}), do: [segments(path)]
+
+  defp segments(path), do: String.split(path, "/", trim: true)
+
+  defp encrypted_as_private(%{fields: fields}) when is_list(fields),
+    do: %{"fields" => sealed(fields)}
+
+  defp encrypted_as_private(%{"fields" => fields}) when is_list(fields),
+    do: %{"fields" => sealed(fields)}
+
+  defp encrypted_as_private(schema), do: schema
+
+  defp sealed(list) when is_list(list), do: Enum.map(list, &sealed/1)
+
+  defp sealed(%{} = field) do
+    field = Map.new(field, fn {key, value} -> {key, sealed(value)} end)
+
+    # An array whose items are encrypted holds nothing the caller can read.
+    if encrypted?(field) or field |> Map.get("of") |> List.wrap() |> Enum.any?(&encrypted?/1),
+      do: Map.merge(field, %{"private" => true, "readable_by" => []}),
+      else: field
+  end
+
+  defp sealed(value), do: value
+
+  defp encrypted?(%{"encrypted" => flag}), do: flag in [true, "true"]
+  defp encrypted?(_field), do: false
 
   defp place(node, []), do: node
 
@@ -49,9 +118,11 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
 
   defp place(%{} = map, path), do: put(map, path)
 
-  defp place(list, [key | rest]) when is_list(list) do
+  # A field named without an index is that field of every item, as a cross-field
+  # rule's dotted path reads it.
+  defp place(list, [key | rest] = path) when is_list(list) do
     case index(key) do
-      nil -> list
+      nil -> Enum.map(list, &place(&1, path))
       i -> List.update_at(list, i, &place(&1, rest))
     end
   end
@@ -72,9 +143,9 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
     end
   end
 
-  defp kept?(list, [key | rest]) when is_list(list) do
+  defp kept?(list, [key | rest] = path) when is_list(list) do
     case index(key) do
-      nil -> true
+      nil -> Enum.all?(list, &kept?(&1, path))
       i -> kept?(Enum.at(list, i), rest)
     end
   end
