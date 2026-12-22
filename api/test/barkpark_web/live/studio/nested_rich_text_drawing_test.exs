@@ -35,18 +35,30 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
   @places [
     {"doc[meta].rt", ["meta", "rt"]},
     {"doc[meta].rows[0].rt", ["meta", "rows", 0, "rt"]},
-    {"doc[items][0].rt", ["items", 0, "rt"]}
+    {"doc[items][0].rt", ["items", 0, "rt"]},
+    # The name of the legacy region, which it is only at the top of a document.
+    {"doc[meta].body", ["meta", "body"]},
+    {"doc[items][0].body", ["items", 0, "body"]}
   ]
+  # A stored object in a list of words: the page posts it back as its JSON.
+  @kept %{"_key" => "n1", "_type" => "old", "deep" => %{"n" => 1}}
 
   setup %{conn: conn} do
     c = setup_doc(conn)
     rt = %{"name" => "rt", "title" => "rt", "type" => "richText"}
-    row = %{"type" => "composite", "name" => "row", "title" => "Row", "fields" => [rt]}
+    body = %{"name" => "body", "title" => "body", "type" => "richText"}
+    row = %{"type" => "composite", "name" => "row", "title" => "Row", "fields" => [rt, body]}
+    notes = %{"name" => "notes", "type" => "arrayOf", "of" => %{"type" => "string"}}
     list = %{"name" => "rows", "title" => "Rows", "type" => "arrayOf", "of" => row}
 
     fields = [
       %{"name" => "title", "title" => "Title", "type" => "string"},
-      %{"name" => "meta", "title" => "Meta", "type" => "composite", "fields" => [rt, list]},
+      %{
+        "name" => "meta",
+        "title" => "Meta",
+        "type" => "composite",
+        "fields" => [rt, body, list, notes]
+      },
       %{list | "name" => "items"},
       %{"name" => "links", "type" => "arrayOf", "of" => %{"type" => "string"}}
     ]
@@ -96,10 +108,15 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
   end
 
   defp content do
-    row = &%{"_key" => &1, "rt" => value()}
+    row = &%{"_key" => &1, "rt" => value(), "body" => value()}
 
     %{
-      "meta" => %{"rt" => value(), "rows" => [row.("m1"), row.("m2")]},
+      "meta" => %{
+        "rt" => value(),
+        "body" => value(),
+        "rows" => [row.("m1"), row.("m2")],
+        "notes" => [@kept, "a"]
+      },
       "items" => [row.("i1"), row.("i2")],
       "links" => ["a", "b"]
     }
@@ -157,7 +174,14 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
 
     view
     |> element("#editor-form")
-    |> render_change(%{"doc" => %{"title" => "T0"}, "_target" => [name], name => typed})
+    |> render_change(%{
+      "doc" => %{"title" => "T0"},
+      "_target" => [name],
+      # The page names what its editor shows before it posts (bp-rt-remote.js).
+      # Without it a correction is read against the refused words.
+      "_bp_rt_seen" => ["#{name}|#{9_000_000_000_000_000_000}"],
+      name => typed
+    })
   end
 
   # A mark's key is on its definition and on the words, so it goes too.
@@ -265,5 +289,73 @@ defmodule BarkparkWeb.Studio.NestedRichTextDrawingTest do
         end
       end
     end
+  end
+
+  for surface <- [:desk, :studio] do
+    @surface surface
+
+    test "#{surface}: a word in a list of words in an object, beside a kept object", c do
+      view = tab(c, @surface)
+
+      view
+      |> element("#editor-form")
+      |> render_change(%{
+        "doc" => %{"title" => "T0"},
+        "doc[meta].notes[0][_json]" => Jason.encode!(@kept),
+        "doc[meta].notes[1]" => "b",
+        "_target" => ["doc[meta].notes[1]"]
+      })
+
+      assert stored(c) == put_in(content(), ["meta", "notes"], [@kept, "b"])
+    end
+  end
+
+  test "a word in a list of words in a custom block's dialog, beside a kept object", c do
+    kind = "kept_block_#{System.unique_integer([:positive])}"
+    notes = %{"name" => "notes", "type" => "arrayOf", "of" => %{"type" => "string"}}
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => kind, "kind" => "object", "title" => "Kept", "fields" => [notes]},
+        "production"
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => c.type,
+          "title" => "O",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "type" => "string"},
+            %{"name" => "body", "type" => "richText"}
+          ]
+        },
+        "production"
+      )
+
+    custom = %{"_type" => kind, "_key" => "k1", "notes" => [@kept, "a"]}
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => "drafts." <> c.id,
+          "title" => "T0",
+          "content" => %{"body" => [block("p1", "Hello"), custom]}
+        },
+        "production"
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.root}/#{c.type}/#{c.id}")
+    EditorPost.push(view, "pt-block-open", %{"field" => "body", "key" => "k1"})
+    name = "doc[__object].notes[1]"
+    form = &form(view, "#bp-object-dialog-form-k1", &1)
+
+    json = %{"doc[__object].notes[0][_json]" => Jason.encode!(@kept)}
+    form.(%{}) |> render_change(Map.merge(json, %{name => "b", "_target" => [name]}))
+    form.(%{}) |> render_submit(Map.put(json, name, "b"))
+
+    assert stored(c) == %{"body" => [block("p1", "Hello"), %{custom | "notes" => [@kept, "b"]}]}
   end
 end

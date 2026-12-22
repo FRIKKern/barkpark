@@ -47,8 +47,18 @@ try {
     const id = (await input.getAttribute('id')).replace(/["\\]/g, '\\$&');
     const text = page.locator(`bp-rich-text-editor[data-bridge-target="${id}"] .bp-rte-body`);
     const drawn = async () => say(`${name} draws ${await text.evaluate((el) => el.innerHTML)}`);
-    await text.waitFor();
-    await drawn();
+    // An item of a list has its fields in a dialog, which its preview opens.
+    const dialog = page.locator('dialog[data-desk-item-dialog]').filter({ has: input });
+    const inItem = (await dialog.count()) > 0;
+    const open = async () => {
+      if (inItem) await page.locator(`[data-desk-item-open="${await dialog.getAttribute('id')}"]`).click();
+      await text.waitFor();
+      await drawn();
+    };
+    // Only the test shuts it: nothing Studio does may take the text away.
+    const shown = async (step) => assert.ok(
+      await text.isVisible(), `${name} was hidden before ${JSON.stringify(step)}`);
+    await open();
 
     // The caret after `words`; with `whole`, the paragraph they end is
     // selected with the line break before it, as Shift and the arrows do.
@@ -66,6 +76,7 @@ try {
     };
 
     for (const step of steps) {
+      await shown(step);
       if (step.type) {
         await select(step.after);
         await page.keyboard.type(step.type);
@@ -76,11 +87,12 @@ try {
         await select(step.remove, true);
         await page.keyboard.press('Backspace');
       } else if (step.tabs) {
+        if (inItem) await dialog.locator('.dk-item-close').click();
         await page.locator('#bp-group-tab-other').click();
         await input.waitFor({ state: 'detached' });
         await page.locator('#bp-group-tab-main').click();
-        await text.waitFor();
-        await drawn();
+        await input.waitFor({ state: 'attached' });
+        await open();
       } else if (step.box) {
         // Not shown in time is for the test to see in what is stored.
         await text.locator(`[data-pt-block="${step.box}"]`).waitFor({ timeout: 5_000 }).catch(() => {});
@@ -91,6 +103,7 @@ try {
         assert.equal(await next(), 'go');
       }
     }
+    await shown('the page is left');
   }
   process.stdout.write('closed\n');
 } finally {

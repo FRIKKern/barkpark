@@ -391,29 +391,16 @@ defmodule Barkpark.Content.Forms do
       field["type"] == "composite" and is_map(coerced) and is_map(stored) ->
         restore_composite(field, coerced, stored, posted)
 
-      # Rows that carry Sanity's `_key` are matched to the stored row with the
-      # same key, so an untouched row keeps its stored bytes after a reorder,
-      # an insert or a removal elsewhere in the list (task-e24e33a2a1a4fe10).
-      field["type"] == "arrayOf" and is_list(coerced) and is_list(stored) and
-          keyed_rows?(coerced, stored) ->
-        by_key = for %{"_key" => k} = row <- stored, into: %{}, do: {k, row}
-
-        coerced
-        |> Enum.zip(posted_rows(posted, coerced))
+      # Each row is restored against the stored row it is (`stored_rows/3`), so
+      # an untouched row keeps its stored bytes after a reorder, an insert or a
+      # removal elsewhere in the list (task-e24e33a2a1a4fe10).
+      field["type"] == "arrayOf" and is_list(coerced) and is_list(stored) ->
+        [coerced, posted_rows(posted, coerced), stored_rows(field, coerced, stored)]
+        |> Enum.zip()
         |> Enum.map(fn
-          {%{"_key" => k} = p, raw} when is_map_key(by_key, k) ->
-            restore_untouched(array_row_field(field, p), raw, Map.fetch!(by_key, k))
-
-          {p, _raw} ->
-            p
+          {row, raw, {:ok, was}} -> restore_positional_row(field, row, raw, was)
+          {row, _raw, :error} -> row
         end)
-
-      field["type"] == "arrayOf" and is_list(coerced) and is_list(stored) and
-          length(coerced) == length(stored) ->
-        coerced
-        |> Enum.zip(posted_rows(posted, coerced))
-        |> Enum.zip(stored)
-        |> Enum.map(fn {{p, raw}, s} -> restore_positional_row(field, p, raw, s) end)
 
       true ->
         coerced
@@ -455,21 +442,71 @@ defmodule Barkpark.Content.Forms do
     end
   end
 
-  defp array_row_field(field, _row), do: Map.get(field, "of") || %{}
+  defp array_row_field(field, _row), do: inner(Map.get(field, "of") || %{})
 
-  # Every stored row is an object with a `_key`, the keys are unique, and every
-  # posted object row carries one. A list without keys keeps the by-position rule.
-  defp keyed_rows?(posted, [_ | _] = stored) do
-    keys = for %{"_key" => k} when is_binary(k) <- stored, do: k
+  # The stored row each row of a list is: `{:ok, row}`, or `:error` for none.
+  # The save and the form both ask here. A row read against another row takes
+  # that row's custom blocks, objects and links by their keys, so in doubt it
+  # is none (#37435 review).
+  #
+  # By `_key` when every row on both sides has one of its own. Else by place,
+  # when both lists have the same keys in the same places (none counts as the
+  # same): nothing was moved, added or taken out that a key can show. And never
+  # a row of another `_type`.
+  #
+  # A row that is no object (a word, a reference, a picture, a language text)
+  # holds no blocks, and its input may post no `_key`: by place, as before.
+  defp stored_rows(field, rows, stored) do
+    {keys, was} = {Enum.map(rows, &row_key/1), Enum.map(stored, &row_key/1)}
+    keyed? = own_keys?(keys) and own_keys?(was)
 
-    length(keys) == length(stored) and length(Enum.uniq(keys)) == length(keys) and
-      Enum.all?(posted, fn
-        %{"_key" => k} -> is_binary(k)
-        _ -> false
-      end)
+    found =
+      cond do
+        keyed? ->
+          by_key = Map.new(Enum.zip(was, stored))
+          Enum.map(keys, &Map.fetch(by_key, &1))
+
+        length(rows) == length(stored) ->
+          Enum.map(stored, &{:ok, &1})
+
+        true ->
+          Enum.map(rows, fn _row -> :error end)
+      end
+
+    sure? = keyed? or keys == was
+
+    Enum.zip_with(rows, found, fn row, one ->
+      cond do
+        array_row_field(field, row)["type"] != "composite" -> one
+        sure? and same_type?(row, one) -> one
+        true -> :error
+      end
+    end)
   end
 
-  defp keyed_rows?(_posted, _stored), do: false
+  defp row_key(%{"_key" => key}) when is_binary(key) and key != "", do: key
+  defp row_key(_row), do: nil
+
+  defp own_keys?([]), do: false
+  defp own_keys?(keys), do: nil not in keys and Enum.uniq(keys) == keys
+
+  # A post may name no `_type` for a list of one member: that changes none.
+  defp same_type?(%{"_type" => type}, {:ok, %{"_type" => was}})
+       when is_binary(type) and is_binary(was),
+       do: type == was
+
+  defp same_type?(_row, _one), do: true
+
+  # A field inside an object or a row. `body` and `blocks` name the legacy
+  # region only at the top of a document (`PortableTextPaths`): in here a rich
+  # text of that name is blocks like any other.
+  defp inner(%{"type" => "richText"} = field) do
+    if Barkpark.Content.RichTextFormat.format(field) == :legacy,
+      do: Map.put(field, "format", "portableText"),
+      else: field
+  end
+
+  defp inner(field), do: field
 
   # Only a select the page draws as a checkbox list (`ArrayField`): one whose
   # options read as a list. Without them it is a row list, whose order and
@@ -525,7 +562,9 @@ defmodule Barkpark.Content.Forms do
     coerced = Map.drop(coerced, unset)
 
     restored =
-      Enum.reduce(subs, coerced, fn sub, acc ->
+      subs
+      |> Enum.map(&inner/1)
+      |> Enum.reduce(coerced, fn sub, acc ->
         name = Map.get(sub, "name")
 
         case is_binary(name) && {Map.fetch(acc, name), Map.fetch(stored, name)} do
@@ -558,12 +597,12 @@ defmodule Barkpark.Content.Forms do
   # A richText subfield is restored from the HTML the editor posted, not from
   # the blocks the composite coercion already made of it: only the HTML can be
   # matched against the stored blocks, so an edit keeps their `_key`s
-  # (task-eba86f7ba252cb20). So is a list or an object inside the object, for
-  # the rich text in it: from the coerced rows, one word typed in it took its
-  # custom blocks out.
-  defp posted_rich_text(%{"type" => type, "name" => name}, %{} = posted, coerced_sub)
-       when type in ["composite", "arrayOf"],
-       do: Map.get(posted, name, coerced_sub)
+  # (task-eba86f7ba252cb20). So are the rich texts in a list or an object
+  # inside the object: from the coerced blocks, one word typed in one took its
+  # custom blocks out. Everything else in there stays as coerced.
+  defp posted_rich_text(%{"type" => type, "name" => name} = sub, %{} = posted, coerced_sub)
+       when type in ["composite", "arrayOf"] and is_map_key(posted, name),
+       do: posted_html(sub, coerced_sub, posted[name])
 
   defp posted_rich_text(%{"type" => "richText", "name" => name}, %{} = posted, coerced_sub) do
     case Map.get(posted, name) do
@@ -862,7 +901,7 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp coerce_field_value(%{"type" => "arrayOf"} = field, val) do
-    of = Map.get(field, "of") || %{}
+    of = inner(Map.get(field, "of") || %{})
 
     case indexed_map_to_list(val) do
       # The checkbox list of an array of select values posts a leading ""
@@ -889,7 +928,7 @@ defmodule Barkpark.Content.Forms do
       name = Map.get(sub, "name")
 
       case is_binary(name) and Map.fetch(acc, name) do
-        {:ok, v} -> Map.put(acc, name, coerce_field_value(sub, v))
+        {:ok, v} -> Map.put(acc, name, coerce_field_value(inner(sub), v))
         _ -> acc
       end
     end)
@@ -1135,52 +1174,43 @@ defmodule Barkpark.Content.Forms do
   def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema)
       when is_map(coerced) and is_map(raw) and is_map(seen) do
     fields = CanonicalShapes.for_type(schema, nil).fields || []
-    seen_blocks(%{"type" => "composite", "fields" => fields}, coerced, raw, seen)
+
+    seen_subs(fields, coerced, raw, seen, fn
+      html, blocks when is_binary(html) and is_list(blocks) -> PortableText.to_html(blocks)
+      _value, read -> read
+    end)
   end
 
   def with_seen_blocks(coerced, _raw, _seen, _schema), do: coerced
 
-  defp seen_blocks(%{"type" => "richText"} = field, coerced, html, seen) when is_binary(html) do
-    if portable_text_field?(field, seen) do
-      blocks = PortableText.from_html(html, seen, field: field)
-      if is_list(coerced), do: blocks, else: PortableText.to_html(blocks)
-    else
-      coerced
-    end
-  end
-
-  defp seen_blocks(%{"type" => "composite", "fields" => subs}, %{} = coerced, %{} = raw, seen)
-       when is_list(subs) and is_map(seen) do
-    Enum.reduce(subs, coerced, fn
+  defp seen_subs(fields, coerced, raw, seen, shape) do
+    Enum.reduce(fields, coerced, fn
       %{"name" => name} = sub, acc when is_map_key(acc, name) and is_map_key(raw, name) ->
-        Map.put(acc, name, seen_blocks(sub, acc[name], raw[name], seen[name]))
+        read = seen_blocks(sub, acc[name], raw[name], seen[name])
+        Map.put(acc, name, shape.(acc[name], read))
 
       _sub, acc ->
         acc
     end)
   end
 
-  # A row is read against the seen row the save matches it to
-  # (`restore_untouched/3`): by `_key`, else by place in a list as long.
+  defp seen_blocks(%{"type" => "richText"} = field, coerced, html, seen) when is_binary(html) do
+    if portable_text_field?(field, seen),
+      do: PortableText.from_html(html, seen, field: field),
+      else: coerced
+  end
+
+  defp seen_blocks(%{"type" => "composite", "fields" => subs}, %{} = coerced, %{} = raw, seen)
+       when is_list(subs) and is_map(seen),
+       do: seen_subs(Enum.map(subs, &inner/1), coerced, raw, seen, fn _value, read -> read end)
+
   defp seen_blocks(%{"type" => "arrayOf"} = field, coerced, raw, seen)
        when is_list(coerced) and is_list(seen) do
-    was =
-      cond do
-        keyed_rows?(coerced, seen) ->
-          by_key = Map.new(seen, &{&1["_key"], &1})
-          Enum.map(coerced, &by_key[&1["_key"]])
-
-        length(coerced) == length(seen) ->
-          seen
-
-        true ->
-          Enum.map(coerced, fn _ -> nil end)
-      end
-
-    [coerced, posted_rows(raw, coerced), was]
+    [coerced, posted_rows(raw, coerced), stored_rows(field, coerced, seen)]
     |> Enum.zip()
-    |> Enum.map(fn {row, posted, was} ->
-      seen_blocks(array_row_field(field, row), row, posted, was)
+    |> Enum.map(fn
+      {row, posted, {:ok, was}} -> seen_blocks(array_row_field(field, row), row, posted, was)
+      {row, _posted, :error} -> row
     end)
   end
 
