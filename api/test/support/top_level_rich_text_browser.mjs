@@ -1,14 +1,18 @@
-// Drives Chrome for top_level_rich_text_browser_test.exs: makes one edit in
-// each rich text named, as an editor does with the keyboard, and stays until
-// the test has read what was saved.
+// Drives Chrome for top_level_rich_text_browser_test.exs: does what an editor
+// does in one rich text at a time, and waits for the test between the steps.
 import assert from 'node:assert/strict';
 import { createInterface } from 'node:readline';
 import { resolvePlaywright } from '../../../scripts/studio-desk-measure.mjs';
 
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 const next = async () => (await lines.next()).value;
-// `edits`: [{path, name, find, type}] types after the words `find`;
-// [{path, name, remove}] deletes the paragraph `remove` with a key.
+// `edits`: [{path, name, steps}]. A step is one of
+//   {type, after}     types the word after these words
+//   {erase, after}    presses Backspace `erase` times after these words
+//   {remove}          deletes the paragraph with these words
+//   {tabs: true}      goes to the form's other tab and back
+//   {box}             waits until the text shows this custom block
+//   {test}            lets the test look, or act as another editor
 const { origin, cookies, edits } = JSON.parse(await next());
 
 const { pw } = resolvePlaywright();
@@ -20,36 +24,59 @@ try {
     Object.entries(cookies).map(([name, value]) => ({ name, value, url: origin })));
 
   const page = await context.newPage();
-  for (const { path, name, find, type, remove } of edits) {
-    if (!page.url().endsWith(encodeURI(path))) {
-      await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
-      await page.locator('[data-phx-main].phx-connected').waitFor();
-    }
+  const say = (words) => process.stdout.write(`${words}\n`);
+  for (const { path, name, steps } of edits) {
+    await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
+    await page.locator('[data-phx-main].phx-connected').waitFor();
     const input = page.locator(`input[name="${name}"]`);
     await input.waitFor({ state: 'attached' });
     const id = await input.getAttribute('id');
     const text = page.locator(`bp-rich-text-editor[data-bridge-target="${id}"] .bp-rte-body`);
+    const drawn = async () => say(`${name} draws ${await text.evaluate((el) => el.innerHTML)}`);
     await text.waitFor();
-    process.stdout.write(`${name} draws ${await text.evaluate((el) => el.innerHTML)}\n`);
-    await text.focus();
-    await text.evaluate((el, words) => {
-      const texts = [];
-      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      while (walk.nextNode()) texts.push(walk.currentNode);
-      const node = texts.find((t) => t.data.includes(words.at));
-      const end = node.data.indexOf(words.at) + words.at.length;
-      // A paragraph goes with the line break before it: from the end of the
-      // text above to its own end, as Shift and the arrows select it.
-      const from = words.remove ? texts[texts.indexOf(node) - 1] : node;
-      const start = words.remove ? from.data.length : end;
-      window.getSelection().setBaseAndExtent(from, start, node, end);
-    }, { at: find || remove, remove: Boolean(remove) });
-    if (remove) await page.keyboard.press('Backspace');
-    else await page.keyboard.type(type);
-    const posted = await page.locator(`input[name="${name}"]`).inputValue();
-    process.stdout.write(`${name} posts ${posted}\n`);
-    // The autosave waits half a second after the last change.
-    assert.equal((process.stdout.write('edited\n'), await next()), 'saved');
+    await drawn();
+
+    // The caret after `words`; with `whole`, the paragraph they end is
+    // selected with the line break before it, as Shift and the arrows do.
+    const select = async (words, whole = false) => {
+      await text.focus();
+      await text.evaluate((el, { words, whole }) => {
+        const texts = [];
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        while (walk.nextNode()) texts.push(walk.currentNode);
+        const node = texts.find((t) => t.data.includes(words));
+        const end = node.data.indexOf(words) + words.length;
+        const from = whole ? texts[texts.indexOf(node) - 1] : node;
+        window.getSelection().setBaseAndExtent(from, whole ? from.data.length : end, node, end);
+      }, { words, whole });
+    };
+
+    for (const step of steps) {
+      if (step.type) {
+        await select(step.after);
+        await page.keyboard.type(step.type);
+      } else if (step.erase) {
+        await select(step.after);
+        for (let i = 0; i < step.erase; i += 1) await page.keyboard.press('Backspace');
+      } else if (step.remove) {
+        await select(step.remove, true);
+        await page.keyboard.press('Backspace');
+      } else if (step.tabs) {
+        await page.locator('#bp-group-tab-other').click();
+        await input.waitFor({ state: 'detached' });
+        await page.locator('#bp-group-tab-main').click();
+        await text.waitFor();
+        await drawn();
+      } else if (step.box) {
+        // Not shown in time is for the test to see in what is stored.
+        await text.locator(`[data-pt-block="${step.box}"]`).waitFor({ timeout: 5_000 }).catch(() => {});
+        await drawn();
+      } else {
+        say(`${name} posts ${await input.inputValue()}`);
+        say('look');
+        assert.equal(await next(), 'go');
+      }
+    }
   }
   process.stdout.write('closed\n');
 } finally {

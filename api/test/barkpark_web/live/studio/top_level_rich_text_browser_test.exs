@@ -1,9 +1,24 @@
+defmodule BarkparkWeb.Studio.TopLevelRichTextBrowser.Halt do
+  @moduledoc false
+  # A before_save hook that refuses a document with "FAIL" in it.
+  def lifecycle_hooks, do: %{before_save: [&__MODULE__.halt/1]}
+
+  def halt(%{doc: doc}) do
+    if inspect(doc, limit: :infinity, printable_limit: :infinity) =~ "FAIL",
+      do: {:halt, "forced by the test"},
+      else: :ok
+  end
+
+  def halt(_), do: :ok
+end
+
 defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
   @moduledoc """
   task-80969198796a51dd, in Chrome: a word typed in a top-level rich text, or
   a paragraph deleted, changes that and nothing else in the stored value:
   custom blocks, inline objects, annotations, marks and links with every
-  field and key they had.
+  field and key they had. So too when the editor is drawn again between two
+  edits: another tab of the form, another editor's save, a refused save.
 
   Posting HTML from a test does not show this. What the page posts is what
   its editor drew, so the drawing has to be the real one.
@@ -36,7 +51,8 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
   defp span(key, text, marks \\ []),
     do: %{"_type" => "span", "_key" => key, "text" => text, "marks" => marks}
 
-  # Every kind of thing a body can hold beside plain words.
+  # Every kind of thing a body can hold beside plain words, and spaces a
+  # browser writes as no-break spaces: two in a row, and beside an object.
   defp value do
     [
       block("k1", [span("a", "The opening words")], %{"style" => "h2"}),
@@ -95,45 +111,111 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
       ),
       block("k4", [span("a", "A point")], %{"listItem" => "bullet", "level" => 1}),
       %{"_type" => "quote", "_key" => "p4", "text" => "A quote", "author" => %{"name" => "N"}},
+      block("k7", [
+        span("a", "Two  spaces "),
+        %{"_type" => "chip", "_key" => "o2", "label" => "Chip"},
+        span("b", " and one at the end ")
+      ]),
       block("k5", [span("a", "The words before last")]),
       block("k6", [span("a", "The paragraph to delete")])
     ]
   end
 
-  # `value/0` with one word typed into it.
-  defp typed(key, from, to) do
-    Enum.map(value(), fn
-      %{"_key" => ^key} = block ->
-        Map.update!(block, "children", fn spans ->
+  # `value` with the span `from` changed to `to`.
+  defp edited(value, from, to) do
+    Enum.map(value, fn
+      %{"children" => spans} = block ->
+        spans =
           Enum.map(spans, fn
             %{"text" => ^from} = span -> %{span | "text" => to}
             other -> other
           end)
-        end)
+
+        %{block | "children" => spans}
 
       other ->
         other
     end)
   end
 
-  # What the editor does, and what is then stored.
+  # The value with what another editor adds: a custom block, and a paragraph
+  # with an object and an annotation in it.
+  defp added(value) do
+    {head, tail} = Enum.split(value, 2)
+
+    head ++
+      [
+        %{"_type" => "pic", "_key" => "pB", "caption" => "Theirs", "crop" => %{"x" => 0.1}},
+        block(
+          "kB",
+          [
+            span("a", "theirs "),
+            %{"_type" => "chip", "_key" => "oB", "label" => "Their chip", "n" => 1},
+            span("b", " noted", ["mB"])
+          ],
+          %{"markDefs" => [%{"_type" => "note", "_key" => "mB", "text" => "their note"}]}
+        )
+      ] ++ tail
+  end
+
+  # What is done, step by step. A map is for the browser. `{:stored, value}`:
+  # this is stored now. `{:refused, value}`: it still is, after the autosave.
+  # `{:other, value}`: another editor saves this.
   defp rounds do
+    say = &edited(&1, "say ", "sayXX ")
+    above = &edited(&1, "Words above a box", "Words aboveYY a box")
+    two = &edited(&1, "Two  spaces ", "TwoZZ  spaces ")
+    v = value()
+
     [
-      {"a word in the paragraph that holds them", %{find: "say", type: "XX"},
-       typed("k3", "say ", "sayXX ")},
-      {"a word next to a custom block", %{find: "above", type: "XX"},
-       typed("k2", "Words above a box", "Words aboveXX a box")},
-      {"a paragraph deleted", %{remove: "The paragraph to delete"}, Enum.drop(value(), -1)}
+      {"a word in the paragraph that holds them",
+       [%{type: "XX", after: "say"}, {:stored, say.(v)}]},
+      {"a word next to a custom block", [%{type: "YY", after: "above"}, {:stored, above.(v)}]},
+      {"a paragraph deleted",
+       [%{remove: "The paragraph to delete"}, {:stored, Enum.drop(v, -1)}]},
+      {"another tab and back between edits",
+       [
+         %{type: "XX", after: "say"},
+         {:stored, say.(v)},
+         %{tabs: true},
+         %{type: "YY", after: "above"},
+         {:stored, v |> say.() |> above.()},
+         %{tabs: true},
+         %{type: "ZZ", after: "Two"},
+         {:stored, v |> say.() |> above.() |> two.()}
+       ]},
+      {"another editor's save, then an edit",
+       [
+         {:other, added(v)},
+         %{box: "pB"},
+         %{type: "XX", after: "say"},
+         {:stored, v |> added() |> say.()},
+         %{tabs: true},
+         %{type: "ZZ", after: "Two"},
+         {:stored, v |> added() |> say.() |> two.()}
+       ]},
+      {"a refused save, another tab and back, the fault corrected",
+       [
+         %{type: "FAIL", after: "above"},
+         {:refused, v},
+         %{tabs: true},
+         %{erase: 4, after: "aboveFAIL"},
+         %{type: "YY", after: "above"},
+         {:stored, above.(v)}
+       ]}
     ]
   end
 
   @blurb ~s(<p>One</p><p>say <a href="https://x.example/">two</a> <strong>three</strong></p>)
 
   @tag :studio_browser
-  @tag timeout: 180_000
+  @tag timeout: 300_000
   test "one edit in a top-level rich text changes that and nothing else" do
     type = "top_rt_#{System.unique_integer([:positive])}"
-    text = fn name -> %{"name" => name, "title" => name, "type" => "richText"} end
+
+    text = fn name ->
+      %{"name" => name, "title" => name, "type" => "richText", "group" => "main"}
+    end
 
     {:ok, _} =
       Content.upsert_schema(
@@ -141,8 +223,13 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
           "name" => type,
           "title" => "Top level rich text",
           "visibility" => "public",
+          "groups" => [
+            %{"name" => "main", "title" => "Main"},
+            %{"name" => "other", "title" => "Other"}
+          ],
           "fields" => [
-            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{"name" => "title", "title" => "Title", "type" => "string", "group" => "main"},
+            %{"name" => "note", "title" => "Note", "type" => "string", "group" => "other"},
             text.("text"),
             # A legacy field: its value, not its schema, says it holds blocks.
             text.("body"),
@@ -151,7 +238,8 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
               "title" => "Blurb",
               "type" => "localizedText",
               "languages" => ["nob"],
-              "format" => "rich"
+              "format" => "rich",
+              "group" => "main"
             }
           ]
         },
@@ -161,9 +249,14 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
     before = %{"text" => value(), "body" => value(), "blurb" => %{"nob" => @blurb}}
 
     edits =
-      for {{what, edit, want}, i} <- Enum.with_index(rounds()), field <- ["text", "body"] do
-        id = "#{type}-#{i}-#{field}"
-        {what <> ", in " <> field, id, "doc[#{field}]", edit, %{before | field => want}}
+      for {{what, steps}, i} <- Enum.with_index(rounds()), field <- ["text", "body"] do
+        steps =
+          Enum.map(steps, fn
+            {kind, value} -> {kind, %{before | field => value}}
+            step -> step
+          end)
+
+        {what <> ", in " <> field, "#{type}-#{i}-#{field}", "doc[#{field}]", steps}
       end
 
     # A language is stored as the HTML the browser posts, and Chrome writes the
@@ -173,11 +266,11 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
 
     edits = [
       {"a word in a localized text", type <> "-blurb", "doc[blurb].nob",
-       %{find: "One", type: "XX"}, %{before | "blurb" => blurb}}
+       [%{type: "XX", after: "One"}, {:stored, %{before | "blurb" => blurb}}]}
       | edits
     ]
 
-    for {_, id, _, _, _} <- edits do
+    for {_, id, _, _} <- edits do
       {:ok, _} =
         Content.create_document(
           type,
@@ -185,6 +278,10 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
           @dataset
         )
     end
+
+    prior = Barkpark.PluginEnv.capture()
+    Barkpark.PluginEnv.put!([BarkparkWeb.Studio.TopLevelRichTextBrowser.Halt])
+    on_exit(fn -> Barkpark.PluginEnv.restore(prior) end)
 
     server = start_supervised!({Bandit, plug: @endpoint, ip: {127, 0, 0, 1}, port: 0})
     assert {:ok, {_, port}} = ThousandIsland.listener_info(server)
@@ -201,34 +298,67 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextBrowserTest do
       origin: "http://localhost:#{port}",
       cookies: cookies(),
       edits:
-        for {_, id, name, edit, _} <- edits do
-          path = scoped_studio("/d/#{@dataset}/studio/_desk/#{type};#{id}")
-          Map.merge(edit, %{path: path, name: name})
+        for {_, id, name, steps} <- edits do
+          %{
+            path: scoped_studio("/d/#{@dataset}/studio/_desk/#{type};#{id}"),
+            name: name,
+            steps: Enum.map(steps, &if(is_map(&1), do: &1, else: %{test: true}))
+          }
         end
     }
 
     try do
       assert Port.command(browser, Jason.encode!(plan) <> "\n")
+      wrong = Enum.flat_map(edits, &round(browser, type, &1))
+      said(browser, "closed\n")
 
-      wrong =
-        for {what, id, _, _, want} <- edits, reduce: [] do
-          wrong ->
-            page = said(browser, "edited\n")
-            Enum.any?(1..3, fn _ -> eventually(fn -> stored(type, id) == want end) end)
-            saved = stored(type, id)
-            assert Port.command(browser, "saved\n")
-            if saved == want, do: wrong, else: [{what, differences(want, saved), page} | wrong]
-        end
-
-      for {what, lost, page} <- Enum.reverse(wrong) do
+      for {what, lost, page} <- wrong do
         IO.puts("\n== #{what}\n#{inspect(lost, pretty: true, limit: :infinity)}\n#{page}")
       end
 
       assert Enum.map(wrong, &elem(&1, 0)) == []
-      said(browser, "closed\n")
     after
       if Port.info(browser), do: Port.close(browser)
     end
+  end
+
+  # One document's steps; each look that found another value than it should.
+  defp round(browser, type, {what, id, _name, steps}) do
+    looks = for {kind, value} <- steps, do: {kind, value}
+
+    wrong =
+      for {{kind, want}, i} <- Enum.with_index(looks, 1) do
+        page = said(browser, "look\n")
+        saved = look(kind, type, id, want)
+        assert Port.command(browser, "go\n")
+        {"#{what}, look #{i}", differences(want, saved), page}
+      end
+
+    Enum.reject(wrong, fn {_, lost, _} -> lost == [] end)
+  end
+
+  defp look(:stored, type, id, want) do
+    Enum.any?(1..3, fn _ -> eventually(fn -> stored(type, id) == want end) end)
+    stored(type, id)
+  end
+
+  # Longer than the autosave waits.
+  defp look(:refused, type, id, _want) do
+    Process.sleep(1_500)
+    stored(type, id)
+  end
+
+  defp look(:other, type, id, want) do
+    {doc, _, _} = Content.fetch_doc_with_draft(type, id, @dataset)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{"doc_id" => doc.doc_id, "title" => doc.title, "content" => want},
+        @dataset
+      )
+
+    want
   end
 
   # The blocks that should be stored and are not, and those stored instead.
