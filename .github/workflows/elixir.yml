@@ -2374,7 +2374,7 @@ jobs:
       - name: DB setup
         id: db
         env:
-          TEST_LANES: ${{ runner.environment == 'github-hosted' && '2' || '1' }}
+          TEST_LANES: '1'
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           mix ecto.create
@@ -2627,7 +2627,7 @@ jobs:
             --out "$RUNNER_TEMP/test-watchdog" -- mix test
         env:
           # The same expression as in DB setup, which starts the lanes' servers.
-          TEST_LANES: ${{ runner.environment == 'github-hosted' && '2' || '1' }}
+          TEST_LANES: '1'
           # Per-file times for the partitioner (gh-36528), one TSV per cell.
           BARKPARK_TEST_TIMINGS: ${{ runner.temp }}/elixir-test-timings/p${{ matrix.partition }}.tsv
 
