@@ -58,6 +58,9 @@ defmodule Barkpark.Content.PortableText do
   the dialog has just made, by `_key`. `editor_vocabulary/2` is what the
   toolbar offers.
 
+  A style the editor has no tag for stays on its paragraph
+  (`PortableText.OwnStyle`).
+
   An edit of one word changes that word: every object, link and mark comes back
   as stored, whatever its values hold (`PortableText.Html` reads the HTML as
   browsers write it). A `_key` is one block's own, so a name two blocks use is
@@ -72,7 +75,7 @@ defmodule Barkpark.Content.PortableText do
   `Barkpark.Content.PortableTextPairing`.
   """
 
-  alias Barkpark.Content.PortableText.{Html, ParseMemo}
+  alias Barkpark.Content.PortableText.{Html, OwnStyle, ParseMemo}
   alias Barkpark.Content.{PortableTextAlign, PortableTextPairing}
 
   import Barkpark.Content.PortableText.Html,
@@ -691,6 +694,7 @@ defmodule Barkpark.Content.PortableText do
           do: k
 
     pairs = PortableTextPairing.pairs(kept, stored)
+    styles = OwnStyle.styles(kept, pairs, stored)
     at = List.to_tuple(kept)
 
     {blocks, _taken} =
@@ -703,6 +707,7 @@ defmodule Barkpark.Content.PortableText do
         {{:rebuilt, block}, p}, taken ->
           j = pairs[p]
           block = again.(block, fn -> if j, do: {:own, j}, else: beside(at, pairs, p) end)
+          block = if style = styles[p], do: %{block | "style" => style}, else: block
 
           case j && Enum.at(stored, j) do
             nil ->
@@ -820,7 +825,7 @@ defmodule Barkpark.Content.PortableText do
               {%{span | "_key" => k}, MapSet.put(used, k)}
 
             si ->
-              case keep_span(span, Enum.at(stored_spans, si)) do
+              case keep_span(span, Enum.at(stored_spans, si), old_children) do
                 %{"_key" => k} = span when is_binary(k) ->
                   {span, used}
 
@@ -865,16 +870,23 @@ defmodule Barkpark.Content.PortableText do
 
   defp keep_list(block, _old), do: block
 
-  defp keep_span(span, stored) do
+  defp keep_span(span, stored, siblings) do
+    text = keep_whitespace(span["text"], stored["text"], fn -> ends(stored, siblings) end)
+
     stored =
       if Enum.sort(span["marks"]) == Enum.sort(stored["marks"] || []),
         do: stored,
         else: Map.put(stored, "marks", span["marks"])
 
-    Map.merge(stored, %{
-      "_type" => "span",
-      "text" => keep_whitespace(span["text"], stored["text"])
-    })
+    Map.merge(stored, %{"_type" => "span", "text" => text})
+  end
+
+  # The characters before and after a stored span in its block, nil at the
+  # block's edge and beside an object: there a browser writes a no-break space.
+  defp ends(span, siblings) do
+    {before, rest} = Enum.split_while(siblings, &(&1 != span))
+    [left, right] = [List.last(before), Enum.at(rest, 1)]
+    {left["text"] && String.last(left["text"]), right["text"] && String.first(right["text"])}
   end
 
   defp fresh_span_key(key, n, used) do
@@ -953,8 +965,9 @@ defmodule Barkpark.Content.PortableText do
 
   # The edited text with the stored characters put back where the two agree
   # but for a space the browser swapped: the common start and the common end.
-  # Only the part the edit changed is read from the HTML.
-  defp keep_whitespace(text, stored) when is_binary(text) and is_binary(stored) do
+  # Only the part the edit changed is read from the HTML, and a no-break space
+  # the browser has taken back (`taken_back/3`).
+  defp keep_whitespace(text, stored, ends) when is_binary(text) and is_binary(stored) do
     if fold_space(text) == fold_space(stored) do
       stored
     else
@@ -964,6 +977,11 @@ defmodule Barkpark.Content.PortableText do
       max_tail = min(length(new), length(old)) - head
       tail = min(common_length(Enum.reverse(new), Enum.reverse(old)), max_tail)
 
+      old =
+        if :binary.match(stored, "\u00A0") == :nomatch,
+          do: old,
+          else: taken_back(old, ends.(), {Enum.take(new, head), Enum.take(new, -tail)})
+
       Enum.join(
         Enum.take(old, head) ++
           Enum.slice(new, head, length(new) - head - tail) ++
@@ -972,7 +990,27 @@ defmodule Barkpark.Content.PortableText do
     end
   end
 
-  defp keep_whitespace(text, _stored), do: text
+  defp keep_whitespace(text, _stored, _ends), do: text
+
+  # A space typed at the end of a line, or beside another, is a no-break space
+  # in a browser until the next word is typed, and is then a plain one. A save
+  # in the pause between stored the first, and it stayed for good. So a stored
+  # no-break space in such a place that is posted as a plain one is plain. One
+  # between two words is no space a browser makes: it stays, also when the
+  # browser posts it as plain because a letter was typed beside it.
+  defp taken_back(old, {before, next}, {head, tail}) do
+    posted =
+      head ++ List.duplicate(nil, length(old) - length(head) - length(tail)) ++ tail
+
+    [[before | Enum.drop(old, -1)], old, Enum.drop(old, 1) ++ [next], posted]
+    |> Enum.zip_with(fn
+      [left, "\u00A0", right, " "] -> if blank?(left) or blank?(right), do: " ", else: "\u00A0"
+      [_left, char, _right, _posted] -> char
+    end)
+  end
+
+  defp blank?(nil), do: true
+  defp blank?(char), do: String.trim(char) == "" or char == "\u00A0"
 
   defp common_length(a, b) do
     a
