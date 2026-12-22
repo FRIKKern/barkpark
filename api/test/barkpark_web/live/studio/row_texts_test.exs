@@ -38,7 +38,8 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
       list.("rows", %{row | "fields" => inside ++ [list.("items", row)]}),
       list.("bare", row),
       list.("twins", row),
-      list.("texts", languages("text"))
+      list.("texts", languages("text")),
+      Map.merge(row, %{"name" => "box", "fields" => inside ++ [Map.put(row, "name", "deep")]})
     ]
   end
 
@@ -284,6 +285,31 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
       assert stored(c) == Map.put(both, "probe", "again")
     end
 
+    test "an object that held nothing gets another editor's text, and one they emptied stays empty, #{view}",
+         c do
+      page = open(c, unquote(view))
+      before = stored(c)
+      refute before["box"]
+      first = editors(page)
+
+      theirs = Map.put(before, "box", Map.put(row("Box", nil), "deep", row("Deep", nil)))
+      save(c, theirs)
+      second = editors(page)
+      changed = for {name, id} <- second, first[name] != id, do: name
+
+      assert Enum.sort(changed) ==
+               for(at <- ["doc[box].deep", "doc[box]"], l <- ~w(eng nob), do: "#{at}.intro.#{l}")
+
+      post_page(page, %{"doc[probe]" => "again"})
+      assert stored(c) == Map.put(theirs, "probe", "again")
+
+      save(c, Map.put(before, "probe", "again"))
+      render(page)
+      post_page(page, %{"doc[probe]" => "last"})
+      refute inspect(stored(c)["box"]) =~ "Ingress"
+      assert stored(c)["probe"] == "last"
+    end
+
     test "one person alone: words typed in a list without keys, then Add: saved, no banner, #{view}",
          c do
       for field <- ~w(bare twins texts) do
@@ -326,6 +352,12 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
       new = put_in(old, ["rows", Access.at(1), "items", Access.at(0), "intro", "eng"], "<p>x</p>")
       at = keyed(new, "doc[rows][1].items[0]")
       assert LanguageRows.changed(schema, old, new) == [at <> ".intro.eng"]
+      # An object that goes from nothing to something, and back.
+      new = Map.put(old, "box", %{"deep" => %{"intro" => %{"nob" => "<p>x</p>"}}})
+      assert LanguageRows.changed(schema, old, new) == ["doc[box].deep.intro.nob"]
+      assert LanguageRows.changed(schema, new, old) == ["doc[box].deep.intro.nob"]
+      assert LanguageRows.changed(schema, old, Map.put(old, "box", nil)) == []
+
       new = put_in(old, ["texts", Access.at(2), "nob"], "<p>x</p>")
       assert LanguageRows.changed(schema, old, new) == [keyed(new, "doc[texts][2]") <> ".nob"]
     end

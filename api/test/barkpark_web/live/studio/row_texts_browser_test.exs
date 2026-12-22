@@ -174,9 +174,17 @@ defmodule BarkparkWeb.Studio.RowTextsBrowserTest do
        &Map.update!(&1, field, change)}
     end ++
       [
-        {"rows: two removed at once",
-         [press("doc[rows]", "remove_row", 0), press("doc[rows]", "remove_row", 0)],
-         &Map.update!(&1, "rows", fn rows -> Enum.drop(rows, 2) end)},
+        {
+          "rows: two removed at once",
+          # The second press is on the row the person sees at the top then: one on a
+          # row that is gone does nothing.
+          [
+            press("doc[rows]", "remove_row", 0),
+            %{do: "left", field: "rows", rows: 2},
+            press("doc[rows]", "remove_row", 0)
+          ],
+          &Map.update!(&1, "rows", fn rows -> Enum.drop(rows, 2) end)
+        },
         {"bare: moved, then one removed",
          [press("doc[bare]", "move_down", 0), press("doc[bare]", "remove_row", 1)],
          &Map.update!(&1, "bare", fn [_a, b, c] -> [b, c] end)},

@@ -2366,6 +2366,11 @@ defmodule Barkpark.Content.Writer do
 
   @reserved_in Envelope.reserved_keys() ++ ~w(doc_id type dataset rev title status content)
 
+  # Beside a flat document's fields these guard the write and are never stored:
+  # a stored one refused the next write (task-6d627ae2752ff188). Under `content`
+  # they are the caller's own fields.
+  @write_guards ~w(ifMatch ifRevisionID)
+
   @doc false
   def from_envelope(attrs, type, dataset, opts),
     do: from_envelope(attrs, envelope_shape(type, attrs, dataset, opts))
@@ -2393,7 +2398,7 @@ defmodule Barkpark.Content.Writer do
     id = Map.get(attrs, "_id") || Map.get(attrs, "doc_id")
     title = Map.get(attrs, "title")
     reserved = if shape == :flat_authored, do: @reserved_in -- ["status"], else: @reserved_in
-    content = attrs |> Map.drop(reserved) |> keep_own_content_field(attrs)
+    content = attrs |> Map.drop(reserved ++ @write_guards) |> keep_own_content_field(attrs)
     envelope = %{"doc_id" => id, "title" => title, "content" => content}
 
     if shape == :flat_authored,
@@ -2422,12 +2427,11 @@ defmodule Barkpark.Content.Writer do
   # enforcing lifecycle and read-only guards, so accepting extra fields here
   # would let them bypass those guards.
   #
-  # The exemption list also includes optimistic-lock controls (ifMatch and
-  # ifRevisionID) and scope columns. Keep those separate from @reserved_in,
-  # which controls what flat inputs fold into content.
+  # The exemption list also includes the write guards and scope columns. Keep
+  # those separate from @reserved_in.
   @document_columns ~w(workspace_id project_id dataset_id owner_id)
 
-  @collide_exempt @reserved_in ++ ~w(ifMatch ifRevisionID) ++ @document_columns
+  @collide_exempt @reserved_in ++ @write_guards ++ @document_columns
 
   # [bare-id-refusal] task-eeaf3a622b6c74c7: a top-level `id` is NOT an address
   # on this door, and until now it was not an error either.

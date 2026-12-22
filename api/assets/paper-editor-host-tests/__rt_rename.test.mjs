@@ -16,6 +16,7 @@ const wrap = (id, name, key, digest, html) =>
   `<input type="hidden" id="bp-rt-hidden-${id}" name="${name}" value="${html}">` +
   `<input type="hidden" name="_bp_rt_owner[]" value="${owner(name, key, digest)}">` +
   `<input type="hidden" name="_bp_rt_seen[]" data-bp-rt-seen value="${name}|7">` +
+  `<input type="hidden" name="_bp_rt_drew[]" data-bp-rt-drew value="${name}|${digest}">` +
   `</div>`;
 
 const dom = new JSDOM(
@@ -39,6 +40,7 @@ const form = () => [...new window.FormData(document.getElementById("editor-form"
 const byName = () => Object.fromEntries(form().filter(([k]) => k.startsWith("doc[")));
 const owners = () => form().filter(([k]) => k === "_bp_rt_owner[]").map(([, v]) => JSON.parse(v));
 const seen = () => form().filter(([k]) => k === "_bp_rt_seen[]").map(([, v]) => v);
+const drew = () => form().filter(([k]) => k === "_bp_rt_drew[]").map(([, v]) => v);
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 // What LiveView's patch does for B's reorder [r1, r2] -> [r2, r1]: the
@@ -71,7 +73,7 @@ await check("a post read after the reorder's patch names each row's text under i
   // debounce firing next) reads the form after it.
   let posted = null;
   setTimeout(() => {
-    posted = { values: byName(), owners: owners(), seen: seen() };
+    posted = { values: byName(), owners: owners(), seen: seen(), drew: drew() };
   }, 0);
   reorder();
   await tick();
@@ -86,6 +88,8 @@ await check("a post read after the reorder's patch names each row's text under i
     ["doc[rows][1].rt", "r1", "d1"],
   ]);
   assert.deepEqual(posted.seen, ["doc[rows][0].rt|7", "doc[rows][1].rt|7"]);
+  // What each editor last drew goes with it too.
+  assert.deepEqual(posted.drew, ["doc[rows][0].rt|d2", "doc[rows][1].rt|d1"]);
 });
 
 await check("the editors are moved, not replaced: the same elements carry the new names", async () => {
@@ -135,6 +139,41 @@ await check("a loss of focus in the middle of a patch posts after the inputs hav
   // Outside a patch it posts at once, as before.
   input.dispatchEvent(new window.Event("blur"));
   assert.equal(posts.length, 2);
+  input.removeEventListener("blur", listen);
+});
+
+// A page can be left right after a patch: no timer runs then, a microtask does.
+await check("a held post goes out before anything else can happen on the page", async () => {
+  const input = document.getElementById("bp-rt-hidden-w2");
+  const posts = [];
+  const listen = () => posts.push(byName());
+  input.addEventListener("blur", listen);
+  window.dispatchEvent(new window.Event("bp:patch-start"));
+  input.dispatchEvent(new window.Event("blur"));
+  window.dispatchEvent(new window.Event("bp:patch-end"));
+  // A second patch in the same go: the post waits for it too.
+  window.dispatchEvent(new window.Event("bp:patch-start"));
+  document.getElementById("w2").setAttribute("data-pt-subfield", "doc[rows][8].rt");
+  window.dispatchEvent(new window.Event("bp:patch-end"));
+  assert.equal(posts.length, 0);
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.equal(posts.length, 1, "it waited for a timer");
+  assert.equal(posts[0]["doc[rows][8].rt"], "<p>three</p>");
+  input.removeEventListener("blur", listen);
+});
+
+await check("an error in the middle of a patch holds no post back", async () => {
+  const input = document.getElementById("bp-rt-hidden-w2");
+  let posts = 0;
+  const listen = () => (posts += 1);
+  input.addEventListener("blur", listen);
+  window.dispatchEvent(new window.Event("bp:patch-start"));
+  input.dispatchEvent(new window.Event("blur"));
+  // No `bp:patch-end`.
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.equal(posts, 1, "the held post never went out");
+  input.dispatchEvent(new window.Event("blur"));
+  assert.equal(posts, 2, "a later post was held back");
   input.removeEventListener("blur", listen);
 });
 

@@ -252,7 +252,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
         do: entry
   end
 
-  defp walk(%{"fields" => [_ | _] = fields}, at, %{} = value, keyed) do
+  # The page draws the editors of an object that holds nothing too.
+  defp walk(%{"fields" => [_ | _] = fields}, at, value, keyed) do
+    value = if is_map(value) and not is_struct(value), do: value, else: %{}
+
     Enum.flat_map(fields, fn
       %{"name" => key} = field when is_binary(key) ->
         cond do

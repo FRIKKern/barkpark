@@ -14,12 +14,55 @@ const context = await browser.newContext({ viewport: { width: 1500, height: 1400
 context.setDefaultTimeout(5_000);
 await context.addCookies(
   Object.entries(cookies).map(([name, value]) => ({ name, value, url: origin })));
+// When the focus was lost to the page, from what and by whom, and what can take it:
+// a row's dialog whose `open` a redraw takes off, a dialog drawn while the desk
+// waits for an answer (LiveView then does not note that `open` is the browser's).
+await context.addInitScript(() => {
+  let patch = '';
+  window.testLost = [];
+  window.addEventListener('bp:patch-start', () => { patch = ' in a redraw'; });
+  window.addEventListener('bp:patch-end', () => { patch = ''; });
+  window.addEventListener('focusout', (e) => {
+    if (e.relatedTarget) return;
+    const el = e.target;
+    const by = new Error().stack.split('\n').slice(2, 6).map((l) => l.trim().replace(/https?:\/\/[^/]+/, ''));
+    window.testLost.push(`${Math.round(performance.now())} ms${patch} ${el.tagName}#${el.id || el.name || el.className} by ${by.join(' < ') || 'the browser'}`);
+  }, true);
+  const say = (what) => window.testLost.push(`${Math.round(performance.now())} ms${patch} ${what}`);
+  const noted = (d) => (d.phxPrivate?.['JS:ignore_attrs'] ? 'noted' : 'NOT noted');
+  new MutationObserver((records) => {
+    let drawn = [];
+    for (const { type, target, addedNodes, oldValue } of records) {
+      if (type === 'childList') {
+        for (const n of addedNodes) if (n.querySelectorAll) drawn = drawn.concat(...n.querySelectorAll('dialog[data-desk-item-dialog]'));
+      } else if (target.id === 'desk-panes') {
+        say(`the desk ${target.hasAttribute('data-phx-ref-lock') ? 'waits' : 'has its answer'}`);
+      } else if (oldValue !== null && target.matches('dialog[data-desk-item-dialog]:not([open])')) {
+        say(`${target.id} shut, ${target.matches(':modal') ? 'the page still held' : 'the page free'}, ${noted(target)}`);
+      }
+    }
+    if (drawn.length) {
+      const wait = document.getElementById('desk-panes')?.hasAttribute('data-phx-ref-lock');
+      setTimeout(() => say(`${drawn.length} dialogs drawn${wait ? ' while the desk waits' : ''}, ${drawn.filter((d) => noted(d) === 'noted').length} noted`));
+    }
+  }).observe(document, {
+    subtree: true, childList: true, attributes: true, attributeOldValue: true,
+    attributeFilter: ['open', 'data-phx-ref-lock']
+  });
+});
 const pages = [await context.newPage(), await context.newPage()];
 const noise = [];
 for (const page of pages) {
   page.on('pageerror', (e) => noise.push(`page error: ${e.message}`));
   page.on('dialog', (d) => d.accept());
 }
+
+// Where the caret is, and the last times it was lost.
+const caret = (page) => page.evaluate(() => {
+  const el = document.activeElement;
+  const at = el.name || el.closest('[data-pt-subfield]')?.id || el.className;
+  return `caret in ${el.tagName} ${at}; now ${Math.round(performance.now())} ms; seen: ${window.testLost.slice(-14).join(' | ')}`;
+});
 
 const quoted = (s) => JSON.stringify(s);
 
@@ -63,6 +106,7 @@ const act = {
     await box.focus();
     await box.evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
     await page.keyboard.type(text);
+    return caret(page);
   },
   // Types after `find` in the formatted text drawn beside the input `name`.
   async rich(page, { name, find, text }) {
@@ -82,15 +126,12 @@ const act = {
       throw new Error(`no ${words} in ${el.innerHTML}`);
     }, find);
     await page.keyboard.type(text);
+    return caret(page);
   },
   // Goes on typing where the caret is.
   async keys(page, { text }) {
     await page.keyboard.type(text);
-    const at = await page.evaluate(() => {
-      const el = document.activeElement;
-      return `${el.tagName}.${el.className} ${el.closest('[data-pt-subfield]')?.id || ''}`;
-    });
-    return `typed in ${at}`;
+    return caret(page);
   },
   // Waits until the page shows `rows` rows of a list, and has settled the focus.
   async left(page, { field, rows }) {
