@@ -286,7 +286,7 @@ export interface BpPaperCanvasAttributes {
   "block-cards"?: "";
   /** `"off"`: only `[[` opens the document menu. */
   "mention-trigger"?: "off";
-  /** 1.27.0: `"off"` stores what was typed: no character replacement, Markdown shorthand, checklist, code or link comes of it. */
+  /** 1.27.0: `"off"` stores what was typed: no character replacement, Markdown shorthand, checklist, code or link comes of it, and pasted plain text goes in as it is. */
   "typing-rules"?: "on" | "off";
   /** 1.27.0: `"off"` takes the plus button, the grip and their menu away. Observed. */
   "block-handle"?: "on" | "off";

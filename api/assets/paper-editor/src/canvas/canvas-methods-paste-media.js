@@ -3,11 +3,13 @@ import { paragraphAfterSelectedBlock } from "./block-boundary.js";
 import { clipboardPastePolicy } from "./clipboard-paste-policy.js";
 import { exactSliceFromClipboard } from "./clipboard-slice.js";
 import { isFigureSingletonCanvas } from "./figure-context.js";
+import { typingRulesOff } from "./host-switches.js";
 import { prepareHTMLTablePaste, preparePastedHTML } from "./html-table-paste.js";
+import { markdownForField } from "./paste-markdown.js";
 import { blocksNeedFitting, droppedNotice, fitBlocksToVocabulary } from "./paste-vocabulary.js";
 import { docToBlocks } from "./run-convert.js";
 import { allowedBlockTypes, markAllowed, parseVocabulary } from "./vocabulary.js";
-import { markdownWikilinksAsBrackets } from "./wikilink-input.js";
+import { markdownWikilinksAsBrackets, wikilinkInputKey } from "./wikilink-input.js";
 import { Fragment, DOMParser as PMDOMParser, Slice } from "@tiptap/pm/model";
 import { Selection } from "@tiptap/pm/state";
 
@@ -58,8 +60,13 @@ function insertLines(state, lines) {
   return tr.setSelection(Selection.near(tr.doc.resolve(at + lines.size), -1));
 }
 
+const holdsImages = (host) => {
+  const vocab = parseVocabulary(host.getAttribute("data-vocabulary"));
+  return !vocab || allowedBlockTypes(vocab).has("image");
+};
+
 export function _onPaste(view, _event, slice) {
-    const policy = this._editable ? clipboardPastePolicy(view, _event, slice) : null;
+    const policy = this._editable ? clipboardPastePolicy(view, _event, slice, holdsImages(this)) : null;
     if (this._editable) {
       if (policy?.blocked) {
         this._showHTMLPasteNotice(`Nothing was pasted. ${policy.blocked}`);
@@ -218,7 +225,8 @@ export function _pasteMarkdown(view, event) {
     if (!data) return false;
     const html = data.getData("text/html");
     const text = data.getData("text/plain");
-    if (html || !text) return false;
+    // With the typing rules off, plain text goes in as it is written (_pastePlainText).
+    if (html || !text || typingRulesOff(this)) return false;
     const lines = text.split(/\r?\n/);
     const blockish = /^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```|---\s*$)/;
     // A GFM pipe table announces itself by a delimiter row (dashes with a pipe) under a header line.
@@ -231,12 +239,12 @@ export function _pasteMarkdown(view, event) {
     let nodes;
     let dropped = [];
     try {
-      let blocks = markdownToBlocks(text);
+      const vocab = parseVocabulary(this.getAttribute("data-vocabulary"));
+      let blocks = vocab ? markdownForField(text, vocab) : markdownToBlocks(text);
       if (!blocks.length) return false;
       if (typeof this._wikilinkSource === "function") blocks = markdownWikilinksAsBrackets(blocks);
       // A field admits only its vocabulary: a `> quote` becomes the field's quote
       // block (or a paragraph) instead of vetoing the whole paste.
-      const vocab = parseVocabulary(this.getAttribute("data-vocabulary"));
       if (vocab) ({ blocks, dropped } = fitBlocksToVocabulary(blocks, vocab));
       nodes = this._rt(blocks).content.map((json) => view.state.schema.nodeFromJSON(json));
     } catch (_e) {
@@ -257,11 +265,14 @@ export function _pasteMarkdown(view, event) {
   // block, a single newline is a soft break inside the block. ProseMirror's own
   // plain-text paste made every line its own paragraph. `force` is Paste as plain
   // text (Shift), which takes this path even when the clipboard also holds HTML.
+  // With the typing rules off, every plain text takes it: a paragraph for each line, its
+  // characters as they came, and nothing in it made a link or a mark afterwards.
   export function _pastePlainText(view, event, force = false) {
     const data = event && event.clipboardData;
     if (!data) return false;
     const text = data.getData("text/plain");
-    if (!text || (!force && data.getData("text/html")) || !/\r?\n/.test(text)) return false;
+    const written = typingRulesOff(this);
+    if (!text || (!force && data.getData("text/html")) || (!written && !/\r?\n/.test(text))) return false;
     if (view.state.selection.$from.parent.type.spec.code) return false;
     const { schema } = view.state;
     const breakType = schema.nodes.hardBreak;
@@ -270,9 +281,10 @@ export function _pasteMarkdown(view, event) {
     // A soft break needs a block that may hold one (portable-text-boundary.js:
     // paragraphs and headings). Pasted into a quote or another role block, every
     // line becomes its own block instead, as before.
-    const breakable = ["paragraph", "heading"].includes(view.state.selection.$from.parent.type.name);
+    const { $from } = view.state.selection;
+    const breakable = ["paragraph", "heading"].includes($from.parent.type.name) && !(written && $from.depth === 1);
     const normalized = text.replace(/\r\n?/g, "\n");
-    const blocks = breakable ? normalized.split(/\n[ \t]*\n+/) : normalized.split(/\n+/);
+    const blocks = breakable ? normalized.split(/\n[ \t]*\n+/) : normalized.split(written ? /\n(?:[ \t]*\n)*/ : /\n+/);
     const nodes = [];
     for (const block of blocks) {
       const lines = block.split("\n");
@@ -285,7 +297,8 @@ export function _pasteMarkdown(view, event) {
       if (inline.length) nodes.push(paragraph.create(null, inline));
     }
     if (!nodes.length) return false;
-    view.dispatch(view.state.tr.replaceSelection(Slice.maxOpen(Fragment.from(nodes))).scrollIntoView());
+    const tr = view.state.tr.replaceSelection(Slice.maxOpen(Fragment.from(nodes))).scrollIntoView();
+    view.dispatch(written ? tr.setMeta(wikilinkInputKey, { add: [] }) : tr);
     return true;
   }
 

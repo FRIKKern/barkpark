@@ -126,7 +126,7 @@ test("paste: a Google Docs table", async () => {
 for (const [name, html, text, want] of [
   ["two levels", "<ul><li>Coat <b>warm</b><ul><li><b>Wool</b> <em>soft</em></li></ul></li><li>Boots</li></ul>", "Coat warm\nWool soft\nBoots", "Coat warm Wool soft Boots"],
   ["three levels", "<ol><li><b>Coat</b><ul><li>Wool<ul><li>Red <b>dye</b></li></ul></li></ul></li><li>Boots</li></ol>", "Coat\nWool\nRed dye\nBoots", "Coat Wool Red dye Boots"],
-  ["a checklist", "", "- [ ] **Coat** warm\n- [x] Boots", "Coat warm Boots"],
+  ["a checklist", "", "- [ ] **Coat** warm\n- [x] Boots", "**Coat** warm Boots"],
 ]) {
   test(`paste: a list with bold in it where lists are allowed and bold is not: ${name}`, async () => {
     const canvas = await mount({ "data-vocabulary": JSON.stringify({ styles: ["normal"], lists: ["bullet", "number"], marks: ["em"], annotations: [], of: [] }) });
@@ -201,14 +201,14 @@ for (const typed of ["#", "-", "1."]) {
   });
 }
 test("a checklist is refused by every way in: pasted, by command, turned into", async () => {
-  for (const [html, text] of [
-    ["", "- [ ] Coat\n- [x] Boots"],
+  for (const [html, text, want = ["Coat", "Boots"]] of [
+    ["", "- [ ] Coat\n- [x] Boots", ["- [ ] Coat", "- [x] Boots"]],
     ['<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>Coat</p></li><li data-type="taskItem"><p>Boots</p></li></ul>', "Coat\nBoots"],
   ]) {
     const canvas = await only();
     select(canvas, 1);
     paste(canvas, html, text);
-    assert.deepEqual(plainLines(canvas), ["Coat", "Boots"]);
+    assert.deepEqual(plainLines(canvas), want);
     canvas.remove();
   }
   const canvas = await only([paragraph("p-1", "Coat")]);
