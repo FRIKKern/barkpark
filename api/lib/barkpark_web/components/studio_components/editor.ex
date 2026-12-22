@@ -468,6 +468,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
           <FieldInputs.input
             field={@field}
             editor_form={@editor_form}
+            stored={stored_value(@parent_assigns, field_name)}
             dataset={@dataset}
             scope_prefix={Map.get(@parent_assigns, :scope_prefix, "")}
             api_token_raw={Map.get(@parent_assigns, :api_token_raw, "")}
@@ -537,6 +538,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
           <FieldInputs.input
             field={@field}
             editor_form={@editor_form}
+            stored={stored_value(@parent_assigns, field_name)}
             dataset={@dataset}
             scope_prefix={Map.get(@parent_assigns, :scope_prefix, "")}
             api_token_raw={Map.get(@parent_assigns, :api_token_raw, "")}
@@ -554,6 +556,15 @@ defmodule BarkparkWeb.StudioComponents.Editor do
       </.editor_field>
     <% end %>
     """
+  end
+
+  # The form takes another editor's save at once, and `editor_doc` stays this
+  # tab's own row: read there, the blocks that save added were not found.
+  defp stored_value(parent_assigns, name) do
+    case BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle.seen_doc(parent_assigns) do
+      %{content: %{} = content} -> Map.get(content, name)
+      _ -> nil
+    end
   end
 
   # [classic-body-is-blocks] task-310e40394d3b83da. A document that carries a

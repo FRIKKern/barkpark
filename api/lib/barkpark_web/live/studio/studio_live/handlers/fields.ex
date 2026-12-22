@@ -911,7 +911,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         saved =
           saved
           |> assign(editor_rt_under_lock: nil, editor_text_under_lock: nil, editor_text_held: nil)
+          # The bases stand until a refused value is in the form: one written
+          # whole is kept as `RefusedSave` held it, or it reads as saved.
+          |> assign(editor_field_bases: bases)
           |> keep_unsaved_values(doc, keys)
+          |> assign(editor_field_bases: %{})
           |> UnsavedBases.record(socket, keys, bases, params["_bp_seen"], path)
           |> RefusedSave.not_codes(not_codes)
           |> settle_dirty(keys)
@@ -1724,13 +1728,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # the value from before it (#25880 review). Only `keys`, the field typed in:
   # every other posted value is what the browser showed, which can be older
   # than what the server already took from the other editor (#25946 review).
-  # Same shape as a landed save's buffer (`Forms.coerce_params/2`). A refused
+  # Same shape as a landed save's buffer (`PostedEdits.shape/2`). A refused
   # clear is left out: the field stays as stored (`RefusedSave`).
   defp keep_unsaved_values(socket, posted, keys) do
     if socket.assigns[:save_status] in ["Save failed", "Save cancelled"] do
       posted =
         posted
-        |> Barkpark.Content.Forms.coerce_params(socket.assigns[:editor_schema])
+        |> PostedEdits.shape(socket)
         |> Map.take(keys -- RefusedSave.clears(socket))
 
       PostedEdits.put(socket, posted)
