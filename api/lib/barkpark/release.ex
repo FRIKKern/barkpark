@@ -12,6 +12,9 @@ defmodule Barkpark.Release do
   The options exist for the fixture-plugin test: `:with_repo` replaces
   `Ecto.Migrator.with_repo/3` (a running test repo must not be restarted), and
   the rest goes to `run_migrations/2`.
+
+  A change waits at most 5 seconds for a table another session is using, and is
+  then tried again (`Barkpark.MigrationLocks`).
   """
   def migrate(opts \\ []) do
     load_app()
@@ -19,15 +22,17 @@ defmodule Barkpark.Release do
 
     for repo <- repos() do
       {:ok, _, _} =
-        with_statement_timeout_lifted(repo, fn ->
-          with_repo.(
-            repo,
-            fn repo ->
-              check_release_capture_secret!(repo)
-              run_migrations(repo, run_opts)
-            end,
-            []
-          )
+        Barkpark.MigrationLocks.run(fn ->
+          with_statement_timeout_lifted(repo, fn ->
+            with_repo.(
+              repo,
+              fn repo ->
+                check_release_capture_secret!(repo)
+                run_migrations(repo, run_opts)
+              end,
+              []
+            )
+          end)
         end)
     end
   end
