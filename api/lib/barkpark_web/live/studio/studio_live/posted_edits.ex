@@ -140,6 +140,29 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
     |> with_seen_blocks(raw, socket)
   end
 
+  @doc """
+  `params` of a change the server built, which for a press in a list (Add,
+  Remove, a move, Duplicate) is the whole form: each top-level rich text as
+  blocks. The form holds HTML, and the write reads HTML against this tab's own
+  row, which another editor's blocks are not in. A text that is what the tab
+  last saw is no change of this write, and is left out.
+  """
+  def built(params, socket) do
+    case Lifecycle.base_doc(socket) do
+      %{content: %{} = seen} ->
+        params
+        |> Forms.seen_rich_texts(seen, socket.assigns[:editor_schema])
+        |> Enum.reduce(params, fn {name, blocks}, acc ->
+          if blocks == seen[name] and name not in target(socket),
+            do: Map.delete(acc, name),
+            else: Map.put(acc, name, blocks)
+        end)
+
+      _ ->
+        params
+    end
+  end
+
   defp with_seen_blocks(params, raw, socket) do
     case Lifecycle.base_doc(socket) do
       %{content: %{} = seen} ->

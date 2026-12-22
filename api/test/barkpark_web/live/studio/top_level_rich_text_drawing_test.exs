@@ -25,6 +25,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
 
   alias Barkpark.Content
   alias Barkpark.Content.PortableText
+  alias BarkparkWeb.EditorPost
   alias BarkparkWeb.PageSeen
 
   @moduletag :studio_live
@@ -53,7 +54,14 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
             %{"name" => "title", "title" => "Title", "type" => "string", "group" => "main"},
             %{"name" => "note", "title" => "Note", "type" => "string", "group" => "other"},
             text.("text"),
-            text.("body")
+            text.("body"),
+            %{
+              "name" => "links",
+              "title" => "Links",
+              "type" => "arrayOf",
+              "of" => %{"type" => "string"},
+              "group" => "main"
+            }
           ]
         },
         "production"
@@ -90,7 +98,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
     ]
   end
 
-  defp put(c, content) do
+  defp store_content(c, content) do
     {:ok, _} =
       Content.upsert_document(
         c.type,
@@ -175,7 +183,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
     @name name
 
     test "#{surface} #{how}: edits in `#{name}`, the editor drawn again between them", c do
-      put(c, %{@name => value()})
+      store_content(c, %{@name => value()})
       view = tab(c, @surface)
       edit(view, @name, drawn(view, @name), "intro", "introXX", @how)
       once = edited(value(), "intro", "introXX")
@@ -198,10 +206,10 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
 
     test "`#{name}`: another editor adds blocks to #{start}, then this one types", c do
       before = if @start == :blocks, do: value(), else: nil
-      put(c, if(before, do: %{@name => before}, else: %{"note" => "n"}))
+      store_content(c, if(before, do: %{@name => before}, else: %{"note" => "n"}))
       view = tab(c)
       theirs = [pic("pB", "Theirs") | value()]
-      put(c, %{@name => theirs})
+      store_content(c, %{@name => theirs})
       _ = :sys.get_state(view.pid)
 
       assert drawn(view, @name) == html(theirs)
@@ -221,7 +229,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
       Barkpark.PluginEnv.put!([BarkparkWeb.Studio.TopLevelRichTextDrawing.Halt])
       on_exit(fn -> Barkpark.PluginEnv.restore(prior) end)
 
-      put(c, %{@name => value()})
+      store_content(c, %{@name => value()})
       view = tab(c)
       edit(view, @name, drawn(view, @name), "intro", "introFAIL", @how)
       assert stored(c)[@name] == value()
@@ -230,6 +238,49 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
       assert again == html(edited(value(), "intro", "introFAIL"))
       edit(view, @name, again, "introFAIL", "introOK", @how)
       assert stored(c)[@name] == edited(value(), "intro", "introOK")
+    end
+  end
+
+  # A press in a list writes the whole form, every rich text in it.
+  @presses [
+    {"add_row", %{}, ["a", "b", ""]},
+    {"remove_row", %{"index" => "0"}, ["b"]},
+    {"move_down", %{"index" => "0"}, ["b", "a"]},
+    {"duplicate_row", %{"index" => "0"}, ["a", "a", "b"]}
+  ]
+
+  defp press(view, action, params) do
+    params = Map.merge(params, %{"action" => action, "field" => "links", "path" => "doc[links]"})
+    EditorPost.press(view, "array_op", params)
+  end
+
+  for surface <- [:desk, :studio], {action, params, links} <- @presses do
+    @surface surface
+    @action action
+    @params params
+    @links links
+
+    test "#{surface}: #{action} in a list leaves the rich texts as they are", c do
+      for name <- @names do
+        store_content(c, %{name => value(), "links" => ["a", "b"]})
+        view = tab(c, @surface)
+        edit(view, name, drawn(view, name), "say", "sayXX")
+        mine = edited(value(), "say", "sayXX")
+        assert stored(c)[name] == mine
+
+        press(view, @action, @params)
+        assert stored(c)["links"] == @links, name
+        assert stored(c)[name] == mine, name
+
+        # And after another editor added a block.
+        theirs = [pic("pB", "Theirs") | mine]
+        store_content(c, %{name => theirs, "links" => ["a", "b"]})
+        _ = :sys.get_state(view.pid)
+        press(view, @action, @params)
+        assert stored(c)["links"] == @links, name
+        assert stored(c)[name] == theirs, name
+        assert drawn_again(view, name) == html(theirs), name
+      end
     end
   end
 
@@ -274,7 +325,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
       start = [block("k0", "intro") | @blocks]
 
       for name <- @names do
-        put(c, %{name => start})
+        store_content(c, %{name => start})
         view = tab(c)
         edit(view, name, drawn(view, name), "intro", "introXX")
         once = [block("k0", "introXX") | @blocks]
@@ -291,7 +342,7 @@ defmodule BarkparkWeb.Studio.TopLevelRichTextDrawingTest do
     start = [block("k0", "intro"), pic("p1", "First"), pic("p1", "Second")]
 
     for name <- @names do
-      put(c, %{name => start})
+      store_content(c, %{name => start})
       view = tab(c)
       edit(view, name, drawn(view, name), "intro", "introXX")
       assert [_, first, second] = stored(c)[name]
