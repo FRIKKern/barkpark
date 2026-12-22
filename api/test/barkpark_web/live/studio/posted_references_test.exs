@@ -451,6 +451,21 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferencesTest do
     end
   end
 
+  # Its rows are not matched: the ids reach the save, and no key is written.
+  test "a list of lists of references: the rows' keys are taken off at any depth" do
+    for {name, at} <- [
+          {"doc[grid][0]", & &1["doc"]["grid"]["0"]},
+          {"doc[grid][0][1]", & &1["doc"]["grid"]["0"]["1"]}
+        ] do
+      now = whole(rows(name, [{"k1", "b"}, {"k2", "a"}]), %{"grid" => [[ref("a", "k1")]]})
+      assert at.(now) == %{"0" => "b", "1" => "a"}
+      assert Map.keys(now) == ["doc"]
+    end
+
+    # A key beside no posted row is a row of objects' own, and stays.
+    assert whole([{"doc[grid][0][1]._key", "k"}], %{}) == %{"doc[grid][0][1]._key" => "k"}
+  end
+
   test "other inputs, and a list of words, are as posted" do
     posted = [{"doc[words][0]", "a"}, {"doc[box].own", "x"}, {"title", "t"}, {"doc[title]", "T"}]
     assert whole(posted, %{"words" => ["b"]}) == post(posted)

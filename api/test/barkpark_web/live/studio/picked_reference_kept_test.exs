@@ -42,6 +42,9 @@ defmodule BarkparkWeb.Studio.PickedReferenceKeptTest do
   ]
 
   setup %{conn: conn} do
+    before = Application.get_env(:barkpark, :canonical_shape_writes)
+    on_exit(fn -> Application.put_env(:barkpark, :canonical_shape_writes, before) end)
+
     n = System.unique_integer([:positive])
     type = "picked_#{n}"
     strong = %{"type" => "reference", "refType" => type}
@@ -149,30 +152,30 @@ defmodule BarkparkWeb.Studio.PickedReferenceKeptTest do
 
   # A's page still shows what was there when another editor (B) points a
   # reference elsewhere and gives it a key of its own. A saves the title.
-  test "an unrelated save keeps another editor's reference", c do
-    for {{name, path, _kind}, i} <- Enum.with_index(@fields ++ lists_first_row()),
-        on? <- [false, true],
-        view <- [:desk, :classic] do
-      before = Application.get_env(:barkpark, :canonical_shape_writes)
-      Application.put_env(:barkpark, :canonical_shape_writes, on?)
-      c = Map.merge(c, %{id: "#{c.type}-two-#{i}-#{on?}-#{view}", view: view})
-      create(c, content(c))
-      page = open(c)
-      {drawn, marks} = {drawn(page), EditorPost.marks(page)}
+  for {{name, path, _kind}, i} <- Enum.with_index(@fields ++ @lists) do
+    test "#{name}: an unrelated save keeps another editor's reference", c do
+      {name, path, i} = {unquote(name), unquote(Macro.escape(path)), unquote(i)}
+      at = if String.ends_with?(name, "refs]") or name =~ ~r/refs$/, do: path ++ [0], else: path
 
-      at = if name =~ ~r/\[0\]$/, do: path ++ [0], else: path
-      theirs = update_in(stored(c), access(at), &Map.merge(&1, %{"_ref" => c.b, "note" => "B"}))
-      attrs = %{"doc_id" => "drafts." <> c.id, "title" => "Here", "content" => theirs}
-      {:ok, _} = Content.upsert_document(c.type, attrs, @dataset, source: :api)
-      render(page)
+      for on? <- [false, true], view <- [:desk, :classic] do
+        Application.put_env(:barkpark, :canonical_shape_writes, on?)
+        c = Map.merge(c, %{id: "#{c.type}-two-#{i}-#{on?}-#{view}", view: view})
+        create(c, content(c))
+        page = open(c)
+        {drawn, marks} = {drawn(page), EditorPost.marks(page)}
 
-      post = drawn |> put_in(["doc", "title"], "Mine") |> Map.put("_target", ["doc", "title"])
-      render_change(page, "autosave", EditorPost.named(page, post, marks))
-      render_async(page, 5_000)
+        theirs = update_in(stored(c), access(at), &Map.merge(&1, %{"_ref" => c.b, "note" => "B"}))
+        attrs = %{"doc_id" => "drafts." <> c.id, "title" => "Here", "content" => theirs}
+        {:ok, _} = Content.upsert_document(c.type, attrs, @dataset, source: :api)
+        render(page)
 
-      {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, @dataset)
-      Application.put_env(:barkpark, :canonical_shape_writes, before)
-      assert {doc.title, doc.content} == {"Mine", theirs}, "#{name}, #{view}, setting #{on?}"
+        post = drawn |> put_in(["doc", "title"], "Mine") |> Map.put("_target", ["doc", "title"])
+        render_change(page, "autosave", EditorPost.named(page, post, marks))
+        render_async(page, 5_000)
+
+        {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, @dataset)
+        assert {doc.title, doc.content} == {"Mine", theirs}, "#{view}, setting #{on?}"
+      end
     end
   end
 

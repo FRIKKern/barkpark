@@ -98,11 +98,14 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedReferences do
     end)
   end
 
-  defp nested?(doc, row) do
-    case Regex.run(~r/\Adoc\[([^\[\]]*)\]\[([^\[\]]*)\]\z/, row) do
-      [_, field, i] -> match?(%{^i => _}, doc[field])
-      _ -> false
-    end
+  # Whether `doc[a][0][1]`, as Plug nests it at any depth, was posted.
+  defp nested?(doc, "doc" <> steps) do
+    Regex.match?(~r/\A(\[[^\[\]]*\]){2,}\z/, steps) and
+      ~r/[^\[\]]+/
+      |> Regex.scan(steps)
+      |> Enum.reduce(doc, fn [key], at -> if is_map(at), do: at[key] end)
+      |> is_nil()
+      |> Kernel.not()
   end
 
   # ── which row ─────────────────────────────────────────────────────────────
