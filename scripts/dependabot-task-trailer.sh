@@ -15,13 +15,13 @@
 # positive control in scripts/dependabot-task-trailer.test.sh section 3. This
 # script only supplies a reference; the gate still decides.
 #
-# THE DECISION IS PURE so the harness can reach it: the workflow passes the PR
-# event's fields in as env and this script prints the body it wants, never
-# writing anything itself. The `gh pr edit` call is one step in the YAML.
+# THE DECISION IS PURE so the harness can reach it: the caller passes the PR's
+# fields in as env and this script prints the body it wants, never writing
+# anything itself. dependabot-task-trailer-sweep.sh finds the PRs and edits them.
 #
 #   Inputs (env):
-#     ACTOR      required — github.actor of the triggering event
-#     HEAD_REF   required — github.event.pull_request.head.ref
+#     ACTOR      required — the login of the PR's author
+#     HEAD_REF   required — the PR's head branch
 #     PR_BODY    the PR description (may be empty; an empty body is legal)
 #     TRAILER_TASK_ID  optional — override the standing row (default below)
 #
@@ -78,8 +78,7 @@ if [ -z "${HEAD_REF:-}" ]; then
 fi
 
 # THE AUTHOR CLAUSE. Both halves are required and neither is redundant:
-#   • ACTOR alone would fire on a `dependabot[bot]` event against a branch a
-#     human pushed (dependabot comments and `@dependabot` commands re-trigger).
+#   • ACTOR alone would accept a bot PR from any other kind of branch.
 #   • HEAD_REF alone would let ANY author open a branch named `dependabot/x`
 #     and be handed the standing row's trailer — a self-serve bypass of the
 #     required gate, by branch name, available to anyone with push access.
