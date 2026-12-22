@@ -86,7 +86,8 @@ defmodule BarkparkWeb.Studio.EveryFieldBrowserTest do
 
       report(
         c,
-        open_and_publish(c, view) ++ two_at_once(c, view) ++ reload_in_the_middle(c, view)
+        open_and_publish(c, view) ++
+          edit_and_publish(c, view) ++ two_at_once(c, view) ++ reload_in_the_middle(c, view)
       )
     end
   end
@@ -120,7 +121,7 @@ defmodule BarkparkWeb.Studio.EveryFieldBrowserTest do
       end
 
     undone = if view == :desk and part == :fields, do: undo(c, id, now), else: []
-    found ++ undone ++ publish(c, id, "#{view}: published after the edits of #{part}")
+    found ++ undone
   end
 
   defp undo(c, id, was) do
@@ -131,10 +132,23 @@ defmodule BarkparkWeb.Studio.EveryFieldBrowserTest do
   end
 
   defp open_and_publish(c, view) do
-    id = create(c, "untouched-#{view}")
+    id = create(c, "untouched-#{view}", EveryField.publishable())
     was = stored(c, id)
     open(c, view, id)
     publish(c, id, "#{view}: opened and published, no change", was)
+  end
+
+  # Publish, one edit in the published document, publish again.
+  defp edit_and_publish(c, view) do
+    id = create(c, "published-#{view}", EveryField.publishable())
+    open(c, view, id)
+    first = publish(c, id, "#{view}: published")
+    {:ok, doc} = Content.get_document(id, c.type, @dataset)
+    was = Map.put(doc.content, "title", doc.title)
+    want = was |> Map.merge(EveryField.rewritten()) |> Map.put("probe", "probeXX")
+    {lines, page, _} = step(c, id, %{do: "type", name: "doc[probe]", text: "XX"}, want)
+    edited = wrong("#{view}: an edit in a published document", lines, page)
+    first ++ edited ++ publish(c, id, "#{view}: published again")
   end
 
   # The second field is typed in before the first is saved.
@@ -224,18 +238,18 @@ defmodule BarkparkWeb.Studio.EveryFieldBrowserTest do
 
   # ── the page and the store ────────────────────────────────────────────────
 
-  defp create(c, name) do
+  defp create(c, name, content \\ EveryField.content()) do
     id = "#{c.type}-#{name}"
 
     attrs = %{
       "doc_id" => "drafts." <> id,
       "title" => EveryField.title(),
-      "content" => EveryField.content()
+      "content" => content
     }
 
     {:ok, _} = Content.upsert_document(c.type, attrs, @dataset, source: :api)
     # FIRST RUN: what the API changed at creation, and what it leaves out.
-    sent = Map.put(EveryField.content(), "title", EveryField.title())
+    sent = Map.put(content, "title", EveryField.title())
     IO.puts("\n-- sent/stored #{inspect(EveryField.differences(sent, stored(c, id)))}")
 
     IO.puts(

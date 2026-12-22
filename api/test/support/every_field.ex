@@ -87,9 +87,21 @@ defmodule BarkparkWeb.EveryField do
       %{"name" => "on", "type" => "boolean"},
       %{"name" => "pick", "type" => "select", "options" => ["a", "b"]},
       %{"name" => "rt", "type" => "richText"},
-      %{"name" => "words", "type" => "arrayOf", "of" => %{"type" => "string"}}
+      %{"name" => "words", "type" => "arrayOf", "of" => %{"type" => "string"}},
+      rich_languages("intro")
     ]
   end
+
+  defp rich_languages(name) do
+    %{
+      "name" => name,
+      "type" => "localizedText",
+      "languages" => ["nob", "eng"],
+      "format" => "rich"
+    }
+  end
+
+  defp intro(of), do: %{"nob" => "<p>Ingress #{of}</p>", "eng" => "<p>Intro #{of}</p>"}
 
   defp row(key, title) do
     %{
@@ -101,6 +113,7 @@ defmodule BarkparkWeb.EveryField do
       "pick" => "b",
       "rt" => text("Row"),
       "words" => ["x", "", "x"],
+      "intro" => intro(title),
       "unknown" => %{"deep" => [nil, 0, false]}
     }
   end
@@ -131,6 +144,7 @@ defmodule BarkparkWeb.EveryField do
       %{"name" => "rt", "type" => "richText"},
       %{"name" => "words", "type" => "arrayOf", "of" => %{"type" => "string"}},
       %{"name" => "loc", "type" => "localizedText", "languages" => ["nob", "eng"]},
+      rich_languages("intro"),
       %{"name" => "hidden", "type" => "string", "hidden" => true},
       %{
         "name" => "inner",
@@ -174,6 +188,7 @@ defmodule BarkparkWeb.EveryField do
       "rt" => text("Box"),
       "words" => ["b", "a", "b"],
       "loc" => %{"nob" => "Hei", "eng" => "", "deu" => "Hallo", "_type" => "localeString"},
+      "intro" => intro("Box"),
       "hidden" => "unseen",
       "inner" => %{"k" => "v", "n" => 0, "deep" => %{"d" => "x", "more" => []}, "more" => nil},
       "unknown" => %{"list" => [], "null" => nil}
@@ -331,6 +346,7 @@ defmodule BarkparkWeb.EveryField do
       {"loc_rich",
        %{"type" => "localizedText", "languages" => ["nob", "eng"], "format" => "rich"},
        %{"nob" => "<p>Hei du</p>", "eng" => "<p>Hi <strong>you</strong></p>"}},
+      {"intro", Map.delete(rich_languages("intro"), "name"), intro("Top")},
       {"code", %{"type" => "codelist", "codelistId" => "every:none", "version" => 1}, "A1"},
       {"code_kept", %{"type" => "codelist", "codelistId" => "every:none", "version" => 1}, 7},
       {"rt", %{"type" => "richText"}, text("Top")},
@@ -389,6 +405,17 @@ defmodule BarkparkWeb.EveryField do
     }
   end
 
+  @doc """
+  The same document without the values Publish refuses by a rule (a word in a
+  number field, an empty row, a type or a code the schema does not have).
+  """
+  def publishable do
+    content()
+    |> Map.drop(["num_text", "code_kept"])
+    |> Map.merge(%{"words" => ["a", "a", @odd], "words_mixed" => ["a", 3, %{"o" => 1}, "b"]})
+    |> Map.update!("sections", &Enum.take(&1, 2))
+  end
+
   @doc "Keys no field declares."
   def undeclared,
     do: %{"legacy_thing" => %{"list" => [1.0, nil, ""], "text" => " x "}, "legacy_null" => nil}
@@ -428,7 +455,7 @@ defmodule BarkparkWeb.EveryField do
 
   defp part(%{path: [root | _]})
        when root in ~w(words words_mixed words_break numbers checks checks_number refs pics tags loc
-                       loc_rich rt body),
+                       loc_rich intro rt body),
        do: :lists
 
   defp part(_edit), do: :fields
@@ -492,6 +519,7 @@ defmodule BarkparkWeb.EveryField do
       rich("box.rt", ["box", "rt"], "say", text("Box")),
       type("box.words[1]", ["box", "words", 1], "a", "doc[box].words[1]"),
       type("box.loc.nob", ["box", "loc", "nob"], "Hei"),
+      words_in("box.intro.nob", ["box", "intro", "nob"], "Ingress", "<p>IngressXX Box</p>"),
       type("box.inner.k", ["box", "inner", "k"], "v"),
       type("box.inner.deep.d", ["box", "inner", "deep", "d"], "x"),
       type("rows[1].title", ["rows", 1, "title"], "Two"),
@@ -500,6 +528,7 @@ defmodule BarkparkWeb.EveryField do
       select("rows[1].pick", ["rows", 1, "pick"], "a", "a"),
       rich("rows[1].rt", ["rows", 1, "rt"], "say", text),
       type("rows[1].words[0]", ["rows", 1, "words", 0], "x", "doc[rows][1].words[0]"),
+      words_in("rows[1].intro.eng", ["rows", 1, "intro", "eng"], "Intro", "<p>IntroXX Two</p>"),
       press("rows", "remove_row", 0, &List.delete_at(&1, 0)),
       type("rows_same_key[1].title", ["rows_same_key", 1, "title"], "Two"),
       type("rows_no_key[1].title", ["rows_no_key", 1, "title"], "Two"),
@@ -509,7 +538,8 @@ defmodule BarkparkWeb.EveryField do
       press("sections", "move_down", 0, fn [a, b, c] -> [b, a, c] end),
       type("loc.nob", ["loc", "nob"], "Hei\npå deg"),
       type("loc.eng", ["loc", "eng"], "Hi"),
-      %{rich("loc_rich.nob", ["loc_rich", "nob"], "du", nil) | value: "<p>Hei duXX</p>"},
+      words_in("loc_rich.nob", ["loc_rich", "nob"], "du", "<p>Hei duXX</p>"),
+      words_in("intro.nob", ["intro", "nob"], "Ingress", "<p>IngressXX Top</p>"),
       rich("rt", ["rt"], "say", text("Top")),
       rich("body", ["body"], "say", text("Body")),
       tag("tags", ["tags"], "new", ["b", "a", "new"])
@@ -557,6 +587,9 @@ defmodule BarkparkWeb.EveryField do
     value = blocks && retyped(blocks, find, find <> "XX")
     edit(what, path, value, %{do: "rich", find: find, text: "XX"})
   end
+
+  # A rich text of one language is stored as its HTML.
+  defp words_in(what, path, find, html), do: %{rich(what, path, find, nil) | value: html}
 
   defp tag(what, path, text, value),
     do: Map.put(edit(what, path, value, %{do: "tag", text: text}), :only, :desk)
@@ -620,6 +653,15 @@ defmodule BarkparkWeb.EveryField do
     [was, now]
     |> Enum.zip()
     |> Enum.with_index(fn {a, b}, i -> diff(a, b, "#{at}[#{i}]") end)
+  end
+
+  defp diff(was, now, at) when is_list(was) and is_list(now) do
+    n = min(length(was), length(now))
+
+    [
+      "#{at}: #{length(was)} items became #{length(now)}"
+      | diff(Enum.take(was, n), Enum.take(now, n), at)
+    ]
   end
 
   defp diff(was, now, at), do: ["#{at}: #{short(was)} became #{short(now)}"]

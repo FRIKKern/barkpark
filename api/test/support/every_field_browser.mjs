@@ -21,16 +21,21 @@ page.on('dialog', (d) => { noise.push(`dialog: ${d.message()}`); d.accept(); });
 
 const quoted = (s) => JSON.stringify(s);
 const named = (name) => page.locator(`#editor-form [name=${quoted(name)}]`);
+// The same, looked for inside another element.
+const within = (name) => page.locator(`[name=${quoted(name)}]`);
 
 // Opens what the control sits in, as a person does: a folded row, a row's
 // dialog in the desk, a language's tab.
 async function reveal(control) {
   await control.waitFor({ state: 'attached' });
-  // Another row's dialog is closed first.
-  await control.evaluate((el) => {
-    for (const d of document.querySelectorAll('dialog[open][data-desk-item-dialog]'))
-      if (!d.contains(el)) d.querySelector('.dk-item-close').click();
+  // Another row's dialog is closed first; it gives the focus back a moment later.
+  const closed = await control.evaluate((el) => {
+    const others = [...document.querySelectorAll('dialog[open][data-desk-item-dialog]')]
+      .filter((d) => !d.contains(el));
+    for (const d of others) d.querySelector('.dk-item-close').click();
+    return others.length;
   });
+  if (closed) await page.waitForTimeout(300);
   for (let i = 0; i < 6 && !(await control.isVisible()); i++) {
     await control.evaluate((el) => {
       const chain = [];
@@ -50,7 +55,7 @@ async function reveal(control) {
 
 // The control the editor uses for a field whose own input is hidden.
 const beside = (name, selector) =>
-  page.locator('#editor-form [phx-hook]', { has: named(name) }).last().locator(selector);
+  page.locator('#editor-form [phx-hook]', { has: within(name) }).last().locator(selector);
 
 const act = {
   async open({ path }) {
@@ -71,9 +76,10 @@ const act = {
     await box.fill(text);
   },
   async check({ name, on }) {
-    const box = page.locator(`#editor-form input[type=checkbox][name=${quoted(name)}]`);
+    const inside = page.locator(`input[type=checkbox][name=${quoted(name)}]`);
+    const box = page.locator('#editor-form').locator(inside);
     // The switch is drawn over the checkbox: its label is what is pressed.
-    const label = page.locator('#editor-form label', { has: box });
+    const label = page.locator('#editor-form label', { has: inside });
     await reveal(label);
     if ((await box.isChecked()) === on) throw new Error('the switch already stood so');
     await label.click();
@@ -108,7 +114,7 @@ const act = {
     await box.fill(text);
   },
   async reference({ name, text }) {
-    const field = page.locator('#editor-form [phx-hook]', { has: named(name) }).last();
+    const field = page.locator('#editor-form [phx-hook]', { has: within(name) }).last();
     await reveal(field.locator('bp-reference-picker'));
     const change = field.getByRole('button', { name: 'Change', exact: true });
     if (await change.count()) await change.click();
@@ -142,12 +148,16 @@ const act = {
     await box.fill(text);
     await box.press('Enter');
   },
-  // The desk keeps some of these in a row's menu; the button itself is pressed.
+  // A real click where the button is on the page: it takes the focus with it.
+  // The desk keeps some of these in a row's menu, and there the script presses.
   async press({ name, action, index }) {
     const at = index === null ? '' : `[phx-value-index="${index}"]`;
     const button = page.locator(
       `[phx-value-action="${action}"][phx-value-path=${quoted(name)}]${at}`).first();
-    if (await button.count()) return void (await button.evaluate((el) => el.click()));
+    if (await button.count()) {
+      if (await button.isVisible()) return void (await button.click());
+      return void (await button.evaluate((el) => el.click()));
+    }
     // The desk moves a row with the keys on its handle.
     const handle = page.locator(
       `[data-desk-item-handle][data-move-path=${quoted(name)}][data-move-index="${index}"]`);
