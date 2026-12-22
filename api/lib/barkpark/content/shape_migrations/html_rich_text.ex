@@ -92,7 +92,8 @@ defmodule Barkpark.Content.ShapeMigrations.HtmlRichText do
 
   defp per_string(%{rows: rows}), do: Enum.flat_map(rows, &per_string_row/1)
 
-  defp per_string_row(%{from: from} = row) when is_binary(from), do: [Map.put(row, :path, row.field)]
+  defp per_string_row(%{from: from} = row) when is_binary(from),
+    do: [Map.put(row, :path, row.field)]
 
   defp per_string_row(%{field: field, from: from, to: to} = row) do
     for {schema_path, path, s, blocks} <- PortableTextPaths.converted(field, from, to),
