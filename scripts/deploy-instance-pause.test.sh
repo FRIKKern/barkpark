@@ -27,6 +27,7 @@ harness_tmpdir || exit 2
 # wf step JOB [ID]  the run: body of that job's step (its only one with no ID)
 # wf runs JOB EVENT INSTANCE PAUSE_RESULT PAUSED [INSTANCE_RESULT CP_RESULT CANCELLED]
 #                   "yes" or "no": would GitHub run JOB?
+# wf env JOB ID NAME, then as for runs: "yes" when that variable reads true
 # wf text JOB       every string of the job, joined
 cat > "$TMP/wf.py" <<'PY'
 import importlib.util, sys, yaml
@@ -46,6 +47,11 @@ elif what == "text":
         return [str(v)]
     print("\n".join(strings(job_def)))
 else:
+    if what == "env":
+        step_id, name, *rest = rest
+        condition = "always() && (%s) == 'true'" % next(s for s in job_def["steps"] if s.get("id") == step_id)["env"][name]
+    else:
+        condition = job_def.get("if")
     # The evaluator the Elixir fold proof uses for `if:` expressions.
     spec = importlib.util.spec_from_file_location("ev", "scripts/fold-coverage-proof-switch.py")
     ev = importlib.util.module_from_spec(spec); spec.loader.exec_module(ev)
@@ -58,9 +64,23 @@ else:
     needs = [needs] if isinstance(needs, str) else needs
     status = {"always": True, "cancelled": cancelled == "yes", "success": all(results[n] == "success" for n in needs),
               "failure": any(results[n] == "failure" for n in needs)}
-    print("yes" if ev.evaluate(job_def.get("if"), ctx, status) else "no")
+    print("yes" if ev.evaluate(condition, ctx, status) else "no")
 PY
 wf() { python3 "$TMP/wf.py" "$WORKFLOW" "$@"; }
+
+# Behind every stand-in below there is one that refuses, first in the path. A case
+# that lacks its own, or is passed by `command curl`, asks that one and never the
+# network. The call is written down, and any call written down fails the file: an
+# exit code alone can be swallowed by the step under test.
+REFUSED="$TMP/refused"
+: > "$REFUSED"
+mkdir -p "$TMP/refuse" || exit 2
+for tool in curl ssh docker gh; do
+  printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\necho "no stand-in for: %s $*" >&2\nexit 97\n' "$tool" "$REFUSED" "$tool" > "$TMP/refuse/$tool" &&
+    chmod +x "$TMP/refuse/$tool" || exit 2
+done
+export PATH="$TMP/refuse:$PATH"
+none_refused() { [ ! -s "$REFUSED" ]; }
 
 TOKEN=stand-in-token
 HOST=content.example
@@ -184,6 +204,78 @@ done
 runs "C11 no delivery is recorded for a push where both were skipped" no  record-delivery push true success unknown skipped skipped
 runs "C12 the control plane's own delivery is still recorded"         yes record-delivery push true success unknown skipped success
 runs "C13 the control plane's success still checks the box"           yes convergence push true success unknown skipped success
+# A push of api/ alone: the control plane is skipped too, so only the pause state
+# can bring convergence in.
+runs "C17 api/ alone, unknown: the box is still checked"              yes convergence push true success unknown skipped skipped
+runs "C18 api/ alone, instance-pause failed: still checked"           yes convergence push true failure "" skipped skipped
+runs "C19 api/ alone, it timed out: still checked"                    yes convergence push true cancelled "" skipped skipped yes
+runs "C20 api/ alone, it failed after it had read paused: checked"    yes convergence push true failure true skipped skipped
+runs "C21 api/ alone, paused: not checked"                            no  convergence push true success true skipped skipped
+runs "C22 api/ alone, not paused and deployed: checked"               yes convergence push true success false success skipped
+runs "C23 a push that touches neither, or superseded: not checked"    no  convergence push false skipped "" skipped skipped
+runs "C24 a dispatch where both were skipped: not checked"            no  convergence workflow_dispatch false skipped "" skipped skipped
+reads() { # name, want PAUSED, want UNREAD, args for wf runs from EVENT on
+  local name="$1" want="$2 $3" got; shift 3
+  got="$(wf env convergence check INSTANCE_PAUSED "$@") $(wf env convergence check INSTANCE_UNREAD "$@")"
+  if [ "$got" = "$want" ]; then ok "$name: paused, unread = $got"; else bad "$name: paused, unread: wanted $want, got $got"; fi
+}
+reads "C25 paused"                                yes no  push true success true
+reads "C26 unknown"                               no  yes push true success unknown
+reads "C27 it failed after it had read paused"    no  yes push true failure true
+reads "C28 not paused and deployed"               no  no  push true success false success
+reads "C29 the push does not touch the box"       no  no  push false skipped ""
+reads "C30 a dispatch"                            no  no  workflow_dispatch true skipped "" success
+
+# C31-C33: the real check step, after a push of api/ alone whose pause state was
+# not read. main and the boxes are a small repo of our own; gh and curl are stand-ins.
+# REAL_GIT keeps the fetch off the network.
+BOX="$TMP/box"
+mkdir -p "$BOX/.github/workflows" "$BOX/api" "$BOX/deploy" && cp -R scripts "$BOX/" && cp deploy/*.sh "$BOX/deploy/" && cp "$WORKFLOW" "$BOX/.github/workflows/deploy.yml" || exit 2
+box_git() { git -C "$BOX" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+box_commit() { box_git add -A && GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" box_git commit -qm "$2" && box_git rev-parse HEAD; }
+box_git init -q -b main || exit 2
+now="$(date +%s)"
+SERVED="$(box_commit "$((now - 86400)) +0000" 'what the box serves')" || exit 2
+echo changed > "$BOX/api/x.ex"
+PUSHED="$(box_commit "$((now - 600)) +0000" 'a push of api/ alone')" || exit 2
+wf step convergence check > "$TMP/check.sh" || { echo "HARNESS-UNAVAILABLE: no check step" >&2; exit 2; }
+# curl is a file here: scripts/lib/bp-curl.sh calls it as `command curl`, which
+# passes a function by.
+mkdir -p "$TMP/bin" && cat > "$TMP/bin/curl" <<'CURL' && chmod +x "$TMP/bin/curl" || exit 2
+#!/usr/bin/env bash
+out=/dev/stdout
+for url; do :; done
+while [ $# -gt 0 ]; do if [ "$1" = -o ]; then out="$2"; fi; shift; done
+case "$url" in
+  https://barkpark.cloud/health) printf '{"git_sha":"%s"}' "$T_TIP" > "$out" ;;
+  https://guerrilla.barkpark.cloud/status.json) printf '{"commit":"%s"}' "$T_BOX" > "$out" ;;
+  *) echo "stand-in curl: not expected: $url" >&2; exit 97 ;;
+esac
+printf 200
+CURL
+converge() { # what the content server says it serves; other runs in flight
+  (
+    export T_BOX="$1" T_FLIGHT="$2" T_TIP="$PUSHED" REAL_GIT="$(command -v git)"
+    git() { case "$1" in fetch) return 0 ;; rev-parse) echo "$T_TIP" ;; *) "$REAL_GIT" "$@" ;; esac; }
+    gh() { case "$1 $*" in api*) date -u +%Y-%m-%dT%H:%M:%SZ ;; run*--status=queued*) [ -z "$T_FLIGHT" ] || echo "$T_FLIGHT" ;; esac; }
+    export -f git gh
+    PATH="$TMP/bin:$PATH"
+    cd "$BOX" && : > "$TMP/output" && : > "$TMP/summary" &&
+      env CP_RESULT=skipped INSTANCE_RESULT=skipped INSTANCE_PAUSED=false INSTANCE_UNREAD=true RUNNER_TEMP="$TMP" \
+        GITHUB_RUN_ID=1 GITHUB_SHA="$PUSHED" GITHUB_REPOSITORY=o/r GITHUB_OUTPUT="$TMP/output" GITHUB_STEP_SUMMARY="$TMP/summary" \
+        bash -e "$TMP/check.sh" > "$TMP/log" 2>&1
+  )
+}
+told() { # name, want exit, want converged, words the detail must hold, args for converge
+  local name="$1" want="$2" conv="$3" words="$4" rc=0; shift 4
+  converge "$@" || rc=$?
+  if [ "$rc" = "$want" ] && grep -qx "converged=$conv" "$TMP/output" &&
+     grep '^detail=' "$TMP/output" | grep -q "NOT DEPLOYED by this run (pause state unknown).*$words"; then ok "$name (exit $rc)"
+  else bad "$name: exit $rc, wanted $want; $(cat "$TMP/output")"; tail -5 "$TMP/log" >&2; fi
+}
+told "C31 the box lacks the push: the run is red and an issue is filed"          1 false "instance: STRANDED" "$SERVED" ""
+told "C32 another deploy in flight may carry it: not red yet, an issue is filed" 0 false "instance: STRANDED" "$SERVED" "2 $PUSHED queued"
+told "C33 the box has the push from another run: green"                          0 true  "instance: converged" "$PUSHED" ""
 TEXT="$(wf text report-recorder-failure)"
 if [[ "$TEXT" == *'needs.instance.result'* && "$TEXT" != *'Production is'*'running the merged commit'* ]]; then
   ok "C14 the recorder's report gives each host's result and does not say the box runs the commit"
@@ -195,6 +287,16 @@ else bad "C15 the failure report calls every skip legitimate"; fi
 TEXT="$(wf text convergence)"
 if [[ "$TEXT" == *'NOT DEPLOYED by this run (pause state unknown)'* ]]; then ok "C16 the convergence verdict says this run did not deploy the box"
 else bad "C16 the convergence verdict does not say it"; fi
+
+section "D. no case reached for the real curl, ssh, docker or gh"
+if none_refused; then ok "D1 every call was to a stand-in of its own case"
+else bad "D1 a case lacks its stand-in: $(sort -u "$REFUSED" | cut -c1-160 | tr '\n' ';')"; fi
+for tool in curl ssh docker gh; do
+  : > "$REFUSED"; rc=0
+  (unset -f "$tool"; bash -c "command $tool one.example") > "$TMP/log" 2>&1 || rc=$?
+  if [ "$rc" = 97 ] && ! none_refused && grep -qx "$tool one.example" "$REFUSED"; then ok "D2 $tool without a stand-in is refused, and D1 would fail"
+  else bad "D2 $tool without a stand-in: exit $rc, $(cat "$REFUSED" "$TMP/log")"; fi
+done
 
 echo
 harness_finish "deploy-instance-pause.test.sh"

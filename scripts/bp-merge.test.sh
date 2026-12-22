@@ -1278,8 +1278,30 @@ gh() {
 
 PR_NUMBER=321
 HEAD_SHA=cafebabecafebabecafebabecafebabecafebabe
-REPO_ROOT="$ROOT"
 SIGPIPE_SCRIPT="$ROOT/scripts/pipefail-sigpipe-scan.sh"
+
+# A SMALL TREE OF OUR OWN, read by the REAL scanner. A red row scans the whole
+# tree, which takes half a minute on this repo and a moment on this one. It also
+# keeps the answer from depending on which site this repo happens to carry, or
+# on the order the disk lists its files in: row 91 used to, and was red on main.
+REPO_ROOT="$SIG_TMP/tree"
+mkdir -p "$REPO_ROOT/scripts/lib" "$REPO_ROOT/.github" "$REPO_ROOT/deploy" || exit 1
+cat > "$REPO_ROOT/scripts/own.sh" <<'FIXTURE' || exit 1
+set -euo pipefail
+git ls-files | head -1
+FIXTURE
+# The module says nothing about pipefail. It inherits it from caller.sh.
+cat > "$REPO_ROOT/scripts/caller.sh" <<'FIXTURE' || exit 1
+set -euo pipefail
+source ./lib/module.sh
+FIXTURE
+cat > "$REPO_ROOT/scripts/lib/module.sh" <<'FIXTURE' || exit 1
+:
+git ls-files | head -1
+FIXTURE
+cat > "$REPO_ROOT/scripts/bp-merge.sh" <<'FIXTURE' || exit 1
+set -euo pipefail
+FIXTURE
 
 sig_has() { case "$1" in *"$2"*) return 0 ;; *) return 1 ;; esac; }
 
@@ -1359,42 +1381,53 @@ sig_row "89b .githubfoo/ is NOT .github/ (the dot is escaped)" 0 "NOT APPLICABLE
 drive_sig "scripts/bp-merge.sh" "$(sig_check 10 completed success)"
 sig_row "90 a touching PR with a SUCCESS verdict passes" 0 "concluded success"
 
-# 91. RED — and it NAMES THE FILE AND THE LINE. The path fed in is not a
-# literal: it is read from a LIVE scan of this repo, so the row cannot go
-# vacuous the day that site is repaired, and it cannot pass on a refusal that
-# merely says "the ratchet broke".
-# The candidate list is read into an ARRAY, never `grep -rl … | head`: this
-# harness must not host the defect it tests, and a truncating reader here would
-# be flagged by the very scanner it drives. Each candidate is confirmed with a
-# SINGLE-FILE scan (0.1s) rather than a whole-tree one (36.9s measured).
-_sitepath=""; _sitefile=""
-# A TEMP FILE, not `< <(…)`: process substitution is a bashism, and under `sh`
-# the redirect is a parse error that leaves the loop comparing NOTHING — the
-# vacuous green scripts/.posix-vacuous-green-census exists to refuse. (It
-# refused this very line on head 07bcc0eae, which is the census doing its job.)
-_cands=()
-grep -rlE '\|[[:space:]]*head[[:space:]]' "$ROOT/scripts" > "$SIG_TMP/cands.txt" 2>/dev/null || true
-while IFS= read -r _c; do [ -n "$_c" ] && _cands+=("$_c"); done < "$SIG_TMP/cands.txt"
-for _c in "${_cands[@]}"; do
-  _o="$(bash "$ROOT/scripts/pipefail-sigpipe-scan.sh" --min-confidence high "$_c" 2>/dev/null || true)"
-  _sitepath="$(grep -m1 -oE "^$ROOT/[^:]+:[0-9]+:" <<<"$_o" || true)"
-  [ -n "$_sitepath" ] && break
-done
-_sitefile="${_sitepath#$ROOT/}"; _sitefile="${_sitefile%%:*}"
-if [ -z "$_sitefile" ]; then
-  bad "91 PRECONDITION: a live scan of this repo reported NO high finding, so the naming arm would measure nothing"
+# 91. RED — and it NAMES THE FILE AND THE LINE, and only the files of this PR.
+_red="$(sig_check 10 completed failure https://example/run/red)"
+drive_sig "scripts/own.sh" "$_red"
+sig_row "91 a RED verdict refuses and names the site in this PR's own files" 9 \
+  "SIGPIPE SCAN RED" "HIGH-confidence site(s)" "$REPO_ROOT/scripts/own.sh:2:" "https://example/run/red" "grep -m1"
+if sig_has "$SIG_OUT" "module.sh"; then
+  bad "91a the refusal names a site in a file this PR did not touch"
 else
-  drive_sig "$_sitefile" "$(sig_check 10 completed failure https://example/run/red)"
-  sig_row "91 a RED verdict refuses and names the site in this PR's own files" 9 \
-    "SIGPIPE SCAN RED" "HIGH-confidence site(s)" "${_sitepath%:}" "https://example/run/red" "grep -m1"
+  ok "91a a site in a file this PR did not touch is left out"
 fi
+
+# 91b. A MODULE THAT INHERITS PIPEFAIL. Scanned alone it has no finding, and the
+# refusal used to say "no site, may be INHERITED, record the override" to the
+# author of that very line.
+drive_sig "scripts/lib/module.sh" "$_red"
+sig_row "91b a changed module is named when only its caller sets pipefail" 9 \
+  "HIGH-confidence site(s)" "$REPO_ROOT/scripts/lib/module.sh:2:"
+
+# 91c. THE OTHER WAY ROUND: the PR changes the caller, and the site is in the
+# module it sources.
+drive_sig "scripts/caller.sh" "$_red"
+sig_row "91c a changed caller names the site it arms in its module" 9 \
+  "HIGH-confidence site(s)" "$REPO_ROOT/scripts/lib/module.sh:2:"
+
+# 91d-h. A SCAN THAT BROKE IS NOT A CLEAN ONE. Five ways to break, each on the
+# same changed file, and none may send the author to the override.
+for _how in 'd|echo "no memory" >&2; exit 2' 'e|echo "no memory" >&2; echo "pipefail-sigpipe-scan: 0 finding(s) — high 0"' 'f|exit 0' \
+  'g|echo "x: pipefail-sigpipe-scan: 0 finding(s) — high 0"' 'h|echo "/x/scan.sh: line 9: out of memory"; exit 2'; do
+  printf '%s\n' 'targets=("$ROOT/scripts")' "${_how#*|}" > "$SIG_TMP/broken-scan.sh"
+  SIGPIPE_SCRIPT="$SIG_TMP/broken-scan.sh"
+  drive_sig "scripts/own.sh" "$_red"
+  sig_row "91${_how%%|*} a broken scan (${_how#*|}) says UNKNOWN" 9 "SIGPIPE SCAN RED" "DID NOT FINISH" "UNKNOWN"
+  if sig_has "$SIG_OUT" "NO high-confidence site" || sig_has "$SIG_OUT" "record the override"; then
+    bad "91${_how%%|*} a broken scan was still read as a clean one"
+  elif sig_has "$SIG_OUT" "HIGH-confidence site(s)"; then
+    bad "91${_how%%|*} an error line was shown as a site"
+  fi
+done
+SIGPIPE_SCRIPT="$ROOT/scripts/pipefail-sigpipe-scan.sh"
 
 # 92. RED with NO site in this PR's own files — the honest wording. The ratchet
 # is a whole-tree count, so this red may be inherited; the refusal must say so
 # rather than accuse the author of a line they did not write.
-drive_sig ".github/workflows/nonexistent-for-this-test.yml" "$(sig_check 10 completed failure)"
+drive_sig "scripts/bp-merge.sh" "$_red"
 sig_row "92 a RED with no site in the PR's own files says it may be INHERITED" 9 \
-  "SIGPIPE SCAN RED" "may be INHERITED from main" "--verify-against-origin-main"
+  "SIGPIPE SCAN RED" "may be INHERITED from main" "--verify-against-origin-main" \
+  "tier medium" "--only-shape variable-producer"
 
 # 93. THE DOOR OPENS ONLY WITH BOTH HALVES, and it prints them.
 SIG_FILES="scripts/bp-merge.sh"; SIG_CHECKS="$(sig_check 10 completed failure)"
