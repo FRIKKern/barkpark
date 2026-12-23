@@ -23,6 +23,9 @@ on:
   # anchor may already cover the missing paths, so `auto` would resolve to
   # "nothing changed" on a box that is genuinely stale. `both` overrides it.
   #
+  # IT OBEYS THE CONTENT SERVER'S PAUSE like a push does (`instance-pause`), and
+  # there is no input that overrides it.
+  #
   # It is AUTHENTICATED by construction: workflow_dispatch requires write access
   # on the repository and the two deploy jobs keep `environment: production`, so
   # this adds a trigger, never a permission.
@@ -206,9 +209,8 @@ jobs:
           # green because nothing here adds a bare `cancel-in-progress: true`.
           #
           # PUSH ONLY, same reason as the already-covered exit: a
-          # workflow_dispatch is the DELIBERATE repair named in
-          # report-convergence-failure's issue body, and must never talk itself
-          # out of deploying.
+          # workflow_dispatch is a person asking for this deploy, and must never
+          # talk itself out of it. (The content server's pause still stops it.)
           #
           # FAIL-OPEN. Only exit code 3 (a clean, ancestry-proven "a newer run
           # is in flight") skips. rc 0 (we are newest) and rc 2 (could not look)
@@ -380,8 +382,8 @@ jobs:
           # needs.instance.result == 'success'` — a skipped leg is neither — so
           # they stay skipped rather than reporting a delivery nobody made.
           #
-          # PUSH ONLY. A workflow_dispatch is the DELIBERATE repair named in
-          # report-convergence-failure's issue body; talking it out of deploying
+          # PUSH ONLY. A workflow_dispatch is a person asking for this deploy;
+          # talking it out of deploying
           # with the very anchor it was invoked to bypass would remove the only
           # no-wait repair this workflow has. It also must not skip the dispatch
           # override block below, which is what makes `targets: both` mean both.
@@ -696,157 +698,119 @@ jobs:
           done
 
   instance-pause:
-    # ── IS GUERRILLA'S AUTOUPDATE PAUSED IN CLOUD? ───────────────────────────
+    # ── IS THE CONTENT SERVER'S AUTOUPDATE PAUSED IN CLOUD? ──────────────────
     #
-    # `bp cloud autoupdate pause guerrilla` stops Cloud's rollout from updating
-    # the box. Before this job the push deploy below ignored that flag and
-    # deployed guerrilla over SSH on every relevant merge. This job reads the
-    # flag first, and the `instance` job runs only when it reads false.
+    # `bp cloud autoupdate pause guerrilla` stops updates of the content server,
+    # those from here too. scripts/read-instance-pause.sh reads the flag and says
+    # how. It is read three times. This job reads it first, so that a paused server
+    # gets no deploy job at all. `instance` reads it again before anything reaches
+    # the server, and last when it has the server's lock: by then this answer can be
+    # an hour old, and "Re-run failed jobs" uses it again for 30 days.
     #
-    # THE READ uses the seam record-delivery already uses: SSH to the control
-    # plane with DEPLOY_SSH_KEY, take WORKER_TOKEN from the running container,
-    # and call Cloud's own API, `GET /v1/internal/barkparks`, from that host.
-    # No new secret. The token never leaves the control plane and is never
-    # printed. The row is the one whose `host` equals GUERRILLA_HOST.
+    # ON EVERY EVENT. A workflow_dispatch obeys the pause like a push does, and no
+    # input overrides it.
     #
-    # PUSH ONLY. A workflow_dispatch is a person asking for this deploy by
-    # name, so it deploys whatever the flag says.
+    # FOR THE CONTROL PLANE ALONE TOO. `convergence` looks at both servers in every
+    # run, and a paused server is not owed anything.
     #
-    # FAILS CLOSED. `paused` is `true` or `false` only after a clear read. A
-    # missing secret, SSH, the container, the token, the HTTP answer, a body that
-    # does not parse, no matching row, or a field that is absent or not a boolean
-    # all give `unknown`, and a job that fails, times out or never runs gives
-    # nothing. In each of those the push does not deploy the box, and
-    # `instance-not-deployed` below says so and how to deploy by hand.
+    # FAILS CLOSED. Only a clear `false` lets `instance` run. Without a clear
+    # answer this job fails, so the run is red by itself, and
+    # `instance-not-deployed` files an issue.
     needs: changes
-    if: needs.changes.outputs.instance == 'true' && github.event_name == 'push'
+    if: needs.changes.outputs.cp == 'true' || needs.changes.outputs.instance == 'true'
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 3
+    timeout-minutes: 6 # the script tries again for two minutes, `timeout` ends it after four
     outputs:
       paused: ${{ steps.read.outputs.paused }} # true, false or unknown
       reason: ${{ steps.read.outputs.reason }} # why it is unknown
     steps:
-      # Only for deploy/known_hosts: the SSH below pins the control plane's host
-      # key (#36455).
+      # deploy/known_hosts: the SSH below pins the control plane's host key (#36455).
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: deploy/known_hosts
+          sparse-checkout: |
+            deploy/known_hosts
+            scripts/read-instance-pause.sh
           sparse-checkout-cone-mode: false
       - id: read
-        name: Read guerrilla's autoupdate pause state from Cloud
+        name: Read the content server's autoupdate pause state from Cloud
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           CP_HOST: ${{ secrets.CP_HOST }}
           GUERRILLA_HOST: ${{ secrets.GUERRILLA_HOST }}
+          WANTED: ${{ needs.changes.outputs.instance }}
         run: |
-          set +e
-          paused=unknown
-          reason=""
-          install -m 600 /dev/null /tmp/deploy_key
-          printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
-          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
-          # Runs on the control plane. It prints KEY=value lines and always
-          # exits 0, so this step branches on what it says, not on its rc.
-          REMOTE='set -u
-          CID="$(docker ps -q --filter ancestor=cloud-control_plane:latest | head -1)"
-          if [ -z "$CID" ]; then echo "PAUSE_ERROR=no_control_plane_container"; exit 0; fi
-          WT="$(docker exec "$CID" printenv WORKER_TOKEN)"
-          if [ -z "$WT" ]; then echo "PAUSE_ERROR=empty_worker_token"; exit 0; fi
-          F="$(mktemp)"
-          CODE="$(curl -s -o "$F" -w "%{http_code}" --max-time 30 -H "authorization: Bearer $WT" https://barkpark.cloud/v1/internal/barkparks)"
-          echo "PAUSE_CURL_RC=$?"
-          echo "PAUSE_HTTP=$CODE"
-          echo "PAUSE_BODY=$(tr -d "\n" < "$F")"
-          rm -f "$F"
-          exit 0'
-          if [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$CP_HOST" ] || [ -z "$GUERRILLA_HOST" ]; then
-            reason="DEPLOY_SSH_KEY, CP_HOST or GUERRILLA_HOST is not set"
-          elif ! out="$($SSH "root@${CP_HOST}" "$REMOTE")"; then
-            reason="the control plane could not be reached over SSH"
-          else
-            err="$(printf '%s\n' "$out" | sed -n 's/^PAUSE_ERROR=//p')"
-            http="$(printf '%s\n' "$out" | sed -n 's/^PAUSE_HTTP=//p')"
-            curl_rc="$(printf '%s\n' "$out" | sed -n 's/^PAUSE_CURL_RC=//p')"
-            body="$(printf '%s\n' "$out" | sed -n 's/^PAUSE_BODY=//p')"
-            if [ -n "$err" ]; then
-              reason="$err"
-            elif [ "$curl_rc" != "0" ] || [ "$http" != "200" ]; then
-              reason="GET /v1/internal/barkparks answered http=${http:-none} curl_rc=${curl_rc:-none}"
-            else
-              # true / false for the matching row, "absent" when the row has no
-              # such key (a control plane older than the field), "none" when no
-              # row has this host, "unclear" when the value is not a boolean.
-              # jq prints an answer for a good document and then fails on what
-              # follows it, so its exit code counts too.
-              if ! state="$(printf '%s' "$body" | jq -r --arg h "$GUERRILLA_HOST" '
-                [.barkparks[]? | select(.host == $h)] as $rows
-                | if ($rows | length) == 0 then "none"
-                  elif any($rows[]; .autoupdate_paused == true) then "true"
-                  elif all($rows[]; .autoupdate_paused == false) then "false"
-                  elif all($rows[]; has("autoupdate_paused")) then "unclear"
-                  else "absent" end' 2>/dev/null)"; then state=""; fi
-              case "$state" in
-                true) paused=true ;;
-                false) paused=false ;;
-                none) reason="no Cloud row has guerrilla's host" ;;
-                absent) reason="Cloud does not serve autoupdate_paused" ;;
-                unclear) reason="autoupdate_paused is neither true nor false" ;;
-                *) reason="the fleet list did not parse" ;;
-              esac
-            fi
-          fi
-          rm -f /tmp/deploy_key
-          if [ "$paused" = "true" ]; then
-            echo "::notice title=guerrilla deploy skipped::guerrilla's autoupdate is paused in Cloud, so this push does not deploy it. Run 'bp cloud autoupdate resume guerrilla' to deploy again."
-            echo "guerrilla autoupdate: PAUSED in Cloud. The instance deploy is skipped." >> "$GITHUB_STEP_SUMMARY"
-          elif [ "$paused" = "false" ]; then
-            echo "guerrilla autoupdate is not paused in Cloud. Deploying."
-          else
-            # One line: a line break here would start a new output.
-            reason="$(printf '%s' "${reason:-no answer}" | tr -s '[:space:]' ' ' | cut -c1-200)"
-            echo "could not read guerrilla's autoupdate pause state from Cloud (${reason}). Not deploying."
-            echo "reason=$reason" >> "$GITHUB_OUTPUT"
-          fi
+          answer="$(timeout 240 bash scripts/read-instance-pause.sh)" || true
+          paused="$(sed -n 's/^paused=//p' <<<"$answer")"
+          reason="$(sed -n 's/^reason=//p' <<<"$answer")"
+          case "$paused" in true|false) ;; *) paused=unknown; reason="${reason:-the reading gave no answer}" ;; esac
           echo "paused=$paused" >> "$GITHUB_OUTPUT"
-          exit 0
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          echo "content server autoupdate paused in Cloud: $paused $reason"
+          if [ "$paused" = unknown ]; then
+            echo "::error title=pause state not read::The content server's autoupdate pause state could not be read from Cloud (${reason}). This run puts nothing on the content server."
+            exit 1
+          fi
+          if [ "$paused" = true ] && [ "$WANTED" = true ]; then
+            msg="The content server's autoupdate is paused in Cloud, so this run does not deploy it. The first merge that touches it after the pause has ended does."
+            echo "::notice title=content server not deployed::${msg}"
+            echo "${msg}" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   instance-not-deployed:
-    # Says that a push which changes the content server did not reach it because
-    # its pause state is unknown. A job of its own, so it also speaks when
-    # instance-pause failed, timed out or never ran.
-    name: Say that the content server was not deployed
-    needs: [changes, instance-pause]
+    # Tells a person that the pause state could not be read, by the first reading
+    # or by the one in `instance`. A job of its own, so it also speaks when
+    # instance-pause timed out or never ran. The run is already red. Its issue key
+    # is its own: an issue that is open for another reason must not swallow this.
+    # Not when a person cancelled the run: then the reading did not fail.
+    name: Report that the content server's pause state could not be read
+    needs: [changes, instance-pause, instance]
     if: >-
-      always() && github.event_name == 'push' && needs.changes.outputs.instance == 'true' &&
+      !cancelled() && github.ref == 'refs/heads/main' && needs.changes.result == 'success' &&
+      (needs.changes.outputs.cp == 'true' || needs.changes.outputs.instance == 'true') &&
+      (needs.instance.outputs.withheld == 'unknown' ||
       !(needs.instance-pause.result == 'success' &&
-      (needs.instance-pause.outputs.paused == 'true' || needs.instance-pause.outputs.paused == 'false'))
+      (needs.instance-pause.outputs.paused == 'true' || needs.instance-pause.outputs.paused == 'false')))
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # the ONLY reason this job carries a permissions block
     steps:
-      - name: Warn, and say how to deploy by hand
+      - uses: actions/checkout@v7
+      - name: File (or update) the CI failure issue
         env:
-          PAUSE_RESULT: ${{ needs.instance-pause.result }}
-          PAUSE_REASON: ${{ needs.instance-pause.outputs.reason }}
-        run: |
-          why="${PAUSE_REASON:-the instance-pause job ended as ${PAUSE_RESULT:-unknown}}"
-          msg="This push was NOT deployed to the content server: its autoupdate pause state could not be read from Cloud (${why}). To deploy by hand: Actions -> Deploy (production) -> Run workflow on main, with targets: instance. A manual run deploys whatever the pause state is."
-          echo "::warning title=content server not deployed::${msg}"
-          echo "${msg}" >> "$GITHUB_STEP_SUMMARY"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_FAILURE_KEY: deploy-pause-unreadable
+          CI_FAILURE_DETAIL: |
+            **The content server's autoupdate pause state could not be read from
+            Cloud, so this run put nothing on the content server.**
+
+            - `instance-pause` (the first reading): ${{ needs.instance-pause.result }} ${{ needs.instance-pause.outputs.reason }}
+            - `instance` (the reading right before the deploy): ${{ needs.instance.result }} ${{ needs.instance.outputs.withheld_reason }}
+
+            Do not start a deploy to clear this. Find out why Cloud does not
+            answer: `scripts/read-instance-pause.sh` says what is read and how.
+            The first merge that touches the content server after Cloud answers
+            again deploys it, unless it is paused.
+
+            CLOSE THIS ISSUE once the state can be read again: the next failure
+            then opens a fresh one.
+        run: bash scripts/file-ci-failure-issue.sh
 
   instance:
     needs: [changes, instance-pause]
-    # A push deploys only after instance-pause has read "not paused". Everything
-    # else skips this job: paused, unknown, and an instance-pause that failed,
-    # timed out or did not run. `!cancelled()` is for a dispatch: instance-pause
-    # is skipped there, and a skipped need would otherwise skip this job too.
-    if: >-
-      !cancelled() && needs.changes.outputs.instance == 'true' &&
-      (github.event_name == 'workflow_dispatch' ||
-      (needs.instance-pause.result == 'success' && needs.instance-pause.outputs.paused == 'false'))
+    # Runs only after instance-pause has read "not paused", whatever started the
+    # run. No status function here, so GitHub also skips it when `changes` or
+    # instance-pause failed, timed out or did not run.
+    if: needs.changes.outputs.instance == 'true' && needs.instance-pause.outputs.paused == 'false'
     runs-on: ubuntu-latest
     environment: production
     outputs:
+      # Set when the reading right before the deploy did not say "not paused":
+      # `paused` or `unknown`. Nothing was put on the server then.
+      withheld: ${{ steps.deploy.outputs.withheld }}
+      withheld_reason: ${{ steps.deploy.outputs.withheld_reason }}
       # Same reason as the control plane's: readable only before the swap.
       # `/opt/barkpark/.instance-deploy-last` is instance-deploy.sh's own record
       # of the last HEALTHY deploy, so it is the box's truth rather than CI's.
@@ -884,7 +848,8 @@ jobs:
           fi
           echo "content instance was serving: ${sha:-<unknown>}"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - name: Deploy content instance over SSH
+      - id: deploy
+        name: Deploy content instance over SSH
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           GUERRILLA_HOST: ${{ secrets.GUERRILLA_HOST }}
@@ -902,6 +867,34 @@ jobs:
           # a push event, which the normalisation below reads as off.
           DISPATCH_BREAK_LOCK: ${{ inputs.break_deploy_lock }}
         run: |
+          # THE PAUSE IS READ AGAIN HERE, before anything reaches the server, and
+          # once more when this deploy has the server's lock: it may wait 30
+          # minutes for that. instance-pause's answer can be older still (see
+          # there). Only `false` goes on. The step then FAILS rather than ends
+          # well, because `changes` takes a green `instance` as proof that main
+          # reached the server.
+          talk="$(mktemp -d "$RUNNER_TEMP/talk.XXXXXX")"
+          not_paused() { # SECONDS for new tries, SECONDS until it is ended. Says why not in $talk/held.
+            local answer
+            answer="$(PAUSE_READ_FOR="${PAUSE_READ_FOR:-$1}" timeout "$2" bash scripts/read-instance-pause.sh)" || true
+            case "$(sed -n 's/^paused=//p' <<<"$answer")" in
+              false) return 0 ;;
+              true) printf '%s\n' paused "its autoupdate has been paused in Cloud since this run began" > "$talk/held" ;;
+              *) printf '%s\n' unknown "its autoupdate pause state could not be read from Cloud: $(sed -n 's/^reason=//p' <<<"$answer")" > "$talk/held" ;;
+            esac
+            return 1
+          }
+          held_back() {
+            local withheld why msg
+            { read -r withheld; read -r why; } < "$talk/held"
+            echo "withheld=$withheld" >> "$GITHUB_OUTPUT"
+            echo "withheld_reason=$why" >> "$GITHUB_OUTPUT"
+            msg="Nothing was put on the content server: ${why}. The first merge that touches it once it may be updated again deploys it. Do not start a deploy to clear this run."
+            echo "::error title=content server not deployed::${msg}"
+            echo "${msg}" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          not_paused 120 240 || held_back
           install -m 600 /dev/null /tmp/deploy_key
           printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
           SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ServerAliveInterval=30 -o ServerAliveCountMax=90"
@@ -920,10 +913,29 @@ jobs:
             echo "::warning::break_deploy_lock=true — if the content instance's deploy lock is held, this run will END its holder. This is the MANUAL path; it does not consult the stale-holder age or liveness tests."
           fi
           $SCP deploy/instance-deploy.sh "root@${GUERRILLA_HOST}:/tmp/instance-deploy.$R.sh"
+          $SCP scripts/ask-before-deploy.sh "root@${GUERRILLA_HOST}:/tmp/ask-before-deploy.$R.sh"
           # The remote env assignment is quoted on the REMOTE side too, so a
           # malformed secret can only ever land in the script's validated variable
           # — never split into extra words of the remote command line.
-          $SSH "root@${GUERRILLA_HOST}" "BARKPARK_CLOUD_EGRESS_IPS='${CP_HOST}' BARKPARK_DEPLOY_LOCK_BREAK='${BREAK_LOCK}' bash /tmp/instance-deploy.$R.sh; rc=\$?; rm -f /tmp/instance-deploy.$R.sh; exit \$rc"
+          #
+          # scripts/ask-before-deploy.sh, read through BASH_ENV, asks from there
+          # once the lock is taken. The answer goes back on the ssh session's
+          # stdin. That reading is short: the lock is held meanwhile.
+          mkfifo "$talk/answer"
+          $SSH "root@${GUERRILLA_HOST}" "test -s /tmp/ask-before-deploy.$R.sh && BASH_ENV=/tmp/ask-before-deploy.$R.sh BARKPARK_CLOUD_EGRESS_IPS='${CP_HOST}' BARKPARK_DEPLOY_LOCK_BREAK='${BREAK_LOCK}' bash /tmp/instance-deploy.$R.sh; rc=\$?; rm -f /tmp/instance-deploy.$R.sh /tmp/ask-before-deploy.$R.sh; exit \$rc" < "$talk/answer" | {
+            exec 3> "$talk/answer"
+            while IFS= read -r line; do
+              printf '%s\n' "$line"
+              case "$line" in
+                "ask-before-deploy: the lock is taken"*)
+                  if not_paused 30 90; then echo go >&3; else echo stop >&3; fi
+                  exec 3>&- ;;
+              esac
+            done
+          }
+          rc="${PIPESTATUS[0]}"
+          [ ! -s "$talk/held" ] || held_back
+          exit "$rc"
       - name: Smoke test
         # THREE assertions, because the single `test "$code" = "200"` this step
         # used to be covers the dead-pool class and NOTHING else (charter D369,
@@ -1195,7 +1207,14 @@ jobs:
     # A cancelled run that DID lose a delivery is caught on its own key by
     # report-recorder-failure below, which names `needs.record-delivery.result ==
     # 'cancelled'` explicitly.
-    if: failure() && github.ref == 'refs/heads/main'
+    #
+    # A pause is no failed deploy. A pause state that could not be read has its
+    # own alarm (`instance-not-deployed`), and one that was set while the run was
+    # going has its own error in `instance`, so neither files here.
+    if: >-
+      failure() && github.ref == 'refs/heads/main' &&
+      (needs.changes.result == 'failure' || needs.control-plane.result == 'failure' ||
+      (needs.instance.result == 'failure' && needs.instance.outputs.withheld == ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1223,8 +1242,8 @@ jobs:
             - `instance` (guerrilla, instance-deploy.sh): ${{ needs.instance.result }}
 
             A `skipped` target did not get this change from this run: the diff
-            does not touch it, or, for `instance` on a push, its autoupdate is
-            paused in Cloud or the pause state could not be read. `failure` is
+            does not touch it, or, for `instance`, its autoupdate is paused in
+            Cloud or the pause state could not be read. `failure` is
             the one to open. The deploy scripts are
             build-before-swap with a health check and auto-rollback, so a failed
             deploy means prod is STALE, not broken — but the exit code is what
@@ -2113,9 +2132,9 @@ jobs:
             last-successful-run diff anchor — the next merge will union a wider
             path set and redeploy more than it needed to.
 
-            The write is idempotent on (sha, delivering_run_id, target), so a
-            re-run of the deploy workflow for the same commit is safe and is the
-            normal repair. This issue is idempotent per key (`deploy-recorder`):
+            Do not start a deploy to clear this: the server has the change, and
+            only the record is missing. Tell the person who runs the servers.
+            This issue is idempotent per key (`deploy-recorder`):
             a continuing outage appends a comment rather than opening a new
             issue. CLOSE IT once a delivery records again.
         run: bash scripts/file-ci-failure-issue.sh
@@ -2242,15 +2261,15 @@ jobs:
     # at all, so there is no attempt whose outcome could be concealed — which is
     # what separates it from a leg that ran and failed.
     #
-    # ONE EXCEPTION: a push that touches the content server and could not read its
+    # ONE EXCEPTION: a run that wants the content server and could not read its
     # pause state. It skips `instance` too, and when it touches nothing of the
     # control plane, both legs. That is no decision to leave the box alone, so the
-    # box is checked. The condition is that of `instance-not-deployed`. A paused
-    # box, and a superseded run (its `changes` says instance=false), stay out.
+    # box is checked. A paused box, and a superseded run (its `changes` says
+    # instance=false), stay out.
     if: >-
       always() && github.ref == 'refs/heads/main' &&
       (!(needs.control-plane.result == 'skipped' && needs.instance.result == 'skipped') ||
-      (github.event_name == 'push' && needs.changes.outputs.instance == 'true' &&
+      (needs.changes.outputs.instance == 'true' &&
       !(needs.instance-pause.result == 'success' &&
       (needs.instance-pause.outputs.paused == 'true' || needs.instance-pause.outputs.paused == 'false'))))
     runs-on: ubuntu-latest
@@ -2272,17 +2291,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CP_RESULT: ${{ needs.control-plane.result }}
           INSTANCE_RESULT: ${{ needs.instance.result }}
-          # "true" only when instance-pause read guerrilla's autoupdate as
-          # paused in Cloud. A paused box is not owed this run's commits.
-          INSTANCE_PAUSED: ${{ needs.instance-pause.result == 'success' && needs.instance-pause.outputs.paused == 'true' }}
-          # "true" when this push wanted the box and the pause state is unknown.
-          INSTANCE_UNREAD: ${{ github.event_name == 'push' && needs.changes.outputs.instance == 'true' && needs.instance.result == 'skipped' && !(needs.instance-pause.result == 'success' && needs.instance-pause.outputs.paused == 'true') }}
+          # `paused` or `unknown` when `instance` held its deploy back. It is then
+          # no failed attempt: it never touched the box.
+          INSTANCE_WITHHELD: ${{ needs.instance.outputs.withheld }}
+          # "true" only when the content server's autoupdate read as paused in
+          # Cloud. A paused box is not owed this run's commits.
+          INSTANCE_PAUSED: ${{ needs.instance.outputs.withheld == 'paused' || (needs.instance-pause.result == 'success' && needs.instance-pause.outputs.paused == 'true') }}
+          # "true" when the pause state could not be read.
+          INSTANCE_UNREAD: ${{ needs.instance.outputs.withheld == 'unknown' || !(needs.instance-pause.result == 'success' && (needs.instance-pause.outputs.paused == 'true' || needs.instance-pause.outputs.paused == 'false')) }}
         run: |
           # shellcheck disable=SC1091
           . scripts/lib/bp-curl.sh   # 429 backoff, shared (task-c2f96f8121c64601)
           set +e
           converged=true
           detail=""
+          if [ -n "${INSTANCE_WITHHELD:-}" ]; then INSTANCE_RESULT=skipped; fi
 
           # ── ONE SNAPSHOT OF MAIN ─────────────────────────────────────────
           git fetch --no-tags --quiet origin main
@@ -2376,7 +2399,7 @@ jobs:
             inst_sha="$(printf '%s' "$body" | jq -er '.commit // empty' 2>/dev/null)" || inst_sha=""
           fi
           if [ "${INSTANCE_PAUSED:-}" = "true" ]; then
-            # The push deploy skipped guerrilla on purpose (instance-pause), so
+            # This run left the box alone on purpose (instance-pause), so
             # a commit it lacks is not a strand. Not read, not green: the
             # detail says PAUSED.
             echo "content instance: autoupdate PAUSED in Cloud, so this run did not deploy it and it is not owed this run's commits"
@@ -2537,14 +2560,10 @@ jobs:
             could not be made (an unreadable `/health`, a leg that did not run, a
             shallow clone) and it never counts as converged.
 
-            THE REPAIR, and it needs no unrelated merge to carry it: run
-            **Actions -> Deploy (production) -> Run workflow** against `main`,
-            with `targets: both` and a reason. Dispatch runs against a REF, so it
-            deploys main's tip rather than replaying whichever head won a
-            wall-clock race. `auto` is deliberately NOT enough here: after a
-            strand the last-successful-run anchor may already cover the missing
-            paths, so the path diff can resolve to "nothing changed" on a box
-            that is genuinely stale.
+            WHAT TO DO. Do not start a deploy to clear this. Tell the person who
+            runs the servers, with the verdict above. The next merge that touches
+            the server deploys main's tip and brings the missing commit with it,
+            unless the server's autoupdate is paused in Cloud.
 
             WHY THIS HAPPENS. Deploy order is wall clock, and wall clock is not
             commit ancestry: a run can start later and still carry the older
