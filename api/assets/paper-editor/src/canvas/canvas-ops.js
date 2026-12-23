@@ -215,7 +215,7 @@ function emitProjectedOps() {
   // round-trip kept one top-level node per live node (otherwise nothing is held).
   const aligned = (nextDoc.content || []).length === (stableDoc.content || []).length;
   const opsDoc = held.size && aligned ? { ...stableDoc, content: (stableDoc.content || []).filter((_, i) => !held.has(i)) } : stableDoc;
-  const ops = this._ro(diffBaseline, opsDoc, { preserveNewIds: true, unchangedIds });
+  const ops = this._ro(diffBaseline, this._pendingInput.withWrote(opsDoc), { preserveNewIds: true, unchangedIds });
   // Mid-composition with nothing committed to send: not "nothing to save" (bp-noop would
   // tell the page's exit guard all is saved, with the composing run still unsent).
   if (!ops) return this._pendingInput.fail();
@@ -419,7 +419,7 @@ function localEditsRebaseSafe(serverBlocks) {
     return false;
   }
   const draftBase = inflight ? inflight.afterBlocks : (this._debounceBaselineBlocks || this._pendingInput.baseline);
-  const draft = this._ro(draftBase, this._pendingInput.overlay(normalizeCanvasDoc(this._editor.getJSON(), draftBase)), { preserveNewIds: true }) || [];
+  const draft = this._ro(draftBase, this._pendingInput.withWrote(this._pendingInput.overlay(normalizeCanvasDoc(this._editor.getJSON(), draftBase))), { preserveNewIds: true }) || [];
   if (!draft.length) return true;
   // Behind an in-flight batch the run's shape was already checked above; the
   // draft only must not touch what the other writer changed.

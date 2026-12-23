@@ -75,13 +75,23 @@ export function codeBody(attrs) {
   return body;
 }
 
-// What the author did to the code between two nodes: { key: form }. They write in the code that is shown, and come to
-// the next one only by emptying it, so what stands behind the shown one is not theirs. An older copy of the block, back
-// by undo, may lack a key or hold an old one there: nobody here did that.
+// What the author did to the code between two nodes: { key: form }. `next.bpCodeWrote` names the forms their own steps
+// touched, undo included (pending-input.js): those are theirs. For the rest, they write in the code that is shown, and
+// come to the next one only by emptying it, so what stands behind the shown one is not theirs. An older copy of the
+// block, back by undo, may lack a key or hold an old one there: nobody here did that.
 export function writtenForms(prev, next) {
   const shown = CODE_FORMS.findIndex((key) => !blank(textOf(next?.[key])));
-  return Object.fromEntries(CODE_FORMS.filter((key, at) => next?.[key] != null && !same(prev?.[key], next[key])
-    && (shown < 0 || at <= shown)).map((key) => [key, next[key]]));
+  const wrote = (key) => next?.bpCodeWrote?.includes(key) ?? false;
+  return Object.fromEntries(CODE_FORMS.filter((key, at) => !same(prev?.[key], next?.[key])
+    // A key can not be taken away again. The first code in a block, undone, is sent as emptied.
+    && (wrote(key) || (next?.[key] != null && (shown < 0 || at <= shown)))).map((key) => [key, next[key] ?? inShape(prev[key], "")]));
+}
+
+// Two people have written in one block, and the other's code would stand where the author's was shown.
+export function codesClash(base, mine, theirs) {
+  const changed = (block) => CODE_FORMS.some((key) => !same(base[key], block[key]));
+  const [was, my, their] = [base, mine, theirs].map(shownCode);
+  return changed(mine) && changed(theirs) && their !== was && their !== my;
 }
 
 // Two nodes that hold the same, however nothing is written.

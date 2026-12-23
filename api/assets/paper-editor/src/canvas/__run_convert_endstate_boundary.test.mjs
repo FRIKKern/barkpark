@@ -123,7 +123,7 @@ const GROUPS = `
 P	run-project.js	f4001a6c03902709e2a5f577e5e9d89f9b2cbf7f478def1039f479045cd9bc47	8dcb1b7ddedf966f4d71b0b8f4447425006fdba843a9157914e0963bb4a6aae8	660
 N	run-node-core.js	85bac095f762d0fb3ab77c81e01105991cb589d46139dec1241454807d019d64	69b4e687f4be029a7495adc5e688a90b9b3f7040e190df9731e372cdde22e462	430
 C	run-container-codecs.js	18d587e1c72ca8a501582364d0db65c0711c43b15ca3be831174b21043620471	4bfb6dbf73a700bef03a5e6474d1eebc6e4b214737d41b1793274fd356dbca36	660
-D	run-diff-utils.js	c80f81e5ac1a5f1149e2fa8a39e866d88957ecf76e6504d9c8c88a99b70a2bcd	1df7e00fb0e23760978f737997a357f57c8ec653f9bb681a9b2700f8e7e826b4	200
+D	run-diff-utils.js	0c867fe40b02f03bd0eceff4669566a907844953e837b114eb92b5dc06b5ff75	f21d306860125b6e4db1ad4e16f01d39ada776164a61ef18dafeee6d5244c593	200
 R	run-reverse-echo.js	c5ce9d822447542ad99d493889d990c8ba52a5e056d98fec16cca8edff09dfda	2a68dddcd6b6a7101dfc2c90cae291b80cfc2236f86cfe8004e91184b212320b	560
 O	run-ops.js	9551b89b3ea5c629a3a1645a90a5ea58848944523a457940041a99a4d5d33cf7	3b12c732c94430ad76aa4202cccb92d891804968a20e4cf2b2fabdb93be72457	699
 `.trim().split("\n").map((line) => {
@@ -192,11 +192,11 @@ C	run-container-codecs.js	terminalNodeToBlock	22163	22483	22798	be728cb81c13db23
 C	run-container-codecs.js	terminalNodeToPatch	22798	23229	23485	4ec1ece824afb53ec8d2a123e792b234c57c06046ec23f09c1d6d4e690f7265f	9dc0dc47b21cfd00f2a5cfe886d02c170514b0ad38f86942b30d9dee14e92146
 C	run-container-codecs.js	stableTerminalKey	23485	23692	23946	e9e31759e3c1d18772a4884d6453dcd1c644162ed2e042c6fa1272493e21b561	19abe5c764ee4189e8d9b1b480df715dc9a7ba084c218482c3a570ef3728e6a5
 C	run-container-codecs.js	terminalNodeChanged	23946	24129	24295	d93bf1b0fb43ed7c0feed93ef32fe3f4b08dd3cb43344e251f5daa77d43eebee	146f0c72b07e9fa40db4738dc63e931b6ec8fb45bbebec06173d386921be22a4
-D	run-diff-utils.js	hasOverlappingOps	96	339	1615	cd3e1561ab1268fbec156e7ae60767c969ff53fe886d264e62ad4afbefe87a85	bcb7614f7d62d3e7d9f3f9826ad8aea48493b7fc80a828bf4f95aff0838967be
-D	run-diff-utils.js	opsRebaseSafe	1615	2170	3116	16cecc4fddad304388eabdbf091968155ef0987148cce4aefae6c876f6f9c015	4af2cf3d94a1407fcf8e8bbb55ab39344bef5f66c3ad33578280b135b344c584
-D	run-diff-utils.js	minimalMoves	3116	3669	5277	01d4d65c0f5109e3edd2690a86c5ba55e3874d39a5e3898815e47f3f3252bccb	25e5763aa591bb3d7b91d848ed57803ecf6c079f96d45a0ea67727dc5f4e0ba7
-D	run-diff-utils.js	withAlignDrop	5277	5811	6225	d884e7979f70bdc72f879ddb98bea83d27d3b7221c6cb5f59cae5ffc80e61417	e1fbd494c3db1adde59fa66b2e79d66dbb2708bd99d156c49b3b91f3b373e0a6
-D	run-diff-utils.js	withListStartDrop	6225	6638	6941	5c078584935df9d288e58b63b6f53760275459bd5ae09574d20f00aab3b75b1e	14c2a00a9bc5facf569dbafb51888f1e18ffbe606bd834d26740105a3c05cf73
+D	run-diff-utils.js	hasOverlappingOps	142	385	1764	55d7cfa4cd57df52ea8fb997281a04dfcab909576785fd33a3393f4ca046a568	0e3f222f1fe5bbfbd25c4275f7a056c9928e67f13ebca2d0d6abf09ff9004072
+D	run-diff-utils.js	opsRebaseSafe	1764	2319	3265	16cecc4fddad304388eabdbf091968155ef0987148cce4aefae6c876f6f9c015	4af2cf3d94a1407fcf8e8bbb55ab39344bef5f66c3ad33578280b135b344c584
+D	run-diff-utils.js	minimalMoves	3265	3818	5426	01d4d65c0f5109e3edd2690a86c5ba55e3874d39a5e3898815e47f3f3252bccb	25e5763aa591bb3d7b91d848ed57803ecf6c079f96d45a0ea67727dc5f4e0ba7
+D	run-diff-utils.js	withAlignDrop	5426	5960	6374	d884e7979f70bdc72f879ddb98bea83d27d3b7221c6cb5f59cae5ffc80e61417	e1fbd494c3db1adde59fa66b2e79d66dbb2708bd99d156c49b3b91f3b373e0a6
+D	run-diff-utils.js	withListStartDrop	6374	6787	7090	5c078584935df9d288e58b63b6f53760275459bd5ae09574d20f00aab3b75b1e	14c2a00a9bc5facf569dbafb51888f1e18ffbe606bd834d26740105a3c05cf73
 R	run-reverse-echo.js	docToBlocks	1812	3288	4172	1d1e28744019daf0a48f77cebe82edec68c6af7cb27fb1730c9458c38c948aa9	27ff141359559795fb79173dc897635ee3ebea2ac12b20ca3b74eea725f2ea58
 R	run-reverse-echo.js	reconcileServerEcho	4172	6523	8155	c30b57100a3f418fa721da335d982800758ce09e5986659d97164f1297da5bd3	4ef74943e2f857d2c53f6ea01f310182ac2d0a2446b06c04e4da697a0d26cd31
 R	run-reverse-echo.js	nodeContentEqual	8155	8519	13618	d5ea72b0b4df5cefb5aa509c86dbc92ccce89ddb7cc72e38c03597517b907bbb	5e2401f7cee98ae46e96693cb802bf12edb2f6d595e5413f6fdfebd1933d6225
@@ -326,6 +326,7 @@ run-container-codecs.js	./run-scalar-codecs.js	technicalNodeChanged	technicalNod
 run-container-codecs.js	./run-scalar-codecs.js	technicalNodeToPatch	technicalNodeToPatch
 run-container-codecs.js	../convert.js	tiptapToBlock	tiptapToBlock
 run-container-codecs.js	./run-diff-utils.js	withAlignDrop	withAlignDrop
+run-diff-utils.js	./code-forms.js	codesClash	codesClash
 run-diff-utils.js	./projection-json.js	canonicalJSON	canonicalJSON
 run-diff-utils.js	../convert.js	listStart	listStart
 run-reverse-echo.js	./code-forms.js	sameCode	sameCode
@@ -491,7 +492,7 @@ rowsNodeToBlock(node, entry.id, taken || new Set());	rowsNodeToBlock(node, entry
 
 assert.equal(GROUPS.length, 6, "all six production leaves are guarded");
 assert.equal(DECLARATIONS.length, 74, "all 74 declarations are guarded");
-assert.equal(IMPORTS.length, 261, "all 261 pre-proved import-owner records are guarded");
+assert.equal(IMPORTS.length, 262, "all 262 pre-proved import-owner records are guarded");
 assert.equal(CALLBACK_EDITS.length, 11, "the callback seam stays limited to 11 edits");
 const sources = Object.fromEntries(GROUPS.map(({ path }) => [path, readFileSync(resolve(here, path), "utf8")]));
 const rootSource = readFileSync(resolve(here, "run-convert.js"), "utf8");
