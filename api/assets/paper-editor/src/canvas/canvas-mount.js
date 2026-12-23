@@ -10,6 +10,7 @@ import { syncBlockHandle } from "./block-handle-switch.js";
 import { LinkPreview } from "./link-preview.js";
 import { setRemoteSelections as rsSet } from "./remote-selections.js";
 import { setWikilinkMissing, wikilinkInfo } from "./wikilink-titles.js";
+import { pasteStatus } from "./paste-says.js";
 
 
 // One-shot, id-guarded self-inject of the standalone stylesheet — IDENTICAL
@@ -127,6 +128,7 @@ function connectedCallback() {
   // mode; every consumer is `if (this._bubble)` guarded.
   if (this._editable) {
     // A host that draws its own toolbar turns the bubble off (format-bubble="off").
+    pasteStatus(this);
     if (this._wantsBubble()) this._bubble = new FormatBubble({ editor: this._editor });
     syncBlockHandle(this);
   }

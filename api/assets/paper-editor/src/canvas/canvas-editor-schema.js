@@ -120,6 +120,7 @@ import { Field } from "./field-node.js";
 import { Figure } from "./figure-node.js";
 import { findReplace } from "./find-replace.js";
 import { shortcutForHost } from "./host-switches.js";
+import { PasteSteps } from "./paste-says.js";
 import { plainHTML } from "./plain-paste.js";
 import { preparePastedHTML } from "./html-table-paste.js";
 
@@ -421,6 +422,7 @@ function createCanvasEditor() {
       commentRanges(this),
       wikilinkTitles(this),
       wikilinkInput(this),
+      PasteSteps,
       // A hydrated run rests on a caret, not on an AllSelection a first keystroke would
       // replace wholesale. See ./resting-selection.js.
       RestingSelection,
