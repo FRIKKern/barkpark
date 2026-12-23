@@ -21,7 +21,8 @@ defmodule Barkpark.ChatHosts.HandedOutStampTest do
   test "a poll stamps every lease it hands out in one UPDATE; a later poll writes nothing" do
     %{host: host, session_id: session_id} = host_session()
     a = leased_turn(host, session_id, "a")
-    b = leased_turn(host, session_id, "b")
+    # In another conversation: two in one are handed out one at a time (`WaitingMessage`).
+    b = leased_turn(host, session!(host), "b")
     assert stamps([a, b]) == [nil, nil]
 
     {first, updates} = count_lease_updates(fn -> ChatHosts.next_commands(host) end)
@@ -86,7 +87,7 @@ defmodule Barkpark.ChatHosts.HandedOutStampTest do
 
   defp leased_turn(host, session_id, tag) do
     command = %Command{
-      operation: :start,
+      operation: :send_turn,
       provider: "claude",
       session_id: session_id,
       idempotency_key: "handed-#{tag}-#{System.unique_integer([:positive])}",
@@ -106,19 +107,23 @@ defmodule Barkpark.ChatHosts.HandedOutStampTest do
 
     {:ok, enrolled} = ChatHosts.enroll(issued.enrollment_token)
     {:ok, host} = ChatHosts.authenticate(enrolled.credential)
+    %{host: host, session_id: session!(host)}
+  end
+
+  defp session!(host) do
     session_id = Ecto.UUID.generate()
 
     {:ok, _} =
       %Session{}
       |> Session.create_changeset(%{
         id: session_id,
-        owner_workspace_id: ws.id,
+        owner_workspace_id: host.workspace_id,
         provider: "claude",
         execution_target: "registered_host",
         execution_host_id: host.id
       })
       |> Repo.insert()
 
-    %{host: host, session_id: session_id}
+    session_id
   end
 end

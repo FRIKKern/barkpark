@@ -36,6 +36,7 @@ defmodule Barkpark.ChatHosts.LeaseChain do
     server:host_queue_unavailable
     server:host_cannot_use_bot_folder
     server:host_cannot_receive_attachments
+    server:host_away
   )
 
   @doc """
@@ -59,6 +60,15 @@ defmodule Barkpark.ChatHosts.LeaseChain do
     from(l in ExecutionLease,
       where: l.command_key == ^key or fragment("left(?, ?) = ?", l.command_key, ^size, ^prefix)
     )
+  end
+
+  @doc "The key of the link after the one leased as `command_key`."
+  @spec next_key(String.t()) :: String.t()
+  def next_key(command_key) do
+    case Regex.run(~r/\A(.+):(\d+)\z/s, command_key) do
+      [_, key, n] -> "#{key}:#{String.to_integer(n) + 1}"
+      nil -> command_key <> ":2"
+    end
   end
 
   defp links(host_id, key),

@@ -713,6 +713,13 @@ defmodule Barkpark.StudioChat.Runtime do
     end
   end
 
+  @doc """
+  A stored turn (`Barkpark.ChatHosts.WaitingMessage`), to be run without the bot's
+  Barkpark tools, as a turn that was given none.
+  """
+  def without_tools(%Command{payload: payload} = turn),
+    do: %{turn | payload: maybe_put_task_env(payload, no_task_hands_env(turn))}
+
   defp no_task_hands_env(ref) do
     %{
       "BARKPARK_API_TOKEN" => @no_task_hands,

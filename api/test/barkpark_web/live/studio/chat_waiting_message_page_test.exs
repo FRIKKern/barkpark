@@ -1,0 +1,245 @@
+defmodule BarkparkWeb.Studio.ChatWaitingMessagePageTest do
+  @moduledoc """
+  What a person sees of a message sent while the bot still answers
+  (`ChatHosts.WaitingMessage`, task-99aabf1cbf8c059d). It is queued until its own
+  turn begins, stands once in the conversation, and nothing goes wrong on the
+  page in between, also when the host was not done with the turn before it.
+  """
+  use BarkparkWeb.ConnCase, async: false
+
+  @moduletag :requires_plugins
+
+  import Ecto.Query
+  import Phoenix.LiveViewTest
+
+  alias Barkpark.{Auth, ChatHosts, Repo, StudioChat, Tenancy}
+  alias Barkpark.ChatHosts.{ExecutionLease, Transport}
+  alias Barkpark.StudioChat.Runtime
+  alias Barkpark.StudioChat.Runtime.Command
+
+  @done %{"kind" => "turn_completed", "terminal_state" => "completed"}
+  @refused %{
+    "kind" => "terminal",
+    "terminal_state" => "error",
+    "error" => %{"message" => ~s(session "x" already has an active turn)}
+  }
+
+  setup %{conn: conn} do
+    Barkpark.ChatSessionResidue.purge!()
+    prev = Application.get_env(:barkpark, :claude_chat)
+    demo = Application.get_env(:barkpark, :public_demo_studio)
+    Application.put_env(:barkpark, :claude_chat, enabled: true, command: {"cat", []})
+    Application.put_env(:barkpark, :public_demo_studio, false)
+
+    on_exit(fn ->
+      if pid = Process.whereis(Barkpark.StudioChat.RuntimeSupervisor) do
+        for {_, child, _, _} <- DynamicSupervisor.which_children(pid),
+            is_pid(child),
+            do: DynamicSupervisor.terminate_child(pid, child)
+      end
+
+      if prev,
+        do: Application.put_env(:barkpark, :claude_chat, prev),
+        else: Application.delete_env(:barkpark, :claude_chat)
+
+      Application.put_env(:barkpark, :public_demo_studio, demo)
+    end)
+
+    n = System.unique_integer([:positive])
+    {:ok, ws} = Tenancy.create_workspace(%{slug: "chat-waits-page-#{n}", name: "Waits #{n}"})
+    {:ok, proj} = Tenancy.create_project(ws, %{slug: "default", name: "P"})
+    raw = "chat-waits-#{n}"
+    {:ok, _} = Auth.create_token(raw, "waits", "production", ~w(read write admin), ws.id)
+    host = host!(ws)
+    sid = Ecto.UUID.generate()
+
+    {:ok, _} =
+      StudioChat.create_session(
+        %{id: sid, mode: "plan", execution_target: "registered_host", execution_host_id: host.id},
+        {:workspace, ws.id}
+      )
+
+    conn = init_test_session(conn, %{"api_token" => raw})
+    {:ok, page, _} = live(conn, "/w/#{ws.slug}/p/#{proj.slug}/studio/chat/#{sid}")
+    beat(host, [])
+    %{host: host, sid: sid, page: page}
+  end
+
+  test "queued until its turn begins, once in the conversation, and no error between", ctx do
+    %{host: host, sid: sid, page: page} = ctx
+    say(page, "The first")
+    [%{lease_id: a}] = ChatHosts.next_commands(host)
+    accept(host, a, 1, %{"kind" => "turn_started"})
+    accept(host, a, 2, %{"kind" => "text_delta", "delta" => "First answer."})
+    say(page, "The second")
+    assert render(page) =~ "⧗ queued"
+
+    # The turn is over, and the host is not: it refuses.
+    accept(host, a, 3, @done)
+    [%{lease_id: b}] = ChatHosts.next_commands(host)
+    accept(host, b, 1, @refused)
+    assert render(page) =~ "⧗ queued"
+    # A message sent while an answer is written stands above it, as in any chat.
+    assert lines(page) == ["The first", "The second", "First answer."]
+
+    again = now_due!(sid)
+    [%{command: %{payload: %{content: "The second"}}}] = ChatHosts.next_commands(host)
+
+    accept(host, again.id, 1, %{"kind" => "turn_started"})
+    refute render(page) =~ "⧗ queued"
+    assert :sys.get_state(page.pid).socket.assigns.status == :thinking
+    accept(host, again.id, 2, %{"kind" => "text_delta", "delta" => "Second answer."})
+    accept(host, again.id, 3, @done)
+
+    said = ["The first", "The second", "First answer.", "Second answer."]
+    assert lines(page) == said
+    assert stored(sid) == said
+  end
+
+  # The bot waits for a person, who writes instead. The turn goes on, so the
+  # message waits; on a host that is handed it at once, the refusal comes while
+  # the card is open. Before, that hid the card and left the conversation dead.
+  @question %{
+    "questions" => [
+      %{"question" => "Which?", "options" => [%{"label" => "Red"}, %{"label" => "Blue"}]}
+    ]
+  }
+  for {card, tool, input, press} <- [
+        {"a question", "AskUserQuestion", @question, "question-submit"},
+        {"an Allow", "Bash", %{"command" => "ls"}, "approve"}
+      ],
+      refused? <- [false, true] do
+    @card {tool, input, press}
+    @refuses refused?
+    test "#{card} is open and a message is sent, refused #{refused?}: the card stands", ctx do
+      %{host: host, sid: sid, page: page} = ctx
+      {tool, input, press} = @card
+      if @refuses, do: {:ok, _} = ChatHosts.heartbeat(host, %{})
+      say(page, "The first")
+      [%{lease_id: a}] = ChatHosts.next_commands(host)
+      accept(host, a, 1, %{"kind" => "turn_started"})
+      ask = %{"kind" => "approval_requested", "approval_id" => "ask-1", "tool_name" => tool}
+      accept(host, a, 2, Map.put(ask, "input", input))
+
+      say(page, "The second")
+
+      if @refuses do
+        [b] = given(host) -- [a]
+        accept(host, b, 1, @refused)
+      else
+        assert given(host) == [a]
+      end
+
+      assert card(sid) == "pending"
+
+      assert %{status: "working", agent_state: "blocked", pending_approvals: 1} =
+               StudioChat.get_session(sid)
+
+      if tool == "AskUserQuestion",
+        do:
+          render_click(element(page, ~s(button[phx-click=question-toggle][phx-value-label=Red])))
+
+      render_click(element(page, ~s(button[phx-click=#{press}][phx-value-rid=ask-1])))
+      assert card(sid) == "allowed"
+
+      assert [%{lease_id: answer, command: %{payload: %{asked_lease_id: ^a}}}] =
+               for(
+                 %{command: %{operation: :answer_approval}} = c <- ChatHosts.next_commands(host),
+                 do: c
+               )
+
+      accept(host, answer, 1, %{"kind" => "control_completed", "operation" => "answer_approval"})
+      accept(host, a, 3, %{"kind" => "text_delta", "delta" => "First answer."})
+      accept(host, a, 4, @done)
+      now_due!(sid)
+      assert [%{command: %{payload: %{content: "The second"}}}] = ChatHosts.next_commands(host)
+      assert "First answer." in stored(sid)
+      refute Enum.any?(lines(page), &(&1 =~ "error"))
+    end
+  end
+
+  test "after a restart the message is given as it was, without the bot's tools, and the chat says so",
+       %{host: host, sid: sid, page: page} do
+    say(page, "The first")
+    [lease] = Repo.all(where(ExecutionLease, session_id: ^sid))
+    sent = Map.new(Transport.commands(host.id))[lease.id].payload
+    restart!(lease)
+
+    assert [%{command: %{payload: given}}] = ChatHosts.next_commands(host)
+    assert Map.delete(given, :task_env) == Map.delete(sent, :task_env)
+    none = %Command{operation: :send_turn, provider: "claude", session_id: sid}
+    assert given.task_env == Runtime.without_tools(none).payload.task_env
+    refute Map.has_key?(lease.turn_command["payload"], "task_env")
+
+    said = Enum.filter(stored(sid), &(&1 =~ "so it answers without its Barkpark tools."))
+    assert [line] = said
+    assert line in lines(page)
+  end
+
+  defp say(page, words) do
+    render_submit(element(page, "form[phx-submit=send]"), %{"message" => words})
+    render(page)
+  end
+
+  defp given(host), do: host |> ChatHosts.next_commands() |> Enum.map(& &1.lease_id)
+
+  defp card(sid) do
+    Enum.find_value(StudioChat.list_messages(sid, :global), & &1.metadata["approval_status"])
+  end
+
+  # The one message that still waits, with its next try due.
+  defp now_due!(sid) do
+    waiting = where(ExecutionLease, [l], l.session_id == ^sid and l.status == "leased")
+    lease = Repo.one!(where(waiting, [l], not is_nil(l.turn_command)))
+    turn = Map.delete(lease.turn_command, "not_before")
+    lease |> Ecto.Changeset.change(turn_command: turn) |> Repo.update!()
+  end
+
+  defp lines(page) do
+    render(page)
+    for m <- :sys.get_state(page.pid).socket.assigns.messages, do: m.text
+  end
+
+  defp stored(sid), do: for(m <- StudioChat.list_messages(sid, :global), do: m.source_markdown)
+
+  defp restart!(lease) do
+    ago = DateTime.add(DateTime.utc_now(), -60)
+    Repo.update_all(where(ExecutionLease, id: ^lease.id), set: [inserted_at: ago])
+    GenServer.stop(Transport.Server)
+  end
+
+  defp beat(host, leases), do: {:ok, _} = ChatHosts.heartbeat(host, %{held_leases: leases})
+
+  defp accept(host, lease, cursor, event) do
+    assert {:ok, :accepted} =
+             ChatHosts.accept_event(host, %{
+               lease_id: lease,
+               epoch: 1,
+               cursor: cursor,
+               idempotency_key: "#{lease}:1:#{cursor}",
+               event: event
+             })
+  end
+
+  defp host!(ws) do
+    claude = %{
+      "installed" => true,
+      "auth_ready" => true,
+      "operations" => ~w(send_turn steer interrupt answer_approval close),
+      "task_hands" => true
+    }
+
+    caps = %{"protocol_version" => 1, "providers" => %{"claude" => claude}}
+
+    {:ok, issued} =
+      ChatHosts.issue_enrollment(ws.id, %{
+        name: "laptop-#{System.unique_integer([:positive])}",
+        approved_roots: [System.tmp_dir!()],
+        capabilities: caps
+      })
+
+    {:ok, enrolled} = ChatHosts.enroll(issued.enrollment_token, %{capabilities: caps})
+    {:ok, host} = ChatHosts.authenticate(enrolled.credential)
+    host
+  end
+end
