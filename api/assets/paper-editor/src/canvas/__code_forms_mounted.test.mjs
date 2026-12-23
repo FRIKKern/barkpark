@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mount, paragraph, paste, run, select, tick, window } from "./__mounted_canvas.mjs";
-import { reconcileServerEcho, runToOps, runToTiptap } from "./run-convert.js";
+import { hasOverlappingOps, reconcileServerEcho, runToOps, runToTiptap } from "./run-convert.js";
 import { realignAcrossCommits } from "./source-realign.js";
 
 const cases = [];
@@ -341,6 +341,103 @@ test("two of three codes emptied and the third written in before one save: all t
   const { content } = runToTiptap([code({ value: "", code: "", text: "new()" })]);
   assert.deepEqual(runToOps([code({ value: "a()", code: "b()", text: "c()" })], { type: "doc", content }).map(({ patch }) => patch), [{ value: "", code: "", text: "new()" }]);
 });
+test("the first code in a block without any, saved and undone, is emptied where it is stored", async () => {
+  for (const body of [{}, { value: null }, { lang: "js" }, { value: { a: 1 } }]) for (const type of [null, "section", "tabs"]) {
+    const block = code(body);
+    const start = type === "tabs" ? { id: "s-1", type, tabs: [{ id: "t-1", label: "One", blocks: [block] }] } : type ? { id: "s-1", type, title: "S", blocks: [block] } : block;
+    const { canvas, server } = await open([paragraph("p-1", "Top"), start]);
+    write(area(canvas), "token");
+    canvas.applyServerBlocks(server());
+    await tick(20);
+    canvas.undo();
+    assert.equal(area(canvas).value, "");
+    assert.equal(JSON.stringify(server()).includes("token"), false, JSON.stringify(body));
+    await savesOn(canvas, server, "Top");
+    canvas.remove();
+  }
+});
+test("their code in an earlier form while mine is unsaved: the host is told, and mine stays on the page", async () => {
+  for (const mine of [{ code: "A" }, { value: "", code: "A" }, { text: "A" }]) for (const inside of [false, true]) for (const liveRemote of [false, true]) {
+    const page = (body) => [paragraph("p-1", "Top"), inside ? { id: "s-1", type: "section", title: "S", blocks: [code(body)] } : code(body)];
+    const { canvas } = await open(page(mine));
+    canvas.liveRemote = liveRemote;
+    write(area(canvas), "MINE");
+    canvas._editor.view.dom.blur();
+    canvas.applyServerBlocks(page({ ...mine, value: "theirs()" }));
+    await tick(20);
+    assert.equal(area(canvas).value, "MINE");
+    assert.equal(canvas.hasPendingChanges(), true);
+    canvas.remove();
+  }
+  assert.equal(hasOverlappingOps([{ op: "patch-block", id: "k-1", patch: { code: "MINE" } }], [code({ code: "A" })], [code({ code: "A", value: "theirs()" })]), true);
+  assert.equal(hasOverlappingOps([{ op: "patch-block", id: "k-1", patch: { code: "MINE" } }], [code({ code: "A" })], [code({ code: "A", text: "theirs()" })]), false);
+});
+// Whatever the author did last to the code is, at any time, stored, shown as unsaved, or reported to the host. Runs
+// more with SESSIONS=600.
+test("random work by two people: no word of the author's goes missing without being unsaved or reported", async () => {
+  const BODIES = [{ value: "a0" }, { code: "a0" }, { text: "a0", emphasis: [{ from: 1, tone: "fixed" }] }, {}, { value: null }, { value: "", code: "a0" }, { value: "a0", code: "b0" }, { code: "a0", text: "b0" }, { value: "a0", code: "b0", text: "c0" }, { content: [{ type: "text", value: "a0" }], text: "b0" }];
+  const HOLD = [(block) => block, (block) => ({ id: "s-1", type: "section", title: "S", blocks: [block] }), (block) => ({ id: "s-1", type: "expandable", summary: "S", blocks: [block] })];
+  const SESSIONS = Number(process.env.SESSIONS || 40);
+  // 710 went wrong once: a word behind another's, counted as saved.
+  for (const session of [710, ...Array(SESSIONS).keys()]) {
+    let seed = session * 7919;
+    const pick = (list) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return list[Math.floor((seed / 0x7fffffff) * list.length)]; };
+    let page = [paragraph("p-1", "Top"), pick(HOLD)(code(pick(BODIES)))];
+    const canvas = await mount({}, structuredClone(page));
+    canvas.liveRemote = pick([true, false]);
+    canvas.acknowledgedSaves = pick([true, false]);
+    const log = [`live ${canvas.liveRemote}`, JSON.stringify(page[1])];
+    const late = [];
+    let told = false;
+    let round = 0;
+    let last = null; // what the box said after the author's last act, while nobody else has written since
+    canvas.addEventListener("bp-canvas-remote-held", () => { told = true; });
+    canvas.addEventListener("bp-canvas-ops", ({ detail }) => {
+      if (detail.conflictBlocks) told = true;
+      page = saved(page, detail.ops);
+      if (canvas.acknowledgedSaves) late.push(detail.seq);
+    });
+    const answer = () => { while (late.length) canvas.acknowledgeOps(late.shift(), { saved: true }); };
+    const mine = (blocks) => { let found; each(blocks, (block) => { if (block.id === "k-1") found = block; }); return found; };
+    for (let step = 0; step < 14 && !told; step += 1) {
+      const act = pick(["write", "write", "empty", "lang", "beside", "undo", "undo", "redo", "flush", "answer", "echo", "theirs", "theirs", "leave", "enter"]);
+      log.push(act);
+      const before = area(canvas).value;
+      if (act === "write") write(area(canvas), `m${round += 1}`);
+      else if (act === "empty") write(area(canvas), "");
+      else if (act === "lang") write(canvas.querySelector(LANG), pick(["js", ""]));
+      else if (act === "beside") { select(canvas, 1); canvas._editor.commands.insertContent("."); }
+      else if (act === "undo") canvas.undo();
+      else if (act === "redo") canvas.redo();
+      else if (act === "flush") canvas.flushPendingChanges();
+      else if (act === "answer") answer();
+      else if (act === "enter") area(canvas).focus();
+      else if (act === "leave") area(canvas).blur();
+      else {
+        if (act === "theirs") mine(page)[pick(KEYS)] = `t${round += 1}`;
+        answer();
+        canvas.applyServerBlocks(structuredClone(page));
+      }
+      await tick(2);
+      if (["write", "empty"].includes(act) || (["undo", "redo"].includes(act) && area(canvas).value !== before)) last = area(canvas).value;
+      if (act === "theirs") last = null;
+      if (last === null || told || canvas.hasPendingChanges() || canvas._pendingServerBlocks || late.length) continue;
+      // An emptied box: its own form is empty, and the readers go on to the next.
+      if (last.trim() === "" && KEYS.some((key) => mine(page)[key] === "" || mine(page)[key]?.length === 0)) continue;
+      const stands = String(read(mine(page))).trim();
+      // Undone back to words that were there before: others may have changed those, but none of mine may stand.
+      if (act !== "empty" && !/^m\d+$/.test(last) && !/^m\d+$/.test(stands)) continue;
+      assert.equal(stands, last.trim(), `session ${session}: ${log.join(", ")}: nothing unsaved, nothing told, page ${JSON.stringify(mine(live(canvas)))}, stored ${JSON.stringify(mine(page))}`);
+    }
+    if (!told) {
+      area(canvas).blur();
+      canvas._editor.view.dom.blur();
+      for (let i = 0; i < 4; i += 1) { canvas.flushPendingChanges(); answer(); canvas.applyServerBlocks(structuredClone(page)); await tick(2); }
+      if (!told) assert.equal(canvas.hasPendingChanges(), false, `session ${session}: ${log.join(", ")}: the page never gets its work saved`);
+    }
+    canvas.remove();
+  }
+});
 test("both codes emptied before one save are both saved so", async () => {
   const { canvas, server } = await open([paragraph("p-1", "Top"), code({ value: "one()", code: "two()", text: "" })]);
   write(area(canvas), "");
@@ -356,7 +453,8 @@ test("a change the code block leaves out does not keep the page from saving", as
     const { canvas, server } = await open([paragraph("p-1", "Top"), inside ? { id: "s-1", type: "section", title: "S", blocks: [block] } : block]);
     let at = null;
     canvas._editor.state.doc.descendants((node, pos) => { if (node.type.name === "bpCode") at = pos; });
-    canvas._editor.view.dispatch(canvas._editor.state.tr.setNodeAttribute(at, "text", "nobody wrote this"));
+    const { tr } = canvas._editor.state;
+    canvas._editor.view.dispatch(tr.setNodeMarkup(at, undefined, { ...tr.doc.nodeAt(at).attrs, text: "nobody wrote this" }));
     canvas.flushPendingChanges();
     await savesOn(canvas, server, "Top");
     canvas.remove();
@@ -470,6 +568,9 @@ test("only the form that was written in is sent, and one an older copy of the bl
   assert.deepEqual(sent({ value: "a", code: "b" }, { value: "", code: "b" }), [{ value: "" }]);
   assert.deepEqual(sent({ value: "a", code: "b" }, { value: "", code: "" }), [{ value: "", code: "" }]);
   assert.deepEqual(sent({ value: "", code: "b" }, { value: " ", code: "b" }), [{ value: " " }]);
+  const undone = (was, key) => { const doc = nodes({}); doc.content[0].attrs.bpCodeWrote = [key]; return runToOps([code(was)], doc).map(({ patch }) => patch); };
+  assert.deepEqual(undone({ value: "a" }, "value"), [{ value: "" }]);
+  assert.deepEqual(undone({ content: ["a"] }, "content"), [{ content: [] }]);
   assert.deepEqual(sent({ code: "a", lang: "js" }, { code: "b", lang: "js" }), [{ code: "b" }]);
   assert.deepEqual(sent({ code: "a", lang: "js" }, { code: "a" }), [{ lang: "" }]);
   const { content } = nodes({ value: "a", emphasis: [{ from: 1, tone: "fixed" }] });
