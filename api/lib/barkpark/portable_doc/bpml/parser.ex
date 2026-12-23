@@ -906,7 +906,8 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
        |> put_attr("id", attrs)
        |> put_bool_attr("ordered", attrs)
        |> put_int_attr("start", attrs)
-       |> put_bool_attr("task", attrs), cur}
+       |> put_bool_attr("task", attrs)
+       |> ListItems.ticked(), cur}
     end
   end
 

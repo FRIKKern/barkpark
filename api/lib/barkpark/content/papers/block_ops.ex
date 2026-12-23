@@ -4779,7 +4779,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   defp normalize_render_block(%{"type" => "list", "items" => items} = block)
        when is_list(items) do
-    Map.put(block, "items", Enum.map(items, &normalize_wrapped_list_item/1))
+    item = if block["task"] == true, do: &wrapped_words/1, else: &normalize_wrapped_list_item/1
+    Map.put(block, "items", Enum.map(items, item))
   end
 
   defp normalize_render_block(%{"type" => "table", "content" => content} = block)
@@ -4938,8 +4939,15 @@ defmodule Barkpark.Content.Papers.BlockOps do
       block,
       "items",
       Enum.map(items, fn
-        item when is_list(item) -> item |> unwrap_block_wrappers() |> normalize_inline_nodes()
-        item -> item
+        item when is_list(item) ->
+          item |> unwrap_block_wrappers() |> normalize_inline_nodes()
+
+        # A checklist's item that is only words, which stays a map.
+        %{"content" => words} = item when is_list(words) and map_size(item) == 1 ->
+          %{"content" => words |> unwrap_block_wrappers() |> normalize_inline_nodes()}
+
+        item ->
+          item
       end)
     )
   end
@@ -5070,6 +5078,13 @@ defmodule Barkpark.Content.Papers.BlockOps do
        do: [%{"type" => "text", "value" => text}]
 
   defp normalize_wrapped_list_item(item), do: item
+
+  # A checklist item stays a map: Studio's Markdown view reads a bare array in a
+  # checklist as an item whose box it cannot keep, and opens the Paper read-only.
+  defp wrapped_words(%{"text" => text} = item) when is_binary(text) and map_size(item) == 1,
+    do: %{"content" => [%{"type" => "text", "value" => text}]}
+
+  defp wrapped_words(item), do: item
 
   defp normalize_legacy_list_shape(block, ordered_default) do
     source =

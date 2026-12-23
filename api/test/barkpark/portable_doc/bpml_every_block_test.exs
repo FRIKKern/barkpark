@@ -97,21 +97,21 @@ defmodule Barkpark.PortableDoc.BpmlEveryBlockTest do
     )
   end
 
-  # A block as the text tells it: an item that only says `checked: false` is the plain item.
-  defp told(%{"items" => items} = list), do: Map.put(list, "items", Enum.map(items, &told_item/1))
+  # A checklist as the text tells it: every item says whether it is ticked.
+  defp told(%{"task" => true, "items" => items} = list),
+    do: %{list | "items" => Enum.map(items, &told_item/1)}
+
+  defp told(list), do: list
 
   defp told_item(%{} = item) do
-    item = if item["checked"] == false, do: Map.delete(item, "checked"), else: item
+    item = Map.put_new(item, "checked", false)
 
-    item =
-      if item["children"],
-        do: Map.update!(item, "children", fn c -> Enum.map(c, &told/1) end),
-        else: item
-
-    if Map.keys(item) == ["content"], do: item["content"], else: item
+    if item["children"],
+      do: Map.update!(item, "children", &Enum.map(&1, fn c -> told(c) end)),
+      else: item
   end
 
-  defp told_item(item), do: item
+  defp told_item(words), do: %{"content" => words, "checked" => false}
 
   test "a checklist reads back as it was, checked and unchecked, nested, empty, with a link and an id" do
     link = %{"type" => "link", "href" => "https://example.com", "children" => [t("there")]}
@@ -135,11 +135,9 @@ defmodule Barkpark.PortableDoc.BpmlEveryBlockTest do
       assert {name, Bpml.parse_copy_blocks(Bpml.print_blocks([block]))} ==
                {name, {:ok, [told(block)]}}
 
-      # What the text leaves out, `checked: false`, comes back with the item's id.
-      if name == "item id" do
-        {:ok, read} = Bpml.parse_copy_blocks(Bpml.print_blocks([block]))
-        assert ListItems.carry(read, [block]) == [block]
-      end
+      # What the text cannot say, an item stored without `checked`, the push gives back.
+      {:ok, read} = Bpml.parse_copy_blocks(Bpml.print_blocks([block]))
+      assert {name, ListItems.carry(read, [block])} == {name, [block]}
     end
   end
 
