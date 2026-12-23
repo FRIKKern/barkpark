@@ -593,7 +593,7 @@
     }
   }
   & [data-slot="toggle"][data-pressed] {
-    &, &:not([data-disabled]) {
+    &, &:not([data-disabled]), &:not([data-disabled]):hover, &:not([data-disabled]):active {
       border-color: var(--ui-muted-foreground);
       --bark-corner-edge: var(--ui-muted-foreground);
       background-color: transparent;

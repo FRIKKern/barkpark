@@ -10,6 +10,7 @@ barkui/                   put the whole folder in your app's static files
 ├── barkui.css            ◄─ 3  base styles and every part
 ├── glyphs.css            ◄─ 4  pixel glyphs as masks (only if you draw them)
 ├── glyphs.mjs            ◄─    the same glyphs for scripts
+├── barkui-tools.css      ◄─    instead of 1 and 3, for tools on top of another page
 ├── fonts/  marks/  licences/
 ├── check.py              ◄─    run it in your app's tests
 ├── USING.md  CHANGELOG.md
@@ -66,6 +67,27 @@ Set these on `<html>`, or on any element to change just that part of the page. T
 - **Spacing:** put the words of a group side by side with no gap: each holds half of `--bark-word-gap` (20px, letter to letter). Between groups, `gap: calc(var(--bark-group-gap) - var(--bark-word-gap))` makes 40px.
 - **One part alone:** `data-variant="ghost"` on a button, a `segmented-control` or a `menu-trigger`.
 - **On the edge of a page:** `margin-inline-start: calc(var(--bark-word-gap) / -2)` puts the first letter, not the unseen box, on the line.
+
+## Tools that stand on top of another page
+
+A bar, a box or a menu in the same document as a page that isn't yours. Load `barkui-tools.css` alone, not `tokens.css` or `barkui.css`, and put `data-barkui` on the root of each tool, never on the page.
+
+```html
+<link rel="stylesheet" href="/barkui/barkui-tools.css">
+<div data-barkui data-profile="quiet" data-surface="base" data-color-scheme="light">
+  <button data-slot="button" type="button">Undo</button>
+  <button data-slot="toggle" type="button" aria-pressed="true">Italic</button>
+</div>
+```
+
+- **The page is untouched:** no rule reaches an element outside `[data-barkui]`, nothing stands on `:root`, no movement is stopped but the tools' own.
+- **The page's plain rules don't reach the look:** `button { … }`, `.btn { … }` and `* { … }` lose on everything BarkUI sets. A rule with `!important` or an `#id` of its own can still win, and so can one that sets what BarkUI doesn't. Only a shadow root shuts all of it out.
+- **Your own rules lose too, on the same elements.** Lay out with a wrapper of your own, or write the place as inline style, as a script does: `style="position: fixed; top: …"`.
+- **No script needed for the states:** `:hover`, `:active`, `:disabled`, `aria-disabled`, `aria-pressed`, `aria-checked`, `aria-selected`, `aria-expanded` and `aria-invalid` draw what UI SDK's attributes draw. A row in a menu that is chosen now has `aria-checked="true"` or `aria-current="true"`.
+- **A box:** `data-slot="popover-content"` is ground, edge, corner, shadow and air. You place it.
+- **A button that waits:** `aria-disabled="true"` without `disabled` looks off and still takes the press.
+- **Light or dark** follows the machine; `data-color-scheme` on the root decides it. `data-surface="inverse"` is the other way round.
+- **Letters** are the system's own in the quiet profile. Without it, load `fonts.css` as well for Geist.
 
 ## Motion by name
 

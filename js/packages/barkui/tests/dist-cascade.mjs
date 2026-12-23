@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barkpark contributors
 
-// A small cascade for the dist test. jsdom builds the page and matches selectors, but its own CSS parser drops a
-// sheet with @layer and nested rules, so postcss reads the sheet here and this file resolves what a browser would:
+// A small cascade for the dist test. jsdom builds the page, but its own CSS parser drops a sheet with @layer and nested
+// rules, so postcss reads the sheet here, select.mjs matches, and this file resolves what a browser would:
 // layers, specificity, source order, nesting, @scope, inheritance of custom properties, var() and light-dark(). Media
 // queries are read for a light, wide screen with no forced colours, unless a test names another. Enough to ask "what
 // does this element get", not a browser.
 import postcss from 'postcss'
+import { selects, slotsOf } from './select.mjs'
 
 const SCREEN = { 'prefers-color-scheme': 'light', 'forced-colors': 'none', 'prefers-reduced-motion': 'no-preference', 'prefers-contrast': 'no-preference', hover: 'hover', pointer: 'fine' }
 const WIDTH = 1280
@@ -77,7 +78,7 @@ export function specificity(selector) {
 const nest = (parent, child) =>
   splitTop(child).map((c) => (c.includes('&') ? c.replaceAll('&', `:is(${parent})`) : `:is(${parent}) ${c}`)).join(', ')
 
-/** `(from) to (until)` of an @scope as two selector lists; `until` may be missing. */
+/** `(from) to (until)` of an @scope as two selector lists; `until` may be empty. */
 function scopeOf(params) {
   const parts = []
   for (let i = 0; i < params.length; i++) {
@@ -86,14 +87,14 @@ function scopeOf(params) {
     for (let depth = 1; depth; ) depth += params[++i] === '(' ? 1 : params[i] === ')' ? -1 : 0
     parts.push(params.slice(open, i))
   }
-  return { from: parts[0], until: parts[1] ?? null }
+  return { from: splitTop(parts[0].replace(/\s+/g, ' ')), until: splitTop((parts[1] ?? '').replace(/\s+/g, ' ')) }
 }
 
 /** Whether `el` lies in a scope: some root at or above it, with no limit from below the root down to `el` itself. */
 function inScope(el, { from, until }, test) {
   for (let root = el; root; root = root.parentElement) {
-    if (root.matches(from) && test(root)) return true
-    if (until && root.matches(until)) return false
+    if (from.some((s) => selects(root, s)) && test(root)) return true
+    if (until.some((s) => selects(root, s))) return false
   }
   return false
 }
@@ -143,23 +144,22 @@ export function cascade(sheet) {
     parts: splitTop(rule.selector)
       .filter((s) => !s.includes('::'))
       .map((s) => ({ s, spec: specificity(s) })),
-  }))
+  })).map((m) => ({ ...m, slots: slotsOf(m.parts.map(({ s }) => s)) }))
   const declared = new WeakMap()
   const computed = new WeakMap()
 
   /** The rules that match `el`, each with its best matching specificity. */
   function matching(el) {
     const found = []
-    for (const { rule, parts } of matchers) {
-      const hits = parts.filter(({ s }) => {
-        try {
-          // :scope is read alone only: jsdom would take it for `el` itself.
-          if (s === ':scope') return Boolean(rule.scope) && inScope(el, rule.scope, (root) => root === el)
-          return el.matches(s) && (!rule.scope || inScope(el, rule.scope, () => true))
-        } catch {
-          return false
-        }
-      })
+    const slot = el.getAttribute('data-slot')
+    for (const { rule, parts, slots } of matchers) {
+      if (slots && !slots.has(slot)) continue
+      const hits = parts.filter(({ s }) =>
+        // A scope's root is lifted by barkui-tools.css (:scope:not(#_)…), and stands alone in a selector.
+        /^:scope(:not\(#_\))*$/.test(s)
+          ? Boolean(rule.scope) && inScope(el, rule.scope, (root) => root === el)
+          : selects(el, s) && (!rule.scope || inScope(el, rule.scope, () => true)),
+      )
       if (hits.length) found.push({ rule, spec: hits.map((h) => h.spec).sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2])[0] })
     }
     return found

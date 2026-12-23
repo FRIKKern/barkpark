@@ -8,6 +8,7 @@ holds; `manifest.json` names the exact version, which is the package version and
 Nothing an app has today looks different until it asks.
 
 - **The calm look:** `data-profile="quiet"`, one switch (USING.md, "The calm look").
+- **`barkui-tools.css`:** the same parts for tools that stand on top of another page, with nothing outside `[data-barkui]` (USING.md). The other files hold what they held.
 - **A smooth corner:** `data-corner="smooth"`, 6px, on every part, its focus ring outside the box.
 - **Names an app may read:** `--bark-motion-hand`, `-state`, `-slide`, `-home`, `--bark-button-weight`, `--bark-word-gap`, `--bark-group-gap`. The parts' own times read them; the values are the ones they had.
 - **New attributes:** `data-weight="strong"`, `data-paper="warm"` or `"plain"`, and `data-variant="ghost"` on a `segmented-control` and a `menu-trigger`.

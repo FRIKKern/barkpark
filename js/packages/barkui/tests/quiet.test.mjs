@@ -23,7 +23,9 @@ import { MOTION_NAMES } from './transition-contrast.mjs'
 const tokens = readFileSync(tokensPath, 'utf8')
 const base = readFileSync(join(import.meta.dirname, '..', 'css', 'base.css'), 'utf8')
 const added = base.slice(base.indexOf('/* The smooth corner, data-corner="smooth"'), base.indexOf('/* The keyframes parts may name'))
-const parts = discoverParts()
+// The walk over part counts (tests/counts.mjs) copies the button alone; the looks are read in the shipped parts.
+const parts = discoverParts(process.env.BARKUI_SOURCE_PARTS)
+const WALK = Boolean(process.env.BARKUI_IN_WALK)
 
 const SHAPES = {
   folder: [tokens, LAYERS, readWebCss(), base, ...parts.map((p) => inPartsLayer(p.css))].join('\n'),
@@ -61,7 +63,8 @@ const px = (value) => {
 const PIN = { rest: '', hover: 'data-pin="hover"', press: 'data-pin="hover active"', focus: 'data-pin="focus-visible"' }
 const SCHEMES = ['light', 'dark']
 const each = (run) => {
-  for (const shape of Object.keys(SHAPES)) for (const scheme of SCHEMES) run(shape, scheme, `${shape}, ${scheme}`)
+  // The parts are the same in every copy of that walk, so it reads one way of loading and one scheme.
+  for (const shape of Object.keys(SHAPES).slice(0, WALK ? 1 : 2)) for (const scheme of SCHEMES.slice(0, WALK ? 1 : 2)) run(shape, scheme, `${shape}, ${scheme}`)
 }
 const quiet = (scheme, more = '') => `data-profile="quiet" data-color-scheme="${scheme}" ${more}`
 const read = (shape, scheme, body, { more = '', screen } = {}) => {
