@@ -39,6 +39,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # Per-sha on main (never replaced: required contexts live here, see
 # required-context-never-cancels-check.sh and main-run-concurrency-check.sh).
@@ -48,7 +49,7 @@ on:
 # head (#36347). supersede-sweep.yml stays the fallback for older heads outside
 # the group. Same expression as elixir.yml.
 concurrency:
-  group: lane-gates-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
+  group: lane-gates-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -112,7 +113,7 @@ jobs:
   fold-proof:
     name: Fold coverage proof (lane-gates)
     needs: [dispatch]
-    if: ${{ !cancelled() && needs.dispatch.outputs.fold != 'false' }}
+    if: ${{ github.event.pull_request.draft != true && !cancelled() && needs.dispatch.outputs.fold != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { contents: read }
@@ -210,6 +211,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
       # THE DISPATCHER'S CHECKOUT — THE PR HEAD, not the merge ref: with no
       # `ref:` the three-dot diff below sweeps in every commit main gained
       # since the PR's stale base and a one-file PR dispatches as if it touched
@@ -1020,7 +1028,7 @@ jobs:
       - name: Design-token drift gate (fails this job)
         id: s11
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event.pull_request.draft != true }}
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           node design/validate.mjs
@@ -1882,7 +1890,7 @@ jobs:
   changes:
     name: pipefail scan — did the scanner's inputs move?
     permissions: { contents: read }
-    if: ${{ !cancelled() && needs.dispatch.outputs.pipefail != 'false' }}
+    if: ${{ github.event.pull_request.draft != true && !cancelled() && needs.dispatch.outputs.pipefail != 'false' }}
     needs: [dispatch]
     runs-on: ubuntu-latest
     outputs:
@@ -1942,7 +1950,7 @@ jobs:
     permissions: { contents: read }
     timeout-minutes: 15
     needs: [dispatch, doc-gates, changes]
-    if: ${{ !cancelled() && needs.dispatch.outputs.pipefail != 'false' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    if: ${{ github.event.pull_request.draft != true && !cancelled() && needs.dispatch.outputs.pipefail != 'false' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
     runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -2067,6 +2075,13 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
       # THE DISPATCHER'S CHECKOUT — THE PR HEAD, not the merge ref. With no
       # `ref:`, checkout lands on `refs/pull/N/merge` — a commit that already
       # contains main's advance — while `pull_request.base.sha` LAGS the base
@@ -2824,7 +2839,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: read }
     timeout-minutes: 25
-    if: ${{ !cancelled() && needs.dispatch.outputs.deploy != 'false' }}
+    if: ${{ github.event.pull_request.draft != true && !cancelled() && needs.dispatch.outputs.deploy != 'false' }}
     needs: [dispatch, go-gate]
     steps:
       - uses: actions/checkout@v7

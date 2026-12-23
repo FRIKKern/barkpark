@@ -83,6 +83,7 @@ on:
       - "tooling/paper-excellence/rig/**"
       - ".github/workflows/paper-rig.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "api/lib/barkpark/portable_doc/**"
       - "api/assets/paper-surface/**"
@@ -110,13 +111,14 @@ concurrency:
   # PUSHES collapse: a schedule or workflow_dispatch run gets its own group
   # (run_id), so a merge never evicts a nightly or a hand-started run. The long
   # form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE MARKER.
-  group: paper-rig-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: paper-rig-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   # Never cancel main; collapse superseded PR runs. Same shape as paper-editor.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   rig:
     name: Render rig (gate.sh)
+    if: github.event.pull_request.draft != true
     # Playwright 1.59.1 has no Chromium build for Ubuntu 26.04.
     runs-on: ubuntu-24.04
     env:

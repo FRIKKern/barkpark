@@ -2,216 +2,89 @@ name: dependabot-task-trailer
 
 # THE BOT PATH THROUGH THE TASK GATE (task-361f1ad90eb1b46e, remedy (c)).
 #
-# MEASURED 2026-09-09 with `gh pr list --state open --search "head:dependabot/"`:
-# 33 open non-draft `dependabot/` PRs, 0 carrying a `Task:` trailer, and the
-# required context `PR references an active task` read completed/failure on
-# every sampled head. Not one of them can merge, and each keeps paying CI.
-# The gate is CORRECT and the dependabot grouping is fine — there was simply no
-# way for a BOT to reference a ledger row.
+# Dependabot cannot write a `Task:` line, so the required check `PR references an active task`
+# is red on every PR it opens. A few times a day this job finds those PRs and adds the line.
+# The line names ONE standing row for dependency bumps, and the id lives in one place:
+# DEFAULT_TASK_ID in scripts/dependabot-task-trailer.sh. Nobody is exempted: the gate still
+# judges the PR, and a human PR without a line is still red
+# (scripts/dependabot-task-trailer.test.sh §3).
 #
-# This workflow supplies the reference and nothing else: it appends
-# `Task: <id>` to a dependabot PR's body. The id names ONE standing row for
-# dependency bumps, and it lives in exactly one place: DEFAULT_TASK_ID in
-# scripts/dependabot-task-trailer.sh. The gate then evaluates that PR exactly like any other.
-# NOBODY IS EXEMPTED. A human PR with no trailer still reds; that is the
-# positive control in scripts/dependabot-task-trailer.test.sh §3, and it is the
-# reason remedy (a) ("if: github.actor != 'dependabot[bot]'" on the enforcing
-# steps) was rejected — it weakens a required gate by author.
+# WHY A SCHEDULE. This was a `pull_request_target` job until GitHub began to block that
+# trigger on public repositories by default (last normal start: 2026-12-02). It must not come
+# back: it runs with write access and secrets on an event that a stranger can cause. On
+# `pull_request` the token is read-only for Dependabot. A job on main needs neither.
 #
-# ── WHY pull_request_target AND NOT pull_request ────────────────────────────
-# GitHub gives a workflow triggered by `pull_request` from dependabot a READ-ONLY
-# GITHUB_TOKEN, regardless of the `permissions:` block — `pull-requests: write`
-# is silently downgraded, so `gh pr edit --body` would 403 on exactly the PRs
-# this exists for. `pull_request_target` runs in the BASE repo's context with a
-# writable token, which is why it is the only trigger that can do this job.
+# WHAT IT RUNS. Only scripts from main. It checks out no PR and reads PR text as data.
 #
-# THE RISK THAT CARRIES, and how it is closed: pull_request_target has repo
-# secrets and a write token while the PR's head is untrusted. So this workflow
-# NEVER CHECKS OUT OR EXECUTES PR CODE. actions/checkout on pull_request_target
-# defaults to the BASE ref (github.ref is the base branch), and that default is
-# taken deliberately and stated here rather than left implicit: the only thing
-# executed is scripts/dependabot-task-trailer.sh AS IT EXISTS ON THE BASE
-# BRANCH. No `ref:` override, no build, no dependency install, no PR script.
-# The PR contributes exactly three strings, all consumed as `env:` (never
-# interpolated into a shell body, where a crafted branch name would be code):
-# the actor, the head ref, and the body (read live from the API in the decide
-# step; see there for why not the event payload).
-#
-# ── WHY THE EDIT NEEDS ITS OWN TOKEN (task-9747f19f13f83368) ────────────────
-# Editing a PR body emits a `pull_request` event of type `edited`, and
-# pr-task-gate.yml lists `edited` in its `types:`. BUT GitHub starts NO
-# workflow run for an event caused by GITHUB_TOKEN (workflow_dispatch and
-# repository_dispatch excepted). An edit made with secrets.GITHUB_TOKEN
-# therefore never reaches the gate. The gate's opened/synchronize run reads
-# `github.event.pull_request.body` from ITS OWN payload, which predates the
-# edit, so it reds "no task reference found on the PR" and stays red. A
-# re-run replays that same pre-edit payload and cannot clear it.
-# MEASURED on #16717, 2026-10-02: dependabot force-pushed and rewrote the body
-# at 05:14:04Z. This job (run 36968022991) appended the trailer. Gate runs
-# 36968024990 and 36968025437 started at 05:14:09Z on the old body and both
-# FAILED "no task reference found". No gate run followed the edit.
-# The standing row being `done` is NOT the cause: the gate passes a done row
-# with claim.closed_by (CI job 109473768968 on #20424: "PASS: task
-# 'task-3e5d6364196a7cda' is task-backed — done, closed by 'lead-gates'").
-#
-# THE FIX is the token. When secrets.DEPENDABOT_TRAILER_TOKEN is set (a
-# fine-grained PAT or GitHub App token with Pull requests: write on this repo),
-# the edit uses it. Its `edited` event DOES start pr-task-gate.yml, which then
-# reads the trailer. pull_request_target from a base-repo branch receives Actions
-# secrets, so this is an ordinary repo secret. When it is unset, the edit falls back
-# to GITHUB_TOKEN: the trailer still lands, and a ::warning says the gate will
-# not re-fire and names the cure.
-# This file still does not edit pr-task-gate.yml. Neither of that file's two
-# escape hatches is touched: not its cutoff step, and not its `hotfix!`
-# labeled/unlabeled pair.
+# THE TOKEN (task-9747f19f13f83368). GitHub starts no workflow for an edit made with
+# GITHUB_TOKEN, so such an edit would leave the gate red for good. The edit therefore uses the
+# repository secret DEPENDABOT_TRAILER_TOKEN (Pull requests: write on this repository). Without
+# it the job changes nothing and is red as soon as a PR needs a line. A red files one issue.
 
 on:
-  # TWO TRIGGERS, one per job, and the split is deliberate.
-  #
-  # `pull_request` carries a READ-ONLY token and checks out the PR's OWN head —
-  # which is exactly what the self-test job needs: a PR that edits the injector
-  # or its harness must be tested against the version IT ships, not against the
-  # base. It can safely run PR code because that trigger grants no secrets and
-  # no write scope.
-  #
-  # `pull_request_target` carries the writable token the body edit needs, and
-  # runs the BASE ref only. Neither job is reachable from the other's trigger:
-  # each carries an `if: github.event_name == …`.
-  #
-  # The self-test lives in THIS file and not in shell-harnesses.yml for the same
-  # reason pr-task-gate.yml hosts its own: that workflow is workflow-level
-  # `on: paths:` filtered, and a paths-filtered workflow emits NO check run at
-  # all on a PR it skips (D18) — so a PR editing this injector could land with
-  # its harness never having run.
-  #
-  # PATH-FILTERED (task-ffc8e01b392cb5fc, 2026-10-06). The only job on this arm
-  # is the self-test, and it tests exactly these files: the injector, its
-  # harness, the gate script the harness runs as its positive control, and the
-  # two workflows whose call shape it mirrors. Unfiltered, this arm started a
-  # no-op run on every PR push (15 of 15 merged heads #21721..#21806). Listing
-  # the files keeps the D18 promise above: a PR that edits any of them still
-  # runs the self-test. The job is no required context, so a PR that touches
-  # none of them simply starts no run.
+  # Only the self-test runs here. A PR that edits any of these files tests its own copy.
+  # The trigger gives no secrets and no write access.
   pull_request:
     paths:
       - scripts/dependabot-task-trailer.sh
+      - scripts/dependabot-task-trailer-sweep.sh
       - scripts/dependabot-task-trailer.test.sh
       - scripts/pr-task-gate.sh
       - .github/workflows/dependabot-task-trailer.yml
       - .github/workflows/pr-task-gate.yml
-  pull_request_target:
-    # `opened` is the arm that matters (dependabot opens in bursts). `reopened`
-    # and `synchronize` cover a re-opened or force-pushed bump whose body was
-    # never stamped. NOT `edited`: this workflow EDITS the body, so `edited`
-    # would make it its own trigger — the rc-4 idempotence clause breaks that
-    # loop on the first pass, but a self-triggering workflow that relies on a
-    # predicate to stop is one bug away from an infinite loop, so the trigger is
-    # simply not listed.
-    types: [opened, reopened, synchronize]
+  schedule:
+    - cron: "52 1,7,13,19 * * *"
+  workflow_dispatch:
 
-# contents: read is the floor; pull-requests: write is the ONE elevation, and it
-# is what `gh pr edit --body` needs. Nothing here writes code, contents or
-# checks.
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
 
 concurrency:
-  # The self-test supersedes by PR ref. The writer uses the original per-PR
-  # number group so body edits stay serial and the self-test cannot evict one.
-  group: dependabot-task-trailer-${{ github.event_name == 'pull_request' && github.ref || github.event.pull_request.number }}
+  # The self-test supersedes by PR ref. Sweeps wait for each other and are never cancelled.
+  group: dependabot-task-trailer-${{ github.event_name == 'pull_request' && github.ref || 'sweep' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' }}
 
 jobs:
   trailer:
     name: Dependabot PRs carry the standing task trailer
+    # A run by hand from another branch would be that branch's code with the token.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # The author clause, at the JOB level so a human PR spends no runner time.
-    # It is repeated inside the script (which is where it is mutation-tested):
-    # this `if:` is the cost saver, the script's clause is the guard.
-    if: >-
-      github.event_name == 'pull_request_target' &&
-      github.actor == 'dependabot[bot]' &&
-      startsWith(github.event.pull_request.head.ref, 'dependabot/')
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the edit itself uses DEPENDABOT_TRAILER_TOKEN
+      issues: write # one issue when this job is red
     steps:
-      - name: Checkout the BASE ref only (never PR code)
-        uses: actions/checkout@v7
-        # No `ref:` — on pull_request_target the default is the base branch.
-        # Overriding it to the PR head is what turns this trigger into a
-        # remote-code-execution primitive. Do not add one.
-
-      - name: Decide whether a trailer is needed
-        id: decide
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Add the missing Task lines
         env:
-          ACTOR: ${{ github.actor }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          # The LIVE body, not github.event.pull_request.body. On a rebase
-          # dependabot force-pushes and rewrites the body together, and the
-          # synchronize payload can still hold the OLD body with its trailer:
-          # the decision then says "already there" while the live body has
-          # none. MEASURED on #25455, 2026-11-13: run 43390106707 printed
-          # NO-OP rc 4 and the PR was left with no trailer. A read needs no
-          # more than GITHUB_TOKEN, and the body is still only data in a
-          # variable, never shell text.
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -uo pipefail
-          if ! PR_BODY="$(gh pr view "$PR_NUMBER" --repo "${{ github.repository }}" --json body --jq '.body')"; then
-            echo "::error title=dependabot-task-trailer could not read the PR body::gh pr view failed for PR #${PR_NUMBER}, so whether the body carries a trailer is unknown. Refusing to decide from the event payload, which can be stale. Re-run this job."
-            exit 1
-          fi
-          export PR_BODY
-          rc=0
-          bash scripts/dependabot-task-trailer.sh > new-body.txt || rc=$?
-          echo "rc=${rc}" >> "$GITHUB_OUTPUT"
-          case "$rc" in
-            0) echo "append=1" >> "$GITHUB_OUTPUT"
-               echo "A Task: trailer will be appended to PR #${{ github.event.pull_request.number }}." >> "$GITHUB_STEP_SUMMARY" ;;
-            3) echo "append=0" >> "$GITHUB_OUTPUT"
-               echo "NO-OP: not a dependabot PR. The task gate decides this PR on its own merits." >> "$GITHUB_STEP_SUMMARY" ;;
-            4) echo "append=0" >> "$GITHUB_OUTPUT"
-               echo "NO-OP: this PR body already carries a Task: trailer (idempotent)." >> "$GITHUB_STEP_SUMMARY" ;;
-            *) echo "::error title=dependabot-task-trailer could not decide::The decision script exited ${rc}, which is neither append (0) nor either no-op (3, 4). Refusing to edit a PR body on a verdict that was not reached. See the step log."
-               exit 1 ;;
-          esac
-
-      - name: Append the standing trailer
-        if: steps.decide.outputs.append == '1'
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TRAILER_TOKEN: ${{ secrets.DEPENDABOT_TRAILER_TOKEN }}
+        run: bash scripts/dependabot-task-trailer-sweep.sh
+      - name: Tell a person
+        if: failure() || cancelled()
         env:
-          # The dedicated token first: only an edit made by a token that is
-          # NOT GITHUB_TOKEN starts the gate's `edited` run (see the header).
-          GH_TOKEN: ${{ secrets.DEPENDABOT_TRAILER_TOKEN || secrets.GITHUB_TOKEN }}
-          HAS_TRAILER_TOKEN: ${{ secrets.DEPENDABOT_TRAILER_TOKEN != '' }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          gh pr edit "$PR_NUMBER" \
-            --repo "${{ github.repository }}" \
-            --body-file new-body.txt
-          # The id is NOT restated here: scripts/dependabot-task-trailer.sh
-          # (DEFAULT_TASK_ID) is its one home, and new-body.txt ends with the
-          # trailer that script wrote.
-          trailer="$(tail -n 1 new-body.txt)"
-          echo "Appended '${trailer}' to PR #${PR_NUMBER}." >> "$GITHUB_STEP_SUMMARY"
-          if [ "$HAS_TRAILER_TOKEN" != "true" ]; then
-            echo "::warning title=Task gate will NOT re-evaluate this PR::The trailer was written with GITHUB_TOKEN, and GitHub starts no workflow run for an event GITHUB_TOKEN causes. 'PR references an active task' keeps the verdict it reached on the pre-edit body. Cure: set the repo secret DEPENDABOT_TRAILER_TOKEN (fine-grained PAT or GitHub App token, Pull requests: write). Until then, any human edit of the PR body re-fires the gate."
-            echo "WARNING: written with GITHUB_TOKEN, so the task gate will not re-fire on this edit. Set DEPENDABOT_TRAILER_TOKEN." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          GITHUB_TOKEN: ${{ github.token }}
+          CI_FAILURE_KEY: dependabot-task-trailer
+          CI_FAILURE_DETAIL: |
+            At least one Dependabot PR may lack its Task: line, and then it cannot merge. The run says which and why.
+            The usual cause is the repository secret DEPENDABOT_TRAILER_TOKEN: not set, or expired.
+            Close this issue when a later run is green.
+        run: bash scripts/file-ci-failure-issue.sh
 
   selftest:
     name: Dependabot trailer injector self-test
     runs-on: ubuntu-latest
-    # `pull_request` only: this job runs the PR's own harness, which is safe
-    # because that trigger's token is read-only and carries no secrets. Under
-    # pull_request_target it would test the base ref and prove nothing about the
-    # change in front of it.
+    # The PR's own harness. This trigger has a read-only token and no secrets.
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck the injector and its harness
-        run: shellcheck scripts/dependabot-task-trailer.sh scripts/dependabot-task-trailer.test.sh
-      - name: "Hermetic fixtures: injector arms, author-clause mutation, and the gate's positive control"
+        run: shellcheck scripts/dependabot-task-trailer.sh scripts/dependabot-task-trailer-sweep.sh scripts/dependabot-task-trailer.test.sh
+      - name: "Hermetic fixtures: injector arms, author-clause mutation, the sweep, and the gate's positive control"
         run: bash scripts/dependabot-task-trailer.test.sh
