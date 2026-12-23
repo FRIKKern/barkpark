@@ -9,6 +9,9 @@ defmodule BarkparkWeb.Studio.ChatQueued do
 
   import Phoenix.Component, only: [assign: 2]
 
+  alias Barkpark.ChatHosts.WaitingMessage
+  alias Barkpark.StudioChat.Runtime.Event
+
   @doc "The messages without the badge."
   def clear(messages) do
     Enum.map(messages, fn m ->
@@ -26,6 +29,26 @@ defmodule BarkparkWeb.Studio.ChatQueued do
 
     socket = put.(socket, before ++ clear(Enum.take(rest, 1)) ++ Enum.drop(rest, 1))
     if socket.assigns.status == :thinking, do: assign(socket, status: :ready), else: socket
+  end
+
+  @doc """
+  A turn failed. The Recorder stored what it had written, so that is an answer of
+  its own here too, by the page's own `commit`, and the next turn's words do not go
+  on in it. The page is ready again, but not when the error was another command's
+  (an answer the host refused) and the turn goes on. An error that is tried again
+  ends nothing, and neither does a malformed line.
+  """
+  def failed(socket, %Event{kind: kind} = event, commit) do
+    if kind == :protocol_error or Event.retrying_error?(event),
+      do: socket,
+      else: socket |> commit.() |> assign(streaming: nil) |> ready_unless_at_work()
+  end
+
+  defp ready_unless_at_work(%{assigns: assigns} = socket) do
+    if assigns.status in [:thinking, :interrupting] and
+         not WaitingMessage.at_work?(assigns.store_session_id),
+       do: assign(socket, status: :ready, interrupt_requested: false),
+       else: socket
   end
 
   @doc """

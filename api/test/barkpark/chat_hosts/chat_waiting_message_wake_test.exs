@@ -224,6 +224,23 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageWakeTest do
     end
   end
 
+  test "a turn whose lease has run out does not keep the chat at work", ctx do
+    a = send!(ctx, "a")
+    assert polled(ctx.host) == [a]
+    accept(ctx, a, 1, @begun)
+    other = %{ctx | host: conversation(ctx.ws).host}
+    b = send!(other, "b")
+    assert polled(other.host) == [b]
+
+    # The second ends. The first is not renewed any more, and not ended yet either.
+    set!(b, expires_at: ago(200), inserted_at: ago(300))
+    set!(a, expires_at: ago(5))
+    {:ok, _} = StudioChat.update_status(ctx.sid, "working")
+    assert ChatHosts.end_expired_turns() == 1
+    assert lease(a).status == "running"
+    assert StudioChat.get_session(ctx.sid).status == "exited"
+  end
+
   test "a poll in the middle of a refusal takes nothing from the message", ctx do
     %{host: host, sid: sid} = ctx
     a = send!(ctx, "a")
@@ -380,6 +397,16 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageWakeTest do
     ref = Process.monitor(pid)
     GenServer.stop(pid)
     assert_receive {:DOWN, ^ref, :process, _, _}
+    unnamed!(sid)
+  end
+
+  # The registry hears of it on its own, maybe after us.
+  defp unnamed!(sid, tries \\ 200) do
+    cond do
+      Recorder.whereis(sid) == nil -> :ok
+      tries == 0 -> flunk("the chat's process is still named")
+      true -> Process.sleep(10) && unnamed!(sid, tries - 1)
+    end
   end
 
   defp opened(sid) do

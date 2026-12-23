@@ -160,6 +160,19 @@ defmodule Barkpark.ChatHosts.WaitingMessage do
   def unbegun?(%ExecutionLease{turn_command: turn, last_cursor: cursor}),
     do: not is_nil(turn) and cursor == 0
 
+  @doc "Whether a host has begun on a message of this conversation, and its turn still lives."
+  def at_work?(nil), do: false
+
+  def at_work?(session_id) do
+    now = DateTime.utc_now()
+
+    ExecutionLease
+    |> where([l], l.session_id == ^session_id and l.status in ["leased", "running"])
+    |> where([l], not is_nil(l.turn_command) and l.last_cursor > 0)
+    |> where([l], is_nil(l.revoked_at) and l.expires_at > ^now)
+    |> Repo.exists?()
+  end
+
   @doc "The host's messages that nobody has begun on, held until the transaction ends."
   def held_unbegun(host_id, open) do
     ExecutionLease

@@ -1528,14 +1528,14 @@ defmodule BarkparkWeb.Studio.ChatLive do
   # catch-all below and rendered NOTHING — a hard failure left the transcript
   # silent (recorder.ex records these kinds; only this LiveView surface was dark).
   # Surface the reason as an honest :system line (CodexFailureLine; a retrying
-  # error says so). Purely additive: the turn lifecycle (status/streaming) is
-  # left to the terminal turn_completed / DOWN paths, so a mid-stream malformed
-  # line does not falsely settle the turn.
+  # error says so). An error that ends the turn puts down what was written, as the
+  # Recorder stores it; a mid-stream malformed line does not settle the turn.
   def handle_info(
         {:studio_chat_runtime_event, %Runtime.Event{kind: kind} = event},
         socket
       )
       when kind in [:protocol_error, :error, :process_failed] do
+    socket = ChatQueued.failed(socket, event, &commit_streaming/1)
     {:noreply, append_message(socket, :system, CodexFailureLine.line(event))}
   end
 

@@ -65,7 +65,8 @@ defmodule BarkparkWeb.Studio.ChatWaitingMessagePageTest do
     {:ok, page, _} = conn |> init_test_session(%{"api_token" => raw}) |> live(path)
     {:ok, viewer, _} = conn |> init_test_session(%{"api_token" => other}) |> live(path)
     beat(host, [])
-    %{host: host, sid: sid, page: page, viewer: viewer, token: token, raw: raw}
+    ctx = %{host: host, sid: sid, page: page, viewer: viewer, token: token, raw: raw}
+    Map.put(ctx, :path, path)
   end
 
   test "queued until its turn begins, once in the conversation, and no error between", ctx do
@@ -165,6 +166,128 @@ defmodule BarkparkWeb.Studio.ChatWaitingMessagePageTest do
     assert List.last(lines(page)) =~ "went away before it began on your message."
     assert List.last(stored(sid)) == List.last(lines(page))
     refute StudioChat.get_session(sid).status == "working"
+  end
+
+  describe "a turn dies while a message waits" do
+    setup %{conn: conn, host: host, page: page, viewer: viewer, raw: raw, path: path} do
+      say(page, "The first")
+      [%{lease_id: a}] = ChatHosts.next_commands(host)
+      accept(host, a, 1, %{"kind" => "turn_started"})
+
+      open = fn ->
+        {:ok, page, _} = conn |> init_test_session(%{"api_token" => raw}) |> live(path)
+        page
+      end
+
+      dies = fn ->
+        gone!(a)
+        beat(host, [])
+        ChatHosts.end_expired_turns()
+      end
+
+      answered = fn ->
+        [b] = given(host)
+        accept(host, b, 1, %{"kind" => "turn_started"})
+        for page <- [page, viewer], do: assert(at_work?(page))
+        accept(host, b, 2, %{"kind" => "text_delta", "delta" => "Whole."})
+        accept(host, b, 3, @done)
+      end
+
+      %{a: a, open: open, dies: dies, answered: answered}
+    end
+
+    test "its words and the next answer are two, on both open pages as in the chat", ctx do
+      %{host: host, sid: sid, page: page, viewer: viewer} = ctx
+      accept(host, ctx.a, 2, %{"kind" => "text_delta", "delta" => "Half."})
+      say(page, "The second")
+      ctx.dies.()
+
+      for page <- [page, viewer] do
+        refute at_work?(page)
+        assert ["The first", "The second", "Half.", error] = lines(page)
+        assert error =~ "ended with an error"
+      end
+
+      assert render(page) =~ "⧗ queued"
+      ctx.answered.()
+      assert stored(sid) == ["The first", "The second", "Half.", "Whole."]
+
+      for page <- [page, viewer] do
+        refute at_work?(page)
+        assert ["The first", "The second", "Half.", _error, "Whole."] = lines(page)
+      end
+    end
+
+    test "with nothing written: no empty answer", ctx do
+      %{sid: sid, page: page} = ctx
+      say(page, "The second")
+      ctx.dies.()
+      refute at_work?(page)
+      ctx.answered.()
+      assert ["The first", "The second", _error, "Whole."] = lines(page)
+      assert stored(sid) == ["The first", "The second", "Whole."]
+    end
+
+    test "a page opened in the middle does not join them either", ctx do
+      %{host: host, sid: sid, page: page} = ctx
+      accept(host, ctx.a, 2, %{"kind" => "text_delta", "delta" => "Hal"})
+      say(page, "The second")
+      again = ctx.open.()
+      accept(host, ctx.a, 3, %{"kind" => "text_delta", "delta" => "f."})
+      ctx.dies.()
+      refute at_work?(again)
+      ctx.answered.()
+      # What was written before it opened comes with the next load, as before.
+      assert ["The first", "The second", "f.", _error, "Whole."] = lines(again)
+      said = ["The first", "The second", "Half.", "Whole."]
+      assert stored(sid) == said
+      assert lines(ctx.open.()) == said
+    end
+  end
+
+  test "an error that is tried again ends no turn: one answer, and at work all the time", ctx do
+    %{host: host, sid: sid, page: page} = ctx
+    say(page, "The first")
+    [%{lease_id: a}] = ChatHosts.next_commands(host)
+    accept(host, a, 1, %{"kind" => "turn_started"})
+    accept(host, a, 2, %{"kind" => "text_delta", "delta" => "Half"})
+    error = %{"message" => "Reconnecting... 1/5", "willRetry" => true}
+    accept(host, a, 3, %{"kind" => "error", "error" => error})
+    assert at_work?(page)
+    accept(host, a, 4, %{"kind" => "text_delta", "delta" => " and half."})
+    accept(host, a, 5, @done)
+    assert ["The first", retrying, "Half and half."] = lines(page)
+    assert retrying =~ "is retrying"
+    assert stored(sid) == ["The first", "Half and half."]
+  end
+
+  test "an answer the host refuses is an error, and the turn that goes on is not over", ctx do
+    %{host: host, sid: sid, page: page} = ctx
+    say(page, "The first")
+    [%{lease_id: a}] = ChatHosts.next_commands(host)
+    accept(host, a, 1, %{"kind" => "turn_started"})
+    accept(host, a, 2, %{"kind" => "text_delta", "delta" => "Before."})
+    ask = %{"kind" => "approval_requested", "approval_id" => "ask-1", "tool_name" => "Bash"}
+    accept(host, a, 3, Map.put(ask, "input", %{"command" => "ls"}))
+    render_click(element(page, "button[phx-click=approve][phx-value-rid=ask-1]"))
+    [answer] = given(host) -- [a]
+    failed = %{"kind" => "terminal", "terminal_state" => "error"}
+    accept(host, answer, 1, Map.put(failed, "error", %{"message" => "no such question"}))
+    assert at_work?(page)
+    accept(host, a, 4, %{"kind" => "text_delta", "delta" => "After."})
+    accept(host, a, 5, @done)
+    refute at_work?(page)
+    words = &(&1 in ["Before.", "After.", "Before.After."])
+    assert Enum.filter(stored(sid), words) == ["Before.", "After."]
+    assert Enum.filter(lines(page), words) == ["Before.", "After."]
+  end
+
+  # As a person sees it: the page's own word for it, and Stop.
+  defp at_work?(page) do
+    stop? = render(page) =~ "stop_turn"
+    status = :sys.get_state(page.pid).socket.assigns.status
+    assert stop? == status in [:thinking, :interrupting]
+    stop?
   end
 
   # Its last sign of life is some minutes old.
