@@ -1,17 +1,8 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2153,SC2154  # SPEC, TMP and the first half's names are set before this is sourced
-# required-checks-test-docs-nothing-ran-2.sh — §21 clauses 3 onward and §21b of scripts/required-checks.test.sh:
-# merge-gates.md: `green — nothing ran` — the censuses, mutations, quoted annotation.
-#
-# A MODULE, the SECOND HALF of arm `docs-nothing-ran`: sourced right after
-# required-checks-test-docs-nothing-ran.sh in one shell or lane (one RC_CHAINS chain), it reads
-# what that half left behind. Read the suite's header and that file first.
-
-if [ -z "${BASH_VERSION:-}" ]; then
-  echo "required-checks-test-docs-nothing-ran-2.sh: a module of scripts/required-checks.test.sh; run: bash scripts/required-checks.test.sh" >&2; exit 2
-fi
-case ":${SHELLOPTS:-}:" in *:posix:*) echo "required-checks-test-docs-nothing-ran-2.sh: bash is in POSIX mode; run: bash scripts/required-checks.test.sh" >&2; exit 2 ;; esac
-[ -n "${RC_SUITE:-}" ] || { echo "required-checks-test-docs-nothing-ran-2.sh: a module of scripts/required-checks.test.sh, sourced by it; run: bash scripts/required-checks.test.sh" >&2; exit 2; }
+# required-checks-test-docs-nothing-ran-2.sh — §21 clauses 3 onward and §21b (merge-gates.md: `green — nothing ran` — the censuses, mutations, quoted annotation)
+if [ -z "${BASH_VERSION:-}" ] || [ -z "${RC_SUITE:-}" ]; then echo "required-checks-test-docs-nothing-ran-2.sh: module of scripts/required-checks.test.sh; run: bash scripts/required-checks.test.sh" >&2; exit 2; fi
+case ":${SHELLOPTS:-}:" in *:posix:*) echo "required-checks-test-docs-nothing-ran-2.sh: POSIX mode unsupported; run: bash scripts/required-checks.test.sh" >&2; exit 2 ;; esac
 rc_after_arm docs-nothing-ran
 
 # CLAUSE 3 — THE FALSE-POSITIVE CENSUS, direction one: the live page, unmodified.
