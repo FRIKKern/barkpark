@@ -353,6 +353,8 @@ describe('for everybody', () => {
       const { look, doc } = read(shape, 'light', '<span id="it" data-slot="segmented-control"><span data-slot="segmented-control-item" data-unchecked>Web</span><span data-slot="segmented-control-indicator"></span></span>', { screen })
       expect(look.value(doc.querySelector('[data-slot="segmented-control-item"]'), 'border-color')).toBe('Canvas')
       expect(look.value(doc.querySelector('[data-slot="segmented-control-indicator"]'), 'border')).toBe('2px solid Highlight')
+      // The words lie over the frame, so the chosen one's own edge must not hide it.
+      expect(read(shape, 'light', '<span data-slot="segmented-control"><span id="it" data-slot="segmented-control-item" data-checked>Web</span></span>', { screen }).edge).toBe('Highlight')
       for (const [name, html] of Object.entries(ONS)) for (const pin of Object.values(PIN)) {
         const on = read(shape, 'light', html(pin), { screen })
         expect([on.fill, on.ink, on.edge], `${shape}, ${name}, ${pin}`).toEqual(['Highlight', 'HighlightText', 'Highlight'])
@@ -360,6 +362,8 @@ describe('for everybody', () => {
         expect(off.fill, `${shape}, ${name}, ${pin}`).not.toBe('Highlight')
         if (pin === PIN.focus) for (const s of [on, off]) expect(s.get('outline')).toBe('2px solid Highlight')
       }
+      for (const [name, html] of Object.entries(WORDS)) expect(read(shape, 'light', html('data-disabled'), { screen }).ink, `${shape}, ${name}`).toBe('GrayText')
+      for (const [name, html] of Object.entries(ONS)) expect(read(shape, 'light', html('data-disabled'), { screen }).fill, `${shape}, ${name}`).toBe('GrayText')
     }
   })
   it('less motion: no name keeps a time, on the page or in a profile', () => {

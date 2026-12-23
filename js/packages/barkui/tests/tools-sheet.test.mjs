@@ -67,6 +67,9 @@ describe('the page underneath', () => {
       const props = readSheet(loud).rules.flatMap((r) => r.decls.map((d) => d.prop))
       expect(props.length).toBeGreaterThan(18)
       for (const prop of props) expect(both.value(el, prop), `${prop} on ${slot}`).toBe(look.value(el, prop))
+      // A wrapper of the tools' own, between the root and the part, is reached by * and hands nothing on.
+      const deep = dom(box(`<div><${tag} data-slot="${slot}"></${tag}></div>`)).querySelector('[data-slot]')
+      expect([both.value(deep, 'letter-spacing'), both.value(deep, 'text-transform')]).toEqual(['normal', 'none'])
     }
   })
   it("loses to the tools, whatever plain rules it has: every rule here outweighs any with no id", () => {

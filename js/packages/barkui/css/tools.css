@@ -7,6 +7,13 @@
    browser's grey box. */
 @layer guard {
   [data-slot] {
+    letter-spacing: normal;
+    text-indent: 0;
+    text-shadow: none;
+    text-transform: none;
+    word-spacing: normal;
+  }
+  [data-slot] :not([data-slot]) {
     letter-spacing: inherit;
     text-indent: inherit;
     text-shadow: inherit;

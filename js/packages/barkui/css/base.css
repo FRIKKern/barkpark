@@ -495,7 +495,10 @@
     --bark-button-edge: transparent;
     --bark-button-hover-edge: transparent;
   }
-  &[data-disabled] { background: transparent; }
+  &[data-disabled] {
+    background: transparent;
+    @media (forced-colors: active) { color: GrayText; border-color: GrayText; }
+  }
 }
 
 /* What opens a menu, a popover or a dialog, and what closes one: the same words. data-variant="ghost" gives one trigger
@@ -513,6 +516,7 @@
     height: calc(var(--ui-spacing) * 9);
     padding-inline: calc(var(--bark-word-gap) / 2 - 1px);
     font-size: 0.875rem;
+    line-height: 1;
   }
   &:not([data-variant="solid"]) {
     border-color: transparent;
@@ -528,6 +532,7 @@
     background: transparent;
     color: var(--ui-muted-foreground);
     opacity: 1;
+    @media (forced-colors: active) { color: GrayText; border-color: GrayText; }
   }
 }
 
@@ -543,11 +548,13 @@
     padding-inline: calc(var(--bark-word-gap) / 2 - 1px);
     color: var(--ui-foreground);
     font-weight: var(--bark-button-weight);
+    line-height: 1;
 
     &[data-unchecked]:hover:not([data-disabled], [data-readonly]) { background-color: var(--ui-muted-hover); }
     &[data-disabled] {
       color: var(--ui-muted-foreground);
       opacity: 1;
+      @media (forced-colors: active) { color: GrayText; }
     }
   }
 }
@@ -567,7 +574,10 @@
     --bark-toggle-hover-edge: var(--ui-muted-foreground);
     --bark-toggle-press-bg: var(--ui-muted-pressed);
   }
-  &[data-disabled] { background: transparent; }
+  &[data-disabled] {
+    background: transparent;
+    @media (forced-colors: active) { color: GrayText; border-color: GrayText; }
+  }
   &[data-disabled][data-pressed] {
     border-color: var(--ui-muted-foreground);
     --bark-corner-edge: var(--ui-muted-foreground);
@@ -590,6 +600,7 @@
     &[data-disabled] {
       color: var(--ui-muted-foreground);
       opacity: 1;
+      @media (forced-colors: active) { color: GrayText; border-color: GrayText; }
     }
   }
   & [data-slot="toggle"][data-pressed] {
@@ -611,11 +622,13 @@
 [data-profile="quiet"] [data-slot="tabs-tab"] { font-weight: var(--bark-button-weight); }
 
 /* Forced colours draw every edge, seen or not, and no shadow. So the frame is a thicker edge in the system's own
-   highlight and the words beside it have none, and a toggle that is on is filled: what is chosen shows by its shape. */
+   highlight and the words beside it have none, and a toggle that is on is filled: what is chosen shows by its shape.
+   What is off is in the system's grey, on or not. */
 @media (forced-colors: active) {
   [data-slot="segmented-control"][data-variant="ghost"],
   [data-profile="quiet"] [data-slot="segmented-control"] {
     & [data-slot="segmented-control-item"] { border-color: Canvas; }
+    & [data-slot="segmented-control-item"][data-checked] { border-color: Highlight; }
     & [data-slot="segmented-control-indicator"] { border: 2px solid Highlight; }
   }
   [data-profile="quiet"] [data-slot="toggle"][data-pressed]:not([data-disabled]),
@@ -624,6 +637,15 @@
       border-color: Highlight;
       background: Highlight;
       color: HighlightText;
+      forced-color-adjust: none;
+    }
+  }
+  [data-profile="quiet"] [data-slot="toggle"][data-pressed][data-disabled],
+  [data-profile="quiet"] [data-slot="toolbar"] [data-slot="toggle"][data-pressed][data-disabled] {
+    &, &:not([data-slot="toolbar"] *) {
+      border-color: GrayText;
+      background: GrayText;
+      color: Canvas;
       forced-color-adjust: none;
     }
   }
