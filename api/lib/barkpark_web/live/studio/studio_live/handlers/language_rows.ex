@@ -21,12 +21,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
       there (another editor's save, an undo, a row without a key moved), and the
       page draws that one editor anew. A row that moved, a save that was refused
       and an edit beside it leave the editor, and the caret in it, alone.
-    * **The stop** (`split/1`, `place/4`): in a list whose rows have keys of
-      their own, each editor posts which rows it was drawn in. A text whose rows
+    * **The stop** (`split/1`, `place/5`): each editor posts which rows it was
+      drawn in, those with a key of their own by it. A text whose rows
       are other ones in the form now is not written, and words someone typed in
       it are shown in the banner; what keys the other rows have got since is
-      nothing to a row. Rows without keys of their own have the guards
-      they had (`KeylessRowDraw`, `RowAt`, `PostedRows.index/5`).
+      nothing to a row. But beside a row without a key of its own only a text the
+      post changed is written: a post carries each other text as the page drew it,
+      which may be before somebody else saved it. Rows without keys of their own
+      have the guards they had (`KeylessRowDraw`, `RowAt`, `PostedRows.index/5`).
 
   Two rows without keys that hold the same text, or none, look the same here:
   when another editor swaps them, words not saved yet stay at their place.
@@ -85,12 +87,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
 
   defp former(%{field: field}, _stem) when is_binary(field), do: field
 
-  defp former(%{path: path, rows: rows}, stem) do
+  defp former(%{path: path}, stem) do
     [place] = Regex.run(~r/\[\d+\]$/, path)
 
     # The desk's stem is a path (`texts[_key=="t1"]`), the classic view's an id.
     if String.contains?(stem, "["),
-      do: String.replace_suffix(stem, ~s([_key=="#{List.last(rows)}"]), place),
+      do: String.replace(stem, ~r/\[_key=="(?:(?!"\]).)*"\]$/, place),
       else: "f-" <> (path |> String.replace(~r/[^A-Za-z0-9_-]+/, "-") |> String.trim("-"))
   end
 
@@ -105,8 +107,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
   @doc "The entry one language's editor posts beside its text: which rows it was drawn in."
   def entry(name, %{rows: rows}), do: Jason.encode!([name, List.last(rows), "", rows, @mark])
 
-  # Each row on the way to `path`, outermost first: its `_key`, or nil in a list
-  # whose keys do not tell its rows apart.
+  # Each row on the way to `path`, outermost first: its `_key`, or nil when it has
+  # none or another row of the list has it too.
   defp drawn(root, path) when is_map(root) do
     at = Path.parse_path(path)
     for {i, n} <- Enum.with_index(at), is_integer(i), do: own_key(root, Enum.take(at, n), i)
@@ -116,7 +118,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
 
   defp own_key(form, list, i) do
     keys = form |> FormPath.get(list) |> keys()
-    if nil not in keys and Enum.uniq(keys) == keys, do: Enum.at(keys, i)
+    key = Enum.at(keys, i)
+    if Enum.count(keys, &(&1 == key)) == 1, do: key
+  end
+
+  # Each row of the list has a key of its own.
+  defp all_own?(form, list) do
+    keys = form |> FormPath.get(list) |> keys()
+    nil not in keys and Enum.uniq(keys) == keys
   end
 
   defp keys(rows) when is_list(rows), do: Enum.map(rows, &row_key/1)
@@ -187,21 +196,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
   @doc """
   `:drop` when the text posted as `name` was drawn in a row with a key of its own
   and `path`, its place in the form now (`Fields.row_path/4`), goes through
-  another row; else `:ok`.
+  another row, or through that row beside one without a key of its own when the post
+  did not change the text (`changed?`, called only then); else `:ok`.
   """
-  @spec place(map(), String.t(), [term()], map()) :: :ok | :drop
-  def place(languages, name, path, form) do
+  @spec place(map(), String.t(), [term()], map(), (-> boolean())) :: :ok | :drop
+  def place(languages, name, path, form, changed?) do
     now =
       for {i, n} <- Enum.with_index(path), is_integer(i), do: {Enum.take(path, n), i}
 
-    other? = fn {key, {list, i}} -> is_binary(key) and not still?(form, list, i, key) end
-    if languages |> Map.get(name, []) |> Enum.zip(now) |> Enum.any?(other?), do: :drop, else: :ok
-  end
+    other? = fn {key, {list, i}} ->
+      is_binary(key) and
+        not (own_key(form, list, i) == key and (all_own?(form, list) or changed?.()))
+    end
 
-  # The row at `i` has `key`, and no other row of the list has it.
-  defp still?(form, list, i, key) do
-    keys = form |> FormPath.get(list) |> keys()
-    Enum.at(keys, i) == key and Enum.count(keys, &(&1 == key)) == 1
+    if languages |> Map.get(name, []) |> Enum.zip(now) |> Enum.any?(other?), do: :drop, else: :ok
   end
 
   @doc """

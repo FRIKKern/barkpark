@@ -1078,7 +1078,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
           with [_ | _] = posted <- StudioLive.parse_path(key),
                {:ok, path} <-
                  row_path(posted, {row_keys, over}, seed, socket.assigns[:editor_schema]),
-               :ok <- LanguageRows.place(params[@languages] || %{}, key, path, seed),
+               changed? = fn ->
+                 changed?(socket, {key, value}, {targets, touched}, {path, seed})
+               end,
+               :ok <- LanguageRows.place(params[@languages] || %{}, key, path, seed, changed?),
                false <- HeldSeed.moved_hold?(socket, posted, path) do
             {acc |> seed_root(path, seed) |> write_leaf(socket, path, value), dropped}
           else
@@ -1094,6 +1097,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
       |> Map.put("doc", doc)
       |> then(&if(dropped == [], do: &1, else: Map.put(&1, @dropped, Enum.reverse(dropped))))
     end
+  end
+
+  # Whether the post is a change of the input `key`: it names it, or the page has words
+  # there that no version it had holds. A Save names none, and a page that joins again
+  # names only its first input. What an earlier post named has been read already.
+  defp changed?(socket, {key, value}, {targets, touched}, {path, form}) do
+    key in targets or
+      ((targets == [] or not MapSet.member?(touched, key)) and
+         not PostBases.held?(socket, form, path, value))
   end
 
   # ── A row's leaves go to the row of its posted `_key` (task-406358090c6137e7)

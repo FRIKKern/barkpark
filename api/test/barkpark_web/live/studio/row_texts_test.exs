@@ -116,24 +116,25 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
   end
 
   # The page's whole form as it stands, with `edits` made in it.
-  defp post_page(page, edits, owners \\ nil, drew \\ nil) do
+  defp post_page(page, edits, owners \\ nil, drew \\ nil),
+    do: EditorPost.hook(page, "autosave", built(page, edits, owners, drew))
+
+  # The same post, to be sent later: it is on its way while somebody else saves.
+  defp built(page, edits, owners \\ nil, drew \\ nil) do
     {target, edits} = Map.pop(edits, "_target", ["doc", "probe"])
     form = page |> render() |> LazyHTML.from_document() |> LazyHTML.query("#editor-form")
 
-    params =
-      page
-      |> PageRename.inputs()
-      |> Map.merge(edits)
-      |> then(&(untouched(form, Map.keys(edits)) ++ Map.to_list(&1)))
-      |> URI.encode_query()
-      |> Plug.Conn.Query.decode()
-      |> Map.merge(%{
-        "_target" => target,
-        "_bp_rt_owner" => owners || PageRename.owners(page)
-      })
-      |> Map.merge(drew || drew(page))
-
-    EditorPost.hook(page, "autosave", params)
+    page
+    |> PageRename.inputs()
+    |> Map.merge(edits)
+    |> then(&(untouched(form, Map.keys(edits)) ++ Map.to_list(&1)))
+    |> URI.encode_query()
+    |> Plug.Conn.Query.decode()
+    |> Map.merge(%{
+      "_target" => target,
+      "_bp_rt_owner" => owners || PageRename.owners(page)
+    })
+    |> Map.merge(drew || drew(page))
   end
 
   # The names LiveView sends beside the boxes nobody has been in: each control
@@ -315,6 +316,109 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
     end
   end
 
+  # A post carries each text as the page drew it. One on its way when somebody else
+  # saves holds the old text of the row they wrote in, and that is not written.
+  describe "beside a row without a key of its own" do
+    @two "doc[rows][1].intro.nob"
+    @three "doc[rows][2].intro.nob"
+
+    defp nob(c), do: for(row <- stored(c)["rows"], do: row["intro"]["nob"])
+    defp put_two(content, text), do: put_in(content, ["rows", Access.at(1), "intro", "nob"], text)
+    defp typed(name, text), do: %{name => text, "_target" => [name]}
+
+    for view <- [:desk, :classic],
+        canonical <- [true, false],
+        {what, key} <- [{"no key", nil}, {"another row's key", "k1"}] do
+      @view view
+      @key key
+      @on "#{what}, #{view}, canonical shapes #{canonical}"
+
+      for came <- [:from_the_start, :before, :with_the_text] do
+        @came came
+        @tag canonical: canonical
+        test "the text somebody else saved in row two stays when a post on its way is about another place, a row with #{@on}, #{came}",
+             c do
+          for {edits, three} <- [
+                {%{"doc[probe]" => "again"}, "<p>Ingress Three</p>"},
+                {typed(@three, "<p>Mine</p>"), "<p>Mine</p>"}
+              ] do
+            save(c, if(@came == :from_the_start, do: with_new(@key), else: content()))
+            page = open(c, @view)
+            if @came == :before, do: save(c, with_new(@key))
+            render(page)
+            post = built(page, edits)
+            save(c, @key |> with_new() |> put_two("<p>Theirs</p>"))
+            assert render(page) =~ "Theirs"
+            EditorPost.hook(page, "autosave", post)
+            assert ["<p>Ingress One</p>", "<p>Theirs</p>", ^three | _] = nob(c)
+          end
+        end
+      end
+
+      @tag canonical: canonical
+      test "nor is a text this page had stored before theirs written again, by a change of another row or by Save, a row with #{@on}",
+           c do
+        for how <- ["autosave", "save"], mine <- ["<p>Mine first</p>", ""] do
+          save(c, with_new(@key))
+          page = open(c, @view)
+          post_page(page, typed(@two, mine))
+          assert (Enum.at(nob(c), 1) || "") == mine
+          render(page)
+
+          post =
+            if how == "save",
+              do: page |> built(%{@two => mine}) |> Map.delete("_target"),
+              else: built(page, Map.put(typed(@three, "<p>Mine</p>"), @two, mine))
+
+          save(c, put_two(stored(c), "<p>Theirs</p>"))
+          assert render(page) =~ "Theirs"
+          EditorPost.hook(page, how, post)
+          assert Enum.at(nob(c), 1) == "<p>Theirs</p>", inspect({how, mine})
+        end
+      end
+
+      @tag canonical: canonical
+      test "a Save stores what was written since the last post, a row with #{@on}", c do
+        save(c, with_new(@key))
+        page = open(c, @view)
+        post_page(page, typed(@two, "<p>One</p>"))
+        post = page |> built(%{@two => "<p>One two</p>"}) |> Map.delete("_target")
+        EditorPost.hook(page, "save", post)
+        assert Enum.at(nob(c), 1) == "<p>One two</p>"
+      end
+
+      # The post of a page that joins again names its first input, not the one written in.
+      @tag canonical: canonical
+      test "what was written while the page was offline is stored when it joins again, a row with #{@on}",
+           c do
+        save(c, with_new(@key))
+        page = reconnected(c, @view, open(c, @view), "items", false)
+        post_page(page, %{@two => "<p>Offline</p>"})
+        assert Enum.at(nob(c), 1) == "<p>Offline</p>"
+      end
+
+      @tag canonical: canonical
+      test "a text on its way follows its row, and is shown when the row is gone, a row with #{@on}",
+           c do
+        page = open(c, @view)
+        post = built(page, typed(@two, "<p>typed</p>"))
+        save(c, Map.update!(content(), "rows", &[row("New", @key) | &1]))
+        assert render(page) =~ "Ingress New"
+        EditorPost.hook(page, "autosave", post)
+        assert ["<p>Ingress New</p>", "<p>Ingress One</p>", "<p>typed</p>" | _] = nob(c)
+
+        save(c, content())
+        page = open(c, @view)
+        post = built(page, typed(@two, "<p>typed</p>"))
+        save(c, Map.update!(content(), "rows", fn [a, _, d] -> [a, row("New", @key), d] end))
+        assert render(page) =~ "Ingress New"
+        EditorPost.hook(page, "autosave", post)
+        assert nob(c) == ["<p>Ingress One</p>", "<p>Ingress New</p>", "<p>Ingress Three</p>"]
+        assert render(page) =~ "typed"
+      end
+    end
+  end
+
   describe "a page that was open while the server was updated" do
     # The names the editors had before they were named by their row.
     defp former(view) do
@@ -404,6 +508,22 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
         end
 
         assert stored(c) == content()
+      end
+
+      # A row of a list of texts was named by its key, by which copy of it, or by its place.
+      @tag canonical: canonical
+      test "keeps them in a list of texts where a row has no key or shares one, #{view}, canonical shapes #{canonical}",
+           c do
+        for more <- [%{}, %{"_key" => "t1"}] do
+          save(c, Map.update!(content(), "texts", &(&1 ++ [Map.merge(text("New"), more)])))
+          page = open(c, unquote(view))
+          ids = c |> reconnected(unquote(view), page, "items", true) |> wrappers()
+
+          for i <- 0..3, lang <- ~w(nob eng) do
+            stem = if unquote(view) == :desk, do: "texts[#{i}]", else: "f-doc-texts-#{i}"
+            assert ids["doc[texts][#{i}].#{lang}"] == "bp-rt-wrap-#{stem}-#{lang}"
+          end
+        end
       end
 
       @tag canonical: canonical
