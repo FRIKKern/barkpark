@@ -283,9 +283,101 @@ for (const liveRemote of [false, true]) {
     each(server(), (block) => { if (block.id === "k-1") now = block; });
     assert.equal(read(now), OLD);
     assert.ok(ops.length);
+    await savesOn(canvas, server, "Side");
     canvas.remove();
   });
 }
+// Everything typed after `before` reaches the server.
+async function savesOn(canvas, server, word) {
+  await others(canvas, server, () => {});
+  select(canvas, spot(canvas, word));
+  canvas._editor.commands.insertContent("!");
+  assert.ok(JSON.stringify(server()).includes(`${word}!`), "the page still saves");
+}
+test("a box emptied, saved, and given a line break or a space: that is saved, and so is what is written below", async () => {
+  for (const typed of ["\n", " ", "\n\nnew()"]) for (const inside of [false, true]) {
+    const block = code({ value: "one()", code: "two()" });
+    const { canvas, server } = await open([paragraph("p-1", "Top"), inside ? { id: "s-1", type: "section", title: "S", blocks: [block] } : block]);
+    const box = area(canvas);
+    box.focus();
+    write(box, "");
+    canvas.applyServerBlocks(server());
+    await tick(20);
+    write(box, typed);
+    let now;
+    each(server(), (one) => { if (one.id === "k-1") now = one; });
+    assert.deepEqual(now, code({ value: typed, code: "two()" }));
+    box.blur();
+    await savesOn(canvas, server, "Top");
+    canvas.remove();
+  }
+});
+test("the same code put under an earlier key by somebody else, and mine undone: the page still saves", async () => {
+  for (const type of ["section", "expandable", null]) for (const liveRemote of [false, true]) {
+    const block = code({ code: "A" });
+    const { canvas, server } = await open([paragraph("p-1", "Top"), type ? { id: "s-1", type, title: "S", summary: "S", blocks: [block] } : block]);
+    canvas.liveRemote = liveRemote;
+    write(area(canvas), "B");
+    await others(canvas, server, (blocks) => each(blocks, (one) => { if (one.id === "k-1") one.value = "B"; }));
+    canvas.undo();
+    server();
+    await savesOn(canvas, server, "Top");
+    canvas.remove();
+  }
+});
+test("an earlier form filled by somebody else while the box is empty: what is typed next goes in that one", async () => {
+  const { canvas, server } = await open([paragraph("p-1", "Top"), code({ code: "" })]);
+  canvas.liveRemote = true;
+  const box = area(canvas);
+  box.focus();
+  canvas.applyServerBlocks([paragraph("p-1", "Top"), code({ code: "", value: "theirs()" })]);
+  await tick(20);
+  assert.equal(box.value, "theirs()");
+  write(box, "theirs(2)");
+  assert.equal(read(server()[1]), "theirs(2)");
+  canvas.remove();
+});
+test("two of three codes emptied and the third written in before one save: all three are saved so", () => {
+  const { content } = runToTiptap([code({ value: "", code: "", text: "new()" })]);
+  assert.deepEqual(runToOps([code({ value: "a()", code: "b()", text: "c()" })], { type: "doc", content }).map(({ patch }) => patch), [{ value: "", code: "", text: "new()" }]);
+});
+test("both codes emptied before one save are both saved so", async () => {
+  const { canvas, server } = await open([paragraph("p-1", "Top"), code({ value: "one()", code: "two()", text: "" })]);
+  write(area(canvas), "");
+  area(canvas).dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+  assert.equal(area(canvas).value, "two()");
+  write(area(canvas), "");
+  assert.deepEqual(server()[1], code({ value: "", code: "", text: "" }));
+  canvas.remove();
+});
+test("a change the code block leaves out does not keep the page from saving", async () => {
+  for (const inside of [false, true]) {
+    const block = code({ code: "one()", text: "two()" });
+    const { canvas, server } = await open([paragraph("p-1", "Top"), inside ? { id: "s-1", type: "section", title: "S", blocks: [block] } : block]);
+    let at = null;
+    canvas._editor.state.doc.descendants((node, pos) => { if (node.type.name === "bpCode") at = pos; });
+    canvas._editor.view.dispatch(canvas._editor.state.tr.setNodeAttribute(at, "text", "nobody wrote this"));
+    canvas.flushPendingChanges();
+    await savesOn(canvas, server, "Top");
+    canvas.remove();
+  }
+  for (const odd of [{ value: null }, { value: { a: 1 } }, {}]) {
+    const { canvas, server } = await open([paragraph("p-1", "Top"), { id: "s-1", type: "section", title: "S", blocks: [paragraph("q-1", "Side"), code(odd)] }]);
+    write(area(canvas), "new");
+    server();
+    await savesOn(canvas, server, "Side");
+    canvas.remove();
+  }
+});
+test("a block with no code key at all is left as it is when somebody writes beside it", async () => {
+  const block = code({ emphasis: [{ from: 1, tone: "fixed" }] });
+  const bare = { id: "k-2", type: "code" };
+  const { canvas, server } = await open([{ id: "s-1", type: "tabs", tabs: [{ id: "t-1", label: "One", blocks: [paragraph("q-1", "Side"), block, bare] }] }]);
+  select(canvas, spot(canvas, "Side"));
+  canvas._editor.commands.insertContent("!");
+  assert.deepEqual(server()[0].tabs[0].blocks.slice(1), [block, bare]);
+  canvas.remove();
+});
 test("cut and pasted elsewhere, then undone twice: what somebody else stored in the block in between stays", async () => {
   const start = [paragraph("p-1", "Top"), code({ value: "A" }), paragraph("p-2", "Last")];
   const { canvas, ops } = await open(start);
@@ -376,6 +468,8 @@ test("only the form that was written in is sent, and one an older copy of the bl
   assert.deepEqual(sent({ value: "theirs", code: "a" }, { code: "a" }), []);
   assert.deepEqual(sent({ value: "a", code: "theirs" }, { value: "b", code: "old" }), [{ value: "b" }]);
   assert.deepEqual(sent({ value: "a", code: "b" }, { value: "", code: "b" }), [{ value: "" }]);
+  assert.deepEqual(sent({ value: "a", code: "b" }, { value: "", code: "" }), [{ value: "", code: "" }]);
+  assert.deepEqual(sent({ value: "", code: "b" }, { value: " ", code: "b" }), [{ value: " " }]);
   assert.deepEqual(sent({ code: "a", lang: "js" }, { code: "b", lang: "js" }), [{ code: "b" }]);
   assert.deepEqual(sent({ code: "a", lang: "js" }, { code: "a" }), [{ lang: "" }]);
   const { content } = nodes({ value: "a", emphasis: [{ from: 1, tone: "fixed" }] });
@@ -443,7 +537,7 @@ test("every shape in the readers' own list shows the same code here", async () =
     const { canvas } = await open([{ ...block, id: "k-1" }]);
     if (present) assert.equal(area(canvas).value, source, name);
     else assert.equal(area(canvas).value.trim(), "", name);
-    assert.deepEqual(stored(canvas), { ...(!KEYS.some((key) => key in block) && { value: "" }), ...block, id: "k-1" }, name);
+    assert.deepEqual(stored(canvas), { ...block, id: "k-1" }, name);
     canvas.remove();
   }
 });
