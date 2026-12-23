@@ -12,8 +12,9 @@
 // into the nearest shape the field admits, keeping its text:
 //
 //   heading at a level the field lacks → the nearest admitted level, else a paragraph
-//   a list kind the field lacks        → the other kind, else one paragraph per item,
-//                                        nested items after their own
+//   a list kind the field lacks        → the other kind, at every level (a checklist counts
+//                                        as bulleted), else one paragraph per item, nested
+//                                        items after their own
 //   blockquote / pullquote             → the field's quote block, else a paragraph
 //   code                               → a paragraph with a code mark (plain when the
 //                                        field has no code mark)
@@ -107,18 +108,69 @@ function partInline(part) {
   return part == null ? [] : [{ type: "text", value: String(part) }];
 }
 
-// The items of a list the field holds, each fitted, and the items of the lists nested in it.
-function fitItems(items, allowed) {
-  return items.map((it) => {
+const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
+const isList = (node) => LISTS.has(node.type);
+
+// A stored list item holds one line and then lists. Does this pasted node (editor JSON) hold an item with more, or no item?
+export function holdsMore(node) {
+  return isList(node) && (!node.content?.length || node.content.some((item) =>
+    (item.content ?? []).some((part, i) => (isList(part) ? holdsMore(part) : i > 0 || part.type !== "paragraph"))));
+}
+
+// A pasted list as the nodes that hold all of it, in order: what an item cannot hold stands on its own after
+// it, and the list goes on in a new one, with its numbers. An item that starts with a list, as a browser copies an inner one,
+// gets the empty line it lacks; one that starts with a heading has that as its line. Any other node is
+// answered as it is.
+export function spreadList(node) {
+  if (!isList(node)) return [node];
+  const out = [];
+  let open = null; // the list being filled
+  let number = node.attrs?.start ?? 1;
+  const add = (item) => {
+    if (!open) out.push((open = { ...node, ...(node.type === "orderedList" && { attrs: { ...node.attrs, start: number } }), content: [] }));
+    open.content.push(item);
+    number += 1;
+  };
+  for (const item of node.content ?? []) {
+    const parts = item.content ?? [];
+    const [first] = parts;
+    const line = first?.type === "paragraph" ? first : { type: "paragraph", ...(first?.type === "heading" && { content: first.content }) };
+    const rest = first && ["paragraph", "heading"].includes(first.type) ? parts.slice(1) : parts;
+    let held = null; // the item, while lists can still go into it
+    if (rest === parts && first && !isList(first)) open = null;
+    else add((held = { ...item, content: [line] }));
+    for (const part of rest) for (const piece of spreadList(part)) {
+      if (held && isList(piece)) held.content.push(piece);
+      else {
+        out.push(piece);
+        held = open = null;
+      }
+    }
+  }
+  return out;
+}
+
+const EVERY_KIND = { lists: ["bullet", "number"] };
+
+// A list in a field that holds one kind or both: of a kind it holds, at every level, with its items. A
+// checklist where only numbers are held loses its boxes.
+function fitList(list, vocab, allowed, plain) {
+  const want = list.ordered ? "number" : "bullet";
+  const kind = vocab.lists.includes(want) ? want : vocab.lists.includes("bullet") ? "bullet" : "number";
+  const unboxed = plain && list.task === true && kind === "number";
+  const items = (Array.isArray(list.items) ? list.items : []).map((it) => {
     if (Array.isArray(it)) return fitInline(it, allowed);
     if (!it || typeof it !== "object") return it;
     const out = { ...it };
+    if (unboxed) delete out.checked;
     if (Array.isArray(it.content)) out.content = fitInline(it.content, allowed);
-    if (Array.isArray(it.children)) {
-      out.children = it.children.map((child) => (Array.isArray(child?.items) ? { ...child, items: fitItems(child.items, allowed) } : child));
-    }
+    if (Array.isArray(it.children)) out.children = it.children.map((child) => (Array.isArray(child?.items) ? fitList(child, plain ? vocab : EVERY_KIND, allowed, plain) : child));
     return out;
   });
+  const out = { ...list, ordered: kind === "number", items };
+  if (unboxed) delete out.task;
+  if (plain && kind !== "number") delete out.start;
+  return out;
 }
 
 // Every item's inline content, each followed by the items of the lists nested in it.
@@ -137,7 +189,8 @@ function nearestLevel(level, levels) {
 
 const DROP_NAMES = { image: "an image", figure: "an image", video: "a video", embed: "an embed" };
 
-export function fitBlocksToVocabulary(blocks, vocab) {
+// `plain`: the paste is nothing but ordinary text (plain-paste.js). Any other keeps the lists inside its lists as they are.
+export function fitBlocksToVocabulary(blocks, vocab, plain = false) {
   if (!vocab || !Array.isArray(blocks)) return { blocks: blocks || [], dropped: [] };
   const types = allowedBlockTypes(vocab);
   const levels = allowedHeadingLevels(vocab);
@@ -157,13 +210,10 @@ export function fitBlocksToVocabulary(blocks, vocab) {
       if (types.has("heading") && levels.size) out.push({ ...block, level: levels.has(level) ? level : nearestLevel(level, levels) });
       else out.push(paragraph(block.id, [{ type: "text", value: block.text || plainText(block.content) }]));
     } else if (t === "list") {
-      const want = block.ordered ? "number" : "bullet";
-      const items = Array.isArray(block.items) ? block.items : [];
       if (vocab.lists.length) {
-        const kind = vocab.lists.includes(want) ? want : vocab.lists.includes("bullet") ? "bullet" : "number";
-        out.push({ ...block, ordered: kind === "number", items: fitItems(items, allowed) });
+        out.push(fitList(block, vocab, allowed, plain));
       } else {
-        itemInlines(items).forEach((inline, i) => {
+        itemInlines(block.items).forEach((inline, i) => {
           const fitted = fitInline(inline, allowed);
           if (plainText(fitted).trim()) out.push(paragraph(childId(block.id, i), fitted));
         });
@@ -196,20 +246,22 @@ export function fitBlocksToVocabulary(blocks, vocab) {
 
 // Would these blocks need fitting? A cheap pre-check so an in-vocabulary paste
 // keeps ProseMirror's native slice (and its open ends) untouched.
-export function blocksNeedFitting(blocks, vocab) {
+export function blocksNeedFitting(blocks, vocab, plain) {
   if (!vocab || !Array.isArray(blocks)) return false;
-  const fitted = fitBlocksToVocabulary(blocks, vocab);
+  const fitted = fitBlocksToVocabulary(blocks, vocab, plain);
   return fitted.dropped.length > 0 || JSON.stringify(fitted.blocks) !== JSON.stringify(blocks);
 }
 
 // The notice for what a paste had to leave out, or null. Its words ride the
-// canvas strings (StudioLocale.component_strings(:paper_canvas)).
-export function droppedNotice(dropped) {
+// canvas strings (StudioLocale.component_strings(:paper_canvas)). When nothing landed
+// the first sentence, that the text was pasted, is not said.
+export function droppedNotice(dropped, landed = true) {
   if (!dropped || !dropped.length) return null;
   const counts = new Map();
   for (const d of dropped) counts.set(d, (counts.get(d) || 0) + 1);
   // Each entry is an English key ("an image") or `block:<type>`; both translate.
   const name = (d) => (d.startsWith("block:") ? t("a %{type} block", { type: d.slice(6) }) : t(d));
   const parts = [...counts].map(([d, n]) => (n === 1 ? name(d) : t("%{what} (×%{count})", { what: name(d), count: n })));
-  return t("Pasted the text. Left out: %{what}. Add it separately: drag the image file in, or insert the block from the menu.", { what: parts.join(", ") });
+  const said = t("Pasted the text. Left out: %{what}. Add it separately: drag the image file in, or insert the block from the menu.", { what: parts.join(", ") });
+  return landed ? said : said.slice(said.indexOf(". ") + 2);
 }
