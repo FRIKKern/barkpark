@@ -93,12 +93,11 @@ cat > "$RC26_PROBE" <<'RC26PROBE'
 #!/usr/bin/env bash
 set -uo pipefail
 RC_TALLY_REACHED=0
-TMP="$(mktemp -d)"
 rc26_cleanup() { rm -f "$TMP"/.rc26-probe.*.sh; }
 RC26PROBE
 # `cleanup` removes $TMP through scripts/lib/harness.sh's harness_cleanup, so the
 # probe loads the same lib the suite does before it carries the body.
-printf '. %q\n' "$RC_DIR/lib/harness.sh" >> "$RC26_PROBE"
+printf '. %q\nharness_tmpdir || exit 2\n' "$RC_DIR/lib/harness.sh" >> "$RC26_PROBE"
 printf '%s\n' "$RC26_CLEAN_BODY" >> "$RC26_PROBE"
 cat >> "$RC26_PROBE" <<'RC26PROBE'
 trap "$1" EXIT
