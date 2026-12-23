@@ -129,16 +129,12 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallCorpusTest do
         end
       end
 
-    # A checklist prints `task="true"`, which the parser refuses
-    # (task-ff1f2cb13c5baf4c): those Papers cannot be pushed at all yet.
-    refusals =
+    # What the pull prints, the push reads: checklists too (task-ff1f2cb13c5baf4c).
+    parse_refused =
       for {:push_parse_refused, slug, why} <- elem(Process.info(self(), :messages), 1),
           do: {slug, why}
 
-    parse_refused = Enum.map(refusals, &elem(&1, 0))
-
-    for {slug, why} <- refusals,
-        do: assert(why == ["unknown attribute task= on <ul>"], "#{slug}: #{inspect(why)}")
+    assert parse_refused == []
 
     corpus_pairs = for {_w, pairs} when is_list(pairs) <- results, pair <- pairs, do: pair
     pulls_refused = for {w, {:pull, status}} <- results, do: {w, status}
@@ -152,7 +148,6 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallCorpusTest do
       corpus: #{length(papers)} Papers, #{length(corpus_pairs)} blocks
         #{inspect(frozen_by_reason(corpus_pairs))}
         pull refused: #{inspect(Enum.frequencies(pulls_refused))}
-        push refused by the parser (checklists, task-ff1f2cb13c5baf4c): #{inspect(parse_refused)}
         left out by their writer: #{inspect(Enum.map(left_out, &elem(&1, 0)))}
       stored documents: #{length(stored_pairs)} blocks
         #{inspect(frozen_by_reason(stored_pairs))}
