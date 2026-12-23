@@ -31,8 +31,9 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
     "pullquote" => ~w(id),
     "ingress" => ~w(id),
     "byline" => ~w(id),
-    # `start` (an ordered list's first number) rides with `ordered` for the same reason.
-    "ul" => ~w(id ordered start),
+    # `start` (an ordered list's first number) rides with `ordered` for the same reason,
+    # and so does `task` (a checklist), which the printer writes.
+    "ul" => ~w(id ordered start task),
     "stats" => ~w(id sourceDefault),
     "steps" => ~w(id),
     "table" => ~w(id headcol),
