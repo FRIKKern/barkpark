@@ -17,6 +17,8 @@
 
 const MSO_LIST = /mso-list:\s*(l\d+)\s+level(\d+)/i;
 const ORDERED_MARKER = /^\s*(?:\d+|[a-z]|[ivxlcdm]+)[.)]\s*$/i;
+// One sign, or the "o" Word uses.
+const BULLET = /^(?:o|[^\p{L}\p{N}\s])$/u;
 
 function listInfo(el) {
   if (el.nodeType !== 1 || el.tagName !== "P") return null;
@@ -92,6 +94,9 @@ export function normalizeWordListHTML(html) {
       while (stack.length > level) stack.pop();
       while (stack.length < level) {
         const list = doc.createElement(tag);
+        // Text between two steps ends a list, and the next one goes on from the number it has.
+        const from = parseInt(marker, 10);
+        if (tag === "ol" && from >= 0 && from !== 1) list.setAttribute("start", from);
         if (stack.length === 0) {
           host.appendChild(list);
         } else {
@@ -99,17 +104,23 @@ export function normalizeWordListHTML(html) {
           let lastItem = parentList.lastElementChild;
           if (!lastItem) {
             lastItem = doc.createElement("li");
+            list.setAttribute("data-marker", "other"); // an item nobody wrote
             parentList.appendChild(lastItem);
           }
           lastItem.appendChild(list);
         }
         stack.push(list);
       }
+      // Only a bullet, and a number that is the next one, are what a list here shows. Any other marker, such as "1.1",
+      // "(1)", "a)" or "Step 1:", makes the paste more than ordinary text (plain-paste.js).
+      const list = stack[stack.length - 1];
+      const shown = list.tagName === "OL" ? marker.slice(0, -1) === String(list.start + list.children.length) : BULLET.test(marker);
+      if (!shown) list.setAttribute("data-marker", "other");
       const li = doc.createElement("li");
       const para = doc.createElement("p");
       while (p.firstChild) para.appendChild(p.firstChild);
       li.appendChild(para);
-      stack[stack.length - 1].appendChild(li);
+      list.appendChild(li);
       p.remove();
     }
     host.replaceWith(...host.childNodes);
