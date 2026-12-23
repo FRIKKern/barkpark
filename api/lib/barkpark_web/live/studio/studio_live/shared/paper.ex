@@ -2299,6 +2299,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
           {:ok, _result} ->
             socket
             |> sync_editor_blocks(op["request_id"])
+            # No reply tells the page of this save, so it would write on from an old version.
+            |> then(&push_stored_doc(&1, &1.assigns[:editor_doc], type))
             |> assign(save_status: "Auto-saved")
             |> assign(last_paper_save_ok?: true)
             |> then(fn saved ->
