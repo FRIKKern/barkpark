@@ -32,12 +32,12 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
+**Tuesday 22 December.** One merge touched BarkUI: Monday’s news. [The full day](../../../docs/news/2026-12-22.md)
+- **News:** Monday’s recap reached the BarkUI README. ([#37456](https://github.com/FRIKKern/barkpark/pull/37456))
+
 **Monday 21 December.** An app can now use BarkUI’s own menu as the slash menu in a Paper canvas, through public commands only. The button and input contrast tests share one helper that also catches a colour that dips below the limit in the middle of a transition. [The full day](../../../docs/news/2026-12-21.md)
 - **Slash menu:** attachSlashMenu(canvas) gives one canvas BarkUI’s menu, and its cleanup restores the old one. ([#37360](https://github.com/FRIKKern/barkpark/pull/37360))
 - **Contrast tests and news:** One shared transition-contrast helper, a fix for how it reads CSS all, and Sunday’s recap. ([#36446](https://github.com/FRIKKern/barkpark/pull/36446), [#37378](https://github.com/FRIKKern/barkpark/pull/37378), [#37352](https://github.com/FRIKKern/barkpark/pull/37352))
-
-**Sunday 20 December.** One merge touched BarkUI: Saturday’s news. [The full day](../../../docs/news/2026-12-20.md)
-- **News:** Saturday’s recap reached the BarkUI README. ([#37284](https://github.com/FRIKKern/barkpark/pull/37284))
 <!-- news:end -->
 
 ## Where things stand
