@@ -17,6 +17,18 @@ defmodule BarkparkWeb.Studio.ChatQueued do
   end
 
   @doc """
+  The message with these `words` waited and is not delivered after all: its badge
+  goes, and nothing is under way for it.
+  """
+  def undelivered(socket, words, put) do
+    {before, rest} =
+      Enum.split_while(socket.assigns.messages, &(!(Map.get(&1, :queued) && &1.text == words)))
+
+    socket = put.(socket, before ++ clear(Enum.take(rest, 1)) ++ Enum.drop(rest, 1))
+    if socket.assigns.status == :thinking, do: assign(socket, status: :ready), else: socket
+  end
+
+  @doc """
   A host began on a turn. The badges go, by the page's own `put` for messages, and
   the page is at work again when the turn before it had ended.
   """

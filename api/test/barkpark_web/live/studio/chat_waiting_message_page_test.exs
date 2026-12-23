@@ -49,7 +49,9 @@ defmodule BarkparkWeb.Studio.ChatWaitingMessagePageTest do
     {:ok, ws} = Tenancy.create_workspace(%{slug: "chat-waits-page-#{n}", name: "Waits #{n}"})
     {:ok, proj} = Tenancy.create_project(ws, %{slug: "default", name: "P"})
     raw = "chat-waits-#{n}"
-    {:ok, _} = Auth.create_token(raw, "waits", "production", ~w(read write admin), ws.id)
+    {:ok, token} = Auth.create_token(raw, "waits", "production", ~w(read write admin), ws.id)
+    other = "chat-views-#{n}"
+    {:ok, _} = Auth.create_token(other, "views", "production", ~w(read write admin), ws.id)
     host = host!(ws)
     sid = Ecto.UUID.generate()
 
@@ -59,10 +61,11 @@ defmodule BarkparkWeb.Studio.ChatWaitingMessagePageTest do
         {:workspace, ws.id}
       )
 
-    conn = init_test_session(conn, %{"api_token" => raw})
-    {:ok, page, _} = live(conn, "/w/#{ws.slug}/p/#{proj.slug}/studio/chat/#{sid}")
+    path = "/w/#{ws.slug}/p/#{proj.slug}/studio/chat/#{sid}"
+    {:ok, page, _} = conn |> init_test_session(%{"api_token" => raw}) |> live(path)
+    {:ok, viewer, _} = conn |> init_test_session(%{"api_token" => other}) |> live(path)
     beat(host, [])
-    %{host: host, sid: sid, page: page}
+    %{host: host, sid: sid, page: page, viewer: viewer, token: token, raw: raw}
   end
 
   test "queued until its turn begins, once in the conversation, and no error between", ctx do
@@ -94,6 +97,96 @@ defmodule BarkparkWeb.Studio.ChatWaitingMessagePageTest do
     said = ["The first", "The second", "First answer.", "Second answer."]
     assert lines(page) == said
     assert stored(sid) == said
+  end
+
+  # Sent from the page, and from the chat API: each door leaves who sent it, so one
+  # who has access is given to the bot, and one who has lost it is not.
+  for door <- [:page, :api] do
+    @door door
+    test "a sender (#{door}) whose access ended while it waited: told, and the text stays", ctx do
+      %{host: host, sid: sid, page: page, raw: raw, viewer: viewer} = ctx
+      say(page, "The first")
+      [%{lease_id: a}] = ChatHosts.next_commands(host)
+      accept(host, a, 1, %{"kind" => "turn_started"})
+      send = fn words -> if @door == :page, do: say(page, words), else: post!(raw, sid, words) end
+      send.("Given")
+      assert given(host) == [a]
+      if @door == :page, do: assert(render(page) =~ "⧗ queued")
+      accept(host, a, 2, @done)
+
+      assert [%{lease_id: b, command: %{payload: %{content: "Given"}}}] =
+               ChatHosts.next_commands(host)
+
+      accept(host, b, 1, %{"kind" => "turn_started"})
+      send.("Not given")
+      assert given(host) == [b]
+      if @door == :page, do: assert(render(page) =~ "⧗ queued")
+
+      access_ends!(ctx)
+      accept(host, b, 2, @done)
+      assert ChatHosts.next_commands(host) == []
+
+      # A page is not told of a message the chat API sent; it is there on a reload.
+      for page <- [page, viewer], do: not_given!(page, @door == :page)
+      assert "Not given" in stored(sid)
+      assert List.last(stored(sid)) =~ "“Not given”"
+    end
+  end
+
+  # Nothing else ran when it was sent, so the page took it for the turn under way.
+  test "a message the host refused, whose sender lost access: the page is ready again", ctx do
+    %{host: host, sid: sid, page: page} = ctx
+    say(page, "Not given")
+    [%{lease_id: a}] = ChatHosts.next_commands(host)
+    accept(host, a, 1, @refused)
+    assert :sys.get_state(page.pid).socket.assigns.status == :thinking
+    now_due!(sid)
+    access_ends!(ctx)
+    assert ChatHosts.next_commands(host) == []
+    not_given!(page, true)
+  end
+
+  # The computer gave the first turn up, was given the second, and went away.
+  test "a message nobody began on: the page stops waiting for it, and says so", ctx do
+    %{host: host, sid: sid, page: page} = ctx
+    say(page, "The first")
+    [%{lease_id: a}] = ChatHosts.next_commands(host)
+    accept(host, a, 1, %{"kind" => "turn_started"})
+    say(page, "The second")
+    assert render(page) =~ "⧗ queued"
+    gone!(a)
+    beat(host, [])
+    assert [b] = given(host)
+    gone!(b)
+    assert ChatHosts.end_expired_turns() == 1
+
+    refute render(page) =~ "⧗ queued"
+    assert :sys.get_state(page.pid).socket.assigns.status == :ready
+    assert List.last(lines(page)) =~ "went away before it began on your message."
+    assert List.last(stored(sid)) == List.last(lines(page))
+    refute StudioChat.get_session(sid).status == "working"
+  end
+
+  # Its last sign of life is some minutes old.
+  defp gone!(lease) do
+    old = DateTime.add(DateTime.utc_now(), -300)
+    set = [expires_at: old, handed_out_at: old]
+    Repo.update_all(where(ExecutionLease, id: ^lease), set: set)
+    events = where(Barkpark.ChatHosts.ExecutionEvent, lease_id: ^lease)
+    Repo.update_all(events, set: [inserted_at: old])
+  end
+
+  # The seat alone.
+  defp access_ends!(%{token: token}) do
+    member = %{type: :api_token, id: token.id}
+    {:ok, _} = Tenancy.Members.update_role(token.workspace_id, member, "member")
+  end
+
+  defp not_given!(page, shown?) do
+    refute render(page) =~ "⧗ queued"
+    if shown?, do: assert("Not given" in lines(page))
+    assert List.last(lines(page)) =~ "no longer has access to this chat."
+    assert :sys.get_state(page.pid).socket.assigns.status == :ready
   end
 
   # The bot waits for a person, who writes instead. The turn goes on, so the
@@ -263,6 +356,14 @@ defmodule BarkparkWeb.Studio.ChatWaitingMessagePageTest do
   defp say(page, words) do
     render_submit(element(page, "form[phx-submit=send]"), %{"message" => words})
     render(page)
+  end
+
+  defp post!(raw, sid, words) do
+    build_conn()
+    |> put_req_header("authorization", "Bearer " <> raw)
+    |> put_req_header("content-type", "application/json")
+    |> post("/v1/chat/sessions/#{sid}/messages", Jason.encode!(%{content: words}))
+    |> json_response(202)
   end
 
   defp given(host), do: host |> ChatHosts.next_commands() |> Enum.map(& &1.lease_id)

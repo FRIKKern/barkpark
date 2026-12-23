@@ -321,7 +321,10 @@ defmodule Barkpark.StudioChat.Runtime do
   lease's `command_key`, so the caller can find and end that lease if it cannot
   stand behind the send (`ChatHosts.withdraw_turn/2`). Without it the key is
   minted here. `opts[:api_token_id]` is recorded on that lease: the token whose
-  request started the turn. A managed runtime takes no lease and ignores both.
+  request started the turn. `opts[:sender]` is who sent it, when that is not a
+  token of the chat API: they are asked about again if the message has to wait
+  (`ChatHosts.SenderAccess`). A managed runtime takes no
+  lease and ignores all three.
   """
   def send_turn(provider, runtime_ref, content, opts \\ [])
 
@@ -329,7 +332,8 @@ defmodule Barkpark.StudioChat.Runtime do
     do:
       dispatch_remote(runtime_ref, :send_turn, %{content: content},
         idempotency_key: opts[:idempotency_key],
-        api_token_id: opts[:api_token_id]
+        api_token_id: opts[:api_token_id],
+        sender: opts[:sender]
       )
 
   def send_turn(provider, runtime_ref, content, _opts),
@@ -598,7 +602,8 @@ defmodule Barkpark.StudioChat.Runtime do
       execution_host_id: ref.execution_host_id,
       host_directory: ref.host_directory,
       remote_dispatch: ref.remote_dispatch,
-      api_token_id: command_opts[:api_token_id]
+      api_token_id: command_opts[:api_token_id],
+      sender: command_opts[:sender]
     ]
 
     case dispatch("registered_host", ref.provider, command, opts) do

@@ -17,7 +17,7 @@ defmodule Barkpark.StudioChat.Recorder.ClosedChat do
   that has started does the work itself, so no answer is written twice.
   """
 
-  import Ecto.Query, only: [from: 2]
+  import Ecto.Query, only: [from: 2, where: 2, where: 3]
 
   require Logger
 
@@ -25,9 +25,30 @@ defmodule Barkpark.StudioChat.Recorder.ClosedChat do
   alias Barkpark.Repo
   alias Barkpark.StudioChat.{ChatNote, Recorder}
 
-  @doc "Runs `fun` while nothing else reads or writes the session's kept events."
-  def alone(session_id, fun),
-    do: :global.trans({{__MODULE__, session_id}, self()}, fun, [node()])
+  @doc """
+  Runs `fun` while nothing else reads or writes the session's kept events. The read
+  inside a write is the same turn at them: `:global` lets go of a lock when a
+  process that took it twice is done with the second.
+  """
+  def alone(session_id, fun) do
+    key = {__MODULE__, session_id}
+
+    if Process.get(key),
+      do: fun.(),
+      else: :global.trans({key, self()}, holding(key, fun), [node()])
+  end
+
+  defp holding(key, fun) do
+    fn ->
+      Process.put(key, true)
+
+      try do
+        fun.()
+      after
+        Process.delete(key)
+      end
+    end
+  end
 
   @doc "A message's `lease` took `event`, and no Recorder was there. `over?`: its turn ended."
   def took(%ExecutionLease{turn_command: %{}, session_id: id} = lease, event, over?) do
@@ -43,23 +64,29 @@ defmodule Barkpark.StudioChat.Recorder.ClosedChat do
   def took(_lease, _event, _over?), do: :ok
 
   # The host stopped the turn because the chat was closed on its question. The chat
-  # has said so; the bot's process ending is no error to show.
-  defp closed_question?(%ExecutionEvent{lease_id: id, kind: "terminal"}),
-    do:
-      Repo.exists?(
-        from(e in ExecutionEvent, where: e.lease_id == ^id and e.kind == "approval_requested")
-      )
+  # has said so; the bot's process ending is no error to show. With more of the turn
+  # still to be written, the ending belongs to it: a question asked after the chat
+  # was closed would else come up as if it could be answered.
+  defp closed_question?(%ExecutionEvent{id: ending, lease_id: id, kind: "terminal"}) do
+    of_the_turn = from(e in ExecutionEvent, where: e.lease_id == ^id and e.id != ^ending)
+
+    Repo.exists?(where(of_the_turn, kind: "approval_requested")) and
+      not Repo.exists?(where(of_the_turn, [e], is_nil(e.projected_at)))
+  end
 
   defp closed_question?(_event), do: false
 
-  # Not in the middle of another host's turn: its answer is not whole yet.
-  defp closed?(%ExecutionLease{id: id, session_id: session_id}) do
+  # Not in the middle of another turn: its answer is not whole yet. A host runs one
+  # at a time, so an older one there is over, and so is one whose lease ran out: a
+  # server and a host that both restarted may have left it open for good.
+  defp closed?(%ExecutionLease{id: id, session_id: session_id} = lease) do
     is_nil(Recorder.whereis(session_id)) and
       not Repo.exists?(
         from(l in ExecutionLease,
           where: l.session_id == ^session_id and l.id != ^id and l.last_cursor > 0,
           where: l.status in ["leased", "running"] and is_nil(l.revoked_at),
-          where: not is_nil(l.turn_command)
+          where: not is_nil(l.turn_command) and l.expires_at > ^DateTime.utc_now(),
+          where: l.host_id != ^lease.host_id or l.inserted_at > ^lease.inserted_at
         )
       )
   end

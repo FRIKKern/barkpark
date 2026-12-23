@@ -300,7 +300,9 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
     test "every ChatLive handle_info head is enumerated, and the store-touching ones are pinned" do
       heads = handle_info_heads("lib/barkpark_web/live/studio/chat_live.ex")
 
-      assert length(heads) == 47,
+      # 48 with `{:chat_undelivered, …}`, which only takes a badge off the page
+      # (`ChatQueued.undelivered/3`).
+      assert length(heads) == 48,
              "chat_live.ex handle_info head count moved to #{length(heads)}; " <>
                "re-run the write classification over the new head."
 

@@ -53,8 +53,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
   alias Barkpark.StudioChat.TaskLedgerScope
   alias BarkparkWeb.ChatSendFailure
   alias BarkparkWeb.Studio.{ChatAttachmentChip, ChatHostGate, ChatReopen, ChatSteer}
-  alias BarkparkWeb.Studio.{ChatPlanToggle, ChatQueued}
-  alias BarkparkWeb.Studio.CodexFailureLine
+  alias BarkparkWeb.Studio.{ChatPlanToggle, ChatQueued, CodexFailureLine}
   alias BarkparkWeb.Studio.Desk.Navbar
   alias BarkparkWeb.Studio.ChatTaskSeam
   alias BarkparkWeb.Studio.ChatToolRenderer
@@ -1383,7 +1382,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
              |> assign(status: :ready)}
 
           blocks ->
-            case Runtime.send_turn(socket.assigns.provider, session, blocks) do
+            case ChatHostGate.send_turn(socket.assigns, session, blocks) do
               :ok ->
                 # With images, upgrade the phase-1 text echo to the full bubble
                 # (text + thumbnails) now that the stored data-URIs exist.
@@ -1477,6 +1476,9 @@ defmodule BarkparkWeb.Studio.ChatLive do
   # A line the server put in the chat itself (`ChatHosts`); it is stored too.
   def handle_info({:chat_note, text}, socket),
     do: {:noreply, append_message(socket, :system, text)}
+
+  def handle_info({:chat_undelivered, words}, socket),
+    do: {:noreply, ChatQueued.undelivered(socket, words, &assign_messages/2)}
 
   # Another lease's event split the open turn: its text is now its own stored
   # row, so it is its own live reply too (Recorder.TurnOwner, task-f0d668d89e21f5f8).
@@ -5500,25 +5502,9 @@ defmodule BarkparkWeb.Studio.ChatLive do
   #
   # Owner ruling #30 Q3 (2026-10-03): a NULL-owned row is no longer open to
   # every bound principal — only to the instance operator (see
-  # `instance_operator?/1`). A bound principal reaches its own workspace's rows.
-  defp principal_permits_owner?(socket, owner) do
-    case acting_workspace_id(socket) do
-      nil -> true
-      ws_id -> owner == ws_id or (is_nil(owner) and instance_operator?(socket))
-    end
-  end
-
-  # THE OPERATOR, for owner-less (pre-tenancy) chat rows. The unbound token is
-  # handled by the `nil` arm above; this is the bound principal the platform
-  # operator allowlist admits — the same `RequirePlatformOperator.permits?/1`
-  # rule the plugin admin views use (Q4). With the allowlist UNSET the plug's
-  # own rule is "a single-tenant instance's admins are its operators", so the
-  # flat surface keeps its legacy rows there; once a multi-tenant host arms the
-  # allowlist, only the named operator does.
-  defp instance_operator?(socket) do
-    principal = socket.assigns[:api_token] || socket.assigns[:current_user]
-    BarkparkWeb.Plugs.RequirePlatformOperator.permits?(principal)
-  end
+  # `ChatHostGate.permits_owner?/2`). A bound principal reaches its own workspace's rows.
+  defp principal_permits_owner?(socket, owner),
+    do: ChatHostGate.permits_owner?(ChatHostGate.principal(socket.assigns), owner)
 
   # ── The acting tenant for a READ, and the permitted set it may see ────────
   #
@@ -5783,31 +5769,8 @@ defmodule BarkparkWeb.Studio.ChatLive do
   # `tenancy_permits?/2` delegates to `load_permits?/2`, whose scoped branch is
   # the URL workspace — so the Default fallback below cannot widen a ws-B admin.
   # It is `read_workspace_id/1`'s narrowing fallback and the flat mount's answer.
-  defp acting_workspace_id(socket) do
-    case socket.assigns[:api_token] do
-      %{workspace_id: ws_id} when is_binary(ws_id) -> ws_id
-      %{} -> nil
-      _ -> user_session_workspace_id(socket)
-    end
-  end
-
-  # A user-session admin's tenancy is the Default workspace — the one
-  # `LiveAuth.authorize_user/3` checked the role in. `nil` is unreachable from
-  # the flat mount (that gate requires `Tenancy.get_default_workspace/0` to
-  # resolve before it will assign `:current_user` at all), and on the scoped
-  # mount this is only the fallback behind a `LiveScope`-pinned workspace.
-  defp user_session_workspace_id(socket) do
-    case socket.assigns[:current_user] do
-      %Barkpark.Accounts.User{} ->
-        case Tenancy.get_default_workspace() do
-          %{id: ws_id} when is_binary(ws_id) -> ws_id
-          _ -> nil
-        end
-
-      _ ->
-        nil
-    end
-  end
+  defp acting_workspace_id(socket),
+    do: ChatHostGate.acting_workspace_id(ChatHostGate.principal(socket.assigns))
 
   # `:noop` is `delete_session/2`'s own "nothing to delete" return, so a refused
   # cross-tenant delete takes the existing success-or-noop branch and the flash

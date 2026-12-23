@@ -14,8 +14,10 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageTest do
 
   import Ecto.Query
 
+  alias Barkpark.Auth
   alias Barkpark.ChatHosts
-  alias Barkpark.ChatHosts.{ExecutionEvent, ExecutionLease, RegisteredHost, Transport}
+  alias Barkpark.ChatHosts.{ExecutionEvent, ExecutionLease, RegisteredHost, SenderAccess}
+  alias Barkpark.ChatHosts.Transport
   alias Barkpark.StudioChat
   alias Barkpark.StudioChat.Recorder
   alias Barkpark.StudioChat.Runtime.Command
@@ -59,6 +61,7 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageTest do
     n = System.unique_integer([:positive])
     {:ok, ws} = Tenancy.create_workspace(%{slug: "chat-waits-#{n}", name: "W"})
     {:ok, _} = Tenancy.create_project(ws, %{slug: "default", name: "P"})
+    {:ok, _} = Auth.create_token("chat-waits-#{n}", "sends", "production", ~w(admin), ws.id)
     host = host!(ws)
     beat(host, [])
     %{ws: ws, host: host, sid: conversation!(host)}
@@ -343,7 +346,7 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageTest do
       a = send!(host, sid, "a")
       {:ok, _} = ChatHosts.revoke(ws.id, host.id)
       assert %{status: "cancelled", turn_command: nil} = Repo.get!(ExecutionLease, a)
-      assert notes(sid) == []
+      assert [_line] = notes(sid)
     end
   end
 
@@ -411,7 +414,9 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageTest do
       payload: payload
     }
 
-    {:ok, %{lease_id: id}} = ChatHosts.lease_and_enqueue(host, command, [])
+    token = Repo.get_by!(Auth.ApiToken, workspace_id: host.workspace_id)
+    sender = SenderAccess.sender(token, "api")
+    {:ok, %{lease_id: id}} = ChatHosts.lease_and_enqueue(host, command, sender: sender)
     id
   end
 

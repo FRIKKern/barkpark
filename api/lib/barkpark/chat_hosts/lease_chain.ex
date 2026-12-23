@@ -37,6 +37,7 @@ defmodule Barkpark.ChatHosts.LeaseChain do
     server:host_cannot_use_bot_folder
     server:host_cannot_receive_attachments
     server:host_away
+    server:sender_access_ended
   )
 
   @doc """

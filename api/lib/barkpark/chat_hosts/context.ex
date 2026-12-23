@@ -5,10 +5,13 @@ defmodule Barkpark.ChatHosts do
 
   import Ecto.Query
 
+  require Logger
+
   alias Barkpark.ChatHosts.{ExecutionEvent, ExecutionLease, RegisteredHost, Security, Transport}
   alias Barkpark.ChatHosts.EventText
   alias Barkpark.ChatHosts.LeaseChain
   alias Barkpark.ChatHosts.RefusedAnswer
+  alias Barkpark.ChatHosts.SenderAccess
   alias Barkpark.ChatHosts.WaitingMessage
   alias Barkpark.Repo
   alias Barkpark.StudioChat.{BotFolder, ChatNote, Recorder.ClosedChat, TurnAttachments}
@@ -364,6 +367,8 @@ defmodule Barkpark.ChatHosts do
 
         host ->
           with {:ok, revoked} <- host |> RegisteredHost.revoke_changeset(now) |> Repo.update() do
+            unbegun = WaitingMessage.held_unbegun(host.id, open_turn_lease())
+
             from(l in ExecutionLease,
               where: l.host_id == ^host.id and is_nil(l.revoked_at)
             )
@@ -373,12 +378,21 @@ defmodule Barkpark.ChatHosts do
 
             Transport.revoke(host.id)
             broadcast_revoke(host.id)
-            public_host(revoked)
+            {public_host(revoked), unbegun}
           else
             {:error, changeset} -> Repo.rollback(changeset)
           end
       end
     end)
+    |> case do
+      {:ok, {host, unbegun}} ->
+        for l <- unbegun, do: settle_undelivered(l)
+        for l <- unbegun, do: ChatNote.not_begun(l.session_id, "host_removed")
+        {:ok, host}
+
+      error ->
+        error
+    end
   end
 
   def lease_and_enqueue(host, command, opts) do
@@ -395,7 +409,7 @@ defmodule Barkpark.ChatHosts do
       command_key: key,
       expires_at: DateTime.add(now, Keyword.get(opts, :lease_ttl, @lease_ttl)),
       api_token_id: Keyword.get(opts, :api_token_id),
-      turn_command: WaitingMessage.stored(command)
+      turn_command: WaitingMessage.stored(command, SenderAccess.of(opts))
     }
 
     attrs = Map.merge(attrs, RefusedAnswer.answer_link(command))
@@ -601,10 +615,11 @@ defmodule Barkpark.ChatHosts do
   have run (task-b1e2f61ca03df99b).
 
   A message sent while an earlier one of its conversation is answered waits
-  here, and is handed out when that turn has ended (`WaitingMessage`).
+  here, and is handed out when that turn has ended (`WaitingMessage`), if its
+  sender still has access then (`SenderAccess`).
   """
   def next_commands(%RegisteredHost{} = host) do
-    commands = queued(host.id)
+    commands = WaitingMessage.queue(host.id)
     waits = kept_back(commands)
 
     handed =
@@ -614,20 +629,23 @@ defmodule Barkpark.ChatHosts do
         case Repo.get(ExecutionLease, lease_id) do
           %ExecutionLease{revoked_at: nil, status: status} = lease
           when status not in ["completed", "cancelled"] ->
-            case servable(host, lease, command) do
-              :ok ->
-                [
-                  {lease,
-                   %{
-                     lease_id: lease.id,
-                     epoch: lease.epoch,
-                     last_cursor: lease.last_cursor,
-                     command: command |> in_conversation(lease) |> command_to_map()
-                   }}
-                ]
-
+            with :ok <- servable(host, lease, command),
+                 :ok <- given(lease) do
+              [
+                {lease,
+                 %{
+                   lease_id: lease.id,
+                   epoch: lease.epoch,
+                   last_cursor: lease.last_cursor,
+                   command: command |> WaitingMessage.in_conversation(lease) |> command_to_map()
+                 }}
+              ]
+            else
               {:error, refusal} ->
                 end_unservable_turn(lease.id, refusal)
+                []
+
+              :not_given ->
                 []
             end
 
@@ -640,36 +658,111 @@ defmodule Barkpark.ChatHosts do
     Enum.map(handed, fn {_lease, entry} -> entry end)
   end
 
-  # The host's queue, with the messages a restart took off it put back.
-  defp queued(host_id) do
-    queued = Transport.commands(host_id)
-
-    case WaitingMessage.lost(host_id, Enum.map(queued, &elem(&1, 0))) do
-      [] ->
-        queued
-
-      lost ->
-        Enum.each(lost, &Transport.enqueue(host_id, &1.id, without_tools(&1)))
-        Transport.commands(host_id)
-    end
-  end
-
-  # The bot's tools went with the restart: it answers without them, and says so.
-  defp without_tools(lease) do
-    ChatNote.add(lease.session_id, "answer_without_tools")
-    lease |> WaitingMessage.command() |> Barkpark.StudioChat.Runtime.without_tools()
-  end
-
   # The messages that wait. Asked before any command is read, as a dead turn that
   # one of them waited for is ended here, and must not be handed out beside it.
   defp kept_back(commands) do
     now = DateTime.utc_now()
     ids = Enum.map(commands, &elem(&1, 0))
 
-    from(l in ExecutionLease, where: l.id in ^ids, where: ^WaitingMessage.waiting())
-    |> Repo.all()
-    |> Enum.filter(&(its_turn(&1, now) == :waits))
-    |> MapSet.new(& &1.id)
+    waits =
+      from(l in ExecutionLease,
+        where: l.id in ^ids,
+        where: ^WaitingMessage.waiting(),
+        order_by: [asc: l.inserted_at, asc: l.id]
+      )
+      |> Repo.all()
+      |> Enum.filter(&(its_turn(&1, now) == :waits))
+
+    new = Enum.reject(waits, &WaitingMessage.noted?(&1, "kept_back"))
+    WaitingMessage.note(Enum.map(new, & &1.id), "kept_back")
+    MapSet.new(waits, & &1.id)
+  end
+
+  # Whether `lease` goes out on this poll. A message that waited goes on its
+  # sender's access as it is now. It is asked about again while no host has begun
+  # on it, as the answer that carried it may not have arrived.
+  defp given(lease) do
+    if lease.last_cursor == 0 and WaitingMessage.waited?(lease, DateTime.utc_now()),
+      do: given_on_access(lease),
+      else: :ok
+  end
+
+  # Without an answer the message waits on, and other commands go. One that a host
+  # was handed before stops the whole poll instead: a host forgets a lease that a
+  # poll leaves out, and would start it anew when it is listed again.
+  defp given_on_access(lease) do
+    first? = WaitingMessage.waiting?(lease)
+
+    case hand_over(lease) do
+      {:ok, :given} ->
+        if first? and WaitingMessage.noted?(lease, "without_tools"),
+          do: ChatNote.add(lease.session_id, "answer_without_tools")
+
+        :ok
+
+      {:ok, {:ended, ended, text}} ->
+        settle_undelivered(ended)
+        ChatNote.tell(ended.session_id, {:chat_note, text})
+        :not_given
+
+      # Begun, ended or taken by another poll meanwhile.
+      {:error, :moved_on} ->
+        if first?, do: :not_given, else: :ok
+    end
+  rescue
+    error ->
+      unless WaitingMessage.waiting?(lease), do: reraise(error, __STACKTRACE__)
+      # The kind of fault only: its text may quote the row, which holds the message.
+      Logger.warning("chat host: message #{lease.id} waits on: #{inspect(error.__struct__)}")
+      :not_given
+  end
+
+  # One transaction, under the lease's lock and a hold on what the answer rests on:
+  # the message is stamped as handed over on that answer, or it is ended and the
+  # chat says so.
+  defp hand_over(%ExecutionLease{id: id} = seen) do
+    first? = WaitingMessage.waiting?(seen)
+
+    Repo.transaction(fn ->
+      SenderAccess.lock_wait!()
+
+      lease =
+        ExecutionLease
+        |> where([l], l.id == ^id and l.last_cursor == 0)
+        |> where(^open_turn_lease())
+        |> lock("FOR UPDATE")
+        |> Repo.one()
+
+      cond do
+        is_nil(lease) or WaitingMessage.waiting?(lease) != first? ->
+          Repo.rollback(:moved_on)
+
+        SenderAccess.may_still_send?(lease, hold: first?) ->
+          if first?, do: hand!(lease, DateTime.utc_now())
+          :given
+
+        true ->
+          end_without_access(lease)
+      end
+    end)
+  end
+
+  # The lease runs from now: a host back from a sleep polls before the heartbeat
+  # that renews, and its first event would be refused.
+  defp hand!(lease, now) do
+    lease
+    |> Ecto.Changeset.change(handed_out_at: now, expires_at: DateTime.add(now, @lease_ttl))
+    |> Repo.update!()
+  end
+
+  # Only one that no host was handed is known not to have run (`LeaseChain`).
+  defp end_without_access(lease) do
+    key = "server:sender_access_ended"
+    key = if WaitingMessage.waiting?(lease), do: key, else: key <> ":handed_out"
+    said = "The sender no longer has access, so the message was not delivered."
+    {:ended, event, lease} = end_turn(lease, :sender_access_ended, key, said)
+    :ok = mark_projected(event.id)
+    {:ended, lease, ChatNote.store_access_ended!(lease.session_id, WaitingMessage.words(lease))}
   end
 
   # `:waits` while the message is kept back (`WaitingMessage`). Any other
@@ -692,43 +785,25 @@ defmodule Barkpark.ChatHosts do
     end
   end
 
-  # The rule of `turn_held?/1`. A turn past its grace that the sweep would end is
-  # ended now when its host has been heard since and did not renew it.
+  # A turn past its grace that the sweep would end is ended now when its host has
+  # been heard since and did not renew it. One that has not been heard, as a poll
+  # is all it has sent since it slept, may still run it: its heartbeat will tell.
   defp still_runs?(%{id: id, expires_at: expires_at} = turn, now) do
     cutoff = DateTime.add(now, -@expired_turn_grace)
 
     cond do
-      DateTime.compare(expires_at, cutoff) != :lt ->
+      not turn.heard_since? or DateTime.compare(expires_at, cutoff) != :lt ->
         true
 
-      turn.sweepable? and turn.heard_since? ->
+      turn.sweepable? ->
         not end_expired_turn_by_id(id, cutoff, expired_turn_floor())
 
       # Handed over, and never begun.
-      turn.heard_since? ->
+      true ->
         end_undelivered(id, now)
         false
-
-      true ->
-        turn.sweepable?
     end
   end
-
-  # A message sent before the first answer began was given no conversation to go
-  # on in, so the provider started a new one that knew nothing of the first.
-  defp in_conversation(%{operation: :send_turn, provider_session_id: nil} = command, lease) do
-    id =
-      Repo.one(
-        from(s in Barkpark.StudioChat.Session,
-          where: s.id == ^lease.session_id,
-          select: s.provider_session_id
-        )
-      )
-
-    %{command | provider_session_id: id}
-  end
-
-  defp in_conversation(command, _lease), do: command
 
   # Before the poll answers, and not rescued: a poll whose stamp failed hands
   # nothing out, so no host holds a lease the server thinks is untaken. The
@@ -760,7 +835,7 @@ defmodule Barkpark.ChatHosts do
 
         lease ->
           lease
-          |> end_turn(reason, "server:#{reason}", unservable_message(reason))
+          |> end_turn(reason, "server:#{reason}", ChatNote.text(reason))
           |> ended_or_rollback(refusal)
       end
     end)
@@ -769,14 +844,6 @@ defmodule Barkpark.ChatHosts do
       _ -> Transport.complete(lease_id)
     end
   end
-
-  defp unservable_message(:host_cannot_use_bot_folder),
-    do:
-      "The chat host no longer runs a bot in its own folder, so this turn was not sent. Update barkpark-chat-host."
-
-  defp unservable_message(:host_cannot_receive_attachments),
-    do:
-      "The chat host no longer receives this turn's attachments, so it was not sent. Update barkpark-chat-host, or send the words alone."
 
   def accept_event(%RegisteredHost{} = host, attrs) when is_map(attrs) do
     lease_id = value(attrs, :lease_id)
@@ -821,11 +888,19 @@ defmodule Barkpark.ChatHosts do
         # The host's close comes after its lease expired. The fence still
         # refuses it, and the host takes that 409 as final and never sends the
         # close again (internal/chathost/runner.go), so the server ends the
-        # turn here or nothing ever will (task-1e98bcc0f1c64067).
+        # turn here or nothing ever will (task-1e98bcc0f1c64067). A refusal says
+        # that the message was never begun, however late it comes.
         {:error, :lease_expired} ->
-          if status_for(event) == "completed" and created_since_floor?(lease),
-            do: end_expired_turn(lease, :lease_expired),
-            else: Repo.rollback(:lease_expired)
+          cond do
+            cursor == 1 and WaitingMessage.refused?(lease, event) ->
+              try_again(lease, key, event)
+
+            status_for(event) == "completed" and created_since_floor?(lease) ->
+              end_expired_turn(lease, :lease_expired)
+
+            true ->
+              Repo.rollback(:lease_expired)
+          end
 
         {:error, reason} ->
           Repo.rollback(reason)
@@ -876,8 +951,8 @@ defmodule Barkpark.ChatHosts do
     end
   end
 
-  # As it was. When a restart took the queue, `queued/1` puts it back from what is
-  # stored.
+  # As it was. When a restart took the queue, `WaitingMessage.queue/1` puts it back
+  # from what is stored.
   defp queue_again(lease_id, next) do
     commands = Map.new(Transport.commands(next.host_id))
     Transport.complete(lease_id)
@@ -1028,26 +1103,16 @@ defmodule Barkpark.ChatHosts do
   defp end_undelivered_messages(now, cutoff) do
     from(l in ExecutionLease,
       where: ^open_turn_lease(),
-      where: ^undelivered(now, cutoff),
+      where: ^WaitingMessage.undelivered(@lease_ttl, now, cutoff),
       select: l.id
     )
     |> Repo.all()
     |> Enum.count(&end_undelivered(&1, now))
   end
 
-  defp undelivered(now, cutoff) do
-    never_started =
-      dynamic(
-        [l],
-        not is_nil(l.turn_command) and not is_nil(l.handed_out_at) and l.last_cursor == 0 and
-          l.expires_at < ^cutoff
-      )
-
-    dynamic(^WaitingMessage.overdue(@lease_ttl, now) or ^never_started)
-  end
-
   # Ends a message no host answered, and says so in the chat. Read again under the
   # lock: a host may have come back and started on it.
+  @undelivered "The message was not delivered to the chat host."
   defp end_undelivered(lease_id, now) do
     cutoff = DateTime.add(now, -@expired_turn_grace)
 
@@ -1055,7 +1120,7 @@ defmodule Barkpark.ChatHosts do
       ExecutionLease
       |> where([l], l.id == ^lease_id)
       |> where(^open_turn_lease())
-      |> where(^undelivered(now, cutoff))
+      |> where(^WaitingMessage.undelivered(@lease_ttl, now, cutoff))
       |> lock("FOR UPDATE")
       |> Repo.one()
       |> case do
@@ -1066,20 +1131,13 @@ defmodule Barkpark.ChatHosts do
           reason = if WaitingMessage.waiting?(lease), do: :host_away, else: :host_silent
 
           lease
-          |> end_turn(
-            reason,
-            "server:#{reason}",
-            "The message was not delivered to the chat host."
-          )
+          |> end_turn(reason, "server:#{reason}", @undelivered)
           |> ended_or_rollback(:not_ended)
       end
     end)
     |> case do
       {:ok, {:ended, execution_event, lease}} ->
-        Transport.complete(lease.id)
-        mark_projected(execution_event.id)
-        if is_nil(live_report_fence(lease.session_id)), do: exit_if_working(lease.session_id)
-        ChatNote.add(lease.session_id, undelivered_notice(execution_event.payload["reason"]))
+        settle_ended_turn(execution_event, lease)
         true
 
       _ ->
@@ -1087,8 +1145,12 @@ defmodule Barkpark.ChatHosts do
     end
   end
 
-  defp undelivered_notice("host_away"), do: "message_not_delivered"
-  defp undelivered_notice("host_silent"), do: "message_not_begun"
+  # After commit, for a message its sender may no longer send.
+  defp settle_undelivered(lease) do
+    Transport.complete(lease.id)
+    exit_if_working(lease.session_id)
+    ChatNote.tell(lease.session_id, {:chat_undelivered, WaitingMessage.words(lease)})
+  end
 
   # A turn's lease that nothing has closed or revoked. Binds the lease first.
   defp open_turn_lease,
@@ -1129,12 +1191,13 @@ defmodule Barkpark.ChatHosts do
   # no poll lists it again) and the recorder ends the turn on projection or
   # on its replay. A lease that already closed ends nothing.
   defp end_expired_turn(lease, reason) do
+    {reason, said} =
+      if WaitingMessage.unbegun?(lease),
+        do: {:host_silent, @undelivered},
+        else: {reason, "The chat host's lease expired before this turn closed."}
+
     lease
-    |> end_turn(
-      reason,
-      "server:lease_expired",
-      "The chat host's lease expired before this turn closed."
-    )
+    |> end_turn(reason, "server:lease_expired", said)
     |> ended_or_rollback(:lease_expired)
   end
 
@@ -1185,22 +1248,41 @@ defmodule Barkpark.ChatHosts do
   # Runtime.Event carries no lease id, so the recorder would end whatever turn
   # it has open (the newer lease's) and mark the session `exited`. The live
   # lease's own close ends the recorder's turn (task-d8685be32b21e31b).
+  #
+  # A message that nobody began on ends with a line in the chat, however it ended:
+  # an error is on the open page alone.
   defp settle_ended_turn(execution_event, lease) do
     Transport.complete(lease.id)
-    settle_session(execution_event, lease)
+    shown = settle_session(execution_event, lease)
+
+    if WaitingMessage.unbegun?(lease) do
+      if shown != :ok, do: mark_projected(execution_event.id)
+      ChatNote.not_begun(lease.session_id, execution_event.payload["reason"])
+      ChatNote.tell(lease.session_id, {:chat_undelivered, WaitingMessage.words(lease)})
+    end
   end
 
+  # `:ok` when the chat's process took the close, or when it is not for it to take.
   defp settle_session(execution_event, lease) do
-    if is_nil(live_report_fence(lease.session_id)) and
-         match?({1, _}, exit_if_working(lease.session_id)),
-       do: project_event(execution_event, lease),
-       else: mark_projected(execution_event.id)
+    if match?({1, _}, exit_if_working(lease.session_id)),
+      do: project_event(execution_event, lease),
+      else: mark_projected(execution_event.id)
   end
 
+  # Not while another live lease holds the session. A message nobody has begun on
+  # does not: the turn before it is over, and is shown as over.
   defp exit_if_working(session_id) do
     now = DateTime.utc_now()
 
-    from(s in Barkpark.StudioChat.Session, where: s.id == ^session_id and s.status == "working")
+    at_work =
+      from(l in ExecutionLease,
+        where: ^open_turn_lease(),
+        where: l.session_id == parent_as(:session).id and l.expires_at > ^now,
+        where: ^dynamic(not (^WaitingMessage.unbegun()))
+      )
+
+    from(s in Barkpark.StudioChat.Session, as: :session)
+    |> where([s], s.id == ^session_id and s.status == "working" and not exists(at_work))
     |> Repo.update_all(set: [status: "exited", last_active_at: now, updated_at: now])
   end
 
