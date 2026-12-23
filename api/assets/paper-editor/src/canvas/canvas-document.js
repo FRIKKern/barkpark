@@ -1,3 +1,4 @@
+import { shownCode } from "./code-forms.js";
 import {
   editInlineObjectAt, editObjectBlockAt, HostObjectDialog, InlineObjectDialog, refusalField,
 } from "./inline-object.js";
@@ -89,7 +90,8 @@ function replaceTopNode(tr, node, replacement, position) {
     for (const refresh of refreshes) {
       const target = refresh.replacement;
       const current = tr.doc.nodeAt(refresh.position);
-      if (target.type.name === "note" &&
+      if (target.type.name === "bpCode" ? shownCode(current.attrs) === shownCode(target.attrs) :
+          target.type.name === "note" &&
           current.attrs.label === target.attrs.label && current.attrs.lead === target.attrs.lead) {
         // Preserve local field history only for same-visible metadata.
         // Remote field edits must map conflicting label/lead steps away.

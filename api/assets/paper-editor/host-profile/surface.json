@@ -1,7 +1,7 @@
 {
   "contract": "1.27.0",
   "editor": "0.1.0-alpha.2",
-  "build": "2dd2e2a8648b",
+  "build": "8d021188cc9d",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -1367,6 +1367,7 @@
       "data-bp-child",
       "data-bp-child-type",
       "data-bp-cite",
+      "data-bp-code",
       "data-bp-config",
       "data-bp-conformance-root",
       "data-bp-datum-field",
