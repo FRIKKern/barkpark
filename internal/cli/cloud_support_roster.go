@@ -79,6 +79,11 @@ func (r *supportAddRun) stepRosterRow() (int, bool) {
 			"check the active main (`bp use`) and that its token may write, then re-run `bp cloud support add "+r.name+"`",
 			exitGeneric)
 	}
+	if outcome == firstpublish.Draft {
+		r.done("roster-row", fmt.Sprintf("listener-%s is on the main only as a draft, which the roster does not show; left as it is. Publish it with `%s`",
+			r.name, r.rosterTarget().PublishCommand(r.rosterDoc())))
+		return exitOK, false
+	}
 	if outcome != firstpublish.Published {
 		r.done("roster-row", fmt.Sprintf("listener-%s is already on the main; left as it is, the box's first beat updates it", r.name))
 		return exitOK, false

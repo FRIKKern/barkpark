@@ -489,3 +489,70 @@ func TestMCPPublishTakesTwoCalls(t *testing.T) {
 		t.Error("unpublish offers a review")
 	}
 }
+
+// One digit apart, and past what a float64 can tell apart.
+const bigNumberReview = `{"id":"havlys","type":"event","review":"` + signedReview + `",
+ "before":{"title":"Havlys","content":{"code":9007199254740992,"note":"Jazz"}},
+ "result":{"title":"Havlys","content":{"code":9007199254740993,"note":"Ja\u200bzz \udb40\udc41"}}}`
+
+func TestReviewForAProgramKeepsEveryDigitAndShowsHiddenCharacters(t *testing.T) {
+	for _, as := range []string{"json", "yaml"} {
+		s := newReviewServer(t)
+		s.review = bigNumberReview
+		code, stdout, _ := s.run(globals{output: as, outputSet: true}, "publish", "event", "havlys", "--review")
+		if code != exitOK {
+			t.Fatalf("%s: exit %d", as, code)
+		}
+		wantText(t, as, stdout, "9007199254740992", "9007199254740993", `Ja\u200bzz \udb40\udc41`)
+		if strings.ContainsAny(stdout, "\u200b\U000e0041") {
+			t.Errorf("%s holds a character nobody can see:\n%q", as, stdout)
+		}
+		if as == "json" {
+			var v struct {
+				Result struct{ Content struct{ Note string } }
+			}
+			if err := json.Unmarshal([]byte(stdout), &v); err != nil || v.Result.Content.Note != "Ja\u200bzz \U000e0041" {
+				t.Errorf("read back: %q, %v", v.Result.Content.Note, err)
+			}
+			if _, err := readFetchedReview([]byte(stdout), publishTarget{id: "havlys", typ: "event"}); err != nil {
+				t.Errorf("--confirm-review cannot read what --review wrote: %v", err)
+			}
+		}
+	}
+}
+
+// Without a review to show, a production server still asks before it writes.
+func TestAnOlderProductionServerStillAsks(t *testing.T) {
+	s := newReviewServer(t)
+	s.old = true
+	s.m.Server.Name = "production"
+	terminal(t, "y\n")
+	code, _, stderr := s.run(human, "publish", "event", "havlys")
+	if code != exitUsage || strings.Contains(s.paths(), "mutate/") {
+		t.Errorf("exit %d, requests %s\n%s", code, s.paths(), stderr)
+	}
+	wantText(t, "stderr", stderr, "prod write not confirmed")
+	s.sent = nil
+	if code, _, stderr := s.run(globals{output: "minimal", outputSet: true, yes: true}, "publish", "event", "havlys"); code != exitOK || !strings.Contains(s.paths(), "mutate/production") {
+		t.Errorf("with --yes: exit %d, requests %s\n%s", code, s.paths(), stderr)
+	}
+}
+
+// The key belongs to the publish: on the review it would make the publish a repeat.
+func TestTheReviewRequestCarriesNoIdempotencyKey(t *testing.T) {
+	s := newReviewServer(t)
+	req := &manifestRequest{url: "http://x/v1/data/mutate/production", headers: map[string]string{"idempotency-key": "k1", "Authorization": "Bearer t"}}
+	cmd, _ := s.m.Tree().Lookup("doc", "publish")
+	_, headers, _, err := publishReviewRequest(req, publishTarget{cmd: *cmd, id: "havlys", typ: "event"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := range headers {
+		if strings.EqualFold(k, "Idempotency-Key") {
+			t.Errorf("the review request carries %s", k)
+		}
+	}
+	if headers["Authorization"] != "Bearer t" {
+		t.Errorf("headers = %v", headers)
+	}
+}

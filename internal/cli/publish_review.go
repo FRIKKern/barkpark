@@ -401,14 +401,10 @@ func showPublishReview(out *writer, req *manifestRequest, t publishTarget) int {
 		}
 	}
 	switch as {
-	case "json":
-		out.renderRaw(raw)
-	case "yaml":
-		v, err := docdiff.Decode(raw)
-		if err != nil {
+	case "json", "yaml":
+		if err := renderReview(out, raw, as); err != nil {
 			return useError(out, "failed", "the server's review could not be read: "+err.Error(), exitServer)
 		}
-		out.renderYAML(v)
 	default:
 		for _, l := range r.lines(t, out.color) {
 			out.outf("%s", l)

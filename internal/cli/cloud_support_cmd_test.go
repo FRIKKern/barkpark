@@ -2452,3 +2452,24 @@ func TestSupportRosterFactNarrationStatesTheUnreadPoll(t *testing.T) {
 			"discards a reading the main really did make.\nboth: %q", unread)
 	}
 }
+
+// A draft row is not on the roster, so it is not called "already on the main".
+func TestCloudSupportAddNamesADraftRosterRow(t *testing.T) {
+	supportEnvIsolate(t)
+	supportHappyWiring(t, newFakeSupportRunner())
+	main := newSupportMainRecorder()
+	main.rosterRow = map[string]any{"worker": "hex", "status": "idle",
+		"capacity": map[string]any{"size_class": "standard", "slots_total": 1, "slots_free": 1}}
+	main.store.Drafts["listener/listener-hex"] = map[string]any{"worker": "hex", "status": "idle"}
+	srv := main.serve(t)
+	supportSeedCP(t, srv.URL)
+
+	stdout, stderr, _ := runSupport(t, globals{server: srv.URL, token: "op-tok"}, "add", "hex")
+	said := stdout + stderr
+	if !strings.Contains(said, "only as a draft") || !strings.Contains(said, "bp doc publish listener listener-hex") || strings.Contains(said, "already on the main") {
+		t.Errorf("the draft row is not named:\n%s", said)
+	}
+	if n := main.count("POST /v1/data/mutate/"); n != 0 {
+		t.Errorf("%d write(s) over an existing row", n)
+	}
+}

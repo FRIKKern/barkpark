@@ -144,8 +144,9 @@ func (t Target) Publish(ctx context.Context, doc map[string]any) (Outcome, error
 	if err != nil {
 		return 0, err
 	}
-	if status == http.StatusConflict && errorCode(body) == "conflict" {
-		// Somebody created it between the look and the write.
+	if status == http.StatusConflict || status == http.StatusPreconditionRequired {
+		// Somebody may have created it between the look and the write. A draft
+		// of theirs answers 409 here, and a live document 428.
 		if out, found, lerr := t.look(ctx, doc); lerr == nil && found {
 			return out, nil
 		}

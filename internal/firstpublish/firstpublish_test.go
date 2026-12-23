@@ -173,3 +173,27 @@ func TestCheckAsksAlsoWhenTheDocumentIsThere(t *testing.T) {
 		t.Error("the refusal is hidden by the document that is there")
 	}
 }
+
+// Somebody creates the document between our look and our write.
+func TestPublishLooksAgainWhenSomebodyWasFirst(t *testing.T) {
+	for want, put := range map[Outcome]func(*publishtest.Store){
+		Kept:  func(s *publishtest.Store) { s.Live["post/p1"] = map[string]any{"title": "Theirs"} },
+		Draft: func(s *publishtest.Store) { s.Drafts["post/p1"] = map[string]any{"title": "Theirs"} },
+	} {
+		s := publishtest.New()
+		first := true
+		tg := target(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && first {
+				first = false
+				put(s)
+			}
+			s.ServeHTTP(w, r)
+		}))
+		if got, err := tg.Publish(context.Background(), post("Hi")); err != nil || got != want {
+			t.Errorf("%v, %v, want %v", got, err, want)
+		}
+		if first || len(s.Writes) != 0 || len(s.Refused) != 1 {
+			t.Errorf("wrote %v, refused %v", s.Writes, s.Refused)
+		}
+	}
+}
