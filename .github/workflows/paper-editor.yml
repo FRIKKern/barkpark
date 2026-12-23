@@ -82,7 +82,8 @@ on:
       - "web/public/assets/bp-paper-editor.css"
       - ".github/workflows/paper-editor.yml"
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # `labeled`: the label full-ci starts the full round by itself. Any other label starts no job.
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     paths:
       - "api/assets/paper-editor/**"
       - "api/assets/paper-editor-host-tests/**"
@@ -139,14 +140,23 @@ concurrency:
   # running one completes. An evicted sha gets no verdict from this workflow;
   # the next completed main run covers it, because every job here reads the
   # tree as it stands. PRs keep their own per-ref group and still supersede.
-  group: paper-editor-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
+  # A label other than full-ci gets a group of its own, so it cannot cancel a round that is running.
+  group: paper-editor-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('-label-{0}', github.run_id) || '' }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   # Never cancel main; collapse superseded PR runs.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   smoke-and-bundle:
-    name: Round-trip smoke + bundle freshness
-    if: github.event.pull_request.draft != true
+    # Renders `Round-trip smoke + bundle freshness`. THE LAST HALF COMES FROM A MATRIX
+    # OF ONE, ON PURPOSE: a job skipped by `if:` still publishes a check, GitHub counts
+    # it as passed, and the newest check with a name is the one people see, so another
+    # label would hide this job's red. A skipped job never gets its matrix, so its
+    # check keeps the unfilled name and cannot be taken for this one.
+    name: Round-trip smoke${{ matrix.rest }}
+    strategy:
+      matrix:
+        rest: [" + bundle freshness"]
+    if: github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -167,19 +177,24 @@ jobs:
       - name: Check the HTTP save contract against Core
         run: node ../paper-editor-host-tests/__save_contract.test.mjs
 
-      # MAIN, NOT PR (owner rule 2026-12-02: a PR gates on fast,
-      # crucial checks; slow suites run on main and are fixed forward). These
-      # two steps are ~17 of this job's ~17.5 min and neither is a required
-      # context. On a PR they run only with the `full-ci` label (add it, then
-      # push). The bundle-freshness, conformance and pack steps below stay on
-      # every PR, and every push to main still runs all of it.
+      # THE FULL ROUND, BEFORE THE MERGE (Pelle, 2026-12-23; replaces the owner
+      # rule of 2026-12-02 for these two groups). They are ~17 of this job's
+      # ~17.5 min, so on a PR they run only with the label `full-ci`, which
+      # starts the round by itself. Until both have passed, the last step keeps
+      # this check RED. The quick steps below run on every PR either way.
       - name: Smoke + unit suites
+        id: smoke_unit
         if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
         run: npm test
 
       - name: Barkpark host-only editor assertions
+        id: host_only
         if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+        # Every file runs, and the reds are listed at the end. #37579 hid two: stopping at
+        # the first showed the second only when the first was mended.
         run: |
+          reds=""
+          node() { command node "$@" || reds="$reds ${1##*/}"; }
           node ../paper-editor-host-tests/__array_focus.test.mjs
           node ../paper-editor-host-tests/__form_remote_values.test.mjs
           node ../paper-editor-host-tests/__row_moved_focus.test.mjs
@@ -398,7 +413,7 @@ jobs:
           node ../paper-editor-host-tests/testing-ground-server.test.mjs
           node ../paper-editor-host-tests/hosts-e12-baseline.test.mjs
           node ../paper-editor-host-tests/__rig_rule.test.mjs
-
+          [ -z "$reds" ] || { echo "::error title=Editor host tests failed::${reds# }"; exit 1; }
 
       # THE SAFETY SUBSET, ON EVERY PR. The two steps above skip on a PR, but
       # these suites guard unsafe URLs (javascript:, data:, vbscript:), untrusted
@@ -441,6 +456,28 @@ jobs:
       - name: Pack @portable-doc/editor and inspect the tarball
         run: npm run pack:check
 
+      # NEVER GREEN OVER A GROUP THAT DID NOT RUN (#37579 was merged on a green
+      # check with both groups skipped). It reads what the steps DID, never
+      # whether the label is there: skipped, cancelled, failed, or an id that no
+      # longer exists (empty) are all red. scripts/skipped-group-check.sh runs
+      # this step against each of those.
+      - name: Every editor test group has run
+        if: always()
+        working-directory: .
+        env:
+          SMOKE_UNIT: ${{ steps.smoke_unit.outcome }}
+          HOST_ONLY: ${{ steps.host_only.outcome }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          missing=""
+          [ "$SMOKE_UNIT" = "success" ] || missing="Smoke + unit suites (${SMOKE_UNIT:-no result})"
+          [ "$HOST_ONLY" = "success" ] || missing="${missing:+$missing, }Barkpark host-only editor assertions (${HOST_ONLY:-no result})"
+          if [ -z "$missing" ]; then echo "Both editor test groups ran and passed."; exit 0; fi
+          todo="Add the label full-ci; the round starts by itself."
+          [ "$FULL_CI" != "true" ] || todo="The label full-ci is on, so read the first red step above."
+          echo "::error title=The editor's full test has not passed::Not passed: ${missing}. ${todo}"
+          exit 1
+
   # ── the RENDERED half of the narrow-viewport sweep ──────────────────────────
   #
   # The host-only step above runs four `__narrow_*_guards.test.mjs` suites; all four
@@ -470,8 +507,12 @@ jobs:
   # continue-on-error: it reds its own check run honestly and cannot block a
   # merge. That is the same advisory shape as the doc-budget job.
   narrow-render:
-    name: Narrow-viewport rendered sweep
-    if: github.event.pull_request.draft != true
+    # Renders `Narrow-viewport rendered sweep`; a matrix of one, for the same reason as above.
+    name: Narrow-viewport${{ matrix.rest }}
+    strategy:
+      matrix:
+        rest: [" rendered sweep"]
+    if: github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
     runs-on: ubuntu-latest
     permissions:
       contents: read
