@@ -45,7 +45,40 @@ Set these on `<html>`, or on any element to change just that part of the page. T
 | `data-color-scheme` | `light`, `dark`, `system` | follows the device |
 | `data-surface` | `base`, `raised`, `sunken`, `inverse` | `base` |
 | `data-depth` | `-2`, `-1`, `1`, `2`, `3` | none |
-| `data-corner` | `soft`, `stitch`, `round`, `square` | `soft` |
+| `data-corner` | `soft`, `stitch`, `round`, `square` (knit), `smooth` (6px, uncut) | `soft` |
+| `data-profile` | `quiet`: the calm look, below | none |
+| `data-paper` | `warm`, `plain` | none; `warm` in the quiet profile |
+
+## The calm look
+
+`<html data-profile="quiet">`, and nothing else. A page of text with a few words to press.
+
+| What | In the quiet profile |
+|---|---|
+| Buttons, menu, popover and dialog triggers, the format bar | Words: no box at rest, a quiet fill under the pointer, muted when off |
+| A switch (`segmented-control`), a toggle that is on | A thin frame round what is chosen, no track, no fill |
+| `data-variant="solid"` | Stays filled. Use one at a time |
+| Rows in a list, fields | A chosen row keeps its fill, a field its edge |
+| Corners, letters | Smooth, 6px; the system's sans, weight 400 |
+| The page | Warm paper in light, the skin's own in dark. Only the neutral skin; `data-paper="plain"` turns it off |
+
+- **The next step, or a name:** `data-weight="strong"` on the button, weight 600.
+- **Spacing:** put the words of a group side by side with no gap: each holds half of `--bark-word-gap` (20px, letter to letter). Between groups, `gap: calc(var(--bark-group-gap) - var(--bark-word-gap))` makes 40px.
+- **One part alone:** `data-variant="ghost"` on a button, a `segmented-control` or a `menu-trigger`.
+- **On the edge of a page:** `margin-inline-start: calc(var(--bark-word-gap) / -2)` puts the first letter, not the unseen box, on the line.
+
+## Motion by name
+
+Read a name instead of writing a time, in any profile: `transition: translate var(--bark-motion-slide)`.
+
+| Name | Holds | For |
+|---|---|---|
+| `--bark-motion-hand` | `0ms` | What the hand holds. Never delayed |
+| `--bark-motion-state` | `120ms ease-out` | A colour under the pointer, a tool that fades |
+| `--bark-motion-slide` | `200ms ease-out`, quiet: `200ms ease` | What makes room; the frame on its way |
+| `--bark-motion-home` | `250ms ease` | A dropped thing going to its place |
+
+Each is `0ms` when the reader asks for less motion.
 
 ## Draw the parts
 
@@ -77,7 +110,7 @@ The sheet draws a part in the state its attributes name. Parts that open, move o
 | Lay out your pages: grids, gaps, widths | Set any `--bark-*` or `--ui-*` name |
 | Style your own elements with BarkUI's colours by reading them: `color: var(--ui-foreground)` | Declare Geist, Geist Mono or Source Serif 4 yourself |
 | Name your own values `--app-*` | Recolour a part, or change its corners or focus ring |
-| Pick a skin, scheme, surface or corner | Edit a file in the folder, or keep a copy elsewhere |
+| Pick a skin, scheme, surface, corner, profile or paper | Edit a file in the folder, or keep a copy elsewhere |
 
 Want a look no skin gives? Ask in Barkpark: the skins live in `design/themes/`.
 

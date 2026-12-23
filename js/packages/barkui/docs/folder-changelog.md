@@ -3,6 +3,15 @@
 The folder for apps with no build step, written by `js/packages/barkui/build/dist.mjs`. Each layout lists what it
 holds; `manifest.json` names the exact version, which is the package version and the Barkpark commit.
 
+## v1, after 0.0.1
+
+Nothing an app has today looks different until it asks.
+
+- **The calm look:** `data-profile="quiet"`, one switch (USING.md, "The calm look").
+- **A smooth corner:** `data-corner="smooth"`, 6px, on every part, its focus ring outside the box.
+- **Names an app may read:** `--bark-motion-hand`, `-state`, `-slide`, `-home`, `--bark-button-weight`, `--bark-word-gap`, `--bark-group-gap`. The parts' own times read them; the values are the ones they had.
+- **New attributes:** `data-weight="strong"`, `data-paper="warm"` or `"plain"`, and `data-variant="ghost"` on a `segmented-control` and a `menu-trigger`.
+
 ## v1
 
 The first layout.

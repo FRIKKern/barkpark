@@ -1,7 +1,8 @@
 /* BarkUI base: plain HTML looks right with no class and no script.
    Everything reads UI SDK's --ui-* names and the sheet's --bark-* names.
    Layers, first to last: ui-sdk (UI SDK's own sheet), bark-base, bark-parts,
-   bark-corner, bark-focus. The tokens sheet is unlayered, so its values win over every layer. */
+   bark-corner, bark-focus. The tokens sheet is unlayered, so its values win over every layer.
+   After the layers, in none: the smooth corner and the quiet profile, which match nothing until an attribute asks. */
 @layer bark-base {
   /* Shape the tokens sheet does not set yet. UI SDK's default radius is 0;
      this is BarkUI's until the sheet carries one (it wins when it does). A knit box (bark-corner, below) takes 0
@@ -22,6 +23,23 @@
   [data-corner="stitch"] { --bark-corner: 2px; --bark-corner-step: 2px; }
   [data-corner="round"] { --bark-corner: 6px; --bark-corner-step: 2px; }
   [data-corner="square"] { --bark-corner: 0px; --bark-corner-step: 0px; }
+
+  /* What an app may read, and a profile may set (below). Motion: a time and a curve in one name, so a transition says
+     what moves and why, never how long. hand is what the hand holds and is never delayed; state is a colour under the
+     pointer; slide is what makes room, or a frame on its way to the next choice; home is a thing let go of on its way
+     to its place. The weight is a button's words. The gaps are read from letter to letter: between two words, and
+     between two groups of them. */
+  :root {
+    --bark-motion-hand: 0ms;
+    --bark-motion-state: 120ms ease-out;
+    --bark-motion-slide: 200ms ease-out;
+    --bark-motion-home: 250ms ease;
+    --bark-button-weight: 500;
+    --bark-word-gap: calc(var(--ui-spacing) * 5);
+    --bark-group-gap: calc(var(--ui-spacing) * 10);
+  }
+  /* The name of the place, or the next step, among plain words. */
+  [data-slot][data-weight="strong"] { --bark-button-weight: 600; }
 
   *, *::before, *::after { box-sizing: border-box; }
 
@@ -54,6 +72,8 @@
   @media (prefers-reduced-motion: reduce) {
     /* One round only: an endless spinner at 0.01ms would flicker at a new angle every frame; it stands still. */
     *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+    /* The names too, for an app that reads them in a script or a sheet of its own. */
+    :root, [data-profile] { --bark-motion-state: 0ms !important; --bark-motion-slide: 0ms !important; --bark-motion-home: 0ms !important; }
   }
 }
 
@@ -388,6 +408,224 @@
   [data-slot="menubar"] [data-slot="menu-trigger"],
   [data-slot="menu-item"]
     ):focus-visible { background-image: none; }
+  }
+}
+
+/* The smooth corner, data-corner="smooth": 6px, no cut and no stitches, on every box the knit corner is on. It takes
+   the knit corner off, so it lies after the layers and in none: it holds over a part's sheet whether an app loads the
+   parts in their layer (barkui.css) or one by one. @scope gives the nearest data-corner the last word, both ways.
+   Nothing is clipped, so the focus ring stands outside the box, as on every part that is not knit, and the box keeps
+   its own edge inside it. A row of choices is rounded a little more than what lies in it, so the two curves run
+   side by side. */
+@scope ([data-corner="smooth"], [data-profile="quiet"]:not([data-corner])) to ([data-corner]:not([data-corner="smooth"])) {
+  :scope {
+    --bark-corner: 0px;
+    --bark-corner-step: 0px;
+    --bark-corner-radius: 0.375rem;
+  }
+
+  :is(
+  [data-slot="button"],
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="password-input-control"],
+  [data-slot="password-input-toggle"],
+  [data-slot="select-trigger"],
+  [data-slot="combobox-input"],
+  [data-slot="autocomplete-input"],
+  [data-slot="command-input"],
+  [data-slot="trigger-menu-input"],
+  [data-slot="segmented-control-indicator"],
+  [data-slot="toggle"],
+  [data-slot="toolbar"] [data-slot="toolbar-button"],
+  [data-slot="toolbar"] [data-slot="toolbar-link"],
+  [data-slot="menubar"] [data-slot="menu-trigger"],
+  [data-slot="menu-item"]
+  ) {
+    border-radius: var(--bark-corner-radius);
+    clip-path: none;
+    background-image: none;
+
+    &:focus-visible {
+      --bark-ring-edge: var(--bark-corner-edge, var(--ui-input));
+      box-shadow:
+        0 0 0 2px var(--ui-background),
+        0 0 0 4px var(--ui-ring-border);
+    }
+  }
+
+  [data-slot="segmented-control-item"],
+  [data-slot="toolbar"] [data-slot="toolbar-link"] { border-radius: var(--bark-corner-radius); }
+
+  [data-slot="segmented-control"],
+  [data-slot="toolbar"],
+  [data-slot="menubar"] { border-radius: calc(var(--bark-corner-radius) + 3px); }
+}
+
+/* The quiet profile, data-profile="quiet" on <html> or on any element: a sheet of paper and a few words. One switch
+   sets smooth corners (above), plain weight, the system's own sans, the paper, and words as buttons: no box at rest, a
+   quiet fill under the pointer, a thin frame round what a switch is set to. A solid button stays solid, so a page can
+   have one; a field keeps its edge and a chosen row in a list its fill. It lies after the layers and in none, for the
+   smooth corner's reason. No part's sheet knows of it. */
+[data-profile="quiet"] {
+  --ui-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --bark-button-weight: 400;
+  --bark-motion-slide: 200ms ease;
+}
+
+/* The paper: the neutral skin's ground, a touch warm in light and as it is in dark. data-paper="plain" keeps the skin's
+   white; another skin has a ground of its own, and keeps it. Parts on a surface of their own are not on the paper. */
+[data-paper="warm"]:not([data-surface], [data-depth]),
+[data-profile="quiet"]:not([data-paper], [data-surface], [data-depth]) {
+  &:not(
+    [data-skin]:not([data-skin="neutral"]), [data-skin]:not([data-skin="neutral"]) *,
+    [data-bp-theme]:not([data-bp-theme="neutral"]), [data-bp-theme]:not([data-bp-theme="neutral"]) *
+  ) {
+    --bark-base-background: light-dark(hsl(30 40% 99%), hsl(0 0% 3.9%));
+    --ui-background: var(--bark-base-background);
+  }
+}
+
+/* A button in words. Its edge stays, unseen, so nothing moves when it shows and forced colours can draw it. Between
+   two words that stand side by side is one --bark-word-gap, half of it on each. */
+[data-profile="quiet"] [data-slot="button"] {
+  &:not([data-size]) { --bark-button-pad: calc(var(--bark-word-gap) / 2 - 1px); }
+  &:not([data-variant="solid"]) {
+    --bark-button-bg: transparent;
+    --bark-button-edge: transparent;
+    --bark-button-hover-edge: transparent;
+  }
+  &[data-disabled] { background: transparent; }
+}
+
+/* What opens a menu, a popover or a dialog, and what closes one: the same words. data-variant="ghost" gives one trigger
+   this look with no profile, as it does a button. */
+[data-slot="menu-trigger"][data-variant="ghost"],
+[data-profile="quiet"] [data-slot="menu-trigger"]:not([data-slot="menubar"] *, [data-slot="menu-content"] *),
+[data-profile="quiet"] [data-slot="popover-trigger"],
+[data-profile="quiet"] [data-slot="popover-close"],
+[data-profile="quiet"] [data-slot="dialog-trigger"],
+[data-profile="quiet"] [data-slot="dialog-close"],
+[data-profile="quiet"] [data-slot="tooltip-trigger"] {
+  font-weight: var(--bark-button-weight);
+
+  &:not(:has(> svg:only-child)) {
+    height: calc(var(--ui-spacing) * 9);
+    padding-inline: calc(var(--bark-word-gap) / 2 - 1px);
+    font-size: 0.875rem;
+  }
+  &:not([data-variant="solid"]) {
+    border-color: transparent;
+    background: transparent;
+
+    &:hover:not([data-disabled]),
+    &[data-open] { background: var(--ui-muted-hover); }
+    &:active:not([data-disabled]) { background: var(--ui-muted-pressed); }
+  }
+  &[data-variant="destructive"] { color: var(--bark-danger-text); }
+  &[data-disabled] {
+    border-color: transparent;
+    background: transparent;
+    color: var(--ui-muted-foreground);
+    opacity: 1;
+  }
+}
+
+/* A switch (segmented control) with no track: words, and the thin frame round the one it is set to, which slides. */
+[data-slot="segmented-control"][data-variant="ghost"],
+[data-profile="quiet"] [data-slot="segmented-control"] {
+  gap: 0;
+  padding: calc(var(--ui-spacing) * 1) 0;
+  border-width: 0;
+  background: transparent;
+
+  & [data-slot="segmented-control-item"] {
+    padding-inline: calc(var(--bark-word-gap) / 2 - 1px);
+    color: var(--ui-foreground);
+    font-weight: var(--bark-button-weight);
+
+    &[data-unchecked]:hover:not([data-disabled], [data-readonly]) { background-color: var(--ui-muted-hover); }
+    &[data-disabled] {
+      color: var(--ui-muted-foreground);
+      opacity: 1;
+    }
+  }
+}
+
+/* A button that stays on takes the same thin frame, never the black fill. */
+[data-profile="quiet"] [data-slot="toggle"]:not([data-slot="toolbar"] *) {
+  --bark-toggle-bg: transparent;
+  --bark-toggle-edge: transparent;
+  --bark-toggle-hover-edge: transparent;
+  padding-inline: calc(var(--bark-word-gap) / 2 - 1px);
+
+  &[data-pressed] {
+    --bark-toggle-bg: transparent;
+    --bark-toggle-fg: var(--ui-foreground);
+    --bark-toggle-edge: var(--ui-muted-foreground);
+    --bark-toggle-hover-bg: var(--ui-muted-hover);
+    --bark-toggle-hover-edge: var(--ui-muted-foreground);
+    --bark-toggle-press-bg: var(--ui-muted-pressed);
+  }
+  &[data-disabled] { background: transparent; }
+  &[data-disabled][data-pressed] {
+    border-color: var(--ui-muted-foreground);
+    --bark-corner-edge: var(--ui-muted-foreground);
+  }
+}
+
+/* The format bar: no box of its own, and its controls the same words and frame. Two that are on may stand side by side,
+   so UI SDK's 2px stays between them, and comes out of the words' own room. */
+[data-profile="quiet"] [data-slot="toolbar"] {
+  padding: calc(var(--ui-spacing) * 1) 0;
+  border-width: 0;
+  background: transparent;
+
+  & [data-slot="toggle"],
+  & [data-slot="toolbar-button"],
+  & [data-slot="toolbar-link"] {
+    font-weight: var(--bark-button-weight);
+
+    &:not(:has(> svg:only-child)) { padding-inline: calc(var(--bark-word-gap) / 2 - 2px); }
+    &[data-disabled] {
+      color: var(--ui-muted-foreground);
+      opacity: 1;
+    }
+  }
+  & [data-slot="toggle"][data-pressed] {
+    &, &:not([data-disabled]) {
+      border-color: var(--ui-muted-foreground);
+      --bark-corner-edge: var(--ui-muted-foreground);
+      background-color: transparent;
+    }
+    &:not([data-disabled]) {
+      color: var(--ui-foreground);
+
+      &:hover { background-color: var(--ui-muted-hover); }
+      &:active { background-color: var(--ui-muted-pressed); }
+    }
+  }
+}
+
+[data-profile="quiet"] [data-slot="menubar"] [data-slot="menu-trigger"],
+[data-profile="quiet"] [data-slot="tabs-tab"] { font-weight: var(--bark-button-weight); }
+
+/* Forced colours draw every edge, seen or not, and no shadow. So the frame is a thicker edge in the system's own
+   highlight and the words beside it have none, and a toggle that is on is filled: what is chosen shows by its shape. */
+@media (forced-colors: active) {
+  [data-slot="segmented-control"][data-variant="ghost"],
+  [data-profile="quiet"] [data-slot="segmented-control"] {
+    & [data-slot="segmented-control-item"] { border-color: Canvas; }
+    & [data-slot="segmented-control-indicator"] { border: 2px solid Highlight; }
+  }
+  [data-profile="quiet"] [data-slot="toggle"][data-pressed]:not([data-disabled]),
+  [data-profile="quiet"] [data-slot="toolbar"] [data-slot="toggle"][data-pressed]:not([data-disabled]) {
+    &, &:hover, &:active {
+      border-color: Highlight;
+      background: Highlight;
+      color: HighlightText;
+      forced-color-adjust: none;
+    }
   }
 }
 

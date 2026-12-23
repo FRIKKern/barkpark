@@ -3,9 +3,9 @@
 
 // A small cascade for the dist test. jsdom builds the page and matches selectors, but its own CSS parser drops a
 // sheet with @layer and nested rules, so postcss reads the sheet here and this file resolves what a browser would:
-// layers, specificity, source order, nesting, inheritance of custom properties, var() and light-dark(). Media
-// queries are read for a light, wide screen with no forced colours. Enough to ask "what does this element get",
-// not a browser.
+// layers, specificity, source order, nesting, @scope, inheritance of custom properties, var() and light-dark(). Media
+// queries are read for a light, wide screen with no forced colours, unless a test names another. Enough to ask "what
+// does this element get", not a browser.
 import postcss from 'postcss'
 
 const SCREEN = { 'prefers-color-scheme': 'light', 'forced-colors': 'none', 'prefers-reduced-motion': 'no-preference', 'prefers-contrast': 'no-preference', hover: 'hover', pointer: 'fine' }
@@ -33,7 +33,7 @@ export function splitTop(text, sep = ',') {
   return out.filter(Boolean)
 }
 
-function mediaMatches(params) {
+function mediaMatches(params, screen) {
   return splitTop(params).some((query) => {
     const negate = /^not\s/i.test(query)
     const tests = [...query.matchAll(/\(([^()]+)\)/g)].map(([, feature]) => {
@@ -42,7 +42,7 @@ function mediaMatches(params) {
         const px = parseFloat(value) * (/r?em$/.test(value) ? 16 : 1)
         return name === 'min-width' ? WIDTH >= px : WIDTH <= px
       }
-      return SCREEN[name] !== undefined && SCREEN[name] === value
+      return screen[name] !== undefined && screen[name] === value
     })
     const all = tests.length > 0 && tests.every(Boolean)
     return negate ? !all : all
@@ -77,13 +77,35 @@ export function specificity(selector) {
 const nest = (parent, child) =>
   splitTop(child).map((c) => (c.includes('&') ? c.replaceAll('&', `:is(${parent})`) : `:is(${parent}) ${c}`)).join(', ')
 
-/** The sheet as flat rules, with its layer order and @font-face blocks. */
-export function readSheet(css) {
+/** `(from) to (until)` of an @scope as two selector lists; `until` may be missing. */
+function scopeOf(params) {
+  const parts = []
+  for (let i = 0; i < params.length; i++) {
+    if (params[i] !== '(') continue
+    const open = i + 1
+    for (let depth = 1; depth; ) depth += params[++i] === '(' ? 1 : params[i] === ')' ? -1 : 0
+    parts.push(params.slice(open, i))
+  }
+  return { from: parts[0], until: parts[1] ?? null }
+}
+
+/** Whether `el` lies in a scope: some root at or above it, with no limit from below the root down to `el` itself. */
+function inScope(el, { from, until }, test) {
+  for (let root = el; root; root = root.parentElement) {
+    if (root.matches(from) && test(root)) return true
+    if (until && root.matches(until)) return false
+  }
+  return false
+}
+
+/** The sheet as flat rules, with its layer order and @font-face blocks. `screen` overrides the media features. */
+export function readSheet(css, screen = {}) {
+  const features = { ...SCREEN, ...screen }
   const layers = []
   const rules = []
   const faces = []
   const declsOf = (node) => (node.nodes ?? []).filter((n) => n.type === 'decl').map((d) => ({ prop: d.prop, value: d.value, important: d.important }))
-  const push = (selector, ctx, decls) => decls.length && ctx.media && rules.push({ selector, layer: ctx.layer, order: rules.length, decls })
+  const push = (selector, ctx, decls) => decls.length && ctx.media && rules.push({ selector, layer: ctx.layer, scope: ctx.scope, order: rules.length, decls })
   const visit = (node, ctx) => {
     for (const child of node.nodes ?? []) {
       if (child.type === 'rule') {
@@ -98,8 +120,9 @@ export function readSheet(css) {
           if (child.nodes && !names.length) names = [`anonymous-${layers.length}`]
           for (const n of names) if (!layers.includes(n)) layers.push(n)
           if (child.nodes) inner = { ...ctx, layer: names[0] }
-        } else if (name === 'media') inner = { ...ctx, media: ctx.media && mediaMatches(child.params) }
+        } else if (name === 'media') inner = { ...ctx, media: ctx.media && mediaMatches(child.params, features) }
         else if (name === 'supports') inner = ctx
+        else if (name === 'scope') inner = { ...ctx, scope: scopeOf(child.params) }
         else if (name === 'font-face') faces.push(Object.fromEntries(declsOf(child).map((d) => [d.prop, d.value])))
         if (inner) {
           if (ctx.selector) push(ctx.selector, inner, declsOf(child))
@@ -108,7 +131,7 @@ export function readSheet(css) {
       }
     }
   }
-  visit(postcss.parse(css), { layer: null, media: true, selector: null })
+  visit(postcss.parse(css), { layer: null, media: true, selector: null, scope: null })
   return { layers, rules, faces }
 }
 
@@ -130,7 +153,9 @@ export function cascade(sheet) {
     for (const { rule, parts } of matchers) {
       const hits = parts.filter(({ s }) => {
         try {
-          return el.matches(s)
+          // :scope is read alone only: jsdom would take it for `el` itself.
+          if (s === ':scope') return Boolean(rule.scope) && inScope(el, rule.scope, (root) => root === el)
+          return el.matches(s) && (!rule.scope || inScope(el, rule.scope, () => true))
         } catch {
           return false
         }
