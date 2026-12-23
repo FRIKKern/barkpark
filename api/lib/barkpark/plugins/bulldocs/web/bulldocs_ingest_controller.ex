@@ -119,8 +119,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
 
   alias Barkpark.Content
   alias Barkpark.Content.{CallerContext, Errors, Warnings}
-  alias Barkpark.Content.Papers.{BlockOps, MixedWriteGuard}
-  alias Barkpark.Plugins.Bulldocs.Web.{OpChange, PaperValidation, SyncFault, WriteGate}
+  alias Barkpark.Content.Papers.{BlockOps, BpmlView, MixedWriteGuard}
+  alias Barkpark.Plugins.Bulldocs.Web.{BpmlOps, OpChange, PaperValidation, SyncFault, WriteGate}
   alias Barkpark.PortableDoc.{Render, Validate}
   alias Barkpark.Tenancy
   alias BarkparkWeb.{ErrorResponse, StudioLocale}
@@ -761,7 +761,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
 
   # Give native blocks the same precedence as ingest when both shapes are sent.
   defp validate_normalize(_conn, %{"blocks" => blocks, "slug" => slug} = params)
-       when is_list(blocks) and is_binary(slug) and slug != "", do: {:ok, :json, params}
+       when is_list(blocks) and is_binary(slug) and slug != "",
+       do: {:ok, :json, params}
 
   # A BPML copy targets the command's slug, falling back to <paper slug> for older clients.
   defp validate_normalize(conn, %{"bpml" => bpml} = params) when is_binary(bpml) do
@@ -882,7 +883,13 @@ defmodule BarkparkWeb.BulldocsIngestController do
                 invalid_text(conn)
 
               true ->
-                ingest_blocks(conn, slug, merged["blocks"], merged)
+                dataset = blank_to_nil(params["dataset"]) || Content.paper_default_dataset()
+                scope = write_scope_opts(conn)
+
+                case BpmlView.check_ingest(slug, merged["blocks"], dataset, scope) do
+                  :ok -> ingest_blocks(conn, slug, merged["blocks"], merged)
+                  {:refused, body} -> ErrorResponse.emit_fields(conn, :unprocessable_entity, body)
+                end
             end
 
           {:error, errors} ->
@@ -1526,7 +1533,13 @@ defmodule BarkparkWeb.BulldocsIngestController do
   # is the prior behaviour). Threaded into Content.apply_paper_block_ops/2 as the
   # `:if_rev` opt so the check happens inside the atomic load, not racily here.
   def apply_op(conn, %{"slug" => slug, "ops" => ops} = params) when is_list(ops) do
-    case expand_bpml_ops(ops) do
+    dataset = params["dataset"] || Content.paper_default_dataset()
+    stored = fn -> BpmlView.stored_blocks(slug, dataset, write_scope_opts(conn)) end
+
+    case BpmlOps.expand(ops, stored) do
+      {:refused, body} ->
+        ErrorResponse.emit_fields(conn, :unprocessable_entity, body)
+
       {:error, errors} ->
         conn
         |> ErrorResponse.emit_fields(:unprocessable_entity, %{
@@ -1746,44 +1759,6 @@ defmodule BarkparkWeb.BulldocsIngestController do
               message: "an op could not be applied"
             })
         end
-    end
-  end
-
-  # An op MAY spell its payload as BPML: {"op":"replace-block","id":…,"bpml":"<callout …>"}.
-  # The fragment must parse to EXACTLY one block — one op, one block, so op
-  # receipts and counts stay truthful; multi-block edits are multiple ops.
-  defp expand_bpml_ops(ops) do
-    ops
-    |> Enum.with_index()
-    |> Enum.reduce_while({:ok, []}, fn
-      {%{"bpml" => bpml} = op, idx}, {:ok, acc} when is_binary(bpml) ->
-        case Barkpark.PortableDoc.Bpml.parse_blocks(bpml) do
-          {:ok, [block]} ->
-            {:cont, {:ok, [op |> Map.delete("bpml") |> Map.put("block", block) | acc]}}
-
-          {:ok, blocks} ->
-            {:halt,
-             {:error,
-              [
-                %{
-                  code: "bpml-fragment-arity",
-                  message:
-                    "op #{idx} bpml fragment parsed to #{length(blocks)} blocks — an op carries exactly one",
-                  line: 1,
-                  hint: "split into one op per block"
-                }
-              ]}}
-
-          {:error, errors} ->
-            {:halt, {:error, Enum.map(errors, &Map.put(&1, :op_index, idx))}}
-        end
-
-      {op, _idx}, {:ok, acc} ->
-        {:cont, {:ok, [op | acc]}}
-    end)
-    |> case do
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
-      error -> error
     end
   end
 

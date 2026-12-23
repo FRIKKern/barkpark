@@ -47,6 +47,16 @@ defmodule Barkpark.PortableDoc.Bpml.ListItems do
   tick: no `checked` in the text is `checked: false`, the shape Studio and
   Markdown store (`ticked/1`). A stored item that holds no `checked` prints the
   same, and `carry/2` gives it back as stored when its words were not edited.
+
+  A tick is told by its words, as HTML tells it: `checked`, `checked=""`,
+  `checked="checked"` and `checked="true"` in any case are ticked, and
+  `checked="false"` is not. Any other value is refused (`tick_attr/2`), as
+  nobody can say what it meant. In an ordinary list, where no tick is shown,
+  only `"true"` is ticked and nothing is refused.
+
+  A list is a checklist by `task="true"` alone. Another text is kept as it is
+  stored, so its paper can be pulled; a push may not bring in a new one
+  (`check_tasks/2`), as the checklist would become an ordinary list.
   """
 
   alias Barkpark.PortableDoc.Validate
@@ -292,6 +302,36 @@ defmodule Barkpark.PortableDoc.Bpml.ListItems do
 
   # ── the parser's side ───────────────────────────────────────────────────────
 
+  @doc "Whether the `<ul>` with these attributes is a checklist."
+  @spec checklist?([{String.t(), String.t()}]) :: boolean()
+  def checklist?(attrs), do: attr(attrs, "task") == "true"
+
+  @doc """
+  The attributes of an `<li>` with `checked` spelled `"true"` or `"false"`, or
+  the error of a checklist's item whose `checked` says neither.
+  """
+  @spec tick_attr([{String.t(), String.t()}], boolean()) :: {:ok, list()} | {:error, map()}
+  def tick_attr(attrs, checklist?) do
+    value = if checklist?, do: attr(attrs, "checked")
+
+    case value && String.downcase(value) do
+      nil -> {:ok, attrs}
+      ticked when ticked in ["", "checked", "true"] -> {:ok, tick_as(attrs, "true")}
+      "false" -> {:ok, tick_as(attrs, "false")}
+      _other -> {:error, bad_tick(value)}
+    end
+  end
+
+  defp tick_as(attrs, value), do: List.keystore(attrs, "checked", 0, {"checked", value})
+
+  defp bad_tick(value) do
+    %{
+      code: "bad-tick",
+      message: "checked=\"#{value}\" on an <li> of a checklist says neither ticked nor not",
+      hint: "write checked=\"true\" for a ticked item, and leave checked out for one that is not"
+    }
+  end
+
   @doc """
   An `<li>` read back: its inline nodes, then its nested lists. A plain item
   stays an inline array; `id`, `checked` or nested lists make it a map.
@@ -397,6 +437,44 @@ defmodule Barkpark.PortableDoc.Bpml.ListItems do
      }}
   end
 
+  @doc """
+  `:ok`, or `{:refused, body}` when a pushed top-level block holds a list whose
+  `task` is a text, more often than the stored top-level block with its id
+  does. For blocks that came as BPML: `<ul task>` would else make a checklist
+  an ordinary list, and none of its ticks would show.
+  """
+  @spec check_tasks([map()], [map()]) :: :ok | {:refused, map()}
+  def check_tasks(pushed, stored) do
+    stored_by_id = for %{"id" => id} = b <- stored, is_binary(id), into: %{}, do: {id, b}
+
+    Enum.find_value(pushed, :ok, fn block ->
+      with [value | _] <- text_tasks(block) -- text_tasks(stored_by_id[block["id"]]),
+           do: {:refused, bad_task(value, block)},
+           else: (_ -> nil)
+    end)
+  end
+
+  defp bad_task(value, block) do
+    where = if is_binary(block["id"]), do: " in #{block["type"]} #{block["id"]}", else: ""
+
+    %{
+      code: "bpml",
+      message:
+        "task=\"#{value}\" on a <ul>#{where} does not make it a checklist; nothing was written",
+      hint: "write task=\"true\" for a checklist, and leave task out for an ordinary list"
+    }
+  end
+
+  # The `task` of every list in `value` that holds a text there, at any depth.
+  defp text_tasks(%{"type" => t} = map) when t in @list_types do
+    own = if is_binary(map["task"]), do: [map["task"]], else: []
+    own ++ Enum.flat_map(Map.values(map), &text_tasks/1)
+  end
+
+  defp text_tasks(%{} = map), do: Enum.flat_map(Map.values(map), &text_tasks/1)
+  defp text_tasks(list) when is_list(list), do: Enum.flat_map(list, &text_tasks/1)
+  defp text_tasks(_other), do: []
+
   # Every `{id, item}` of the lists in `value`, at any depth, in order.
   defp item_ids(value), do: value |> collect([]) |> Enum.reverse()
 
@@ -434,8 +512,14 @@ defmodule Barkpark.PortableDoc.Bpml.ListItems do
     Enum.map(pushed, fn
       %{} = block ->
         s = Map.get(stored_by_id, block["id"])
-        {block, _left} = block |> walk(index(s)) |> without_tick(unticked(s))
-        block
+
+        # A `<kept>` line is the stored block already, and nothing in it is touched.
+        if block == s do
+          block
+        else
+          {block, _left} = block |> walk(index(s)) |> without_tick(unticked(s))
+          block
+        end
 
       other ->
         other
