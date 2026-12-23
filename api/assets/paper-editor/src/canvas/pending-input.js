@@ -61,6 +61,7 @@ export class PendingInput {
     this.entries = new Map();
     this.provisional = new Map();
     this.imagePicks = new Map();
+    this.refused = new Map(); // forms of code blocks in a save the host refused: the next still has to say they are the author's, until one is accepted
     this.version = 0;
     this.tokens = new WeakMap();
     this.retained = null;
@@ -317,14 +318,22 @@ export class PendingInput {
       content.filter(node => node.type !== "bpImage" || !uploadNotice(node.attrs)) };
   }
 
-  // The document to be diffed for a save, with the forms of each code block that this author wrote in.
+  // The forms of each code block that this author wrote in and that are not stored yet: { id: forms }.
+  get wrote() {
+    const all = new Map(this.refused);
+    for (const [id, { forms }] of this.entries) if (forms) all.set(id, [...new Set([...(all.get(id) ?? []), ...forms])]);
+    return all;
+  }
+
+  // The document to be diffed for a save, with those forms on it.
   withWrote(doc) {
+    const known = this.wrote;
     const wrote = (node) => {
-      const forms = node.type === "bpCode" && this.entries.get(node.attrs?.bpId)?.forms;
+      const forms = node.type === "bpCode" && known.get(node.attrs?.bpId);
       if (forms) return { ...node, attrs: { ...node.attrs, bpCodeWrote: forms } };
       return ["bpSection", "bpExpandable"].includes(node.type) && node.content ? { ...node, content: node.content.map(wrote) } : node;
     };
-    return [...this.entries.values()].some((entry) => entry.forms) ? { ...doc, content: (doc.content || []).map(wrote) } : doc;
+    return known.size ? { ...doc, content: (doc.content || []).map(wrote) } : doc;
   }
 
   // A converter can legitimately drop a PM-only change. Before retiring it

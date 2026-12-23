@@ -180,6 +180,7 @@ export function installInput(host, remote, plan, choice = false) {
   host._debounceBaselineBlocks = survivors.size ? host._blocks : null;
   host._emitCache = null;
   host._clearPendingServerBlocks();
+  for (const id of pending.refused.keys()) if (!survivors.has(id)) pending.refused.delete(id);
   for (const [id, entry] of pending.entries) {
     if (!survivors.has(id)) pending.entries.delete(id);
     else {
