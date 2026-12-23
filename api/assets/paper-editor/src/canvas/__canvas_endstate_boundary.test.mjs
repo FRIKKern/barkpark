@@ -219,6 +219,7 @@ const DEFINITIONS = [
   {"key":"instance:get:acknowledgedSaves","owner":"canvas-lifecycle.js","exportSymbol":"getAcknowledgedSaves","static":false,"kind":"get","name":"acknowledgedSaves","async":false,"runtimeLength":0,"header":"get acknowledgedSaves() ","bodySha256":"c00f5ed824c320bd72bb29bba1b07bf970a5e7d3ca7be816b8e3bb665582b062","wrapper":"  get acknowledgedSaves() { return lifecycleMethods.getAcknowledgedSaves.call(this, ...arguments); }","wrapperSha256":"d127bd2ef63fea2828d74ad82a2ca5f4f9e9aee33db3c89204b466fe6a30bc4a"},
 ];
 const IMPORTS = [
+  {"consumer":"canvas-document.js","source":"./code-forms.js","kind":"named","imported":"shownCode","local":"shownCode"},
   {"consumer":"canvas-document.js","source":"./inline-object.js","kind":"named","imported":"editInlineObjectAt","local":"editInlineObjectAt"},
   {"consumer":"canvas-document.js","source":"./inline-object.js","kind":"named","imported":"editObjectBlockAt","local":"editObjectBlockAt"},
   {"consumer":"canvas-document.js","source":"./inline-object.js","kind":"named","imported":"HostObjectDialog","local":"HostObjectDialog"},
@@ -523,8 +524,8 @@ const FILES = {
     "1f6ffeeda925e9979669c6413ac8bd816706401f0e3fccd09753ba887ae655be"
   ],
   "canvas-document.js": [
-    338,
-    "bac94eac3cfd93bf895a801a2dbe9361a5f1eb1972e89cfaeab8508e67a901d5"
+    340,
+    "1cd07a6aa63d6e58844d657dea9e8fcee68ab9d36c212965f53a153a856fd47f"
   ],
   "canvas-server.js": [
     689,
@@ -578,7 +579,7 @@ const COMMENT_OWNERS = {
 assert.equal(DEFINITIONS.length, 205, "all class definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.exportSymbol).length, 77, "all newly moved definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.bodySha256).length, 202, "every non-field body is hash-locked");
-assert.equal(IMPORTS.length, 176, "complete lexical import closure is specified");
+assert.equal(IMPORTS.length, 177, "complete lexical import closure is specified");
 assert.equal(EXPORTS.length, 86, "complete leaf export surface is specified");
 assert.deepEqual(COMMENTS, { count: 1183, multisetSha256: "cbd2ee43a46686e276f011889869443cbda02e9d2bef975f0d2a3c11f1f5df35" });
 

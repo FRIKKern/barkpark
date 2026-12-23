@@ -361,7 +361,9 @@ export class PendingInput {
       const pos = host._topLevelPos(entry.id);
       const node = pos == null ? null : tr.doc.nodeAt(pos);
       if (node?.attrs.bpId !== entry.id || node.type.name !== entry.kind) continue;
-      tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...entry.attrs });
+      // Undo in a code block gives back the form that was written in, and leaves the others.
+      if (entry.kind === "bpCode") for (const [key, value] of Object.entries(entry.attrs)) tr.setNodeAttribute(pos, key, value);
+      else tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...entry.attrs });
       applied.push(entry);
     }
     if (!tr.docChanged) return this.fail();

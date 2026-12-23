@@ -61,7 +61,7 @@ try {
   assert.equal(batches.length, 0, "all three values remain inside node debounce timers");
   assert.equal(canvas.flushPendingChanges(), true, "canvas flush emits the node edits immediately");
   assert.deepEqual(batches, [[
-    { op: "patch-block", id: "code-1", patch: { value: "final code", lang: "text" } },
+    { op: "patch-block", id: "code-1", patch: { value: "final code" } },
     { op: "patch-block", id: "field-1", patch: { value: "final field" } },
     {
       op: "patch-block",

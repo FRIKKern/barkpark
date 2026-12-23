@@ -124,7 +124,7 @@ P	run-project.js	f4001a6c03902709e2a5f577e5e9d89f9b2cbf7f478def1039f479045cd9bc4
 N	run-node-core.js	85bac095f762d0fb3ab77c81e01105991cb589d46139dec1241454807d019d64	69b4e687f4be029a7495adc5e688a90b9b3f7040e190df9731e372cdde22e462	430
 C	run-container-codecs.js	18d587e1c72ca8a501582364d0db65c0711c43b15ca3be831174b21043620471	4bfb6dbf73a700bef03a5e6474d1eebc6e4b214737d41b1793274fd356dbca36	660
 D	run-diff-utils.js	c80f81e5ac1a5f1149e2fa8a39e866d88957ecf76e6504d9c8c88a99b70a2bcd	1df7e00fb0e23760978f737997a357f57c8ec653f9bb681a9b2700f8e7e826b4	200
-R	run-reverse-echo.js	529fd96e3d8a6ad4ea82e05fb0af5fa0de4b2dfccbfa332dc2f885218bd3bc01	f77dc0d2a15d9f9fc023210f4779154dc6e3668f5380368d929474a99705d7f0	560
+R	run-reverse-echo.js	c5ce9d822447542ad99d493889d990c8ba52a5e056d98fec16cca8edff09dfda	2a68dddcd6b6a7101dfc2c90cae291b80cfc2236f86cfe8004e91184b212320b	560
 O	run-ops.js	9551b89b3ea5c629a3a1645a90a5ea58848944523a457940041a99a4d5d33cf7	3b12c732c94430ad76aa4202cccb92d891804968a20e4cf2b2fabdb93be72457	699
 `.trim().split("\n").map((line) => {
   const [id, path, moduleHash, aggregateHash, cap] = line.split("\t");
@@ -197,13 +197,13 @@ D	run-diff-utils.js	opsRebaseSafe	1615	2170	3116	16cecc4fddad304388eabdbf0919681
 D	run-diff-utils.js	minimalMoves	3116	3669	5277	01d4d65c0f5109e3edd2690a86c5ba55e3874d39a5e3898815e47f3f3252bccb	25e5763aa591bb3d7b91d848ed57803ecf6c079f96d45a0ea67727dc5f4e0ba7
 D	run-diff-utils.js	withAlignDrop	5277	5811	6225	d884e7979f70bdc72f879ddb98bea83d27d3b7221c6cb5f59cae5ffc80e61417	e1fbd494c3db1adde59fa66b2e79d66dbb2708bd99d156c49b3b91f3b373e0a6
 D	run-diff-utils.js	withListStartDrop	6225	6638	6941	5c078584935df9d288e58b63b6f53760275459bd5ae09574d20f00aab3b75b1e	14c2a00a9bc5facf569dbafb51888f1e18ffbe606bd834d26740105a3c05cf73
-R	run-reverse-echo.js	docToBlocks	1785	3261	4145	1d1e28744019daf0a48f77cebe82edec68c6af7cb27fb1730c9458c38c948aa9	27ff141359559795fb79173dc897635ee3ebea2ac12b20ca3b74eea725f2ea58
-R	run-reverse-echo.js	reconcileServerEcho	4145	6496	8128	c30b57100a3f418fa721da335d982800758ce09e5986659d97164f1297da5bd3	4ef74943e2f857d2c53f6ea01f310182ac2d0a2446b06c04e4da697a0d26cd31
-R	run-reverse-echo.js	nodeContentEqual	8128	8492	13587	84e627a0be3a2baba6a1afb018d14c8764d6f5e8a6fc379aa8a5bf3da49f26ff	efcc5c04940a7f39523aac6e50db4bbc89c79946aa6e429e05d9d4493ee244ab
-R	run-reverse-echo.js	stableSectionKey	13587	13848	14610	bc179196ba0eebcd7da16c04c827ccfaeeeb06611dffb5d232ffbcca74549378	d73985965fee30803675c724bfc50dcef5e8f0a9361197d3db61ec355780ae7b
-R	run-reverse-echo.js	carriedBlockEqual	14610	14806	15066	a2f4e53b40048455559a69bc9a63fb00489b84c9b8fceb01e3c2c0daa68fdcd0	289745f0cd653540bb4a791ffdafd500cc2f00b9cd9f78299845d7a1439d54fc
-R	run-reverse-echo.js	stripId	15066	15148	15285	b6d8b8bca96037af77ad73b3de74503c20ad51b22061213cf97f1104ece00e75	69b7be1b0f288fea49bee5bded5a5c461e0b3cbf27e1a260f2985027eed3507e
-R	run-reverse-echo.js	nextNodeToBlock	15285	15808	22547	9ea4bee07d9bf7cd2421c5904474023aca3317f68b251dcf3179c93505ba4f67	da02350ed38ca8b1ef7e8b9d8f6d8660002caf2cb00fad3078d2c4d70fc04255
+R	run-reverse-echo.js	docToBlocks	1812	3288	4172	1d1e28744019daf0a48f77cebe82edec68c6af7cb27fb1730c9458c38c948aa9	27ff141359559795fb79173dc897635ee3ebea2ac12b20ca3b74eea725f2ea58
+R	run-reverse-echo.js	reconcileServerEcho	4172	6523	8155	c30b57100a3f418fa721da335d982800758ce09e5986659d97164f1297da5bd3	4ef74943e2f857d2c53f6ea01f310182ac2d0a2446b06c04e4da697a0d26cd31
+R	run-reverse-echo.js	nodeContentEqual	8155	8519	13618	d5ea72b0b4df5cefb5aa509c86dbc92ccce89ddb7cc72e38c03597517b907bbb	5e2401f7cee98ae46e96693cb802bf12edb2f6d595e5413f6fdfebd1933d6225
+R	run-reverse-echo.js	stableSectionKey	13618	13879	14641	bc179196ba0eebcd7da16c04c827ccfaeeeb06611dffb5d232ffbcca74549378	d73985965fee30803675c724bfc50dcef5e8f0a9361197d3db61ec355780ae7b
+R	run-reverse-echo.js	carriedBlockEqual	14641	14837	15097	a2f4e53b40048455559a69bc9a63fb00489b84c9b8fceb01e3c2c0daa68fdcd0	289745f0cd653540bb4a791ffdafd500cc2f00b9cd9f78299845d7a1439d54fc
+R	run-reverse-echo.js	stripId	15097	15179	15316	b6d8b8bca96037af77ad73b3de74503c20ad51b22061213cf97f1104ece00e75	69b7be1b0f288fea49bee5bded5a5c461e0b3cbf27e1a260f2985027eed3507e
+R	run-reverse-echo.js	nextNodeToBlock	15316	15839	22578	9ea4bee07d9bf7cd2421c5904474023aca3317f68b251dcf3179c93505ba4f67	da02350ed38ca8b1ef7e8b9d8f6d8660002caf2cb00fad3078d2c4d70fc04255
 O	run-ops.js	runToOps	1842	1844	29968	ec011ef891289a2880514171d4ef6db3dc35ea1ea69630b357265d1c8bf97b84	36b212d862dd1101d8e28f4d90767f27ad6a5143fa0dc6c734cb4e1d840fa59d
 `.trim().split("\n").map((line) => {
   const [group, path, name, attachedStart, start, end, declHash, attachedHash] = line.split("\t");
@@ -328,6 +328,7 @@ run-container-codecs.js	../convert.js	tiptapToBlock	tiptapToBlock
 run-container-codecs.js	./run-diff-utils.js	withAlignDrop	withAlignDrop
 run-diff-utils.js	./projection-json.js	canonicalJSON	canonicalJSON
 run-diff-utils.js	../convert.js	listStart	listStart
+run-reverse-echo.js	./code-forms.js	sameCode	sameCode
 run-reverse-echo.js	./run-kinds.js	CANVAS_CONTAINER_BP_TYPE_BY_NODE	CANVAS_CONTAINER_BP_TYPE_BY_NODE
 run-reverse-echo.js	./run-structured-codecs.js	actionNodeChanged	actionNodeChanged
 run-reverse-echo.js	./run-structured-codecs.js	actionNodeToBlock	actionNodeToBlock
@@ -339,7 +340,6 @@ run-reverse-echo.js	./run-content-codecs.js	cardNodeChanged	cardNodeChanged
 run-reverse-echo.js	./run-content-codecs.js	cardNodeToBlock	cardNodeToBlock
 run-reverse-echo.js	./run-template-attrs.js	carryTemplateAttrs	carryTemplateAttrs
 run-reverse-echo.js	./run-node-core.js	classifyNode	classifyNode
-run-reverse-echo.js	./run-scalar-codecs.js	codeNodeChanged	codeNodeChanged
 run-reverse-echo.js	./run-scalar-codecs.js	codeNodeToBlock	codeNodeToBlock
 run-reverse-echo.js	./run-container-codecs.js	columnsNodeChanged	columnsNodeChanged
 run-reverse-echo.js	./run-container-codecs.js	columnsNodeToBlock	columnsNodeToBlock

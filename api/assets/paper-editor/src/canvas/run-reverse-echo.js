@@ -1,3 +1,4 @@
+import { sameCode } from "./code-forms.js";
 import { buildPatchBlockOp } from "../convert.js";
 import { canonicalJSON, deepClone } from "./projection-json.js";
 import {
@@ -20,7 +21,7 @@ import {
 } from "./run-node-core.js";
 import { runToTiptap } from "./run-project.js";
 import {
-  codeNodeChanged, codeNodeToBlock, diagramNodeChanged, diagramNodeToBlock, isTechnicalAtomNode,
+  codeNodeToBlock, diagramNodeChanged, diagramNodeToBlock, isTechnicalAtomNode,
   roleNodeChanged, roleNodeToBlock, stageNodeChanged, stageNodeToBlock, technicalNodeChanged,
   technicalNodeToBlock,
 } from "./run-scalar-codecs.js";
@@ -189,7 +190,7 @@ export function nodeContentEqual(serverNode, liveNode) {
     if (type === "bpDiagram") return !diagramNodeChanged(serverNode, liveNode);
     if (isTechnicalAtomNode(type))
       return !technicalNodeChanged(serverNode, liveNode);
-    return !codeNodeChanged(serverNode, liveNode);
+    return sameCode(serverNode.attrs, liveNode.attrs);
   }
   // Field (control-atom): the normalized value.
   if (isCanvasFieldNode(type)) {
