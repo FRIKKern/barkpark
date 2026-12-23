@@ -1,7 +1,7 @@
 {
   "contract": "1.27.0",
   "editor": "0.1.0-alpha.2",
-  "build": "8d021188cc9d",
+  "build": "fae2561ef9ec",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -840,6 +840,7 @@
         "_pasteImageFiles",
         "_pasteImagesLeftOut",
         "_pasteMarkdown",
+        "_pasteNotPlain",
         "_pasteNoticeDismiss",
         "_pastePlainText",
         "_patchUploadNode",
@@ -1427,6 +1428,7 @@
       "data-lead",
       "data-live",
       "data-locked",
+      "data-marker",
       "data-media",
       "data-node-view-failed",
       "data-note-body",
