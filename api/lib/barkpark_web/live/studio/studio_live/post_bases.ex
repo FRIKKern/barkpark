@@ -37,26 +37,6 @@ defmodule BarkparkWeb.Studio.StudioLive.PostBases do
       Enum.to_list(assigns[:editor_unsaved_keys] || MapSet.new())
   end
 
-  @doc """
-  Whether a version the page has had holds `value` at `path`, a path in `form`: a row on
-  the way is any with the same `_key`, and one without a key any without one.
-  """
-  def held?(socket, form, path, value),
-    do: Enum.any?(bases(socket), &at?(&1.content, form, path, value))
-
-  defp at?(was, _now, [], value), do: (was || "") == value
-
-  defp at?(was, now, [i | path], value) when is_integer(i) and is_list(was) and is_list(now) do
-    row = Enum.at(now, i)
-    Enum.any?(was, &(key(&1) == key(row) and at?(&1, row, path, value)))
-  end
-
-  defp at?(%{} = was, %{} = now, [key | path], value), do: at?(was[key], now[key], path, value)
-  defp at?(_was, _now, _path, _value), do: false
-
-  defp key(%{"_key" => key}), do: key
-  defp key(_row), do: nil
-
   # A named input identifies a form change whose sibling values may be stale.
   @doc false
   def untouched_keys(%{assigns: %{editor_post_path: [_ | _]}} = socket, posted) do

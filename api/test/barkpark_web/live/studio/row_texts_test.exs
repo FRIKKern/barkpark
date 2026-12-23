@@ -316,15 +316,18 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
     end
   end
 
-  # A post carries each text as the page drew it. One on its way when somebody else
-  # saves holds the old text of the row they wrote in, and that is not written.
-  describe "beside a row without a key of its own" do
+  # A post carries each text as the page drew it. In a list where a row without a key of
+  # its own has come since, only the text the post is a change of is written.
+  describe "when a row without a key of its own has come" do
     @two "doc[rows][1].intro.nob"
     @three "doc[rows][2].intro.nob"
 
     defp nob(c), do: for(row <- stored(c)["rows"], do: row["intro"]["nob"])
     defp put_two(content, text), do: put_in(content, ["rows", Access.at(1), "intro", "nob"], text)
     defp typed(name, text), do: %{name => text, "_target" => [name]}
+
+    defp shown?(page, words),
+      do: render(page) =~ "Your text was in a row" and render(page) =~ words
 
     for view <- [:desk, :classic],
         canonical <- [true, false],
@@ -333,33 +336,48 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
       @key key
       @on "#{what}, #{view}, canonical shapes #{canonical}"
 
-      for came <- [:from_the_start, :before, :with_the_text] do
-        @came came
-        @tag canonical: canonical
-        test "the text somebody else saved in row two stays when a post on its way is about another place, a row with #{@on}, #{came}",
-             c do
-          for {edits, three} <- [
-                {%{"doc[probe]" => "again"}, "<p>Ingress Three</p>"},
-                {typed(@three, "<p>Mine</p>"), "<p>Mine</p>"}
-              ] do
-            save(c, if(@came == :from_the_start, do: with_new(@key), else: content()))
-            page = open(c, @view)
-            if @came == :before, do: save(c, with_new(@key))
-            render(page)
-            post = built(page, edits)
-            save(c, @key |> with_new() |> put_two("<p>Theirs</p>"))
-            assert render(page) =~ "Theirs"
-            EditorPost.hook(page, "autosave", post)
-            assert ["<p>Ingress One</p>", "<p>Theirs</p>", ^three | _] = nob(c)
-          end
+      @tag canonical: canonical
+      test "what somebody else saved in row two stays when a post on its way is about another place, #{@on}",
+           c do
+        for {edits, three} <- [
+              {%{"doc[probe]" => "again"}, "<p>Ingress Three</p>"},
+              {typed(@three, "<p>Mine</p>"), "<p>Mine</p>"}
+            ],
+            theirs <- ["<p>Theirs</p>", nil] do
+          save(c, content())
+          page = open(c, @view)
+          post = built(page, edits)
+
+          # They wrote in it, or took it away with its field.
+          new =
+            if theirs,
+              do: put_two(with_new(@key), theirs),
+              else: with_new(@key) |> pop_in(["rows", Access.at(1), "intro"]) |> elem(1)
+
+          save(c, new)
+          assert render(page) =~ "Ingress New"
+          EditorPost.hook(page, "autosave", post)
+          assert ["<p>Ingress One</p>", ^theirs, ^three | _] = nob(c)
         end
       end
 
       @tag canonical: canonical
-      test "nor is a text this page had stored before theirs written again, by a change of another row or by Save, a row with #{@on}",
+      test "words on their way in row two are shown when somebody else has written there, #{@on}",
+           c do
+        page = open(c, @view)
+        post = built(page, typed(@two, "<p>Mine</p>"))
+        save(c, put_two(with_new(@key), "<p>Theirs</p>"))
+        assert render(page) =~ "Theirs"
+        EditorPost.hook(page, "autosave", post)
+        assert Enum.at(nob(c), 1) == "<p>Theirs</p>"
+        assert shown?(page, "Mine")
+      end
+
+      @tag canonical: canonical
+      test "a text this page had stored before theirs is not written again, by a change of another row or by Save, #{@on}",
            c do
         for how <- ["autosave", "save"], mine <- ["<p>Mine first</p>", ""] do
-          save(c, with_new(@key))
+          save(c, content())
           page = open(c, @view)
           post_page(page, typed(@two, mine))
           assert (Enum.at(nob(c), 1) || "") == mine
@@ -370,7 +388,7 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
               do: page |> built(%{@two => mine}) |> Map.delete("_target"),
               else: built(page, Map.put(typed(@three, "<p>Mine</p>"), @two, mine))
 
-          save(c, put_two(stored(c), "<p>Theirs</p>"))
+          save(c, put_two(with_new(@key), "<p>Theirs</p>"))
           assert render(page) =~ "Theirs"
           EditorPost.hook(page, how, post)
           assert Enum.at(nob(c), 1) == "<p>Theirs</p>", inspect({how, mine})
@@ -378,28 +396,39 @@ defmodule BarkparkWeb.Studio.RowTextsTest do
       end
 
       @tag canonical: canonical
-      test "a Save stores what was written since the last post, a row with #{@on}", c do
-        save(c, with_new(@key))
+      test "words a Save has that no post was about are shown, #{@on}", c do
         page = open(c, @view)
+        # The page is drawn before the row comes.
+        assert render(page) =~ "Ingress Two"
+        save(c, with_new(@key))
+        assert render(page) =~ "Ingress New"
         post_page(page, typed(@two, "<p>One</p>"))
+        assert Enum.at(nob(c), 1) == "<p>One</p>"
         post = page |> built(%{@two => "<p>One two</p>"}) |> Map.delete("_target")
         EditorPost.hook(page, "save", post)
-        assert Enum.at(nob(c), 1) == "<p>One two</p>"
+        assert Enum.at(nob(c), 1) == "<p>One</p>"
+        assert shown?(page, "One two")
       end
 
-      # The post of a page that joins again names its first input, not the one written in.
+      # The page does not know what was saved while it was away.
       @tag canonical: canonical
-      test "what was written while the page was offline is stored when it joins again, a row with #{@on}",
+      test "what somebody else saved in row two while the page was offline stays when it joins again, #{@on}",
            c do
-        save(c, with_new(@key))
-        page = reconnected(c, @view, open(c, @view), "items", false)
-        post_page(page, %{@two => "<p>Offline</p>"})
-        assert Enum.at(nob(c), 1) == "<p>Offline</p>"
+        for edits <- [%{"doc[probe]" => "again"}, typed(@two, "<p>Mine</p>")],
+            how <- ["autosave", "save"] do
+          save(c, content())
+          page = open(c, @view)
+          post = built(page, edits)
+          save(c, put_two(with_new(@key), "<p>Theirs</p>"))
+          page = reconnected(c, @view, page, "languages", false)
+          post = if how == "save", do: Map.delete(post, "_target"), else: post
+          EditorPost.hook(page, how, post)
+          assert Enum.at(nob(c), 1) == "<p>Theirs</p>", inspect({how, edits})
+        end
       end
 
       @tag canonical: canonical
-      test "a text on its way follows its row, and is shown when the row is gone, a row with #{@on}",
-           c do
+      test "a text on its way follows its row, and is shown when the row is gone, #{@on}", c do
         page = open(c, @view)
         post = built(page, typed(@two, "<p>typed</p>"))
         save(c, Map.update!(content(), "rows", &[row("New", @key) | &1]))

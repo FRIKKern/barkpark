@@ -189,7 +189,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
           phx-debounce="500"
           data-lang={@lang}
         />
-        <input :if={@row} type="hidden" name="_bp_rt_owner[]" value={LanguageRows.entry(@name, @row)} />
+        <input :if={@row} type="hidden" name="_bp_rt_owner[]" value={LanguageRows.entry(@name, @row, @lang)} />
         <%!-- The row's label names the hidden input, so the editor body
               is named here: "<field> (<lang>)" (task-05710d91d03d7fc9). --%>
         <bp-rich-text-editor

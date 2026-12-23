@@ -93,9 +93,18 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
   """
   def loaded(socket) do
     page = socket.assigns[:editor_rejoin_form]
-    socket = load(socket, page)
+    socket = socket |> joined_again() |> load(page)
     assign(socket, editor_field_language_ids: OldPage.here?() and former?(page, socket))
   end
+
+  # What somebody else saved while the page was away is not counted in its editors
+  # (`LanguageRows.place/5`), for as long as this socket lives.
+  defp joined_again(%{assigns: assigns} = socket),
+    do:
+      assign(socket,
+        editor_joined_again:
+          assigns[:editor_joined_again] == true or is_tuple(assigns[:editor_rejoin_form])
+      )
 
   defp former?({_doc, _gen, _rows, :language_ids}, _socket), do: false
   defp former?(page, socket), do: is_tuple(page) and elem(page, 0) == PostIdentity.of(socket)
@@ -219,7 +228,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
   @doc "Dropped without being taken (a load that is not the rejoin's)."
   def forget(socket),
     do:
-      assign(socket,
+      assign(joined_again(socket),
         editor_rejoin_form: nil,
         editor_rt_index_ids: false,
         editor_row_index_ids: false,
