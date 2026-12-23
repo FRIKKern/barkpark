@@ -330,6 +330,12 @@ export class PendingInput {
         // same codec to distinguish those from an omitted author edit.
         const remaining = this.host._ro([before], this.host._rt([next]), { preserveNewIds: true });
         if (!remaining || remaining.length) return false;
+        // A code block may leave out a change nobody here made (code-forms.js). That is settled: it must not keep the
+        // rest of the page from being saved.
+        if (before.type === "code" && next.type === "code") {
+          reverted.push(id);
+          continue;
+        }
         if ((parent || Object.keys(entry.raw).length) && !equal(this.host._rt([before]), this.host._rt([next]))) return false;
       }
       reverted.push(id);

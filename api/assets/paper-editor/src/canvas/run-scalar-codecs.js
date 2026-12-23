@@ -281,8 +281,8 @@ function codeBlockToNode(block, bpId, bpType) {
 // codeNodeToBlock(node, id) → the block as it was stored, with what was written in it.
 function codeNodeToBlock(node, id) {
   const body = codeBody(node?.attrs);
-  // With no form at all, as when it is new: `value` is where new code is stored.
-  if (!CODE_FORMS.some((key) => key in body)) body.value = "";
+  // A new one has no form yet: `value` is where new code is stored.
+  if (node?.attrs?.bpCodeRest == null && !CODE_FORMS.some((key) => key in body)) body.value = "";
   return { id, type: "code", ...body };
 }
 

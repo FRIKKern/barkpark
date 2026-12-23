@@ -28,6 +28,10 @@ export function shownKey(forms) {
   return CODE_FORMS.find((key) => !blank(textOf(forms?.[key]))) ?? CODE_FORMS.find((key) => isForm(forms?.[key])) ?? "value";
 }
 
+// An author who empties the box to write anew must not find the next form there under their fingers. So the box stays
+// with its form while that one, and every one before it, is empty.
+export const staysWith = (key, forms) => CODE_FORMS.slice(0, CODE_FORMS.indexOf(key) + 1).every((one) => blank(textOf(forms?.[one])));
+
 export const shownCode = (forms) => textOf(forms?.[shownKey(forms)]);
 
 // Does it hold other code than what it shows?
@@ -56,7 +60,8 @@ export function codeAttrs(block) {
   const attrs = { value: formOf(block?.value) };
   for (const key of CODE_FORMS.slice(1)) if (isForm(block?.[key])) attrs[key] = block[key];
   if (typeof block?.lang === "string" && block.lang !== "") attrs.lang = block.lang;
-  const rest = codeRest(block);
+  // A block with no code key at all is not a new one, whose code will be in `value`: {} says so.
+  const rest = codeRest(block) ?? (CODE_FORMS.some((key) => key in (block ?? {})) ? null : {});
   if (rest) attrs.bpCodeRest = rest;
   return attrs;
 }
@@ -70,13 +75,13 @@ export function codeBody(attrs) {
   return body;
 }
 
-// What the author did to the code between two nodes: { key: form }. They write in the code that is shown, so only
-// that key can be theirs, or the one they emptied. An older copy of the block, back by undo, may lack a key or hold
-// an old one: nobody here did that.
+// What the author did to the code between two nodes: { key: form }. They write in the code that is shown, and come to
+// the next one only by emptying it, so what stands behind the shown one is not theirs. An older copy of the block, back
+// by undo, may lack a key or hold an old one there: nobody here did that.
 export function writtenForms(prev, next) {
-  const [was, is] = [shownKey(prev), shownKey(next)];
-  return Object.fromEntries(CODE_FORMS.filter((key) => next?.[key] != null && !same(prev?.[key], next[key])
-    && (key === is || (key === was && blank(textOf(next[key]))))).map((key) => [key, next[key]]));
+  const shown = CODE_FORMS.findIndex((key) => !blank(textOf(next?.[key])));
+  return Object.fromEntries(CODE_FORMS.filter((key, at) => next?.[key] != null && !same(prev?.[key], next[key])
+    && (shown < 0 || at <= shown)).map((key) => [key, next[key]]));
 }
 
 // Two nodes that hold the same, however nothing is written.

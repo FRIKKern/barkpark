@@ -67,7 +67,7 @@ import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 
 import { Node, mergeAttributes } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
-import { CODE_FORMS, asLines, inShape, shownKey, textOf } from "./code-forms.js";
+import { CODE_FORMS, asLines, inShape, shownKey, staysWith, textOf } from "./code-forms.js";
 import { configControlHidden } from "../contract.js";
 // THE tokenizer, shared with the reader (plan #27): the highlight layer under the textarea.
 import { highlightHtml } from "../code-highlight.js";
@@ -321,14 +321,13 @@ export const Code = Node.create({
         langInput.style.display = hide ? "none" : "";
       };
 
-      // The form that is shown is the one that is written in. While the cursor is in the box it stays the same one:
-      // an author who empties it to write anew must not find the next form there under their fingers.
+      // The form that is shown is the one that is written in.
       let key = null;
       let forms = {};
       const paint = (n) => {
         n = draftNode(editor, n);
         forms = n.attrs ?? {};
-        if (key === null || !area.matches(":focus")) key = shownKey(forms);
+        if (key === null || !area.matches(":focus") || !staysWith(key, forms)) key = shownKey(forms);
         const value = asLines(textOf(forms[key]));
         const lang = typeof forms.lang === "string" ? forms.lang : "";
         if (area.value !== value) area.value = value;
