@@ -976,10 +976,10 @@ defmodule Barkpark.StudioChat.Recorder do
   end
 
   # Frame-silence reaper: nothing arrived for @idle_after_ms. Close the
-  # subprocess (the persisted cursor makes the next send lazy-resume) and tell
-  # any idle viewers honestly. `:close` produces NO exit message (charter D18),
-  # so we broadcast the teardown ourselves and stop.
+  # subprocess (the persisted cursor makes the next send lazy-resume), store what an
+  # unended turn wrote, and tell any viewers: `:close` sends no exit (charter D18).
   def handle_info(:idle_reap, state) do
+    if state.runtime_text != "", do: persist_split(state, nil)
     StudioChat.ChatNote.quiet(state.session_id)
     if pid = state.session, do: Runtime.close(state.provider, pid)
     session_exited(state)

@@ -432,6 +432,51 @@ defmodule BarkparkWeb.Studio.ChatWaitingMessagePageTest do
     assert Enum.filter(lines(page), &(&1 =~ "answer.")) == answers
   end
 
+  # A chat closes after 30 quiet minutes, also on a turn that never ended.
+  test "the words of a turn that never ended are kept when the chat closes", ctx do
+    %{host: host, sid: sid, page: page, viewer: viewer} = ctx
+    say(page, "The first")
+    [%{lease_id: a}] = ChatHosts.next_commands(host)
+    accept(host, a, 1, %{"kind" => "turn_started"})
+    accept(host, a, 2, %{"kind" => "text_delta", "delta" => "Half."})
+    closes!(sid)
+    assert stored(sid) == ["The first", "Half."]
+    for page <- [page, viewer], do: assert(["The first", "Half.", _ended] = lines(page))
+  end
+
+  test "the words of a turn that died in a closed chat are kept when it closes again", ctx do
+    %{host: host, sid: sid, page: page} = ctx
+    say(page, "The first")
+    [%{lease_id: a}] = ChatHosts.next_commands(host)
+    closes!(sid)
+    accept(host, a, 1, %{"kind" => "turn_started"})
+    accept(host, a, 2, %{"kind" => "text_delta", "delta" => "Half."})
+    gone!(a)
+    beat(host, [])
+    ChatHosts.end_expired_turns()
+
+    say(page, "The second")
+    :sys.get_state(Recorder.whereis(sid))
+    closes!(sid)
+    sent = for %{command: %{operation: :send_turn}} = c <- ChatHosts.next_commands(host), do: c
+    [b] = Enum.map(sent, & &1.lease_id) -- [a]
+    accept(host, b, 1, %{"kind" => "turn_started"})
+    accept(host, b, 2, %{"kind" => "text_delta", "delta" => "Whole."})
+    accept(host, b, 3, @done)
+    assert stored(sid) == ["The first", "The second", "Half.", "Whole."]
+    assert Enum.filter(lines(page), &(&1 =~ ~r/Half|Whole/)) == ["Half.", "Whole."]
+  end
+
+  defp closes!(sid) do
+    recorder = Recorder.whereis(sid)
+    ref = Process.monitor(recorder)
+    send(recorder, :idle_reap)
+    assert_receive {:DOWN, ^ref, :process, _, :normal}
+    # The registry hears of it on its own, maybe after us.
+    Enum.find(1..200, fn _ -> Recorder.whereis(sid) == nil or !Process.sleep(10) end)
+    assert Recorder.whereis(sid) == nil
+  end
+
   test "a question asked in a closed chat: the chat says so, and it comes up when the person writes",
        %{host: host, sid: sid, page: page} do
     say(page, "The first")
