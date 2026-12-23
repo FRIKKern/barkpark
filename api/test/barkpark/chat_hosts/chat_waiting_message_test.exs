@@ -37,7 +37,10 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageTest do
 
   setup do
     prev = Application.get_env(:barkpark, :claude_chat)
+    demo = Application.get_env(:barkpark, :public_demo_studio)
     Application.put_env(:barkpark, :claude_chat, enabled: true, command: {"cat", []})
+    # A public demo has no chat process.
+    Application.put_env(:barkpark, :public_demo_studio, false)
 
     on_exit(fn ->
       if pid = Process.whereis(Barkpark.StudioChat.RuntimeSupervisor) do
@@ -49,6 +52,8 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageTest do
       if prev,
         do: Application.put_env(:barkpark, :claude_chat, prev),
         else: Application.delete_env(:barkpark, :claude_chat)
+
+      Application.put_env(:barkpark, :public_demo_studio, demo)
     end)
 
     n = System.unique_integer([:positive])
@@ -252,6 +257,29 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageTest do
       ChatHosts.end_expired_turns()
       assert polled(host) == [b]
       assert notes(sid) == [note(:silent)]
+    end
+
+    # The poll that finds it dead gives the next one alone. Given with it, a turn
+    # that was never begun would be started after all, beside the next.
+    test "a dead turn is not handed out by the poll that ends it", %{host: host} do
+      # The queue has no order of its own, so each is tried some times.
+      for {begun?, status} <- [{true, "working"}, {false, "working"}, {false, "active"}],
+          _again <- 1..4 do
+        sid = conversation!(host)
+        a = send!(host, sid, "a")
+        assert a in polled(host)
+        if begun?, do: accept(host, a, 1, %{"kind" => "turn_started"})
+        set!(a, handed_out_at: ago(120))
+        quiet!(a)
+        StudioChat.update_status(sid, status)
+        b = send!(host, sid, "b")
+        expires!(a, -100)
+        beat(host, [])
+        polled = polled(host)
+        assert b in polled and a not in polled
+        assert Repo.get!(ExecutionLease, a).status == "completed"
+        accept(host, b, 1, @done)
+      end
     end
 
     test "the sweep that ends a dead turn leaves the message that waits for it", ctx do

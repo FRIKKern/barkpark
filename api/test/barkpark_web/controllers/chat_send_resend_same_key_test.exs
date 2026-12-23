@@ -242,8 +242,23 @@ defmodule BarkparkWeb.ChatSendResendSameKeyTest do
     assert send_message(raw, sid, "two", "ssk-b-#{System.unique_integer([:positive])}").status ==
              202
 
+    # One turn at a time: the second is given when the first is over
+    # (`ChatHosts.WaitingMessage`).
     host = Repo.get!(RegisteredHost, host_id)
-    assert length(send_turns(host, sid)) == 2
+    assert [%{lease_id: a, command: %{payload: %{content: "one"}}}] = send_turns(host, sid)
+
+    for {event, cursor} <- [{"turn_started", 1}, {"turn_completed", 2}] do
+      assert {:ok, :accepted} =
+               ChatHosts.accept_event(host, %{
+                 lease_id: a,
+                 epoch: 1,
+                 cursor: cursor,
+                 idempotency_key: "#{a}:1:#{cursor}",
+                 event: %{"kind" => event, "terminal_state" => "completed"}
+               })
+    end
+
+    assert [%{command: %{payload: %{content: "two"}}}] = send_turns(host, sid)
     assert length(leases(sid)) == 2
   end
 
@@ -276,6 +291,8 @@ defmodule BarkparkWeb.ChatSendResendSameKeyTest do
     sid = create_host_session!(raw, host_id)
     key = "ssk-#{System.unique_integer([:positive])}"
     assert send_message(raw, sid, "expired", key).status == 202
+    # A host was handed it, and may have run it.
+    assert [%{lease_id: _}] = send_turns(Repo.get!(RegisteredHost, host_id), sid)
     [lease] = leases(sid)
 
     {1, _} =
@@ -298,6 +315,24 @@ defmodule BarkparkWeb.ChatSendResendSameKeyTest do
            )
 
     assert_resend_runs_nothing!(raw, sid, "expired", key)
+  end
+
+  # The other half: no host was ever handed it, the chat has said that it was not
+  # delivered, and the resend is the message sent again (`ChatHosts.WaitingMessage`).
+  test "a resend after the host was away for an hour is a turn", %{host_id: host_id, raw: raw} do
+    sid = create_host_session!(raw, host_id)
+    key = "ssk-#{System.unique_integer([:positive])}"
+    assert send_message(raw, sid, "away", key).status == 202
+    [%{id: id}] = leases(sid)
+    past = DateTime.add(DateTime.utc_now(), -3600)
+    Repo.update_all(from(l in ExecutionLease, where: l.id == ^id), set: [expires_at: past])
+    assert ChatHosts.end_expired_turns() >= 1
+    host = Repo.get!(RegisteredHost, host_id)
+    assert send_turns(host, sid) == []
+
+    reopen_completed_claims!()
+    assert send_message(raw, sid, "away", key).status == 202
+    assert [%{command: %{payload: %{content: "away"}}}] = send_turns(host, sid)
   end
 
   # The queue is in memory: a restart between a send and its resend empties

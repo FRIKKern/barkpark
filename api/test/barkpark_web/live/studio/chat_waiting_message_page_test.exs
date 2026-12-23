@@ -14,7 +14,7 @@ defmodule BarkparkWeb.Studio.ChatWaitingMessagePageTest do
 
   alias Barkpark.{Auth, ChatHosts, Repo, StudioChat, Tenancy}
   alias Barkpark.ChatHosts.{ExecutionLease, Transport}
-  alias Barkpark.StudioChat.Runtime
+  alias Barkpark.StudioChat.{Recorder, Runtime}
   alias Barkpark.StudioChat.Runtime.Command
 
   @done %{"kind" => "turn_completed", "terminal_state" => "completed"}
@@ -156,6 +156,90 @@ defmodule BarkparkWeb.Studio.ChatWaitingMessagePageTest do
       assert "First answer." in stored(sid)
       refute Enum.any?(lines(page), &(&1 =~ "error"))
     end
+  end
+
+  # Nothing for 30 minutes: the chat closes, and the question with it, as before.
+  test "a question that is closed says so, and the messages behind it are given in order, once",
+       %{host: host, sid: sid, page: page} do
+    say(page, "The first")
+    [%{lease_id: a}] = ChatHosts.next_commands(host)
+    accept(host, a, 1, %{"kind" => "turn_started"})
+    ask = %{"kind" => "approval_requested", "approval_id" => "ask-1"}
+    ask = Map.merge(ask, %{"tool_name" => "AskUserQuestion", "input" => @question})
+    accept(host, a, 2, ask)
+    say(page, "The second")
+
+    recorder = Recorder.whereis(sid)
+    ref = Process.monitor(recorder)
+    send(recorder, :idle_reap)
+    assert_receive {:DOWN, ^ref, :process, _, :normal}
+    assert card(sid) == "canceled"
+    line = "The bot stopped waiting for your answer after 30 quiet minutes. Write to it to go on."
+    assert Enum.count(lines(page), &(&1 == line)) == 1
+
+    assert [%{metadata: %{"notice" => "question_closed"}, source_markdown: ^line}] =
+             for(%{role: "system"} = m <- StudioChat.list_messages(sid, :global), do: m)
+
+    # The host is told to end the turn, and then gets the message.
+    assert [%{lease_id: ^a}, %{lease_id: close}] =
+             host |> ChatHosts.next_commands() |> Enum.sort_by(&(&1.command.operation == :close))
+
+    accept(host, close, 1, %{"kind" => "control_completed", "operation" => "close"})
+    ended = %{"message" => "claude exited before turn completion"}
+    accept(host, a, 3, %{"kind" => "terminal", "terminal_state" => "error", "error" => ended})
+
+    [%{lease_id: b, command: %{payload: %{content: "The second"}}}] =
+      ChatHosts.next_commands(host)
+
+    accept(host, b, 1, %{"kind" => "turn_started"})
+    accept(host, b, 2, %{"kind" => "text_delta", "delta" => "Second "})
+    accept(host, b, 3, %{"kind" => "text_delta", "delta" => "answer."})
+    refute "Second answer." in stored(sid)
+    accept(host, b, 4, @done)
+
+    # The answer is in the chat and on the open page, and the chat is still closed.
+    assert "Second answer." in stored(sid)
+    assert "Second answer." in lines(page)
+    refute Enum.any?(lines(page), &(&1 =~ "error"))
+    assert Recorder.whereis(sid) == nil
+    assert StudioChat.get_session(sid).status != "working"
+
+    # The person writes: the chat opens, and nothing is written again.
+    say(page, "The third")
+    :sys.get_state(Recorder.whereis(sid))
+    [%{lease_id: c, command: %{payload: %{content: "The third"}}}] = ChatHosts.next_commands(host)
+    accept(host, c, 1, %{"kind" => "turn_started"})
+    accept(host, c, 2, %{"kind" => "text_delta", "delta" => "Third answer."})
+    accept(host, c, 3, @done)
+    answers = ["Second answer.", "Third answer."]
+    assert Enum.filter(stored(sid), &(&1 =~ "answer.")) == answers
+    assert Enum.filter(lines(page), &(&1 =~ "answer.")) == answers
+  end
+
+  test "a question asked in a closed chat: the chat says so, and it comes up when the person writes",
+       %{host: host, sid: sid, page: page} do
+    say(page, "The first")
+    [%{lease_id: a}] = ChatHosts.next_commands(host)
+    recorder = Recorder.whereis(sid)
+    ref = Process.monitor(recorder)
+    GenServer.stop(recorder)
+    assert_receive {:DOWN, ^ref, :process, _, _}
+
+    accept(host, a, 1, %{"kind" => "turn_started"})
+    accept(host, a, 2, %{"kind" => "text_delta", "delta" => "Before I go on:"})
+    ask = %{"kind" => "approval_requested", "approval_id" => "ask-1"}
+    ask = Map.merge(ask, %{"tool_name" => "AskUserQuestion", "input" => @question})
+    accept(host, a, 3, ask)
+    line = "The bot needs an answer from you to go on. Write to it, and its question comes up."
+    assert line in stored(sid) and line in lines(page)
+    assert card(sid) == nil
+
+    {:ok, recorder} = Recorder.ensure(%{session_id: sid, mode: "plan", resume: true})
+    :sys.get_state(recorder)
+    assert card(sid) == "pending"
+    accept(host, a, 4, %{"kind" => "text_delta", "delta" => " done."})
+    accept(host, a, 5, @done)
+    assert "Before I go on: done." in stored(sid)
   end
 
   test "after a restart the message is given as it was, without the bot's tools, and the chat says so",

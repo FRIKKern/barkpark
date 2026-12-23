@@ -184,8 +184,24 @@ defmodule BarkparkWeb.ChatSendIdempotencyKeyTest do
     assert json_response(second, 202) == %{"accepted" => true}
     assert get_resp_header(second, "idempotency-replay") == []
 
+    # One turn at a time: the second waits for the first, and is then a turn of its
+    # own with the same words (`ChatHosts.WaitingMessage`).
     host = Repo.get!(RegisteredHost, host_id)
-    assert length(send_turns(host, sid)) == 2
+    assert [%{lease_id: a, command: %{payload: %{content: "twice"}}}] = send_turns(host, sid)
+
+    for {event, cursor} <- [{"turn_started", 1}, {"turn_completed", 2}] do
+      assert {:ok, :accepted} =
+               ChatHosts.accept_event(host, %{
+                 lease_id: a,
+                 epoch: 1,
+                 cursor: cursor,
+                 idempotency_key: "#{a}:1:#{cursor}",
+                 event: %{"kind" => event, "terminal_state" => "completed"}
+               })
+    end
+
+    assert [%{lease_id: b, command: %{payload: %{content: "twice"}}}] = send_turns(host, sid)
+    assert b != a
     assert length(leases(sid)) == 2
     assert length(StudioChat.list_messages(sid, :global)) == 2
     assert Repo.aggregate(Key, :count) == 0

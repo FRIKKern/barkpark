@@ -73,7 +73,7 @@ defmodule Barkpark.ChatHosts.RegisteredHost do
 
   def heartbeat_changeset(host, attrs) do
     host
-    |> cast(attrs, [:last_seen_at, :lists_held_leases])
+    |> cast(attrs, [:last_seen_at])
     |> cast_host_declared(attrs)
     |> validate_host_declared()
     |> validate_protocol_version()

@@ -136,7 +136,9 @@ defmodule Barkpark.ChatHosts.WaitingMessage do
       join: s in Session,
       on: s.id == l.session_id,
       join: h in RegisteredHost,
-      on: h.id == l.host_id and (h.lists_held_leases or is_nil(l.handed_out_at)),
+      on:
+        h.id == l.host_id and
+          (h.lists_held_leases or (is_nil(l.handed_out_at) and l.status == "leased")),
       where: l.host_id == ^lease.host_id and l.session_id == ^lease.session_id,
       where: not is_nil(l.turn_command),
       where: ^open,

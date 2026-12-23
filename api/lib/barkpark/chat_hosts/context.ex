@@ -11,7 +11,7 @@ defmodule Barkpark.ChatHosts do
   alias Barkpark.ChatHosts.RefusedAnswer
   alias Barkpark.ChatHosts.WaitingMessage
   alias Barkpark.Repo
-  alias Barkpark.StudioChat.{BotFolder, TurnAttachments}
+  alias Barkpark.StudioChat.{BotFolder, ChatNote, Recorder.ClosedChat, TurnAttachments}
 
   @enrollment_ttl 10 * 60
   @credential_ttl 30 * 24 * 60 * 60
@@ -215,12 +215,14 @@ defmodule Barkpark.ChatHosts do
     params = %{
       protocol_version: value(attrs, :protocol_version, host.protocol_version),
       capabilities: value(attrs, :capabilities, host.capabilities),
-      last_seen_at: now,
-      lists_held_leases: is_list(value(attrs, :held_leases))
+      last_seen_at: now
     }
 
     host
     |> RegisteredHost.heartbeat_changeset(params)
+    # Written each time, whatever the struct in hand says: a host wrongly taken to
+    # name its turns would keep a message waiting for one that is over.
+    |> Ecto.Changeset.force_change(:lists_held_leases, is_list(value(attrs, :held_leases)))
     |> held_leases_capped(attrs)
     |> Repo.update()
     |> case do
@@ -602,29 +604,27 @@ defmodule Barkpark.ChatHosts do
   here, and is handed out when that turn has ended (`WaitingMessage`).
   """
   def next_commands(%RegisteredHost{} = host) do
-    now = DateTime.utc_now()
+    commands = queued(host.id)
+    waits = kept_back(commands)
 
     handed =
-      host.id
-      |> queued()
+      commands
+      |> Enum.reject(fn {lease_id, _command} -> lease_id in waits end)
       |> Enum.flat_map(fn {lease_id, command} ->
         case Repo.get(ExecutionLease, lease_id) do
           %ExecutionLease{revoked_at: nil, status: status} = lease
           when status not in ["completed", "cancelled"] ->
-            with :ok <- its_turn(lease, now),
-                 :ok <- servable(host, lease, command) do
-              [
-                {lease,
-                 %{
-                   lease_id: lease.id,
-                   epoch: lease.epoch,
-                   last_cursor: lease.last_cursor,
-                   command: command |> in_conversation(lease) |> command_to_map()
-                 }}
-              ]
-            else
-              :waits ->
-                []
+            case servable(host, lease, command) do
+              :ok ->
+                [
+                  {lease,
+                   %{
+                     lease_id: lease.id,
+                     epoch: lease.epoch,
+                     last_cursor: lease.last_cursor,
+                     command: command |> in_conversation(lease) |> command_to_map()
+                   }}
+                ]
 
               {:error, refusal} ->
                 end_unservable_turn(lease.id, refusal)
@@ -656,32 +656,26 @@ defmodule Barkpark.ChatHosts do
 
   # The bot's tools went with the restart: it answers without them, and says so.
   defp without_tools(lease) do
-    note(
-      lease.session_id,
-      "The server was restarted before the bot got to your last message, so it answers without its Barkpark tools."
-    )
-
+    ChatNote.add(lease.session_id, "answer_without_tools")
     lease |> WaitingMessage.command() |> Barkpark.StudioChat.Runtime.without_tools()
   end
 
-  # A line of the server's own in the chat: stored, and shown on an open page.
-  defp note(session_id, text) do
-    Barkpark.StudioChat.append_message(session_id, %{role: "system", source_markdown: text})
+  # The messages that wait. Asked before any command is read, as a dead turn that
+  # one of them waited for is ended here, and must not be handed out beside it.
+  defp kept_back(commands) do
+    now = DateTime.utc_now()
+    ids = Enum.map(commands, &elem(&1, 0))
 
-    Phoenix.PubSub.broadcast(
-      Barkpark.PubSub,
-      Barkpark.StudioChat.Recorder.topic(session_id),
-      {:chat_note, text}
-    )
+    from(l in ExecutionLease, where: l.id in ^ids, where: ^WaitingMessage.waiting())
+    |> Repo.all()
+    |> Enum.filter(&(its_turn(&1, now) == :waits))
+    |> MapSet.new(& &1.id)
   end
 
   # `:waits` while the message is kept back (`WaitingMessage`). Any other
   # command, and a turn a host was handed before, goes at once.
   defp its_turn(lease, now) do
     cond do
-      not WaitingMessage.waiting?(lease) ->
-        :ok
-
       WaitingMessage.overdue?(lease, @lease_ttl, now) ->
         end_undelivered(lease.id, now)
         :waits
@@ -709,6 +703,11 @@ defmodule Barkpark.ChatHosts do
 
       turn.sweepable? and turn.heard_since? ->
         not end_expired_turn_by_id(id, cutoff, expired_turn_floor())
+
+      # Handed over, and never begun.
+      turn.heard_since? ->
+        end_undelivered(id, now)
+        false
 
       true ->
         turn.sweepable?
@@ -835,7 +834,9 @@ defmodule Barkpark.ChatHosts do
     |> tap(&RefusedAnswer.settle(&1, lease_id, event))
     |> case do
       {:ok, {:accepted, execution_event, lease}} ->
-        project_event(execution_event, lease)
+        with :retry <- project_event(execution_event, lease),
+             do: ClosedChat.took(lease, execution_event, status_for(event) == "completed")
+
         {:ok, :accepted}
 
       {:ok, :superseded} ->
@@ -1065,7 +1066,11 @@ defmodule Barkpark.ChatHosts do
           reason = if WaitingMessage.waiting?(lease), do: :host_away, else: :host_silent
 
           lease
-          |> end_turn(reason, "server:#{reason}", undelivered_message(reason))
+          |> end_turn(
+            reason,
+            "server:#{reason}",
+            "The message was not delivered to the chat host."
+          )
           |> ended_or_rollback(:not_ended)
       end
     end)
@@ -1074,7 +1079,7 @@ defmodule Barkpark.ChatHosts do
         Transport.complete(lease.id)
         mark_projected(execution_event.id)
         if is_nil(live_report_fence(lease.session_id)), do: exit_if_working(lease.session_id)
-        note(lease.session_id, execution_event.payload["error"]["message"])
+        ChatNote.add(lease.session_id, undelivered_notice(execution_event.payload["reason"]))
         true
 
       _ ->
@@ -1082,13 +1087,8 @@ defmodule Barkpark.ChatHosts do
     end
   end
 
-  defp undelivered_message(:host_away),
-    do:
-      "Your message was not delivered: the bot's computer was away for an hour. Send it again if you still need an answer."
-
-  defp undelivered_message(:host_silent),
-    do:
-      "The bot's computer went away before it began on your message. Send it again if you still need an answer."
+  defp undelivered_notice("host_away"), do: "message_not_delivered"
+  defp undelivered_notice("host_silent"), do: "message_not_begun"
 
   # A turn's lease that nothing has closed or revoked. Binds the lease first.
   defp open_turn_lease,
@@ -1818,12 +1818,15 @@ defmodule Barkpark.ChatHosts do
   the Recorder can tell two leases' turns apart (task-b0cbddc9d0f2e2aa).
   """
   def replay_unprojected_by_lease(session_id) when is_binary(session_id) do
-    ExecutionEvent
-    |> join(:inner, [e], l in ExecutionLease, on: l.id == e.lease_id)
-    |> where([e, l], l.session_id == ^session_id and is_nil(e.projected_at))
-    |> order_by([e, l], asc: e.inserted_at, asc: e.cursor)
-    |> select([e, l], {e, l})
-    |> Repo.all()
+    query =
+      ExecutionEvent
+      |> join(:inner, [e], l in ExecutionLease, on: l.id == e.lease_id)
+      |> where([e, l], l.session_id == ^session_id and is_nil(e.projected_at))
+      |> order_by([e, l], asc: e.inserted_at, asc: e.cursor)
+      |> select([e, l], {e, l})
+
+    session_id
+    |> ClosedChat.alone(fn -> Repo.all(query) end)
     |> Enum.map(fn {event, lease} ->
       normalized = broadcast_event(lease, event.cursor, event.idempotency_key, event.payload)
       {event.id, normalized, lease.id}

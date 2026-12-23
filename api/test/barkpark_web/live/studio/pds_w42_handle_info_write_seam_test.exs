@@ -100,7 +100,7 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
     {"(_other, socket)", :no_write}
   ]
 
-  # ChatLive — 45 heads today. Only the store-touching ones are listed; all of
+  # ChatLive — 47 heads today. Only the store-touching ones are listed; all of
   # them write on `socket.assigns.store_session_id`, which is established at
   # mount/handle_params and NEVER taken from the message payload, so none can
   # name another tenant's row the way the by-id `handle_event` clauses could
@@ -133,6 +133,13 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
   # `put_message/2`, assigns only) and `assign(streaming: nil)`. The rows
   # themselves are stored by the Recorder before the message is broadcast. It
   # is driven by runs in chat_live_lease_split_test.exs.
+  #
+  # 45 -> 47 (task-99aabf1cbf8c059d), both `:no_write`, both driven by runs in
+  # chat_waiting_message_page_test.exs. `{:studio_chat_runtime_event,
+  # %Runtime.Event{kind: :turn_started}}`: its whole body is `ChatQueued.begun/2`,
+  # which takes the queued badge off the messages and sets the status, assigns
+  # only. `{:chat_note, text}`: `append_message/3`, assigns only; the row is stored
+  # by `StudioChat.ChatNote` before the message is broadcast.
   @chat_write_heads [
     # ensure_session → StudioChat.create_session; persist_user_message →
     # persist_store → StudioChat.append_message
@@ -293,7 +300,7 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
     test "every ChatLive handle_info head is enumerated, and the store-touching ones are pinned" do
       heads = handle_info_heads("lib/barkpark_web/live/studio/chat_live.ex")
 
-      assert length(heads) == 45,
+      assert length(heads) == 47,
              "chat_live.ex handle_info head count moved to #{length(heads)}; " <>
                "re-run the write classification over the new head."
 
