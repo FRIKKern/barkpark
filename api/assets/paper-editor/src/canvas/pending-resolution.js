@@ -1,4 +1,5 @@
 // Prepare a merged projection before installing it or settling any local input.
+import { codesClash } from "./code-forms.js";
 import { deepClone } from "./projection-json.js";
 import { docToBlocks } from "./run-convert.js";
 import { expandableBody } from "./run-project.js";
@@ -15,6 +16,10 @@ function mergeValue(base, local, remote, conflict) {
   const values = [base, local, remote];
   if (values.every(value => value && typeof value === "object" && !Array.isArray(value)) &&
       base.type === local.type && base.type === remote.type) {
+    if (base.type === "code" && codesClash(base, local, remote)) {
+      conflict();
+      return local;
+    }
     const result = {};
     for (const key of new Set(values.flatMap(Object.keys))) {
       const value = mergeValue(base[key], local[key], remote[key], conflict);
@@ -72,7 +77,7 @@ export function reconcileInput(host, remote, discard = new Set()) {
   const base = host._debounceBaselineBlocks || host._pendingInput.baseline;
   const doc = host._pendingInput.overlay(host._normalizedDoc(host._editor.getJSON()));
   const local = docToBlocks(doc);
-  const ops = host._ro(base, host._rt(local), { preserveNewIds: true });
+  const ops = host._ro(base, host._pendingInput.withWrote(host._rt(local)), { preserveNewIds: true });
   // A partial converter result must never make a sibling look clean. This
   // is still preparation, so even genuine reverts are left alone until install.
   if (!ops || !host._pendingInput.coverage(ops, base, local, new Set(), false)) return null;
@@ -175,6 +180,7 @@ export function installInput(host, remote, plan, choice = false) {
   host._debounceBaselineBlocks = survivors.size ? host._blocks : null;
   host._emitCache = null;
   host._clearPendingServerBlocks();
+  for (const id of pending.refused.keys()) if (!survivors.has(id)) pending.refused.delete(id);
   for (const [id, entry] of pending.entries) {
     if (!survivors.has(id)) pending.entries.delete(id);
     else {
