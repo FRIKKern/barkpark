@@ -435,7 +435,9 @@ sed 's/read -r -t 120 word/read -r -t 1 word/' scripts/ask-before-deploy.sh > "$
 if cmp -s scripts/ask-before-deploy.sh "$TMP/ask-1s.sh"; then bad "W11 the server waits for an answer without a limit of two minutes"
 else
   begun=$SECONDS
-  said="$(T_JOB="" bash -c 'exec 9> "$SERVER/lock"; . "$1"; flock -n 9; echo DEPLOYS' _ "$TMP/ask-1s.sh" < <(exec sleep 20))"; rc=$?
+  mkfifo "$TMP/silent"; exec 7<> "$TMP/silent"
+  said="$(T_JOB="" bash -c 'exec 9> "$SERVER/lock"; . "$1"; flock -n 9; echo DEPLOYS' _ "$TMP/ask-1s.sh" <&7)"; rc=$?
+  exec 7>&-
   if [ "$rc" = 16 ] && [[ "$said" != *DEPLOYS* ]] && [ $((SECONDS - begun)) -lt 15 ]; then ok "W11 the runner says nothing: the server stops by itself, after two minutes"
   else bad "W11 exit $rc after $((SECONDS - begun)) s, $said"; fi
 fi
@@ -527,7 +529,8 @@ converge() { # what the content server says it serves ("" for no answer); other 
     git() { case "$1" in fetch) return 0 ;; rev-parse) echo "$T_TIP" ;; *) "$REAL_GIT" "$@" ;; esac; }
     gh() { case "$1 $*" in api*) date -u +%Y-%m-%dT%H:%M:%SZ ;; run*--status=queued*) [ -z "$T_FLIGHT" ] || echo "$T_FLIGHT" ;; esac; }
     export -f git gh
-    while IFS= read -r pair; do export "${pair?}"; done < <(grep '^INSTANCE_' <<< "$GOT")
+    grep '^INSTANCE_' <<< "$GOT" > "$TMP/instance-env"
+    while IFS= read -r pair; do export "${pair?}"; done < "$TMP/instance-env"
     cd "$BOX" && : > "$TMP/output" && : > "$TMP/summary" &&
       env CP_RESULT=skipped RUNNER_TEMP="$TMP" GITHUB_RUN_ID=1 GITHUB_SHA="$PUSHED" GITHUB_REPOSITORY=o/r \
         GITHUB_OUTPUT="$TMP/output" GITHUB_STEP_SUMMARY="$TMP/summary" bash -e "$TMP/check.sh" > "$TMP/check.log" 2>&1
