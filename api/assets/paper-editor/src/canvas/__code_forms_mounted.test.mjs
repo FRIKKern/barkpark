@@ -372,37 +372,68 @@ test("their code in an earlier form while mine is unsaved: the host is told, and
   assert.equal(hasOverlappingOps([{ op: "patch-block", id: "k-1", patch: { code: "MINE" } }], [code({ code: "A" })], [code({ code: "A", value: "theirs()" })]), true);
   assert.equal(hasOverlappingOps([{ op: "patch-block", id: "k-1", patch: { code: "MINE" } }], [code({ code: "A" })], [code({ code: "A", text: "theirs()" })]), false);
 });
-// Whatever the author did last to the code is, at any time, stored, shown as unsaved, or reported to the host. Runs
-// more with SESSIONS=600.
+// Whatever the author did last to the code is, at any time, stored, shown as unsaved, or reported to the host. A save
+// may be under way for a while, and be refused. Runs more with SESSIONS=600.
 test("random work by two people: no word of the author's goes missing without being unsaved or reported", async () => {
   const BODIES = [{ value: "a0" }, { code: "a0" }, { text: "a0", emphasis: [{ from: 1, tone: "fixed" }] }, {}, { value: null }, { value: "", code: "a0" }, { value: "a0", code: "b0" }, { code: "a0", text: "b0" }, { value: "a0", code: "b0", text: "c0" }, { content: [{ type: "text", value: "a0" }], text: "b0" }];
-  const HOLD = [(block) => block, (block) => ({ id: "s-1", type: "section", title: "S", blocks: [block] }), (block) => ({ id: "s-1", type: "expandable", summary: "S", blocks: [block] })];
-  const SESSIONS = Number(process.env.SESSIONS || 40);
-  // 710 went wrong once: a word behind another's, counted as saved.
-  for (const session of [710, ...Array(SESSIONS).keys()]) {
-    let seed = session * 7919;
+  const HOLD = [(block) => block, (block) => ({ id: "s-1", type: "section", title: "S", blocks: [block] }), (block) => ({ id: "s-1", type: "expandable", summary: "S", blocks: [block] }), (block) => ({ id: "s-1", type: "tabs", tabs: [{ id: "t-1", label: "One", blocks: [paragraph("q-1", "Side"), block] }] })];
+  const SESSIONS = Number(process.env.SESSIONS || 60);
+  const mine = (blocks) => { let found; each(blocks, (block) => { if (block.id === "k-1") found = block; }); return found; };
+  const isMine = (text) => /^m\d+$/.test(text);
+  // 140 went wrong once: undone, refused, and then counted as saved.
+  for (const session of [140, ...Array(SESSIONS).keys()]) {
+    let seed = (session + 1) * 7919;
     const pick = (list) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return list[Math.floor((seed / 0x7fffffff) * list.length)]; };
     let page = [paragraph("p-1", "Top"), pick(HOLD)(code(pick(BODIES)))];
-    const canvas = await mount({}, structuredClone(page));
+    const canvas = document.createElement("bp-paper-canvas");
+    canvas.blocks = structuredClone(page);
+    canvas.acknowledgedSaves = pick([true, true, false]);
     canvas.liveRemote = pick([true, false]);
-    canvas.acknowledgedSaves = pick([true, false]);
-    const log = [`live ${canvas.liveRemote}`, JSON.stringify(page[1])];
-    const late = [];
+    const tabsLive = canvas.liveRemote && page[1].type === "tabs"; // there another's save is lost at undo, as before
+    const log = [`live ${canvas.liveRemote}, answered ${canvas.acknowledgedSaves}`, JSON.stringify(page[1])];
+    let sent = null; // the save under way
     let told = false;
     let round = 0;
-    let last = null; // what the box said after the author's last act, while nobody else has written since
+    let given = false; // refused, and not sent again: the host knows, and what it has takes the page's place
+    let last = null; // what the author's last act left in the block, while nobody else has written since
     canvas.addEventListener("bp-canvas-remote-held", () => { told = true; });
     canvas.addEventListener("bp-canvas-ops", ({ detail }) => {
       if (detail.conflictBlocks) told = true;
-      page = saved(page, detail.ops);
-      if (canvas.acknowledgedSaves) late.push(detail.seq);
+      given = false;
+      if (canvas.acknowledgedSaves) sent = detail;
+      else page = saved(page, detail.ops);
     });
-    const answer = () => { while (late.length) canvas.acknowledgeOps(late.shift(), { saved: true }); };
-    const mine = (blocks) => { let found; each(blocks, (block) => { if (block.id === "k-1") found = block; }); return found; };
-    for (let step = 0; step < 14 && !told; step += 1) {
-      const act = pick(["write", "write", "empty", "lang", "beside", "undo", "undo", "redo", "flush", "answer", "echo", "theirs", "theirs", "leave", "enter"]);
+    document.body.append(canvas);
+    await tick(5);
+    const answer = (accept) => {
+      if (!sent) return;
+      const { seq, ops } = sent;
+      sent = null;
+      if (accept && !canvas.rebaseSafe(seq, structuredClone(page))) told = true;
+      else if (accept) { page = saved(page, ops); canvas.acknowledgeOps(seq, true); }
+      else { given = true; canvas.discardInflightOps(seq); }
+    };
+    const shows = () => String(read(mine(live(canvas))));
+    // The word in the box is stored, in whichever form it was written, and a word of mine is read only where the page shows it.
+    const settled = (when) => {
+      const block = mine(page);
+      const said = `session ${session}: ${log.join(", ")}: ${when}, page ${JSON.stringify(mine(live(canvas)))}, stored ${JSON.stringify(block)}`;
+      if (isMine(last)) assert.ok(KEYS.some((key) => read({ [key]: block[key] }) === last), said);
+      const stands = read(block);
+      if (isMine(stands) && stands !== last) assert.equal(stands, shows(), said);
+      // Behind the shown one too: a word of mine that I have undone is not left where it was stored.
+      if (!canvas._pendingServerBlocks) for (const key of KEYS) {
+        const word = read({ [key]: block[key] });
+        if (isMine(word) && word !== last) assert.equal(word, read({ [key]: mine(live(canvas))[key] }), `${key}, ${said}`);
+      }
+    };
+    // Some turns come as one: a word written and saved, an undo whose save is refused.
+    const turns = [];
+    for (let step = 0; step < 16 && !told; step += 1) {
+      if (!turns.length) turns.push(...pick([[], [], [], ["write", "flush", "answer"], ["empty", "flush", "answer", "leave"], ["undo", "flush", "refuse"], ["undo", "undo", "flush", "refuse"]]));
+      const act = turns.shift() ?? pick(["write", "write", "empty", "lang", "beside", "undo", "undo", "undo", "redo", "flush", "flush", "flush", "answer", "answer", "refuse", "refuse", "echo", "leave", "enter", ...(tabsLive ? [] : ["theirs"])]);
       log.push(act);
-      const before = area(canvas).value;
+      const before = shows();
       if (act === "write") write(area(canvas), `m${round += 1}`);
       else if (act === "empty") write(area(canvas), "");
       else if (act === "lang") write(canvas.querySelector(LANG), pick(["js", ""]));
@@ -410,31 +441,66 @@ test("random work by two people: no word of the author's goes missing without be
       else if (act === "undo") canvas.undo();
       else if (act === "redo") canvas.redo();
       else if (act === "flush") canvas.flushPendingChanges();
-      else if (act === "answer") answer();
+      else if (act === "answer") answer(true);
+      else if (act === "refuse") answer(false);
       else if (act === "enter") area(canvas).focus();
       else if (act === "leave") area(canvas).blur();
       else {
         if (act === "theirs") mine(page)[pick(KEYS)] = `t${round += 1}`;
-        answer();
         canvas.applyServerBlocks(structuredClone(page));
       }
       await tick(2);
-      if (["write", "empty"].includes(act) || (["undo", "redo"].includes(act) && area(canvas).value !== before)) last = area(canvas).value;
-      if (act === "theirs") last = null;
-      if (last === null || told || canvas.hasPendingChanges() || canvas._pendingServerBlocks || late.length) continue;
-      // An emptied box: its own form is empty, and the readers go on to the next.
-      if (last.trim() === "" && KEYS.some((key) => mine(page)[key] === "" || mine(page)[key]?.length === 0)) continue;
-      const stands = String(read(mine(page))).trim();
-      // Undone back to words that were there before: others may have changed those, but none of mine may stand.
-      if (act !== "empty" && !/^m\d+$/.test(last) && !/^m\d+$/.test(stands)) continue;
-      assert.equal(stands, last.trim(), `session ${session}: ${log.join(", ")}: nothing unsaved, nothing told, page ${JSON.stringify(mine(live(canvas)))}, stored ${JSON.stringify(mine(page))}`);
+      if (["write", "empty"].includes(act)) last = area(canvas).value;
+      if (["undo", "redo"].includes(act) && shows() !== before) last = shows();
+      if (act === "theirs" || (act === "echo" && given)) last = null;
+      if (given || last === null || told || sent || canvas.hasPendingChanges() || canvas._pendingServerBlocks) continue;
+      settled("nothing unsaved, nothing told");
     }
     if (!told) {
       area(canvas).blur();
       canvas._editor.view.dom.blur();
-      for (let i = 0; i < 4; i += 1) { canvas.flushPendingChanges(); answer(); canvas.applyServerBlocks(structuredClone(page)); await tick(2); }
-      if (!told) assert.equal(canvas.hasPendingChanges(), false, `session ${session}: ${log.join(", ")}: the page never gets its work saved`);
+      for (let i = 0; i < 3; i += 1) { canvas.resendPendingOps(); canvas.flushPendingChanges(); answer(true); }
+      if (!told && last !== null && !canvas.hasPendingChanges()) settled("all sent");
+      for (let i = 0; i < 4 && !told; i += 1) { canvas.resendPendingOps(); canvas.flushPendingChanges(); answer(true); canvas.applyServerBlocks(structuredClone(page)); await tick(2); }
+      if (!told) {
+        assert.equal(canvas.hasPendingChanges(), false, `session ${session}: ${log.join(", ")}: the page never gets its work saved`);
+        if (last !== null) settled("at the end");
+      }
     }
+    canvas.remove();
+  }
+});
+test("a refused save is not a stored one: the undone code is still sent, with what is done meanwhile", async () => {
+  for (const meanwhile of ["nothing", "language", "beside"]) {
+    const block = code({ code: "a()", text: "b()" });
+    let page = [paragraph("p-1", "Top"), block];
+    const canvas = document.createElement("bp-paper-canvas");
+    canvas.blocks = structuredClone(page);
+    canvas.acknowledgedSaves = true;
+    let sent;
+    canvas.addEventListener("bp-canvas-ops", ({ detail }) => { sent = detail; });
+    document.body.append(canvas);
+    await tick(5);
+    const store = () => { page = saved(page, sent.ops); canvas.acknowledgeOps(sent.seq, true); };
+    write(area(canvas), "");
+    canvas.flushPendingChanges();
+    store();
+    area(canvas).blur();
+    write(area(canvas), "b(2)");
+    canvas.flushPendingChanges();
+    store();
+    canvas.undo();
+    canvas.undo();
+    canvas.flushPendingChanges();
+    if (meanwhile === "language") write(canvas.querySelector(LANG), "js");
+    canvas.discardInflightOps(sent.seq);
+    if (meanwhile === "beside") { select(canvas, 1); canvas._editor.commands.insertContent("."); }
+    canvas.resendPendingOps();
+    canvas.flushPendingChanges();
+    store();
+    canvas.flushPendingChanges();
+    assert.deepEqual(page[1], { ...block, ...(meanwhile === "language" && { lang: "js" }) }, meanwhile);
+    assert.equal(canvas._pendingInput.refused.size, 0, "and once it is stored, that is over");
     canvas.remove();
   }
 });
