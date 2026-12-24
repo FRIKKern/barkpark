@@ -38,6 +38,8 @@
   "Byline": "Byline",
   "Callout": "Merknadsboks",
   "Callout title": "Tittel på merknaden",
+  "Can't redo this: it has been changed elsewhere since.": "Kan ikke gjøre om dette: det er endret et annet sted siden.",
+  "Can't undo this: it has been changed elsewhere since.": "Kan ikke angre dette: det er endret et annet sted siden.",
   "Cancel": "Avbryt",
   "Caption": "Bildetekst",
   "Card": "Kort",

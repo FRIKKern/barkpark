@@ -646,6 +646,10 @@ defmodule BarkparkWeb.StudioLocale do
       "the name on a quote" => gettext("the name on a quote"),
       "%{what} (×%{count})" => gettext("%{what} (×%{count})", what: "%{what}", count: "%{count}"),
       "caption" => gettext("caption"),
+      "Can't redo this: it has been changed elsewhere since." =>
+        gettext("Can't redo this: it has been changed elsewhere since."),
+      "Can't undo this: it has been changed elsewhere since." =>
+        gettext("Can't undo this: it has been changed elsewhere since."),
       "Caption" => gettext("Caption"),
       "captioned block" => gettext("captioned block"),
       "Card" => gettext("Card"),

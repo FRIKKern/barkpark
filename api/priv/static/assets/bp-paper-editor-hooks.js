@@ -4342,6 +4342,7 @@
             // The newest stored version of this run, for the rebase checks.
             if (payload.rev != null && Array.isArray(run.blocks)) {
               this._latestServerRun = { rev: payload.rev, blocks: run.blocks };
+              wc._sawServerBlocks?.(run.blocks, payload.rev, this._opsQueue.find(({ mutationEntry: sent }) => sent?.ifRev != null && sent.requestId === payload.request_id)?.mutationEntry.ifRev);
             }
             const seed = wc.pendingInputScope?.().seed;
             const apply = (mode, selection) => {

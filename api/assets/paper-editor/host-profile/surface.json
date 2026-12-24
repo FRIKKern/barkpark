@@ -1,7 +1,7 @@
 {
   "contract": "1.27.0",
   "editor": "0.1.0-alpha.2",
-  "build": "b8dd32d57e27",
+  "build": "18cbd0d5fee8",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -317,7 +317,8 @@
       "data-block-id",
       "data-bp-paper-conflict",
       "data-conflict-detail",
-      "data-conflict-message"
+      "data-conflict-message",
+      "data-paper-rev"
     ],
     "class": [
       "bp-mp-browse",
@@ -869,6 +870,7 @@
         "_ro",
         "_rt",
         "_saveMaster",
+        "_sawServerBlocks",
         "_scheduleCommentRangesEmit",
         "_scheduleEmit",
         "_scheduleSelectionEmit",
