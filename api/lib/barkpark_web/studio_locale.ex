@@ -859,6 +859,19 @@ defmodule BarkparkWeb.StudioLocale do
       "Slug" => gettext("Slug"),
       "source" => gettext("source"),
       "stack" => gettext("stack"),
+      "Some of the text was left out." => gettext("Some of the text was left out."),
+      "Read as Markdown: some signs became formatting." =>
+        gettext("Read as Markdown: some signs became formatting."),
+      "Read as Markdown: a number changed." => gettext("Read as Markdown: a number changed."),
+      "Read as Markdown: some signs became formatting, and a number changed." =>
+        gettext("Read as Markdown: some signs became formatting, and a number changed."),
+      "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste." =>
+        gettext(
+          "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste."
+        ),
+      "The address of a link was left out." => gettext("The address of a link was left out."),
+      "To paste it as plain text: undo the paste, then %{keys}." =>
+        gettext("To paste it as plain text: undo the paste, then %{keys}.", keys: "%{keys}"),
       "Stage" => gettext("Stage"),
       "Start typing, or press / for blocks…" => gettext("Start typing, or press / for blocks…"),
       "Starters" => gettext("Starters"),

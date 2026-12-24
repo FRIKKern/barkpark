@@ -17097,3 +17097,38 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "What you write here is no longer saved. Copy anything you wrote just now, then reload."
 msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Some of the text was left out."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Read as Markdown: some signs became formatting."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Read as Markdown: a number changed."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Read as Markdown: some signs became formatting, and a number changed."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The address of a link was left out."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "To paste it as plain text: undo the paste, then %{keys}."
+msgstr ""

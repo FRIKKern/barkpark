@@ -363,7 +363,7 @@ for (const [name, html, plain, blocks] of [
   for (const attributes of [field({ styles: ["normal", "h2"], lists: ["bullet"] }), {}]) {
     const canvas = await pasted(attributes, source, plain || "x", { blocks: BULLETS, at: 5 });
     assert.match(text(live(canvas)), /^Al(pha)?.*Coat.*Boots.*Last$/);
-    assert.equal(notice(canvas), "");
+    assert.equal(notice(canvas), name === "Markdown" ? "Read as Markdown: some signs became formatting. To paste it as plain text: undo the paste, then Ctrl+Shift+V." : "");
     canvas.remove();
   }
 });

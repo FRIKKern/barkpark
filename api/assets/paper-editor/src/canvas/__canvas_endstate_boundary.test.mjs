@@ -397,6 +397,8 @@ const IMPORTS = [
   {"consumer":"canvas-editor-schema.js","source":"./host-switches.js","kind":"named","imported":"shortcutForHost","local":"shortcutForHost"},
   {"consumer":"canvas-editor-schema.js","source":"./unseen-text.js","kind":"named","imported":"UnseenText","local":"UnseenText"},
   {"consumer":"canvas-mount.js","source":"./block-handle-switch.js","kind":"named","imported":"syncBlockHandle","local":"syncBlockHandle"},
+  {"consumer":"canvas-mount.js","source":"./paste-says.js","kind":"named","imported":"pasteStatus","local":"pasteStatus"},
+  {"consumer":"canvas-editor-schema.js","source":"./paste-says.js","kind":"named","imported":"PasteSteps","local":"PasteSteps"},
   {"consumer":"canvas-lifecycle.js","source":"./block-handle-switch.js","kind":"named","imported":"syncBlockHandle","local":"syncBlockHandle"},
 ];
 const EXPORTS = [
@@ -502,16 +504,16 @@ const DAG_EDGES = [
 ];
 const FILES = {
   "canvas-editor-schema.js": [
-    777,
-    "861c5c2491d923d45719907907906dcfb128ae79581a8367323de25cc76af4b6"
+    779,
+    "e72a19dcad5df424a163be924209d9fc8f156bce0bca6832cf58449750a5ad35"
   ],
   "canvas-editor-policy.js": [
     73,
     "82aa5c9aa51b0371cd566639cdf475d95b52c48a9edb6e87e12a4c0ad682b143"
   ],
   "canvas-mount.js": [
-    177,
-    "eab69bc18f2b67232b8ec6005e7f2d31575ec4df228bfd633c83de3a26016fbb"
+    179,
+    "ece32057a6b9bb1ec7bda9071d1642d5351ad6f997c5577f1315e79b12dfc5f2"
   ],
   "canvas-lifecycle.js": [
     531,
@@ -581,7 +583,7 @@ const COMMENT_OWNERS = {
 assert.equal(DEFINITIONS.length, 205, "all class definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.exportSymbol).length, 77, "all newly moved definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.bodySha256).length, 202, "every non-field body is hash-locked");
-assert.equal(IMPORTS.length, 179, "complete lexical import closure is specified");
+assert.equal(IMPORTS.length, 181, "complete lexical import closure is specified");
 assert.equal(EXPORTS.length, 86, "complete leaf export surface is specified");
 assert.deepEqual(COMMENTS, { count: 1183, multisetSha256: "cbd2ee43a46686e276f011889869443cbda02e9d2bef975f0d2a3c11f1f5df35" });
 

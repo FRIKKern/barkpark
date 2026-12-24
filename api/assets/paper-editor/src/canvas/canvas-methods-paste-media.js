@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 import { ONE_LINE, cannotStore, isList, isListItem } from "../portable-text-boundary.js";
 import { paragraphAfterSelectedBlock } from "./block-boundary.js";
 import { clipboardPastePolicy } from "./clipboard-paste-policy.js";
@@ -9,6 +10,7 @@ import { markdownForField, markdownForPaper } from "./paste-markdown.js";
 import { blocksNeedFitting, droppedNotice, fitBlocksToVocabulary, holdsMore, spreadList } from "./paste-vocabulary.js";
 import { docToBlocks } from "./run-convert.js";
 import { countsFromOne, plainNodes } from "./plain-paste.js";
+import { NOTHING_HELD, beforeDrop, beforePaste, leftOut, ownCopy, plainPasteKeys, readAloud, readAsMarkdown } from "./paste-says.js";
 import { allowedBlockTypes, markAllowed, parseVocabulary } from "./vocabulary.js";
 import { markdownWikilinksAsBrackets, wikilinkInputKey } from "./wikilink-input.js";
 import { Fragment, DOMParser as PMDOMParser, Slice } from "@tiptap/pm/model";
@@ -62,8 +64,7 @@ function insertLines(state, lines) {
 
 const caretBefore = (tr, at) => tr.setSelection(Selection.near(tr.doc.resolve(at), -1));
 
-const sayRefused = (canvas, slice) => queueMicrotask(() => canvas._showHTMLPasteNotice(SPREAD.has(slice) ? ONE_LINE : NOTHING_HELD));
-const NOTHING_HELD = "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste.";
+const sayRefused = (canvas, slice) => queueMicrotask(() => canvas._showHTMLPasteNotice(SPREAD.has(slice) ? ONE_LINE : t(NOTHING_HELD)));
 // Pastes whose list items were taken apart: refused, they are refused for what they were.
 const SPREAD = new WeakSet();
 // Pastes that are nothing but ordinary text.
@@ -144,6 +145,50 @@ function insertLine({ tr, schema, selection: { $from }, storedMarks }, line) {
   return tr.replaceSelectionWith(schema.text(line, marks), false);
 }
 
+// `text` as blocks and lines, or null where that is not for us. `written`: character for character, with no rule run on
+// it: nothing in it becomes a mark, a list or a link to an address, and a lone line is part of the text it lands in.
+function plainTransaction(canvas, state, text, written) {
+  if (state.selection.$from.parent.type.spec.code) return null;
+  const { schema } = state;
+  const breakType = schema.nodes.hardBreak;
+  const paragraph = schema.nodes.paragraph;
+  if (!breakType || !paragraph) return null;
+  // A soft break needs a block that may hold one (portable-text-boundary.js:
+  // paragraphs and headings). Pasted into a quote or another role block, every
+  // line becomes its own block instead, as before.
+  const breakable = ["paragraph", "heading"].includes(state.selection.$from.parent.type.name);
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const blocks = breakable ? normalized.split(/\n[ \t]*\n+/) : normalized.split(/\n+/);
+  const nodes = [];
+  for (const block of blocks) {
+    const lines = block.split("\n");
+    const inline = [];
+    lines.forEach((line, i) => {
+      if (i > 0) inline.push(breakType.create());
+      if (line) inline.push(schema.text(line));
+    });
+    while (inline.length && inline[inline.length - 1].type === breakType) inline.pop();
+    if (inline.length) nodes.push(paragraph.create(null, inline));
+  }
+  if (!nodes.length) return null;
+  const line = written ? plainLine(nodes) : null;
+  const tr = line === null ? pasted(canvas, state, ordinary(Slice.maxOpen(Fragment.from(nodes)))) : insertLine(state, line);
+  if (written) tr.setMeta("preventAutolink", true);
+  // [[Title]] becomes a link to its page all the same, but where the typing rules are off.
+  return typingRulesOff(canvas) ? tr.setMeta(wikilinkInputKey, { add: [] }) : tr;
+}
+
+// The page as Paste as plain text (Shift) would leave it, and the maps of its steps, or null where that is refused.
+// Nothing is changed or said.
+function asWritten(canvas, state, text) {
+  if (isFigureSingletonCanvas(canvas)) return null;
+  const quiet = { getAttribute: (name) => canvas.getAttribute(name), _showHTMLPasteNotice() {} };
+  const opened = paragraphAfterSelectedBlock(state);
+  const from = opened ? state.apply(opened) : state;
+  const tr = plainTransaction(quiet, from, text, true);
+  return tr && !cannotStore(tr.doc) && from.filterTransaction(tr) ? { doc: tr.doc, maps: tr.mapping.maps } : null;
+}
+
 const holdsImages = (host) => {
   const vocab = parseVocabulary(host.getAttribute("data-vocabulary"));
   return !vocab || allowedBlockTypes(vocab).has("image");
@@ -152,8 +197,10 @@ const holdsImages = (host) => {
 export function _onPaste(view, _event, slice) {
     const policy = this._editable ? clipboardPastePolicy(view, _event, slice, holdsImages(this)) : null;
     if (this._editable) {
+      beforePaste(this, view, _event?.clipboardData, slice, !!policy?.plain, (state, text) => asWritten(this, state, text));
       if (policy?.blocked) {
-        this._showHTMLPasteNotice(`Nothing was pasted. ${policy.blocked}`);
+        const said = `Nothing was pasted. ${policy.blocked}`;
+        this._showHTMLPasteNotice(said === NOTHING_HELD ? t(NOTHING_HELD) : said);
         return true;
       }
       // A paste over a selected non-text block lands in a new paragraph after it
@@ -166,6 +213,7 @@ export function _onPaste(view, _event, slice) {
       // this canvas's vocabulary like any paste (clipboard-slice.js).
       const exact = !isFigureSingletonCanvas(this) && exactSliceFromClipboard(view.state.schema, _event, view.state.doc);
       if (exact) {
+        ownCopy(this, exact);
         const fitted = this._fitPastedSlice(exact);
         const tr = pasted(this, view.state, fitted, asItIs(view.state, fitted));
         view.dispatch(tr.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
@@ -299,7 +347,7 @@ export function _pasteHTMLTables(view, event) {
     const insideTable = [...Array(view.state.selection.$from.depth).keys()]
       .some((depth) => view.state.selection.$from.node(depth + 1).type.name === "bpTable");
     if (plan.blocked || insideTable) {
-      this._showHTMLPasteNotice(`${plan.blocked || "A table cannot be nested inside another table."} Nothing was pasted. Paste as plain text with Ctrl+Shift+V, or copy the cell text instead.`);
+      this._showHTMLPasteNotice(`${plan.blocked || "A table cannot be nested inside another table."} Nothing was pasted. Paste as plain text with ${plainPasteKeys()}, or copy the cell text instead.`);
       return true;
     }
     const parsed = PMDOMParser.fromSchema(view.state.schema).parse(plan.dom);
@@ -340,6 +388,7 @@ export function _pasteMarkdown(view, event) {
       // A field admits only its vocabulary: a `> quote` becomes the field's quote
       // block (or a paragraph) instead of vetoing the whole paste.
       const asNodes = () => this._rt(blocks).content.map((json) => view.state.schema.nodeFromJSON(json));
+      readAsMarkdown(this, text, vocab);
       plain = countsFromOne(text) && plainNodes(Fragment.from(asNodes()), vocab);
       if (vocab) ({ blocks, dropped } = fitBlocksToVocabulary(blocks, vocab, plain));
       nodes = asNodes();
@@ -363,40 +412,17 @@ export function _pasteMarkdown(view, event) {
   // block, a single newline is a soft break inside the block. ProseMirror's own
   // plain-text paste made every line its own paragraph. `force` is Paste as plain
   // text (Shift), which takes this path even when the clipboard also holds HTML.
-  // With the typing rules off, every plain text takes it: its characters as they came, and
-  // nothing in it made a link or a mark afterwards.
+  // With `force`, or the typing rules off, every plain text takes it: its characters as they came,
+  // and nothing in it made a mark or a link afterwards, but [[Title]] a link to its page (not with the rules off).
   export function _pastePlainText(view, event, force = false) {
     const data = event && event.clipboardData;
     if (!data) return false;
     const text = data.getData("text/plain");
-    const written = typingRulesOff(this);
+    const written = force || typingRulesOff(this);
     if (!text || (!force && data.getData("text/html")) || (!written && !/\r?\n/.test(text))) return false;
-    if (view.state.selection.$from.parent.type.spec.code) return false;
-    const { schema } = view.state;
-    const breakType = schema.nodes.hardBreak;
-    const paragraph = schema.nodes.paragraph;
-    if (!breakType || !paragraph) return false;
-    // A soft break needs a block that may hold one (portable-text-boundary.js:
-    // paragraphs and headings). Pasted into a quote or another role block, every
-    // line becomes its own block instead, as before.
-    const breakable = ["paragraph", "heading"].includes(view.state.selection.$from.parent.type.name);
-    const normalized = text.replace(/\r\n?/g, "\n");
-    const blocks = breakable ? normalized.split(/\n[ \t]*\n+/) : normalized.split(/\n+/);
-    const nodes = [];
-    for (const block of blocks) {
-      const lines = block.split("\n");
-      const inline = [];
-      lines.forEach((line, i) => {
-        if (i > 0) inline.push(breakType.create());
-        if (line) inline.push(schema.text(line));
-      });
-      while (inline.length && inline[inline.length - 1].type === breakType) inline.pop();
-      if (inline.length) nodes.push(paragraph.create(null, inline));
-    }
-    if (!nodes.length) return false;
-    const line = written ? plainLine(nodes) : null;
-    const tr = (line === null ? pasted(this, view.state, ordinary(Slice.maxOpen(Fragment.from(nodes)))) : insertLine(view.state, line)).scrollIntoView();
-    view.dispatch(written ? tr.setMeta(wikilinkInputKey, { add: [] }) : tr);
+    const tr = plainTransaction(this, view.state, text, written);
+    if (!tr) return false;
+    view.dispatch(tr.scrollIntoView());
     return true;
   }
 
@@ -415,6 +441,7 @@ export function _pasteMarkdown(view, event) {
   export function _noteDropMoves(view, event) {
     this._dropMoves = !!view.dragging && !event[DRAG_COPY_KEY];
     queueMicrotask(() => { this._dropMoves = false; });
+    beforeDrop(this, view, event);
     return false;
   }
 
@@ -475,6 +502,7 @@ export function _fitPastedSlice(slice) {
 // notice says only what was left out, or gives way to the boundary's, which says why.
 export function _noticeLeftOut(dropped) {
     const { names, content, doc } = dropped;
+    leftOut(this, names);
     const some = holds(content) !== "";
     const message = droppedNotice(names, some);
     if (!message) return;
@@ -491,9 +519,10 @@ export function _showHTMLPasteNotice(message) {
     this._clearHTMLPasteNotice();
     const notice = this.ownerDocument.createElement("div");
     notice.dataset.bpPasteNotice = "";
-    notice.setAttribute("role", "status");
     notice.textContent = message;
     this.appendChild(notice);
+    // Read aloud from an area that was there, empty, before it had anything to say.
+    readAloud(this, message);
     const viewport = this.ownerDocument.defaultView;
     const bounds = this.getBoundingClientRect();
     const availableWidth = Math.max(1, Math.min(bounds.right, viewport.innerWidth) - Math.max(0, bounds.left) - 16);
@@ -502,15 +531,26 @@ export function _showHTMLPasteNotice(message) {
     notice.style.maxHeight = `${Math.max(1, viewport.innerHeight - 16)}px`;
     notice.style.left = `${Math.max(8, Math.min(bounds.left + 8, viewport.innerWidth - width - 8))}px`;
     notice.tabIndex = 0;
-    const caret = this._caretRect();
-    const height = notice.getBoundingClientRect().height;
-    const below = caret.bottom + 8;
-    const preferred = below + height <= viewport.innerHeight - 8 ? below : caret.top - height - 8;
-    notice.style.top = `${Math.max(8, Math.min(preferred, viewport.innerHeight - height - 8))}px`;
+    const place = () => {
+      const caret = this._caretRect();
+      const height = notice.getBoundingClientRect().height;
+      const below = caret.bottom + 8;
+      const preferred = below + height <= viewport.innerHeight - 8 ? below : caret.top - height - 8;
+      notice.style.top = `${Math.max(8, Math.min(preferred, viewport.innerHeight - height - 8))}px`;
+    };
+    place();
+    // The paste itself scrolls to the caret, and the page hears of that a frame later: that scroll is not the person's.
+    let landing = true;
+    const next = (run) => (viewport.requestAnimationFrame ? viewport.requestAnimationFrame(run) : viewport.setTimeout(run, 16));
+    next(() => next(() => {
+      landing = false;
+      if (notice.isConnected) place();
+    }));
     // A fixed notice does not push the document. Dismiss when its anchor moves
     // or the person resumes work; no timeout can hide the recovery guidance.
     this._pasteNoticeDismiss = (event) => {
       if (["pointerdown", "scroll"].includes(event.type) && notice.contains(event.target)) return;
+      if (event.type === "scroll" && landing) return;
       if (event.type === "keydown" && event.key !== "Escape") return;
       const restoreFocus = event.type === "keydown" && event.key === "Escape" && notice.contains(this.ownerDocument.activeElement);
       this._clearHTMLPasteNotice();
@@ -522,6 +562,7 @@ export function _showHTMLPasteNotice(message) {
 
 export function _clearHTMLPasteNotice() {
     this.querySelector("[data-bp-paste-notice]")?.remove();
+    readAloud(this, "");
     if (!this._pasteNoticeDismiss) return;
     for (const name of ["pointerdown", "scroll", "keydown"]) this.ownerDocument.removeEventListener(name, this._pasteNoticeDismiss, true);
     this.ownerDocument.defaultView?.removeEventListener("resize", this._pasteNoticeDismiss);
@@ -544,8 +585,10 @@ export function _clearFigureConstraint(transaction = null) {
     // A programmatic write (an id write-back after a save, a server echo) is not
     // the person resuming work: it leaves a paste notice up, so "Left out: an
     // image" outlasts the save it rode in on (task-76c5440175affe20).
-    // The paste's own transaction does not clear the notice that paste raised.
-    if (!transaction || (transaction.getMeta("addToHistory") !== false && transaction.getMeta("uiEvent") !== "paste")) {
+    // The paste's own transaction does not clear the notice that paste raised, and neither
+    // does the one that makes a link of a [[Title]] when its page is found.
+    if (!transaction || (transaction.getMeta("addToHistory") !== false && transaction.getMeta("uiEvent") !== "paste"
+      && transaction.getMeta(wikilinkInputKey)?.done == null)) {
       this._clearHTMLPasteNotice();
     }
     this.querySelector("[data-bp-figure-constraint]")?.remove();
