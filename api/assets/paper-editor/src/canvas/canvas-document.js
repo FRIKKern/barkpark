@@ -5,6 +5,7 @@ import {
 import {
   blockParents, holdsNodeIds, reconcileServerEcho, runToOps, runToTiptap, withObjectOverrides,
 } from "./run-convert.js";
+import { storeWordsWhereTheyStand } from "./stored-words.js";
 import { parseVocabulary } from "./vocabulary.js";
 import { Fragment, Mark } from "@tiptap/pm/model";
 
@@ -166,6 +167,7 @@ function freshenRepeatedIds(doc, prevBlocks) {
 // shaped exactly the way it was tested against.
 function normalizeCanvasDoc(doc, prevBlocks) {
   freshenRepeatedIds(doc, prevBlocks);
+  storeWordsWhereTheyStand(doc.content || [], prevBlocks);
 
   const stripNested = (node) => {
     if (node && node.attrs) {

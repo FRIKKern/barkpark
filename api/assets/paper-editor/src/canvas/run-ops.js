@@ -632,19 +632,19 @@ export function runToOps(prevBlocks, nextDoc, options = {}) {
     // Untouched, and with its words in the fields they are stored in: nothing to say. Most blocks end here, and a patch
     // of each is what takes time.
     const source = entry.node.attrs?.bpHeadingSource ?? entry.node.attrs?.bpParagraphSource;
-    if (!changed && (!["heading", "paragraph"].includes(bpType) ||
-        source && ["content", "text"].every((key) => !prevBlock?.[key]?.length || Object.hasOwn(source, key)))) continue;
+    const prose = ["heading", "paragraph"].includes(bpType);
+    if (!changed && (!prose || source && ["content", "text"].every((key) => !prevBlock?.[key]?.length || Object.hasOwn(source, key)))) continue;
     const op = buildPatchBlockOp(nodeToDocEnvelope(entry.node), entry.id, bpType);
     const patch = withListStartDrop(withAlignDrop(op.patch, entry.node, prevBlock), entry.node, prevBlock);
-    // A heading and a paragraph have their words in `content`, or in `text` where that is empty, and one that was
-    // turned into something else and back no longer knows which. When a patch of the one would leave old words that are
-    // read before its own, the block goes out whole, with everything else it had.
-    const hides = Object.hasOwn(patch, "content") ? !patch.content?.length && !Object.hasOwn(patch, "text") && prevBlock?.text?.length
-      : prevBlock?.content?.length;
-    if (hides && ["heading", "paragraph"].includes(bpType) && !lockedIds.has(entry.id)) {
-      const { content: _content, text: _text, ...rest } = deepClone(prevBlock);
-      ops.push({ op: "replace-block", id: entry.id, block: { ...rest, ...patch } });
-    } else if (changed) ops.push({ ...op, patch });
+    // A heading and a paragraph from elsewhere, such as Markdown, may write in another field than the stored words stand
+    // in. The old ones go when a reader would take them before the new.
+    const empties = !prose ? {} : !Object.hasOwn(patch, "content") ? Array.isArray(prevBlock?.content) && prevBlock.content.length && { content: [] }
+      : !patch.content?.length && !Object.hasOwn(patch, "text") && prevBlock?.text?.length && { text: "" };
+    const fields = { ...patch, ...empties };
+    // Words nobody sees go along only when they are to change: sent as they were, they would be written over another's.
+    const unread = fields.content?.length && Array.isArray(fields.content) ? "text" : "content";
+    if (prose && Object.hasOwn(fields, unread) && canonicalJSON(fields[unread]) === canonicalJSON(prevBlock?.[unread])) delete fields[unread];
+    if (Object.keys(fields).length && (changed || Object.keys(empties || {}).length)) ops.push({ ...op, patch: fields });
   }
 
   return ops;
