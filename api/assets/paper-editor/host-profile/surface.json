@@ -1,7 +1,7 @@
 {
   "contract": "1.27.0",
   "editor": "0.1.0-alpha.2",
-  "build": "1b56224f21cf",
+  "build": "d262b78b93e5",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -1212,6 +1212,7 @@
       "bp-fleet-edit-area",
       "bp-inline-object-bar",
       "bp-inline-object-bar__btn",
+      "bp-inline-object-bar__items",
       "bp-inline-object-bar__title",
       "bp-inline-object-dialog",
       "bp-inline-object-dialog__actions",
@@ -1387,6 +1388,7 @@
       "data-bp-opaque-leaf",
       "data-bp-opaque-mark",
       "data-bp-paste-notice",
+      "data-bp-paste-status",
       "data-bp-query",
       "data-bp-rest",
       "data-bp-src",
