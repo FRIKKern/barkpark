@@ -20,6 +20,8 @@ Agility's writing page and Barkpark's paper page each drew the same calm look ov
 - **Its pieces stand alone.** The smooth corner, the paper, a ghost switch, a ghost menu trigger, the weight, the gaps and the four motion names each work without the profile.
 - **The frame is for switches.** A segmented control and a toggle that is on. A row in a list keeps its fill (the owner, 2026-12-04).
 - **What is chosen shows by shape,** not by shade: a frame or none. In forced colours the frame is a 2px `Highlight` edge, and a toggle that is on is filled.
+- **Tools on top of another page get a sheet of their own,** `barkui-tools.css`, made by `build/tools-sheet.mjs` from the same sheets. Nothing in it reaches outside `[data-barkui]`, and a page's plain rules don't reach in.
+- **In a menu a fill is where the hand is, and a tick is the row that is chosen.** Two greys side by side say two things in one voice, and a quiet one can't be told from the list in the dark. No bar on an edge (the owner, 2026-12-04).
 
 ## What it costs
 

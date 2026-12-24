@@ -26,6 +26,8 @@
   textarea[data-slot] {
     appearance: none;
     float: none;
+    width: auto;
+    height: auto;
     min-width: auto;
     max-width: none;
     min-height: auto;
@@ -40,27 +42,35 @@
     font: inherit;
     opacity: 1;
     text-decoration: none;
+    text-align: start;
     transform: none;
     transition: none;
   }
-}
+  /* Never on a textarea: its lines are the writer's own. */
+  button[data-slot] { white-space: normal; }
 
-/* A root takes nothing from the text it stands in, and paints no ground of its own; data-surface paints one. */
-[data-barkui] {
-  color: var(--ui-foreground);
-  font-family: var(--ui-font-sans);
-  font-size: 1rem;
-  font-style: normal;
-  font-weight: 400;
-  letter-spacing: normal;
-  line-height: 1.5;
-  text-align: start;
-  text-indent: 0;
-  text-shadow: none;
-  text-transform: none;
-  white-space: normal;
-  word-spacing: normal;
-  -webkit-font-smoothing: antialiased;
+  /* A root takes nothing from the text it stands in, and paints no ground of its own; data-surface paints one. It
+     stands down here because a root may itself be a part, a lone button or a tooltip: then the part has the word. */
+  [data-barkui][data-barkui] {
+    color: var(--ui-foreground);
+    font-family: var(--ui-font-sans);
+    font-size: 1rem;
+    font-style: normal;
+    font-weight: 400;
+    letter-spacing: normal;
+    line-height: 1.5;
+    text-align: start;
+    text-indent: 0;
+    text-shadow: none;
+    text-transform: none;
+    word-spacing: normal;
+    -webkit-font-smoothing: antialiased;
+  }
+  [data-barkui]:not(textarea) { white-space: normal; }
+  /* A part that says font: inherit takes its root's letters, and a root that is a part takes these, never the page's:
+     the build reads this name in every font: inherit. Under a root the name says nothing, so inherit stands. */
+  [data-barkui] { --bark-root-font: 400 1rem/1.5 var(--ui-font-sans); }
+  [data-barkui] :not([data-barkui]) { --bark-root-font: initial; }
 }
 
 /* A switch whose frame no script places: the choice carries the frame itself. */
@@ -69,12 +79,39 @@
   @media (forced-colors: active) { border: 2px solid Highlight; }
 }
 
-/* The row of a menu that is chosen now: a quiet fill and nothing else, one step under the row the hand is on. */
-[data-slot="menu-item"]:is([aria-checked="true"], [aria-current="true"]):not([data-highlighted]) {
-  background: var(--bark-selected);
-  @media (forced-colors: active) {
+/* A sliding switch with no script: the knob goes where the track says. */
+[data-slot="switch"][data-checked] > [data-slot="switch-thumb"] { margin-inline-start: auto; }
+
+/* A row of a menu fills it, also drawn on a native button. The row that is chosen now has a tick at its end, in the
+   ink of its words. A fill is the hand's alone: two greys side by side would say two things in one voice, and a quiet
+   one can't be told from the list in the dark. The tick stays whatever the hand does. */
+[data-slot="menu-item"] { width: 100%; }
+[data-slot="menu-item"]:is([aria-checked="true"], [aria-current="true"])::before {
+  order: 1;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin-inline-start: auto;
+  background: currentColor;
+  mask: var(--ui-icon-check) center / contain no-repeat;
+  content: "";
+}
+
+/* Forced colours, in every look and not only the quiet one: what is on, what the hand is on and what is off. */
+@media (forced-colors: active) {
+  [data-slot][data-disabled] { color: GrayText; }
+  [data-slot="menu-item"]:is([aria-checked="true"], [aria-current="true"])::before { forced-color-adjust: none; }
+  [data-slot="menu-item"][data-highlighted]:not([data-disabled]),
+  [data-slot="toggle"][data-pressed]:not([data-disabled]) {
+    border-color: Highlight;
     background: Highlight;
     color: HighlightText;
+    forced-color-adjust: none;
+  }
+  [data-slot="toggle"][data-pressed][data-disabled] {
+    border-color: GrayText;
+    background: GrayText;
+    color: Canvas;
     forced-color-adjust: none;
   }
 }

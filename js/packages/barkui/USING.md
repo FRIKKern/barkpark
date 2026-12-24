@@ -70,7 +70,7 @@ Set these on `<html>`, or on any element to change just that part of the page. T
 
 ## Tools that stand on top of another page
 
-A bar, a box or a menu in the same document as a page that isn't yours. Load `barkui-tools.css` alone, not `tokens.css` or `barkui.css`, and put `data-barkui` on the root of each tool, never on the page.
+A bar, a box or a menu in the same document as a page that isn't yours. Load `barkui-tools.css` alone, not `tokens.css` or `barkui.css`, and put `data-barkui` on the root of each tool, never on the page. The root may be a box round several parts, or one part alone.
 
 ```html
 <link rel="stylesheet" href="/barkui/barkui-tools.css">
@@ -83,7 +83,7 @@ A bar, a box or a menu in the same document as a page that isn't yours. Load `ba
 - **The page is untouched:** no rule reaches an element outside `[data-barkui]`, nothing stands on `:root`, no movement is stopped but the tools' own.
 - **The page's plain rules don't reach the look:** `button { … }`, `.btn { … }` and `* { … }` lose on everything BarkUI sets. A rule with `!important` or an `#id` of its own can still win, and so can one that sets what BarkUI doesn't. Only a shadow root shuts all of it out.
 - **Your own rules lose too, on the same elements.** Lay out with a wrapper of your own, or write the place as inline style, as a script does: `style="position: fixed; top: …"`.
-- **No script needed for the states:** `:hover`, `:active`, `:disabled`, `aria-disabled`, `aria-pressed`, `aria-checked`, `aria-selected`, `aria-expanded` and `aria-invalid` draw what UI SDK's attributes draw. A row in a menu that is chosen now has `aria-checked="true"` or `aria-current="true"`.
+- **No script needed for the states:** `:hover`, `:active`, `:disabled`, `aria-disabled`, `aria-pressed`, `aria-checked`, `aria-selected`, `aria-expanded` and `aria-invalid` draw what UI SDK's attributes draw. A row in a menu that is chosen now has `aria-checked="true"` or `aria-current="true"`, and gets a tick at its end; the grey fill is where the hand is.
 - **A box:** `data-slot="popover-content"` is ground, edge, corner, shadow and air. You place it.
 - **A button that waits:** `aria-disabled="true"` without `disabled` looks off and still takes the press.
 - **Light or dark** follows the machine; `data-color-scheme` on the root decides it. `data-surface="inverse"` is the other way round.

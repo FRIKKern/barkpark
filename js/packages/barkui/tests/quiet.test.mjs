@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
-import { describe, expect, it } from 'vitest'
+import { describe as group, expect, it as test } from 'vitest'
 import { paintedContrast } from '../../../../design/derive.mjs'
 import { LAYERS } from '../build/dist.mjs'
 import { inPartsLayer } from '../build/css-lint.mjs'
@@ -23,9 +23,15 @@ import { MOTION_NAMES } from './transition-contrast.mjs'
 const tokens = readFileSync(tokensPath, 'utf8')
 const base = readFileSync(join(import.meta.dirname, '..', 'css', 'base.css'), 'utf8')
 const added = base.slice(base.indexOf('/* The smooth corner, data-corner="smooth"'), base.indexOf('/* The keyframes parts may name'))
-// The walk over part counts (tests/counts.mjs) copies the button alone; the looks are read in the shipped parts.
-const parts = discoverParts(process.env.BARKUI_SOURCE_PARTS)
-const WALK = Boolean(process.env.BARKUI_IN_WALK)
+const parts = discoverParts()
+// The walk over part counts (tests/counts.mjs) runs every test file forty times on copies of the button. The looks are
+// the shipped parts' and the same each time, so there only what grows with the parts is read.
+const [describe, it] = process.env.BARKUI_IN_WALK ? [() => {}, () => {}] : [group, test]
+test('no part writes a time by hand', () => {
+  for (const { name, css } of parts)
+    for (const [, value] of css.matchAll(/^\s*transition: ([^;]+);/gm))
+      if (value !== 'none') for (const move of value.split(', ')) expect(move, name).toMatch(/^[a-z-]+ var\(--bark-motion-(state|slide)\)$/)
+})
 
 const SHAPES = {
   folder: [tokens, LAYERS, readWebCss(), base, ...parts.map((p) => inPartsLayer(p.css))].join('\n'),
@@ -63,8 +69,7 @@ const px = (value) => {
 const PIN = { rest: '', hover: 'data-pin="hover"', press: 'data-pin="hover active"', focus: 'data-pin="focus-visible"' }
 const SCHEMES = ['light', 'dark']
 const each = (run) => {
-  // The parts are the same in every copy of that walk, so it reads one way of loading and one scheme.
-  for (const shape of Object.keys(SHAPES).slice(0, WALK ? 1 : 2)) for (const scheme of SCHEMES.slice(0, WALK ? 1 : 2)) run(shape, scheme, `${shape}, ${scheme}`)
+  for (const shape of Object.keys(SHAPES)) for (const scheme of SCHEMES) run(shape, scheme, `${shape}, ${scheme}`)
 }
 const quiet = (scheme, more = '') => `data-profile="quiet" data-color-scheme="${scheme}" ${more}`
 const read = (shape, scheme, body, { more = '', screen } = {}) => {
@@ -103,16 +108,8 @@ describe('with no attribute', () => {
       for (const el of doc.querySelectorAll('*')) expect(loose.matching(el).map((m) => m.rule.selector), `${part.name} ${corner}`).toEqual([])
     }
   })
-  it('the names hold the values the parts wrote by hand, and no part writes a time by hand', () => {
+  it('the names hold the values the parts wrote by hand', () => {
     expect(MOTION_NAMES).toEqual({ '--bark-motion-hand': '0ms', '--bark-motion-state': '120ms ease-out', '--bark-motion-slide': '200ms ease-out', '--bark-motion-home': '250ms ease' })
-    let moves = 0
-    for (const { name, css } of parts)
-      for (const [, value] of css.matchAll(/^\s*transition: ([^;]+);/gm)) {
-        if (value === 'none') continue
-        for (const move of value.split(', ')) expect(move, name).toMatch(/^[a-z-]+ var\(--bark-motion-(state|slide)\)$/)
-        moves++
-      }
-    expect(moves).toBe(16)
     each((shape, scheme, at) => {
       const look = lookOf(shape)
       const doc = page('<button data-slot="button">Save</button><span data-slot="segmented-control-indicator"></span><input data-slot="input">', `data-color-scheme="${scheme}"`)
@@ -166,6 +163,15 @@ describe('words as buttons', () => {
     })
   }
 
+  it('the element that carries the profile may itself be the button', () => {
+    each((shape, scheme, at) => {
+      const doc = page(`<button id="it" data-slot="button" data-profile="quiet">Undo</button><div data-profile="quiet"><button id="in" data-slot="button">Undo</button></div>`, `data-color-scheme="${scheme}"`)
+      const look = lookOf(shape)
+      for (const prop of ['background-color', 'border-color', 'color', 'font-weight', 'padding-inline', 'border-radius'])
+        expect(look.colour(doc.getElementById('it'), prop), `${at}, ${prop}`).toBe(look.colour(doc.getElementById('in'), prop))
+      expect(look.colour(doc.getElementById('it'), 'background-color'), at).toBe('transparent')
+    })
+  })
   it('a solid button keeps its fill, at rest, under the pointer and pressed, and off it is a muted word', () => {
     each((shape, scheme, at) => {
       for (const [state, fill] of [['rest', '--ui-primary'], ['hover', '--ui-primary-hover'], ['press', '--ui-primary-pressed'], ['focus', '--ui-primary']]) {

@@ -466,7 +466,7 @@
    sets smooth corners (above), plain weight, the system's own sans, the paper, and words as buttons: no box at rest, a
    quiet fill under the pointer, a thin frame round what a switch is set to. A solid button stays solid, so a page can
    have one; a field keeps its edge and a chosen row in a list its fill. It lies after the layers and in none, for the
-   smooth corner's reason. No part's sheet knows of it. */
+   smooth corner's reason. No part's sheet knows of it. The element that carries it may itself be a part. */
 [data-profile="quiet"] {
   --ui-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --bark-button-weight: 400;
@@ -488,7 +488,7 @@
 
 /* A button in words. Its edge stays, unseen, so nothing moves when it shows and forced colours can draw it. Between
    two words that stand side by side is one --bark-word-gap, half of it on each. */
-[data-profile="quiet"] [data-slot="button"] {
+[data-slot="button"]:is([data-profile="quiet"], [data-profile="quiet"] *) {
   &:not([data-size]) { --bark-button-pad: calc(var(--bark-word-gap) / 2 - 1px); }
   &:not([data-variant="solid"]) {
     --bark-button-bg: transparent;
@@ -504,12 +504,12 @@
 /* What opens a menu, a popover or a dialog, and what closes one: the same words. data-variant="ghost" gives one trigger
    this look with no profile, as it does a button. */
 [data-slot="menu-trigger"][data-variant="ghost"],
-[data-profile="quiet"] [data-slot="menu-trigger"]:not([data-slot="menubar"] *, [data-slot="menu-content"] *),
-[data-profile="quiet"] [data-slot="popover-trigger"],
-[data-profile="quiet"] [data-slot="popover-close"],
-[data-profile="quiet"] [data-slot="dialog-trigger"],
-[data-profile="quiet"] [data-slot="dialog-close"],
-[data-profile="quiet"] [data-slot="tooltip-trigger"] {
+[data-slot="menu-trigger"]:is([data-profile="quiet"], [data-profile="quiet"] *):not([data-slot="menubar"] *, [data-slot="menu-content"] *),
+[data-slot="popover-trigger"]:is([data-profile="quiet"], [data-profile="quiet"] *),
+[data-slot="popover-close"]:is([data-profile="quiet"], [data-profile="quiet"] *),
+[data-slot="dialog-trigger"]:is([data-profile="quiet"], [data-profile="quiet"] *),
+[data-slot="dialog-close"]:is([data-profile="quiet"], [data-profile="quiet"] *),
+[data-slot="tooltip-trigger"]:is([data-profile="quiet"], [data-profile="quiet"] *) {
   font-weight: var(--bark-button-weight);
 
   &:not(:has(> svg:only-child)) {
@@ -538,7 +538,7 @@
 
 /* A switch (segmented control) with no track: words, and the thin frame round the one it is set to, which slides. */
 [data-slot="segmented-control"][data-variant="ghost"],
-[data-profile="quiet"] [data-slot="segmented-control"] {
+[data-slot="segmented-control"]:is([data-profile="quiet"], [data-profile="quiet"] *) {
   gap: 0;
   padding: calc(var(--ui-spacing) * 1) 0;
   border-width: 0;
@@ -560,7 +560,7 @@
 }
 
 /* A button that stays on takes the same thin frame, never the black fill. */
-[data-profile="quiet"] [data-slot="toggle"]:not([data-slot="toolbar"] *) {
+[data-slot="toggle"]:is([data-profile="quiet"], [data-profile="quiet"] *):not([data-slot="toolbar"] *) {
   --bark-toggle-bg: transparent;
   --bark-toggle-edge: transparent;
   --bark-toggle-hover-edge: transparent;
@@ -586,7 +586,7 @@
 
 /* The format bar: no box of its own, and its controls the same words and frame. Two that are on may stand side by side,
    so UI SDK's 2px stays between them, and comes out of the words' own room. */
-[data-profile="quiet"] [data-slot="toolbar"] {
+[data-slot="toolbar"]:is([data-profile="quiet"], [data-profile="quiet"] *) {
   padding: calc(var(--ui-spacing) * 1) 0;
   border-width: 0;
   background: transparent;
@@ -618,21 +618,21 @@
   }
 }
 
-[data-profile="quiet"] [data-slot="menubar"] [data-slot="menu-trigger"],
-[data-profile="quiet"] [data-slot="tabs-tab"] { font-weight: var(--bark-button-weight); }
+[data-slot="menubar"]:is([data-profile="quiet"], [data-profile="quiet"] *) [data-slot="menu-trigger"],
+[data-slot="tabs-tab"]:is([data-profile="quiet"], [data-profile="quiet"] *) { font-weight: var(--bark-button-weight); }
 
 /* Forced colours draw every edge, seen or not, and no shadow. So the frame is a thicker edge in the system's own
    highlight and the words beside it have none, and a toggle that is on is filled: what is chosen shows by its shape.
    What is off is in the system's grey, on or not. */
 @media (forced-colors: active) {
   [data-slot="segmented-control"][data-variant="ghost"],
-  [data-profile="quiet"] [data-slot="segmented-control"] {
+  [data-slot="segmented-control"]:is([data-profile="quiet"], [data-profile="quiet"] *) {
     & [data-slot="segmented-control-item"] { border-color: Canvas; }
     & [data-slot="segmented-control-item"][data-checked] { border-color: Highlight; }
     & [data-slot="segmented-control-indicator"] { border: 2px solid Highlight; }
   }
-  [data-profile="quiet"] [data-slot="toggle"][data-pressed]:not([data-disabled]),
-  [data-profile="quiet"] [data-slot="toolbar"] [data-slot="toggle"][data-pressed]:not([data-disabled]) {
+  [data-slot="toggle"]:is([data-profile="quiet"], [data-profile="quiet"] *)[data-pressed]:not([data-disabled]),
+  [data-slot="toolbar"]:is([data-profile="quiet"], [data-profile="quiet"] *) [data-slot="toggle"][data-pressed]:not([data-disabled]) {
     &, &:hover, &:active {
       border-color: Highlight;
       background: Highlight;
@@ -640,8 +640,8 @@
       forced-color-adjust: none;
     }
   }
-  [data-profile="quiet"] [data-slot="toggle"][data-pressed][data-disabled],
-  [data-profile="quiet"] [data-slot="toolbar"] [data-slot="toggle"][data-pressed][data-disabled] {
+  [data-slot="toggle"]:is([data-profile="quiet"], [data-profile="quiet"] *)[data-pressed][data-disabled],
+  [data-slot="toolbar"]:is([data-profile="quiet"], [data-profile="quiet"] *) [data-slot="toggle"][data-pressed][data-disabled] {
     &, &:not([data-slot="toolbar"] *) {
       border-color: GrayText;
       background: GrayText;

@@ -20,6 +20,9 @@ export const RANKS = ['guard', 'ui-sdk', 'bark-base', 'bark-parts', 'bark-corner
 export const lift = (layer) => ':not(#_)'.repeat(RANKS.indexOf(layer) + 1)
 export const PAGE = [':where(html)', ':where(body)', ':where(::selection)']
 export const PRINTED = ['[data-slot="popover-content"]:not([data-open])', '[data-slot="dialog-content"]:not([data-open])']
+/** The tokens sheet paints any element that names a skin, a surface or a depth, over every layer. On a root that is
+    itself a part (a solid button on a surface) that would paint over the part, so here it stands under them all. */
+export const PAINT = /^:where\(\[data-(skin|surface|depth)/
 /** What each state attribute reads beside itself. */
 export const STATES = {
   '[data-disabled]': [':disabled', '[aria-disabled="true"]'],
@@ -52,9 +55,11 @@ export function toolsSheet(sheets) {
         const arms = splitList(node.selector.replace(/\s+/g, ' ')).filter((s) => !PAGE.includes(s) && !PRINTED.includes(s))
         if (!arms.length) continue
         // In an @scope the scope's own root is held inside the tools (below), and with it all it reaches.
-        rule.selectors = arms.map((s) => (scoped ? `${states(s)}${lift(layer)}` : reach(s, layer)))
+        rule.selectors = arms.map((s) => (scoped ? `${states(s)}${lift(layer)}` : reach(s, PAINT.test(s) ? 'guard' : layer)))
         rule.walkRules((inner) => { inner.selector = states(inner.selector) })
         rule.walkComments((c) => { c.remove() })
+        // On a root, inherit is the page's own face (css/tools.css, --bark-root-font).
+        rule.walkDecls('font', (d) => { if (d.value === 'inherit') d.value = 'var(--bark-root-font, inherit)' })
         into.append(rule)
       } else if (node.name === 'layer') {
         if (node.nodes) walk(node.nodes, into, node.params, scoped)

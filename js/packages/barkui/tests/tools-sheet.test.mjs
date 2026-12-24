@@ -7,21 +7,22 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe as group, expect, it as test } from 'vitest'
 import { paintedContrast } from '../../../../design/derive.mjs'
 import { LAYERS, toolsFile } from '../build/dist.mjs'
 import { inPartsLayer } from '../build/css-lint.mjs'
 import { discoverParts } from '../build/parts.mjs'
-import { pinStates, tokensPath } from '../build/showroom.mjs'
+import { SURFACES } from '../build/page.mjs'
+import { pinStates, skinNames, tokensPath } from '../build/showroom.mjs'
+import { STEP } from '../check/highlight.mjs'
 import { PAGE, PRINTED, RANKS, STATES, lift } from '../build/tools-sheet.mjs'
 import { readWebCss } from '../sdk/assets.mjs'
 import { cascade, readSheet, specificity, splitTop } from './dist-cascade.mjs'
+import { selects } from './select.mjs'
 
-// Every part here is read in the shipped sheets, also in the walk over part counts (tests/counts.mjs), which copies the
-// button alone; there one screen and one look are enough, since the parts are the same in every copy.
-const parts = discoverParts(process.env.BARKUI_SOURCE_PARTS)
-const WALK = Boolean(process.env.BARKUI_IN_WALK)
+const parts = discoverParts()
 const css = toolsFile('0.0.0-test', parts)
+const SKINS = skinNames(readFileSync(tokensPath, 'utf8'))
 const base = readFileSync(join(import.meta.dirname, '..', 'css', 'base.css'), 'utf8')
 const folder = [readFileSync(tokensPath, 'utf8'), LAYERS, readWebCss(), base, ...parts.map((p) => inPartsLayer(p.css))].join('\n')
 const dom = (body, html = '') => new JSDOM(`<!doctype html><html ${html}><body>${body}</body></html>`).window.document
@@ -33,6 +34,14 @@ const PAGE_HTML = `<main id="page" data-theme="dark" data-skin="fjord" data-surf
   <figure><img alt=""></figure><blockquote>q</blockquote><pre>p</pre><table><tr><td>1</td></tr></table><details><summary>s</summary></details>
   <label>l</label><input><select><option>o</option></select><textarea></textarea><button disabled aria-pressed="true">b</button>
   ${parts.map((p) => p.example).join('')}</main>`
+
+// The walk over part counts (tests/counts.mjs) runs every test file forty times on copies of the button. The looks are
+// the shipped parts' and the same each time, so there only what grows with the parts is read.
+const [describe, it] = process.env.BARKUI_IN_WALK ? [() => {}, () => {}] : [group, test]
+test('every part is in the sheet, and nothing in it names the page', () => {
+  expect(css).not.toMatch(/:root|:host|\bhtml\b|\bbody\b/)
+  for (const part of parts) for (const [, slot] of part.css.matchAll(/^\[data-slot="([\w-]+)"\] \{/gm)) expect(css, part.name).toContain(`[data-slot="${slot}"]:where([data-barkui], [data-barkui] *)`)
+})
 
 let sheet
 let look
@@ -52,13 +61,12 @@ describe('the page underneath', () => {
   it('gets no layer, no face and no rule that names the page; its pseudo-elements are held as their element is', () => {
     expect(sheet.layers).toEqual([])
     expect(sheet.faces).toEqual([])
-    expect(css).not.toMatch(/:root|:host|\bhtml\b|\bbody\b/)
     for (const { selector, scope } of sheet.rules) for (const arm of splitTop(selector)) expect(scope || arm.includes('[data-barkui]'), arm).toBeTruthy()
   })
   it('says nothing about the tools that a part does not answer', () => {
     // What pages commonly write on the elements themselves.
     const loud = `* { letter-spacing: 2px; text-transform: uppercase } button, .btn, input, a { margin: 9px; padding: 40px; border: 5px solid red; background: red; box-shadow: 0 0 9px red;
-      color: red; font: italic 700 30px fantasy; min-width: 300px; min-height: 90px; max-width: 5px; float: right; opacity: 0.1; filter: blur(2px); transform: scale(2); transition: all 1s; text-decoration: underline; text-shadow: 1px 1px red; word-spacing: 9px; text-indent: 9px; appearance: auto }`
+      color: red; font: italic 700 30px fantasy; width: 100%; height: 300px; text-align: right; white-space: pre; min-width: 300px; min-height: 90px; max-width: 5px; float: right; opacity: 0.1; filter: blur(2px); transform: scale(2); transition: all 1s; text-decoration: underline; text-shadow: 1px 1px red; word-spacing: 9px; text-indent: 9px; appearance: auto }`
     const both = cascade(readSheet(`${css}\n${loud}`))
     const slots = ['button', 'toggle', 'menu-trigger', 'popover-close', 'menu-item', 'segmented-control-item', 'input']
     for (const slot of slots) {
@@ -66,7 +74,11 @@ describe('the page underneath', () => {
       const el = dom(box(`<${tag} class="btn" data-slot="${slot}"></${tag}>`)).querySelector('[data-slot]')
       const props = readSheet(loud).rules.flatMap((r) => r.decls.map((d) => d.prop))
       expect(props.length).toBeGreaterThan(18)
-      for (const prop of props) expect(both.value(el, prop), `${prop} on ${slot}`).toBe(look.value(el, prop))
+      for (const prop of props) {
+        // How a field breaks its lines is the browser's and the writer's: the sheet leaves it alone.
+        if (slot === 'input' && prop === 'white-space') continue
+        expect(both.value(el, prop), `${prop} on ${slot}`).toBe(look.value(el, prop))
+      }
       // A wrapper of the tools' own, between the root and the part, is reached by * and hands nothing on.
       const deep = dom(box(`<div><${tag} data-slot="${slot}"></${tag}></div>`)).querySelector('[data-slot]')
       expect([both.value(deep, 'letter-spacing'), both.value(deep, 'text-transform')]).toEqual(['normal', 'none'])
@@ -77,8 +89,8 @@ describe('the page underneath', () => {
   })
 })
 
-const SCREENS = WALK ? [{}] : [{}, { 'forced-colors': 'active' }, { 'prefers-reduced-motion': 'reduce' }]
-const LOOKS = WALK ? [''] : ['', 'data-skin="fjord" data-color-scheme="dark"', 'data-profile="quiet"', 'data-corner="smooth"', 'data-surface="inverse" data-corner="square"']
+const SCREENS = [{}, { 'forced-colors': 'active' }, { 'prefers-reduced-motion': 'reduce' }]
+const LOOKS = ['', 'data-skin="fjord" data-color-scheme="dark"', 'data-profile="quiet"', 'data-corner="smooth"', 'data-surface="inverse" data-corner="square"']
 describe('inside [data-barkui]', () => {
   it('gives every element of every part, in every state its example shows, each value the folder gives it', () => {
     let read = 0
@@ -113,7 +125,7 @@ describe('inside [data-barkui]', () => {
           })
         }
     }
-    expect(read).toBeGreaterThan(WALK ? 5000 : 100000)
+    expect(read).toBeGreaterThan(100000)
   }, 120000)
   it('keeps the order of the layers in its strength, and nothing in a layer can pass the next', () => {
     expect(RANKS.map((r) => specificity(`a${lift(r)}`)[0])).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
@@ -136,18 +148,115 @@ describe('with no script', () => {
     // and that is not the look at rest
     expect(look.colour(at('<button id="it" data-slot="toggle" aria-pressed="true">I</button>'), '--bark-toggle-edge')).not.toBe(look.colour(at('<button id="it" data-slot="toggle" aria-pressed="false">I</button>'), '--bark-toggle-edge'))
   })
-  it('a menu row is lit under the pointer and by the keys, and the chosen row has a quieter fill of its own', () => {
-    const row = (more) => `<div data-slot="menu-content" data-open><button id="it" data-slot="menu-item" ${more}>Heading</button></div>`
+  const row = (more) => `<div data-slot="menu-content" data-open><button id="it" data-slot="menu-item" ${more}>Heading</button></div>`
+  it('a menu row is lit under the pointer and by the keys, a step a person sees off its list, in every skin and scheme', () => {
     const pinned = cascade(readSheet(pinStates(css)))
-    const fill = (more) => pinned.colour(at(row(more)), 'background')
-    const el = at(row(''))
-    for (const lit of ['data-highlighted', 'data-pin="hover"', 'data-pin="focus-visible"']) expect(fill(lit), lit).toBe(look.colour(el, '--bark-highlight'))
-    expect(fill('')).not.toBe(look.colour(el, '--bark-highlight'))
-    for (const chosen of ['aria-checked="true"', 'aria-current="true"']) {
-      expect(fill(chosen), chosen).toBe(look.colour(el, '--bark-selected'))
-      expect(fill(`${chosen} data-pin="hover"`), chosen).toBe(look.colour(el, '--bark-highlight'))
+    for (const skin of SKINS) for (const surface of SURFACES) for (const scheme of ['light', 'dark']) for (const lit of ['data-highlighted', 'data-pin="hover"', 'data-pin="focus-visible"']) {
+      const el = dom(box(row(lit), `data-skin="${skin}" data-surface="${surface}" data-color-scheme="${scheme}"`)).getElementById('it')
+      expect(paintedContrast(pinned.colour(el, 'background'), look.colour(el, '--ui-background')), `${skin} ${surface} ${scheme} ${lit}`).toBeGreaterThanOrEqual(STEP - 0.005)
     }
-    expect(paintedContrast(look.colour(el, '--ui-foreground'), look.colour(el, '--bark-selected'))).toBeGreaterThan(4.5)
+  })
+  it('the chosen row has a tick, 3:1 off its list and off the fill of the hand, that stays under the hand and in forced colours', () => {
+    /** The declarations of the row's ::before, which the cascade itself passes over. */
+    const tick = (html, more, screen = {}) => {
+      const el = dom(box(html, more)).getElementById('it')
+      const own = readSheet(pinStates(css), screen).rules.filter((r) => splitTop(r.selector).some((s) => /::before$/.test(s) && selects(el, s.replace(/::before$/, ''))))
+      return { el, decls: Object.fromEntries(own.flatMap((r) => r.decls).map((d) => [d.prop, d.value])) }
+    }
+    for (const chosen of ['aria-checked="true"', 'aria-current="true"']) for (const hand of ['', 'data-pin="hover"', 'data-pin="hover active"', 'data-pin="focus-visible"', 'data-highlighted', 'disabled']) for (const screen of [{}, { 'forced-colors': 'active' }]) {
+      const { decls } = tick(row(`${chosen} ${hand}`), '', screen)
+      expect(decls, `${chosen} ${hand}`).toMatchObject({ content: '""', background: 'currentColor', mask: 'var(--ui-icon-check) center / contain no-repeat', width: '1rem', height: '1rem' })
+      expect(decls['forced-color-adjust'], `${chosen} ${hand}`).toBe(screen['forced-colors'] ? 'none' : undefined)
+    }
+    expect(tick(row(''), '').decls.content).toBeUndefined()
+    expect(tick(row('aria-checked="false"'), '').decls.content).toBeUndefined()
+    expect(look.value(at(row('')), '--ui-icon-check')).toMatch(/^url\("data:image\/svg/)
+    // At rest the chosen row has no fill of its own: nothing that could be too weak to see.
+    expect(look.colour(at(row('aria-checked="true"')), 'background')).toBe('transparent')
+    let read = 0
+    const pinned = cascade(readSheet(pinStates(css)))
+    for (const skin of SKINS) for (const surface of SURFACES) for (const scheme of ['light', 'dark']) for (const profile of ['', 'data-profile="quiet"']) for (const hand of ['', 'data-pin="hover"']) {
+      const el = dom(box(row(`aria-checked="true" ${hand}`), `${profile} data-skin="${skin}" data-surface="${surface}" data-color-scheme="${scheme}"`)).getElementById('it')
+      // The row on a native button takes its ink from the list (color: inherit).
+      const ink = look.colour(el, '--ui-foreground')
+      expect(['inherit', ink]).toContain(pinned.colour(el, 'color'))
+      const under = hand ? pinned.colour(el, 'background') : look.colour(el, '--ui-background')
+      expect(paintedContrast(ink, under), `${skin} ${surface} ${scheme} ${profile} ${hand}`).toBeGreaterThanOrEqual(3)
+      read++
+    }
+    expect(read).toBe(SKINS.length * SURFACES.length * 2 * 2 * 2)
+  })
+  it('any part may itself be the root: it looks as it does inside one', () => {
+    const seen = new Set()
+    // `font: inherit` says five things; written out, so the last word on each is found.
+    const spelled = readSheet(css)
+    for (const r of spelled.rules) r.decls = r.decls.flatMap((d) => (d.prop === 'font' && /inherit/.test(d.value) ? ['font-family', 'font-style', 'font-size', 'font-weight', 'line-height'].map((prop) => ({ ...d, prop })) : [d]))
+    const bare = cascade(spelled)
+    for (const part of parts) for (const el of dom(part.example).querySelectorAll('[data-slot]')) {
+      const shape = `${el.localName} ${[...el.attributes].filter((a) => /^(data-(?!pin|part)|aria-(disabled|pressed|checked|selected|expanded|invalid)|disabled)/.test(a.name)).map((a) => `${a.name}=${a.value}`).join(' ')}`
+      if (seen.has(shape)) continue
+      seen.add(shape)
+      for (const more of ['', 'data-profile="quiet" data-color-scheme="dark"']) {
+        const inner = el.cloneNode(false)
+        inner.removeAttribute('id')
+        const inside = dom(box(inner.outerHTML, more)).querySelector('[data-barkui] > *')
+        const root = dom(inner.outerHTML.replace(/^<[\w-]+/, (tag) => `${tag} data-barkui ${more}`)).querySelector('[data-barkui]')
+        const props = new Set(bare.matching(inside).flatMap((m) => m.rule.decls.map((d) => d.prop)))
+        for (const prop of props) {
+          if (prop.startsWith('--ui-') || prop.startsWith('--bark-base')) continue
+          const part = (v) => {
+            const m = /^400 1rem\/1\.5 (.+)$/.exec(v ?? '')
+            return m && prop !== '--bark-root-font' ? { 'font-weight': '400', 'font-size': '1rem', 'line-height': '1.5', 'font-style': 'normal', 'font-family': m[1] }[prop] : v
+          }
+          if (prop === '--bark-root-font') continue
+          const [a, b] = [part(bare.colour(inside, prop)), part(bare.colour(root, prop))]
+          // Alone, an element inherits from its root what the root says; as the root it says so itself.
+          if (a === 'inherit') {
+            // What a piece takes from the part it belongs to (a slider's track its corner) is nothing without the part.
+            const from = part(bare.colour(inside.parentElement, prop))
+            if (from !== undefined) expect(b, `${prop} on ${shape} ${more}`).toBe(from)
+          } else expect(b, `${prop} on ${shape} ${more}`).toBe(a)
+        }
+      }
+    }
+    expect(seen.size).toBeGreaterThan(80)
+    for (const slot of ['button', 'toggle', 'input', 'menu-trigger', 'tooltip-content']) expect(bare.value(dom(`<button data-barkui data-slot="${slot}"></button>`).querySelector('button'), 'font-family'), slot).toMatch(/system-ui/)
+    // and what stands under a root still takes the root's letters
+    expect(bare.value(dom(box('<button data-slot="button"></button>')).querySelector('button'), 'font-family')).toBe('inherit')
+  })
+  it('the words of every part that is a root can be read on its own fill', () => {
+    for (const html of ['<button data-slot="button" data-variant="solid">P</button>', '<button data-slot="button" data-variant="destructive">P</button>', '<button data-slot="button">P</button>', '<button data-slot="toggle" aria-pressed="true">P</button>', '<div data-slot="tooltip-content">P</div>', '<div data-slot="popover-content">P</div>', '<button data-slot="menu-trigger" aria-expanded="true">P</button>'])
+      for (const skin of SKINS) for (const scheme of ['light', 'dark']) for (const profile of ['', 'data-profile="quiet"']) {
+        const el = dom(html.replace(' data-slot', ` data-barkui ${profile} data-skin="${skin}" data-color-scheme="${scheme}" data-slot`)).querySelector('[data-barkui]')
+        const fill = look.colour(el, 'background')
+        expect(paintedContrast(look.colour(el, 'color'), fill === 'transparent' ? look.colour(el, '--ui-background') : fill), el.outerHTML).toBeGreaterThanOrEqual(4.5)
+      }
+  })
+  it('a text of several lines keeps its lines, in a root and as one', () => {
+    for (const html of [box('<textarea data-slot="textarea"></textarea>'), '<textarea data-barkui data-slot="textarea"></textarea>'])
+      expect(look.value(dom(html).querySelector('textarea'), 'white-space')).toBeUndefined()
+  })
+  it('a root with a surface paints it, and a part on a surface of its own keeps its fill', () => {
+    const paint = (html) => { const el = dom(html).querySelector('[data-barkui]'); return [look.value(el, 'background') ?? look.colour(el, 'background-color'), look.colour(el, '--ui-background')] }
+    for (const s of SURFACES) expect(paint(`<div data-barkui data-surface="${s}"></div>`)[0], s).toBe(paint(`<div data-barkui data-surface="${s}"></div>`)[1])
+    const el = dom('<button data-barkui data-surface="inverse" data-slot="button" data-variant="solid">P</button>').querySelector('button')
+    expect(look.colour(el, 'color')).toBe(look.colour(el, '--ui-primary-foreground'))
+  })
+  it('a sliding switch moves its knob with its track', () => {
+    const knob = (more) => look.value(dom(box(`<button data-slot="switch" ${more}><span id="it" data-slot="switch-thumb"></span></button>`)).getElementById('it'), 'margin-inline-start')
+    for (const on of ['data-checked', 'aria-checked="true"']) expect(knob(on), on).toBe('auto')
+    expect(knob('aria-checked="false"')).toBeUndefined()
+  })
+  it('forced colours show what is on, where the hand is and what is off, with no profile too', () => {
+    const forced = cascade(readSheet(pinStates(css), { 'forced-colors': 'active' }))
+    for (const profile of ['', 'data-profile="quiet"']) {
+      const get = (html, prop) => forced.value(dom(box(html, profile)).getElementById('it'), prop)
+      for (const off of ['disabled', 'aria-disabled="true"', 'data-disabled']) for (const slot of ['button', 'menu-trigger', 'toggle', 'menu-item']) expect(get(`<button id="it" data-slot="${slot}" ${off}>P</button>`, 'color'), `${profile} ${slot} ${off}`).toBe('GrayText')
+      expect(get('<button id="it" data-slot="toggle" aria-pressed="true">P</button>', 'background')).toBe('Highlight')
+      expect(get('<button id="it" data-slot="toggle" aria-pressed="true" disabled>P</button>', 'background')).toBe('GrayText')
+      expect(get(row('data-pin="hover"'), 'background')).toBe('Highlight')
+      expect(get(row('disabled data-pin="hover"'), 'background')).not.toBe('Highlight')
+    }
   })
   it('a button that waits looks off and still takes the press', () => {
     const el = at('<button id="it" data-slot="button" data-variant="solid" aria-disabled="true">Publish</button>')

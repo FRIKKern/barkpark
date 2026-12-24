@@ -195,7 +195,8 @@ export function cascade(sheet) {
       busy.delete(name)
       return value
     }
-    for (const name of own.keys()) if (name.startsWith('--')) result.set(name, get(name))
+    // `initial` on a custom property is no value at all: var() takes its fallback.
+    for (const name of own.keys()) if (name.startsWith('--')) result.set(name, get(name) === 'initial' ? undefined : get(name))
     computed.set(el, result)
     return result
   }
