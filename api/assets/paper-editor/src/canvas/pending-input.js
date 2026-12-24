@@ -7,6 +7,7 @@ import { canonicalJSON, deepClone } from "./projection-json.js";
 import { pendingUploadIndexes } from "./run-convert.js";
 import { expandableBody } from "./run-project.js";
 import { mintId, walkBlockIds, walkNodeIds } from "./run-node-core.js";
+import { codeNodeChanged } from "./run-scalar-codecs.js";
 
 export const equal = (a, b) => a === b || canonicalJSON(a) === canonicalJSON(b);
 export const childrenOf = block => block?.type === "section" ? block.blocks :
@@ -362,9 +363,10 @@ export class PendingInput {
         // same codec to distinguish those from an omitted author edit.
         const remaining = this.host._ro([before], this.host._rt([next]), { preserveNewIds: true });
         if (!remaining || remaining.length) return false;
-        // What the author wrote in a code block is always sent (withWrote). A change nobody here made is left out, and
-        // must not keep the rest of the page from being saved.
+        // What the author wrote in a code block belongs in the save (withWrote), so without it the save is not whole.
+        // A change nobody here made is left out, and must not keep the rest of the page from being saved.
         if (before.type === "code" && next.type === "code") {
+          if (codeNodeChanged({ attrs: before }, { attrs: { ...next, bpCodeWrote: this.wrote.get(id) } })) return false;
           reverted.push(id);
           continue;
         }
