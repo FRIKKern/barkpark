@@ -31,6 +31,30 @@ function textRuns(text) {
   return typeof text === "string" && text !== "" ? [{ type: "text", value: text }] : null;
 }
 
+// THE RULE for an ingress, pullquote, blockquote and callout (and a paragraph): the
+// words are `content` when it is a list with something in it, else `text`. The editor
+// shows them by it (roleBlockToNode, calloutBlockToNode), so what a reader sees is what
+// Studio shows.
+export function contentElseText(block) {
+  if (filled(block?.content)) return ["content", block.content];
+  const runs = textRuns(block?.text);
+  return runs ? ["text", runs] : [null, []];
+}
+
+// What the editor shows. Where the reader finds no words, a `content` that is plain text
+// is still shown, so it is there to be seen and saved.
+export function shownInline(block) {
+  const [key, runs] = contentElseText(block);
+  return key === null ? block?.content || [] : runs;
+}
+
+// The patch for words written in a block. They are stored under `content`, and a patch
+// only lays its keys over what is stored: an old `text` left there would be shown to
+// readers again when the words are cleared, so it is emptied when `content` is written.
+export function wordsPatch(content, stored) {
+  return textRuns(stored?.text) ? { content, text: "" } : { content };
+}
+
 // [key, runs]: the key the reader takes the words from and the runs it shows.
 function readerSource(block) {
   if (block.type === "heading") {
@@ -38,9 +62,7 @@ function readerSource(block) {
     const text = block.text == null ? "" : typeof block.text === "object" ? "" : String(block.text);
     return ["text", [{ type: "text", value: text }]];
   }
-  if (filled(block.content)) return ["content", block.content];
-  const runs = textRuns(block.text);
-  return runs ? ["text", runs] : [null, []];
+  return contentElseText(block);
 }
 
 export function readerInline(block) {

@@ -2,6 +2,7 @@ import { inlineArrayToTiptap, tiptapInlineToPd } from "../convert.js";
 import { canonicalJSON, deepClone } from "./projection-json.js";
 import { CANVAS_CARD_NODE_NAME, isPlainObject } from "./run-kinds.js";
 import { calloutBodyBlocks } from "../markdown/callout-words.js";
+import { shownInline, wordsPatch } from "../markdown/reader-inline.js";
 
 // ── callout ⇄ canvas content node (S3.2) ────────────────────────────────────
 //
@@ -32,7 +33,7 @@ function calloutHasBody(block) {
 // calloutBlockToNode(block) → { type:"callout", attrs:{…}, content:[inline…] }, or
 // the whole-block carry for a callout that holds a body (calloutHasBody).
 //
-// The callout's `content` inline array → TipTap inline nodes via the shared
+// The callout's words as the reader takes them (markdown/reader-inline.js) → TipTap inline nodes via the shared
 // serializer. Chrome fields → attrs (only the present ones; tone always present with
 // its "info" default so a tone swap is always diffable). title/collapsible/collapsed
 // stay WIDGET attrs.
@@ -52,7 +53,7 @@ function calloutBlockToNode(block, bpId, bpType) {
   if (block && block.collapsed === true) attrs.collapsed = true;
 
   const node = { type: bpType || "callout", attrs };
-  const inline = inlineArrayToTiptap((block && block.content) || []);
+  const inline = inlineArrayToTiptap(shownInline(block));
   if (inline.length) node.content = inline;
   return node;
 }
@@ -97,8 +98,9 @@ function calloutNodeToBlock(node, id) {
 // its value CHANGED: a body edit must not materialize `collapsible:false` /
 // `collapsed:false` / `title:null` keys the author never wrote (task-56bafb69a8a1f250).
 // A changed field is still explicit, so an expand, a title clear or a collapsible-off
-// still lands. Without prevNode every field rides, as before.
-function calloutNodeToPatch(node, prevNode = null) {
+// still lands. Without prevNode every field rides, as before. `stored`, the block the
+// patch is laid over, says whether an old `text` has to be emptied with the new words.
+function calloutNodeToPatch(node, prevNode = null, stored = null) {
   const block = calloutNodeToBlock(node, null);
   const attrs = (node && node.attrs) || {};
   const full = {
@@ -126,7 +128,7 @@ function calloutNodeToPatch(node, prevNode = null) {
   };
   const patch = {};
   for (const key of Object.keys(full)) {
-    if (before[key] !== after[key]) patch[key] = full[key];
+    if (before[key] !== after[key]) Object.assign(patch, key === "content" ? wordsPatch(full.content, stored) : { [key]: full[key] });
   }
   return patch;
 }

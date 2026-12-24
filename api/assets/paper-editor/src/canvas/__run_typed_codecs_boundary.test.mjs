@@ -129,9 +129,9 @@ scalar	stableStageKey	1072-1082	a8dc07a89908aeeb574883a53f60c2344778e82aedba04f3
 scalar	roleNodeText	1105-1107	1c3639b888e6e6159a37a40118b7c9877bfd813e538d6327de502aed2d9cf2ba
 scalar	splitBylineItems	1111-1116	3201ec482ea49d1de57d43582b62518e14ad3f60787555c67bb155224dbcd08d
 scalar	bylineDisplay	1120-1124	6be984f4753a4dba1a5dc304e6ff3e16bdd954b28598da4e7c874f2fda504cee
-scalar	roleBlockToNode	1132-1153	13b2054d2a48fcad95fe74e35e3de1d8f4d24bd07b33ec0c6cde4c278f3cd87e
+scalar	roleBlockToNode	1132-1153	59644fd8cc654faf53ac33298cbe4f470ffbe43bbe0e9cb80b87208a2529b1b9
 scalar	roleNodeToBlock	1160-1177	c618a67337640969f37ffdbe0f71cd36f8ca8ab55768486faed38cef29b0e24b
-scalar	roleNodeToPatch	1184-1194	1f378c9541b35eb0c5b2d99f5320b8e43f0a48a9c1dea35232eb55bf40fe9f86
+scalar	roleNodeToPatch	1184-1194	41978cd252b1f1edce033b6b6994de242bead003108cc6c9bc8a753c6ae99c2a
 scalar	roleNodeChanged	1201-1203	aabc47bf24e2ccd35b2dd19dd73aee042475e2bd3a039e74df33faa88a3062c2
 scalar	stableRoleKey	1205-1215	b0d7199c8ad8babcc4be775c46fdc3df60e9f988231c9315a72e4d9495b93f64
 scalar	codeBlockToNode	1232-1234	5402c90f5aac18b782dff186deb050e2ff84b949da0f44265995d547a7ea6f8b
@@ -234,7 +234,7 @@ const regions = {
   },
   scalar: {
     start: 967, lines: 497, marker: "// ── stage ⇄ canvas control-atom node (the pipeline-node twin) ────────────────",
-    hash: "b331b3a543a57a1fdb19a7262e656a39ea60676fbbaa4031ca60b14fb0c34905",
+    hash: "176660e8da1d5451decab7006d22f5653b29f53201e6bd4df85d02119588e2ef",
   },
   structured: {
     start: 1507, lines: 705, marker: "// ── field ⇄ canvas control-atom node (S3.5) ─────────────────────────────────",
