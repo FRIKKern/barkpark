@@ -11,7 +11,6 @@ import {
   calloutNodeChanged, calloutNodeToPatch, cardNodeChanged, cardNodeToPatch, noteNodeChanged,
   noteNodeToPatch,
 } from "./run-content-codecs.js";
-import { withUnseenWords } from "../markdown/reader-inline.js";
 import { minimalMoves, withAlignDrop, withListStartDrop } from "./run-diff-utils.js";
 import { CANVAS_ROWS, CONVERTIBLE_KINDS, blockKind, isNoteType } from "./run-kinds.js";
 import {
@@ -600,7 +599,7 @@ export function runToOps(prevBlocks, nextDoc, options = {}) {
       const fields = entry.isRole
         ? roleNodeToPatch(entry.node)
         : tiptapToBlock(nodeToDocEnvelope(entry.node), entry.id, entry.bpType);
-      ops.push({ op: "replace-block", id: entry.id, block: { ...withUnseenWords(fields, entry.bpType, prevBlock), id: entry.id, type: entry.bpType } });
+      ops.push({ op: "replace-block", id: entry.id, block: { ...fields, id: entry.id, type: entry.bpType } });
       continue;
     }
 

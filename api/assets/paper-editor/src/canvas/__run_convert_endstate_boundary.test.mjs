@@ -125,7 +125,7 @@ N	run-node-core.js	85bac095f762d0fb3ab77c81e01105991cb589d46139dec1241454807d019
 C	run-container-codecs.js	f3c43cb1385948e97a1f2ccc2add18bcd411ff5bee677ef1307616abf29f3222	9bfcb24abe1a7056dc97b0d07fd3202aa88b90f52ac25ae2c40e7c3fd94854cb	660
 D	run-diff-utils.js	737babe790ad8171da2ff76d49d02f500362e6eb3c8c83fe16d213edc2b1ffc7	472a088580a225774d4faa96525d8d8f4b22b20efedda5a9dd8b3c4f9f69e99e	200
 R	run-reverse-echo.js	c5ce9d822447542ad99d493889d990c8ba52a5e056d98fec16cca8edff09dfda	2a68dddcd6b6a7101dfc2c90cae291b80cfc2236f86cfe8004e91184b212320b	560
-O	run-ops.js	56d5666352559951ac978b098d7fe2d0e6f46ca5c56b0018ab93f8dbf5edccfe	d8725f64139bab989f1f21f22ee90641a81b1e56b6db65d8fd0aaa2b435fb809	699
+O	run-ops.js	874440f408931d99713d7db31ff1ede2aba16360d89d0fded688607aa11a0d09	33bab5a4af75cd65b54b54ca6919e4d4f97d10b1160a5118dac54d2c97756edd	699
 `.trim().split("\n").map((line) => {
   const [id, path, moduleHash, aggregateHash, cap] = line.split("\t");
   return { id, path, moduleHash, aggregateHash, cap: Number(cap) };
@@ -204,7 +204,7 @@ R	run-reverse-echo.js	stableSectionKey	13618	13879	14641	bc179196ba0eebcd7da16c0
 R	run-reverse-echo.js	carriedBlockEqual	14641	14837	15097	a2f4e53b40048455559a69bc9a63fb00489b84c9b8fceb01e3c2c0daa68fdcd0	289745f0cd653540bb4a791ffdafd500cc2f00b9cd9f78299845d7a1439d54fc
 R	run-reverse-echo.js	stripId	15097	15179	15316	b6d8b8bca96037af77ad73b3de74503c20ad51b22061213cf97f1104ece00e75	69b7be1b0f288fea49bee5bded5a5c461e0b3cbf27e1a260f2985027eed3507e
 R	run-reverse-echo.js	nextNodeToBlock	15316	15839	22578	9ea4bee07d9bf7cd2421c5904474023aca3317f68b251dcf3179c93505ba4f67	da02350ed38ca8b1ef7e8b9d8f6d8660002caf2cb00fad3078d2c4d70fc04255
-O	run-ops.js	runToOps	1906	1908	30096	f4f09c2aff166ff400639653814bb6d645c3ebb44482ab977b9de19b6e71a63a	f2157055ae647b31476ee5367bfafce65e62eaf4bf51e5802cb78b598b8bddaa
+O	run-ops.js	runToOps	1842	1844	29990	712c224a973ee1c5fc70d37ab3a1e244560ac3d01873a94d9e1877fadc191d37	1a2d2baca5f6d6cdd5043e11f21a7415231ced8ca01706fa0c0766d5c816630e
 `.trim().split("\n").map((line) => {
   const [group, path, name, attachedStart, start, end, declHash, attachedHash] = line.split("\t");
   return { group, path, name, attachedStart: Number(attachedStart), start: Number(start), end: Number(end), declHash, attachedHash };
@@ -470,7 +470,6 @@ run-ops.js	./run-scalar-codecs.js	technicalNodeToPatch	technicalNodeToPatch
 run-ops.js	./run-container-codecs.js	terminalNodeChanged	terminalNodeChanged
 run-ops.js	./run-container-codecs.js	terminalNodeToPatch	terminalNodeToPatch
 run-ops.js	../convert.js	tiptapToBlock	tiptapToBlock
-run-ops.js	../markdown/reader-inline.js	withUnseenWords	withUnseenWords
 run-ops.js	./run-node-core.js	walkBlockIds	walkBlockIds
 run-ops.js	./run-diff-utils.js	withAlignDrop	withAlignDrop
 run-ops.js	./run-diff-utils.js	withListStartDrop	withListStartDrop
@@ -494,7 +493,7 @@ rowsNodeToBlock(node, entry.id, taken || new Set());	rowsNodeToBlock(node, entry
 
 assert.equal(GROUPS.length, 6, "all six production leaves are guarded");
 assert.equal(DECLARATIONS.length, 74, "all 74 declarations are guarded");
-assert.equal(IMPORTS.length, 264, "all 264 pre-proved import-owner records are guarded");
+assert.equal(IMPORTS.length, 263, "all 263 pre-proved import-owner records are guarded");
 assert.equal(CALLBACK_EDITS.length, 11, "the callback seam stays limited to 11 edits");
 const sources = Object.fromEntries(GROUPS.map(({ path }) => [path, readFileSync(resolve(here, path), "utf8")]));
 const rootSource = readFileSync(resolve(here, "run-convert.js"), "utf8");

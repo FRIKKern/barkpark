@@ -19,7 +19,8 @@ const holdsUnseen = (node) => !!node.attrs.bpStoredText && node.content.size ===
 export const UnseenText = Extension.create({
   name: "unseenText",
   addGlobalAttributes() {
-    // Never written to the page or the clipboard's HTML, and a new line split off the block does not take it along.
+    // Never written to the page's or the clipboard's HTML attributes. Enter inside the block and Duplicate give both
+    // blocks the words; a change of kind drops them.
     return [{ types: TYPES, attributes: { bpStoredText: { default: null, rendered: false, keepOnSplit: false } } }];
   },
   addProseMirrorPlugins() {

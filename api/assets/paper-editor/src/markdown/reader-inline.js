@@ -82,14 +82,6 @@ export function asSaved(block) {
   return key ? { ...block, ...storedWords(runs, rememberedText(block)) } : block;
 }
 
-// A block turned into another kind (`fields`, without what `was` stored) keeps the unseen words where the new kind
-// can hold them: beside the `content` of a paragraph, heading, ingress, pullquote or blockquote.
-export function withUnseenWords(fields, type, was) {
-  const unseen = unseenWords(was);
-  const content = fields.content ?? (type === "heading" ? textRuns(fields.text) : null);
-  return unseen && content ? { ...fields, ...storedWords(content, unseen) } : fields;
-}
-
 // [key, runs]: the key the reader takes the words from and the runs it shows.
 function readerSource(block) {
   if (block.type === "heading") {
