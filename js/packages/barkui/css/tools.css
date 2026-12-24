@@ -71,6 +71,11 @@
      the build reads this name in every font: inherit. Under a root the name says nothing, so inherit stands. */
   [data-barkui] { --bark-root-font: 400 1rem/1.5 var(--ui-font-sans); }
   [data-barkui] :not([data-barkui]) { --bark-root-font: initial; }
+  /* A part that names a surface of its own takes the surface's ink, so it must stand on the surface's ground too: where
+     its sheet says transparent, the build reads this name (GROUND in build/tools-sheet.mjs). It is the part's alone;
+     what stands in it is transparent as ever. */
+  [data-surface] { --bark-own-ground: var(--ui-background); }
+  :not([data-surface]) { --bark-own-ground: initial; }
   /* A label, a hint or an error with no field round it: the field gives them their size, and here nothing else would. */
   [data-barkui] { --bark-field-label-text: 0.8125rem; }
 }

@@ -201,10 +201,10 @@ export function cascade(sheet) {
       busy.add(name)
       const value = substitute(own.get(name), get)
       busy.delete(name)
-      return value
+      // `initial` on a custom property is no value at all: var() takes its fallback, in another name too.
+      return value === 'initial' ? undefined : value
     }
-    // `initial` on a custom property is no value at all: var() takes its fallback.
-    for (const name of own.keys()) if (name.startsWith('--')) result.set(name, get(name) === 'initial' ? undefined : get(name))
+    for (const name of own.keys()) if (name.startsWith('--')) result.set(name, get(name))
     computed.set(el, result)
     return result
   }

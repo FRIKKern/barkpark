@@ -25,7 +25,9 @@ const css = toolsFile('0.0.0-test', parts)
 const SKINS = skinNames(readFileSync(tokensPath, 'utf8'))
 const base = readFileSync(join(import.meta.dirname, '..', 'css', 'base.css'), 'utf8')
 const folder = [readFileSync(tokensPath, 'utf8'), LAYERS, readWebCss(), base, ...parts.map((p) => inPartsLayer(p.css))].join('\n')
-const dom = (body, html = '') => new JSDOM(`<!doctype html><html ${html}><body>${body}</body></html>`).window.document
+// One window for every page: a window for each takes gigabytes here.
+const parser = new (new JSDOM('').window.DOMParser)()
+const dom = (body, html = '') => parser.parseFromString(`<!doctype html><html ${html}><body>${body}</body></html>`, 'text/html')
 const box = (body, more = '') => `<div data-barkui ${more}>${body}</div>`
 
 // Somebody else's page, with everything a sheet of ours might take for its own.
@@ -243,6 +245,44 @@ describe('with no script', () => {
         expect(paintedContrast(look.colour(el, 'color'), fill === 'transparent' ? look.colour(el, '--ui-background') : fill), el.outerHTML).toBeGreaterThanOrEqual(4.5)
       }
   })
+  it('a part that names a surface can be read whatever page it stands on: it paints a ground, at rest, under the hand, pressed and off', () => {
+    // The ground is the one painted: a background says two things, and transparent is the page's, which may be white or black.
+    const painted = readSheet(pinStates(css))
+    for (const r of painted.rules) r.decls = r.decls.flatMap((d) => (d.prop === 'background' ? [d, { ...d, prop: 'background-color' }] : [d]))
+    const real = cascade(painted)
+    const clear = (c) => c === undefined || c === 'transparent'
+    const shapes = new Map()
+    for (const part of parts) for (const el of dom(part.example).querySelectorAll('[data-slot]')) {
+      const bare = el.cloneNode(false)
+      for (const { name } of [...bare.attributes]) if (!/^(type|data-(?!pin|part)|aria-(disabled|pressed|checked|selected|expanded|invalid)$|disabled$)/.test(name)) bare.removeAttribute(name)
+      const words = /^(input|textarea|select)$/.test(el.localName) || [...el.childNodes].some((n) => (n.nodeType === 3 && n.data.trim()) || n.localName === 'svg')
+      shapes.set(bare.outerHTML, shapes.get(bare.outerHTML) || words)
+    }
+    for (const html of ['<button data-slot="button" data-variant="ghost"></button>', '<button data-slot="menu-trigger" data-variant="ghost"></button>', '<button data-slot="popover-trigger"></button>']) shapes.set(html, true)
+    const HANDS = ['', 'data-pin="hover"', 'data-pin="hover active"', 'disabled']
+    const wrong = [], pieces = new Set()
+    let read = 0
+    // One page for them all, and one part on it at a time: a page for each would take the machine's memory.
+    const page = dom('')
+    for (const [html, words] of shapes) for (const look of ['', 'data-profile="quiet"']) for (const surface of SURFACES) for (const scheme of ['light', 'dark']) for (const hand of HANDS) {
+      page.body.innerHTML = html.replace(/^<[\w-]+/, (tag) => `${tag} data-barkui ${look} data-surface="${surface}" data-color-scheme="${scheme}" ${hand}`)
+      const el = page.body.firstElementChild
+      const ground = real.colour(el, 'background-color')
+      read++
+      // A piece with nothing to read, whose fill is named by the part it belongs to and by nothing here.
+      if (ground === undefined && !words) { pieces.add(el.dataset.slot); continue }
+      if (clear(ground)) wrong.push(`${el.outerHTML}: no ground of its own`)
+      // What is off is muted on purpose; its ground is asked for, not its strength.
+      if (!words || (hand === 'disabled')) continue
+      const ink = real.colour(el, 'color')
+      const contrast = Math.min(...(clear(ground) ? ['hsl(0 0% 100%)', 'hsl(0 0% 0%)'] : [ground]).map((g) => paintedContrast(ink, g)))
+      if (contrast < 4.5) wrong.push(`${el.outerHTML}: ${contrast.toFixed(2)} (${ink} on ${ground})`)
+    }
+    expect([...pieces]).toEqual(['slider-indicator', 'slider-thumb'])
+    expect(wrong.slice(0, 20)).toEqual([])
+    expect(read).toBe(shapes.size * 2 * SURFACES.length * 2 * HANDS.length)
+    expect(shapes.size).toBeGreaterThan(80)
+  }, 120000)
   it('a text of several lines keeps its lines, in a root and as one', () => {
     for (const html of [box('<textarea data-slot="textarea"></textarea>'), '<textarea data-barkui data-slot="textarea"></textarea>'])
       expect(look.value(dom(html).querySelector('textarea'), 'white-space')).toBeUndefined()

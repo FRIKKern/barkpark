@@ -23,6 +23,9 @@ export const PRINTED = ['[data-slot="popover-content"]:not([data-open])', '[data
 /** The tokens sheet paints any element that names a skin, a surface or a depth, over every layer. On a root that is
     itself a part (a solid button on a surface) that would paint over the part, so here it stands under them all. */
 export const PAINT = /^:where\(\[data-(skin|surface|depth)/
+/** What fills a part. Where one of these says transparent, a part that names a surface shows that surface's ground
+    (--bark-own-ground, css/tools.css), or the surface's ink would stand on the page's. */
+const GROUND = /^(background(-color)?|--bark-[\w-]+-bg)$/
 /** What each state attribute reads beside itself. */
 export const STATES = {
   '[data-disabled]': [':disabled', '[aria-disabled="true"]'],
@@ -60,6 +63,13 @@ export function toolsSheet(sheets) {
         rule.walkComments((c) => { c.remove() })
         // On a root, inherit is the page's own face (css/tools.css, --bark-root-font).
         rule.walkDecls('font', (d) => { if (d.value === 'inherit') d.value = 'var(--bark-root-font, inherit)' })
+        // A ::before is drawn on the part, never under it: it stays as it is.
+        const pseudo = (n) => n.type === 'rule' && (n.selector.includes('::') || (n.parent && pseudo(n.parent)))
+        rule.walkDecls(GROUND, (d) => {
+          let holder = d.parent
+          while (holder.type !== 'rule') holder = holder.parent
+          if (d.value === 'transparent' && !pseudo(holder)) d.value = 'var(--bark-own-ground, transparent)'
+        })
         into.append(rule)
       } else if (node.name === 'layer') {
         if (node.nodes) walk(node.nodes, into, node.params, scoped)
