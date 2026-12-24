@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { StepMap } from "@tiptap/pm/transform";
 import { loadStringsFrom } from "../i18n.js";
 import { leadsTo, leftOut, lost, placesOf, plainPasteKeys, textIn } from "./paste-says.js";
+import { readHTML } from "./plain-paste.js";
 
 const cases = [];
 const test = (name, check) => cases.push([name, check]);
@@ -716,6 +717,58 @@ test("a paste in a box inside a block is not about the page's text", async () =>
     await tick(2);
     assert.equal(said(canvas), null, box.className);
   }
+});
+
+// ── the HTML that is read once for all (readHTML) ────────────────────────────
+// Two pastes in one go, with nothing in between: what was read for the first is still there when the second comes.
+const COAT = "<p>Coat</p>";
+const twoPastes = async (first, second) => {
+  const canvas = await mount(field({ marks: [] }), [paragraph("p-1", "Zq")]);
+  select(canvas, 3);
+  first(canvas);
+  second(canvas);
+  await tick(2);
+  return said(canvas)?.textContent ?? null;
+};
+const pastesHTML = (value) => (canvas) => paste(canvas, value, "x");
+const isStopped = (value) => (canvas) => {
+  const event = new window.Event("paste", { bubbles: true, cancelable: true });
+  const files = [{ type: "image/png" }, { type: "image/png" }];
+  Object.defineProperty(event, "clipboardData", { value: { types: ["text/html", "Files"], files, getData: (kind) => (kind === "text/html" ? value : "") } });
+  canvas._editor.view.dom.dispatchEvent(event);
+  assert.match(said(canvas)?.textContent ?? "", /^Nothing was pasted\./);
+};
+test("a notice is about its own paste's HTML, and not the one before", async () => {
+  assert.match(await twoPastes(pastesHTML(LOSES), pastesHTML(LOSES)), /^Some of the text was left out\./, "the same twice");
+  assert.match(await twoPastes(pastesHTML(COAT), pastesHTML(LOSES)), /^Some of the text was left out\./, "the second loses");
+  assert.equal(await twoPastes(pastesHTML(LOSES), pastesHTML(COAT)), null, "only the first lost");
+});
+test("a notice about a paste without HTML is not about the HTML before it", async () => {
+  assert.equal(await twoPastes(pastesHTML(LOSES), (canvas) => paste(canvas, "", "Coat")), null);
+  assert.match(await twoPastes(pastesHTML(COAT), (canvas) => paste(canvas, "", "2024. A year")), /^Some of the text was left out\./);
+});
+test("a paste that was stopped leaves nothing for the next one to be told by", async () => {
+  assert.equal(await twoPastes(isStopped(LOSES), pastesHTML(COAT)), null);
+  assert.match(await twoPastes(isStopped(COAT), pastesHTML(LOSES)), /^Some of the text was left out\./);
+  assert.match(await twoPastes(pastesHTML(COAT), isStopped(LOSES)), /^Nothing was pasted\./);
+});
+test("what is hidden is not told, however it is hidden, and is taken out of nobody else's reading", async () => {
+  for (const hidden of ["<noscript>Boots</noscript>", "<object>Boots</object>", "<script>Boots</script>", "<style>Boots</style>", "<template>Boots</template>", "<svg><title>Boots</title></svg>", "<span hidden>Boots</span>", "<SPAN HIDDEN>Boots</SPAN>",
+    ...["display:none", "display: none", "DISPLAY:NONE", "mso-list:Ignore", "mso-list: Ignore", "mso-hide:all"].map((style) => `<span style="${style}">Boots</span>`)]) {
+    const canvas = await mount(field(), [paragraph("p-1", "Zq")]);
+    select(canvas, 3);
+    const value = `<p>Coat</p>${hidden}<p>Hat</p>`;
+    paste(canvas, value, "x");
+    assert.equal(canvas._paste.came, "CoatHat", hidden);
+    assert.equal(readHTML(value).innerHTML, new window.DOMParser().parseFromString(value, "text/html").body.innerHTML, `${hidden}: as it came`);
+    await tick(2);
+    assert.equal(said(canvas), null, hidden);
+  }
+  const read = readHTML(COAT);
+  assert.equal(readHTML(COAT), read, "read once");
+  await tick(1);
+  assert.notEqual(readHTML(COAT), read, "kept no longer than the paste");
+  assert.equal(readHTML(LOSES).textContent, "CoatBoots", "never another's");
 });
 
 await run(cases);

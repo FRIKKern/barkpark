@@ -11,9 +11,20 @@ const TAGS = /^(A|B|BR|CODE|DEL|DIV|EM|H[1-6]|I|LI|MARK|OL|P|S|SPAN|STRIKE|STRON
 // They say how the text looks or where it leads. Any other attribute may hold words, as a title or a value does.
 const ATTRIBUTES = /^(align|aria-level|class|dir|href|id|lang|name|rel|role|start|style|target|type|xml:lang)$/;
 
+// The clipboard's HTML, read once for all who only look at it (paste-says.js): in a long paste each reading costs. Nobody
+// may change what comes back. It is kept until the paste's own event is over, and only for the very same HTML.
+let last = null;
+export function readHTML(html) {
+  if (last?.html !== html) {
+    last = { html, body: new DOMParser().parseFromString(html, "text/html").body };
+    queueMicrotask(() => { last = null; });
+  }
+  return last.body;
+}
+
 export function plainHTML(html) {
   if (!html) return true;
-  const { body } = new DOMParser().parseFromString(html, "text/html");
+  const body = readHTML(html);
   return [...body.querySelectorAll("*")].every((el) => {
     // Word ends every paragraph with an empty one of these.
     if (el.tagName === "O:P") return el.textContent.trim() === "" && !el.childElementCount;

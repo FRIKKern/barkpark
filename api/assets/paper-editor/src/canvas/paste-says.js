@@ -13,6 +13,7 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { t } from "../i18n.js";
 import { chordLabel, isMacPlatform } from "../slash-menu.js";
 import { droppedNotice } from "./paste-vocabulary.js";
+import { readHTML } from "./plain-paste.js";
 import { markAllowed, parseVocabulary } from "./vocabulary.js";
 
 const SOME = "Some of the text was left out.";
@@ -135,7 +136,11 @@ function sliceText(slice) {
   return out.join("");
 }
 
+// Where none of these stands in the HTML, nothing in it is UNSEEN: a word for each of those above.
+const MAY_HIDE = /hidden|display|mso-|<(?:noscript|object|script|style|template|title)/i;
+
 function seen(html) {
+  if (!MAY_HIDE.test(html)) return readHTML(html);
   const { body } = new DOMParser().parseFromString(html, "text/html");
   for (const el of body.querySelectorAll(UNSEEN)) el.remove();
   return body;
