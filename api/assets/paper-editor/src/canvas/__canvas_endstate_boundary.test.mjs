@@ -231,6 +231,7 @@ const IMPORTS = [
   {"consumer":"canvas-document.js","source":"./run-convert.js","kind":"named","imported":"runToOps","local":"runToOps"},
   {"consumer":"canvas-document.js","source":"./run-convert.js","kind":"named","imported":"runToTiptap","local":"runToTiptap"},
   {"consumer":"canvas-document.js","source":"./run-convert.js","kind":"named","imported":"withObjectOverrides","local":"withObjectOverrides"},
+  {"consumer":"canvas-document.js","source":"./stored-words.js","kind":"named","imported":"storeWordsWhereTheyStand","local":"storeWordsWhereTheyStand"},
   {"consumer":"canvas-document.js","source":"./vocabulary.js","kind":"named","imported":"parseVocabulary","local":"parseVocabulary"},
   {"consumer":"canvas-document.js","source":"@tiptap/pm/model","kind":"named","imported":"Fragment","local":"Fragment"},
   {"consumer":"canvas-document.js","source":"@tiptap/pm/model","kind":"named","imported":"Mark","local":"Mark"},
@@ -528,8 +529,8 @@ const FILES = {
     "8eb2798d45068548f0b9775916ac379d90f063fcebfda954a17e522af149c0ff"
   ],
   "canvas-document.js": [
-    340,
-    "1cd07a6aa63d6e58844d657dea9e8fcee68ab9d36c212965f53a153a856fd47f"
+    342,
+    "cb4ad1a14eb65b8c4da60759120a1e805c7b9f4c1e4a00c1b6b434551c191320"
   ],
   "canvas-server.js": [
     689,
@@ -583,7 +584,7 @@ const COMMENT_OWNERS = {
 assert.equal(DEFINITIONS.length, 205, "all class definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.exportSymbol).length, 77, "all newly moved definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.bodySha256).length, 202, "every non-field body is hash-locked");
-assert.equal(IMPORTS.length, 181, "complete lexical import closure is specified");
+assert.equal(IMPORTS.length, 182, "complete lexical import closure is specified");
 assert.equal(EXPORTS.length, 86, "complete leaf export surface is specified");
 assert.deepEqual(COMMENTS, { count: 1183, multisetSha256: "cbd2ee43a46686e276f011889869443cbda02e9d2bef975f0d2a3c11f1f5df35" });
 

@@ -9,7 +9,7 @@ assert.deepEqual(tiptapToBlock(doc, "h", "heading"), { level: 2, content: inline
 doc.content[0].content[0].text = "Changed title";
 assert.deepEqual(tiptapToBlock(doc, "h", "heading"), { level: 2, content: [{ type: "strong", children: [{ type: "text", value: "Changed title" }] }], text: "stale fallback" });
 doc.content[0].content = [];
-assert.deepEqual(tiptapToBlock(doc, "h", "heading"), { level: 2, content: [], text: "" });
+assert.deepEqual(tiptapToBlock(doc, "h", "heading"), { level: 2, content: [{ type: "text", value: "" }], text: "stale fallback" }, "words nobody sees stay when the block is emptied");
 const numericFallback = blockToTiptap({ ...block, text: 12 });
 numericFallback.content[0].content = [];
 assert.deepEqual(tiptapToBlock(numericFallback, "h", "heading"), { level: 2, content: [], text: "" });

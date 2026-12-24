@@ -123,9 +123,9 @@ const GROUPS = `
 P	run-project.js	f4001a6c03902709e2a5f577e5e9d89f9b2cbf7f478def1039f479045cd9bc47	8dcb1b7ddedf966f4d71b0b8f4447425006fdba843a9157914e0963bb4a6aae8	660
 N	run-node-core.js	d69f554fb091641b453cbabe7c84b5ff48169a5507899eb4b3569c377c1f4b1c	eee4e4dc003407df675a1228e06eb2b450deb7bebfa0eebf764a1fbfa2fce200	430
 C	run-container-codecs.js	72066a1ec293837629de2292b217f98ad809617357c4ac87d07fb6554577c95c	da48ade2b7aa5329fd8119874ff2dcec57bff9ecb10ed1069787c8111836d629	660
-D	run-diff-utils.js	55a8e35a222aeb454518b70af5a5dc54f23c84a8380b0e00a7cd4d0695d5d1d0	d4716c42b2a2462928d81d69e53a7168f5e126c139112e6083149e8ccfa3075e	200
+D	run-diff-utils.js	01268086a6288293a1a71e818729dd32148666c755538f0571d0ef68936951dd	00ce82522b7266ef4232e456e2ce07144988d7e08544aab47787ef32e9face40	200
 R	run-reverse-echo.js	786abf0a3bebc0f55ea04e7204d2ed4acc33f123f5d7a1f7db3efceb9e157e01	4e60544252621a7a292536d4a270c70d4449acb15b0806d04730b275ddef2d1c	560
-O	run-ops.js	bb26ff849dd683e541f379090825543cfea73941cd6f6364d1a22144ccdc6c40	2f0fca4b4be5cf44ff9e300253a7a25cf7e490bb4c195ad4b334b16c84406c82	699
+O	run-ops.js	f7e8d094ad732e92d65463ce135ddeda869b7cd444674502f7b740957bc4db5b	5779481ceba7602197c9eeab2c6efc5c3f668d823fb5b85150e5e0c92f7b6200	699
 `.trim().split("\n").map((line) => {
   const [id, path, moduleHash, aggregateHash, cap] = line.split("\t");
   return { id, path, moduleHash, aggregateHash, cap: Number(cap) };
@@ -189,11 +189,11 @@ C	run-container-codecs.js	terminalNodeToBlock	16417	16737	17052	be728cb81c13db23
 C	run-container-codecs.js	terminalNodeToPatch	17052	17483	17739	4ec1ece824afb53ec8d2a123e792b234c57c06046ec23f09c1d6d4e690f7265f	9dc0dc47b21cfd00f2a5cfe886d02c170514b0ad38f86942b30d9dee14e92146
 C	run-container-codecs.js	stableTerminalKey	17739	17946	18200	e9e31759e3c1d18772a4884d6453dcd1c644162ed2e042c6fa1272493e21b561	19abe5c764ee4189e8d9b1b480df715dc9a7ba084c218482c3a570ef3728e6a5
 C	run-container-codecs.js	terminalNodeChanged	18200	18383	18549	d93bf1b0fb43ed7c0feed93ef32fe3f4b08dd3cb43344e251f5daa77d43eebee	146f0c72b07e9fa40db4738dc63e931b6ec8fb45bbebec06173d386921be22a4
-D	run-diff-utils.js	hasOverlappingOps	198	441	1868	d6d5f7a3bf914df67ea91ad66f46c5e34c82ae4eabd6a2b4519d1291795060bd	49023c9ae6f86b8966620640b2f8804f2caa629918cf3b359fe4bd840059ff63
-D	run-diff-utils.js	opsRebaseSafe	1868	2423	3369	16cecc4fddad304388eabdbf091968155ef0987148cce4aefae6c876f6f9c015	4af2cf3d94a1407fcf8e8bbb55ab39344bef5f66c3ad33578280b135b344c584
-D	run-diff-utils.js	minimalMoves	3369	3922	5530	01d4d65c0f5109e3edd2690a86c5ba55e3874d39a5e3898815e47f3f3252bccb	25e5763aa591bb3d7b91d848ed57803ecf6c079f96d45a0ea67727dc5f4e0ba7
-D	run-diff-utils.js	withAlignDrop	5530	6064	6478	d884e7979f70bdc72f879ddb98bea83d27d3b7221c6cb5f59cae5ffc80e61417	e1fbd494c3db1adde59fa66b2e79d66dbb2708bd99d156c49b3b91f3b373e0a6
-D	run-diff-utils.js	withListStartDrop	6478	6891	7194	5c078584935df9d288e58b63b6f53760275459bd5ae09574d20f00aab3b75b1e	14c2a00a9bc5facf569dbafb51888f1e18ffbe606bd834d26740105a3c05cf73
+D	run-diff-utils.js	hasOverlappingOps	215	458	2284	d24c7ff19b69ed5c7c286034b9acae31e9310ec3d4e27b01a28f4594195aa0ff	f7e13be741a7e9fab51c71af28118071b291d31331f170ba8c52c11344e1fedc
+D	run-diff-utils.js	opsRebaseSafe	2284	2839	3785	16cecc4fddad304388eabdbf091968155ef0987148cce4aefae6c876f6f9c015	4af2cf3d94a1407fcf8e8bbb55ab39344bef5f66c3ad33578280b135b344c584
+D	run-diff-utils.js	minimalMoves	3785	4338	5946	01d4d65c0f5109e3edd2690a86c5ba55e3874d39a5e3898815e47f3f3252bccb	25e5763aa591bb3d7b91d848ed57803ecf6c079f96d45a0ea67727dc5f4e0ba7
+D	run-diff-utils.js	withAlignDrop	5946	6480	6894	d884e7979f70bdc72f879ddb98bea83d27d3b7221c6cb5f59cae5ffc80e61417	e1fbd494c3db1adde59fa66b2e79d66dbb2708bd99d156c49b3b91f3b373e0a6
+D	run-diff-utils.js	withListStartDrop	6894	7307	7610	5c078584935df9d288e58b63b6f53760275459bd5ae09574d20f00aab3b75b1e	14c2a00a9bc5facf569dbafb51888f1e18ffbe606bd834d26740105a3c05cf73
 R	run-reverse-echo.js	docToBlocks	1812	3288	4172	1d1e28744019daf0a48f77cebe82edec68c6af7cb27fb1730c9458c38c948aa9	27ff141359559795fb79173dc897635ee3ebea2ac12b20ca3b74eea725f2ea58
 R	run-reverse-echo.js	reconcileServerEcho	4172	6523	8155	c30b57100a3f418fa721da335d982800758ce09e5986659d97164f1297da5bd3	4ef74943e2f857d2c53f6ea01f310182ac2d0a2446b06c04e4da697a0d26cd31
 R	run-reverse-echo.js	nodeContentEqual	8155	8519	13618	d5ea72b0b4df5cefb5aa509c86dbc92ccce89ddb7cc72e38c03597517b907bbb	5e2401f7cee98ae46e96693cb802bf12edb2f6d595e5413f6fdfebd1933d6225
@@ -201,7 +201,7 @@ R	run-reverse-echo.js	stableSectionKey	13618	13879	14641	bc179196ba0eebcd7da16c0
 R	run-reverse-echo.js	carriedBlockEqual	14641	14837	15097	a2f4e53b40048455559a69bc9a63fb00489b84c9b8fceb01e3c2c0daa68fdcd0	289745f0cd653540bb4a791ffdafd500cc2f00b9cd9f78299845d7a1439d54fc
 R	run-reverse-echo.js	stripId	15097	15179	15316	b6d8b8bca96037af77ad73b3de74503c20ad51b22061213cf97f1104ece00e75	69b7be1b0f288fea49bee5bded5a5c461e0b3cbf27e1a260f2985027eed3507e
 R	run-reverse-echo.js	nextNodeToBlock	15316	15839	22720	a0f7bf2676b39ac6f4e8f216c329d69436e58a39fffce3a57e19ca1733dab8fb	508ff9e8371a7f3a409700a96a7d2847566b7c82f95ea916fb5d86c03c40e9d9
-O	run-ops.js	runToOps	2732	2734	32013	430d82b012cfc8ec3f307563a7c9eee6521566df62149e9a38913db58cb5ed29	a44ee29d630223c8babce82cbe053c3f96a26a07bd5af9bdcacfdeda7874da5b
+O	run-ops.js	runToOps	2732	2734	32214	1890dbc2bde107fe757a589303bb478de41d9262e63f30464b5fae730de5a65a	1bad8a6a6cfd2f2e67599f0dd8d38710fe00dcc707b0afa715902a87579796df
 `.trim().split("\n").map((line) => {
   const [group, path, name, attachedStart, start, end, declHash, attachedHash] = line.split("\t");
   return { group, path, name, attachedStart: Number(attachedStart), start: Number(start), end: Number(end), declHash, attachedHash };
@@ -299,6 +299,7 @@ run-diff-utils.js	./code-forms.js	codesClash	codesClash
 run-diff-utils.js	./projection-json.js	canonicalJSON	canonicalJSON
 run-diff-utils.js	../convert.js	listStart	listStart
 run-diff-utils.js	../markdown/reader-inline.js	asSaved	asSaved
+run-diff-utils.js	../markdown/reader-inline.js	contentElseText	contentElseText
 run-reverse-echo.js	./code-forms.js	sameCode	sameCode
 run-reverse-echo.js	./run-kinds.js	CANVAS_CONTAINER_BP_TYPE_BY_NODE	CANVAS_CONTAINER_BP_TYPE_BY_NODE
 run-reverse-echo.js	./run-structured-codecs.js	actionNodeChanged	actionNodeChanged
@@ -459,7 +460,7 @@ rowsNodeToBlock(node, entry.id, taken || new Set());	rowsNodeToBlock(node, entry
 
 assert.equal(GROUPS.length, 6, "all six production leaves are guarded");
 assert.equal(DECLARATIONS.length, 71, "all 71 declarations are guarded");
-assert.equal(IMPORTS.length, 232, "all 232 pre-proved import-owner records are guarded");
+assert.equal(IMPORTS.length, 233, "all 233 pre-proved import-owner records are guarded");
 assert.equal(CALLBACK_EDITS.length, 11, "the callback seam stays limited to 11 edits");
 const sources = Object.fromEntries(GROUPS.map(({ path }) => [path, readFileSync(resolve(here, path), "utf8")]));
 const rootSource = readFileSync(resolve(here, "run-convert.js"), "utf8");

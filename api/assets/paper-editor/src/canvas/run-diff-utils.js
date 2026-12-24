@@ -1,5 +1,5 @@
 import { listStart } from "../convert.js";
-import { asSaved } from "../markdown/reader-inline.js";
+import { asSaved, contentElseText } from "../markdown/reader-inline.js";
 import { codesClash } from "./code-forms.js";
 import { canonicalJSON } from "./projection-json.js";
 
@@ -34,6 +34,11 @@ export function hasOverlappingOps(ops, baseline, remote) {
     if (op.op === "remove-block") return canonicalJSON(before) !== canonicalJSON(latest);
     if (before.type !== latest.type) return true;
     if (before.type === "code" && codesClash(before, { ...before, ...op.patch }, latest)) return true;
+    // The words stand in one of two fields: theirs in the one a reader takes first would hide the author's in the other.
+    if (["heading", "paragraph"].includes(before.type) && ("content" in op.patch || "text" in op.patch)) {
+      const [mine, merged] = [before, latest].map((block) => canonicalJSON(contentElseText({ ...block, ...op.patch })[1]));
+      if (mine !== merged) return true;
+    }
     return Object.entries(op.patch || {}).some(([key, value]) =>
       canonicalJSON(before[key]) !== canonicalJSON(latest[key]) &&
       canonicalJSON(value) !== canonicalJSON(latest[key]));
