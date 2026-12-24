@@ -43,15 +43,18 @@
 #                        output is held and printed in suite order once the
 #                        lanes finish; FAIL and BLOCKED lines still go to
 #                        stderr. §26, §32 and the live stage run afterwards in
-#                        this shell: §26 owns this shell's EXIT trap and writes
-#                        a mutant into scripts/, which §18's untracked scan
-#                        must never see.
+#                        this shell: §26 chains this shell's EXIT trap (its
+#                        mutants live under $TMP with explicit --prose),
+#                        §32 reads §26's fixtures, and live writes a branch.
 #   RC_JOBS=1            every arm in this shell, one after another, printed as
 #                        it runs, in the old single-file order.
 #
-# An arm that dies before its last line is a FAIL named after the arm, never a
-# silent gap: its held output is printed, then `arm <name> did not reach its
-# end`. The table before the tally line gives each arm's counts and seconds.
+# Each arm module is sourced with helpers, scripts/required-checks-test-lib.sh,
+# ACK arrays and RC_SUITE=1 loaded, and carries a compact bash/POSIX/RC_SUITE
+# exit-2 guard so direct invocation refuses cleanly. An arm that dies before its
+# last line is a FAIL named after the arm, never a silent gap: its held output
+# is printed, then `arm <name> did not reach its end`. The table before the
+# tally line gives each arm's counts and seconds.
 #
 # THREE STAGES, AND THE DEFAULT IS NOT THE HERMETIC ONE (wave 10)
 #
@@ -949,9 +952,9 @@ RC_CHAINS=(
   "1 contracts"
 )
 # Run in THIS shell once the lanes are done, in suite order. §26 checks and then
-# chains THIS shell's EXIT trap, and writes a mutant verifier into scripts/ that
-# §18's `git grep --untracked` must never see; §32 reads §26's fixtures; the live
-# stage writes a branch and is never run beside anything.
+# chains THIS shell's EXIT trap (its mutants live under $TMP with explicit
+# --spec/--workflows/--prose); §32 reads §26's fixtures; the live stage writes a
+# branch and is never run beside anything.
 RC_SERIAL=" authority s2 live "
 
 # Every arm in exactly one place — a chain or RC_SERIAL — or the suite refuses.
