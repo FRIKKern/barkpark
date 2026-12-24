@@ -220,6 +220,19 @@ test("our own copy: where a picture or a film lies is no text of the page", asyn
     assert.ok(said(canvas).textContent.startsWith(`Pasted the text. Left out: ${name}.`), said(canvas).textContent);
   }
 });
+test("our own copy: words that a block stores and nobody sees are no text of its (unseen-text.js)", async () => {
+  for (const type of ["ingress", "pullquote", "blockquote", "callout"]) {
+    const old = { id: "b", type, content: words("Kropp"), text: "Gammel tekst", ...(type === "callout" ? { tone: "note" } : {}) };
+    const copy = await copyOf([paragraph("a", "Hei"), old]);
+    assert.ok(copy[0].includes("Gammel tekst"), `${type}: the copy carries them`);
+    const canvas = await pasted(BARE, ...copy);
+    assert.deepEqual([solid(lines(canvas)), said(canvas)?.textContent], ["ZqHeiKropp", undefined], type);
+    assert.equal(said(await pasted({}, ...copy)), null, `${type}, in a paper`);
+  }
+  // What can be seen is told all the same.
+  const titled = await copyOf([paragraph("a", "Hei"), { id: "b", type: "callout", tone: "note", title: "Tittel", content: words("Kropp"), text: "Gammel tekst" }]);
+  assert.match(said(await pasted(BARE, ...titled))?.textContent ?? "", /^Some of the text was left out\./);
+});
 test("our own copy: a title the field has no place for is told, and a copy that lands whole is not", async () => {
   const blocks = [paragraph("a", "Hei"), { id: "c", type: "callout", tone: "note", title: "Tittel", content: words("Kropp") }, { id: "k", type: "code", value: "a_b()", lang: "js" }, { id: "e", type: "expandable", summary: "Mer", blocks: [paragraph("x", "Inni")] }];
   const from = await mount({}, blocks);

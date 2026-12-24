@@ -34,8 +34,8 @@ export function plainPasteKeys(nav = globalThis.navigator) {
 
 // What a browser does not show as text, and the bullets and numbers Word writes as text.
 const UNSEEN = "head, noscript, object, script, style, template, title, [hidden], [style*='display:none' i], [style*='display: none' i], [style*='mso-list:Ignore' i], [style*='mso-list: Ignore' i], [style*='mso-hide:all' i]";
-// Attributes that say what a block is, not what it reads.
-const NO_WORDS = /^bp(Id|Type|SectionCell)$|(Source|Key|Id)$|^(id|type|align|textAlign|tone|kind|variant|layout|lang|priority|config|cells|uploadError|previewUrl)$/;
+// Attributes that say what a block is, not what it reads, and the words it stores that nobody sees (unseen-text.js).
+const NO_WORDS = /^bp(Id|Type|SectionCell|StoredText)$|(Source|Key|Id)$|^(id|type|align|textAlign|tone|kind|variant|layout|lang|priority|config|cells|uploadError|previewUrl)$/;
 // Where a block leads, or where its picture lies, which is an address and no text of its.
 const PLACE = /^(href|url|src|poster)$/;
 const SPACES = /[\s\u00ad\u200b-\u200f\u2060\ufeff]+/g;
