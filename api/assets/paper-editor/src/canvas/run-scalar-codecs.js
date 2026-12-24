@@ -1,4 +1,5 @@
 import { inlineArrayToTiptap, tiptapInlineToPd } from "../convert.js";
+import { rememberedText, shownInline, storedWords } from "../markdown/reader-inline.js";
 import { CODE_FORMS, codeAttrs, codeBody, writtenForms } from "./code-forms.js";
 import { canonicalJSON } from "./projection-json.js";
 import {
@@ -173,7 +174,7 @@ function bylineDisplay(block) {
 // The body is built per ROLE_BODY_MODEL:
 //   text  → a single text run of block.text (or a CONTENTLESS node when empty).
 //   items → a single text run of the " · "-joined display (contentless when empty).
-//   inline→ inlineArrayToTiptap(block.content) (the shared serializer; may be empty).
+//   inline→ the words the reader shows, `content` else `text` (markdown/reader-inline.js).
 function roleBlockToNode(block, bpId, bpType) {
   const attrs = { bpId, bpType };
   // A quote's attribution rides on the node so a same-id replace keeps it; ops never patch it.
@@ -185,8 +186,10 @@ function roleBlockToNode(block, bpId, bpType) {
   const node = { type: bpType, attrs };
 
   if (model === "inline") {
-    const inline = inlineArrayToTiptap((block && block.content) || []);
+    const inline = inlineArrayToTiptap(shownInline(block));
     if (inline.length) node.content = inline;
+    const remembered = rememberedText(block);
+    if (remembered !== null) attrs.bpStoredText = remembered;
     return node;
   }
 
@@ -209,7 +212,7 @@ function roleNodeToBlock(node, id) {
     const block = {
       id,
       type: bpType,
-      content: tiptapInlineToPd((node && node.content) || []),
+      ...storedWords(tiptapInlineToPd((node && node.content) || []), node?.attrs?.bpStoredText),
     };
     const cite = node && node.attrs && node.attrs.cite;
     if (bpType === "blockquote" && typeof cite === "string" && cite !== "") block.cite = cite;
@@ -223,14 +226,14 @@ function roleNodeToBlock(node, id) {
 
 // The mutable-fields PATCH for a role block (the analogue of calloutNodeToPatch). It
 // is roleNodeToBlock MINUS id/type — the shallow-merge fields patch.ex re-pins. Every
-// role has exactly ONE mutable field (text / items / content), emitted UNCONDITIONALLY
-// (simpler than the callout's removal-safe maybe_put — there is no optional field to
-// drop), so a shallow merge always lands the current body.
-function roleNodeToPatch(node) {
+// role has exactly ONE mutable field (text / items / content), emitted UNCONDITIONALLY,
+// so a shallow merge always lands the current body. `stored`, the block the patch is laid
+// over, says what happens to an old `text` beside it (storedWords).
+function roleNodeToPatch(node, stored = null) {
   const bpType = (node && node.type) || "eyebrow";
   const model = ROLE_BODY_MODEL[bpType];
   if (model === "inline") {
-    return { content: tiptapInlineToPd((node && node.content) || []) };
+    return storedWords(tiptapInlineToPd((node && node.content) || []), node?.attrs?.bpStoredText ?? rememberedText(stored));
   }
   if (model === "items") {
     return { items: splitBylineItems(roleNodeText(node)) };

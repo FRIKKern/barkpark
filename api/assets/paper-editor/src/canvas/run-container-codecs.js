@@ -306,7 +306,7 @@ function childInteriorPatch(cls, prevChild, nextChild, cid, prevBlock) {
         : null;
     }
     return calloutNodeChanged(prevChild, nextChild)
-      ? calloutNodeToPatch(nextChild, prevChild)
+      ? calloutNodeToPatch(nextChild, prevChild, prevBlock)
       : null;
   }
   if (cls.isCard) {
@@ -349,7 +349,7 @@ function childInteriorPatch(cls, prevChild, nextChild, cid, prevBlock) {
   }
   if (cls.isRole) {
     return roleNodeChanged(prevChild, nextChild)
-      ? roleNodeToPatch(nextChild)
+      ? roleNodeToPatch(nextChild, prevBlock)
       : null;
   }
   if (cls.isReadOnlyAtom) {
