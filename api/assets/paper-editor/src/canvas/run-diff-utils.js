@@ -1,4 +1,5 @@
 import { listStart } from "../convert.js";
+import { codesClash } from "./code-forms.js";
 import { canonicalJSON } from "./projection-json.js";
 
 // A deferred remote edit is not part of the author's visible baseline. Allow
@@ -30,6 +31,7 @@ export function hasOverlappingOps(ops, baseline, remote) {
     }
     if (op.op === "remove-block") return canonicalJSON(before) !== canonicalJSON(latest);
     if (before.type !== latest.type) return true;
+    if (before.type === "code" && codesClash(before, { ...before, ...op.patch }, latest)) return true;
     return Object.entries(op.patch || {}).some(([key, value]) =>
       canonicalJSON(before[key]) !== canonicalJSON(latest[key]) &&
       canonicalJSON(value) !== canonicalJSON(latest[key]));

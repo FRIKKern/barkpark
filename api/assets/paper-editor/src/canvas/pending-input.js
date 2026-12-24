@@ -1,10 +1,13 @@
 // One owner per mounted run. Views contribute values, never work to execute
 // later. A DOM position is useful only during the input event that supplied it.
+import { AttrStep } from "@tiptap/pm/transform";
+import { CODE_FORMS } from "./code-forms.js";
 import { mapProvisionalIds } from "./canvas-document.js";
 import { canonicalJSON, deepClone } from "./projection-json.js";
 import { pendingUploadIndexes } from "./run-convert.js";
 import { expandableBody } from "./run-project.js";
 import { mintId, walkBlockIds, walkNodeIds } from "./run-node-core.js";
+import { codeNodeChanged } from "./run-scalar-codecs.js";
 
 export const equal = (a, b) => a === b || canonicalJSON(a) === canonicalJSON(b);
 export const childrenOf = block => block?.type === "section" ? block.blocks :
@@ -59,6 +62,7 @@ export class PendingInput {
     this.entries = new Map();
     this.provisional = new Map();
     this.imagePicks = new Map();
+    this.refused = new Map(); // forms of code blocks in a save the host refused: the next still has to say they are the author's, until one is accepted
     this.version = 0;
     this.tokens = new WeakMap();
     this.retained = null;
@@ -200,6 +204,13 @@ export class PendingInput {
       const id = old.get(node)?.id ?? node.attrs.bpId;
       if (id != null) before.set(id, { node, pos });
     });
+    // Which forms of a code block this author wrote in, undo included (code-forms.js).
+    const wrote = new Map();
+    transaction.steps.forEach((step, i) => {
+      if (!(step instanceof AttrStep) || !CODE_FORMS.includes(step.attr)) return;
+      const node = doc.nodeAt(transaction.mapping.slice(i + 1).map(step.pos));
+      if (node?.type.name === "bpCode") wrote.set(node.attrs.bpId, [...(wrote.get(node.attrs.bpId) ?? []), step.attr]);
+    });
     const taken = new Set();
     walkBlockIds(host._blocks, taken);
     for (const { id } of old.values()) taken.add(id);
@@ -264,6 +275,10 @@ export class PendingInput {
         delete entry.node;
       }
     }
+    for (const [id, forms] of wrote) {
+      const entry = this.entries.get(id);
+      if (entry) entry.forms = [...new Set([...(entry.forms ?? []), ...forms])];
+    }
     const oldOrder = [], newOrder = [];
     transaction.before.forEach(n => oldOrder.push(n.attrs.bpId));
     doc.forEach(n => newOrder.push(n.attrs.bpId));
@@ -304,6 +319,24 @@ export class PendingInput {
       content.filter(node => node.type !== "bpImage" || !uploadNotice(node.attrs)) };
   }
 
+  // The forms of each code block that this author wrote in and that are not stored yet: { id: forms }.
+  get wrote() {
+    const all = new Map(this.refused);
+    for (const [id, { forms }] of this.entries) if (forms) all.set(id, [...new Set([...(all.get(id) ?? []), ...forms])]);
+    return all;
+  }
+
+  // The document to be diffed for a save, with those forms on it.
+  withWrote(doc) {
+    const known = this.wrote;
+    const wrote = (node) => {
+      const forms = node.type === "bpCode" && known.get(node.attrs?.bpId);
+      if (forms) return { ...node, attrs: { ...node.attrs, bpCodeWrote: forms } };
+      return ["bpSection", "bpExpandable"].includes(node.type) && node.content ? { ...node, content: node.content.map(wrote) } : node;
+    };
+    return known.size ? { ...doc, content: (doc.content || []).map(wrote) } : doc;
+  }
+
   // A converter can legitimately drop a PM-only change. Before retiring it
   // verify that the projected value actually equals the authored value.
   // A section patch covers its children, but a child patch cannot settle a
@@ -330,6 +363,13 @@ export class PendingInput {
         // same codec to distinguish those from an omitted author edit.
         const remaining = this.host._ro([before], this.host._rt([next]), { preserveNewIds: true });
         if (!remaining || remaining.length) return false;
+        // What the author wrote in a code block belongs in the save (withWrote), so without it the save is not whole.
+        // A change nobody here made is left out, and must not keep the rest of the page from being saved.
+        if (before.type === "code" && next.type === "code") {
+          if (codeNodeChanged({ attrs: before }, { attrs: { ...next, bpCodeWrote: this.wrote.get(id) } })) return false;
+          reverted.push(id);
+          continue;
+        }
         if ((parent || Object.keys(entry.raw).length) && !equal(this.host._rt([before]), this.host._rt([next]))) return false;
       }
       reverted.push(id);
@@ -361,7 +401,9 @@ export class PendingInput {
       const pos = host._topLevelPos(entry.id);
       const node = pos == null ? null : tr.doc.nodeAt(pos);
       if (node?.attrs.bpId !== entry.id || node.type.name !== entry.kind) continue;
-      tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...entry.attrs });
+      // Undo in a code block gives back the form that was written in, and leaves the others.
+      if (entry.kind === "bpCode") for (const [key, value] of Object.entries(entry.attrs)) tr.setNodeAttribute(pos, key, value);
+      else tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...entry.attrs });
       applied.push(entry);
     }
     if (!tr.docChanged) return this.fail();
@@ -427,6 +469,7 @@ export class PendingInput {
       delete entry.node;
       delete entry.structural;
       delete entry.original;
+      delete entry.forms;
       this.prune(entry);
     }
   }

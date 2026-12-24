@@ -120,6 +120,7 @@ import { Field } from "./field-node.js";
 import { Figure } from "./figure-node.js";
 import { findReplace } from "./find-replace.js";
 import { shortcutForHost } from "./host-switches.js";
+import { plainHTML } from "./plain-paste.js";
 import { preparePastedHTML } from "./html-table-paste.js";
 
 // editable-image: the `image` block as a self-painting atom with alt + url inputs.
@@ -670,8 +671,9 @@ function createCanvasEditor() {
       transformPastedHTML: (html) => {
         // Where the field holds no table, its cells become paragraphs (html-table-paste.js).
         const vocab = parseVocabulary(this.getAttribute("data-vocabulary"));
-        const { html: clean, count } = preparePastedHTML(normalizeWordListHTML(html), vocab);
-        this._pasteImagesLeftOut = count;
+        const listed = normalizeWordListHTML(html);
+        const { html: clean, count } = preparePastedHTML(listed, vocab, this._editor.schema);
+        [this._pasteImagesLeftOut, this._pasteNotPlain] = [count, !plainHTML(listed)];
         return clean;
       },
       // A copy of a block this doc holds reads as new (clipboard-slice.js); then

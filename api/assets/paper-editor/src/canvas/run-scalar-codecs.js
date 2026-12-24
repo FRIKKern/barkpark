@@ -1,4 +1,5 @@
 import { inlineArrayToTiptap, tiptapInlineToPd } from "../convert.js";
+import { CODE_FORMS, codeAttrs, codeBody, writtenForms } from "./code-forms.js";
 import { canonicalJSON } from "./projection-json.js";
 import {
   CANVAS_ATTR_ATOM_BP_TYPE_BY_NODE,
@@ -271,78 +272,36 @@ function stableRoleKey(node) {
 // node.type is `bpCode` (the NODE name), NOT `code` (the bpType) — see the
 // CANVAS_ATTR_ATOM_NODE_NAMES note; the StarterKit inline code MARK owns `code`.
 
-// codeBlockToNode(block) → { type:"bpCode", attrs:{ bpId, bpType, value, lang? } }
-//
-// The code TEXT → the `value` attr verbatim (default "" — Map.put always writes a
-// value). `lang` → the `lang` attr ONLY when present + non-empty (byte-fidelity:
-// an absent lang has no key).
+// codeBlockToNode(block) → { type:"bpCode", attrs:{ bpId, bpType, value, … } }: every form the block stores its code
+// in as it is, and what else the block holds (code-forms.js). `lang` rides ONLY when present + non-empty.
 function codeBlockToNode(block, bpId, bpType) {
-  const nodeName = CANVAS_ATTR_ATOM_NODE_NAMES[bpType] || "bpCode";
-  const attrs = {
-    bpId,
-    bpType,
-    value: (block && block.value) || "",
-  };
-  // Carry lang ONLY when present + non-empty, so an untouched lang-less code
-  // block's getJSON re-projection matches and emits zero ops.
-  if (block && block.lang != null && block.lang !== "") attrs.lang = block.lang;
-  return { type: nodeName, attrs };
+  return { type: CANVAS_ATTR_ATOM_NODE_NAMES[bpType] || "bpCode", attrs: { bpId, bpType, ...codeAttrs(block) } };
 }
 
-// codeNodeToBlock(node, id) → { id, type:"code", value, lang? }
-//
-// Reconstruct the portable-doc code block from a bpCode NODE (the inverse of
-// codeBlockToNode). `value` reads off the attr (default ""); `lang` is threaded
-// ONLY when present + non-empty so the reconstructed block is byte-identical to
-// one that round-tripped through compose.ex/build_block_patch (no stray lang:"").
+// codeNodeToBlock(node, id) → the block as it was stored, with what was written in it.
 function codeNodeToBlock(node, id) {
-  const attrs = (node && node.attrs) || {};
-  const block = {
-    id,
-    type: "code",
-    value: attrs.value || "",
-  };
-  if (attrs.lang != null && attrs.lang !== "") block.lang = attrs.lang;
-  return block;
+  const body = codeBody(node?.attrs);
+  // A new one has no form yet: `value` is where new code is stored.
+  if (node?.attrs?.bpCodeRest == null && !CODE_FORMS.some((key) => key in body)) body.value = "";
+  return { id, type: "code", ...body };
 }
 
-// The mutable-fields PATCH for a code block (the analogue of calloutNodeToPatch).
-// `value` always rides the patch (Map.put always writes it). `lang` rides
-// EXPLICITLY — but the explicit value is the empty string "" when absent, NOT a
-// dropped key. The canvas paper-ops path folds via Patch.apply_patches, where
-// patch-block is a SHALLOW Map.merge (patch.ex merge_block) that can REPLACE or
-// PRESERVE a key but never DELETE one (it does NOT run build_block_patch's
-// put_if_present). So clearing a previously-set lang must emit lang:"" — the merge
-// then STORES lang:"", which is render-equivalent to a lang-less block
-// (compose/walk treat ""/absent the same) and round-trips (stableCodeKey below
-// normalizes ""/null equal → zero spurious ops). Omitting lang would instead leave
-// the STALE old lang. A body-only edit must not create or normalize an untouched
-// absent/null/empty language carrier, so emit the empty string only on clearing.
+// The mutable-fields PATCH for a code block (the analogue of calloutNodeToPatch). patch-block is a SHALLOW merge
+// (patch.ex merge_block): what is not sent stays. Only the form the author wrote in is sent. A merge never deletes a
+// key, so clearing a language is sent as "", which every reader treats as absent.
 function codeNodeToPatch(node, prevNode) {
-  const attrs = (node && node.attrs) || {};
-  const lang = attrs.lang == null ? "" : attrs.lang;
-  const previousLang = prevNode?.attrs?.lang ?? "";
-  return {
-    value: attrs.value || "",
-    ...(lang !== "" || previousLang !== "" ? { lang } : {}),
-  };
+  const lang = node?.attrs?.lang || "";
+  const previousLang = prevNode?.attrs?.lang || "";
+  return { ...writtenForms(prevNode?.attrs, node?.attrs), ...(lang !== previousLang ? { lang } : {}) };
 }
 
-// True when a code node's value OR lang changed (an attr edit). Canonical
-// (key-order-insensitive) compare of the diff-relevant fields — value + lang — so
-// a value edit or a lang change flips it, but a pure reorder (bpId/bpType only)
-// does not. An absent lang normalizes to "" so a lang-less node and one carrying
-// lang:"" / lang:null compare EQUAL (they persist identically).
+// True when the author has written in a code node, or changed its language.
 function codeNodeChanged(prevNode, nextNode) {
-  return stableCodeKey(prevNode) !== stableCodeKey(nextNode);
+  return stableCodeKey(codeNodeToPatch(nextNode, prevNode)) !== stableCodeKey({});
 }
 
-function stableCodeKey(node) {
-  const a = (node && node.attrs) || {};
-  return canonicalJSON({
-    value: a.value || "",
-    lang: a.lang == null ? "" : a.lang,
-  });
+function stableCodeKey(patch) {
+  return canonicalJSON(patch);
 }
 
 // ── diagram ⇄ canvas attr-atom node (S3.4) ──────────────────────────────────
