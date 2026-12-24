@@ -15,54 +15,94 @@
 //   a list kind the field lacks        → the other kind, at every level (a checklist counts
 //                                        as bulleted), else one paragraph per item, nested
 //                                        items after their own
-//   blockquote / pullquote             → the field's quote block, else a paragraph
+//   blockquote / pullquote             → the field's quote block, else a paragraph; the name
+//                                        under it is a line after it, unless the copy ends before it
 //   code                               → a paragraph with a code mark (plain when the
 //                                        field has no code mark)
 //   table                              → one paragraph per cell, header first
-//   image / figure / anything textless → left out, and NAMED in `dropped`
-//   any other block                    → a paragraph of its text
+//   any other block                    → its words, by THE RULE
 //
-// and unwraps inline marks the field lacks (the text stays). It never drops a
-// block that has text. `dropped` lists what had nothing to keep, so the canvas can
-// say so. PURE: no DOM, no ProseMirror — it unit-tests in plain Node.
+// and unwraps inline marks the field lacks (the text stays).
+//
+// THE RULE: of a pasted block that is not held, the words THE PAGE SHOWS land, in the order it shows them, and only
+// they. Which they are, stands in one table, paste-shown.js; no key lands because it holds text. What the copy did not
+// reach, above or below, does not land. When something the page shows did not land (a picture, a drawing), the block is
+// named in `dropped`, as a person knows it, and so is any block the table does not know. A key the page does not show
+// goes without a word. PURE: no DOM, no ProseMirror, so it unit-tests in plain Node.
 
+import { WRAPS, asNamedNow, inlineShown, nameOf, rowOf, shownLine, tableRows } from "./paste-shown.js";
+import { shownCode } from "./code-forms.js";
 import { allowedBlockTypes, allowedHeadingLevels, allowedInlineTypes, quoteTypeFor } from "./vocabulary.js";
 import { t } from "../i18n.js";
 
 const LEAF_INLINES = new Set(["text", "code"]);
+const NAMELESS = "an unknown block";
+const IN_TEXT = "something in the text";
 
-function plainText(inline) {
-  if (typeof inline === "string") return inline;
-  if (!Array.isArray(inline)) return "";
-  return inline
-    .map((n) => {
-      if (!n || typeof n !== "object") return "";
-      if (typeof n.value === "string") return n.value;
-      if (typeof n.text === "string") return n.text;
-      return plainText(n.children || n.content);
-    })
-    .join("");
+const isText = (value) => typeof value === "string" || typeof value === "number";
+const LOCKED_IN = new Set(["blockref", "tag", "chip", "valueref"]); // they show a name of their own, never what is in them
+
+// What a part of a line holds inside it. `content` is read as `children` is.
+const kidsOf = (n) => [Array.isArray(n.content) ? n.content : null, n.children].find((kids) => (isText(kids) ? WRAPS.has(n.type) || n.type === "wikilink" : Array.isArray(kids) && kids.length) && !(kids === n.children && LOCKED_IN.has(n.type)));
+
+// The text an inline part shows.
+function shownText(n) {
+  if (isText(n)) return String(n);
+  if (Array.isArray(n)) return n.map(shownText).join("");
+  if (!n || typeof n !== "object" || (!n.type && !kidsOf(n))) return "";
+  if (n.type === "text") return [n.value, n.text].filter(isText).map(String).find((each) => each !== "") ?? "";
+  if (n.type === "code") return isText(n.value) && n.value !== "" ? String(n.value) : shownText([kidsOf(n)].flat().map((kid) => (kid && typeof kid === "object" && !kid.type ? { ...kid, type: "text" } : kid)));
+  return (n.type === "wikilink" && n.alias ? "" : shownText(kidsOf(n))) || inlineShown(n);
+}
+const plainText = (inline) => (isText(inline) || Array.isArray(inline) ? shownText(inline) : "");
+
+// What a field keeps of each part of a line, beside its text. Any other key is seen by nobody.
+const KEPT = { text: ["value", "text"], code: ["value"], link: ["href"], bold: [], italic: [], wikilink: ["target", "alias", "docId", "doc_id"], blockref: ["target", "anchor"], tag: ["name"], valueref: ["target", "field", "as", "fallback", "label"] };
+function known(part) {
+  if (!part || typeof part !== "object" || !(WRAPS.has(part.type) || Object.hasOwn(KEPT, part.type))) return part;
+  const out = { type: part.type };
+  for (const key of KEPT[part.type] ?? []) if (part[key] !== undefined) out[key] = part[key];
+  return out;
 }
 
-// Unwrap the marks the field lacks; text always survives.
-function fitInline(inline, allowed) {
+// A mark may say the same in `attrs`, where the page and the editor look first. An address there has been through the
+// check of our copy like any other (clipboard-slice.js safeAttrs).
+function knownMark(mark) {
+  const out = known(mark);
+  const attrs = Object.entries(mark?.attrs ?? {}).filter(([key, value]) => KEPT[mark.type]?.includes(key) && value !== undefined);
+  return out !== mark && attrs.length ? { ...out, attrs: Object.fromEntries(attrs) } : out;
+}
+
+const SAME_MARK = { bold: "strong", italic: "em", strike: "strikethrough", s: "strikethrough" };
+// The marks a text has on itself, as a name or a record: those the field holds. One it lacks would have the whole paste refused.
+function heldMarks({ marks }, allowed) {
+  const held = (Array.isArray(marks) ? marks : []).filter((mark) => allowed.has(SAME_MARK[mark?.type ?? mark] ?? mark?.type ?? mark)).map(knownMark);
+  return held.length ? { marks: held } : {};
+}
+
+// Unwrap the marks the field lacks. Text always survives; a part that shows no text is told of in `dropped`.
+function fitInline(inline, allowed, dropped = []) {
+  if (isText(inline)) return inline === "" ? [] : [{ type: "text", value: String(inline) }];
   if (!Array.isArray(inline)) return [];
   const out = [];
   for (const n of inline) {
-    if (!n || typeof n !== "object") continue;
+    if (isText(n)) out.push(...fitInline(n));
+    else if (Array.isArray(n)) out.push(...fitInline(n, allowed, dropped));
+    if (!n || typeof n !== "object" || Array.isArray(n)) continue;
     if (n.type === "text") {
-      out.push(n);
-    } else if (n.type === "code" && typeof n.value === "string") {
-      out.push(allowed.has("code") ? n : { type: "text", value: n.value });
-    } else if (Array.isArray(n.children)) {
-      const kids = fitInline(n.children, allowed);
-      if (allowed.has(n.type)) out.push({ ...n, children: kids });
-      else out.push(...kids);
-    } else if (!LEAF_INLINES.has(n.type) && allowed.has(n.type)) {
-      out.push(n);
+      out.push({ ...(n.value === undefined && isText(n.text) ? { type: "text", value: String(n.text) } : known(n)), ...heldMarks(n, allowed) });
+    } else if (n.type === "code") {
+      const value = shownText(n);
+      if (value) out.push(allowed.has("code") ? { ...known(n), value } : { type: "text", value });
+    } else if (allowed.has(n.type) && !LEAF_INLINES.has(n.type)) {
+      const kids = kidsOf(n);
+      out.push(kids ? { ...known(n), children: fitInline(kids, allowed, dropped) } : known(n));
+    } else if (kidsOf(n) && !(n.type === "wikilink" && n.alias)) {
+      out.push(...fitInline(kidsOf(n), allowed, dropped));
     } else {
-      const text = plainText([n]);
+      const text = shownText(n);
       if (text) out.push({ type: "text", value: text });
+      else if (n.type && !Array.isArray(n.children) && Object.entries(n).some(([key, value]) => key !== "type" && holds(value))) dropped.push(IN_TEXT);
     }
   }
   return out;
@@ -72,41 +112,59 @@ const paragraph = (id, content) => ({ id, type: "paragraph", content });
 
 // A fresh id for the extra paragraphs one block becomes (table cells, list items).
 function childId(id, i) {
-  return i === 0 ? id : `${id}-${i}`;
+  return i === 0 || id == null ? id : `${id}-${i}`;
 }
 
-// Inline content of a block that holds it under `content`, `children` or a flat `text`.
-function blockInline(block) {
-  if (Array.isArray(block.content)) return block.content;
-  if (Array.isArray(block.children) && block.children.length && block.children.every((c) => c && c.type && !c.id)) return block.children;
-  if (typeof block.text === "string" && block.text !== "") return [{ type: "text", value: block.text }];
-  return null;
+const holds = (value) => (Array.isArray(value) ? value.some(holds) : value && typeof value === "object" ? Object.values(value).some(holds)
+  : typeof value === "string" ? value.trim() !== "" : typeof value === "number");
+const isLine = (part) => part.type !== "paragraph" || plainText(part.content).trim() !== "";
+
+function holdsAny(holder, part) {
+  const value = part.each ? part.each(holder) : part.blocks ? part.blocks(holder) : part.words ? part.words(holder) : holder[part];
+  return part.words || typeof part === "string" ? plainText(value).trim() !== "" : Array.isArray(value) && value.some(Boolean);
 }
 
-// Every text-bearing piece under an unknown block, as paragraphs.
-function textParagraphs(block, allowed) {
-  const inline = blockInline(block);
-  if (inline) {
-    const fitted = fitInline(inline, allowed);
-    return plainText(fitted).trim() ? [paragraph(block.id, fitted)] : [];
-  }
-  const nested = [block.children, block.blocks, block.body].find(Array.isArray) || [];
-  const out = [];
-  for (const child of nested) if (child && typeof child === "object") out.push(...textParagraphs(child, allowed));
-  for (const key of ["caption", "title", "alt"]) {
-    const v = block[key];
-    const text = typeof v === "string" ? v : plainText(v);
-    if (text && text.trim() && !out.length) out.push(paragraph(block.id, [{ type: "text", value: text.trim() }]));
-  }
-  return out.map((p, i) => ({ ...p, id: childId(block.id, i) }));
+// What `row` says is shown of `holder` (a block, or a record in one), as blocks the field holds. `open`, `end`: how
+// many levels inside of it the copy began and ended. `body`: what stands between, already fitted.
+function wordsOf(holder, row, field, open, end, body) {
+  if (row.when && !row.when(holder)) return { blocks: [], dropped: [] };
+  const dropped = [];
+  const lines = (part, from, to) => {
+    if (part.each) {
+      const records = part.each(holder);
+      return records.flatMap((record, i) => {
+        const inner = wordsOf(record, part, field, i ? 0 : from, i < records.length - 1 ? 0 : to);
+        dropped.push(...inner.dropped);
+        return inner.blocks;
+      });
+    }
+    if (part.blocks) {
+      const held = part.blocks(holder);
+      const fitted = fitBlocksToVocabulary(Array.isArray(held) ? held : [], field.vocab, false, from, to);
+      dropped.push(...fitted.dropped);
+      return fitted.blocks.filter(isLine);
+    }
+    const value = part.words ? part.words(holder) : isText(holder[part]) ? holder[part] : "";
+    return [paragraph(null, fitInline(value, field.allowed, dropped))].filter(isLine);
+  };
+  const all = (parts) => (parts ?? []).flatMap((part) => lines(part, 0, 0));
+  // The copy began in the first part that holds anything, and ended in the last.
+  const held = (row.in ?? []).filter((part) => holdsAny(holder, part));
+  const inside = body ?? held.flatMap((part) => lines(part, part === held[0] ? open - 1 : 0, part === held[held.length - 1] ? end - 1 : 0));
+  // What stands above is not copied when the copy began inside, nor what stands below when it ended there.
+  const blocks = [...(open > 0 ? [] : all(row.over)), ...inside, ...(end > 0 ? [] : all(row.under))];
+  return { blocks, dropped };
 }
 
-// The inline content of a table cell or list item: an inline array, a map that holds one, or plain text.
+// The inline content of a table cell: `content` when it is a list, else `text`, or the cell itself. The one text that
+// lands though the page leaves it blank: `content` that is a bare text, in a cell or a list item. It is the cell's own.
 function partInline(part) {
-  if (Array.isArray(part)) return part;
-  if (part && typeof part === "object") return blockInline({ ...part, children: null }) || partInline(part.content);
-  return part == null ? [] : [{ type: "text", value: String(part) }];
+  if (!part || typeof part !== "object" || Array.isArray(part)) return part;
+  if (Array.isArray(part.content)) return part.content.flatMap((n) => (n?.type === "paragraph" ? n.content ?? [] : [n]));
+  return isText(part.content) ? part.content : part.text;
 }
+
+const partLines = (part, field, dropped) => [paragraph(null, fitInline(partInline(part), field.allowed, dropped))].filter(isLine);
 
 const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
 const isList = (node) => LISTS.has(node.type);
@@ -150,21 +208,28 @@ export function spreadList(node) {
   return out;
 }
 
+const itemsOf = ({ items }) => (Array.isArray(items) ? items : isText(items) ? [String(items)] : []);
 const EVERY_KIND = { lists: ["bullet", "number"] };
 
 // A list in a field that holds one kind or both: of a kind it holds, at every level, with its items. A
 // checklist where only numbers are held loses its boxes.
-function fitList(list, vocab, allowed, plain) {
+function fitList(list, field, plain, dropped) {
+  const { vocab, allowed } = field;
   const want = list.ordered ? "number" : "bullet";
   const kind = vocab.lists.includes(want) ? want : vocab.lists.includes("bullet") ? "bullet" : "number";
   const unboxed = plain && list.task === true && kind === "number";
-  const items = (Array.isArray(list.items) ? list.items : []).map((it) => {
-    if (Array.isArray(it)) return fitInline(it, allowed);
+  const items = itemsOf(list).map((it) => {
+    if (Array.isArray(it)) return fitInline(it, allowed, dropped);
     if (!it || typeof it !== "object") return it;
     const out = { ...it };
     if (unboxed) delete out.checked;
-    if (Array.isArray(it.content)) out.content = fitInline(it.content, allowed);
-    if (Array.isArray(it.children)) out.children = it.children.map((child) => (Array.isArray(child?.items) ? fitList(child, plain ? vocab : EVERY_KIND, allowed, plain) : child));
+    if (Array.isArray(it.content)) out.content = fitInline(it.content, allowed, dropped);
+    // A stored item shows its line and the lists in it. Anything else in it would be stored where nobody sees it.
+    if (Array.isArray(it.children)) out.children = it.children.flatMap((child) => {
+      if (Array.isArray(child?.items)) return [fitList(child, plain ? field : { ...field, vocab: { ...vocab, ...EVERY_KIND } }, plain, dropped)];
+      if (child && typeof child === "object") dropped.push(droppedName(asNamedNow(child).type));
+      return [];
+    });
     return out;
   });
   const out = { ...list, ordered: kind === "number", items };
@@ -173,12 +238,15 @@ function fitList(list, vocab, allowed, plain) {
   return out;
 }
 
-// Every item's inline content, each followed by the items of the lists nested in it.
-function itemInlines(items) {
-  if (!Array.isArray(items)) return [];
-  return items.flatMap((it) => [
-    partInline(it),
-    ...(Array.isArray(it?.children) ? it.children.flatMap((child) => itemInlines(child?.items)) : []),
+// Every item of a list the field does not hold, as paragraphs, each followed by what is nested in it.
+function itemLines(block, field, dropped) {
+  return itemsOf(block).flatMap((it) => [
+    ...partLines(it && typeof it === "object" && !Array.isArray(it) && !isText(it.content) ? shownLine(it) : it, field, dropped),
+    ...(Array.isArray(it?.children) ? it.children.flatMap((child) => {
+      const inner = fitBlocksToVocabulary([child], field.vocab);
+      dropped.push(...inner.dropped);
+      return inner.blocks;
+    }) : []),
   ]);
 }
 
@@ -187,60 +255,74 @@ function nearestLevel(level, levels) {
   return sorted[0];
 }
 
-const DROP_NAMES = { image: "an image", figure: "an image", video: "a video", embed: "an embed" };
+// The words of these were here before, with an article.
+const DROP_NAMES = { Image: "an image", Video: "a video", Embed: "an embed", Diagram: "a diagram" };
+export const QUOTE_NAME = "the name on a quote";
+
+function droppedName(type) {
+  const name = nameOf(type);
+  return name ? DROP_NAMES[name] ?? `block:${name}` : NAMELESS;
+}
 
 // `plain`: the paste is nothing but ordinary text (plain-paste.js). Any other keeps the lists inside its lists as they are.
-export function fitBlocksToVocabulary(blocks, vocab, plain = false) {
+// `open`, `end`: how many levels inside of the first block the copy began, and of the last block it ended.
+export function fitBlocksToVocabulary(blocks, vocab, plain = false, open = 0, end = 0) {
   if (!vocab || !Array.isArray(blocks)) return { blocks: blocks || [], dropped: [] };
   const types = allowedBlockTypes(vocab);
   const levels = allowedHeadingLevels(vocab);
   const allowed = allowedInlineTypes(vocab);
   const quoteAs = quoteTypeFor(vocab);
+  const field = { vocab, allowed };
   const out = [];
   const dropped = [];
 
-  for (const block of blocks) {
-    if (!block || typeof block !== "object") continue;
+  blocks.forEach((stored, index) => {
+    if (!stored || typeof stored !== "object") return;
+    const block = asNamedNow(stored);
     const t = block.type;
+    const [from, to] = [index ? 0 : open, index < blocks.length - 1 ? 0 : end];
+    // The block as the words the page shows, and its name when that is not all it shows.
+    const unpack = (body, bodyDropped = []) => {
+      const row = rowOf(t);
+      if (!row) return dropped.push(NAMELESS);
+      const fitted = wordsOf(block, row, field, from, to, body);
+      let own = fitted.blocks.some((part) => part.id === block.id) ? 1 : 0;
+      out.push(...fitted.blocks.map((part) => ({ ...part, id: part.id ?? childId(block.id, own++) })));
+      dropped.push(...bodyDropped, ...fitted.dropped);
+      if ((!row.when || row.when(block)) && row.unsaid?.(block)) dropped.push(droppedName(t));
+    };
 
     if (t === "paragraph") {
-      out.push({ ...block, content: fitInline(block.content, allowed) });
+      const { text, ...rest } = block;
+      out.push({ ...(text === undefined ? block : rest), content: fitInline(shownLine(block), allowed, dropped) });
     } else if (t === "heading") {
       const level = Number(block.level || 1);
       if (types.has("heading") && levels.size) out.push({ ...block, level: levels.has(level) ? level : nearestLevel(level, levels) });
-      else out.push(paragraph(block.id, [{ type: "text", value: block.text || plainText(block.content) }]));
+      else out.push(paragraph(block.id, fitInline(plainText(shownLine(block)))));
+    } else if (t === "list" && vocab.lists.length) {
+      out.push(fitList(block, field, plain, dropped));
     } else if (t === "list") {
-      if (vocab.lists.length) {
-        out.push(fitList(block, vocab, allowed, plain));
-      } else {
-        itemInlines(block.items).forEach((inline, i) => {
-          const fitted = fitInline(inline, allowed);
-          if (plainText(fitted).trim()) out.push(paragraph(childId(block.id, i), fitted));
-        });
-      }
+      const inner = [];
+      unpack(itemLines(block, field, inner), inner);
     } else if (t === "blockquote" || t === "pullquote") {
-      const inline = fitInline(blockInline(block) || [], allowed);
-      if (types.has(t)) out.push({ ...block, content: inline });
-      else if (types.has(quoteAs)) out.push({ id: block.id, type: quoteAs, content: inline });
-      else out.push(paragraph(block.id, inline));
+      const content = fitInline(shownLine(block), allowed, dropped);
+      // Nobody sees the name that is kept on a pullquote, so it does not land; it is told of when the copy reached it.
+      if (t === "pullquote" && to <= 0 && plainText(block.cite).trim()) dropped.push(QUOTE_NAME);
+      // The name under a quote is a line after it, unless the field has no line to put it on.
+      if (types.has(t) && !types.has("paragraph")) out.push({ ...block, content });
+      else unpack([types.has(t) || types.has(quoteAs) ? { id: block.id, type: types.has(t) ? t : quoteAs, content } : paragraph(null, content)]);
     } else if (t === "code" && !types.has("code")) {
-      const value = typeof block.value === "string" ? block.value : plainText(blockInline(block) || []);
-      if (value) out.push(paragraph(block.id, [allowed.has("code") ? { type: "code", value } : { type: "text", value }]));
+      const value = shownCode(block);
+      unpack(value.trim() ? [paragraph(null, [{ type: allowed.has("code") ? "code" : "text", value }])] : []);
     } else if (t === "table" && !types.has("table")) {
-      const cells = [...(Array.isArray(block.head) ? block.head : []), ...(Array.isArray(block.rows) ? block.rows.flat() : [])];
-      let i = 0;
-      for (const cell of cells) {
-        const fitted = fitInline(partInline(cell), allowed);
-        if (plainText(fitted).trim()) out.push(paragraph(childId(block.id, i++), fitted));
-      }
+      const inner = [];
+      unpack(tableRows(block).flatMap((row) => row.flatMap((cell) => partLines(cell, field, inner))), inner);
     } else if (types.has(t)) {
       out.push(block);
     } else {
-      const paras = textParagraphs(block, allowed);
-      if (paras.length) out.push(...paras);
-      if (!paras.length || DROP_NAMES[t]) dropped.push(DROP_NAMES[t] || `block:${t}`);
+      unpack();
     }
-  }
+  });
   return { blocks: out, dropped };
 }
 
@@ -259,8 +341,8 @@ export function droppedNotice(dropped, landed = true) {
   if (!dropped || !dropped.length) return null;
   const counts = new Map();
   for (const d of dropped) counts.set(d, (counts.get(d) || 0) + 1);
-  // Each entry is an English key ("an image") or `block:<type>`; both translate.
-  const name = (d) => (d.startsWith("block:") ? t("a %{type} block", { type: d.slice(6) }) : t(d));
+  // Each entry is an English key ("an image") or `block:` and the name of a kind of block; both translate.
+  const name = (d) => (d.startsWith("block:") ? t("a %{type} block", { type: t(d.slice(6)) }) : t(d));
   const parts = [...counts].map(([d, n]) => (n === 1 ? name(d) : t("%{what} (×%{count})", { what: name(d), count: n })));
   const said = t("Pasted the text. Left out: %{what}. Add it separately: drag the image file in, or insert the block from the menu.", { what: parts.join(", ") });
   return landed ? said : said.slice(said.indexOf(". ") + 2);

@@ -55,6 +55,10 @@ assert.deepEqual(root.runToOps([blocks[0]], editedStage), [{
   patch: { kind: "release", title: "Shipped", detail: "Ready", files: "a", source: 1 },
 }], "stage edits preserve numeric truthy source through the public patch API");
 
+const namedQuote = { id: "quote", type: "pullquote", content: [{ type: "text", value: "Ord" }], cite: "Ibsen" };
+assert.deepEqual(root.docToBlocks(root.runToTiptap([namedQuote])), [namedQuote], "a pullquote keeps the name under it");
+assert.deepEqual(root.runToOps([namedQuote], root.runToTiptap([namedQuote])), [], "and an untouched one emits no edits");
+
 const blankNumber = { id: "legacy-blank", type: "field-number", value: null };
 const blankDoc = root.runToTiptap([blankNumber]);
 assert.deepEqual(root.runToOps([blankNumber], blankDoc), [],
@@ -129,8 +133,8 @@ scalar	stableStageKey	1072-1082	a8dc07a89908aeeb574883a53f60c2344778e82aedba04f3
 scalar	roleNodeText	1105-1107	1c3639b888e6e6159a37a40118b7c9877bfd813e538d6327de502aed2d9cf2ba
 scalar	splitBylineItems	1111-1116	3201ec482ea49d1de57d43582b62518e14ad3f60787555c67bb155224dbcd08d
 scalar	bylineDisplay	1120-1124	6be984f4753a4dba1a5dc304e6ff3e16bdd954b28598da4e7c874f2fda504cee
-scalar	roleBlockToNode	1132-1155	048323be9acc0988bf9a8efeb36693906fb301ecfc9995b73712e1d8812bb20a
-scalar	roleNodeToBlock	1162-1179	3def75533c66b585a7a102a4b24042837fd138d8a601a4b6883bb30978ccb44e
+scalar	roleBlockToNode	1132-1155	9091edb845e74583edb53d025003473d48fe759323ddb6e04e52e514966b71ba
+scalar	roleNodeToBlock	1162-1179	1706aaacf72bc5eeb802677748b34294271e293053cf5bac014ac6f2801dd677
 scalar	roleNodeToPatch	1186-1196	abb20f0fb1e7e328beb794dc8ea3fc1410f0f33cc94937f7bd2be42d003e551d
 scalar	roleNodeChanged	1203-1205	aabc47bf24e2ccd35b2dd19dd73aee042475e2bd3a039e74df33faa88a3062c2
 scalar	stableRoleKey	1207-1217	43a7bf982c3f7df61317f2c27acfa75f2d66ecb27de3e0444435e9d092d82279
@@ -234,7 +238,7 @@ const regions = {
   },
   scalar: {
     start: 967, lines: 499, marker: "// ── stage ⇄ canvas control-atom node (the pipeline-node twin) ────────────────",
-    hash: "2ed1f0792311370e8ee02e3fd6f343f8769731d4411bb7f27313577b6d635271",
+    hash: "0a004532338d9725b035c0ef29c1b487d56933de5419c7b2e21d41494286f5e9",
   },
   structured: {
     start: 1507, lines: 705, marker: "// ── field ⇄ canvas control-atom node (S3.5) ─────────────────────────────────",

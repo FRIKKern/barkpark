@@ -309,9 +309,9 @@ function begin(canvas, view, paste) {
 }
 
 export function leftOut(canvas, names) {
-  if (!names.length) return;
+  // Our own copy is fitted twice: as HTML, before it is known whose it is, and then as it was copied, which counts.
   if (canvas._paste) canvas._paste.names = names;
-  else {
+  else if (names.length) {
     canvas._leftOut = names;
     queueMicrotask(() => { canvas._leftOut = null; });
   }
@@ -319,6 +319,14 @@ export function leftOut(canvas, names) {
 
 export function ownCopy(canvas, slice) {
   if (canvas._paste) Object.assign(canvas._paste, { came: sliceText(slice), hrefs: nodesOf(slice).flatMap(leads), links: false, body: null, own: true });
+}
+
+// Our own copy, as it was copied (`nodes`, clipboard-slice.js), into a field. Every letter in it must land. What a block
+// holds beside its letters, such as a title, is read from the table of what the page shows (paste-shown.js), and told of
+// by name where it does not land: some of it nobody has seen, and that is nothing to tell of.
+export function copiedLetters(canvas, nodes) {
+  const all = (each) => (each.text ?? "") + (each.content ?? []).map(all).join("");
+  if (canvas._paste && nodes) Object.assign(canvas._paste, { came: nodes.map(all).join(""), links: false, body: null, own: true });
 }
 
 export function readAsMarkdown(canvas, text, vocab) {

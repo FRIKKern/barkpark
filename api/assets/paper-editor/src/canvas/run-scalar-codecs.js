@@ -178,7 +178,7 @@ function bylineDisplay(block) {
 function roleBlockToNode(block, bpId, bpType) {
   const attrs = { bpId, bpType };
   // A quote's attribution rides on the node so a same-id replace keeps it; ops never patch it.
-  if (bpType === "blockquote") {
+  if (bpType === "blockquote" || bpType === "pullquote") {
     const cite = block && (block.cite ?? block.attribution);
     if (typeof cite === "string" && cite.trim() !== "") attrs.cite = cite;
   }
@@ -215,7 +215,7 @@ function roleNodeToBlock(node, id) {
       ...storedWords(tiptapInlineToPd((node && node.content) || []), node?.attrs?.bpStoredText),
     };
     const cite = node && node.attrs && node.attrs.cite;
-    if (bpType === "blockquote" && typeof cite === "string" && cite !== "") block.cite = cite;
+    if ((bpType === "blockquote" || bpType === "pullquote") && typeof cite === "string" && cite !== "") block.cite = cite;
     return block;
   }
   if (model === "items") {

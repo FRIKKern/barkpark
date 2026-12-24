@@ -13,8 +13,10 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
   @pinned_misses %{
     {"canvas/canvas-editor-schema.js:353", "an expression it cannot follow"} =>
       "PLACEHOLDER.heading is a function; a heading returns at line 351, before this line",
-    {"canvas/paste-vocabulary.js:263", "a list built at run time"} =>
-      "the names a paste left out: DROP_NAMES values and block:<type>, collected while pasting",
+    {"canvas/paste-vocabulary.js:345", "a list built at run time"} =>
+      "the names a paste left out: DROP_NAMES values and block:<name>, collected while pasting",
+    {"canvas/paste-vocabulary.js:345", "an expression it cannot follow"} =>
+      "a block's name from paste-shown.js; __paste_every_block.test.mjs holds each to the strings",
     {"slash-menu.js:125", "a parameter of an anonymous function"} =>
       "a chord part PC_WORD has no word for is shown as written",
     {"slash-menu.js:357", "property name: no entry or assignment in this file"} =>

@@ -11588,6 +11588,66 @@ msgstr "en %{type}-blokk"
 msgid "a video"
 msgstr "en video"
 
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "a diagram"
+msgstr "et diagram"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "API call"
+msgstr "API-kall"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Chat message"
+msgstr "Chatmelding"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Code change"
+msgstr "Kodeendring"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Links to papers"
+msgstr "Lenker til artikler"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Map"
+msgstr "Kart"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Numbers"
+msgstr "Tall"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Shared"
+msgstr "Delt"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Timeline"
+msgstr "Tidslinje"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "an unknown block"
+msgstr "en ukjent blokk"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "something in the text"
+msgstr "noe i teksten"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "the name on a quote"
+msgstr "navnet på et sitat"
+
 #: lib/barkpark_web/studio_locale.ex:623
 #, elixir-autogen, elixir-format
 msgid "an embed"
