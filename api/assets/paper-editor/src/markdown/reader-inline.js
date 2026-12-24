@@ -48,11 +48,46 @@ export function shownInline(block) {
   return key === null ? block?.content || [] : runs;
 }
 
-// The patch for words written in a block. They are stored under `content`, and a patch
-// only lays its keys over what is stored: an old `text` left there would be shown to
-// readers again when the words are cleared, so it is emptied when `content` is written.
-export function wordsPatch(content, stored) {
-  return textRuns(stored?.text) ? { content, text: "" } : { content };
+const wordsOf = (runs) => (Array.isArray(runs) ? runs.map((run) => (typeof run === "string" ? run
+  : Array.isArray(run?.children) ? wordsOf(run.children) : typeof run?.value === "string" ? run.value : "")).join("") : "");
+
+// The words a block stores and nobody sees: an older `text` beside the `content` that is shown, or a plain-text
+// `content` beside the `text` that is shown. Null when there are none, or they are the same words.
+export function unseenWords(block) {
+  const [key, runs] = contentElseText(block);
+  const other = key === "content" ? block.text : key === "text" ? block.content : null;
+  return typeof other === "string" && other.trim() !== "" && other.trim() !== wordsOf(runs).trim() ? other : null;
+}
+
+// What the editor remembers of a block's `text` (the node's bpStoredText), through every save: null when the block
+// stores none, the unseen words when it has them, else "" (its words are the ones shown, so they go with those).
+export function rememberedText(block) {
+  return unseenWords(block) ?? (typeof block?.text === "string" ? "" : null);
+}
+
+// How a block's words are stored: under `content`, with what is remembered under `text`. A `text` left out would stay
+// as it was in the store, and be shown to readers again when the block is cleared. An emptied `content` beside unseen
+// words keeps one empty run, or the reader would take them instead of the empty block the editor shows.
+export function storedWords(content, remembered = null) {
+  if (remembered == null) return { content };
+  if (remembered === "" || remembered.trim() === wordsOf(content).trim()) return { content, text: "" };
+  return { content: content.length ? content : [{ type: "text", value: "" }], text: remembered };
+}
+
+// The block as the editor's own copy holds it after a save. Two copies of one block are compared in this shape, so
+// words stored under `text` and the same words under `content` are no change by somebody else.
+export function asSaved(block) {
+  const known = ["ingress", "pullquote", "blockquote", "callout"].includes(block?.type) && typeof block.text === "string";
+  const [key, runs] = known ? contentElseText(block) : [null];
+  return key ? { ...block, ...storedWords(runs, rememberedText(block)) } : block;
+}
+
+// A block turned into another kind (`fields`, without what `was` stored) keeps the unseen words where the new kind
+// can hold them: beside the `content` of a paragraph, heading, ingress, pullquote or blockquote.
+export function withUnseenWords(fields, type, was) {
+  const unseen = unseenWords(was);
+  const content = fields.content ?? (type === "heading" ? textRuns(fields.text) : null);
+  return unseen && content ? { ...fields, ...storedWords(content, unseen) } : fields;
 }
 
 // [key, runs]: the key the reader takes the words from and the runs it shows.

@@ -152,6 +152,7 @@ import { Opaque } from "./opaque-node.js";
 // Find in the paper + replace one/all: a decoration plugin driven by the host's bar.
 import { remoteSelections } from "./remote-selections.js";
 import { restingScaffolds } from "./resting-scaffolds.js";
+import { UnseenText } from "./unseen-text.js";
 import { RestingSelection } from "./resting-selection.js";
 
 // article-chrome roles: the eyebrow / byline / ingress / pullquote blocks as PLAIN
@@ -411,6 +412,7 @@ function createCanvasEditor() {
       // ids survive the setContent->getJSON round-trip runToOps depends on.
       BpAttrs,
       restingScaffolds(this),
+      UnseenText,
       findReplace(),
       // Shared carets: the host's remote selections as decorations. See
       // ./remote-selections.js.

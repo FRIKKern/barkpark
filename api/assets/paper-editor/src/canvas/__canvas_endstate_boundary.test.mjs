@@ -394,6 +394,7 @@ const IMPORTS = [
   {"consumer":"canvas-editor-schema.js","source":"./html-table-paste.js","kind":"named","imported":"preparePastedHTML","local":"preparePastedHTML"},
   {"consumer":"canvas-editor-schema.js","source":"./typing-rules.js","kind":"named","imported":"withTypingRules","local":"withTypingRules"},
   {"consumer":"canvas-editor-schema.js","source":"./host-switches.js","kind":"named","imported":"shortcutForHost","local":"shortcutForHost"},
+  {"consumer":"canvas-editor-schema.js","source":"./unseen-text.js","kind":"named","imported":"UnseenText","local":"UnseenText"},
   {"consumer":"canvas-mount.js","source":"./block-handle-switch.js","kind":"named","imported":"syncBlockHandle","local":"syncBlockHandle"},
   {"consumer":"canvas-lifecycle.js","source":"./block-handle-switch.js","kind":"named","imported":"syncBlockHandle","local":"syncBlockHandle"},
 ];
@@ -500,8 +501,8 @@ const DAG_EDGES = [
 ];
 const FILES = {
   "canvas-editor-schema.js": [
-    773,
-    "9ff0ee3fcc445de5c2a07ba5dcfda6037d3745623b0e5328d1cf7e3c12628554"
+    775,
+    "8867b050046b00045567f6ebaf0207cadb4a7bb4e9116f0aec30e87543023b66"
   ],
   "canvas-editor-policy.js": [
     73,
@@ -579,7 +580,7 @@ const COMMENT_OWNERS = {
 assert.equal(DEFINITIONS.length, 205, "all class definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.exportSymbol).length, 77, "all newly moved definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.bodySha256).length, 202, "every non-field body is hash-locked");
-assert.equal(IMPORTS.length, 177, "complete lexical import closure is specified");
+assert.equal(IMPORTS.length, 178, "complete lexical import closure is specified");
 assert.equal(EXPORTS.length, 86, "complete leaf export surface is specified");
 assert.deepEqual(COMMENTS, { count: 1183, multisetSha256: "cbd2ee43a46686e276f011889869443cbda02e9d2bef975f0d2a3c11f1f5df35" });
 

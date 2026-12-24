@@ -2,7 +2,7 @@ import { inlineArrayToTiptap, tiptapInlineToPd } from "../convert.js";
 import { canonicalJSON, deepClone } from "./projection-json.js";
 import { CANVAS_CARD_NODE_NAME, isPlainObject } from "./run-kinds.js";
 import { calloutBodyBlocks } from "../markdown/callout-words.js";
-import { shownInline, wordsPatch } from "../markdown/reader-inline.js";
+import { rememberedText, shownInline, storedWords } from "../markdown/reader-inline.js";
 
 // ── callout ⇄ canvas content node (S3.2) ────────────────────────────────────
 //
@@ -51,6 +51,8 @@ function calloutBlockToNode(block, bpId, bpType) {
   if (block && block.title != null) attrs.title = block.title;
   if (block && block.collapsible === true) attrs.collapsible = true;
   if (block && block.collapsed === true) attrs.collapsed = true;
+  const text = rememberedText(block);
+  if (text !== null) attrs.bpStoredText = text;
 
   const node = { type: bpType || "callout", attrs };
   const inline = inlineArrayToTiptap(shownInline(block));
@@ -72,7 +74,7 @@ function calloutNodeToBlock(node, id) {
     id,
     type: "callout",
     tone: attrs.tone || "info",
-    content: tiptapInlineToPd((node && node.content) || []),
+    ...storedWords(tiptapInlineToPd((node && node.content) || []), attrs.bpStoredText),
   };
   if (attrs.title != null) block.title = attrs.title;
   if (attrs.collapsible === true) block.collapsible = true;
@@ -99,7 +101,7 @@ function calloutNodeToBlock(node, id) {
 // `collapsed:false` / `title:null` keys the author never wrote (task-56bafb69a8a1f250).
 // A changed field is still explicit, so an expand, a title clear or a collapsible-off
 // still lands. Without prevNode every field rides, as before. `stored`, the block the
-// patch is laid over, says whether an old `text` has to be emptied with the new words.
+// patch is laid over, says what happens to an old `text` beside the new words.
 function calloutNodeToPatch(node, prevNode = null, stored = null) {
   const block = calloutNodeToBlock(node, null);
   const attrs = (node && node.attrs) || {};
@@ -128,7 +130,7 @@ function calloutNodeToPatch(node, prevNode = null, stored = null) {
   };
   const patch = {};
   for (const key of Object.keys(full)) {
-    if (before[key] !== after[key]) Object.assign(patch, key === "content" ? wordsPatch(full.content, stored) : { [key]: full[key] });
+    if (before[key] !== after[key]) Object.assign(patch, key === "content" ? storedWords(tiptapInlineToPd(node.content || []), attrs.bpStoredText ?? rememberedText(stored)) : { [key]: full[key] });
   }
   return patch;
 }

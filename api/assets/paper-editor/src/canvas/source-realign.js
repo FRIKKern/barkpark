@@ -11,6 +11,7 @@
 // remove+insert storm) and NO op for an unchanged block.
 
 import { blocksToMarkdown, markdownToBlocks, markdownToBlockSpans } from "../markdown.js";
+import { rememberedText, storedWords } from "../markdown/reader-inline.js";
 import { asLines, retypedCode } from "./code-forms.js";
 import { idCarriesKind } from "./run-convert.js";
 
@@ -209,6 +210,8 @@ export function realignAcrossCommits(enterBlocks, lastBlocks, parsedBlocks) {
   const donors = new Map([...enterBlocks, ...lastBlocks].map((block) => [block.id, block]));
   return realigned(enterBlocks, lastBlocks, parsedBlocks).map((block) => {
     const donor = donors.get(block.id);
+    // A quote's or callout's Markdown shows its words; words it stores unseen stay with it.
+    if (["blockquote", "callout"].includes(block.type) && donor?.type === block.type) return { ...block, ...storedWords(block.content || [], rememberedText(donor)) };
     return block.type === "code" && donor?.type === "code" ? retypedCode(donor, block, markdownToBlocks(asLines(blocksToMarkdown([donor])))[0].value) : block;
   });
 }

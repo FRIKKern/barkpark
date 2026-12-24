@@ -1,5 +1,5 @@
 import { inlineArrayToTiptap, tiptapInlineToPd } from "../convert.js";
-import { shownInline, wordsPatch } from "../markdown/reader-inline.js";
+import { rememberedText, shownInline, storedWords } from "../markdown/reader-inline.js";
 import { CODE_FORMS, codeAttrs, codeBody, writtenForms } from "./code-forms.js";
 import { canonicalJSON } from "./projection-json.js";
 import {
@@ -188,6 +188,8 @@ function roleBlockToNode(block, bpId, bpType) {
   if (model === "inline") {
     const inline = inlineArrayToTiptap(shownInline(block));
     if (inline.length) node.content = inline;
+    const remembered = rememberedText(block);
+    if (remembered !== null) attrs.bpStoredText = remembered;
     return node;
   }
 
@@ -210,7 +212,7 @@ function roleNodeToBlock(node, id) {
     const block = {
       id,
       type: bpType,
-      content: tiptapInlineToPd((node && node.content) || []),
+      ...storedWords(tiptapInlineToPd((node && node.content) || []), node?.attrs?.bpStoredText),
     };
     const cite = node && node.attrs && node.attrs.cite;
     if (bpType === "blockquote" && typeof cite === "string" && cite !== "") block.cite = cite;
@@ -226,12 +228,12 @@ function roleNodeToBlock(node, id) {
 // is roleNodeToBlock MINUS id/type — the shallow-merge fields patch.ex re-pins. Every
 // role has exactly ONE mutable field (text / items / content), emitted UNCONDITIONALLY,
 // so a shallow merge always lands the current body. `stored`, the block the patch is laid
-// over, says whether an old `text` has to be emptied with it (wordsPatch).
+// over, says what happens to an old `text` beside it (storedWords).
 function roleNodeToPatch(node, stored = null) {
   const bpType = (node && node.type) || "eyebrow";
   const model = ROLE_BODY_MODEL[bpType];
   if (model === "inline") {
-    return wordsPatch(tiptapInlineToPd((node && node.content) || []), stored);
+    return storedWords(tiptapInlineToPd((node && node.content) || []), node?.attrs?.bpStoredText ?? rememberedText(stored));
   }
   if (model === "items") {
     return { items: splitBylineItems(roleNodeText(node)) };
