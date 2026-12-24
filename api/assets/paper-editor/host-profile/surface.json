@@ -1,7 +1,7 @@
 {
   "contract": "1.27.0",
   "editor": "0.1.0-alpha.2",
-  "build": "6baa2b2a061e",
+  "build": "97c93e96b481",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -1212,6 +1212,7 @@
       "bp-fleet-edit-area",
       "bp-inline-object-bar",
       "bp-inline-object-bar__btn",
+      "bp-inline-object-bar__items",
       "bp-inline-object-bar__title",
       "bp-inline-object-dialog",
       "bp-inline-object-dialog__actions",
