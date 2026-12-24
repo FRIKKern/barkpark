@@ -78,6 +78,10 @@ export function specificity(selector) {
 const nest = (parent, child) =>
   splitTop(child).map((c) => (c.includes('&') ? c.replaceAll('&', `:is(${parent})`) : `:is(${parent}) ${c}`)).join(', ')
 
+/** How a selector in an @scope says "the scope's root, and what stands under it". Without it, or :scope alone, a browser
+    leaves the root itself out, and this file would too easily say otherwise; so nothing else is read there. */
+const REACH = ':where(:scope, :scope *)'
+
 /** `(from) to (until)` of an @scope as two selector lists; `until` may be empty. */
 function scopeOf(params) {
   const parts = []
@@ -143,7 +147,11 @@ export function cascade(sheet) {
     rule,
     parts: splitTop(rule.selector)
       .filter((s) => !s.includes('::'))
-      .map((s) => ({ s, spec: specificity(s) })),
+      .map((s) => {
+        const lone = /^:scope(:not\(#_\))*$/.test(s)
+        if (rule.scope && !lone && !s.includes(REACH)) throw new Error(`cascade: ${s} in an @scope leaves out the scope's own root; write ${REACH}`)
+        return { s: lone ? s : s.replaceAll(REACH, ''), spec: specificity(s) }
+      }),
   })).map((m) => ({ ...m, slots: slotsOf(m.parts.map(({ s }) => s)) }))
   const declared = new WeakMap()
   const computed = new WeakMap()

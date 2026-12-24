@@ -100,6 +100,35 @@
 /* Forced colours, in every look and not only the quiet one: what is on, what the hand is on and what is off. */
 @media (forced-colors: active) {
   [data-slot][data-disabled] { color: GrayText; }
+  /* GrayText is the system's whole word for off: a row faded on top of it could not be read. */
+  [data-slot="menu-item"][data-disabled] { opacity: 1; }
+  /* The system paints every ground alike, and the knob of a sliding switch is only a ground: drawn here, with the track
+     filled when it is on. */
+  [data-slot="switch"] {
+    --bark-switch-thumb: ButtonText;
+
+    &[data-checked] {
+      --bark-switch-thumb: HighlightText;
+      &, &:hover, &:active {
+        border-color: Highlight;
+        background: Highlight;
+        forced-color-adjust: none;
+      }
+    }
+    &[data-disabled] {
+      --bark-switch-thumb: GrayText;
+      opacity: 1;
+      border-color: GrayText;
+    }
+    &[data-disabled][data-checked] {
+      --bark-switch-thumb: Canvas;
+      &, &:hover, &:active {
+        border-color: GrayText;
+        background: GrayText;
+      }
+    }
+  }
+  [data-slot="switch-thumb"]::before { forced-color-adjust: none; }
   [data-slot="menu-item"]:is([aria-checked="true"], [aria-current="true"])::before { forced-color-adjust: none; }
   [data-slot="menu-item"][data-highlighted]:not([data-disabled]),
   [data-slot="toggle"][data-pressed]:not([data-disabled]) {

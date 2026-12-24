@@ -416,7 +416,8 @@
    parts in their layer (barkui.css) or one by one. @scope gives the nearest data-corner the last word, both ways.
    Nothing is clipped, so the focus ring stands outside the box, as on every part that is not knit, and the box keeps
    its own edge inside it. A row of choices is rounded a little more than what lies in it, so the two curves run
-   side by side. */
+   side by side. A selector in an @scope reaches what stands under the scope's root and not the root itself, so every
+   one here says that it means both: a lone button may carry the attribute. */
 @scope ([data-corner="smooth"], [data-profile="quiet"]:not([data-corner])) to ([data-corner]:not([data-corner="smooth"])) {
   :scope {
     --bark-corner: 0px;
@@ -424,7 +425,7 @@
     --bark-corner-radius: 0.375rem;
   }
 
-  :is(
+  :where(:scope, :scope *):is(
   [data-slot="button"],
   [data-slot="input"],
   [data-slot="textarea"],
@@ -454,12 +455,12 @@
     }
   }
 
-  [data-slot="segmented-control-item"],
-  [data-slot="toolbar"] [data-slot="toolbar-link"] { border-radius: var(--bark-corner-radius); }
+  [data-slot="segmented-control-item"]:where(:scope, :scope *),
+  [data-slot="toolbar"] [data-slot="toolbar-link"]:where(:scope, :scope *) { border-radius: var(--bark-corner-radius); }
 
-  [data-slot="segmented-control"],
-  [data-slot="toolbar"],
-  [data-slot="menubar"] { border-radius: calc(var(--bark-corner-radius) + 3px); }
+  [data-slot="segmented-control"]:where(:scope, :scope *),
+  [data-slot="toolbar"]:where(:scope, :scope *),
+  [data-slot="menubar"]:where(:scope, :scope *) { border-radius: calc(var(--bark-corner-radius) + 3px); }
 }
 
 /* The quiet profile, data-profile="quiet" on <html> or on any element: a sheet of paper and a few words. One switch

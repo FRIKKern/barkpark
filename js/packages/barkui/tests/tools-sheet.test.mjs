@@ -224,6 +224,13 @@ describe('with no script', () => {
     // and what stands under a root still takes the root's letters
     expect(bare.value(dom(box('<button data-slot="button"></button>')).querySelector('button'), 'font-family')).toBe('inherit')
   })
+  it('a lone part has the corner its root asks for: smooth and uncut, or knit', () => {
+    for (const slot of ['button', 'toggle', 'input', 'menu-item']) {
+      const get = (more) => { const el = dom(`<button data-barkui ${more} data-slot="${slot}">P</button>`).querySelector('button'); return ['border-radius', 'clip-path', 'background-image'].map((p) => look.value(el, p)) }
+      for (const more of ['data-profile="quiet"', 'data-corner="smooth"']) expect(get(more), `${slot} ${more}`).toEqual(['0.375rem', 'none', 'none'])
+      expect(get('data-profile="quiet" data-corner="soft"')[1], slot).toMatch(/^polygon/)
+    }
+  })
   it('the words of every part that is a root can be read on its own fill', () => {
     for (const html of ['<button data-slot="button" data-variant="solid">P</button>', '<button data-slot="button" data-variant="destructive">P</button>', '<button data-slot="button">P</button>', '<button data-slot="toggle" aria-pressed="true">P</button>', '<div data-slot="tooltip-content">P</div>', '<div data-slot="popover-content">P</div>', '<button data-slot="menu-trigger" aria-expanded="true">P</button>'])
       for (const skin of SKINS) for (const scheme of ['light', 'dark']) for (const profile of ['', 'data-profile="quiet"']) {
@@ -256,7 +263,16 @@ describe('with no script', () => {
       expect(get('<button id="it" data-slot="toggle" aria-pressed="true" disabled>P</button>', 'background')).toBe('GrayText')
       expect(get(row('data-pin="hover"'), 'background')).toBe('Highlight')
       expect(get(row('disabled data-pin="hover"'), 'background')).not.toBe('Highlight')
+      expect(get(row('disabled'), 'opacity')).toBe('1')
+      // A sliding switch: the track is filled when it is on, and its knob is another of the system's colours than the track.
+      const slide = (more) => { const html = `<button id="it" data-slot="switch" ${more}><span data-slot="switch-thumb"></span></button>`; return ['background', 'forced-color-adjust', '--bark-switch-thumb'].map((p) => get(html, p)) }
+      for (const hand of ['', 'data-pin="hover"', 'data-pin="hover active"']) expect(slide(`aria-checked="true" ${hand}`), hand).toEqual(['Highlight', 'none', 'HighlightText'])
+      expect(slide('aria-checked="false"').slice(1)).toEqual([undefined, 'ButtonText'])
+      expect(slide('aria-checked="true" disabled')).toEqual(['GrayText', 'none', 'Canvas'])
+      expect(slide('aria-checked="false" disabled')[2]).toBe('GrayText')
     }
+    const knob = readSheet(css, { 'forced-colors': 'active' }).rules.filter((r) => r.selector.includes('switch-thumb') && r.selector.endsWith('::before')).flatMap((r) => r.decls)
+    expect(Object.fromEntries(knob.map((d) => [d.prop, d.value]))).toMatchObject({ background: 'var(--bark-switch-thumb)', 'forced-color-adjust': 'none' })
   })
   it('a button that waits looks off and still takes the press', () => {
     const el = at('<button id="it" data-slot="button" data-variant="solid" aria-disabled="true">Publish</button>')
