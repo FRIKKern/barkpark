@@ -17224,3 +17224,8 @@ msgstr "Adressen til en lenke kom ikke med."
 #, elixir-autogen, elixir-format
 msgid "To paste it as plain text: undo the paste, then %{keys}."
 msgstr "For å lime inn som ren tekst: angre innlimingen, og trykk %{keys}."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "A number or label in a list was changed or left out."
+msgstr "Et tall eller en bokstav i en liste ble endret eller falt bort."

@@ -5,6 +5,7 @@ import { leaves, mount, paragraph, paste, run, select, tick, type, window } from
 import { readFileSync } from "node:fs";
 import { StepMap } from "@tiptap/pm/transform";
 import { loadStringsFrom } from "../i18n.js";
+import { changedNumbers } from "./paste-numbers.js";
 import { leadsTo, leftOut, lost, placesOf, plainPasteKeys, textIn } from "./paste-says.js";
 import { readHTML } from "./plain-paste.js";
 
@@ -18,6 +19,7 @@ const SIGNS = "Read as Markdown: some signs became formatting.";
 const NUMBER = "Read as Markdown: a number changed.";
 const BOTH = "Read as Markdown: some signs became formatting, and a number changed.";
 const SOME = "Some of the text was left out.";
+const LABEL = "A number or label in a list was changed or left out.";
 const INSTEAD = "To paste it as plain text: undo the paste, then Ctrl+Shift+V.";
 const doc = (canvas) => canvas._editor.state.doc;
 const said = (canvas) => canvas.querySelector("[data-bp-paste-notice]");
@@ -99,7 +101,11 @@ test("a list that gets other numbers than it had is told; one that keeps them is
   const cell = await pasted({}, "", "2024. A year\n\n| a |\n| --- |\n| b | Hat |");
   assert.equal(said(cell)?.textContent, `${SOME} ${INSTEAD}`, "words are missing too, and that is what is said");
   const bullets = await pasted(field(), "", "1. a\n2. b");
-  assert.equal(said(bullets)?.textContent, `${SOME} ${INSTEAD}`, "the numbers became bullets");
+  assert.equal(said(bullets)?.textContent, `${LABEL} ${INSTEAD}`, "the numbers became bullets");
+  const both = await pasted(field(), "", "1. a *b*\n2. c");
+  assert.equal(said(both)?.textContent, `${SIGNS} ${LABEL} ${INSTEAD}`);
+  const more = await pasted(field({ of: ["table"] }), "", "1. a\n\n| a |\n| --- |\n| b | Hat |");
+  assert.equal(said(more)?.textContent, `${SOME} ${INSTEAD}`, "words are missing too");
   const none = await pasted(BARE, "", "2024. A year");
   assert.deepEqual([said(none), all(none)], [null, "Zq2024. A year\n"]);
 });
@@ -213,11 +219,14 @@ test("our own copy: an address that was changed since the list came is the one t
     view.dispatch(state.tr.removeMark(at, at + 6).addMark(at, at + 6, state.schema.marks.link.create({ href: "https://e.com/ny" })));
   });
   assert.ok(copy[0].includes("https://e.com/ny") && copy[0].includes("https://e.com/gammel"), "the list still has its old source");
-  const canvas = await pasted({}, ...copy);
-  assert.equal(said(canvas)?.textContent, undefined);
+  for (const attributes of [{}, NO_HEADINGS]) {
+    const canvas = await pasted(attributes, ...copy);
+    assert.deepEqual([solid(lines(canvas)), said(canvas)?.textContent], ["ZqSekartether", undefined]);
+  }
 });
 test("our own copy: where a picture or a film lies is no text of the page", async () => {
-  for (const [media, name] of [[{ type: "image", src: "https://e.com/k.png" }, "an image"], [{ type: "image", src: "https://e.com/k.png", alt: "Kart" }, "an image"], [{ type: "video", src: "https://e.com/f.mp4", poster: "https://e.com/f.jpg" }, "a video"]]) {
+  for (const [media, name] of [[{ type: "image", src: "https://e.com/k.png" }, "an image"], [{ type: "image", src: "https://e.com/k.png", alt: "Kart" }, "an image"], [{ type: "video", src: "https://e.com/f.mp4", poster: "https://e.com/f.jpg" }, "a video"],
+    [{ type: "asciicast", src: "https://e.com/f.cast", caption: "Slik gj\u00f8r du" }, "a video"]]) {
     const canvas = await pasted(field(), ...await copyOf([paragraph("a", "F\u00f8r"), { id: "m", ...media }, paragraph("e", "Etter")]));
     assert.ok(said(canvas).textContent.startsWith(`Pasted the text. Left out: ${name}.`), said(canvas).textContent);
   }
@@ -238,6 +247,30 @@ test("our own copy: words that a block stores and nobody sees are no text of its
   assert.equal(solid(lines(named)), "ZqHeiKropp");
   assert.match(said(named)?.textContent ?? "", /the name on a quote/);
   for (const canvas of [titled, named]) assert.equal(JSON.stringify(canvas.recoverySnapshot().blocks).includes("Gammel"), false);
+});
+test("our own copy: a number that a block shows lands, and one that says how large it is, is nothing to tell of", async () => {
+  const stat = await copyOf([paragraph("a", "F\u00f8r"), { id: "s", type: "stat", value: 72, label: "Dekning" }]);
+  const canvas = await pasted(field(), ...stat);
+  assert.deepEqual([solid(lines(canvas)), said(canvas)?.textContent], ["ZqF\u00f8r72Dekning", undefined]);
+  assert.equal(said(await pasted({}, ...stat)), null);
+  for (const block of [{ type: "heading", level: 3, content: words("Hei") }, { type: "list", ordered: true, start: 4, items: [words("a"), words("b")] }, { type: "table", col_widths: [120, 80], rows: [[words("A"), words("B")]] },
+    { type: "section", layout: { mode: "place", frames: { wide: { cols: 12, ref: true, places: { k: { area: [1, 1, 4, 7], focal: [0.75, 0.5] } } } } }, blocks: [paragraph("k", "Hei")] }]) {
+    const lands = await pasted(FULL, ...await copyOf([paragraph("a", "F\u00f8r"), { id: "b", ...block }]));
+    assert.equal(said(lands)?.textContent, undefined, block.type);
+  }
+  const cells = await pasted(field(), ...await copyOf([paragraph("a", "F\u00f8r"), { id: "b", type: "table", cols: [{ width: 120 }, { width: 80 }], rows: [[words("A"), words("B")]] }]));
+  assert.deepEqual([solid(lines(cells)), said(cells)?.textContent], ["ZqF\u00f8rAB", undefined], "a table that became text has no widths");
+});
+test("our own copy: where a picture without words came in, something was pasted, though the words went", async () => {
+  const canvas = await pasted(field({ of: ["image"] }), ...await copyOf([{ id: "i", type: "image", src: "https://e.com/k.png" }, { id: "e", type: "embed", target: "Notat" }]));
+  holds("bpImage")(canvas);
+  assert.match(said(canvas).textContent, /^Pasted the text\. Left out: an embed\./);
+});
+test("a very long line of signs beside a list takes no time to speak of", async () => {
+  const from = performance.now();
+  const canvas = await pasted({}, "", `- a\n\n${"-".repeat(100000)}x`);
+  assert.ok(performance.now() - from < 5000, `${performance.now() - from} ms`);
+  assert.equal(said(canvas), null);
 });
 test("our own copy: a title the field has no place for lands as a line, and nothing is told", async () => {
   const blocks = [paragraph("a", "Hei"), { id: "c", type: "callout", tone: "note", title: "Tittel", content: words("Kropp") }, { id: "k", type: "code", value: "a_b()", lang: "js" }, { id: "e", type: "expandable", summary: "Mer", blocks: [paragraph("x", "Inni")] }];
@@ -269,6 +302,26 @@ test("our own copy: a title the field has no place for lands as a line, and noth
   assert.equal(said(await pasted(BARE, ...copied(body + 1, body + 4))), null, "words from inside a callout come without its title");
 });
 
+test("our own copy: a step that lands as a step has lost no number, and a list beside it is told of as before", async () => {
+  const step = (title, text) => ({ title, blocks: [paragraph(text, text)] });
+  const steps = { id: "s", type: "steps", steps: [step("Forbered", "Kok vannet"), step("Lag", "Hell over")] };
+  const from = await mount({}, [steps]);
+  const at = (text) => { let place; doc(from).descendants((node, pos) => { if (node.text === text) place = pos; }); return place; };
+  select(from, at("Kok vannet") + 4, at("Hell over") + 4);
+  const { dom, text } = from._editor.view.serializeForClipboard(from._editor.state.selection.content());
+  const COPIES = { "the block": [["Forbered", "Lag"], ...await copyOf([steps])], "one step": [["Lag"], ...await copyOf([{ ...steps, steps: steps.steps.slice(1) }])], "from one step into the next": [["Forbered", "Lag"], dom.innerHTML, text] };
+  const inside = { blocks: [{ ...steps, steps: [step("Annet", "Alfa")] }], at: [5] };
+  for (const [name, [titles, ...copy]] of Object.entries(COPIES)) for (const options of [undefined, EMPTY, inside]) {
+    const canvas = await pasted({}, ...copy, options);
+    const landed = [];
+    doc(canvas).descendants((node) => { if (node.type.name === "bpStep" && node.attrs.title !== "Annet") landed.push(node.attrs.title); });
+    assert.deepEqual([landed, said(canvas)?.textContent], [titles, undefined], name);
+  }
+  const listed = await copyOf([steps, { id: "l", type: "list", ordered: true, items: [words("Kok"), words("Hell")] }]);
+  assert.equal(said(await pasted({}, ...listed)), null);
+  assert.equal(said(await pasted(field({ of: ["steps"] }), ...listed))?.textContent.startsWith(LABEL), true, "the list became bullets");
+});
+
 // ── everyday pastes ──────────────────────────────────────────────────────────
 const word = (inner) => `<html xmlns:o="urn:o"><head><title>Doc</title><style>p.MsoNormal {margin:0}</style></head><body lang=NO-BOK><!--StartFragment-->${inner}<!--EndFragment--></body></html>`;
 const bullet = (sign, text) => `<p class=MsoListParagraph style='mso-list:l0 level1 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>${sign}<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp; </span></span><![endif]>${text}<o:p></o:p></p>`;
@@ -285,6 +338,193 @@ for (const [name, [html, plain]] of Object.entries(EVERYDAY)) test(`nothing is s
     assert.notEqual(all(canvas), "Zq");
     canvas.remove();
   }
+});
+const row = (inner) => `<p class=MsoNormal>${inner}<o:p></o:p></p>`;
+const STEPS = (first, second, sep = "") => word(row("Slik") + bullet(first, "Kok") + sep + bullet(second, "Hell") + row("Ferdig"));
+const docs = (kind, type = "") => `<meta charset='utf-8'><b style="font-weight:normal" id="docs-internal-guid-1"><p dir="ltr"><span>Slik</span></p><ol${type}>${["Kok", "Hell"].map((text) => `<li dir="ltr"${kind && ` style="list-style-type:${kind}"`} aria-level="1"><p dir="ltr" role="presentation"><span>${text}</span></p></li>`).join("")}</ol><p dir="ltr"><span>Ferdig</span></p></b>`;
+const SPOTS = [["an ordinary line", { at: [3] }], ["an empty line", { blocks: [paragraph("p-1", "")], at: [1] }], ["a list item", { blocks: [{ id: "l-1", type: "list", ordered: false, items: [words("Alfa"), words("Beta")] }, paragraph("p-2", "Siste")], at: [4] }]];
+const landed = (canvas) => solid(lines(canvas)).includes("Hell");
+test("a letter or a label that a list here does not show is told, wherever it lands", async () => {
+  const OTHER = { "letters from Google Docs": docs("lower-alpha"), "type=a": docs("", " type=a"), roman: docs("upper-roman"), "01": docs("decimal-leading-zero"), ...Object.fromEntries([["1.1", "1.2"], ["(1)", "(2)"], ["Trinn 1:", "Trinn 2:"], ["a)", "b)"], ["1", "2"], ["01.", "02."], ["\u00a7 1", "\u00a7 2"]].map((markers) => [markers[0], STEPS(...markers)])) };
+  let told = 0;
+  for (const attributes of [{}, FULL, field(), BARE]) for (const [spot, options] of SPOTS) for (const [name, html] of Object.entries(OTHER)) {
+    if (attributes === BARE && spot === "a list item") continue;
+    const canvas = await pasted(attributes, html, "x", options);
+    if (landed(canvas)) {
+      told += 1;
+      assert.equal(said(canvas)?.textContent, LABEL, `${name} in ${spot}`);
+    } else assert.ok(canvas.querySelector("[data-bp-paste-notice], [data-bp-text-boundary]"), `${name} in ${spot} was refused in silence`);
+    canvas.remove();
+  }
+  assert.ok(told > 60, `${told} landed`);
+});
+test("numbers that stay as they were are not told, and neither is a bullet", async () => {
+  const SAME = { "Google Docs": docs("decimal"), "a web page": docs(""), Word: STEPS("1.", "2."), "Word, 1)": STEPS("1)", "2)"), "a sign for a bullet": STEPS("\u00b7", "o"),
+    "a letter in a font of signs": STEPS("<span style='font-family:Wingdings'>\u00d8</span>", "<span style='font-family:Wingdings'>q</span>") };
+  let kept = 0;
+  for (const attributes of [{}, FULL]) for (const [spot, options] of SPOTS) for (const [name, html] of Object.entries(SAME)) {
+    const canvas = await pasted(attributes, html, "x", options);
+    if (landed(canvas)) {
+      kept += 1;
+      assert.equal(said(canvas), null, `${name} in ${spot}: ${said(canvas)?.textContent}`);
+    }
+    canvas.remove();
+  }
+  assert.equal(kept, 34, "all but two of the 36 land");
+  const steps = "<ol><li>Kok</li><li>Hell</li></ol>";
+  const goesOn = await pasted({}, steps, "x", { blocks: [{ id: "l-1", type: "list", ordered: true, items: [words("Alfa"), words("Beta")] }], at: [7] });
+  assert.equal(said(goesOn), null, "a list goes on with the numbers it has");
+  const longer = await pasted({}, `<ol>${li("Kok", "Hell", "Salt")}</ol>`, "x", { blocks: [{ id: "l-1", type: "list", ordered: true, items: [words("Alfa"), words("Beta")] }], at: [15] });
+  assert.deepEqual([solid(lines(longer)), said(longer)], ["AlfaBetaKokHellSalt", null], "also for an item that stands alone in its line");
+});
+test("a dash that a style draws for a numbered item is a sign, and no number that went", async () => {
+  for (const sign of ["'- '", "'\u2013 '", "url(prikk.png)"]) for (const attributes of [{}, field()]) {
+    const canvas = await pasted(attributes, `<ol style="list-style-type:${sign}"><li>Kok</li><li>Hell</li></ol>`, "x", SPOTS[1][1]);
+    assert.ok(landed(canvas));
+    assert.equal(said(canvas), null, sign);
+  }
+});
+test("a number that became another, or a bullet, or went, is told", async () => {
+  const steps = "<ol><li>Kok</li><li>Hell</li></ol>";
+  const EMPTY = SPOTS[1][1];
+  for (const [attributes, html, options] of [[field(), steps, EMPTY], [BARE, steps, EMPTY], [{}, '<ol><li value="5">Kok</li><li>Hell</li></ol>', EMPTY], [{}, "<ol start=3><li>Kok</li><li>Hell</li></ol>", {}]]) {
+    const canvas = await pasted(attributes, html, "x", options);
+    assert.ok(landed(canvas));
+    assert.equal(said(canvas)?.textContent, LABEL, html);
+    canvas.remove();
+  }
+  // The last step takes the rest of the line with it, and is a bullet. The first is a part of its line.
+  const inside = { blocks: SPOTS[2][1].blocks, at: [4] };
+  const split = await pasted({}, steps, "x", inside);
+  assert.match(lines(split), /AKok\nHelllfa/);
+  assert.equal(said(split)?.textContent, LABEL);
+  assert.equal(said(await pasted({}, "<ol><li>Kok</li></ol>", "x", inside)), null, "one step, in the middle of a line");
+  // In the middle of an ordinary line, the last step starts the list, and shows 1.
+  const text = await pasted({}, steps, "x", { blocks: [paragraph("p-1", "Alfa")], at: [3] });
+  assert.match(lines(text), /AlKok\nHellfa/);
+  assert.equal(said(text)?.textContent, LABEL);
+  const three = await pasted({}, `<ol start=3><li>Kok</li><li>Hell</li></ol>`, "x", { blocks: [{ id: "l-1", type: "list", ordered: true, items: [words("Alfa"), words("Beta")] }], at: [5] });
+  assert.equal(said(three), null, "a list that stood there goes on with its own");
+});
+test("how to paste it as plain text is said of a label only where the plain text has it", async () => {
+  const canvas = await pasted({}, STEPS("1.1", "1.2"), "Slik\n1.1 Kok\n1.2 Hell\nFerdig");
+  assert.equal(said(canvas)?.textContent, `${LABEL} ${INSTEAD}`);
+  assert.ok(await asPlain(canvas, STEPS("1.1", "1.2"), "Slik\n1.1 Kok\n1.2 Hell\nFerdig", "labels"));
+  const without = await pasted({}, STEPS("1.1", "1.2"), "Slik\nKok\nHell\nFerdig");
+  assert.equal(said(without)?.textContent, LABEL);
+  const less = await pasted({}, STEPS("1.1", "1.2"), "1.1 Kok\n1.2 Hell");
+  assert.equal(said(less)?.textContent, LABEL, "the plain text lacks words that landed");
+});
+test("how to paste it as plain text is said where words are missing, whether or not the plain text has the numbers", async () => {
+  const html = "<ol><li>Kok<table><tr><td>Hat</td></tr></table></li><li>Hell</li></ol>";
+  for (const plain of ["Kok\nHat\nHell", "1. Kok\nHat\n2. Hell"]) {
+    const canvas = await pasted(field(), html, plain);
+    assert.doesNotMatch(lines(canvas), /Hat/);
+    assert.ok(said(canvas)?.textContent.startsWith(`${SOME} ${LABEL}`), said(canvas)?.textContent);
+    assert.ok(await asPlain(canvas, html, plain, "a table in a step"), plain);
+  }
+});
+const li = (...items) => items.map((item) => `<li>${item}</li>`).join("");
+const EMPTY = { blocks: [paragraph("p-1", "")], at: [1] };
+const head = (level, marker, text) => `<h${level} style='mso-list:l0 level${level} lfo1'><![if !supportLists]><span style='mso-list:Ignore'>${marker}<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp; </span></span><![endif]>${text}<o:p></o:p></h${level}>`;
+test("nothing is said of a number that stands there, as a list's or as text, whatever else has the same words", async () => {
+  const kok = li("Kok", "Hell");
+  const FINE = {
+    "Word's numbered headings": word(head(1, "1", "Innledning") + row("Tekst") + head(2, "1.1", "Bakgrunn") + head(1, "2.", "Metode")),
+    "the words in a line above": `<p>Kok</p><ol>${kok}</ol>`, "in a heading above": `<h2>Kok</h2><p>x</p><ol>${kok}</ol>`, "in bullets above": `<ul>${kok}</ul><p>x</p><ol>${kok}</ol>`, "in headings below": `<ol>${kok}</ol><h2>Kok</h2><p>x</p><h2>Hell</h2>`,
+    "two lists with the same words": `<ol>${kok}</ol><p>x</p><ol>${kok}</ol>`, "a list that goes on after a line": `<ol>${li("Kok")}</ol><p>Vent</p><ol start="2">${li("Hell")}</ol>`, "a list in a list": `<ol><li>Kok<ol>${li("a", "b")}</ol></li><li>Hell</li></ol>`,
+    "an empty item": "<ol><li></li><li>Hell</li></ol>",
+    ...Object.fromEntries(["initial", "inherit", "inside", "disc", "none", "'- '", "'1. '", "url(prikk.png)", "disclosure-closed"].map((style) => [`bullets with list-style: ${style}`, `<ul style="list-style: ${style}">${kok}</ul>`])),
+    "bullets with a type of their own": `<ul><li style="list-style-type:'1. '">Kok</li><li style="list-style-type:circle">Hell</li></ul>`,
+    "numbers, inside": `<ol style="list-style: inside">${kok}</ol>`,
+    "a letter for a bullet, its font on what is around it": word(`<p class=MsoListParagraph style='mso-list:l0 level1 lfo1'><span style='font-family:Wingdings'><span style='mso-list:Ignore'>\u00d8<span>&nbsp;</span></span></span>Kok</p>`),
+  };
+  for (const attributes of [{}, FULL]) for (const [name, html] of Object.entries(FINE)) {
+    const canvas = await pasted(attributes, html, "x", EMPTY);
+    assert.equal(said(canvas)?.textContent, undefined, `${name}: ${lines(canvas)}`);
+    canvas.remove();
+  }
+});
+test("the last item of a list, which becomes one with the rest of the line, has its number there, whatever else has its words", async () => {
+  const into = async (attributes, html, blocks = [paragraph("p-1", "Alfa")], at = [3]) => {
+    const canvas = await pasted(attributes, html, "x", { blocks, at });
+    return [lines(canvas).split("\n").filter(Boolean), said(canvas)?.textContent];
+  };
+  const list = `<p>X</p><p>Hell</p><ol>${li("Kok", "Hell")}</ol>`;
+  assert.deepEqual(await into({}, list), [["AlX", "Hell", "Kok", "Hellfa"], undefined]);
+  assert.deepEqual(await into(field(), list), [["AlX", "Hell", "Kok", "Hellfa"], LABEL], "a bullet");
+  assert.deepEqual(await into({}, list.replace("<ol>", "<ol start=3>")), [["AlX", "Hell", "Kok", "Hellfa"], undefined], "3 and 4");
+  assert.deepEqual(await into({}, list.replace("<li>Hell", '<li value="5">Hell')), [["AlX", "Hell", "Kok", "Hellfa"], LABEL], "5 became 2");
+  assert.deepEqual(await into(BARE, '<p>X</p><ol type="a"><li>Hell</li></ol>'), [["AlX", "Hellfa"], LABEL], "a letter that went");
+});
+test("a number that is gone is told, also when another line has it as text, or its one item became a part of a line", async () => {
+  for (const attributes of [field(), BARE]) {
+    const beside = await pasted(attributes, `<ol>${li("Kok", "Hell")}</ol><p>1. Kok</p><p>2. Hell</p>`, "x", EMPTY);
+    assert.deepEqual([solid(lines(beside)), said(beside)?.textContent], ["KokHell1.Kok2.Hell", LABEL]);
+  }
+  const twice = await pasted(field({ lists: ["bullet", "number"] }), `<ol>${li("Kok")}</ol><table><tr><td><ol>${li("Kok")}</ol></td><td>x</td></tr></table>`, "x", EMPTY);
+  assert.deepEqual([solid(lines(twice)), said(twice)?.textContent], ["KokKokx", LABEL], "one kept its number, the other did not");
+  const joined = async (list) => {
+    const canvas = await pasted({}, `${list}<li>Kok</li></ol>`, "x");
+    assert.equal(solid(lines(canvas)), "ZqKok");
+    return said(canvas)?.textContent;
+  };
+  assert.deepEqual([await joined('<ol type="a">'), await joined("<ol>")], [LABEL, undefined]);
+  const middle = await pasted({}, '<ol type="a"><li>Kok</li></ol>', "x", { blocks: [paragraph("p-1", "Alfa")], at: [3] });
+  assert.deepEqual([lines(middle), said(middle)?.textContent], ["AlKokfa", LABEL], "in the middle of a line");
+});
+test("a number that is gone is told, also when its words stand elsewhere with that number, or it counts down", async () => {
+  const kok = li("Kok", "Hell");
+  const GONE = { "a letter": `<ul style="list-style-type:lower-alpha">${kok}</ul>`, "a list that counts down": `<ol reversed>${kok}</ol>`, "one from 5 down": `<ol reversed start=5>${kok}</ol>`, "bullets that show numbers": `<ul style="list-style: decimal inside">${kok}</ul>`, "steps with 2 left out": STEPS("1.", "3.") };
+  for (const [name, html] of Object.entries(GONE)) {
+    const canvas = await pasted({}, html, "x", EMPTY);
+    assert.equal(said(canvas)?.textContent, LABEL, name);
+    canvas.remove();
+  }
+  const before = [{ id: "l-1", type: "list", ordered: true, items: [words("Kok"), words("Hell")] }, paragraph("p-1", "Slutt")];
+  for (const html of [`<ol>${kok}</ol>`, `<p>Kok</p><ol>${kok}</ol>`]) {
+    const canvas = await pasted(field(), html, "x", { blocks: [paragraph("p-0", "1. Kok"), paragraph("p-1", "")], at: [9] });
+    assert.equal(said(canvas)?.textContent, LABEL, html);
+    canvas.remove();
+  }
+  const canvas = await pasted({}, docs("lower-alpha"), "x", { blocks: before, at: [doc(await mount({}, before)).content.size - 1] });
+  assert.equal(said(canvas)?.textContent, LABEL, "the same steps, with numbers, stand above");
+});
+test("Word's marker is known by its style alone, where the comments around it are gone", async () => {
+  const step = (marker, text) => `<p class=MsoListParagraph style='mso-list:l0 level1 lfo1'><span style='mso-list:Ignore'>${marker}<span>&nbsp;&nbsp; </span></span>${text}</p>`;
+  const told = await pasted({}, word(step("a)", "Kok") + step("b)", "Hell")), "x", EMPTY);
+  assert.deepEqual([solid(lines(told)), said(told)?.textContent], ["KokHell", LABEL]);
+  assert.equal(said(await pasted({}, word(step("1.", "Kok") + step("2.", "Hell")), "x", EMPTY)), null);
+});
+test("Word's marker is known in an item of a list too", async () => {
+  const items = (...markers) => word(`<ol>${["Kok", "Hell"].map((text, i) => `<li><p class=MsoListParagraph style='mso-list:l0 level1 lfo1'><span style='mso-list:Ignore'>${markers[i]}<span>&nbsp;</span></span>${text}</p></li>`).join("")}</ol>`);
+  const told = await pasted({}, items("a)", "b)"), "x", EMPTY);
+  assert.deepEqual([solid(lines(told)), said(told)?.textContent], ["KokHell", LABEL]);
+  assert.equal(said(await pasted({}, items("1.", "2."), "x", EMPTY)), null);
+});
+test("a paste that wrote in more places than one: a line counts once, and a list it began is new to the end", async () => {
+  const schema = (await mount())._editor.schema;
+  const list = (start, ...texts) => schema.node("orderedList", { start }, texts.map((text) => schema.node("listItem", null, [schema.node("paragraph", null, [schema.text(text)])])));
+  const same = (text) => text;
+  const one = { text: "Kok", number: 1, label: "" };
+  // The line stands from 3 to 6.
+  assert.deepEqual(changedNumbers([one, one], schema.node("doc", null, [list(1, "Kok")]), [[0, 4], [5, 6]], same), [one], "two steps, and one line for them");
+  const two = { text: "Hell", number: 7, label: "" };
+  const page = schema.node("doc", null, [list(1, "Kok", "Hell", "Salt")]);
+  assert.deepEqual(changedNumbers([one, two], page, [[0, 6], [8, page.content.size]], same), [two], "the paste began that list");
+  assert.deepEqual(changedNumbers([one, two], page, [[2, 6], [8, page.content.size]], same), [], "it stood there, and goes on");
+  const both = [{ text: "Kok", number: 2, label: "" }, { text: "Koke", number: 7, label: "" }];
+  const short = schema.node("doc", null, [list(1, "Kok", "Koke")]);
+  assert.deepEqual(changedNumbers(both, short, [[0, short.content.size]], same), both, "only the last item can be the start of the last line");
+});
+test("a list with thousands of steps takes no time to speak of", async () => {
+  const items = Array.from({ length: 5000 }, (_, i) => ({ text: i % 2 ? "Kok" : `Punkt ${i}`, number: i + 1, label: "" }));
+  const schema = (await mount())._editor.schema;
+  const page = schema.node("doc", null, [schema.node("orderedList", null, items.map(({ text }) => schema.node("listItem", null, [schema.node("paragraph", null, [schema.text(text)])])))]);
+  const from = performance.now();
+  assert.deepEqual(changedNumbers(items, page, [[0, page.content.size]], (text) => text), []);
+  assert.equal(changedNumbers(items.map((item) => ({ ...item, number: item.number + 1 })), page, [[0, page.content.size]], (text) => text).length, 5000);
+  assert.ok(performance.now() - from < 2000, `${performance.now() - from} ms`);
 });
 // A paste that keeps everything is silent, also when it becomes a link, a picture or a block. `made`: what it became.
 const linkHTML = (href, text = href) => `<meta charset='utf-8'><a href="${href}">${text}</a>`;
@@ -330,6 +570,10 @@ for (const [name, block] of Object.entries(BESIDE)) test(`nothing but signs went
     assert.equal(said(canvas)?.textContent, signs && `${SIGNS} ${INSTEAD}`, `${text}: ${lines(canvas)}`);
     canvas.remove();
   }
+});
+test("a number that a list shows does not stand in for one that was lost before it", async () => {
+  const canvas = await pasted({}, "", "| a |\n| --- |\n| b | 1 |\n\n1. Kok");
+  assert.equal(said(canvas)?.textContent, `${SOME} ${INSTEAD}`, lines(canvas));
 });
 test("a list shows the number of a line that came in from the edge", async () => {
   const cell = [{ id: "t", type: "table", rows: [[words("Zq"), words("B")]] }];
@@ -507,6 +751,14 @@ test("pasted with Shift, [[Title]] becomes a link as before, and everything else
   assert.equal(lines(canvas), "Zqse Plan, [[Ingen]] og *a* __b__ https://e.com/a");
   assert.equal(pageLinks(canvas), 1);
   assert.deepEqual([said(canvas), JSON.stringify(doc(canvas).toJSON()).includes('"link"')], [null, false]);
+  // An address becomes a link when a space or a new line follows it, but not here.
+  for (const text of ["https://e.com/a ", "se https://e.com/a\n\nHat"]) {
+    const address = await mount({}, [paragraph("p-1", "")]);
+    select(address, 1);
+    shiftPaste(address, "", text);
+    await tick(2);
+    assert.deepEqual([solid(lines(address)), JSON.stringify(doc(address).toJSON()).includes('"link"')], [solid(text), false], text);
+  }
   const off = await withPages({ "typing-rules": "off" });
   shiftPaste(off, "", "se [[Plan]]");
   await tick(20);
@@ -605,6 +857,7 @@ test("a notice about signs goes by itself, one about words or a number stays", a
     assert.equal(said(signs), null);
     await pasted(field({ marks: [] }), LOSES, "Coat Boots");
     await pasted({}, "", "2024. A *good* year");
+    assert.match(said(await pasted(field(), "", "1. a *b*"))?.textContent ?? "", new RegExp(`^${SIGNS} ${LABEL}`));
     assert.equal(later.length, 0);
   } finally { globalThis.setTimeout = real; }
 });
@@ -646,7 +899,7 @@ test("every text it has stands in Norwegian too", async () => {
     const nb = JSON.parse(strings);
     const instead = nb["To paste it as plain text: undo the paste, then %{keys}."].replace("%{keys}", "Ctrl+Skift+V");
     for (const [attributes, rich, plain, wants] of [[{}, "", "a == b and c == d", `${nb[SIGNS]} ${instead}`], [{}, "", "2024. A year", `${nb[NUMBER]} ${instead}`], [{}, "", "2024. A *good* year", `${nb[BOTH]} ${instead}`],
-      [field({ marks: [] }), LOSES, "", nb[SOME]], [field(), '<a href="gopher://e.com">Hat</a>', "Hat", nb["The address of a link was left out."]]]) {
+      [field({ marks: [] }), LOSES, "", nb[SOME]], [field(), '<a href="gopher://e.com">Hat</a>', "Hat", nb["The address of a link was left out."]], [field(), "<ol><li>Kok</li><li>Hell</li></ol>", "", nb[LABEL]]]) {
       const canvas = await pasted(attributes, rich, plain);
       assert.equal(said(canvas)?.textContent, wants);
       canvas.remove();
@@ -656,6 +909,8 @@ test("every text it has stands in Norwegian too", async () => {
     const table = [{ id: "t-1", type: "table", rows: [[words("A"), words("B")]] }];
     assert.equal(said(await pasted(field({ styles: ["h2"], of: ["table"] }), "", "- [x] Coat", { blocks: table, at: [4] }))?.textContent, held);
     assert.equal(said(await pasted({}, "<div><hidden-thing></hidden-thing></div>", ""))?.textContent, held, "a clipboard with nothing to show");
+    const address = { blocks: [paragraph("p-1", "https://e.com/b")], at: [1, 16] };
+    assert.equal(said(await pasted(BARE, "", "https://e.com/a", address))?.textContent, held, "refused, and nobody had said so");
   } finally {
     window.document.body.removeAttribute("data-strings");
     loadStringsFrom(null);
@@ -712,7 +967,7 @@ test("text that is dropped is told of too, and what it left out is not said of t
   select(canvas, doc(canvas).content.size - 1);
   paste(canvas, "", "2024. A year");
   await tick(2);
-  assert.equal(said(canvas)?.textContent, `${SOME} ${INSTEAD}`);
+  assert.equal(said(canvas)?.textContent, `${LABEL} ${INSTEAD}`);
   canvas._clearHTMLPasteNotice();
   drop(canvas, "", "Hat", null);
   await tick(2);
@@ -766,7 +1021,8 @@ test("a notice is about its own paste's HTML, and not the one before", async () 
 });
 test("a notice about a paste without HTML is not about the HTML before it", async () => {
   assert.equal(await twoPastes(pastesHTML(LOSES), (canvas) => paste(canvas, "", "Coat")), null);
-  assert.match(await twoPastes(pastesHTML(COAT), (canvas) => paste(canvas, "", "2024. A year")), /^Some of the text was left out\./);
+  assert.equal(await twoPastes(pastesHTML(COAT), (canvas) => paste(canvas, "", "2024. A year")), `${LABEL} ${INSTEAD}`);
+  assert.equal(await twoPastes(pastesHTML("<ol><li>Kok</li></ol>"), (canvas) => paste(canvas, "", "Coat")), null, "a list before it");
 });
 test("a paste that was stopped leaves nothing for the next one to be told by", async () => {
   assert.equal(await twoPastes(isStopped(LOSES), pastesHTML(COAT)), null);

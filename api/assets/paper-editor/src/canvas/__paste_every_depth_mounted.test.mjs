@@ -73,13 +73,25 @@ test("undo and redo go back to a list the field does not hold, when the document
 // The stored form has no place for the rest of such an item, so it stands on its own after it, and the list goes on.
 const CELLS = "<table><tr><td>North</td><td>South</td></tr></table>";
 const PARAS = "<li><p>Coat</p><p>Wool</p></li>";
-for (const [name, html, want] of [
-  ["two paragraphs in an inner item", `<ul><li>Outer<ol>${PARAS}</ol></li><li>Last</li></ul>`, "OuterCoatWoolLast"],
-  ["two paragraphs before an inner list", "<ul><li><p>Coat</p><p>Wool</p><ol><li>Red</li></ol></li></ul>", "CoatWoolRed"],
-  ["two paragraphs in an item", `<ol>${PARAS}<li>Boots</li></ol>`, "CoatWoolBoots"],
-  ["a heading as the item", "<ul><li><h3>Coat</h3><p>Wool</p></li><li>Boots</li></ul>", "CoatWoolBoots"],
-  ["a line with italic before such a list", `<p><i>Red</i></p><p>Dye</p><ul>${PARAS}</ul>`, "RedDyeCoatWool"],
-  ["a newsletter around such a list", `<!--[if mso]><table><tr><td><![endif]--><ol><li>Red<ol>${PARAS}</ol></li><li>Boots</li></ol>`, "RedCoatWoolBoots"],
+const LABEL = "A number or label in a list was changed or left out.";
+// Every line, with the number its list shows.
+function numbered(canvas) {
+  const found = [];
+  canvas._editor.state.doc.descendants((node, _pos, parent, index) => {
+    if (node.type.name === "orderedList") node.forEach((item, _offset, i) => found.push([item.firstChild.textContent, (node.attrs.start ?? 1) + i]));
+    else if (node.isTextblock && !(parent.type.name === "listItem" && index === 0)) found.push([node.textContent, null]);
+    else if (node.type.name === "bulletList") node.forEach((item) => found.push([item.firstChild.textContent, null]));
+  });
+  return found;
+}
+// `numbers`: the numbers the clipboard shows.
+for (const [name, html, want, numbers] of [
+  ["two paragraphs in an inner item", `<ul><li>Outer<ol>${PARAS}</ol></li><li>Last</li></ul>`, "OuterCoatWoolLast", { Coat: 1 }],
+  ["two paragraphs before an inner list", "<ul><li><p>Coat</p><p>Wool</p><ol><li>Red</li></ol></li></ul>", "CoatWoolRed", { Red: 1 }],
+  ["two paragraphs in an item", `<ol>${PARAS}<li>Boots</li></ol>`, "CoatWoolBoots", { Coat: 1, Boots: 2 }],
+  ["a heading as the item", "<ul><li><h3>Coat</h3><p>Wool</p></li><li>Boots</li></ul>", "CoatWoolBoots", {}],
+  ["a line with italic before such a list", `<p><i>Red</i></p><p>Dye</p><ul>${PARAS}</ul>`, "RedDyeCoatWool", {}],
+  ["a newsletter around such a list", `<!--[if mso]><table><tr><td><![endif]--><ol><li>Red<ol>${PARAS}</ol></li><li>Boots</li></ol>`, "RedCoatWoolBoots", { Red: 1, Coat: 1, Boots: 2 }],
 ]) {
   test(`${name}: every word lands, in order`, async () => {
     for (const lists of [["bullet"], ["number"], ["bullet", "number"], []]) for (const [blocks, at, before, after] of [[[paragraph("p-1", "A")], 2, "A", ""], [BULLETS, 8, "Alpha", "Last"], [BULLETS, 12, "Alpha", "Last"]]) {
@@ -87,7 +99,10 @@ for (const [name, html, want] of [
       const canvas = await pasted(field({ lists }), html, "x", { blocks, at });
       assert.equal(text(live(canvas)), before + want + after, `${lists} at ${at}`);
       assert.ok(kinds(canvas).every((kind) => lists.includes(kind)), `${lists}: ${kinds(canvas)}`);
-      assert.doesNotMatch(notice(canvas), /left out|not applied|Nothing/, "nothing is missing");
+      // The first item may be a part of the line it lands in, where no number is looked for.
+      const lost = Object.entries(numbers).some(([item, number]) => numbered(canvas).some(([line, shown]) => line === item && shown !== number));
+      assert.equal(lost, Object.keys(numbers).length > 0 && numbered(canvas).some(([line, shown]) => line in numbers && shown === null), "a number is here as it was, or not at all");
+      assert.equal(notice(canvas), lost ? LABEL : "", `${lists} at ${at}: no word is missing, and a number that is, is told`);
       canvas.undo();
       assert.equal(text(live(canvas)), before + after, "one undo takes it back");
       canvas.remove();
@@ -598,7 +613,7 @@ test("a copy from inside one list item, that reaches into its inner list, keeps 
   for (const lists of [["bullet"], ["number"], []]) {
     const canvas = await pasted(field({ lists }), html, "x", { blocks: [paragraph("p-1", "A")], at: 2 });
     assert.equal(text(live(canvas)), "ACoatWool", `${lists}`);
-    assert.equal(notice(canvas), "", `${lists}`);
+    assert.equal(notice(canvas), lists[0] === "number" ? "" : LABEL, `${lists}`);
     canvas.remove();
   }
 });
