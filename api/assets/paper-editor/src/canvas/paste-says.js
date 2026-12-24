@@ -12,6 +12,7 @@ import { closeHistory } from "@tiptap/pm/history";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { t } from "../i18n.js";
 import { chordLabel, isMacPlatform } from "../slash-menu.js";
+import { changedNumbers, numberedItems } from "./paste-numbers.js";
 import { droppedNotice } from "./paste-vocabulary.js";
 import { readHTML } from "./plain-paste.js";
 import { markAllowed, parseVocabulary } from "./vocabulary.js";
@@ -20,6 +21,7 @@ const SOME = "Some of the text was left out.";
 const SIGNS = "Read as Markdown: some signs became formatting.";
 const NUMBER = "Read as Markdown: a number changed.";
 const BOTH = "Read as Markdown: some signs became formatting, and a number changed.";
+const LABEL = "A number or label in a list was changed or left out.";
 const ADDRESS = "The address of a link was left out.";
 // Not how many steps that is: a page link that landed since is one of its own.
 const PLAIN = "To paste it as plain text: undo the paste, then %{keys}.";
@@ -139,13 +141,6 @@ function sliceText(slice) {
 // Where none of these stands in the HTML, nothing in it is UNSEEN: a word for each of those above.
 const MAY_HIDE = /hidden|display|mso-|<(?:noscript|object|script|style|template|title)/i;
 
-function seen(html) {
-  if (!MAY_HIDE.test(html)) return readHTML(html);
-  const { body } = new DOMParser().parseFromString(html, "text/html");
-  for (const el of body.querySelectorAll(UNSEEN)) el.remove();
-  return body;
-}
-
 // A line of nothing but signs, such as "***": when it is missing it was left out, and became no formatting.
 const signsAlone = (body) => [...body.querySelectorAll(BLOCKS)].some((el) => solid(el.textContent) && !letters(solid(el.textContent)));
 
@@ -155,7 +150,7 @@ const signsAlone = (body) => [...body.querySelectorAll(BLOCKS)].some((el) => sol
 const LEAD = /^[ \t]*(?:>[ \t]?)*(?:\[!\w+\][+-]?[ \t]*|(?:#{1,6}|[-+*])[ \t]+(?:\[[ xX]\][ \t]+)?)?/;
 function markdownText(text, numbered, any = false) {
   const lines = text.split(/\r\n?|\n/);
-  const table = lines.some((line) => /^[\s|:-]*-[\s|:-]*$/.test(line) && line.includes("|"));
+  const table = lines.some((line) => line.includes("|") && line.includes("-") && /^[\s|:-]*$/.test(line));
   let place = 0;
   let ones = true;
   return lines.map((line) => {
@@ -176,6 +171,7 @@ function markdownText(text, numbered, any = false) {
 
 const solid = (text) => text.normalize("NFC").replace(SPACES, "");
 const letters = (text) => text.replace(SIGN, "");
+const read = (text) => letters(solid(text));
 
 // ── what is missing ──────────────────────────────────────────────────────────
 
@@ -197,6 +193,13 @@ export function lost(came, put) {
   const [all, there] = [solid(came), solid(put)];
   if (within(all, there) || moved(all, there)) return null;
   return within(letters(all), letters(there)) ? "signs" : "words";
+}
+
+// Does the plain text have something before the words of each of these items, as "1.1 Coat"?
+function standsBefore(plain, items) {
+  const after = new Set();
+  for (const line of plain.split(/\r\n?|\n/)) for (const { index } of line.slice(0, 24).matchAll(/\S\s/g)) after.add(read(line.slice(index + 1)));
+  return items.every(({ text }) => after.has(text));
 }
 
 // Where an address leads, however it is written: with http or https, its letters as they are or as %C3%A5, and with a
@@ -285,8 +288,11 @@ export function beforeDrop(canvas, view, event) {
 }
 
 function shown(html) {
-  const body = seen(html);
-  return { came: body.textContent, body, hrefs: addresses(body) };
+  const hides = MAY_HIDE.test(html);
+  const body = hides ? new DOMParser().parseFromString(html, "text/html").body : readHTML(html);
+  const items = numberedItems(html, body, read); // while the numbers Word writes as text are still there
+  if (hides) for (const el of body.querySelectorAll(UNSEEN)) el.remove();
+  return { came: body.textContent, body, hrefs: addresses(body), items };
 }
 
 function begin(canvas, view, paste) {
@@ -332,10 +338,11 @@ export function copiedLetters(canvas, nodes) {
 export function readAsMarkdown(canvas, text, vocab) {
   if (!canvas._paste) return;
   const numbered = !vocab || vocab.lists.includes("number");
-  Object.assign(canvas._paste, { came: markdownText(text, numbered), unnumbered: numbered ? markdownText(text, true, true) : null });
+  // Where a field has bullets alone, the numbers go. Else a list may show others.
+  Object.assign(canvas._paste, { came: markdownText(text, numbered), unnumbered: markdownText(text, true, true), bullets: !numbered });
 }
 
-function say(canvas, doc, maps, { before, came, unnumbered, links, body, hrefs = [], own, over, plain, written, names }) {
+function say(canvas, doc, maps, { before, came, unnumbered, bullets, links, body, hrefs = [], items = [], own, over, plain, written, names }) {
   const places = placesOf(maps);
   // Markdown is read without the numbers that its lists show (markdownText).
   const put = textIn(doc, places, links, links && unnumbered === undefined);
@@ -348,25 +355,32 @@ function say(canvas, doc, maps, { before, came, unnumbered, links, body, hrefs =
   if (refused && (lead.has(leadsTo(came)) || lost(came, textIn(doc, covered, links)) === null)) what = null;
   // Beside the numbers of a list, which may be all that is missing: the list shows others.
   const beside = what === "words" && unnumbered != null ? lost(unnumbered, put) : what;
-  const renumbered = beside !== what;
+  const without = beside !== what && bullets;
+  const renumbered = beside !== what && !bullets;
   const signs = beside === "signs" && !own && !(body && signsAlone(body));
+  const labels = changedNumbers(items, doc, places, read);
+  const labelled = labels.length > 0 || without;
+  let unlinked = false;
   if (!what) {
-    if (!markAllowed("link", parseVocabulary(canvas.getAttribute("data-vocabulary")))) return;
-    if (hrefs.map(leadsTo).every((address) => lead.has(address) || solid(put).includes(address))) return;
+    unlinked = markAllowed("link", parseVocabulary(canvas.getAttribute("data-vocabulary")))
+      && !hrefs.map(leadsTo).every((address) => lead.has(address) || solid(put).includes(address));
+    if (!unlinked && !labelled) return;
   } else if (refused) {
     // Whoever refused it may have said why.
     if (!canvas.querySelector("[data-bp-paste-notice], [data-bp-text-boundary], [data-bp-figure-constraint]")) canvas._showHTMLPasteNotice(t(NOTHING_HELD));
     return;
   }
   const also = droppedNotice(names, false);
-  // A paste can be done again as plain text, where that holds what is missing and this field takes all of it as it is
-  // written. A drop has no `plain`: it is not on the clipboard.
+  // A paste can be done again as plain text, where that holds all the words that came and this field takes all of it as
+  // it is written. It must have the numbers too when they are all that is missing. A drop has no `plain`: it is not on
+  // the clipboard.
   const instead = () => {
     const page = plain && written ? written(before, plain) : null;
-    return page && within(solid(came), solid(plain)) && lost(plain, textIn(page.doc, placesOf(page.maps))) === null;
+    return page && within(solid(came), solid(plain)) && lost(plain, textIn(page.doc, placesOf(page.maps))) === null
+      && (what || !labels.length || standsBefore(plain, labels));
   };
-  canvas._showHTMLPasteNotice([renumbered ? (signs ? t(BOTH) : t(NUMBER)) : signs ? t(SIGNS) : what ? t(SOME) : t(ADDRESS), also, what && instead() && t(PLAIN, { keys: plainPasteKeys() })].filter(Boolean).join(" "));
-  if (signs && !renumbered && !also) goesAway(canvas);
+  canvas._showHTMLPasteNotice([renumbered ? (signs ? t(BOTH) : t(NUMBER)) : signs ? t(SIGNS) : what && !without ? t(SOME) : unlinked && t(ADDRESS), labelled && t(LABEL), also, (what || labelled) && instead() && t(PLAIN, { keys: plainPasteKeys() })].filter(Boolean).join(" "));
+  if (signs && !renumbered && !labelled && !also) goesAway(canvas);
 }
 
 // By itself after so long, unless somebody is at it. (Any notice goes when the person writes on: _clearFigureConstraint.)

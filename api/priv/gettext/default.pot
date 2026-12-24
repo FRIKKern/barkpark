@@ -17189,3 +17189,8 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "To paste it as plain text: undo the paste, then %{keys}."
 msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "A number or label in a list was changed or left out."
+msgstr ""

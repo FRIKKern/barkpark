@@ -885,6 +885,8 @@ defmodule BarkparkWeb.StudioLocale do
         gettext(
           "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste."
         ),
+      "A number or label in a list was changed or left out." =>
+        gettext("A number or label in a list was changed or left out."),
       "The address of a link was left out." => gettext("The address of a link was left out."),
       "To paste it as plain text: undo the paste, then %{keys}." =>
         gettext("To paste it as plain text: undo the paste, then %{keys}.", keys: "%{keys}"),
