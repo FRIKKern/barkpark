@@ -1,0 +1,165 @@
+/* What only barkui-tools.css holds (build/tools-sheet.mjs): the look for tools that stand on top of another page, in the
+   same document, with or without UI SDK's scripts. Every rule here is scoped and lifted by the build, as the rest of
+   that file is. [data-barkui] is the root of such tools: a bar, a box, a layer; never the page itself. */
+
+/* The weakest of all, under UI SDK's own sheet: what a page may say of its own buttons, fields and letters, answered
+   before any part speaks. A part drawn on a native button (a row in a menu) starts from nothing, not from the
+   browser's grey box. */
+@layer guard {
+  [data-slot] {
+    letter-spacing: normal;
+    text-indent: 0;
+    text-shadow: none;
+    text-transform: none;
+    word-spacing: normal;
+  }
+  [data-slot] :not([data-slot]) {
+    letter-spacing: inherit;
+    text-indent: inherit;
+    text-shadow: inherit;
+    text-transform: inherit;
+    word-spacing: inherit;
+  }
+  button[data-slot],
+  input[data-slot],
+  select[data-slot],
+  textarea[data-slot] {
+    appearance: none;
+    float: none;
+    width: auto;
+    height: auto;
+    min-width: auto;
+    max-width: none;
+    min-height: auto;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0 solid transparent;
+    background: transparent;
+    box-shadow: none;
+    color: inherit;
+    filter: none;
+    font: inherit;
+    opacity: 1;
+    text-decoration: none;
+    text-align: start;
+    transform: none;
+    transition: none;
+  }
+  /* Never on a textarea: its lines are the writer's own. */
+  button[data-slot] { white-space: normal; }
+
+  /* A root takes nothing from the text it stands in, and paints no ground of its own; data-surface paints one. It
+     stands down here because a root may itself be a part, a lone button or a tooltip: then the part has the word. */
+  [data-barkui][data-barkui] {
+    color: var(--ui-foreground);
+    font-family: var(--ui-font-sans);
+    font-size: 1rem;
+    font-style: normal;
+    font-weight: 400;
+    letter-spacing: normal;
+    line-height: 1.5;
+    text-align: start;
+    text-indent: 0;
+    text-shadow: none;
+    text-transform: none;
+    word-spacing: normal;
+    -webkit-font-smoothing: antialiased;
+  }
+  [data-barkui]:not(textarea) { white-space: normal; }
+  /* A part that says font: inherit takes its root's letters, and a root that is a part takes these, never the page's:
+     the build reads this name in every font: inherit. Under a root the name says nothing, so inherit stands. */
+  [data-barkui] { --bark-root-font: 400 1rem/1.5 var(--ui-font-sans); }
+  [data-barkui] :not([data-barkui]) { --bark-root-font: initial; }
+  /* A part that names a surface of its own takes the surface's ink, so it must stand on the surface's ground too: where
+     its sheet says transparent, the build reads this name (GROUND in build/tools-sheet.mjs). It is the part's alone;
+     what stands in it is transparent as ever. */
+  [data-surface] { --bark-own-ground: var(--ui-background); }
+  :not([data-surface]) { --bark-own-ground: initial; }
+  /* A label, a hint or an error with no field round it: the field gives them their size, and here nothing else would. */
+  [data-barkui] { --bark-field-label-text: 0.8125rem; }
+}
+
+/* A switch whose frame no script places: the choice carries the frame itself. */
+[data-slot="segmented-control"]:not(:has(> [data-slot="segmented-control-indicator"])) > [data-slot="segmented-control-item"][data-checked] {
+  border-color: var(--ui-muted-foreground);
+  @media (forced-colors: active) { border: 2px solid Highlight; }
+}
+
+/* A sliding switch with no script: the knob goes where the track says. */
+[data-slot="switch"][data-checked] > [data-slot="switch-thumb"] { margin-inline-start: auto; }
+
+/* A row of a menu fills it, also drawn on a native button. The row that is chosen now has a tick at its end, in the
+   ink of its words. A fill is the hand's alone: two greys side by side would say two things in one voice, and a quiet
+   one can't be told from the list in the dark. The tick stays whatever the hand does. */
+[data-slot="menu-item"] { width: 100%; }
+[data-slot="menu-item"]:is([aria-checked="true"], [aria-current="true"])::before {
+  order: 1;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin-inline-start: auto;
+  background: currentColor;
+  mask: var(--ui-icon-check) center / contain no-repeat;
+  content: "";
+}
+
+/* Forced colours, in every look and not only the quiet one: what is on, what the hand is on and what is off. */
+@media (forced-colors: active) {
+  [data-slot][data-disabled] { color: GrayText; }
+  /* GrayText is the system's whole word for off: a row faded on top of it could not be read. */
+  [data-slot="menu-item"][data-disabled] { opacity: 1; }
+  /* The system paints every ground alike, and the knob of a sliding switch is only a ground: drawn here, with the track
+     filled when it is on. */
+  [data-slot="switch"] {
+    --bark-switch-thumb: ButtonText;
+
+    &[data-checked] {
+      --bark-switch-thumb: HighlightText;
+      &, &:hover, &:active {
+        border-color: Highlight;
+        background: Highlight;
+        forced-color-adjust: none;
+      }
+    }
+    &[data-disabled] {
+      --bark-switch-thumb: GrayText;
+      opacity: 1;
+      border-color: GrayText;
+    }
+    &[data-disabled][data-checked] {
+      --bark-switch-thumb: Canvas;
+      &, &:hover, &:active {
+        border-color: GrayText;
+        background: GrayText;
+      }
+    }
+  }
+  [data-slot="switch-thumb"]::before { forced-color-adjust: none; }
+  [data-slot="menu-item"]:is([aria-checked="true"], [aria-current="true"])::before { forced-color-adjust: none; }
+  [data-slot="menu-item"][data-highlighted]:not([data-disabled]),
+  [data-slot="toggle"][data-pressed]:not([data-disabled]) {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+  [data-slot="toggle"][data-pressed][data-disabled] {
+    border-color: GrayText;
+    background: GrayText;
+    color: Canvas;
+    forced-color-adjust: none;
+  }
+}
+
+/* A button that waits: it looks off, and a press still says why. */
+[data-slot="button"][aria-disabled="true"]:not(:disabled) { cursor: pointer; }
+
+/* Under 16px a phone zooms the page when a field takes the caret. */
+@media (max-width: 600px), (pointer: coarse) {
+  [data-slot="input"],
+  [data-slot="password-input-control"],
+  [data-slot="number-input-control"],
+  [data-slot="combobox-input"],
+  [data-slot="autocomplete-input"] { font-size: 1rem; }
+}
