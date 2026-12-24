@@ -57,9 +57,12 @@ describe('the page underneath', () => {
     const doc = dom(`${PAGE_HTML}${box('<button data-slot="button">Undo</button>')}`, 'data-theme="dark" data-skin="fjord"')
     const outside = [...doc.querySelectorAll('*')].filter((el) => !el.closest('[data-barkui]'))
     expect(outside.length).toBeGreaterThan(300)
-    for (const el of outside) expect(look.matching(el).map((m) => m.rule.selector), el.outerHTML.slice(0, 80)).toEqual([])
+    // An element is written out only when a rule reaches it.
+    const reached = outside.flatMap((el) => look.matching(el).map((m) => `${el.outerHTML.slice(0, 80)}: ${m.rule.selector}`))
+    expect(reached).toEqual([])
     expect(look.matching(doc.querySelector('[data-barkui] button')).length).toBeGreaterThan(5)
-  })
+    // 6.8 s on GitHub's machine before the matcher walked the sibling links (0.4 s here); the limit is three times that.
+  }, 20000)
   it('gets no layer, no face and no rule that names the page; its pseudo-elements are held as their element is', () => {
     expect(sheet.layers).toEqual([])
     expect(sheet.faces).toEqual([])
@@ -118,7 +121,7 @@ describe('inside [data-barkui]', () => {
           a.forEach((el, i) => {
             // An element whose ARIA says a state its attributes don't is a state of its own (a test below).
             if (Object.entries(STATES).some(([hook, says]) => !el.matches(hook) && says.some((s) => s.startsWith('[') && el.matches(s)))) return
-            const props = new Set([...want.matching(el), ...got.matching(b[i])].flatMap((m) => m.rule.decls.map((d) => d.prop)))
+            const props = new Set([...want.properties(el), ...got.properties(b[i])])
             for (const prop of props) {
               read++
               const [w, g] = [want.value(el, prop), got.value(b[i], prop)]
@@ -203,8 +206,7 @@ describe('with no script', () => {
         inner.removeAttribute('id')
         const inside = dom(box(inner.outerHTML, more)).querySelector('[data-barkui] > *')
         const root = dom(inner.outerHTML.replace(/^<[\w-]+/, (tag) => `${tag} data-barkui ${more}`)).querySelector('[data-barkui]')
-        const props = new Set(bare.matching(inside).flatMap((m) => m.rule.decls.map((d) => d.prop)))
-        for (const prop of props) {
+        for (const prop of bare.properties(inside)) {
           if (prop.startsWith('--ui-') || prop.startsWith('--bark-base')) continue
           const part = (v) => {
             const m = /^400 1rem\/1\.5 (.+)$/.exec(v ?? '')

@@ -57,7 +57,9 @@ const lookOf = (shape, screen = {}) => {
   if (!sheets.has(key)) sheets.set(key, spell(readSheet(pinStates(SHAPES[shape]), screen)))
   return cascade(sheets.get(key))
 }
-const page = (body, html = 'data-profile="quiet"') => new JSDOM(`<!doctype html><html ${html}><body>${body}</body></html>`).window.document
+// One window reads every page: a window for each was most of this file's time.
+const parser = new (new JSDOM('').window.DOMParser)()
+const page = (body, html = 'data-profile="quiet"') => parser.parseFromString(`<!doctype html><html ${html}><body>${body}</body></html>`, 'text/html')
 
 /** A length of the sheets in pixels at a 16px root. */
 const px = (value) => {
@@ -103,10 +105,22 @@ describe('with no attribute', () => {
     const sheet = readSheet(pinStates(base))
     const loose = cascade({ ...sheet, rules: sheet.rules.filter((r) => r.layer === null) })
     expect(sheet.rules.filter((r) => r.layer === null).length).toBeGreaterThan(30)
-    for (const part of parts) for (const corner of ['', 'data-corner="soft"', 'data-corner="stitch"', 'data-corner="round"', 'data-corner="square"']) {
-      const doc = page(part.example, corner)
-      for (const el of doc.querySelectorAll('*')) expect(loose.matching(el).map((m) => m.rule.selector), `${part.name} ${corner}`).toEqual([])
+    const reached = []
+    let read = 0
+    // Each part's page is read once and then given one corner after the other; the matching keeps nothing in between.
+    for (const part of parts) {
+      const doc = page(part.example, '')
+      const all = [...doc.querySelectorAll('*')]
+      for (const corner of [null, 'soft', 'stitch', 'round', 'square']) {
+        if (corner) doc.documentElement.setAttribute('data-corner', corner)
+        for (const el of all) {
+          read++
+          for (const { rule } of loose.matching(el)) reached.push(`${part.name}, corner ${corner ?? 'unset'}, ${el.localName}: ${rule.selector}`)
+        }
+      }
     }
+    expect(read).toBeGreaterThan(5000)
+    expect(reached).toEqual([])
   })
   it('the names hold the values the parts wrote by hand', () => {
     expect(MOTION_NAMES).toEqual({ '--bark-motion-hand': '0ms', '--bark-motion-state': '120ms ease-out', '--bark-motion-slide': '200ms ease-out', '--bark-motion-home': '250ms ease' })

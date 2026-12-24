@@ -96,7 +96,14 @@ function attribute(text) {
   }
 }
 
-const kin = (el) => (el.parentElement ? [...el.parentElement.children] : [el])
+/** An element and the ones after it, by their sibling links: jsdom's `children` looks names up each time it is copied, and
+    that was much of the matching's time. */
+const onward = (first) => {
+  const all = []
+  for (let k = first; k; k = k.nextElementSibling) all.push(k)
+  return all
+}
+const kin = (el) => (el.parentElement ? onward(el.parentElement.firstElementChild) : [el])
 const alike = (el) => kin(el).filter((k) => k.localName === el.localName)
 const nth = (arg) => {
   const [, a, b] = { odd: [0, 2, 1], even: [0, 2, 0] }[arg.trim()] ?? /^(?:([+-]?\d*)n)?\s*([+-]?\s*\d+)?$/.exec(arg.trim())
@@ -138,7 +145,7 @@ const any = (list) => ((arms) => (el) => arms.some((arm) => selects(el, arm)))(s
 
 function has(el, arm) {
   const [, lead = ' ', rest] = /^\s*([>+~])?\s*([^]*)$/.exec(arm)
-  const pool = lead === '>' ? [...el.children] : lead === ' ' ? [...el.querySelectorAll('*')] : kin(el).slice(kin(el).indexOf(el) + 1, lead === '+' ? kin(el).indexOf(el) + 2 : undefined)
+  const pool = lead === '>' ? onward(el.firstElementChild) : lead === ' ' ? [...el.querySelectorAll('*')] : kin(el).slice(kin(el).indexOf(el) + 1, lead === '+' ? kin(el).indexOf(el) + 2 : undefined)
   return pool.some((k) => selects(k, rest))
 }
 

@@ -218,7 +218,9 @@ export function cascade(sheet) {
 
   /** A colour with light-dark() picked for the element's colour scheme. */
   const colour = (el, property) => lightDark(value(el, property), /\bdark\b/.test(value(el, 'color-scheme') ?? '') && !/\blight\b/.test(value(el, 'color-scheme') ?? ''))
-  return { value, colour, matching }
+  /** The properties the sheet sets on `el`, from the same reading `value` answers from. */
+  const properties = (el) => [...declarations(el).keys()]
+  return { value, colour, matching, properties }
 }
 
 function substitute(text, get) {
