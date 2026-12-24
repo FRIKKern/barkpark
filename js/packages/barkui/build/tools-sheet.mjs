@@ -7,6 +7,8 @@
 //   reach   the last element of its selector must be a [data-barkui] or stand in one; what stood on :root stands there
 //   strength  the layers are taken away and each becomes a count of :not(#_), so the order between them is what it was,
 //           and a page's rule with no id and no !important loses to every one of them
+//   stop    nothing on a [data-barkui="off"] or in one, however deep: a page drawn inside a tool. It weighs nothing, and it is
+//           written on every rule, also one inside another that reaches further down
 //   state   each of UI SDK's state attributes also reads what the browser and ARIA say, for tools with no script
 // Left out: what is only for a page of our own (PAGE), and what is only for a part printed with no script (PRINTED).
 import postcss from 'postcss'
@@ -14,6 +16,8 @@ import { splitList } from '../check/selectors.mjs'
 
 export const ROOT = '[data-barkui]'
 const INSIDE = `:where(${ROOT}, ${ROOT} *)`
+const OFF = '[data-barkui="off"]'
+export const STOP = `:where(:not(${OFF}, ${OFF} *))`
 /** The layers of the folder, weakest first; a rule in no layer is stronger than all of them. css/tools.css stands on
     both sides: its guard, against the page's own rules, under everything, and the rest over it. */
 export const RANKS = ['guard', 'ui-sdk', 'bark-base', 'bark-parts', 'bark-corner', 'bark-focus', null, 'tools']
@@ -39,12 +43,27 @@ export const STATES = {
 }
 export const states = (selector) => selector.replace(/\[data-[a-z]+\]/g, (hook) => (STATES[hook] ? `:is(${[hook, ...STATES[hook]].join(', ')})` : hook))
 
+/** A selector and the pseudo-element at its end, which must stay last. */
+const parted = (selector) => /^([^]*?)((?:::[\w-]+(?:\([^)]*\))?)?)$/.exec(selector).slice(1)
+/** A selector with everything in brackets taken out, so that only its own combinators are left. */
+function bare(selector) {
+  let text = selector.replace(/"[^"]*"/g, '')
+  while (/[([][^()[\]]*[)\]]/.test(text)) text = text.replace(/[([][^()[\]]*[)\]]/g, '')
+  return text
+}
+/** One selector of a rule inside another. Where it speaks of the same element (&:hover) the outer rule has the stop. */
+function within(selector) {
+  if (/^&/.test(selector) && !/[\s>+~]/.test(bare(selector))) return states(selector)
+  const [subject, pseudo] = parted(selector)
+  return `${states(subject)}${STOP}${pseudo}`
+}
+
 /** One selector of a rule outside every other rule, lifted and held inside the tools. */
 function reach(selector, layer) {
   const onRoot = selector.replace(':where(:root, :host)', `:where(${ROOT})`).replace(/:root\b/g, ROOT)
-  const [, subject, pseudo] = /^([^]*?)((?:::[\w-]+(?:\([^)]*\))?)?)$/.exec(onRoot)
+  const [subject, pseudo] = parted(onRoot)
   // A root is a root by name: it needs no second word that it stands in one.
-  return `${states(subject)}${onRoot === selector ? INSIDE : ''}${lift(layer)}${pseudo}`
+  return `${states(subject)}${onRoot === selector ? INSIDE : ''}${lift(layer)}${STOP}${pseudo}`
 }
 
 /** `sheets` as [css, layer or null], in the order the folder loads them. */
@@ -57,9 +76,10 @@ export function toolsSheet(sheets) {
         const rule = node.clone()
         const arms = splitList(node.selector.replace(/\s+/g, ' ')).filter((s) => !PAGE.includes(s) && !PRINTED.includes(s))
         if (!arms.length) continue
-        // In an @scope the scope's own root is held inside the tools (below), and with it all it reaches.
+        // In an @scope the scope's own root is held inside the tools and its limit is the stop (below), and with them all
+        // it reaches.
         rule.selectors = arms.map((s) => (scoped ? `${states(s)}${lift(layer)}` : reach(s, PAINT.test(s) ? 'guard' : layer)))
-        rule.walkRules((inner) => { inner.selector = states(inner.selector) })
+        rule.walkRules((inner) => { inner.selectors = splitList(inner.selector.replace(/\s+/g, ' ')).map(scoped ? states : within) })
         rule.walkComments((c) => { c.remove() })
         // On a root, inherit is the page's own face (css/tools.css, --bark-root-font).
         rule.walkDecls('font', (d) => { if (d.value === 'inherit') d.value = 'var(--bark-root-font, inherit)' })
@@ -79,7 +99,7 @@ export function toolsSheet(sheets) {
         if (node.name === 'scope') {
           const m = /^\((.*)\) to \((.*)\)$/.exec(node.params.replace(/\s+/g, ' '))
           if (!m) throw new Error(`tools-sheet: cannot read @scope ${node.params}`)
-          holder.params = `(${splitList(m[1]).map((s) => `${s}${INSIDE}`).join(', ')}) to (${m[2]})`
+          holder.params = `(${splitList(m[1]).map((s) => `${s}${INSIDE}${STOP}`).join(', ')}) to (${m[2]}, ${OFF})`
         }
         walk(node.nodes, holder, layer, scoped || node.name === 'scope')
         if (holder.nodes?.length) into.append(holder)

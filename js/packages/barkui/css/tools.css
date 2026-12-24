@@ -4,7 +4,7 @@
 
 /* The weakest of all, under UI SDK's own sheet: what a page may say of its own buttons, fields and letters, answered
    before any part speaks. A part drawn on a native button (a row in a menu) starts from nothing, not from the
-   browser's grey box. */
+   browser's grey box; so does a button drawn on a link. */
 @layer guard {
   [data-slot] {
     letter-spacing: normal;
@@ -23,7 +23,8 @@
   button[data-slot],
   input[data-slot],
   select[data-slot],
-  textarea[data-slot] {
+  textarea[data-slot],
+  [data-slot="button"] {
     appearance: none;
     float: none;
     width: auto;
@@ -78,6 +79,31 @@
   :not([data-surface]) { --bark-own-ground: initial; }
   /* A label, a hint or an error with no field round it: the field gives them their size, and here nothing else would. */
   [data-barkui] { --bark-field-label-text: 0.8125rem; }
+}
+
+/* A button has no line under its words, also on a link: UI SDK's sheet underlines every a, a part or not. */
+[data-slot="button"] { text-decoration: none; }
+
+/* A quiet button with an edge: two answers side by side read as two buttons, not as text. The edge is the one a field
+   has, and it stays when the button is off. Not the ink of a switch that is on, which would say that this one is
+   chosen. Under focus the border is the ring's. */
+[data-slot="button"][data-variant="outline"] {
+  --bark-button-bg: transparent;
+  --bark-button-edge: var(--ui-input);
+  --bark-button-hover-edge: var(--ui-input);
+
+  &[data-disabled] {
+    --bark-corner-edge: var(--ui-input);
+    background-color: transparent;
+    &:not(:focus-visible) { border-color: var(--ui-input); }
+    @media (forced-colors: active) { border-color: GrayText; }
+  }
+}
+
+/* A button for a finger: 44px high to look at too, and narrow enough that three fit across a phone. */
+[data-slot="button"][data-size="touch"] {
+  --bark-button-height: calc(var(--ui-spacing) * 11);
+  --bark-button-pad: calc(var(--ui-spacing) * 2.5);
 }
 
 /* A switch whose frame no script places: the choice carries the frame itself. */

@@ -85,6 +85,10 @@ A bar, a box or a menu in the same document as a page that isn't yours. Load `ba
 - **Your own rules lose too, on the same elements.** Lay out with a wrapper of your own, or write the place as inline style, as a script does: `style="position: fixed; top: …"`.
 - **No script needed for the states:** `:hover`, `:active`, `:disabled`, `aria-disabled`, `aria-pressed`, `aria-checked`, `aria-selected`, `aria-expanded` and `aria-invalid` draw what UI SDK's attributes draw. A row in a menu that is chosen now has `aria-checked="true"` or `aria-current="true"`, and gets a tick at its end; the grey fill is where the hand is.
 - **A box:** `data-slot="popover-content"` is ground, edge, corner, shadow and air. You place it.
+- **A button on a link:** `<a data-slot="button">` looks as a button does, with no line under its words. The page's plain rules for margin, width, max-width, float, opacity, shadow and transform lose on any element with `data-slot="button"`, a link, `span` or `div` too, as they do on a `<button>`: write those inline.
+- **A quiet button with an edge:** `data-variant="outline"`, for two answers side by side. No fill, a field's edge.
+- **A button for a finger:** `data-size="touch"`, 44px high with 10px at each side, so three short ones fit across a phone. `outline` and `touch` are in `barkui-tools.css` only, not in `barkui.css`.
+- **Where the look stops:** `data-barkui="off"` on an element inside a tool, such as a preview of the page. No rule reaches it or anything in it, not even a `data-barkui` further in. What is inherited still comes through: colour, letters, `color-scheme` and every `--ui-*` and `--bark-*` name. Set the page's own on that element.
 - **A button that waits:** `aria-disabled="true"` without `disabled` looks off and still takes the press.
 - **Light or dark** follows the machine; `data-color-scheme` on the root decides it. `data-surface="inverse"` is the other way round.
 - **Letters** are the system's own in the quiet profile. Without it, load `fonts.css` as well for Geist.
