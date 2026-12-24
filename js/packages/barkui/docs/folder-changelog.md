@@ -9,6 +9,7 @@ Nothing an app has today looks different until it asks.
 
 - **The calm look:** `data-profile="quiet"`, one switch (USING.md, "The calm look").
 - **`barkui-tools.css`:** the same parts for tools that stand on top of another page, with nothing outside `[data-barkui]` (USING.md). The other files hold what they held.
+- **In `barkui-tools.css` alone:** `data-variant="outline"` and `data-size="touch"` on a button, no line under a button that is a link, and `data-barkui="off"`, where the look stops (USING.md). A link, `span` or `div` with `data-slot="button"` no longer takes margin, width, max-width, float, opacity, shadow or transform from the page's plain rules, as a `<button>` never did: write those inline.
 - **A smooth corner:** `data-corner="smooth"`, 6px, on every part, its focus ring outside the box.
 - **Names an app may read:** `--bark-motion-hand`, `-state`, `-slide`, `-home`, `--bark-button-weight`, `--bark-word-gap`, `--bark-group-gap`. The parts' own times read them; the values are the ones they had.
 - **New attributes:** `data-weight="strong"`, `data-paper="warm"` or `"plain"`, and `data-variant="ghost"` on a `segmented-control` and a `menu-trigger`.

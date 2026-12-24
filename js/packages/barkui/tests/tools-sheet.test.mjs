@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
+import postcss from 'postcss'
 import { beforeAll, describe as group, expect, it as test } from 'vitest'
 import { paintedContrast } from '../../../../design/derive.mjs'
 import { LAYERS, toolsFile } from '../build/dist.mjs'
@@ -28,6 +29,11 @@ const folder = [readFileSync(tokensPath, 'utf8'), LAYERS, readWebCss(), base, ..
 // One window for every page: a window for each takes gigabytes here.
 const parser = new (new JSDOM('').window.DOMParser)()
 const dom = (body, html = '') => parser.parseFromString(`<!doctype html><html ${html}><body>${body}</body></html>`, 'text/html')
+/** Every rule of a sheet as it is written, those of @keyframes left out, and what a rule stands in. */
+const above = (node, is) => { for (let n = node.parent; n; n = n.parent) if (is(n)) return n; return null }
+const ruleNodes = (text) => { const all = []; postcss.parse(text).walkRules((r) => { if (!above(r, (n) => /keyframes$/.test(n.name ?? ''))) all.push(r) }); return all }
+/** A selector without what stands in brackets, so only its own combinators are left. */
+const bare = (s) => { let t = s.replace(/"[^"]*"/g, ''); while (/[([][^()[\]]*[)\]]/.test(t)) t = t.replace(/[([][^()[\]]*[)\]]/g, ''); return t }
 const box = (body, more = '') => `<div data-barkui ${more}>${body}</div>`
 
 // Somebody else's page, with everything a sheet of ours might take for its own.
@@ -340,5 +346,113 @@ describe('with no script', () => {
     const phone = cascade(readSheet(css, { pointer: 'coarse' }))
     for (const slot of ['input', 'password-input-control', 'number-input-control', 'combobox-input', 'autocomplete-input'])
       expect(phone.value(at(`<input id="it" data-slot="${slot}">`), 'font-size'), slot).toBe('1rem')
+  })
+})
+
+// What a tool may ask for beyond the folder's own looks (css/tools.css), and the place where the sheet stops.
+describe('what a tool may ask for', () => {
+  const PLACES = SKINS.flatMap((skin) => SURFACES.flatMap((surface) => ['light', 'dark'].flatMap((scheme) => ['', 'data-profile="quiet"'].map((profile) => `${profile} data-skin="${skin}" data-surface="${surface}" data-color-scheme="${scheme}"`))))
+  const button = (more, where = '', tag = 'button') => dom(box(`<${tag} data-slot="button" ${more}>Leave it</${tag}>`, where)).querySelector('[data-slot]')
+
+  it('a button has no line under its words, and nothing else the page says of links, whatever element it is', () => {
+    const loud = 'a, a:hover, span, div { text-decoration: underline; padding: 40px; margin: 9px; width: 100%; height: 300px; min-width: 300px; min-height: 90px; float: right; text-align: right; box-shadow: 0 0 9px red; opacity: 0.1; filter: blur(2px); transform: scale(2); transition: all 1s; background: red; color: red; font: italic 700 30px fantasy }'
+    const both = cascade(readSheet(`${css}\n${loud}`))
+    const props = readSheet(loud).rules[0].decls.map((d) => d.prop)
+    expect(props.length).toBeGreaterThan(15)
+    for (const more of ['', 'data-variant="outline"', 'data-variant="solid"', 'aria-disabled="true"']) for (const tag of ['a', 'span', 'div', 'button']) {
+      const alone = dom(`<${tag} data-barkui data-slot="button" ${more}>Open it</${tag}>`).querySelector('[data-slot]')
+      for (const el of [button(more, '', tag), alone]) expect(both.value(el, 'text-decoration'), el.outerHTML).toBe('none')
+      for (const prop of props) expect(both.value(button(more, '', tag), prop), `${prop} on ${tag} ${more}`).toBe(look.value(button(more), prop))
+    }
+  })
+
+  const edge = (sheetLook, el) => sheetLook.colour(el, 'border-color') ?? /^1px solid (.+)$/.exec(sheetLook.colour(el, 'border'))?.[1]
+  it('data-variant="outline" is a quiet button with an edge: 3:1 off its ground in every look, under the hand, pressed and off, and nothing else is painted', () => {
+    const pinned = cascade(readSheet(pinStates(css)))
+    for (const where of PLACES) for (const hand of ['', 'data-pin="hover"', 'data-pin="hover active"', 'disabled']) {
+      const el = button(`data-variant="outline" ${hand}`, where)
+      const ground = look.colour(el, '--ui-background')
+      const line = edge(pinned, el)
+      expect(line, `${where} ${hand}`).not.toBe('transparent')
+      expect(paintedContrast(line, ground), `${where} ${hand}`).toBeGreaterThanOrEqual(3)
+      // The stitches of the knit corner are drawn in the same ink.
+      expect(pinned.colour(el, '--bark-corner-edge'), `${where} ${hand}`).toBe(line)
+      const fill = pinned.colour(el, 'background-color') ?? pinned.colour(el, 'background')
+      if (!hand || hand === 'disabled') expect(fill, `${where} ${hand}`).toBe('transparent')
+      if (hand !== 'disabled') expect(paintedContrast(pinned.colour(el, 'color'), fill === 'transparent' ? ground : fill), `${where} ${hand}`).toBeGreaterThanOrEqual(4.5)
+    }
+    // Not the frame that says "this is on".
+    const quiet = 'data-profile="quiet"'
+    expect(edge(pinned, button('data-variant="outline"', quiet))).not.toBe(look.colour(button('', quiet), '--ui-muted-foreground'))
+  })
+
+  const px = (v) => {
+    const m = /^calc\(([\d.]+)rem \* ([\d.]+)\)$/.exec(v)
+    return m ? m[1] * m[2] * 16 : v
+  }
+  it('data-size="touch" is 44px high with 10px at each side, and the other sizes are what they were', () => {
+    const size = (more, where) => { const el = button(more, where); return [...['height', 'min-width', 'padding-inline'].map((p) => px(look.value(el, p))), look.value(el, 'font-size')] }
+    for (const where of ['', 'data-profile="quiet"']) for (const variant of ['', 'data-variant="outline"', 'data-variant="solid"', 'data-variant="ghost"']) {
+      expect(size(`data-size="touch" ${variant}`, where), `${where} ${variant}`).toEqual([44, 44, 10, '0.875rem'])
+      expect(size(`data-size="sm" ${variant}`, where)).toEqual([28, 28, 10, '0.8125rem'])
+      expect(size(`data-size="lg" ${variant}`, where)).toEqual([44, 44, 20, '0.9375rem'])
+      expect(size(variant, where).slice(0, 2)).toEqual([36, 36])
+    }
+    expect(px(look.value(button(''), 'padding-inline'))).toBe(14)
+    expect(look.value(button('', 'data-profile="quiet"'), 'padding-inline')).toBe('calc(calc(0.25rem * 5) / 2 - 1px)')
+  })
+
+  it('both keep the focus ring a plain button has, on a smooth corner and a knit one, also while they wait', () => {
+    const pinned = cascade(readSheet(pinStates(css)))
+    const RING = ['outline', 'box-shadow', 'border-color', 'background-image', '--bark-ring-edge']
+    const ring = (more, where) => { const el = button(`${more} data-pin="focus-visible"`, where); return RING.map((p) => pinned.colour(el, p)) }
+    for (const where of ['data-corner="soft"', 'data-corner="soft" data-profile="quiet"']) for (const waits of ['', 'aria-disabled="true"']) for (const more of ['data-variant="outline"', 'data-size="touch"', 'data-variant="outline" data-size="touch"']) {
+      expect(ring(`${more} ${waits}`, where), `${where} ${more} ${waits}`).toEqual(ring(waits, where))
+      expect(ring(`${more} ${waits}`, where)[2], `${where} ${more} ${waits}`).toBe(look.colour(button(''), '--ui-ring-border'))
+    }
+    for (const where of ['data-corner="smooth"', 'data-profile="quiet"']) for (const waits of ['', 'aria-disabled="true"']) for (const more of ['data-variant="outline"', 'data-size="touch"']) {
+      const [, shadow] = ring(`${more} ${waits}`, where)
+      expect(shadow, `${where} ${more} ${waits}`).toBe(ring('', where)[1])
+      expect(shadow).toContain(look.colour(button('', where), '--ui-ring-border'))
+    }
+  })
+})
+
+describe('data-barkui="off"', () => {
+  const STOP = ':where(:not([data-barkui="off"], [data-barkui="off"] *))'
+  it('is written on every rule there is, also a rule inside another that reaches further down', () => {
+    const open = []
+    let held = 0
+    for (const node of ruleNodes(css)) {
+      const scope = above(node, (n) => n.name === 'scope')
+      if (scope) {
+        const [, from, until] = /^\((.*)\) to \((.*)\)$/.exec(scope.params)
+        if (splitTop(from).every((s) => s.endsWith(STOP)) && splitTop(until).includes('[data-barkui="off"]')) held++
+        else open.push(`@scope ${scope.params}`)
+        continue
+      }
+      for (const arm of splitTop(node.selector)) {
+        // A rule in another says & for the element that one is about, which is held there. Anything beyond it is not.
+        const same = above(node, (n) => n.type === 'rule') && /^&(?![\w*])/.test(arm) && !/[\s>+~]/.test(bare(arm))
+        if (same || arm.replace(/::[\w-]+(\([^)]*\))?$/, '').endsWith(STOP)) held++
+        else open.push(arm)
+      }
+    }
+    expect(open).toEqual([])
+    expect(held).toBeGreaterThan(900)
+  })
+  it('gets nothing from the sheet, nor does anything in it, however many parts stand round it; a root that is a part is reached', () => {
+    const slots = [...new Set([...css.matchAll(/\[data-slot="([\w-]+)"\]/g)].map(([, s]) => s))]
+    const inside = (off) => dom(`<div data-barkui data-profile="quiet">${slots.map((s) => `<div data-slot="${s}">`).join('')}<div ${off} data-slot="popover-content" data-surface="raised" data-skin="fjord" data-profile="quiet" data-corner="smooth">
+      <p>Text <a href="#">link</a><small>s</small></p><svg></svg>${parts.map((p) => p.example).join('')}<div data-barkui data-corner="smooth"><button data-barkui data-slot="button">In it again</button></div></div>`)
+    const doc = inside('id="off" data-barkui="off"')
+    const all = [doc.getElementById('off'), ...doc.querySelectorAll('#off *')]
+    expect(all.length).toBeGreaterThan(300)
+    expect(all.flatMap((el) => look.matching(el).map((m) => `${el.outerHTML.slice(0, 80)}: ${m.rule.selector}`))).toEqual([])
+    // The same page with the word taken away is full of rules: what holds them out is the word.
+    const on = inside('id="off"')
+    for (const el of [on.getElementById('off'), on.querySelector('#off svg'), on.querySelector('#off [data-slot="button"]')]) expect(look.matching(el).length, el.localName).toBeGreaterThan(0)
+    const root = dom('<button data-barkui data-slot="button" data-variant="outline">Undo</button>').querySelector('button')
+    expect(look.value(root, 'height')).toBe(look.value(dom(box('<button data-slot="button"></button>')).querySelector('button'), 'height'))
   })
 })
