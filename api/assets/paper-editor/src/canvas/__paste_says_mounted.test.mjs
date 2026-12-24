@@ -163,6 +163,62 @@ test("a paste that was refused in silence is told, and one refused in words says
   assert.equal(said(refused), null);
   assert.match(refused.querySelector("[data-bp-text-boundary]").textContent, /not applied\.$/);
 });
+// Our own copy of these blocks, as the clipboard has it.
+async function copyOf(blocks, change) {
+  const from = await mount({}, blocks);
+  change?.(from);
+  from._editor.commands.selectAll();
+  const { dom, text } = from._editor.view.serializeForClipboard(from._editor.state.selection.content());
+  from.remove();
+  return [dom.innerHTML, text];
+}
+const linked = (href, text = "kartet") => [{ type: "text", value: "Se " }, { type: "link", href, children: words(text) }, { type: "text", value: " her" }];
+const NO_HEADINGS = field({ styles: ["normal"], lists: [] });
+test("our own copy: the address of a link is told where it went with the block around it, and only there", async () => {
+  const at = "https://e.com/kart";
+  const COPIES = {
+    "a heading": [{ type: "heading", level: 1, content: linked(at) }], "a heading of another level": [{ type: "heading", level: 3, content: linked(at) }],
+    "a heading between texts": [{ type: "paragraph", content: words("F\u00f8r") }, { type: "heading", level: 2, content: linked(at) }, { type: "paragraph", content: words("Etter") }],
+    "a mail address": [{ type: "heading", level: 1, content: linked("mailto:kari@e.com", "Kari") }], "a page link": [{ type: "heading", level: 1, content: [{ type: "text", value: "Se " }, { type: "wikilink", target: "Plan", children: words("planen") }] }],
+    "a caption": [{ type: "gauge", caption: linked(at) }],
+  };
+  for (const [name, parts] of Object.entries(COPIES)) {
+    const blocks = parts.map((part, i) => ({ id: `b-${i}`, ...part }));
+    const copy = await copyOf(blocks);
+    const lost = await pasted(NO_HEADINGS, ...copy);
+    assert.equal(said(lost)?.textContent, "The address of a link was left out.", `${name}: ${lines(lost)}`);
+    const kept = await pasted({}, ...copy);
+    assert.equal(said(kept)?.textContent, undefined, `${name}, in a paper`);
+  }
+  // It can still be read; the field has no links at all; the block lands whole; or its text is one the field takes.
+  const shown = await pasted(NO_HEADINGS, ...await copyOf([{ id: "h", type: "heading", level: 1, content: linked(at, at) }]));
+  assert.deepEqual([solid(lines(shown)), said(shown)], [`ZqSe${at}her`, null]);
+  const none = await pasted(field({ styles: ["normal"], annotations: [] }), ...await copyOf([{ id: "h", type: "heading", level: 1, content: linked(at) }]));
+  assert.deepEqual([solid(lines(none)), said(none)], ["ZqSekartether", null]);
+  for (const block of [{ type: "list", ordered: false, items: [linked(at)] }, { type: "blockquote", content: linked(at) }, { type: "table", rows: [[linked(at), words("x")]] }]) {
+    const canvas = await pasted(field(), ...await copyOf([{ id: "b", ...block }]));
+    assert.deepEqual([said(canvas)?.textContent, solid(lines(canvas)).includes("Sekartether")], [undefined, true], block.type);
+  }
+  const button = await pasted({}, ...await copyOf([{ id: "a", type: "action", label: "Trykk", href: at }]));
+  assert.equal(said(button), null);
+});
+test("our own copy: an address that was changed since the list came is the one that counts", async () => {
+  const copy = await copyOf([{ id: "l", type: "list", ordered: false, items: [linked("https://e.com/gammel")] }], (from) => {
+    const { state, view } = from._editor;
+    let at = 0;
+    state.doc.descendants((node, pos) => { if (node.text === "kartet") at = pos; });
+    view.dispatch(state.tr.removeMark(at, at + 6).addMark(at, at + 6, state.schema.marks.link.create({ href: "https://e.com/ny" })));
+  });
+  assert.ok(copy[0].includes("https://e.com/ny") && copy[0].includes("https://e.com/gammel"), "the list still has its old source");
+  const canvas = await pasted({}, ...copy);
+  assert.equal(said(canvas)?.textContent, undefined);
+});
+test("our own copy: where a picture or a film lies is no text of the page", async () => {
+  for (const [media, name] of [[{ type: "image", src: "https://e.com/k.png" }, "an image"], [{ type: "image", src: "https://e.com/k.png", alt: "Kart" }, "an image"], [{ type: "video", src: "https://e.com/f.mp4", poster: "https://e.com/f.jpg" }, "a video"]]) {
+    const canvas = await pasted(field(), ...await copyOf([paragraph("a", "F\u00f8r"), { id: "m", ...media }, paragraph("e", "Etter")]));
+    assert.ok(said(canvas).textContent.startsWith(`Pasted the text. Left out: ${name}.`), said(canvas).textContent);
+  }
+});
 test("our own copy: a title the field has no place for is told, and a copy that lands whole is not", async () => {
   const blocks = [paragraph("a", "Hei"), { id: "c", type: "callout", tone: "note", title: "Tittel", content: words("Kropp") }, { id: "k", type: "code", value: "a_b()", lang: "js" }, { id: "e", type: "expandable", summary: "Mer", blocks: [paragraph("x", "Inni")] }];
   const from = await mount({}, blocks);
@@ -238,6 +294,33 @@ for (const [name, [html, plain, options, made]] of Object.entries(KEPT)) test(`n
   made?.(canvas);
   assert.equal(said(canvas)?.textContent, undefined, lines(canvas));
   canvas.remove();
+});
+// Every kind of block that Markdown has, beside every kind of formatting. What a block stores may stand in another order
+// than it is written: a picture keeps its address before its text. An address that becomes a link is there twice.
+const BESIDE = {
+  "a picture": "![Kart over byen](https://e.com/k.png)", "two pictures": "![Kart](https://e.com/k.png)\n\n![By](https://e.com/b.png)", "a callout": "> [!note] Husk dette\n> Ta med vann", "code": "```js\nconst x = 1;\n```", "a diagram": "```mermaid caption=Kart%20her\ngraph TD\n```",
+  "a table": "| Navn | By |\n| --- | --- |\n| Kari | Oslo |", "a checklist": "- [x] Egg\n- [ ] Melk", "an address first": "https://e.com/a/b er kartet", "an address in a line": "Se https://e.com/a/b her", "an address last": "Se https://e.com/a/b", "a mail address": "Skriv til kari@e.com",
+};
+const FORMATTING = [["**fet** tekst", true], ["Se *her*:", true], ["kj\u00f8r `npm start` n\u00e5", true], ["~~gammel~~ ny", true], ["- [x](https://e.com/x)", true], ["# Hei"], ["- a\n- b"], ["1. Kok\n2. Hell"], ["Se https://e.com/z"]];
+for (const [name, block] of Object.entries(BESIDE)) test(`nothing but signs went, in Markdown with ${name} beside every kind of formatting`, async () => {
+  for (const attributes of [{}, field({ styles: ["normal", "h1"], lists: ["bullet", "number"], marks: ["strong", "em", "code", "strikethrough"], of: ["code", "table", "image", "callout", "diagram"] })]) for (const [line, signs] of FORMATTING) for (const text of [`${block}\n\n${line}\n\n- a`, `# Hei\n\n${line}\n\n${block}`]) {
+    const canvas = await pasted(attributes, "", text);
+    assert.equal(said(canvas)?.textContent, signs && `${SIGNS} ${INSTEAD}`, `${text}: ${lines(canvas)}`);
+    canvas.remove();
+  }
+});
+test("a list shows the number of a line that came in from the edge", async () => {
+  const cell = [{ id: "t", type: "table", rows: [[words("Zq"), words("B")]] }];
+  for (const [blocks, at] of [[[paragraph("p-1", "Zq")], [3]], [[paragraph("p-1", "")], [1]], [cell, [6]]]) {
+    for (const line of ["   1. Kok", "\t1. Kok", " 2. Kok", "   3) Kok"]) {
+      const canvas = await pasted({}, "", line, { blocks, at });
+      let start = null;
+      doc(canvas).descendants((node) => { if (node.type.name === "orderedList") ({ start } = node.attrs); });
+      assert.deepEqual([start, said(canvas)?.textContent], [Number(/\d/.exec(line)[0]), undefined], line);
+    }
+    const letter = await pasted({}, "", "   C. Hansen", { blocks, at });
+    assert.equal(said(letter)?.textContent, `${SOME} ${INSTEAD}`, "it shows 3, and no C");
+  }
 });
 test("an address that was refused, or that made no link of the words, is still told", async () => {
   const canvas = await pasted(BARE, "<span>https://e.com/a</span>", "https://e.com/a", OVER);

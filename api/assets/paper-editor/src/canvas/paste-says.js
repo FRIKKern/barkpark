@@ -35,6 +35,8 @@ export function plainPasteKeys(nav = globalThis.navigator) {
 const UNSEEN = "head, noscript, object, script, style, template, title, [hidden], [style*='display:none' i], [style*='display: none' i], [style*='mso-list:Ignore' i], [style*='mso-list: Ignore' i], [style*='mso-hide:all' i]";
 // Attributes that say what a block is, not what it reads.
 const NO_WORDS = /^bp(Id|Type|SectionCell)$|(Source|Key|Id)$|^(id|type|align|textAlign|tone|kind|variant|layout|lang|priority|config|cells|uploadError|previewUrl)$/;
+// Where a block leads, or where its picture lies, which is an address and no text of its.
+const PLACE = /^(href|url|src|poster)$/;
 const SPACES = /[\s\u00ad\u200b-\u200f\u2060\ufeff]+/g;
 // What Markdown takes away when it makes formatting of a line. Any other character that is missing was left out.
 const SIGN = /[\\*_~`=[\]()#|<>!+-]+/g;
@@ -81,41 +83,55 @@ export function placesOf(maps) {
 
 // ── what a page, or a clipboard, reads ───────────────────────────────────────
 
-function strings(value, out) {
-  if (typeof value === "string") out.push(value);
-  else if (Array.isArray(value)) for (const part of value) strings(part, out);
-  else if (value && typeof value === "object") for (const [key, part] of Object.entries(value)) if (!NO_WORDS.test(key)) strings(part, out);
+// The words in a value, and by themselves its addresses.
+function strings(value, words, places) {
+  if (typeof value === "string") words.push(value);
+  else if (Array.isArray(value)) for (const part of value) strings(part, words, places);
+  else if (value && typeof value === "object") for (const [key, part] of Object.entries(value)) if (!NO_WORDS.test(key)) strings(part, PLACE.test(key) ? places : words, places);
 }
 
 // What one node reads by itself: its letters, or what its attributes say, such as a title or code. `links`: where they
-// lead too, as in Markdown, where the address is a part of what was pasted.
+// lead too, as in Markdown, where the address is a part of what was pasted, and stands after the words.
 function reads(node, out, links = false, text = node.text) {
-  if (!node.isText) return strings(node.attrs, out);
+  if (!node.isText) {
+    const places = [];
+    strings(node.attrs, out, places);
+    if (links) out.push(...places);
+    return;
+  }
   // A page link written [[Page|words]] has the page's name first.
   if (links) for (const mark of node.marks) if (mark.type.name === "wikilink") out.push(mark.attrs.target || "");
   out.push(text);
   if (links) for (const mark of node.marks) if (mark.type.name === "link") out.push(mark.attrs.href || "");
 }
 
-export function textIn(doc, places, links) {
+// `numbers`: those a list shows too, as "1." or "1)". Tiptap makes a list of a pasted line that starts with one.
+export function textIn(doc, places, links, numbers) {
   const out = [];
-  for (const [from, to] of places) if (to > from) doc.nodesBetween(from, to, (node, pos) => {
+  for (const [from, to] of places) if (to > from) doc.nodesBetween(from, to, (node, pos, parent, index) => {
+    if (numbers && pos >= from && parent?.type.name === "orderedList") out.push(`${(parent.attrs.start ?? 1) + index}.)`);
     if (node.isText) reads(node, out, links, node.text.slice(Math.max(0, from - pos), to - pos));
-    else if (pos >= from) reads(node, out); // else it stood there before
+    else if (pos >= from) reads(node, out, links); // else it stood there before
   });
   return out.join("");
 }
 
-// Our own copy. A block it starts or ends inside of is not a part of it, only what was selected there.
-function sliceText({ content, openStart, openEnd }) {
+// Every node of our own copy. A block it starts or ends inside of is not a part of it, only what was selected there.
+function nodesOf({ content, openStart, openEnd }) {
   const out = [];
   const walk = (fragment, start, end) => fragment.forEach((node, _offset, i) => {
     const [first, last] = [start > 0 && i === 0, end > 0 && i === fragment.childCount - 1];
     if (!node.isText && (first || last)) return walk(node.content, first ? start - 1 : 0, last ? end - 1 : 0);
-    reads(node, out);
-    node.descendants((child) => reads(child, out));
+    out.push(node);
+    node.descendants((child) => { out.push(child); });
   });
   walk(content, openStart, openEnd);
+  return out;
+}
+
+function sliceText(slice) {
+  const out = [];
+  for (const node of nodesOf(slice)) reads(node, out);
   return out.join("");
 }
 
@@ -196,11 +212,28 @@ const OWN = /^(javascript|x-apple-data-detectors):/i;
 const addresses = (body) => [...body.querySelectorAll("a[href]")]
   .filter((a) => a.textContent.trim()).map((a) => a.getAttribute("href").trim()).filter((href) => href && !OWN.test(href));
 
+// Where one node of ours leads: its links, to a page too, and what a button or a card has beside its words.
+function hrefs(value, out) {
+  if (value && typeof value === "object") for (const [key, part] of Object.entries(value)) {
+    if (key === "href" && typeof part === "string") out.push(part);
+    else if (!NO_WORDS.test(key)) hrefs(part, out);
+  }
+}
+function leads(node) {
+  const out = [];
+  if (!node.isText) hrefs(node.attrs, out);
+  else if (node.text.trim()) for (const { type, attrs } of node.marks) {
+    if (type.name === "link") out.push(attrs.href);
+    if (type.name === "wikilink") out.push(`[[${attrs.target}]]`);
+  }
+  return out.filter((href) => href && !OWN.test(href));
+}
+
 // Where the links in those places lead.
 function linksIn(doc, places) {
   const found = new Set();
-  for (const [from, to] of places) if (to > from) doc.nodesBetween(from, to, (node) => {
-    for (const mark of node.marks) if (mark.type.name === "link") found.add(leadsTo(mark.attrs.href));
+  for (const [from, to] of places) if (to > from) doc.nodesBetween(from, to, (node, pos) => {
+    if (node.isText || pos >= from) for (const href of leads(node)) found.add(leadsTo(href));
   });
   return found;
 }
@@ -248,7 +281,7 @@ export function beforeDrop(canvas, view, event) {
 
 function shown(html) {
   const body = seen(html);
-  return { came: body.textContent, body };
+  return { came: body.textContent, body, hrefs: addresses(body) };
 }
 
 function begin(canvas, view, paste) {
@@ -280,7 +313,7 @@ export function leftOut(canvas, names) {
 }
 
 export function ownCopy(canvas, slice) {
-  if (canvas._paste) Object.assign(canvas._paste, { came: sliceText(slice), links: false, body: null, own: true });
+  if (canvas._paste) Object.assign(canvas._paste, { came: sliceText(slice), hrefs: nodesOf(slice).flatMap(leads), links: false, body: null, own: true });
 }
 
 export function readAsMarkdown(canvas, text, vocab) {
@@ -289,24 +322,24 @@ export function readAsMarkdown(canvas, text, vocab) {
   Object.assign(canvas._paste, { came: markdownText(text, numbered), unnumbered: numbered ? markdownText(text, true, true) : null });
 }
 
-function say(canvas, doc, maps, { before, came, unnumbered, links, body, own, over, plain, written, names }) {
+function say(canvas, doc, maps, { before, came, unnumbered, links, body, hrefs = [], own, over, plain, written, names }) {
   const places = placesOf(maps);
-  const put = textIn(doc, places, links);
+  // Markdown is read without the numbers that its lists show (markdownText).
+  const put = textIn(doc, places, links, links && unnumbered === undefined);
   let what = lost(came, put);
   // Nothing was put in where the words it was pasted over stand as they were. An address makes a link of them, and it is
   // as well when they are the very same words.
   const covered = over && !over.empty ? [[maps.reduce((at, map) => map.map(at, -1), over.from), maps.reduce((at, map) => map.map(at, 1), over.to)]] : [];
   const lead = linksIn(doc, [...places, ...covered]);
-  const refused = !!what && !solid(put);
+  const refused = !!what && !solid(textIn(doc, places, true));
   if (refused && (lead.has(leadsTo(came)) || lost(came, textIn(doc, covered, links)) === null)) what = null;
   // Beside the numbers of a list, which may be all that is missing: the list shows others.
   const beside = what === "words" && unnumbered != null ? lost(unnumbered, put) : what;
   const renumbered = beside !== what;
   const signs = beside === "signs" && !own && !(body && signsAlone(body));
   if (!what) {
-    const linked = !body || !markAllowed("link", parseVocabulary(canvas.getAttribute("data-vocabulary")))
-      || addresses(body).map(leadsTo).every((address) => lead.has(address) || solid(put).includes(address));
-    if (linked) return;
+    if (!markAllowed("link", parseVocabulary(canvas.getAttribute("data-vocabulary")))) return;
+    if (hrefs.map(leadsTo).every((address) => lead.has(address) || solid(put).includes(address))) return;
   } else if (refused) {
     // Whoever refused it may have said why.
     if (!canvas.querySelector("[data-bp-paste-notice], [data-bp-text-boundary], [data-bp-figure-constraint]")) canvas._showHTMLPasteNotice(t(NOTHING_HELD));
