@@ -140,7 +140,8 @@ test("signs that were left out, and became no formatting, are not told as format
   const from = await mount({}, [paragraph("a", "Hei"), { id: "c", type: "callout", tone: "note", title: "**", content: words("Kropp") }]);
   from._editor.commands.selectAll();
   const { dom, text } = from._editor.view.serializeForClipboard(from._editor.state.selection.content());
-  assert.match(said(await pasted(BARE, dom.innerHTML, text))?.textContent ?? "", /^Some of the text was left out\./, "a title in our own copy");
+  const title = await pasted(BARE, dom.innerHTML, text);
+  assert.deepEqual([solid(lines(title)), said(title)], ["ZqHei**Kropp", null], "a title in our own copy, which lands");
   const code = await pasted({}, "<div><span>import</span> <span>__init__</span></div>", "import __init__");
   assert.equal(said(code)?.textContent, `${SIGNS} ${INSTEAD}`, "from a code editor, where they did");
 });
@@ -181,7 +182,6 @@ test("our own copy: the address of a link is told where it went with the block a
     "a heading": [{ type: "heading", level: 1, content: linked(at) }], "a heading of another level": [{ type: "heading", level: 3, content: linked(at) }],
     "a heading between texts": [{ type: "paragraph", content: words("F\u00f8r") }, { type: "heading", level: 2, content: linked(at) }, { type: "paragraph", content: words("Etter") }],
     "a mail address": [{ type: "heading", level: 1, content: linked("mailto:kari@e.com", "Kari") }], "a page link": [{ type: "heading", level: 1, content: [{ type: "text", value: "Se " }, { type: "wikilink", target: "Plan", children: words("planen") }] }],
-    "a caption": [{ type: "gauge", caption: linked(at) }],
   };
   for (const [name, parts] of Object.entries(COPIES)) {
     const blocks = parts.map((part, i) => ({ id: `b-${i}`, ...part }));
@@ -200,6 +200,8 @@ test("our own copy: the address of a link is told where it went with the block a
     const canvas = await pasted(field(), ...await copyOf([{ id: "b", ...block }]));
     assert.deepEqual([said(canvas)?.textContent, solid(lines(canvas)).includes("Sekartether")], [undefined, true], block.type);
   }
+  const unknown = await pasted(NO_HEADINGS, ...await copyOf([{ id: "g", type: "gauge", caption: linked(at) }]));
+  assert.match(said(unknown).textContent, /^Nothing was pasted\./, "a block nobody knows");
   const button = await pasted({}, ...await copyOf([{ id: "a", type: "action", label: "Trykk", href: at }]));
   assert.equal(said(button), null);
 });
@@ -229,11 +231,15 @@ test("our own copy: words that a block stores and nobody sees are no text of its
     assert.deepEqual([solid(lines(canvas)), said(canvas)?.textContent], ["ZqHeiKropp", undefined], type);
     assert.equal(said(await pasted({}, ...copy)), null, `${type}, in a paper`);
   }
-  // What can be seen is told all the same.
-  const titled = await copyOf([paragraph("a", "Hei"), { id: "b", type: "callout", tone: "note", title: "Tittel", content: words("Kropp"), text: "Gammel tekst" }]);
-  assert.match(said(await pasted(BARE, ...titled))?.textContent ?? "", /^Some of the text was left out\./);
+  // What can be seen lands, as a callout's title, or is told of all the same, as the name on a pullquote.
+  const titled = await pasted(BARE, ...await copyOf([paragraph("a", "Hei"), { id: "b", type: "callout", tone: "note", title: "Tittel", content: words("Kropp"), text: "Gammel tekst" }]));
+  assert.deepEqual([solid(lines(titled)), said(titled)?.textContent], ["ZqHeiTittelKropp", undefined]);
+  const named = await pasted(BARE, ...await copyOf([paragraph("a", "Hei"), { id: "b", type: "pullquote", cite: "Ibsen", content: words("Kropp"), text: "Gammel tekst" }]));
+  assert.equal(solid(lines(named)), "ZqHeiKropp");
+  assert.match(said(named)?.textContent ?? "", /the name on a quote/);
+  for (const canvas of [titled, named]) assert.equal(JSON.stringify(canvas.recoverySnapshot().blocks).includes("Gammel"), false);
 });
-test("our own copy: a title the field has no place for is told, and a copy that lands whole is not", async () => {
+test("our own copy: a title the field has no place for lands as a line, and nothing is told", async () => {
   const blocks = [paragraph("a", "Hei"), { id: "c", type: "callout", tone: "note", title: "Tittel", content: words("Kropp") }, { id: "k", type: "code", value: "a_b()", lang: "js" }, { id: "e", type: "expandable", summary: "Mer", blocks: [paragraph("x", "Inni")] }];
   const from = await mount({}, blocks);
   const copied = (...range) => {
@@ -244,13 +250,15 @@ test("our own copy: a title the field has no place for is told, and a copy that 
     return [dom.innerHTML, text];
   };
   assert.equal(said(await pasted({}, ...copied())), null);
-  assert.match(said(await pasted(BARE, ...copied())).textContent, /^Some of the text was left out\./);
+  const whole = await pasted(BARE, ...copied());
+  assert.deepEqual([solid(lines(whole)), said(whole)], ["ZqHeiTittelKroppa_b()MerInni", null]);
   // The title stands in the copy's own stamp alone, and not in the text of its HTML.
   const one = await mount({}, blocks.slice(0, 2));
   one._editor.commands.selectAll();
   const { dom, text } = one._editor.view.serializeForClipboard(one._editor.state.selection.content());
   assert.equal(dom.textContent.includes("Tittel"), false);
-  assert.equal(said(await pasted(BARE, dom.innerHTML, text)).textContent, SOME);
+  const titled = await pasted(BARE, dom.innerHTML, text);
+  assert.deepEqual([solid(lines(titled)), said(titled)], ["ZqHeiTittelKropp", null]);
   const code = await mount({}, blocks.slice(2, 3));
   code._editor.commands.selectAll();
   const of = code._editor.view.serializeForClipboard(code._editor.state.selection.content());
