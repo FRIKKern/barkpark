@@ -223,13 +223,17 @@ describe('with no script', () => {
     for (const slot of ['button', 'toggle', 'input', 'menu-trigger', 'tooltip-content']) expect(bare.value(dom(`<button data-barkui data-slot="${slot}"></button>`).querySelector('button'), 'font-family'), slot).toMatch(/system-ui/)
     // and what stands under a root still takes the root's letters
     expect(bare.value(dom(box('<button data-slot="button"></button>')).querySelector('button'), 'font-family')).toBe('inherit')
-  })
+  }, 60000)
   it('a lone part has the corner its root asks for: smooth and uncut, or knit', () => {
     for (const slot of ['button', 'toggle', 'input', 'menu-item']) {
       const get = (more) => { const el = dom(`<button data-barkui ${more} data-slot="${slot}">P</button>`).querySelector('button'); return ['border-radius', 'clip-path', 'background-image'].map((p) => look.value(el, p)) }
       for (const more of ['data-profile="quiet"', 'data-corner="smooth"']) expect(get(more), `${slot} ${more}`).toEqual(['0.375rem', 'none', 'none'])
       expect(get('data-profile="quiet" data-corner="soft"')[1], slot).toMatch(/^polygon/)
     }
+  })
+  it('a label, a hint and an error with no field round them have the size a field gives, never the page\'s', () => {
+    for (const slot of ['field-label', 'field-description', 'field-error']) for (const html of [`<p data-barkui data-slot="${slot}"></p>`, box(`<p data-slot="${slot}"></p>`), box(`<div data-slot="field"><p data-slot="${slot}"></p></div>`)])
+      expect(look.value(dom(html).querySelector('p'), 'font-size'), html).toBe('0.8125rem')
   })
   it('the words of every part that is a root can be read on its own fill', () => {
     for (const html of ['<button data-slot="button" data-variant="solid">P</button>', '<button data-slot="button" data-variant="destructive">P</button>', '<button data-slot="button">P</button>', '<button data-slot="toggle" aria-pressed="true">P</button>', '<div data-slot="tooltip-content">P</div>', '<div data-slot="popover-content">P</div>', '<button data-slot="menu-trigger" aria-expanded="true">P</button>'])

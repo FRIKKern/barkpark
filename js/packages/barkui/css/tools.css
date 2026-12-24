@@ -71,6 +71,8 @@
      the build reads this name in every font: inherit. Under a root the name says nothing, so inherit stands. */
   [data-barkui] { --bark-root-font: 400 1rem/1.5 var(--ui-font-sans); }
   [data-barkui] :not([data-barkui]) { --bark-root-font: initial; }
+  /* A label, a hint or an error with no field round it: the field gives them their size, and here nothing else would. */
+  [data-barkui] { --bark-field-label-text: 0.8125rem; }
 }
 
 /* A switch whose frame no script places: the choice carries the frame itself. */
