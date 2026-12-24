@@ -1,6 +1,7 @@
 import { PendingInput } from "./pending-input.js";
 import { FormatBubble } from "../format-bubble.js";
 import { syncBlockHandle } from "./block-handle-switch.js";
+import { startVersions } from "./undo-own-steps.js";
 
 
 function getObservedAttributes() {
@@ -354,6 +355,7 @@ function setBlocks(value) {
     }
   }
   this._blocks = Array.isArray(value) ? value : [];
+  startVersions(this);
   this._inflightOps = null;
   this._awaitingOwnEchoes = [];
   this._dirtyWhileInflight = false;

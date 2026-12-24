@@ -17192,6 +17192,16 @@ msgstr "Det du skriver her, blir ikke lenger lagret. Kopier det du nettopp skrev
 
 #: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
+msgid "Can't undo this: it has been changed elsewhere since."
+msgstr "Kan ikke angre dette: det er endret et annet sted siden."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't redo this: it has been changed elsewhere since."
+msgstr "Kan ikke gjøre om dette: det er endret et annet sted siden."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
 msgid "Some of the text was left out."
 msgstr "Noe av teksten kom ikke med."
 

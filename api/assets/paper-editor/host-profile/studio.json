@@ -444,6 +444,12 @@
     },
     {
       "names": [
+        "_sawServerBlocks"
+      ],
+      "why": "bp-paper-editor-hooks.js tells the canvas of each stored version as it comes, with its revision, so undo knows which changes are this page's own (EMBED-CONTRACT.md, Known reach-ins)"
+    },
+    {
+      "names": [
         "bp-canvas-readonly-chip"
       ],
       "why": "the hooks write the canvas's empty-render chip into a paint hole when a fleet render is empty"

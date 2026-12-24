@@ -17194,3 +17194,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "A number or label in a list was changed or left out."
 msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't undo this: it has been changed elsewhere since."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't redo this: it has been changed elsewhere since."
+msgstr ""

@@ -8,6 +8,7 @@ import {
 import { storeWordsWhereTheyStand } from "./stored-words.js";
 import { parseVocabulary } from "./vocabulary.js";
 import { Fragment, Mark } from "@tiptap/pm/model";
+import { insideSign } from "./undo-own-steps.js";
 
 
 // Collect attribute-only refreshes without replacing text or changing its undo
@@ -44,7 +45,53 @@ function canMapExternalNode(node, next) {
   for (let i = 0; i < node.childCount; i++) if (!canMapExternalNode(node.child(i), next.child(i))) return false;
   return true;
 }
-function mapExternalNode(tr, node, next, position) {
+// The parts [from, to, newFrom, newTo] of a text that differ. A run of letters both sides
+// share stays where it is: two words written at each end of mine do not replace mine.
+// No part begins or ends inside a sign (a smiley is two halves).
+const SHARED_RUN = 4;
+const plain = (content) => {
+  const text = content.textBetween(0, content.size, "", "\ufffc");
+  return text.length === content.size ? text : "";
+};
+function wholeSigns(content, next, [from, to, newFrom, newTo]) {
+  const [old, now] = [plain(content), plain(next)];
+  while (insideSign(old, from) || insideSign(now, newFrom)) { from--; newFrom--; }
+  while (insideSign(old, to) || insideSign(now, newTo)) { to++; newTo++; }
+  return [from, to, newFrom, newTo];
+}
+function differences(content, next, whole) {
+  const [from, to, newFrom, newTo] = whole;
+  if (to - from < SHARED_RUN || newTo - newFrom < SHARED_RUN || (to - from) * (newTo - newFrom) > 1e6) return [whole];
+  const letters = (fragment, start, end) => {
+    const out = [];
+    fragment.cut(start, end).forEach((child) => {
+      for (let i = 0; i < child.nodeSize; i++) out.push({ letter: child.isText ? child.text[i] : child, marks: child.marks });
+    });
+    return out;
+  };
+  const old = letters(content, from, to);
+  const now = letters(next, newFrom, newTo);
+  const same = (a, b) => (a.letter === b.letter || (a.letter.eq && b.letter.eq && a.letter.eq(b.letter))) && Mark.sameSet(a.marks, b.marks);
+  let best = { size: 0 };
+  let above = [];
+  for (let i = 0; i < old.length; i++) {
+    const row = [];
+    for (let j = 0; j < now.length; j++) {
+      row[j] = same(old[i], now[j]) ? (above[j - 1] || 0) + 1 : 0;
+      if (row[j] > best.size) best = { size: row[j], at: i + 1 - row[j], newAt: j + 1 - row[j] };
+    }
+    above = row;
+  }
+  const [before, after] = [plain(content), plain(next)];
+  const inside = (more) => insideSign(before, from + best.at + more) || insideSign(after, newFrom + best.newAt + more);
+  while (best.size && inside(0)) { best.at++; best.newAt++; best.size--; }
+  while (best.size && inside(best.size)) best.size--;
+  if (best.size < SHARED_RUN) return [whole];
+  const left = [from, from + best.at, newFrom, newFrom + best.newAt];
+  const right = [from + best.at + best.size, to, newFrom + best.newAt + best.size, newTo];
+  return [left, right].flatMap((part) => (part[0] === part[1] && part[2] === part[3] ? [] : differences(content, next, part)));
+}
+function mapExternalNode(tr, node, next, position, theirs) {
   if (node.eq(next)) return;
   tr.setNodeMarkup(position, next.type, next.attrs, next.marks);
   if (node.isTextblock) {
@@ -67,7 +114,12 @@ function mapExternalNode(tr, node, next, position) {
       let oldEnd = end.a, newEnd = end.b;
       const overlap = start - Math.min(oldEnd, newEnd);
       if (overlap > 0) { oldEnd += overlap; newEnd += overlap; }
-      tr.replaceWith(position + 1 + start, position + 1 + oldEnd, next.content.cut(start, newEnd));
+      // From the end, so the earlier places stay right.
+      const whole = [start, oldEnd, start, newEnd];
+      const parts = theirs ? differences(node.content, next.content, wholeSigns(node.content, next.content, whole)) : [whole];
+      for (const part of parts.reverse()) {
+        tr.replaceWith(position + 1 + part[0], position + 1 + part[1], next.content.cut(part[2], part[3]));
+      }
     }
     return;
   }
@@ -75,14 +127,14 @@ function mapExternalNode(tr, node, next, position) {
   let offset = position + 1 + node.content.size;
   for (let i = node.childCount - 1; i >= 0; i--) {
     const child = node.child(i); offset -= child.nodeSize;
-    mapExternalNode(tr, child, next.child(i), offset);
+    mapExternalNode(tr, child, next.child(i), offset, theirs);
   }
 }
 
 // Replace one top-level node in place, keeping what the caret and local undo
 // steps map through: attribute-only refreshes first, then a mapped text or
 // container diff, and a plain replace only when neither fits.
-function replaceTopNode(tr, node, replacement, position) {
+function replaceTopNode(tr, node, replacement, position, theirs = false) {
   if (node.eq(replacement)) return;
   // Saved carrier metadata can change without changing the text. Refresh
   // attributes in place: replacing that text maps local undo steps away.
@@ -104,7 +156,7 @@ function replaceTopNode(tr, node, replacement, position) {
       }
     }
   } else if (canMapExternalNode(node, replacement)) {
-    mapExternalNode(tr, node, replacement, position);
+    mapExternalNode(tr, node, replacement, position, theirs);
   } else {
     tr.replaceWith(position, position + node.nodeSize, replacement);
   }

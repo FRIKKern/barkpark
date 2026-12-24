@@ -4,6 +4,7 @@ import { deepClone } from "./projection-json.js";
 import { docToBlocks } from "./run-convert.js";
 import { expandableBody } from "./run-project.js";
 import { childrenOf, equal, operationIds } from "./pending-input.js";
+import { takesVersion } from "./undo-own-steps.js";
 
 const byId = blocks => new Map(blocks.map(block => [block.id, block]));
 
@@ -146,7 +147,8 @@ export function installInput(host, remote, plan, choice = false) {
     if (choice && pending.project() === false) throw new Error("Canvas projection was refused");
     pending.installing = host._programmaticApply = true;
     const target = before.schema.nodeFromJSON(host._rt(visible));
-    host._applyExternalContent(visible);
+    if (choice) takesVersion(host, remote, false);
+    host._applyExternalContent(visible, choice && before.schema.nodeFromJSON(host._rt(host._debounceBaselineBlocks || pending.baseline)), held);
     if (!editor.state.doc.eq(target) && visible.length) throw new Error("Canvas replacement was refused");
   } catch (_error) {
     if (rollback) {

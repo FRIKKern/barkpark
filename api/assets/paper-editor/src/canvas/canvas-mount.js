@@ -9,6 +9,7 @@ import { syncBlockHandle } from "./block-handle-switch.js";
 // The hover card on a link / wikilink: address, resolved title + first line, Open, Edit (plan #23).
 import { LinkPreview } from "./link-preview.js";
 import { setRemoteSelections as rsSet } from "./remote-selections.js";
+import { undoOwnSteps } from "./undo-own-steps.js";
 import { setWikilinkMissing, wikilinkInfo } from "./wikilink-titles.js";
 import { pasteStatus } from "./paste-says.js";
 
@@ -119,6 +120,7 @@ function connectedCallback() {
   // A node view that throws while the run is first painted leaves no editor
   // (construction threw) or an empty one: show the read-only fallback instead.
   if (!this._editor || !this._verifyPainted("create")) return;
+  undoOwnSteps(this);
   if (this._remoteSelections.length) rsSet(this._editor, this._remoteSelections);
   if (this._commentRanges.length) crSet(this._editor, this._commentRanges);
 
