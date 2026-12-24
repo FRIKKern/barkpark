@@ -161,7 +161,7 @@ const importSpecifiers = source => [...source.matchAll(
 )].map(match => match[1]);
 assert.deepEqual(importSpecifiers(leafSource), ["../convert.js", "./projection-json.js", "./run-kinds.js", "../markdown/callout-words.js", "../markdown/reader-inline.js"]);
 const contentConsumers = new Set([
-  "run-project.js", "run-container-codecs.js", "run-reverse-echo.js", "run-ops.js",
+  "run-project.js", "run-reverse-echo.js", "run-ops.js",
 ]);
 for (const [owner, source] of [["run-convert.js", rootSource], ...Object.entries(endstateSources)]) {
   const count = (source.match(/from "\.\/run-content-codecs\.js"/g) || []).length;

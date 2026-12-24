@@ -1,7 +1,7 @@
 import { inlineArrayToTiptap, tiptapInlineToPd } from "../convert.js";
 import { rememberedText, shownInline, storedWords } from "../markdown/reader-inline.js";
 import { CODE_FORMS, codeAttrs, codeBody, writtenForms } from "./code-forms.js";
-import { canonicalJSON } from "./projection-json.js";
+import { canonicalJSON, joinRuns } from "./projection-json.js";
 import {
   CANVAS_ATTR_ATOM_BP_TYPE_BY_NODE,
   CANVAS_ATTR_ATOM_NODE_NAMES,
@@ -254,7 +254,7 @@ function stableRoleKey(node) {
   const bpType = (node && node.type) || "eyebrow";
   const model = ROLE_BODY_MODEL[bpType];
   if (model === "inline") {
-    return canonicalJSON({ content: (node && node.content) || null });
+    return canonicalJSON({ content: joinRuns(node && node.content) });
   }
   if (model === "items") {
     return canonicalJSON({ items: splitBylineItems(roleNodeText(node)) });

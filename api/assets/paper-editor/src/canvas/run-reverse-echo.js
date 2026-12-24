@@ -432,6 +432,7 @@ function nextNodeToBlock(entry, taken) {
   if (entry.isOpaque) {
     // Opaque insert: the carried block JSON, deep-cloned, with the minted id.
     const block = deepClone((node.attrs && node.attrs.bpBlock) || {});
+    if (typeof block !== "object") return block; // text or a number for a block stays as it is stored
     block.id = entry.id;
     return block;
   }

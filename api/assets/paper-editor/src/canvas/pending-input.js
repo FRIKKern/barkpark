@@ -3,15 +3,43 @@
 import { AttrStep } from "@tiptap/pm/transform";
 import { CODE_FORMS } from "./code-forms.js";
 import { mapProvisionalIds } from "./canvas-document.js";
-import { canonicalJSON, deepClone } from "./projection-json.js";
+import { canonicalJSON, deepClone, joinRuns } from "./projection-json.js";
 import { pendingUploadIndexes } from "./run-convert.js";
 import { expandableBody } from "./run-project.js";
+import { blockKind } from "./run-kinds.js";
 import { mintId, walkBlockIds, walkNodeIds } from "./run-node-core.js";
 import { codeNodeChanged } from "./run-scalar-codecs.js";
 
 export const equal = (a, b) => a === b || canonicalJSON(a) === canonicalJSON(b);
 export const childrenOf = block => block?.type === "section" ? block.blocks :
   block?.type === "expandable" ? expandableBody(block).children : undefined;
+// A stored block as it reads once a save's own patches are on it, its children's too.
+// What no operation touches stays as it is stored, a missing list and a child that is no block too.
+const withPatches = (block, ops) => {
+  if (!block || typeof block !== "object" || Array.isArray(block)) return block;
+  const anew = ops.find(op => op.op === "replace-block" && op.id === block.id);
+  if (anew) return anew.block;
+  const own = Object.assign({}, block, ...ops.filter(op => op.op === "patch-block" && op.id === block.id).map(op => op.patch));
+  const key = own.type === "section" ? "blocks" : own.type === "expandable" ? expandableBody(own).key : null;
+  return Array.isArray(own[key]) ? { ...own, [key]: own[key].map(child => withPatches(child, ops)) } : own;
+};
+// Do two nodes say the same? What is empty or off reads as missing, for a patch may say so where a stored block does
+// not. Code reads as in the diff. A stored child may lack the id it got on the page: which children there are, and in
+// what order, is for the diff to say. Nobody sets a child's place in the grid here, and the stored one stays. How a
+// block's words were stored is no word of the author's: one turned away and back shows the same without it.
+const UNSAID = new Set(["bpId", "bpSourceIdMissing", "cells", "bpSectionCell", "bpHeadingSource", "bpParagraphSource"]);
+const nothing = value => value == null || value === "" || value === false || Array.isArray(value) && !value.length;
+const says = ({ content, attrs, ...node }) => ({ ...node, attrs: Object.fromEntries(Object.entries(attrs ?? {})
+  .filter(([key, value]) => !nothing(value) && !UNSAID.has(key))) });
+// A card says what its own fields say. The picture or the button taken out of one is stored as an empty one.
+const card = ({ attrs: { bpBlock, media, action, ...attrs }, ...node }) => ({ ...node, attrs: { ...attrs,
+  media: media?.src ? media : null, action: action?.label || action?.href ? action : null } });
+const saysSame = (was, now) => {
+  if (was.type === "bpCode" && now.type === "bpCode") return !codeNodeChanged(was, now);
+  if (was.type === "bpCard" && now.type === "bpCard") [was, now] = [card(was), card(now)];
+  const [old, held] = [joinRuns(was.content), joinRuns(now.content)];
+  return equal(says(was), says(now)) && old.length === held.length && old.every((node, i) => saysSame(node, held[i]));
+};
 export const operationIds = ops => new Set(ops.map(op => op.id ?? op.block?.id).filter(id => id != null));
 
 // A rejected file with only a generated filename is a visible error badge.
@@ -339,14 +367,20 @@ export class PendingInput {
 
   // A converter can legitimately drop a PM-only change. Before retiring it
   // verify that the projected value actually equals the authored value.
-  // A section patch covers its children, but a child patch cannot settle a
-  // separate change to the title. Upload placeholders have their own gate.
+  // A section or fold-out is wholly sent when the stored one, with this save's
+  // patches on it and on its children, is the one on the page. So a child's own
+  // patch counts for the container too, and a patch of the title says nothing
+  // about a child. Upload placeholders have their own gate.
   coverage(ops, base, after, deferred, settleReverts = true) {
     const covered = operationIds(ops);
+    const whole = new Set(ops.filter(op => op.op !== "patch-block" && op.op !== "move-block").map(op => op.id ?? op.block?.id));
     const reverted = [];
+    let sent;
     for (const entry of this.entries.values()) {
       const { id, parent } = entry;
-      if (covered.has(id) || deferred.has(id) || (!entry.node && !entry.attrs && !entry.structural)) continue;
+      if (deferred.has(id) || (!entry.node && !entry.attrs && !entry.structural)) continue;
+      const container = !parent && childrenOf(after.find(b => b.id === id)) && base.some(b => b.id === id);
+      if (covered.has(id) && whole.has(id)) continue;
       if (parent && ops.some(op => op.block?.id === parent || op.id === parent &&
           (op.op === "remove-block" || Array.isArray(op.patch?.blocks) || Array.isArray(op.patch?.children)))) {
         covered.add(id);
@@ -356,23 +390,27 @@ export class PendingInput {
         ? childrenOf(blocks.find(b => b.id === parent))?.find(b => b.id === id)
         : blocks.find(b => b.id === id);
       const before = lookup(base), next = lookup(after);
+      if (covered.has(id) && !container) {
+        // A patch says nothing about the kind of a block, and so never makes one into another.
+        if (before && next && blockKind(before) !== blockKind(next)) return false;
+        continue;
+      }
       if (before || next) {
         if (!before || !next) return false;
         // The stored block can carry aliases or unmodelled keys which
         // an unchanged editor projection legitimately omits. Use the
         // same codec to distinguish those from an omitted author edit.
-        const remaining = this.host._ro([before], this.host._rt([next]), { preserveNewIds: true });
-        if (!remaining || remaining.length) return false;
-        // What the author wrote in a code block belongs in the save (withWrote), so without it the save is not whole.
-        // A change nobody here made is left out, and must not keep the rest of the page from being saved.
-        if (before.type === "code" && next.type === "code") {
-          if (codeNodeChanged({ attrs: before }, { attrs: { ...next, bpCodeWrote: this.wrote.get(id) } })) return false;
-          reverted.push(id);
-          continue;
-        }
-        if ((parent || Object.keys(entry.raw).length) && !equal(this.host._rt([before]), this.host._rt([next]))) return false;
+        // What the author wrote in a code block is said there (withWrote). A change nobody
+        // here made is left out, and must not keep the rest of the page from being saved.
+        const now = this.withWrote(this.host._rt([next]));
+        // All that the diff says of this block has to be in the save, a section's children with it.
+        const changes = this.host._ro([before], now, { preserveNewIds: true });
+        if (changes?.length) sent ??= new Set(ops.map(op => canonicalJSON(op)));
+        if (!changes?.every(change => container && sent.has(canonicalJSON(change)))) return false;
+        if ((parent || container || next.type === "code" || Object.keys(entry.raw).length) &&
+            !saysSame(this.host._rt([container ? withPatches(before, ops) : before]), now)) return false;
       }
-      reverted.push(id);
+      if (!covered.has(id)) reverted.push(id);
     }
     if (settleReverts) this.settle(this.generations(reverted));
     return covered;
@@ -403,7 +441,10 @@ export class PendingInput {
       if (node?.attrs.bpId !== entry.id || node.type.name !== entry.kind) continue;
       // Undo in a code block gives back the form that was written in, and leaves the others.
       if (entry.kind === "bpCode") for (const [key, value] of Object.entries(entry.attrs)) tr.setNodeAttribute(pos, key, value);
-      else tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...entry.attrs });
+      // An empty section can be stored, but the editor takes no change in one. It gets a line to write on.
+      else if (!node.childCount && !node.type.contentMatch.validEnd) {
+        tr.replaceWith(pos, pos + node.nodeSize, node.type.createAndFill({ ...node.attrs, ...entry.attrs }, null, node.marks));
+      } else tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...entry.attrs });
       applied.push(entry);
     }
     if (!tr.docChanged) return this.fail();

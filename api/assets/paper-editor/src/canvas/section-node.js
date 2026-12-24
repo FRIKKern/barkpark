@@ -120,15 +120,19 @@ const cellOrder = (v) => strictInt(v);
 // bpOpaque (the verbatim read-only carry for a non-canvas or nested-section child —
 // without it those children would be LIFTED out of the section by PM on setContent).
 //
-// LOCKSTEP SEAM: this enumeration must track the canvas node roster (@canvas_types
-// minus section, expressed as NODE names). It is pinned by a test
-// (src/smoke/sections.mjs). The group-based alternative (a shared `group:"block
-// bpSectionChild"` on every allowed node + content:"bpSectionChild+") is cleaner
+// ONE LIST for the section, the fold-out and the rows of steps and tabs: every block node
+// that is not itself a container. A block that is stored in a section and is not here leaves
+// a section the editor will not take a change of its title or its children in, so nothing
+// more on the page is saved. __section_children_mounted.test.mjs asks the mounted editor's
+// own schema, and fails when a new block is missing here.
+// The group-based alternative (a shared `group:"block bpSectionChild"` on every allowed
+// node + content:"bpSectionChild+") is cleaner
 // long-term but touches every node file + StarterKit globals — rejected for v1.
 const SECTION_CHILD_TYPES = [
-  "paragraph", "heading", "bulletList", "orderedList", "divider", "callout",
+  "paragraph", "heading", "bulletList", "orderedList", "taskList", "blockquote", "divider", "callout", "note",
   "bpCard", "bpStage", "bpCode", "bpDiagram", "bpField", "bpSheet", "bpEmbed", "bpFleet",
-  "bpImage", "bpEquation", "bpFootnote", "bpToc", "bpVideo",
+  "bpImage", "bpFigure", "bpAction", "bpDiff", "bpFiletree", "bpTable", "bpTaskList",
+  "bpEquation", "bpFootnote", "bpToc", "bpVideo",
   "eyebrow", "byline", "ingress", "pullquote", "bpOpaque",
 ];
 export const BP_SECTION_CONTENT = `(${SECTION_CHILD_TYPES.join(" | ")})+`;
