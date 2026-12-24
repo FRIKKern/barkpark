@@ -467,14 +467,18 @@ jobs:
         env:
           SMOKE_UNIT: ${{ steps.smoke_unit.outcome }}
           HOST_ONLY: ${{ steps.host_only.outcome }}
+          EVENT: ${{ github.event_name }}
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           missing=""
           [ "$SMOKE_UNIT" = "success" ] || missing="Smoke + unit suites (${SMOKE_UNIT:-no result})"
           [ "$HOST_ONLY" = "success" ] || missing="${missing:+$missing, }Barkpark host-only editor assertions (${HOST_ONLY:-no result})"
           if [ -z "$missing" ]; then echo "Both editor test groups ran and passed."; exit 0; fi
-          todo="Add the label full-ci; the round starts by itself."
-          [ "$FULL_CI" != "true" ] || todo="The label full-ci is on, so read the first red step above."
+          todo="Read the first red step above."
+          if [ "$EVENT" = "pull_request" ]; then
+            [ "$FULL_CI" = "true" ] && todo="$todo If there is none, take the label full-ci off and on again." \
+              || todo="Add the label full-ci; the round starts by itself. If it is already on, take it off and on again."
+          fi
           echo "::error title=The editor's full test has not passed::Not passed: ${missing}. ${todo}"
           exit 1
 

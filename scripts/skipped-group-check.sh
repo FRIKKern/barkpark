@@ -80,15 +80,22 @@ def value(e, ctx, ok=True):
             if word not in calls:
                 raise Unknown(e)
             out.append(calls[word])
-        elif word.split(".")[0] in ("github", "steps", "matrix"):
+        elif word.split(".")[0] in ("github", "steps", "matrix", "runner"):
             out.append(f"get({word!r})")
         else:
             raise Unknown(e)
-    env = {"__builtins__": {}, "get": lambda k: ctx.get(k, ""), "contains": lambda a, b: b in a,
+    def get(k):
+        # A field nobody taught this check could decide anything, so it is never taken for empty.
+        if k.startswith(("github.", "runner.")) and k not in event("opened"):
+            raise Unknown(k)
+        return ctx.get(k, "")
+    env = {"__builtins__": {}, "get": get, "contains": lambda a, b: b in a,
            "fmt": lambda s, *a: s.format(*a), "always": lambda: True, "cancelled": lambda: False,
            "success": lambda: ok, "failure": lambda: not ok}
     try:
         return eval("".join(out).strip(), env)
+    except Unknown as err:
+        raise Unknown(f"{e} (it reads {err})")
     except Exception as err:
         raise Unknown(f"{e} ({err})")
 
@@ -115,8 +122,8 @@ def skipped_names(job, ctx):
 
 def event(action, labels=(), added="", run="1"):
     if action == "push":
-        return {"github.event_name": "push", "github.ref": "refs/heads/main", "github.run_id": run}
-    return {"github.event_name": "pull_request", "github.ref": "refs/pull/1/merge", "github.run_id": run,
+        return {"github.event_name": "push", "github.ref": "refs/heads/main", "github.run_id": run, "runner.os": "Linux"}
+    return {"github.event_name": "pull_request", "github.ref": "refs/pull/1/merge", "github.run_id": run, "runner.os": "Linux",
             "github.event.action": action, "github.event.label.name": added,
             "github.event.pull_request.draft": False, "github.event.pull_request.labels.*.name": list(labels)}
 
@@ -194,6 +201,8 @@ for name in sorted(os.listdir(folder)):
         doc = yaml.safe_load(open(os.path.join(folder, name), encoding="utf-8"))
         on = doc.get("on", doc.get(True))
         on = dict.fromkeys([on] if isinstance(on, str) else on) if isinstance(on, (str, list)) else on
+        for jid, j in doc["jobs"].items():
+            j.setdefault("name", jid)  # what GitHub does
         if "pull_request" in on or "pull_request_target" in on:
             docs[name] = (doc, on.get("pull_request") or {})
 if FILE not in docs or JOB not in docs[FILE][0]["jobs"]:
@@ -241,6 +250,11 @@ try:
     if fill(group, other) == fill(group, pushed):
         bad.append(f"{FILE}: another label shares the concurrency group and can cancel a running round.")
     for jid, j in doc["jobs"].items():
+        if "pull_request.labels" in str(j.get("if", "")):
+            bad.append(f"{FILE}: job '{jid}' hangs on a label. GitHub counts a skipped job as passed.")
+        for action in ("opened", "synchronize", "reopened", "ready_for_review"):
+            if not value(bare(j.get("if", "always()")), event(action)):
+                bad.append(f"{FILE}: job '{jid}' does not start on '{action}' on a PR without a label. GitHub counts a skipped job as passed.")
         if not value(bare(j.get("if", "always()")), started) or shown(j, started) != shown(j, pushed):
             bad.append(f"{FILE}: job '{jid}' does not start again, under the same name, when {LABEL} is added.")
         if value(bare(j.get("if", "always()")), other):
@@ -259,7 +273,7 @@ try:
                     if (name, s.get("name")) not in EXEMPT and not is_judged(j, s):
                         bad.append(f"{name}: '{s.get('name')}' hangs on a label or a repository variable, and the check is green without it. Judge its outcome as {FILE} does, or name it in EXEMPT with the reason.")
 except Unknown as err:
-    print(f"skipped-group-check: cannot measure, this expression is new to it: {err}"); sys.exit(2)
+    print(f"skipped-group-check: cannot measure {FILE}. It cannot work out this expression: {err}. Write it with fields the check knows, or teach them to event() and value() in scripts/skipped-group-check.sh."); sys.exit(2)
 
 for line in dict.fromkeys(bad):
     print("skipped-group-check: " + line)
@@ -351,6 +365,28 @@ PY
     fresh; change "  $job:" "$clause" ""
     expect 1 "job '$job' starts on a label that is not full-ci" "$job without the label clause"
   done
+  for job in smoke-and-bundle narrow-render; do
+    fresh; change "  $job:" "$clause" "$clause && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))"
+    expect 1 "job '$job' does not start on 'synchronize' on a PR without a label" "$job behind the label"
+  done
+  fresh; change "  smoke-and-bundle:" "$clause" "$clause && github.event.action != 'synchronize'"
+  expect 1 "job 'smoke-and-bundle' does not start on 'synchronize'" "a job that skips a push"
+  fresh; change "  smoke-and-bundle:" "$clause" "$clause && !contains(github.event.pull_request.labels.*.name, 'skip')"
+  expect 1 "job 'smoke-and-bundle' hangs on a label" "a label that turns a job off"
+  fresh; change "" "  smoke-and-bundle:" "  slow:
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    steps:
+      - run: make slow
+  smoke-and-bundle:"
+  expect 1 "job 'slow' does not start on 'synchronize' on a PR without a label" "a new job behind the label, without a name"
+  fresh; change "$last" "if: always()" "if: always()
+      - name: harmless
+        if: runner.os == 'Linux'
+        run: echo hello
+      - name: judge again
+        if: always()"
+  expect 0 "OK" "a harmless step on runner.os"
   fresh; change "  smoke-and-bundle:" "name: Round-trip smoke\${{ matrix.rest }}" "name: Round-trip smoke + bundle freshness"
   expect 1 "keeps its name, so a skipped check hides the real one" "a skipped job under the real name"
   fresh; change "" "format('-label-{0}', github.run_id)" "''"
@@ -364,7 +400,8 @@ PY
 
   section "nothing to measure is not a pass"
   rm -rf "$TMP/w"; mkdir "$TMP/w"; expect 2 "cannot measure" "an empty folder"
-  fresh; change "$unit" "$if_group" "if: hashFiles('x') != ''"; expect 2 "this expression is new to it" "an expression it cannot work out"
+  fresh; change "$unit" "$if_group" "if: hashFiles('x') != ''"; expect 2 "It cannot work out this expression: hashFiles('x') != ''" "an expression it cannot work out"
+  fresh; change "  narrow-render:" "$clause" "$clause && github.actor != 'somebody'"; expect 2 "it reads github.actor" "a job that hangs on a field it does not know"
 
   harness_finish "skipped-group-check.sh --selftest"
 }

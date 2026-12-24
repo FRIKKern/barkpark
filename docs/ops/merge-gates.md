@@ -190,12 +190,12 @@ so push after labelling) keeps the three-cell impacted selection. The
 dispatcher's `scope` step decides. A miss reds main and is fixed forward
 (`elixir-main-red-attribution.yml` files it against the merge).
 
-**A skipped test group keeps the PR red (Pelle, 2026-12-23).** The editor's two
-slow groups run on a PR only with the label `full-ci`; adding it starts them.
-Until both have passed, `Round-trip smoke + bundle freshness` is red and nobody
+**A skipped test group keeps the PR red (Pelle, 2026-12-23).** The editor's slow
+groups run on a PR only with the label `full-ci`; adding it starts them, on a
+draft when it is marked ready. Until both have passed, `Round-trip smoke + bundle freshness` is red and nobody
 merges: the 2026-12-02 rule that slow suites may wait for main is over for them.
-The check is not required (paths-filtered), so GitHub does not stop you.
-`scripts/skipped-group-check.sh` holds the rule.
+The check is not required, so GitHub does not stop you.
+`scripts/skipped-group-check.sh` holds it.
 
 **Gate ORDER inside `mix-test` is load-bearing** (task-openapi-drift-chronic).
 The two generated-artifact freshness gates — `OpenAPI drift check` and
