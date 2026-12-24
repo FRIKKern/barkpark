@@ -34,7 +34,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   alias BarkparkWeb.Studio.StudioLive.PaperMastersSeam
   alias BarkparkWeb.Studio.StudioLive.PaperTaskSeam
   alias BarkparkWeb.Studio.StudioLive.Shared
-  alias __MODULE__.{LabelRegistration, LockedFields}
+  alias __MODULE__.{LabelRegistration, LockedFields, StoredRow}
   alias BarkparkWeb.PaperCanvasLease
 
   @server_minted_block :__server_minted_block__
@@ -1104,7 +1104,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         socket
 
       true ->
-        fun.(socket, paper)
+        fun.(socket, StoredRow.of(socket, paper))
     end
   end
 
