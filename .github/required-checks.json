@@ -1144,6 +1144,14 @@
     {
       "context": "selftest",
       "reason": "S4 PATHS-FILTERED: gh-retry-selftest.yml has `paths:` filters on both `on: pull_request:` and `on: push:`, so on a PR that touches none of those files this name is ABSENT, and a required absent context reports 'expected' forever (D18). Job `selftest`: the harness for scripts/gh-retry.sh and scripts/release-prebuilt.sh, both run against a stub `gh`. ADDED BY HAND 2026-12-22 (task-7311a40352fb9236): #37410 changed the workflow, so its head rendered the name with no row here."
+    },
+    {
+      "context": "Cloud shim confinement + session-sandbox proofs (black-box, no real Vercel)",
+      "reason": "S4 PATHS-FILTERED: connectors.yml job `shim-confinement` runs only when a pull request touches connectors/** or the other paths that workflow lists, so on other PRs this name is ABSENT — a required absent context never reports"
+    },
+    {
+      "context": "Typecheck + tests (real Postgres, zero skips)",
+      "reason": "S4 PATHS-FILTERED: connectors.yml job `test` runs only when a pull request touches connectors/** or the other paths that workflow lists, so on other PRs this name is ABSENT — a required absent context never reports"
     }
   ]
 }

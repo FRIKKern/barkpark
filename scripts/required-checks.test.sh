@@ -896,7 +896,10 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "matrix.leg.name"
         --expect-unrendered "matrix.batch.name"
         # gh-retry-selftest.yml is paths-filtered; neither frozen head touched its files.
-        --expect-unrendered "selftest")
+        --expect-unrendered "selftest"
+        # connectors.yml is paths-filtered; neither frozen head touched its files.
+        --expect-unrendered "Cloud shim confinement + session-sandbox proofs (black-box, no real Vercel)"
+        --expect-unrendered "Typecheck + tests (real Postgres, zero skips)")
 # gh-36530: Go gate, Web gate and Compose smoke are required now. None of the
 # three existed when the frozen pair (2026-07-31) was sampled. Boundary gate is
 # required too; architecture.yml was paths-filtered and neither frozen head
