@@ -11,18 +11,21 @@ const PLACES = {
   "in tabs": (list) => [{ id: "s", type: "tabs", tabs: [{ id: "t", label: "S", blocks: list }] }],
   "in steps": (list) => [{ id: "s", type: "steps", steps: [{ id: "t", title: "S", blocks: list }] }],
 };
-// The block is swapped in place with its id, as the menu's own swap does; the lists are the menu's and the palette's.
+// The block is swapped in place with its id, as the menu's own swap does; a list is the editor's own command.
 const swap = (type, attrs = {}) => (canvas) => {
   const { state, view, schema } = canvas._editor;
   const { pos } = turned(canvas);
   view.dispatch(state.tr.setNodeMarkup(pos, schema.nodes[type], { bpId: "one", bpType: type, ...attrs }));
 };
+const command = (name) => (canvas) => canvas._editor.commands[name]();
 const menu = (kind) => (canvas) => turnTopLevelInto(canvas._editor, 0, kind);
 const TURNS = {
   "a heading": swap("heading", { level: 2 }),
   "text": swap("paragraph"),
   "a blockquote": swap("blockquote"),
   "a pullquote": swap("pullquote"),
+  "a bulleted list": command("toggleBulletList"),
+  "a numbered list": command("toggleOrderedList"),
   "a heading, from the menu": menu("h2"),
   "text, from the menu": menu("paragraph"),
   "a quote, from the menu": menu("quote"),
