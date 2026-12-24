@@ -1855,7 +1855,7 @@ jobs:
     strategy:
       fail-fast: false
       # Keep all three main shards parallel and leave room for other PRs.
-      max-parallel: ${{ github.event_name == 'pull_request' && 2 || 3 }}
+      max-parallel: ${{ github.event_name == 'pull_request' && 3 || 3 }}
       matrix:
         # The toolchain is not a matrix axis: the Setup BEAM step reads the
         # repo-root `.tool-versions`, the file asdf resolves on the content
