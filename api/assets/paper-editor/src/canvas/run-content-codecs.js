@@ -1,5 +1,5 @@
 import { inlineArrayToTiptap, tiptapInlineToPd } from "../convert.js";
-import { canonicalJSON, deepClone } from "./projection-json.js";
+import { canonicalJSON, deepClone, joinRuns } from "./projection-json.js";
 import { CANVAS_CARD_NODE_NAME, isPlainObject } from "./run-kinds.js";
 import { calloutBodyBlocks } from "../markdown/callout-words.js";
 import { rememberedText, shownInline, storedWords } from "../markdown/reader-inline.js";
@@ -153,7 +153,7 @@ function stableCalloutKey(node) {
     title: a.title == null ? null : a.title,
     collapsible: a.collapsible === true,
     collapsed: a.collapsed === true,
-    content: node.content || null,
+    content: joinRuns(node.content),
   });
 }
 

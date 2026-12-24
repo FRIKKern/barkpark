@@ -1,9 +1,9 @@
-import { buildPatchBlockOp, tiptapToBlock } from "../convert.js";
+import { buildPatchBlockOp } from "../convert.js";
 import { canonicalJSON, deepClone } from "./projection-json.js";
 import {
   carryRowKeys, carryUnmodeledKeys, columnsNodeChanged, columnsNodeToColumns,
-  expandableChildPatchOps, expandableNodeToBlock, expandableSummaryChanged, expandableSummaryPatch,
-  rowsNodeChanged, rowsNodeToRows, sectionChildPatchOps, sectionChildSeqChanged,
+  expandableNodeToBlock, expandableSummaryChanged, expandableSummaryPatch,
+  rowsNodeChanged, rowsNodeToRows, sectionChildSeqChanged,
   sectionLayoutChanged, sectionLayoutPatch, sectionNodeToBlock, sectionTitleChanged,
   sectionTitlePatch, terminalNodeChanged, terminalNodeToPatch,
 } from "./run-container-codecs.js";
@@ -12,11 +12,11 @@ import {
   noteNodeToPatch,
 } from "./run-content-codecs.js";
 import { minimalMoves, withAlignDrop, withListStartDrop } from "./run-diff-utils.js";
-import { CANVAS_ROWS, CONVERTIBLE_KINDS, blockKind, isNoteType } from "./run-kinds.js";
+import { CANVAS_ROWS, blockKind, isNoteType } from "./run-kinds.js";
 import {
   classifyNode, mintId, nodeToDocEnvelope, proseNodeChanged, walkBlockIds,
 } from "./run-node-core.js";
-import { runToTiptap } from "./run-project.js";
+import { expandableBody, runToTiptap } from "./run-project.js";
 import { nextNodeToBlock, stripId } from "./run-reverse-echo.js";
 import {
   codeNodeChanged, codeNodeToPatch, diagramNodeChanged, diagramNodeToPatch, isTechnicalAtomNode,
@@ -30,6 +30,18 @@ import {
   readOnlyAtomRetargetPatch, taskListNodeChanged, taskListNodeToPatch,
 } from "./run-structured-codecs.js";
 import { tableNodeChanged, tableNodeToPatch } from "./table-convert.js";
+
+// What changed in the children of a section or a fold-out, when they are the same ones in the same order. Each is
+// diffed as a block of the page is, so no kind of block, and no change in one, is known in one of the places alone.
+// Patches and replacements find a block by its id at any depth; its place in the section's grid stays its own.
+// `prevNode` is the stored container as a node: its children need not be made into nodes once more.
+function childOps(children, prevNode, nextNode) {
+  return (nextNode.content || []).flatMap((node, i) => node.attrs?.bpId == null ? [] : runToOps([children[i]], { content: [node] }, { preserveNewIds: true, prevNode: prevNode.content[i] }).map((op) => {
+    if (op.op !== "replace-block") return op;
+    const { span, order } = children[i], { span: _span, order: _order, ...block } = op.block;
+    return { ...op, block: { ...(span != null && { span }), ...(order != null && { order }), ...block } };
+  }));
+}
 
 export function runToOps(prevBlocks, nextDoc, options = {}) {
   const prev = prevBlocks || [];
@@ -248,13 +260,21 @@ export function runToOps(prevBlocks, nextDoc, options = {}) {
       }
       continue;
     }
-    if (entry.isNew || entry.isOpaque || entry.isAtom) continue;
+    if (entry.isNew || entry.isOpaque) continue;
     if (unchangedIds && unchangedIds.has(entry.id)) continue;
+    const prevBlock = prevById.get(entry.id);
+    // A same-id block whose KIND changed (turn-into, Backspace lift, `> ` on an existing paragraph, and each of them
+    // undone after a save): patch-block cannot change `type`, so the block is replaced whole, same id. This stands
+    // before every kind's own diff, for those read the two as one kind and would send a patch.
+    if (prevBlock && blockKind(prevBlock) !== blockKind({ type: entry.bpType })) {
+      ops.push({ op: "replace-block", id: entry.id, block: nextNodeToBlock(entry, taken) });
+      continue;
+    }
+    if (entry.isAtom) continue;
     // A read-only atom with no retargetable reference keeps the original
     // zero-ops-by-construction guarantee.
     if (entry.isReadOnlyAtom && !(entry.bpType in READ_ONLY_ATOM_RETARGET_KEY)) continue;
-    const prevBlock = prevById.get(entry.id);
-    const prevNode = runToTiptap([prevBlock]).content[0];
+    const prevNode = options.prevNode ?? runToTiptap([prevBlock]).content[0];
 
     if (entry.isReadOnlyAtom) {
       // RETARGET: one patch-block carrying the new reference (plus, for a sheet, the
@@ -316,7 +336,7 @@ export function runToOps(prevBlocks, nextDoc, options = {}) {
           if (expandableSummaryChanged(prevNode, entry.node)) {
             ops.push({ op: "patch-block", id: entry.id, patch: expandableSummaryPatch(entry.node) });
           }
-          for (const childOp of expandableChildPatchOps(prevNode, entry.node, prevBlock)) {
+          for (const childOp of childOps(expandableBody(prevBlock).children, prevNode, entry.node)) {
             ops.push(childOp);
           }
         }
@@ -358,7 +378,7 @@ export function runToOps(prevBlocks, nextDoc, options = {}) {
               patch: sectionTitlePatch(entry.node),
             });
           }
-          for (const childOp of sectionChildPatchOps(prevNode, entry.node, prevBlock)) {
+          for (const childOp of childOps(prevBlock.blocks, prevNode, entry.node)) {
             ops.push(childOp);
           }
         }
@@ -592,17 +612,6 @@ export function runToOps(prevBlocks, nextDoc, options = {}) {
       continue;
     }
 
-    // A same-id block whose KIND changed (turn-into, Backspace lift, `> ` on an existing
-    // paragraph): patch-block cannot change `type`, so replace the block wholesale, same id.
-    const prevKind = prevBlock ? blockKind(prevBlock) : null;
-    if (prevBlock && prevKind !== entry.bpType && CONVERTIBLE_KINDS.has(prevKind) && CONVERTIBLE_KINDS.has(entry.bpType)) {
-      const fields = entry.isRole
-        ? roleNodeToPatch(entry.node)
-        : tiptapToBlock(nodeToDocEnvelope(entry.node), entry.id, entry.bpType);
-      ops.push({ op: "replace-block", id: entry.id, block: { ...fields, id: entry.id, type: entry.bpType } });
-      continue;
-    }
-
     if (entry.isRole) {
       // Article-chrome role node (eyebrow/byline/ingress/pullquote): diff the single
       // mutable body (text/items/content); emit one patch-block carrying only that
@@ -618,11 +627,24 @@ export function runToOps(prevBlocks, nextDoc, options = {}) {
       continue;
     }
 
-    if (proseNodeChanged(prevNode, entry.node)) {
-      const bpType = entry.bpType || (prevBlock && prevBlock.type);
-      const op = buildPatchBlockOp(nodeToDocEnvelope(entry.node), entry.id, bpType);
-      ops.push({ ...op, patch: withListStartDrop(withAlignDrop(op.patch, entry.node, prevBlock), entry.node, prevBlock) });
-    }
+    const bpType = entry.bpType || (prevBlock && prevBlock.type);
+    const changed = proseNodeChanged(prevNode, entry.node);
+    // Untouched, and with its words in the fields they are stored in: nothing to say. Most blocks end here, and a patch
+    // of each is what takes time.
+    const source = entry.node.attrs?.bpHeadingSource ?? entry.node.attrs?.bpParagraphSource;
+    if (!changed && (!["heading", "paragraph"].includes(bpType) ||
+        source && ["content", "text"].every((key) => !prevBlock?.[key]?.length || Object.hasOwn(source, key)))) continue;
+    const op = buildPatchBlockOp(nodeToDocEnvelope(entry.node), entry.id, bpType);
+    const patch = withListStartDrop(withAlignDrop(op.patch, entry.node, prevBlock), entry.node, prevBlock);
+    // A heading and a paragraph have their words in `content`, or in `text` where that is empty, and one that was
+    // turned into something else and back no longer knows which. When a patch of the one would leave old words that are
+    // read before its own, the block goes out whole, with everything else it had.
+    const hides = Object.hasOwn(patch, "content") ? !patch.content?.length && !Object.hasOwn(patch, "text") && prevBlock?.text?.length
+      : prevBlock?.content?.length;
+    if (hides && ["heading", "paragraph"].includes(bpType) && !lockedIds.has(entry.id)) {
+      const { content: _content, text: _text, ...rest } = deepClone(prevBlock);
+      ops.push({ op: "replace-block", id: entry.id, block: { ...rest, ...patch } });
+    } else if (changed) ops.push({ ...op, patch });
   }
 
   return ops;

@@ -133,7 +133,7 @@ scalar	roleBlockToNode	1132-1155	048323be9acc0988bf9a8efeb36693906fb301ecfc9995b
 scalar	roleNodeToBlock	1162-1179	3def75533c66b585a7a102a4b24042837fd138d8a601a4b6883bb30978ccb44e
 scalar	roleNodeToPatch	1186-1196	abb20f0fb1e7e328beb794dc8ea3fc1410f0f33cc94937f7bd2be42d003e551d
 scalar	roleNodeChanged	1203-1205	aabc47bf24e2ccd35b2dd19dd73aee042475e2bd3a039e74df33faa88a3062c2
-scalar	stableRoleKey	1207-1217	b0d7199c8ad8babcc4be775c46fdc3df60e9f988231c9315a72e4d9495b93f64
+scalar	stableRoleKey	1207-1217	43a7bf982c3f7df61317f2c27acfa75f2d66ecb27de3e0444435e9d092d82279
 scalar	codeBlockToNode	1234-1236	5402c90f5aac18b782dff186deb050e2ff84b949da0f44265995d547a7ea6f8b
 scalar	codeNodeToBlock	1239-1244	f301505559b52a524b5b9ea0480ec5de49cf1196e999e977679d8b9b1eaad0d5
 scalar	codeNodeToPatch	1249-1253	851132aa1c1fa9829ef77d4ce27602ee5f3f1163aa246d46e4e1d14279a06370
@@ -234,7 +234,7 @@ const regions = {
   },
   scalar: {
     start: 967, lines: 499, marker: "// ── stage ⇄ canvas control-atom node (the pipeline-node twin) ────────────────",
-    hash: "516dd49a8a59c7444b583a5d59d94fd24fa0c6ffc22c9ef206eece48b2dc0940",
+    hash: "2ed1f0792311370e8ee02e3fd6f343f8769731d4411bb7f27313577b6d635271",
   },
   structured: {
     start: 1507, lines: 705, marker: "// ── field ⇄ canvas control-atom node (S3.5) ─────────────────────────────────",
@@ -264,10 +264,10 @@ for (const [group, spec] of Object.entries(regions)) {
 const typedConsumers = {
   "./run-template-attrs.js": new Set(["run-project.js", "run-reverse-echo.js"]),
   "./run-scalar-codecs.js": new Set([
-    "run-project.js", "run-container-codecs.js", "run-reverse-echo.js", "run-ops.js",
+    "run-project.js", "run-reverse-echo.js", "run-ops.js",
   ]),
   "./run-structured-codecs.js": new Set([
-    "run-project.js", "run-container-codecs.js", "run-reverse-echo.js", "run-ops.js",
+    "run-project.js", "run-reverse-echo.js", "run-ops.js",
   ]),
 };
 for (const [specifier, consumers] of Object.entries(typedConsumers)) {

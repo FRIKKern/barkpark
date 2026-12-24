@@ -28,3 +28,16 @@ export function canonicalJSON(value) {
   }
   return JSON.stringify(value);
 }
+
+// Neighbouring runs with the same marks are one: the editor joins them when it opens
+// a block, and that is no change to it.
+export function joinRuns(content) {
+  const out = [];
+  for (const node of content || []) {
+    const last = out.at(-1);
+    if (last?.type === "text" && node.type === "text" && canonicalJSON(last.marks || []) === canonicalJSON(node.marks || [])) {
+      out[out.length - 1] = { ...last, text: last.text + node.text };
+    } else out.push(node);
+  }
+  return out;
+}
