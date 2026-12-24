@@ -487,7 +487,7 @@ export function runToOps(prevBlocks, nextDoc, options = {}) {
         ops.push({
           op: "patch-block",
           id: entry.id,
-          patch: calloutNodeToPatch(entry.node, prevNode),
+          patch: calloutNodeToPatch(entry.node, prevNode, prevBlock),
         });
       }
       continue;
@@ -612,7 +612,7 @@ export function runToOps(prevBlocks, nextDoc, options = {}) {
         ops.push({
           op: "patch-block",
           id: entry.id,
-          patch: roleNodeToPatch(entry.node),
+          patch: roleNodeToPatch(entry.node, prevBlock),
         });
       }
       continue;
