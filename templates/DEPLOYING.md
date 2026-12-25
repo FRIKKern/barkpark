@@ -147,7 +147,7 @@ Legacy names are still read as a fallback so existing deploys keep working:
    mutate leaves documents as `drafts.<id>` (`_draft:true`) — the published query
    returns 0 until you publish. The publish mutation requires **both** `id` and
    `type`; `{"publish":{"id":…}}` alone is `400 malformed`. A stored draft also
-   needs its change read and confirmed: `bp doc publish <type> <id>`.
+   needs its change read and confirmed: `docs/contracts/publish-approval.md`.
 
 3. **Non-Default workspaces 403 anonymous reads.** Barkpark's tenancy gate runs
    *before* a schema's `public` visibility applies, so even public content in a
