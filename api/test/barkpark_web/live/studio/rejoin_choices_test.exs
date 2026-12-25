@@ -177,6 +177,7 @@ defmodule BarkparkWeb.Studio.RejoinChoicesTest do
       # What was written is there to be copied, all of it.
       assert text =~
                "Rows: Note: you wrote “#{long}” while the connection was down, and it is not"
+
       assert text =~ "On: you chose “On” while the connection was down."
       assert text =~ "Tags: you changed this while the connection was down."
       refute text =~ "Tags: Tags:"
