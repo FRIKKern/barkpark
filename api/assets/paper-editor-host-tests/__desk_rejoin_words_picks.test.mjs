@@ -4,8 +4,10 @@
 // draws again (`phx-update="ignore"`), and nobody was told that it was not
 // stored. Beside a title it was sent, and written over somebody else's.
 //
-// So is a language's rich text at the top. What was written is told in full, for
-// the field shows the stored text.
+// A language's rich text at the top is words: it is sent, alone, when the server
+// still holds the text it was written on. If somebody else has written there, theirs
+// stays and is shown, and what was written is told in full. The text is not
+// taken from under the caret: it stays until the focus leaves it.
 //
 // The shipped LiveView, its delays and its own patches, with the wrappers of
 // `field_inputs.ex` and `composite_field.ex`. The widgets are stand-ins that show
@@ -64,7 +66,7 @@ function page(t) {
     `<div id="wrap-${name}${name === "row" ? `-${stored.row}` : ""}" phx-update="ignore">` +
     `<input type="hidden" id="hidden-${name}" name="${NAMES[name]}" value="${quoted(stored[name])}" phx-debounce="500">` +
     `<input type="hidden" name="_bp_drawn[${name}]" value="${quoted(stored[name])}">` +
-    `<${WIDGETS[name]} value="${quoted(stored[name])}">${quoted(stored[name])}</${WIDGETS[name]}></div>`;
+    `<${WIDGETS[name]} tabindex="0" value="${quoted(stored[name])}">${quoted(stored[name])}</${WIDGETS[name]}></div>`;
   const on = () =>
     `<label class="form-switch"><input type="hidden" name="doc[on]" value="false">` +
     `<input id="f-on" type="checkbox" name="doc[on]" value="true"${stored.on === "true" ? " checked" : ""} phx-debounce="100" data-switch-value="${stored.on}" data-switch-doc="d1">` +
@@ -113,6 +115,18 @@ function page(t) {
   const event = (name, kind) =>
     window.dispatchEvent(new window.CustomEvent(`phx:page-loading-${name}`, { detail: { kind, to: "http://localhost/" } }));
   const $ = (id) => window.document.getElementById(id);
+  // The field bridge: a widget's `bp-change` to its hidden input.
+  window.document.addEventListener("bp-change", (e) => {
+    const hidden = e.target.parentNode.querySelector('input[name^="doc["]');
+    hidden.value = e.detail.value;
+    hidden.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  // As an editor does: the text it shows, and then it says so.
+  const pick = (name, value) => {
+    const widget = $(`hidden-${name}`).parentNode.querySelector(WIDGETS[name]);
+    widget.textContent = value;
+    widget.dispatchEvent(new window.CustomEvent("bp-change", { bubbles: true, detail: { value } }));
+  };
   return {
     stored,
     posts,
@@ -132,12 +146,18 @@ function page(t) {
     },
     change(name) {
       if (name === "on") return $("f-on").click();
-      const el = $(name === "title" ? "f-title" : `hidden-${name}`);
-      if (name === "title") el.focus();
-      else el.parentNode.querySelector(WIDGETS[name]).textContent = MINE[name];
-      el.value = MINE[name];
-      el.dispatchEvent(new window.Event("input", { bubbles: true }));
+      if (name !== "title") return pick(name, MINE[name]);
+      $("f-title").focus();
+      $("f-title").value = MINE.title;
+      $("f-title").dispatchEvent(new window.Event("input", { bubbles: true }));
     },
+    // In the language's text, with the caret in it.
+    write(value) {
+      $("hidden-blurb").parentNode.querySelector(WIDGETS.blurb).focus();
+      pick("blurb", value);
+    },
+    leave: () => $("elsewhere").focus(),
+    draw: () => view.update({ 0: render() }, []),
     // Through LiveView's own rejoin.
     back() {
       up = true;
@@ -148,9 +168,8 @@ function page(t) {
   };
 }
 
-const SAID = { on: { mine: "On" }, blurb: { mine: `First ${LONG}`, wrote: true } };
-const told = (name) => ({ name: NAMES[name], ...SAID[name] });
-const PICKS = ["ref", "image", "row", "on", "blurb"];
+const told = (name) => (name === "on" ? { name: NAMES.on, mine: "On" } : { name: NAMES[name] });
+const PICKS = ["ref", "image", "row", "on"];
 
 for (const name of PICKS) {
   for (const order of [[name], ["title", name], [name, "title"]]) {
@@ -217,10 +236,121 @@ for (const name of PICKS) {
 test("somebody else picked the same: nothing to tell", async (t) => {
   const p = page(t);
   p.down();
-  PICKS.forEach((name) => p.change(name));
+  [...PICKS, "blurb"].forEach((name) => p.change(name));
   await wait(600);
   Object.assign(p.stored, { ref: MINE.ref, image: JSON.stringify({ assetId: "i2", alt: "" }), row: MINE.row, on: "true", blurb: MINE.blurb });
   p.back();
   await wait(300);
   assert.deepEqual([p.posts, p.tells], [[], []]);
+});
+
+const SENT = [NAMES.blurb, true];
+const wrote = (words) => ({ name: NAMES.blurb, mine: words, wrote: true });
+
+for (const beside of [false, true]) {
+  for (const left of [true, false]) {
+    test(`a language's text${beside ? " beside a title" : ""}, ${left ? "left" : "the caret still in it"}, nobody else there: sent alone, and stays on the page`, async (t) => {
+      const p = page(t);
+      p.down();
+      if (beside) p.change("title");
+      p.write(MINE.blurb);
+      if (left) p.leave();
+      await wait(600);
+      p.back();
+      assert.equal(p.shows("blurb")[0], MINE.blurb, "not taken from the page");
+      await wait(800);
+      assert.deepEqual(p.stored, { ...START, title: beside ? MINE.title : START.title, blurb: MINE.blurb });
+      assert.deepEqual(p.shows("blurb"), [MINE.blurb, MINE.blurb]);
+      assert.deepEqual(p.posts, beside ? [["doc[title]", true], SENT] : [SENT]);
+      assert.deepEqual(p.tells, []);
+    });
+
+    test(`the same, ${beside ? "beside a title, " : ""}${left ? "left" : "the caret still in it"}, and somebody else wrote there: theirs stays, mine is told in full`, async (t) => {
+      const p = page(t);
+      p.down();
+      if (beside) p.change("title");
+      p.write(MINE.blurb);
+      if (left) p.leave();
+      p.stored.blurb = THEIRS.blurb;
+      await wait(600);
+      p.back();
+      await wait(800);
+      assert.equal(p.stored.blurb, THEIRS.blurb);
+      assert.deepEqual(p.shows("blurb"), [left ? THEIRS.blurb : MINE.blurb, THEIRS.blurb], "a post of the form carries theirs");
+      assert.deepEqual(p.posts, beside ? [["doc[title]", true]] : []);
+      assert.deepEqual(p.tells, [wrote(`First ${LONG}`)]);
+    });
+  }
+}
+
+test("writing on as the line comes back, and somebody else wrote there: nothing is lost, and theirs is not written in", async (t) => {
+  const p = page(t);
+  p.down();
+  p.write("<p>First offline</p>");
+  p.stored.blurb = THEIRS.blurb;
+  await wait(600);
+  p.back();
+  await wait(100);
+  p.write("<p>First offline and on</p>");
+  await wait(700);
+  assert.deepEqual(p.shows("blurb"), ["<p>First offline and on</p>", THEIRS.blurb], "the text under the caret stays");
+  assert.deepEqual([p.posts, p.stored.blurb], [[], THEIRS.blurb]);
+  // They write again meanwhile: the newest is shown.
+  p.stored.blurb = "<p>Theirs again</p>";
+  p.draw();
+  p.leave();
+  await wait(200);
+  assert.deepEqual(p.shows("blurb"), ["<p>Theirs again</p>", "<p>Theirs again</p>"]);
+  assert.deepEqual(p.tells, [wrote("First offline"), wrote("First offline and on")]);
+  assert.deepEqual([p.posts, p.stored.blurb], [[], "<p>Theirs again</p>"]);
+});
+
+test("written on a text of mine saved before the line went: sent; not when that was undone meanwhile", async (t) => {
+  for (const undone of [false, true]) {
+    const p = page(t);
+    p.write("<p>Mine</p>");
+    await wait(800);
+    assert.equal(p.stored.blurb, "<p>Mine</p>");
+    p.down();
+    p.write("<p>Mine offline</p>");
+    p.leave();
+    if (undone) p.stored.blurb = START.blurb;
+    await wait(600);
+    p.back();
+    await wait(300);
+    assert.equal(p.stored.blurb, undone ? START.blurb : "<p>Mine offline</p>");
+    assert.deepEqual(p.tells, undone ? [wrote("Mine offline")] : []);
+  }
+});
+
+test("somebody else wrote there before the line went, and the page never drew it: told, theirs stays", async (t) => {
+  const p = page(t);
+  p.stored.blurb = THEIRS.blurb;
+  p.draw();
+  assert.equal(p.shows("blurb")[0], START.blurb, "the editor is not drawn again");
+  p.down();
+  p.write(MINE.blurb);
+  p.leave();
+  await wait(600);
+  p.back();
+  await wait(300);
+  assert.deepEqual([p.posts, p.stored.blurb], [[], THEIRS.blurb]);
+  assert.deepEqual(p.tells, [wrote(`First ${LONG}`)]);
+});
+
+test("posted on a line that had died unnoticed, heard or not, and written on: the last is stored", async (t) => {
+  for (const heard of [false, true]) {
+    const p = page(t);
+    p.dies();
+    p.write("<p>One</p>");
+    await wait(700);
+    p.write("<p>One two</p>");
+    p.leave();
+    await wait(700);
+    if (heard) p.stored.blurb = "<p>One</p>";
+    p.down();
+    p.back();
+    await wait(300);
+    assert.deepEqual([p.stored.blurb, p.posts, p.tells], ["<p>One two</p>", [SENT], []]);
+  }
 });

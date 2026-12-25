@@ -152,6 +152,7 @@ function page(first = form()) {
     window.dispatchEvent(new window.CustomEvent("phx:page-loading-start", { detail: { kind: "error", to: "http://localhost/" } }));
   // A rich text editor, a picker: words or a choice written to a hidden input.
   const write = (name, text) => {
+    el(name).dispatchEvent(new window.CustomEvent("bp-change", { bubbles: true, detail: { value: text } }));
     el(name).value = text;
     el(name).dispatchEvent(new window.Event("input", { bubbles: true }));
   };
@@ -441,7 +442,7 @@ for (const [name, value] of [["doc[when]", "2026-02-02"], ["doc[lang].en", "l0 Y
   });
 }
 
-await check("a reference and a language's rich text beside a title: drawn as stored; only the title is sent", async () => {
+await check("a language's rich text beside a title: each alone; a reference is drawn as stored", async () => {
   const p = page();
   p.drop();
   p.write("doc[ref]", "p2");
@@ -451,12 +452,12 @@ await check("a reference and a language's rich text beside a title: drawn as sto
   p.posts.length = 0;
   p.patch(form());
   await p.back();
-  const want = ["doc[title]"];
+  const want = ["doc[title]", "doc[blurb].en"];
   // Without `_bp_only` it is a picker's own post flushed while the line is down.
   assert.deepEqual(p.sent.filter((s) => s.only).map((s) => s.name), want);
   assert.deepEqual(p.posts, want, "nothing is posted later");
   assert.equal(p.el("doc[ref]").value, "p1");
-  assert.equal(p.el("doc[blurb].en").value, "r0");
+  assert.equal(p.el("doc[blurb].en").value, "r0 Y");
 });
 
 await check("a string deep in a row that has its key: sent alone", async () => {
@@ -468,7 +469,7 @@ await check("a string deep in a row that has its key: sent alone", async () => {
   assert.deepEqual(p.names(), ["doc[rows][0].in.deep"]);
 });
 
-await check("a language's rich text, a reference, a choice: never sent by themselves; a choice is drawn over", async () => {
+await check("a reference, a choice: never sent, and drawn over; a language's rich text: sent alone", async () => {
   const p = page();
   p.drop();
   p.write("doc[blurb].en", "r0 Y");
@@ -479,7 +480,8 @@ await check("a language's rich text, a reference, a choice: never sent by themse
   p.patch(form({ kind: "c" }));
   await p.back();
   assert.equal(p.el("doc[kind]").value, "c");
-  assert.deepEqual(p.posts, []);
+  assert.equal(p.el("doc[ref]").value, "p1");
+  assert.deepEqual(p.posts, ["doc[blurb].en"]);
 });
 
 await check("the line went and came back on a page with no form: the next drop counts", async () => {
