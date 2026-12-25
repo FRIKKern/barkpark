@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -484,5 +485,15 @@ func TestRunImportMissingResumeKeepsInflightRowsProtected(t *testing.T) {
 	}
 	if sent != 1000 || len(dst.docs) != 3000 {
 		t.Errorf("resume sent %d mutations and the target holds %d, want 1000 and 3000", sent, len(dst.docs))
+	}
+}
+
+// The two-step way for a paper meets the publish review: say what to do.
+func TestImportSaysWhatAPublishReviewMeansForTheBatch(t *testing.T) {
+	var so, se bytes.Buffer
+	out := newWriter(&so, &se)
+	code := importOutcome{status: 428, body: []byte(`{"error":{"code":"publish_approval_required","message":"Review the full document and confirm publication.","hint":"Show the full publish review."}}`)}.render(out, importBatch{})
+	if code == exitOK || !strings.Contains(so.String()+se.String(), "Nothing in this batch was written") {
+		t.Errorf("exit %d\n%s%s", code, so.String(), se.String())
 	}
 }

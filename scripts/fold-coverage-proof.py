@@ -183,6 +183,11 @@ POST_FOLD_PATHS = {
         # internal/cli TestSaveContract reads this fixture directly, so a
         # fixture-only change must run Go (task-89cf243a89fc0256).
         "api/test/fixtures/save_contract.json",
+        # Go tests in internal/cli and internal/firstpublish run these scripts,
+        # and file-order.sh sources bp-curl.sh.
+        "scripts/bp-vercel-quick-setup.sh",
+        ".claude/skills/fleet-orchestrator/helpers/file-order.sh",
+        "scripts/lib/bp-curl.sh",
     },
 }
 LIST_SRC = {"go": "go-tests.yml", "doc": "doc-gates.yml", "deploy": "deploy-harnesses.yml",

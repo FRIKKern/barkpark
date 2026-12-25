@@ -175,7 +175,7 @@ curl -sS -X POST "$LEDGER/v1/data/mutate/production" \
 # → the create lands as drafts.merge-gate-override-<pr>; the doc id you chose
 #   is <task_id> below. Publish it — a draft override is invisible to every
 #   board and to the pr-task-gate:
-#   bp doc publish task merge-gate-override-<pr> --yes
+#   bp doc publish task merge-gate-override-<pr>    # shows the change and asks
 ```
 
 Optionally attach a written paper (a Bulldocs paper the task references) when

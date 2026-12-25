@@ -155,7 +155,7 @@ bp migrate prod local --include-schemas --yes -o json
 
 CLI-native built-ins (no manifest), like `setup`/`migrate`:
 - `bp make schema <name>` — print a fill-the-blanks **schema v2 JSON skeleton** (stdout or file; local, no network).
-- `bp seed <type> [--count N] [--publish]` — fabricate schema-valid sample docs as **drafts** (honours the prod write-guard); `--publish` also publishes them for the public read API.
+- `bp seed <type> [--count N] [--publish]` — fabricate schema-valid sample docs as **drafts** (honours the prod write-guard); `--publish` puts new ones live and leaves existing ones alone.
 - `bp tinker [--dataset <ds>]` — interactive authenticated **REPL** (query/doc/mutate) against a live dataset.
 - `bp export [--type <t>] [--perspective <p>] [--out <file>]` — stream the active dataset as **NDJSON** (one doc per line) for backup: `bp export > backup.ndjson`. CLI twin of the SDK `exportDataset`. `--out` streams into `<file>.partial` (same directory, so the promoting rename is atomic) and moves it onto `<file>` **only after a clean completion**, followed by its `<file>.meta` sidecar `{documents,bytes,sha256,scope,completed_at}` — artifact renamed first, the stale sidecar removed, the new sidecar renamed LAST, so the only reachable in-between state is file-without-sidecar. A dying run leaves `<file>.partial` and never touches `<file>` or its sidecar; a missing sidecar is the truncation signal. Restore with `bp import <file>` (`--dry-run`, `--overwrite`, `--from-line N`). `bp export --verify <file>` re-derives sha/count/bytes from the artifact alone and **fails closed** on a missing, empty, unparsable or sha-less sidecar.
 
