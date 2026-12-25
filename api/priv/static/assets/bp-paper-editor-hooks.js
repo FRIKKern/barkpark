@@ -1552,6 +1552,8 @@
           }
           const promise = new Promise((resolve) => entry.waiters.push(resolve));
           mutationPaused = false;
+          // Queued, and kept: Keep mine sends it. But nobody waits for that.
+          if (conflict) coordinator._answerNo();
           coordinator._pumpMutations();
           renderHistoryControls();
           return { requestId: entry.requestId, promise, entry };
@@ -1668,6 +1670,12 @@
       coordinator._resolveWaiters = (entry, saved) => {
         const waiters = entry.waiters.splice(0);
         waiters.forEach((resolve) => resolve(saved));
+      };
+      // The page is stopped: whoever waits for a queued save hears no, and the
+      // save stays in the queue. A save under way gets its own answer.
+      coordinator._answerNo = () => {
+        mutationQueue.slice(mutationActive ? 1 : 0)
+          .forEach((entry) => coordinator._resolveWaiters(entry, false));
       };
       coordinator._recordForwardHistory = (entry, reply) => {
         if (entry.kind === "history") return;
@@ -2060,6 +2068,7 @@
           return;
         }
         mutationPaused = true;
+        coordinator._answerNo();
         const message = "Save paused after one hour of retries. Unsaved work remains here; copy it before reloading.";
         const status = main.querySelector('[data-test-id="bp-paper-footer-save"][role="status"]');
         if (status) status.textContent = bpPaperT(main, message);
@@ -2300,6 +2309,7 @@
           reloadOnLatest: reply?.reload_on_latest === true,
         };
         mutationPaused = true;
+        coordinator._answerNo();
         coordinator._renderConflict();
         renderSaveStatus();
       };
