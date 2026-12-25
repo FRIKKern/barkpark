@@ -32,10 +32,10 @@ const image = (id) => JSON.stringify({ alt: "", assetId: id });
 const LONG = "word ".repeat(100).trim();
 const FIRST = "<p>First</p>";
 const START = {
-  title: "Title", ref: "p1", image: image("i1"), on: "false", row: "r1",
+  title: "Title", ref: "p1", image: image("i1"), on: "false", row: "r1", item: "s1",
   blurb: FIRST, inner: FIRST, para: FIRST, loose: FIRST,
 };
-const MINE = { title: "Title offline", ref: "p2", image: image("i2"), row: "r2", blurb: `<p>First</p><p>${LONG}</p>` };
+const MINE = { title: "Title offline", ref: "p2", image: image("i2"), row: "r2", item: "s2", blurb: `<p>First</p><p>${LONG}</p>` };
 const THEIRS = { ref: "p3", image: image("i3"), on: "true", row: "r3", blurb: "<p>Theirs</p>" };
 const NAMES = {
   title: "doc[title]",
@@ -43,6 +43,8 @@ const NAMES = {
   image: "doc[image]",
   on: "doc[on]",
   row: "doc[rows][0].ref",
+  // The first of a list of references in that row.
+  item: "doc[rows][0].links[0]",
   blurb: "doc[blurb].en",
   // A language's text in an object, in a row, and in a row that has no key.
   inner: "doc[meta].blurb.en",
@@ -53,6 +55,7 @@ const WIDGETS = {
   ref: "bp-reference-picker",
   image: "bp-media-picker",
   row: "bp-reference-picker",
+  item: "bp-reference-picker",
   blurb: "bp-rich-text-editor",
   inner: "bp-rich-text-editor",
   para: "bp-rich-text-editor",
@@ -92,10 +95,14 @@ function page(t) {
     saved = now;
     return revision;
   };
-  // One in a row is drawn under an id that has its value.
+  // One in a row is drawn under an id that has its value. Its input keeps its own id
+  // then (`composite_field.ex`), but in a list it is named after the wrapper
+  // (`array_field.ex`).
+  const wrapId = (name) => `wrap-${name}${name === "row" || name === "item" ? `-${stored[name]}` : ""}`;
+  const hiddenId = (name) => (name === "item" ? `${wrapId(name)}-h` : `hidden-${name}`);
   const widget = (name) =>
-    `<div id="wrap-${name}${name === "row" ? `-${stored.row}` : ""}" phx-update="ignore">` +
-    `<input type="hidden" id="hidden-${name}" name="${NAMES[name]}" value="${quoted(stored[name])}" phx-debounce="500">` +
+    `<div id="${wrapId(name)}" phx-update="ignore">` +
+    `<input type="hidden" id="${hiddenId(name)}" name="${NAMES[name]}" value="${quoted(stored[name])}" phx-debounce="500">` +
     `<input type="hidden" name="_bp_drawn[${name}]" value="${quoted(stored[name])}">` +
     `<${WIDGETS[name]} tabindex="0" value="${quoted(stored[name])}">${quoted(stored[name])}</${WIDGETS[name]}></div>`;
   // A language's text in an object or a row (`LocalizedTextField.lang_control/1`):
@@ -119,7 +126,7 @@ function page(t) {
     `<input type="hidden" name="_bp_seen" id="bp-seen-d1" value="{}" phx-update="ignore">` +
     `<input type="text" id="f-title" name="doc[title]" value="${stored.title}" phx-debounce="300">` +
     widget("ref") + widget("image") + widget("blurb") + on() +
-    `<input type="hidden" name="doc[rows][0]._key" value="${key}">` + widget("row") + texts() +
+    `<input type="hidden" name="doc[rows][0]._key" value="${key}">` + widget("row") + widget("item") + texts() +
     `</form><button id="elsewhere">x</button>`;
 
   const socket = new window.LiveView.LiveSocket("/live", window.Phoenix.Socket, {
@@ -208,9 +215,9 @@ function page(t) {
       rev();
     },
     // Somebody else took the row out, and another came in its place.
-    otherRow(ref) {
+    otherRow(ref, name = "row") {
       key = "k2";
-      stored.row = ref;
+      stored[name] = ref;
     },
     otherPara(value) {
       paraKey = "k2";
@@ -338,6 +345,23 @@ test("the row is gone, and the one in its place has what was picked, or what was
     await wait(300);
     assert.deepEqual([p.posts, p.tells, p.stored.row], [[], [told("row")], ref]);
     assert.deepEqual(p.shows("row"), [ref, ref]);
+  }
+});
+
+// Its input leaves the page with its wrapper, so what is stored is read by its name:
+// another row's has the same.
+test("a reference in a list in a row, and the same is stored there now: told when the row is another one, not in its own", async (t) => {
+  for (const gone of [true, false]) {
+    const p = page(t);
+    p.down();
+    p.change("item");
+    await wait(600);
+    if (gone) p.otherRow(MINE.item, "item");
+    else p.saves("item", MINE.item);
+    p.back();
+    await wait(300);
+    assert.deepEqual([p.posts, p.tells], [[], gone ? [told("item")] : []]);
+    assert.deepEqual(p.shows("item"), [MINE.item, MINE.item]);
   }
 });
 
