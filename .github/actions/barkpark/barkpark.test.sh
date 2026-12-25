@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What the "Barkpark in CI" action refuses, and that its keys are masked.
 # Starts nothing and needs no network. Run: bash .github/actions/barkpark/barkpark.test.sh
-# shellcheck disable=SC1090,SC2016
+# shellcheck disable=SC1090,SC2016,SC2329
 set -uo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/barkpark.sh"
@@ -91,6 +91,31 @@ sum="$(sha256sum < "$RUNNER_TEMP/build")"; sum="${sum%% *}"
 allows "a build that matches its checksum" call check_sum "$RUNNER_TEMP/build" "$sum"
 refuses "a changed build" "does not match" call check_sum "$RUNNER_TEMP/build" "${full}${full:0:24}"
 refuses "a build without a checksum" "does not match" call check_sum "$RUNNER_TEMP/build" ""
+
+# action.yml caches barkpark-src when the job passes, so what the job uploads
+# must not land there. 'start' runs here with stand-ins for the build, Postgres
+# and the network. The stand-in for Barkpark picks its folder the way
+# api/config does: BARKPARK_MEDIA_DIR, or else api/uploads.
+mkdir "$RUNNER_TEMP/bin"
+cat > "$RUNNER_TEMP/bin/mix" <<'END'
+#!/bin/sh
+dir="${BARKPARK_MEDIA_DIR:-$PWD/uploads}"
+mkdir -p "$dir" && echo made-up > "$dir/upload.$$"
+END
+printf '#!/bin/sh\nexec "$@"\n' > "$RUNNER_TEMP/bin/setsid"
+printf '#!/bin/sh\necho 200\n' > "$RUNNER_TEMP/bin/curl"
+chmod +x "$RUNNER_TEMP"/bin/*
+start_with_stand_ins() {
+  check_runner() { :; }
+  get_build() { mkdir -p "$SRC/api/config"; echo BARKPARK_HTTP_IP > "$SRC/api/config/runtime.exs"; }
+  start_postgres() { :; }
+  start && wait
+}
+export SHA="$full" READY_MADE=yes STARTED=0 BARKPARK_PORT=4000 RUNNER_KIND=github-hosted
+PATH="$RUNNER_TEMP/bin:$PATH" allows "a start with stand-ins" call start_with_stand_ins
+uploads() { find "$RUNNER_TEMP/$1" -name 'upload.*' | grep -c .; }
+result "$([ "$(uploads barkpark-src)" = 0 ] && echo yes)" "uploads stay out of the cached folder"
+result "$([ "$(uploads barkpark-run)" = 2 ] && echo yes)" "uploads land in the job's own folder"
 
 # Everything from another repository is locked to a full SHA.
 uses="$(grep -E '^ *(- )?uses:' "$ACTION")"
