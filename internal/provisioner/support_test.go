@@ -1389,3 +1389,22 @@ func TestRunOnceSupport_RefusalComesBeforeTheOrder(t *testing.T) {
 		})
 	}
 }
+
+// A draft row is not on the roster, so the report does not say it is there.
+func TestRunOnceSupport_NamesADraftRosterRow(t *testing.T) {
+	h := newSupportHarness(t)
+	h.store.Drafts["listener/listener-helper"] = map[string]any{"worker": "helper", "status": "idle"}
+	w := h.worker(&supportFakeRunner{capacityJSON: `{"size_class":"standard"}`}, &[]string{})
+	if _, err := w.RunOnceSupport(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	said := strings.Join(h.stepBodies, "\n")
+	if !strings.Contains(said, "only as a draft") || !strings.Contains(said, "bp doc publish listener listener-helper") || strings.Contains(said, "already on the main") {
+		t.Errorf("the draft row is not named:\n%s", said)
+	}
+	if len(h.store.Writes) != 0 {
+		t.Errorf("written over an existing row: %v", h.store.Writes)
+	}
+}

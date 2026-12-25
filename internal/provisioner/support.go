@@ -687,6 +687,10 @@ func (r *supportRun) contentRosterRow(ctx context.Context) error {
 	if err != nil {
 		return rosterError(err)
 	}
+	if outcome == firstpublish.Draft {
+		r.report("content", "progress", "the roster row is on the main only as a draft, which the roster does not show; left as it is. Publish it with: "+r.rosterTarget().PublishCommand(r.rosterDoc()))
+		return nil
+	}
 	if outcome != firstpublish.Published {
 		r.report("content", "progress", "the roster row is already on the main; left as it is, the box's first beat updates it")
 	}
