@@ -460,6 +460,44 @@ func TestDryRunRefusesByName(t *testing.T) {
 	}
 }
 
+// --DRY-RUN is --dry-run misspelled. `team use` skips flags it does not know, so as
+// text it would switch the team.
+func TestDryRunInCapitalsCarriesNothingOut(t *testing.T) {
+	manifestFile, err := filepath.Abs(fullManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	t.Chdir(work)
+	t.Setenv("XDG_CONFIG_HOME", work)
+	t.Setenv("BARKPARK_MANIFEST", manifestFile)
+	server := newDryRunServer(t)
+	server.signIn(t)
+	before := dryRunFiles(t, work)
+	for _, line := range []string{"team use one", "logout", "import a.ndjson", "doc delete post a", "task create --title x"} {
+		for _, flag := range []string{"--DRY-RUN", "--Dry-Run", "-DRY-RUN", "—DRY-RUN", "--DRY-RUN=1"} {
+			for _, args := range [][]string{append(strings.Fields(line), flag, "--yes"), append([]string{flag}, strings.Fields(line)...)} {
+				stdout, stderr, code := captureExecuteArgv(t, args...)
+				reads, writes := server.asked()
+				if code != exitUsage || len(reads)+len(writes) > 0 || dryRunFiles(t, work) != before {
+					t.Errorf("%v: exit %d, asked for %v %v; want %d, nothing and no file changed", args, code, reads, writes, exitUsage)
+				}
+				if !strings.Contains(stdout+stderr, "did you mean --dry-run?") {
+					t.Errorf("%v does not name the flag:\n%s%s", args, stdout, stderr)
+				}
+			}
+		}
+	}
+	if g, rest, err := parseGlobals([]string{"team", "use", "one", "--DRY-RUN", "--help"}); err != nil || !g.help || strings.Join(rest, " ") != "team use one" {
+		t.Errorf("with --help: help=%v rest=%v err=%v; want the page of team use", g.help, rest, err)
+	}
+	for _, line := range []string{"search query DRY-RUN", "task create --title=--DRY-RUN", "search query -- --DRY-RUN"} {
+		if g, rest, err := parseGlobals(strings.Fields(line)); err != nil || g.dryRun || strings.Join(rest, " ") != line {
+			t.Errorf("%s: rest=%v err=%v; want the words as they are", line, rest, err)
+		}
+	}
+}
+
 // `task claim` writes down what it claimed, and cmux hook what went wrong. A dry run
 // does neither.
 func TestDryRunRecordsNothing(t *testing.T) {
