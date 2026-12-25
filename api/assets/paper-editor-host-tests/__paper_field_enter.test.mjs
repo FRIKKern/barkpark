@@ -86,17 +86,23 @@ const codeSearch = `<input type="hidden" name="value" value="NO">` +
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// A text field whose value the server draws: `{{name}}` in the page's HTML.
+const drawnField = (name) => textField(name).replace('value=""', `value="{{${name}}}"`);
+
 async function open(...blocks) {
   const before = `<main class="bp-paper-editor" data-paper-doc-key="paper:a" data-paper-rev="r1">`;
   const statics = [before, ...blocks.slice(1).map(() => ""), "</main>"];
   // Each block is a LiveComponent of its own, as in Studio.
   const rendered = { s: statics, c: {} };
+  const slots = [];
   blocks.forEach((html, i) => {
     rendered[i] = i + 1;
-    rendered.c[i + 1] = { s: [html], r: 1 };
+    const [first, ...rest] = html.split(/\{\{(.+?)\}\}/);
+    rendered.c[i + 1] = { s: [first, ...rest.filter((_, j) => j % 2)], r: 1 };
+    rest.filter((_, j) => j % 2 === 0).forEach((name, j) => { rendered.c[i + 1][j] = ""; slots.push([i + 1, j, name]); });
   });
   const page = new JSDOM(
-    `<!doctype html><body><div id="phx-1" data-phx-main data-phx-session="s" data-phx-static="t">${before}${blocks.join("")}</main></div></body>`,
+    `<!doctype html><body><div id="phx-1" data-phx-main data-phx-session="s" data-phx-static="t">${before}${blocks.join("").replace(/\{\{.+?\}\}/g, "")}</main></div></body>`,
     { url: "http://studio.test/studio/production/paper/a?desk=d", runScripts: "outside-only", pretendToBeVisual: true },
   );
   const w = page.window;
@@ -128,6 +134,11 @@ async function open(...blocks) {
           const { request_id, values } = payload.value;
           if (seen.answer === "broken") status = "error";
           else {
+            // The server draws the values it was sent, whether or not the paper
+            // took them, in the answer itself.
+            for (const [cid, slot, name] of slots) {
+              if (cid === payload.cid && name in values) ((response.diff.c ??= {})[cid] ??= {})[slot] = values[name];
+            }
             // Like the server, one request sent twice is stored once.
             if (seen.answer === "saved" && !seen.stored.has(request_id)) {
               seen.stored.set(request_id, values);
@@ -640,6 +651,146 @@ for (const first of ["", "a link, then "]) {
     page.close();
   });
 }
+
+// The server draws the field again in its answer to a save, with the words of
+// that save. LiveView spares the input that has the focus, and no other: words
+// written since, in an input you have left, were drawn over and never saved.
+const title = (page, name = "title") => page.at(1).form.elements.namedItem(name);
+const words = (page, name, value) => {
+  const el = page.at(1).ownerDocument.querySelector(`[name="${name}"]`);
+  el.focus();
+  el.value = value;
+  el.dispatchEvent(new el.ownerDocument.defaultView.Event("input", { bubbles: true }));
+};
+const focus = (page, name) => page.at(1).ownerDocument.querySelector(`[name="${name}"]`).focus();
+const newest = (page, name) => page.stored().filter((values) => name in values).at(-1)?.[name];
+const drawnPage = () => open(
+  fieldBlock(1, HEAD.group, drawnField("title") + drawnField("subtitle")),
+  fieldBlock(2, HEAD.group, drawnField("place")),
+);
+// "a" is on its way to the server, and its answer waits for `release`.
+const sending = async (page, name = "title", value = "a") => {
+  page.hold();
+  words(page, name, value);
+  await wait(500);
+  assert.equal(page.saved().length, 1, "CONTROL: one save is on its way");
+};
+
+await check("CONTROL: the answer to a save draws the field", async () => {
+  const page = await drawnPage();
+  await sending(page);
+  focus(page, "place");
+  page.release();
+  await wait(100);
+  assert.equal(title(page).getAttribute("value"), "a");
+  assert.equal(title(page).value, "a");
+  page.close();
+});
+
+await check("More words while a save is under way, and you stay in the input: they are saved", async () => {
+  const page = await drawnPage();
+  await sending(page);
+  words(page, "title", "ab");
+  page.release();
+  await askedUntilStored(page, "ab");
+  page.close();
+});
+
+for (const [where, name] of [["the next input", "subtitle"], ["another field", "place"]]) {
+  await check(`More words while a save is under way, then ${where} before the answer: they are saved, and stay on the page`, async () => {
+    const page = await drawnPage();
+    await sending(page);
+    words(page, "title", "ab");
+    focus(page, name);
+    page.release();
+    await wait(50);
+    assert.equal(title(page).value, "ab", "the answer is not drawn over newer words");
+    await askedUntilStored(page, "ab");
+    await wait(600);
+    assert.deepEqual(page.stored().map((values) => values.title), ["a", "ab"], "once");
+    assert.equal(title(page).value, "ab");
+    assert.equal(page.asks(), false, "saved words need no guard");
+    page.close();
+  });
+}
+
+await check("Words, a press, newer words and another field before the answer: the newest are saved", async () => {
+  const page = await drawnPage();
+  await sending(page);
+  words(page, "title", "ab");
+  const press = page.press();
+  await wait(10);
+  words(page, "title", "abc");
+  focus(page, "place");
+  page.release();
+  await press;
+  await askedUntilStored(page, "abc");
+  await wait(600);
+  assert.deepEqual(page.stored().map((values) => values.title), ["a", "ab", "abc"], "in order, once");
+  assert.equal(title(page).value, "abc");
+  page.close();
+});
+
+await check("The last letter, then a link the answer comes just before: the link waits for that letter", async () => {
+  const page = await drawnPage();
+  await sending(page, "title", "Titte");
+  words(page, "title", "Tittel");
+  // The mouse goes down on the link, the answer comes, the button goes up.
+  title(page).blur();
+  page.release();
+  await wait(30);
+  let saved;
+  assert.equal(await page.press(() => { saved = newest(page, "title"); }), true);
+  assert.equal(saved, "Tittel");
+  assert.equal(title(page).value, "Tittel");
+  page.close();
+});
+
+await check("A word in one input while the save of the next is under way, then back: both are saved", async () => {
+  const page = await drawnPage();
+  await sending(page, "subtitle", "s");
+  words(page, "title", "Oslo");
+  focus(page, "subtitle");
+  page.release();
+  await wait(30);
+  words(page, "subtitle", "st");
+  await askedUntilStored(page, "st");
+  await wait(600);
+  assert.deepEqual([newest(page, "title"), newest(page, "subtitle")], ["Oslo", "st"]);
+  assert.equal(title(page).value, "Oslo");
+  page.close();
+});
+
+await check("A save that failed, more words, another field and a press: they are saved", async () => {
+  const page = await drawnPage();
+  page.seen.answer = "broken";
+  words(page, "title", "a");
+  await wait(500);
+  page.seen.answer = "saved";
+  words(page, "title", "ab");
+  focus(page, "place");
+  assert.equal(await page.press(), true);
+  await wait(600);
+  assert.equal(newest(page, "title"), "ab");
+  assert.equal(title(page).value, "ab");
+  page.close();
+});
+
+await check("The paper was changed elsewhere, more words, another field and Keep mine: they are saved", async () => {
+  const page = await drawnPage();
+  page.seen.answer = "changed elsewhere";
+  words(page, "title", "a");
+  await wait(500);
+  words(page, "title", "ab");
+  focus(page, "place");
+  assert.equal(await page.press(), false, "CONTROL: the press hears no");
+  page.seen.answer = "saved";
+  page.keepMine();
+  await askedUntilStored(page, "ab");
+  await wait(600);
+  assert.equal(title(page).value, "ab");
+  page.close();
+});
 
 if (failures) process.exit(1);
 console.log("enter in a paper's field stays on the page: all checks passed");
