@@ -330,7 +330,7 @@ defmodule BarkparkWeb.Studio.ChatCoviewHostGateTest do
       tab_before = lv_assigns(ctx.coviewer)[:model_choice]
 
       html =
-        render_change(element(ctx.coviewer, "form[phx-change=set-model]"), %{"model" => "opus"})
+        render_change(element(ctx.coviewer, "form[phx-change=set-model]"), %{"model" => "fable"})
 
       render_submit(element(ctx.coviewer, "form[phx-submit=send]"), %{"message" => "/model haiku"})
 
@@ -340,7 +340,7 @@ defmodule BarkparkWeb.Studio.ChatCoviewHostGateTest do
       assert html =~ refusal()
 
       operator_steers_model!(ctx.op_view, ctx.wire, "sonnet")
-      refute {:model, "opus"} in steers(ctx.wire)
+      refute {:model, "fable"} in steers(ctx.wire)
       refute {:model, "haiku"} in steers(ctx.wire)
     end
 
