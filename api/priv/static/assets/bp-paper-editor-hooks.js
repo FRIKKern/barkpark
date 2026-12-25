@@ -5416,6 +5416,32 @@
           }
         };
         this._lastFormSnapshot = this._paperForm ? formSnapshot() : null;
+        // The words no answer has said are saved, by input name. The server draws
+        // the whole form in its answer to a save, over words written since in any
+        // input without the focus; they are put back (`_keepWords`).
+        this._unsavedWords = new Map();
+        // LiveView calls `updated` only for a form whose HTML differs from the
+        // drawing, and an input's words are not in the HTML. This is.
+        this._markWords = () =>
+          this.el.toggleAttribute("data-paper-field-words", this._unsavedWords.size > 0);
+        this._keepWords = () => {
+          // Moved rows: a name is another row's now.
+          if (this._fieldMutationEntries.some(({ payload }) =>
+            payload.action && payload.action !== "add_row")) this._unsavedWords.clear();
+          this._unsavedWords.forEach(({ values }, name) => {
+            const left = [...values];
+            for (const control of this._paperForm.elements) {
+              if (control.name !== name) continue;
+              if (control.type === "checkbox" || control.type === "radio") {
+                control.checked = values.includes(control.value);
+              } else {
+                const value = left.shift() ?? "";
+                if (control.value !== value) control.value = value;
+              }
+            }
+          });
+          this._markWords();
+        };
         const ownFormChange = (event) => {
           event.stopPropagation();
           // A text field's blur `change` repeats the value its `input` events
@@ -5426,6 +5452,12 @@
               snapshot === this._lastFormSnapshot) return;
           this._lastFormSnapshot = snapshot;
           trackFormChange();
+          const { name } = event.target;
+          if (name) this._unsavedWords.set(name, {
+            version: this._formVersion,
+            values: new FormData(this._paperForm).getAll(name),
+          });
+          this._markWords();
           this._scheduleAutosave();
         };
         if (this._ownsPaperForm) {
@@ -5523,6 +5555,12 @@
                 (entry) => entry !== mutation.entry,
               );
               if ((saved || result?.discarded) && this._formVersion === version) this._dirty = false;
+              if (saved || result?.discarded) {
+                this._unsavedWords.forEach((words, name) => {
+                  if (words.version <= version) this._unsavedWords.delete(name);
+                });
+                this._markWords();
+              }
             },
           });
           if (mutation.entry) this._fieldMutationEntries.push(mutation.entry);
@@ -5600,6 +5638,9 @@
           }
         };
         this.el.addEventListener("bp-flush-pending", this._onFlushPending);
+      },
+      updated() {
+        this._keepWords();
       },
       destroyed() {
         clearTimeout(this._autosaveTimer);
