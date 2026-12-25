@@ -427,10 +427,9 @@ defmodule BarkparkWeb.Endpoint do
   # the answer says to split it. The ticket door keeps the default.
   #
   # The render route answers for a dense doc itself: a heatmap whose HTML is too
-  # big gets `render_too_large`, and a smaller one its HTML. So its limit takes
-  # any body under its cap. Measured with Jason 1.4.5, the densest JSON of 2 MiB,
-  # a list of empty objects, needs 15 to 17 million words; 10 a byte is 21 million
-  # (168 MB). Pinned by `test/barkpark_web/controllers/bulldocs_render_test.exs`.
+  # big gets `render_too_large`, and a smaller one its HTML. So it has room to
+  # decode dense docs up to its 2 MiB cap. Pinned by
+  # `test/barkpark_web/controllers/bulldocs_render_test.exs`.
   @default_json_heap_words 4_000_000
   @max_json_heap_words 75_000_000
 

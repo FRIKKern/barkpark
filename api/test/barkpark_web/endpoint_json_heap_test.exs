@@ -83,7 +83,7 @@ defmodule BarkparkWeb.EndpointJsonHeapTest do
     assert words.("/v1/tickets/some-id/attachments") == 4_000_000
   end
 
-  test "the render route's limit takes any body under its cap" do
+  test "the render route has room to decode dense docs up to its 2 MiB cap" do
     conn = Plug.Test.conn(:post, "/v1/plugins/bulldocs/render")
     assert Endpoint.json_heap_words(conn) == 10 * Endpoint.render_body_length()
   end

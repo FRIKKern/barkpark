@@ -390,9 +390,9 @@ defmodule BarkparkWeb.BulldocsRenderTest do
       assert error(over)["message"] =~ "2.0 MiB"
     end
 
-    # With no token the answer after decoding is a 401. A list of empty objects
-    # is the JSON that needs the most memory for its size.
-    test "the densest body under the cap is decoded, not refused for the memory it takes" do
+    # A list of empty objects is dense JSON. With no token the answer after
+    # decoding is a 401.
+    test "a dense body just under the cap is decoded, not refused as too large" do
       cap = Endpoint.render_body_length()
       count = div(cap - 20, 3)
       body = ~s({"blocks":[{}) <> String.duplicate(",{}", count - 1) <> "]}"

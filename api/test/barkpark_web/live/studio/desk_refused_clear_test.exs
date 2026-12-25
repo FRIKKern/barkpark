@@ -345,7 +345,7 @@ defmodule BarkparkWeb.Studio.DeskRefusedClearTest do
     id = doc!(c, %{"lrows" => rows})
     view = desk(c, id)
 
-    assert refused(view, "doc[lrows][0].cap.nob") =~ "Not saved"
+    assert refused(view, "doc[lrows][0].cap.nob") =~ "Not saved: held"
 
     change(view, "doc[notes]", "n1")
     assert stored(c, id)["notes"] == "n1"
