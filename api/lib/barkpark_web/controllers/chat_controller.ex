@@ -1347,7 +1347,7 @@ defmodule BarkparkWeb.ChatController do
          capabilities = Runtime.capabilities(provider),
          {:ok, mode} <-
            opt_capability(params, "mode", capabilities.modes -- ["bypassPermissions"]),
-         {:ok, model} <- opt_capability(params, "model", capabilities.models),
+         {:ok, model} <- opt_model(params["model"], provider),
          {:ok, effort} <- opt_capability(params, "effort", capabilities.efforts) do
       # `plan` is the product default (charter — read-only, no approval UI),
       # pinned explicitly so an allowlist reordering never changes it silently.
@@ -1588,6 +1588,10 @@ defmodule BarkparkWeb.ChatController do
       true -> {:error, "invalid mode"}
     end
   end
+
+  # A create may leave the model out; one it names is held to the PATCH's rule.
+  defp opt_model(nil, _provider), do: {:ok, nil}
+  defp opt_model(value, provider), do: req_model(value, provider)
 
   defp req_model(value, provider) do
     cond do
