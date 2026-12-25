@@ -133,6 +133,21 @@ func asksForHelp(a string) bool {
 	return a == "--help" || a == "-help" || strings.HasPrefix(a, "-") && strings.Contains(a, "h") && strings.Trim(a[1:], "swpdoqvhV") == ""
 }
 
+// misdashed is the long global flag that a spells with one dash or with the long
+// dash some keyboards make of two (-dry-run, —json, —help), with or without a
+// =value, or "". Only the whole word counts: -fixed is text.
+func misdashed(a string) string {
+	word, _, _ := strings.Cut(a, "=")
+	for _, dash := range []string{"-", "–", "—"} {
+		if name, ok := strings.CutPrefix(word, dash); ok && word != "-help" {
+			if flag := "--" + name; valueFlags[flag] || boolFlags[flag] {
+				return flag
+			}
+		}
+	}
+	return ""
+}
+
 // parseGlobals extracts recognised global flags from anywhere in args and
 // returns the remaining tokens (noun, verb, positionals, and command-local
 // flags) as rest, in order. Global flags may appear before OR after the noun —
@@ -152,6 +167,7 @@ func asksForHelp(a string) bool {
 func parseGlobals(args []string) (globals, []string, error) {
 	g := globals{}
 	// Help first, so that no spelling of it becomes an argument or a flag's value.
+	meant := ""
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -166,6 +182,14 @@ func parseGlobals(args []string) (globals, []string, error) {
 				return g, nil, fmt.Errorf("flag %q takes no value", flag)
 			}
 		}
+		if meant == "" {
+			meant = misdashed(a)
+		}
+	}
+	// As text, -dry-run would carry out what somebody asked to have shown. The
+	// answer names the flag alone: what follows it can be a token.
+	if meant != "" && !g.help {
+		return g, nil, flagValueErrorf("a long flag takes two dashes: did you mean %s? For the word itself, write it after --", meant)
 	}
 	var rest []string
 	i := 0
@@ -180,6 +204,15 @@ func parseGlobals(args []string) (globals, []string, error) {
 
 		if asksForHelp(a) {
 			i++
+			continue
+		}
+		// Only with help: left out with its value, so the page is the command's.
+		if flag := misdashed(a); flag != "" {
+			i++
+			if valueFlags[flag] && !strings.Contains(a, "=") && i < len(args) &&
+				args[i] != "--" && !isKnownGlobalFlag(args[i]) && misdashed(args[i]) == "" {
+				i++
+			}
 			continue
 		}
 

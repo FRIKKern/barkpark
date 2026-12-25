@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,8 +19,8 @@ import (
 	"time"
 )
 
-// A long global flag written with one dash (-dry-run) is refused, and the refusal
-// names the flag. Taken as text, `bp token create -dry-run` makes a token for
+// A long global flag written with one dash (-dry-run) or a long dash (—dry-run) is
+// refused, and the refusal names the flag. Taken as text, `bp token create -dry-run` makes a token for
 // somebody who asked for nothing to be sent.
 
 const oneDashChildEnv = "BP_TEST_ONE_DASH_COMMANDS"
@@ -26,7 +28,8 @@ const oneDashChildEnv = "BP_TEST_ONE_DASH_COMMANDS"
 var wroteRe = regexp.MustCompile(`(?m)^wrote (\S+) (.+)$`)
 
 // TestOneDashFlagCarriesNothingOut asks every command for a dry run, for JSON and
-// for the version with one dash, and counts the commands that write.
+// for the version with one dash, and for a dry run and help with a long dash, and
+// counts the commands that write.
 func TestOneDashFlagCarriesNothingOut(t *testing.T) {
 	if os.Getenv(oneDashChildEnv) != "" {
 		t.Skip("this is the process that asks")
@@ -120,9 +123,40 @@ func TestOneDashChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	home = realPath(t, home)
-	files := filesBelow(t, home, "")
+	page, err := os.CreateTemp(t.TempDir(), "page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer page.Close()
+	stdout := os.Stdout
+	look := func() string { return filesBelow(t, home, realPath(t, page.Name())) }
+	files := look()
 	for _, command := range commands {
-		for _, flag := range []string{"-dry-run", "-json", "-version"} {
+		// Help goes first, whichever comes first.
+		for _, flag := range []string{"-dry-run", "-json", "-version", "—dry-run"} {
+			for _, args := range [][]string{{flag, "--help"}, {"--help", flag}} {
+				args = append(append([]string{}, command...), args...)
+				mu.Lock()
+				requests = 0
+				mu.Unlock()
+				_ = page.Truncate(0)
+				_, _ = page.Seek(0, io.SeekStart)
+				os.Stdout = page
+				code := Execute(args)
+				os.Stdout = stdout
+				size, _ := page.Seek(0, io.SeekCurrent)
+				mu.Lock()
+				sent := requests
+				mu.Unlock()
+				now := look()
+				if sent != 0 || code != exitOK || size == 0 || now != files {
+					t.Errorf("bp %s: %d requests, exit %d, %d bytes on stdout, files changed: %v; want 0, 0, a page and none",
+						strings.Join(args, " "), sent, code, size, now != files)
+				}
+				files = now
+			}
+		}
+		for _, flag := range []string{"-dry-run", "-json", "-version", "—dry-run", "–dry-run", "—help"} {
 			for _, args := range [][]string{{flag}, {"one", flag}, {"one", "two", flag}, {"one", "--yes", flag}, {flag, "one", "two"}} {
 				args = append(append([]string{}, command...), args...)
 				mu.Lock()
@@ -135,7 +169,7 @@ func TestOneDashChild(t *testing.T) {
 				if written > 0 {
 					fmt.Printf("\nwrote %s %s\n", flag, strings.Join(command, " "))
 				}
-				now := filesBelow(t, home, "")
+				now := look()
 				if sent != 0 || code != exitUsage || now != files {
 					t.Errorf("bp %s: %d requests, exit %d, files changed: %v; want 0, %d and none",
 						strings.Join(args, " "), sent, code, now != files, exitUsage)
@@ -146,25 +180,35 @@ func TestOneDashChild(t *testing.T) {
 	}
 }
 
-// Every long global flag, wherever it stands before "--".
+// Every long global flag, wherever it stands before "--", and —help.
 func TestOneDashLongFlagIsRefused(t *testing.T) {
 	long := 0
 	for _, flags := range []map[string]bool{valueFlags, boolFlags} {
 		for flag := range flags {
-			if !strings.HasPrefix(flag, "--") || flag == "--help" {
+			if !strings.HasPrefix(flag, "--") {
 				continue
 			}
 			long++
-			typed := flag[1:]
-			for _, args := range [][]string{
-				{"search", "query", typed},
-				{typed, "search", "query"},
-				{"search", "query", typed + "=1"},
-				{"doc", "patch", "--title", typed},
-				{"doc", "ls", "-p", typed},
-			} {
-				if _, _, err := parseGlobals(args); err == nil || !strings.Contains(err.Error(), "did you mean "+flag+"?") {
-					t.Errorf("%v: err=%v; want it refused with %q", args, err, "did you mean "+flag+"?")
+			for _, dash := range []string{"-", "–", "—"} {
+				typed := dash + flag[2:]
+				if typed == "-help" {
+					continue // help, as --help is
+				}
+				for _, args := range [][]string{
+					{"search", "query", typed},
+					{typed, "search", "query"},
+					{"search", "query", typed + "=a-secret"},
+					{typed, "a-secret", "search", "query"},
+					{"doc", "patch", "--title", typed},
+					{"doc", "ls", "-p", typed},
+				} {
+					_, _, err := parseGlobals(args)
+					var alone *flagValueError // printed without the usage page
+					if !errors.As(err, &alone) || !strings.Contains(err.Error(), "did you mean "+flag+"?") {
+						t.Errorf("%v: err=%v; want it refused with %q", args, err, "did you mean "+flag+"?")
+					} else if strings.Contains(err.Error(), "a-secret") {
+						t.Errorf("%v: the answer repeats the value: %v", args, err)
+					}
 				}
 			}
 		}
@@ -174,12 +218,52 @@ func TestOneDashLongFlagIsRefused(t *testing.T) {
 	}
 }
 
+// A token given to -token is in neither answer, and the refusal is one line.
+func TestOneDashTokenIsNotRepeated(t *testing.T) {
+	for _, args := range [][]string{
+		{"-token=a-secret", "doc", "ls"}, {"-token", "a-secret", "doc", "ls"},
+		{"—token=a-secret", "doc", "ls"}, {"doc", "ls", "—token", "a-secret"},
+	} {
+		said, code := executeSays(t, args)
+		if code != exitUsage || strings.Contains(said, "a-secret") || !strings.Contains(said, "did you mean --token?") || strings.Count(said, "\n") != 1 {
+			t.Errorf("%v: exit %d:\n%s", args, code, said)
+		}
+		for _, asked := range [][]string{append([]string{"--help"}, args...), append(append([]string{}, args...), "--help")} {
+			g, rest, err := parseGlobals(asked)
+			if err != nil || !g.help || g.token != "" || fmt.Sprint(rest) != "[doc ls]" {
+				t.Errorf("%v: help=%v token=%q rest=%v err=%v; want the page of doc ls", asked, g.help, g.token, rest, err)
+			}
+		}
+	}
+}
+
+// executeSays is everything bp prints for args.
+func executeSays(t *testing.T, args []string) (string, int) {
+	t.Helper()
+	page, err := os.CreateTemp(t.TempDir(), "said")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer page.Close()
+	stdout, stderr := os.Stdout, os.Stderr
+	defer func() { os.Stdout, os.Stderr = stdout, stderr }()
+	os.Stdout, os.Stderr = page, page
+	code := Execute(args)
+	said, err := os.ReadFile(page.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(said), code
+}
+
 // What is still text.
 func TestOneDashText(t *testing.T) {
 	for _, args := range [][]string{
 		{"search", "query", "--", "-dry-run", "-json"},
 		{"doc", "patch", "--title=-dry-run", "--set=note=-json"},
 		{"search", "query", "-json is broken", "-5", "-fixed", "-dry", "-jsonl", "-f"},
+		{"search", "query", "—", "– json", "—json is broken", "—fixed", "–5", "—jsonl", "well—json"},
+		{"search", "query", "--", "—dry-run", "–help"},
 	} {
 		if _, rest, err := parseGlobals(args); err != nil || fmt.Sprint(rest) != fmt.Sprint(args) {
 			t.Errorf("%v: rest=%v err=%v; want it untouched", args, rest, err)
