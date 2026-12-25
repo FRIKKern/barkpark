@@ -57,11 +57,22 @@ const act = {
   }
 };
 
-// The rows and the refusal as the page has them, for a case that went wrong.
-const shown = () => page.evaluate(([id, conflict]) => JSON.stringify({
-  rows: [...document.querySelectorAll(`[data-block-id="${id}"] input[name$=".name"]`)].map((i) => i.value),
-  refusal: document.querySelector(conflict)?.innerText ?? null
-}), [block, '[data-bp-paper-conflict]']).catch((e) => e.message);
+// The rows, the refusal and where the first row's parts stand, as the page has
+// them, for a case that went wrong. `boxes` is [left, top, width, height].
+const shown = () => page.evaluate(([id, conflict]) => {
+  const all = (css) => [...document.querySelectorAll(`[data-block-id="${id}"] ${css}`)];
+  const box = (el) => {
+    const r = el.getBoundingClientRect();
+    return [r.left, r.top, r.width, r.height].map(Math.round);
+  };
+  const parts = ['.bp-array-rows', '.bp-array-row', '.bp-array-row-body', 'summary', '.bp-array-row-actions'];
+  return JSON.stringify({
+    rows: all('input[name$=".name"]').map((i) => i.value),
+    refusal: document.querySelector(conflict)?.innerText ?? null,
+    boxes: Object.fromEntries(parts.map((css) => [css, all(css)[0] ? box(all(css)[0]) : null])),
+    buttons: all('.bp-array-row button').slice(0, 6).map((b) => [b.getAttribute('phx-value-action'), b.disabled, ...box(b)])
+  });
+}, [block, '[data-bp-paper-conflict]']).catch((e) => e.message);
 
 async function answer(step) {
   let said = 'done';

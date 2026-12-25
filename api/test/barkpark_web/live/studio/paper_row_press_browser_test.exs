@@ -58,7 +58,9 @@ defmodule BarkparkWeb.Studio.PaperRowPressBrowserTest do
 
     raw = "row-press-" <> Ecto.UUID.generate()
     workspace_id = Tenancy.get_default_workspace().id
-    {:ok, _} = Auth.create_token(raw, "row press", @dataset, ~w(read write), workspace_id)
+    # A paper is edited in its published row, so its writer needs `publish`.
+    rights = ~w(read write publish)
+    {:ok, _} = Auth.create_token(raw, "row press", @dataset, rights, workspace_id)
     signed_in = post(scoped_conn(), "/login", %{"token" => raw})
     assert redirected_to(signed_in, 302)
 
@@ -89,21 +91,21 @@ defmodule BarkparkWeb.Studio.PaperRowPressBrowserTest do
   @tag :studio_browser
   test "Remove, refused, then Keep mine: one row is gone", c do
     refused(c, "remove_row", 0)
-    say(c, %{do: "keep"})
+    keep_mine(c)
     assert_stored(c, [row("B", "B"), row("C by another", "C")])
   end
 
   @tag :studio_browser
   test "Add, refused, then Keep mine: one row is added", c do
     refused(c, "add_row", nil)
-    say(c, %{do: "keep"})
+    keep_mine(c)
     assert_stored(c, theirs() ++ [:empty])
   end
 
   @tag :studio_browser
   test "Move, refused, then Keep mine: the row stands in its new place", c do
     refused(c, "move_up", 1)
-    say(c, %{do: "keep"})
+    keep_mine(c)
     assert_stored(c, [row("B", "B"), row("A", "A"), row("C by another", "C")])
   end
 
@@ -111,7 +113,7 @@ defmodule BarkparkWeb.Studio.PaperRowPressBrowserTest do
   test "a word typed after the refusal is stored, in its own row", c do
     refused(c, "remove_row", 0)
     say(c, %{do: "type", index: 0, text: " and more"})
-    say(c, %{do: "keep"})
+    keep_mine(c)
     assert_stored(c, [row("B and more", "B"), row("C by another", "C")])
   end
 
@@ -144,6 +146,21 @@ defmodule BarkparkWeb.Studio.PaperRowPressBrowserTest do
     # Red if no refusal came, or if its Keep mine cannot be pressed.
     say(c, %{do: "refused"})
     assert stored(c) == theirs(), "the press was stored, not refused"
+  end
+
+  # The banner goes before the answer comes, so the answer is asked for: a press
+  # that was refused again reads the same in the store as one never made.
+  defp keep_mine(c) do
+    refute saved?(c)
+    say(c, %{do: "keep"})
+    assert wait(fn -> saved?(c) end), "Keep mine was not saved: #{inspect(page(c))}"
+  end
+
+  defp saved?(c), do: match?(%{saved: true}, page(c)[:last_paper_save_result])
+
+  defp page(c) do
+    {:ok, %{assigns: assigns}} = Debug.socket(view(c.slug))
+    Map.take(assigns, [:last_paper_save_result, :save_status, :paper_rev, :flash])
   end
 
   defp view(slug) do
