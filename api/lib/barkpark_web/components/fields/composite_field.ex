@@ -23,6 +23,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias Barkpark.Content.WriteScope
   alias BarkparkWeb.Components.Fields.{ArrayField, CodelistField, LocalizedTextField, Visibility}
   alias BarkparkWeb.Components.Fields.DomId
   alias BarkparkWeb.Studio.Desk.Fieldsets
@@ -266,6 +267,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       owner_key = get_value(assigns.value, "_key", nil)
       input_id = rt_editor_id(assigns, sub.name, owner_key)
       outer = outer_keys(assigns, sub.name)
+      html = drawn_html(value)
 
       rich_text_subfield_input(%{
         input_name: child_path(assigns.path, sub.name),
@@ -279,8 +281,9 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
         wrap_id:
           "bp-rt-sub-#{input_id}-#{:erlang.phash2(if(outer == nil, do: owner_key, else: {outer, owner_key}))}" <>
             mount_suffix(assigns),
-        owner: owner_entry(child_path(assigns.path, sub.name), owner_key, value, outer),
-        html: drawn_html(value),
+        owner: owner_entry(child_path(assigns.path, sub.name), owner_key, html, outer),
+        # Escaped once: it is written in two attributes.
+        html: Phoenix.HTML.html_escape(html),
         label: title_for(sub),
         vocabulary:
           case Barkpark.Content.PortableText.editor_vocabulary(Map.get(sub, :raw) || %{},
@@ -319,7 +322,22 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   (task-9b705d11bf85560e).
   """
   def drawn_html(value) when value in [nil, "", []], do: ""
-  def drawn_html(value), do: Barkpark.Content.PortableText.to_html(value)
+
+  def drawn_html(value) do
+    case WriteScope.request_memo([], :drawn_rich_text, fn -> nil end) do
+      {^value, html} -> html
+      _ -> Barkpark.Content.PortableText.to_html(value)
+    end
+  end
+
+  @doc """
+  Draws `value` and keeps its HTML for the render of the same callback. A save
+  has drawn almost all of a text it changed (`PortableText.ParseMemo`), and the
+  render after it drew the text from the start: 50k inline objects, twice
+  (task-e3b226e2f1f90700). One text is kept, and only until the next callback.
+  """
+  def keep_drawn(value),
+    do: WriteScope.keep_for_request(:drawn_rich_text, {value, drawn_html(value)})
 
   def drawn_digest(value), do: TextConfirmed.digest(drawn_html(value))
 
@@ -993,8 +1011,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # `_key`, the digest of the HTML drawn, and, in a row inside another row,
   # the outer row keys. An object's or a top-level row's entry has none and
   # keeps its three elements.
-  defp owner_entry(name, key, value, outer) do
-    entry = [name, key, TextConfirmed.digest(drawn_html(value))]
+  defp owner_entry(name, key, html, outer) do
+    entry = [name, key, TextConfirmed.digest(html)]
     Jason.encode!(if(outer in [nil, []], do: entry, else: entry ++ [outer]))
   end
 
