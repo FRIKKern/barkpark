@@ -45,6 +45,8 @@ calls 2 'check_port "$BARKPARK_PORT"'
 calls 1 'check_commit "$sha"'
 calls 1 'check_local_only "$RUN/runtime.exs"'
 calls 1 'check_local_only "$SRC/api/config/runtime.exs"'
+calls 1 'make_keys'
+calls 1 'check_sum "$RUN/build.tar.zst" "$(curl '
 
 allows "GitHub's own Linux" call check_runner github-hosted "Linux x86_64"
 refuses "ARM" "only runs on Linux x86_64" call check_runner github-hosted "Linux aarch64"
@@ -73,6 +75,22 @@ for make in "new_key" "secret 32" "secret 64"; do
   if [ "${#value}" -ge 40 ] && [ "$(cat "$RUNNER_TEMP/log")" = "::add-mask::$value" ]; then ok=yes; fi
   result "$ok" "'$make' is masked before it is used"
 done
+
+# The values the server and the caller get, not only the helpers above.
+made="$( ( source "$SCRIPT"; make_keys; env ) 2> "$RUNNER_TEMP/log")"
+for name in EDITOR_KEY PUBLISHER_KEY BARKPARK_SEED_ADMIN_TOKEN SECRET_KEY_BASE BARKPARK_CLOAK_KEY \
+  BARKPARK_KEK PREVIEW_JWT_SECRET BARKPARK_RELEASE_CAPTURE_HMAC_SECRET; do
+  value="$(sed -n "s/^$name=//p" <<<"$made")"
+  ok=no
+  if [ "${#value}" -ge 40 ] && grep -qxF "::add-mask::$value" "$RUNNER_TEMP/log"; then ok=yes; fi
+  result "$ok" "$name is masked"
+done
+
+echo build > "$RUNNER_TEMP/build"
+sum="$(sha256sum < "$RUNNER_TEMP/build")"; sum="${sum%% *}"
+allows "a build that matches its checksum" call check_sum "$RUNNER_TEMP/build" "$sum"
+refuses "a changed build" "does not match" call check_sum "$RUNNER_TEMP/build" "${full}${full:0:24}"
+refuses "a build without a checksum" "does not match" call check_sum "$RUNNER_TEMP/build" ""
 
 # Everything from another repository is locked to a full SHA.
 uses="$(grep -E '^ *(- )?uses:' "$ACTION")"

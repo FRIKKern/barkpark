@@ -28,6 +28,9 @@ check_local_only() { # a Barkpark that does not know the setting listens on ever
   grep -q BARKPARK_HTTP_IP "$1" ||
     die "This commit is too old: it cannot be told to listen on 127.0.0.1 only. Use one from 6 October 2026 or later."
 }
+check_sum() { # FILE SHA256
+  [ "$(sha256sum < "$1")" = "$2  -" ] || die "The ready-made build does not match its checksum."
+}
 
 find_commit() {
   check_runner "${RUNNER_KIND:-unknown}" "$(uname -sm)"
@@ -76,7 +79,7 @@ get_build() {
   if [ "$READY_MADE" = yes ]; then
     local base="https://github.com/$REPO/releases/download/build-$SHA"
     curl -fsSL --retry 3 "$base/api-build.tar.zst" -o "$RUN/build.tar.zst"
-    echo "$(curl -fsSL --retry 3 "$base/api-build.tar.zst.sha256")  $RUN/build.tar.zst" | sha256sum -c --quiet
+    check_sum "$RUN/build.tar.zst" "$(curl -fsSL --retry 3 "$base/api-build.tar.zst.sha256")"
     zstd -dc "$RUN/build.tar.zst" | tar -C "$SRC/api" -xf -
   else
     echo "::notice title=Barkpark in CI::$SHA has no ready-made build (main keeps the newest 15, and only for commits that change api/). Building it here takes a few minutes; the next run uses the cache."
@@ -99,6 +102,13 @@ start_postgres() { # Postgres is already on the runner. Its own folder and port,
 masked() { echo "::add-mask::$1" >&2; echo "$1"; }
 secret() { masked "$(openssl rand -base64 "$1" | tr -d '\n')"; }
 new_key() { masked "bp_ci_$(openssl rand -hex 24)"; }
+make_keys() {
+  EDITOR_KEY="$(new_key)"; PUBLISHER_KEY="$(new_key)"; BARKPARK_SEED_ADMIN_TOKEN="$(new_key)"
+  export EDITOR_KEY PUBLISHER_KEY BARKPARK_SEED_ADMIN_TOKEN
+  SECRET_KEY_BASE="$(secret 64)"; BARKPARK_CLOAK_KEY="$(secret 32)"; BARKPARK_KEK="$(secret 32)"
+  PREVIEW_JWT_SECRET="$(secret 32)"; BARKPARK_RELEASE_CAPTURE_HMAC_SECRET="$(secret 32)"
+  export SECRET_KEY_BASE BARKPARK_CLOAK_KEY BARKPARK_KEK PREVIEW_JWT_SECRET BARKPARK_RELEASE_CAPTURE_HMAC_SECRET
+}
 
 add_page() { # one document as JSON: create and publish it in one request
   local code
@@ -117,11 +127,7 @@ start() {
   check_local_only "$SRC/api/config/runtime.exs"
   start_postgres
 
-  EDITOR_KEY="$(new_key)"; PUBLISHER_KEY="$(new_key)"; BARKPARK_SEED_ADMIN_TOKEN="$(new_key)"
-  export EDITOR_KEY PUBLISHER_KEY BARKPARK_SEED_ADMIN_TOKEN
-  SECRET_KEY_BASE="$(secret 64)"; BARKPARK_CLOAK_KEY="$(secret 32)"; BARKPARK_KEK="$(secret 32)"
-  PREVIEW_JWT_SECRET="$(secret 32)"; BARKPARK_RELEASE_CAPTURE_HMAC_SECRET="$(secret 32)"
-  export SECRET_KEY_BASE BARKPARK_CLOAK_KEY BARKPARK_KEK PREVIEW_JWT_SECRET BARKPARK_RELEASE_CAPTURE_HMAC_SECRET
+  make_keys
   export DATABASE_URL=ecto://postgres:postgres@127.0.0.1:55432/barkpark
   export PHX_HOST=localhost PORT="$BARKPARK_PORT" BARKPARK_HTTP_IP=127.0.0.1 BARKPARK_SELF_UPDATE_CHECK=off
 
