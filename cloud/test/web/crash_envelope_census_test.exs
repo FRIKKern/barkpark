@@ -216,6 +216,14 @@ defmodule BarkparkCloud.Web.CrashEnvelopeCensusTest do
              fault("post", "/v1/tokens", "application/json", body)
   end
 
+  test "a body of small objects just under the 8 MB cap is decoded too" do
+    body = ~s({"rows":[) <> String.duplicate("{},", 2_666_660) <> "{}]}"
+    assert byte_size(body) in 7_999_900..8_000_000
+
+    assert {:returned, 401, _headers, _body} =
+             fault("post", "/v1/tokens", "application/json", body)
+  end
+
   test "GET routes are accounted for: they cannot enter the parse-fault class at all" do
     # Plug.Parsers only parses POST/PUT/PATCH/DELETE, so the 58 GETs are outside
     # this fault class by construction — proved, not assumed: a GET carrying the
