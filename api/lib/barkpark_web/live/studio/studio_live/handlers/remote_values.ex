@@ -63,6 +63,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowPath
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
+  alias BarkparkWeb.Studio.StudioLive.PostBases
 
   @event "bp:form-remote-values"
   @born_event "bp:form-born"
@@ -638,7 +639,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
       if moved == %{} do
         socket
       else
+        shown = for {key, _} <- moved, is_binary(key), into: %{}, do: {key, sent[key]}
+
         socket
+        |> PostBases.shown(shown)
         |> push(nest(sent), nest(moved))
         |> assign(
           :editor_form,
