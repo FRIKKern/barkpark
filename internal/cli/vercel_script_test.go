@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/FRIKKern/barkpark/internal/firstpublish/publishtest"
@@ -25,9 +26,12 @@ func init() {
 // also when the server is saved with a token of its own.
 func TestTheVercelScriptUsesTheTokenItIsGiven(t *testing.T) {
 	store := publishtest.New()
+	var mu sync.Mutex // seen: the requests come from another program
 	seen := map[string]int{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		seen[r.Header.Get("Authorization")]++
+		mu.Unlock()
 		if strings.Contains(r.URL.Path, "/v1/data/") {
 			store.ServeHTTP(w, r)
 			return
@@ -49,8 +53,10 @@ func TestTheVercelScriptUsesTheTokenItIsGiven(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func(env []string, args ...string) (string, error) {
+	run := func(env []string, args ...string) (string, error) { // called with mu held
 		clear(seen)
+		mu.Unlock()
+		defer mu.Lock()
 		cmd := exec.Command("bash", append([]string{script, "--site", "acme", "--no-deploy"}, args...)...)
 		cmd.Dir = home
 		// No other address can be reached: every one of them goes to a closed port.
@@ -59,6 +65,8 @@ func TestTheVercelScriptUsesTheTokenItIsGiven(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	for name, c := range map[string]struct {
 		env, args []string
 		want      string

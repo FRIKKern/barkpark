@@ -235,6 +235,8 @@ func TestEveryTemplatePublishesOnAServerThatWantsAReview(t *testing.T) {
 			if err != nil {
 				t.Errorf("the setup failed: %v", err)
 			}
+			store.mu.Lock()
+			defer store.mu.Unlock()
 			for key, doc := range samples {
 				if !reflect.DeepEqual(store.live[key], doc) {
 					t.Errorf("%s: readers see %v, want the sample", key, store.live[key])

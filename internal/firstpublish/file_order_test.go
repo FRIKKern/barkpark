@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/FRIKKern/barkpark/internal/firstpublish/publishtest"
@@ -29,7 +30,10 @@ func fileOrders(t *testing.T, review bool) {
 	s := publishtest.New()
 	s.Review = review
 	loseThePublish := false
+	var mu sync.Mutex // s and loseThePublish: the requests come from another program
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		s.ServeHTTP(w, r)
 		if loseThePublish {
 			delete(s.Live, "task/order-2")
@@ -37,7 +41,9 @@ func fileOrders(t *testing.T, review bool) {
 	}))
 	defer srv.Close()
 	index := filepath.Join(t.TempDir(), "index")
-	file := func(id string) (string, error) {
+	file := func(id string) (string, error) { // called with mu held
+		mu.Unlock()
+		defer mu.Lock()
 		cmd := exec.Command("bash", "../../.claude/skills/fleet-orchestrator/helpers/file-order.sh",
 			id, "A title", "worker-1", "Do the thing.", "The thing is done")
 		cmd.Env = append(os.Environ(), "BP_FLEET_SERVER="+srv.URL, "BP_FLEET_DATASET=production",
@@ -46,6 +52,8 @@ func fileOrders(t *testing.T, review bool) {
 		return string(out), err
 	}
 
+	mu.Lock()
+	defer mu.Unlock()
 	out, err := file("order-1")
 	if err != nil || !strings.Contains(out, "FILED order-1") || s.Live["task/order-1"] == nil || len(s.Drafts) != 0 {
 		t.Fatalf("a new order: %v, live=%d drafts=%d\n%s", err, len(s.Live), len(s.Drafts), out)
@@ -71,7 +79,10 @@ func fileOrders(t *testing.T, review bool) {
 func TestFileOrderNamesEveryLookAlike(t *testing.T) {
 	s := publishtest.New()
 	posts, retry := 0, ""
+	var mu sync.Mutex // s, posts and retry
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		if r.Method == http.MethodPost {
 			posts++
 			if posts == 1 {
@@ -90,7 +101,10 @@ func TestFileOrderNamesEveryLookAlike(t *testing.T) {
 		"order-9", "A title", "worker-1", "Do the thing.", "The thing is done")
 	cmd.Env = append(os.Environ(), "BP_FLEET_SERVER="+srv.URL, "BP_FLEET_DATASET=production",
 		"BP_FLEET_TOKEN=test", "FLEET_ORDER_INDEX="+filepath.Join(t.TempDir(), "index"))
-	if out, err := cmd.CombinedOutput(); err != nil || posts != 2 || s.Live["task/order-9"] == nil {
+	out, err := cmd.CombinedOutput()
+	mu.Lock()
+	defer mu.Unlock()
+	if err != nil || posts != 2 || s.Live["task/order-9"] == nil {
 		t.Fatalf("%v, %d posts\n%s", err, posts, out)
 	}
 	if !strings.Contains(retry, `"distinct_from": ["a-1", "b-2"]`) {

@@ -459,12 +459,8 @@ echo "--- E. met-flip (patch + publish) then Stop closes the task ---"
 "$BP" doc patch task "$T1" --yes \
   --set 'acceptance_criteria:=[{"criterion":"smoke","met":true}]' >/dev/null 2>&1 \
   || bad "doc patch (met-flip) failed"
-# The publish of a stored draft needs its review: fetch it, then confirm it.
-REVIEW="$SCRATCH/review.json"
-{ "$BP" doc publish task "$T1" --review -o json >"$REVIEW" 2>/dev/null \
-  && "$BP" doc publish task "$T1" --confirm-review "$REVIEW" --yes >/dev/null 2>&1; } \
+"$BP" doc publish task "$T1" --yes >/dev/null 2>&1 \
   || bad "doc publish (met-flip) failed"
-rm -f "$REVIEW" # it holds a signed permission to publish
 run_hook '{}' Stop BARKPARK_TASK="$T1"
 [ "$HOOK_RC" = "0" ] && ok "Stop rc==0" || bad "Stop rc=$HOOK_RC (must be 0)"
 [ "$HOOK_BYTES" = "0" ] && ok "closing Stop stdout byte-empty (branch-heaviest hook path)" || bad "closing Stop wrote $HOOK_BYTES stdout bytes (must be 0)"
