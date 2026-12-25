@@ -61,6 +61,8 @@ function page(t) {
   for (const script of scripts) window.eval(script);
 
   const stored = { ...START };
+  // The `_key` of the row at the reference's place.
+  let key = "k1";
   // One in a row is drawn under an id that has its value.
   const widget = (name) =>
     `<div id="wrap-${name}${name === "row" ? `-${stored.row}` : ""}" phx-update="ignore">` +
@@ -76,7 +78,7 @@ function page(t) {
     `<input type="hidden" name="_bp_seen" id="bp-seen-d1" value="{}" phx-update="ignore">` +
     `<input type="text" id="f-title" name="doc[title]" value="${stored.title}" phx-debounce="300">` +
     widget("ref") + widget("image") + widget("blurb") + on() +
-    `<input type="hidden" name="doc[rows][0]._key" value="k1">` + widget("row") +
+    `<input type="hidden" name="doc[rows][0]._key" value="${key}">` + widget("row") +
     `</form><button id="elsewhere">x</button>`;
 
   const socket = new window.LiveView.LiveSocket("/live", window.Phoenix.Socket, {
@@ -155,6 +157,11 @@ function page(t) {
     write(value) {
       $("hidden-blurb").parentNode.querySelector(WIDGETS.blurb).focus();
       pick("blurb", value);
+    },
+    // Somebody else took the row out, and another came in its place.
+    otherRow(ref) {
+      key = "k2";
+      stored.row = ref;
     },
     // The link row in the editor: the document's picker says which one, and the editor
     // then puts the link in its text (bp-rich-text-editor.js).
@@ -254,6 +261,20 @@ test("somebody else picked the same: nothing to tell", async (t) => {
   p.back();
   await wait(300);
   assert.deepEqual([p.posts, p.tells], [[], []]);
+});
+
+test("the row is gone, and the one in its place has what was picked, or what was there: told", async (t) => {
+  for (const ref of [MINE.row, START.row, THEIRS.row]) {
+    const p = page(t);
+    p.down();
+    p.change("row");
+    await wait(600);
+    p.otherRow(ref);
+    p.back();
+    await wait(300);
+    assert.deepEqual([p.posts, p.tells, p.stored.row], [[], [told("row")], ref]);
+    assert.deepEqual(p.shows("row"), [ref, ref]);
+  }
 });
 
 const SENT = [NAMES.blurb, true];
