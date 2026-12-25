@@ -54,6 +54,14 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
       field("count", "number"),
       field("mail", "email"),
       field("lang", "localizedText", %{"languages" => ["en", "nb"], "format" => "plain"}),
+      field("pair", "localizedText", %{"languages" => ["en", "nb"], "format" => "rich"}),
+      field("solo", "localizedText", %{"languages" => ["en"], "format" => "plain"}),
+      field("meta", "composite", %{
+        "fields" => [
+          field("lang", "localizedText", %{"languages" => ["en", "nb"], "format" => "plain"}),
+          field("size", "number")
+        ]
+      }),
       field("words", "arrayOf", %{"of" => %{"type" => "string"}}),
       field("rows", "arrayOf", %{"of" => [row]})
     ]
@@ -67,6 +75,9 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
         "count" => 1,
         "mail" => "a@x.example",
         "lang" => %{"en" => "e0", "nb" => "b0"},
+        "pair" => %{"en" => "<p>p0</p>", "nb" => "<p>q0</p>"},
+        "solo" => %{"en" => "s0"},
+        "meta" => %{"lang" => %{"en" => "m0", "nb" => "o0"}, "size" => 1},
         "words" => ["w0", "w1"],
         "rows" => [row("r1", "n1", "one"), row("r2", "n2", "two")]
       },
@@ -263,6 +274,42 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
       send_alone(a, Map.put(inputs, @two, ""), marks, @two)
       assert [{"r2", note, ["two"]}] = texts(c)
       assert note in ["", nil]
+    end
+
+    # The desk takes an emptied language out of the text, the old Studio stores
+    # it as "". Either way the old words are not what is stored.
+    for {what, name, path} <- [
+          {"one of two languages", "doc[lang].en", ["lang"]},
+          {"one of two formatted languages", "doc[pair].en", ["pair"]},
+          {"the only language", "doc[solo].en", ["solo"]},
+          {"the only formatted language", "doc[blurb].en", ["blurb"]},
+          {"a language in an object", "doc[meta].lang.en", ["meta", "lang"]}
+        ] do
+      @name name
+      @path path
+
+      test "#{surface}: #{what} emptied while away is stored empty, and nothing beside it", c do
+        theirs =
+          content(%{
+            "intro" => "iB",
+            "lang" => %{"en" => "e0", "nb" => "bB"},
+            "pair" => %{"en" => "<p>p0</p>", "nb" => "<p>qB</p>"},
+            "meta" => %{"lang" => %{"en" => "m0", "nb" => "oB"}, "size" => 2}
+          })
+
+        {a, inputs, marks} = away(c, @surface, theirs)
+        send_alone(a, Map.put(inputs, @name, ""), marks, @name)
+
+        now = stored(c)
+        # The desk takes the whole field off with its last language.
+        left = get_in(now, @path) || %{}
+        assert left["en"] in ["", nil]
+        assert left["nb"] == get_in(theirs, @path ++ ["nb"])
+        assert now["meta"]["size"] == 2
+
+        for key <- ~w(intro count blurb lang pair solo meta words) -- @path,
+            do: assert(now[key] == theirs[key], key)
+      end
     end
 
     test "#{surface}: the form names the fields to the page", c do
