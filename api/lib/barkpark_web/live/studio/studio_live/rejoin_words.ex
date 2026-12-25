@@ -33,11 +33,13 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
 
   A choice made in a list while the connection was down is never sent (decided 25
   December 2026, task-f52ddf06af07cceb): it could be written over somebody
-  else's. Neither is a switch, a reference or a picture, nor a date with a time, a colour or a number the page finds
-  another value stored in since. The page shows what is stored and posts what the
-  person had chosen, marked (`phx-value-_bp_told`). Nothing is written. Each
-  field says that it is not saved, and what to do (`tell/2`, `RefusedSave.tell/2`),
-  until it is changed or the message is closed.
+  else's. Neither is a switch, a reference, a picture or a language's rich text at
+  the top (what was written is shown in full, to be copied), nor a date with a
+  time, a colour or a number the page finds another value stored in since. The page
+  shows what is stored and posts what the person had chosen, marked
+  (`phx-value-_bp_told`). Nothing is written. Each field says that it is not saved,
+  and what to do (`tell/2`, `RefusedSave.tell/2`), until it is changed or the
+  message is closed.
   """
   use Gettext, backend: BarkparkWeb.Gettext
 
@@ -56,7 +58,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
   @key "_bp_only"
   @told "_bp_told"
   # Of one post, as it comes from the page.
-  @told_bytes 100_000
+  @told_bytes 1_000_000
   @told_max 50
 
   @doc "The form's `data-bp-words`: `names/1` as JSON."
@@ -159,7 +161,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
   def told?(params), do: is_map_key(params, @told)
 
   @doc """
-  Marks the field of each change the page names, `[%{"name", "mine", "gone"}]`,
+  Marks the field of each change the page names, `[%{"name", "mine", "gone", "wrote"}]`,
   as not saved. An empty list is the message's own Close.
   """
   def tell(params, socket) do
@@ -202,6 +204,13 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
   defp label(_field, names), do: "#{List.last(names)}: "
 
   # The words are the page's own, and are only shown back to it.
+  defp reason(%{"mine" => mine, "wrote" => true}) when is_binary(mine) do
+    gettext(
+      "you wrote “%{mine}” while the connection was down, and it is not saved. Copy the words and put them in again.",
+      mine: words(mine)
+    )
+  end
+
   defp reason(%{"mine" => mine, "gone" => true}) when is_binary(mine) do
     gettext(
       "you chose “%{mine}” while the connection was down. The field is no longer in the same place. Open it and check what is stored.",

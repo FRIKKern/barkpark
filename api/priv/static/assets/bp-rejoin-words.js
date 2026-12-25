@@ -38,9 +38,6 @@
 // The server can tell whether somebody else changed the fields the form names in
 // `data-bp-words` (`RejoinWords`), and the rich texts of objects and rows. Any
 // other field kept (a date, a number, a slug, a language) is written as it is.
-// A language's rich text sits in an ignored wrapper as the rich texts do. One
-// changed while the line was down goes with a field that is kept, as it did when
-// that field's post carried the whole form; without one nothing is sent, as before.
 //
 // A choice made in a list (a drop-down, radio buttons, ticks, a code with
 // suggestions) is never sent, neither alone nor beside other words (decided
@@ -49,7 +46,9 @@
 // chosen, in one post that writes nothing (`phx-value-_bp_told`). The field then
 // says that it was not saved, and the person chooses again. A switch, a reference
 // and a picture are such choices. The last two sit in an ignored wrapper: what the
-// rejoin's patch brought for it is put in the place of the widget there.
+// rejoin's patch brought for it is put in the place of the widget there. A
+// language's rich text at the top is told the same way, with all that was
+// written, to be copied: the server cannot tell whose text is stored there.
 //
 // A date with a time and a colour sit in a hidden input their hooks put back
 // after a patch, for as long as the server shows the value they were set over.
@@ -150,14 +149,10 @@
     return richField(el) || (field(el) && named(el) && keyed(el));
   }
 
-  // A hidden input no patch draws again: it holds what was chosen or written.
-  function carried(el) {
-    return ours(el) && el.type === "hidden" && !!el.closest(IGNORED);
-  }
-
-  // The hidden input of a reference or a picture.
+  // The hidden input of a reference, a picture or a language's rich text: no
+  // patch draws it again, and the server cannot tell who changed it.
   function pick(el) {
-    return carried(el) && !el.closest(IGNORED).querySelector("bp-rich-text-editor");
+    return ours(el) && el.type === "hidden" && !!el.closest(IGNORED) && !richField(el);
   }
 
   // A choice in a list, or a switch (bp-pending-switch.js draws it back while the
@@ -206,8 +201,19 @@
     });
   }
 
-  // What was chosen, as the person reads it. A tick and a pick have no words of
-  // their own.
+  // Words, not a choice.
+  function wrote(el) {
+    return el.tagName === "TEXTAREA" || (pick(el) && !!el.closest(IGNORED).querySelector("bp-rich-text-editor"));
+  }
+
+  // The words of a rich text. A line's end is a space between them.
+  function textOf(html) {
+    var spaced = html.replace(/<(?=br|\/(p|li|h\d|blockquote|div|td|th)\b)/gi, " <");
+    return new DOMParser().parseFromString(spaced, "text/html").body.textContent.trim().replace(/\s+/g, " ");
+  }
+
+  // What was chosen, or written in a plain field, as the person reads it. A tick,
+  // a reference and a picture have no words of their own.
   function words(el) {
     var text = el.value;
     if (pick(el)) return null;
@@ -221,7 +227,15 @@
     if (el.tagName === "SELECT") text = el.selectedIndex < 0 ? "" : el.options[el.selectedIndex].textContent;
     if (el.hasAttribute("data-datetime-value") && window.BarkparkDatetime)
       text = window.BarkparkDatetime.toText(text) || text;
-    return text.trim().replace(/\s+/g, " ").slice(0, 200);
+    return text.trim().replace(/\s+/g, " ");
+  }
+
+  // What to tell of a change: words are told in full.
+  function line(name, c) {
+    var said = { name: name };
+    if (c.words !== null) said.mine = c.words;
+    if (c.wrote) said.wrote = true;
+    return said;
   }
 
   // The `_key` of each row the input is in: which rows, whatever their places.
@@ -243,6 +257,7 @@
     c.name = el.name;
     c.value = value(el);
     c.words = words(el);
+    c.wrote = wrote(el);
     c.rows = rows(el);
     return c;
   }
@@ -329,10 +344,9 @@
     var same = here(el) && shape(el.name) === shape(c.name) && rows(el) === c.rows;
     if (here(el) && !c.instant) redraw(el);
     if (same && (c.instant ? drawn(el) : value(el)) === c.value) return null;
-    var line = { name: same ? el.name : c.name };
-    if (c.words !== null) line.mine = c.words;
-    if (!same) line.gone = true;
-    return line;
+    var said = line(same ? el.name : c.name, c);
+    if (!same) said.gone = true;
+    return said;
   }
 
   // A picture is an object as text, its keys in the order of whoever wrote it.
@@ -359,8 +373,14 @@
     var now = next && next.querySelector('input[name^="doc["]');
     if (!wrap) now = form().elements.namedItem(c.name);
     if (now && plainly(now.value) === plainly(c.value)) return null;
-    if (next) wrap.replaceChildren.apply(wrap, Array.from(next.childNodes));
-    return { name: c.name };
+    if (next) {
+      var writing = wrap.contains(document.activeElement);
+      wrap.replaceChildren.apply(wrap, Array.from(next.childNodes));
+      var body = writing && wrap.querySelector(".bp-rte-body");
+      if (body) body.focus();
+    }
+    if (c.wrote) c.words = textOf(c.value);
+    return line(c.name, c);
   }
 
   function settle() {
@@ -373,7 +393,7 @@
       else if (c.pick) tell.set(c.name, unpicked(el, c));
       // One entry for the radio buttons of a choice, one for each tick.
       else if (c.choice || c.instant || stored.has(el)) tell.set(el.type === "checkbox" ? el : c.name, unsaved(el, c));
-      else if (richField(el) || (fields.length > 0 && carried(el))) others.push(el);
+      else if (richField(el)) others.push(el);
     });
     down = false;
     doc = null;

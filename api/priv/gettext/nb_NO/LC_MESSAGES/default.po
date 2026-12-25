@@ -17264,3 +17264,8 @@ msgstr "du valgte «%{mine}» mens forbindelsen var borte. Feltet er ikke lenger
 #, elixir-autogen, elixir-format
 msgid "you chose “%{mine}” while the connection was down. The field shows what is stored. Choose again to change it."
 msgstr "du valgte «%{mine}» mens forbindelsen var borte. Feltet viser det som er lagret. Velg på nytt for å endre det."
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you wrote “%{mine}” while the connection was down, and it is not saved. Copy the words and put them in again."
+msgstr "du skrev «%{mine}» mens forbindelsen var borte, og det er ikke lagret. Kopier ordene og sett dem inn på nytt."
