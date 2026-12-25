@@ -239,129 +239,124 @@ jobs:
               echo "::warning::deploy-supersede-exit could not decide (rc=${super_rc}) — proceeding to deploy (fail-open)."
             fi
           fi
-          # ── THE ANCHOR IS THE LAST RUN THAT DEPLOYED, NOT THE LAST THAT
-          #    SUCCEEDED (task-220b847a8072f82e) ────────────────────────────────
+          # ── STARTED BY HAND WITH A NAMED SERVER — nothing to look up ────────
           #
-          # Diff since the last deploy of THIS workflow, not just the previous
-          # push. Every push now gets its own concurrency group (see the stanza
-          # above), so a run is no longer evicted before it starts — but it can
-          # still be OVERTAKEN: the box resets to origin/main's tip, so the run
-          # ahead of us routinely ships commits from later pushes than its own.
-          # Basing the path filter on `github.event.before` (this run's own
-          # range) would then re-deploy a range someone else already carried, and
-          # under the OLD single-group scheme would silently DROP the paths of an
-          # evicted run. Anchoring to the last DEPLOY means a run always deploys
-          # the UNION of every push not yet shipped — no range is ever skipped —
-          # while still letting a docs-only stretch resolve to "nothing changed".
+          # `cp`, `instance` and `both` ARE the answer. They are settled here,
+          # before GitHub is asked for the list of runs, because this is the way
+          # out when that list is old or down. `auto` falls through to the
+          # ordinary diff. A push can never reach this: the event name is the
+          # trigger, not an input.
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            cp=""
+            case "${DISPATCH_TARGETS:-auto}" in
+              cp)       cp=true;  instance=false ;;
+              instance) cp=false; instance=true  ;;
+              both)     cp=true;  instance=true  ;;
+              auto)     : ;;
+              *)
+                echo "::error::unknown targets input '${DISPATCH_TARGETS}' — refusing rather than guessing which host to deploy"
+                exit 1
+                ;;
+            esac
+            printf 'MANUAL REPLAY: targets=%s reason=%s\n' "${DISPATCH_TARGETS:-auto}" "${DISPATCH_REASON:-<none>}"
+            if [ -n "$cp" ]; then
+              echo "dispatch: cp=$cp instance=$instance"
+              echo "cp=$cp" >> "$GITHUB_OUTPUT"
+              echo "instance=$instance" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          # ── THE DIFF STARTS AT THE LAST RUN THAT DEPLOYED ───────────────────
           #
-          # WHY NOT RUN-LEVEL `--status=success`, WHICH THIS USED TO BE. Two arms
-          # of THIS VERY STEP finish a run in seconds having deployed nothing —
-          # "superseded at start" (deploy-supersede-exit.sh rc 3, above) and
-          # "already covered" (below). Both write cp=false + instance=false and
-          # `exit 0`, and a run whose only job succeeded is a `success` run. So
-          # the last SUCCESSFUL run was routinely a run that touched no box, the
-          # next run anchored its diff on that sha, the range collapsed, and
-          # every deployable file merged BEFORE it dropped out of the
-          # classification under a green run. MEASURED 2026-09-18: run
-          # 35334681747 (bfbdd50ff) exited superseded -> success; run 35335602083
-          # (ffb3b90c9) then printed `diff base: bfbdd50ff…` and classified
-          # instance=false while api/lib changes from #19327 sat undeployed.
-          # Run-success stopped implying box-deployed when those exits were added
-          # (#18010 and the already-covered arm) and nobody moved the anchor.
+          # Not at this push's own parent: a run can be overtaken, and the runs
+          # before it may have shipped nothing. Starting at the last DEPLOY means
+          # a run always covers every push that is not on a server yet.
           #
-          # SO THE ANCHOR NOW KEYS ON A LEG, NOT ON THE RUN: the newest run on
-          # main whose `control-plane` or `instance` JOB concluded success. Those
-          # jobs are `if: needs.changes.outputs.cp/instance == 'true'`, so an
-          # early-exit run has them SKIPPED, never success — a leg conclusion is
-          # the one thing a run that touched no box cannot fake.
+          # Not at the last run that SUCCEEDED either (task-220b847a8072f82e).
+          # "Superseded at start" and "already covered" both end green having
+          # deployed nothing. On 2026-09-18 such a run was the starting point,
+          # the range collapsed, and #19327 was never deployed under a green run.
+          # So a run counts only when its `control-plane` or `instance` JOB
+          # succeeded; a run that touched no server has both skipped.
           #
-          # WHY THE JOBS API AND NOT THE ALTERNATIVES. (a) A marker artifact
-          # written only by a leg needs `actions: write` plus artifact upload and
-          # cross-run download, adds retention as a new failure mode, and is
-          # blind to every run in history that predates it — the first run after
-          # this merge would find no marker at all. (b) The box's own served sha
-          # (barkpark.cloud/health, guerrilla status.json) is TWO shas for two
-          # hosts where the diff needs ONE anchor, can be a hand deploy that is
-          # no run head, and makes an unreachable box strand the anchor. (c) The
-          # jobs API needs only `actions: read`, which this job already holds,
-          # and answers for runs that happened before this change shipped.
-          #
-          # FAIL-OPEN, like everything around it. A gh failure, an unparseable
-          # answer, or an unknown conclusion all count as "did not deploy", which
-          # walks us to an OLDER anchor — a WIDER diff. A redundant deploy
-          # coalesces on the box's lock; a narrowed one strands a commit. If no
-          # run in the scanned window proves a leg, `base` becomes the OLDEST
-          # scanned success (widest available range) and `last_deployed` stays
-          # EMPTY, which disarms the already-covered exit rather than letting it
-          # read an unproven sha as "on the box".
-          base=""
-          # Kept SEPARATELY from $base, because the two fallbacks below replace
-          # $base with a plain diff anchor. A parent commit says where to start a
-          # diff; it is NOT evidence that anything was ever deployed, and the
-          # already-covered test below must never read one as if it were. Only a
-          # run with a leg-proven deploy is ever written here.
-          last_deployed=""
-          anchor_widest=""
-          # ── A SHORT SCAN IS NEVER A NARROWED BASE (task-5c4cd03a726b0a0c) ──
-          #
-          # The loop below reads its candidates from fd 0. Any child in the body
-          # that also reads fd 0 — an `ssh` without -n, a `-` operand, a
-          # `docker exec -i` — swallows the rest of the heredoc; the loop then
-          # ends after ONE iteration and NOTHING says so, because "read returned
-          # non-zero" looks identical whether stdin was exhausted or STOLEN.
-          # The list is NEWEST FIRST, so $anchor_widest is left holding the
-          # NEWEST candidate instead of the oldest scanned: the diff NARROWS,
-          # and :171 above says what that costs — a narrowed base strands a
-          # commit (the 2026-09-18 incident, task-220b847a8072f82e).
-          #
-          # So COUNT, do not merely guard. The `</dev/null` redirections added
-          # to today's children are fd discipline the next edit can undo; the
-          # identity below notices a short scan whoever caused it, including a
-          # cause nobody has thought of. $anchor_broke records the ONE
-          # legitimate early exit — a leg-proven anchor was found — where
-          # examined < listed is CORRECT and the unscanned tail cannot matter
-          # because $base is already set.
-          anchor_candidates="$(gh run list --workflow=deploy.yml --branch=main --status=success \
-              --limit=30 --json databaseId,headSha \
-              --jq '.[] | "\(.databaseId) \(.headSha)"' 2>/dev/null || true)"
+          # OR IT STOPS, RED. On 2026-12-25 (run 51755261397) GitHub answered
+          # `--status=success` with a list that was 2.5 days old. The step
+          # trusted it, missed the deploy made 23 minutes earlier and deployed
+          # Cloud again. A wrong start does harm both ways: too old restarts a
+          # server for nothing and hides a change that was put back; too new
+          # leaves commits behind. Red does neither. A red run never becomes a
+          # starting point, so the next good run takes everything with it.
+          #   * No status or branch filter in the question: GitHub answers those
+          #     from its search index. The choosing is done here.
+          #   * The list must hold THIS run at THIS attempt. A run newer than this
+          #     one proves nothing: on a re-run, an old list has those too.
+          #   * A job list that cannot be read is not "deployed nothing".
+          #   * No fall back to github.event.before, which covers this push only.
+          anchor_stop() {
+            echo "::error title=Deploy stopped before any server was touched::$1, so this run cannot tell what is already on the servers. Re-run all jobs of this run. If it stops here again, start this workflow by hand on main with targets=both. Nothing is lost: the next deploy takes these commits with it."
+            exit 1
+          }
+          anchor_rows=""
+          anchor_why=""
+          for try in 1 2 3 4 5; do
+            [ "$try" -eq 1 ] || sleep 15
+            if ! anchor_rows="$(gh run list --workflow=deploy.yml --limit=100 \
+                --json databaseId,attempt,headSha,headBranch,conclusion \
+                --jq '.[] | "\(.databaseId) \(.attempt) \(.headSha) \(.headBranch) \(.conclusion)"')"; then
+              anchor_why="GitHub did not give the list of deploy runs"
+            elif [ -z "$anchor_rows" ]; then
+              anchor_why="GitHub gave an empty list of deploy runs"
+            elif ! printf '%s\n' "$anchor_rows" |
+                awk -v id="$GITHUB_RUN_ID" -v at="$GITHUB_RUN_ATTEMPT" '$1 == id && $2 == at { found = 1 } END { exit !found }'; then
+              anchor_why="GitHub gave an old list of deploy runs: this run ($GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT) is not in it"
+            else
+              anchor_why=""
+              break
+            fi
+            echo "anchor: try $try of 5: $anchor_why"
+          done
+          [ -z "$anchor_why" ] || anchor_stop "$anchor_why"
+          # Every success on main among the 100, newest first. Not the first 30:
+          # there were 46 runs between two deploys in December 2026.
+          anchor_candidates="$(printf '%s\n' "$anchor_rows" | awk '$4 == "main" && $5 == "success" { print $1, $3 }')"
           anchor_listed="$(printf '%s\n' "$anchor_candidates" | awk 'NF' | wc -l | tr -d ' ')"
+          [ "$anchor_listed" -gt 0 ] || anchor_stop "GitHub listed the latest deploy runs, and none of them succeeded on main"
+          base=""
           anchor_examined=0
-          anchor_broke=0
+          # The loop reads fd 0. A child that also reads it (an `ssh` without -n)
+          # would end the loop early without a word (task-5c4cd03a726b0a0c), so
+          # git and gh get /dev/null, and the count is checked afterwards.
           while read -r cand_id cand_sha; do
             [ -n "$cand_id" ] && [ -n "$cand_sha" ] || continue
             anchor_examined=$((anchor_examined + 1))
-            git cat-file -e "$cand_sha^{commit}" </dev/null 2>/dev/null || continue
-            anchor_widest="$cand_sha"
-            cand_legs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${cand_id}/jobs?per_page=100" \
-                           --jq '[.jobs[] | select(.name == "control-plane" or .name == "instance") | select(.conclusion == "success")] | length' \
-                         </dev/null 2>/dev/null || echo 0)"
-            if [ "${cand_legs:-0}" -gt 0 ] 2>/dev/null; then
+            cand_legs=""
+            for try in 1 2 3 4 5; do
+              [ "$try" -eq 1 ] || sleep 15
+              cand_legs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${cand_id}/jobs?per_page=100" \
+                             --jq '[.jobs[] | select(.name == "control-plane" or .name == "instance")] | if length == 0 then "unlisted" else map(select(.conclusion == "success")) | length end' \
+                           </dev/null)" || cand_legs=""
+              case "$cand_legs" in
+                ''|*[!0-9]*) cand_legs=""; echo "anchor: try $try of 5: the jobs of run $cand_id could not be read" ;;
+                *) break ;;
+              esac
+            done
+            [ -n "$cand_legs" ] || anchor_stop "GitHub did not say whether run $cand_id deployed anything"
+            if [ "$cand_legs" -gt 0 ]; then
+              git cat-file -e "$cand_sha^{commit}" </dev/null 2>/dev/null ||
+                anchor_stop "Run $cand_id deployed $cand_sha, and that commit is not in this checkout"
               base="$cand_sha"
-              last_deployed="$cand_sha"
-              anchor_broke=1
               echo "anchor: run $cand_id ($cand_sha) is the newest run whose control-plane/instance job concluded success"
               break
             fi
-            echo "anchor: run $cand_id ($cand_sha) succeeded but no deploy leg ran (superseded-at-start / already-covered) — not an anchor"
+            echo "anchor: run $cand_id ($cand_sha) succeeded but no deploy leg ran — not an anchor"
           done <<ANCHOR_RUNS
           $anchor_candidates
           ANCHOR_RUNS
           echo "anchor: candidates examined ${anchor_examined} of ${anchor_listed} listed"
-          if [ "$anchor_broke" -eq 0 ] && [ "$anchor_examined" -ne "$anchor_listed" ]; then
-            echo "::warning title=anchor scan short read::examined ${anchor_examined} of ${anchor_listed} listed candidates and proved no deploy leg — the scan ended BEFORE its input was exhausted, so \$anchor_widest holds the NEWEST candidate, not the oldest scanned. Widening to it would NARROW the diff and strand a commit; falling back to the safe base instead."
-            anchor_widest=""
+          if [ -z "$base" ] && [ "$anchor_examined" -ne "$anchor_listed" ]; then
+            anchor_stop "The step only looked at ${anchor_examined} of ${anchor_listed} earlier runs"
           fi
-          if [ -z "$base" ] && [ -n "$anchor_widest" ]; then
-            base="$anchor_widest"
-            echo "anchor: no run in the scanned window proved a deploy leg — widening to the OLDEST scanned success $base (already-covered stays disarmed)"
-          fi
-          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            base="${{ github.event.before }}"
-          fi
-          # Brand-new branch / unknown base: fall back to the immediate parent.
-          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            base="${{ github.sha }}~1"
-          fi
+          [ -n "$base" ] || anchor_stop "GitHub listed ${anchor_listed} successful runs, and none of them deployed anything"
           echo "diff base: $base"
           # ── ALREADY COVERED — end here, in one short job ────────────────────
           #
@@ -385,11 +380,10 @@ jobs:
           # PUSH ONLY. A workflow_dispatch is a person asking for this deploy;
           # talking it out of deploying
           # with the very anchor it was invoked to bypass would remove the only
-          # no-wait repair this workflow has. It also must not skip the dispatch
-          # override block below, which is what makes `targets: both` mean both.
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ -n "$last_deployed" ] &&
-             git merge-base --is-ancestor "${{ github.sha }}" "$last_deployed" 2>/dev/null; then
-            echo "already covered: ${{ github.sha }} is contained in the last successful deploy's head $last_deployed"
+          # no-wait repair this workflow has.
+          if [ "$GITHUB_EVENT_NAME" = "push" ] &&
+             git merge-base --is-ancestor "${{ github.sha }}" "$base" 2>/dev/null; then
+            echo "already covered: ${{ github.sha }} is contained in the last successful deploy's head $base"
             echo "nothing to deploy — the box already serves a descendant of this commit"
             echo "cp=false" >> "$GITHUB_OUTPUT"
             echo "instance=false" >> "$GITHUB_OUTPUT"
@@ -463,25 +457,6 @@ jobs:
           # prefix by name (cmd -> instance, cmd -> cp): the forward arm cannot see
           # it, because a path matched by the WRONG job is still a path matched.
           if echo "$deployable" | grep -qE '^(api|internal|cmd|deploy|connectors|templates|scripts/connectors)/'; then instance=true; else instance=false; fi
-          # THE OVERRIDE, AND ONLY ON A DISPATCH. A push can never reach this —
-          # `github.event_name` is the trigger, not an input — so the automatic
-          # path is byte-for-byte what it was. `auto` deliberately falls through
-          # to the diff above rather than forcing both hosts: a dispatch that
-          # only wants the normal behaviour on main's tip must not turn into a
-          # full redeploy of two boxes.
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            case "${DISPATCH_TARGETS:-auto}" in
-              cp)       cp=true;  instance=false ;;
-              instance) cp=false; instance=true  ;;
-              both)     cp=true;  instance=true  ;;
-              auto|"")  : ;;
-              *)
-                echo "::error::unknown targets input '${DISPATCH_TARGETS}' — refusing rather than guessing which host to deploy"
-                exit 1
-                ;;
-            esac
-            printf 'MANUAL REPLAY: targets=%s reason=%s\n' "${DISPATCH_TARGETS:-auto}" "${DISPATCH_REASON:-<none>}"
-          fi
           echo "dispatch: cp=$cp instance=$instance"
           echo "cp=$cp" >> "$GITHUB_OUTPUT"
           echo "instance=$instance" >> "$GITHUB_OUTPUT"
