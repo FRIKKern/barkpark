@@ -41,8 +41,21 @@
 // A reference, a picture or a language's rich text sits in an ignored wrapper as
 // the rich texts do. One changed while the line was down goes with a field that
 // is kept, as it did when that field's post carried the whole form; without one
-// nothing is sent, as before. So does a choice in a drop-down the page still
-// shows: LiveView leaves it there while it has the focus.
+// nothing is sent, as before.
+//
+// A choice made in a list (a drop-down, radio buttons, ticks, a code with
+// suggestions) is never sent, neither alone nor beside other words (decided
+// 25 December 2026, task-f52ddf06af07cceb): it could be written over somebody
+// else's. The page shows the stored choice and tells the server what had been
+// chosen, in one post that writes nothing (`phx-value-_bp_told`). The field then
+// says that it was not saved, and the person chooses again.
+//
+// A date with a time and a colour sit in a hidden input their hooks put back
+// after a patch, for as long as the server shows the value they were set over.
+// Such a one is sent, alone. If the hook has let go of it, somebody else set
+// another value, or the field is in a row: then it is told, as a choice is. So is
+// a number or the like whose post was never answered, when another value is
+// stored since.
 //
 // The line is back when LiveView says so for the main view
 // (`phx:page-loading-stop`, after the rejoin's patch and its events), on a page
@@ -64,14 +77,14 @@
   // debounce (500 ms on the editor) or in a post that got no answer.
   var RECENT_MS = 1500;
   var ONLY = "phx-value-_bp_only";
+  var TOLD = "phx-value-_bp_told";
 
   var down = false; // the socket dropped, and is not back
   var doc = null; // the editor's document when it dropped
-  var last = new Map(); // an input of the form -> when it last changed
-  var typed = new Set(); // those changed while down, just before, or unanswered
+  var last = new Map(); // an input of the form -> its last change (`change`)
+  var typed = new Map(); // those changed while down, just before, or unanswered
   var kept = []; // fields the rejoin's patch left showing what was typed
-  var chosen = new WeakMap(); // a drop-down -> what was last chosen in it here
-  var asked = new Set(); // those of `typed` that are a choice posted long ago, unanswered
+  var stored = new Map(); // an input that is not to be sent -> what the patch draws in it
 
   function form() {
     return document.getElementById("editor-form");
@@ -136,15 +149,85 @@
     return ours(el) && el.type === "hidden" && !!el.closest('[phx-update="ignore"]');
   }
 
-  // A drop-down that shows what was chosen in it here, not what the server drew.
+  // A choice in a list. A switch is not one: bp-pending-switch.js draws it back
+  // while the line is down.
   function choice(el) {
-    return ours(el) && el.tagName === "SELECT" && !el.disabled && chosen.get(el) === el.value;
+    if (!ours(el)) return false;
+    if (el.tagName === "SELECT" || el.type === "radio") return true;
+    if (el.type === "checkbox") return /\[\]$/.test(el.name);
+    return el.hasAttribute("data-codelist-combobox");
   }
 
-  // What the server drew as chosen; LiveView sets the value over it.
+  // The hidden input of a date with a time, or of a colour.
+  function instant(el) {
+    return ours(el) && (el.hasAttribute("data-datetime-value") || el.hasAttribute("data-color-value"));
+  }
+
+  // The radio buttons of one choice.
+  function group(el) {
+    return Array.prototype.filter.call(el.form.elements, function (one) {
+      return one.type === "radio" && one.name === el.name;
+    });
+  }
+
+  function value(el) {
+    if (el.type === "checkbox") return el.checked;
+    if (el.type !== "radio") return el.value;
+    var on = group(el).filter(function (one) { return one.checked; })[0];
+    return on ? on.value : "";
+  }
+
+  // What the server drew in it, whatever it shows. LiveView sets the value over
+  // it, and a hidden input's value is its attribute: its wrapper has it.
   function drawn(el) {
-    var option = el.querySelector("option[selected]");
-    return option && option.value;
+    if (el.type === "checkbox" || el.type === "radio") return el.hasAttribute("checked");
+    if (instant(el)) return el.closest("[data-value]").getAttribute("data-value") || "";
+    if (el.tagName !== "SELECT") return el.defaultValue;
+    var option = el.querySelector("option[selected]") || el.options[0];
+    return option ? option.value : "";
+  }
+
+  // Shows what is stored: a drop-down with the focus still shows what was chosen.
+  function redraw(el) {
+    (el.type === "radio" ? group(el) : [el]).forEach(function (one) {
+      var is = stored.has(one) ? stored.get(one) : drawn(one);
+      if (typeof is === "boolean") one.checked = is;
+      else one.value = is;
+    });
+  }
+
+  // What was chosen, as the person reads it. A tick has no words of its own.
+  function words(el) {
+    var text = el.value;
+    if (el.type === "checkbox") return null;
+    if (el.type === "radio") text = (el.closest("label") || el).textContent || text;
+    if (el.tagName === "SELECT") text = el.selectedIndex < 0 ? "" : el.options[el.selectedIndex].textContent;
+    if (el.hasAttribute("data-datetime-value") && window.BarkparkDatetime)
+      text = window.BarkparkDatetime.toText(text) || text;
+    return text.trim().replace(/\s+/g, " ").slice(0, 200);
+  }
+
+  // The `_key` of each row the input is in: which rows, whatever their places.
+  function rows(el) {
+    var keys = [];
+    var at = /\[\d+\]/g;
+    while (at.exec(el.name)) {
+      var key = el.form.elements.namedItem(el.name.slice(0, at.lastIndex) + "._key");
+      keys.push((key && key.value) || "");
+    }
+    return keys.join();
+  }
+
+  // What was last done in an input, and where. `plain`: words the server cannot
+  // tell about.
+  function change(el) {
+    var c = { at: now(), choice: choice(el), instant: instant(el), plain: field(el) && !told(el) };
+    if (!c.choice && !c.instant && !c.plain) return c;
+    c.name = el.name;
+    c.value = value(el);
+    c.words = words(el);
+    c.rows = rows(el);
+    return c;
   }
 
   // LiveView marks an input from its post until the server's answer.
@@ -160,13 +243,20 @@
     "input",
     function (e) {
       if (!ours(e.target)) return;
-      last.forEach(function (_at, el) {
+      last.forEach(function (_c, el) {
         if (!el.isConnected) last.delete(el);
       });
-      last.set(e.target, now());
-      if (e.target.tagName === "SELECT") chosen.set(e.target, e.target.value);
-      if (down) typed.add(e.target);
-      asked.delete(e.target);
+      var el = e.target;
+      var c = change(el);
+      last.set(el, c);
+      if (!down) return;
+      // The latest is last: of two radio buttons, the one that is on.
+      typed.delete(el);
+      typed.set(el, c);
+      // After LiveView has read the event.
+      setTimeout(function () {
+        if (down) flush(el, c);
+      }, 0);
     },
     true,
   );
@@ -178,15 +268,20 @@
     down = true;
     doc = docOf(form());
     var t = now();
-    last.forEach(function (at, el) {
+    last.forEach(function (c, el) {
       if (!el.isConnected || !ours(el)) return;
-      if (t - at <= RECENT_MS || (unanswered(el) && (told(el) || carried(el)))) typed.add(el);
-      else if (unanswered(el) && choice(el)) {
-        typed.add(el);
-        asked.add(el);
-      }
+      c.old = t - c.at > RECENT_MS;
+      if (c.old && !unanswered(el)) return;
+      typed.set(el, c);
+      flush(el, c);
     });
   });
+
+  // LiveView posts a waiting input when it blurs. While the line is down that goes
+  // nowhere, so a choice's own post is not left to go when it is back.
+  function flush(el, c) {
+    if (c.choice || c.instant) el.dispatchEvent(new Event("blur"));
+  }
 
   // It is back, whatever page is open: the next drop is a new one.
   window.addEventListener("phx:page-loading-stop", function (e) {
@@ -196,32 +291,55 @@
 
   // As a keystroke would, but alone and without the field's delay: LiveView
   // posts a waiting input when it blurs.
-  function send(el) {
+  function send(el, mark, with_) {
     var f = el.form;
-    f.setAttribute(ONLY, "1");
+    f.setAttribute(mark, with_);
     try {
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("blur"));
     } finally {
-      f.removeAttribute(ONLY);
+      f.removeAttribute(mark);
     }
   }
 
+  function here(el) {
+    return document.body.contains(el) && ours(el);
+  }
+
+  // What to tell of a change that is not sent; null when it is what is stored.
+  // The same place in a list can be another row by now.
+  function unsaved(el, c) {
+    var same = here(el) && shape(el.name) === shape(c.name) && rows(el) === c.rows;
+    if (here(el) && !c.instant) redraw(el);
+    if (same && (c.instant ? drawn(el) : value(el)) === c.value) return null;
+    var line = { name: same ? el.name : c.name };
+    if (c.words !== null) line.mine = c.words;
+    if (!same) line.gone = true;
+    return line;
+  }
+
   function settle() {
-    var same = docOf(form()) === doc;
     var fields = kept;
-    var others = same ? Array.from(typed).filter(function (el) {
-      return richField(el) || (fields.length > 0 && (carried(el) || choice(el)));
-    }) : [];
+    var others = [];
+    var tell = new Map();
+    if (docOf(form()) !== doc) typed.clear();
+    typed.forEach(function (c, el) {
+      if (c.instant && here(el) && drawn(el) !== c.value && el.value === c.value) others.push(el);
+      // One entry for the radio buttons of a choice, one for each tick.
+      else if (c.choice || c.instant || stored.has(el)) tell.set(el.type === "checkbox" ? el : c.name, unsaved(el, c));
+      else if (richField(el) || (fields.length > 0 && carried(el))) others.push(el);
+    });
     down = false;
     doc = null;
     typed.clear();
-    asked.clear();
+    stored.clear();
     kept = [];
 
-    fields.concat(others).forEach(function (el) {
-      if (document.body.contains(el) && ours(el)) send(el);
-    });
+    fields.concat(others).filter(here).forEach(function (el) { send(el, ONLY, "1"); });
+
+    var said = Array.from(tell.values()).filter(Boolean);
+    var seen = form() && form().querySelector('input[name="_bp_seen"]');
+    if (said.length && seen) send(seen, TOLD, JSON.stringify(said));
   }
 
   // The same input in the patch. A row that moved gives its inputs the name
@@ -232,15 +350,24 @@
     return !!fromEl.id && fromEl.id === toEl.id && shape(fromEl.name) === shape(toEl.name);
   }
 
+  // Whether another value is stored since in a number or the like posted long ago
+  // and never answered: mine is not sent over it. The first patch says so.
+  function theirs(fromEl, toEl) {
+    var c = typed.get(fromEl);
+    if (!c || !c.plain || !c.old) return false;
+    return stored.has(fromEl) || (drawn(toEl) !== drawn(fromEl) && drawn(toEl) !== c.value);
+  }
+
   // Called for each patched element, before LiveView's own rule. Each view
   // rejoins with its own patch (a nested one, like the server vitals, may
   // come first), and what came for the page meanwhile is drawn after it.
   function keep(fromEl, toEl) {
-    // Somebody else chose since: a choice from long ago is not sent over theirs.
-    if (asked.has(fromEl) && toEl.tagName === "SELECT") {
-      if (drawn(toEl) !== drawn(fromEl) && drawn(toEl) !== chosen.get(fromEl)) typed.delete(fromEl);
+    if (!down || !toEl || toEl.tagName !== fromEl.tagName) return;
+    if (choice(fromEl) || theirs(fromEl, toEl)) {
+      stored.set(fromEl, drawn(toEl));
+      return;
     }
-    if (!down || !field(fromEl) || !sameInput(fromEl, toEl)) return;
+    if (!field(fromEl) || !sameInput(fromEl, toEl)) return;
     if (!typed.has(fromEl) || fromEl.readOnly || toEl.readOnly || toEl.disabled) return;
     if (docOf(form()) !== doc) return;
     if (fromEl.value === toEl.value) return;

@@ -28,7 +28,18 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
   through the next (`around/3`, as `Fields.autosave_built/2` does), and each
   confirms its own field and no other (`own/2`): the page may show another value
   in a field the post left out.
+
+  ## A choice in a list is not saved
+
+  A choice made in a list while the connection was down is never sent (decided 25
+  December 2026, task-f52ddf06af07cceb): it could be written over somebody
+  else's. Neither is a date with a time, a colour or a number the page finds
+  another value stored in since. The page shows what is stored and posts what the
+  person had chosen, marked (`phx-value-_bp_told`). Nothing is written. Each
+  field says that it is not saved, and what to do (`tell/2`, `RefusedSave.tell/2`),
+  until it is changed or the message is closed.
   """
+  use Gettext, backend: BarkparkWeb.Gettext
 
   import Phoenix.Component, only: [assign: 2]
 
@@ -39,8 +50,14 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Path
   alias BarkparkWeb.Studio.StudioLive.PostedRows
+  alias BarkparkWeb.Studio.StudioLive.RefusedSave
+  alias BarkparkWeb.Studio.StudioLive.Shared
 
   @key "_bp_only"
+  @told "_bp_told"
+  # Of one post, as it comes from the page.
+  @told_bytes 100_000
+  @told_max 50
 
   @doc "The form's `data-bp-words`: `names/1` as JSON."
   def attr(schema), do: schema |> names() |> Jason.encode!()
@@ -137,6 +154,78 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
     paused = Enum.flat_map([saved, both], &(&1.assigns[:editor_text_paused] || []))
     {:noreply, assign(both, editor_text_paused: Enum.uniq(paused))}
   end
+
+  @doc "Whether the post only says what became of changes that were not sent."
+  def told?(params), do: is_map_key(params, @told)
+
+  @doc """
+  Marks the field of each change the page names, `[%{"name", "mine", "gone"}]`,
+  as not saved. An empty list is the message's own Close.
+  """
+  def tell(params, socket) do
+    with told when is_binary(told) and byte_size(told) <= @told_bytes <- params[@told],
+         {:ok, changes} when is_list(changes) <- Jason.decode(told) do
+      lines = changes |> Enum.take(@told_max) |> Enum.flat_map(&line(&1, socket))
+      RefusedSave.tell(socket, lines)
+    else
+      _ -> socket
+    end
+  end
+
+  # The message is at the top-level field, so a field inside it is named.
+  defp line(%{"name" => name} = change, socket) when is_binary(name) do
+    with [key | rest] = path when is_binary(key) <- told_path(name),
+         true <- key == "title" or Shared.find_field_by_path(socket, [key]) != nil do
+      [{key, label(Shared.find_field_by_path(socket, path), rest) <> reason(change)}]
+    else
+      _ -> []
+    end
+  end
+
+  defp line(_change, _socket), do: []
+
+  # A list of ticks in a row is named `doc[rows.0.tags][]`.
+  defp told_path(name) do
+    name
+    |> Path.parse_path()
+    |> Enum.flat_map(fn
+      seg when is_binary(seg) -> seg |> String.split(".") |> Enum.map(&index/1)
+      seg -> [seg]
+    end)
+  end
+
+  defp label(_field, []), do: ""
+  defp label(%{} = field, _rest), do: "#{field["title"] || field["name"]}: "
+
+  # The row is gone.
+  defp label(_field, rest) do
+    last = List.last(rest)
+    if is_binary(last), do: "#{last}: ", else: ""
+  end
+
+  # The words are the page's own, and are only shown back to it.
+  defp reason(%{"mine" => mine, "gone" => true}) when is_binary(mine) do
+    gettext(
+      "you chose “%{mine}” while the connection was down. The field is no longer in the same place. Open it and check what is stored.",
+      mine: words(mine)
+    )
+  end
+
+  defp reason(%{"mine" => mine}) when is_binary(mine) do
+    gettext(
+      "you chose “%{mine}” while the connection was down. The field shows what is stored. Choose again to change it.",
+      mine: words(mine)
+    )
+  end
+
+  defp reason(_change) do
+    gettext(
+      "you changed this while the connection was down. The field shows what is stored. Change it again to save it."
+    )
+  end
+
+  defp words(""), do: gettext("nothing")
+  defp words(text), do: text
 
   # `doc[words][1]` comes split, its index as text.
   defp target(%{"_target" => ["doc", key | rest]}), do: [key | Enum.map(rest, &index/1)]

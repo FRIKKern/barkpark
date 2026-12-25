@@ -774,9 +774,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   def autosave(%{"_target" => ["undefined"]}, socket), do: {:noreply, socket}
 
   def autosave(params, socket) when is_map(params) do
-    if PostIdentity.ours?(params, socket),
-      do: KeptPicks.through(params, socket, &autosave_page/2),
-      else: {:noreply, socket}
+    cond do
+      not PostIdentity.ours?(params, socket) -> {:noreply, socket}
+      RejoinWords.told?(params) -> {:noreply, RejoinWords.tell(params, socket)}
+      true -> KeptPicks.through(params, socket, &autosave_page/2)
+    end
   end
 
   def autosave(_params, socket) do

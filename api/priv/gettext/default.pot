@@ -17204,3 +17204,28 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Can't redo this: it has been changed elsewhere since."
 msgstr ""
+
+#: lib/barkpark_web/components/studio_components/editor.ex
+#, elixir-autogen, elixir-format
+msgid "Not everything you changed while the connection was down is saved."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "nothing"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you changed this while the connection was down. The field shows what is stored. Change it again to save it."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you chose “%{mine}” while the connection was down. The field is no longer in the same place. Open it and check what is stored."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you chose “%{mine}” while the connection was down. The field shows what is stored. Choose again to change it."
+msgstr ""

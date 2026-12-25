@@ -55,6 +55,9 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   too, leaves it out. Free text stays empty on the page even after focus
   moves (`display_form/1`). A change of the field itself is a
   new try. A reload, or another document, drops it.
+
+  A change made while the connection was down and never sent is called not saved
+  the same way (`tell/2`).
   """
   use Gettext, backend: BarkparkWeb.Gettext
 
@@ -130,6 +133,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   def write(socket, params, trigger, writer) when is_map(params) and is_function(writer, 3) do
     keys = target_keys(socket, params)
     {socket, params} = drop_refused_clears(socket, params, keys)
+    {socket, params} = drop_told(socket, params, keys)
 
     socket =
       assign(socket,
@@ -432,6 +436,51 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
     end
   end
 
+  @doc """
+  Each `{key, reason}`: a change of a top-level field, or in one, that the page
+  did not send (`RejoinWords`). The field reads "Not saved" with every reason
+  until it is changed, or until `[]` closes them all. Later posts leave it as
+  stored.
+  """
+  def tell(socket, []), do: assign(socket, :editor_told, nil)
+
+  def tell(socket, changes) do
+    told =
+      Enum.reduce(changes, told(socket.assigns), fn {key, reason}, told ->
+        Map.update(told, key, [reason], &Enum.uniq(&1 ++ [reason]))
+      end)
+
+    assign(socket, :editor_told, {doc_key(socket.assigns), told})
+  end
+
+  # The reasons `tell/2` was given for the open document, by field.
+  defp told(assigns) do
+    case assigns[:editor_told] do
+      {key, %{} = told} -> if key == doc_key(assigns), do: told, else: %{}
+      _ -> %{}
+    end
+  end
+
+  @doc "What `tell/2` was given for the open document, a line each, for the message at the top."
+  def told_lines(assigns) do
+    for {key, reasons} <- Enum.sort(told(assigns)),
+        reason <- reasons,
+        do: "#{title(assigns, key)}: #{reason}"
+  end
+
+  defp drop_told(socket, params, keys) do
+    case told(socket.assigns) do
+      told when told == %{} ->
+        {socket, params}
+
+      told ->
+        told = Map.drop(told, keys)
+
+        {assign(socket, :editor_told, {doc_key(socket.assigns), told}),
+         Map.drop(params, Map.keys(told))}
+    end
+  end
+
   @doc "The held top-level fields of the open document."
   def keys(%{assigns: assigns}), do: keys(assigns)
   def keys(assigns), do: assigns |> live() |> Map.keys()
@@ -518,8 +567,15 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
     end)
   end
 
-  # Every field the page must call not saved: held, or a refused clear.
-  defp not_saved(assigns), do: Map.merge(live_clears(assigns), live(assigns))
+  # Every field the page must call not saved: a change it did not send, held, or
+  # a refused clear.
+  defp not_saved(assigns) do
+    assigns
+    |> told()
+    |> Map.new(fn {key, reasons} -> {key, {nil, Enum.join(reasons, " ")}} end)
+    |> Map.merge(live_clears(assigns))
+    |> Map.merge(live(assigns))
+  end
 
   # Held for the open document, and the form still holds the refused value.
   defp live(assigns), do: live(assigns, :editor_refused)
