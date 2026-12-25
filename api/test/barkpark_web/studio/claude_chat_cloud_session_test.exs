@@ -43,6 +43,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatCloudSessionTest do
 
   alias Barkpark.Connectors.CloudPolicy
   alias Barkpark.StudioChat
+  alias Barkpark.StudioChat.ModelChoice
   alias Barkpark.StudioChat.Recorder
   alias BarkparkWeb.Studio.ClaudeChat
 
@@ -140,6 +141,49 @@ defmodule BarkparkWeb.Studio.ClaudeChatCloudSessionTest do
       # capstone assertion — the second sandboxed one-shot demonstrably received
       # turn 1's session state at the config/argv layer.
       assert read_lines(counter) == ["create", "reuse"]
+    end
+  end
+
+  describe "the chat's model reaches the sandbox" do
+    test "turn 1 runs on the server's default, turn 2 on the model picked in between" do
+      argv1 = capture_path("argv1")
+      argv2 = capture_path("argv2")
+
+      put_chat_config(
+        enabled: true,
+        execution_profile: :cloud,
+        sandbox_runner: two_turn_shim(argv1, argv2, capture_path("counter"))
+      )
+
+      default = ModelChoice.configured("claude")
+      picked = Enum.find(ModelChoice.offered("claude"), &(&1 != default))
+      assert is_binary(default) and is_binary(picked)
+
+      sid = Ecto.UUID.generate()
+      {:ok, _session} = StudioChat.create_session(%{id: sid, mode: "plan"}, :global)
+
+      turn = %{
+        session_id: sid,
+        mode: "plan",
+        execution_target: "managed",
+        workspace_id: @workspace_id
+      }
+
+      {:ok, _rec1} = Recorder.ensure(turn)
+      assert_recorder_gone(sid)
+
+      {:ok, _rec2} = Recorder.ensure(Map.put(turn, :model, picked))
+      assert_recorder_gone(sid)
+
+      for {file, model} <- [{argv1, default}, {argv2, picked}] do
+        args = read_argv(file)
+        {_shim, ["--" | claude]} = Enum.split_while(args, &(&1 != "--"))
+        assert consecutive?(claude, ["--model", model])
+        assert_w12_belt_intact(args)
+      end
+
+      # Non-vacuity: turn 2 went on in turn 1's sandbox.
+      assert consecutive?(read_argv(argv2), ["--sandbox-id", @sandbox_id])
     end
   end
 

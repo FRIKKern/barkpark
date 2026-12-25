@@ -1301,6 +1301,32 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
       assert_w12_belt_intact(args)
     end
 
+    test ":cloud names the chat's model to claude, on a fresh and on a bound session" do
+      for model <- ClaudeChat.models(), sandbox <- [nil, @cloud_sandbox] do
+        args =
+          ClaudeChat.cloud_build_args("plan", %{
+            workspace_id: "ws-42",
+            session_id: @cloud_uuid,
+            cloud_sandbox_id: sandbox,
+            model: model
+          })
+
+        # After `--`: before it the flag would be the shim's own, and dropped.
+        {shim, ["--" | claude]} = Enum.split_while(args, &(&1 != "--"))
+        refute "--model" in shim
+        assert Enum.chunk_every(claude, 2, 1) |> Enum.member?(["--model", model])
+        assert Enum.count(args, &(&1 == "--model")) == 1
+        assert_w12_belt_intact(args)
+      end
+    end
+
+    test ":cloud without a model sends no --model, as on the host" do
+      for opts <- [%{}, %{model: nil}, %{model: ""}] do
+        args = ClaudeChat.cloud_build_args("plan", Map.put(opts, :workspace_id, "ws-42"))
+        refute "--model" in args
+      end
+    end
+
     test ":cloud DROPS the permission-prompt bridge and ALL mcp args (D109)" do
       args =
         ClaudeChat.cloud_build_args("plan", %{
