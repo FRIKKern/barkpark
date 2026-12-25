@@ -20,7 +20,7 @@
 # re-derive instead of believing a count.
 #
 # TRIGGER: invoked as §9 of scripts/docs-anchors-check.sh, which runs in the
-# `Doc budgets + anchors` job. doc-gates.yml triggers on `.ex` paths, so ADDING
+# `Doc budgets + anchors` job. lane-gates.yml runs it on `.ex` paths, so ADDING
 # A PLUGIN MODULE fires this check on that very PR. Like every other arm of that
 # job it is ADVISORY — it reds its own check run and cannot block a merge (the
 # context carries an S4 exclusion in .github/required-checks.json).

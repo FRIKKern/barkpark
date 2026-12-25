@@ -648,8 +648,9 @@ defmodule BarkparkWeb.LiveScope do
   # into `Access.validate/3`. Fail-closed: an unresolvable mount → :error → HALT.
   #
   #   * create-workspace / create-project mint SIBLING tenancy — a workspace-level
-  #     target (no project) so ONLY a workspace-wide write grant admits them
-  #     (byte-identical to the old un-gated pass); any sub-scoped grant denies.
+  #     target (no project), so any sub-scoped grant is denied here. A
+  #     workspace-wide write grant passes this gate and is refused by the
+  #     handlers, which ask for a write seat (`StudioLive.Handlers.Scope`).
   #   * new-document creates a doc of `params["type"]` in the current
   #     project/dataset — type from params, doc_id nil (a type/project/dataset
   #     grant admits; a doc-scoped grant can't create).

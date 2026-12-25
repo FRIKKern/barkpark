@@ -3322,7 +3322,7 @@ export function classifyOpenClick(before, after) {
 // EXPORTED for the same reason `compareProvenance` is (see its note): a forcing
 // repro must drive this leg directly against a fixture that renames the control
 // between clicks, because a full authenticated sweep is far too heavy to be the
-// only way to see the D178 fix hold. `scripts/measurements/open-leg-repro.mjs`.
+// only way to see the D178 fix hold.
 export async function openInspectorByRealClick(page, { maxClicks = 3, maxSwallowed = 2, fatal = true } = {}) {
   const unreachable = (reason) => {
     if (fatal) dieRetryable('user-opened-marker', reason);

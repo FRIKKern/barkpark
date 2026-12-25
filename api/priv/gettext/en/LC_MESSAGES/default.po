@@ -10765,7 +10765,7 @@ msgstr ""
 msgid "Paper changed since this view — re-rendered, retry the accept"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:401
+#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:407
 #, elixir-autogen, elixir-format
 msgid "Project created"
 msgstr ""
@@ -10850,12 +10850,12 @@ msgstr ""
 msgid "Shared %{scope}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:376
+#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:378
 #, elixir-autogen, elixir-format
 msgid "Sign in to create a project"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:313
+#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:314
 #, elixir-autogen, elixir-format
 msgid "Sign in to create a workspace"
 msgstr ""
@@ -10924,7 +10924,7 @@ msgstr ""
 msgid "Value is unresolvable (dangling) — no baseline to accept"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:352
+#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:353
 #, elixir-autogen, elixir-format
 msgid "Workspace created"
 msgstr ""
@@ -16168,12 +16168,12 @@ msgstr ""
 msgid "Not opened: the page has moved to another project. Choose Stay or Leave first."
 msgstr ""
 
-#: lib/barkpark_web/studio_chrome.ex:545
+#: lib/barkpark_web/studio_chrome.ex:539
 #, elixir-autogen, elixir-format
 msgid "You need write access in this workspace to create a workspace"
 msgstr ""
 
-#: lib/barkpark_web/studio_chrome.ex:570
+#: lib/barkpark_web/studio_chrome.ex:593
 #, elixir-autogen, elixir-format
 msgid "This workspace is suspended, so no workspace can be created from it"
 msgstr ""
@@ -17208,6 +17208,16 @@ msgstr ""
 msgid "Can't redo this: it has been changed elsewhere since."
 msgstr ""
 
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex
+#, elixir-autogen, elixir-format
+msgid "Not saved, so not in the copy and no longer on the page: %{fields}. The original stays as it was last saved."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex
+#, elixir-autogen, elixir-format
+msgid "Not saved, so not in the copy: %{fields}. The original stays as it was last saved."
+msgstr ""
+
 #: lib/barkpark_web/components/studio_components/editor.ex
 #, elixir-autogen, elixir-format
 msgid "Not everything you changed while the connection was down is saved."
@@ -17251,4 +17261,19 @@ msgstr ""
 #: lib/barkpark_web/components/studio_components/editor.ex:1036
 #, elixir-autogen, elixir-format
 msgid "The last press was not carried out. The Copy buttons only copy what is saved: select the text and copy it with the keyboard."
+msgstr ""
+
+#: lib/barkpark_web/studio_chrome.ex:557
+#, elixir-autogen, elixir-format
+msgid "Your access key no longer works. Sign in again to create a project"
+msgstr ""
+
+#: lib/barkpark_web/studio_chrome.ex:560
+#, elixir-autogen, elixir-format
+msgid "You are signed in with a key that can only read. Sign out, then sign in with your account to create a project"
+msgstr ""
+
+#: lib/barkpark_web/studio_chrome.ex:565
+#, elixir-autogen, elixir-format
+msgid "You need write access in this workspace to create a project — ask an owner to add you"
 msgstr ""

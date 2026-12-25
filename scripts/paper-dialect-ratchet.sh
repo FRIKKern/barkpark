@@ -48,7 +48,7 @@
 # Measured 2026-09-10 over 1048 published papers: text_keyed 0, malformed_items
 # 0, value_keyed 177542 (tooling/grip/ledger/pe-w2-hollow-corpus-repair-2026-09-10.md).
 #
-# BLAST RADIUS, said plainly. Wired as a step in .github/workflows/doc-gates.yml,
+# BLAST RADIUS, said plainly. Wired as a step in .github/workflows/lane-gates.yml,
 # whose job publishes the "Doc budgets + anchors" context. That context carries an
 # explicit S4 exclusion row in .github/required-checks.json, so it is NOT in the
 # required set: a RED here is VISIBLE on the pull request and CANNOT stop a merge.

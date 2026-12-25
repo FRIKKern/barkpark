@@ -308,7 +308,7 @@ EOF
   # the harness's reach. MEASURED (task-5c4187dda277d445): rewriting that one
   # line to `if false; then` left this selftest fully green while the real gate
   # returned 0 on a planted push-to-main + `cancel-in-progress: true` workflow
-  # and printed "never-cancel-main gate OK". doc-gates.yml runs --selftest
+  # and printed "never-cancel-main gate OK". lane-gates.yml runs --selftest
   # first as the durable tripwire; it certified nothing about that branch.
   #
   # So these arms re-exec THIS SCRIPT against fixture roots and assert on the

@@ -491,23 +491,17 @@ defmodule BarkparkWeb.StudioChrome do
     ws = socket.assigns[:current_workspace]
 
     principal = principal_now(socket)
+    user = socket.assigns[:current_user]
 
     cond do
-      is_nil(principal) ->
+      is_nil(principal) and is_nil(user) ->
         put_flash(socket, :error, "Sign in to create a project")
 
       is_nil(ws) ->
         socket
 
-      not can_create_in?(principal, ws) ->
-        # NOT "sign in" — this principal IS signed in, it simply holds no
-        # write seat here (non-member, or a read-only member). The silent no-op this replaces was not a lie, but it
-        # was not an answer either: the form just did nothing.
-        put_flash(
-          socket,
-          :error,
-          "You need write access in this workspace to create a project — ask an owner to add you"
-        )
+      refusal = project_create_refusal(principal, user, ws) ->
+        put_flash(socket, :error, refusal)
 
       ApiToken.dataset_bound?(principal) ->
         refuse_bound_create(socket)
@@ -544,6 +538,35 @@ defmodule BarkparkWeb.StudioChrome do
         :error,
         gettext("You need write access in this workspace to create a workspace")
       )
+
+  @doc """
+  Why `create-project` is refused in `workspace`, or `nil` when `principal`
+  holds a write seat there. A write grant is not a seat. The same sentences for
+  the chrome and for StudioLive's handler.
+
+  `principal` is the caller read at the press (`nil`: its key was revoked or
+  has expired), `user` the account in the same session. The key decides when
+  both are there, so an account that could create is told to use itself.
+  """
+  def project_create_refusal(principal, user, workspace) do
+    cond do
+      can_create_in?(principal, workspace) ->
+        nil
+
+      is_nil(principal) ->
+        gettext("Your access key no longer works. Sign in again to create a project")
+
+      match?(%ApiToken{}, principal) and can_create_in?(user, workspace) ->
+        gettext(
+          "You are signed in with a key that can only read. Sign out, then sign in with your account to create a project"
+        )
+
+      true ->
+        gettext(
+          "You need write access in this workspace to create a project — ask an owner to add you"
+        )
+    end
+  end
 
   @doc """
   Whether a create is under a suspension: the socket's workspace, or, for a
