@@ -53,8 +53,11 @@ defmodule BarkparkWeb.EndpointJsonHeapTest do
   test "a refusal names the limit that was passed: memory, or size", %{conn: conn} do
     path = "/v1/plugins/ecosystem-panel/snapshot"
 
+    # Just under the 3 MiB cap. A smaller body lands close to the heap limit,
+    # which is only checked when the decoding process collects garbage, so it is
+    # sometimes decoded and answered with 401.
     dense =
-      IO.iodata_to_binary(["[", Enum.intersperse(List.duplicate(~s({"a":1}), 260_000), ","), "]"])
+      IO.iodata_to_binary(["[", Enum.intersperse(List.duplicate(~s({"a":1}), 390_000), ","), "]"])
 
     assert byte_size(dense) < 3 * 1024 * 1024
 
