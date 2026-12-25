@@ -42,7 +42,9 @@
 // since (`bases`). Does the rejoin's patch bring one of those, in the same row,
 // nobody else has changed it, and mine is sent (decided 25 December 2026). Else
 // theirs is shown and mine is told, as below. In a row with no `_key` nobody can
-// tell which row it is: mine is told.
+// tell which row it is: mine is told. So it is when a post of mine there got no
+// answer, the document was saved meanwhile (`data-bp-rev`), and the field holds what
+// I began to write on: somebody else may have put that back.
 //
 // A choice made in a list (a drop-down, radio buttons, ticks, a code with
 // suggestions) is never sent, neither alone nor beside other words (decided
@@ -102,9 +104,14 @@
   var fresh = new Map(); // the wrapper of a pick -> the same, as the patch brought it
   var before = new WeakMap(); // a box, or the hidden input of a widget -> what it showed before the change
   var held = new Map(); // the wrapper of a text somebody else wrote in, with the caret in it
+  var revs = []; // the document's revision when it dropped, and as the rejoin's patch draws it
 
   function form() {
     return document.getElementById("editor-form");
+  }
+
+  function revOf(f) {
+    return f ? f.getAttribute("data-bp-rev") : null;
   }
 
   function docOf(f) {
@@ -421,10 +428,12 @@
     if (!e.detail || e.detail.kind !== "error" || down) return;
     down = true;
     doc = docOf(form());
+    revs = [revOf(form()), revOf(form())];
     var t = now();
     last.forEach(function (c, el) {
       if (!el.isConnected || !ours(el)) return;
       c.answered = answered(el, c);
+      c.asked = posted(el, c) && !c.answered;
       if (t - c.at > (c.pick ? PICK_MS : RECENT_MS) && !unanswered(el)) return;
       // Another value is drawn in it since: mine was posted before that.
       if (c.plain && el.value !== c.value) return;
@@ -508,7 +517,15 @@
   // Whether the server holds another value than mine, and it is one mine was
   // written on. Not when mine was answered: then another is somebody else's.
   function mineOver(c, now) {
-    return now !== c.value && !c.answered && c.bases.indexOf(now) >= 0;
+    return now !== c.value && !c.answered && c.bases.indexOf(now) >= 0 && !putBack(c, now);
+  }
+
+  // Whether it can be somebody else's, though it is what I began to write on: I have
+  // posted there since with no answer, and the document has been saved meanwhile. My
+  // post may be what was saved, and then somebody else has put the old value back.
+  function putBack(c, now) {
+    var mine = c.asked || c.bases.length > 1;
+    return mine && c.bases.lastIndexOf(now) === 0 && revs[0] !== revs[1];
   }
 
   // Whether a language's text is to be sent.
@@ -599,6 +616,8 @@
       inputOf(fromEl).value = inputOf(toEl).value;
     }
     if (!down || !toEl || toEl.tagName !== fromEl.tagName) return;
+    // The form comes before the fields in it.
+    if (fromEl.id === "editor-form") revs[1] = revOf(toEl);
     if (fromEl.matches(IGNORED)) {
       typed.forEach(function (c, el) {
         if (c.pick && fromEl.contains(el)) fresh.set(fromEl, toEl.cloneNode(true));
