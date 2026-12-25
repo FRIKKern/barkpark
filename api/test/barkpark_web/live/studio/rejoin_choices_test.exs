@@ -73,16 +73,22 @@ defmodule BarkparkWeb.Studio.RejoinChoicesTest do
   # As the page posts a change of `name`; `drawn/1` reads no drop-down, and a
   # switch as on.
   defp posts(view, name, value, more \\ %{}) do
-    params =
-      view
-      |> drawn()
-      |> Map.merge(%{"doc[on]" => "false", "doc[kind]" => "a", "doc[rows][0].code" => "p"})
-      |> Map.put(name, value)
-      |> URI.encode_query()
-      |> Plug.Conn.Query.decode()
-
     target = if name =~ ".", do: [name], else: ~r/\w+/ |> Regex.scan(name) |> List.flatten()
-    EditorPost.hook(view, "autosave", params |> Map.put("_target", target) |> Map.merge(more))
+
+    EditorPost.hook(
+      view,
+      "autosave",
+      view |> whole(name, value) |> Map.put("_target", target) |> Map.merge(more)
+    )
+  end
+
+  defp whole(view, name, value) do
+    view
+    |> drawn()
+    |> Map.merge(%{"doc[on]" => "false", "doc[kind]" => "a", "doc[rows][0].code" => "p"})
+    |> Map.put(name, value)
+    |> URI.encode_query()
+    |> Plug.Conn.Query.decode()
   end
 
   # What the page posts when the line is back: with the whole form, at values
@@ -90,6 +96,7 @@ defmodule BarkparkWeb.Studio.RejoinChoicesTest do
   defp tells(view, changes) do
     params = %{
       "_target" => ["_bp_seen"],
+      "_bp_only" => "1",
       "_bp_told" => Jason.encode!(changes),
       "doc" => %{"title" => "not mine", "kind" => "c", "day" => "2020-01-01"}
     }
@@ -172,6 +179,33 @@ defmodule BarkparkWeb.Studio.RejoinChoicesTest do
       assert text =~ "On: you chose “On” while the connection was down."
       assert text =~ "Tags: you changed this while the connection was down."
       refute text =~ "Tags: Tags:"
+    end
+
+    # Enter in a field cancels its own post: what was written goes with the Save.
+    test "#{surface}: a told field written anew, and Save: it is saved; the other is still told",
+         c do
+      view = tab(c, @surface)
+      tells(view, [%{name: "doc[size]", mine: "9"}, %{name: "doc[kind]", mine: "Kind b"}])
+      assert says(view) == "Not saved: Kind, Size"
+
+      EditorPost.hook(view, "save", whole(view, "doc[size]", "3"))
+      assert stored(c) == %{@content | "size" => 3}
+      assert says(view) == "Not saved: Kind"
+    end
+
+    # How a server that knows no message, but one field in a post, reads it.
+    test "#{surface}: the message's post without its message writes nothing", c do
+      view = tab(c, @surface)
+
+      EditorPost.hook(view, "autosave", %{
+        "_target" => ["_bp_seen"],
+        "_bp_only" => "1",
+        "doc" => %{"title" => "not mine", "kind" => "c", "day" => "2020-01-01"}
+      })
+
+      assert stored(c) == @content
+      {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
+      assert doc.title == "T0"
     end
 
     # A date with a time is sent alone, as the words are (`RejoinWords.only/3`).

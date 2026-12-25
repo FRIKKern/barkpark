@@ -80,7 +80,9 @@ function page(t, answersAfter) {
     const target = payload.meta._target;
     const only = "_bp_only" in payload.meta;
     const tell = payload.meta._bp_told;
-    if (tell) tells.push(...JSON.parse(tell));
+    // A server from before the message reads the post as a change of no field, and
+    // writes nothing: it is marked as one field's too.
+    if (tell) tells.push(...JSON.parse(tell).map((line) => (only ? line : { ...line, whole: true })));
     else posts.push([target, only]);
     const callbacks = {};
     setTimeout(() => {

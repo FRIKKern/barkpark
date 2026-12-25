@@ -121,6 +121,9 @@ function page(t, view_) {
     tells,
     // What the form would post of it.
     holds: (name) => window.document.querySelector(`[name="${NAMES[name]}"]`).value,
+    // What the person sees in the box, and how it shows a value.
+    box: (name) => el(name).value.replace("T", " "),
+    shown: (name, value) => (name === "color" ? value : window.BarkparkDatetime.toText(value)),
     dies() {
       silent = true;
     },
@@ -192,6 +195,11 @@ for (const view of ["desk", "classic"]) {
       assert.equal(p.holds(name), theirs);
       assert.deepEqual(p.posts, [["doc[title]", true]]);
       assert.deepEqual(p.tells, [{ name: NAMES[name], mine: name === "color" ? COLOR : "2026-12-31 18:00" }]);
+      // The focus is still in the box.
+      assert.equal(p.box(name), p.shown(name, theirs), "the box shows what is stored");
+      p.change(name);
+      await wait(500);
+      assert.ok(isMine(name, p.stored[name]), `chosen again, ${p.stored[name]} is stored`);
     });
 
     test(`${view}: ${name} on a line that had died unnoticed: stored; not over somebody else's`, async (t) => {
@@ -211,18 +219,24 @@ for (const view of ["desk", "classic"]) {
     });
   }
 
-  test(`${view}: a date with a time in a row: not sent, and told`, async (t) => {
-    const p = page(t, view);
-    p.down();
-    p.change("title");
-    p.change("row");
-    p.leave();
-    await wait(400);
-    p.back();
-    await wait(900);
-    assert.deepEqual(p.stored, { ...START, title: "Title offline" });
-    assert.equal(p.holds("row"), START.row);
-    assert.deepEqual(p.posts, [["doc[title]", true]]);
-    assert.deepEqual(p.tells, [{ name: NAMES.row, mine: "2026-12-31 18:00" }]);
-  });
+  for (const left of [true, false]) {
+    test(`${view}: a date with a time in a row, ${left ? "left" : "the focus still in it"}: not sent, told, and saved when chosen again`, async (t) => {
+      const p = page(t, view);
+      p.down();
+      p.change("title");
+      p.change("row");
+      if (left) p.leave();
+      await wait(400);
+      p.back();
+      await wait(900);
+      assert.deepEqual(p.stored, { ...START, title: "Title offline" });
+      assert.equal(p.holds("row"), START.row);
+      assert.equal(p.box("row"), p.shown("row", START.row), "the box shows what is stored");
+      assert.deepEqual(p.posts, [["doc[title]", true]]);
+      assert.deepEqual(p.tells, [{ name: NAMES.row, mine: "2026-12-31 18:00" }]);
+      p.change("row");
+      await wait(500);
+      assert.ok(isMine("row", p.stored.row), `chosen again, ${p.stored.row} is stored`);
+    });
+  }
 }
