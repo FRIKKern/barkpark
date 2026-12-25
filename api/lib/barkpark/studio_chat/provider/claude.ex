@@ -281,8 +281,9 @@ defmodule Barkpark.StudioChat.Provider.Claude do
       stays the boundary): `--resume <session_id>` when the session is BOUND to a
       sandbox, else a fresh `--session-id <session_id>`.
 
-  The chat's model rides the same segment (`--model <alias>`, as on the host).
-  A turn is one process, so a model picked during a turn applies to the next.
+  The chat's model and effort ride the same segment (`--model <alias>` and
+  `--effort <tier>`, as on the host). A turn is one process, so one picked during
+  a turn applies to the next.
 
   D139 LAW: resume-ness derives SOLELY from the sandbox binding, NEVER from
   `session_opts[:resume]`/a message_count — a session whose bound sandbox
@@ -438,11 +439,12 @@ defmodule Barkpark.StudioChat.Provider.Claude do
   # is emitted LAST so its variadic tool list has an unambiguous argv boundary.
   # The session-identity flags (D135/D139) ride at the FRONT of this segment so
   # `--disallowedTools` stays the final boundary — the shim passes the whole
-  # segment through to `claude` untouched. The chat's model follows them, as in
-  # `build_args/2`; without it Claude Code in the sandbox picks its own.
+  # segment through to `claude` untouched. The chat's model and effort follow them,
+  # as in `build_args/2`; without them Claude Code in the sandbox picks its own.
   defp cloud_claude_args(mode, session_opts) do
     cloud_session_args(session_opts) ++
       model_args(session_opts) ++
+      effort_args(session_opts) ++
       [
         "--input-format",
         "stream-json",
