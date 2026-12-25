@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { discoverParts } from '../build/parts.mjs'
+import { geistInside } from '../build/pressed-soft.mjs'
 import { buildShowroom } from '../build/showroom.mjs'
 import { readWebCss } from '../sdk/assets.mjs'
 
@@ -68,6 +69,20 @@ describe('the faces in fonts/', () => {
       expect(list[0], token).toBe(face)
       expect(families.has(face), `fonts.css declares ${face}`).toBe(true)
       expect(list.length, `${token} falls back after ${face}`).toBeGreaterThan(1)
+    }
+  })
+})
+
+describe('the pictures the pages show', () => {
+  it('the pressed soft swatches carry Geist inside their page, and no script that takes a picture names a face of the machine', () => {
+    const file = readFileSync(join(fontsDir, 'Geist-var-latin.woff2'))
+    const face = geistInside()
+    expect(prop(face, 'font-family')).toBe('"Geist"')
+    expect(Buffer.from(face.match(/base64,([^"]+)"/)[1], 'base64').equals(file)).toBe(true)
+    for (const script of ['pressed-soft.mjs', 'pictures.mjs', 'showroom.css', 'page.mjs']) {
+      const text = readFileSync(join(root, 'build', script), 'utf8')
+      expect(text, script).not.toMatch(/system-ui|sans-serif|monospace/)
+      for (const v of [...decls(text, 'font'), ...decls(text, 'font-family')]) expect(v, `${script} font: ${v}`).toMatch(/var\(--ui-font-(sans|mono)\)$|^14px Geist$|^"?Geist"?$/)
     }
   })
 })

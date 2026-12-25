@@ -11585,6 +11585,66 @@ msgstr ""
 msgid "a video"
 msgstr ""
 
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "a diagram"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "API call"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Chat message"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Code change"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Links to papers"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Map"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Numbers"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Shared"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Timeline"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "an unknown block"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "something in the text"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "the name on a quote"
+msgstr ""
+
 #: lib/barkpark_web/studio_locale.ex:623
 #, elixir-autogen, elixir-format
 msgid "an embed"
@@ -17083,4 +17143,64 @@ msgstr ""
 #: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:632
 #, elixir-autogen, elixir-format
 msgid "Remove made no changes. Check the current code and try again."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/old_page.ex
+#, elixir-autogen, elixir-format
+msgid "Studio has been updated."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/old_page.ex
+#, elixir-autogen, elixir-format
+msgid "What you write here is no longer saved. Copy anything you wrote just now, then reload."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Some of the text was left out."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Read as Markdown: some signs became formatting."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Read as Markdown: a number changed."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Read as Markdown: some signs became formatting, and a number changed."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The address of a link was left out."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "To paste it as plain text: undo the paste, then %{keys}."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "A number or label in a list was changed or left out."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't undo this: it has been changed elsewhere since."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't redo this: it has been changed elsewhere since."
 msgstr ""

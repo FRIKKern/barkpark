@@ -57,7 +57,7 @@
     border-radius: 50%;
     background-color: var(--bark-radio-gap);
     background-image: radial-gradient(circle at center, var(--bark-radio-dot) calc(0.25rem - 0.5px), transparent calc(0.25rem + 0.5px));
-    transition: background-color 120ms ease-out, border-color 120ms ease-out;
+    transition: background-color var(--bark-motion-state), border-color var(--bark-motion-state);
   }
 
   &[data-checked] {

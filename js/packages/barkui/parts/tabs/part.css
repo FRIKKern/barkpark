@@ -56,7 +56,7 @@
   font-weight: 500;
   line-height: 1.25;
   text-align: start;
-  transition: color 120ms ease-out;
+  transition: color var(--bark-motion-state);
 
   &:hover:not([data-disabled]) {
     --bark-tab-fg: var(--ui-foreground);
@@ -90,7 +90,7 @@
   border: 0 solid transparent;
   border-bottom: 2px solid var(--ui-primary);
   pointer-events: none;
-  transition: top 200ms ease-out, left 200ms ease-out, width 200ms ease-out, height 200ms ease-out;
+  transition: top var(--bark-motion-slide), left var(--bark-motion-slide), width var(--bark-motion-slide), height var(--bark-motion-slide);
 
   &[data-orientation="vertical"] {
     border-bottom: 0 solid transparent;

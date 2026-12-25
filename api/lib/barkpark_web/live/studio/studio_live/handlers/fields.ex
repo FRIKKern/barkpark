@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldSeed
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowPost
+  alias BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows
   alias BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
@@ -297,8 +298,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # The fold's dropped row leaves, `[{input name, value}]` (`fold_dot_paths/2`).
   @dropped "_bp_rt_dropped"
 
+  # The rows each formatted language text was drawn in, by its input name
+  # (`LanguageRows`). Written here on every post, so a page cannot send it.
+  @languages "_bp_languages"
+
+  defp language_rows(params) do
+    {languages, params} = LanguageRows.split(params)
+    Map.put(params, @languages, languages)
+  end
+
   defp save_open(params, socket) do
-    params = PostIdentity.no_marks(params)
+    params = params |> PostIdentity.no_marks() |> language_rows()
     socket = track_touched(socket, params)
 
     case params
@@ -381,6 +391,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     # And a row the save did not write back over another editor's removal.
     leaves = folded_out ++ RichTextRemote.SaveDropped.leaves(socket, params, folded_out)
     owners = params["_bp_rt_owner"]
+    languages = params[@languages]
     # A keyless row A removed, posted from before the page redrew (`RowAt`).
     removed =
       MapSet.union(
@@ -393,7 +404,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     socket
     |> RichTextRemote.DroppedRows.keep(
       RichTextRemote.DroppedRows.typed(leaves, owners, removed) ++
-        RichTextRemote.DroppedRows.plain(leaves, owners, touched, wrote, removed)
+        (leaves
+         |> LanguageRows.with_keys(languages)
+         |> RichTextRemote.DroppedRows.plain(owners, touched, wrote, removed)
+         |> LanguageRows.words(languages))
     )
     |> then(
       &if(how == :save,
@@ -817,7 +831,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     do: ParseMemo.around(fn -> autosave_post(params, socket, origin) end)
 
   defp autosave_post(params, socket, origin) do
-    params = PostIdentity.no_marks(params)
+    params = params |> PostIdentity.no_marks() |> language_rows()
     socket = socket |> track_touched(params) |> assign(editor_write_landed: nil)
 
     case params
@@ -911,7 +925,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         saved =
           saved
           |> assign(editor_rt_under_lock: nil, editor_text_under_lock: nil, editor_text_held: nil)
+          # The bases stand until a refused value is in the form: one written
+          # whole is kept as `RefusedSave` held it, or it reads as saved.
+          |> assign(editor_field_bases: bases)
           |> keep_unsaved_values(doc, keys)
+          |> assign(editor_field_bases: %{})
           |> UnsavedBases.record(socket, keys, bases, params["_bp_seen"], path)
           |> RefusedSave.not_codes(not_codes)
           |> settle_dirty(keys)
@@ -1060,6 +1078,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
           with [_ | _] = posted <- StudioLive.parse_path(key),
                {:ok, path} <-
                  row_path(posted, {row_keys, over}, seed, socket.assigns[:editor_schema]),
+               :ok <- LanguageRows.place(params[@languages] || %{}, key, path, seed),
                false <- HeldSeed.moved_hold?(socket, posted, path) do
             {acc |> seed_root(path, seed) |> write_leaf(socket, path, value), dropped}
           else
@@ -1724,13 +1743,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # the value from before it (#25880 review). Only `keys`, the field typed in:
   # every other posted value is what the browser showed, which can be older
   # than what the server already took from the other editor (#25946 review).
-  # Same shape as a landed save's buffer (`Forms.coerce_params/2`). A refused
+  # Same shape as a landed save's buffer (`PostedEdits.shape/2`). A refused
   # clear is left out: the field stays as stored (`RefusedSave`).
   defp keep_unsaved_values(socket, posted, keys) do
     if socket.assigns[:save_status] in ["Save failed", "Save cancelled"] do
       posted =
         posted
-        |> Barkpark.Content.Forms.coerce_params(socket.assigns[:editor_schema])
+        |> PostedEdits.shape(socket)
         |> Map.take(keys -- RefusedSave.clears(socket))
 
       PostedEdits.put(socket, posted)

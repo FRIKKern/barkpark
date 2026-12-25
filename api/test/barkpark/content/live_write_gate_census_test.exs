@@ -16,7 +16,9 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
   caller that drops `:caller_context`, are censused in
   `lifecycle_door_census_test.exs`.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @lib Path.expand("../../../lib", __DIR__)
 

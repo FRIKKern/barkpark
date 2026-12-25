@@ -67,6 +67,7 @@ import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 
 import { Node, mergeAttributes } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
+import { CODE_FORMS, asLines, inShape, shownKey, staysWith, textOf } from "./code-forms.js";
 import { configControlHidden } from "../contract.js";
 // THE tokenizer, shared with the reader (plan #27): the highlight layer under the textarea.
 import { highlightHtml } from "../code-highlight.js";
@@ -85,6 +86,14 @@ import { t } from "../i18n.js";
 // and StarterKit's setCodeBlock would otherwise insert a `codeBlock` runToOps
 // mis-diffs as unknown). With codeBlock off, <pre> is free for this node.
 export const BP_CODE_NODE_NAME = "bpCode";
+
+function more(el) {
+  try {
+    return JSON.parse(el.getAttribute("data-bp-code"));
+  } catch (_e) {
+    return null;
+  }
+}
 
 export const Code = Node.create({
   name: BP_CODE_NODE_NAME,
@@ -136,17 +145,22 @@ export const Code = Node.create({
       // value — the code TEXT (a plain string, possibly multi-line). The textarea
       // island edits it; the node-view writes it back via setNodeMarkup. data-value
       // carries it through the DOM round-trip (an attribute holds newlines verbatim,
-      // so a multi-line body is byte-exact). default "" mirrors the Elixir default
-      // (default_block code → value:""). Always projected (even "") so an empty
-      // code block round-trips with a value key, matching Map.put("value", …).
+      // so a multi-line body is byte-exact). null where the block has no such key.
       value: {
-        default: "",
+        default: null,
         parseHTML: (el) =>
           el.hasAttribute("data-value")
             ? el.getAttribute("data-value")
-            : el.textContent || "",
-        renderHTML: (attrs) => ({ "data-value": attrs.value || "" }),
+            : el.hasAttribute("data-bp-code") ? more(el)?.value ?? null : el.textContent || "",
+        renderHTML: (attrs) => (typeof attrs.value === "string" ? { "data-value": attrs.value } : {}),
       },
+      // The other keys the code may be stored under, null where the block has none, and what else it holds
+      // (code-forms.js). They ride in one attribute, JSON.
+      ...Object.fromEntries(["code", "content", "text", "bpCodeRest"].map((key) => [key, {
+        default: null,
+        parseHTML: (el) => more(el)?.[key] ?? null,
+        renderHTML: () => ({}),
+      }])),
       // lang — the OPTIONAL language. null when absent: put_if_present drops a
       // nil/"" lang on persist (blocks.ex:113-115), so a code block with no language
       // has NO `lang` key. We render data-lang ONLY when non-empty so an absent lang
@@ -185,8 +199,11 @@ export const Code = Node.create({
   // the value attr's renderHTML), so we do NOT also emit it as the <pre> body —
   // a double emission would balloon a multi-KB code block to twice its size.
   // parseHTML reads it back off data-value.
-  renderHTML({ HTMLAttributes }) {
-    return ["pre", mergeAttributes(HTMLAttributes, { "data-bp-type": "code" })];
+  renderHTML({ node, HTMLAttributes }) {
+    const { value, code, content, text, bpCodeRest } = node.attrs;
+    const held = { ...(typeof value !== "string" && { value }), code, content, text, bpCodeRest };
+    const plain = Object.values(held).every((part) => part === null) && typeof value === "string";
+    return ["pre", mergeAttributes(HTMLAttributes, { "data-bp-type": "code" }, plain ? {} : { "data-bp-code": JSON.stringify(held) })];
   },
 
   // ── the NodeView: a <pre> wrapping a NON-PM <textarea> island ────────────────
@@ -304,10 +321,15 @@ export const Code = Node.create({
         langInput.style.display = hide ? "none" : "";
       };
 
+      // The form that is shown is the one that is written in.
+      let key = null;
+      let forms = {};
       const paint = (n) => {
         n = draftNode(editor, n);
-        const value = (n.attrs && n.attrs.value) || "";
-        const lang = (n.attrs && n.attrs.lang) || "";
+        forms = n.attrs ?? {};
+        if (key === null || !area.matches(":focus") || !staysWith(key, forms)) key = shownKey(forms);
+        const value = asLines(textOf(forms[key]));
+        const lang = typeof forms.lang === "string" ? forms.lang : "";
         if (area.value !== value) area.value = value;
         syncRows();
         if (langInput.value !== lang) langInput.value = lang;
@@ -320,6 +342,12 @@ export const Code = Node.create({
         area.readOnly = !editable;
         langInput.readOnly = !editable;
         syncChrome();
+      };
+
+      const repaint = () => {
+        const pos = typeof getPos === "function" ? getPos() : null;
+        const cur = pos != null && !editor.isDestroyed ? editor.state.doc.nodeAt(pos) : null;
+        if (cur?.type.name === BP_CODE_NODE_NAME) paint(cur);
       };
 
       // Reveal the config chrome on hover / focus-within; hide it again when idle.
@@ -346,6 +374,7 @@ export const Code = Node.create({
         if (e && e.relatedTarget && dom.contains(e.relatedTarget)) return;
         focused = false;
         syncChrome();
+        repaint();
       };
       dom.addEventListener("mouseenter", onEnter);
       dom.addEventListener("mouseleave", onLeave);
@@ -358,7 +387,7 @@ export const Code = Node.create({
       const onAreaInput = () => {
         syncRows();
         paintHighlight();
-        captureAttrs(editor, getPos, { value: area.value });
+        captureAttrs(editor, getPos, { [key]: inShape(forms[key], area.value) });
       };
       const flushPending = () => projectInput(editor);
 
@@ -405,7 +434,8 @@ export const Code = Node.create({
           if (typeof getPos !== "function") return;
           const pos = getPos();
           const cur = pos != null ? editor.state.doc.nodeAt(pos) : null;
-          if (!cur) return;
+          // Empty to look at, and the block may hold code under another key.
+          if (!cur || CODE_FORMS.some((form) => form !== key && textOf(cur.attrs[form]).trim() !== "")) return;
           const { state, view } = editor;
           let tr = state.tr.replaceWith(pos, pos + cur.nodeSize, state.schema.nodes.paragraph.create());
           tr = tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 1)));
