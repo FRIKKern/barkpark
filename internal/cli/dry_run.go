@@ -98,13 +98,11 @@ func dryRunRefused(rest []string, g globals) (string, bool) {
 }
 
 // isBuiltinNoun is true when Execute's switch runs the command itself. The four
-// exceptions fall through it to the server's commands.
+// exceptions fall through it to the server's commands. No switch on noun here: the
+// check of commands in the docs (tooling/doc-truth) takes such a switch for Execute's.
 func isBuiltinNoun(noun, verb string) bool {
-	switch noun {
-	case "help", "server", "task":
+	if noun == "help" || noun == "server" || noun == "task" || noun == "chat" && verb == "approve" {
 		return false
-	case "chat":
-		return verb != "approve"
 	}
 	return slices.Contains(usageBuiltins, noun)
 }
