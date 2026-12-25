@@ -40,6 +40,7 @@ defmodule Barkpark.Content.Writer do
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Content.{FixedDocuments, InsertOnly, PreWriteFences, PreWriteTransforms}
   alias Barkpark.Content.{LinkHrefFence, ReadOnlyFields}
+  alias Barkpark.Content.Validation.ReadableFindings
   alias Barkpark.Content.Writer.{CollectionShare, CreateDestination}
 
   alias Barkpark.PortableDoc.{FieldVocabulary, HtmlSanitizer, Projection, Render, Synthesis}
@@ -329,6 +330,7 @@ defmodule Barkpark.Content.Writer do
           attrs,
           schema
           |> findings_for_schema(title, content)
+          |> ReadableFindings.on_direct_publish(schema, attrs, enforce?, write)
           |> add_warnings(presets)
           |> add_slugs_in_use(type, schema, content, attrs, dataset, scope, write),
           enforce?

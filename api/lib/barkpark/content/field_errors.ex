@@ -37,14 +37,21 @@ defmodule Barkpark.Content.FieldErrors do
   def add_findings(errors, findings) do
     findings
     |> Enum.reduce(%{}, fn f, by ->
-      key = top_level_field(f.path)
-      msg = if f.path == "/" <> (key || ""), do: f.message, else: "#{f.path}: #{f.message}"
-      Map.update(by, key, [msg], &[msg | &1])
+      msg = text(f)
+      Map.update(by, top_level_field(f.path), [msg], &[msg | &1])
     end)
     |> Enum.reduce(errors, fn {key, rev}, acc ->
       msgs = Enum.reverse(rev)
       Map.update(acc, key, msgs, &(List.wrap(&1) ++ msgs))
     end)
+  end
+
+  @doc "A finding's text as `add_findings/2` writes it: below its field, the path comes first."
+  @spec text(%{path: String.t(), message: String.t()}) :: String.t()
+  def text(f) do
+    if f.path == "/" <> (top_level_field(f.path) || ""),
+      do: f.message,
+      else: "#{f.path}: #{f.message}"
   end
 
   defp top_level_field("/" <> rest), do: rest |> String.split("/") |> List.first()
