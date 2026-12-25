@@ -591,6 +591,56 @@ await check("More words and a press while a slow save is under way, and then it 
   page.close();
 });
 
+// The same, with a save of the field already waiting behind the one that stopped.
+await check("Words queued while the page waits for the choice, then newer words and a press: Keep mine saves the newest too, once", async () => {
+  const page = await open(fieldBlock(1, HEAD.group, textField("title")));
+  page.seen.answer = "changed elsewhere";
+  page.type(1, "a");
+  await wait(500);
+  page.type(1, "ab");
+  await wait(500);
+  page.type(1, "abc");
+  assert.equal(await page.press(), false, "CONTROL: the press hears no");
+  page.seen.answer = "saved";
+  page.keepMine();
+  await askedUntilStored(page, "abc");
+  await wait(600);
+  assert.deepEqual(page.stored(), [{ title: "a" }, { title: "ab" }, { title: "abc" }], "in order, once");
+  assert.equal(page.asks(), false, "saved words need no guard");
+  page.close();
+});
+
+for (const first of ["", "a link, then "]) {
+  await check(`Words queued while the page waits for the choice, then newer words, ${first}Keep mine and a link at once: the link waits for the newest`, async () => {
+    const page = await open(fieldBlock(1, HEAD.group, textField("title")));
+    const { document } = page.at(1).ownerDocument.defaultView;
+    const link = document.body.appendChild(document.createElement("a"));
+    link.href = "/studio";
+    const went = [];
+    link.addEventListener("click", (event) => { event.preventDefault(); went.push(page.stored().at(-1)?.title); });
+    page.seen.answer = "changed elsewhere";
+    page.type(1, "a");
+    await wait(500);
+    page.type(1, "ab");
+    await wait(500);
+    page.type(1, "abc");
+    if (first) {
+      link.click();
+      await wait(20);
+      assert.deepEqual(went, [], "CONTROL: the link waits while the page is stopped");
+    }
+    page.seen.answer = "saved";
+    page.keepMine();
+    for (let i = 0; i < 60 && page.stored().length < 2; i++) await wait(5);
+    await wait(20);
+    link.click();
+    await wait(1000);
+    assert.deepEqual(went, ["abc"], "the link is followed once, when the newest words are saved");
+    assert.deepEqual(page.stored(), [{ title: "a" }, { title: "ab" }, { title: "abc" }], "in order, once");
+    page.close();
+  });
+}
+
 if (failures) process.exit(1);
 console.log("enter in a paper's field stays on the page: all checks passed");
 process.exit(0);
