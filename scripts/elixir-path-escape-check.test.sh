@@ -1832,7 +1832,8 @@ echo
 # These are the ones a reviewer's eye slides over and a required-check spec
 # cannot recover from. Asserted mechanically, against the real file.
 echo "case 8: elixir.yml structural invariants"
-WF="$REAL_ROOT/.github/workflows/elixir.yml"
+WF="$TMPROOT/elixir.yml"  # the full round; draft-round-check.sh judges the draft rule
+bash "$REAL_ROOT/scripts/draft-round-check.sh" --without "$REAL_ROOT/.github/workflows/elixir.yml" >"$WF" || exit 1
 if [ ! -f "$WF" ]; then
   bad "elixir.yml not found at $WF"
 else
@@ -2902,28 +2903,30 @@ else
   bad "could not extract the 'scope' step body from $DISP_WF — the scope arms measure nothing"
 fi
 
-# scope_run <label> <base> <mode> <direct>, against the branch checked out in $DR.
+# scope_run <label> <base> <mode> <direct> [cells], against the branch checked
+# out in $DR. cells defaults to the one-cell answer.
 scope_run() {
-  local label="$1" bs="$2" wm="$3" wd="$4" sc_rc=0 sc_mode sc_cells sc_direct
+  local label="$1" bs="$2" wm="$3" wd="$4" wcells="${5:-[1]}" sc_rc=0 sc_mode sc_cells sc_direct
   [ "$scope_ok" -eq 1 ] || return 0
   # The step looks for the door predicate in the checkout. UNTRACKED copies,
   # removed below: committed, they would be in-set paths in later arms. The
   # predicate is a declared program that derives no family, so a tree holding
   # it alone reads as a BLIND extractor (exit 2); check-doc-budgets.sh rides
   # along to derive one, as it does on the real tree.
-  cp "$REAL_ROOT/scripts/elixir-impacted-tests.sh" "$REAL_ROOT/scripts/check-doc-budgets.sh" "$DR/scripts/" || return 1
+  cp "$REAL_ROOT/scripts/elixir-impacted-tests.sh" "$REAL_ROOT/scripts/elixir-test-files.sh" \
+    "$REAL_ROOT/scripts/check-doc-budgets.sh" "$DR/scripts/" || return 1
   : >"$TMPROOT/scope_output" || return 1
   (cd "$DR" && env EVENT_NAME=pull_request BASE_SHA="$bs" FULL_CI=false \
     RUNNER_TEMP="$TMPROOT/runner-temp" GITHUB_OUTPUT="$TMPROOT/scope_output" \
     bash --noprofile --norc "$SCOPE_STEP") >"$GATE_OUT" 2>&1 || sc_rc=$?
-  rm -f "$DR/scripts/elixir-impacted-tests.sh" "$DR/scripts/check-doc-budgets.sh" || return 1
+  rm -f "$DR/scripts/elixir-impacted-tests.sh" "$DR/scripts/elixir-test-files.sh" "$DR/scripts/check-doc-budgets.sh" || return 1
   sc_mode="$(sed -n 's/^test_mode=//p' "$TMPROOT/scope_output")" || return 1
   sc_cells="$(sed -n 's/^test_cells=//p' "$TMPROOT/scope_output")" || return 1
   sc_direct="$(sed -n 's/^test_direct=//p' "$TMPROOT/scope_output")" || return 1
-  if [ "$sc_rc" -eq 0 ] && [ "$sc_mode" = "$wm" ] && [ "$sc_cells" = '[1]' ] && [ "$sc_direct" = "$wd" ]; then
+  if [ "$sc_rc" -eq 0 ] && [ "$sc_mode" = "$wm" ] && [ "$sc_cells" = "$wcells" ] && [ "$sc_direct" = "$wd" ]; then
     ok "  …scope: $label"
   else
-    bad "  …scope ($label) gave rc=$sc_rc mode='$sc_mode' cells='$sc_cells' direct='$sc_direct', wanted mode=$wm direct='$wd'"
+    bad "  …scope ($label) gave rc=$sc_rc mode='$sc_mode' cells='$sc_cells' direct='$sc_direct', wanted mode=$wm cells=$wcells direct='$wd'"
     sed 's/^/        /' "$GATE_OUT" >&2
   fi
 }
@@ -2949,6 +2952,20 @@ git -C "$DR" add api/lib/b.ex || exit 1
 git -C "$DR" -c user.email=t@t -c user.name=t commit -qm second-lib || exit 1
 scope_run "two lib edits select both mirrors and both marked tests" \
   "$BASE_SHA" direct "test/a_test.exs test/b_test.exs test/http_test.exs test/reader_test.exs" || exit 1
+
+# ── a plugin's own tests are tests ──────────────────────────────────────────
+git -C "$DR" checkout -q -b plugin-test "$BASE_SHA" || exit 1
+mkdir -p "$DR/api/priv/plugins/p/test" "$DR/api/priv/plugins/p/lib" || exit 1
+printf 'x\n' >"$DR/api/priv/plugins/p/test/own_test.exs" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm plugin-test >/dev/null 2>&1 || exit 1
+scope_run "a plugin's changed test file runs in ONE cell, as a core one does" \
+  "$BASE_SHA" direct "priv/plugins/p/test/own_test.exs" || exit 1
+printf 'x\n' >"$DR/api/priv/plugins/p/lib/p.ex" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm plugin-lib >/dev/null 2>&1 || exit 1
+scope_run "a plugin's changed lib file keeps the three cells, which hold the plugin's tests" \
+  "$BASE_SHA" impacted "" "[1,2,3]" || exit 1
 
 # ── THE FIVE FALSE-GREEN CLASSES the plain `--name-only` producer let through ─
 # Every probe above this line is ASCII and rename-free, which is exactly why the

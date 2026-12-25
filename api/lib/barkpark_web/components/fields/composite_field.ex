@@ -26,6 +26,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   alias BarkparkWeb.Components.Fields.{ArrayField, CodelistField, LocalizedTextField, Visibility}
   alias BarkparkWeb.Components.Fields.DomId
   alias BarkparkWeb.Studio.Desk.Fieldsets
+  alias BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RowDraws
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
@@ -438,7 +439,18 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       on_change: assigns.on_change,
       path: child_path(assigns.path, sub.name),
       readonly: assigns.readonly,
-      id_base: child_id_base(assigns, sub.name)
+      id_base: child_id_base(assigns, sub.name),
+      # A language's input is this row's own, and its editor goes with the row
+      # (`LanguageRows`): named by the field alone, every row shared them.
+      row_id: language_row_id(assigns, sub.name),
+      row:
+        LanguageRows.row(
+          assigns.path,
+          sub.name,
+          Map.get(assigns, :root),
+          Map.get(assigns, :row_mounts),
+          assigns[:switch_doc]
+        )
     }
 
     LocalizedTextField.localized_text_field(sub_assigns)
@@ -963,6 +975,12 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
     do: RowDraws.outer_keys(root, FieldPath.parse_path(child_path(path, name)))
 
   defp outer_keys(_assigns, _name), do: nil
+
+  # The desk names a language's input by its path (`id_base`).
+  defp language_row_id(%{id_base: base}, _name) when is_binary(base), do: nil
+
+  defp language_row_id(assigns, name),
+    do: rt_input_id(assigns, name, get_value(assigns.value, "_key", nil))
 
   defp mount_suffix(assigns) do
     case RowMounts.count(Map.get(assigns, :row_mounts), assigns.path) do

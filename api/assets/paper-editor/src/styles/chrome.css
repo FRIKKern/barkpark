@@ -238,6 +238,7 @@ bp-paper-canvas .bp-highlight, bp-paper-canvas mark { background: hsl(var(--warn
 
 [data-bp-paste-notice]::-webkit-scrollbar { display: none; }
 [data-bp-paste-notice]:focus-visible { outline: 2px solid var(--paper-ink-soft, currentColor); outline-offset: 2px; }
+[data-bp-paste-status] { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* An inline node the editor carries verbatim but cannot edit (a `chip`, or a
  * type from a newer writer; task-a110126ce9111388). Inert: one selectable unit,

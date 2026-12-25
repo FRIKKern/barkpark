@@ -1,6 +1,10 @@
+import { plainPasteKeys } from "./paste-says.js";
+
 // Clipboard format selection runs before any transaction or media upload.
 // Files and HTML can be different items, not necessarily alternate renditions.
-export function clipboardPastePolicy(view, event, slice) {
+const NO_IMAGES = { blocked: "Pictures cannot be placed in this field." };
+
+export function clipboardPastePolicy(view, event, slice, holdsImages = true) {
   const data = event?.clipboardData;
   if (!data) return null;
   const html = data.getData("text/html") || "";
@@ -22,13 +26,13 @@ export function clipboardPastePolicy(view, event, slice) {
       .filter(Boolean).map(value => value.trim());
     if (images.length === 1 && onlyImageWrappers && !doc.body.textContent.trim() &&
         (!text.trim() || imageText.includes(text.trim()))) {
-      return { imageAlt: image.getAttribute("alt") || null };
+      return holdsImages ? { imageAlt: image.getAttribute("alt") || null } : NO_IMAGES;
     }
   }
   if (files.length && (html.trim() || text.trim())) return {
-    blocked: "The clipboard contains both image files and formatted content or text. Paste text with Ctrl+Shift+V, or drag the image files into the editor separately.",
+    blocked: "The clipboard contains both image files and formatted content or text. Paste text with " + plainPasteKeys() + (holdsImages ? ", or drag the image files into the editor separately." : "."),
   };
-  if (files.length) return null; // Existing host-owned upload path.
+  if (files.length) return holdsImages ? null : NO_IMAGES; // Existing host-owned upload path.
   // An <img> inside formatted content is no longer a reason to refuse the whole
   // paste (task-76c5440175affe20): stripPastedImages leaves it out, the text
   // lands, and the canvas names what was left out.

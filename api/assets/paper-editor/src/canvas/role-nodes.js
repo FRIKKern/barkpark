@@ -61,6 +61,19 @@ function roleAttributes(name) {
   };
 }
 
+// Enter in the middle of a named quote: the name was said once, so one half has it, the first, which keeps the block's id.
+// (A split copies every attribute to both.)
+function splitNamedQuote(editor, type) {
+  const { parent } = editor.state.selection.$from;
+  if (parent.type.name !== type || !parent.attrs.cite) return false;
+  return editor.chain().splitBlock().command(({ tr }) => {
+    const { $from } = tr.selection;
+    const before = tr.doc.resolve($from.before()).nodeBefore;
+    if ($from.parent.type.name === type && before?.type.name === type) tr.setNodeAttribute($from.before(), "cite", null);
+    return true;
+  }).run();
+}
+
 // The eyebrow: an uppercase, letter-spaced, accent kicker. Reader class
 // bp-role-eyebrow. content:"text*" + marks:"" — a plain string surface (its persist
 // is a bare `text` string with no place for marks).
@@ -156,7 +169,15 @@ export const Pullquote = Node.create({
   defining: true,
   selectable: true,
   addAttributes() {
-    return roleAttributes("pullquote");
+    return {
+      ...roleAttributes("pullquote"),
+      // Who said it. The reader does not show it on this block, so neither does the canvas: it is carried, so that a
+      // copy, a cut or a replace keeps what was stored.
+      cite: { default: null, rendered: false },
+    };
+  },
+  addKeyboardShortcuts() {
+    return { Enter: () => splitNamedQuote(this.editor, this.name) };
   },
   parseHTML() {
     return [{ tag: "p[data-bp-type='pullquote']" }];
@@ -199,6 +220,9 @@ export const Blockquote = Node.create({
         renderHTML: () => ({}),
       },
     };
+  },
+  addKeyboardShortcuts() {
+    return { Enter: () => splitNamedQuote(this.editor, this.name) };
   },
   parseHTML() {
     return [{ tag: "blockquote[data-bp-type='blockquote']", contentElement: "p" }];

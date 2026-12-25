@@ -42,6 +42,21 @@ defmodule Barkpark.PortableDoc.Bpml.ListItems do
 
   Read back, a plain item is an inline array, as before; an item with an id,
   `checked` or nested lists is a map of `content` and those keys.
+
+  An item of a checklist (a list with `task: true`) always reads back with its
+  tick: no `checked` in the text is `checked: false`, the shape Studio and
+  Markdown store (`ticked/1`). A stored item that holds no `checked` prints the
+  same, and `carry/2` gives it back as stored when its words were not edited.
+
+  A tick is told by its words, as HTML tells it: `checked`, `checked=""`,
+  `checked="checked"` and `checked="true"` in any case are ticked, and
+  `checked="false"` is not. Any other value is refused (`tick_attr/2`), as
+  nobody can say what it meant. In an ordinary list, where no tick is shown,
+  only `"true"` is ticked and nothing is refused.
+
+  A list is a checklist by `task="true"` alone. Another text is kept as it is
+  stored, so its paper can be pulled; a push may not bring in a new one
+  (`check_tasks/2`), as the checklist would become an ordinary list.
   """
 
   alias Barkpark.PortableDoc.Validate
@@ -287,6 +302,36 @@ defmodule Barkpark.PortableDoc.Bpml.ListItems do
 
   # ── the parser's side ───────────────────────────────────────────────────────
 
+  @doc "Whether the `<ul>` with these attributes is a checklist."
+  @spec checklist?([{String.t(), String.t()}]) :: boolean()
+  def checklist?(attrs), do: attr(attrs, "task") == "true"
+
+  @doc """
+  The attributes of an `<li>` with `checked` spelled `"true"` or `"false"`, or
+  the error of a checklist's item whose `checked` says neither.
+  """
+  @spec tick_attr([{String.t(), String.t()}], boolean()) :: {:ok, list()} | {:error, map()}
+  def tick_attr(attrs, checklist?) do
+    value = if checklist?, do: attr(attrs, "checked")
+
+    case value && String.downcase(value) do
+      nil -> {:ok, attrs}
+      ticked when ticked in ["", "checked", "true"] -> {:ok, tick_as(attrs, "true")}
+      "false" -> {:ok, tick_as(attrs, "false")}
+      _other -> {:error, bad_tick(value)}
+    end
+  end
+
+  defp tick_as(attrs, value), do: List.keystore(attrs, "checked", 0, {"checked", value})
+
+  defp bad_tick(value) do
+    %{
+      code: "bad-tick",
+      message: "checked=\"#{value}\" on an <li> of a checklist says neither ticked nor not",
+      hint: "write checked=\"true\" for a ticked item, and leave checked out for one that is not"
+    }
+  end
+
   @doc """
   An `<li>` read back: its inline nodes, then its nested lists. A plain item
   stays an inline array; `id`, `checked` or nested lists make it a map.
@@ -301,6 +346,22 @@ defmodule Barkpark.PortableDoc.Bpml.ListItems do
 
     if map_size(item) == 1, do: nodes, else: item
   end
+
+  @doc """
+  A checklist with a tick on every item: one without `checked` is not ticked,
+  so it is a map of its words and `checked: false`. Any other block is
+  returned as it is.
+  """
+  @spec ticked(map()) :: map()
+  def ticked(%{"task" => true, "items" => items} = list) when is_list(items),
+    do: if(list?(list), do: %{list | "items" => Enum.map(items, &tick/1)}, else: list)
+
+  def ticked(block), do: block
+
+  defp tick(%{"checked" => checked} = item) when not is_nil(checked), do: item
+  defp tick(%{} = item), do: Map.put(item, "checked", false)
+  defp tick(words) when is_list(words), do: %{"content" => words, "checked" => false}
+  defp tick(other), do: other
 
   @doc """
   The inline nodes before a nested `<ul>`, without the one line break and
@@ -376,6 +437,44 @@ defmodule Barkpark.PortableDoc.Bpml.ListItems do
      }}
   end
 
+  @doc """
+  `:ok`, or `{:refused, body}` when a pushed top-level block holds a list whose
+  `task` is a text, more often than the stored top-level block with its id
+  does. For blocks that came as BPML: `<ul task>` would else make a checklist
+  an ordinary list, and none of its ticks would show.
+  """
+  @spec check_tasks([map()], [map()]) :: :ok | {:refused, map()}
+  def check_tasks(pushed, stored) do
+    stored_by_id = for %{"id" => id} = b <- stored, is_binary(id), into: %{}, do: {id, b}
+
+    Enum.find_value(pushed, :ok, fn block ->
+      with [value | _] <- text_tasks(block) -- text_tasks(stored_by_id[block["id"]]),
+           do: {:refused, bad_task(value, block)},
+           else: (_ -> nil)
+    end)
+  end
+
+  defp bad_task(value, block) do
+    where = if is_binary(block["id"]), do: " in #{block["type"]} #{block["id"]}", else: ""
+
+    %{
+      code: "bpml",
+      message:
+        "task=\"#{value}\" on a <ul>#{where} does not make it a checklist; nothing was written",
+      hint: "write task=\"true\" for a checklist, and leave task out for an ordinary list"
+    }
+  end
+
+  # The `task` of every list in `value` that holds a text there, at any depth.
+  defp text_tasks(%{"type" => t} = map) when t in @list_types do
+    own = if is_binary(map["task"]), do: [map["task"]], else: []
+    own ++ Enum.flat_map(Map.values(map), &text_tasks/1)
+  end
+
+  defp text_tasks(%{} = map), do: Enum.flat_map(Map.values(map), &text_tasks/1)
+  defp text_tasks(list) when is_list(list), do: Enum.flat_map(list, &text_tasks/1)
+  defp text_tasks(_other), do: []
+
   # Every `{id, item}` of the lists in `value`, at any depth, in order.
   defp item_ids(value), do: value |> collect([]) |> Enum.reverse()
 
@@ -403,16 +502,127 @@ defmodule Barkpark.PortableDoc.Bpml.ListItems do
   `pushed` with each item that has an id given back what the printer does not
   spell, from the stored item with that id in the stored top-level block with
   the same id. An id the stored block holds twice, or not at all, carries
-  nothing. Runs after `check_ids/2`.
+  nothing. A checklist item stored without `checked` keeps that shape while it
+  is not ticked and its words are not edited. Runs after `check_ids/2`.
   """
   @spec carry([map()], [map()]) :: [map()]
   def carry(pushed, stored) do
     stored_by_id = for %{"id" => id} = b <- stored, is_binary(id), into: %{}, do: {id, b}
 
     Enum.map(pushed, fn
-      %{} = block -> walk(block, index(Map.get(stored_by_id, block["id"])))
-      other -> other
+      %{} = block ->
+        s = Map.get(stored_by_id, block["id"])
+
+        # A `<kept>` line is the stored block already, and nothing in it is touched.
+        if block == s do
+          block
+        else
+          {block, _left} = block |> walk(index(s)) |> without_tick(unticked(s))
+          block
+        end
+
+      other ->
+        other
     end)
+  end
+
+  # The checklist items in `stored` that are not ticked and have no id, by their
+  # words as printed, in order. Two with the same words are told apart by order.
+  defp unticked(stored) do
+    stored
+    |> checklist_items([])
+    |> Enum.reverse()
+    |> Enum.reject(&(is_map(&1) and (&1["checked"] == true or id(&1) != nil)))
+    |> Enum.group_by(&printed_words/1)
+  end
+
+  defp checklist_items(%{"type" => t, "items" => items} = list, acc)
+       when t in @list_types and is_list(items) do
+    task? = list["task"] == true
+
+    items
+    |> Enum.reduce(acc, fn item, acc ->
+      acc = if task?, do: [item | acc], else: acc
+      if is_map(item), do: checklist_items(item["children"], acc), else: acc
+    end)
+    |> then(&checklist_items(Map.delete(list, "items"), &1))
+  end
+
+  defp checklist_items(%{} = map, acc),
+    do: map |> Map.values() |> Enum.reduce(acc, &checklist_items/2)
+
+  defp checklist_items(list, acc) when is_list(list),
+    do: Enum.reduce(list, acc, &checklist_items/2)
+
+  defp checklist_items(_other, acc), do: acc
+
+  # `value` with each unticked checklist item that is stored without `checked`
+  # in its stored shape. `left` is what `unticked/1` found and no item has taken.
+  defp without_tick(%{"type" => t, "items" => items} = list, left)
+       when t in @list_types and is_list(items) do
+    task? = list["task"] == true
+
+    {items, left} =
+      Enum.map_reduce(items, left, fn item, left ->
+        {item, left} = if task?, do: stored_tick(item, left), else: {item, left}
+
+        case item do
+          %{"children" => children} ->
+            {children, left} = without_tick(children, left)
+            {%{item | "children" => children}, left}
+
+          item ->
+            {item, left}
+        end
+      end)
+
+    {rest, left} = without_tick(Map.delete(list, "items"), left)
+    {Map.put(rest, "items", items), left}
+  end
+
+  defp without_tick(%{} = map, left) do
+    {pairs, left} =
+      Enum.map_reduce(map, left, fn {k, v}, left ->
+        {v, left} = without_tick(v, left)
+        {{k, v}, left}
+      end)
+
+    {Map.new(pairs), left}
+  end
+
+  defp without_tick(list, left) when is_list(list),
+    do: Enum.map_reduce(list, left, &without_tick/2)
+
+  defp without_tick(other, left), do: {other, left}
+
+  defp stored_tick(%{"checked" => false} = item, left) do
+    words = printed_words(item)
+
+    case {id(item), left} do
+      {nil, %{^words => [stored | more]}} -> {as_stored(item, stored), %{left | words => more}}
+      _ -> {item, left}
+    end
+  end
+
+  defp stored_tick(item, left), do: {item, left}
+
+  defp as_stored(item, %{"checked" => false}), do: item
+
+  # Nothing but words on either side: the stored item itself.
+  defp as_stored(item, stored) when map_size(item) == 2 do
+    if is_map(stored) and Map.has_key?(stored, "children"),
+      do: Map.delete(item, "checked"),
+      else: stored
+  end
+
+  defp as_stored(item, _stored), do: Map.delete(item, "checked")
+
+  # The words an item prints, alone: not its tick, its id or its child lists.
+  defp printed_words(item) do
+    item = if is_map(item), do: Map.take(item, ~w(content text)), else: item
+    Barkpark.PortableDoc.Bpml.print_blocks([%{"type" => "list", "items" => [item]}])
+  rescue
+    _ -> nil
   end
 
   @doc "Every `{id, item}` of the lists in `value` whose id `value` holds once."
@@ -482,8 +692,12 @@ defmodule Barkpark.PortableDoc.Bpml.ListItems do
     item = Map.merge(others, item)
     item = if text == :none, do: item, else: Map.put(item, "text", text)
 
-    if checked == :none or Map.has_key?(item, "checked"),
-      do: item,
-      else: Map.put(item, "checked", checked)
+    cond do
+      # An item that is ticked in the text, or was ticked before, is as pushed.
+      item["checked"] == true or stored["checked"] == true -> item
+      checked != :none -> Map.put(item, "checked", checked)
+      # Stored without `checked`: the text cannot say so, the store does.
+      true -> Map.delete(item, "checked")
+    end
   end
 end

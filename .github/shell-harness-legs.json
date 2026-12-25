@@ -331,6 +331,11 @@
         "env": {}
       },
       {
+        "name": "a push deploys the content server only after its pause state reads not paused",
+        "run": "bash scripts/deploy-instance-pause.test.sh",
+        "env": {}
+      },
+      {
         "name": "the main-run gate can still LOSE (discovery, both directions)",
         "run": "bash scripts/main-run-concurrency-check.sh --selftest",
         "env": {}

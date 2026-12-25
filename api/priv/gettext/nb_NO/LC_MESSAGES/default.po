@@ -11587,6 +11587,66 @@ msgstr "en %{type}-blokk"
 msgid "a video"
 msgstr "en video"
 
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "a diagram"
+msgstr "et diagram"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "API call"
+msgstr "API-kall"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Chat message"
+msgstr "Chatmelding"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Code change"
+msgstr "Kodeendring"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Links to papers"
+msgstr "Lenker til artikler"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Map"
+msgstr "Kart"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Numbers"
+msgstr "Tall"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Shared"
+msgstr "Delt"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Timeline"
+msgstr "Tidslinje"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "an unknown block"
+msgstr "en ukjent blokk"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "something in the text"
+msgstr "noe i teksten"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "the name on a quote"
+msgstr "navnet på et sitat"
+
 #: lib/barkpark_web/studio_locale.ex:623
 #, elixir-autogen, elixir-format
 msgid "an embed"
@@ -17133,3 +17193,63 @@ msgstr "Standard: %{model}"
 #, elixir-autogen, elixir-format
 msgid "The host does not report which model answers"
 msgstr "Verten oppgir ikke hvilken modell som svarer"
+
+#: lib/barkpark_web/live/studio/old_page.ex
+#, elixir-autogen, elixir-format
+msgid "Studio has been updated."
+msgstr "Studio er oppdatert."
+
+#: lib/barkpark_web/live/studio/old_page.ex
+#, elixir-autogen, elixir-format
+msgid "What you write here is no longer saved. Copy anything you wrote just now, then reload."
+msgstr "Det du skriver her, blir ikke lenger lagret. Kopier det du nettopp skrev, og last deretter inn siden på nytt."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't undo this: it has been changed elsewhere since."
+msgstr "Kan ikke angre dette: det er endret et annet sted siden."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't redo this: it has been changed elsewhere since."
+msgstr "Kan ikke gjøre om dette: det er endret et annet sted siden."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Some of the text was left out."
+msgstr "Noe av teksten kom ikke med."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Read as Markdown: some signs became formatting."
+msgstr "Lest som Markdown: noen tegn ble til formatering."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Read as Markdown: a number changed."
+msgstr "Lest som Markdown: et tall ble endret."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Read as Markdown: some signs became formatting, and a number changed."
+msgstr "Lest som Markdown: noen tegn ble til formatering, og et tall ble endret."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste."
+msgstr "Ingenting ble limt inn. Det som er kopiert, kan ikke vises her. Kopier tekst eller en bildefil for å lime inn."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The address of a link was left out."
+msgstr "Adressen til en lenke kom ikke med."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "To paste it as plain text: undo the paste, then %{keys}."
+msgstr "For å lime inn som ren tekst: angre innlimingen, og trykk %{keys}."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "A number or label in a list was changed or left out."
+msgstr "Et tall eller en bokstav i en liste ble endret eller falt bort."

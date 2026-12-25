@@ -1,9 +1,11 @@
 import { PendingInput } from "./pending-input.js";
 import { FormatBubble } from "../format-bubble.js";
+import { syncBlockHandle } from "./block-handle-switch.js";
+import { startVersions } from "./undo-own-steps.js";
 
 
 function getObservedAttributes() {
-  return ["editable", "format-bubble", "slash-menu"];
+  return ["block-handle", "editable", "format-bubble", "helpers", "slash-menu"];
 }
 
 function initialize() {
@@ -166,7 +168,9 @@ function attributeChangedCallback(name, _old, val) {
     if (val !== _old) this._closeSlash();
     return;
   }
-  if (name === "format-bubble") {
+  if (name === "helpers" && val !== _old) this._closeSlash();
+  if (name === "helpers" || name === "block-handle") syncBlockHandle(this);
+  if (name === "helpers" || name === "format-bubble") {
     if (!this._editor || this._editor.isDestroyed || !this._editable) return;
     if (!this._wantsBubble() && this._bubble) {
       this._bubble.destroy();
@@ -351,6 +355,7 @@ function setBlocks(value) {
     }
   }
   this._blocks = Array.isArray(value) ? value : [];
+  startVersions(this);
   this._inflightOps = null;
   this._awaitingOwnEchoes = [];
   this._dirtyWhileInflight = false;

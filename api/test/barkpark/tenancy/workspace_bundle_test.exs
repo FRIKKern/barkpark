@@ -1873,12 +1873,15 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
       assert {:ok, {:verified, verified}} = Archive.check_free_space(dir, 1)
       assert_in_delta verified, free, drift
 
-      # Short → a NAMED refusal carrying both sides of the comparison.
+      # Short → a NAMED refusal carrying both sides of the comparison. Short by
+      # far more than `drift`: the runner may free some space between the reads.
+      required = free + 16 * drift
+
       assert {:error, {:insufficient_disk_space, info}} =
-               Archive.check_free_space(dir, free + 1_000_000)
+               Archive.check_free_space(dir, required)
 
       assert_in_delta info.free_bytes, free, drift
-      assert info.required_bytes == free + 1_000_000
+      assert info.required_bytes == required
       assert info.dir == dir
 
       # Unperformable → says so, never a silent pass dressed as a check.

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barkpark contributors
 
-// A small cascade for the dist test. jsdom builds the page and matches selectors, but its own CSS parser drops a
-// sheet with @layer and nested rules, so postcss reads the sheet here and this file resolves what a browser would:
-// layers, specificity, source order, nesting, inheritance of custom properties, var() and light-dark(). Media
-// queries are read for a light, wide screen with no forced colours. Enough to ask "what does this element get",
-// not a browser.
+// A small cascade for the dist test. jsdom builds the page, but its own CSS parser drops a sheet with @layer and nested
+// rules, so postcss reads the sheet here, select.mjs matches, and this file resolves what a browser would:
+// layers, specificity, source order, nesting, @scope, inheritance of custom properties, var() and light-dark(). Media
+// queries are read for a light, wide screen with no forced colours, unless a test names another. Enough to ask "what
+// does this element get", not a browser.
 import postcss from 'postcss'
+import { selects, slotsOf } from './select.mjs'
 
 const SCREEN = { 'prefers-color-scheme': 'light', 'forced-colors': 'none', 'prefers-reduced-motion': 'no-preference', 'prefers-contrast': 'no-preference', hover: 'hover', pointer: 'fine' }
 const WIDTH = 1280
@@ -33,7 +34,7 @@ export function splitTop(text, sep = ',') {
   return out.filter(Boolean)
 }
 
-function mediaMatches(params) {
+function mediaMatches(params, screen) {
   return splitTop(params).some((query) => {
     const negate = /^not\s/i.test(query)
     const tests = [...query.matchAll(/\(([^()]+)\)/g)].map(([, feature]) => {
@@ -42,7 +43,7 @@ function mediaMatches(params) {
         const px = parseFloat(value) * (/r?em$/.test(value) ? 16 : 1)
         return name === 'min-width' ? WIDTH >= px : WIDTH <= px
       }
-      return SCREEN[name] !== undefined && SCREEN[name] === value
+      return screen[name] !== undefined && screen[name] === value
     })
     const all = tests.length > 0 && tests.every(Boolean)
     return negate ? !all : all
@@ -77,13 +78,39 @@ export function specificity(selector) {
 const nest = (parent, child) =>
   splitTop(child).map((c) => (c.includes('&') ? c.replaceAll('&', `:is(${parent})`) : `:is(${parent}) ${c}`)).join(', ')
 
-/** The sheet as flat rules, with its layer order and @font-face blocks. */
-export function readSheet(css) {
+/** How a selector in an @scope says "the scope's root, and what stands under it". Without it, or :scope alone, a browser
+    leaves the root itself out, and this file would too easily say otherwise; so nothing else is read there. */
+const REACH = ':where(:scope, :scope *)'
+
+/** `(from) to (until)` of an @scope as two selector lists; `until` may be empty. */
+function scopeOf(params) {
+  const parts = []
+  for (let i = 0; i < params.length; i++) {
+    if (params[i] !== '(') continue
+    const open = i + 1
+    for (let depth = 1; depth; ) depth += params[++i] === '(' ? 1 : params[i] === ')' ? -1 : 0
+    parts.push(params.slice(open, i))
+  }
+  return { from: splitTop(parts[0].replace(/\s+/g, ' ')), until: splitTop((parts[1] ?? '').replace(/\s+/g, ' ')) }
+}
+
+/** Whether `el` lies in a scope: some root at or above it, with no limit from below the root down to `el` itself. */
+function inScope(el, { from, until }, test) {
+  for (let root = el; root; root = root.parentElement) {
+    if (from.some((s) => selects(root, s)) && test(root)) return true
+    if (until.some((s) => selects(root, s))) return false
+  }
+  return false
+}
+
+/** The sheet as flat rules, with its layer order and @font-face blocks. `screen` overrides the media features. */
+export function readSheet(css, screen = {}) {
+  const features = { ...SCREEN, ...screen }
   const layers = []
   const rules = []
   const faces = []
   const declsOf = (node) => (node.nodes ?? []).filter((n) => n.type === 'decl').map((d) => ({ prop: d.prop, value: d.value, important: d.important }))
-  const push = (selector, ctx, decls) => decls.length && ctx.media && rules.push({ selector, layer: ctx.layer, order: rules.length, decls })
+  const push = (selector, ctx, decls) => decls.length && ctx.media && rules.push({ selector, layer: ctx.layer, scope: ctx.scope, order: rules.length, decls })
   const visit = (node, ctx) => {
     for (const child of node.nodes ?? []) {
       if (child.type === 'rule') {
@@ -98,8 +125,9 @@ export function readSheet(css) {
           if (child.nodes && !names.length) names = [`anonymous-${layers.length}`]
           for (const n of names) if (!layers.includes(n)) layers.push(n)
           if (child.nodes) inner = { ...ctx, layer: names[0] }
-        } else if (name === 'media') inner = { ...ctx, media: ctx.media && mediaMatches(child.params) }
+        } else if (name === 'media') inner = { ...ctx, media: ctx.media && mediaMatches(child.params, features) }
         else if (name === 'supports') inner = ctx
+        else if (name === 'scope') inner = { ...ctx, scope: scopeOf(child.params) }
         else if (name === 'font-face') faces.push(Object.fromEntries(declsOf(child).map((d) => [d.prop, d.value])))
         if (inner) {
           if (ctx.selector) push(ctx.selector, inner, declsOf(child))
@@ -108,7 +136,7 @@ export function readSheet(css) {
       }
     }
   }
-  visit(postcss.parse(css), { layer: null, media: true, selector: null })
+  visit(postcss.parse(css), { layer: null, media: true, selector: null, scope: null })
   return { layers, rules, faces }
 }
 
@@ -119,22 +147,27 @@ export function cascade(sheet) {
     rule,
     parts: splitTop(rule.selector)
       .filter((s) => !s.includes('::'))
-      .map((s) => ({ s, spec: specificity(s) })),
-  }))
+      .map((s) => {
+        const lone = /^:scope(:not\(#_\))*$/.test(s)
+        if (rule.scope && !lone && !s.includes(REACH)) throw new Error(`cascade: ${s} in an @scope leaves out the scope's own root; write ${REACH}`)
+        return { s: lone ? s : s.replaceAll(REACH, ''), spec: specificity(s) }
+      }),
+  })).map((m) => ({ ...m, slots: slotsOf(m.parts.map(({ s }) => s)) }))
   const declared = new WeakMap()
   const computed = new WeakMap()
 
   /** The rules that match `el`, each with its best matching specificity. */
   function matching(el) {
     const found = []
-    for (const { rule, parts } of matchers) {
-      const hits = parts.filter(({ s }) => {
-        try {
-          return el.matches(s)
-        } catch {
-          return false
-        }
-      })
+    const slot = el.getAttribute('data-slot')
+    for (const { rule, parts, slots } of matchers) {
+      if (slots && !slots.has(slot)) continue
+      const hits = parts.filter(({ s }) =>
+        // A scope's root is lifted by barkui-tools.css (:scope:not(#_)…), and stands alone in a selector.
+        /^:scope(:not\(#_\))*$/.test(s)
+          ? Boolean(rule.scope) && inScope(el, rule.scope, (root) => root === el)
+          : selects(el, s) && (!rule.scope || inScope(el, rule.scope, () => true)),
+      )
       if (hits.length) found.push({ rule, spec: hits.map((h) => h.spec).sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2])[0] })
     }
     return found
@@ -168,7 +201,8 @@ export function cascade(sheet) {
       busy.add(name)
       const value = substitute(own.get(name), get)
       busy.delete(name)
-      return value
+      // `initial` on a custom property is no value at all: var() takes its fallback, in another name too.
+      return value === 'initial' ? undefined : value
     }
     for (const name of own.keys()) if (name.startsWith('--')) result.set(name, get(name))
     computed.set(el, result)
@@ -184,7 +218,9 @@ export function cascade(sheet) {
 
   /** A colour with light-dark() picked for the element's colour scheme. */
   const colour = (el, property) => lightDark(value(el, property), /\bdark\b/.test(value(el, 'color-scheme') ?? '') && !/\blight\b/.test(value(el, 'color-scheme') ?? ''))
-  return { value, colour, matching }
+  /** The properties the sheet sets on `el`, from the same reading `value` answers from. */
+  const properties = (el) => [...declarations(el).keys()]
+  return { value, colour, matching, properties }
 }
 
 function substitute(text, get) {

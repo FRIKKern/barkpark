@@ -1,7 +1,7 @@
 {
-  "contract": "1.26.0",
+  "contract": "1.27.0",
   "editor": "0.1.0-alpha.2",
-  "build": "4e3cd1d0dad2",
+  "build": "18cbd0d5fee8",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -33,6 +33,7 @@
       ],
       "attribute": [
         "block-cards",
+        "block-handle",
         "data-constraints",
         "data-dataset",
         "data-field-caps",
@@ -43,10 +44,16 @@
         "data-scope-prefix",
         "data-token",
         "data-vocabulary",
+        "duplicate-key",
         "editable",
         "format-bubble",
+        "helpers",
+        "markdown-key",
         "mention-trigger",
-        "slash-menu"
+        "move-key",
+        "palette-key",
+        "slash-menu",
+        "typing-rules"
       ],
       "class": [
         "bp-canvas-mount-failed",
@@ -310,7 +317,8 @@
       "data-block-id",
       "data-bp-paper-conflict",
       "data-conflict-detail",
-      "data-conflict-message"
+      "data-conflict-message",
+      "data-paper-rev"
     ],
     "class": [
       "bp-mp-browse",
@@ -833,6 +841,7 @@
         "_pasteImageFiles",
         "_pasteImagesLeftOut",
         "_pasteMarkdown",
+        "_pasteNotPlain",
         "_pasteNoticeDismiss",
         "_pastePlainText",
         "_patchUploadNode",
@@ -861,6 +870,7 @@
         "_ro",
         "_rt",
         "_saveMaster",
+        "_sawServerBlocks",
         "_scheduleCommentRangesEmit",
         "_scheduleEmit",
         "_scheduleSelectionEmit",
@@ -1360,6 +1370,7 @@
       "data-bp-child",
       "data-bp-child-type",
       "data-bp-cite",
+      "data-bp-code",
       "data-bp-config",
       "data-bp-conformance-root",
       "data-bp-datum-field",
@@ -1379,6 +1390,7 @@
       "data-bp-opaque-leaf",
       "data-bp-opaque-mark",
       "data-bp-paste-notice",
+      "data-bp-paste-status",
       "data-bp-query",
       "data-bp-rest",
       "data-bp-src",
@@ -1419,6 +1431,7 @@
       "data-lead",
       "data-live",
       "data-locked",
+      "data-marker",
       "data-media",
       "data-node-view-failed",
       "data-note-body",

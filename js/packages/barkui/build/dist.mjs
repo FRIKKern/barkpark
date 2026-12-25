@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { dirname, join, relative } from 'node:path'
 import { inPartsLayer, lintPartCss } from './css-lint.mjs'
 import { discoverParts, partsDir } from './parts.mjs'
+import { toolsSheet } from './tools-sheet.mjs'
 import { zipBytes } from './zip.mjs'
 import { DIGITS, MARKS, maskRows, maskUri } from '../glyphs/pixel.mjs'
 import { installedUiSdkVersion, readWebCss, webCssPath } from '../sdk/assets.mjs'
@@ -26,6 +27,8 @@ export const LAYOUT = 'v1'
 export const LAYERS = '@layer ui-sdk, bark-base, bark-parts, bark-corner, bark-focus;'
 /** The order an app links the sheets in; glyphs.css only when it draws pixel glyphs. */
 export const LOAD_ORDER = ['tokens.css', 'fonts.css', 'barkui.css', 'glyphs.css']
+/** The one sheet for tools on top of another page, instead of tokens.css and barkui.css. */
+export const TOOLS_SHEET = 'barkui-tools.css'
 export const defaultOut = join(root, 'dist', LAYOUT)
 // UI SDK's icon names, pointed at the pixel marks the panel's overhaul copy drew, while apps move to --bark-glyph-*.
 export const UI_ICON_ALIASES = { check: 'check8', chevron: 'chev8', x: 'x8', plus: 'plus8', minus: 'minus8', eye: 'eye8', 'eye-off': 'eyeoff8' }
@@ -54,6 +57,18 @@ function partsSheet(version, parts) {
     `/* css/base.css: the page, type, corners and the one focus ring */\n${readFileSync(join(root, 'css', 'base.css'), 'utf8').trimEnd()}`,
     ...parts.map((p) => `/* parts/${p.name}/part.css */\n${inPartsLayer(p.css.trimEnd())}`),
   ].join('\n\n') + '\n'
+}
+
+/** The same sheets for tools that stand on top of another page: nothing in it reaches outside [data-barkui]. */
+export function toolsFile(version, parts) {
+  const sheet = toolsSheet([
+    [readFileSync(tokensPath, 'utf8'), null],
+    [readWebCss(), null],
+    [readFileSync(join(root, 'css', 'base.css'), 'utf8'), null],
+    ...parts.map((p) => [p.css, 'bark-parts']),
+    [readFileSync(join(root, 'css', 'tools.css'), 'utf8'), 'tools'],
+  ])
+  return `${head(version, `for tools on top of another page; UI SDK ${installedUiSdkVersion()} is in it`)}\n${sheet}`
 }
 
 /** Every pixel glyph as a mask, --bark-glyph-<name>, and UI SDK's --ui-icon-* names as aliases of some of them. */
@@ -92,6 +107,7 @@ export function distFiles({ sha, dir = partsDir } = {}) {
     ['CHANGELOG.md', readFileSync(join(root, 'docs', 'folder-changelog.md'))],
     ['USING.md', readFileSync(join(root, 'USING.md'))],
     ['barkui.css', Buffer.from(partsSheet(version, parts))],
+    [TOOLS_SHEET, Buffer.from(toolsFile(version, parts))],
     ['check.py', readFileSync(join(root, 'build', 'dist-check.py'))],
     ['fonts.css', Buffer.from(`${head(version, 'the faces, from fonts/ beside this file')}\n${fontsCss}`)],
     ...faces.map((f) => [`fonts/${f}`, readFileSync(join(fontsDir, f))]),

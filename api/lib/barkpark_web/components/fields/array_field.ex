@@ -44,6 +44,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     TagsField
   }
 
+  alias BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowDrew
 
@@ -687,6 +688,9 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           switch_doc: assigns[:switch_doc],
           id_segments: row_id_segments(assigns, row_value, idx, Map.get(assigns, :dup_keys, %{})),
           target: Map.get(assigns, :target),
+          # What an editor in it is named by (`LanguageRows`).
+          root: assigns[:root],
+          row_mounts: assigns[:row_mounts] || %{},
           ref_titles: assigns[:ref_titles] || %{}
         })
 
@@ -702,14 +706,30 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         })
 
       "localizedText" ->
-        LocalizedTextField.localized_text_field(%{
-          field: item,
-          value: row_value || %{},
-          errors: row_subfield_errors(assigns.errors, idx),
-          on_change: assigns.on_change,
-          path: row_path,
-          row_id: localized_row_id(assigns, row_path, idx),
-          readonly: assigns.readonly
+        # The row's `_key` goes with it, as an object row's does.
+        keyed_row_body(%{
+          key: row_key(row_value),
+          name: "#{row_path}._key",
+          at: row_at(assigns, idx),
+          drew: row_drew(assigns, idx, row_value),
+          body:
+            LocalizedTextField.localized_text_field(%{
+              field: item,
+              value: row_value || %{},
+              errors: row_subfield_errors(assigns.errors, idx),
+              on_change: assigns.on_change,
+              path: row_path,
+              row_id: localized_row_id(assigns, row_path, row_value, idx),
+              row:
+                LanguageRows.row(
+                  row_path,
+                  nil,
+                  assigns[:root],
+                  assigns[:row_mounts],
+                  assigns[:switch_doc]
+                ),
+              readonly: assigns.readonly
+            })
         })
 
       "reference" ->
@@ -1462,14 +1482,25 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # In the desk (an `id_base`) a row's input is named by the array's path and
   # its index, `highlights[3]` as Sanity's Studio names it; elsewhere the old id.
   defp leaf_id(%{id_base: base}, idx) when is_binary(base), do: "#{base}[#{idx}]"
+
+  # A list inside an object or a row: by its path, each row in it by its key.
+  # By the field's name alone every row of the outer list shared the ids, and
+  # the page matched one row's input with another's (task-3ac37cde7539502e).
+  defp leaf_id(%{path: "doc[" <> _ = path} = assigns, idx) do
+    if String.match?(path, ~r/^doc\[[^\[\]]*\]$/),
+      do: "f-#{assigns.field.name}-#{idx}",
+      else: "f-#{sanitize_id(item_path(assigns, path))}-#{idx}"
+  end
+
   defp leaf_id(assigns, idx), do: "f-#{assigns.field.name}-#{idx}"
 
   # A localizedText row's id stem: the field's name alone is the same in
   # every row (`f-locs[item]-nob` twice), so the row's path tells them apart.
-  defp localized_row_id(%{id_base: base}, _row_path, idx) when is_binary(base),
-    do: "#{base}[#{idx}]"
+  defp localized_row_id(%{id_base: base} = assigns, _row_path, row, idx) when is_binary(base),
+    do: item_stem(base, row, idx, Map.get(assigns, :dup_keys, %{}))
 
-  defp localized_row_id(_assigns, row_path, _idx), do: "f-" <> sanitize_id(row_path)
+  defp localized_row_id(assigns, row_path, _row, _idx),
+    do: "f-" <> sanitize_id(item_path(assigns, row_path))
 
   # A row's own name: the fieldset legend names the group, not each input,
   # so a screen reader heard only "edit text" per row.

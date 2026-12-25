@@ -44,6 +44,7 @@ import * as opsMethods from "./canvas-ops.js";
 import * as serverMethods from "./canvas-server.js";
 import { isFigureSingletonCanvas } from "./figure-context.js";
 import { canvasToMarkdown } from "./markdown-export.js";
+import { sawVersion } from "./undo-own-steps.js";
 import {
   sourceModeActive, sourceModeCommit, sourceModeEnter, sourceModeExit, sourceModeSizeTextarea,
   sourceModeSyncText, sourceModeTeardown, sourceModeToggle,
@@ -691,6 +692,8 @@ class BpPaperCanvas extends HTMLElement {
   _sizeSourceTextarea() { return sourceModeSizeTextarea.call(this); }
   _teardownSourceEl() { return sourceModeTeardown.call(this); }
 
+  // A version of this run reached the page. It may wait before applyServerBlocks gets it.
+  _sawServerBlocks(blocks, rev, wroteOn) { sawVersion(this, blocks, rev, wroteOn); }
   applyServerBlocksIfIdle(blocks) { return serverMethods.applyServerBlocksIfIdle.call(this, ...arguments); }
   applyServerBlocks(blocks, echoMeta = null) { return serverMethods.applyServerBlocks.call(this, ...arguments); }
   _stampOwnEchoIds(idWrites, serverBlocks) { return serverMethods._stampOwnEchoIds.call(this, ...arguments); }
