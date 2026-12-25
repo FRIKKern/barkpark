@@ -294,8 +294,9 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
     |> Enum.reject(&(&1["type"] == "fixture_provenance"))
   end
 
+  # The default here is a short name, so the chat starts whether or not full names
+  # are taken: what is tested is how the failed call is read.
   test "a model Claude Code cannot use is said, and the message box stays", %{conn: conn} do
-    server_default("claude-opus-9-9")
     {:ok, view, _html} = live(conn, "/studio/chat")
     submit(view, "hello")
     sid = lv_assigns(view).store_session_id
@@ -303,16 +304,26 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
     frames(sid, model_not_found())
     html = render(view)
 
-    assert html =~ "Claude Code could not use claude-opus-9-9, the model this chat is set to."
+    refute lv_assigns(view).readiness == :not_logged_in
+    refute html =~ ~s(data-readiness="not_logged_in")
+    assert has_element?(view, "form[phx-submit=send]")
+    assert html =~ "Claude Code could not use Sonnet, the model this chat is set to."
     assert html =~ "Choose another model in the menu below the message box, then send again."
     assert html =~ "BARKPARK_CHAT_DEFAULT_MODEL"
-    refute html =~ ~s(data-readiness="not_logged_in")
     refute html =~ "ended with an error"
-    refute lv_assigns(view).readiness == :not_logged_in
-    assert has_element?(view, "form[phx-submit=send]")
 
     render_change(element(view, "form[phx-change=set-model]"), %{"model" => "haiku"})
     assert picked(view) == "Haiku"
+  end
+
+  test "a full name Claude Code cannot use is named whole", %{conn: conn} do
+    server_default("claude-opus-9-9")
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    submit(view, "hello")
+    assert_receive {:opened, %{model: "claude-opus-9-9"}}
+
+    frames(lv_assigns(view).store_session_id, model_not_found())
+    assert render(view) =~ "Claude Code could not use claude-opus-9-9, the model this chat is"
   end
 
   test "another failed call is said without a login card, and without \"success\"", %{conn: conn} do

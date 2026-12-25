@@ -41,6 +41,7 @@ defmodule BarkparkWeb.ChatModelExplicitTest do
     def capabilities, do: Capabilities.claude()
     def enabled?, do: true
     def cwd, do: "/tmp"
+    defdelegate normalize_model(value), to: Barkpark.StudioChat.Runtime.Claude
 
     defp opened(opts) do
       if pid = Application.get_env(:barkpark, :chat_model_test_pid),
@@ -245,9 +246,26 @@ defmodule BarkparkWeb.ChatModelExplicitTest do
       assert notices(admin, session["id"]) == []
     end
 
+    test "a new chat takes it, and runs on it", %{admin: admin} do
+      session = create!(admin, %{model: "claude-opus-4-8"})
+      assert session["model_choice"] == "claude-opus-4-8"
+
+      assert send_turn(admin, session["id"]).status == 202
+      assert_receive {:opened, %{model: "claude-opus-4-8"}}
+    end
+
+    test "a new chat with an unknown name is refused in plain words", %{admin: admin} do
+      for name <- ["opsu", "claude-x; rm"] do
+        answer = json_conn(admin) |> post("/v1/chat/sessions", Jason.encode!(%{model: name}))
+
+        assert Jason.encode!(json_response(answer, 400)) =~
+                 "unknown model. Use haiku, sonnet, opus or fable, or a full"
+      end
+    end
+
     test "chosen for a chat, it is kept; an unknown name is refused in plain words",
          %{admin: admin} do
-      sid = create!(admin, %{model: "claude-opus-4-8"})["id"]
+      sid = create!(admin)["id"]
 
       for {name, status} <- [{"claude-sonnet-5-5", 200}, {"opsu", 400}, {"claude-x; rm", 400}] do
         body = Jason.encode!(%{model_choice: name})
