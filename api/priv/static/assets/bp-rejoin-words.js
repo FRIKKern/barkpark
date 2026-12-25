@@ -555,11 +555,13 @@
 
   // The same of a pick: its widget is put back as the server draws it, unless
   // that is what was picked. One in a row is drawn under another id when another
-  // value is stored: then the page has the new widget already.
+  // value is stored: then the page has the new widget already, with an input of its
+  // own (a list's), or with this one, which LiveView put in it (`keep`).
   function unpicked(el, c) {
     var wrap = here(el) ? el.closest(IGNORED) : null;
     var next = fresh.get(wrap);
-    var now = wrap ? inputOf(next) : form().elements.namedItem(c.name);
+    var now = next ? inputOf(next) : form().elements.namedItem(c.name);
+    if (wrap && !next) now = { name: el.name, value: c.now };
     // Another row in its place can have what was picked in the one that is gone.
     var same = !!now && rowsAt(now.name, form()) === c.rows;
     if (same && plainly(now.value) === plainly(c.value)) return null;
@@ -634,6 +636,10 @@
       });
       return;
     }
+    // A pick's input is patched only as it is put in a new wrapper. In a row with no
+    // key it can be another row's: then it is not known.
+    var picked = typed.get(fromEl);
+    if (picked && picked.pick && !picked.loose) picked.now = toEl.value;
     if (choice(fromEl) || theirs(fromEl, toEl)) {
       stored.set(fromEl, drawn(toEl));
       return;
