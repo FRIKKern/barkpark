@@ -102,7 +102,7 @@ dry-run: client-side preview only (server validate-only not available)
 
 A built-in shows its own plan, or refuses, reads too: exit 2, nothing sent or changed.
 
-The manifest's per-command `dry_run` is `false` everywhere in v1. `true` (sends the request) waits for a validate-only server.
+The manifest's per-command `dry_run` is `false` everywhere in v1. `true` (sends it) waits for a validate-only server.
 
 ### Production write-guard
 
