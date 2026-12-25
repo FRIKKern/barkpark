@@ -408,6 +408,9 @@ func (o importOutcome) render(out *writer, b importBatch) int {
 	}
 	if o.status < 200 || o.status >= 300 {
 		ae := classifyError(o.status, o.body)
+		if ae.code == "publish_approval_required" {
+			ae.publishHint = "Nothing in this batch was written. Papers and system types go as a draft and then a publish, and this server publishes a draft only after somebody has read and confirmed it. The other types are not affected."
+		}
 		renderError(out, ae)
 		return ae.exit
 	}

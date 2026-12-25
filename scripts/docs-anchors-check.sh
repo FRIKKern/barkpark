@@ -1095,7 +1095,7 @@ fi
 # tripwire; (b) each marker sits on a PUBLIC entry point (a public def / Go func /
 # JS export within 6 lines below; never an Elixir private defp), so a rename out
 # from under a marker turns CI red instead of rotting silently like a prose
-# pointer. The .ex/.go/.exs/.ts trigger in doc-gates.yml is the keystone — without
+# pointer. The .ex/.go/.exs/.ts trigger in .github/ci-paths/doc.txt is the keystone — without
 # it this never re-runs on a code-only rename (the exact way prose pointers rot).
 #
 # WHY THIS SECTION CARRIES A POSITIVE CONTROL
@@ -1333,12 +1333,12 @@ fi
 # and quoted comment text (#14842); this is what stops them rotting back.
 #
 # THE TRIGGER IS ALREADY CORRECT, which is the whole reason the check is mounted
-# HERE rather than in a workflow of its own: doc-gates.yml runs this script and
+# HERE rather than in a workflow of its own: lane-gates.yml runs this script and
 # fires on `**/*.md` AND `.github/workflows/**` -- exactly the pair this guard
 # needs, since either side of the anchor can move. A new workflow would have had
 # to re-derive that trigger pair and be kept in sync with it forever.
 #
-# WHAT THIS BUYS, said honestly: doc-gates.yml's `Doc budgets + anchors` job is
+# WHAT THIS BUYS, said honestly: lane-gates.yml's `Doc budgets + anchors` job is
 # NOT in the required set (its own header says its red does not stop a merge,
 # and .github/required-checks.json carries an S4 exclusion row). So this is a
 # real trigger on the right path pair -- wired and triggering, NOT merge
@@ -1577,7 +1577,7 @@ fi
 #
 # It lives in its own script (with its own --selftest) because the derivation is
 # fiddly enough to deserve one; it is INVOKED here because this is the job that
-# doc-gates.yml already triggers on `.ex` paths — so adding a plugin module fires
+# lane-gates.yml already runs on `.ex` paths — so adding a plugin module fires
 # the check on that very PR. A guard nobody runs is not a guard.
 echo "== roster drift (CLAUDE.md / api/CLAUDE.md vs the code) =="
 if [ -n "${DOCS_ANCHORS_ROOT:-}" ]; then

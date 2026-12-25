@@ -67,6 +67,10 @@ type writer struct {
 	// rejected (getting another one changes nothing).
 	credentialSent bool
 
+	// publishing is the publish or schedule just dispatched, so a refusal can
+	// name the caller's own command (publish_review.go). Nil for the rest.
+	publishing *publishTarget
+
 	// requestedColumns are the column names the caller NAMED with `--fields`,
 	// in the order given; empty when the table's columns are
 	// inferred from the payload. renderRows honours it so a projected column

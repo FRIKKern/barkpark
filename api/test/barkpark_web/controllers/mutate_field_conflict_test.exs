@@ -16,14 +16,19 @@ defmodule BarkparkWeb.MutateFieldConflictTest do
   @dataset "test"
   @type_name "conflictpost"
 
-  setup do
+  setup %{conn: conn} do
+    # This test's own token: a shared one queues the async files (gh-36553).
+    token = "field-conflict-#{System.unique_integer([:positive])}"
+
     Barkpark.Auth.create_token(
-      "barkpark-dev-token",
+      token,
       "dev",
       @dataset,
       ["read", "write", "admin"],
       Barkpark.TenancyFixtures.default_workspace_id!()
     )
+
+    conn = put_req_header(conn, "authorization", "Bearer " <> token)
 
     {:ok, _} =
       Content.upsert_schema(
@@ -42,7 +47,7 @@ defmodule BarkparkWeb.MutateFieldConflictTest do
     id = "fc-#{System.unique_integer([:positive])}"
 
     resp =
-      mutate([
+      mutate(conn, [
         %{
           "createOrReplace" => %{
             "_id" => "drafts." <> id,
@@ -54,13 +59,12 @@ defmodule BarkparkWeb.MutateFieldConflictTest do
       ])
 
     assert resp.status == 200, resp.resp_body
-    {:ok, id: id, r0: get!(id)["_rev"]}
+    {:ok, conn: conn, id: id, r0: get!(conn, id)["_rev"]}
   end
 
-  defp mutate(mutations, headers \\ []) do
+  defp mutate(conn, mutations, headers \\ []) do
     headers
-    |> Enum.reduce(scoped_conn(), fn {k, v}, conn -> put_req_header(conn, k, v) end)
-    |> put_req_header("authorization", "Bearer barkpark-dev-token")
+    |> Enum.reduce(conn, fn {k, v}, conn -> put_req_header(conn, k, v) end)
     |> put_req_header("content-type", "application/json")
     |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => mutations}))
   end
@@ -68,11 +72,8 @@ defmodule BarkparkWeb.MutateFieldConflictTest do
   defp fpatch(id, set, extra \\ %{}),
     do: %{"patch" => Map.merge(%{"id" => id, "type" => @type_name, "set" => set}, extra)}
 
-  defp get!(id) do
-    resp =
-      scoped_conn()
-      |> put_req_header("authorization", "Bearer barkpark-dev-token")
-      |> get("/v1/data/doc/#{@dataset}/#{@type_name}/drafts.#{id}")
+  defp get!(conn, id) do
+    resp = get(conn, "/v1/data/doc/#{@dataset}/#{@type_name}/drafts.#{id}")
 
     assert resp.status == 200, resp.resp_body
     body = Jason.decode!(resp.resp_body)
@@ -82,14 +83,14 @@ defmodule BarkparkWeb.MutateFieldConflictTest do
   defp error(resp), do: Jason.decode!(resp.resp_body)["error"]
 
   test "the second editor of the same field gets 422 field_conflict naming it; the first value stays",
-       %{id: id, r0: r0} do
-    a = mutate([fpatch(id, %{"title" => "A's title"}, %{"ifRevisionID" => r0})])
+       %{conn: conn, id: id, r0: r0} do
+    a = mutate(conn, [fpatch(id, %{"title" => "A's title"}, %{"ifRevisionID" => r0})])
     assert a.status == 200, a.resp_body
-    r1 = get!(id)["_rev"]
+    r1 = get!(conn, id)["_rev"]
     refute r1 == r0
 
     b =
-      mutate([
+      mutate(conn, [
         fpatch(id, %{"title" => "B's title"}, %{"ifRevisionID" => r0, "fence" => "fields"})
       ])
 
@@ -104,43 +105,43 @@ defmodule BarkparkWeb.MutateFieldConflictTest do
     assert err["message"] =~ "title"
     assert is_binary(err["hint"])
 
-    doc = get!(id)
+    doc = get!(conn, id)
     assert doc["title"] == "A's title"
     assert doc["_rev"] == r1
   end
 
   test "the second editor of a different field applies on top and both values stay",
-       %{id: id, r0: r0} do
-    a = mutate([fpatch(id, %{"title" => "A's title"}, %{"ifRevisionID" => r0})])
+       %{conn: conn, id: id, r0: r0} do
+    a = mutate(conn, [fpatch(id, %{"title" => "A's title"}, %{"ifRevisionID" => r0})])
     assert a.status == 200, a.resp_body
 
     b =
-      mutate([
+      mutate(conn, [
         fpatch(id, %{"excerpt" => "B's excerpt"}, %{"ifRevisionID" => r0, "fence" => "fields"})
       ])
 
     assert b.status == 200, b.resp_body
 
-    doc = get!(id)
+    doc = get!(conn, id)
     assert doc["title"] == "A's title"
     assert doc["excerpt"] == "B's excerpt"
   end
 
   test "without the fence the stale patch keeps its 412 precondition_failed",
-       %{id: id, r0: r0} do
-    a = mutate([fpatch(id, %{"title" => "A's title"}, %{"ifRevisionID" => r0})])
+       %{conn: conn, id: id, r0: r0} do
+    a = mutate(conn, [fpatch(id, %{"title" => "A's title"}, %{"ifRevisionID" => r0})])
     assert a.status == 200, a.resp_body
 
-    b = mutate([fpatch(id, %{"title" => "B's title"}, %{"ifRevisionID" => r0})])
+    b = mutate(conn, [fpatch(id, %{"title" => "B's title"}, %{"ifRevisionID" => r0})])
     assert b.status == 412, b.resp_body
     assert error(b)["code"] == "precondition_failed"
     refute Map.has_key?(error(b)["details"], "fields")
-    assert get!(id)["title"] == "A's title"
+    assert get!(conn, id)["title"] == "A's title"
   end
 
   test "an ifRevisionID whose snapshot is gone stays 412 under the fence, for any field",
-       %{id: id, r0: r0} do
-    a = mutate([fpatch(id, %{"title" => "A's title"}, %{"ifRevisionID" => r0})])
+       %{conn: conn, id: id, r0: r0} do
+    a = mutate(conn, [fpatch(id, %{"title" => "A's title"}, %{"ifRevisionID" => r0})])
     assert a.status == 200, a.resp_body
 
     # History pruned: the snapshot the field fence compares against is gone.
@@ -151,19 +152,21 @@ defmodule BarkparkWeb.MutateFieldConflictTest do
     Repo.query!("SET LOCAL session_replication_role = origin")
 
     for set <- [%{"title" => "B's title"}, %{"excerpt" => "B's excerpt"}] do
-      b = mutate([fpatch(id, set, %{"ifRevisionID" => r0, "fence" => "fields"})])
+      b = mutate(conn, [fpatch(id, set, %{"ifRevisionID" => r0, "fence" => "fields"})])
       assert b.status == 412, b.resp_body
       assert error(b)["code"] == "precondition_failed"
     end
 
-    doc = get!(id)
+    doc = get!(conn, id)
     assert doc["title"] == "A's title"
     assert doc["excerpt"] == "Base excerpt"
   end
 
-  test "an If-Match header on a multi-op batch stays 400, fence or not", %{id: id, r0: r0} do
+  test "an If-Match header on a multi-op batch stays 400, fence or not",
+       %{conn: conn, id: id, r0: r0} do
     b =
       mutate(
+        conn,
         [
           fpatch(id, %{"title" => "B's title"}, %{"fence" => "fields"}),
           fpatch(id, %{"excerpt" => "B's excerpt"}, %{"fence" => "fields"})
@@ -173,6 +176,6 @@ defmodule BarkparkWeb.MutateFieldConflictTest do
 
     assert b.status == 400, b.resp_body
     assert error(b)["code"] == "unsupported_if_match_for_batch"
-    assert get!(id)["title"] == "Base title"
+    assert get!(conn, id)["title"] == "Base title"
   end
 end

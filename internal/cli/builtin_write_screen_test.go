@@ -44,11 +44,15 @@ func namesTheRefusal(s string) bool {
 // ---------------------------------------------------------------------------
 
 // seedServer answers the schema GET honestly and hands `bodies` out to the
-// successive mutate POSTs (the createOrReplace batch, then the --publish batch).
+// successive mutate POSTs. No document exists yet.
 func seedServer(t *testing.T, bodies ...string) *httptest.Server {
 	t.Helper()
 	n := 0
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/v1/data/doc/") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if r.Method == http.MethodGet {
 			_, _ = io.WriteString(w, `{"schemas":[{"name":"post","fields":[{"name":"title","type":"string"}]}]}`)
 			return
@@ -86,13 +90,12 @@ func TestSeedPoisonedMutateReceiptRefuses(t *testing.T) {
 	}
 }
 
-// TestSeedPoisonedPublishReceiptRefuses is the SECOND site in runSeed: the
-// create batch answers honestly and only the --publish follow-up is poisoned.
+// TestSeedPoisonedPublishReceiptRefuses is the write in seedAndPublishDocs.
 // Without its own screen this printed `"published": true` at rc=0.
 func TestSeedPoisonedPublishReceiptRefuses(t *testing.T) {
 	for _, p := range builtinWritePoisons {
 		t.Run(p.name, func(t *testing.T) {
-			srv := seedServer(t, seedHonestMutateBody, p.body)
+			srv := seedServer(t, p.body)
 			defer srv.Close()
 			var so, se bytes.Buffer
 			w := newWriter(&so, &se)
@@ -305,8 +308,7 @@ func TestVercelDeployStepsPoisonedReceiptsRefuse(t *testing.T) {
 	}
 }
 
-// TestVercelSeedPublishPoisonedReceiptRefuses is vercelSeed's SECOND site: the
-// seed batch answers honestly and only the publish follow-up is poisoned.
+// TestVercelSeedPublishPoisonedReceiptRefuses is the publish form of vercelSeed.
 func TestVercelSeedPublishPoisonedReceiptRefuses(t *testing.T) {
 	dir := t.TempDir()
 	seedFile := filepath.Join(dir, "seed.json")
@@ -315,14 +317,12 @@ func TestVercelSeedPublishPoisonedReceiptRefuses(t *testing.T) {
 	}
 	for _, p := range builtinWritePoisons {
 		t.Run(p.name, func(t *testing.T) {
-			n := 0
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				n++
-				w.WriteHeader(http.StatusOK)
-				if n == 1 {
-					_, _ = io.WriteString(w, `{"results":[{"id":"p1"}]}`)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					w.WriteHeader(http.StatusNotFound)
 					return
 				}
+				w.WriteHeader(http.StatusOK)
 				_, _ = io.WriteString(w, p.body)
 			}))
 			defer srv.Close()
@@ -347,7 +347,11 @@ func TestVercelDeployStepsHonestReceiptsUnchanged(t *testing.T) {
 	if err := os.WriteFile(seedFile, []byte(`{"mutations":[{"createOrReplace":{"_id":"p1","_type":"post"}}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		_, _ = io.WriteString(w, `{"results":[{"id":"p1"}]}`)
 	}))
 	defer srv.Close()
@@ -357,6 +361,9 @@ func TestVercelDeployStepsHonestReceiptsUnchanged(t *testing.T) {
 	if err := vercelEnsureWorkspace(w, srv.URL, "tok", "site"); err != nil {
 		t.Fatalf("honest workspace create: %v", err)
 	}
+	if err := vercelSeed(w, srv.URL, "production", "tok", seedFile, ""); err != nil {
+		t.Fatalf("honest seed: %v", err)
+	}
 	if err := vercelSeed(w, srv.URL, "production", "tok", seedFile, "post"); err != nil {
 		t.Fatalf("honest seed+publish: %v", err)
 	}
@@ -364,7 +371,7 @@ func TestVercelDeployStepsHonestReceiptsUnchanged(t *testing.T) {
 	for _, want := range []string{
 		"  ✓ workspace 'site' created",
 		"  ✓ seeded (createOrReplace lands as drafts)",
-		"  ✓ published 1 document(s) of type 'post'",
+		"  ✓ published 1 of 1 document(s)",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("honest flow lost %q:\n%s", want, got)

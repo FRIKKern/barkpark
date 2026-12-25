@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A refusal must not read as a count of zero -- and a true zero must survive.
+"""bp-read.sh and its callers: a refusal must not read as a count of zero, and a
+true zero must survive.
 
 Every refusal in this file is REPLAYED, never invented: the bytes come from
 scripts/lib/testdata/bp-refusal-corpus.json, which was captured live against
@@ -8,11 +9,13 @@ guerrilla with the exit status recorded beside each body. A hand-written
 that the real envelope carries NO `docs` key and so satisfies `or []` silently.
 
 Both arms are asserted, always together:
-  ARM 1  the fixed reader RAISES on a replayed refusal
-  ARM 2  the SAME reader returns 0 on a genuinely empty {"ok":true,"docs":[]}
+  ARM 1  bp-read.sh REFUSES on a replayed refusal
+  ARM 2  the SAME reader prints 0 on a genuinely empty {"ok":true,"docs":[]}
 
-A reader that raises on everything has replaced a false zero with a false
+A reader that refuses everything has replaced a false zero with a false
 alarm, which is not an improvement -- so arm 2 is not optional decoration.
+
+Run by tooling/fleet/fleet-run-verdict-test.sh.
 """
 
 import json
@@ -20,15 +23,11 @@ import os
 import pathlib
 import stat
 import subprocess
-import sys
 import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-sys.path.insert(0, str(HERE))
-
-from bp_read import BpRefused, bp_json, counts, ensure_ok, rows  # noqa: E402
 
 CORPUS = json.loads((HERE / "testdata" / "bp-refusal-corpus.json").read_text())
 REFUSALS = {r["name"]: r for r in CORPUS["refusals"]}
@@ -81,72 +80,6 @@ class TheCorpusIsReal(unittest.TestCase):
     def test_the_two_exit_codes_are_the_documented_ones(self):
         self.assertEqual(REFUSALS["usage"]["exit_code"], 2)
         self.assertEqual(REFUSALS["not_found"]["exit_code"], 4)
-
-
-class ArmOneRefusalsRaise(unittest.TestCase):
-    def test_ensure_ok_raises_on_each_replayed_refusal(self):
-        for name, r in REFUSALS.items():
-            with self.subTest(name):
-                with self.assertRaises(BpRefused) as caught:
-                    ensure_ok(json.loads(r["stdout"]), exit_code=r["exit_code"],
-                              argv=r["command"].split())
-                self.assertEqual(caught.exception.code,
-                                 json.loads(r["stdout"])["error"]["code"])
-
-    def test_rows_raises_rather_than_returning_the_empty_list(self):
-        for name, r in REFUSALS.items():
-            with self.subTest(name):
-                with self.assertRaises(BpRefused):
-                    rows(json.loads(r["stdout"]), "docs", "tasks")
-
-    def test_bp_json_raises_end_to_end_against_a_replaying_bp(self):
-        for name, r in REFUSALS.items():
-            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                env = fake_bp(tmp, r["stdout"], r["exit_code"])
-                old = os.environ["PATH"]
-                os.environ["PATH"] = env["PATH"]
-                try:
-                    with self.assertRaises(BpRefused) as caught:
-                        bp_json(r["command"].split())
-                finally:
-                    os.environ["PATH"] = old
-                self.assertEqual(caught.exception.exit_code, r["exit_code"])
-
-    def test_an_ok_false_envelope_at_exit_zero_still_raises(self):
-        # The exit status alone is not enough: the sibling producer row
-        # (spd-bl-bp-search-exits-zero-while-failing) is exactly this shape.
-        with self.assertRaises(BpRefused):
-            ensure_ok(json.loads(REFUSALS["usage"]["stdout"]), exit_code=0)
-
-    def test_a_nonzero_exit_with_a_healthy_looking_body_still_raises(self):
-        with self.assertRaises(BpRefused):
-            ensure_ok({"ok": True, "docs": []}, exit_code=2)
-
-
-class ArmTwoATrueZeroSurvives(unittest.TestCase):
-    def test_a_genuinely_empty_result_reads_as_zero_without_raising(self):
-        payload = ensure_ok(json.loads(EMPTY["stdout"]), exit_code=EMPTY["exit_code"])
-        self.assertEqual(rows(payload, "docs", "tasks"), [])
-        self.assertEqual(counts(payload, "docs", "tasks"), 0)
-
-    def test_the_same_reader_end_to_end_returns_zero_on_an_empty_read(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env = fake_bp(tmp, EMPTY["stdout"], EMPTY["exit_code"])
-            old = os.environ["PATH"]
-            os.environ["PATH"] = env["PATH"]
-            try:
-                d = bp_json(["bp", "task", "ls", "-o", "json"])
-            finally:
-                os.environ["PATH"] = old
-        self.assertEqual(counts(d, "docs", "tasks"), 0)
-
-    def test_a_populated_result_still_counts(self):
-        d = ensure_ok({"ok": True, "docs": [{"_id": "a"}, {"_id": "b"}]}, exit_code=0)
-        self.assertEqual(counts(d, "docs", "tasks"), 2)
-
-    def test_the_tasks_key_fallback_still_works(self):
-        d = ensure_ok({"ok": True, "tasks": [{"_id": "a"}]}, exit_code=0)
-        self.assertEqual(counts(d, "docs", "tasks"), 1)
 
 
 class TheShellHalf(unittest.TestCase):

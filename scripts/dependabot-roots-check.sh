@@ -37,7 +37,7 @@
 # config the set of directories in the tree — and a green here is exactly that
 # claim and no larger.
 #
-# BLAST RADIUS. This gate runs as a step in doc-gates.yml, which publishes the
+# BLAST RADIUS. This gate runs as a step in lane-gates.yml, which publishes the
 # "Doc budgets + anchors" context. That context is NOT in
 # .github/required-checks.json's required set — it carries an explicit S4
 # exclusion row there — so a RED here is visible on the PR and CANNOT block a

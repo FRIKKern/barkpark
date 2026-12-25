@@ -12,9 +12,12 @@ defmodule BarkparkWeb.MutateAutoArrayKeysTest do
 
   @dataset "test"
 
-  setup do
+  setup %{conn: conn} do
+    # This test's own token: a shared one queues the async files (gh-36553).
+    token = "auto-array-keys-#{System.unique_integer([:positive])}"
+
     Barkpark.Auth.create_token(
-      "barkpark-dev-token",
+      token,
       "dev",
       "test",
       ["read", "write", "admin"],
@@ -26,12 +29,11 @@ defmodule BarkparkWeb.MutateAutoArrayKeysTest do
       @dataset
     )
 
-    :ok
+    {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> token)}
   end
 
-  defp mutate(body, query \\ "") do
-    scoped_conn()
-    |> put_req_header("authorization", "Bearer barkpark-dev-token")
+  defp mutate(conn, body, query \\ "") do
+    conn
     |> put_req_header("content-type", "application/json")
     |> post("/v1/data/mutate/#{@dataset}#{query}", Jason.encode!(body))
   end
@@ -73,9 +75,9 @@ defmodule BarkparkWeb.MutateAutoArrayKeysTest do
     keys
   end
 
-  test "?autoGenerateArrayKeys=true keys every keyless array object of a create" do
+  test "?autoGenerateArrayKeys=true keys every keyless array object of a create", %{conn: conn} do
     id = new_id()
-    resp = mutate(%{"mutations" => [create(id)]}, "?autoGenerateArrayKeys=true")
+    resp = mutate(conn, %{"mutations" => [create(id)]}, "?autoGenerateArrayKeys=true")
 
     assert resp.status == 200, resp.resp_body
     assert unknown_key_warnings(resp) == []
@@ -86,9 +88,10 @@ defmodule BarkparkWeb.MutateAutoArrayKeysTest do
     assert stored["words"] == ["one", "two"]
   end
 
-  test "the body flag keys patch set, setIfMissing and insert items, and is no unknown key" do
+  test "the body flag keys patch set, setIfMissing and insert items, and is no unknown key",
+       %{conn: conn} do
     id = new_id()
-    assert mutate(%{"mutations" => [create(id)]}).status == 200
+    assert mutate(conn, %{"mutations" => [create(id)]}).status == 200
 
     patch = %{
       "id" => id,
@@ -98,7 +101,7 @@ defmodule BarkparkWeb.MutateAutoArrayKeysTest do
       "insert" => %{"after" => "links[-1]", "items" => [%{"label" => "new"}, "plain"]}
     }
 
-    resp = mutate(%{"mutations" => [%{"patch" => patch}], "autoGenerateArrayKeys" => true})
+    resp = mutate(conn, %{"mutations" => [%{"patch" => patch}], "autoGenerateArrayKeys" => true})
 
     assert resp.status == 200, resp.resp_body
     assert unknown_key_warnings(resp) == []
@@ -112,9 +115,9 @@ defmodule BarkparkWeb.MutateAutoArrayKeysTest do
     assert Enum.at(stored["links"], 1)["_key"] == "keep"
   end
 
-  test "control: without the flag no _key is added" do
+  test "control: without the flag no _key is added", %{conn: conn} do
     id = new_id()
-    assert mutate(%{"mutations" => [create(id)]}).status == 200
+    assert mutate(conn, %{"mutations" => [create(id)]}).status == 200
 
     stored = content(id)
     assert Enum.map(stored["links"], & &1["_key"]) == [nil, "keep", nil]
