@@ -252,10 +252,14 @@
 
   // The `_key` of each row the input is in: which rows, whatever their places.
   function rows(el) {
+    return rowsAt(el.name, el.form);
+  }
+
+  function rowsAt(name, f) {
     var keys = [];
     var at = /\[\d+\]/g;
-    while (at.exec(el.name)) {
-      var key = el.form.elements.namedItem(el.name.slice(0, at.lastIndex) + "._key");
+    while (at.exec(name)) {
+      var key = f.elements.namedItem(name.slice(0, at.lastIndex) + "._key");
       keys.push((key && key.value) || "");
     }
     return keys.join();
@@ -529,7 +533,9 @@
     var wrap = here(el) ? el.closest(IGNORED) : null;
     var next = fresh.get(wrap);
     var now = wrap ? inputOf(next) : form().elements.namedItem(c.name);
-    if (now && plainly(now.value) === plainly(c.value)) return null;
+    // Another row in its place can have what was picked in the one that is gone.
+    var same = !!now && rowsAt(now.name, form()) === c.rows;
+    if (same && plainly(now.value) === plainly(c.value)) return null;
     if (next && c.wrote && wrap.contains(document.activeElement)) {
       held.set(wrap, { name: c.name, doc: doc, next: next, mine: c.value, told: c.value });
       el.value = now.value;
