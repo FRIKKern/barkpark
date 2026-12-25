@@ -1135,6 +1135,7 @@ defmodule Barkpark.Content.Forms do
   inline object or a mark, so those were not in the result, and the form that
   took it drew an editor without them: the next post stored the text so.
   A legacy `body` stays HTML, as the form holds it.
+  A rich text inside an object or a row is read so where it was left as HTML.
   """
   @spec with_seen_blocks(map(), map(), map(), map() | nil) :: map()
   def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema)
@@ -1151,12 +1152,54 @@ defmodule Barkpark.Content.Forms do
           acc
         end
 
+      %{"type" => type, "name" => name} = field, acc
+      when type in ["composite", "arrayOf"] and is_map_key(acc, name) and is_map_key(raw, name) ->
+        Map.put(acc, name, kept_texts(field, acc[name], seen[name]))
+
       _field, acc ->
         acc
     end)
   end
 
   def with_seen_blocks(coerced, _raw, _seen, _schema), do: coerced
+
+  # The rich texts of an object or of a list's rows, where `coerce_params/2`
+  # left the posted HTML (`@keep_shape`, the shipped setting): over stored
+  # blocks, `[]` too, each is what the save makes of it. The form that took
+  # the HTML drew a plain box where the editor was (task-e3b226e2f1f90700).
+  # A text stored as HTML, or not stored, stays as posted, as the save has it.
+  defp kept_texts(%{"type" => "richText"} = field, html, stored)
+       when is_map_key(field, @keep_shape) and is_binary(html) and is_list(stored),
+       do: restore_untouched(field, html, stored)
+
+  defp kept_texts(%{"type" => "composite", "fields" => subs}, %{} = value, %{} = stored)
+       when is_list(subs) and not is_struct(value) do
+    Enum.reduce(subs, value, fn
+      %{"name" => name} = sub, acc when is_map_key(acc, name) and is_map_key(stored, name) ->
+        Map.put(acc, name, kept_texts(sub, acc[name], stored[name]))
+
+      _sub, acc ->
+        acc
+    end)
+  end
+
+  # Rows are matched as the save matches them (`restore_untouched/3`).
+  defp kept_texts(%{"type" => "arrayOf"} = field, rows, stored)
+       when is_list(rows) and is_list(stored) do
+    cond do
+      keyed_rows?(rows, stored) ->
+        by_key = Map.new(stored, &{&1["_key"], &1})
+        Enum.map(rows, &kept_texts(array_row_field(field, &1), &1, by_key[&1["_key"]]))
+
+      length(rows) == length(stored) ->
+        Enum.zip_with(rows, stored, &kept_texts(array_row_field(field, &1), &1, &2))
+
+      true ->
+        rows
+    end
+  end
+
+  defp kept_texts(_field, value, _stored), do: value
 
   @doc """
   The top-level rich texts of `form`, a form buffer, as blocks: `name =>

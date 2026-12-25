@@ -2,7 +2,8 @@ defmodule BarkparkWeb.Studio.EmptyTextOpensBrowserTest do
   @moduledoc """
   task-e3b226e2f1f90700, in Chrome: all of a rich text deleted, the save waited
   for, and words typed again, at once and after a reload. What Chrome leaves in
-  an emptied text, and where the caret is after the save, are its own.
+  an emptied text, and where the caret is after the save, are its own. With
+  `:canonical_shape_writes` on, and off as Barkpark ships.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -18,9 +19,23 @@ defmodule BarkparkWeb.Studio.EmptyTextOpensBrowserTest do
 
   @story %{"name" => "story", "title" => "Story", "type" => "richText"}
 
-  @tag :studio_browser
-  @tag timeout: 120_000
-  test "a text emptied can be written in again, at once and after a reload" do
+  setup do
+    before = Application.get_env(:barkpark, :canonical_shape_writes)
+    on_exit(fn -> Application.put_env(:barkpark, :canonical_shape_writes, before) end)
+  end
+
+  for writes <- [true, false] do
+    @writes writes
+
+    @tag :studio_browser
+    @tag timeout: 120_000
+    test "canonical writes #{writes}: a text emptied can be written in again, at once and after a reload" do
+      Application.put_env(:barkpark, :canonical_shape_writes, @writes)
+      empty_and_write_again()
+    end
+  end
+
+  defp empty_and_write_again do
     title = %{"name" => "title", "title" => "Title", "type" => "string"}
 
     object = %{

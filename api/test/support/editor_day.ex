@@ -7,8 +7,15 @@ defmodule BarkparkWeb.EditorDay do
   A post is the drawn form with every value as a browser holds it (`posted/2`):
   a line box has no line breaks, a text area drops a first one, a select with
   no chosen option stands on its first one, a tick posts its value. The
-  changed input is put on top. These are the browser's own rules, so a case
-  that rests on what the page's script does to a value is not shown here.
+  changed input is put on top. These are the browser's own rules.
+
+  A rich text's input is in a `phx-update="ignore"` wrapper, which the test's
+  page keeps as it was first drawn. A browser's input holds what was typed in
+  it since, or what the server pushed to its editor (`bp:rt-remote`), and the
+  post says which push the editor shows (`_bp_rt_seen[]`). `posted/2` does the
+  same for an editor left alone after each change, as bp-rt-remote.js does
+  once nobody types. Another case that rests on the page's script is not shown
+  here.
   """
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
@@ -82,18 +89,85 @@ defmodule BarkparkWeb.EditorDay do
   @doc "One input changed, everything else as the page holds it; then the stored content."
   def edit(c, name, value, also \\ %{}) do
     post = c |> posted(name) |> deep_merge(also) |> deep_merge(decoded(name, value))
+    typed(c, name, value)
     c.page |> form("#editor-form") |> render_change(post)
     stored(c)
   end
 
   @doc "The drawn form's values that a browser holds otherwise than the page states them."
   def posted(c, name) do
-    c.page
-    |> render()
-    |> LazyHTML.from_document()
-    |> LazyHTML.query("#editor-form")
+    form = drawn_form(c)
+
+    form
     |> browser_values()
+    |> deep_merge(texts(c, form))
     |> Map.put("_target", target(name))
+  end
+
+  defp drawn_form(c) do
+    c.page |> render() |> LazyHTML.from_document() |> LazyHTML.query("#editor-form")
+  end
+
+  # What the inputs in ignored wrappers hold now, and the number of the newest
+  # push for each text inside an object or a row.
+  defp texts(c, form) do
+    wrappers = wrappers(form)
+    held = take_pushed(c.page, held(c.page), wrappers)
+    Process.put({__MODULE__, c.page.pid}, held)
+
+    values =
+      for {name, {wrapper, value}} <- held.values,
+          wrapper != nil and wrappers[name] == wrapper,
+          reduce: %{} do
+        acc -> deep_merge(acc, decoded(name, value))
+      end
+
+    inside =
+      form |> LazyHTML.query("[data-pt-subfield]") |> LazyHTML.attribute("data-pt-subfield")
+
+    if held.last == 0 or inside == [],
+      do: values,
+      else: Map.put(values, "_bp_rt_seen", Enum.map(inside, &"#{&1}|#{held.last}"))
+  end
+
+  defp typed(c, name, value) do
+    case wrappers(drawn_form(c)) do
+      %{^name => wrapper} when is_binary(value) ->
+        held = held(c.page)
+        values = Map.put(held.values, name, {wrapper, value})
+        Process.put({__MODULE__, c.page.pid}, %{held | values: values})
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp held(page), do: Process.get({__MODULE__, page.pid}) || %{last: 0, values: %{}}
+
+  # Input name => the id of the ignored wrapper it is in. A wrapper drawn anew
+  # has another id, and its input holds what is drawn.
+  defp wrappers(form) do
+    for wrapper <- LazyHTML.query(form, "[phx-update=ignore][id]"),
+        input <- LazyHTML.query(wrapper, "input[type=hidden][name]"),
+        String.starts_with?(attr(input, "name"), "doc["),
+        into: %{},
+        do: {attr(input, "name"), attr(wrapper, "id")}
+  end
+
+  defp take_pushed(%{proxy: {ref, _topic, _}} = page, held, wrappers) do
+    receive do
+      {^ref, {:push_event, "bp:rt-remote", payload}} ->
+        held =
+          for {name, %{seq: seq, html: html}} <- Map.get(payload, :values, %{}), reduce: held do
+            held ->
+              values = Map.put(held.values, name, {wrappers[name], html})
+              %{last: max(held.last, seq), values: values}
+          end
+
+        take_pushed(page, held, wrappers)
+    after
+      0 -> held
+    end
   end
 
   def press(c, event, params) do
