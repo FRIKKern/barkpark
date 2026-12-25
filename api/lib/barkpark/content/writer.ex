@@ -40,7 +40,7 @@ defmodule Barkpark.Content.Writer do
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Content.{FixedDocuments, InsertOnly, PreWriteFences, PreWriteTransforms}
   alias Barkpark.Content.{LinkHrefFence, ReadOnlyFields}
-  alias Barkpark.Content.Writer.{CollectionShare, CreateDestination}
+  alias Barkpark.Content.Writer.{CollectionShare, CopySource, CreateDestination}
 
   alias Barkpark.PortableDoc.{FieldVocabulary, HtmlSanitizer, Projection, Render, Synthesis}
 
@@ -992,6 +992,8 @@ defmodule Barkpark.Content.Writer do
   else `generate_id/1`'s), and inserts via `create_document/4` so the draft
   prefix, status, and PubSub broadcast all go through the canonical write path.
   An existing draft or published row with that identity returns `{:error, :conflict}`.
+  A field the source leaves empty is empty in the copy: the schema's initial
+  values are for a new document, not for a copy (`initial_values/4`).
 
   `:title_suffix` (task-141c0bba8070ef02) replaces the English `" (copy)"`
   with the caller's own (the Studio passes it in the workspace language). A
@@ -1006,8 +1008,7 @@ defmodule Barkpark.Content.Writer do
     with {:ok, opts} <- CreateDestination.resolve_project_scope(opts) do
       {suffix, opts} = Keyword.pop(opts, :title_suffix)
       {new_id, opts} = Keyword.pop_lazy(opts, :doc_id, fn -> generate_id(type) end)
-      {src_title, new_title} = copy_title(TitleIntent.source_title(doc, type), suffix)
-      src_content = doc |> clone_content(type, dataset) |> retitle_copy(src_title, new_title)
+      {new_title, src_content} = CopySource.read(doc, type, dataset, suffix)
 
       create_document(
         type,
@@ -1020,84 +1021,6 @@ defmodule Barkpark.Content.Writer do
         dataset,
         Keyword.put(opts, :exclusive, :clone)
       )
-    end
-  end
-
-  defp copy_title(title, nil) do
-    src = title || "Untitled"
-    {src, "#{src} (copy)"}
-  end
-
-  defp copy_title(title, suffix) when is_binary(suffix) do
-    case title && String.trim(title) do
-      blank when blank in [nil, "", "Untitled"] -> {title, nil}
-      _ -> {title, title <> suffix}
-    end
-  end
-
-  # The copy's own title source must carry the copy's title. The row's title is
-  # re-derived from `content["title"]` on the next write, and a block write
-  # projects `content["title"]` from the stored block list (a field block bound
-  # to `title`, or a paper's locked title block), so a copy whose content still said the source
-  # title reverted to it on its first edit, and the desk showed two documents
-  # with the same name (task-970a40d1a252e649). Only a value that still equals the
-  # source title is changed.
-  # An untitled copy (a :title_suffix caller) keeps the source's own empty
-  # title source untouched: there is no copy title to write into it.
-  defp retitle_copy(content, _src_title, nil), do: content
-
-  defp retitle_copy(%{} = content, src_title, new_title) do
-    content
-    |> then(fn c ->
-      if Map.get(c, "title") == src_title, do: Map.put(c, "title", new_title), else: c
-    end)
-    |> then(fn c ->
-      case Map.get(c, "blocks") do
-        blocks when is_list(blocks) ->
-          Map.put(c, "blocks", Enum.map(blocks, &retitle_block(&1, src_title, new_title)))
-
-        _ ->
-          c
-      end
-    end)
-  end
-
-  defp retitle_copy(content, _src_title, _new_title), do: content
-
-  defp retitle_block(%{"role" => "title", "text" => text} = block, src_title, new_title)
-       when text == src_title,
-       do: Map.put(block, "text", new_title)
-
-  # A document's stored Beta block list binds the title field with its own
-  # value, which projects back onto content["title"] on the next block write.
-  defp retitle_block(%{"fieldName" => "title", "value" => value} = block, src_title, new_title)
-       when value == src_title,
-       do: Map.put(block, "value", new_title)
-
-  defp retitle_block(block, _src_title, _new_title), do: block
-
-  # A sealed field is bound to its document (owner ruling #18 bind half), so a
-  # copy written under a new id would be refused. Open the source's sealed
-  # values; the create seals them again for the copy. A value that does not
-  # open is left as it is and the create's own check refuses it.
-  defp clone_content(doc, type, dataset) do
-    content = Map.get(doc, :content) || %{}
-
-    case {Map.get(doc, :doc_id), content} do
-      {src_id, %{} = content} when is_binary(src_id) ->
-        case Encryption.unseal_for_copy(
-               content,
-               type,
-               dataset,
-               Map.get(doc, :workspace_id),
-               src_id
-             ) do
-          {:ok, plain} -> plain
-          :error -> content
-        end
-
-      _ ->
-        content
     end
   end
 
@@ -1120,7 +1043,7 @@ defmodule Barkpark.Content.Writer do
     initial =
       case schema_for_create(type, dataset, attrs) do
         {:ok, %SchemaDefinition{initial_values: iv} = s} when is_map(iv) and map_size(iv) > 0 ->
-          Today.resolve(iv, today(attrs, s, opts))
+          initial_values(iv, attrs, s, opts)
 
         _ ->
           nil
@@ -1137,6 +1060,14 @@ defmodule Barkpark.Content.Writer do
   end
 
   defp apply_initial_values(attrs, _type, _dataset, _opts), do: attrs
+
+  # What a create fills in where its content has nothing, with today's date. A
+  # copy (`clone_document/4`) has what its source has, so nothing is filled in.
+  defp initial_values(values, attrs, schema, opts) do
+    if opts[:exclusive] == :clone,
+      do: %{},
+      else: Today.resolve(values, today(attrs, schema, opts))
+  end
 
   # Today in the write's stamped workspace, else the schema's.
   defp today(attrs, schema, opts),
@@ -1288,7 +1219,7 @@ defmodule Barkpark.Content.Writer do
   # content["title"] by projection (mirroring synthesize_blocks/3).
   defp scaffold_expectation(attrs, %SchemaDefinition{} = schema, dataset, opts) do
     %{layout: layout, prefill: prefill} = Content.resolve_expectation(schema)
-    resolved = Today.resolve(prefill, today(attrs, schema, opts))
+    resolved = initial_values(prefill, attrs, schema, opts)
     {prefill, provided} = Content.InitialValues.cancel(resolved, attrs["content"])
 
     values =
