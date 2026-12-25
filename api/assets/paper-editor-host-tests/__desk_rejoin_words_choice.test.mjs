@@ -1,9 +1,11 @@
-// A choice made in a drop-down while the line was down, beside a title or a
-// number, is stored when the line is back (task-39a0fec32d005c71). The focus is
-// still in the drop-down, as it is right after a choice, so LiveView leaves it
-// showing the choice; the choice's own post is long gone. It was stored only
-// because the title's post carried the whole form, and is sent alone now
-// (bp-rejoin-words.js).
+// A choice made in a list while the line was down is not saved, and the field
+// says so (decided 25 December 2026, task-f52ddf06af07cceb). The page shows the
+// stored choice, also in a drop-down that still has the focus, which LiveView
+// leaves showing mine. The choice is never posted, neither alone nor beside a
+// title or a number; what had been chosen is told in one post that writes
+// nothing (`_bp_told`, bp-rejoin-words.js). Nobody else's choice is written over.
+//
+// Before that a choice beside a title was stored.
 //
 // The shipped LiveView, its delays and its own patches, against a server that
 // stores what it is posted and answers after a while. `__desk_rejoin_words`
@@ -22,9 +24,10 @@ const callback = layout.match(/onBeforeElUpdated: (\(fromEl, toEl\) => \{[\s\S]*
 assert.ok(callback, "the layout defines the LiveSocket patch callback");
 
 // As the classic view draws them (`field_inputs.ex`): their delays with them.
-const START = { title: "Title", count: "5", kind: "a", size: "s" };
-const MINE = { title: "Title offline", count: "57", kind: "b", size: "m" };
+const START = { title: "Title", count: "5", kind: "a", size: "s", tone: "x", tags: "", code: "A1" };
+const MINE = { title: "Title offline", count: "57", kind: "b", size: "m", tone: "y", code: "B2" };
 const OPTIONS = { kind: ["a", "b", "c"], size: ["s", "m"] };
+const told = (name, mine) => ({ name: `doc[${name}]`, mine });
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 function page(t, answersAfter) {
@@ -44,11 +47,18 @@ function page(t, answersAfter) {
     `<input type="text" id="f-${name}" name="doc[${name}]" value="${stored[name]}" phx-debounce="${delay}">`;
   const select = (name) =>
     `<select id="f-${name}" name="doc[${name}]" phx-debounce="300">` +
-    OPTIONS[name].map((v) => `<option value="${v}"${v === stored[name] ? " selected" : ""}>${v}</option>`).join("") +
+    OPTIONS[name].map((v) => `<option value="${v}"${v === stored[name] ? " selected" : ""}>Kind ${v}</option>`).join("") +
     `</select>`;
+  // Radio buttons, tick boxes and a code with suggestions are lists too.
+  const others = () =>
+    ["x", "y", "z"].map((v) =>
+      `<label><input type="radio" id="f-tone-${v}" name="doc[tone]" value="${v}"${v === stored.tone ? " checked" : ""} phx-debounce="100"><span>Tone ${v}</span></label>`).join("") +
+    `<label><input type="checkbox" id="f-tags" name="doc[tags][]" value="t1"${stored.tags ? " checked" : ""}><span>T1</span></label>` +
+    `<input type="text" id="f-code" name="doc[code]" value="${stored.code}" data-codelist-combobox="true">`;
   const render = () =>
     `<form id="editor-form" phx-auto-recover="ignore" phx-change="autosave" phx-value-_bp_doc="d1" data-bp-words='["doc[title]"]'>` +
-    text("title", 300) + text("count", 500) + select("kind") + select("size") +
+    `<input type="hidden" name="_bp_seen" id="bp-seen-d1" value="{}" phx-update="ignore">` +
+    text("title", 300) + text("count", 500) + select("kind") + select("size") + others() +
     `</form><button id="elsewhere">x</button>`;
 
   const socket = new window.LiveView.LiveSocket("/live", window.Phoenix.Socket, {
@@ -63,15 +73,18 @@ function page(t, answersAfter) {
   socket.bindForms();
 
   const posts = [];
+  const tells = [];
   view.channel.push = (_kind, payload) => {
     if (silent) return { receive() { return this; } };
     const params = new URLSearchParams(payload.value);
     const target = payload.meta._target;
     const only = "_bp_only" in payload.meta;
-    posts.push([target, only]);
+    const tell = payload.meta._bp_told;
+    if (tell) tells.push(...JSON.parse(tell));
+    else posts.push([target, only]);
     const callbacks = {};
     setTimeout(() => {
-      for (const name of Object.keys(stored)) {
+      for (const name of tell ? [] : Object.keys(stored)) {
         const key = `doc[${name}]`;
         if (params.has(key) && (!only || key === target)) stored[name] = params.get(key);
       }
@@ -87,7 +100,10 @@ function page(t, answersAfter) {
   return {
     stored,
     posts,
+    tells,
     shows: (name) => el(name).value,
+    ticked: (name) => el(name).checked,
+    click: (name) => (el(name).focus(), el(name).click()),
     // The line is dead and nobody has noticed: posts leave, no answer comes.
     dies() {
       silent = true;
@@ -120,7 +136,7 @@ const GONE = 400;
 
 for (const answersAfter of [40, 700]) {
   for (const name of ["title", "count"]) {
-    test(`${name}, then a choice, answered after ${answersAfter} ms: both are stored, and stay`, async (t) => {
+    test(`${name}, then a choice, answered after ${answersAfter} ms: the choice is told, not stored`, async (t) => {
       const p = page(t, answersAfter);
       p.down();
       p.change(name);
@@ -129,18 +145,55 @@ for (const answersAfter of [40, 700]) {
       p.back();
       await wait(answersAfter * 3 + 700);
       const said = `posted ${JSON.stringify(p.posts)}`;
-      assert.deepEqual(p.stored, { ...START, [name]: MINE[name], kind: MINE.kind }, said);
+      assert.deepEqual(p.stored, { ...START, [name]: MINE[name] }, said);
+      assert.equal(p.shows("kind"), START.kind, "the field shows what is stored, with the focus in it");
+      assert.deepEqual(p.tells, [told("kind", "Kind b")]);
       p.leave();
       p.draw();
-      assert.deepEqual([p.shows(name), p.shows("kind")], [MINE[name], MINE.kind], said);
-      assert.deepEqual(p.posts, [[`doc[${name}]`, true], ["doc[kind]", true]], "each is sent once, alone");
+      assert.deepEqual([p.shows(name), p.shows("kind")], [MINE[name], START.kind], said);
+      assert.deepEqual(p.posts, [[`doc[${name}]`, true]], "only the words are sent, once and alone");
     });
   }
 }
 
-// The server cannot tell that somebody else chose too: mine is stored over
-// theirs, as a number both changed is, and as the whole form did.
-test("somebody else chose in it meanwhile: what the page shows is what is stored", async (t) => {
+for (const left of [false, true]) {
+  test(`a choice alone, ${left ? "left" : "the focus still in it"}: told, never posted`, async (t) => {
+    const p = page(t, 40);
+    p.down();
+    p.change("kind");
+    if (left) p.leave();
+    await wait(GONE);
+    p.back();
+    await wait(820);
+    assert.deepEqual([p.posts, p.tells], [[], [told("kind", "Kind b")]]);
+    assert.deepEqual(p.stored, START);
+    assert.equal(p.shows("kind"), START.kind);
+  });
+}
+
+test("the line is back before the choice's own delay is over: it is not posted then either", async (t) => {
+  const p = page(t, 40);
+  p.down();
+  p.change("title");
+  p.change("kind");
+  await wait(20);
+  p.back();
+  await wait(820);
+  assert.deepEqual([p.posts, p.tells], [[["doc[title]", true]], [told("kind", "Kind b")]]);
+  assert.deepEqual(p.stored, { ...START, title: MINE.title });
+});
+
+test("chosen in the moment before the line went, its post never left: told", async (t) => {
+  const p = page(t, 40);
+  p.change("kind");
+  p.down();
+  await wait(GONE);
+  p.back();
+  await wait(820);
+  assert.deepEqual([p.posts, p.tells, p.shows("kind")], [[], [told("kind", "Kind b")], START.kind]);
+});
+
+test("somebody else chose in it meanwhile: theirs stays stored and is shown", async (t) => {
   const p = page(t, 40);
   p.down();
   p.change("title");
@@ -149,10 +202,12 @@ test("somebody else chose in it meanwhile: what the page shows is what is stored
   await wait(GONE);
   p.back();
   await wait(820);
-  assert.deepEqual(p.stored, { ...START, title: MINE.title, kind: p.shows("kind") }, `posted ${JSON.stringify(p.posts)}`);
+  assert.deepEqual(p.stored, { ...START, title: MINE.title, kind: "c" }, `posted ${JSON.stringify(p.posts)}`);
+  assert.equal(p.shows("kind"), "c");
+  assert.deepEqual(p.tells, [told("kind", "Kind b")]);
 });
 
-test("a choice the page no longer shows is not sent, and no other drop-down is", async (t) => {
+test("two choices, one of them left: both are told, neither is sent", async (t) => {
   const p = page(t, 40);
   p.down();
   p.change("title");
@@ -161,28 +216,52 @@ test("a choice the page no longer shows is not sent, and no other drop-down is",
   await wait(GONE);
   p.back();
   await wait(820);
-  assert.deepEqual(p.posts, [["doc[title]", true], ["doc[kind]", true]]);
-  assert.deepEqual(p.stored, { ...START, title: MINE.title, kind: MINE.kind });
-  assert.equal(p.shows("size"), "s");
+  assert.deepEqual(p.posts, [["doc[title]", true]]);
+  assert.deepEqual(p.stored, { ...START, title: MINE.title });
+  assert.deepEqual([p.shows("size"), p.shows("kind")], [START.size, START.kind]);
+  assert.deepEqual(p.tells, [told("size", "Kind m"), told("kind", "Kind b")]);
 });
 
-test("chosen back to what was stored: stored as it was", async (t) => {
+test("chosen back to what was stored, or somebody else chose the same: nothing to tell", async (t) => {
   const p = page(t, 40);
   p.down();
   p.change("title");
   p.change("kind");
   p.change("kind", START.kind);
+  p.change("size");
+  p.stored.size = MINE.size;
   await wait(GONE);
   p.back();
   await wait(820);
+  assert.deepEqual(p.stored, { ...START, title: MINE.title, size: MINE.size });
+  assert.deepEqual([p.shows("kind"), p.shows("size")], [START.kind, MINE.size]);
+  assert.deepEqual(p.tells, []);
+});
+
+test("radio buttons, a tick in a list and a code with suggestions: told, not sent, drawn as stored", async (t) => {
+  const p = page(t, 40);
+  p.down();
+  p.change("title");
+  // Chosen twice: the last one is told.
+  p.click("tone-z");
+  p.click("tone-y");
+  p.click("tags");
+  p.change("code");
+  await wait(GONE);
+  p.back();
+  await wait(820);
+  assert.deepEqual(p.posts, [["doc[title]", true]]);
   assert.deepEqual(p.stored, { ...START, title: MINE.title });
-  assert.equal(p.shows("kind"), START.kind);
+  assert.deepEqual([p.ticked("tone-x"), p.ticked("tone-y"), p.ticked("tone-z")], [true, false, false]);
+  assert.deepEqual([p.ticked("tags"), p.shows("code")], [false, START.code]);
+  // A tick has no words of its own.
+  assert.deepEqual(p.tells, [told("tone", "Tone y"), { name: "doc[tags][]" }, told("code", MINE.code)]);
 });
 
 // Longer than `RECENT_MS`: the choice is remembered for its post, which got no answer.
 const LONG = 1700;
 
-test("both posted on a line that had died unnoticed: both are stored", async (t) => {
+test("both posted on a line that had died unnoticed: the title is stored, the choice told", async (t) => {
   const p = page(t, 40);
   p.dies();
   p.change("title");
@@ -191,10 +270,11 @@ test("both posted on a line that had died unnoticed: both are stored", async (t)
   p.down();
   p.back();
   await wait(820);
-  assert.deepEqual(p.stored, { ...START, title: MINE.title, kind: MINE.kind }, `posted ${JSON.stringify(p.posts)}`);
+  assert.deepEqual(p.stored, { ...START, title: MINE.title }, `posted ${JSON.stringify(p.posts)}`);
+  assert.deepEqual([p.shows("kind"), p.tells], [START.kind, [told("kind", "Kind b")]]);
 });
 
-test("a choice such a line never answered, a title after it, and back in the drop-down: both are stored", async (t) => {
+test("a choice such a line never answered, a title after it, and back in the drop-down: the same", async (t) => {
   const p = page(t, 40);
   p.dies();
   p.change("kind");
@@ -205,7 +285,8 @@ test("a choice such a line never answered, a title after it, and back in the dro
   p.down();
   p.back();
   await wait(820);
-  assert.deepEqual(p.stored, { ...START, title: MINE.title, kind: MINE.kind }, `posted ${JSON.stringify(p.posts)}`);
+  assert.deepEqual(p.stored, { ...START, title: MINE.title }, `posted ${JSON.stringify(p.posts)}`);
+  assert.deepEqual([p.shows("kind"), p.tells], [START.kind, [told("kind", "Kind b")]]);
 });
 
 test("a choice such a line never answered, and somebody else's since: theirs stays", async (t) => {
@@ -222,4 +303,34 @@ test("a choice such a line never answered, and somebody else's since: theirs sta
   p.leave();
   p.draw();
   assert.equal(p.shows("kind"), "c");
+  assert.deepEqual(p.tells, [told("kind", "Kind b")]);
+});
+
+test("a number such a line never answered, a title after it, and back in the number: both are stored", async (t) => {
+  const p = page(t, 40);
+  p.dies();
+  p.change("count");
+  // Its delay is 500 ms.
+  await wait(LONG + 200);
+  p.change("title");
+  p.focus("count");
+  await wait(20);
+  p.down();
+  p.back();
+  await wait(820);
+  assert.deepEqual(p.stored, { ...START, title: MINE.title, count: MINE.count }, `posted ${JSON.stringify(p.posts)}`);
+  assert.deepEqual(p.tells, []);
+});
+
+test("the same, and somebody else's number since: theirs stays, mine is told", async (t) => {
+  const p = page(t, 40);
+  p.dies();
+  p.change("count");
+  await wait(LONG + 200);
+  p.stored.count = "8";
+  p.down();
+  p.back();
+  await wait(820);
+  assert.deepEqual([p.stored, p.posts], [{ ...START, count: "8" }, []]);
+  assert.deepEqual([p.shows("count"), p.tells], ["8", [told("count", MINE.count)]]);
 });
