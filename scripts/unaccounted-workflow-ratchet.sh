@@ -82,7 +82,9 @@
 # .exclusions row ("served-catalog drift gate").
 # 17 -> 16, 2026-12-14 (task-3cb0fea620fb6d48). Measured 17 on 91cf8151d and
 # 16 after adding S4 exclusions for both jobs in codebase-intel.yml.
-BASELINE=16
+# 16 -> 15, 2026-12-24 (task-e1a041c129b99d23). Measured 16 on bafe3603c and
+# 15 after adding S4 exclusions for both jobs in connectors.yml.
+BASELINE=15
 
 set -uo pipefail
 

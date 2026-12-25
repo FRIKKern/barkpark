@@ -49,6 +49,16 @@
     'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), ' +
     '[contenteditable="true"]';
 
+  // Whether a person types in `el`: a field, or anything editable. The block
+  // editor's captions and callouts are "plaintext-only". An island in an editor
+  // that is not editable is no such place, nor is a button in one.
+  function typedIn(el) {
+    if (el.matches(FIELD)) return true;
+    if (el.matches('button, a, summary, [role="menuitem"]')) return false;
+    var near = el.closest("[contenteditable]");
+    return el.isContentEditable || (!!near && /^(true|plaintext-only)?$/i.test(near.getAttribute("contenteditable")));
+  }
+
   function addButton(fieldset) {
     for (var i = 0; i < fieldset.children.length; i++) {
       var el = fieldset.children[i];
@@ -148,6 +158,10 @@
     if (!fieldset || signature(fieldset) === pending.before) return;
     var intent = pending;
     stop();
+    // The person went on to a field before the answer came: the focus is theirs,
+    // and the next keys belong there (task-129eaae382400032).
+    var at = document.activeElement;
+    if (at && at !== intent.from && typedIn(at)) return;
     var el = target(fieldset, intent);
     if (el && typeof el.focus === "function") el.focus();
   }
@@ -162,6 +176,7 @@
       action: button.getAttribute("phx-value-action"),
       index: parseInt(button.getAttribute("phx-value-index") || "-1", 10),
       before: signature(fieldset),
+      from: document.activeElement,
       at: Date.now()
     };
     observer = new MutationObserver(settle);
@@ -171,6 +186,8 @@
   document.addEventListener("click", onClick);
 
   window.BarkparkArrayRowFocusTarget = target;
+  // The desk's own row script asks the same (bp-desk-array-menu.js).
+  window.BarkparkTypedIn = typedIn;
 })();
 
 // bp:form-remote-values (task-e6ef964ac2e41d5a): another editor's save reached

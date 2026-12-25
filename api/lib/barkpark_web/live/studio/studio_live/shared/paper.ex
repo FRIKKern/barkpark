@@ -34,7 +34,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   alias BarkparkWeb.Studio.StudioLive.PaperMastersSeam
   alias BarkparkWeb.Studio.StudioLive.PaperTaskSeam
   alias BarkparkWeb.Studio.StudioLive.Shared
-  alias __MODULE__.{LabelRegistration, LockedFields}
+  alias __MODULE__.{LabelRegistration, LockedFields, StoredRow}
   alias BarkparkWeb.PaperCanvasLease
 
   @server_minted_block :__server_minted_block__
@@ -1104,7 +1104,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         socket
 
       true ->
-        fun.(socket, paper)
+        fun.(socket, StoredRow.of(socket, paper))
     end
   end
 
@@ -2299,6 +2299,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
           {:ok, _result} ->
             socket
             |> sync_editor_blocks(op["request_id"])
+            # No reply tells the page of this save, so it would write on from an old version.
+            |> then(&push_stored_doc(&1, &1.assigns[:editor_doc], type))
             |> assign(save_status: "Auto-saved")
             |> assign(last_paper_save_ok?: true)
             |> then(fn saved ->

@@ -68,6 +68,10 @@ export function isCanvasRoleType(t) {
 // keeps `type` immutable.
 export const CONVERTIBLE_NODE_KIND = { paragraph: "paragraph", heading: "heading", bulletList: "list", orderedList: "list", taskList: "list" };
 export const CONVERTIBLE_KINDS = new Set(["paragraph", "heading", "list", "pullquote", "blockquote", "eyebrow", "byline", "ingress"]);
+// These have a node of their own, so a paragraph, a heading or a list that still carries their stamp was one until the
+// author turned it into prose. Any other stamp on such a node is a stored type the editor only shows as prose.
+const TURNED_FROM = new Set(["callout", "note", "card"]);
+export const isProseNow = (stamp) => !stamp || CONVERTIBLE_KINDS.has(stamp) || TURNED_FROM.has(stamp);
 const LIST_KIND_ALIASES = new Set(["list", "bulletList", "bullet_list", "bullet-list", "bulletedList", "bulleted_list", "bulleted-list", "orderedList", "ordered-list", "ordered_list", "numbered_list", "numberedList"]);
 export function blockKind(block) {
   const t = block && block.type;

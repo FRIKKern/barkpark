@@ -37,17 +37,16 @@
 # on the very next run. A pinned row that goes draft is NOT called healed
 # either; see $DRAFTN in RATCHET_JQ.
 #
-# IT COUNTS ALL-OF-PRESENT, NEVER OCCURRENCES-OF-SUCCESS
+# IT READS THE NEWEST RESULT PER NAME, NEVER OCCURRENCES-OF-SUCCESS
 #
 # The obvious jq — count rollup entries whose name is required and whose
 # conclusion is SUCCESS, then compare to 4 — OVER-REPORTS, and it does so in the
-# comforting direction. #10722 and #10720 render FIVE required-named entries,
-# because `PR references an active task` appears twice on the same head: once
-# FAILURE, once SUCCESS. The SUCCESS occurrences still reach 4, so those PRs are
-# counted as fully green and the failing required context is laundered out of
-# the report entirely. Measured live: occurrence-counting says TEN, all-of-
-# present says EIGHT — a 25% over-report. A context counts as green here only
-# when it RENDERED and EVERY entry carrying its name concluded SUCCESS.
+# comforting direction: a head can carry one name twice, once SUCCESS and once
+# FAILURE, and the failing one is laundered out. Asking that EVERY entry is
+# SUCCESS under-reports instead: a PR that was a draft keeps the draft's red
+# gates on its head after the full round turned them green. So a context counts
+# as green when its NEWEST entry is SUCCESS. Newest is the highest check suite,
+# then the highest check run: that is the entry GitHub lets decide a merge.
 #
 # `mergeable` IS LAZILY COMPUTED, AND UNKNOWN IS A WARNING ROW
 #
@@ -588,7 +587,11 @@ query($owner:String!,$name:String!,$number:Int!){
       mergeStateStatus
       commits(last:1){ nodes{ commit{ committedDate statusCheckRollup{ contexts(first:100){ nodes{
         __typename
-        ... on CheckRun { name conclusion completedAt status }
+        ... on CheckRun { name conclusion completedAt status databaseId checkSuite{ databaseId } }
+        ... on StatusContext { context state createdAt }
+      }} tail: contexts(last:100){ nodes{
+        __typename
+        ... on CheckRun { name conclusion completedAt status databaseId checkSuite{ databaseId } }
         ... on StatusContext { context state createdAt }
       }}}}}}
     }
@@ -596,12 +599,14 @@ query($owner:String!,$name:String!,$number:Int!){
 }'
 
 ROLLUP_NORMALISE_JQ='
-[ (.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.nodes // [])[]
+# The two ends overlap on a head with fewer than 200 rows; `unique` drops the copies.
+[ .data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup | ((.contexts.nodes // []) + (.tail.nodes // []) | unique)[]
   | { __typename,
       name:        (.name // .context),
       status:      (.status // ""),
       conclusion:  (.conclusion // .state // ""),
-      completedAt: (.completedAt // "0001-01-01T00:00:00Z") } ]'
+      completedAt: (.completedAt // "0001-01-01T00:00:00Z"),
+      databaseId, checkSuite } ]'
 
 PR_QUERY='
 query($owner:String!,$name:String!,$first:Int!,$after:String){
@@ -1015,12 +1020,13 @@ def age_anchor:
                  hits: [ $pr.statusCheckRollup[]?
                          | { name: (.name // .context),
                              conclusion: (.conclusion // .state // ""),
-                             completedAt: (.completedAt // "") }
-                         | select(.name == $n) ] } ]
+                             completedAt: (.completedAt // ""),
+                             order: [(.checkSuite.databaseId // 0), (.databaseId // 0)] }
+                         | select(.name == $n) ] | sort_by(.order) } ]
     }
   | .rendered      = [ .ctx[] | select(.hits | length > 0) ]
-  # ALL-OF-PRESENT: rendered, and every entry carrying the name is SUCCESS.
-  | .green_all     = [ .rendered[] | select([.hits[] | .conclusion] | all(. == "SUCCESS")) ]
+  # NEWEST PER NAME: rendered, and the newest entry carrying the name is SUCCESS.
+  | .green_all     = [ .rendered[] | select(.hits[-1].conclusion == "SUCCESS") ]
   # The wrong counting, kept so the report can show both side by side.
   | .green_occurrences = ([ .ctx[].hits[] | select(.conclusion == "SUCCESS") ] | length)
   | .full_green    = ((.green_all | length) == ($req | length))
@@ -1028,7 +1034,7 @@ def age_anchor:
   # The commit window is finite, so a distance that fills it is reported as
   # `N+`, never rounded down into a comforting exact number.
   | .stale_greens  = [ .green_all[]
-                       | (.hits | map(.completedAt) | max) as $at
+                       | .hits[-1].completedAt as $at
                        | { name, conclusion: "SUCCESS", completedAt: $at, since: commits_since($at) }
                        | select(.since != null and .since >= $min)
                        | .capped = (.since >= $window) ]
@@ -1197,7 +1203,7 @@ render() { # reads the verdict JSON on stdin
     "POPULATION, re-derived at run time (never baked):",
     "  \(.open) open · \(.conflicting | length) CONFLICTING · \(.mergeable_n) MERGEABLE · \(.unknown | length) UNKNOWN after re-polling",
     "COUNTING, both ways, side by side:",
-    "  all-of-present (this verdict): \(.full_green_all | length) conflicted PR(s) assert a full \(.required | length)-of-\(.required | length) green" +
+    "  newest per name (this verdict): \(.full_green_all | length) conflicted PR(s) assert a full \(.required | length)-of-\(.required | length) green" +
       (if (.full_green_all | length) > 0 then " — \(.full_green_all | sort | map("#\(.)") | join(", "))" else "" end),
     "  occurrences-of-SUCCESS (WRONG): \(.full_green_occurr | length)" +
       (if (.laundered | length) > 0

@@ -627,9 +627,29 @@ defmodule BarkparkWeb.StudioLocale do
       "an image" => gettext("an image"),
       "a video" => gettext("a video"),
       "an embed" => gettext("an embed"),
+      "a diagram" => gettext("a diagram"),
       "a %{type} block" => gettext("a %{type} block", type: "%{type}"),
+      "API call" => gettext("API call"),
+      "Chart" => gettext("Chart"),
+      "Chat message" => gettext("Chat message"),
+      "Code change" => gettext("Code change"),
+      "Field" => gettext("Field"),
+      "Form" => gettext("Form"),
+      "Links to papers" => gettext("Links to papers"),
+      "Map" => gettext("Map"),
+      "Numbers" => gettext("Numbers"),
+      "Shared" => gettext("Shared"),
+      "Task" => gettext("Task"),
+      "Timeline" => gettext("Timeline"),
+      "an unknown block" => gettext("an unknown block"),
+      "something in the text" => gettext("something in the text"),
+      "the name on a quote" => gettext("the name on a quote"),
       "%{what} (×%{count})" => gettext("%{what} (×%{count})", what: "%{what}", count: "%{count}"),
       "caption" => gettext("caption"),
+      "Can't redo this: it has been changed elsewhere since." =>
+        gettext("Can't redo this: it has been changed elsewhere since."),
+      "Can't undo this: it has been changed elsewhere since." =>
+        gettext("Can't undo this: it has been changed elsewhere since."),
       "Caption" => gettext("Caption"),
       "captioned block" => gettext("captioned block"),
       "Card" => gettext("Card"),
@@ -859,6 +879,21 @@ defmodule BarkparkWeb.StudioLocale do
       "Slug" => gettext("Slug"),
       "source" => gettext("source"),
       "stack" => gettext("stack"),
+      "Some of the text was left out." => gettext("Some of the text was left out."),
+      "Read as Markdown: some signs became formatting." =>
+        gettext("Read as Markdown: some signs became formatting."),
+      "Read as Markdown: a number changed." => gettext("Read as Markdown: a number changed."),
+      "Read as Markdown: some signs became formatting, and a number changed." =>
+        gettext("Read as Markdown: some signs became formatting, and a number changed."),
+      "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste." =>
+        gettext(
+          "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste."
+        ),
+      "A number or label in a list was changed or left out." =>
+        gettext("A number or label in a list was changed or left out."),
+      "The address of a link was left out." => gettext("The address of a link was left out."),
+      "To paste it as plain text: undo the paste, then %{keys}." =>
+        gettext("To paste it as plain text: undo the paste, then %{keys}.", keys: "%{keys}"),
       "Stage" => gettext("Stage"),
       "Start typing, or press / for blocks…" => gettext("Start typing, or press / for blocks…"),
       "Starters" => gettext("Starters"),

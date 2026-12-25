@@ -86,6 +86,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTabs do
               on_change={@on_change}
               readonly={@readonly}
               wrap_key={@wrap_key}
+              row={@row}
               title={@title}
               aria_label={lang_label(lang, @primary)}
             />
@@ -103,15 +104,23 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTabs do
   # A tab's click: it is selected and in the Tab order, the others are not,
   # and its panel is the one shown. JS commands outlive the server's redraws.
   defp select(base, lang) do
-    tabs = ~s([id="#{base}-tabs"] > [role="tab"])
-    panels = ~s([id="#{base}-panels"] > [role="tabpanel"])
+    tabs = by_id("#{base}-tabs") <> ~s( > [role="tab"])
+    panels = by_id("#{base}-panels") <> ~s( > [role="tabpanel"])
 
     JS.set_attribute({"aria-selected", "false"}, to: tabs)
     |> JS.set_attribute({"tabindex", "-1"}, to: tabs)
     |> JS.set_attribute({"aria-selected", "true"})
     |> JS.set_attribute({"tabindex", "0"})
     |> JS.set_attribute({"hidden", ""}, to: panels)
-    |> JS.remove_attribute("hidden", to: ~s([id="#{panel_id(base, lang)}"]))
+    |> JS.remove_attribute("hidden", to: by_id(panel_id(base, lang)))
+  end
+
+  # In a row the id holds the row's key in quotes (`rows[_key=="a"].intro`).
+  # Unescaped they ended the selector: the tab did nothing, and only the first
+  # language could be reached.
+  defp by_id(id) do
+    escaped = id |> String.replace("\\", "\\\\") |> String.replace("\"", "\\\"")
+    ~s([id="#{escaped}"])
   end
 
   defp input_name("", lang), do: lang

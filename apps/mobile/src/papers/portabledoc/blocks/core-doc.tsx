@@ -15,7 +15,7 @@ import { renderInlineNodes } from '../inlines'
 import { asList, isMap, paragraphInline, str, type Block } from '../model'
 import { MONO, bodyText, spec, type BlockCtx, type Render } from '../register'
 import { renderBlockNative } from '../registry'
-import { draftChip } from './taskboard'
+import { draftChip, roleColor, roleOf } from './taskboard'
 
 /* ── the status ladder (D15) — mobile's copy of the white ladder ───────────────
  *
@@ -24,6 +24,10 @@ import { draftChip } from './taskboard'
  * applies verbatim here. Nine roles resolve; LEGEND_ROLES is the
  * manifest-scoped EIGHT the legend paints — the fail-open `unknown` sentinel is
  * never a real lifecycle state and stays out of the parity key.
+ *
+ * Only this table is a copy, because the generated projection has no `meaning`
+ * and sentence-cases its labels. A status's role (roleOf) and a role's colour
+ * (roleColor) come from taskboard.tsx, so both files paint a status alike.
  *
  * ONE deliberate mobile divergence: on the web the `progress` role's glyph is
  * the empty string because a CSS ::before animates the Braille frames. RN has
@@ -61,18 +65,6 @@ export const STATUS_ROLES: readonly StatusRole[] = [
   },
 ] as const
 
-const STATUS_TO_ROLE: Record<string, string> = {
-  open: 'open',
-  ready: 'ready',
-  in_progress: 'progress',
-  blocked: 'blocked',
-  done: 'done',
-  closed: 'done',
-  cancelled: 'cancel',
-  considering: 'considering',
-  researching: 'researching',
-}
-
 const ROLE_BY_NAME: Record<string, StatusRole> = Object.fromEntries(
   STATUS_ROLES.map((r) => [r.role, r]),
 )
@@ -99,40 +91,12 @@ const MANIFEST_LADDER: ReadonlySet<string> = new Set([
  * the ladder above, so the filter drops it without naming it. */
 export const LEGEND_ROLES: readonly StatusRole[] = STATUS_ROLES.filter((r) => MANIFEST_LADDER.has(r.role))
 
-/** A persisted status → its role. Absent/empty stays `open` (nothing about a
- * blank-status row changes); an unrecognized non-empty status fails open to
- * `unknown` (inline.tsx roleOf twin). */
-export function roleOf(status: unknown): string {
-  const s = str(status)
-  if (s === '') return 'open'
-  return STATUS_TO_ROLE[s] ?? 'unknown'
-}
-
 function roleRow(name: string): StatusRole {
   return ROLE_BY_NAME[name] ?? STATUS_ROLES[0]!
 }
 
 export function glyphChar(name: string): string {
   return roleRow(name).glyph
-}
-
-/** The glyph's ink. The manifest puts `blocked` in the warn family (theme.warn
- * carries that note on itself), so blocked reads amber — the danger red belongs
- * to a cancelled task. */
-function roleColor(theme: Theme, name: string): string {
-  switch (name) {
-    case 'done':
-      return theme.success
-    case 'progress':
-    case 'ready':
-      return theme.accent
-    case 'blocked':
-      return theme.warn
-    case 'cancel':
-      return theme.danger
-    default:
-      return theme.textMuted
-  }
 }
 
 /* ── tone (cards / card) ──────────────────────────────────────────────────────
@@ -416,7 +380,7 @@ const statusLegend: Render = (_b, ctx, key) => (
   >
     {LEGEND_ROLES.map((r, i) => (
       <View key={i} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
-        <Text style={{ ...scale.base, width: 14, textAlign: 'center', color: roleColor(ctx.theme, r.role) }}>
+        <Text style={{ ...scale.base, width: 14, textAlign: 'center', color: roleColor(r.role, ctx) }}>
           {r.glyph}
         </Text>
         <Text style={{ ...scale.sm, fontWeight: '700', color: ctx.theme.text, minWidth: 82 }}>{r.label}</Text>
@@ -467,7 +431,7 @@ function detailLabel(text: string, ctx: BlockCtx, key: string): ReactNode {
 
 function glyphText(role: string, ctx: BlockCtx, key?: string | number): ReactNode {
   return (
-    <Text key={key} style={{ ...scale.sm, width: 14, textAlign: 'center', color: roleColor(ctx.theme, role) }}>
+    <Text key={key} style={{ ...scale.sm, width: 14, textAlign: 'center', color: roleColor(role, ctx) }}>
       {glyphChar(role)}
     </Text>
   )
@@ -760,7 +724,7 @@ function roadmapTrack(lane: Lane, ctx: BlockCtx, today: number | undefined): Rea
           top: 0,
           bottom: 0,
           borderRadius: 3,
-          backgroundColor: roleColor(ctx.theme, lane.role),
+          backgroundColor: roleColor(lane.role, ctx),
         }}
       />
       {today !== undefined && (
@@ -770,7 +734,13 @@ function roadmapTrack(lane: Lane, ctx: BlockCtx, today: number | undefined): Rea
             left: `${today}%`,
             top: 0,
             bottom: 0,
-            width: 2,
+            // A 2px line with a 1px edge on each side: a ready bar has the line's
+            // own colour, and the edge keeps the line visible on it.
+            width: 4,
+            marginLeft: -1,
+            borderLeftWidth: 1,
+            borderRightWidth: 1,
+            borderColor: ctx.theme.surface,
             backgroundColor: ctx.theme.text,
           }}
         />

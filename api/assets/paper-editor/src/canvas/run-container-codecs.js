@@ -1,27 +1,12 @@
-import { buildPatchBlockOp, tiptapToBlock } from "../convert.js";
+import { tiptapToBlock } from "../convert.js";
 import { canonicalJSON, deepClone } from "./projection-json.js";
 import {
-  calloutNodeChanged, calloutNodeToPatch, cardNodeChanged, cardNodeToPatch, noteNodeChanged,
-  noteNodeToPatch,
-} from "./run-content-codecs.js";
-import { withAlignDrop } from "./run-diff-utils.js";
-import {
   BP_COLUMN_ATOM_NODE_NAME, BP_TERMINAL_ATOM_NODE_NAME, CANVAS_CONTAINER_BP_TYPE_BY_NODE,
-  CANVAS_ROWS, isNoteType, isPlainObject,
+  CANVAS_ROWS, isPlainObject,
 } from "./run-kinds.js";
 import {
-  classifyNode, isEmptyParagraphBlock, mintId, nodeToDocEnvelope, proseNodeChanged,
+  classifyNode, isEmptyParagraphBlock, mintId, nodeToDocEnvelope,
 } from "./run-node-core.js";
-import { expandableBody } from "./run-project.js";
-import {
-  codeNodeChanged, codeNodeToPatch, diagramNodeChanged, diagramNodeToPatch, isTechnicalAtomNode,
-  roleNodeChanged, roleNodeToPatch, stageNodeChanged, stageNodeToPatch, technicalNodeChanged,
-  technicalNodeToPatch,
-} from "./run-scalar-codecs.js";
-import {
-  fieldNodeChanged, fieldNodeToPatch, imageNodeChanged, imageNodeToPatch, islandNodeChanged,
-  islandNodeToPatch, readOnlyAtomRetargetPatch,
-} from "./run-structured-codecs.js";
 
 // sectionNodeToBlock(node, id, taken) → the reconstructed `section` block. Each child
 // keeps its bpId or is CLIENT-MINTED one from the CALL-SHARED `taken` set (so a nested
@@ -132,13 +117,6 @@ function expandableSummaryChanged(prevNode, nextNode) {
 function expandableSummaryPatch(nextNode) {
   const t = nextNode && nextNode.attrs && nextNode.attrs.summary;
   return { summary: t == null || t === "" ? null : t };
-}
-
-// Per-child interior patches when the child-id sequence is unchanged — the section's
-// helper, fed the body under whichever key the persisted block keeps it.
-function expandableChildPatchOps(prevNode, nextNode, prevBlock) {
-  const { children } = expandableBody(prevBlock);
-  return sectionChildPatchOps(prevNode, nextNode, { blocks: children });
 }
 
 function stableExpandableKey(node) {
@@ -269,110 +247,6 @@ function sectionLayoutChanged(prevNode, nextNode) {
 function sectionLayoutPatch(nextNode) {
   const l = nextNode && nextNode.attrs && nextNode.attrs.layout;
   return { layout: l == null ? null : l };
-}
-
-// When a section's child-id sequence is IDENTICAL prev↔next (no structural change),
-// emit a fine-grained patch-block per child whose INTERIOR changed — keyed by the
-// childId (patch.ex resolves nested ids). Reuses the SAME per-kind change-detectors as
-// the top-level patch pass. Returns an ordered op list.
-function sectionChildPatchOps(prevNode, nextNode, prevBlock) {
-  const ops = [];
-  const prevChildren = (prevNode && prevNode.content) || [];
-  const nextChildren = (nextNode && nextNode.content) || [];
-  const prevBlocks = Array.isArray(prevBlock && prevBlock.blocks) ? prevBlock.blocks : [];
-  for (let i = 0; i < nextChildren.length; i++) {
-    const nextChild = nextChildren[i];
-    const prevChild = prevChildren[i];
-    const cid = nextChild && nextChild.attrs && nextChild.attrs.bpId;
-    if (cid == null) continue; // an identical seq means every child has an id
-    const cls = classifyNode(nextChild);
-    const patch = childInteriorPatch(cls, prevChild, nextChild, cid, prevBlocks[i]);
-    if (patch) ops.push({ op: "patch-block", id: cid, patch });
-  }
-  return ops;
-}
-
-// The mutable-fields patch for a nested child whose interior changed, dispatched by
-// its canvas KIND — the SAME detectors + patch builders the top-level patch pass uses.
-// Returns null when unchanged (or a no-interior kind: atom / read-only / fleet /
-// opaque never report an interior change). A nested container is impossible (v1
-// forbids it), so there is no recursive container case here.
-function childInteriorPatch(cls, prevChild, nextChild, cid, prevBlock) {
-  if (cls.isContent) {
-    // callout OR note (the notes-grid split) — sub-route by node type.
-    if (isNoteType(nextChild && nextChild.type)) {
-      return noteNodeChanged(prevChild, nextChild)
-        ? noteNodeToPatch(nextChild, prevBlock)
-        : null;
-    }
-    return calloutNodeChanged(prevChild, nextChild)
-      ? calloutNodeToPatch(nextChild, prevChild)
-      : null;
-  }
-  if (cls.isCard) {
-    // STEP 4: a card child of a grid section — diff body + chrome; emit the slots+tone
-    // patch when it changed (the same detector/builder the top-level pass uses).
-    return cardNodeChanged(prevChild, nextChild)
-      ? cardNodeToPatch(nextChild, prevBlock)
-      : null;
-  }
-  if (cls.isStage) {
-    // A stage child of a section (a pipeline flow) — diff the five scalars; emit the
-    // present-or-null patch when it changed (same detector/builder as the top-level pass).
-    return stageNodeChanged(prevChild, nextChild) ? stageNodeToPatch(nextChild) : null;
-  }
-  if (cls.isIsland) {
-    return islandNodeChanged(prevChild, nextChild) ? islandNodeToPatch(nextChild) : null;
-  }
-  if (cls.isImage) {
-    return imageNodeChanged(prevChild, nextChild) ? imageNodeToPatch(nextChild) : null;
-  }
-  if (cls.isAttrAtom) {
-    if (nextChild.type === "bpDiagram") {
-      return diagramNodeChanged(prevChild, nextChild)
-        ? diagramNodeToPatch(nextChild)
-        : null;
-    }
-    if (isTechnicalAtomNode(nextChild.type)) {
-      return technicalNodeChanged(prevChild, nextChild)
-        ? technicalNodeToPatch(nextChild, prevChild)
-        : null;
-    }
-    return codeNodeChanged(prevChild, nextChild)
-      ? codeNodeToPatch(nextChild, prevChild)
-      : null;
-  }
-  if (cls.isField) {
-    return fieldNodeChanged(prevChild, nextChild)
-      ? fieldNodeToPatch(nextChild, prevChild)
-      : null;
-  }
-  if (cls.isRole) {
-    return roleNodeChanged(prevChild, nextChild)
-      ? roleNodeToPatch(nextChild)
-      : null;
-  }
-  if (cls.isReadOnlyAtom) {
-    // A nested sheet / embed child can be retargeted exactly like a top-level one —
-    // the node-view is the same factory wherever the atom sits — so the one interior
-    // change it can report is diffed here too. null for any other read-only atom.
-    return readOnlyAtomRetargetPatch(cls.bpType, prevChild, nextChild);
-  }
-  if (cls.isAtom || cls.isFleet || cls.isOpaque) {
-    // No interior to patch — a divider / fleet / opaque child never reports a content
-    // change (identical child-id sequence + verbatim carry).
-    return null;
-  }
-  // Prose child (paragraph / heading / list).
-  if (proseNodeChanged(prevChild, nextChild)) {
-    const bpType =
-      cls.bpType || (prevChild && prevChild.attrs && prevChild.attrs.bpType);
-    const patch = buildPatchBlockOp(nodeToDocEnvelope(nextChild), cid, bpType).patch;
-    // A checklist turned back into a plain list must clear task (patch-block merges keys).
-    if (bpType === "list" && prevBlock && prevBlock.task === true && patch.task !== true) patch.task = false;
-    return withAlignDrop(patch, nextChild, prevBlock);
-  }
-  return null;
 }
 
 // Reconstruct ONE column child NODE → its portable-doc block (the inverse of
@@ -516,9 +390,8 @@ function terminalNodeChanged(prevNode, nextNode) {
 }
 
 export {
-  carryRowKeys, carryUnmodeledKeys, columnsNodeChanged, columnsNodeToBlock, columnsNodeToColumns,
-  expandableChildPatchOps, expandableNodeToBlock, expandableSummaryChanged, expandableSummaryPatch,
-  rowsNodeChanged, rowsNodeToBlock, rowsNodeToRows, sectionChildPatchOps, sectionChildSeqChanged,
+  carryRowKeys, carryUnmodeledKeys, columnsNodeChanged, columnsNodeToBlock, columnsNodeToColumns, expandableNodeToBlock, expandableSummaryChanged, expandableSummaryPatch,
+  rowsNodeChanged, rowsNodeToBlock, rowsNodeToRows, sectionChildSeqChanged,
   sectionLayoutChanged, sectionLayoutPatch, sectionNodeToBlock, sectionTitleChanged,
   sectionTitlePatch, stableExpandableKey, terminalNodeChanged, terminalNodeToBlock,
   terminalNodeToPatch,

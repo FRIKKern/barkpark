@@ -23,6 +23,7 @@ import { Blockref, InlineOpaque, Tag, Valueref, Wikilink } from "../marks.js";
 import { OpaqueMark } from "../opaque-mark.js";
 import { ParagraphSource } from "../paragraph-source.js";
 import { portableTextBoundary } from "../portable-text-boundary.js";
+import { RedoKeys } from "../redo-keys.js";
 
 // editable-action: the CTA `action` block as a canvas CONTROL-ATOM node — a LEAF
 // (href/label/priority) edited by native controls in a stopEvent/ignoreMutation island,
@@ -119,6 +120,8 @@ import { Field } from "./field-node.js";
 import { Figure } from "./figure-node.js";
 import { findReplace } from "./find-replace.js";
 import { shortcutForHost } from "./host-switches.js";
+import { PasteSteps } from "./paste-says.js";
+import { plainHTML } from "./plain-paste.js";
 import { preparePastedHTML } from "./html-table-paste.js";
 
 // editable-image: the `image` block as a self-painting atom with alt + url inputs.
@@ -151,6 +154,7 @@ import { Opaque } from "./opaque-node.js";
 // Find in the paper + replace one/all: a decoration plugin driven by the host's bar.
 import { remoteSelections } from "./remote-selections.js";
 import { restingScaffolds } from "./resting-scaffolds.js";
+import { UnseenText } from "./unseen-text.js";
 import { RestingSelection } from "./resting-selection.js";
 
 // article-chrome roles: the eyebrow / byline / ingress / pullquote blocks as PLAIN
@@ -250,6 +254,7 @@ function createCanvasEditor() {
     ListItemSource,
     HeadingSource,
     ParagraphSource,
+    RedoKeys,
       portableTextBoundary(this),
       // pdd-t2/t14: the doctrine template-lock veto as a REAL ProseMirror
       // plugin. `filterTransaction` is a PLUGIN-spec option — as an
@@ -409,6 +414,7 @@ function createCanvasEditor() {
       // ids survive the setContent->getJSON round-trip runToOps depends on.
       BpAttrs,
       restingScaffolds(this),
+      UnseenText,
       findReplace(),
       // Shared carets: the host's remote selections as decorations. See
       // ./remote-selections.js.
@@ -418,6 +424,7 @@ function createCanvasEditor() {
       commentRanges(this),
       wikilinkTitles(this),
       wikilinkInput(this),
+      PasteSteps,
       // A hydrated run rests on a caret, not on an AllSelection a first keystroke would
       // replace wholesale. See ./resting-selection.js.
       RestingSelection,
@@ -668,8 +675,9 @@ function createCanvasEditor() {
       transformPastedHTML: (html) => {
         // Where the field holds no table, its cells become paragraphs (html-table-paste.js).
         const vocab = parseVocabulary(this.getAttribute("data-vocabulary"));
-        const { html: clean, count } = preparePastedHTML(normalizeWordListHTML(html), vocab);
-        this._pasteImagesLeftOut = count;
+        const listed = normalizeWordListHTML(html);
+        const { html: clean, count } = preparePastedHTML(listed, vocab, this._editor.schema);
+        [this._pasteImagesLeftOut, this._pasteNotPlain] = [count, !plainHTML(listed)];
         return clean;
       },
       // A copy of a block this doc holds reads as new (clipboard-slice.js); then

@@ -53,7 +53,7 @@
   caret-color: var(--ui-foreground);
   font-size: var(--bark-input-text);
   line-height: 1.25;
-  transition: border-color 120ms ease-out;
+  transition: border-color var(--bark-motion-state);
 
   &::placeholder {
     color: var(--ui-muted-foreground);

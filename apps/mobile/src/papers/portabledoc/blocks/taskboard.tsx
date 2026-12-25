@@ -118,8 +118,12 @@ export function labelOf(role: string): string {
  * the theme is the only colour source and mobile's Theme has neither token:
  * `progress` takes `accent` where the web has `--st-info`, and `researching`
  * takes `accent` where the web has `--st-violet` (its one new hue). The glyphs
- * still separate them — ◐ against ◎. */
-function roleColor(role: string, ctx: BlockCtx): string {
+ * still separate them — ◐ against ◎.
+ *
+ * Shared with core-doc.tsx (legend, task-detail, roadmap), so a status has the
+ * same colour there as on the board. `cancel` is muted, not red: the web has it
+ * in ink-soft. */
+export function roleColor(role: string, ctx: BlockCtx): string {
   switch (role) {
     case 'ready':
       return ctx.theme.text
@@ -131,8 +135,8 @@ function roleColor(role: string, ctx: BlockCtx): string {
     case 'done':
       return ctx.theme.success
     default:
-      // open (ink at 50%), considering (ink at 35%), cancel + unknown
-      // (ink-faint) are all the muted rung on a two-tone palette.
+      // open (ink at 50%), considering (ink at 35%), cancel (ink-soft) and
+      // unknown are all the muted rung on a two-tone palette.
       return ctx.theme.textMuted
   }
 }

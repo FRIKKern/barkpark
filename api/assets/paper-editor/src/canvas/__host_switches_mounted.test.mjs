@@ -153,7 +153,8 @@ test('typing-rules="off": pasted formatting, the marks the author sets and the b
 test('block-handle="off": no gutter, and it can change after mount', async () => {
   const canvas = await mount({ "block-handle": "off" }, PAIR);
   const children = canvas.children.length;
-  assert.ok([...canvas.children].every((child) => child.childNodes.length > 0), "no empty element");
+  // The area that reads a paste's notice aloud stands there empty, or it would not be heard.
+  assert.ok([...canvas.children].every((child) => child.childNodes.length > 0 || child.matches("[data-bp-paste-status]")), "no empty element");
   canvas.dispatchEvent(new window.MouseEvent("mousemove", { bubbles: true, clientX: 5, clientY: 5 }));
   assert.equal(gutter(), 0);
   canvas.removeAttribute("block-handle");

@@ -47,6 +47,7 @@
 import { readerInlineDiffers } from "./reader-inline.js";
 import { calloutBodyBlocks } from "./callout-words.js";
 import { clampLevel, EMPTY_PARAGRAPH_MARKER, SENTINEL_CLOSE, SENTINEL_OPEN } from "./shared.js";
+import { hasOtherCode, shownCode } from "../canvas/code-forms.js";
 
 // The prose block kinds with a natural markdown rendering (everything else →
 // sentinel). A prose block STILL falls back to the sentinel when its inline tree
@@ -309,7 +310,9 @@ function serializeCallout(block) {
 
 // ── code (fenced) ────────────────────────────────────────────────────────────
 function serializeCode(block) {
-  const value = typeof block.value === "string" ? block.value : "";
+  // A fence holds one code. A block that holds others too (code-forms.js) → sentinel, so all of them show.
+  if (hasOtherCode(block)) return sentinel(block);
+  const value = shownCode(block);
   const lang = typeof block.lang === "string" ? block.lang : "";
   // A lang with whitespace/backticks can't ride the fence info string → sentinel.
   if (lang !== "" && /[\s`]/.test(lang)) return sentinel(block);
