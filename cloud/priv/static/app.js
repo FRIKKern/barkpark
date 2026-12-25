@@ -221,6 +221,12 @@
     // does not exist there, so there is nothing to turn on or read. Names the
     // state and the one party who can change it; claims nothing transient.
     forms_unsupported: "This instance doesn't have the forms plugin turned on, so it can't take form submissions. Whoever operates the instance has to enable it.",
+    // The three answers of PUT /v1/sites/:id/forms when somebody else's change
+    // stands in the way, or the last read failed. The first two say that OUR
+    // change was not made; the third cannot know where the forms stand.
+    publish_review_stale: "The form settings changed while you were reading, so your change was not made. Look at them again first.",
+    unpublished_changes: "There are unpublished changes to this form's settings. Publish or discard them in Studio first. Nothing was changed here.",
+    publish_unconfirmed: "Your change was sent, but the instance didn't say where the forms stand now. Reload the page to see.",
     // task-0dd7578bc3d2bcbd — the 409 on PATCH /v1/barkparks/:id/autoupdate when
     // an operator resumes a box that has NOT armed one-click apply. THE COPY
     // CARRIES THE REMEDY, because the refusal is otherwise unactionable: the
@@ -943,6 +949,7 @@
     // Fail-open FIRST, before any early return: a modal that never mounted must
     // still not leave a pin behind for the next one.
     setModalPin(false);
+    modalOnClose = null;
     var root = $("#modal-root");
     var bodyEl = $("#modal-body");
     if (!root || !bodyEl) return;
@@ -958,13 +965,21 @@
     return bodyEl;
   }
 
+  // What an open dialog must do when it closes without an answer, whichever way
+  // it closes: ×, Escape, the backdrop or its own Cancel. The dialog sets it
+  // after openModal() and clears it when it gets its answer.
+  var modalOnClose = null;
+
   function closeModal() {
     var root = $("#modal-root");
     if (!root || root.hidden) return;
+    var onClose = modalOnClose;
+    modalOnClose = null;
     hide(root);
     setShellInert(false);
     $("#modal-body").innerHTML = "";
     if (lastFocused && typeof lastFocused.focus === "function") lastFocused.focus();
+    if (onClose) onClose();
   }
 
   // Pure: given the focusables of the open dialog (DOM order), the currently
@@ -17223,6 +17238,114 @@
     return subs.map(function (s) { return String(s.id); }).filter(function (id) { return sel[id]; });
   }
 
+  // ── the review dialog: everything the endpoint holds, before and after ─────
+  // The instance publishes a change to a live document only when a person has
+  // read the WHOLE result (docs/contracts/publish-approval.md). So this shows
+  // every field on both sides and marks nothing as the change.
+
+  var FORMS_REVIEW_FIELDS = [
+    { key: "enabled", label: "Accepts submissions" },
+    { key: "allowed_origins", label: "Addresses that may send" },
+    { key: "fields", label: "Fields in the form" },
+    { key: "site", label: "Site" }
+  ];
+
+  // Pure: one stored value in words. Missing, null and "" are three different
+  // things in the store, so they read differently.
+  function formsReviewValue(v) {
+    if (v === undefined) return "Not set";
+    if (v === null) return "Null";
+    if (v === "") return "Empty text";
+    if (v === true) return "Yes";
+    if (v === false) return "No";
+    if (typeof v === "string" || typeof v === "number") return String(v);
+    if (Array.isArray(v) && !v.length) return "Empty list";
+    if (Array.isArray(v) && v.every(function (x) { return typeof x === "string" && x !== ""; })) return v.join("\n");
+    return JSON.stringify(v, null, 2);
+  }
+
+  // Pure: every field of either side, known ones first. `before` is null when
+  // the document has never been published.
+  function formsReviewRows(review) {
+    var before = review.before;
+    var was = (before && before.content) || {};
+    var will = (review.result && review.result.content) || {};
+    var known = FORMS_REVIEW_FIELDS.map(function (f) { return f.key; });
+    var rest = Object.keys(Object.assign({}, was, will)).filter(function (k) { return known.indexOf(k) === -1; }).sort();
+    var rows = FORMS_REVIEW_FIELDS.concat(rest.map(function (k) { return { key: k, label: k }; })).map(function (f) {
+      return { label: f.label, before: before ? formsReviewValue(was[f.key]) : "Not published", after: formsReviewValue(will[f.key]) };
+    });
+    rows.push({ label: "Title", before: before ? formsReviewValue(before.title) : "Not published", after: formsReviewValue((review.result || {}).title) });
+    return rows;
+  }
+
+  function formsReviewHtml(review, on) {
+    var verb = on ? "Turn on forms" : "Turn off forms";
+    return '<h2 class="modal-title" id="modal-title">' + verb + "?</h2>" +
+      '<p class="modal-sub">These are all the settings of this site\'s form. The right side takes effect when you confirm.</p>' +
+      '<div class="forms-review"><table><thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">After</th></tr></thead><tbody>' +
+      formsReviewRows(review).map(function (r) {
+        return '<tr><th scope="row">' + esc(r.label) + "</th><td>" + esc(r.before) + "</td><td>" + esc(r.after) + "</td></tr>";
+      }).join("") +
+      "</tbody></table></div>" +
+      '<div class="modal-actions"><button class="btn" type="button" data-close>Cancel</button>' +
+        '<button class="btn btn-primary" type="button" id="forms-review-go">' + verb + "</button></div>";
+  }
+
+  function putSiteForms(site, body) {
+    return api("PUT", "/v1/sites/" + encodeURIComponent(site.id) + "/forms", body);
+  }
+
+  function openFormsReview(site, on, review) {
+    openModal(formsReviewHtml(review, on));
+    modalOnClose = function () {
+      // Only a draft this review saved. Without a revision it was there before.
+      if (!review.draft_revision) return;
+      putSiteForms(site, { discard_draft: review.draft_revision }).then(function (r) {
+        if (!r.ok) toast({ kind: "info", title: "Nothing was changed", body: "A draft of the change is still in Studio." });
+      });
+    };
+    var go = $("#forms-review-go");
+    if (go) go.addEventListener("click", function () {
+      go.disabled = true;
+      modalOnClose = null;
+      putSiteForms(site, { enabled: on, publishApproval: { review: review.review, confirm: true } }).then(function (r) {
+        if ($("#forms-review-go") === go) closeModal(); // unless it was closed meanwhile
+        formsToggled(site, on, r);
+        // A refusal may mean that the settings are not what this page shows.
+        if (!r.ok) loadSiteForms(site);
+      });
+    });
+  }
+
+  // Pure: why the switch did not move. A refusal from the instance itself (not
+  // a fault in it) means that it stored nothing.
+  function formsToggleFailureCopy(r, on) {
+    var data = r.data || {};
+    if (data.error === "instance_refused" && data.status < 500) {
+      return "Nothing was changed. Forms are still " + (on ? "off" : "on") + ".";
+    }
+    return readFailureCopy(r, "You don't have permission to change this site's forms.",
+      "The change didn't go through, and the answer didn't say why.");
+  }
+
+  // The toast tells what the instance holds now, not what the button asked for.
+  function formsToggled(site, on, r) {
+    if (!r.ok) {
+      toast({ kind: "error", title: on ? "Couldn't turn on forms" : "Couldn't turn off forms", body: formsToggleFailureCopy(r, on) });
+      return;
+    }
+    var isOn = !!(r.data && r.data.forms && r.data.forms.enabled);
+    toast({
+      kind: "success",
+      title: isOn ? "Forms turned on" : "Forms turned off",
+      body: isOn
+        ? "Redeploy the site to add the contact form to its pages."
+        : "The endpoint refuses new submissions now. Redeploy the site to remove the form from its pages."
+    });
+    loadSiteForms(site);
+  }
+
   function paintSiteForms(site) {
     var box = $("#site-forms");
     if (!box || String(formsView.siteId) !== String(site.id)) return;
@@ -17271,21 +17394,13 @@
     if (tog) tog.addEventListener("click", function () {
       var on = tog.getAttribute("data-forms-toggle") === "on";
       tog.disabled = true;
-      api("PUT", "/v1/sites/" + encodeURIComponent(site.id) + "/forms", { enabled: on }).then(function (r) {
-        if (r.ok) {
-          toast({
-            kind: "success",
-            title: on ? "Forms turned on" : "Forms turned off",
-            body: on
-              ? "Redeploy the site to add the contact form to its pages."
-              : "The endpoint refuses new submissions now. Redeploy the site to remove the form from its pages."
-          });
-          loadSiteForms(site);
+      putSiteForms(site, { enabled: on }).then(function (r) {
+        if (!r.ok) tog.disabled = false;
+        if (r.data && r.data.error === "publish_review_required" && r.data.review) {
+          tog.focus(); // where focus returns when the dialog closes
+          openFormsReview(site, on, r.data.review);
         } else {
-          tog.disabled = false;
-          toast({ kind: "error", title: on ? "Couldn't turn on forms" : "Couldn't turn off forms",
-            body: readFailureCopy(r, "You don't have permission to change this site's forms.",
-              "The change didn't go through, and the answer didn't say why.") });
+          formsToggled(site, on, r);
         }
       });
     });
@@ -31988,6 +32103,8 @@
       formsRowActions: formsRowActions, formsFieldEntries: formsFieldEntries,
       formsSubmissionTitle: formsSubmissionTitle, formsSubmissionRowHtml: formsSubmissionRowHtml,
       formsStatusCopy: formsStatusCopy, siteFormsSectionHtml: siteFormsSectionHtml,
+      formsReviewHtml: formsReviewHtml, formsToggleFailureCopy: formsToggleFailureCopy,
+      openFormsReview: openFormsReview,
       formsExportFilename: formsExportFilename, formsSelectedIds: formsSelectedIds,
       loadSiteForms: loadSiteForms,
       getFormsView: function () { return formsView; },

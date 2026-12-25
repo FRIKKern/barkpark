@@ -41,6 +41,9 @@ defmodule BarkparkCloud.StudioLinkFakeHttpClient do
   upstream: the fake sleeps `ms` (in the CALLING process, never inside the Agent)
   before returning `response` — this is what the aggregate-deadline test drives.
 
+  In a map, a response may also be a function of the request, for a box that
+  remembers what it was sent (`BarkparkCloud.FormsBox`).
+
   Usage:
 
       StudioLinkFakeHttpClient.program([
@@ -100,6 +103,9 @@ defmodule BarkparkCloud.StudioLinkFakeHttpClient do
       {:delay, ms, actual} ->
         Process.sleep(ms)
         actual
+
+      answer when is_function(answer, 1) ->
+        answer.(req)
 
       other ->
         other

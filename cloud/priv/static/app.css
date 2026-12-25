@@ -7011,6 +7011,14 @@ a.btn.site-open, a.btn.site-open:hover { text-decoration: none; }
    minmax(0, 1fr) track is the parent-side escape. */
 .form-sub-fields dd { margin: 0; white-space: pre-wrap; overflow-wrap: break-word; }
 .form-sub-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+/* The review before a change goes live: every setting, now and after. */
+.forms-review { max-height: 50vh; overflow: auto; }
+.forms-review table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--text-sm); }
+.forms-review th, .forms-review td {
+  padding: 8px 8px 8px 0; text-align: left; vertical-align: top;
+  border-bottom: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.forms-review th { font-weight: 500; color: var(--muted-text); }
 /* The v4 site-detail headline: domain + honest state chip on one line. */
 .site-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 

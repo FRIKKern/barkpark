@@ -1505,13 +1505,6 @@ defmodule BarkparkCloud.ConsoleReaderCensusTest do
           "try-again-shortly sentence owed."
     },
     %{
-      code: "instance_refused",
-      site: "router.ex POST /v1/barkparks/:id/push-relay",
-      reason:
-        "CLI-only: the push-relay route has zero app.js callers — relay setup is " <>
-          "a bp verb today. Flip: a console push-relay control ships."
-    },
-    %{
       code: "invalid_bundle_ref",
       site: "router.ex resurrect (POST /v1/resurrect)",
       reason:
@@ -1619,7 +1612,7 @@ defmodule BarkparkCloud.ConsoleReaderCensusTest do
       code: "push_relay_unsupported",
       site: "router.ex POST /v1/barkparks/:id/push-relay",
       reason:
-        "CLI-only: same zero-console-caller route as instance_refused — relay " <>
+        "CLI-only: the push-relay route has zero app.js callers — relay " <>
           "setup is a bp verb. Flip: a console push-relay control ships."
     },
     %{

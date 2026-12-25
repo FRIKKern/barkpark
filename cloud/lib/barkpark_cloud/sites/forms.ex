@@ -34,13 +34,20 @@ defmodule BarkparkCloud.Sites.Forms do
       in the same dataset is not reachable through this site's route;
     * export filters the selected ids through the same site-scoped list.
 
-  ## Why the endpoint document is written and then published
+  ## Turning forms on or off
 
   The intake reads the PUBLISHED `form-endpoint-<slug>` first and falls back
-  to the draft. A `createOrReplace` alone writes a draft, so a disable written
-  as a draft would sit behind an older published `enabled: true` and change
-  nothing. Every write here is `createOrReplace` + `publish` in one atomic
-  batch, so what the intake reads is always what the console last set.
+  to the draft, so a change counts only once it is published. A box publishes
+  without a review only a document that the same request creates
+  (`docs/contracts/publish-approval.md`). So `put_endpoint/4`:
+
+    * creates and publishes a document that does not exist, in one batch;
+    * writes nothing when the document already says what we want;
+    * otherwise answers `{:review, _}`: the whole document as it is and as it
+      will be, for a person to confirm. Nothing here ever confirms by itself.
+
+  A draft that says something else may be somebody's work. It is never written
+  over, and forms stay as they are until it is published or discarded.
   """
 
   alias BarkparkCloud.Registry
@@ -160,13 +167,7 @@ defmodule BarkparkCloud.Sites.Forms do
 
       case Registry.relay_admin(bp, :get, path) do
         {:ok, status, %{"result" => %{} = doc}} when status in 200..299 ->
-          {:ok,
-           %{
-             present: true,
-             enabled: doc["enabled"] == true,
-             allowed_origins: list_of_strings(doc["allowed_origins"]),
-             fields: list_of_strings(doc["fields"])
-           }}
+          {:ok, endpoint_json(doc)}
 
         {:ok, 404, _} ->
           {:ok, %{present: false}}
@@ -178,51 +179,216 @@ defmodule BarkparkCloud.Sites.Forms do
   end
 
   @doc """
-  Write the endpoint document with `enabled` and publish it, in one batch.
+  Turn the endpoint on or off. The document holds the default field list (what
+  the template's form posts) and the site's CURRENT allowed origins, so turning
+  forms off and on again also picks up a domain attached in between.
 
-  Both directions write the whole document: the default field list (what the
-  template's form posts) and the site's CURRENT allowed origins, so turning
-  forms off and on again also picks up a domain attached in between. The box
-  refuses the write with a 422 if the document breaks the contract; nothing is
-  written then.
+    * `{:ok, endpoint}`: that is what the box holds now.
+    * `{:review, review}`: a person has to read `before` and `result` first.
+      Nothing readers or visitors meet has changed. Send `review.review` back
+      as the last argument to publish exactly what was shown.
+      `draft_revision` is set only when this call saved the draft; give it to
+      `discard_draft/3` on a no.
+    * `{:error, :unpublished_changes}`: a draft with other content is there.
+    * `{:error, :publish_review_stale}`: something changed since the review.
+    * `{:error, :publish_unconfirmed}`: it was published, but the box did not
+      answer the read afterwards.
+
+  With a review, `enabled` in the answer is read back from the box: the review
+  is opaque, so `enabled?` cannot tell what it publishes.
   """
-  def put_endpoint(%Site{} = site, bp, enabled?) when is_boolean(enabled?) do
-    with {:ok, {ws, proj, ds}} <- content_binding(site),
-         :ok <- ensure_plugin(bp),
-         origins when origins != [] <- allowed_origins(site, bp) do
-      id = endpoint_doc_id(site)
+  def put_endpoint(site, bp, enabled?, review \\ nil)
 
-      doc = %{
-        "_id" => id,
-        "_type" => @endpoint_type,
-        "title" => "Form endpoint — #{site.slug}",
-        "content" => %{
-          "site" => site.slug,
-          "enabled" => enabled?,
-          "allowed_origins" => origins,
-          "fields" => @default_fields
-        }
+  def put_endpoint(%Site{} = site, bp, enabled?, nil) when is_boolean(enabled?) do
+    with {:ok, at} <- writable(site, bp),
+         origins when origins != [] <- allowed_origins(site, bp),
+         {:ok, newest} <- stored(bp, at, "drafts"),
+         {:ok, live} <- if(draft?(newest), do: stored(bp, at, "published"), else: {:ok, newest}) do
+      want = %{
+        "site" => site.slug,
+        "enabled" => enabled?,
+        "allowed_origins" => origins,
+        "fields" => @default_fields
       }
 
-      body = %{
-        "mutations" => [
-          %{"createOrReplace" => doc},
-          %{"publish" => %{"id" => id, "type" => @endpoint_type}}
-        ]
-      }
-
-      case Registry.relay_admin(bp, :post, scoped(ws, proj) <> "/v1/data/mutate/#{enc(ds)}", body) do
-        {:ok, status, _} when status in 200..299 ->
-          {:ok,
-           %{present: true, enabled: enabled?, allowed_origins: origins, fields: @default_fields}}
-
-        other ->
-          relay_error(other)
+      cond do
+        # What the intake reads now, a lone draft included.
+        same?(live || newest, want) -> {:ok, endpoint_json(live || newest)}
+        is_nil(newest) -> create(bp, at, site, want)
+        # Our own draft from a dialog that was closed, or the same change by hand.
+        live && draft?(newest) && same?(newest, want) -> review(bp, at, nil)
+        draft?(newest) -> {:error, :unpublished_changes}
+        true -> change(bp, at, site, live, want)
       end
     else
       [] -> {:error, :not_live}
       err -> err
     end
+  end
+
+  def put_endpoint(%Site{} = site, bp, enabled?, review)
+      when is_boolean(enabled?) and is_binary(review) do
+    with {:ok, at} <- writable(site, bp) do
+      approval = %{"review" => review, "confirm" => true}
+      publish = %{"id" => at.id, "type" => @endpoint_type, "publishApproval" => approval}
+
+      case mutate(bp, at, [%{"publish" => publish}]) do
+        {:ok, status, _} when status in 200..299 ->
+          case stored(bp, at, "raw") do
+            {:ok, %{} = doc} -> {:ok, endpoint_json(doc)}
+            _ -> {:error, :publish_unconfirmed}
+          end
+
+        {:ok, status, _} when status in [404, 409, 412, 428] ->
+          {:error, :publish_review_stale}
+
+        other ->
+          relay_error(other)
+      end
+    end
+  end
+
+  @doc """
+  Remove the draft a `{:review, _}` saved, after a no. Only at the revision it
+  was saved with: `{:ok, false}` when it is gone or somebody has changed it.
+  """
+  def discard_draft(%Site{} = site, bp, revision) when is_binary(revision) do
+    with {:ok, triple} <- content_binding(site) do
+      at = place(site, triple)
+
+      op = %{
+        "id" => "drafts." <> at.id,
+        "type" => @endpoint_type,
+        "ifRevisionID" => revision
+      }
+
+      case mutate(bp, at, [%{"deleteExactDraft" => op}]) do
+        {:ok, status, _} when status in 200..299 -> {:ok, true}
+        {:ok, status, _} when status in [404, 412] -> {:ok, false}
+        other -> relay_error(other)
+      end
+    end
+  end
+
+  defp writable(site, bp) do
+    with {:ok, triple} <- content_binding(site),
+         :ok <- ensure_plugin(bp),
+         do: {:ok, place(site, triple)}
+  end
+
+  # Where the document lives. The id comes from the site, never from a request.
+  defp place(site, {ws, proj, ds}),
+    do: %{data: scoped(ws, proj) <> "/v1/data", dataset: enc(ds), id: endpoint_doc_id(site)}
+
+  defp stored(bp, at, perspective) do
+    path =
+      "#{at.data}/doc/#{at.dataset}/#{@endpoint_type}/#{enc(at.id)}?perspective=#{perspective}"
+
+    case Registry.relay_admin(bp, :get, path) do
+      {:ok, status, %{"result" => %{} = doc}} when status in 200..299 -> {:ok, doc}
+      {:ok, 404, _} -> {:ok, nil}
+      other -> relay_error(other)
+    end
+  end
+
+  defp mutate(bp, at, mutations),
+    do:
+      Registry.relay_admin(bp, :post, "#{at.data}/mutate/#{at.dataset}", %{
+        "mutations" => mutations
+      })
+
+  defp draft?(%{"_draft" => true}), do: true
+  defp draft?(%{"_id" => "drafts." <> _}), do: true
+  defp draft?(_), do: false
+
+  defp same?(nil, _want), do: false
+
+  defp same?(doc, want) do
+    doc["site"] == want["site"] and doc["enabled"] == want["enabled"] and
+      same_set?(doc["allowed_origins"], want["allowed_origins"]) and
+      same_set?(doc["fields"], want["fields"])
+  end
+
+  defp same_set?(a, b), do: is_list(a) and Enum.sort(a) == Enum.sort(b)
+
+  defp document(at, title, content),
+    do: %{"_id" => at.id, "_type" => @endpoint_type, "title" => title, "content" => content}
+
+  defp publish_op(at), do: %{"publish" => %{"id" => at.id, "type" => @endpoint_type}}
+
+  defp create(bp, at, site, want) do
+    case mutate(bp, at, [%{"create" => document(at, title(site), want)}, publish_op(at)]) do
+      {:ok, status, _} when status in 200..299 -> {:ok, endpoint_json(want)}
+      # Somebody made it since we looked, as a draft or published.
+      {:ok, status, _} when status in [409, 428] -> {:error, :publish_review_stale}
+      other -> relay_error(other)
+    end
+  end
+
+  # A box from before the review rule takes this. One with the rule answers 428
+  # and stores none of it.
+  defp change(bp, at, site, live, want) do
+    replace = %{"createOrReplace" => document(at, title(site), want)}
+
+    case mutate(bp, at, [replace, publish_op(at)]) do
+      {:ok, status, _} when status in 200..299 ->
+        {:ok, endpoint_json(want)}
+
+      {:ok, 428, %{"error" => %{"code" => "publish_approval_required"}}} ->
+        propose(bp, at, live, want)
+
+      other ->
+        relay_error(other)
+    end
+  end
+
+  # `create`, not `patch`: it is refused when a draft has turned up, so the
+  # draft we may later discard is ours alone. It starts from the published
+  # document, so fields we do not know stay.
+  defp propose(bp, at, live, want) do
+    kept = Map.reject(live, fn {key, _} -> key == "title" or String.starts_with?(key, "_") end)
+
+    case mutate(bp, at, [%{"create" => document(at, live["title"], Map.merge(kept, want))}]) do
+      {:ok, status, body} when status in 200..299 -> review(bp, at, saved_revision(body))
+      {:ok, 409, _} -> {:error, :unpublished_changes}
+      other -> relay_error(other)
+    end
+  end
+
+  defp saved_revision(%{"results" => [%{"document" => %{"_rev" => rev}} | _]}), do: rev
+  defp saved_revision(_), do: nil
+
+  defp review(bp, at, draft_revision) do
+    ask = %{"id" => at.id, "type" => @endpoint_type}
+
+    case Registry.relay_admin(bp, :post, "#{at.data}/publish-review/#{at.dataset}", ask) do
+      {:ok, status, %{"review" => token, "result" => %{} = result} = body}
+      when status in 200..299 and is_binary(token) ->
+        {:review,
+         %{
+           before: body["before"],
+           result: result,
+           review: token,
+           draft_revision: draft_revision
+         }}
+
+      {:ok, 404, _} ->
+        {:error, :publish_review_stale}
+
+      other ->
+        relay_error(other)
+    end
+  end
+
+  defp title(site), do: "Form endpoint — #{site.slug}"
+
+  defp endpoint_json(doc) do
+    %{
+      present: true,
+      enabled: doc["enabled"] == true,
+      allowed_origins: list_of_strings(doc["allowed_origins"]),
+      fields: list_of_strings(doc["fields"])
+    }
   end
 
   # The box's installed-plugin roster (`GET /v1/plugins`, admin + operator

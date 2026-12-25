@@ -12869,7 +12869,10 @@ defmodule BarkparkCloud.Web.Router do
   #   409 forms_unsupported   the box's plugin roster has no `forms` (the
   #                           intake route does not exist there)
   #   409 not_live / no_admin_token   the box cannot be driven yet
+  #   409 unpublished_changes / publish_review_stale   somebody else's change
+  #                           stands in the way; ours was not made
   #   502 instance_unreachable / instance_refused   the box did not answer / refused
+  #   502 publish_unconfirmed   published, but the read afterwards failed
 
   # GET /v1/sites/:id/forms → 200 {forms, submissions, has_more}
   get "/v1/sites/:id/forms" do
@@ -12890,38 +12893,64 @@ defmodule BarkparkCloud.Web.Router do
   end
 
   # PUT /v1/sites/:id/forms {enabled: bool} → 200 {forms}
+  #   → 409 {error: "publish_review_required", review: {before, result, review,
+  #     draft_revision}} when a published endpoint has to change. Show `before`
+  #     and `result` whole. On a yes, send {enabled, publishApproval: {review,
+  #     confirm: true}}. On a no, send {discard_draft: draft_revision}.
+  #     The box's rule: docs/contracts/publish-approval.md.
   #
   # The box write happens FIRST; the control plane's `forms_enabled` bit moves
   # only after the box accepted it, so the bit never names an endpoint the box
   # does not hold. The bit is what hands the NEXT deploy BARKPARK_FORMS_URL —
   # the response says so (`redeploy_needed`), because a site already live keeps
   # serving pages built without the form until it is rebuilt.
+  # It follows what the box answers, not `enabled` in the request.
   put "/v1/sites/:id/forms" do
     with_team_site(conn, {:ability, "write"}, fn conn, site ->
       case conn.body_params do
-        %{"enabled" => enabled} when is_boolean(enabled) ->
+        %{"enabled" => enabled, "publishApproval" => %{"review" => review, "confirm" => true}}
+        when is_boolean(enabled) and is_binary(review) ->
+          put_forms(conn, site, enabled, review)
+
+        %{"enabled" => enabled} = body
+        when is_boolean(enabled) and not is_map_key(body, "publishApproval") ->
+          put_forms(conn, site, enabled, nil)
+
+        %{"discard_draft" => revision} when is_binary(revision) and revision != "" ->
           bp = Registry.get_barkpark(site.barkpark_id)
 
-          with {:ok, endpoint} <- Forms.put_endpoint(site, bp, enabled),
-               {:ok, updated} <- Registry.set_site_forms_enabled(site, enabled) do
-            push_event(updated.team_id, "sites")
-
-            json(conn, 200, %{
-              forms: forms_json(updated, bp, endpoint),
-              redeploy_needed: site.forms_enabled != enabled
-            })
-          else
-            {:error, %Ecto.Changeset{} = cs} ->
-              json(conn, 422, %{error: "invalid", details: errors(cs)})
-
-            {:error, reason} ->
-              forms_refusal(conn, reason)
+          case Forms.discard_draft(site, bp, revision) do
+            {:ok, discarded} -> json(conn, 200, %{discarded: discarded})
+            {:error, reason} -> forms_refusal(conn, reason)
           end
 
         _ ->
           json(conn, 422, %{error: "invalid", details: %{enabled: ["must be true or false"]}})
       end
     end)
+  end
+
+  defp put_forms(conn, site, enabled, review) do
+    bp = Registry.get_barkpark(site.barkpark_id)
+
+    with {:ok, endpoint} <- Forms.put_endpoint(site, bp, enabled, review),
+         {:ok, updated} <- Registry.set_site_forms_enabled(site, endpoint.enabled) do
+      push_event(updated.team_id, "sites")
+
+      json(conn, 200, %{
+        forms: forms_json(updated, bp, endpoint),
+        redeploy_needed: site.forms_enabled != endpoint.enabled
+      })
+    else
+      {:review, review} ->
+        json(conn, 409, %{error: "publish_review_required", review: review})
+
+      {:error, %Ecto.Changeset{} = cs} ->
+        json(conn, 422, %{error: "invalid", details: errors(cs)})
+
+      {:error, reason} ->
+        forms_refusal(conn, reason)
+    end
   end
 
   # PATCH /v1/sites/:id/forms/submissions/:sub_id {state?, spam?} → 200 {submission}
@@ -13020,6 +13049,15 @@ defmodule BarkparkCloud.Web.Router do
   defp forms_refusal(conn, :instance_error), do: json(conn, 502, %{error: "instance_unreachable"})
   defp forms_refusal(conn, :not_found), do: json(conn, 404, %{error: "not_found"})
   defp forms_refusal(conn, :conflict), do: json(conn, 409, %{error: "conflict"})
+
+  defp forms_refusal(conn, :unpublished_changes),
+    do: json(conn, 409, %{error: "unpublished_changes"})
+
+  defp forms_refusal(conn, :publish_review_stale),
+    do: json(conn, 409, %{error: "publish_review_stale"})
+
+  defp forms_refusal(conn, :publish_unconfirmed),
+    do: json(conn, 502, %{error: "publish_unconfirmed"})
 
   defp forms_refusal(conn, :invalid) do
     json(conn, 422, %{

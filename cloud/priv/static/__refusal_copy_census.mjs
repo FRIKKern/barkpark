@@ -731,6 +731,10 @@ const PIN = [
   { key: "MAP|ERRORS.instance_unreachable", verdict: "CONSULTED", copy: "Couldn't reach the instance — try again in a moment." },
   // task-71082f5541c13b53 (N-08): every /v1/sites/:id/forms route's 409 (router.ex forms_refusal/2).
   { key: "MAP|ERRORS.forms_unsupported", verdict: "CONSULTED", copy: "This instance doesn't have the forms plugin turned on, so it can't tak..." },
+  // PUT /v1/sites/:id/forms (router.ex forms_refusal/2): two 409s and the 502 after a publish.
+  { key: "MAP|ERRORS.publish_review_stale", verdict: "CONSULTED", copy: "The form settings changed while you were reading, so your change was n..." },
+  { key: "MAP|ERRORS.unpublished_changes", verdict: "CONSULTED", copy: "There are unpublished changes to this form's settings. Publish or disc..." },
+  { key: "MAP|ERRORS.publish_unconfirmed", verdict: "CONSULTED", copy: "Your change was sent, but the instance didn't say where the forms stan..." },
   // task-8b4a4776ba35a9cd: the 409 on POST /v1/billing/checkout for a team that already pays.
   { key: "MAP|ERRORS.already_subscribed", verdict: "CONSULTED", copy: "Your team already has a paid plan. Change or cancel it from Manage bil..." },
   // task-e4cdc0f2e7766e1a: the 409 on POST /v1/account/two-factor/enroll while 2FA is ON.
@@ -1017,7 +1021,9 @@ const PIN = [
   { key: "FN|siteFormsSectionHtml|a90bab43", verdict: "UNREVIEWED", copy: "<button class=\"btn btn-ghost btn-sm\" type=\"button\" data-forms-export=\"" },
   { key: "FN|siteFormsSectionHtml|c043c1cf", verdict: "UNREVIEWED", copy: "<button class=\"btn btn-ghost btn-sm\" type=\"button\" data-forms-export=\"" },
   { key: "FN|siteFormsSectionHtml|4b660db6", verdict: "UNREVIEWED", copy: "<p class=\"deploys-note\">Showing the 200 most recent submissions.</p>" },
-  { key: "FN|wireSiteForms|757e4c9f", verdict: "CONSULTED", copy: "You don't have permission to change this site's forms." },
+  { key: "FN|formsToggleFailureCopy|7892f2f9", verdict: "CONSULTED", copy: "Nothing was changed. Forms are still" },
+  { key: "FN|formsToggleFailureCopy|757e4c9f", verdict: "CONSULTED", copy: "You don't have permission to change this site's forms." },
+  { key: "FN|formsToggleFailureCopy|7d1c83f1", verdict: "CONSULTED", copy: "The change didn't go through, and the answer didn't say why." },
   { key: "FN|wireSiteForms|7d1c83f1", verdict: "CONSULTED", copy: "The change didn't go through, and the answer didn't say why." },
   { key: "FN|wireSiteForms|ace3602b", verdict: "CONSULTED", copy: "You don't have permission to change this site's submissions." },
   { key: "FN|wireSiteForms|530c7822", verdict: "CONSULTED", copy: "You don't have permission to export this site's submissions." },

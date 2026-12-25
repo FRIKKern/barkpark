@@ -27,7 +27,7 @@ defmodule BarkparkCloud.Web.RouterSiteFormsTest do
   import Plug.Test
   import Plug.Conn
 
-  alias BarkparkCloud.{Accounts, Registry, StudioLinkFakeHttpClient}
+  alias BarkparkCloud.{Accounts, FormsBox, Registry, StudioLinkFakeHttpClient}
   alias BarkparkCloud.Registry.Vault
   alias BarkparkCloud.Sites.{Deploy, FakeBoxRelay, Forms}
   alias BarkparkCloud.Web.Router
@@ -348,55 +348,148 @@ defmodule BarkparkCloud.Web.RouterSiteFormsTest do
   ## ── PUT: turning the endpoint on and off ─────────────────────────────────────
 
   describe "PUT /v1/sites/:id/forms" do
-    test "enabling writes the endpoint document AND publishes it, then sets the control plane's bit" do
+    defp form(site, enabled) do
+      %{
+        "site" => site.slug,
+        "enabled" => enabled,
+        "allowed_origins" => [@instance_url],
+        "fields" => Forms.default_fields()
+      }
+    end
+
+    defp put_forms(site, user, body),
+      do: req(:put, "/v1/sites/#{site.id}/forms", login_token(user), body)
+
+    defp yes(enabled, review),
+      do: %{"enabled" => enabled, "publishApproval" => %{"review" => review, "confirm" => true}}
+
+    test "enabling creates and publishes the endpoint document, then sets the control plane's bit" do
       {user, team} = user_with_team()
       bp = live_barkpark(team)
       site = static_site(bp, %{domains: ["Blog.Example.com"]})
-      program_inbox(site, [])
+      id = Forms.endpoint_doc_id(site)
+      box = FormsBox.start(ids: [id])
 
-      conn = req(:put, "/v1/sites/#{site.id}/forms", login_token(user), %{"enabled" => true})
+      conn = put_forms(site, user, %{"enabled" => true})
       assert conn.status == 200
       body = decode(conn)
       assert body["forms"]["enabled"] == true
       assert body["forms"]["accepting"] == true
       assert body["redeploy_needed"] == true
 
-      assert [write] = requests_to(:post, @mutate_path)
-
-      %{"mutations" => [%{"createOrReplace" => doc}, %{"publish" => publish}]} =
-        Jason.decode!(write.body)
-
-      assert doc["_id"] == "form-endpoint-#{site.slug}"
-      assert doc["_type"] == "form_endpoint"
-      assert doc["content"]["site"] == site.slug
-      assert doc["content"]["enabled"] == true
-      assert doc["content"]["fields"] == Forms.default_fields()
       # The box's own origin (sites are served at <box>/sites/<slug>/) plus every
       # custom domain, lowercased — the exact strings the intake compares.
-      assert doc["content"]["allowed_origins"] == [@instance_url, "https://blog.example.com"]
-      assert publish == %{"id" => "form-endpoint-#{site.slug}", "type" => "form_endpoint"}
+      origins = [@instance_url, "https://blog.example.com"]
+      assert FormsBox.live(box, id) == %{form(site, true) | "allowed_origins" => origins}
+      assert FormsBox.draft(box, id) == nil
+      assert FormsBox.writes(box) == [["create", "publish"]]
 
       assert Registry.get_site(site.id).forms_enabled
     end
 
-    test "disabling writes enabled:false and publishes it, and clears the bit" do
+    test "disabling answers the whole review, and turns off only on the yes" do
+      {user, team} = user_with_team()
+      bp = live_barkpark(team)
+      {:ok, site} = Registry.set_site_forms_enabled(static_site(bp), true)
+      id = Forms.endpoint_doc_id(site)
+      box = FormsBox.start(live: %{id => form(site, true)})
+
+      asked = put_forms(site, user, %{"enabled" => false})
+      assert asked.status == 409
+      assert %{"error" => "publish_review_required", "review" => review} = decode(asked)
+      assert review["before"]["content"] == form(site, true)
+      assert review["result"]["content"] == form(site, false)
+      assert is_binary(review["draft_revision"])
+      assert FormsBox.live(box, id)["enabled"] == true
+      assert Registry.get_site(site.id).forms_enabled
+
+      conn = put_forms(site, user, yes(false, review["review"]))
+      assert conn.status == 200
+      assert decode(conn)["forms"]["enabled"] == false
+      assert decode(conn)["forms"]["accepting"] == false
+      assert decode(conn)["redeploy_needed"] == true
+      assert FormsBox.live(box, id)["enabled"] == false
+      refute Registry.get_site(site.id).forms_enabled
+    end
+
+    test "the bit follows what was published, not `enabled` in the request" do
       {user, team} = user_with_team()
       bp = live_barkpark(team)
       site = static_site(bp)
-      {:ok, site} = Registry.set_site_forms_enabled(site, true)
-      program_inbox(site, [])
+      FormsBox.start(live: %{Forms.endpoint_doc_id(site) => form(site, false)})
 
-      conn = req(:put, "/v1/sites/#{site.id}/forms", login_token(user), %{"enabled" => false})
+      turns_on = decode(put_forms(site, user, %{"enabled" => true}))["review"]["review"]
+      conn = put_forms(site, user, yes(false, turns_on))
+
       assert conn.status == 200
-      assert decode(conn)["forms"]["enabled"] == false
+      assert decode(conn)["forms"]["enabled"] == true
+      assert decode(conn)["redeploy_needed"] == true
+      assert Registry.get_site(site.id).forms_enabled
+    end
 
-      assert [write] = requests_to(:post, @mutate_path)
+    test "a review of a neighbour's form publishes neither, also when the request names it" do
+      {user, team} = user_with_team()
+      bp = live_barkpark(team)
+      {:ok, site} = Registry.set_site_forms_enabled(static_site(bp), true)
+      neighbour = static_site(bp)
+      {id, other} = {Forms.endpoint_doc_id(site), Forms.endpoint_doc_id(neighbour)}
+      box = FormsBox.start(live: %{id => form(site, true), other => form(neighbour, true)})
 
-      %{"mutations" => [%{"createOrReplace" => doc}, %{"publish" => _}]} =
-        Jason.decode!(write.body)
+      theirs = decode(put_forms(neighbour, user, %{"enabled" => false}))["review"]["review"]
+      assert put_forms(site, user, %{"enabled" => false}).status == 409
 
-      assert doc["content"]["enabled"] == false
-      refute Registry.get_site(site.id).forms_enabled
+      body = Map.merge(yes(false, theirs), %{"id" => other, "slug" => neighbour.slug})
+      conn = put_forms(site, user, body)
+
+      assert conn.status == 409
+      assert decode(conn) == %{"error" => "publish_review_stale"}
+      assert FormsBox.live(box, id)["enabled"] == true
+      assert FormsBox.live(box, other)["enabled"] == true
+      assert Registry.get_site(site.id).forms_enabled
+    end
+
+    test "a review without the yes is a 422 and nothing reaches the box" do
+      {user, team} = user_with_team()
+      bp = live_barkpark(team)
+      site = static_site(bp)
+
+      for approval <- [%{"review" => "r"}, %{"review" => "r", "confirm" => "true"}, "r", nil] do
+        StudioLinkFakeHttpClient.program(%{})
+        conn = put_forms(site, user, %{"enabled" => true, "publishApproval" => approval})
+        assert conn.status == 422, inspect(approval)
+        assert StudioLinkFakeHttpClient.requests() == []
+      end
+    end
+
+    test "a no removes the draft the review saved" do
+      {user, team} = user_with_team()
+      bp = live_barkpark(team)
+      {:ok, site} = Registry.set_site_forms_enabled(static_site(bp), true)
+      id = Forms.endpoint_doc_id(site)
+      box = FormsBox.start(live: %{id => form(site, true)})
+      revision = decode(put_forms(site, user, %{"enabled" => false}))["review"]["draft_revision"]
+
+      conn = put_forms(site, user, %{"discard_draft" => revision})
+      assert conn.status == 200
+      assert decode(conn) == %{"discarded" => true}
+      assert FormsBox.draft(box, id) == nil
+      assert FormsBox.live(box, id)["enabled"] == true
+      assert Registry.get_site(site.id).forms_enabled
+    end
+
+    test "somebody's unpublished changes stand, and the answer says they are there" do
+      {user, team} = user_with_team()
+      bp = live_barkpark(team)
+      {:ok, site} = Registry.set_site_forms_enabled(static_site(bp), true)
+      id = Forms.endpoint_doc_id(site)
+      theirs = Map.put(form(site, true), "fields", ["name", "company"])
+      box = FormsBox.start(live: %{id => form(site, true)}, drafts: %{id => theirs})
+
+      conn = put_forms(site, user, %{"enabled" => false})
+      assert conn.status == 409
+      assert decode(conn) == %{"error" => "unpublished_changes"}
+      assert FormsBox.draft(box, id) == theirs
+      assert Registry.get_site(site.id).forms_enabled
     end
 
     test "a box that refuses the write leaves the control plane's bit where it was" do
@@ -405,6 +498,7 @@ defmodule BarkparkCloud.Web.RouterSiteFormsTest do
       site = static_site(bp)
 
       program_inbox(site, [],
+        endpoint: box_json(404, %{"error" => %{"code" => "not_found"}}),
         mutate: box_json(422, %{"error" => %{"code" => "validation_failed"}})
       )
 

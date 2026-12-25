@@ -599,7 +599,7 @@ const PIN = [
   { fn: "runPromote", verb: "POST", route: "/v1/sites/:*/deployments/:*/promote", elevated: false, predicate: null, auth_fn: A_USER_OR_PAT + " + " + A_ABILITY, context_fn: null, note: "ruling (a): the promote/rollback pair are plain-member for a session" },
   { fn: "runCancel", verb: "POST", route: "/v1/sites/:*/deployments/:*/cancel", elevated: false, predicate: null, auth_fn: A_USER_OR_PAT + " + " + A_ABILITY, context_fn: null, note: "ruling (a), task-4187bcf6d0424cfc: the operator cancel is gated exactly like promote (user-or-PAT + write ability), with no role read" },
   { fn: "runSiteRollback", verb: "POST", route: "/v1/sites/:*/rollback", elevated: false, predicate: null, auth_fn: null, context_fn: H_TEAM_SITE, note: "ruling (a)" },
-  { fn: "wireSiteForms", verb: "PUT", route: "/v1/sites/:*/forms", elevated: false, predicate: null, auth_fn: null, context_fn: H_TEAM_SITE, note: "N-08 ruling (a): turning a site's form endpoint on/off is with_team_site(conn, {:ability, \"write\"}); no role read on the path" },
+  { fn: "putSiteForms", verb: "PUT", route: "/v1/sites/:*/forms", elevated: false, predicate: null, auth_fn: null, context_fn: H_TEAM_SITE, note: "N-08 ruling (a): turning a site's form endpoint on/off is with_team_site(conn, {:ability, \"write\"}); no role read on the path" },
   { fn: "wireSiteForms", verb: "PATCH", route: "/v1/sites/:*/forms/submissions/:*", elevated: false, predicate: null, auth_fn: null, context_fn: H_TEAM_SITE, note: "N-08 ruling (a): marking a submission seen/new/spam is the same team-scoped write tier" },
   { fn: "wireSiteForms", verb: "POST", route: "/v1/sites/:*/forms/export", elevated: false, predicate: null, auth_fn: null, context_fn: H_TEAM_SITE, note: "N-08 ruling (a): export is gated on write (a bulk personal-data copy) but still team-scoped only, no role read" },
   { fn: "runSiteDelete", verb: "DELETE", route: "/v1/sites/:*", elevated: false, predicate: null, auth_fn: null, context_fn: H_TEAM_SITE, note: "cch-w67 crown: the console's FIRST caller of DELETE /v1/sites/:id. NOT elevated, and the judgement is re-derivable rather than inherited: the route is with_team_site(conn, {:ability,\"write\"}), a browser session is assigned [\"root\"], and Registry.get_team_site filters on TENANCY only — no role read exists anywhere on the path. The INSTANCE Decommission on the same screen family is require_current_team_admin, a strictly higher tier; predicating this row on that band would withhold a control the server honours" },
@@ -1764,7 +1764,7 @@ if (unresolved.length) {
 // never by arithmetic over two branches' numbers.
 // task-71082f5541c13b53 (N-08): THREE MEMBER ROWS ADDED, no tier moved — the
 // form inbox's PUT /v1/sites/:*/forms, PATCH /v1/sites/:*/forms/submissions/:*
-// and POST /v1/sites/:*/forms/export, all three in wireSiteForms. Each route is
+// and POST /v1/sites/:*/forms/export (putSiteForms and wireSiteForms). Each route is
 // `with_team_site(conn, {:ability, "write"}, …)`: a browser session carries
 // ["root"] and Registry.get_team_site filters on TENANCY only, so there is no
 // role read anywhere on the path and nothing for a predicate to agree with —
