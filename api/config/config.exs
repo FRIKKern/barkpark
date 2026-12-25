@@ -63,7 +63,8 @@ config :barkpark, BarkparkWeb.Endpoint,
 # this server and on a registered host. One of the models Studio's menu offers:
 # haiku, sonnet, opus or fable. Any other value means no default, and a chat then
 # asks the person to choose. Set it per host with BARKPARK_CHAT_DEFAULT_MODEL
-# (runtime.exs); Studio's model menu shows it as "Default: Sonnet".
+# (runtime.exs); Studio's model menu shows it by name. The shipped default stands
+# only here.
 config :barkpark, :studio_chat, endpoint: BarkparkWeb.Endpoint, default_model: "sonnet"
 
 # Configure Elixir's Logger

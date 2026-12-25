@@ -9,10 +9,11 @@ defmodule Barkpark.StudioChat.ModelChoice do
   otherwise use its own setting, or the model an older conversation last ran on.
 
   The default is one setting, `config :barkpark, :studio_chat, default_model:`,
-  read from `BARKPARK_CHAT_DEFAULT_MODEL` (runtime.exs). It counts only when the
-  provider offers it (`Runtime.capabilities/1`), so a misspelt value is no
-  default rather than a surprise. A provider that offers no choice of model
-  (Codex today) has nothing to pick or default, and is not refused.
+  shipped in config.exs and set per host with `BARKPARK_CHAT_DEFAULT_MODEL`
+  (runtime.exs). It counts only when the provider offers it
+  (`Runtime.capabilities/1`), so a misspelt value is no default rather than a
+  surprise, and `missing_default/0` says so. A provider that offers no choice of
+  model (Codex today) has nothing to pick or default, and is not refused.
 
   `observe/3` records the model that answered in the conversation's `model`
   column, beside `model_choice`. When the two are different models it stores one
@@ -28,7 +29,6 @@ defmodule Barkpark.StudioChat.ModelChoice do
   alias Barkpark.StudioChat.Runtime
   alias Barkpark.StudioChat.Session
 
-  @shipped_default "sonnet"
   @unchosen [nil, "", "default"]
 
   @type resolved :: {:ok, String.t() | nil} | {:error, :no_chat_model}
@@ -40,12 +40,29 @@ defmodule Barkpark.StudioChat.ModelChoice do
   @doc "The server's default model for `provider`, or nil when none is set up."
   @spec configured(String.t()) :: String.t() | nil
   def configured(provider) do
-    setting =
-      :barkpark
-      |> Application.get_env(:studio_chat, [])
-      |> Keyword.get(:default_model, @shipped_default)
+    model = setting()
+    if model in offered(provider), do: model
+  end
 
-    if setting in offered(provider), do: setting
+  @doc """
+  Why there is no default to run on, for a refusal: none is set up, or the
+  setting holds a name that is not offered. The value itself is not shown.
+  """
+  @spec missing_default() :: String.t()
+  def missing_default do
+    if setting() in ["", "none"],
+      do: "This server has no default model.",
+      else: "The default model set up on this server is not a name it knows."
+  end
+
+  # The menu writes "Sonnet", so case and surrounding whitespace do not count.
+  defp setting do
+    :barkpark
+    |> Application.get_env(:studio_chat, [])
+    |> Keyword.get(:default_model)
+    |> to_string()
+    |> String.trim()
+    |> String.downcase()
   end
 
   @doc """
@@ -109,11 +126,12 @@ defmodule Barkpark.StudioChat.ModelChoice do
     with {:ok, model} <- resolve(provider, chosen(id)), do: {:ok, model, nil}
   end
 
+  # The stored name is not repeated: rows written before task-d0fa3f8e9d43fce5
+  # can hold a helper model's name there.
   defp moved_line(%Session{model: before} = session, model)
        when is_binary(before) and before != "" do
     if differs?(model, before) do
-      why(session) <>
-        " It now uses #{label(model)}, this server's default. Before, #{before} answered."
+      why(session) <> " It now uses #{label(model)}, this server's default."
     end
   end
 

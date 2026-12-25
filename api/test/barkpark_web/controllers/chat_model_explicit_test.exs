@@ -97,6 +97,9 @@ defmodule BarkparkWeb.ChatModelExplicitTest do
       end
     end)
 
+    # The shipped default is pinned by RuntimeChatDefaultModelTest alone.
+    server_default("sonnet")
+
     admin = "chat-model-admin-#{System.unique_integer([:positive])}"
     {:ok, _} = Auth.create_token(admin, "chat-model", @dataset, ["read", "write", "admin"])
     %{admin: admin}
@@ -176,12 +179,6 @@ defmodule BarkparkWeb.ChatModelExplicitTest do
       assert show(admin, session["id"])["model_choice"] == "opus"
     end
 
-    test "the shipped default is Sonnet", %{admin: admin} do
-      session = create!(admin)
-      assert send_turn(admin, session["id"]).status == 202
-      assert_receive {:opened, %{model: "sonnet"}}
-    end
-
     test "an older conversation resumes on the default, and says what changed", %{admin: admin} do
       sid = older_conversation!(admin, "claude-opus-4-8")
 
@@ -190,8 +187,7 @@ defmodule BarkparkWeb.ChatModelExplicitTest do
       assert show(admin, sid)["model_choice"] == "sonnet"
 
       assert notices(admin, sid) == [
-               "No model was chosen for this chat. It now uses Sonnet, " <>
-                 "this server's default. Before, claude-opus-4-8 answered."
+               "No model was chosen for this chat. It now uses Sonnet, this server's default."
              ]
     end
 
@@ -205,7 +201,10 @@ defmodule BarkparkWeb.ChatModelExplicitTest do
 
     test "with no default either, the send says to choose a model and nothing starts",
          %{admin: admin} do
-      for setting <- [nil, "none", "sonet"] do
+      none = "This server has no default model."
+      unknown = "The default model set up on this server is not a name it knows."
+
+      for {setting, why} <- [{nil, none}, {"none", none}, {"sonet", unknown}] do
         server_default(setting)
         sid = create!(admin)["id"]
 
@@ -214,7 +213,9 @@ defmodule BarkparkWeb.ChatModelExplicitTest do
           assert error["code"] == "chat_unsupported"
           assert error["message"] =~ "Choose a model for this chat, then send again"
           assert error["message"] =~ "haiku, sonnet, opus or fable"
+          assert error["message"] =~ why
           assert error["message"] =~ "BARKPARK_CHAT_DEFAULT_MODEL"
+          refute error["message"] =~ "sonet"
         end)
 
         refute_received {:opened, _}

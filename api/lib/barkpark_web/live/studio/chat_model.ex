@@ -78,7 +78,7 @@ defmodule BarkparkWeb.Studio.ChatModel do
         switch(assigns, nil, "Model → #{provider_name(assigns.provider)}'s own default.")
 
       {_, nil} ->
-        {:error, "This server has no default model. Choose one in the model menu."}
+        {:error, ModelChoice.missing_default() <> " Choose one in the model menu."}
 
       {_, model} ->
         line = "Model → #{ModelChoice.label(model)}, this server's default."
@@ -154,8 +154,8 @@ defmodule BarkparkWeb.Studio.ChatModel do
   @spec missing_text() :: String.t()
   def missing_text do
     "Choose a model in the menu below the message box, then send again. Your words were kept. " <>
-      "This server has no default model; an administrator can set one with " <>
-      "BARKPARK_CHAT_DEFAULT_MODEL (#{ModelChoice.offered_phrase("claude")})."
+      ModelChoice.missing_default() <>
+      " An administrator can set one with BARKPARK_CHAT_DEFAULT_MODEL (#{ModelChoice.offered_phrase("claude")})."
   end
 
   @doc "The tab's status after a refused send: a missing model is not a lost session."

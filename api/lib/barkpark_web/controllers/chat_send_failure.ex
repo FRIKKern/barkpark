@@ -89,8 +89,9 @@ defmodule BarkparkWeb.ChatSendFailure do
     do:
       {422, "chat_unsupported",
        "Choose a model for this chat, then send again: PATCH /v1/chat/sessions/:id with " <>
-         "model_choice (#{ModelChoice.offered_phrase("claude")}). This server has no default " <>
-         "model; an administrator can set one with BARKPARK_CHAT_DEFAULT_MODEL."}
+         "model_choice (#{ModelChoice.offered_phrase("claude")}). " <>
+         ModelChoice.missing_default() <>
+         " An administrator can set one with BARKPARK_CHAT_DEFAULT_MODEL."}
 
   def public_error(:host_cannot_receive_attachments),
     do:

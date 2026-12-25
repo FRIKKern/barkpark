@@ -105,6 +105,9 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
       end
     end)
 
+    # The shipped default is pinned by RuntimeChatDefaultModelTest alone.
+    server_default("sonnet")
+
     {:ok, conn: init_test_session(conn, %{"api_token" => @admin_token})}
   end
 
@@ -170,7 +173,7 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
     html = submit(view, "my words")
 
     assert html =~ "Choose a model in the menu below the message box, then send again."
-    assert html =~ "Your words were kept."
+    assert html =~ "Your words were kept. This server has no default model."
     refute_received {:opened, _}
     assert length(StudioChat.list_sessions()) == before
     assert %{composer_draft: "my words", status: :new} = lv_assigns(view)
@@ -178,6 +181,17 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
     render_change(element(view, "form[phx-change=set-model]"), %{"model" => "haiku"})
     submit(view, "my words")
     assert_receive {:opened, %{model: "haiku"}}
+  end
+
+  test "a default this server does not know is said, without its value", %{conn: conn} do
+    server_default("sonet")
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    assert picked(view) == "Choose a model"
+
+    html = submit(view, "my words")
+    assert html =~ "The default model set up on this server is not a name it knows."
+    refute html =~ "sonet"
+    refute_received {:opened, _}
   end
 
   test "an older chat with no choice resumes on the default, and says so", %{conn: conn} do
@@ -192,6 +206,7 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
     assert_receive {:opened, %{model: "sonnet", resume: true}}
     line = "No model was chosen for this chat. It now uses Sonnet"
     assert length(String.split(html, line)) == 2
+    refute html =~ "claude-opus-4-8 answered"
     assert picked(view) == "Sonnet"
   end
 
