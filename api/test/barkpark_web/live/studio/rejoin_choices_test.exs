@@ -152,6 +152,19 @@ defmodule BarkparkWeb.Studio.RejoinChoicesTest do
       assert stored(c) == before
     end
 
+    # A reference in a list is named by its place alone (`doc[refs][1]`), so the
+    # list is named once.
+    test "#{surface}: a switch, and a value in a list: told at their field", c do
+      view = tab(c, @surface)
+      tells(view, [%{name: "doc[on]", mine: "On"}, %{name: "doc[tags][1]"}])
+      assert stored(c) == @content
+      assert says(view) == "Not saved: On, Tags"
+      text = banner(view)
+      assert text =~ "On: you chose “On” while the connection was down."
+      assert text =~ "Tags: you changed this while the connection was down."
+      refute text =~ "Tags: Tags:"
+    end
+
     # A date with a time is sent alone, as the words are (`RejoinWords.only/3`).
     test "#{surface}: a date with a time, sent alone, is stored, and nothing else in the post", c do
       view = tab(c, @surface)

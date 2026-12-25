@@ -30,6 +30,7 @@ import { JSDOM } from "./jsdom.mjs";
 import "./__desk_rejoin_fields.test.mjs";
 import "./__desk_rejoin_words_choice.test.mjs";
 import "./__desk_rejoin_words_instant.test.mjs";
+import "./__desk_rejoin_words_picks.test.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const API = path.join(__dirname, "../..");
@@ -440,7 +441,7 @@ for (const [name, value] of [["doc[when]", "2026-02-02"], ["doc[lang].en", "l0 Y
   });
 }
 
-await check("a reference and a language's rich text beside a title: each alone, and no field nobody touched", async () => {
+await check("a language's rich text beside a title: each alone; a reference is drawn as stored, and no field nobody touched", async () => {
   const p = page();
   p.drop();
   p.write("doc[ref]", "p2");
@@ -450,10 +451,11 @@ await check("a reference and a language's rich text beside a title: each alone, 
   p.posts.length = 0;
   p.patch(form());
   await p.back();
-  const want = ["doc[title]", "doc[ref]", "doc[blurb].en"];
-  assert.deepEqual(p.sent.map((s) => [s.name, s.only]), want.map((name) => [name, "1"]));
+  const want = ["doc[title]", "doc[blurb].en"];
+  // Without `_bp_only` it is a picker's own post flushed while the line is down.
+  assert.deepEqual(p.sent.filter((s) => s.only).map((s) => s.name), want);
   assert.deepEqual(p.posts, want, "nothing is posted later");
-  assert.equal(p.el("doc[ref]").value, "p2");
+  assert.equal(p.el("doc[ref]").value, "p1");
 });
 
 await check("a string deep in a row that has its key: sent alone", async () => {
