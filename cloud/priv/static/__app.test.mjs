@@ -36801,7 +36801,7 @@ test("N-08: the status line tells the four enabled × accepting states apart", (
   const conflict = (error) => hooks.formsToggleFailureCopy({ ok: false, status: 409, data: { error } }, false);
   // The instance gives one answer for "changed" and "older than 30 minutes".
   assert.match(conflict("publish_review_stale"), /^Your change was not made\..*changed.*or .*more than 30 minutes/);
-  assert.match(conflict("draft_left"), /^Your change was not made\..*draft of it is in Studio/);
+  assert.match(conflict("draft_left"), /^Your change was not made\..*draft of it may be in Studio/);
   assert.match(conflict("unpublished_changes"), /^There are unpublished changes/);
 });
 
@@ -36950,7 +36950,16 @@ test("N-08: loadSiteForms reads THIS site's inbox and paints it, and a change to
   dropped = [502, { error: "instance_unreachable" }];
   assert.match(await left(), /Your change was not made.*may still be in Studio/s);
   review = { ...FORMS_REVIEW, draft_revision: null };
-  assert.match(await left(), /Your change was not made.*already a draft.*in Studio/s);
+  assert.match(await left(), /Your change was not made.*may still be in Studio/s);
+  // After a refused yes somebody may have published or removed that draft.
+  answer = [409, { error: "publish_review_stale" }];
+  const old = await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click(); await settle();
+    ui.go.click(); await settle();
+  });
+  assert.match(old.ui.said.join(""), /Your change was not made.*may still be in Studio/s);
+  assert.doesNotMatch(old.ui.said.join(""), /not removed/);
+  answer = [200, { forms: OFF, redeploy_needed: true }];
   review = FORMS_REVIEW;
   dropped = [200, { discarded: true }];
 
@@ -36963,6 +36972,39 @@ test("N-08: loadSiteForms reads THIS site's inbox and paints it, and a change to
   });
   assert.deepEqual(puts(busy.calls), [{ enabled: false }, { discard_draft: "rev-7" }]);
   assert.match(busy.ui.said.join(""), /Your change was not made/);
+
+  // They have gone on to another site when an answer comes: that site stays on
+  // the screen, no dialog opens over it, and the toast names the site it means.
+  const shop = { id: "s9", slug: "shop", bootstrap_dataset: "production" };
+  const bare = { id: "s8", slug: "bare", bootstrap_dataset: null };
+  for (const next of [shop, bare]) {
+    const gone = await formsMount(server, site, async (ui, settle) => {
+      ui.toggle.click();
+      hooks.loadSiteForms(next); await settle();
+      assert.equal(ui.root.hidden, true, "no dialog over another site");
+    });
+    assert.deepEqual(puts(gone.calls), [{ enabled: false }, { discard_draft: "rev-7" }]);
+    assert.match(gone.ui.said.join(""), /Your change was not made \(blog\)/);
+    for (const said of [[200, { forms: OFF, redeploy_needed: true }], [409, { error: "publish_review_stale" }]]) {
+      answer = said;
+      const moved = await formsMount(server, site, async (ui, settle) => {
+        ui.toggle.click(); await settle();
+        ui.go.click(); hooks.closeModal();
+        hooks.loadSiteForms(next); await settle();
+      });
+      assert.equal(String(hooks.getFormsView().siteId), next.id, "the other site stays");
+      assert.equal(moved.calls.filter((c) => c.method === "GET" && c.url.includes("/s1/")).length, 1);
+      if (next === bare) assert.equal(moved.box.innerHTML, "");
+      assert.match(moved.ui.said.join(""), said[0] === 200 ? /Forms turned off \(blog\)/ : /turn off forms \(blog\)/);
+    }
+    // A read of the first site that comes late has no slot there either.
+    const late = await formsMount(server, site, async (ui, settle) => {
+      hooks.loadSiteForms(site);
+      hooks.loadSiteForms(next); await settle();
+    });
+    if (next === bare) assert.equal(late.box.innerHTML, "");
+  }
+  answer = [200, { forms: OFF, redeploy_needed: true }];
 
   // And a dialog that takes the review's place counts as a no.
   const replaced = await formsMount(server, site, async (ui, settle) => {

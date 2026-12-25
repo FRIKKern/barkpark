@@ -226,7 +226,7 @@
     // one that no longer fits with the same code, so the first names both. The
     // last cannot know where the forms stand.
     publish_review_stale: "Your change was not made. Either the form settings changed meanwhile, or the dialog was open for more than 30 minutes. Try again to see them as they are now.",
-    draft_left: "Your change was not made. A draft of it is in Studio. Publish or discard it there.",
+    draft_left: "Your change was not made. A draft of it may be in Studio. Publish or discard it there.",
     unpublished_changes: "There are unpublished changes to this form's settings. Publish or discard them in Studio first. Nothing was changed here.",
     publish_unconfirmed: "Your change was sent, but the instance didn't say where the forms stand now. Reload the page to see.",
     // task-0dd7578bc3d2bcbd — the 409 on PATCH /v1/barkparks/:id/autoupdate when
@@ -17303,9 +17303,10 @@
   }
 
   // Remove the draft this review saved. Answers what to say about a draft that
-  // is left in Studio, "" when none is. Without a revision it was there before.
+  // is left in Studio, "" when none is. Without a revision we did not save it, or
+  // were not told which one it is, so it is not ours to remove.
   function dropFormsDraft(site, review) {
-    if (!review.draft_revision) return Promise.resolve("There was already a draft of the change in Studio, and it was not removed.");
+    if (!review.draft_revision) return Promise.resolve("A draft of the change may still be in Studio.");
     return putSiteForms(site, { discard_draft: review.draft_revision }).then(function (r) {
       if (!r.ok) return "A draft of the change may still be in Studio.";
       return r.data && r.data.discarded ? "" : "Somebody has edited the draft of the change, so it is still in Studio.";
@@ -17316,7 +17317,7 @@
     openModal(formsReviewHtml(review, on));
     modalOnClose = function () {
       dropFormsDraft(site, review).then(function (left) {
-        if (left) toast({ kind: "info", title: "Your change was not made", body: left });
+        if (left) formsToast(site, { kind: "info", title: "Your change was not made", body: left });
       });
     };
     var go = $("#forms-review-go");
@@ -17331,7 +17332,7 @@
         return (published ? Promise.resolve("") : dropFormsDraft(site, review)).then(function (left) {
           formsToggled(site, on, r, left);
           // A refusal may mean that the settings are not what this page shows.
-          loadSiteForms(site);
+          if (formsOnScreen(site)) loadSiteForms(site);
         });
       });
     });
@@ -17348,27 +17349,39 @@
       "The change didn't go through, and the answer didn't say why.");
   }
 
+  // Is this site's inbox what the person looks at now? An answer can come after
+  // they have gone on to another site, and must not paint over that one.
+  function formsOnScreen(site) {
+    return !!$("#site-forms") && String(formsView.siteId) === String(site.id);
+  }
+
+  // A toast about a site that is not on the screen says which one it means.
+  function formsToast(site, t) {
+    if (!formsOnScreen(site)) t.title += " (" + (site.name || site.slug) + ")";
+    toast(t);
+  }
+
   // The toast tells what the instance holds now, not what the button asked for.
   // `left` is what to add about a draft that stayed in Studio.
   function formsToggled(site, on, r, left) {
     if (!r.ok) {
-      toast({ kind: "error", title: on ? "Couldn't turn on forms" : "Couldn't turn off forms", body: formsToggleFailureCopy(r, on) + (left ? " " + left : "") });
+      formsToast(site, { kind: "error", title: on ? "Couldn't turn on forms" : "Couldn't turn off forms", body: formsToggleFailureCopy(r, on) + (left ? " " + left : "") });
       return;
     }
     var isOn = !!(r.data && r.data.forms && r.data.forms.enabled);
-    toast({
+    formsToast(site, {
       kind: "success",
       title: isOn ? "Forms turned on" : "Forms turned off",
       body: isOn
         ? "Redeploy the site to add the contact form to its pages."
         : "The endpoint refuses new submissions now. Redeploy the site to remove the form from its pages."
     });
-    loadSiteForms(site);
+    if (formsOnScreen(site)) loadSiteForms(site);
   }
 
   function paintSiteForms(site) {
+    if (!formsOnScreen(site)) return;
     var box = $("#site-forms");
-    if (!box || String(formsView.siteId) !== String(site.id)) return;
     box.innerHTML = siteFormsSectionHtml(formsView.model);
     wireSiteForms(box, site);
   }
@@ -17376,13 +17389,14 @@
   function loadSiteForms(site) {
     var box = $("#site-forms");
     if (!box) return;
+    // Before the return below, so a late answer for another site has no slot here.
+    var seq = ++formsSeq;
+    if (site && String(formsView.siteId) !== String(site.id)) {
+      formsView = { siteId: site.id, filter: "inbox", selected: {}, data: null, model: null };
+    }
     // A site with no content binding has no dataset to hold submissions; the
     // server would answer 422 no_content_binding. Paint nothing (no empty shell).
     if (!site || !site.bootstrap_dataset) { box.innerHTML = ""; return; }
-    var seq = ++formsSeq;
-    if (String(formsView.siteId) !== String(site.id)) {
-      formsView = { siteId: site.id, filter: "inbox", selected: {}, data: null, model: null };
-    }
     api("GET", "/v1/sites/" + encodeURIComponent(site.id) + "/forms").then(function (r) {
       if (seq !== formsSeq) return; // a newer load owns the slot
       if (r.ok && r.data && r.data.forms) {
@@ -17418,10 +17432,10 @@
         if (!r.ok) tog.disabled = false;
         if (r.data && r.data.error === "publish_review_required" && r.data.review) {
           var root = $("#modal-root");
-          if ((root && !root.hidden) || !$("#site-forms") || String(formsView.siteId) !== String(site.id)) {
+          if ((root && !root.hidden) || !formsOnScreen(site)) {
             // They have gone on to something else. Never take its place.
             dropFormsDraft(site, r.data.review).then(function (left) {
-              toast({ kind: "info", title: "Your change was not made", body: "You have to look at the form settings first. Try again when you are ready." + (left ? " " + left : "") });
+              formsToast(site, { kind: "info", title: "Your change was not made", body: "You have to look at the form settings first. Try again when you are ready." + (left ? " " + left : "") });
             });
             return;
           }

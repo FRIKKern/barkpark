@@ -12872,7 +12872,7 @@ defmodule BarkparkCloud.Web.Router do
   #   409 unpublished_changes / publish_review_stale   somebody else's change
   #                           stands in the way, or the review is older than 30
   #                           minutes; ours was not made
-  #   409 draft_left          ours was not made, but a draft of it is on the box
+  #   409 draft_left          ours was not made, but a draft of it may be on the box
   #   502 instance_unreachable / instance_refused   the box did not answer / refused
   #   502 publish_unconfirmed   published, but the read afterwards failed
 

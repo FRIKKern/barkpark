@@ -174,6 +174,29 @@ defmodule BarkparkCloud.Sites.FormsEndpointTest do
     assert FormsBox.draft(box, @id) == off()
   end
 
+  test "a draft that was saved without an answer is told about" do
+    for lost <- [2, {2, 502}] do
+      box = FormsBox.start(live: %{@id => content()}, lost_answer: lost)
+
+      assert Forms.put_endpoint(site(), bp(), false) == {:error, :draft_left}
+      assert FormsBox.draft(box, @id) == off()
+      assert FormsBox.live(box, @id) == content()
+    end
+  end
+
+  test "a yes after somebody has published the same change says that it is made" do
+    box = FormsBox.start(live: %{@id => content()})
+
+    {:review, %{review: review, draft_revision: revision}} =
+      Forms.put_endpoint(site(), bp(), false)
+
+    {:ok, true} = Forms.discard_draft(site(), bp(), revision)
+    FormsBox.put(box, :live, @id, off())
+
+    assert {:ok, %{enabled: false}} = Forms.put_endpoint(site(), bp(), false, review)
+    assert FormsBox.live(box, @id) == off()
+  end
+
   test "a change between the review and the yes publishes nothing" do
     for where <- [:live, :drafts] do
       box = FormsBox.start(live: %{@id => content()})

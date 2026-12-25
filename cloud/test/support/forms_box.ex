@@ -8,6 +8,8 @@ defmodule BarkparkCloud.FormsBox do
   and a `publish` alone, for a document that has no version yet. A refused
   request stores nothing. `review: false` is a box from before the rule.
   `review_refusal: 403` is a box that saves drafts but gives no review.
+  `lost_answer: 2` is a box that does the second write, but whose answer to it
+  never comes; `{2, 502}` is one where a proxy answers 502 in its place.
   """
 
   @doc """
@@ -22,6 +24,7 @@ defmodule BarkparkCloud.FormsBox do
       live: stored(opts[:live] || %{}),
       drafts: stored(opts[:drafts] || %{}),
       race: opts[:race],
+      lost_answer: opts[:lost_answer],
       read_fault_after_publish: opts[:read_fault_after_publish] || false,
       published?: false,
       requests: []
@@ -137,9 +140,19 @@ defmodule BarkparkCloud.FormsBox do
       end)
       |> case do
         {:refuse, status, code} -> {refuse(status, code), s}
-        {now, results} -> {answer(200, %{"results" => Enum.reverse(results)}), now}
+        {now, results} -> {written(now, Enum.reverse(results)), now}
       end
     end)
+  end
+
+  defp written(s, results) do
+    write = length(s.requests)
+
+    case s.lost_answer do
+      ^write -> {:error, :timeout}
+      {^write, status} -> refuse(status, "bad_gateway")
+      _ -> answer(200, %{"results" => results})
+    end
   end
 
   defp race(%{race: {write, fun}} = s) when length(s.requests) + 1 == write,

@@ -193,12 +193,14 @@ defmodule BarkparkCloud.Sites.Forms do
     * `{:error, :publish_review_stale}`: something changed, or the review is
       older than 30 minutes. The box does not tell which.
     * `{:error, :draft_left}`: the box gave no review, and a draft of the change
-      is on it: one that was there before, or ours, if it could not be removed.
+      may be on it: one that was there before, ours if it could not be removed,
+      or ours if the box did not answer when we saved it.
     * `{:error, :publish_unconfirmed}`: it was published, but the box did not
       answer the read afterwards.
 
   With a review, `enabled` in the answer is read back from the box: the review
-  is opaque, so `enabled?` cannot tell what it publishes.
+  is opaque, so `enabled?` cannot tell what it publishes. A yes that comes after
+  somebody else has published the same settings is `{:ok, endpoint}` too.
   """
   def put_endpoint(site, bp, enabled?, review \\ nil)
 
@@ -207,12 +209,7 @@ defmodule BarkparkCloud.Sites.Forms do
          origins when origins != [] <- allowed_origins(site, bp),
          {:ok, newest} <- stored(bp, at, "drafts"),
          {:ok, live} <- if(draft?(newest), do: stored(bp, at, "published"), else: {:ok, newest}) do
-      want = %{
-        "site" => site.slug,
-        "enabled" => enabled?,
-        "allowed_origins" => origins,
-        "fields" => @default_fields
-      }
+      want = wanted(site, enabled?, origins)
 
       cond do
         # What the intake reads now, a lone draft included.
@@ -243,7 +240,13 @@ defmodule BarkparkCloud.Sites.Forms do
           end
 
         {:ok, status, _} when status in [404, 409, 412, 428] ->
-          {:error, :publish_review_stale}
+          # Somebody may have published the very same change from Studio.
+          with {:ok, live} <- stored(bp, at, "published"),
+               true <- same?(live, wanted(site, enabled?, allowed_origins(site, bp))) do
+            {:ok, endpoint_json(live)}
+          else
+            _ -> {:error, :publish_review_stale}
+          end
 
         other ->
           relay_error(other)
@@ -280,6 +283,15 @@ defmodule BarkparkCloud.Sites.Forms do
   # Where the document lives. The id comes from the site, never from a request.
   defp place(site, {ws, proj, ds}),
     do: %{data: scoped(ws, proj) <> "/v1/data", dataset: enc(ds), id: endpoint_doc_id(site)}
+
+  defp wanted(site, enabled?, origins) do
+    %{
+      "site" => site.slug,
+      "enabled" => enabled?,
+      "allowed_origins" => origins,
+      "fields" => @default_fields
+    }
+  end
 
   defp stored(bp, at, perspective) do
     path =
@@ -352,6 +364,9 @@ defmodule BarkparkCloud.Sites.Forms do
     case mutate(bp, at, [%{"create" => document(at, live["title"], Map.merge(kept, want))}]) do
       {:ok, status, body} when status in 200..299 -> review(bp, at, live, saved_revision(body))
       {:ok, 409, _} -> {:error, :unpublished_changes}
+      # No answer we can trust, so the draft may have been saved.
+      {:error, _} -> {:error, :draft_left}
+      {:ok, status, _} when status >= 500 -> {:error, :draft_left}
       other -> relay_error(other)
     end
   end
