@@ -1,25 +1,8 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2153  # SPEC, ACK, TMP … are set by the suite before it sources this file
-# required-checks-test-authority.sh — §26 of scripts/required-checks.test.sh:
-# the inverse blocking-authority clause.
-#
-# A MODULE, NOT A SCRIPT. The suite sources it after loading its helpers,
-# scripts/required-checks-test-lib.sh and the ACK arrays, either in its own
-# shell or in a lane subshell (RC_JOBS). The arm list, the lanes and the
-# tally live in the suite; read its header first. The clauses below moved
-# here verbatim from the old single file, section numbers unchanged.
-
-if [ -z "${BASH_VERSION:-}" ]; then
-  echo "required-checks-test-authority.sh: a module of scripts/required-checks.test.sh; run: bash scripts/required-checks.test.sh" >&2
-  exit 2
-fi
-case ":${SHELLOPTS:-}:" in
-  *:posix:*) echo "required-checks-test-authority.sh: bash is in POSIX mode; run: bash scripts/required-checks.test.sh" >&2; exit 2 ;;
-esac
-[ -n "${RC_SUITE:-}" ] || {
-  echo "required-checks-test-authority.sh: a module of scripts/required-checks.test.sh, sourced by it with the suite's helpers and fixtures loaded; run: bash scripts/required-checks.test.sh" >&2
-  exit 2
-}
+# required-checks-test-authority.sh — §26 (the inverse blocking-authority clause)
+if [ -z "${BASH_VERSION:-}" ] || [ -z "${RC_SUITE:-}" ]; then echo "required-checks-test-authority.sh: module of scripts/required-checks.test.sh; run: bash scripts/required-checks.test.sh" >&2; exit 2; fi
+case ":${SHELLOPTS:-}:" in *:posix:*) echo "required-checks-test-authority.sh: POSIX mode unsupported; run: bash scripts/required-checks.test.sh" >&2; exit 2 ;; esac
 
 # ═══ 26. the INVERSE blocking-authority clause, planted as suite clauses ════
 
@@ -37,19 +20,19 @@ section "26. a workflow may not claim BLOCKING authority the committed spec DENI
 # COMMITTED script and printed SELFTEST OK at rc=0. cgsiw-s1 repaired that (it
 # re-execs $SELF now), but a suite clause must not depend on the repair of the
 # thing it is testing: every mutation below invokes the mutant DIRECTLY with
-# --spec/--readback/--runs/--sha/--workflows, which is §8b(d)'s template and the
-# only non-vacuous way to mutation-prove one clause.
+# --spec/--readback/--runs/--sha/--workflows/--prose, which is §8b(d)'s template
+# and the only non-vacuous way to mutation-prove one clause.
 #
-# AND THE MUTANT LIVES INSIDE scripts/. required-checks-verify.sh resolves
-# REPO_ROOT from its own dirname, so a copy under $TMP has $TMP for a repo: the
-# workflow scan, the tracked-prose corpus and the committed spec all resolve to
-# nothing, every probe exits 127 or refuses for a reason that is not the clause
-# under test, and a widened flag list "fixing" that would be widening the wrong
-# thing. §8b(d) writes the same trap down. So the mutant is written next to the
-# original, and removed on the way out whatever happens.
+# THE MUTANTS LIVE UNDER $TMP, NEVER INSIDE scripts/. required-checks-verify.sh
+# resolves REPO_ROOT from its own dirname, so a copy under $TMP has $TMP for a
+# repo. It still reads REPO_ROOT, but with explicit --spec, --workflows and
+# --prose (plus the suite's BARKPARK_CHECK_RUNS_LIB) no result below depends on
+# it. The working tree stays untouched and concurrent runs cannot collide.
 
-RC26_MUT="$REPO_ROOT/scripts/.rc26-mutant-verify.$$.sh"
-rc26_cleanup() { rm -f "$REPO_ROOT"/scripts/.rc26-mutant-verify.*.sh; }
+RC26_MUT_DIR="$TMP/rc26-mut"
+mkdir -p "$RC26_MUT_DIR" || exit 1
+RC26_MUT="$RC26_MUT_DIR/rc26-mutant-verify.sh"
+rc26_cleanup() { rm -rf "$RC26_MUT_DIR"; }
 # CHAIN the EXIT trap, never replace it. `trap cleanup EXIT` at :225 is what
 # turns a crash into the 70 this file's exit-code table promises and what removes
 # $TMP; a bare `trap rc26_cleanup EXIT` here would silently drop both, and the
@@ -93,12 +76,11 @@ cat > "$RC26_PROBE" <<'RC26PROBE'
 #!/usr/bin/env bash
 set -uo pipefail
 RC_TALLY_REACHED=0
-TMP="$(mktemp -d)"
 rc26_cleanup() { rm -f "$TMP"/.rc26-probe.*.sh; }
 RC26PROBE
 # `cleanup` removes $TMP through scripts/lib/harness.sh's harness_cleanup, so the
 # probe loads the same lib the suite does before it carries the body.
-printf '. %q\n' "$RC_DIR/lib/harness.sh" >> "$RC26_PROBE"
+printf '. %q\nharness_tmpdir || exit 2\n' "$RC_DIR/lib/harness.sh" >> "$RC26_PROBE"
 printf '%s\n' "$RC26_CLEAN_BODY" >> "$RC26_PROBE"
 cat >> "$RC26_PROBE" <<'RC26PROBE'
 trap "$1" EXIT
@@ -187,8 +169,12 @@ jq '.required_status_checks.contexts = ((.required_status_checks.contexts // [])
 jq '.check_runs += [{"name":"Widget gate (blocking)","conclusion":"success","started_at":"2026-07-28T01:00:00Z"}]' \
   "$TMP/runs.json" > "$RC26_WIDGET_RUNS"
 
+RC26_NEUTRAL="$TMP/rc26-prose-neutral"
+mkdir -p "$RC26_NEUTRAL"
+printf '%s\n' "Neutral corpus, naming no required context." > "$RC26_NEUTRAL/neutral.md"
+
 rc26_run() { # <verify-script> <spec> <readback> <runs> <workflows-dir> -> sets RC26_OUT/RC26_RC
-  RC26_OUT="$(bash "$1" --spec "$2" --readback "$3" --runs "$4" --sha probe --workflows "$5" 2>&1)" \
+  RC26_OUT="$(bash "$1" --prose "$RC26_NEUTRAL" --spec "$2" --readback "$3" --runs "$4" --sha probe --workflows "$5" 2>&1)" \
     && RC26_RC=0 || RC26_RC=$?
 }
 
@@ -284,7 +270,7 @@ else
 fi
 
 # (e) THE DISARM. Neuter the clause's STRUCTURAL EVIDENCE — the name token — in
-#     a copy inside scripts/, and (a)'s exact fixture must sail through green.
+#     a copy under $RC26_MUT_DIR, and (a)'s exact fixture must sail through green.
 #     Without this, (a) passes on any refusal the file happens to raise.
 rm -f "$RC26_MUT"
 sed -E "s%^BLOCKING_NAME_TOKEN=.*%BLOCKING_NAME_TOKEN='@@RC26_NEUTERED@@' # NAME TOKEN NEUTERED%" \
@@ -295,7 +281,7 @@ if [ "$RC26_MUTN" -ne 1 ]; then
 elif diff -q "$VERIFY" "$RC26_MUT" >/dev/null 2>&1; then
   bad "the mutant is byte-identical to the committed verifier — nothing was disarmed, so the proof below is vacuous"
 else
-  ok "the mutation applies: a copy INSIDE scripts/ (so its REPO_ROOT is this repo, never \$TMP) has BLOCKING_NAME_TOKEN neutered, and the diff is non-empty"
+  ok "the mutation applies: a copy under \$TMP (invoked with explicit --spec/--workflows/--prose) has BLOCKING_NAME_TOKEN neutered, and the diff is non-empty"
   rc26_run "$RC26_MUT" "$RC26_SPEC" "$TMP/rb.json" "$TMP/runs.json" "$RC26_WF_DENY"
   if [ "$RC26_RC" -eq 0 ] && ! grep -q "claims BLOCKING authority" <<<"$RC26_OUT"; then
     ok "…and WITHOUT it the SAME violation fixture exits 0 in silence — the clause is mutation-proven able to lose (armed rc=1, disarmed rc=0)"
@@ -367,8 +353,8 @@ jobs:
       - run: 'true'
 YML
 
-RC26_HDR_MUT="$REPO_ROOT/scripts/.rc26-mutant-verify.$$.hdr.sh"
-RC26_HDR_OLD="$REPO_ROOT/scripts/.rc26-mutant-verify.$$.hdrold.sh"
+RC26_HDR_MUT="$RC26_MUT_DIR/rc26-mutant-verify.hdr.sh"
+RC26_HDR_OLD="$RC26_MUT_DIR/rc26-mutant-verify.hdrold.sh"
 sed -E "s%^BLOCKING_HEADER_UNRESOLVED_BASELINE=.*%BLOCKING_HEADER_UNRESOLVED_BASELINE=0 # HEADER BASELINE ZEROED%" \
   "$VERIFY" > "$RC26_HDR_MUT"
 # The marker rides INSIDE the awk condition as a tautology, never as a trailing

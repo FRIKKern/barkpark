@@ -408,16 +408,13 @@ const CENSUS: Record<string, Record<string, number>> = {
     'roles.chatBody': 1,
     'scale.xs': 1,
   },
-  // mob-zb-s4's five nav/code natives. The three chatApparatus references are
-  // the mono APPARATUS rows (a diff row, a diff file sub-header, a filetree
-  // row) — the token's own docstring names "a diff line", and using it here
-  // keeps mobile's two diff surfaces (chat-tool-diff and the paper `diff`
-  // block) at one measure instead of two.
+  // mob-zb-s4's nav/code natives. The chatApparatus reference is the mono
+  // APPARATUS row (a filetree row).
   'papers/portabledoc/blocks/core-code.tsx': {
-    'roles.chatApparatus': 3,
-    'scale.micro': 5,
+    'roles.chatApparatus': 1,
+    'scale.micro': 4,
     'scale.sm': 2,
-    'scale.xs': 6,
+    'scale.xs': 3,
   },
   'papers/portabledoc/blocks/core-container.tsx': {
     'roles.tocRow': 1,
@@ -530,9 +527,15 @@ const CENSUS: Record<string, Record<string, number>> = {
     'scale.sm': 4,
   },
   'papers/portabledoc/chat.tsx': {
-    'roles.chatApparatus': 4,
-    'scale.micro': 1,
+    'roles.chatApparatus': 3,
     'scale.sm': 1,
+    'scale.xs': 1,
+  },
+  // Both diff surfaces (chat-tool-diff and the paper `diff` block). The
+  // chatApparatus references are a diff row and a diff file heading.
+  'papers/portabledoc/diff.tsx': {
+    'roles.chatApparatus': 2,
+    'scale.micro': 1,
     'scale.xs': 3,
   },
   'papers/portabledoc/inlines.tsx': {

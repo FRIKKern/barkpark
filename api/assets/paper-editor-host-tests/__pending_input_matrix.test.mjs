@@ -789,6 +789,86 @@ test("a title patch alone cannot settle a changed child", t => {
   assert.deepEqual(events[0].ops.map(op => op.id).sort(), ["b", "child"]);
 });
 
+// The same for each form a code block stores its code in. `drops` leaves out what the diff says about one block, as an
+// incomplete diff would. Tabs and steps are sent whole, so there the code goes with them.
+const CODE_FORMS = { value: { value: "before" }, code: { code: "before" }, content: { content: [{ type: "text", value: "before" }] }, text: { text: "before" } };
+const HOLDERS = {
+  "the page": blocks => blocks[0],
+  section: blocks => ({ type: "section", id: "b", title: "Title", blocks }),
+  expandable: blocks => ({ type: "expandable", id: "b", summary: "Title", blocks }),
+};
+const WHOLE = {
+  tabs: blocks => ({ type: "tabs", id: "b", tabs: [{ id: "t", label: "Title", blocks }] }),
+  steps: blocks => ({ type: "steps", id: "b", steps: [{ id: "t", title: "Title", blocks }] }),
+};
+const drops = (canvas, id) => {
+  const diff = canvas._ro;
+  canvas._ro = (...args) => diff.apply(canvas, args).filter(op => op.id !== id);
+  return () => { canvas._ro = diff; };
+};
+const codeAt = canvas => {
+  let at = null;
+  canvas._editor.state.doc.descendants((n, pos) => { if (n.type.name === "bpCode") at = pos; });
+  return at;
+};
+const box = canvas => [...canvas.querySelectorAll("textarea.bp-canvas-code-area")].at(-1);
+for (const [form, body] of Object.entries(CODE_FORMS)) {
+  const child = { type: "code", id: "child", ...body };
+  for (const [name, holder] of Object.entries(HOLDERS)) {
+    test(`code left out of a save in ${name} is not settled / ${form}`, t => {
+      const { canvas, events } = standalone(t, [a, holder([child])]);
+      type(canvas, "a", "beside");
+      edit(box(canvas), "survive");
+      const whole = drops(canvas, "child");
+      assert.equal(canvas.flushPendingChanges(), false);
+      assert.equal(events.length, 0);
+      assert.equal(canvas.hasPendingChanges(), true);
+      whole();
+      assert.equal(canvas.flushPendingChanges(), true);
+      assert.deepEqual(events[0].ops.map(op => op.id).sort(), ["a", "child"]);
+      assert.match(JSON.stringify(events[0].ops), /survive/);
+      assert.equal(canvas.hasPendingChanges(), false);
+    });
+    test(`a change in a code block nobody wrote does not stop the save in ${name} / ${form}`, t => {
+      const { canvas, events } = standalone(t, [a, holder([child])]);
+      type(canvas, "a", "beside");
+      const { tr } = canvas._editor.state;
+      const at = codeAt(canvas);
+      const behind = form === "text" ? { bpCodeRest: { note: "not here" } } : { text: "not here" };
+      canvas._editor.view.dispatch(tr.setNodeMarkup(at, undefined, { ...tr.doc.nodeAt(at).attrs, ...behind }));
+      assert.equal(canvas.flushPendingChanges(), true);
+      assert.deepEqual(events.map(e => e.ops), [[patch("a", "beside")]]);
+      assert.equal(canvas.hasPendingChanges(), false);
+    });
+  }
+  for (const [name, holder] of Object.entries(WHOLE)) {
+    test(`code and the label above it are both in the save in ${name} / ${form}`, t => {
+      const { canvas, events } = standalone(t, [holder([child])]);
+      edit(box(canvas), "survive");
+      edit([...canvas.querySelectorAll("input, textarea")].find(el => el.value === "Title"), "changed");
+      assert.equal(canvas.flushPendingChanges(), true);
+      assert.deepEqual(events[0].ops.map(op => op.id), ["b"]);
+      const [row] = events[0].ops[0].patch[name];
+      assert.equal(row.label ?? row.title, "changed");
+      assert.match(JSON.stringify(row.blocks), /survive/);
+      assert.equal(canvas.hasPendingChanges(), false);
+    });
+  }
+}
+
+test("a code form behind the shown one that the author wrote in is not left out either", t => {
+  const child = { type: "code", id: "child", value: "shown", code: "before" };
+  const { canvas, events } = standalone(t, [a, HOLDERS.section([child])]);
+  type(canvas, "a", "beside");
+  canvas._editor.view.dispatch(canvas._editor.state.tr.setNodeAttribute(codeAt(canvas), "code", "survive"));
+  const whole = drops(canvas, "child");
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.equal(events.length, 0);
+  whole();
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.deepEqual(events[0].ops.find(op => op.id === "child").patch, { code: "survive" });
+});
+
 test("a second refusal renews Keep mine review and never retries on its own", async t => {
   const { first, main, requests, runs, refused, settle } = await review(t, [[a]], [[accepted]]);
   main.querySelector('[data-action="keep"]').click();

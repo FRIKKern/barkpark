@@ -1,25 +1,8 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2153  # SPEC, ACK, TMP … are set by the suite before it sources this file
-# required-checks-test-merge-truth.sh — §22, §23 of scripts/required-checks.test.sh:
-# the merge-truth prose clause and --ci on enforced=false.
-#
-# A MODULE, NOT A SCRIPT. The suite sources it after loading its helpers,
-# scripts/required-checks-test-lib.sh and the ACK arrays, either in its own
-# shell or in a lane subshell (RC_JOBS). The arm list, the lanes and the
-# tally live in the suite; read its header first. The clauses below moved
-# here verbatim from the old single file, section numbers unchanged.
-
-if [ -z "${BASH_VERSION:-}" ]; then
-  echo "required-checks-test-merge-truth.sh: a module of scripts/required-checks.test.sh; run: bash scripts/required-checks.test.sh" >&2
-  exit 2
-fi
-case ":${SHELLOPTS:-}:" in
-  *:posix:*) echo "required-checks-test-merge-truth.sh: bash is in POSIX mode; run: bash scripts/required-checks.test.sh" >&2; exit 2 ;;
-esac
-[ -n "${RC_SUITE:-}" ] || {
-  echo "required-checks-test-merge-truth.sh: a module of scripts/required-checks.test.sh, sourced by it with the suite's helpers and fixtures loaded; run: bash scripts/required-checks.test.sh" >&2
-  exit 2
-}
+# required-checks-test-merge-truth.sh — §22, §23 (the merge-truth prose clause and --ci on enforced=false)
+if [ -z "${BASH_VERSION:-}" ] || [ -z "${RC_SUITE:-}" ]; then echo "required-checks-test-merge-truth.sh: module of scripts/required-checks.test.sh; run: bash scripts/required-checks.test.sh" >&2; exit 2; fi
+case ":${SHELLOPTS:-}:" in *:posix:*) echo "required-checks-test-merge-truth.sh: POSIX mode unsupported; run: bash scripts/required-checks.test.sh" >&2; exit 2 ;; esac
 
 section "22. the merge-truth prose clause reads the WHOLE TRACKED corpus, and tells an assertion apart from a record of one"
 

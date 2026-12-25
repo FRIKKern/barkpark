@@ -540,7 +540,7 @@ less than 500 ms apart group into one undo step, as typing does. Such a host usu
 | `setBlockStyle(style)` | `normal`, `h1`–`h6`, `blockquote`. A quote keeps the block's id and text; in a field canvas it is the quote kind the field admits (its pullquote when `blockquote` maps there), as `> ` makes |
 | `toggleList(kind)` | `bullet` or `number`. Off a list: makes one. In a list of the other kind: converts it, keeping the list's id. In a list of that kind: lifts the item out |
 | `insertBlock(type, { level }?)` | any type the canvas's slash menu offers here (narrowed to the field's vocabulary). Inserts after the caret's block, an empty paragraph is replaced; a declared object block opens its fields first, a type the host builds on the server emits `bp-server-insert` |
-| `undo()` / `redo()` | one step of the canvas's own history, as Mod+Z / Shift+Mod+Z in it (1.10.0). For a host that keeps one undo across its form and this canvas, with `bp-canvas-history` |
+| `undo()` / `redo()` | one step of the canvas's own history, as Mod+Z / Shift+Mod+Z in it (1.10.0). For a host that keeps one undo across its form and this canvas, with `bp-canvas-history`. A step takes back only what was done in this canvas: text, blocks, marks and settings that `applyServerBlocks` brought from somebody else stay as they are. When nothing of the step can go without them, nothing changes, the canvas says so, and the next `undo()` takes the step before it |
 | `insertInline(type)` | a declared inline object (the field's `blocks.inline`), at the caret, as the slash pick does: its field editor opens first (the popover, or the host's `editBlockObject`) and its answer puts the object in; a cancel inserts nothing. `true` when the editor opened. Only inside text the field writes in (not a code block) |
 | `run("moveBlock", { from, to })` | Move a top-level block between zero-based indices. The destination is its final index. |
 | `run("table", { action })` | In a single cell, append or remove the last row or column with `addRow`, `removeRow`, `addCol` or `removeCol`. Keeps at least one body row and column. |
@@ -1209,6 +1209,8 @@ focus reach-ins.
 | internal classes restyled by host CSS | Studio, Barkdown, barkpark-studio | Studio `bp-paper-editor-shell.css` (175 classes, the editor half of the shell); Barkdown `paper-notion.css` (32) and `vendor/bp-paper-popups.css` (31): slash menu, format bubble, link preview, command palette, block handle and menu, code and note nodes; barkpark-studio `styles.css` (29): block handle and menu, field chrome, image and object cards, inline object dialog, link pill, format bubble, slash menu |
 | `.bp-paper-format` (the format bubble) as an Escape veto | Studio | `components.ex:829` `data-escape-veto` |
 | `textarea.bp-canvas-code-area` | Barkdown | `index.js:813` |
+| `canvas._sawServerBlocks(blocks, rev, wroteOn)`, called with every stored version as it reaches the page (`wroteOn`: the revision the save it answers was written on) | Studio | `bp-paper-editor-hooks.js`, before `applyServerBlocks`: undo reads from the revisions which changes are this page's own, also when a version waits |
+| `[data-paper-rev]` on an ancestor, read when the canvas gets its `blocks` | Studio | the revision those blocks were stored at; without it the first answer is taken for the next one |
 | `.bp-canvas-readonly-chip` written into a paint hole | Studio | `bp-paper-editor-hooks.js:4533` |
 | `applyTaskPreviews(previews)`, probed with `typeof` | Studio | `bp-paper-editor-hooks.js:4500`; no element has it, so the call never runs |
 
@@ -1228,7 +1230,7 @@ not show as its own:
 |---|---|
 | member | `domObserver`, `pmViewDesc` (ProseMirror's view internals) |
 | expando | `editor` (TipTap's editor, set on the contenteditable) |
-| attribute | `data-block-id`, `data-bp-paper-conflict`, `data-conflict-detail`, `data-conflict-message` |
+| attribute | `data-block-id`, `data-bp-paper-conflict`, `data-conflict-detail`, `data-conflict-message`, `data-paper-rev` |
 | class | `bp-mp-browse`, `bp-mp-empty`, `bp-ref-search-input` (the pickers' own DOM, Host-supplied pieces) |
 | event | `bp-flush-node` |
 

@@ -1,6 +1,34 @@
 import { Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 
+const ITEMS = ["listItem", "taskItem"];
+const LISTS = ["bulletList", "orderedList", "taskList"];
+
+export const isList = (node) => LISTS.includes(node.type.name);
+export const isListItem = (node) => ITEMS.includes(node.type.name);
+
+// One line, and then only lists.
+const itemHolds = (item) => {
+  let holds = item.firstChild?.type.name === "paragraph";
+  item.forEach((child, _offset, index) => { if (index > 0 && !isList(child)) holds = false; });
+  return holds;
+};
+
+export const ONE_LINE = "Multiple paragraphs per list item are not supported yet. Use one paragraph followed by nested lists. This edit was not applied.";
+
+// Why the stored form has no place for something in this document, or null.
+export function cannotStore(doc) {
+  let message = null;
+  doc.descendants((node, _pos, parent) => {
+    if (node.type.name === "hardBreak" && !["paragraph", "heading"].includes(parent?.type.name)) {
+      message = "Line breaks are not supported in this field yet. This edit was not applied.";
+    } else if (isListItem(node) && !itemHolds(node)) {
+      message = ONE_LINE;
+    }
+  });
+  return message;
+}
+
 // PortableDoc list items hold one inline body followed by nested lists. Its inline
 // serializer stores inline breaks as newline text. Reject other shapes before they can
 // look saved locally while disappearing in the persisted projection.
@@ -19,17 +47,7 @@ export function portableTextBoundary(host, singleBlockType = () => null) {
             message = "This field edits one block. Add the next block with + Add block below. This edit was not applied.";
           }
         }
-        tr.doc.descendants((node, _pos, parent) => {
-          if (node.type.name === "hardBreak" && !["paragraph", "heading"].includes(parent?.type.name)) {
-            message = "Line breaks are not supported in this field yet. This edit was not applied.";
-          } else if (["listItem", "taskItem"].includes(node.type.name)) {
-            let valid = node.firstChild?.type.name === "paragraph";
-            node.forEach((child, _offset, index) => {
-              if (index > 0 && !["bulletList", "orderedList", "taskList"].includes(child.type.name)) valid = false;
-            });
-            if (!valid) message = "Multiple paragraphs per list item are not supported yet. Use one paragraph followed by nested lists. This edit was not applied.";
-          }
-        });
+        message = cannotStore(tr.doc) ?? message;
         let notice = host.querySelector("[data-bp-text-boundary]");
         if (!message) {
           notice?.remove();

@@ -33,7 +33,7 @@
      the 28px box, in the colour of the words, and a taller line box would reach it. The box's height and centring
      keep the words where they were. */
   line-height: 1;
-  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+  transition: background-color var(--bark-motion-state), border-color var(--bark-motion-state);
 
   &:hover:not([data-disabled]) {
     background-color: var(--ui-muted-hover);

@@ -1,10 +1,13 @@
 <!-- doc-tier: human | canonical-for: scripts-folder-index | budget: 2600tok -->
 # scripts/
 
-Repository automation: CI checks, census and ratchet gates, deploy and release
-steps, operator tools, and the self-tests that prove each of them can fail.
-Nothing here ships in the product. About 400 shell scripts and 110 Node, Python
-and Elixir scripts sit at the top level, plus the subfolders listed below.
+Repository automation and a few deployed runtime scripts: CI checks, census and
+ratchet gates, deploy and release steps, operator tools, and the self-tests
+that prove each of them can fail. Most files here are CI and repo tooling that
+do not ship in the product, while runtime scripts such as
+`scripts/connectors/cloud-sandbox-runner.mjs` are installed on deployed hosts
+by `deploy/instance-deploy.sh`. Top-level shell, Node, Python and Elixir
+scripts sit beside the subfolders listed below.
 
 Most files are run by a workflow under `.github/workflows/`, by a shell-harness
 leg in `.github/shell-harness-legs.json`, by the `Makefile`, or by an API test.
@@ -20,8 +23,8 @@ A file nothing runs is a candidate for deletion; git history keeps it.
 - `-check`, `-census` and `-ratchet` scripts are gates: they exit non-zero on
   a finding. `-probe`, `-proof` and `-smoke` scripts exercise a live or local
   system. `-measure` scripts write numbers.
-- Tests sit beside the script they test: `<name>.test.sh` (107 files) or
-  `<name>.test.mjs` (22). Nine `pds-*` tests still use `<name>_test.sh`;
+- Tests sit beside the script they test: `<name>.test.sh` or
+  `<name>.test.mjs`. Nine `pds-*` tests still use `<name>_test.sh`;
   `shell-harnesses.yml` and `.github/shell-harness-legs.json` name them, so
   renaming them needs a workflow change. Python tests are `*.test.py`,
   `*_test.py` or `test_*.py`.
@@ -42,7 +45,7 @@ A file nothing runs is a candidate for deletion; git history keeps it.
 | `workflow-*` (13) | Lints for workflow files: job shape, run-block length, owners, trigger coverage | `pr-meta.yml`, `shell-harnesses.yml`, `required-checks-drift.yml` |
 | `console-*` (12) | Cloud console harness, pins, path-escape and export checks | `console-harness.yml` |
 | `ci-*` (10) | CI plumbing: apt fallbacks, test watchdog, job measurement (`ci-measure.sh`) | `elixir.yml`, `cloud.yml`, `security.yml`, `pr-meta.yml` |
-| `elixir-*` (10) | The list of test files, partitioning and weights, impacted tests, path-escape check | `elixir.yml`, `elixir-main-red-attribution.yml` |
+| `elixir-*` (12) | The list of test files, partitioning and weights, test lanes, impacted tests, path-escape check | `elixir.yml`, `elixir-main-red-attribution.yml` |
 | `landed-*` (6) | Landed marks on tasks and the open-landed report | `landed-mark.yml`, `landed-open-report.yml`, `pr-meta.yml` |
 | `release-*` (5) | Release scan, migrations and curator draft | `release-curator-draft.yml`, `shell-harnesses.yml` |
 | `cp-*` (7) | Control-plane operator commands (`cp-ops.sh`) | `cp-ops.yml`, `shell-harnesses.yml` |
@@ -67,6 +70,7 @@ The remaining top-level scripts are single tools; each header says what runs it.
 | `setup-guide/` | Inputs for the timed self-host guide run | `run-setup-guide.sh`, `self-host-guide-timed.sh` |
 | `desk-rig-local/` | Seed and serve scripts for the local desk rig | `desk-rig-local.sh` |
 | `cycle/` | CycleFleet ledger exporter and release gate | the `legendary-cycle` Codex skill (`--fleet-ledger-json`) |
+| `hero/` | `Geist` variable fonts (`Geist-var-latin.woff2`, `GeistMono-var-latin.woff2`, SIL OFL) and `check-svg.py` | `generate-hero.mjs`, `check-readme.mjs` |
 | `mutate-load/` | Go load driver for concurrent task create and publish over the mutate API | by hand |
 
 ## Data files

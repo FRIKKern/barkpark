@@ -25,6 +25,7 @@
 import { deepClone as deepCloneJson } from "./canvas/projection-json.js";
 import { deepClone, jsonEqual } from "./convert-json.js";
 import { inlineArrayToTiptap, tiptapInlineToPd } from "./inline-codec.js";
+import { rememberedText, unseenWords } from "./markdown/reader-inline.js";
 
 export { inlineArrayToTiptap, tiptapInlineToPd };
 export {
@@ -408,6 +409,17 @@ function inlineCarrierFromTiptap(item, content) {
   return Array.isArray(item) ? reuseInlineSource(item, content) : inline;
 }
 
+// The words of a heading or a paragraph were changed: what goes in the field they do not stand in. A reader takes `text`
+// where `content` is empty, so an emptied block says that both are, also when the page knows of only one. Words nobody
+// saw stay, under `text` with one empty run beside them when the block is emptied; the ones that were shown do not, or
+// they would come back into view. A string in `content` is read by nobody, and hides nothing.
+function otherField(fields, source, shown) {
+  const unseen = shown?.length ? null : unseenWords(source);
+  if (unseen !== null) return { ...fields, content: [{ type: "text", value: "" }], text: unseen };
+  if (!shown?.length) return { ...fields, content: [], text: "" };
+  return Array.isArray(fields.content) && fields.content.length && typeof fields.text === "string" ? { ...fields, text: rememberedText(source) } : fields;
+}
+
 function headingInline(source) {
   if (Array.isArray(source.content) && source.content.length) return inlineArrayToTiptap(source.content);
   const text = source.text;
@@ -434,11 +446,10 @@ export function tiptapToBlock(editorJSON, blockId, blockType) {
         const rich = content.some(node => node.type !== "text");
         if ((Array.isArray(source.content) && source.content.length) || rich) {
           fields.content = content;
-          if (!content.length && fields.text != null && ["string", "number", "boolean"].includes(typeof fields.text)) fields.text = "";
         } else {
           fields.text = plainText(top.content);
         }
-        return withAlign({ ...fields, level }, top, source);
+        return withAlign({ ...otherField(fields, source, top.content), level }, top, source);
       }
       const content = tiptapInlineToPd(top.content);
       if (content.some(node => node.type !== "text")) return withAlign({ content, level }, top, null);
@@ -460,7 +471,12 @@ export function tiptapToBlock(editorJSON, blockId, blockType) {
     case "paragraph":
     default: {
       const source = top.attrs?.bpParagraphSource;
-      if (source && typeof source === "object") return withAlign(inlineCarrierFromTiptap(source, top.content), top, source);
+      if (source && typeof source === "object") {
+        // An emptied paragraph is written in `content` again, where a new one has its words.
+        const fields = top.content?.length && !source.text && !source.content?.length
+          ? { ...deepCloneJson(source), content: tiptapInlineToPd(top.content) } : inlineCarrierFromTiptap(source, top.content);
+        return withAlign(jsonEqual(fields, source) ? fields : otherField(fields, source, top.content), top, source);
+      }
       return withAlign({ content: tiptapInlineToPd(top.content) }, top, null);
     }
   }

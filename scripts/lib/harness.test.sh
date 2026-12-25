@@ -35,11 +35,12 @@ mkdir -p "$WORK/tmpdir"
 # probe NAME LINE...: write $WORK/NAME.sh (source the library, then LINE...),
 # run it with a clean harness environment, and leave its stdout, stderr and
 # fd-3 output in NAME.out / NAME.err / NAME.fd3 and its exit code in RC.
-# PROBE_BASH picks the interpreter (default: bash on PATH).
+# PROBE_BASH picks the interpreter (default: bash on PATH). PROBE_TMP, when set,
+# is the TMP the probe inherits; without it the probe has none.
 probe() {
   local name="$1"; shift
   { echo '. "$H_LIB" || exit 99'; printf '%s\n' "$@"; } >"$WORK/$name.sh"
-  env -u HARNESS_RULE -u HARNESS_DIE_RC -u SELF -u TMP \
+  env -u HARNESS_RULE -u HARNESS_DIE_RC -u SELF -u TMP ${PROBE_TMP+"TMP=$PROBE_TMP"} \
     H_LIB="$LIB" TMPDIR="$WORK/tmpdir" PASS=7 FAIL=7 \
     "${PROBE_BASH:-bash}" "$WORK/$name.sh" \
     >"$WORK/$name.out" 2>"$WORK/$name.err" 3>"$WORK/$name.fd3"
@@ -145,6 +146,82 @@ else fail "6.12 no stderr from failed harness_tmpdir: $(cat "$WORK/tmp_fail.err"
 
 probe cleanup_noop 'harness_cleanup' 'echo "rc=$?" >&3'
 same "6.10 harness_cleanup with no TMP is a no-op that returns 0" "$WORK/cleanup_noop.fd3" 'rc=0\n'
+
+echo "── 6b. only the dir harness_tmpdir made is ever removed ──"
+# kept DESC: the victim dir, its file and its mode are as they were made.
+VICTIM="$WORK/victim"
+victim() { chmod -R u+w "$VICTIM" 2>/dev/null; rm -rf "$VICTIM"; mkdir "$VICTIM"; echo keep >"$VICTIM/f"; chmod 555 "$VICTIM"; }
+kept() {
+  if [ "$(cat "$VICTIM/f" 2>/dev/null)" = keep ] && [ "$(ls -ld "$VICTIM" | cut -c1-10)" = dr-xr-xr-x ]; then pass "$1"
+  else fail "$1 — $(ls -ld "$VICTIM" 2>&1)"; fi
+}
+# gone DESC NAME: the dir NAME reported on fd 3 existed and is now removed.
+gone() {
+  TP="$(head -1 "$WORK/$2.fd3")"
+  if [ -n "$TP" ] && [ ! -e "$TP" ]; then pass "$1"; else fail "$1 — '$TP' (rc $RC)"; fi
+}
+OWN_TRAP='mine() { harness_cleanup; }; trap mine EXIT'
+
+victim; PROBE_TMP="$VICTIM" probe inh_trap "$OWN_TRAP" 'exit 4'
+kept "6b.1 a caller's trap before harness_tmpdir leaves an inherited TMP alone"
+rc_is "6b.2 and keeps the exit code" 4
+same "6b.3 and is silent" "$WORK/inh_trap.err" ''
+
+victim; PROBE_TMP="$VICTIM" probe inh_fail 'TMPDIR="$TMPDIR/no/such/dir" harness_tmpdir p' \
+  'echo "rc=$? tmp=${TMP+set}" >&3' "$OWN_TRAP"
+kept "6b.4 an inherited TMP survives when mktemp fails and the caller goes on"
+same "6b.5 and TMP is unset, so the caller cannot use it by mistake" "$WORK/inh_fail.fd3" 'rc=1 tmp=\n'
+
+victim; PROBE_TMP="$VICTIM" probe inh_ok 'harness_tmpdir' 'echo "$TMP" >&3'
+kept "6b.6 an inherited TMP survives a normal run"
+gone "6b.7 and the new TMP is removed" inh_ok
+
+victim; ln -s "$VICTIM" "$WORK/link"; PROBE_TMP="$WORK/link" probe inh_link "$OWN_TRAP"
+kept "6b.8 an inherited TMP that is a symlink: the target keeps its files and its mode"
+if [ -L "$WORK/link" ]; then pass "6b.9 and the link is still there"; else fail "6b.9 the link is gone"; fi
+
+for v in "" "$WORK/not-there"; do
+  PROBE_TMP="$v" probe inh_none "$OWN_TRAP" 'echo ran >&3'
+  same "6b.10 an inherited TMP of '${v##*/}' is harmless" "$WORK/inh_none.fd3" 'ran\n'
+  same "6b.11 and silent" "$WORK/inh_none.err" ''
+  rc_is "6b.12 and exits 0" 0
+done
+
+victim; probe reassigned 'harness_tmpdir' 'echo "$TMP" >&3' "TMP='$VICTIM'"
+kept "6b.13 a TMP set after harness_tmpdir is left alone"
+gone "6b.14 and the dir harness_tmpdir made is removed" reassigned
+
+probe lane 'harness_tmpdir' 'echo "$TMP" >&3' 'top="$TMP"' \
+  '( TMP="$top/lane"; mkdir "$TMP"; trap harness_cleanup EXIT ) & wait' \
+  '[ -d "$top" ] && echo "top alive" >&3'
+if grep -qx 'top alive' "$WORK/lane.fd3"; then pass "6b.15 a background subshell's cleanup leaves its parent's TMP"
+else fail "6b.15 the parent's TMP was gone before the parent ended"; fi
+gone "6b.16 and the parent removes it on EXIT" lane
+
+probe child 'harness_tmpdir' 'echo "$TMP" >&3' 'export TMP _HARNESS_MADE' \
+  'bash -c ". \"\$H_LIB\"; harness_cleanup"' '[ -d "$TMP" ] && echo "top alive" >&3'
+if grep -qx 'top alive' "$WORK/child.fd3"; then pass "6b.17 a child process that inherits both variables removes nothing"
+else fail "6b.17 the child removed its parent's TMP"; fi
+
+probe twice 'harness_tmpdir' 'echo "$TMP" >&3' '. "$H_LIB"'
+gone "6b.18 sourcing the library twice does not lose the dir" twice
+
+probe no_sh 'harness_tmpdir' 'echo "$TMP" >&3' 'mkdir "$TMP/bin"' \
+  'for c in rm chmod; do ln -s "$(command -v $c)" "$TMP/bin/$c"; done' 'PATH="$TMP/bin"'
+gone "6b.19 a PATH without sh does not stop the cleanup" no_sh
+
+# bash 3.2 and 5 disagree on $BASH_SUBSHELL in the trap of a $(...), so both of
+# these run under /bin/bash too where that is another bash.
+for b in bash /bin/bash; do
+  PROBE_BASH="$b" probe subst 'harness_tmpdir' 'echo "$TMP" >&3' 'top="$TMP"' \
+    'x="$(trap harness_cleanup EXIT; echo y)"' '[ -d "$top" ] && echo "top alive" >&3'
+  if grep -qx 'top alive' "$WORK/subst.fd3"; then pass "6b.20 $b: the cleanup of a \$(...) leaves its parent's TMP"
+  else fail "6b.20 $b: a \$(...) removed its parent's TMP"; fi
+  gone "6b.21 $b: and the parent removes it on EXIT" subst
+  PROBE_BASH="$b" probe subst_own 'x="$(harness_tmpdir; echo "$TMP")"; echo "$x" >&3'
+  gone "6b.22 $b: a dir made inside a \$(...) is removed when it ends" subst_own
+done
+chmod -R u+w "$VICTIM"
 
 echo "── 7. harness_finish: the summary line and the exit code ──"
 probe finish_red 'ok a' 'ok b' 'bad c' 'harness_finish "my-thing.test.sh"' 'echo "after finish"'

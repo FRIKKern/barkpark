@@ -19,20 +19,16 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
     "callout" => ~w(id tone title),
     "diagram" => ~w(id caption),
     "route" => ~w(id sport distance elevation duration caption),
-    # `lang` (code) and `ordered` (ul) are READ by the render side
-    # (components.ex `code_html/2` reads "lang"; compose.ex reads
-    # `Map.get(b, "ordered") == true`) but had no attribute row, so a pull/push
-    # silently dropped a syntax-highlighting language and turned every ORDERED
-    # list into bullets — a visible rewrite of a paper nobody edited
-    # (task-2957c0caa1ffd1b0: both fire on eight-minute-erasure).
+    # The render side reads `lang` (code) and `ordered` (ul): without a row here a pull and
+    # push dropped both, in a paper nobody edited (task-2957c0caa1ffd1b0).
     "code" => ~w(id lang),
     "eyebrow" => ~w(id),
     "p" => ~w(id align),
     "pullquote" => ~w(id),
     "ingress" => ~w(id),
     "byline" => ~w(id),
-    # `start` (an ordered list's first number) rides with `ordered` for the same reason.
-    "ul" => ~w(id ordered start),
+    # `start` (its first number) and `task` (a checklist) ride along for the same reason.
+    "ul" => ~w(id ordered start task),
     "stats" => ~w(id sourceDefault),
     "steps" => ~w(id),
     "table" => ~w(id headcol),
@@ -45,11 +41,8 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
     "notes" => ~w(id),
     "note" => ~w(id label lead),
     "stat" => ~w(label value denom verdict source dots),
-    # The grid/widget tier (task-3b08cbd8a16ad48e criterion 1) — the corpus's
-    # biggest unspellable types and their child elements. `stat` above is
-    # SHARED by <stats> and <stat-grid>: the renderer composes both through one
-    # clause (compose.ex `t in ["stats", "stat-grid"]`), so one element spells
-    # both, and `caption`/`note` are the two attrs only the grid uses today.
+    # The grid/widget tier (task-3b08cbd8a16ad48e) and its child elements. `stat`
+    # above is SHARED by <stats> and <stat-grid>, as in the renderer.
     "paper-links" => ~w(id title description layout),
     "ref" => ~w(slug title eyebrow meta reason featured prefer_authored_copy),
     "cards" => ~w(id),
@@ -899,19 +892,28 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
   # A <ul> inside an <li> is one level deeper; lists nest at most as deep as a
   # stored Paper's blocks may (`Validate.max_depth/0`). Shapes: `ListItems`.
   defp list_block(attrs, sc, cur, level) do
-    with {:ok, items, cur} <- child_seq("ul", "li", sc, cur, &li_item(&1, &2, &3, level)) do
+    item = &li_item(&1, &2, &3, &4, level, ListItems.checklist?(attrs))
+
+    with {:ok, items, cur} <- child_seq("ul", "li", sc, cur, item) do
       {:ok,
        %{"type" => "list", "items" => items}
        |> put_attr("id", attrs)
        |> put_bool_attr("ordered", attrs)
        |> put_int_attr("start", attrs)
-       |> put_bool_attr("task", attrs), cur}
+       |> put_bool_attr("task", attrs)
+       |> ListItems.ticked(), cur}
     end
   end
 
-  defp li_item(attrs, true, cur, _level), do: {:ok, ListItems.parsed(attrs, [], []), cur}
+  defp li_item(attrs, sc, cur, at, level, checklist?) do
+    case ListItems.tick_attr(attrs, checklist?) do
+      {:ok, attrs} when sc -> {:ok, ListItems.parsed(attrs, [], []), cur}
+      {:ok, attrs} -> li_words(attrs, cur, level)
+      {:error, e} -> {:skip, [Map.put(e, :line, at)], consume_element("li", sc, cur)}
+    end
+  end
 
-  defp li_item(attrs, false, cur, level) do
+  defp li_words(attrs, cur, level) do
     case inline_seq(cur, [], [], "ul") do
       {:ok, nodes, cur} ->
         nodes = if peek(cur) == :tag, do: ListItems.before_list(nodes), else: nodes
@@ -1345,7 +1347,10 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
     if tag == child do
       case check_attrs(child, attrs, line(cur)) do
         [] ->
-          case builder.(attrs, sc, cur2) do
+          # A builder of four is told the line of its tag.
+          args = if is_function(builder, 4), do: [line(cur)], else: []
+
+          case apply(builder, [attrs, sc, cur2 | args]) do
             {:ok, item, cur3} ->
               child_seq_loop(parent, child, cur3, builder, [item | items], errors)
 
@@ -1712,11 +1717,8 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
     end
   end
 
-  # A stored BOOLEAN travels as the attribute text "true"/"false" and comes
-  # back a boolean — anything else stays the string it was, which is what lets
-  # `pipeline`'s `source` be a boolean in 27 corpus nodes and a source-ref
-  # string (a file-and-line pointer into someone else's repo) in one, without
-  # either losing its type.
+  # A stored BOOLEAN travels as the text "true"/"false" and comes back a boolean;
+  # anything else stays the string it was, as `pipeline`'s `source` is in one node.
   defp put_bool_attr(map, key, attrs) do
     case List.keyfind(attrs, key, 0) do
       {^key, "true"} -> Map.put(map, key, true)

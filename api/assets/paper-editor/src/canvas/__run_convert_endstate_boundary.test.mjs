@@ -121,11 +121,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const GROUPS = `
 P	run-project.js	f4001a6c03902709e2a5f577e5e9d89f9b2cbf7f478def1039f479045cd9bc47	8dcb1b7ddedf966f4d71b0b8f4447425006fdba843a9157914e0963bb4a6aae8	660
-N	run-node-core.js	85bac095f762d0fb3ab77c81e01105991cb589d46139dec1241454807d019d64	69b4e687f4be029a7495adc5e688a90b9b3f7040e190df9731e372cdde22e462	430
-C	run-container-codecs.js	18d587e1c72ca8a501582364d0db65c0711c43b15ca3be831174b21043620471	4bfb6dbf73a700bef03a5e6474d1eebc6e4b214737d41b1793274fd356dbca36	660
-D	run-diff-utils.js	c80f81e5ac1a5f1149e2fa8a39e866d88957ecf76e6504d9c8c88a99b70a2bcd	1df7e00fb0e23760978f737997a357f57c8ec653f9bb681a9b2700f8e7e826b4	200
-R	run-reverse-echo.js	529fd96e3d8a6ad4ea82e05fb0af5fa0de4b2dfccbfa332dc2f885218bd3bc01	f77dc0d2a15d9f9fc023210f4779154dc6e3668f5380368d929474a99705d7f0	560
-O	run-ops.js	9551b89b3ea5c629a3a1645a90a5ea58848944523a457940041a99a4d5d33cf7	3b12c732c94430ad76aa4202cccb92d891804968a20e4cf2b2fabdb93be72457	699
+N	run-node-core.js	d69f554fb091641b453cbabe7c84b5ff48169a5507899eb4b3569c377c1f4b1c	eee4e4dc003407df675a1228e06eb2b450deb7bebfa0eebf764a1fbfa2fce200	430
+C	run-container-codecs.js	72066a1ec293837629de2292b217f98ad809617357c4ac87d07fb6554577c95c	da48ade2b7aa5329fd8119874ff2dcec57bff9ecb10ed1069787c8111836d629	660
+D	run-diff-utils.js	01268086a6288293a1a71e818729dd32148666c755538f0571d0ef68936951dd	00ce82522b7266ef4232e456e2ce07144988d7e08544aab47787ef32e9face40	200
+R	run-reverse-echo.js	786abf0a3bebc0f55ea04e7204d2ed4acc33f123f5d7a1f7db3efceb9e157e01	4e60544252621a7a292536d4a270c70d4449acb15b0806d04730b275ddef2d1c	560
+O	run-ops.js	f7e8d094ad732e92d65463ce135ddeda869b7cd444674502f7b740957bc4db5b	5779481ceba7602197c9eeab2c6efc5c3f668d823fb5b85150e5e0c92f7b6200	699
 `.trim().split("\n").map((line) => {
   const [id, path, moduleHash, aggregateHash, cap] = line.split("\t");
   return { id, path, moduleHash, aggregateHash, cap: Number(cap) };
@@ -146,65 +146,62 @@ P	run-project.js	columnsBlockToNode	24207	24720	25340	1a4a77e618590e0e5521bb6546
 P	run-project.js	terminalChildBlockToNode	25340	26975	27222	f7ae18e62430031a704ebd7a3fd09b83e40a839377d1b4e56a0843c2bf7c98c3	044ba62499e8b65bea3e6e09748daf033dfac91af8142bb48bb19d1b8024bbf9
 P	run-project.js	terminalAtomBlockToNode	27222	27499	27728	4c9e1e9d8db6b26a3e9ad13325be7fb63cf92e098c986b0c50386ed1152d44f3	c5460ba92248a3d9215a490146eb2a82f6a0a820b68d22ed4732d0301b53be82
 P	run-project.js	terminalBlockToNode	27728	28176	28809	c5aa97f4bf1051ca93c5516f14aa6daadfe5bbd716c6bb733843b10d7df9df96	28a9f42461469e6d8afbb4ebd09f8cd094948a4bd2b2c81c63dfd0eb00a50fa4
-N	run-node-core.js	walkBlockIds	650	1379	1888	0cb2ae20be5bd94a2aa5f81ef91f715491537474839ea387d5eda8cdb6c691d1	59426c638ca4d1c712c74be0c69949e6a84f31765248da8c2150d7b7e14eab05
-N	run-node-core.js	blockParents	1888	2054	2442	4afd374be9046a50af148c0ba664c5b725e1e6b513965993dd9771544b8e39e1	4a9e69f99aaa6dba1353adf255d1609333d0468af1b421d3771ce9f85588bbcf
-N	run-node-core.js	holdsNodeIds	2442	2660	2814	3f979ed21d995d3438d7d2065d120aa67093845698a79f9a05a0e9d0ea693af6	62c498021280256ca5e1f247e214b8e9a278f022b06200d551312167c1b0b5ec
-N	run-node-core.js	walkNodeIds	2814	2939	3182	71ab9a4371207b59f5de3004df05bd50c5bcff40c01298b0b98dcf9ae4691eea	a4bd7429bf9aafab52703fb6b2f433242962e86aae178e8af96aec11da8b52ac
-N	run-node-core.js	isEmptyParagraphBlock	3182	4986	5141	98cd5657de93f9ed79d4066f49779c3416b744b6e4b709756976bda261c45471	fa47f7495c56c4601718ce7ffb2ad25519ec503f100901cc089ac4d7a6c6292b
-N	run-node-core.js	nodeToDocEnvelope	5141	6311	6390	d9f9159b2f0d93b353d9433c57443198557ea8a0b1f8151989c87055a54ccdea	7287122a6a621200aa4ce7676238cdab4d33b9378b945e99e9441edfabe832cd
-N	run-node-core.js	mintId	6390	7136	7471	92b9a92200692ac410d0cc9c1b1ef3c524d3bfbc21c86782e1f67f97f63ef34f	3647032682967afec7784079f65448a8ded9eb34ff161850611ab242c2ca8bf7
-N	run-node-core.js	mintCounter	7471	7473	7493	b8e20e4408c8f4f25d912a78ce7c8795b7ec4cd95ebf4921cfda59d7f4e996fe	9fac0eddac6887be1e81d77b89414dea01943cd66a5e2e4017dbc86459d037ce
-N	run-node-core.js	randomNonce	7493	7768	7974	0dd94fc1a3c048be7be2643498c652ec2aa277f021454779874bdd3924b0abfa	29b7c545252b5580197cfa6f876d53b82a6fb26427e866322225c03e68453a5e
-N	run-node-core.js	proseNodeChanged	7974	8283	8396	06c05c6ff286d31c1e2721e54a27f2c003f1d560bd29f1627e6a6a9877855cdf	e38de742dc7ac242ab18df64bb1b0451ba8136bc2d306be3322e3045b6c7feb3
-N	run-node-core.js	stableProseKey	8396	8858	9511	84f76beef4c771b00c1c7df296d4c30fc3d85cbd8e9386e81eb2d2b64dafd6fa	713386976cb212e29905a1ad88fafaacf2805d81d3df203a995a0f8472e1601b
-N	run-node-core.js	classifyNode	9511	10187	14187	edff2b7562c75f0f154a035ba10ccef09296a855e8a37f9ccbe2c0232fb9f524	154c45ab91e8e5a110de545cc12a06368c966c463486774ad974859e00c9063c
-N	run-node-core.js	pendingUploadIndexes	14187	15945	16433	e7dbcb06cec6a296d4623e6bd8fcf0709c149c757af30cc02914f63b13f0da15	69ef0a0b980541e348081f6f6fcada6c8d4a4ff885ac424ea2723f29361cd4eb
-C	run-container-codecs.js	CONTAINER_MODELED_KEYS	1121	1947	2177	97b8ce00a79b54812e9b771a08231715a725335878e7676b44d5151e0d0faeb5	a7c95db2d3eeb87eb1e620cce8b563836b915841b588d04ac037ac5153ebd6b7
-C	run-container-codecs.js	carryUnmodeledKeys	2177	2178	2527	72adc50bce2634b4a09d8aa35a01c0273de23698bdfa5e7de7daa5d0ce8697fa	27c958aae1604351d32f31149dfa4ac16d1ae01e4958e9223c25a43dd947a530
-C	run-container-codecs.js	carryRowKeys	2527	2688	3488	9458276087d0070eed03c6be3e14d8c106a613d82e7d4236503aad1bb43ef348	7e26a390b91e1aaf6423f4a460beb2de7778218fa41a9b1b6ce1856f0494cfdc
-C	run-container-codecs.js	sectionNodeToBlock	3488	3490	5551	8dd92a073df9cd319a415070a8cf390fdf7e436aecf761c86205a993a21a6b0b	e83f7a59607d8eb102d5d1d083cb79a4baec86410aa4654e7105d0690351a656
-C	run-container-codecs.js	expandableNodeToBlock	5551	5553	6252	78ff8e2092e1bc74ab4e0bf78a249e6e59510dc4520ae03f15383ae2472e8585	c9b73fcb146ded24c40ae70c4f41b24dcda825cfbe1b8de03b4e01dff4d8b20b
-C	run-container-codecs.js	expandableSummaryChanged	6252	6254	6476	adca28b0b2dd484b833808a02ff5198355ae6b28f474d8e1620fcb948256c99e	3986b1fbcde685af5516890d4b96f39d843bef857f1adf9afc259f5d32553938
-C	run-container-codecs.js	expandableSummaryPatch	6476	6478	6645	1ae2529d912dc86af79094ad9f3d9908cd892a6ea029a626a0b316bb7b78ac98	f7828619c5725afa5e28727071212aa99ae5fedb74cc75d422af706663250a41
-C	run-container-codecs.js	expandableChildPatchOps	6645	6807	6997	3654f3ebb860d422480165be40a505a2d8ee5d64f3308abd8370fb3e4484ca18	6c810f48c0c3391eb1da9df8391e55a657f61dd5e0abe460b48e234bcd7b2696
-C	run-container-codecs.js	stableExpandableKey	6997	6999	7265	bb880d82d6df02dc590986d9e18362cb94ba88f96093c1ca79e3a10d3b918ba6	256cc9c37a37f0404dc9e84eeac95b95c9aee52af422e77b2a8098ac07347638
-C	run-container-codecs.js	rowsNodeToRows	7265	7433	8770	ca6064c99fafb464cf25e62fd3f1e48ee62a857ac696b0397c4e261f74c89e6b	4b5f2e84ef3b4089412c69a16a9fa17d0dd338605b6c1317e0133aa47aaafdda
-C	run-container-codecs.js	rowsNodeToBlock	8770	8772	9052	55a850a08b3c286d953d8f65f196c7d541d9849ba8b2e60dd31af7e992022e85	e26b25360fdae4dcd6760d04d2f3e05f33231bf99f4b279406cd6c9488add418
-C	run-container-codecs.js	stableRowsKey	9052	9290	9640	d2b3d48145b283b2fbfbab96834b9df4b8d7a40498354b5132f7ba5643b8147d	b1bbcaebf23c64190a66aed556925fc7e33af1a8c15425c500c049d14cbb3ffd
-C	run-container-codecs.js	rowsNodeChanged	9640	9642	9752	5b092f56bb2dcca8073c72926e977354a3c5d333c4b2676f2cd5094f3f55ddab	4fdbe76462d9f9538017a4d7f32109a8c4825a0354aee8a174d85e9576ee0611
-C	run-container-codecs.js	sectionChildIdSeq	9752	10105	10261	ca084f762f343a9e488ca2ad8777c53b5fe17ff6f8a6c9bda80ecc61ba52ed6e	5ec9a1115ca159b6c30a88dc457448649787e3e3a90a9825960fc4ea2115d161
-C	run-container-codecs.js	sectionChildSeqChanged	10261	10431	10705	18141e56952e1dc1c94525bf3bb92223e993e813453e9c9ccd28661a51c5b817	77d0c744b4c14a3b801cd2d49b9000b1736bb83af8058ff7973b06f9e7de9f33
-C	run-container-codecs.js	sectionTitleChanged	10705	11104	11319	5fe035ca049e9ad543cf51e40abe8249822df6242c3c042d761c3c67bed8db3b	2887106736bc06ff5717991aa2df222a0b9a4a76b2abc494d6a1349401dae312
-C	run-container-codecs.js	sectionTitlePatch	11319	11576	11734	0be5f10fd0955a6cdffb56670c9dd78669b9edfd3ab817f2d4df5ab7931d9299	bb874916c3675d164420c9e631638f93bbb61bb9198e42e6bc5110c31cfba62b
-C	run-container-codecs.js	normLayout	11734	12178	12291	977f6034f8d9ab9267f0ba299e624ed7985ee39f0f25de5b523f78fef05ff414	01917e74e86a33d62a1458edcdd4d8bfc452c8c7b4f7e5bd27f945d57fea6016
-C	run-container-codecs.js	sectionLayoutChanged	12291	12293	12432	93fcd1f5e56af26e090c59f497ee6393409e428e83ed05842bd7a5c4ca401e2a	db1458533ef976e5cbf2a95a0791203a5e4255b8d6f6c458c2449c9970b1e9ab
-C	run-container-codecs.js	sectionLayoutPatch	12432	12689	12838	965d8c8d143083b964ca8b22d9eaed31458b46fdd0803cc082dd188e0dae5aa7	95a199626aef64523fa1f1e9bbcc4a65c13b026eca46d89dad196ac5ff155b63
-C	run-container-codecs.js	sectionChildPatchOps	12838	13153	13933	44a200231a335b134490edce4a0d3b5d407a324a7848478b83bf0060312d3d53	f9f87148ded5d020604d8de8d875cc0bdfa3070b79c988dc06fb9d12b9ea9650
-C	run-container-codecs.js	childInteriorPatch	13933	14333	17480	31fbb0ca22c43971ba8a4b1998f710f83f5d65bb0db7da5658fb55ac4a955383	2866d96b502e133dccfa502deceac022f90683746520af91c82917d16162ccc0
-C	run-container-codecs.js	childNodeToBlock	17480	17793	18537	7265e32d8bd3669d633d390fc504182616566e1ea2ddb7fb4158e2ddc932f241	4b639c1ea659bbbba79d58c8ac664b64d0be0f49bd27afbec6bd4e5b8a16c83b
-C	run-container-codecs.js	columnNodeChildren	18537	18702	18902	154c1f891f2c0b61a0b67ee037fdbcb6e50da212722b325ebfeac4c10d51ec3c	f8219fdb2cbabb7e15093eaea14cfc89766202307c9a4db862950c67cb573823
-C	run-container-codecs.js	columnsNodeToColumns	18902	19242	19346	3854bd8a8f86334e75c274397f49b002f69100dc8ecc31679ff82d8ade5ebfe7	1c08afa4bcff53e067bceba6549e689fce79f89c0f6a9dfef1cb4ef83b5dde25
-C	run-container-codecs.js	columnsNodeToBlock	19346	19799	19911	5f91af749b96a282cfbe38eff54c71dd8509f2805c6e4a3d2f9344b6e1767710	fdafccbc45bd435043d7cd92accb038df6b46aad01bfe6c9a900c5cbeb656c20
-C	run-container-codecs.js	columnsNodeChanged	19911	20410	20581	1de1012f479c4f3ec28ea9666b62671d0b141e8e6d3267db81820b27f8d92079	06ed47177ea3f595beeb95f9199ef14ebdb780453248e18b5f21697e97d54d80
-C	run-container-codecs.js	terminalChildNodeToBlock	20581	20893	21647	629375633b93158dcb13b20e0a154b718471946be4f0b64ec60f2ce482b6d342	7f5743d35131be2bbc00bdf38e06ee22c0c2c85964f07dc8bcd636fe3f793de4
-C	run-container-codecs.js	terminalNodeChildren	21647	21962	22163	f82a7cfc90a77fccc0b67732faa768e3956f8c8663f69cc45e914b1098040d10	df979790929e0f9d8fc69c5f1f19280be56180d5a9a8af58f04b49814dfabe7c
-C	run-container-codecs.js	terminalNodeToBlock	22163	22483	22798	be728cb81c13db23bd2c660a3db64d06cce975e90b090461df6720cdee898aba	b7ebf153b1fb2ce074c4a6eda7ff13796b1fed8e0da42b2a7268c7d2ce08caef
-C	run-container-codecs.js	terminalNodeToPatch	22798	23229	23485	4ec1ece824afb53ec8d2a123e792b234c57c06046ec23f09c1d6d4e690f7265f	9dc0dc47b21cfd00f2a5cfe886d02c170514b0ad38f86942b30d9dee14e92146
-C	run-container-codecs.js	stableTerminalKey	23485	23692	23946	e9e31759e3c1d18772a4884d6453dcd1c644162ed2e042c6fa1272493e21b561	19abe5c764ee4189e8d9b1b480df715dc9a7ba084c218482c3a570ef3728e6a5
-C	run-container-codecs.js	terminalNodeChanged	23946	24129	24295	d93bf1b0fb43ed7c0feed93ef32fe3f4b08dd3cb43344e251f5daa77d43eebee	146f0c72b07e9fa40db4738dc63e931b6ec8fb45bbebec06173d386921be22a4
-D	run-diff-utils.js	hasOverlappingOps	96	339	1615	cd3e1561ab1268fbec156e7ae60767c969ff53fe886d264e62ad4afbefe87a85	bcb7614f7d62d3e7d9f3f9826ad8aea48493b7fc80a828bf4f95aff0838967be
-D	run-diff-utils.js	opsRebaseSafe	1615	2170	3116	16cecc4fddad304388eabdbf091968155ef0987148cce4aefae6c876f6f9c015	4af2cf3d94a1407fcf8e8bbb55ab39344bef5f66c3ad33578280b135b344c584
-D	run-diff-utils.js	minimalMoves	3116	3669	5277	01d4d65c0f5109e3edd2690a86c5ba55e3874d39a5e3898815e47f3f3252bccb	25e5763aa591bb3d7b91d848ed57803ecf6c079f96d45a0ea67727dc5f4e0ba7
-D	run-diff-utils.js	withAlignDrop	5277	5811	6225	d884e7979f70bdc72f879ddb98bea83d27d3b7221c6cb5f59cae5ffc80e61417	e1fbd494c3db1adde59fa66b2e79d66dbb2708bd99d156c49b3b91f3b373e0a6
-D	run-diff-utils.js	withListStartDrop	6225	6638	6941	5c078584935df9d288e58b63b6f53760275459bd5ae09574d20f00aab3b75b1e	14c2a00a9bc5facf569dbafb51888f1e18ffbe606bd834d26740105a3c05cf73
-R	run-reverse-echo.js	docToBlocks	1785	3261	4145	1d1e28744019daf0a48f77cebe82edec68c6af7cb27fb1730c9458c38c948aa9	27ff141359559795fb79173dc897635ee3ebea2ac12b20ca3b74eea725f2ea58
-R	run-reverse-echo.js	reconcileServerEcho	4145	6496	8128	c30b57100a3f418fa721da335d982800758ce09e5986659d97164f1297da5bd3	4ef74943e2f857d2c53f6ea01f310182ac2d0a2446b06c04e4da697a0d26cd31
-R	run-reverse-echo.js	nodeContentEqual	8128	8492	13587	84e627a0be3a2baba6a1afb018d14c8764d6f5e8a6fc379aa8a5bf3da49f26ff	efcc5c04940a7f39523aac6e50db4bbc89c79946aa6e429e05d9d4493ee244ab
-R	run-reverse-echo.js	stableSectionKey	13587	13848	14610	bc179196ba0eebcd7da16c04c827ccfaeeeb06611dffb5d232ffbcca74549378	d73985965fee30803675c724bfc50dcef5e8f0a9361197d3db61ec355780ae7b
-R	run-reverse-echo.js	carriedBlockEqual	14610	14806	15066	a2f4e53b40048455559a69bc9a63fb00489b84c9b8fceb01e3c2c0daa68fdcd0	289745f0cd653540bb4a791ffdafd500cc2f00b9cd9f78299845d7a1439d54fc
-R	run-reverse-echo.js	stripId	15066	15148	15285	b6d8b8bca96037af77ad73b3de74503c20ad51b22061213cf97f1104ece00e75	69b7be1b0f288fea49bee5bded5a5c461e0b3cbf27e1a260f2985027eed3507e
-R	run-reverse-echo.js	nextNodeToBlock	15285	15808	22547	9ea4bee07d9bf7cd2421c5904474023aca3317f68b251dcf3179c93505ba4f67	da02350ed38ca8b1ef7e8b9d8f6d8660002caf2cb00fad3078d2c4d70fc04255
-O	run-ops.js	runToOps	1842	1844	29968	ec011ef891289a2880514171d4ef6db3dc35ea1ea69630b357265d1c8bf97b84	36b212d862dd1101d8e28f4d90767f27ad6a5143fa0dc6c734cb4e1d840fa59d
+N	run-node-core.js	walkBlockIds	653	1382	1891	0cb2ae20be5bd94a2aa5f81ef91f715491537474839ea387d5eda8cdb6c691d1	59426c638ca4d1c712c74be0c69949e6a84f31765248da8c2150d7b7e14eab05
+N	run-node-core.js	blockParents	1891	2057	2445	4afd374be9046a50af148c0ba664c5b725e1e6b513965993dd9771544b8e39e1	4a9e69f99aaa6dba1353adf255d1609333d0468af1b421d3771ce9f85588bbcf
+N	run-node-core.js	holdsNodeIds	2445	2663	2817	3f979ed21d995d3438d7d2065d120aa67093845698a79f9a05a0e9d0ea693af6	62c498021280256ca5e1f247e214b8e9a278f022b06200d551312167c1b0b5ec
+N	run-node-core.js	walkNodeIds	2817	2942	3185	71ab9a4371207b59f5de3004df05bd50c5bcff40c01298b0b98dcf9ae4691eea	a4bd7429bf9aafab52703fb6b2f433242962e86aae178e8af96aec11da8b52ac
+N	run-node-core.js	isEmptyParagraphBlock	3185	4989	5144	98cd5657de93f9ed79d4066f49779c3416b744b6e4b709756976bda261c45471	fa47f7495c56c4601718ce7ffb2ad25519ec503f100901cc089ac4d7a6c6292b
+N	run-node-core.js	nodeToDocEnvelope	5144	6314	6393	d9f9159b2f0d93b353d9433c57443198557ea8a0b1f8151989c87055a54ccdea	7287122a6a621200aa4ce7676238cdab4d33b9378b945e99e9441edfabe832cd
+N	run-node-core.js	mintId	6393	7139	7474	92b9a92200692ac410d0cc9c1b1ef3c524d3bfbc21c86782e1f67f97f63ef34f	3647032682967afec7784079f65448a8ded9eb34ff161850611ab242c2ca8bf7
+N	run-node-core.js	mintCounter	7474	7476	7496	b8e20e4408c8f4f25d912a78ce7c8795b7ec4cd95ebf4921cfda59d7f4e996fe	9fac0eddac6887be1e81d77b89414dea01943cd66a5e2e4017dbc86459d037ce
+N	run-node-core.js	randomNonce	7496	7771	7977	0dd94fc1a3c048be7be2643498c652ec2aa277f021454779874bdd3924b0abfa	29b7c545252b5580197cfa6f876d53b82a6fb26427e866322225c03e68453a5e
+N	run-node-core.js	proseNodeChanged	7977	8286	8399	06c05c6ff286d31c1e2721e54a27f2c003f1d560bd29f1627e6a6a9877855cdf	e38de742dc7ac242ab18df64bb1b0451ba8136bc2d306be3322e3045b6c7feb3
+N	run-node-core.js	stableProseKey	8399	8861	9516	4960177e124206a96490132477f5e3546b352fb21396915f6bee92d476be33cc	3520e89257fd4f3cc071836cfec4be7dfc7245c45f22dc0a980f4a7718233e9d
+N	run-node-core.js	classifyNode	9516	10192	14165	5ec47066ed83eff07e877fce03fddbee3ddea71609a192e4e523a481d539dc1c	79b553a06f9f205420e2f767c6740c163fdaf05ef801f48a2a6d0730f2ec45f7
+N	run-node-core.js	pendingUploadIndexes	14165	15923	16411	e7dbcb06cec6a296d4623e6bd8fcf0709c149c757af30cc02914f63b13f0da15	69ef0a0b980541e348081f6f6fcada6c8d4a4ff885ac424ea2723f29361cd4eb
+C	run-container-codecs.js	CONTAINER_MODELED_KEYS	369	1195	1425	97b8ce00a79b54812e9b771a08231715a725335878e7676b44d5151e0d0faeb5	a7c95db2d3eeb87eb1e620cce8b563836b915841b588d04ac037ac5153ebd6b7
+C	run-container-codecs.js	carryUnmodeledKeys	1425	1426	1775	72adc50bce2634b4a09d8aa35a01c0273de23698bdfa5e7de7daa5d0ce8697fa	27c958aae1604351d32f31149dfa4ac16d1ae01e4958e9223c25a43dd947a530
+C	run-container-codecs.js	carryRowKeys	1775	1936	2736	9458276087d0070eed03c6be3e14d8c106a613d82e7d4236503aad1bb43ef348	7e26a390b91e1aaf6423f4a460beb2de7778218fa41a9b1b6ce1856f0494cfdc
+C	run-container-codecs.js	sectionNodeToBlock	2736	2738	4799	8dd92a073df9cd319a415070a8cf390fdf7e436aecf761c86205a993a21a6b0b	e83f7a59607d8eb102d5d1d083cb79a4baec86410aa4654e7105d0690351a656
+C	run-container-codecs.js	expandableNodeToBlock	4799	4801	5500	78ff8e2092e1bc74ab4e0bf78a249e6e59510dc4520ae03f15383ae2472e8585	c9b73fcb146ded24c40ae70c4f41b24dcda825cfbe1b8de03b4e01dff4d8b20b
+C	run-container-codecs.js	expandableSummaryChanged	5500	5502	5724	adca28b0b2dd484b833808a02ff5198355ae6b28f474d8e1620fcb948256c99e	3986b1fbcde685af5516890d4b96f39d843bef857f1adf9afc259f5d32553938
+C	run-container-codecs.js	expandableSummaryPatch	5724	5726	5893	1ae2529d912dc86af79094ad9f3d9908cd892a6ea029a626a0b316bb7b78ac98	f7828619c5725afa5e28727071212aa99ae5fedb74cc75d422af706663250a41
+C	run-container-codecs.js	stableExpandableKey	5893	5895	6161	bb880d82d6df02dc590986d9e18362cb94ba88f96093c1ca79e3a10d3b918ba6	256cc9c37a37f0404dc9e84eeac95b95c9aee52af422e77b2a8098ac07347638
+C	run-container-codecs.js	rowsNodeToRows	6161	6329	7666	ca6064c99fafb464cf25e62fd3f1e48ee62a857ac696b0397c4e261f74c89e6b	4b5f2e84ef3b4089412c69a16a9fa17d0dd338605b6c1317e0133aa47aaafdda
+C	run-container-codecs.js	rowsNodeToBlock	7666	7668	7948	55a850a08b3c286d953d8f65f196c7d541d9849ba8b2e60dd31af7e992022e85	e26b25360fdae4dcd6760d04d2f3e05f33231bf99f4b279406cd6c9488add418
+C	run-container-codecs.js	stableRowsKey	7948	8186	8536	d2b3d48145b283b2fbfbab96834b9df4b8d7a40498354b5132f7ba5643b8147d	b1bbcaebf23c64190a66aed556925fc7e33af1a8c15425c500c049d14cbb3ffd
+C	run-container-codecs.js	rowsNodeChanged	8536	8538	8648	5b092f56bb2dcca8073c72926e977354a3c5d333c4b2676f2cd5094f3f55ddab	4fdbe76462d9f9538017a4d7f32109a8c4825a0354aee8a174d85e9576ee0611
+C	run-container-codecs.js	sectionChildIdSeq	8648	9001	9157	ca084f762f343a9e488ca2ad8777c53b5fe17ff6f8a6c9bda80ecc61ba52ed6e	5ec9a1115ca159b6c30a88dc457448649787e3e3a90a9825960fc4ea2115d161
+C	run-container-codecs.js	sectionChildSeqChanged	9157	9327	9601	18141e56952e1dc1c94525bf3bb92223e993e813453e9c9ccd28661a51c5b817	77d0c744b4c14a3b801cd2d49b9000b1736bb83af8058ff7973b06f9e7de9f33
+C	run-container-codecs.js	sectionTitleChanged	9601	10000	10215	5fe035ca049e9ad543cf51e40abe8249822df6242c3c042d761c3c67bed8db3b	2887106736bc06ff5717991aa2df222a0b9a4a76b2abc494d6a1349401dae312
+C	run-container-codecs.js	sectionTitlePatch	10215	10472	10630	0be5f10fd0955a6cdffb56670c9dd78669b9edfd3ab817f2d4df5ab7931d9299	bb874916c3675d164420c9e631638f93bbb61bb9198e42e6bc5110c31cfba62b
+C	run-container-codecs.js	normLayout	10630	11074	11187	977f6034f8d9ab9267f0ba299e624ed7985ee39f0f25de5b523f78fef05ff414	01917e74e86a33d62a1458edcdd4d8bfc452c8c7b4f7e5bd27f945d57fea6016
+C	run-container-codecs.js	sectionLayoutChanged	11187	11189	11328	93fcd1f5e56af26e090c59f497ee6393409e428e83ed05842bd7a5c4ca401e2a	db1458533ef976e5cbf2a95a0791203a5e4255b8d6f6c458c2449c9970b1e9ab
+C	run-container-codecs.js	sectionLayoutPatch	11328	11585	11734	965d8c8d143083b964ca8b22d9eaed31458b46fdd0803cc082dd188e0dae5aa7	95a199626aef64523fa1f1e9bbcc4a65c13b026eca46d89dad196ac5ff155b63
+C	run-container-codecs.js	childNodeToBlock	11734	12047	12791	7265e32d8bd3669d633d390fc504182616566e1ea2ddb7fb4158e2ddc932f241	4b639c1ea659bbbba79d58c8ac664b64d0be0f49bd27afbec6bd4e5b8a16c83b
+C	run-container-codecs.js	columnNodeChildren	12791	12956	13156	154c1f891f2c0b61a0b67ee037fdbcb6e50da212722b325ebfeac4c10d51ec3c	f8219fdb2cbabb7e15093eaea14cfc89766202307c9a4db862950c67cb573823
+C	run-container-codecs.js	columnsNodeToColumns	13156	13496	13600	3854bd8a8f86334e75c274397f49b002f69100dc8ecc31679ff82d8ade5ebfe7	1c08afa4bcff53e067bceba6549e689fce79f89c0f6a9dfef1cb4ef83b5dde25
+C	run-container-codecs.js	columnsNodeToBlock	13600	14053	14165	5f91af749b96a282cfbe38eff54c71dd8509f2805c6e4a3d2f9344b6e1767710	fdafccbc45bd435043d7cd92accb038df6b46aad01bfe6c9a900c5cbeb656c20
+C	run-container-codecs.js	columnsNodeChanged	14165	14664	14835	1de1012f479c4f3ec28ea9666b62671d0b141e8e6d3267db81820b27f8d92079	06ed47177ea3f595beeb95f9199ef14ebdb780453248e18b5f21697e97d54d80
+C	run-container-codecs.js	terminalChildNodeToBlock	14835	15147	15901	629375633b93158dcb13b20e0a154b718471946be4f0b64ec60f2ce482b6d342	7f5743d35131be2bbc00bdf38e06ee22c0c2c85964f07dc8bcd636fe3f793de4
+C	run-container-codecs.js	terminalNodeChildren	15901	16216	16417	f82a7cfc90a77fccc0b67732faa768e3956f8c8663f69cc45e914b1098040d10	df979790929e0f9d8fc69c5f1f19280be56180d5a9a8af58f04b49814dfabe7c
+C	run-container-codecs.js	terminalNodeToBlock	16417	16737	17052	be728cb81c13db23bd2c660a3db64d06cce975e90b090461df6720cdee898aba	b7ebf153b1fb2ce074c4a6eda7ff13796b1fed8e0da42b2a7268c7d2ce08caef
+C	run-container-codecs.js	terminalNodeToPatch	17052	17483	17739	4ec1ece824afb53ec8d2a123e792b234c57c06046ec23f09c1d6d4e690f7265f	9dc0dc47b21cfd00f2a5cfe886d02c170514b0ad38f86942b30d9dee14e92146
+C	run-container-codecs.js	stableTerminalKey	17739	17946	18200	e9e31759e3c1d18772a4884d6453dcd1c644162ed2e042c6fa1272493e21b561	19abe5c764ee4189e8d9b1b480df715dc9a7ba084c218482c3a570ef3728e6a5
+C	run-container-codecs.js	terminalNodeChanged	18200	18383	18549	d93bf1b0fb43ed7c0feed93ef32fe3f4b08dd3cb43344e251f5daa77d43eebee	146f0c72b07e9fa40db4738dc63e931b6ec8fb45bbebec06173d386921be22a4
+D	run-diff-utils.js	hasOverlappingOps	215	458	2284	d24c7ff19b69ed5c7c286034b9acae31e9310ec3d4e27b01a28f4594195aa0ff	f7e13be741a7e9fab51c71af28118071b291d31331f170ba8c52c11344e1fedc
+D	run-diff-utils.js	opsRebaseSafe	2284	2839	3785	16cecc4fddad304388eabdbf091968155ef0987148cce4aefae6c876f6f9c015	4af2cf3d94a1407fcf8e8bbb55ab39344bef5f66c3ad33578280b135b344c584
+D	run-diff-utils.js	minimalMoves	3785	4338	5946	01d4d65c0f5109e3edd2690a86c5ba55e3874d39a5e3898815e47f3f3252bccb	25e5763aa591bb3d7b91d848ed57803ecf6c079f96d45a0ea67727dc5f4e0ba7
+D	run-diff-utils.js	withAlignDrop	5946	6480	6894	d884e7979f70bdc72f879ddb98bea83d27d3b7221c6cb5f59cae5ffc80e61417	e1fbd494c3db1adde59fa66b2e79d66dbb2708bd99d156c49b3b91f3b373e0a6
+D	run-diff-utils.js	withListStartDrop	6894	7307	7610	5c078584935df9d288e58b63b6f53760275459bd5ae09574d20f00aab3b75b1e	14c2a00a9bc5facf569dbafb51888f1e18ffbe606bd834d26740105a3c05cf73
+R	run-reverse-echo.js	docToBlocks	1812	3288	4172	1d1e28744019daf0a48f77cebe82edec68c6af7cb27fb1730c9458c38c948aa9	27ff141359559795fb79173dc897635ee3ebea2ac12b20ca3b74eea725f2ea58
+R	run-reverse-echo.js	reconcileServerEcho	4172	6523	8155	c30b57100a3f418fa721da335d982800758ce09e5986659d97164f1297da5bd3	4ef74943e2f857d2c53f6ea01f310182ac2d0a2446b06c04e4da697a0d26cd31
+R	run-reverse-echo.js	nodeContentEqual	8155	8519	13618	d5ea72b0b4df5cefb5aa509c86dbc92ccce89ddb7cc72e38c03597517b907bbb	5e2401f7cee98ae46e96693cb802bf12edb2f6d595e5413f6fdfebd1933d6225
+R	run-reverse-echo.js	stableSectionKey	13618	13879	14641	bc179196ba0eebcd7da16c04c827ccfaeeeb06611dffb5d232ffbcca74549378	d73985965fee30803675c724bfc50dcef5e8f0a9361197d3db61ec355780ae7b
+R	run-reverse-echo.js	carriedBlockEqual	14641	14837	15097	a2f4e53b40048455559a69bc9a63fb00489b84c9b8fceb01e3c2c0daa68fdcd0	289745f0cd653540bb4a791ffdafd500cc2f00b9cd9f78299845d7a1439d54fc
+R	run-reverse-echo.js	stripId	15097	15179	15316	b6d8b8bca96037af77ad73b3de74503c20ad51b22061213cf97f1104ece00e75	69b7be1b0f288fea49bee5bded5a5c461e0b3cbf27e1a260f2985027eed3507e
+R	run-reverse-echo.js	nextNodeToBlock	15316	15839	22720	a0f7bf2676b39ac6f4e8f216c329d69436e58a39fffce3a57e19ca1733dab8fb	508ff9e8371a7f3a409700a96a7d2847566b7c82f95ea916fb5d86c03c40e9d9
+O	run-ops.js	runToOps	2732	2734	32214	1890dbc2bde107fe757a589303bb478de41d9262e63f30464b5fae730de5a65a	1bad8a6a6cfd2f2e67599f0dd8d38710fe00dcc707b0afa715902a87579796df
 `.trim().split("\n").map((line) => {
   const [group, path, name, attachedStart, start, end, declHash, attachedHash] = line.split("\t");
   return { group, path, name, attachedStart: Number(attachedStart), start: Number(start), end: Number(end), declHash, attachedHash };
@@ -266,7 +263,6 @@ run-node-core.js	./run-kinds.js	CANVAS_IMAGE_NODE_NAME	CANVAS_IMAGE_NODE_NAME
 run-node-core.js	./run-kinds.js	CANVAS_ISLAND_BP_TYPE_BY_NODE	CANVAS_ISLAND_BP_TYPE_BY_NODE
 run-node-core.js	./run-kinds.js	CANVAS_READONLY_ATOM_BP_TYPE_BY_NODE	CANVAS_READONLY_ATOM_BP_TYPE_BY_NODE
 run-node-core.js	./run-kinds.js	CANVAS_ROW_NODE_NAMES	CANVAS_ROW_NODE_NAMES
-run-node-core.js	./run-kinds.js	CONVERTIBLE_KINDS	CONVERTIBLE_KINDS
 run-node-core.js	./run-kinds.js	CONVERTIBLE_NODE_KIND	CONVERTIBLE_NODE_KIND
 run-node-core.js	./projection-json.js	canonicalJSON	canonicalJSON
 run-node-core.js	./run-kinds.js	isCanvasActionNode	isCanvasActionNode
@@ -285,49 +281,26 @@ run-node-core.js	./run-kinds.js	isCanvasRoleType	isCanvasRoleType
 run-node-core.js	./run-kinds.js	isCanvasStageNode	isCanvasStageNode
 run-node-core.js	./run-kinds.js	isCanvasTableNode	isCanvasTableNode
 run-node-core.js	./run-kinds.js	isCanvasTaskListNode	isCanvasTaskListNode
+run-node-core.js	./run-kinds.js	isProseNow	isProseNow
+run-node-core.js	./projection-json.js	joinRuns	joinRuns
 run-container-codecs.js	./run-kinds.js	BP_COLUMN_ATOM_NODE_NAME	BP_COLUMN_ATOM_NODE_NAME
 run-container-codecs.js	./run-kinds.js	BP_TERMINAL_ATOM_NODE_NAME	BP_TERMINAL_ATOM_NODE_NAME
 run-container-codecs.js	./run-kinds.js	CANVAS_CONTAINER_BP_TYPE_BY_NODE	CANVAS_CONTAINER_BP_TYPE_BY_NODE
 run-container-codecs.js	./run-kinds.js	CANVAS_ROWS	CANVAS_ROWS
-run-container-codecs.js	../convert.js	buildPatchBlockOp	buildPatchBlockOp
-run-container-codecs.js	./run-content-codecs.js	calloutNodeChanged	calloutNodeChanged
-run-container-codecs.js	./run-content-codecs.js	calloutNodeToPatch	calloutNodeToPatch
 run-container-codecs.js	./projection-json.js	canonicalJSON	canonicalJSON
-run-container-codecs.js	./run-content-codecs.js	cardNodeChanged	cardNodeChanged
-run-container-codecs.js	./run-content-codecs.js	cardNodeToPatch	cardNodeToPatch
 run-container-codecs.js	./run-node-core.js	classifyNode	classifyNode
-run-container-codecs.js	./run-scalar-codecs.js	codeNodeChanged	codeNodeChanged
-run-container-codecs.js	./run-scalar-codecs.js	codeNodeToPatch	codeNodeToPatch
 run-container-codecs.js	./projection-json.js	deepClone	deepClone
-run-container-codecs.js	./run-scalar-codecs.js	diagramNodeChanged	diagramNodeChanged
-run-container-codecs.js	./run-scalar-codecs.js	diagramNodeToPatch	diagramNodeToPatch
-run-container-codecs.js	./run-project.js	expandableBody	expandableBody
-run-container-codecs.js	./run-structured-codecs.js	fieldNodeChanged	fieldNodeChanged
-run-container-codecs.js	./run-structured-codecs.js	fieldNodeToPatch	fieldNodeToPatch
-run-container-codecs.js	./run-structured-codecs.js	imageNodeChanged	imageNodeChanged
-run-container-codecs.js	./run-structured-codecs.js	imageNodeToPatch	imageNodeToPatch
 run-container-codecs.js	./run-node-core.js	isEmptyParagraphBlock	isEmptyParagraphBlock
-run-container-codecs.js	./run-kinds.js	isNoteType	isNoteType
 run-container-codecs.js	./run-kinds.js	isPlainObject	isPlainObject
-run-container-codecs.js	./run-scalar-codecs.js	isTechnicalAtomNode	isTechnicalAtomNode
-run-container-codecs.js	./run-structured-codecs.js	islandNodeChanged	islandNodeChanged
-run-container-codecs.js	./run-structured-codecs.js	islandNodeToPatch	islandNodeToPatch
 run-container-codecs.js	./run-node-core.js	mintId	mintId
 run-container-codecs.js	./run-node-core.js	nodeToDocEnvelope	nodeToDocEnvelope
-run-container-codecs.js	./run-content-codecs.js	noteNodeChanged	noteNodeChanged
-run-container-codecs.js	./run-content-codecs.js	noteNodeToPatch	noteNodeToPatch
-run-container-codecs.js	./run-node-core.js	proseNodeChanged	proseNodeChanged
-run-container-codecs.js	./run-structured-codecs.js	readOnlyAtomRetargetPatch	readOnlyAtomRetargetPatch
-run-container-codecs.js	./run-scalar-codecs.js	roleNodeChanged	roleNodeChanged
-run-container-codecs.js	./run-scalar-codecs.js	roleNodeToPatch	roleNodeToPatch
-run-container-codecs.js	./run-scalar-codecs.js	stageNodeChanged	stageNodeChanged
-run-container-codecs.js	./run-scalar-codecs.js	stageNodeToPatch	stageNodeToPatch
-run-container-codecs.js	./run-scalar-codecs.js	technicalNodeChanged	technicalNodeChanged
-run-container-codecs.js	./run-scalar-codecs.js	technicalNodeToPatch	technicalNodeToPatch
 run-container-codecs.js	../convert.js	tiptapToBlock	tiptapToBlock
-run-container-codecs.js	./run-diff-utils.js	withAlignDrop	withAlignDrop
+run-diff-utils.js	./code-forms.js	codesClash	codesClash
 run-diff-utils.js	./projection-json.js	canonicalJSON	canonicalJSON
 run-diff-utils.js	../convert.js	listStart	listStart
+run-diff-utils.js	../markdown/reader-inline.js	asSaved	asSaved
+run-diff-utils.js	../markdown/reader-inline.js	contentElseText	contentElseText
+run-reverse-echo.js	./code-forms.js	sameCode	sameCode
 run-reverse-echo.js	./run-kinds.js	CANVAS_CONTAINER_BP_TYPE_BY_NODE	CANVAS_CONTAINER_BP_TYPE_BY_NODE
 run-reverse-echo.js	./run-structured-codecs.js	actionNodeChanged	actionNodeChanged
 run-reverse-echo.js	./run-structured-codecs.js	actionNodeToBlock	actionNodeToBlock
@@ -339,7 +312,6 @@ run-reverse-echo.js	./run-content-codecs.js	cardNodeChanged	cardNodeChanged
 run-reverse-echo.js	./run-content-codecs.js	cardNodeToBlock	cardNodeToBlock
 run-reverse-echo.js	./run-template-attrs.js	carryTemplateAttrs	carryTemplateAttrs
 run-reverse-echo.js	./run-node-core.js	classifyNode	classifyNode
-run-reverse-echo.js	./run-scalar-codecs.js	codeNodeChanged	codeNodeChanged
 run-reverse-echo.js	./run-scalar-codecs.js	codeNodeToBlock	codeNodeToBlock
 run-reverse-echo.js	./run-container-codecs.js	columnsNodeChanged	columnsNodeChanged
 run-reverse-echo.js	./run-container-codecs.js	columnsNodeToBlock	columnsNodeToBlock
@@ -399,7 +371,6 @@ run-reverse-echo.js	./run-container-codecs.js	terminalNodeChanged	terminalNodeCh
 run-reverse-echo.js	./run-container-codecs.js	terminalNodeToBlock	terminalNodeToBlock
 run-reverse-echo.js	./run-node-core.js	walkNodeIds	walkNodeIds
 run-ops.js	./run-kinds.js	CANVAS_ROWS	CANVAS_ROWS
-run-ops.js	./run-kinds.js	CONVERTIBLE_KINDS	CONVERTIBLE_KINDS
 run-ops.js	./run-structured-codecs.js	READ_ONLY_ATOM_RETARGET_KEY	READ_ONLY_ATOM_RETARGET_KEY
 run-ops.js	./run-structured-codecs.js	actionNodeChanged	actionNodeChanged
 run-ops.js	./run-structured-codecs.js	actionNodeToPatch	actionNodeToPatch
@@ -420,7 +391,6 @@ run-ops.js	./run-container-codecs.js	columnsNodeToColumns	columnsNodeToColumns
 run-ops.js	./projection-json.js	deepClone	deepClone
 run-ops.js	./run-scalar-codecs.js	diagramNodeChanged	diagramNodeChanged
 run-ops.js	./run-scalar-codecs.js	diagramNodeToPatch	diagramNodeToPatch
-run-ops.js	./run-container-codecs.js	expandableChildPatchOps	expandableChildPatchOps
 run-ops.js	./run-container-codecs.js	expandableNodeToBlock	expandableNodeToBlock
 run-ops.js	./run-container-codecs.js	expandableSummaryChanged	expandableSummaryChanged
 run-ops.js	./run-container-codecs.js	expandableSummaryPatch	expandableSummaryPatch
@@ -449,7 +419,6 @@ run-ops.js	./run-scalar-codecs.js	roleNodeToPatch	roleNodeToPatch
 run-ops.js	./run-container-codecs.js	rowsNodeChanged	rowsNodeChanged
 run-ops.js	./run-container-codecs.js	rowsNodeToRows	rowsNodeToRows
 run-ops.js	./run-project.js	runToTiptap	runToTiptap
-run-ops.js	./run-container-codecs.js	sectionChildPatchOps	sectionChildPatchOps
 run-ops.js	./run-container-codecs.js	sectionChildSeqChanged	sectionChildSeqChanged
 run-ops.js	./run-container-codecs.js	sectionLayoutChanged	sectionLayoutChanged
 run-ops.js	./run-container-codecs.js	sectionLayoutPatch	sectionLayoutPatch
@@ -467,10 +436,10 @@ run-ops.js	./run-scalar-codecs.js	technicalNodeChanged	technicalNodeChanged
 run-ops.js	./run-scalar-codecs.js	technicalNodeToPatch	technicalNodeToPatch
 run-ops.js	./run-container-codecs.js	terminalNodeChanged	terminalNodeChanged
 run-ops.js	./run-container-codecs.js	terminalNodeToPatch	terminalNodeToPatch
-run-ops.js	../convert.js	tiptapToBlock	tiptapToBlock
 run-ops.js	./run-node-core.js	walkBlockIds	walkBlockIds
 run-ops.js	./run-diff-utils.js	withAlignDrop	withAlignDrop
 run-ops.js	./run-diff-utils.js	withListStartDrop	withListStartDrop
+run-ops.js	./run-project.js	expandableBody	expandableBody
 `.trim().split("\n").map((line) => line.split("\t"));
 const CALLBACK_EDITS = `
 function sectionNodeToBlock(node, id, taken) {	function sectionNodeToBlock(node, id, taken, nextNodeToBlock) {	1
@@ -490,8 +459,8 @@ rowsNodeToBlock(node, entry.id, taken || new Set());	rowsNodeToBlock(node, entry
 });
 
 assert.equal(GROUPS.length, 6, "all six production leaves are guarded");
-assert.equal(DECLARATIONS.length, 74, "all 74 declarations are guarded");
-assert.equal(IMPORTS.length, 261, "all 261 pre-proved import-owner records are guarded");
+assert.equal(DECLARATIONS.length, 71, "all 71 declarations are guarded");
+assert.equal(IMPORTS.length, 233, "all 233 pre-proved import-owner records are guarded");
 assert.equal(CALLBACK_EDITS.length, 11, "the callback seam stays limited to 11 edits");
 const sources = Object.fromEntries(GROUPS.map(({ path }) => [path, readFileSync(resolve(here, path), "utf8")]));
 const rootSource = readFileSync(resolve(here, "run-convert.js"), "utf8");
