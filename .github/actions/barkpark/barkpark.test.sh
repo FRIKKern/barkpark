@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What the "Barkpark in CI" action refuses, and that its keys are masked.
 # Starts nothing and needs no network. Run: bash .github/actions/barkpark/barkpark.test.sh
-# shellcheck disable=SC1090,SC2016
+# shellcheck disable=SC1090,SC2016,SC2329
 set -uo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/barkpark.sh"
@@ -91,6 +91,36 @@ sum="$(sha256sum < "$RUNNER_TEMP/build")"; sum="${sum%% *}"
 allows "a build that matches its checksum" call check_sum "$RUNNER_TEMP/build" "$sum"
 refuses "a changed build" "does not match" call check_sum "$RUNNER_TEMP/build" "${full}${full:0:24}"
 refuses "a build without a checksum" "does not match" call check_sum "$RUNNER_TEMP/build" ""
+
+# action.yml caches barkpark-src when the job passes, so what Barkpark writes
+# during the job must not land there: uploads, exports and Indx search state.
+# 'start' runs here with stand-ins for the build, Postgres and the network. The
+# stand-in for Barkpark picks its folders the way Barkpark does: the setting,
+# or else a folder under api.
+mkdir "$RUNNER_TEMP/bin"
+cat > "$RUNNER_TEMP/bin/mix" <<'END'
+#!/bin/sh
+put() { mkdir -p "$2" && echo made-up > "$2/$1.$$"; }
+put upload "${BARKPARK_MEDIA_DIR:-$PWD/uploads}"
+put export "${BARKPARK_BUNDLE_SPILL_DIR:-$PWD/tmp/bundle-spill}"
+put search "${BARKPARK_INDX_STATE_DIR:-$PWD/priv/indx_state}"
+END
+printf '#!/bin/sh\nexec "$@"\n' > "$RUNNER_TEMP/bin/setsid"
+printf '#!/bin/sh\necho 200\n' > "$RUNNER_TEMP/bin/curl"
+chmod +x "$RUNNER_TEMP"/bin/*
+start_with_stand_ins() {
+  check_runner() { :; }
+  get_build() { mkdir -p "$SRC/api/config"; echo BARKPARK_HTTP_IP > "$SRC/api/config/runtime.exs"; }
+  start_postgres() { :; }
+  start && wait
+}
+export SHA="$full" READY_MADE=yes STARTED=0 BARKPARK_PORT=4000 RUNNER_KIND=github-hosted
+PATH="$RUNNER_TEMP/bin:$PATH" allows "a start with stand-ins" call start_with_stand_ins
+written() { find "$RUNNER_TEMP/$1" -name "$2.*" | grep -c .; }
+for kind in upload export search; do # once from the seed, once from the server
+  result "$([ "$(written barkpark-src "$kind")" = 0 ] && echo yes)" "$kind files stay out of the cached folder"
+  result "$([ "$(written barkpark-run "$kind")" = 2 ] && echo yes)" "$kind files land in the job's own folder"
+done
 
 # Everything from another repository is locked to a full SHA.
 uses="$(grep -E '^ *(- )?uses:' "$ACTION")"

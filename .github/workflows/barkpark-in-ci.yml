@@ -133,6 +133,21 @@ jobs:
 
           echo "$COMMIT: ready after $SECONDS_TO_READY s; read, draft, publish and liveEdit as expected" >> "$GITHUB_STEP_SUMMARY"
 
+      # The action caches barkpark-src when the job passes.
+      - name: An uploaded file stays out of the cached folder
+        env:
+          API: ${{ steps.barkpark.outputs.api-url }}
+          EDITOR: ${{ steps.barkpark.outputs.editor-key }}
+        run: |
+          set -euo pipefail
+          line="made-up upload $GITHUB_RUN_ID"
+          echo "$line" > upload.txt
+          status="$(curl -sS -o answer.json -w '%{http_code}' -H "authorization: Bearer $EDITOR" \
+            -F file=@upload.txt "$API/media/production/upload")"
+          [ "$status" = 201 ] || { echo "::error::the upload answered $status: $(cat answer.json)"; exit 1; }
+          if grep -rlxF "$line" "$RUNNER_TEMP/barkpark-src"; then echo "::error::the upload is in the cached folder"; exit 1; fi
+          grep -rlxF "$line" "$RUNNER_TEMP/barkpark-run/media" || { echo "::error::the upload is not in barkpark-run/media"; exit 1; }
+
       - name: Server log
         if: failure()
         run: tail -n 100 "$RUNNER_TEMP"/barkpark-run/*.log || true

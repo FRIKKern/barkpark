@@ -130,6 +130,8 @@ start() {
   make_keys
   export DATABASE_URL=ecto://postgres:postgres@127.0.0.1:55432/barkpark
   export PHX_HOST=localhost PORT="$BARKPARK_PORT" BARKPARK_HTTP_IP=127.0.0.1 BARKPARK_SELF_UPDATE_CHECK=off
+  # The defaults are folders in $SRC, which action.yml caches.
+  export BARKPARK_MEDIA_DIR="$RUN/media" BARKPARK_BUNDLE_SPILL_DIR="$RUN/exports" BARKPARK_INDX_STATE_DIR="$RUN/indx"
 
   cd "$SRC/api"
   mix run --no-compile --no-deps-check --no-start "$HERE/seed.exs" > "$RUN/seed.log" 2>&1 ||
