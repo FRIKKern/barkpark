@@ -60,6 +60,10 @@ type nounBuiltin struct {
 	// without it. Purely cosmetic: dispatch consults When, never this.
 	GateHint string
 
+	// Help is the page `--help` prints for the built-in. Nil leaves it to the
+	// noun's page (help_pages.go), or to the server's page of the same verb.
+	Help func(out *writer)
+
 	// Run executes the built-in. tail is everything after `<noun> <verb>`.
 	Run func(out *writer, g globals, ctx manifest.Context, tail []string) int
 }
@@ -79,6 +83,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "task",
 		Verb:    "create",
+		Help:    printTaskCreateHelp,
 		Summary: "File a new task — injects the schema's required kind/lifecycle_status defaults.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runTaskCreate(out, g, ctx, tail)
@@ -87,6 +92,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "task",
 		Verb:    "frontier",
+		Help:    printTaskFrontierHelp,
 		Summary: "The dispatch frontier: ready tasks whose blast radii do not collide.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runTaskFrontier(out, g, ctx, tail)
@@ -95,6 +101,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "task",
 		Verb:    "lint",
+		Help:    printTaskLintHelp,
 		Summary: "Advisory nudge: workable leaves carrying no authored area: label (always exits 0).",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runTaskLint(out, g, ctx, tail)
@@ -103,6 +110,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun: "task",
 		Verb: "resume",
+		Help: printTaskResumeHelp,
 		// A purely LOCAL read: it rebuilds what a crashed predecessor held from
 		// the manifest `bp task claim` wrote and prints a crash brief. There is
 		// no server verb behind it, and REGISTERING it here rather than
@@ -117,6 +125,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun: "task",
 		Verb: "history",
+		Help: printTaskHistoryHelp,
 		// The CLI half of flight-recorder P3 (task-b3045c0a79510f28). REGISTERED
 		// rather than special-cased in Execute for the same reason `resume` is:
 		// a timeline verb that `bp task --help` and `bp capabilities` deny the
@@ -129,6 +138,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "task",
 		Verb:    "enrichment",
+		Help:    printTaskEnrichmentHelp,
 		Summary: "Controlled read of the close_reason absence enrichment (always exits 0).",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runTaskEnrichment(out, g, ctx, tail)
@@ -137,6 +147,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun: "task",
 		Verb: "runtime-claims",
+		Help: printTaskRuntimeClaimsHelp,
 		// The false-done class `bp task enrichment` cannot see: a SEALED
 		// criterion asserting a property of the RUNNING system, proved only by
 		// code presence. Advisory, read-only, exits 0.
@@ -148,6 +159,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "task",
 		Verb:    "tui",
+		Help:    printTasksBoardHelp,
 		Summary: "Open the live portrait task board (the same reader as `bp tasks`).",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runTasksBoard(out, g, ctx, tail)
@@ -156,6 +168,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:     "task",
 		Verb:     "next",
+		Help:     printTaskFrontierHelp,
 		Summary:  "With --frontier: claim the top NON-COLLIDING ready pick (a bare `next` is the manifest verb).",
 		GateHint: "--frontier",
 		When:     func(g globals, tail []string) bool { return hasFlag(tail, "--frontier") },
@@ -170,6 +183,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:     "token",
 		Verb:     "create",
+		Help:     printTokenCreateHelp,
 		Summary:  "With --permissions: mint public-read, read, or (admin callers only) write/admin; a bare `create` is the manifest verb, public-read only.",
 		GateHint: "--permissions",
 		When:     func(g globals, tail []string) bool { return tokenCreateGated(tail) },
@@ -180,6 +194,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "doc",
 		Verb:    "diff",
+		Help:    printDocDiffHelp,
 		Summary: "What publishing would change: the draft compared to the published version (exits 1 when they differ).",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runDocDiff(out, g, ctx, tail)
@@ -188,6 +203,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "doc",
 		Verb:    "validate",
+		Help:    printDocValidateHelp,
 		Summary: "Run every document's schema rules and list the errors and warnings by document (exits 1 on an error).",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runDocValidate(out, g, ctx, tail)
@@ -196,6 +212,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "doc",
 		Verb:    "duplicate",
+		Help:    printDocDuplicateHelp,
 		Summary: "Copy a document's content into a new draft and print the new id.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runDocDuplicate(out, g, ctx, tail)
@@ -224,6 +241,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "doc",
 		Verb:    "groq",
+		Help:    printDocGroqHelp,
 		Summary: "Run a GROQ query from an argument, a file or stdin; -o table draws a list, --watch runs it again on each change.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runDocGroq(out, g, ctx, tail)
@@ -232,6 +250,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:     "media",
 		Verb:     "upload",
+		Help:     printMediaUploadBatchHelp,
 		Summary:  "With several files, a folder or a batch flag: upload them a few at a time, one line per file (one file is the manifest verb).",
 		GateHint: "<file|dir>...",
 		When:     func(g globals, tail []string) bool { return mediaUploadBatchGated(tail) },
@@ -242,6 +261,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "media",
 		Verb:    "download",
+		Help:    printMediaDownloadHelp,
 		Summary: "Save assets' files (or a collection's, or an image rendition with --transform) to a folder under their file names.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runMediaDownload(out, g, ctx, tail)
@@ -250,6 +270,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "schema",
 		Verb:    "pull",
+		Help:    printSchemaPullHelp,
 		Summary: "Write every schema of the dataset to a folder, one <name>.json per schema.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runSchemaPull(out, g, ctx, tail)
@@ -258,6 +279,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "schema",
 		Verb:    "diff",
+		Help:    printSchemaDiffHelp,
 		Summary: "Compare a folder of schema files to the dataset (exits 1 when they differ).",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runSchemaDiff(out, g, ctx, tail)
@@ -266,6 +288,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "schema",
 		Verb:    "push",
+		Help:    printSchemaPushHelp,
 		Summary: "Apply a folder of schema files to the dataset; --prune also deletes the rest.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runSchemaPush(out, g, ctx, tail)
@@ -280,6 +303,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "mcp",
 		Verb:    "serve",
+		Help:    printMCPServeHelp,
 		Summary: "Run a stdio Model-Context-Protocol server exposing Barkpark to MCP clients.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runMCPServe(out, g, ctx, tail)
@@ -288,6 +312,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "context",
 		Verb:    "pack",
+		Help:    printContextPackHelp,
 		Summary: "Pack files into an optical context bundle (PNG pages + a verbatim sidecar).",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runContextPack(out, g, tail)
@@ -296,6 +321,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "context",
 		Verb:    "map",
+		Help:    printContextMapHelp,
 		Summary: "Mine a keyword into a context atlas (shape page + an authoritative laws sidecar).",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runContextMap(out, g, tail)
