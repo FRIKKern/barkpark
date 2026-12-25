@@ -73,6 +73,7 @@ on:
       - "api/assets/paper-surface/**"
       - "api/priv/barkui/**"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "js/**"
       - ".github/workflows/js-tests.yml"
@@ -141,7 +142,7 @@ concurrency:
   # PUSHES collapse: a schedule or workflow_dispatch run gets its own group
   # (run_id), so a merge never evicts a nightly or a hand-started run. The long
   # form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE MARKER.
-  group: js-tests-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: js-tests-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   # Never cancel main (the 2026-06-10 elixir starvation lesson); collapse
   # superseded PR runs.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -155,6 +156,13 @@ jobs:
       run:
         working-directory: js
     steps:
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
       - uses: actions/checkout@v7
         with:
           # PRs need the base ref's history so turbo can scope to `...[origin/<base>]`
@@ -573,7 +581,7 @@ jobs:
 
   changesets:
     name: Changeset present (PRs only)
-    if: github.event_name == 'pull_request'
+    if: github.event.pull_request.draft != true && github.event_name == 'pull_request'
     runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     defaults:
       run:

@@ -82,8 +82,6 @@ set -euo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REAL_ROOT="$(cd -- "$HERE/.." && pwd)"
-WFDIR="$REAL_ROOT/.github/workflows"
-REF_WF="$WFDIR/elixir.yml"
 REF_AGG="elixir-gate"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
@@ -95,6 +93,13 @@ has() { grep -q -- "$2" <<<"$1"; }
 
 harness_tmpdir cloud-console-gate-shape || exit 1
 TMPROOT="$TMP"
+# The full round only; draft-round-check.sh judges the draft rule.
+WFDIR="$TMPROOT/workflows"
+REF_WF="$WFDIR/elixir.yml"
+cp -R "$REAL_ROOT/.github/workflows" "$WFDIR" || exit 1
+for f in cloud console-harness elixir; do
+  bash "$REAL_ROOT/scripts/draft-round-check.sh" --without "$REAL_ROOT/.github/workflows/$f.yml" >"$WFDIR/$f.yml" || exit 1
+done
 
 echo "cloud-console-gate-shape.test.sh"
 echo

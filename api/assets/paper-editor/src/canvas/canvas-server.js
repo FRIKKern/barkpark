@@ -3,6 +3,7 @@ import { normalizeCanvasDoc, replaceTopNode } from "./canvas-document.js";
 import { nodeContentEqual, withObjectOverrides } from "./run-convert.js";
 import { deepCloneBlocks } from "./source-realign.js";
 import { TextSelection } from "@tiptap/pm/state";
+import { fromOthers, isTheirs, keepPlace, showsVersion, takesVersion } from "./undo-own-steps.js";
 
 
 // S4a: ECHO-DRIVEN BASELINE — the server's confirmed-blocks echo lands here.
@@ -49,6 +50,7 @@ function applyServerBlocksIfIdle(blocks) {
   this._pendingInput.project();
   if (this.hasPendingChanges() || this._pendingInput.retained) return false;
   if (!Array.isArray(blocks)) throw new TypeError("Expected confirmed Paper blocks");
+  takesVersion(this, blocks, false);
   this._programmaticApply = true;
   try {
     this._applyExternalContent(blocks);
@@ -73,6 +75,7 @@ function applyServerBlocks(blocks, echoMeta = null) {
     ? echoMeta.requestId
     : null;
   const coordinatorOwnMode = echoMode === "own" || echoMode === "own-stale";
+  takesVersion(this, next, coordinatorOwnMode, echoMode === "own-stale");
 
   // An echo can confirm an earlier local snapshot while the user has already
   // edited beyond it. Recognize that snapshot as our own and advance only the
@@ -164,6 +167,7 @@ function applyServerBlocks(blocks, echoMeta = null) {
     // truly incremental (no re-mint, no id churn). If a stale external-edit echo
     // was queued, it is now superseded by this confirmation — drop it.
     this._stampOwnEchoIds(idWrites, next);
+    showsVersion(this);
     this._clearPendingServerBlocks();
     return;
   }
@@ -307,7 +311,7 @@ function _isEditingNow() {
 // stack. setContent(_, { emitUpdate: false }) does not emit an update (so we don't bounce an op
 // batch back); the addToHistory:false transaction meta keeps the external edit
 // out of the user's undo history. The baseline was already reset by the caller.
-function _applyExternalContent(blocks) {
+function _applyExternalContent(blocks, chosen = false, held = []) {
   if (!this._editor) return;
   const { state } = this._editor;
   const next = state.schema.nodeFromJSON(this._rt(blocks));
@@ -319,10 +323,13 @@ function _applyExternalContent(blocks) {
   const nextSet = new Set(nextIds);
   const retainedIds = previousIds.filter((id) => nextSet.has(id));
   const nextRetainedIds = nextIds.filter((id) => previousSet.has(id));
-  const stableOrder = previousIds.every((id) => id != null) && nextIds.every((id) => id != null) &&
-    previousSet.size === previousIds.length && nextSet.size === nextIds.length &&
-    retainedIds.every((id, index) => id === nextRetainedIds[index]);
-  if (stableOrder) {
+  const named = previousIds.every((id) => id != null) && nextIds.every((id) => id != null) &&
+    previousSet.size === previousIds.length && nextSet.size === nextIds.length;
+  const stableOrder = named && retainedIds.every((id, index) => id === nextRetainedIds[index]);
+  // Somebody else moved a line: only that line is taken out and put in anew, so an undo in the others still works.
+  const stays = stableOrder ? previousSet : keepPlace(previousIds, nextIds);
+  if (stableOrder || (named && retainedIds.some((id) => isTheirs(this, id) && !stays.has(id)))) {
+    const caret = stableOrder ? null : this._captureCaret();
     // Preserve mappings/history for untouched siblings. Replacing the entire
     // document maps their local undo steps through a deletion, even when the
     // remote update changed, inserted, or removed only other blocks.
@@ -331,7 +338,7 @@ function _applyExternalContent(blocks) {
     let previousIndex = 0;
     next.forEach((replacement) => {
       const id = replacement.attrs.bpId;
-      if (!previousSet.has(id)) {
+      if (!stays.has(id)) {
         tr.insert(position, replacement);
         position += replacement.nodeSize;
         return;
@@ -341,14 +348,16 @@ function _applyExternalContent(blocks) {
         tr.delete(position, position + removed.nodeSize);
       }
       const node = state.doc.child(previousIndex++);
-      replaceTopNode(tr, node, replacement, position);
+      if (!node.eq(replacement)) replaceTopNode(tr, node, replacement, position, isTheirs(this, replacement.attrs.bpId));
       position += replacement.nodeSize;
     });
     while (previousIndex < state.doc.childCount) {
       const removed = state.doc.child(previousIndex++);
       tr.delete(position, position + removed.nodeSize);
     }
-    if (tr.docChanged) this._editor.view.dispatch(tr);
+    if (tr.docChanged) this._editor.view.dispatch(fromOthers(tr, this, chosen));
+    showsVersion(this, held);
+    this._restoreCaret(caret);
     this._restSelectionOffAtom();
     if (this._mode === "source" && this._flushKeepsSource) this._syncSourceText();
     this._consumePendingFocus();
@@ -359,10 +368,11 @@ function _applyExternalContent(blocks) {
     .chain()
     .setContent(this._rt(blocks), { emitUpdate: false })
     .command(({ tr }) => {
-      tr.setMeta("addToHistory", false);
+      fromOthers(tr, this, chosen).setMeta("addToHistory", false);
       return true;
     })
     .run();
+  showsVersion(this, held);
   this._restoreCaret(caret);
   this._restSelectionOffAtom();
   if (this._mode === "source" && this._flushKeepsSource) this._syncSourceText();
@@ -530,7 +540,7 @@ function _mergeRemote(remote) {
     const node = state.doc.child(liveIndex++);
     if (entry.kind === "take") {
       const replacement = state.schema.nodeFromJSON(remoteNodes[entry.r]);
-      replaceTopNode(tr, node, replacement, position);
+      replaceTopNode(tr, node, replacement, position, isTheirs(this, replacement.attrs.bpId));
       position += replacement.nodeSize;
     } else {
       position += node.nodeSize;
@@ -550,10 +560,11 @@ function _mergeRemote(remote) {
   if (this._debounceBaselineBlocks) this._debounceBaselineBlocks = this._blocks;
   this._programmaticApply = true;
   try {
-    if (tr.docChanged) view.dispatch(tr);
+    if (tr.docChanged) view.dispatch(fromOthers(tr, this));
   } finally {
     this._programmaticApply = false;
   }
+  showsVersion(this, held);
   this._restSelectionOffAtom();
   this._consumePendingFocus();
   return held;

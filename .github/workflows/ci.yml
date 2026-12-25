@@ -57,6 +57,7 @@ name: ci
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
     # PATHS-FILTERED ON THE push ARM ONLY (the same distinction
@@ -109,10 +110,10 @@ concurrency:
   # REQUIRED CONTEXT (gh-36530): this workflow publishes a context listed in
   # .github/required-checks.json, so main runs keep one group per push sha and
   # are never evicted by the next merge (scripts/main-run-concurrency-check.sh
-  # refuses the main-collapse marker here). Each PR head has its own group, so
-  # a re-run of a superseded head cannot evict the current head before it
-  # starts (#36347). supersede-sweep.yml cancels runs for older PR heads.
-  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # refuses the main-collapse marker here). On a PR a new head cancels the
+  # older one, and a re-run gets its own group, so it cannot evict a live round
+  # (#36347). Same expression as elixir.yml.
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   # Cancel competing runs of the same PR head and let main runs complete.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -159,6 +160,13 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
       # THE DISPATCHER'S CHECKOUT — the PR HEAD, not the merge ref. With no
       # `ref:`, checkout lands on `refs/pull/N/merge` — a commit that already
       # contains main's advance — while `pull_request.base.sha` LAGS the base

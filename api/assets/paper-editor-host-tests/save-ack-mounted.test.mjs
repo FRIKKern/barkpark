@@ -1866,6 +1866,33 @@ try {
     "the newer boundary draft settles after its exact full-run acknowledgement");
   newerBoundaryDraft.close();
 
+  // The answer to a save is lost, and somebody else writes in my words before I send it again. The new
+  // answer carries their letters too: an undo takes my words and leaves theirs.
+  const lostAnswer = await mount({ revision: 7 });
+  append(lostAnswer.canvas, " MINE");
+  lostAnswer.canvas.flushPendingChanges();
+  const { request_id: lostRequest } = lostAnswer.requests[0].payload;
+  lostAnswer.hook.disconnected();
+  lostAnswer.requests[0].resolve(null);
+  await tick();
+  lostAnswer.hook.reconnected();
+  lostAnswer.echo([paragraph("original", "Original MINE")], { rev: 8 });
+  lostAnswer.echo([paragraph("original", "Original MIxxNE")], { rev: 9 });
+  await tick();
+  const again = lostAnswer.requests.at(-1);
+  assert.equal(again.payload.request_id, lostRequest, "the same save is sent once more");
+  assert.equal(lostAnswer.requests.length, 2);
+  lostAnswer.echo([paragraph("original", "Original MIxxNE")], { rev: 9, request_id: lostRequest });
+  again.resolve({ saved: true, rev: 8, request_id: lostRequest });
+  await tick();
+  lostAnswer.canvas._editor.view.dom.blur();
+  await tick();
+  assert.equal(textOf(lostAnswer.canvas), "Original MIxxNE");
+  lostAnswer.canvas.undo();
+  assert.equal(textOf(lostAnswer.canvas), "Originalxx", "their two letters stay");
+  lostAnswer.canvas.flushPendingChanges();
+  lostAnswer.close();
+
   const standalone = document.createElement("bp-paper-canvas");
   standalone.blocks = [paragraph("standalone", "Legacy host")];
   document.body.appendChild(standalone);

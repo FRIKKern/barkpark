@@ -11,6 +11,8 @@
 // remove+insert storm) and NO op for an unchanged block.
 
 import { blocksToMarkdown, markdownToBlocks, markdownToBlockSpans } from "../markdown.js";
+import { rememberedText, storedWords } from "../markdown/reader-inline.js";
+import { asLines, retypedCode } from "./code-forms.js";
 import { idCarriesKind } from "./run-convert.js";
 
 // A block's Markdown without its id. A <!--bp:block--> line holds the id, and a
@@ -201,7 +203,20 @@ export function realignBlockIds(baselineBlocks, parsedBlocks) {
 // a half-typed construct swallowed in an earlier commit gets its original id back.
 // With one commit (lastBlocks = the enter baseline) the second pass has no donors,
 // so this is realignBlockIds exactly.
+//
+// A fence says the code and its language alone. A code block that holds more, such as its code under another key,
+// gets that back with its id (code-forms.js).
 export function realignAcrossCommits(enterBlocks, lastBlocks, parsedBlocks) {
+  const donors = new Map([...enterBlocks, ...lastBlocks].map((block) => [block.id, block]));
+  return realigned(enterBlocks, lastBlocks, parsedBlocks).map((block) => {
+    const donor = donors.get(block.id);
+    // A quote's or callout's Markdown shows its words; words it stores unseen stay with it.
+    if (["blockquote", "callout"].includes(block.type) && donor?.type === block.type) return { ...block, ...storedWords(block.content || [], rememberedText(donor)) };
+    return block.type === "code" && donor?.type === "code" ? retypedCode(donor, block, markdownToBlocks(asLines(blocksToMarkdown([donor])))[0].value) : block;
+  });
+}
+
+function realigned(enterBlocks, lastBlocks, parsedBlocks) {
   const first = realignBlockIds(lastBlocks, parsedBlocks);
   const lastIds = new Set(lastBlocks.map((b) => b.id));
   const fresh = first.flatMap((b, i) => (lastIds.has(b.id) ? [] : [i]));

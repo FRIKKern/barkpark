@@ -24,6 +24,7 @@ defmodule Barkpark.PortableDoc.Bpml.Canonical do
     14. `:bare_item` — an item of a list the reader draws (`ListItems.list?/1`; rules 14-16 read no other block's items) that is a bare string `s` becomes the inline array `[text s]`.
     15. `:text_item` — a list item map whose words are only in `text` (a non-empty string, with `content` absent or empty, and no key besides `id`, `checked` and `children`) has them as `content: [text]` instead; when no other key is left, the item is that inline array.
     16. `:list_alias` — a list item's child list typed by an alias the reader draws as a list (`ListItems.list?/1`) is a `list`; an ordered alias gains `ordered: true`, and only when it holds no `ordered` key yet.
+    17. `:unticked_item` — an item of a checklist (`task: true`) with no `checked`, or nil, holds `checked: false`; an inline array becomes the map that says so. So rule 3 does not show in a checklist.
 
   Nothing lost means: no character, no mark on a character, no link, no
   checked state, no block, no item child, no slot. A mark on zero characters
@@ -52,7 +53,8 @@ defmodule Barkpark.PortableDoc.Bpml.Canonical do
     :absent_step_children,
     :bare_item,
     :text_item,
-    :list_alias
+    :list_alias,
+    :unticked_item
   ]
 
   # The printer's decorator marks (`mark_tag/1`); any other mark is an annotation.
@@ -148,13 +150,15 @@ defmodule Barkpark.PortableDoc.Bpml.Canonical do
   defp empty_step_body(step), do: step
 
   defp walk_block(b, r) do
-    Map.new(b, fn
+    b
+    |> Map.new(fn
       {"slots", %{} = slots} -> {"slots", Map.new(slots, fn {n, v} -> {n, block_value(v, r)} end)}
       {k, v} when k in @block_keys -> {k, block_value(v, r)}
       {"items", v} when is_list(v) -> {"items", Enum.map(v, &item(&1, item_rules(b, r)))}
       {"content", v} -> {"content", v |> inline_shape(r) |> then(&inline(&1, r))}
       {k, v} -> {k, inline(v, r)}
     end)
+    |> then(&if(:unticked_item in r, do: ListItems.ticked(&1), else: &1))
   end
 
   # Rules 14-16 read the items of a list the reader draws, and no other block's.

@@ -50,7 +50,7 @@
     border: 1px solid var(--bark-checkbox-edge);
     border-radius: calc(var(--ui-radius) / 2);
     background: var(--bark-checkbox-fill);
-    transition: background-color 120ms ease-out, border-color 120ms ease-out;
+    transition: background-color var(--bark-motion-state), border-color var(--bark-motion-state);
   }
 
   &[data-invalid] {
