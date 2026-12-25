@@ -10765,7 +10765,7 @@ msgstr "ONIX besto ikke XSD-valideringen: %{reasons}"
 msgid "Paper changed since this view — re-rendered, retry the accept"
 msgstr "Artikkelen er endret siden denne visningen — vist på nytt, prøv å godta igjen"
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:401
+#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:407
 #, elixir-autogen, elixir-format
 msgid "Project created"
 msgstr "Prosjektet er opprettet"
@@ -10850,12 +10850,12 @@ msgstr "Grensen for utvalg er nådd (%{max_selected})"
 msgid "Shared %{scope}."
 msgstr "Delte %{scope}."
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:376
+#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:378
 #, elixir-autogen, elixir-format
 msgid "Sign in to create a project"
 msgstr "Logg inn for å opprette et prosjekt"
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:313
+#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:314
 #, elixir-autogen, elixir-format
 msgid "Sign in to create a workspace"
 msgstr "Logg inn for å opprette et arbeidsområde"
@@ -10924,7 +10924,7 @@ msgstr "Ukjent egenskap."
 msgid "Value is unresolvable (dangling) — no baseline to accept"
 msgstr "Verdien kan ikke slås opp (hengende) — ingen grunnlinje å godta"
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:352
+#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:353
 #, elixir-autogen, elixir-format
 msgid "Workspace created"
 msgstr "Arbeidsområdet er opprettet"
@@ -16170,12 +16170,12 @@ msgstr "Ikke lastet inn på nytt: siden er flyttet til et annet prosjekt. Velg B
 msgid "Not opened: the page has moved to another project. Choose Stay or Leave first."
 msgstr "Ikke åpnet: siden er flyttet til et annet prosjekt. Velg Bli her eller Forlat først."
 
-#: lib/barkpark_web/studio_chrome.ex:545
+#: lib/barkpark_web/studio_chrome.ex:539
 #, elixir-autogen, elixir-format
 msgid "You need write access in this workspace to create a workspace"
 msgstr "Du trenger skrivetilgang i dette arbeidsområdet for å opprette et arbeidsområde"
 
-#: lib/barkpark_web/studio_chrome.ex:570
+#: lib/barkpark_web/studio_chrome.ex:593
 #, elixir-autogen, elixir-format
 msgid "This workspace is suspended, so no workspace can be created from it"
 msgstr "Dette arbeidsområdet er suspendert, så det kan ikke opprettes noe arbeidsområde herfra"
@@ -17264,3 +17264,18 @@ msgstr "Ikke lagret: last siden på nytt for å skrive videre. Det du skrev, st�
 #, elixir-autogen, elixir-format
 msgid "The last press was not carried out. The Copy buttons only copy what is saved: select the text and copy it with the keyboard."
 msgstr "Det siste trykket ble ikke utført. Kopier-knappene tar bare med det som er lagret: merk teksten og kopier den med tastaturet."
+
+#: lib/barkpark_web/studio_chrome.ex:557
+#, elixir-autogen, elixir-format
+msgid "Your access key no longer works. Sign in again to create a project"
+msgstr "Tilgangsnøkkelen din virker ikke lenger. Logg inn på nytt for å opprette et prosjekt"
+
+#: lib/barkpark_web/studio_chrome.ex:560
+#, elixir-autogen, elixir-format
+msgid "You are signed in with a key that can only read. Sign out, then sign in with your account to create a project"
+msgstr "Du er logget inn med en nøkkel som bare kan lese. Logg ut, og logg så inn med kontoen din for å opprette et prosjekt"
+
+#: lib/barkpark_web/studio_chrome.ex:565
+#, elixir-autogen, elixir-format
+msgid "You need write access in this workspace to create a project — ask an owner to add you"
+msgstr "Du trenger skrivetilgang i dette arbeidsområdet for å opprette et prosjekt — be en eier om å legge deg til"
