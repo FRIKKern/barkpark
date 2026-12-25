@@ -165,10 +165,21 @@ func everyCommand(t *testing.T) map[string][][]string {
 func waysToAsk(command []string) [][]string {
 	with := func(more ...string) []string { return append(append([]string{}, command...), more...) }
 	if command[0] == "help" {
-		return [][]string{with("--help"), with("-h"), with("-qh"), with("-help")}
+		return [][]string{with("--help"), with("-h"), with("-qh"), with("-help"), with("-Help"), with("-H")}
 	}
 	flags := append([]string{"one", "two", "three", "--yes"}, builtinPathCandidates(strings.Join(command, " "))...)
-	return [][]string{
+	capitals := [][]string{
+		with("one", "-Help"),
+		with("one", "two", "-HELP"),
+		with("one", "-H"),
+		with("--yes", "-Help"),
+		append([]string{"--HELP"}, command...),
+	}
+	// Right after a flag that may take a value, as in --permissions -Help, it is one.
+	if !strings.HasPrefix(command[len(command)-1], "-") {
+		capitals = append(capitals, with("-Help"), with("--Help"), with("-H"))
+	}
+	return append(capitals, [][]string{
 		with("--help"),
 		with("-h"),
 		with("one", "--help"),
@@ -187,11 +198,11 @@ func waysToAsk(command []string) [][]string {
 		with("one", "-help"),
 		with("one", "two", "-help"),
 		append([]string{"-help"}, command...),
-	}
+	}...)
 }
 
 // refusedWays asks too, in a way that is refused.
-var refusedWays = []string{"--help=1", "-h=1", "-qh=1", "-hv=1", "-hp=1", "-ph=1", "-help=1", "-p -help", "-p -h", "-p -qh", "-p -h=1", "-p -qh=1", "-p -- -h=1"}
+var refusedWays = []string{"--help=1", "-h=1", "-qh=1", "-hv=1", "-hp=1", "-ph=1", "-help=1", "-p -help", "-p -h", "-p -qh", "-p -h=1", "-p -qh=1", "-p -- -h=1", "one -Help=1", "one -H=1"}
 
 func TestHelpCarriesNothingOut(t *testing.T) {
 	if os.Getenv(helpChildEnv) != "" {
@@ -360,6 +371,54 @@ func TestHelpAsText(t *testing.T) {
 	}
 	if g, _, err := parseGlobals([]string{"--token=--help", "whoami"}); err != nil || g.token != "--help" {
 		t.Errorf("the token is %q, err=%v", g.token, err)
+	}
+}
+
+// --help and -help ask in capital letters too, and so does -H.
+func TestHelpInCapitals(t *testing.T) {
+	for line, want := range map[string]string{
+		"token create -Help":              "token create",
+		"token create --Help":             "token create",
+		"token create -HELP":              "token create",
+		"token create --HELP":             "token create",
+		"token create -H":                 "token create",
+		"-Help token create":              "token create",
+		"-H -Help token create":           "token create",
+		"token create desk -Help":         "token create desk",
+		"token create --json -Help":       "token create",
+		"token create -o json -H":         "token create",
+		"token create --label=one -Help":  "token create --label=one",
+		"token create --label one -Help":  "token create --label one",
+		"token create -p -- -Help":        "token create",
+		"task create --title -Help -Help": "task create --title -Help",
+	} {
+		if g, rest, err := parseGlobals(strings.Fields(line)); err != nil || !g.help || strings.Join(rest, " ") != want {
+			t.Errorf("%s: help=%v rest=%v err=%v; want help and %s", line, g.help, rest, err, want)
+		}
+	}
+}
+
+// Text in capitals stays text: after --, after =, right after a flag that may take
+// a value, and in longer words.
+func TestCapitalsAsText(t *testing.T) {
+	for _, line := range []string{
+		"search query -- -Help --Help -HELP --HELP -H",
+		"task create --title=-Help --set=note=-H",
+		"token create --name -Help",
+		"token create --name --HELP",
+		"token create --name -H",
+		"token create --name -Help=1",
+		"seed post -n -Help",
+		"search query -Helper -HELPER -Hh -qH",
+	} {
+		if g, rest, err := parseGlobals(strings.Fields(line)); err != nil || g.help || strings.Join(rest, " ") != line {
+			t.Errorf("%s: help=%v rest=%v err=%v; want the words as they are", line, g.help, rest, err)
+		}
+	}
+	for _, word := range []string{"-Help", "--HELP", "-H"} {
+		if g, _, err := parseGlobals([]string{"doc", "ls", "-p", word}); err != nil || g.help || g.project != word {
+			t.Errorf("-p %s: help=%v project=%q err=%v; want it as the project", word, g.help, g.project, err)
+		}
 	}
 }
 
