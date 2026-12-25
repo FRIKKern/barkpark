@@ -8,8 +8,9 @@
 // In a row that has none nobody can tell which row it is now: it is told.
 //
 // The shipped LiveView, its delays and its own patches, against a server that
-// stores what it is posted and answers after a while. `__desk_rejoin_words`
-// runs this file.
+// stores what it is posted and answers after a while.
+//
+// Run: node ../paper-editor-host-tests/__desk_rejoin_words_plain.test.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

@@ -11,7 +11,9 @@
 //
 // The shipped LiveView, its delays and its own patches, both hooks and the
 // markup of the desk and of the classic view (`desk_datetime.ex`,
-// `field_inputs.ex`, `composite_field.ex`). `__desk_rejoin_words` runs this file.
+// `field_inputs.ex`, `composite_field.ex`).
+//
+// Run: node ../paper-editor-host-tests/__desk_rejoin_words_instant.test.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

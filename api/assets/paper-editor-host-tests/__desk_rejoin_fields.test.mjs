@@ -8,8 +8,9 @@
 // and what is sent next may not carry the title as it was written here.
 //
 // The shipped LiveView, its delays and its own patches, against a server that
-// stores what it is posted and answers after a while. `__desk_rejoin_words`
-// runs this file.
+// stores what it is posted and answers after a while.
+//
+// Run: node ../paper-editor-host-tests/__desk_rejoin_fields.test.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

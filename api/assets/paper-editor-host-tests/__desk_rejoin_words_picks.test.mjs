@@ -14,7 +14,9 @@
 // The shipped LiveView, its delays and its own patches, with the wrappers of
 // `field_inputs.ex` and `composite_field.ex`. The widgets are stand-ins that show
 // their value; the pick is what the field bridge does with theirs: the hidden
-// input's value, and an `input` event. `__desk_rejoin_words` runs this file.
+// input's value, and an `input` event.
+//
+// Run: node ../paper-editor-host-tests/__desk_rejoin_words_picks.test.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
