@@ -148,6 +148,48 @@ func misdashed(a string) string {
 	return ""
 }
 
+// inCapitals is true for --help and -help with capital letters in them, as in
+// -Help and --HELP, and for -H, which no command uses for anything else.
+func inCapitals(a string) bool {
+	return a == "-H" || !asksForHelp(a) && (strings.EqualFold(a, "--help") || strings.EqualFold(a, "-help"))
+}
+
+// asksInCapitals is true for args[i] such as -Help, unless it may be the value of
+// the flag before it: `--name -Help` is a name. Only the command knows which of its
+// own flags take a value, so any flag that is not known to take none counts.
+func asksInCapitals(args []string, i int) bool {
+	word, _, _ := strings.Cut(args[i], "=")
+	if !inCapitals(word) {
+		return false
+	}
+	if i == 0 {
+		return true
+	}
+	before := args[i-1]
+	flag := before != "--" && (strings.HasPrefix(before, "--") || len(before) == 2 && before[0] == '-')
+	return !flag || boolFlags[before] || strings.Contains(before, "=") || inCapitals(before)
+}
+
+// looksLikeValue is true for a word such as -show right after a flag such as
+// --title. asksForHelp takes it for short flags written together, but one of them
+// needs a value (valueFlags), so it was meant as the value of the flag before it.
+func looksLikeValue(before, word string) bool {
+	if !strings.HasPrefix(before, "--") || before == "--" || strings.Contains(before, "=") || boolFlags[before] || word == "--help" || word == "-help" {
+		return false
+	}
+	return strings.ContainsFunc(word, func(letter rune) bool { return valueFlags["-"+string(letter)] })
+}
+
+// needsValue does not repeat the word after the flag, which may be a password.
+// It names --flag=<value> only for the flags of task create: every command with a
+// flag of one of those names reads that form, and not every command does.
+func needsValue(flag string) error {
+	if taskCreateValueFlags[flag] {
+		return fmt.Errorf("flag %q needs a value; write one that starts with a dash as %s=<value>", flag, flag)
+	}
+	return fmt.Errorf("flag %q needs a value", flag)
+}
+
 // parseGlobals extracts recognised global flags from anywhere in args and
 // returns the remaining tokens (noun, verb, positionals, and command-local
 // flags) as rest, in order. Global flags may appear before OR after the noun —
@@ -167,6 +209,7 @@ func misdashed(a string) string {
 func parseGlobals(args []string) (globals, []string, error) {
 	g := globals{}
 	// Help first, so that no spelling of it becomes an argument or a flag's value.
+	var noValue error
 	meant := ""
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -177,7 +220,11 @@ func parseGlobals(args []string) (globals, []string, error) {
 			i++ // the value of a, as it is read below
 			continue
 		}
-		if flag, _, valued := strings.Cut(a, "="); asksForHelp(flag) {
+		if flag, _, valued := strings.Cut(a, "="); asksForHelp(flag) || asksInCapitals(args, i) {
+			if i > 0 && asksForHelp(flag) && looksLikeValue(args[i-1], flag) {
+				noValue = needsValue(args[i-1])
+				continue
+			}
 			if g.help = true; valued {
 				return g, nil, fmt.Errorf("flag %q takes no value", flag)
 			}
@@ -185,6 +232,9 @@ func parseGlobals(args []string) (globals, []string, error) {
 		if meant == "" {
 			meant = misdashed(a)
 		}
+	}
+	if noValue != nil && !g.help {
+		return g, nil, noValue
 	}
 	// As text, -dry-run would carry out what somebody asked to have shown. The
 	// answer names the flag alone: what follows it can be a token.
@@ -202,7 +252,7 @@ func parseGlobals(args []string) (globals, []string, error) {
 			return g, append(rest, args[i:]...), nil
 		}
 
-		if asksForHelp(a) {
+		if asksForHelp(a) || asksInCapitals(args, i) {
 			i++
 			continue
 		}

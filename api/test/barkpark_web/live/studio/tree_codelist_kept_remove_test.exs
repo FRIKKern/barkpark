@@ -305,7 +305,7 @@ defmodule BarkparkWeb.Studio.TreeCodelistKeptRemoveTest do
     :persistent_term.put(Halt, false)
     html = edit_notes(view, form, "after")
     assert stored(c, id)["meta"] == before["meta"]
-    assert html =~ "Not saved"
+    assert EditorPost.without_script_messages(html) =~ "Not saved"
     assert has_element?(view, remove(form, :nested))
 
     %{rows: [[text]]} =

@@ -307,8 +307,10 @@ perspective_count() {
 
 CLEANUP_ARMED=0
 LIVE_ID=""
+REVIEW_DIR=""
 cleanup() {
   local rc=$?
+  [ -z "$REVIEW_DIR" ] || rm -rf "$REVIEW_DIR"
   if [ "$CLEANUP_ARMED" = "1" ] && [ -n "$LIVE_ID" ]; then
     printf '\n== cleanup (exit rc=%s): removing %s/%s\n' "$rc" "$DOC_TYPE" "$LIVE_ID" >&2
     "$BP" doc delete "$DOC_TYPE" "$LIVE_ID" --yes -o json >/dev/null 2>&1 || true
@@ -337,7 +339,7 @@ $SELF — MANUAL-RUN-ONLY live proof. No side effects in --plan.
                  published, drafts AND raw. REFUSE to start otherwise.
   2  create      bp doc create $DOC_TYPE --set _id=${ID_PREFIX}<stamp>
   3  patch       bp doc patch  — receipt _rev must MOVE
-  4  publish     bp doc publish
+  4  publish     bp doc publish --review, then --confirm-review
   5  unpublish   bp doc unpublish
   6  delete      bp doc delete
                  After EACH of 2-6: an INDEPENDENT curl of
@@ -501,7 +503,12 @@ run() {
   ok "_rev moved $rev_create -> $LAST_REV, and the INDEPENDENT read moved with it"
 
   step "4 PUBLISH — the document must appear under the PUBLISHED perspective"
-  verb_and_verify publish published doc publish "$DOC_TYPE" "$id" -d "$DATASET" --yes
+  # The review is a signed permission to publish: kept outside $ART, which stays.
+  REVIEW_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pds-live-review.XXXXXX")"
+  "$BP" doc publish "$DOC_TYPE" "$id" -d "$DATASET" --review -o json >"$REVIEW_DIR/review.json" \
+    || failed "the publish review could not be fetched"
+  verb_and_verify publish published doc publish "$DOC_TYPE" "$id" -d "$DATASET" --yes --confirm-review "$REVIEW_DIR/review.json"
+  rm -rf "$REVIEW_DIR"
   local pub_counts
   pub_counts="$(count_all)"
   case "$pub_counts" in

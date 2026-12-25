@@ -273,3 +273,40 @@ func TestOneDashText(t *testing.T) {
 		t.Errorf("the token is %q, err=%v", g.token, err)
 	}
 }
+
+// A misspelled flag next to the other ways to ask for help, -Help and -H, and next
+// to a value that looks like short flags, --title -show.
+func TestOneDashWithOtherSpellings(t *testing.T) {
+	for line, want := range map[string]string{
+		"token create -json -Help":              "token create",
+		"token create -Help -dry-run":           "token create",
+		"token create —dry-run -H":              "token create",
+		"token create —help -HELP":              "token create",
+		"token create --help –help":             "token create",
+		"-token a-secret -Help doc ls":          "doc ls",
+		"-token -Help doc ls":                   "doc ls",
+		"task create --title -show -json -help": "task create --title",
+		"task create --title -json --help":      "task create --title",
+		"token create --name -Help -json -H":    "token create --name -Help",
+	} {
+		g, rest, err := parseGlobals(strings.Fields(line))
+		if err != nil || !g.help || g.token != "" || g.jsonOut || g.dryRun || strings.Join(rest, " ") != want {
+			t.Errorf("%s: help=%v token=%q rest=%v err=%v; want help and %s", line, g.help, g.token, rest, err, want)
+		}
+	}
+	// One refusal at a time, and never the value.
+	for line, want := range map[string]string{
+		"task create --title -json":                      "did you mean --json?",
+		"token create --name -Help -json":                "did you mean --json?",
+		"task create --title -show -json":                `flag "--title" needs a value`,
+		"task create -json --title -show":                `flag "--title" needs a value`,
+		"any command --password -show -token=a-secret":   `flag "--password" needs a value`,
+		"any command --password -token=a-secret":         "did you mean --token?",
+		"any command --password —token a-secret one two": "did you mean --token?",
+	} {
+		_, _, err := parseGlobals(strings.Fields(line))
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "a-secret") {
+			t.Errorf("%s: err=%v; want %s and no value", line, err, want)
+		}
+	}
+}

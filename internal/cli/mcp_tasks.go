@@ -884,7 +884,7 @@ func mcpTaskCreate(ctx manifest.Context, body map[string]any, publish bool) *mcp
 		receipt["draft"] = draftID
 		receipt["publish_command"] = taskPublishCommand(bareID)
 		receipt["publish_review"] = taskPublishReviewNote
-		receipt["not_on_board"] = "a draft is invisible to task_ready and cannot be claimed. Review and confirm in Studio, or pass publish:true when creating a new task."
+		receipt["not_on_board"] = "a draft is invisible to task_ready and cannot be claimed. Show the change to a person and publish it with publish_command or in Studio, or pass publish:true when creating a new task."
 	}
 	if warnings := warningsFrom(respBody); len(warnings) > 0 {
 		receipt["warnings"] = warnings

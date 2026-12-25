@@ -46,9 +46,12 @@ defmodule BarkparkWeb.WallRefusalKeepsClaimedDraftTest do
     "ts_iso" => "2026-09-06T13:58:07.248072Z"
   }
 
-  setup do
+  setup %{conn: conn} do
+    # This test's own token: a shared one queues the async files (gh-36553).
+    token = "wall-keeps-claimed-#{System.unique_integer([:positive])}"
+
     Barkpark.Auth.create_token(
-      "barkpark-dev-token",
+      token,
       "dev",
       @dataset,
       ["read", "write", "admin"],
@@ -57,14 +60,15 @@ defmodule BarkparkWeb.WallRefusalKeepsClaimedDraftTest do
 
     register_task_schemas!()
     LabelFixtures.register_tags!(@dataset)
-    :ok
+    {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> token)}
   end
 
   test "a duplicate_of refusal KEEPS a draft that carries a live claim, and says so", %{
     conn: conn
   } do
-    publish_incumbent!("task-incumbent-claimed", @title)
-    create_draft!("task-claimed-near-dup", @title, content: task_content(%{"claim" => @claim}))
+    publish_incumbent!(conn, "task-incumbent-claimed", @title)
+    claimed = task_content(%{"claim" => @claim})
+    create_draft!(conn, "task-claimed-near-dup", @title, content: claimed)
 
     # Precondition, asserted rather than assumed: without it the survival
     # assertion below could pass on a draft that was never there.
@@ -104,8 +108,8 @@ defmodule BarkparkWeb.WallRefusalKeepsClaimedDraftTest do
     # The exception is keyed on the claim, not widened into a general amnesty:
     # this is the sibling file's rule, re-run here so a fix that simply stopped
     # discarding cannot pass this file.
-    publish_incumbent!("task-incumbent-unclaimed", @title)
-    create_draft!("task-unclaimed-near-dup", @title, [])
+    publish_incumbent!(conn, "task-incumbent-unclaimed", @title)
+    create_draft!(conn, "task-unclaimed-near-dup", @title, [])
 
     assert draft_row("drafts.task-unclaimed-near-dup")
 
@@ -120,9 +124,9 @@ defmodule BarkparkWeb.WallRefusalKeepsClaimedDraftTest do
     # `Tasks.Release` / `TtlSweeper` can leave a claim map behind without a
     # holder. Keying on the map's mere PRESENCE would strand those drafts
     # forever; the fence reads `claim.worker`.
-    publish_incumbent!("task-incumbent-workerless", @title)
+    publish_incumbent!(conn, "task-incumbent-workerless", @title)
 
-    create_draft!("task-workerless-near-dup", @title,
+    create_draft!(conn, "task-workerless-near-dup", @title,
       content: task_content(%{"claim" => %{"epoch" => 2, "worker" => ""}})
     )
 
@@ -136,7 +140,6 @@ defmodule BarkparkWeb.WallRefusalKeepsClaimedDraftTest do
 
   defp mutate(conn, mutations) do
     conn
-    |> put_req_header("authorization", "Bearer barkpark-dev-token")
     |> put_req_header("content-type", "application/json")
     |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
       "/v1/data/mutate/#{@dataset}",
@@ -159,9 +162,9 @@ defmodule BarkparkWeb.WallRefusalKeepsClaimedDraftTest do
   # Born through the same `POST /v1/data/mutate` door the subject uses: a raw
   # `Repo.insert!` row (workspace_id NULL) is invisible to the workspace-scoped
   # read the publish performs, and every assertion would measure a 404.
-  defp publish_incumbent!(id, title) do
-    create_draft!(id, title, [])
-    resp = mutate(scoped_conn_authed(), [%{"publish" => %{"id" => id, "type" => "task"}}])
+  defp publish_incumbent!(conn, id, title) do
+    create_draft!(conn, id, title, [])
+    resp = mutate(conn, [%{"publish" => %{"id" => id, "type" => "task"}}])
     assert resp.status == 200, "incumbent fixture failed to publish: #{resp.resp_body}"
     :ok
   end
@@ -169,19 +172,17 @@ defmodule BarkparkWeb.WallRefusalKeepsClaimedDraftTest do
   # A SEPARATE request on purpose: the point is a draft already durable when
   # the publish is refused, which a single-batch create+publish (rolled back as
   # one) can never reproduce.
-  defp create_draft!(id, title, opts) do
+  defp create_draft!(conn, id, title, opts) do
     content = Keyword.get_lazy(opts, :content, fn -> task_content(%{}) end)
 
     resp =
-      mutate(scoped_conn_authed(), [
+      mutate(conn, [
         %{"create" => %{"_id" => id, "_type" => "task", "title" => title, "content" => content}}
       ])
 
     assert resp.status == 200, "draft fixture #{id} failed to create: #{resp.resp_body}"
     :ok
   end
-
-  defp scoped_conn_authed, do: BarkparkWeb.ConnCase.scoped_conn()
 
   defp draft_row(doc_id) do
     Repo.one(

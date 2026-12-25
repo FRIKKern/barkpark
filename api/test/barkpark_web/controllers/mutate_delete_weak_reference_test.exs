@@ -11,9 +11,12 @@ defmodule BarkparkWeb.MutateDeleteWeakReferenceTest do
 
   @ds "test"
 
-  setup do
+  setup %{conn: conn} do
+    # This test's own token: a shared one queues the async files (gh-36553).
+    token = "delete-weak-reference-#{System.unique_integer([:positive])}"
+
     Barkpark.Auth.create_token(
-      "barkpark-dev-token",
+      token,
       "dev",
       "test",
       ["read", "write", "admin"],
@@ -54,7 +57,7 @@ defmodule BarkparkWeb.MutateDeleteWeakReferenceTest do
       {:ok, _} = Content.publish_document(id, "author", @ds)
     end
 
-    :ok
+    {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> token)}
   end
 
   defp publish_post(id, content) do
@@ -68,7 +71,6 @@ defmodule BarkparkWeb.MutateDeleteWeakReferenceTest do
 
   defp delete_authors(conn, ids) do
     conn
-    |> put_req_header("authorization", "Bearer barkpark-dev-token")
     |> put_req_header("content-type", "application/json")
     |> post(
       "/v1/data/mutate/#{@ds}",

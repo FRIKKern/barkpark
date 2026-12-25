@@ -25,7 +25,7 @@
 #
 # WHAT THIS HARNESS DOES
 #
-# It EXTRACTS the step body out of the live reland-check.yml and EXECUTES it
+# It EXTRACTS the step body out of the live pr-meta.yml and EXECUTES it
 # against real git fixtures, so it cannot paraphrase what CI runs. Then it
 # MUTATES a copy of the workflow back to the pre-fix producer line and proves
 # both cases go RED — a harness that has never been shown to fail is not a

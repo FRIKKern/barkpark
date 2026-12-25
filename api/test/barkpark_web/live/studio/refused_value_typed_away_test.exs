@@ -145,6 +145,11 @@ defmodule BarkparkWeb.Studio.RefusedValueTypedAwayTest do
   defp buffer({view, _sel}, name),
     do: :sys.get_state(view.pid).socket.assigns.editor_form[name]
 
+  # Anywhere on the page: under a field, in the save region, or as the question
+  # asked before leaving.
+  defp says_not_saved?({view, _sel}),
+    do: BarkparkWeb.EditorPost.without_script_messages(render(view)) =~ "Not saved"
+
   defp stored(c) do
     {doc, _draft?, _published?} = Content.fetch_doc_with_draft(c.type, c.doc_id, @dataset)
     Map.put(doc.content || %{}, "title", doc.title)
@@ -180,6 +185,7 @@ defmodule BarkparkWeb.Studio.RefusedValueTypedAwayTest do
       a = open(c, @surface)
 
       dom = types(a, @dom, "excerpt", "FAIL here")
+      assert says_not_saved?(a)
       dom = types(a, dom, "excerpt", "First")
       assert buffer(a, "excerpt") == "First"
 
@@ -189,7 +195,7 @@ defmodule BarkparkWeb.Studio.RefusedValueTypedAwayTest do
       assert buffer(a, "stage") == "open"
 
       assert Map.take(stored(c), ~w(excerpt stage)) == %{"excerpt" => "First", "stage" => "open"}
-      refute render(elem(a, 0)) =~ "Not saved"
+      refute says_not_saved?(a)
     end
 
     test "#{surface}: a still-refused excerpt typed back is not drawn again, and an array op does not post it",
@@ -197,6 +203,7 @@ defmodule BarkparkWeb.Studio.RefusedValueTypedAwayTest do
       a = open(c, @surface)
 
       dom = types(a, @dom, "excerpt", "FAIL here")
+      assert says_not_saved?(a)
       assert stored(c)["excerpt"] == "First"
 
       dom = types(a, dom, "excerpt", "First")
@@ -204,7 +211,7 @@ defmodule BarkparkWeb.Studio.RefusedValueTypedAwayTest do
 
       assert drawn(a, "excerpt") == "First"
       assert buffer(a, "excerpt") == "First"
-      refute render(elem(a, 0)) =~ "Not saved"
+      refute says_not_saved?(a)
 
       # An array op posts the form buffer.
       add_tag_row(a)
@@ -246,13 +253,14 @@ defmodule BarkparkWeb.Studio.RefusedValueTypedAwayTest do
       a = open(c, @surface)
 
       dom = types(a, @dom, "excerpt", "FAIL here")
+      assert says_not_saved?(a)
       dom = types(a, dom, "g", "g1")
       assert buffer(a, "excerpt") == "FAIL here"
       assert stored(c)["g"] == "g1"
 
       types(a, dom, "excerpt", "Fixed")
       assert Map.take(stored(c), ~w(excerpt g)) == %{"excerpt" => "Fixed", "g" => "g1"}
-      refute render(elem(a, 0)) =~ "Not saved"
+      refute says_not_saved?(a)
     end
   end
 end

@@ -5657,7 +5657,7 @@
   <script src={BarkparkWeb.StaticAssets.path("bp-rejoin-words.js")}></script>
   <%!-- Keeps a dialog open that was drawn while the page waited for an answer. Before the LiveSocket connects. --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-kept-attributes.js")}></script>
-  <script src={BarkparkWeb.StaticAssets.path("bp-pending-switch.js")}></script>
+  <script src={BarkparkWeb.StaticAssets.path("bp-pending-switch.js")}></script><script src={BarkparkWeb.StaticAssets.path("bp-large-form.js")}></script>
   <%!-- Arrow keys for the editor's group tab bar (task-9bf415c3d78b42d6), the same document-level listener shape. Bottom of <body> (Golden Rule #4). --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-tab-keys.js")}></script>
   <%!-- The desk slice's browser half (/papers/desk-vertical-slice): a click
@@ -7644,7 +7644,7 @@
         onPatchEnd: () => window.dispatchEvent(new CustomEvent("bp:patch-end", { detail: { liveSocket } }))
       }
     });
-    window.BarkparkTrackSwitchDebounce?.(liveSocket);
+    window.BarkparkPackLargeForm?.(liveSocket); window.BarkparkTrackSwitchDebounce?.(liveSocket);
     liveSocket.connect();
     // Flush pending Classic edits before navigation or tab close
     // (task-63aed3de024fc151). LiveView flushes the 300–500 ms debounce on

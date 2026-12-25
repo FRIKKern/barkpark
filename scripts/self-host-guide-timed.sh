@@ -15,7 +15,7 @@
 # It prints the elapsed seconds and the seconds per step either way.
 #
 # The limit. Without --limit-minutes it is read from the `timeout-minutes:` of
-# the step named "$STEP_NAME" in .github/workflows/compose-smoke.yml, so the
+# the step named "$STEP_NAME" in .github/workflows/lane-gates.yml, so the
 # number the workflow kills at and the number this script judges by are one
 # number. The workflow kill is the backstop; this script names the overrun.
 #

@@ -54,7 +54,7 @@ There are three observable states:
 Transitions are driven by three mutation verbs:
 
 - `create` creates `drafts.{id}`. If a draft already exists you get `conflict` (HTTP 409). Supplying `ifRevisionID` changes the error to `precondition_failed` (HTTP 412) but does not make the create succeed. Use `createOrReplace` if you want to overwrite an existing draft when the revision matches.
-- `publish` copies `drafts.{id}` to `{id}`, then deletes the draft.
+- `publish` copies `drafts.{id}` to `{id}`, then deletes the draft. A stored draft needs a [confirmed review](/docs/getting-started) first; without one you get `publish_approval_required` (HTTP 428).
 - `unpublish` moves `{id}` back to `drafts.{id}` and deletes the published row.
 - `discardDraft` deletes `drafts.{id}` and leaves the published row untouched.
 
@@ -64,8 +64,12 @@ Every mutation — including `publish` and `unpublish` — goes through the same
 curl -X POST http://localhost:4000/v1/data/mutate/production \
   -H "Authorization: Bearer barkpark-dev-token" \
   -H "Content-Type: application/json" \
-  -d '{"mutations":[{"publish":{"id":"p1","type":"post"}}]}'
+  -d '{"mutations":[
+        {"create":{"_id":"my-first-post","_type":"post","title":"Hello"}},
+        {"publish":{"id":"my-first-post","type":"post"}}]}'
 ```
+
+A document that is created and published in one request like this needs no review. It must be new: with an `_id` that is already published, you get HTTP 428, and with one that has a draft, HTTP 409.
 
 Mutations in a single request apply inside one Postgres transaction. If any mutation fails, all rollback and no SSE events are emitted.
 

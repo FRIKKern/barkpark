@@ -35,6 +35,9 @@ type apiError struct {
 	// can name the enumerating sibling verb for real. Ranked below serverHint
 	// (the server knows most) and above the code table (which knows least).
 	localHint string
+	// publishHint is the advice for a publish the server wants reviewed
+	// (publish_review.go), with the caller's own command in it.
+	publishHint string
 	// details is the envelope `details` object VERBATIM, kept as raw JSON. The
 	// server sets it on 18 error paths and its shape is per-code — {field:[…]}
 	// for validation_failed, {field,rule,fix,index} for label_spine,
@@ -1522,6 +1525,14 @@ func looksLikeNotFound(msg string) bool {
 // contract spine and stay byte-stable); a wrong or missing hint never changes
 // an exit code.
 func (e apiError) hint() string {
+	// The server's hint on these two is written for somebody building a publish
+	// dialog. Here the reader needs a command.
+	if e.publishHint != "" {
+		return e.publishHint
+	}
+	if h := publishRefusalHint(e.code); h != "" {
+		return h
+	}
 	// The server's per-error `hint` (envelope field) is the most specific, so
 	// prefer it. The local code-keyed map below is the fallback — for codes the
 	// server didn't send a hint for, and for older servers that send none. This

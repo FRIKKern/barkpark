@@ -14,7 +14,7 @@ msgstr ""
 "Language: en\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1057
+#: lib/barkpark_web/components/studio_components/editor.ex:1060
 #, elixir-autogen, elixir-format
 msgid "%{count} warning — publishing is still allowed"
 msgid_plural "%{count} warnings — publishing is still allowed"
@@ -347,7 +347,7 @@ msgstr ""
 msgid "Unpublish"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1552
+#: lib/barkpark_web/components/studio_components/editor.ex:1555
 #: lib/barkpark_web/components/studio_components/editor_fields.ex:139
 #: lib/barkpark_web/components/studio_components/editor_fields.ex:410
 #: lib/barkpark_web/components/studio_components/modals.ex:673
@@ -700,7 +700,7 @@ msgid "Describe the image for people who cannot see it"
 msgstr ""
 
 #: lib/barkpark/plugins/onixedit/web/bokbasen_live.ex:285
-#: lib/barkpark_web/components/studio_components/editor.ex:1567
+#: lib/barkpark_web/components/studio_components/editor.ex:1570
 #: lib/barkpark_web/live/studio/desk/field_comments.ex:461
 #: lib/barkpark_web/live/studio/desk/field_slots.ex:99
 #: lib/barkpark_web/live/studio/desk/vision_saved.ex:231
@@ -818,7 +818,7 @@ msgstr ""
 msgid "The sheet's latest edits could not be saved, so it was not published. Try again."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1103
+#: lib/barkpark_web/components/studio_components/editor.ex:1106
 #: lib/barkpark_web/live/studio/desk/live_refresh.ex:542
 #, elixir-autogen, elixir-format
 msgid "%{names} are editing"
@@ -829,7 +829,7 @@ msgstr ""
 msgid "%{count} others are editing: %{names}"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1102
+#: lib/barkpark_web/components/studio_components/editor.ex:1105
 #: lib/barkpark_web/live/studio/desk/doc_status.ex:237
 #: lib/barkpark_web/live/studio/desk/live_refresh.ex:541
 #, elixir-autogen, elixir-format
@@ -10765,7 +10765,7 @@ msgstr ""
 msgid "Paper changed since this view — re-rendered, retry the accept"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:401
+#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:407
 #, elixir-autogen, elixir-format
 msgid "Project created"
 msgstr ""
@@ -10850,12 +10850,12 @@ msgstr ""
 msgid "Shared %{scope}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:376
+#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:378
 #, elixir-autogen, elixir-format
 msgid "Sign in to create a project"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:313
+#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:314
 #, elixir-autogen, elixir-format
 msgid "Sign in to create a workspace"
 msgstr ""
@@ -10924,7 +10924,7 @@ msgstr ""
 msgid "Value is unresolvable (dangling) — no baseline to accept"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:352
+#: lib/barkpark_web/live/studio/studio_live/handlers/scope.ex:353
 #, elixir-autogen, elixir-format
 msgid "Workspace created"
 msgstr ""
@@ -11062,7 +11062,7 @@ msgstr ""
 msgid "No matches for \"%{query}\"."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1467
+#: lib/barkpark_web/components/studio_components/editor.ex:1470
 #: lib/barkpark_web/components/studio_components/nav.ex:53
 #, elixir-autogen, elixir-format
 msgid "Reload"
@@ -11083,12 +11083,12 @@ msgstr ""
 msgid "Start collapsed"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1437
+#: lib/barkpark_web/components/studio_components/editor.ex:1440
 #, elixir-autogen, elixir-format
 msgid "Updated by another user — your unsaved edits are kept."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1458
+#: lib/barkpark_web/components/studio_components/editor.ex:1461
 #, elixir-autogen, elixir-format
 msgid "%{count} more"
 msgstr ""
@@ -12545,21 +12545,21 @@ msgstr ""
 msgid "updates on publish"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1367
+#: lib/barkpark_web/components/studio_components/editor.ex:1370
 #, elixir-autogen, elixir-format
 msgid "1 issue:"
 msgid_plural "%{count} issues:"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1370
+#: lib/barkpark_web/components/studio_components/editor.ex:1373
 #, elixir-autogen, elixir-format
 msgid "1 error"
 msgid_plural "%{count} errors"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1376
+#: lib/barkpark_web/components/studio_components/editor.ex:1379
 #, elixir-autogen, elixir-format
 msgid "1 warning"
 msgid_plural "%{count} warnings"
@@ -16168,22 +16168,22 @@ msgstr ""
 msgid "Not opened: the page has moved to another project. Choose Stay or Leave first."
 msgstr ""
 
-#: lib/barkpark_web/studio_chrome.ex:545
+#: lib/barkpark_web/studio_chrome.ex:539
 #, elixir-autogen, elixir-format
 msgid "You need write access in this workspace to create a workspace"
 msgstr ""
 
-#: lib/barkpark_web/studio_chrome.ex:570
+#: lib/barkpark_web/studio_chrome.ex:593
 #, elixir-autogen, elixir-format
 msgid "This workspace is suspended, so no workspace can be created from it"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1441
+#: lib/barkpark_web/components/studio_components/editor.ex:1444
 #, elixir-autogen, elixir-format
 msgid "Autosave is paused for %{fields} until you Save or Reload."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1446
+#: lib/barkpark_web/components/studio_components/editor.ex:1449
 #, elixir-autogen, elixir-format
 msgid "Your text was in a row another editor moved or removed. Copy it before you reload."
 msgstr ""
@@ -17206,4 +17206,44 @@ msgstr ""
 #: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Can't redo this: it has been changed elsewhere since."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex
+#, elixir-autogen, elixir-format
+msgid "Not saved, so not in the copy and no longer on the page: %{fields}. The original stays as it was last saved."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex
+#, elixir-autogen, elixir-format
+msgid "Not saved, so not in the copy: %{fields}. The original stays as it was last saved."
+msgstr ""
+
+#: lib/barkpark_web/components/studio_components/editor.ex:1034
+#, elixir-autogen, elixir-format
+msgid "Not saved: this document is too large for Studio to save. What you typed is still here. Copy it before you leave the page."
+msgstr ""
+
+#: lib/barkpark_web/components/studio_components/editor.ex:1035
+#, elixir-autogen, elixir-format
+msgid "Not saved: load the page again to go on writing. What you typed is still here. Copy it first."
+msgstr ""
+
+#: lib/barkpark_web/components/studio_components/editor.ex:1036
+#, elixir-autogen, elixir-format
+msgid "The last press was not carried out. The Copy buttons only copy what is saved: select the text and copy it with the keyboard."
+msgstr ""
+
+#: lib/barkpark_web/studio_chrome.ex:557
+#, elixir-autogen, elixir-format
+msgid "Your access key no longer works. Sign in again to create a project"
+msgstr ""
+
+#: lib/barkpark_web/studio_chrome.ex:560
+#, elixir-autogen, elixir-format
+msgid "You are signed in with a key that can only read. Sign out, then sign in with your account to create a project"
+msgstr ""
+
+#: lib/barkpark_web/studio_chrome.ex:565
+#, elixir-autogen, elixir-format
+msgid "You need write access in this workspace to create a project — ask an owner to add you"
 msgstr ""

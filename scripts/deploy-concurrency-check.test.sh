@@ -18,12 +18,12 @@
 # is a hard refusal (exit 2), never a silent pass.
 #
 # Nothing here reaches the network, a credential, or the real repository. python3
-# with PyYAML and git are the only dependencies; their absence is exit 2.
+# with PyYAML, git and jq are the only dependencies; their absence is exit 2.
 #
 # EXIT CODES
 #   0  every case passed
 #   1  at least one case FAILED
-#   2  the harness could not run (no python3/PyYAML/git, extraction failed)
+#   2  the harness could not run (no python3/PyYAML/git/jq, extraction failed)
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
@@ -34,6 +34,7 @@ WORKFLOW="$REPO_ROOT/.github/workflows/deploy.yml"
 command -v python3 >/dev/null || { echo "HARNESS-UNAVAILABLE: no python3" >&2; exit 2; }
 python3 -c 'import yaml' 2>/dev/null || { echo "HARNESS-UNAVAILABLE: no PyYAML" >&2; exit 2; }
 command -v git >/dev/null || { echo "HARNESS-UNAVAILABLE: no git" >&2; exit 2; }
+command -v jq >/dev/null || { echo "HARNESS-UNAVAILABLE: no jq" >&2; exit 2; }
 [ -f "$GATE" ] || { echo "HARNESS-UNAVAILABLE: $GATE missing" >&2; exit 2; }
 [ -f "$WORKFLOW" ] || { echo "HARNESS-UNAVAILABLE: $WORKFLOW missing" >&2; exit 2; }
 
@@ -225,54 +226,37 @@ SHA_A="$(git -C "$FIX" rev-parse HEAD~2)" &&
   SHA_C="$(git -C "$FIX" rev-parse HEAD)" ||
   { echo "HARNESS-UNAVAILABLE: could not read the fixture repo's shas" >&2; exit 2; }
 
-# A `gh` stub for the two calls the extracted step makes. The anchor is no
-# longer "the last run that SUCCEEDED" but "the last run whose control-plane or
-# instance JOB concluded success" (task-220b847a8072f82e), so the step asks
-# twice: once for the candidate runs, once for each candidate's job
-# conclusions. GH_LAST_SUCCESS_SHA is the candidate's head;
-# GH_LAST_SUCCESS_LEGS is how many of its deploy legs succeeded — 0 models a
-# run that exited superseded-at-start or already-covered and touched no box.
-# The stub must shadow the real gh, or the step would reach GitHub: any failed
-# write here stops the run.
-mkdir -p "$TMP/bin" || { echo "HARNESS-UNAVAILABLE: could not make $TMP/bin" >&2; exit 2; }
-cat >"$TMP/bin/gh" <<'EOF' || { echo "HARNESS-UNAVAILABLE: could not write the gh stub" >&2; exit 2; }
-#!/usr/bin/env bash
-# harness stub: exactly two invocations are reachable from the extracted step.
-# Anything else is a loud failure, not a silent empty answer.
-if [ "${1:-}" = "run" ] && [ "${2:-}" = "list" ]; then
-  # "<run id> <head sha>", newest first. One candidate is enough here: this
-  # harness is about the already-covered arm, not about walking a history.
-  if [ -n "${GH_LAST_SUCCESS_SHA:-}" ]; then
-    printf '111 %s\n' "$GH_LAST_SUCCESS_SHA"
-  fi
-  exit 0
-fi
-if [ "${1:-}" = "api" ]; then
-  # the step asks for a COUNT of leg jobs that concluded success
-  printf '%s\n' "${GH_LAST_SUCCESS_LEGS:-1}"
-  exit 0
-fi
-echo "gh stub: unexpected invocation: $*" >&2
-exit 97
-EOF
-chmod +x "$TMP/bin/gh" && [ -x "$TMP/bin/gh" ] && [ "$(PATH="$TMP/bin:$PATH" command -v gh)" = "$TMP/bin/gh" ] \
+# The step asks GitHub twice: for the list of runs, and for the jobs of each
+# successful one. The stand-in is the one scripts/lib/deploy-anchor-arm.sh uses
+# for its own cases; which run the diff starts from is that file's subject, and
+# the already-covered arm is this one's. It must shadow the real gh, or the step
+# would reach GitHub: any failed write here stops the run.
+. "$REPO_ROOT/scripts/lib/deploy-anchor-arm.sh"
+{ deploy_gh_stub "$TMP/bin" && mkdir -p "$TMP/gh"; } ||
+  { echo "HARNESS-UNAVAILABLE: could not write the gh stub" >&2; exit 2; }
+[ -x "$TMP/bin/gh" ] && [ "$(PATH="$TMP/bin:$PATH" command -v gh)" = "$TMP/bin/gh" ] \
   || { echo "HARNESS-UNAVAILABLE: gh stub is not executable or not resolved first on PATH" >&2; exit 2; }
 
 # run_step <event> <sha> <last-success-sha> <dispatch-targets> <legs>
-# <legs> is how many deploy legs the last successful run concluded success on;
-# it defaults to 1 (that run really deployed), and 0 models a run that exited
-# early and deployed nothing.
+# <legs> is 1 when the last successful run really deployed (the default) and 0
+# when it exited early and deployed nothing.
 # echoes "<cp> <instance> <marker>" where marker is COVERED or RAN.
 run_step() {
   local event="$1" sha="$2" success="$3" targets="${4:-}" legs="${5:-1}"
   local outfile="$TMP/gh-output.$RANDOM"
   : >"$outfile"
+  printf '999 1 %s main -\n' "$sha" >"$TMP/gh/list"
+  [ -z "$success" ] || printf '111 1 %s main success\n' "$success" >>"$TMP/gh/list"
+  : >"$TMP/gh/legs"
+  [ "$legs" -eq 0 ] || echo 111 >"$TMP/gh/legs"
   local log
   log="$(
     cd "$FIX" &&
     PATH="$TMP/bin:$PATH" \
-    GH_LAST_SUCCESS_SHA="$success" \
-    GH_LAST_SUCCESS_LEGS="$legs" \
+    GH_FIX="$TMP/gh" \
+    GITHUB_REPOSITORY=FRIKKern/barkpark \
+    GITHUB_RUN_ID=999 \
+    GITHUB_RUN_ATTEMPT=1 \
     GITHUB_EVENT_NAME="$event" \
     GITHUB_OUTPUT="$outfile" \
     TEST_SHA="$sha" \
@@ -313,20 +297,19 @@ expect_step "push of the EXACT deployed sha -> COVERED" \
 expect_step "push ahead of the last deploy -> instance=true, NOT covered" \
   "false true RAN rc=0" push "$SHA_C" "$SHA_A"
 
-# B4 — no successful deploy on record. `last_deployed` is empty, so the
-# already-covered test must not fire on a fallback diff anchor.
-expect_step "no successful run on record -> NOT covered, falls through to the diff" \
-  "false true RAN rc=0" push "$SHA_C" ""
+# B4 — no successful run on record. Nothing says what is on the box, so the step
+# must neither read COVERED nor guess a range: it ends red and writes nothing.
+expect_step "no successful run on record -> red, nothing written" \
+  "<none> <none> RAN rc=1" push "$SHA_C" ""
 
 # B4b — THE ANCHOR DEFECT (task-220b847a8072f82e). A run is on record, it
 # SUCCEEDED, and its head C contains our sha B — but BOTH its deploy legs were
 # skipped, because it exited superseded-at-start or already-covered. It touched
-# no box, so it is not evidence of anything being deployed: `last_deployed` must
-# stay empty and the already-covered arm must NOT fire. Under the old run-level
+# no box, so the already-covered arm must NOT fire. Under the old run-level
 # anchor this case was indistinguishable from B1 and reported COVERED, which is
 # how a merged change reaches main and never reaches production.
-expect_step "last success deployed NOTHING (both legs skipped) -> NOT covered" \
-  "false true RAN rc=0" push "$SHA_B" "$SHA_C" "" 0
+expect_step "last success deployed NOTHING (both legs skipped) -> red, NOT covered" \
+  "<none> <none> RAN rc=1" push "$SHA_B" "$SHA_C" "" 0
 
 # B5 — THE MANUAL REPAIR SURVIVES. A dispatch with targets:both must deploy even
 # when the anchor already covers its ref; that is the whole point of the repair
