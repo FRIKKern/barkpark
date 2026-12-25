@@ -228,6 +228,35 @@ async function language() {
   await leave(page);
 }
 
+// A field the server cannot tell about, with the title, both left. The answer to
+// the title draws the form again.
+const beside = (path, id, name, value) => async () => {
+  const page = await visit(path);
+  const box = page.locator(`#editor-form [name="doc[${name}]"]`);
+  await box.waitFor();
+  await cut(page);
+  await typed(page, ['doc[title]']);
+  await box.fill(value);
+  await page.locator('#editor-form [name="doc[short]"]').click();
+  await back(page);
+  const want = [`Document ${id} offline`, value];
+  let last;
+  for (let i = 0; i < 50; i += 1) {
+    const doc = await ask({ ask: 'stored', id });
+    last = [doc.title, String(doc[name])];
+    if (JSON.stringify(last) === JSON.stringify(want)) break;
+    await page.waitForTimeout(100);
+  }
+  check('both are stored', last, want);
+  // A save still on its way could put the old value back.
+  await page.waitForTimeout(1_500);
+  const doc = await ask({ ask: 'stored', id });
+  check('they stay stored', [doc.title, String(doc[name])], want);
+  check('the page shows them',
+    [await page.locator('#editor-form [name="doc[title]"]').inputValue(), await box.inputValue()], want);
+  await leave(page);
+};
+
 for (const [what, step] of [
   ['another editor saved other fields', alone],
   ['another editor saved the same fields', same],
@@ -235,6 +264,8 @@ for (const [what, step] of [
   ['texts at the top, in the desk', left(`${desk};left`, 'left')],
   ['texts at the top, in the classic view', left(`${classic}/classic`, 'classic')],
   ['a language\'s text too', language],
+  ['a title and a number, in the classic view', beside(`${classic}/count`, 'count', 'count', '57')],
+  ['a title and a date, in the classic view', beside(`${classic}/day`, 'day', 'day', '2026-02-03')],
 ]) {
   current = what;
   try {

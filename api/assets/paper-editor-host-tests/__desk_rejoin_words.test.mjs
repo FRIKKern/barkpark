@@ -26,6 +26,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "./jsdom.mjs";
 
+// The fields the server cannot tell about, through LiveView itself.
+import "./__desk_rejoin_fields.test.mjs";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const API = path.join(__dirname, "../..");
 const ASSETS = path.join(API, "priv/static/assets");
@@ -412,11 +415,11 @@ await check("another editor puts a row in front meanwhile: the words are sent fr
   }
 });
 
-// The server cannot tell about these (`RejoinWords`): as before this script
-// sent anything, with the whole form and after the field's delay. The title is
-// sent alone first.
+// The server cannot tell about these (`RejoinWords`): posted with the whole form,
+// as a keystroke posts them, but right after the title, which is sent alone. The
+// answer to the title would draw their stored value back.
 for (const [name, value] of [["doc[when]", "2026-02-02"], ["doc[lang].en", "l0 Y"], ["doc[rows][0].in.deep", "d0 Y"]]) {
-  await check(`${name}, which the server cannot tell about: kept and posted with the whole form, the title alone first`, async () => {
+  await check(`${name}, which the server cannot tell about: kept and posted at once with the whole form, the title alone first`, async () => {
     const rows = [["plain1", "n1"]];
     const p = page(form({ rows }));
     p.drop();
@@ -426,12 +429,28 @@ for (const [name, value] of [["doc[when]", "2026-02-02"], ["doc[lang].en", "l0 Y
     p.posts.length = 0;
     p.patch(form({ rows }));
     assert.equal(p.el(name).value, value);
+    p.back();
+    await null;
+    assert.deepEqual(p.sent.map((s) => [s.name, s.only]), [["doc[title]", "1"], [name, null]]);
+    assert.deepEqual(p.sent[1].form.filter(([key]) => key === name), [[name, value]]);
     await p.back();
-    assert.deepEqual(p.sent.map((s) => [s.name, s.only]), [["doc[title]", "1"]]);
-    assert.equal(p.posts[0], "doc[title]");
-    assert.deepEqual(p.posts.slice(1).sort(), [name, "doc[title]"].sort());
+    assert.deepEqual(p.posts, ["doc[title]", name], "each is posted once");
   });
 }
+
+await check("a reference chosen beside a title: the title alone at once, then the whole form with the reference", async () => {
+  const p = page();
+  p.drop();
+  p.write("doc[ref]", "p2");
+  p.type("doc[title]", "T0 Y");
+  p.el(ROW).focus();
+  p.posts.length = 0;
+  p.patch(form());
+  await p.back();
+  assert.deepEqual(p.sent.map((s) => [s.name, s.only]), [["doc[title]", "1"]]);
+  assert.deepEqual(p.posts, ["doc[title]", "doc[title]"]);
+  assert.equal(p.el("doc[ref]").value, "p2");
+});
 
 await check("a string deep in a row that has its key: sent alone", async () => {
   const p = page();

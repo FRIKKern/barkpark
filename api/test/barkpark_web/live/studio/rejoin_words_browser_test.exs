@@ -17,7 +17,7 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
     @moduletag skip: "Set BP_STUDIO_BROWSER_TEST=1 and install Playwright to run the browser test"
   end
 
-  @moduletag timeout: 180_000, ownership_timeout: 180_000
+  @moduletag timeout: 240_000, ownership_timeout: 240_000
 
   @tag :studio_browser
   test "they are stored, and never over what another editor saved" do
@@ -36,6 +36,8 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
             field.("title", "string"),
             field.("short", "string"),
             field.("long", "text"),
+            field.("count", "number"),
+            field.("day", "date"),
             Map.merge(field.("lang", "localizedText"), %{
               "languages" => ["en"],
               "format" => "plain"
@@ -50,7 +52,7 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
         @dataset
       )
 
-    for id <- ~w(alone same moved left classic language) do
+    for id <- ~w(alone same moved left classic language count day) do
       {:ok, _} =
         Content.upsert_document(
           type,
@@ -90,6 +92,8 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
     %{
       "short" => "Short",
       "long" => "Long",
+      "count" => 5,
+      "day" => "2026-01-01",
       "lang" => %{"en" => "English"},
       "blurb" => %{"en" => "<p>A blurb</p>"},
       "rows" => [row("a", "First", "Some words"), row("b", "Second", "Other words")]
