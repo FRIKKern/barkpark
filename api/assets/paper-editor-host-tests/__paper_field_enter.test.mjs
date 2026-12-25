@@ -90,7 +90,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const drawnField = (name) => textField(name).replace('value=""', `value="{{${name}}}"`);
 
 async function open(...blocks) {
-  const before = `<main class="bp-paper-editor" data-paper-doc-key="paper:a" data-paper-rev="r1">`;
+  const before = `<main class="bp-paper-editor" data-paper-doc-key="paper:a" data-paper-rev="1">`;
   const statics = [before, ...blocks.slice(1).map(() => ""), "</main>"];
   // Each block is a LiveComponent of its own, as in Studio.
   const rendered = { s: statics, c: {} };
@@ -137,6 +137,8 @@ async function open(...blocks) {
         seen.sent.push([payload.event, payload.value]);
         if (payload.event === "inner-flush") {
           const { request_id, values } = payload.value;
+          // A server that is `strict` refuses a save made on an older revision.
+          if (seen.strict) seen.answer = payload.value.if_rev === rev ? "saved" : "changed elsewhere";
           if (seen.answer === "broken") status = "error";
           else {
             // The server draws the values it was sent, whether or not the paper
@@ -150,8 +152,8 @@ async function open(...blocks) {
               rev++;
             }
             response.diff.e = [["bp:paper-field-save-result", seen.answer === "saved"
-              ? { request_id, saved: true, rev: `r${rev}` }
-              : { request_id, saved: false, conflict: true, current_rev: "r99" }]];
+              ? { request_id, saved: true, changed: true, rev, history_step: { version: 1, ref: request_id, action: "undo" } }
+              : { request_id, saved: false, conflict: true, current_rev: seen.strict ? rev : 99 }]];
           }
         }
       }
@@ -162,7 +164,13 @@ async function open(...blocks) {
           seen.stored.set(request_id, ops);
           rev++;
         }
-        response.diff.r = { request_id, saved: true, rev: `r${rev}` };
+        response.diff.r = { request_id, saved: true, rev };
+      }
+      // Undo draws the paper as it was, in the answer itself.
+      if (payload.event === "paper-history-step") {
+        rev++;
+        const { request_id } = payload.value;
+        response.diff = { ...seen.undone, r: { request_id, saved: true, changed: true, rev, history_step: { version: 1, ref: request_id, action: "redo" } } };
       }
       const answer = () => setTimeout(() => {
         if (this.readyState === 1) {
@@ -195,6 +203,8 @@ async function open(...blocks) {
   return {
     seen,
     asks,
+    // Another person saves the paper, and the server draws it here.
+    theirs(diff) { rev++; seen.push(diff); },
     at,
     close: () => w.close(),
     saved: () => seen.sent.filter(([event]) => event === "inner-flush").map(([, value]) => value.values),
@@ -427,7 +437,7 @@ await check("A field queued behind another when the page stops: a press hears no
   const press = page.press();
   // As a terminal block does when it was changed elsewhere; made by hand here.
   page.paper.observeRevision({
-    rev: "r99", source: page.at(1).form, observedDocumentKey: "paper:a", reloadOnLatest: true, apply() {},
+    rev: 99, source: page.at(1).form, observedDocumentKey: "paper:a", reloadOnLatest: true, apply() {},
   });
   page.release();
   assert.equal(await press, false, "the press hears no");
@@ -449,7 +459,7 @@ await check("The page stops with a save under way: that save gets its own answer
   await wait(500);
   const first = page.flush(1);
   const second = page.flush(2);
-  page.paper._setConflict({ current_rev: "r99" }, page.at(2).form);
+  page.paper._setConflict({ current_rev: 99 }, page.at(2).form);
   page.release();
   assert.equal(await first, true, "the save under way was stored, and says so");
   assert.equal(await second, false, "the one behind it hears no");
@@ -845,10 +855,94 @@ await check("Words in a list while a row above is being removed do not go over a
   page.release();
   await wait(20);
   const { request_id } = page.seen.sent.at(-1)[1];
-  page.seen.push({ e: [["bp:paper-field-save-result", { request_id, saved: true, rev: "r50" }]] });
+  page.seen.push({ e: [["bp:paper-field-save-result", { request_id, saved: true, rev: 50 }]] });
   await wait(600);
   assert.equal(title(page, "[1]").value, "C");
   assert.ok(page.saved().every((values) => values["[1]"] === "C"), "C is not saved over");
+  page.close();
+});
+
+// A list's inputs are named by place, so when rows move, a name is another
+// row's. Words in a row are never put back: they could be saved over that row.
+const UNDO = '<button type="button" data-paper-history-action="undo">Undo</button>';
+for (const [list, head, names] of [
+  ["a list", HEAD.chips, ["[0]", "[1]", "[2]"]],
+  ["a list whose rows have fields", HEAD.rows, ["[0].name", "[1].name", "[2].name"]],
+  ["a list in a group", HEAD.group, ["tags[0]", "tags[1]", "tags[2]"]],
+]) {
+  const drawn = (rows) => ({ c: { 1: { ...rows } } });
+  const openList = async (rows) => {
+    const page = await open(
+      fieldBlock(1, head, names.map(drawnField).join("")),
+      fieldBlock(2, HEAD.group, drawnField("place") + UNDO),
+    );
+    page.seen.strict = true;
+    page.seen.push(drawn(rows));
+    await wait(20);
+    return page;
+  };
+  const shown = (page) => names.map((name) => title(page, name).value);
+  const storedRows = (page) => page.stored().filter((values) => names[0] in values).map((values) => names.map((name) => values[name]));
+
+  for (const [move, theirs] of [["removes the row above", ["B", "C", ""]], ["turns the rows around", ["C", "B2", "A"]]]) {
+    await check(`Words in ${list}, and another ${move} before they are sent: Keep mine saves no row over another`, async () => {
+      const page = await openList(["A", "B", "C"]);
+      words(page, names[1], "B more");
+      focus(page, "place");
+      page.theirs(drawn(theirs));
+      await wait(600);
+      assert.deepEqual(shown(page), theirs, "the rows as the other left them");
+      assert.ok(page.choice(), "CONTROL: the page asks");
+      page.keepMine();
+      await wait(600);
+      assert.deepEqual(storedRows(page), [theirs]);
+      page.close();
+    });
+  }
+
+  await check(`Words in ${list} while Undo brings a row back, then another field: the row is not saved over`, async () => {
+    const page = await openList(["B", "C", ""]);
+    words(page, "place", "x");
+    await wait(600);
+    page.seen.undone = drawn(["A", "B", "C"]);
+    page.hold();
+    page.at(2).form.querySelector("[data-paper-history-action]").click();
+    await wait(20);
+    assert.equal(page.seen.sent.at(-1)[0], "paper-history-step", "CONTROL: Undo is on its way");
+    words(page, names[0], "B more");
+    focus(page, "place");
+    await wait(20);
+    page.release();
+    await wait(900);
+    assert.deepEqual(shown(page), ["A", "B", "C"]);
+    assert.ok(storedRows(page).every((rows) => rows.join() === "A,B,C"), JSON.stringify(storedRows(page)));
+    page.close();
+  });
+}
+
+await check("Words beside a list in the same group, and the list's own row is being removed: they are saved, and the rows are the server's", async () => {
+  const remove = '<button type="button" phx-click="inner-array-op" phx-value-action="remove_row" phx-value-index="0"></button>';
+  const page = await open(
+    fieldBlock(1, HEAD.group, ["title", "tags[0]", "tags[1]"].map(drawnField).join("") + remove),
+    fieldBlock(2, HEAD.group, drawnField("place")),
+  );
+  page.seen.push({ c: { 1: { 0: "", 1: "A", 2: "B" } } });
+  await wait(20);
+  page.hold();
+  page.at(1).form.querySelector("button").click();
+  await wait(20);
+  words(page, "tags[0]", "A more");
+  words(page, "title", "New words");
+  focus(page, "place");
+  page.seen.push({ c: { 1: { 1: "B", 2: "" } } });
+  page.release();
+  await wait(20);
+  const { request_id } = page.seen.sent.at(-1)[1];
+  page.seen.push({ e: [["bp:paper-field-save-result", { request_id, saved: true, rev: 50 }]] });
+  await wait(600);
+  assert.deepEqual(page.stored(), [{ title: "New words", "tags[0]": "B", "tags[1]": "" }]);
+  assert.equal(title(page).value, "New words");
+  assert.equal(page.asks(), false, "saved words need no guard");
   page.close();
 });
 
