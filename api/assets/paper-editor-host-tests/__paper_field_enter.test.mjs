@@ -100,7 +100,7 @@ async function open(...blocks) {
     { url: "http://studio.test/studio/production/paper/a?desk=d", runScripts: "outside-only", pretendToBeVisual: true },
   );
   const w = page.window;
-  const seen = { left: 0, sent: [], stored: new Map(), answer: "saved" };
+  const seen = { left: 0, sent: [], stored: new Map(), answer: "saved", held: null };
   // What a browser does before it leaves; here the author always answers Stay
   // when it asks. Not asked, the page is gone.
   const asks = () => {
@@ -139,24 +139,38 @@ async function open(...blocks) {
           }
         }
       }
-      setTimeout(() => {
+      // A text block's save is answered in the reply itself.
+      if (payload.event === "paper-ops") {
+        const { request_id, ops } = payload.value;
+        if (!seen.stored.has(request_id)) {
+          seen.stored.set(request_id, ops);
+          rev++;
+        }
+        response.diff.r = { request_id, saved: true, rev: `r${rev}` };
+      }
+      const answer = () => setTimeout(() => {
         if (this.readyState === 1) {
           this.onmessage({ data: JSON.stringify([joinRef, ref, topic, "phx_reply", { status, response }]) });
         }
       }, 1);
+      if (seen.held && event === "event") seen.held.push(answer);
+      else answer();
     }
     close() { this.readyState = 3; }
   }
   for (const script of [phoenix, liveView, paperHookSource]) w.eval(script);
   // The page is ready when every block's hook is on, however slow the machine.
-  const bridge = w.BarkparkPaperEditorHooks.BarkparkFieldBridge;
   let ready = 0;
+  let paper;
+  const counted = (hook) => ({ ...hook, mounted() { hook.mounted.call(this); paper = this._exitCoordinator; ready++; } });
+  const { BarkparkFieldBridge, BarkparkPaperCanvas } = w.BarkparkPaperEditorHooks;
   new w.LiveView.LiveSocket("/live", w.Phoenix.Socket, {
     params: {},
     transport: Network,
     hooks: {
       ...w.BarkparkPaperEditorHooks,
-      BarkparkFieldBridge: { ...bridge, mounted() { bridge.mounted.call(this); ready++; } },
+      BarkparkFieldBridge: counted(BarkparkFieldBridge),
+      BarkparkPaperCanvas: counted(BarkparkPaperCanvas),
     },
   }).connect();
   for (let i = 0; i < 1000 && ready < blocks.length; i++) await wait(10);
@@ -169,7 +183,20 @@ async function open(...blocks) {
     close: () => w.close(),
     saved: () => seen.sent.filter(([event]) => event === "inner-flush").map(([, value]) => value.values),
     stored: () => [...seen.stored.values()],
-    // What Publish waits for: true, false, or "no answer".
+    paper,
+    choice: () => w.document.querySelector("[data-bp-paper-conflict]"),
+    keepMine: () => w.document.querySelector('[data-bp-paper-conflict] [data-action="keep"]').click(),
+    // What a link, Done and Move do: save all, then the action, or hear no.
+    press: (action = () => {}) => Promise.race([paper.run(action), wait(1000).then(() => "no answer")]),
+    write(text) {
+      seen.seq = (seen.seq || 0) + 1;
+      w.document.querySelector("bp-paper-canvas").dispatchEvent(new w.CustomEvent("bp-canvas-ops", {
+        bubbles: true, detail: { seq: seen.seq, ops: [{ op: "patch-block", id: "t", patch: { text } }] },
+      }));
+    },
+    hold() { seen.held = []; },
+    release() { const held = seen.held; seen.held = null; held.forEach((answer) => answer()); },
+    // What one field answers when it is told to save: true, false, or "no answer".
     flush(cid) {
       const waits = [];
       at(cid).form.dispatchEvent(new w.CustomEvent("bp-flush-pending", {
@@ -342,6 +369,110 @@ await check("Enter after the paper was changed elsewhere: Publish hears no at on
   assert.equal(page.seen.left, 0, "the page is not left");
   assert.equal(await page.flush(1), false, "no, and not no answer");
   assert.equal(page.asks(), true, "the words are still guarded");
+  page.close();
+});
+
+// Saves that wait while the page is stopped: a press that saves first must hear
+// no. Without an answer it does nothing, and then runs long after.
+const TEXT = '<div id="paper-canvas-a-run-0" phx-hook="BarkparkPaperCanvas" data-canvas-blocks="[]"><bp-paper-canvas></bp-paper-canvas></div>';
+
+await check("More words after a change elsewhere: a press hears no, and does not run after Keep mine", async () => {
+  const page = await open(fieldBlock(1, HEAD.group, textField("title")));
+  page.seen.answer = "changed elsewhere";
+  page.type(1, "New");
+  await wait(500);
+  page.type(1, "New words");
+  await wait(500);
+  let ran = 0;
+  assert.equal(await page.press(() => { ran++; }), false, "the press hears no");
+  assert.equal(page.asks(), true, "the words are still guarded");
+  page.seen.answer = "saved";
+  page.keepMine();
+  await wait(300);
+  assert.equal(ran, 0, "the old press does not run now");
+  assert.deepEqual(page.stored(), [{ title: "New" }, { title: "New words" }], "Keep mine saves both, in order");
+  assert.equal(await page.press(() => { ran++; }), true);
+  assert.equal(ran, 1, "a new press runs");
+  assert.equal(page.asks(), false, "saved words need no guard");
+  page.close();
+});
+
+await check("A field queued behind another when the page stops: a press hears no", async () => {
+  const page = await open(
+    fieldBlock(1, HEAD.group, textField("title")),
+    fieldBlock(2, HEAD.group, textField("place")),
+  );
+  page.hold();
+  page.type(1, "First words");
+  await wait(500);
+  page.type(2, "Second words");
+  await wait(500);
+  assert.equal(page.saved().length, 1, "CONTROL: the second waits for the first");
+  const press = page.press();
+  // As a terminal block does when it was changed elsewhere; made by hand here.
+  page.paper.observeRevision({
+    rev: "r99", source: page.at(1).form, observedDocumentKey: "paper:a", reloadOnLatest: true, apply() {},
+  });
+  page.release();
+  assert.equal(await press, false, "the press hears no");
+  assert.ok(page.choice(), "CONTROL: the page is stopped");
+  assert.deepEqual(page.stored(), [{ title: "First words" }]);
+  assert.equal(page.asks(), true, "the second words are still guarded");
+  page.close();
+});
+
+await check("The page stops with a save under way: that save gets its own answer, the one behind it hears no", async () => {
+  const page = await open(
+    fieldBlock(1, HEAD.group, textField("title")),
+    fieldBlock(2, HEAD.group, textField("place")),
+  );
+  page.hold();
+  page.type(1, "First words");
+  await wait(500);
+  page.type(2, "Second words");
+  await wait(500);
+  const first = page.flush(1);
+  const second = page.flush(2);
+  page.paper._setConflict({ current_rev: "r99" }, page.at(2).form);
+  page.release();
+  assert.equal(await first, true, "the save under way was stored, and says so");
+  assert.equal(await second, false, "the one behind it hears no");
+  page.close();
+});
+
+await check("New words behind a save that failed for an hour: a press hears no", async () => {
+  const page = await open(fieldBlock(1, HEAD.group, textField("title")));
+  page.seen.answer = "broken";
+  page.type(1, "New");
+  await wait(500);
+  const clock = page.at(1).ownerDocument.defaultView.Date;
+  const now = clock.now;
+  clock.now = () => now() + 61 * 60 * 1000;
+  page.seen.answer = "saved";
+  page.type(1, "New words");
+  await wait(500);
+  assert.equal(await page.press(), false, "the press hears no");
+  assert.equal(page.asks(), true, "the words are still guarded");
+  page.close();
+});
+
+await check("Text written while a field waits for the choice: a press hears no, and Keep mine saves it once", async () => {
+  const page = await open(fieldBlock(1, HEAD.group, textField("title")), TEXT);
+  page.seen.answer = "changed elsewhere";
+  page.type(1, "New words");
+  await wait(500);
+  page.write("some text");
+  assert.equal(await page.press(), false, "the press hears no");
+  assert.equal(page.asks(), true, "the text is still guarded");
+  page.seen.answer = "saved";
+  page.keepMine();
+  await wait(300);
+  page.write("more text");
+  await wait(300);
+  const text = page.stored().filter(Array.isArray).map(([op]) => op.patch.text);
+  assert.deepEqual(text, ["some text", "more text"], "each text is stored once, in order");
+  assert.equal(await page.press(), true);
+  assert.equal(page.asks(), false, "saved words need no guard");
   page.close();
 });
 
