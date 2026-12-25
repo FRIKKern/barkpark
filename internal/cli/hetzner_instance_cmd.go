@@ -1020,7 +1020,7 @@ func runInstanceDecommission(out *writer, g globals, args []string) int {
 	}
 
 	// --dry-run reads, lists and stops: no archive, no deletes, no prompt.
-	if a.bools["dry-run"] {
+	if g.dryRun || a.bools["dry-run"] { // as typed, the flag is the global one
 		plan := decommPlan{fqdn: fqdn, zone: fzone, label: label, archive: srv != nil && !a.bools["no-archive"]}
 		if srv != nil {
 			plan.server = fmt.Sprintf("%s (id %d, %s)", srv.Name, srv.ID, hzIPv4(srv))

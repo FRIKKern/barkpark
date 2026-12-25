@@ -230,6 +230,11 @@ func runSetup(out *writer, g globals, tail []string) int {
 	// ONLY when ALL of: stdin AND stdout are a TTY, not -o json/--json, not --yes.
 	// Any other no-target case is a CLEAN error (never /dev/tty), exit 2.
 	if !parsed["target"] {
+		// The wizard ends by running what it planned, so it has no dry run.
+		if g.dryRun {
+			return setupUsageError(out, jsonOut, "usage",
+				"--dry-run needs --target connect|cloud|local|deploy|provision; nothing was run")
+		}
 		if canRunWizard(jsonOut, g.yes) {
 			if err := setup.RunInteractive(opts); err != nil {
 				out.userErr("%v", err)

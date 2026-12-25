@@ -23,7 +23,7 @@ type globals struct {
 	quiet   bool // -q: minimal receipt on writes
 	verbose bool // -v
 	noColor bool // --no-color
-	dryRun  bool // --dry-run: print the request, do not send (M0 decision A1)
+	dryRun  bool // --dry-run: print the request, do not send (M0 decision A1); built-ins: dry_run.go
 	yes     bool // --yes: skip the prod write-guard confirm
 	help    bool // -h/--help
 	version bool // --version/-V: print the CLI version and exit

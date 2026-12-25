@@ -118,11 +118,19 @@ func Execute(args []string) int {
 		}
 	}
 
+	// With --dry-run a built-in that has no dry run stops here (dry_run.go). Nothing
+	// that sends or writes may come before this.
+	if g.dryRun && !g.help {
+		if name, refused := dryRunRefused(rest, g); refused {
+			return useError(out, "no_dry_run", "bp "+name+" has no dry run. Nothing was sent or changed.", exitUsage)
+		}
+	}
+
 	// Quiet update notice (update_notice.go): the rare release lookup STARTS
 	// here so it overlaps the command's own runtime, and the deferred finish
 	// prints after the command — at most one stderr line, never stdout or the
 	// exit code.
-	if !g.help {
+	if !g.help && !g.dryRun {
 		pendingUpdate := startUpdateCheck(noun)
 		defer finishUpdateNotice(os.Stderr, pendingUpdate)
 	}

@@ -80,7 +80,7 @@ func usageTop(out *writer) {
 	out.errf("      --no-retry         send each request once: no 429/5xx retry (or BARKPARK_NO_RETRY=1)")
 	out.errf("      --set <k=v>        write body field (repeatable); --file <path>|- for JSON")
 	out.errf("  -f <path>              alias for --file (JSON body from a file or '-' for stdin)")
-	out.errf("      --dry-run          print the request, do not send")
+	out.errf("      --dry-run          show what would be done, send nothing; a command that cannot refuses")
 	out.errf("      --yes              skip the prod write confirmation")
 	out.errf("      --limit/--offset/--all   pagination")
 	out.errf("      --session <slug>   session doc a task close / paper publish logs to (or BARKPARK_SESSION)")
