@@ -175,7 +175,8 @@ defmodule BarkparkWeb.Studio.RejoinChoicesTest do
       assert says(view) == "Not saved: On, Rows, Tags"
       text = banner(view)
       # What was written is there to be copied, all of it.
-      assert text =~ "Rows: Note: you wrote “#{long}” while the connection was down, and it is not"
+      assert text =~
+               "Rows: Note: you wrote “#{long}” while the connection was down, and it is not"
       assert text =~ "On: you chose “On” while the connection was down."
       assert text =~ "Tags: you changed this while the connection was down."
       refute text =~ "Tags: Tags:"
@@ -209,7 +210,8 @@ defmodule BarkparkWeb.Studio.RejoinChoicesTest do
     end
 
     # A date with a time is sent alone, as the words are (`RejoinWords.only/3`).
-    test "#{surface}: a date with a time, sent alone, is stored, and nothing else in the post", c do
+    test "#{surface}: a date with a time, sent alone, is stored, and nothing else in the post",
+         c do
       view = tab(c, @surface)
 
       other = %{"_bp_only" => "1", "doc" => %{"day" => "2020-01-01", "kind" => "c"}}
@@ -223,7 +225,12 @@ defmodule BarkparkWeb.Studio.RejoinChoicesTest do
     test "#{surface}: what the page says is taken for words, whatever it is", c do
       view = tab(c, @surface)
 
-      for told <- ["", "{}", "7", ~s([7, {"name": 1}, {"name": "x"}, {"name": "doc[nothere]"}])] do
+      for told <- [
+            "",
+            "{}",
+            "7",
+            ~s([7, {"name": 1}, {"name": "x"}, {"name": "doc[nothere]"}])
+          ] do
         EditorPost.hook(view, "autosave", %{"_target" => ["_bp_seen"], "_bp_told" => told})
         refute has_element?(view, ~s([data-test-id="told-banner"]))
       end
