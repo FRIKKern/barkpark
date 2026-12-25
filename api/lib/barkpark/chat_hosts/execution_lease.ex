@@ -32,6 +32,9 @@ defmodule Barkpark.ChatHosts.ExecutionLease do
     # `:api_token_id`), so host-execution turns are attributable per token.
     # NULL for a lease no token started and for rows from before the column.
     field :api_token_id, :binary_id
+    # A turn's message while its turn is open (`WaitingMessage`). NULL on every
+    # other lease, and once the turn ended.
+    field :turn_command, :map
     timestamps(type: :utc_datetime_usec)
   end
 
@@ -50,7 +53,8 @@ defmodule Barkpark.ChatHosts.ExecutionLease do
       :revoked_at,
       :approval_id,
       :asked_lease_id,
-      :api_token_id
+      :api_token_id,
+      :turn_command
     ])
     |> validate_required([
       :host_id,

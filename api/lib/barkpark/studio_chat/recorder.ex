@@ -402,16 +402,16 @@ defmodule Barkpark.StudioChat.Recorder do
   defp maybe_put_minter(opts, nil), do: opts
   defp maybe_put_minter(opts, minter), do: Map.put(opts, :minter, minter)
 
-  defp new_state(
-         id,
-         session,
-         provider,
-         admission,
-         runtime_attempt,
-         runtime_ingress_token,
-         cloud_sandbox_id,
-         owner_workspace_id
-       ) do
+  def new_state(
+        id,
+        session,
+        provider,
+        admission,
+        runtime_attempt,
+        runtime_ingress_token,
+        cloud_sandbox_id,
+        owner_workspace_id
+      ) do
     Barkpark.StudioChat.Recorder.RestoredAsks.restore(%{
       session_id: id,
       provider: provider,
@@ -980,6 +980,7 @@ defmodule Barkpark.StudioChat.Recorder do
   # any idle viewers honestly. `:close` produces NO exit message (charter D18),
   # so we broadcast the teardown ourselves and stop.
   def handle_info(:idle_reap, state) do
+    StudioChat.ChatNote.quiet(state.session_id)
     if pid = state.session, do: Runtime.close(state.provider, pid)
     session_exited(state)
     release_admission(state)

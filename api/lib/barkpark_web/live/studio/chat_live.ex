@@ -53,7 +53,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
   alias Barkpark.StudioChat.TaskLedgerScope
   alias BarkparkWeb.ChatSendFailure
   alias BarkparkWeb.Studio.{ChatAttachmentChip, ChatHostGate, ChatReopen, ChatSteer}
-  alias BarkparkWeb.Studio.ChatPlanToggle
+  alias BarkparkWeb.Studio.{ChatPlanToggle, ChatQueued}
   alias BarkparkWeb.Studio.CodexFailureLine
   alias BarkparkWeb.Studio.Desk.Navbar
   alias BarkparkWeb.Studio.ChatTaskSeam
@@ -1458,7 +1458,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
        status: status,
        todo_card_id: nil
      )
-     |> assign_messages(clear_queued_badges(socket.assigns.messages))
+     |> assign_messages(ChatQueued.clear(socket.assigns.messages))
      |> observe_permission_mode(observed)}
   end
 
@@ -1469,6 +1469,14 @@ defmodule BarkparkWeb.Studio.ChatLive do
     text = get_in(event.native, ["params", "delta"]) || ""
     {:noreply, assign(socket, streaming: advance_streaming(socket.assigns.streaming, text))}
   end
+
+  # A registered host begins on a turn, maybe for a message that waited.
+  def handle_info({:studio_chat_runtime_event, %Runtime.Event{kind: :turn_started}}, socket),
+    do: {:noreply, ChatQueued.begun(socket, &assign_messages/2)}
+
+  # A line the server put in the chat itself (`ChatHosts`); it is stored too.
+  def handle_info({:chat_note, text}, socket),
+    do: {:noreply, append_message(socket, :system, text)}
 
   # Another lease's event split the open turn: its text is now its own stored
   # row, so it is its own live reply too (Recorder.TurnOwner, task-f0d668d89e21f5f8).
@@ -6390,15 +6398,6 @@ defmodule BarkparkWeb.Studio.ChatLive do
     id = socket.assigns.next_id
     message = Map.merge(%{id: id, role: role, text: text, html: nil}, Map.new(opts))
     put_message(socket, message)
-  end
-
-  # Drop the live-only '⧗ queued' badge (charter D43) when the queued turn starts
-  # (the next system/init). Historical fact lives in the store's metadata.queued;
-  # this only clears the in-memory chrome so the row settles to a plain ❯ prompt.
-  defp clear_queued_badges(messages) do
-    Enum.map(messages, fn m ->
-      if Map.get(m, :queued), do: Map.put(m, :queued, false), else: m
-    end)
   end
 
   # Settle the live thinking pulse into a durable `:thinking` message (charter
