@@ -42,9 +42,13 @@ const act = {
   },
   async type({ index, text }) {
     const box = rows.locator(`[name="[${index}].name"]`);
-    // An object row is folded.
-    if (!(await box.isVisible()))
-      await rows.locator(`details[data-row-index="${index}"] > summary`).click();
+    // An object row is folded. It is opened from the keyboard: in a list this
+    // narrow the row's own buttons lie over the middle of its summary.
+    if (!(await box.isVisible())) {
+      await rows.locator(`details[data-row-index="${index}"] > summary`).focus();
+      await page.keyboard.press('Enter');
+      await rows.locator(`details[data-row-index="${index}"][open]`).waitFor({ state: 'attached' });
+    }
     await box.focus();
     await box.evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
     await page.keyboard.type(text);
