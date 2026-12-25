@@ -28,6 +28,7 @@ import { JSDOM } from "./jsdom.mjs";
 
 // The fields the server cannot tell about, through LiveView itself.
 import "./__desk_rejoin_fields.test.mjs";
+import "./__desk_rejoin_words_choice.test.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const API = path.join(__dirname, "../..");
