@@ -31,19 +31,17 @@
 // words were shown and not stored. It is sent too, with its own number and
 // digest (bp-rt-remote.js).
 //
-// Two rules for what is sent:
+// One post is one field (`phx-value-_bp_only`): only what was changed here. The
+// rest of the form shows values from before the drop, or from before the answer
+// to the field sent first, and would be written over what others saved meanwhile.
 //
-//   * Only the fields the server can tell such a thing about are sent this
-//     way: the ones the form names in `data-bp-words` (`RejoinWords`), and the
-//     rich texts of objects and rows. Any other field kept (a date, a number,
-//     a slug, a link, a language) is posted with the whole form, as a keystroke
-//     posts it, but right after those, without its delay: the answer to them
-//     draws the form again, and would put its stored value back first. Was only
-//     something else changed (a pick, a reference), the fields kept carry it
-//     with the whole form, after their delay.
-//   * One post is one field (`phx-value-_bp_only`). The rest of the form can
-//     show values from before the drop, in widgets no patch draws again, and
-//     would be written over what others saved meanwhile.
+// The server can tell whether somebody else changed the fields the form names in
+// `data-bp-words` (`RejoinWords`), and the rich texts of objects and rows. Any
+// other field kept (a date, a number, a slug, a language) is written as it is.
+// A reference, a picture or a language's rich text sits in an ignored wrapper as
+// the rich texts do. One changed while the line was down goes with a field that
+// is kept, as it did when that field's post carried the whole form; without one
+// nothing is sent, as before.
 //
 // The line is back when LiveView says so for the main view
 // (`phx:page-loading-stop`, after the rejoin's patch and its events), on a page
@@ -71,7 +69,6 @@
   var last = new Map(); // an input of the form -> when it last changed
   var typed = new Set(); // those changed while down, just before, or unanswered
   var kept = []; // fields the rejoin's patch left showing what was typed
-  var other = false; // something the server cannot tell about changed too
 
   function form() {
     return document.getElementById("editor-form");
@@ -131,6 +128,11 @@
     return richField(el) || (field(el) && named(el) && keyed(el));
   }
 
+  // A hidden input no patch draws again: it holds what was chosen or written.
+  function carried(el) {
+    return ours(el) && el.type === "hidden" && !!el.closest('[phx-update="ignore"]');
+  }
+
   // LiveView marks an input from its post until the server's answer.
   function unanswered(el) {
     return el.hasAttribute("data-phx-ref-lock");
@@ -138,11 +140,6 @@
 
   function now() {
     return Date.now();
-  }
-
-  function changed(el) {
-    typed.add(el);
-    if (!told(el)) other = true;
   }
 
   document.addEventListener(
@@ -153,7 +150,7 @@
         if (!el.isConnected) last.delete(el);
       });
       last.set(e.target, now());
-      if (down) changed(e.target);
+      if (down) typed.add(e.target);
     },
     true,
   );
@@ -167,8 +164,7 @@
     var t = now();
     last.forEach(function (at, el) {
       if (!el.isConnected || !ours(el)) return;
-      if (t - at <= RECENT_MS || (unanswered(el) && told(el))) changed(el);
-      else if (unanswered(el)) other = true;
+      if (t - at <= RECENT_MS || (unanswered(el) && (told(el) || carried(el)))) typed.add(el);
     });
   });
 
@@ -178,23 +174,14 @@
     queueMicrotask(settle);
   });
 
-  function post(el) {
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-
-  // As a keystroke would, but without the field's delay: LiveView posts a
-  // waiting input when it blurs.
-  function postNow(el) {
-    post(el);
-    el.dispatchEvent(new Event("blur"));
-  }
-
-  // The same, alone.
+  // As a keystroke would, but alone and without the field's delay: LiveView
+  // posts a waiting input when it blurs.
   function send(el) {
     var f = el.form;
     f.setAttribute(ONLY, "1");
     try {
-      postNow(el);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("blur"));
     } finally {
       f.removeAttribute(ONLY);
     }
@@ -203,27 +190,17 @@
   function settle() {
     var same = docOf(form()) === doc;
     var fields = kept;
-    var texts = same ? Array.from(typed).filter(richField) : [];
-    var whole = other;
+    var hidden = same ? Array.from(typed).filter(function (el) {
+      return richField(el) || (fields.length > 0 && carried(el));
+    }) : [];
     down = false;
     doc = null;
     typed.clear();
     kept = [];
-    other = false;
 
-    fields.concat(texts).forEach(function (el) {
-      if (document.body.contains(el) && told(el)) send(el);
+    fields.concat(hidden).forEach(function (el) {
+      if (document.body.contains(el) && ours(el)) send(el);
     });
-    // The first of these takes the whole form with it.
-    var rest = fields.filter(function (el) {
-      return document.body.contains(el) && field(el) && !told(el);
-    });
-    rest.forEach(postNow);
-    if (whole && !rest.length) setTimeout(function () {
-      fields.forEach(function (el) {
-        if (document.body.contains(el) && field(el)) post(el);
-      });
-    }, 0);
   }
 
   // The same input in the patch. A row that moved gives its inputs the name

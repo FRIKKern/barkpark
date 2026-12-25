@@ -5,11 +5,13 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
 
   ## Which fields
 
-  The page sends by itself only a field the server can tell somebody else
-  saved meanwhile: free text (`TextRejoin`, `TextConfirmed`, `PlainRowText`)
+  The page always sends a field the server can tell somebody else saved
+  meanwhile: free text (`TextRejoin`, `TextConfirmed`, `PlainRowText`)
   and rich text (`TextConfirmed` at the top, `RichTextRemote` in objects and
   rows). `attr/1` names them to the page, by input name with every row as `[]`.
-  A rich text in an object or a row names itself (`data-pt-subfield`).
+  A rich text in an object or a row names itself (`data-pt-subfield`). Any
+  other field is sent only when the page kept it through the rejoin, and is
+  written as it is.
 
   ## One field in a post
 
@@ -136,7 +138,15 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
     {:noreply, assign(both, editor_text_paused: Enum.uniq(paused))}
   end
 
-  defp target(%{"_target" => ["doc" | path]}), do: path
+  # `doc[words][1]` comes split, its index as text.
+  defp target(%{"_target" => ["doc", key | rest]}), do: [key | Enum.map(rest, &index/1)]
   defp target(%{"_target" => [name]}) when is_binary(name), do: Path.parse_path(name)
   defp target(_params), do: []
+
+  defp index(seg) do
+    case Integer.parse(seg) do
+      {i, ""} when i >= 0 -> i
+      _ -> seg
+    end
+  end
 end
