@@ -5418,16 +5418,15 @@
         this._lastFormSnapshot = this._paperForm ? formSnapshot() : null;
         // The words no answer has said are saved, by input name. The server draws
         // the whole form in its answer to a save, over words written since in any
-        // input without the focus; they are put back (`_keepWords`).
+        // input without the focus; they are put back (`_keepWords`). Not in a
+        // list: its inputs are named by place (`[0]`, `tags[1].name`), and after
+        // Undo or another person's change a place can hold another row.
         this._unsavedWords = new Map();
         // LiveView calls `updated` only for a form whose HTML differs from the
         // drawing, and an input's words are not in the HTML. This is.
         this._markWords = () =>
           this.el.toggleAttribute("data-paper-field-words", this._unsavedWords.size > 0);
         this._keepWords = () => {
-          // Moved rows: a name is another row's now.
-          if (this._fieldMutationEntries.some(({ payload }) =>
-            payload.action && payload.action !== "add_row")) this._unsavedWords.clear();
           this._unsavedWords.forEach(({ values }, name) => {
             const left = [...values];
             for (const control of this._paperForm.elements) {
@@ -5453,7 +5452,7 @@
           this._lastFormSnapshot = snapshot;
           trackFormChange();
           const { name } = event.target;
-          if (name) this._unsavedWords.set(name, {
+          if (name && !name.includes("[")) this._unsavedWords.set(name, {
             version: this._formVersion,
             values: new FormData(this._paperForm).getAll(name),
           });
