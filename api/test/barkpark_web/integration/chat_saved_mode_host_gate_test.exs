@@ -179,7 +179,8 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
   end
 
   # What the operator's next turn on each row spawns with: {mode, model}. A row
-  # with no model saved runs on the server's default, sonnet.
+  # with no model saved runs on the server's default, opus; the tests that choose
+  # a model choose another one, so the two cannot be mistaken for each other.
   defp operator_spawns(op, sids, argv) do
     for sid <- sids do
       args = operator_turn_argv!(op, sid, argv)
@@ -194,14 +195,14 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
       sid = host_session!(ws)
 
       mode = patch_session(seat, sid, %{mode: "acceptEdits"})
-      model = patch_session(seat, sid, %{model_choice: "opus", draft: "kept out too"})
+      model = patch_session(seat, sid, %{model_choice: "fable", draft: "kept out too"})
 
       args = operator_turn_argv!(op, sid, argv)
-      assert {flag(args, "--permission-mode"), flag(args, "--model")} == {"plan", "sonnet"}
+      assert {flag(args, "--permission-mode"), flag(args, "--model")} == {"plan", "opus"}
 
       assert refused?(mode), "mode PATCH answered #{mode.status}, the turn door is 403"
       assert refused?(model), "model PATCH answered #{model.status}, the turn door is 403"
-      assert {row(sid).mode, row(sid).model_choice, row(sid).draft} == {"plan", "sonnet", nil}
+      assert {row(sid).mode, row(sid).model_choice, row(sid).draft} == {"plan", "opus", nil}
     end
 
     test "a Studio tab on an offline session saves nothing, and the operator's next turn spawns in plan",
@@ -211,10 +212,10 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
       assert is_nil(lv_assigns(tab)[:session]), "the precondition: offline"
 
       html = render_hook(tab, "set-mode", %{"mode" => "acceptEdits"})
-      render_change(element(tab, "form[phx-change=set-model]"), %{"model" => "opus"})
+      render_change(element(tab, "form[phx-change=set-model]"), %{"model" => "fable"})
 
       args = operator_turn_argv!(op, sid, argv)
-      assert {flag(args, "--permission-mode"), flag(args, "--model")} == {"plan", "sonnet"}
+      assert {flag(args, "--permission-mode"), flag(args, "--model")} == {"plan", "opus"}
 
       assert html =~ refusal()
       assert lv_assigns(tab)[:mode] == "plan"
@@ -231,7 +232,7 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
       assert is_nil(lv_assigns(tab)[:session]), "the precondition: the tab holds no pid"
 
       html = render_hook(tab, "set-mode", %{"mode" => "acceptEdits"})
-      render_change(element(tab, "form[phx-change=set-model]"), %{"model" => "opus"})
+      render_change(element(tab, "form[phx-change=set-model]"), %{"model" => "fable"})
 
       assert {row(sid).mode, row(sid).model_choice} == {"plan", nil}
       assert html =~ refusal()
@@ -243,9 +244,9 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
          %{default_ws: ws, op: op, argv: argv} do
       sid = host_session!(ws)
 
-      assert patch_session(op, sid, %{mode: "acceptEdits", model_choice: "opus"}).status == 200
+      assert patch_session(op, sid, %{mode: "acceptEdits", model_choice: "fable"}).status == 200
       args = operator_turn_argv!(op, sid, argv)
-      assert {flag(args, "--permission-mode"), flag(args, "--model")} == {"acceptEdits", "opus"}
+      assert {flag(args, "--permission-mode"), flag(args, "--model")} == {"acceptEdits", "fable"}
     end
 
     test "a non-operator's echo, draft and effort still save (none reach the spawn's mode)",
@@ -265,9 +266,9 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
       tab = mount_token(conn, op, "/studio/chat/#{sid}")
 
       html = render_hook(tab, "set-mode", %{"mode" => "acceptEdits"})
-      render_change(element(tab, "form[phx-change=set-model]"), %{"model" => "opus"})
+      render_change(element(tab, "form[phx-change=set-model]"), %{"model" => "fable"})
 
-      assert {row(sid).mode, row(sid).model_choice} == {"acceptEdits", "opus"}
+      assert {row(sid).mode, row(sid).model_choice} == {"acceptEdits", "fable"}
       refute html =~ refusal()
     end
 
@@ -286,10 +287,10 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
       assert is_nil(lv_assigns(tab)[:store_session_id]), "the precondition: no row"
 
       html = render_hook(tab, "set-mode", %{"mode" => "acceptEdits"})
-      render_change(element(tab, "form[phx-change=set-model]"), %{"model" => "opus"})
+      render_change(element(tab, "form[phx-change=set-model]"), %{"model" => "fable"})
 
       refute html =~ refusal()
-      assert {lv_assigns(tab)[:mode], lv_assigns(tab)[:model_choice]} == {"acceptEdits", "opus"}
+      assert {lv_assigns(tab)[:mode], lv_assigns(tab)[:model_choice]} == {"acceptEdits", "fable"}
     end
   end
 
@@ -302,7 +303,7 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
       before = row_ids()
       tab = mount_user(conn, default_admin_user!(ws), "/studio/chat")
       render_hook(tab, "set-mode", %{"mode" => "acceptEdits"})
-      render_change(element(tab, "form[phx-change=set-model]"), %{"model" => "opus"})
+      render_change(element(tab, "form[phx-change=set-model]"), %{"model" => "fable"})
 
       html = send_from(tab, "seat turn")
 
@@ -319,7 +320,7 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
          %{op: op, seat: seat, argv: argv} do
       before = row_ids()
       mode = create_session(seat, %{mode: "acceptEdits"})
-      model = create_session(seat, %{model: "opus"})
+      model = create_session(seat, %{model: "fable"})
 
       spawned = operator_spawns(op, row_ids() -- before, argv)
 
@@ -361,11 +362,11 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
 
     test "the operator's create keeps its mode and model, and the next turn spawns with them",
          %{op: op, argv: argv} do
-      resp = create_session(op, %{mode: "acceptEdits", model: "opus"})
+      resp = create_session(op, %{mode: "acceptEdits", model: "fable"})
       assert resp.status == 201, "#{resp.status} #{resp.resp_body}"
 
       assert operator_spawns(op, [json_response(resp, 201)["id"]], argv) ==
-               [{"acceptEdits", "opus"}]
+               [{"acceptEdits", "fable"}]
     end
 
     test "a non-operator still creates: the defaults, a registered host, no allowlist, cloud",
@@ -391,11 +392,11 @@ defmodule BarkparkWeb.Integration.ChatSavedModeHostGateTest do
       assert create_session(owner, host).status == 201
 
       {:ok, _} = Tenancy.set_workspace_chat_settings(ws.id, %{"execution_profile" => "cloud"})
-      assert create_session(seat, %{mode: "acceptEdits", model: "opus"}).status == 201
+      assert create_session(seat, %{mode: "acceptEdits", model: "fable"}).status == 201
 
       {:ok, _} = Tenancy.set_workspace_chat_settings(ws.id, %{})
       Application.put_env(:barkpark, :operator_token_ids, [])
-      assert create_session(seat, %{mode: "acceptEdits", model: "opus"}).status == 201
+      assert create_session(seat, %{mode: "acceptEdits", model: "fable"}).status == 201
     end
   end
 end

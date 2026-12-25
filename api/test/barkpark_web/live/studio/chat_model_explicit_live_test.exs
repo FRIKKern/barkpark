@@ -105,7 +105,8 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
       end
     end)
 
-    # The shipped default is pinned by RuntimeChatDefaultModelTest alone.
+    # Not the shipped default (RuntimeChatDefaultModelTest pins that): these tests
+    # show that the setting decides, whatever it is.
     server_default("sonnet")
 
     {:ok, conn: init_test_session(conn, %{"api_token" => @admin_token})}

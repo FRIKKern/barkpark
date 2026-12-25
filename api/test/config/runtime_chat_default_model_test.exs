@@ -12,8 +12,8 @@ defmodule Barkpark.Config.RuntimeChatDefaultModelTest do
   @runtime_exs Path.join(File.cwd!(), "config/runtime.exs")
   @name "BARKPARK_CHAT_DEFAULT_MODEL"
 
-  # The one test that names the shipped default (config.exs).
-  @shipped "sonnet"
+  # The shipped default (config.exs).
+  @shipped "opus"
 
   @none "This server has no default model."
   @unknown "The default model set up on this server is not a name it knows."
@@ -53,7 +53,7 @@ defmodule Barkpark.Config.RuntimeChatDefaultModelTest do
   test "a model from the menu is the default, case and whitespace ignored" do
     assert resolved("haiku") == {:ok, "haiku"}
     assert resolved(" Sonnet ") == {:ok, "sonnet"}
-    assert resolved("OPUS") == {:ok, "opus"}
+    assert resolved("FABLE") == {:ok, "fable"}
   end
 
   test "none means no default" do

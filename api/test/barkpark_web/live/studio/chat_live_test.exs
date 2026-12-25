@@ -6601,10 +6601,10 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
       render_submit(element(view, "form[phx-submit=send]"), %{"message" => "hello"})
       sid = store_id(view)
 
-      html = render_change(element(view, ~s(form[phx-change=set-model])), %{"model" => "opus"})
+      html = render_change(element(view, ~s(form[phx-change=set-model])), %{"model" => "fable"})
 
-      assert html =~ "Model → Opus."
-      assert StudioChat.get_session(sid).model_choice == "opus"
+      assert html =~ "Model → Fable."
+      assert StudioChat.get_session(sid).model_choice == "fable"
     end
 
     test "an unknown model value fail-closes to the server's default", %{view: view} do
@@ -6614,8 +6614,8 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
       html =
         render_change(element(view, ~s(form[phx-change=set-model])), %{"model" => "evil-model"})
 
-      assert html =~ "Model → Sonnet, this server"
-      assert StudioChat.get_session(sid).model_choice == "sonnet"
+      assert html =~ "Model → Opus, this server"
+      assert StudioChat.get_session(sid).model_choice == "opus"
     end
 
     test "a stored choice reloads with the session", %{view: view} do
@@ -7579,7 +7579,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
       html =
         render_submit(element(view, "form[phx-submit=send]"), %{"message" => "/model default"})
 
-      assert html =~ "Model → Sonnet, this server"
+      assert html =~ "Model → Opus, this server"
       assert lv_assigns(view)[:model_choice] == "default"
     end
 

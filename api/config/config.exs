@@ -64,8 +64,9 @@ config :barkpark, BarkparkWeb.Endpoint,
 # haiku, sonnet, opus or fable. Any other value means no default, and a chat then
 # asks the person to choose. Set it per host with BARKPARK_CHAT_DEFAULT_MODEL
 # (runtime.exs); Studio's model menu shows it by name. The shipped default stands
-# only here.
-config :barkpark, :studio_chat, endpoint: BarkparkWeb.Endpoint, default_model: "sonnet"
+# only here. It is opus because that is what Claude Code itself starts on with an
+# ordinary sign-in or an API key, so most servers go on with the model they had.
+config :barkpark, :studio_chat, endpoint: BarkparkWeb.Endpoint, default_model: "opus"
 
 # Configure Elixir's Logger
 # Tenant scope keys (workspace_id/workspace_slug/project_id/dataset) are stamped

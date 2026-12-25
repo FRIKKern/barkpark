@@ -97,7 +97,8 @@ defmodule BarkparkWeb.ChatModelExplicitTest do
       end
     end)
 
-    # The shipped default is pinned by RuntimeChatDefaultModelTest alone.
+    # Not the shipped default (RuntimeChatDefaultModelTest pins that): these tests
+    # show that the setting decides, whatever it is.
     server_default("sonnet")
 
     admin = "chat-model-admin-#{System.unique_integer([:positive])}"
