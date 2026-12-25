@@ -476,6 +476,121 @@ await check("Text written while a field waits for the choice: a press hears no, 
   page.close();
 });
 
+// Words written after a save that failed, or behind one that waits. They are
+// newer than that save: when it lands, they are still unsaved. The page asks
+// until they are saved, and they are saved without one more press, once.
+const askedUntilStored = async (page, words) => {
+  const has = () => page.stored().some((values) => Object.values(values).includes(words));
+  for (let i = 0; i < 300; i++) {
+    const asks = page.asks();
+    if (has()) return;
+    assert.equal(asks, true, `"${words}" is not saved, and the page does not ask`);
+    await wait(5);
+  }
+  assert.fail(`"${words}" is never saved`);
+};
+await check("More words after a break, a press, then another field: the new words are saved too, and the page asks until they are", async () => {
+  const page = await open(
+    fieldBlock(1, HEAD.group, textField("title")),
+    fieldBlock(2, HEAD.group, textField("place")),
+  );
+  page.seen.answer = "broken";
+  page.type(1, "a");
+  await wait(500);
+  page.type(1, "ab");
+  assert.equal(await page.press(), false, "CONTROL: the press hears no");
+  page.seen.answer = "saved";
+  page.type(2, "other");
+  await askedUntilStored(page, "ab");
+  await wait(600);
+  assert.deepEqual(page.stored(), [{ title: "a" }, { title: "ab" }, { place: "other" }], "in the order they were written, once");
+  assert.equal(page.at(1).value, "ab");
+  assert.equal(page.asks(), false, "saved words need no guard");
+  page.close();
+});
+
+await check("More words and a press while the page waits for the choice: Keep mine saves them too, once", async () => {
+  const page = await open(fieldBlock(1, HEAD.group, textField("title")));
+  page.seen.answer = "changed elsewhere";
+  page.type(1, "a");
+  await wait(500);
+  page.type(1, "ab");
+  assert.equal(await page.press(), false, "CONTROL: the press hears no");
+  page.seen.answer = "saved";
+  page.keepMine();
+  await askedUntilStored(page, "ab");
+  await wait(600);
+  assert.deepEqual(page.stored(), [{ title: "a" }, { title: "ab" }], "in order, once");
+  assert.equal(page.asks(), false, "saved words need no guard");
+  page.close();
+});
+
+await check("More words while the field's save waits behind another: they are guarded when that save lands", async () => {
+  const page = await open(
+    fieldBlock(1, HEAD.group, textField("title")),
+    fieldBlock(2, HEAD.group, textField("place")),
+  );
+  page.hold();
+  page.type(2, "other");
+  await wait(500);
+  page.type(1, "a");
+  await wait(500);
+  assert.equal(page.saved().length, 1, `CONTROL: "a" waits and is not sent`);
+  page.type(1, "ab");
+  page.release();
+  for (let i = 0; i < 60 && page.stored().length < 2; i++) await wait(5);
+  await wait(20);
+  assert.deepEqual(page.stored(), [{ place: "other" }, { title: "a" }], `CONTROL: "ab" is not sent yet`);
+  assert.equal(page.asks(), true, `"ab" is not saved yet, and is guarded`);
+  await wait(1200);
+  assert.deepEqual(page.stored(), [{ place: "other" }, { title: "a" }, { title: "ab" }], "and is saved once");
+  assert.equal(page.asks(), false, "saved words need no guard");
+  page.close();
+});
+
+await check("Words that already wait in the queue when Keep mine is pressed are not saved a second time", async () => {
+  const page = await open(fieldBlock(1, HEAD.group, textField("title")));
+  page.seen.answer = "changed elsewhere";
+  page.type(1, "a");
+  await wait(500);
+  page.type(1, "ab");
+  await wait(500);
+  page.seen.answer = "saved";
+  // The answer to "a" comes at once, and the answer to "ab" is slow.
+  page.hold();
+  page.keepMine();
+  await wait(20);
+  page.release();
+  page.hold();
+  await wait(600);
+  assert.equal(page.saved().length, 3, `CONTROL: "a" twice and "ab" once are sent`);
+  page.release();
+  await wait(600);
+  assert.deepEqual(page.stored(), [{ title: "a" }, { title: "ab" }]);
+  assert.equal(page.asks(), false, "saved words need no guard");
+  page.close();
+});
+
+await check("More words and a press while a slow save is under way, and then it fails: the words are saved once", async () => {
+  const page = await open(fieldBlock(1, HEAD.group, textField("title")));
+  page.seen.answer = "broken";
+  page.hold();
+  page.type(1, "a");
+  await wait(500);
+  page.type(1, "ab");
+  await wait(500);
+  const press = page.press();
+  await wait(20);
+  page.seen.answer = "saved";
+  page.release();
+  assert.equal(await press, false, "CONTROL: the press hears no");
+  await wait(1200);
+  assert.equal(await page.press(), true);
+  assert.deepEqual(page.stored(), [{ title: "a" }, { title: "ab" }]);
+  assert.equal(page.asks(), false, "saved words need no guard");
+  page.close();
+});
+
 if (failures) process.exit(1);
 console.log("enter in a paper's field stays on the page: all checks passed");
 process.exit(0);
