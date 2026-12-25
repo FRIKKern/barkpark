@@ -38,17 +38,18 @@
 // The server can tell whether somebody else changed the fields the form names in
 // `data-bp-words` (`RejoinWords`), and the rich texts of objects and rows. Any
 // other field kept (a date, a number, a slug, a language) is written as it is.
-// A reference, a picture or a language's rich text sits in an ignored wrapper as
-// the rich texts do. One changed while the line was down goes with a field that
-// is kept, as it did when that field's post carried the whole form; without one
-// nothing is sent, as before.
+// A language's rich text sits in an ignored wrapper as the rich texts do. One
+// changed while the line was down goes with a field that is kept, as it did when
+// that field's post carried the whole form; without one nothing is sent, as before.
 //
 // A choice made in a list (a drop-down, radio buttons, ticks, a code with
 // suggestions) is never sent, neither alone nor beside other words (decided
 // 25 December 2026, task-f52ddf06af07cceb): it could be written over somebody
 // else's. The page shows the stored choice and tells the server what had been
 // chosen, in one post that writes nothing (`phx-value-_bp_told`). The field then
-// says that it was not saved, and the person chooses again.
+// says that it was not saved, and the person chooses again. A switch, a reference
+// and a picture are such choices. The last two sit in an ignored wrapper: what the
+// rejoin's patch brought for it is put in the place of the widget there.
 //
 // A date with a time and a colour sit in a hidden input their hooks put back
 // after a patch, for as long as the server shows the value they were set over.
@@ -76,6 +77,10 @@
   // A keystroke this recent when the socket drops may still sit in its
   // debounce (500 ms on the editor) or in a post that got no answer.
   var RECENT_MS = 1500;
+  // A pick's own delay (500 ms), and a moment for LiveView's timer. After that
+  // its post is marked until it is answered (`unanswered`).
+  var PICK_MS = 600;
+  var IGNORED = '[phx-update="ignore"]';
   var ONLY = "phx-value-_bp_only";
   var TOLD = "phx-value-_bp_told";
 
@@ -85,6 +90,7 @@
   var typed = new Map(); // those changed while down, just before, or unanswered
   var kept = []; // fields the rejoin's patch left showing what was typed
   var stored = new Map(); // an input that is not to be sent -> what the patch draws in it
+  var fresh = new Map(); // the wrapper of a pick -> the same, as the patch brought it
 
   function form() {
     return document.getElementById("editor-form");
@@ -135,7 +141,7 @@
   // The hidden input a rich text editor writes its words to.
   function richField(el) {
     if (!ours(el) || el.type !== "hidden") return false;
-    var wrap = el.closest('[phx-update="ignore"]');
+    var wrap = el.closest(IGNORED);
     if (!wrap || !wrap.querySelector("bp-rich-text-editor")) return false;
     return wrap.hasAttribute("data-pt-subfield") || named(el);
   }
@@ -146,15 +152,19 @@
 
   // A hidden input no patch draws again: it holds what was chosen or written.
   function carried(el) {
-    return ours(el) && el.type === "hidden" && !!el.closest('[phx-update="ignore"]');
+    return ours(el) && el.type === "hidden" && !!el.closest(IGNORED);
   }
 
-  // A choice in a list. A switch is not one: bp-pending-switch.js draws it back
-  // while the line is down.
+  // The hidden input of a reference or a picture.
+  function pick(el) {
+    return carried(el) && !el.closest(IGNORED).querySelector("bp-rich-text-editor");
+  }
+
+  // A choice in a list, or a switch (bp-pending-switch.js draws it back while the
+  // line is down).
   function choice(el) {
     if (!ours(el)) return false;
-    if (el.tagName === "SELECT" || el.type === "radio") return true;
-    if (el.type === "checkbox") return /\[\]$/.test(el.name);
+    if (el.tagName === "SELECT" || el.type === "radio" || el.type === "checkbox") return true;
     return el.hasAttribute("data-codelist-combobox");
   }
 
@@ -196,10 +206,17 @@
     });
   }
 
-  // What was chosen, as the person reads it. A tick has no words of its own.
+  // What was chosen, as the person reads it. A tick and a pick have no words of
+  // their own.
   function words(el) {
     var text = el.value;
-    if (el.type === "checkbox") return null;
+    if (pick(el)) return null;
+    if (el.type === "checkbox") {
+      var label = el.closest("label");
+      var state = label && label.querySelector(el.checked ? ".form-switch-state-on" : ".form-switch-state-off");
+      if (!state) return null;
+      text = state.textContent;
+    }
     if (el.type === "radio") text = (el.closest("label") || el).textContent || text;
     if (el.tagName === "SELECT") text = el.selectedIndex < 0 ? "" : el.options[el.selectedIndex].textContent;
     if (el.hasAttribute("data-datetime-value") && window.BarkparkDatetime)
@@ -221,8 +238,8 @@
   // What was last done in an input, and where. `plain`: words the server cannot
   // tell about.
   function change(el) {
-    var c = { at: now(), choice: choice(el), instant: instant(el), plain: field(el) && !told(el) };
-    if (!c.choice && !c.instant && !c.plain) return c;
+    var c = { at: now(), choice: choice(el), pick: pick(el), instant: instant(el), plain: field(el) && !told(el) };
+    if (!c.choice && !c.pick && !c.instant && !c.plain) return c;
     c.name = el.name;
     c.value = value(el);
     c.words = words(el);
@@ -270,7 +287,7 @@
     var t = now();
     last.forEach(function (c, el) {
       if (!el.isConnected || !ours(el)) return;
-      c.old = t - c.at > RECENT_MS;
+      c.old = t - c.at > (c.pick ? PICK_MS : RECENT_MS);
       if (c.old && !unanswered(el)) return;
       typed.set(el, c);
       flush(el, c);
@@ -280,7 +297,7 @@
   // LiveView posts a waiting input when it blurs. While the line is down that goes
   // nowhere, so a choice's own post is not left to go when it is back.
   function flush(el, c) {
-    if (c.choice || c.instant) el.dispatchEvent(new Event("blur"));
+    if (c.choice || c.pick || c.instant) el.dispatchEvent(new Event("blur"));
   }
 
   // It is back, whatever page is open: the next drop is a new one.
@@ -318,6 +335,34 @@
     return line;
   }
 
+  // A picture is an object as text, its keys in the order of whoever wrote it.
+  function plainly(text) {
+    try {
+      return JSON.stringify(JSON.parse(text), function (_key, part) {
+        if (!part || typeof part !== "object" || Array.isArray(part)) return part;
+        return Object.keys(part).sort().reduce(function (all, key) {
+          all[key] = part[key];
+          return all;
+        }, {});
+      });
+    } catch (_e) {
+      return text;
+    }
+  }
+
+  // The same of a pick: its widget is put back as the server draws it, unless
+  // that is what was picked. One in a row is drawn under another id when another
+  // value is stored: then the page has the new widget already.
+  function unpicked(el, c) {
+    var wrap = here(el) ? el.closest(IGNORED) : null;
+    var next = fresh.get(wrap);
+    var now = next && next.querySelector('input[name^="doc["]');
+    if (!wrap) now = form().elements.namedItem(c.name);
+    if (now && plainly(now.value) === plainly(c.value)) return null;
+    if (next) wrap.replaceChildren.apply(wrap, Array.from(next.childNodes));
+    return { name: c.name };
+  }
+
   function settle() {
     var fields = kept;
     var others = [];
@@ -325,6 +370,7 @@
     if (docOf(form()) !== doc) typed.clear();
     typed.forEach(function (c, el) {
       if (c.instant && here(el) && drawn(el) !== c.value && el.value === c.value) others.push(el);
+      else if (c.pick) tell.set(c.name, unpicked(el, c));
       // One entry for the radio buttons of a choice, one for each tick.
       else if (c.choice || c.instant || stored.has(el)) tell.set(el.type === "checkbox" ? el : c.name, unsaved(el, c));
       else if (richField(el) || (fields.length > 0 && carried(el))) others.push(el);
@@ -333,6 +379,7 @@
     doc = null;
     typed.clear();
     stored.clear();
+    fresh.clear();
     kept = [];
 
     fields.concat(others).filter(here).forEach(function (el) { send(el, ONLY, "1"); });
@@ -363,6 +410,12 @@
   // come first), and what came for the page meanwhile is drawn after it.
   function keep(fromEl, toEl) {
     if (!down || !toEl || toEl.tagName !== fromEl.tagName) return;
+    if (fromEl.matches(IGNORED)) {
+      typed.forEach(function (c, el) {
+        if (c.pick && fromEl.contains(el)) fresh.set(fromEl, toEl.cloneNode(true));
+      });
+      return;
+    }
     if (choice(fromEl) || theirs(fromEl, toEl)) {
       stored.set(fromEl, drawn(toEl));
       return;

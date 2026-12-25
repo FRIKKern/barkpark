@@ -33,7 +33,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
 
   A choice made in a list while the connection was down is never sent (decided 25
   December 2026, task-f52ddf06af07cceb): it could be written over somebody
-  else's. Neither is a date with a time, a colour or a number the page finds
+  else's. Neither is a switch, a reference or a picture, nor a date with a time, a colour or a number the page finds
   another value stored in since. The page shows what is stored and posts what the
   person had chosen, marked (`phx-value-_bp_told`). Nothing is written. Each
   field says that it is not saved, and what to do (`tell/2`, `RefusedSave.tell/2`),
@@ -172,11 +172,13 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
     end
   end
 
-  # The message is at the top-level field, so a field inside it is named.
+  # The message is at the top-level field, so a field inside it is named. A value
+  # in a list (`doc[tags][1]`) has no name of its own.
   defp line(%{"name" => name} = change, socket) when is_binary(name) do
     with [key | rest] = path when is_binary(key) <- told_path(name),
          true <- key == "title" or Shared.find_field_by_path(socket, [key]) != nil do
-      [{key, label(Shared.find_field_by_path(socket, path), rest) <> reason(change)}]
+      names = Enum.filter(rest, &is_binary/1)
+      [{key, label(Shared.find_field_by_path(socket, path), names) <> reason(change)}]
     else
       _ -> []
     end
@@ -195,13 +197,9 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
   end
 
   defp label(_field, []), do: ""
-  defp label(%{} = field, _rest), do: "#{field["title"] || field["name"]}: "
-
-  # The row is gone.
-  defp label(_field, rest) do
-    last = List.last(rest)
-    if is_binary(last), do: "#{last}: ", else: ""
-  end
+  defp label(%{} = field, _names), do: "#{field["title"] || field["name"]}: "
+  # The row is gone, or it is a language of a text.
+  defp label(_field, names), do: "#{List.last(names)}: "
 
   # The words are the page's own, and are only shown back to it.
   defp reason(%{"mine" => mine, "gone" => true}) when is_binary(mine) do
