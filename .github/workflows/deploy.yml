@@ -293,7 +293,7 @@ jobs:
           #   * A job list that cannot be read is not "deployed nothing".
           #   * No fall back to github.event.before, which covers this push only.
           anchor_stop() {
-            echo "::error title=Deploy stopped before any server was touched::$1, so this run cannot tell what is already on the servers. Re-run all jobs of this run. If it stops here again, start this workflow by hand on main with targets=both. Nothing is lost: the next deploy takes these commits with it."
+            echo "::error title=Deploy stopped before any server was touched::$1, so this run cannot tell what is already on the servers. Do not start or re-run a deploy to clear this. Nothing is lost: the next merge that touches a server takes these commits with it. If that run stops here too, tell the person who runs the servers."
             exit 1
           }
           anchor_rows=""

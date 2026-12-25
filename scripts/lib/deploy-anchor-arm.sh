@@ -193,7 +193,7 @@ anchor_judge() {
     END { print "cp=" (v["cp"] == "" ? "none" : v["cp"]), "instance=" (v["instance"] == "" ? "none" : v["instance"]) }' "$out")"
   got="$got rc=$rc waits=$(grep -c . "$GH_FIX/slept" || true)"
   if [ "$got" = "$want" ] && grep -qF -- "$text" "$log" &&
-     { [ "$rc" -eq 0 ] || [ "$SCENE_TARGETS" = nonsense ] || grep -q '^::error.*Re-run all jobs of this run' "$log"; }; then
+     { [ "$rc" -eq 0 ] || [ "$SCENE_TARGETS" = nonsense ] || grep -q '^::error.*Do not start or re-run a deploy to clear this\..*tell the person who runs the servers' "$log"; }; then
     echo "  anchor   $what  ->  $got"
     return 0
   fi
@@ -233,7 +233,7 @@ check_anchor() {
   seen="$ANCHOR_TMP/passed.$(cksum <"$step" | tr ' ' .)"
   if [ -f "$seen" ]; then cat "$seen"; ANCHOR_FAILED=""; return 0; fi
   ANCHOR_FAILED=""
-  local good="C1 cp=false instance=true rc=0" again="Re-run all jobs of this run"
+  local good="C1 cp=false instance=true rc=0" again="Do not start or re-run a deploy to clear this"
   {
     # ── the right run ─────────────────────────────────────────────────────────
     anchor_scene
@@ -378,8 +378,8 @@ anchor_selftest() {
     "the count of runs looked at" || rc=1
   anchor_mutant "count" 'echo "anchor: candidates examined' ': "anchor: candidates examined' \
     "the printed count" || rc=1
-  anchor_mutant "stale newer-id empty no-answer old-attempt no-success none-deployed jobs-fail jobs-empty gone drained hand-auto-down" 'these commits with it."
-            exit 1' 'these commits with it."
+  anchor_mutant "stale newer-id empty no-answer old-attempt no-success none-deployed jobs-fail jobs-empty gone drained hand-auto-down" 'who runs the servers."
+            exit 1' 'who runs the servers."
             base="${{ github.event.before }}"' "the stop itself" || rc=1
   anchor_mutant "hand-cp hand-instance hand-both" 'if [ -n "$cp" ]; then' 'if false; then' \
     "settling a named server before the list is asked for" || rc=1
