@@ -368,6 +368,39 @@ test("a number of mine that never arrived, and nothing was saved since: sent", a
   assert.deepEqual([p.stored.count, p.posts, p.tells], ["57", [["doc[count]", true]], []]);
 });
 
+// Its delay ran out after the line had dropped: no post of it went out, and what the
+// field holds is nobody else's.
+test("a number begun just before the line went, and written on a second later, and somebody else saved another field: sent", async (t) => {
+  const p = page(t);
+  p.type("count", "57");
+  await wait(200);
+  p.down();
+  await wait(1000);
+  p.type("count", "578");
+  p.saves("slug", "their-slug");
+  await wait(20);
+  p.back();
+  await wait(300);
+  assert.deepEqual([p.stored.count, p.stored.slug, p.shows("count")], ["578", "their-slug", "578"]);
+  assert.deepEqual([p.posts, p.tells], [[["doc[count]", true]], []]);
+});
+
+test("a number posted with no answer, and written on after the line went; somebody else put the old one back: told", async (t) => {
+  const p = page(t);
+  p.dies();
+  p.type("count", "57");
+  await wait(700);
+  p.saves("count", "57");
+  p.saves("count", "5");
+  p.down();
+  p.type("count", "578");
+  await wait(20);
+  p.back();
+  await wait(300);
+  assert.deepEqual([p.stored.count, p.shows("count"), p.posts], ["5", "5", []]);
+  assert.deepEqual(p.tells, [line("doc[count]", "578")]);
+});
+
 test("a number written while the line was down, and somebody else saved another field: sent", async (t) => {
   const p = page(t);
   p.down();
