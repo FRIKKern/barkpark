@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -34,6 +36,8 @@ var (
 	runsRe       = regexp.MustCompile(`return (run[A-Za-z0-9_]+)\(`)
 	firstWordRe  = regexp.MustCompile(`(?m)^\s*if .*$`)
 	comparedRe   = regexp.MustCompile(`\b(?:args|rest|tail)\[\d\] == "([a-z][a-z0-9-]*)"`)
+	verbConstRe  = regexp.MustCompile(`(?m)^\s*(Verb\w+)\s*=\s*("[a-z-]+")`)
+	verbUseRe    = regexp.MustCompile(`\bcloud\.Verb\w+\b`)
 	commandToken = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
 
@@ -111,6 +115,23 @@ func commandsBelow(bodies map[string]string, handler string, path []string, foun
 func everyCommand(t *testing.T) map[string][][]string {
 	t.Helper()
 	bodies := packageFuncBodies(t)
+	// `cloud instance` picks some of its commands by constants.
+	registry, err := os.ReadFile("cloud/registry.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verbs := map[string]string{}
+	for _, m := range verbConstRe.FindAllStringSubmatch(string(registry), -1) {
+		verbs["cloud."+m[1]] = m[2]
+	}
+	for name, body := range bodies {
+		bodies[name] = verbUseRe.ReplaceAllStringFunc(body, func(use string) string {
+			if verbs[use] == "" {
+				t.Fatalf("%s picks a command by %s, which was not read", name, use)
+			}
+			return verbs[use]
+		})
+	}
 	found := map[string][]string{}
 	commandsBelow(bodies, "Execute", nil, found)
 	for _, b := range nounBuiltins {
@@ -148,14 +169,19 @@ func everyCommand(t *testing.T) map[string][][]string {
 			builtin, len(found)-builtin)
 	}
 	// Picked by an if, not a switch, and with a digit in the name.
-	for _, command := range []string{"doctor", "barkparks adopt", "barkparks remove", "barkparks backfill-media-sha1"} {
+	for _, command := range []string{"cloud instance decommission", "cloud instances archive", "doctor", "barkparks adopt", "barkparks remove", "barkparks backfill-media-sha1"} {
 		if found[command] == nil {
 			t.Fatalf("did not read %q; the way the commands are read no longer fits the source", command)
 		}
 	}
+	for _, noun := range usageBuiltins {
+		if found[noun] == nil && noun != "help" && noun != "server" {
+			t.Fatalf("did not read %q, which usageBuiltins names", noun)
+		}
+	}
 	byNoun := map[string][][]string{}
-	for _, command := range found {
-		byNoun[command[0]] = append(byNoun[command[0]], command)
+	for _, name := range slices.Sorted(maps.Keys(found)) {
+		byNoun[found[name][0]] = append(byNoun[found[name][0]], found[name])
 	}
 	return byNoun
 }

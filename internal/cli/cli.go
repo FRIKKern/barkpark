@@ -81,6 +81,7 @@ func Execute(args []string) int {
 	// --no-retry (retry_optout.go in internal/apiclient): every HTTP client in
 	// this process reads the switch, so it is set once, before any request.
 	apiclient.SetNoRetry(g.noRetry)
+	sessionKeyUnsaved.Store(g.dryRun)
 
 	// `bp --version` / `bp -V` print the version and exit, before any noun
 	// dispatch — so it works offline, with no manifest fetch.
@@ -118,11 +119,19 @@ func Execute(args []string) int {
 		}
 	}
 
+	// With --dry-run a built-in that has no dry run stops here (dry_run.go). Nothing
+	// that sends or writes may come before this.
+	if g.dryRun && !g.help {
+		if name, refused := dryRunRefused(rest, g); refused {
+			return useError(out, "no_dry_run", "This bp "+name+" command has no dry run. Nothing was sent or changed.", exitUsage)
+		}
+	}
+
 	// Quiet update notice (update_notice.go): the rare release lookup STARTS
 	// here so it overlaps the command's own runtime, and the deferred finish
 	// prints after the command — at most one stderr line, never stdout or the
 	// exit code.
-	if !g.help {
+	if !g.help && !g.dryRun {
 		pendingUpdate := startUpdateCheck(noun)
 		defer finishUpdateNotice(os.Stderr, pendingUpdate)
 	}

@@ -100,7 +100,9 @@ Prints the resolved request (method, URL, headers redacted, body) then exits 0 *
 dry-run: client-side preview only (server validate-only not available)
 ```
 
-The manifest's per-command `dry_run` is `false` everywhere in v1. Flips to `true` (sends the request) only once a server supports validate-only for it.
+A built-in shows its own plan, or refuses, reads too: exit 2, nothing sent or changed.
+
+The manifest's per-command `dry_run` is `false` everywhere in v1. `true` (sends it) waits for a validate-only server.
 
 ### Production write-guard
 
@@ -174,7 +176,6 @@ CLI-native built-ins (no manifest), like `setup`/`migrate`:
 
 ## v1 deferrals
 
-- `--dry-run` is client-side only; no server validate-only.
 - Dataset discovery absent; `production` is the assumed default.
 - `login`/`signup` authenticate to Barkpark Cloud; `completion` generates bash/zsh/fish scripts; `bp --version`/`-V` prints the version offline.
 - `scoped_prefix` is inert.

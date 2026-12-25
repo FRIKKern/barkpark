@@ -108,6 +108,9 @@ func runMigrate(out *writer, g globals, args []string) int {
 	if g.yes {
 		opt.yes = true
 	}
+	if g.dryRun {
+		opt.yes = false // --dry-run wins over --yes
+	}
 	if g.dataset != "" && opt.dataset == "" {
 		opt.dataset = g.dataset
 	}

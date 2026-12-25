@@ -74,7 +74,11 @@ func deleteDocsOneByOne(out *writer, g globals, ctx manifest.Context, m *manifes
 		args := append([]string{typ, id}, flags...)
 		code := runCommand(out, g, ctx, m, cmd, args)
 		if code == exitOK {
-			out.errf("deleted  %s", id)
+			if g.dryRun {
+				out.errf("would delete  %s", id)
+			} else {
+				out.errf("deleted  %s", id)
+			}
 			continue
 		}
 		out.errf("failed   %s  (exit %d)", id, code)

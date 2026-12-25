@@ -64,6 +64,10 @@ type nounBuiltin struct {
 	// noun's page (help_pages.go), or to the server's page of the same verb.
 	Help func(out *writer)
 
+	// DryRun marks a built-in that shows what it would do with --dry-run, sends no
+	// write and changes no file (dry_run.go). Without it Execute refuses the flag.
+	DryRun bool
+
 	// Run executes the built-in. tail is everything after `<noun> <verb>`.
 	Run func(out *writer, g globals, ctx manifest.Context, tail []string) int
 }
@@ -83,6 +87,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "task",
 		Verb:    "create",
+		DryRun:  true,
 		Help:    printTaskCreateHelp,
 		Summary: "File a new task — injects the schema's required kind/lifecycle_status defaults.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
@@ -183,6 +188,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:     "token",
 		Verb:     "create",
+		DryRun:   true,
 		Help:     printTokenCreateHelp,
 		Summary:  "With --permissions: mint public-read, read, or (admin callers only) write/admin; a bare `create` is the manifest verb, public-read only.",
 		GateHint: "--permissions",
@@ -212,6 +218,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "doc",
 		Verb:    "duplicate",
+		DryRun:  true,
 		Help:    printDocDuplicateHelp,
 		Summary: "Copy a document's content into a new draft and print the new id.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
@@ -221,6 +228,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:     "doc",
 		Verb:     "delete",
+		DryRun:   true,
 		Summary:  "With several ids: run the delete once per id, one line each, non-zero exit if any failed (one id is the manifest verb).",
 		GateHint: "<id> <id>...",
 		When:     docDeleteManyGated,
@@ -231,6 +239,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:     "doc",
 		Verb:     "patch",
+		DryRun:   true,
 		Summary:  "With --unset, --inc, --dec or --set-if-missing: send those patch operations, with any --set (a plain --set is the manifest verb).",
 		GateHint: "--unset|--inc|--dec|--set-if-missing",
 		When:     docPatchOpsGated,
@@ -241,6 +250,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "doc",
 		Verb:    "groq",
+		DryRun:  true,
 		Help:    printDocGroqHelp,
 		Summary: "Run a GROQ query from an argument, a file or stdin; -o table draws a list, --watch runs it again on each change.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
@@ -250,6 +260,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:     "media",
 		Verb:     "upload",
+		DryRun:   true,
 		Help:     printMediaUploadBatchHelp,
 		Summary:  "With several files, a folder or a batch flag: upload them a few at a time, one line per file (one file is the manifest verb).",
 		GateHint: "<file|dir>...",
@@ -270,6 +281,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "schema",
 		Verb:    "pull",
+		DryRun:  true,
 		Help:    printSchemaPullHelp,
 		Summary: "Write every schema of the dataset to a folder, one <name>.json per schema.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
@@ -288,6 +300,7 @@ var nounBuiltins = []nounBuiltin{
 	{
 		Noun:    "schema",
 		Verb:    "push",
+		DryRun:  true,
 		Help:    printSchemaPushHelp,
 		Summary: "Apply a folder of schema files to the dataset; --prune also deletes the rest.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {

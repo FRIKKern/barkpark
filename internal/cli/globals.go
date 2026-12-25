@@ -23,7 +23,7 @@ type globals struct {
 	quiet   bool // -q: minimal receipt on writes
 	verbose bool // -v
 	noColor bool // --no-color
-	dryRun  bool // --dry-run: print the request, do not send (M0 decision A1)
+	dryRun  bool // --dry-run: print the request, do not send (M0 decision A1); built-ins: dry_run.go
 	yes     bool // --yes: skip the prod write-guard confirm
 	help    bool // -h/--help
 	version bool // --version/-V: print the CLI version and exit
@@ -135,9 +135,13 @@ func asksForHelp(a string) bool {
 
 // misdashed is the long global flag that a spells with one dash or with the long
 // dash some keyboards make of two (-dry-run, —json, —help), with or without a
-// =value, or "". Only the whole word counts: -fixed is text.
+// =value, or "". Only the whole word counts: -fixed is text. --dry-run counts in
+// capitals too: a command that skips flags it does not know would be carried out.
 func misdashed(a string) string {
 	word, _, _ := strings.Cut(a, "=")
+	if name := strings.TrimLeft(word, "-–—"); name != word && word != "--dry-run" && strings.EqualFold(name, "dry-run") {
+		return "--dry-run"
+	}
 	for _, dash := range []string{"-", "–", "—"} {
 		if name, ok := strings.CutPrefix(word, dash); ok && word != "-help" {
 			if flag := "--" + name; valueFlags[flag] || boolFlags[flag] {
@@ -239,7 +243,7 @@ func parseGlobals(args []string) (globals, []string, error) {
 	// As text, -dry-run would carry out what somebody asked to have shown. The
 	// answer names the flag alone: what follows it can be a token.
 	if meant != "" && !g.help {
-		return g, nil, flagValueErrorf("a long flag takes two dashes: did you mean %s? For the word itself, write it after --", meant)
+		return g, nil, flagValueErrorf("a long flag takes two dashes and small letters: did you mean %s? For the word itself, write it after --", meant)
 	}
 	var rest []string
 	i := 0
