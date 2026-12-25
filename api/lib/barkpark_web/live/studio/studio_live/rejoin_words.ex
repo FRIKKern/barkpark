@@ -155,8 +155,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
     with [name] <- params["_target"],
          "" <- params[name],
          true <- is_map_key(doc, key),
-         %{"type" => "localizedText"} <-
-           Shared.find_field_by_path(socket, Enum.drop(path, -1)) do
+         %{"type" => "localizedText"} <- Shared.find_field_by_path(socket, Enum.drop(path, -1)) do
       true
     else
       _ -> false
