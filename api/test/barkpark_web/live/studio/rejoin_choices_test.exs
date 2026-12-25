@@ -156,10 +156,19 @@ defmodule BarkparkWeb.Studio.RejoinChoicesTest do
     # list is named once.
     test "#{surface}: a switch, and a value in a list: told at their field", c do
       view = tab(c, @surface)
-      tells(view, [%{name: "doc[on]", mine: "On"}, %{name: "doc[tags][1]"}])
+      long = String.duplicate("word ", 30_000) <> "last"
+
+      tells(view, [
+        %{name: "doc[on]", mine: "On"},
+        %{name: "doc[tags][1]"},
+        %{name: "doc[rows][0].note", mine: long, wrote: true}
+      ])
+
       assert stored(c) == @content
-      assert says(view) == "Not saved: On, Tags"
+      assert says(view) == "Not saved: On, Rows, Tags"
       text = banner(view)
+      # What was written is there to be copied, all of it.
+      assert text =~ "Rows: Note: you wrote “#{long}” while the connection was down, and it is not"
       assert text =~ "On: you chose “On” while the connection was down."
       assert text =~ "Tags: you changed this while the connection was down."
       refute text =~ "Tags: Tags:"

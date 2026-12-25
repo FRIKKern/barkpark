@@ -4,6 +4,9 @@
 // draws again (`phx-update="ignore"`), and nobody was told that it was not
 // stored. Beside a title it was sent, and written over somebody else's.
 //
+// So is a language's rich text at the top. What was written is told in full, for
+// the field shows the stored text.
+//
 // The shipped LiveView, its delays and its own patches, with the wrappers of
 // `field_inputs.ex` and `composite_field.ex`. The widgets are stand-ins that show
 // their value; the pick is what the field bridge does with theirs: the hidden
@@ -22,13 +25,26 @@ const callback = layout.match(/onBeforeElUpdated: (\(fromEl, toEl\) => \{[\s\S]*
 assert.ok(callback, "the layout defines the LiveSocket patch callback");
 
 const image = (id) => JSON.stringify({ alt: "", assetId: id });
-const START = { title: "Title", ref: "p1", image: image("i1"), on: "false", row: "r1" };
-const MINE = { title: "Title offline", ref: "p2", image: image("i2"), row: "r2" };
-const THEIRS = { ref: "p3", image: image("i3"), on: "true", row: "r3" };
-const NAMES = { title: "doc[title]", ref: "doc[ref]", image: "doc[image]", on: "doc[on]", row: "doc[rows][0].ref" };
-const WIDGETS = { ref: "bp-reference-picker", image: "bp-media-picker", row: "bp-reference-picker" };
+const LONG = "word ".repeat(100).trim();
+const START = { title: "Title", ref: "p1", image: image("i1"), on: "false", row: "r1", blurb: "<p>First</p>" };
+const MINE = { title: "Title offline", ref: "p2", image: image("i2"), row: "r2", blurb: `<p>First</p><p>${LONG}</p>` };
+const THEIRS = { ref: "p3", image: image("i3"), on: "true", row: "r3", blurb: "<p>Theirs</p>" };
+const NAMES = {
+  title: "doc[title]",
+  ref: "doc[ref]",
+  image: "doc[image]",
+  on: "doc[on]",
+  row: "doc[rows][0].ref",
+  blurb: "doc[blurb].en",
+};
+const WIDGETS = {
+  ref: "bp-reference-picker",
+  image: "bp-media-picker",
+  row: "bp-reference-picker",
+  blurb: "bp-rich-text-editor",
+};
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-const quoted = (value) => value.replace(/"/g, "&quot;");
+const quoted = (value) => value.replace(/</g, "&lt;").replace(/"/g, "&quot;");
 
 function page(t) {
   const { window } = new JSDOM('<div id="root" data-phx-session="session"></div>', {
@@ -48,7 +64,7 @@ function page(t) {
     `<div id="wrap-${name}${name === "row" ? `-${stored.row}` : ""}" phx-update="ignore">` +
     `<input type="hidden" id="hidden-${name}" name="${NAMES[name]}" value="${quoted(stored[name])}" phx-debounce="500">` +
     `<input type="hidden" name="_bp_drawn[${name}]" value="${quoted(stored[name])}">` +
-    `<${WIDGETS[name]} value="${quoted(stored[name])}">${stored[name]}</${WIDGETS[name]}></div>`;
+    `<${WIDGETS[name]} value="${quoted(stored[name])}">${quoted(stored[name])}</${WIDGETS[name]}></div>`;
   const on = () =>
     `<label class="form-switch"><input type="hidden" name="doc[on]" value="false">` +
     `<input id="f-on" type="checkbox" name="doc[on]" value="true"${stored.on === "true" ? " checked" : ""} phx-debounce="100" data-switch-value="${stored.on}" data-switch-doc="d1">` +
@@ -57,7 +73,7 @@ function page(t) {
     `<form id="editor-form" phx-auto-recover="ignore" phx-change="autosave" phx-value-_bp_doc="d1" data-bp-words='["doc[title]"]'>` +
     `<input type="hidden" name="_bp_seen" id="bp-seen-d1" value="{}" phx-update="ignore">` +
     `<input type="text" id="f-title" name="doc[title]" value="${stored.title}" phx-debounce="300">` +
-    widget("ref") + widget("image") + on() +
+    widget("ref") + widget("image") + widget("blurb") + on() +
     `<input type="hidden" name="doc[rows][0]._key" value="k1">` + widget("row") +
     `</form><button id="elsewhere">x</button>`;
 
@@ -132,8 +148,9 @@ function page(t) {
   };
 }
 
-const told = (name) => (name === "on" ? { name: NAMES.on, mine: "On" } : { name: NAMES[name] });
-const PICKS = ["ref", "image", "row", "on"];
+const SAID = { on: { mine: "On" }, blurb: { mine: `First ${LONG}`, wrote: true } };
+const told = (name) => ({ name: NAMES[name], ...SAID[name] });
+const PICKS = ["ref", "image", "row", "on", "blurb"];
 
 for (const name of PICKS) {
   for (const order of [[name], ["title", name], [name, "title"]]) {
@@ -202,7 +219,7 @@ test("somebody else picked the same: nothing to tell", async (t) => {
   p.down();
   PICKS.forEach((name) => p.change(name));
   await wait(600);
-  Object.assign(p.stored, { ref: MINE.ref, image: JSON.stringify({ assetId: "i2", alt: "" }), row: MINE.row, on: "true" });
+  Object.assign(p.stored, { ref: MINE.ref, image: JSON.stringify({ assetId: "i2", alt: "" }), row: MINE.row, on: "true", blurb: MINE.blurb });
   p.back();
   await wait(300);
   assert.deepEqual([p.posts, p.tells], [[], []]);

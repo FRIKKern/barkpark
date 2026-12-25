@@ -441,7 +441,7 @@ for (const [name, value] of [["doc[when]", "2026-02-02"], ["doc[lang].en", "l0 Y
   });
 }
 
-await check("a language's rich text beside a title: each alone; a reference is drawn as stored, and no field nobody touched", async () => {
+await check("a reference and a language's rich text beside a title: drawn as stored; only the title is sent", async () => {
   const p = page();
   p.drop();
   p.write("doc[ref]", "p2");
@@ -451,11 +451,12 @@ await check("a language's rich text beside a title: each alone; a reference is d
   p.posts.length = 0;
   p.patch(form());
   await p.back();
-  const want = ["doc[title]", "doc[blurb].en"];
+  const want = ["doc[title]"];
   // Without `_bp_only` it is a picker's own post flushed while the line is down.
   assert.deepEqual(p.sent.filter((s) => s.only).map((s) => s.name), want);
   assert.deepEqual(p.posts, want, "nothing is posted later");
   assert.equal(p.el("doc[ref]").value, "p1");
+  assert.equal(p.el("doc[blurb].en").value, "r0");
 });
 
 await check("a string deep in a row that has its key: sent alone", async () => {
