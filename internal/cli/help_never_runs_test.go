@@ -182,6 +182,7 @@ func waysToAsk(command []string) [][]string {
 		with("-qp", "-qh"),
 		with("-p", "--", "--help"),
 		with("-p", "--", "-qh"),
+		with("-o", "table", "--help"), // as in a terminal, where bp writes more
 	}
 }
 

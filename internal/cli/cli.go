@@ -194,11 +194,10 @@ func Execute(args []string) int {
 	// Built-ins are CLI-native and do not consult the manifest tree for
 	// dispatch (capabilities/version need no command; whoami composes /v1/meta
 	// + the manifest's caller auth_tier). With --help none of them runs.
-	run := noun
 	if g.help {
-		run = ""
+		goto serverPage
 	}
-	switch run {
+	switch noun {
 	case "version":
 		return runVersion(out, g)
 	case "upgrade":
@@ -541,6 +540,7 @@ func Execute(args []string) int {
 		// `barkpark help [noun]` — surface usage; manifest-driven below if loaded.
 	}
 
+serverPage:
 	// Acquire the manifest (override file > cache/fetch).
 	m, err := loadManifest(g, ctx)
 	if err != nil {
