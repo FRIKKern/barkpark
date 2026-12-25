@@ -11,7 +11,7 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
   use BarkparkWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
-  import BarkparkWeb.ObjectRichText, only: [block: 2, words: 1]
+  import BarkparkWeb.ObjectRichText, only: [block: 2, eventually: 1, words: 1]
   import BarkparkWeb.RowRejoinPage, except: [store: 2]
 
   alias Barkpark.Content
@@ -373,13 +373,39 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
       store(c, content())
       assert length(Enum.uniq([first, second, drawn_rev(c, @surface)])) == 3
     end
+
+    # Somebody else saved while the line was up. When it is back after a drop, and
+    # nobody saved meanwhile, the form is to carry the revision it had.
+    test "#{surface}: an open page carries the revision of another's save, as a rejoin does", c do
+      {a, inputs, marks} = page(c, @surface)
+      send_alone(a, Map.put(inputs, "doc[title]", "T0 A"), marks, "doc[title]")
+      own = stored_rev(c)
+      assert page_rev(a) == own
+
+      store(c, content(%{"count" => 2}))
+      assert stored_rev(c) != own
+      assert eventually(fn -> page_rev(a) == stored_rev(c) end)
+
+      {join, shown} = {join_params(a), page_rev(a)}
+      GenServer.stop(a.pid, :normal)
+      assert page_rev(rejoined(c, @surface, join)) == shown
+    end
   end
 
   defp drawn_rev(c, surface) do
-    [_, rev] = Regex.run(~r/<form[^>]*\sdata-bp-rev="([^"]+)"/, render(tab(c, surface)))
-    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
-    assert rev == doc.rev
+    rev = page_rev(tab(c, surface))
+    assert rev == stored_rev(c)
     rev
+  end
+
+  defp page_rev(view) do
+    [_, rev] = Regex.run(~r/<form[^>]*\sdata-bp-rev="([^"]+)"/, render(view))
+    rev
+  end
+
+  defp stored_rev(c) do
+    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
+    doc.rev
   end
 
   test "the fields the server can tell about, and no other" do
