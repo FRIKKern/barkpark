@@ -290,7 +290,7 @@ defmodule BarkparkWeb.Studio.DeskRefusedClearTest do
     assert stored(c, id)["must"] == "now"
     assert stored(c, id)["comp"] == comp
     refute row(c, id) =~ ~s("cap": null)
-    assert html =~ "Not saved"
+    assert BarkparkWeb.EditorPost.without_script_messages(html) =~ "Not saved"
   end
 
   test "a whole-field clear refused over another field survives that field's post and its undo",
@@ -319,7 +319,7 @@ defmodule BarkparkWeb.Studio.DeskRefusedClearTest do
 
     assert stored(c, id)["deep"] == deep
     html = render(view)
-    assert html =~ "Not saved"
+    assert BarkparkWeb.EditorPost.without_script_messages(html) =~ "Not saved"
     refute :sys.get_state(view.pid).socket.assigns.flash["info"] == "Saved"
   end
 

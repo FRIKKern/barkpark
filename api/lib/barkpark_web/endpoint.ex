@@ -425,6 +425,12 @@ defmodule BarkparkWeb.Endpoint do
   # follows the body cap at the rate of Plug's guide, 2.5 million words per MB,
   # up to 75 million words. A very large body under the cap can still get a 413;
   # the answer says to split it. The ticket door keeps the default.
+  #
+  # The render route answers for a dense doc itself: a heatmap whose HTML is too
+  # big gets `render_too_large`, and a smaller one its HTML. So its limit takes
+  # any body under its cap. Measured with Jason 1.4.5, the densest JSON of 2 MiB,
+  # a list of empty objects, needs 15 to 17 million words; 10 a byte is 21 million
+  # (168 MB). Pinned by `test/barkpark_web/controllers/bulldocs_render_test.exs`.
   @default_json_heap_words 4_000_000
   @max_json_heap_words 75_000_000
 
@@ -433,6 +439,9 @@ defmodule BarkparkWeb.Endpoint do
   in words. Public so it can be asserted in tests.
   """
   def json_heap_words(%Plug.Conn{path_info: ["v1", "tickets" | _]}), do: @default_json_heap_words
+
+  def json_heap_words(%Plug.Conn{path_info: ["v1", "plugins", "bulldocs", "render"]}),
+    do: @render_body_length * 10
 
   def json_heap_words(conn) do
     div(body_length(conn) * 5, 2)

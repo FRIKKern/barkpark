@@ -390,6 +390,19 @@ defmodule BarkparkWeb.BulldocsRenderTest do
       assert error(over)["message"] =~ "2.0 MiB"
     end
 
+    # With no token the answer after decoding is a 401. A list of empty objects
+    # is the JSON that needs the most memory for its size.
+    test "the densest body under the cap is decoded, not refused for the memory it takes" do
+      cap = Endpoint.render_body_length()
+      count = div(cap - 20, 3)
+      body = ~s({"blocks":[{}) <> String.duplicate(",{}", count - 1) <> "]}"
+      assert byte_size(body) > cap - 20 and byte_size(body) <= cap
+
+      resp = post_render(body, nil)
+      assert resp.status == 401, String.slice(resp.resp_body, 0, 300)
+      assert error(resp)["code"] == "unauthorized"
+    end
+
     test "a heatmap, a diff, or two heatmaps under the body cap whose HTML passes 16 MiB get 413 render_too_large",
          %{token: token} do
       heatmap = fn side ->

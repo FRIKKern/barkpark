@@ -49,14 +49,14 @@ defmodule BarkparkWeb.EndpointJsonHeapTest do
              conn |> post_json(scoped, dense_body()) |> json_response(403)
   end
 
-  # Both bodies go to a route that takes 2 MiB, and are refused before its token check.
+  # Both bodies go to a route that takes 3 MiB, and are refused before its token check.
   test "a refusal names the limit that was passed: memory, or size", %{conn: conn} do
-    path = "/v1/plugins/bulldocs/render"
+    path = "/v1/plugins/ecosystem-panel/snapshot"
 
     dense =
       IO.iodata_to_binary(["[", Enum.intersperse(List.duplicate(~s({"a":1}), 260_000), ","), "]"])
 
-    assert byte_size(dense) < 2 * 1024 * 1024
+    assert byte_size(dense) < 3 * 1024 * 1024
 
     assert %{"error" => %{"code" => "payload_too_large"} = memory} =
              conn |> post_json(path, dense) |> json_response(413)
@@ -64,7 +64,7 @@ defmodule BarkparkWeb.EndpointJsonHeapTest do
     assert memory["message"] =~ "memory"
     refute inspect(memory) =~ "MB"
 
-    long = ~s({"a":") <> String.duplicate("x", 2 * 1024 * 1024) <> ~s("})
+    long = ~s({"a":") <> String.duplicate("x", 3 * 1024 * 1024) <> ~s("})
 
     assert %{"error" => %{"code" => "payload_too_large"} = size} =
              conn |> post_json(path, long) |> json_response(413)
@@ -77,9 +77,14 @@ defmodule BarkparkWeb.EndpointJsonHeapTest do
 
     for path <- @data_paths, do: assert(words.(path) == 75_000_000, path)
     assert words.("/v1/schemas/production") == 75_000_000
-    assert words.("/v1/plugins/bulldocs/render") == 5_242_880
+    assert words.("/v1/plugins/ecosystem-panel/snapshot") == 7_864_320
     assert words.("/v1/plugins/forms/w/a/p/b/d/c/sites/s/submissions") == 4_000_000
     assert words.("/v1/tickets") == 4_000_000
     assert words.("/v1/tickets/some-id/attachments") == 4_000_000
+  end
+
+  test "the render route's limit takes any body under its cap" do
+    conn = Plug.Test.conn(:post, "/v1/plugins/bulldocs/render")
+    assert Endpoint.json_heap_words(conn) == 10 * Endpoint.render_body_length()
   end
 end

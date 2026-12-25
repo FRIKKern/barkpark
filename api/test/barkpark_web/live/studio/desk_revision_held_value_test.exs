@@ -124,7 +124,7 @@ defmodule BarkparkWeb.Studio.DeskRevisionHeldValueTest do
       })
     )
 
-    assert render(view) =~ "Not saved"
+    assert BarkparkWeb.EditorPost.without_script_messages(render(view)) =~ "Not saved"
     assert excerpt(view) == "NewHACK"
 
     render_patch(view, c.desk <> @history <> ",rev=#{c.rev}")
