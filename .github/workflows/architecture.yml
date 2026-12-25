@@ -63,6 +63,7 @@ on:
     branches: [main]
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -79,7 +80,7 @@ concurrency:
   # the older head's run. A rerun (attempt 2+) gets a group keyed by the PR head
   # SHA and cannot evict the live head (#36347). supersede-sweep.yml stays the
   # fallback for older heads outside the group. Same expression as elixir.yml.
-  group: architecture-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
+  group: architecture-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   # NEVER a bare `true` while this workflow has a push-to-main arm.
   # scripts/never-cancel-main-check.sh (honest-gates D12) reds on exactly that
   # pair — `push:` with `main` among its branches AND a literal `true` — because
@@ -95,6 +96,7 @@ jobs:
   # fails the job, and the Decide job turns that into a red "Boundary gate".
   changes:
     name: Dispatch (Boundary paths)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -584,6 +586,14 @@ jobs:
               exit 1
               ;;
           esac
+
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: always() && github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
 
   # ── THE WATCHER ──────────────────────────────────────────────────────────
   # Added with the push arm above, and inseparable from it: a main-scoped run

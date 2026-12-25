@@ -494,12 +494,13 @@ defmodule BarkparkCloud.Web.Router do
   # bytes on `conn.assigns[:raw_body]` for the HMAC-verifying webhook paths
   # (Stripe billing + GitHub push) so signature checks see the EXACT bytes the
   # sender signed — the parsed JSON map is not stable enough (key order,
-  # whitespace, anything would break the HMAC). Non-webhook paths skip the
-  # cache (no needless buffering). The same function handles both webhooks.
+  # whitespace, anything would break it).
+  # The limit fits the JSON bodies we tested, up to Plug's 8 MB cap.
   plug(Plug.Parsers,
     parsers: [:json],
     pass: ["application/json", "application/octet-stream"],
     body_reader: {__MODULE__, :cache_raw_body, []},
+    max_parse_heap_size: 70_000_000,
     json_decoder: Jason
   )
 

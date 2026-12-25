@@ -1,11 +1,11 @@
-// The showroom's controls: skin, scheme, surface, width and corner. Skin,
-// scheme, width and corner are attributes on <html> (the tokens sheet reads
-// data-skin and data-color-scheme; base.css reads data-corner, the knit
-// corner's one switch); surface is data-surface on each part's stage. The page
+// The showroom's controls: skin, scheme, surface, width, corner and profile. All
+// but surface are attributes on <html> (the tokens sheet reads data-skin and
+// data-color-scheme; base.css reads data-corner and data-profile, and knows no
+// profile named standard); surface is data-surface on each part's stage. The page
 // opens with the controls hidden; with no script there is nothing to control.
 // State lives in the hash (#skin=fjord&scheme=dark), so a view can be linked.
 const html = document.documentElement
-const KEYS = { skin: 'data-skin', scheme: 'data-color-scheme', surface: 'data-surface', width: 'data-width', corner: 'data-corner' }
+const KEYS = { skin: 'data-skin', scheme: 'data-color-scheme', surface: 'data-surface', width: 'data-width', corner: 'data-corner', profile: 'data-profile' }
 // The surface goes on each part's stage; the rest on <html>.
 const targets = (key) => (key === 'surface' ? [...document.querySelectorAll('.sr-stage')] : [html])
 // Lights are proved on the surfaces the run read; on any other they show as not proved, never as on.

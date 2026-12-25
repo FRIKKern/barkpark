@@ -1,18 +1,23 @@
 import { stripPastedImages } from "./clipboard-paste-policy.js";
 import { cleanPastedHTML } from "./paste-html.js";
+import { ordinaryHTML } from "./plain-paste.js";
 import { allowedBlockTypes } from "./vocabulary.js";
 import { normalizeWordListHTML } from "./word-paste.js";
 
 // Pasted HTML, ready to parse: `html`, how many images were left out (`count`), and `asText` when
 // it held a table and the vocabulary holds none, so its cells are paragraphs now.
-export function preparePastedHTML(raw, vocab) {
-  if (!raw || !/<table[\s>]/i.test(raw) || !vocab || allowedBlockTypes(vocab).has("table")) {
+export function preparePastedHTML(raw, vocab, schema) {
+  if (!vocab || allowedBlockTypes(vocab).has("table") || !holdsTable(raw, vocab, schema)) {
     return { ...stripPastedImages(cleanPastedHTML(raw)), asText: false };
   }
   // Before the cleaning, which takes a table inside a quote apart.
   const { html, count } = stripPastedImages(normalizeWordListHTML(raw));
   return { html: cleanPastedHTML(tablesAsParagraphs(html)), count, asText: true };
 }
+
+// The word may also stand in a comment beside ordinary text: then there is no table.
+const cleaned = (html) => cleanPastedHTML(normalizeWordListHTML(html));
+const holdsTable = (html, vocab, schema) => !!html && /<table[\s>]/i.test(html) && !ordinaryHTML(html, cleaned, schema, vocab);
 
 const LINE = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|CAPTION|CENTER|DD|DETAILS|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|UL)$/;
 const UNSEEN = /^(NOSCRIPT|SCRIPT|STYLE|SVG|TEMPLATE|TITLE)$/i;

@@ -150,7 +150,7 @@ defmodule BarkparkWeb.Studio.OldPageBrowserTest do
   end
 
   # The line is about to go, or the page: when no page reads.
-  defp reply(%{"ask" => "quiet"}), do: quiet()
+  defp reply(%{"ask" => "quiet"}), do: BarkparkWeb.QuietPages.wait()
 
   defp reply(%{"ask" => "server", "version" => version}) do
     if version == "next",
@@ -163,38 +163,6 @@ defmodule BarkparkWeb.Studio.OldPageBrowserTest do
   defp reply(%{"ask" => "stored", "type" => type, "id" => id}) do
     {doc, _, _} = Content.fetch_doc_with_draft(type, id, @dataset)
     %{title: doc.title, content: doc.content}
-  end
-
-  # Leaving a page ends the reads of its lists, and one ended in the middle of
-  # a query takes the test's database connection with it: every page after it is
-  # refused. So a page is left when none reads, twice in a row.
-  defp quiet do
-    still? = fn ->
-      Process.sleep(50)
-      not Enum.any?(Phoenix.LiveView.Debug.list_liveviews(), &reads?(&1.pid))
-    end
-
-    assert Enum.any?(1..100, fn _ -> still?.() and still?.() end), "a page reads on"
-    "ok"
-  end
-
-  # The page handles what it was sent first; a read is a task it started.
-  defp reads?(page) do
-    _ = Phoenix.LiveView.Debug.socket(page)
-
-    case Process.info(page, :links) do
-      {:links, links} -> Enum.any?(links, &(is_pid(&1) and started_by?(&1, page)))
-      nil -> false
-    end
-  end
-
-  defp started_by?(pid, page) do
-    with {:dictionary, dictionary} <- Process.info(pid, :dictionary),
-         {_, ancestors} <- List.keyfind(dictionary, :"$ancestors", 0) do
-      page in ancestors
-    else
-      _ -> false
-    end
   end
 
   defp cookies do

@@ -61,33 +61,81 @@ export function exactClipboardSerializer(getSchema) {
 // is none or it fails any of the four checks above. `doc` is the document being
 // pasted into (its ids decide which pasted ids survive).
 export function exactSliceFromClipboard(schema, event, doc = null) {
-  const data = event && event.clipboardData;
-  const html = data && typeof data.getData === "function" ? data.getData("text/html") : "";
-  if (!html || html.length > MAX_HTML || !html.includes(ATTR)) return null;
   try {
-    const parsed = new window.DOMParser().parseFromString(html, "text/html");
-    const el = parsed.querySelector(`[${ATTR}]`);
-    if (!el) return null;
-    const raw = el.getAttribute(ATTR) || "";
-    if (raw.length > MAX_HTML) return null;
-    const json = JSON.parse(raw);
-    if (!Array.isArray(json) || !json.every((n) => admissible(schema, n))) return null;
+    const stamp = readStamp(schema, event);
+    if (!stamp) return null;
     const taken = doc ? idsIn(doc) : new Set();
-    const nodes = json.map((n) => {
+    const nodes = stamp.nodes.map((n) => {
       const node = schema.nodeFromJSON(withIdsChecked(n, taken));
       node.check();
       return node;
     });
-    // data-pm-slice = "<openStart> <openEnd> …context": the slice's open sides.
-    // ProseMirror may wrap the first element (an <li> in a <ul>) and stamp the
-    // wrapper, so read it from whichever element carries it.
-    const sliced = parsed.querySelector("[data-pm-slice]");
-    const [openStart, openEnd] = ((sliced && sliced.getAttribute("data-pm-slice")) || "0 0").split(" ").map((n) => parseInt(n, 10) || 0);
-    return new Slice(Fragment.from(nodes), Math.max(0, openStart), Math.max(0, openEnd));
+    return new Slice(Fragment.from(nodes), ...(stamp.sides ?? [0, 0]));
   } catch (_e) {
     // Malformed, or refused by nodeFromJSON / check().
     return null;
   }
+}
+
+// The stamp on this paste's clipboard, past the first three checks above, as JSON: `{ nodes, sides }`, or null.
+function readStamp(schema, event) {
+  const html = clipboardHTML(event);
+  if (!html || html.length > MAX_HTML || !html.includes(ATTR)) return null;
+  const parsed = new window.DOMParser().parseFromString(html, "text/html");
+  const raw = parsed.querySelector(`[${ATTR}]`)?.getAttribute(ATTR) || "";
+  if (raw.length > MAX_HTML) return null;
+  const nodes = JSON.parse(raw);
+  return Array.isArray(nodes) && nodes.every((n) => admissible(schema, n)) ? { nodes, sides: openSides(parsed) } : null;
+}
+
+function clipboardHTML(event) {
+  const data = event && event.clipboardData;
+  return (data && typeof data.getData === "function" && data.getData("text/html")) || "";
+}
+
+// What our own copy held, for a field, which only takes the words of it (paste-vocabulary.js): `{ nodes, sides }`, or
+// null when it is not our copy. A copy that cannot be rebuilt (a quote in a step, which the schema does not say may
+// stand there) is read from its stamp all the same: nothing is made of it but the words the page shows. A stamp that
+// fails the first three checks is not read: `nodes` is then null, and the paste is what the HTML says.
+//
+// ProseMirror leaves out the blocks around a copy that began and ended inside one of them, so a copy of two lines in a
+// step starts with a bare step. Which blocks it left out stands in data-pm-slice, and they are put back until the copy
+// starts with a block, one more level open on each side for each.
+export function copyFromClipboard(schema, event) {
+  const html = clipboardHTML(event);
+  if (!html.includes("data-pm-slice")) return null;
+  const parsed = new window.DOMParser().parseFromString(html, "text/html");
+  const sides = openSides(parsed);
+  if (!sides) return null;
+  let nodes = null;
+  try {
+    nodes = readStamp(schema, event)?.nodes ?? null;
+  } catch (_e) { /* malformed: as no stamp */ }
+  const around = [];
+  try {
+    const sliced = parsed.querySelector("[data-pm-slice]");
+    const stamp = sliced.getAttribute("data-pm-slice");
+    const context = JSON.parse(/^\d+ \d+(?: -\d+)? (.*)$/s.exec(stamp)?.[1] || "[]");
+    for (let i = 0; Array.isArray(context) && i + 1 < context.length; i += 2) around.push({ type: context[i], attrs: context[i + 1] });
+  } catch (_e) { /* no context */ }
+  const isBlock = (node) => schema.nodes[node?.type]?.isInGroup("block");
+  while (nodes?.length && !isBlock(nodes[0]) && around.length) {
+    const outer = around.pop();
+    if (!admissible(schema, outer)) break;
+    nodes = [{ ...outer, content: nodes }];
+    sides[0] += 1;
+    sides[1] += 1;
+  }
+  return { nodes, sides };
+}
+
+// How many levels inside of its first and its last block a copy from an editor began and ended, or null for any other
+// HTML. data-pm-slice = "<openStart> <openEnd> …context". ProseMirror may wrap the first element (an <li> in a <ul>)
+// and stamp the wrapper, so it is read from whichever element carries it.
+function openSides(parsed) {
+  const sliced = parsed.querySelector("[data-pm-slice]");
+  const stamp = sliced && sliced.getAttribute("data-pm-slice");
+  return stamp == null ? null : stamp.split(" ").slice(0, 2).map((n) => Math.max(0, parseInt(n, 10) || 0));
 }
 
 // Any pasted or dropped slice, under the same id rule: a copy of a block this

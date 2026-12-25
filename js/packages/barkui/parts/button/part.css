@@ -31,7 +31,7 @@
   background: var(--bark-button-bg);
   color: var(--bark-button-fg);
   font-size: var(--bark-button-text);
-  font-weight: 500;
+  font-weight: var(--bark-button-weight);
   line-height: 1;
   /* Text and fill switch together, in every variant: between schemes and on being disabled they swap which is the
      lighter, and any fade between them crosses 1:1 on the way. The shorthand also clears UI SDK's 0.3s pending fade. */

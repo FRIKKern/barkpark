@@ -246,6 +246,10 @@ deploy-concurrency scripts/main-run-concurrency-check.sh
 deploy-concurrency scripts/deploy-supersede-exit.sh
 deploy-concurrency scripts/deploy-supersede-exit.test.sh
 deploy-concurrency scripts/deploy-instance-pause.test.sh
+deploy-concurrency scripts/ask-before-deploy.sh
+deploy-concurrency deploy/instance-deploy.sh
+deploy-concurrency cloud/docker-compose.yml
+deploy-concurrency scripts/read-instance-pause.sh
 deploy-concurrency scripts/fold-coverage-proof-switch.py
 deploy-concurrency .github/workflows/deploy.yml
 deploy-concurrency .github/workflows/*.yml
