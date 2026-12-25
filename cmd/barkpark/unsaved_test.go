@@ -40,6 +40,7 @@ type deskServer struct {
 	schemaLoads  int
 	writes       []map[string]map[string]any // one entry per mutation
 	onPatch      func(s *deskServer, id string)
+	onQuery      func()
 }
 
 func newDeskServer(t *testing.T) *deskServer {
@@ -84,6 +85,9 @@ func (s *deskServer) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.Contains(path, "/v1/data/search/"):
 		_, _ = fmt.Fprintf(w, `{"documents":[%s]}`, strings.Join(s.hits, ","))
 	case strings.Contains(path, "/v1/data/query/"):
+		if s.onQuery != nil {
+			s.onQuery()
+		}
 		if s.refuseReads {
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -226,6 +230,20 @@ func (d *deskRun) wait() *deskRun {
 func (d *deskRun) refresh() *deskRun {
 	d.t.Helper()
 	d.send("refresh", DataStoreRefreshMsg{})
+	return d
+}
+
+// slowRefresh is a refresh from a server that takes two seconds or more to
+// answer.
+func (d *deskRun) slowRefresh() *deskRun {
+	d.t.Helper()
+	before := d.now
+	d.srv.onQuery = func() { d.now = d.now.Add(2 * time.Second) }
+	d.refresh()
+	d.srv.onQuery = nil
+	if d.now.Sub(before) < 2*time.Second {
+		d.t.Fatal("setup: want the refresh to read from the server")
+	}
 	return d
 }
 
@@ -401,8 +419,66 @@ func TestUnsavedQueuedPressDoesNotConfirm(t *testing.T) {
 	d.srv.refuseWrites = true
 	d.press("ctrl+s", "q").wait().press("q")
 	if !d.quit {
-		t.Fatal("q twice must always leave")
+		t.Fatal("q, a pause, q must always leave")
 	}
+}
+
+// A refresh reads the lists while the keys wait, so a press queued behind it is
+// handled long after the question without being an answer to it.
+func TestUnsavedRefreshTimeDoesNotCount(t *testing.T) {
+	t.Run("q after a failed save", func(t *testing.T) {
+		d := newDesk(t).editA()
+		d.srv.refuseWrites = true
+		d.press("ctrl+s", "q").slowRefresh().slowRefresh().press("q")
+		if d.quit {
+			t.Fatal("ctrl+s, q, refresh, q quit past a save that failed")
+		}
+		d.wantAsked()
+		d.press("esc")
+		d.srv.refuseWrites = false
+		d.wantSavedToA()
+	})
+	t.Run("enter on another row", func(t *testing.T) {
+		d := newDesk(t).editA().press("esc", "j", "enter")
+		// Somebody saved B: it is first now, where a refresh puts the cursor.
+		rows := d.srv.rows["post"]
+		d.srv.rows["post"] = []string{rows[1], rows[0]}
+		d.slowRefresh().press("enter")
+		d.wantAsked()
+		d.wantOpen("drafts.a")
+		d.wantSavedToA()
+	})
+	t.Run("X", func(t *testing.T) {
+		d := newDesk(t).editA().press("esc", "esc").slowRefresh().press("X")
+		d.wantAsked()
+		d.wantOpen("drafts.a")
+		d.wantSavedToA()
+	})
+	t.Run("R R", func(t *testing.T) {
+		d := newDesk(t)
+		d.srv.docs["a"] = deskDoc("post", "a", "A published")
+		d.editA().press("R").slowRefresh().press("R")
+		if n := d.wrote("discardDraft"); n != 0 {
+			t.Fatal("a queued R discarded the draft and the unsaved edits")
+		}
+		d.wantAsked()
+		d.wantOpen("drafts.a")
+		d.press("esc")
+		d.wantSavedToA()
+	})
+	// The wait before the refresh still counts, or a busy server would lock the
+	// door.
+	t.Run("a pause before the refresh counts", func(t *testing.T) {
+		if d := newDesk(t).editA().press("q").wait().slowRefresh().press("q"); !d.quit {
+			t.Fatal("q, a pause, refresh, q must quit")
+		}
+		d := newDesk(t)
+		d.srv.docs["a"] = deskDoc("post", "a", "A published")
+		d.editA().press("R").wait().slowRefresh().press("R")
+		if n := d.wrote("discardDraft"); n != 1 {
+			t.Fatalf("%d drafts discarded, want A's", n)
+		}
+	})
 }
 
 // The ways to open another document. The first press of the last key asks; the
