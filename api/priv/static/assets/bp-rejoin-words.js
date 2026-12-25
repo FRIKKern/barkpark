@@ -35,10 +35,12 @@
 //
 //   * Only the fields the server can tell such a thing about are sent this
 //     way: the ones the form names in `data-bp-words` (`RejoinWords`), and the
-//     rich texts of objects and rows. Was anything else in the form changed
-//     while the line was down (a date, a number, a pick, a language), the fields
-//     kept are then posted once more as they were before: with the whole form,
-//     after the field's delay.
+//     rich texts of objects and rows. Any other field kept (a date, a number,
+//     a slug, a link, a language) is posted with the whole form, as a keystroke
+//     posts it, but right after those, without its delay: the answer to them
+//     draws the form again, and would put its stored value back first. Was only
+//     something else changed (a pick, a reference), the fields kept carry it
+//     with the whole form, after their delay.
 //   * One post is one field (`phx-value-_bp_only`). The rest of the form can
 //     show values from before the drop, in widgets no patch draws again, and
 //     would be written over what others saved meanwhile.
@@ -180,14 +182,19 @@
     el.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
-  // As a keystroke would, but alone and without the field's delay: LiveView
-  // posts a waiting input when it blurs.
+  // As a keystroke would, but without the field's delay: LiveView posts a
+  // waiting input when it blurs.
+  function postNow(el) {
+    post(el);
+    el.dispatchEvent(new Event("blur"));
+  }
+
+  // The same, alone.
   function send(el) {
     var f = el.form;
     f.setAttribute(ONLY, "1");
     try {
-      post(el);
-      el.dispatchEvent(new Event("blur"));
+      postNow(el);
     } finally {
       f.removeAttribute(ONLY);
     }
@@ -207,7 +214,12 @@
     fields.concat(texts).forEach(function (el) {
       if (document.body.contains(el) && told(el)) send(el);
     });
-    if (whole) setTimeout(function () {
+    // The first of these takes the whole form with it.
+    var rest = fields.filter(function (el) {
+      return document.body.contains(el) && field(el) && !told(el);
+    });
+    rest.forEach(postNow);
+    if (whole && !rest.length) setTimeout(function () {
       fields.forEach(function (el) {
         if (document.body.contains(el) && field(el)) post(el);
       });
