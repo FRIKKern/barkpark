@@ -176,10 +176,11 @@
   }
 
   // A choice in a list, or a switch (bp-pending-switch.js draws it back while the
-  // line is down).
+  // line is down). So is a colour in an object or a row: one plain box, no hook.
   function choice(el) {
     if (!ours(el)) return false;
     if (el.tagName === "SELECT" || el.type === "radio" || el.type === "checkbox") return true;
+    if (el.type === "color") return true;
     return el.hasAttribute("data-codelist-combobox");
   }
 
