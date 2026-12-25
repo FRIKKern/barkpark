@@ -133,6 +133,26 @@ func asksForHelp(a string) bool {
 	return a == "--help" || a == "-help" || strings.HasPrefix(a, "-") && strings.Contains(a, "h") && strings.Trim(a[1:], "swpdoqvhV") == ""
 }
 
+// looksLikeValue is true for a word such as -show right after a flag such as
+// --title. asksForHelp takes it for short flags written together, but one of them
+// needs a value (valueFlags), so it was meant as the value of the flag before it.
+func looksLikeValue(before, word string) bool {
+	if !strings.HasPrefix(before, "--") || before == "--" || strings.Contains(before, "=") || boolFlags[before] || word == "--help" || word == "-help" {
+		return false
+	}
+	return strings.ContainsFunc(word, func(letter rune) bool { return valueFlags["-"+string(letter)] })
+}
+
+// needsValue does not repeat the word after the flag, which may be a password.
+// It names --flag=<value> only for the flags of task create: every command with a
+// flag of one of those names reads that form, and not every command does.
+func needsValue(flag string) error {
+	if taskCreateValueFlags[flag] {
+		return fmt.Errorf("flag %q needs a value; write one that starts with a dash as %s=<value>", flag, flag)
+	}
+	return fmt.Errorf("flag %q needs a value", flag)
+}
+
 // parseGlobals extracts recognised global flags from anywhere in args and
 // returns the remaining tokens (noun, verb, positionals, and command-local
 // flags) as rest, in order. Global flags may appear before OR after the noun —
@@ -152,6 +172,7 @@ func asksForHelp(a string) bool {
 func parseGlobals(args []string) (globals, []string, error) {
 	g := globals{}
 	// Help first, so that no spelling of it becomes an argument or a flag's value.
+	var noValue error
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -162,10 +183,17 @@ func parseGlobals(args []string) (globals, []string, error) {
 			continue
 		}
 		if flag, _, valued := strings.Cut(a, "="); asksForHelp(flag) {
+			if i > 0 && looksLikeValue(args[i-1], flag) {
+				noValue = needsValue(args[i-1])
+				continue
+			}
 			if g.help = true; valued {
 				return g, nil, fmt.Errorf("flag %q takes no value", flag)
 			}
 		}
+	}
+	if noValue != nil && !g.help {
+		return g, nil, noValue
 	}
 	var rest []string
 	i := 0
