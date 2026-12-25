@@ -59,7 +59,9 @@ defmodule BarkparkWeb.IconsTripwireTest do
   expressions, so a literal hiding inside `name={if x, do: "a", else: "b"}` is
   caught as well as a bare `name="a"`.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   alias BarkparkWeb.Icons
 
