@@ -1547,11 +1547,22 @@
               expiresAt: Date.now() + PAPER_OP_RETRY_TTL_MS,
               waiters: [],
             };
+            // A field's save covers what was written when it joined the queue.
+            // Words written after that stay unsaved until their own save.
+            if (record && source.matches?.("form[data-paper-field-flush]")) {
+              if (!record.dirty) {
+                record.version += 1;
+                record.dirty = true;
+              }
+              entry.formVersion = record.version;
+            }
             mutationById.set(requestId, entry);
             mutationQueue.push(entry);
           }
           const promise = new Promise((resolve) => entry.waiters.push(resolve));
           mutationPaused = false;
+          // Queued, and kept: Keep mine sends it. But nobody waits for that.
+          if (conflict) coordinator._answerNo();
           coordinator._pumpMutations();
           renderHistoryControls();
           return { requestId: entry.requestId, promise, entry };
@@ -1668,6 +1679,12 @@
       coordinator._resolveWaiters = (entry, saved) => {
         const waiters = entry.waiters.splice(0);
         waiters.forEach((resolve) => resolve(saved));
+      };
+      // The page is stopped: whoever waits for a queued save hears no, and the
+      // save stays in the queue. A save under way gets its own answer.
+      coordinator._answerNo = () => {
+        mutationQueue.slice(mutationActive ? 1 : 0)
+          .forEach((entry) => coordinator._resolveWaiters(entry, false));
       };
       coordinator._recordForwardHistory = (entry, reply) => {
         if (entry.kind === "history") return;
@@ -2060,6 +2077,7 @@
           return;
         }
         mutationPaused = true;
+        coordinator._answerNo();
         const message = "Save paused after one hour of retries. Unsaved work remains here; copy it before reloading.";
         const status = main.querySelector('[data-test-id="bp-paper-footer-save"][role="status"]');
         if (status) status.textContent = bpPaperT(main, message);
@@ -2300,6 +2318,7 @@
           reloadOnLatest: reply?.reload_on_latest === true,
         };
         mutationPaused = true;
+        coordinator._answerNo();
         coordinator._renderConflict();
         renderSaveStatus();
       };
@@ -2624,8 +2643,8 @@
         const token = entry.trackDraft === false ? null : coordinator.beginSave(entry.source);
         if (token && entry.source.matches?.(".bp-paper-edit-form[phx-change]")) {
           entry.formVersion ??= token.version;
-          token.version = entry.formVersion;
         }
+        if (token && entry.formVersion != null) token.version = entry.formVersion;
         mutationActive = true;
         let sent;
         try {
@@ -5367,18 +5386,21 @@
         // send one debounced, correlated `inner-flush` through the mutation
         // queue instead, so each field save advances the confirmed revision.
         this._autosaveTimer = null;
+        // Words no save carries yet. `_dirty` alone is also true for words whose
+        // save waits in the queue; saving those again would store them twice.
+        this._hasUnsentWords = () => this._dirty && this._sentVersion !== this._formVersion;
         this._scheduleAutosave = () => {
           clearTimeout(this._autosaveTimer);
           const rawDelay = this.el.getAttribute("phx-debounce");
           const delay = /^\d+$/.test(rawDelay || "") ? Number(rawDelay) : 400;
           this._autosaveTimer = setTimeout(() => {
             this._autosaveTimer = null;
-            if (!this._dirty || !this.el.isConnected) return;
+            if (!this._hasUnsentWords() || !this.el.isConnected) return;
             if (this._pendingSaves.size) {
               // One save at a time from this form: the next one carries the
               // whole form, so wait for the one in flight and send after it.
               Promise.allSettled([...this._pendingSaves]).then(() => {
-                if (this._dirty && !this._autosaveTimer) this._scheduleAutosave();
+                if (this._hasUnsentWords() && !this._autosaveTimer) this._scheduleAutosave();
               });
               return;
             }
@@ -5394,6 +5416,31 @@
           }
         };
         this._lastFormSnapshot = this._paperForm ? formSnapshot() : null;
+        // The words no answer has said are saved, by input name. The server draws
+        // the whole form in its answer to a save, over words written since in any
+        // input without the focus; they are put back (`_keepWords`). Not in a
+        // list: its inputs are named by place (`[0]`, `tags[1].name`), and after
+        // Undo or another person's change a place can hold another row.
+        this._unsavedWords = new Map();
+        // LiveView calls `updated` only for a form whose HTML differs from the
+        // drawing, and an input's words are not in the HTML. This is.
+        this._markWords = () =>
+          this.el.toggleAttribute("data-paper-field-words", this._unsavedWords.size > 0);
+        this._keepWords = () => {
+          this._unsavedWords.forEach(({ values }, name) => {
+            const left = [...values];
+            for (const control of this._paperForm.elements) {
+              if (control.name !== name) continue;
+              if (control.type === "checkbox" || control.type === "radio") {
+                control.checked = values.includes(control.value);
+              } else {
+                const value = left.shift() ?? "";
+                if (control.value !== value) control.value = value;
+              }
+            }
+          });
+          this._markWords();
+        };
         const ownFormChange = (event) => {
           event.stopPropagation();
           // A text field's blur `change` repeats the value its `input` events
@@ -5404,6 +5451,12 @@
               snapshot === this._lastFormSnapshot) return;
           this._lastFormSnapshot = snapshot;
           trackFormChange();
+          const { name } = event.target;
+          if (name && !name.includes("[")) this._unsavedWords.set(name, {
+            version: this._formVersion,
+            values: new FormData(this._paperForm).getAll(name),
+          });
+          this._markWords();
           this._scheduleAutosave();
         };
         if (this._ownsPaperForm) {
@@ -5411,6 +5464,23 @@
           this._onFormChange = ownFormChange;
           this.el.addEventListener("input", this._onFormInput);
           this.el.addEventListener("change", this._onFormChange);
+          // Enter in a one-line field submits the form, and LiveView would let the
+          // browser load the page again. Save now instead, through the queue: new
+          // words go at once, and a save that failed is sent again as it was.
+          this._onFormSubmit = (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (this._pendingSaves.size) return;
+            if (this._autosaveTimer || this._hasUnsentWords()) {
+              clearTimeout(this._autosaveTimer);
+              this._autosaveTimer = null;
+              this._dirty = false;
+              this._pushForm();
+            } else if (this._fieldMutationEntries.length) {
+              this._trackSave(this._exitCoordinator.retryMutation(this._fieldMutationEntries[0]), this._formVersion);
+            }
+          };
+          this.el.addEventListener("submit", this._onFormSubmit);
           this._onPaperFieldSaveResult = (payload) => {
             const request = payload && this._pendingRequests.get(payload.request_id);
             if (request) request.finish(payload);
@@ -5454,6 +5524,7 @@
         this._pushCorrelated = (event, params, version) => {
           const requestId = this._exitCoordinator?.requestId() || bpPaperRequestId();
           if (!requestId) return this._trackSave(Promise.resolve(false), version);
+          this._sentVersion = version;
           const target = this.el.getAttribute("phx-target") || this.el;
           const send = (wire) => new Promise((resolve) => {
             let finished = false;
@@ -5483,6 +5554,12 @@
                 (entry) => entry !== mutation.entry,
               );
               if ((saved || result?.discarded) && this._formVersion === version) this._dirty = false;
+              if (saved || result?.discarded) {
+                this._unsavedWords.forEach((words, name) => {
+                  if (words.version <= version) this._unsavedWords.delete(name);
+                });
+                this._markWords();
+              }
             },
           });
           if (mutation.entry) this._fieldMutationEntries.push(mutation.entry);
@@ -5544,20 +5621,25 @@
           if (this._paperForm && !this._ownsPaperForm) return;
           clearTimeout(this._autosaveTimer);
           this._autosaveTimer = null;
-          if (!this._pendingSaves.size && this._fieldMutationEntries.length) {
+          // The wait of new words ends here, so they join the queue now, behind a
+          // save that failed. That one is sent again first.
+          if (this._hasUnsentWords()) {
+            this._dirty = false;
+            this._pushForm();
+          } else if (!this._pendingSaves.size && this._fieldMutationEntries.length) {
             this._trackSave(
               this._exitCoordinator.retryMutation(this._fieldMutationEntries[0]),
               this._formVersion,
             );
-          } else if (this._dirty) {
-            this._dirty = false;
-            this._pushForm();
           }
           if (this._pendingSaves.size) {
             event.detail.waitUntil(Promise.all([...this._pendingSaves]).then((results) => results.every(Boolean)));
           }
         };
         this.el.addEventListener("bp-flush-pending", this._onFlushPending);
+      },
+      updated() {
+        this._keepWords();
       },
       destroyed() {
         clearTimeout(this._autosaveTimer);
@@ -5568,6 +5650,7 @@
         this.el.removeEventListener("bp-flush-pending", this._onFlushPending);
         if (this._onFormInput) this.el.removeEventListener("input", this._onFormInput);
         if (this._onFormChange) this.el.removeEventListener("change", this._onFormChange);
+        if (this._onFormSubmit) this.el.removeEventListener("submit", this._onFormSubmit);
         if (this._onArrayOpClick) this.el.removeEventListener("click", this._onArrayOpClick, true);
         if (this._paperSaveResultRef != null && typeof this.removeHandleEvent === "function") {
           this.removeHandleEvent(this._paperSaveResultRef);

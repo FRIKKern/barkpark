@@ -1396,8 +1396,9 @@ for (const scenario of [
   assert.equal(sourceBCalls.length, 1, "discarding A lets queued source B progress");
   assert.equal(sourceBCalls[0].if_rev, 8);
   settleSourceB({ saved: true, request_id: sourceBCalls[0].request_id, rev: 9 });
-  assert.equal(await queuedB, true);
   await tick();
+  assert.equal(await queuedB, false, "who waited for B heard no when the page stopped");
+  assert.equal(env.hook._exitCoordinator.hasUnsaved(), false, "B itself was sent and stored");
   env.close();
 }
 
