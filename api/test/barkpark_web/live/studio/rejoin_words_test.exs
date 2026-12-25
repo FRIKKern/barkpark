@@ -319,6 +319,23 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
       assert names |> String.replace("&quot;", ~s(")) |> Jason.decode!() ==
                ["doc[body]", "doc[intro]", "doc[rows][].note", "doc[title]"]
     end
+
+    # The page reads from it whether the document was saved while the line was
+    # down, also when a field holds the same as before.
+    test "#{surface}: the form carries the document's revision, another after each save", c do
+      first = drawn_rev(c, @surface)
+      store(c, content(%{"count" => 2}))
+      second = drawn_rev(c, @surface)
+      store(c, content())
+      assert length(Enum.uniq([first, second, drawn_rev(c, @surface)])) == 3
+    end
+  end
+
+  defp drawn_rev(c, surface) do
+    [_, rev] = Regex.run(~r/<form[^>]*\sdata-bp-rev="([^"]+)"/, render(tab(c, surface)))
+    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
+    assert rev == doc.rev
+    rev
   end
 
   test "the fields the server can tell about, and no other" do

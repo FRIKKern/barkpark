@@ -54,6 +54,15 @@ function page(t) {
   // Each row its key, or none, and a number. Its input is named by its place.
   stored.rows = [["k1", "1"], ["k2", "2"]];
   stored.loose = [[null, "1"]];
+  // The document's revision: another one after each save.
+  let revision = 0;
+  let saved;
+  const rev = () => {
+    const now = JSON.stringify(stored);
+    if (now !== saved) revision += 1;
+    saved = now;
+    return revision;
+  };
   const delay = (ms) => (ms === null ? "" : ` phx-debounce="${ms}"`);
   const box = (id, [name, type, ms], value) =>
     type === "area"
@@ -64,7 +73,7 @@ function page(t) {
       `<div>${key ? `<input type="hidden" name="doc[${list}][${i}]._key" value="${key}">` : ""}` +
       `${box(`${list}-${i}`, [`doc[${list}][${i}].n`, "text", null], n)}</div>`).join("");
   const render = () =>
-    `<form id="editor-form" phx-auto-recover="ignore" phx-change="autosave" phx-value-_bp_doc="d1" data-bp-words='["doc[title]"]'>` +
+    `<form id="editor-form" phx-auto-recover="ignore" phx-change="autosave" phx-value-_bp_doc="d1" data-bp-rev="${rev()}" data-bp-words='["doc[title]"]'>` +
     `<input type="hidden" name="_bp_seen" id="bp-seen-d1" value="{}" phx-update="ignore">` +
     box("title", ["doc[title]", "text", 300], stored.title) +
     Object.keys(FIELDS).map((name) => box(name, FIELDS[name], stored[name])).join("") +
@@ -114,6 +123,12 @@ function page(t) {
     stored,
     posts,
     tells,
+    // Stored without the page being drawn: a post whose answer was lost, or
+    // somebody else's.
+    saves(name, value) {
+      stored[name] = value;
+      rev();
+    },
     shows: (id) => el(id).value,
     focused: () => window.document.activeElement.id,
     dies() {
@@ -319,4 +334,47 @@ test("posted on a line that had died unnoticed, heard or not, and written on: th
     await wait(300);
     assert.deepEqual([p.stored.count, p.tells], ["578", []]);
   }
+});
+
+// The page cannot tell a post that never arrived from one that was stored and then
+// undone by somebody else: the field holds what mine was written on in both. The
+// document's revision can.
+test("a number of mine was stored with no answer, and somebody else put the old one back: theirs stays, mine is told", async (t) => {
+  for (const on of [false, true]) {
+    const p = page(t);
+    p.dies();
+    p.type("count", "57");
+    await wait(700);
+    p.saves("count", "57");
+    p.saves("count", "5");
+    if (on) p.type("count", "578");
+    p.down();
+    await wait(20);
+    p.back();
+    await wait(300);
+    assert.deepEqual([p.stored.count, p.shows("count"), p.posts], ["5", "5", []]);
+    assert.deepEqual(p.tells, [line("doc[count]", on ? "578" : "57")]);
+  }
+});
+
+test("a number of mine that never arrived, and nothing was saved since: sent", async (t) => {
+  const p = page(t);
+  p.dies();
+  p.type("count", "57");
+  await wait(700);
+  p.down();
+  p.back();
+  await wait(300);
+  assert.deepEqual([p.stored.count, p.posts, p.tells], ["57", [["doc[count]", true]], []]);
+});
+
+test("a number written while the line was down, and somebody else saved another field: sent", async (t) => {
+  const p = page(t);
+  p.down();
+  p.type("count", "57");
+  p.saves("slug", "their-slug");
+  await wait(20);
+  p.back();
+  await wait(300);
+  assert.deepEqual([p.stored.count, p.stored.slug, p.tells], ["57", "their-slug", []]);
 });

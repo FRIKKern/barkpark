@@ -63,6 +63,15 @@ function page(t) {
   const stored = { ...START };
   // The `_key` of the row at the reference's place.
   let key = "k1";
+  // The document's revision: another one after each save.
+  let revision = 0;
+  let saved;
+  const rev = () => {
+    const now = JSON.stringify([key, stored]);
+    if (now !== saved) revision += 1;
+    saved = now;
+    return revision;
+  };
   // One in a row is drawn under an id that has its value.
   const widget = (name) =>
     `<div id="wrap-${name}${name === "row" ? `-${stored.row}` : ""}" phx-update="ignore">` +
@@ -74,7 +83,7 @@ function page(t) {
     `<input id="f-on" type="checkbox" name="doc[on]" value="true"${stored.on === "true" ? " checked" : ""} phx-debounce="100" data-switch-value="${stored.on}" data-switch-doc="d1">` +
     `<span class="form-switch-state"><span class="form-switch-state-off">Off</span><span class="form-switch-state-on">On</span></span></label>`;
   const render = () =>
-    `<form id="editor-form" phx-auto-recover="ignore" phx-change="autosave" phx-value-_bp_doc="d1" data-bp-words='["doc[title]"]'>` +
+    `<form id="editor-form" phx-auto-recover="ignore" phx-change="autosave" phx-value-_bp_doc="d1" data-bp-rev="${rev()}" data-bp-words='["doc[title]"]'>` +
     `<input type="hidden" name="_bp_seen" id="bp-seen-d1" value="{}" phx-update="ignore">` +
     `<input type="text" id="f-title" name="doc[title]" value="${stored.title}" phx-debounce="300">` +
     widget("ref") + widget("image") + widget("blurb") + on() +
@@ -157,6 +166,12 @@ function page(t) {
     write(value) {
       $("hidden-blurb").parentNode.querySelector(WIDGETS.blurb).focus();
       pick("blurb", value);
+    },
+    // Stored without the page being drawn: a post whose answer was lost, or
+    // somebody else's.
+    saves(name, value) {
+      stored[name] = value;
+      rev();
     },
     // Somebody else took the row out, and another came in its place.
     otherRow(ref) {
@@ -398,6 +413,25 @@ test("written on a text of mine saved before the line went: sent; not when that 
     await wait(300);
     assert.equal(p.stored.blurb, undone ? START.blurb : "<p>Mine offline</p>");
     assert.deepEqual(p.tells, undone ? [wrote("Mine offline")] : []);
+  }
+});
+
+test("a text of mine was stored with no answer, and somebody else put the old one back: theirs stays, mine is told", async (t) => {
+  for (const on of [false, true]) {
+    const p = page(t);
+    p.dies();
+    p.write("<p>One</p>");
+    await wait(700);
+    p.saves("blurb", "<p>One</p>");
+    p.saves("blurb", START.blurb);
+    if (on) p.write("<p>One two</p>");
+    p.leave();
+    p.down();
+    await wait(20);
+    p.back();
+    await wait(300);
+    assert.deepEqual([p.stored.blurb, p.posts], [START.blurb, []]);
+    assert.deepEqual(p.tells, [wrote(on ? "One two" : "One")]);
   }
 });
 
