@@ -40,9 +40,12 @@ defmodule Barkpark.Plugins.TasksZeroCriteriaAdvisoryTest do
   @dataset "test"
   @code "zero_acceptance_criteria"
 
-  setup do
+  setup %{conn: conn} do
+    # This test's own token: a shared one queues the async files (gh-36553).
+    token = "zero-criteria-#{System.unique_integer([:positive])}"
+
     Barkpark.Auth.create_token(
-      "barkpark-dev-token",
+      token,
       "dev",
       @dataset,
       ["read", "write", "admin"],
@@ -50,7 +53,7 @@ defmodule Barkpark.Plugins.TasksZeroCriteriaAdvisoryTest do
     )
 
     register_task_schemas!()
-    :ok
+    {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> token)}
   end
 
   describe "the birth advisory rides the mutate SUCCESS envelope" do
@@ -152,7 +155,6 @@ defmodule Barkpark.Plugins.TasksZeroCriteriaAdvisoryTest do
 
   defp mutate(conn, mutations) do
     conn
-    |> put_req_header("authorization", "Bearer barkpark-dev-token")
     |> put_req_header("content-type", "application/json")
     |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => mutations}))
   end

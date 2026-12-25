@@ -11,7 +11,6 @@ defmodule BarkparkWeb.MutatePortableTextPathsTest do
   alias Barkpark.Content
 
   @dataset "test"
-  @token "barkpark-dev-token"
 
   @body [
     %{
@@ -54,9 +53,12 @@ defmodule BarkparkWeb.MutatePortableTextPathsTest do
     }
   ]
 
-  setup do
+  setup %{conn: conn} do
+    # This test's own token: a shared one queues the async files (gh-36553).
+    token = "portable-text-paths-#{System.unique_integer([:positive])}"
+
     Barkpark.Auth.create_token(
-      @token,
+      token,
       "dev",
       @dataset,
       ["read", "write", "admin"],
@@ -92,12 +94,11 @@ defmodule BarkparkWeb.MutatePortableTextPathsTest do
         @dataset
       )
 
-    :ok
+    {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> token)}
   end
 
   defp mutate(conn, patch) do
     conn
-    |> put_req_header("authorization", "Bearer " <> @token)
     |> put_req_header("content-type", "application/json")
     |> post(
       "/v1/data/mutate/#{@dataset}",
