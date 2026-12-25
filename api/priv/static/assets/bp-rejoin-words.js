@@ -36,8 +36,13 @@
 // to the field sent first, and would be written over what others saved meanwhile.
 //
 // The server can tell whether somebody else changed the fields the form names in
-// `data-bp-words` (`RejoinWords`), and the rich texts of objects and rows. Any
-// other field kept (a date, a number, a slug, a language) is written as it is.
+// `data-bp-words` (`RejoinWords`), and the rich texts of objects and rows. Of any
+// other field typed in (a date, a number, a slug, a link, a language) the page
+// tells: it knows what the box showed as mine was written, and what I have posted
+// since (`bases`). Does the rejoin's patch bring one of those, in the same row,
+// nobody else has changed it, and mine is sent (decided 25 December 2026). Else
+// theirs is shown and mine is told, as below. In a row with no `_key` nobody can
+// tell which row it is: mine is told.
 //
 // A choice made in a list (a drop-down, radio buttons, ticks, a code with
 // suggestions) is never sent, neither alone nor beside other words (decided
@@ -60,9 +65,7 @@
 // A date with a time and a colour sit in a hidden input their hooks put back
 // after a patch, for as long as the server shows the value they were set over.
 // Such a one is sent, alone. If the hook has let go of it, somebody else set
-// another value, or the field is in a row: then it is told, as a choice is. So is
-// a number or the like whose post was never answered, when another value is
-// stored since.
+// another value, or the field is in a row: then it is told, as a choice is.
 //
 // The line is back when LiveView says so for the main view
 // (`phx:page-loading-stop`, after the rejoin's patch and its events), on a page
@@ -86,7 +89,6 @@
   // A pick's own delay (500 ms), and a moment for LiveView's timer. After that
   // its post is marked until it is answered (`unanswered`).
   var PICK_MS = 600;
-  var DELAY_MS = 500;
   var IGNORED = '[phx-update="ignore"]';
   var ONLY = "phx-value-_bp_only";
   var TOLD = "phx-value-_bp_told";
@@ -98,7 +100,7 @@
   var kept = []; // fields the rejoin's patch left showing what was typed
   var stored = new Map(); // an input that is not to be sent -> what the patch draws in it
   var fresh = new Map(); // the wrapper of a pick -> the same, as the patch brought it
-  var before = new WeakMap(); // the hidden input of a widget -> its value before the last change
+  var before = new WeakMap(); // a box, or the hidden input of a widget -> what it showed before the change
   var held = new Map(); // the wrapper of a text somebody else wrote in, with the caret in it
 
   function form() {
@@ -269,24 +271,49 @@
     c.words = words(el);
     c.wrote = wrote(el);
     c.rows = rows(el);
-    if (c.pick && c.wrote) {
+    if (c.plain || (c.pick && c.wrote)) {
       c.down = down;
       c.bases = bases(el);
     }
+    // A row with no key, of an object: `doc[rows][0].size`.
+    c.loose = !keyedRows(el);
     return c;
   }
 
-  // The texts the server can hold when nobody else has written there: the one
+  // The values the server can hold when nobody else has written there: the one
   // this change was made on, and each I posted since that it has not answered.
   // None when that is not known.
   function bases(el) {
     var was = last.get(el);
-    if (!was || !was.bases) return before.has(el) ? [before.get(el)] : [];
-    var posted = was.posted || now() - was.at >= DELAY_MS;
+    if (!before.has(el)) return field(el) ? [el.defaultValue] : [];
+    var shown = before.get(el);
+    // The first change, or another value was drawn in it since mine.
+    if (!was || !was.bases || was.value !== shown) return [shown];
+    // What was written while the line was down has not left the page.
+    if (was.down) return was.bases;
     // Answered: the one posted is the one it holds.
-    if (down ? !typed.has(el) : posted && !unanswered(el)) return [was.value];
-    // What was written while the line is down has not left the page.
-    return posted && !was.down ? was.bases.concat([was.value]) : was.bases;
+    if (down ? was.answered : answered(el, was)) return [was.value];
+    return posted(el, was) ? was.bases.concat([was.value]) : was.bases;
+  }
+
+  // Whether a change has left the page: after its field's delay, or as it blurred.
+  function posted(el, c) {
+    var delay = el.getAttribute("phx-debounce");
+    return c.posted || now() - c.at >= (delay === null ? 0 : parseInt(delay, 10));
+  }
+
+  function answered(el, c) {
+    return posted(el, c) && !unanswered(el);
+  }
+
+  // Whether each row on the way to the input has a `_key`.
+  function keyedRows(el) {
+    var at = /\[\d+\](?=\.)/g;
+    while (at.exec(el.name)) {
+      var key = el.form.elements.namedItem(el.name.slice(0, at.lastIndex) + "._key");
+      if (!key || !key.value) return false;
+    }
+    return true;
   }
 
   // LiveView marks an input from its post until the server's answer.
@@ -308,6 +335,7 @@
       var el = e.target;
       var c = change(el);
       last.set(el, c);
+      if (c.plain) before.set(el, c.value);
       if (!down) return;
       // The latest is last: of two radio buttons, the one that is on.
       typed.delete(el);
@@ -316,6 +344,16 @@
       setTimeout(function () {
         if (down) flush(el, c);
       }, 0);
+    },
+    true,
+  );
+
+  // What a box shows as the focus comes to it: no patch draws another value in it
+  // while the focus is there.
+  document.addEventListener(
+    "focus",
+    function (e) {
+      if (field(e.target)) before.set(e.target, e.target.value);
     },
     true,
   );
@@ -378,17 +416,19 @@
     var t = now();
     last.forEach(function (c, el) {
       if (!el.isConnected || !ours(el)) return;
-      c.old = t - c.at > (c.pick ? PICK_MS : RECENT_MS);
-      if (c.old && !unanswered(el)) return;
+      c.answered = answered(el, c);
+      if (t - c.at > (c.pick ? PICK_MS : RECENT_MS) && !unanswered(el)) return;
+      // Another value is drawn in it since: mine was posted before that.
+      if (c.plain && el.value !== c.value) return;
       typed.set(el, c);
       flush(el, c);
     });
   });
 
   // LiveView posts a waiting input when it blurs. While the line is down that goes
-  // nowhere, so a choice's own post is not left to go when it is back.
+  // nowhere, so a change's own post is not left to go when it is back.
   function flush(el, c) {
-    if (c.choice || c.pick || c.instant) el.dispatchEvent(new Event("blur"));
+    if (c.choice || c.pick || c.instant || c.plain) el.dispatchEvent(new Event("blur"));
   }
 
   // It is back, whatever page is open: the next drop is a new one.
@@ -433,6 +473,8 @@
       // The box of a date is its hook's to draw.
       if (c.instant) el.closest("[data-value]").dispatchEvent(new Event("bp-show-stored"));
       else redraw(el);
+      // What is typed next would be typed into theirs, and posted.
+      if (c.plain && !c.choice && el.value !== c.value && document.activeElement === el) el.blur();
     }
     if (same && (c.instant ? drawn(el) : value(el)) === c.value) return null;
     var said = line(same ? el.name : c.name, c);
@@ -455,11 +497,25 @@
     }
   }
 
-  // Whether a language's text is to be sent: the server holds another, and it is one
-  // that mine was written on.
+  // Whether the server holds another value than mine, and it is one mine was
+  // written on. Not when mine was answered: then another is somebody else's.
+  function mineOver(c, now) {
+    return now !== c.value && !c.answered && c.bases.indexOf(now) >= 0;
+  }
+
+  // Whether a language's text is to be sent.
   function untouched(el, c) {
-    var now = c.bases && here(el) && inputOf(fresh.get(el.closest(IGNORED)));
-    return !!now && el.value === c.value && now.value !== c.value && c.bases.indexOf(now.value) >= 0;
+    var now = c.pick && c.bases && here(el) && inputOf(fresh.get(el.closest(IGNORED)));
+    return !!now && el.value === c.value && mineOver(c, now.value);
+  }
+
+  // Whether a box typed in is not to be sent: the page did not keep mine in it, or
+  // it is another row's by now. What it is to show is in `stored`.
+  function lost(el, c) {
+    if (!c.plain || stored.has(el)) return stored.has(el);
+    if (here(el) && rows(el) === c.rows && (kept.indexOf(el) >= 0 || c.now === c.value)) return false;
+    if (c.now !== undefined) stored.set(el, c.now);
+    return true;
   }
 
   // The same of a pick: its widget is put back as the server draws it, unless
@@ -480,7 +536,6 @@
   }
 
   function settle() {
-    var fields = kept;
     var others = [];
     var lines = new Map();
     if (docOf(form()) !== doc) typed.clear();
@@ -489,9 +544,10 @@
       else if (untouched(el, c)) others.push(el);
       else if (c.pick) lines.set(c.name, unpicked(el, c));
       // One entry for the radio buttons of a choice, one for each tick.
-      else if (c.choice || c.instant || stored.has(el)) lines.set(el.type === "checkbox" ? el : c.name, unsaved(el, c));
+      else if (c.choice || c.instant || lost(el, c)) lines.set(el.type === "checkbox" ? el : c.name, unsaved(el, c));
       else if (richField(el)) others.push(el);
     });
+    var fields = kept.filter(function (el) { return !stored.has(el); });
     down = false;
     doc = null;
     typed.clear();
@@ -514,12 +570,13 @@
     return !!fromEl.id && fromEl.id === toEl.id && shape(fromEl.name) === shape(toEl.name);
   }
 
-  // Whether another value is stored since in a number or the like posted long ago
-  // and never answered: mine is not sent over it. The first patch says so.
+  // Whether what a box typed in is drawn with is somebody else's, or can be: mine
+  // is not sent over it. `now`: as the box would show it.
   function theirs(fromEl, toEl) {
     var c = typed.get(fromEl);
-    if (!c || !c.plain || !c.old) return false;
-    return stored.has(fromEl) || (drawn(toEl) !== drawn(fromEl) && drawn(toEl) !== c.value);
+    if (!c || !c.plain) return false;
+    c.now = toEl.value;
+    return stored.has(fromEl) || (c.now !== c.value && (c.loose || !mineOver(c, c.now)));
   }
 
   // Called for each patched element, before LiveView's own rule. Each view

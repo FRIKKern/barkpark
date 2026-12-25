@@ -10,8 +10,8 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
   and rich text (`TextConfirmed` at the top, `RichTextRemote` in objects and
   rows). `attr/1` names them to the page, by input name with every row as `[]`.
   A rich text in an object or a row names itself (`data-pt-subfield`). Any
-  other field is sent only when the page kept it through the rejoin, and is
-  written as it is.
+  other field is written as it is, so the page sends it only when the store
+  still holds the value it was written on.
 
   ## One field in a post
 
@@ -34,8 +34,9 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
   A choice made in a list while the connection was down is never sent (decided 25
   December 2026, task-f52ddf06af07cceb): it could be written over somebody
   else's. Neither is a switch, a reference or a picture, nor a language's rich text
-  at the top, a date with a time, a colour or a number the page finds another value
-  stored in since (what was written is shown in full, to be copied). The page
+  at the top, a date, a colour, a number, a slug, a link or a plain text of a
+  language the page finds another value stored in since (what was written is shown
+  in full, to be copied). The page
   shows what is stored and posts what the person had chosen, marked
   (`phx-value-_bp_told`). Nothing is written. Each field says that it is not saved,
   and what to do (`tell/2`, `RefusedSave.tell/2`), until it is changed or the
