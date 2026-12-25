@@ -475,7 +475,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
             link_types={Map.get(@parent_assigns, :editor_link_types) || []}
             doc_key={@doc_key}
             doc_type={@doc_type}
-            document_rev={@document_rev}
+            document_rev={blocks_rev(@field, @editor_form, @document_rev, @parent_assigns)}
             form_gen={@form_gen}
             pick_gens={Map.get(@parent_assigns, :editor_pick_gens) || %{}}
             schema_admin={BarkparkWeb.Studio.Caps.admin_affordance?(Map.get(@parent_assigns, :caps))}
@@ -545,7 +545,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
             link_types={Map.get(@parent_assigns, :editor_link_types) || []}
             doc_key={@doc_key}
             doc_type={@doc_type}
-            document_rev={@document_rev}
+            document_rev={blocks_rev(@field, @editor_form, @document_rev, @parent_assigns)}
             form_gen={@form_gen}
             pick_gens={Map.get(@parent_assigns, :editor_pick_gens) || %{}}
             id_prefix={label_prefix}
@@ -566,6 +566,32 @@ defmodule BarkparkWeb.StudioComponents.Editor do
       _ -> nil
     end
   end
+
+  # The version a block field's canvas is given is the one its blocks are in: that of the
+  # page's own row, or of the newest row it has heard of. Blocks that are in neither get
+  # none, so the first write from them is a conflict.
+  defp blocks_rev(%{"editor" => "blocks", "name" => name}, form, rev, %{editor_doc: _} = assigns)
+       when is_binary(rev) do
+    shown = Map.get(form, name)
+    seen = BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle.seen_doc(assigns)
+
+    Enum.find_value([assigns.editor_doc, seen], "no-version", fn
+      %{content: content, rev: rev} when is_binary(rev) ->
+        if same_blocks?((content || %{})[name], shown), do: rev
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp blocks_rev(_field, _form, rev, _assigns), do: rev
+
+  # Plain text is given a new block id each time it is read as blocks, so the stored
+  # values are compared first.
+  defp same_blocks?(stored, shown),
+    do:
+      stored == shown or
+        Barkpark.Content.field_blocks(stored) == Barkpark.Content.field_blocks(shown)
 
   # [classic-body-is-blocks] task-310e40394d3b83da. A document that carries a
   # top-level `content["blocks"]` list (every post Studio creates from a layout
@@ -1005,6 +1031,9 @@ defmodule BarkparkWeb.StudioComponents.Editor do
               data-desk-undo-keys={desk?(@parent_assigns) && BarkparkWeb.Studio.Desk.DocUndo.names(@editor_schema)}
               data-studio-held={not desk?(@parent_assigns) && BarkparkWeb.Studio.Desk.LeaveGuard.message(@parent_assigns)}
               phx-value-_bp_doc={BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, @editor_doc.type, @editor_doc.doc_id)}
+              data-bp-too-large={gettext("Not saved: this document is too large for Studio to save. What you typed is still here. Copy it before you leave the page.")}
+              data-bp-stale={gettext("Not saved: load the page again to go on writing. What you typed is still here. Copy it first.")}
+              data-bp-stopped={gettext("The last press was not carried out. The Copy buttons only copy what is saved: select the text and copy it with the keyboard.")}
             >
               <%!-- Per field, the number of the last remote value this page
                     showed (bp-array-focus.js; `RemoteValues.seen_value/1`

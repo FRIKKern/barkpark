@@ -155,6 +155,7 @@ const expected = {
     "_ro|value|011|function|_ro|0",
     "_rt|value|011|function|_rt|1",
     "_saveMaster|value|011|function|_saveMaster|1",
+    "_sawServerBlocks|value|011|function|_sawServerBlocks|3",
     "_scheduleCommentRangesEmit|value|011|function|_scheduleCommentRangesEmit|0",
     "_scheduleEmit|value|011|function|_scheduleEmit|0",
     "_scheduleSelectionEmit|value|011|function|_scheduleSelectionEmit|0",

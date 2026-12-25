@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/FRIKKern/barkpark/internal/firstpublish"
 )
 
 // vercel_cmd.go is `bp vercel quick-setup` — the one-shot "stand up a new
@@ -133,6 +135,13 @@ func runVercelQuickSetup(out *writer, g globals, args []string) int {
 
 	scopedPrefix := vercelScopedPrefix(opt.site, project)
 	scopedBase := base + scopedPrefix // …/w/<site>/p/default
+
+	// A seed that cannot be published is refused before the first write.
+	if opt.seed != "" && opt.publishType != "" {
+		if _, err := vercelSeedDocs(opt.seed, opt.publishType); err != nil {
+			return vercelFail(out, machine, "seed", err.Error()+"; nothing was written", exitUsage)
+		}
+	}
 
 	out.progressf("▸ quick-setup '%s' on %s (dataset=%s)", opt.site, base, dataset)
 
@@ -467,10 +476,30 @@ func vercelApplySchema(out *writer, scopedBase, dataset, token, schemaFile strin
 	return nil
 }
 
-// vercelSeed POSTs the seed mutations to the SCOPED mutate URL, then — when a
-// publishType is given — publishes every seeded doc id. The publish mutation
-// requires BOTH id AND type (DEPLOYING.md gotcha #2).
+// vercelSeedDocs reads the documents of a seed file that is to be published.
+func vercelSeedDocs(seedFile, publishType string) ([]map[string]any, error) {
+	data, err := os.ReadFile(seedFile)
+	if err != nil {
+		return nil, fmt.Errorf("read seed %s: %w", seedFile, err)
+	}
+	docs, err := firstpublish.Docs(data, publishType)
+	if err != nil {
+		return nil, fmt.Errorf("cannot publish %s: %w", seedFile, err)
+	}
+	return docs, nil
+}
+
+// vercelSeed writes the seed file to the SCOPED mutate URL. Without a
+// publishType it lands as drafts in one request; with one, each new document is
+// created and published (see publishNewDoc).
 func vercelSeed(out *writer, scopedBase, dataset, token, seedFile, publishType string) error {
+	if publishType != "" {
+		docs, err := vercelSeedDocs(seedFile, publishType)
+		if err != nil {
+			return err
+		}
+		return vercelPublishDocs(out, scopedBase, dataset, token, docs)
+	}
 	data, err := os.ReadFile(seedFile)
 	if err != nil {
 		return fmt.Errorf("read seed %s: %w", seedFile, err)
@@ -488,85 +517,33 @@ func vercelSeed(out *writer, scopedBase, dataset, token, seedFile, publishType s
 		return serr
 	}
 	out.progressf("  ✓ seeded (createOrReplace lands as drafts)")
-
-	if publishType == "" {
-		return nil
-	}
-
-	ids, err := vercelSeedIDs(data)
-	if err != nil {
-		return err
-	}
-	pub := vercelPublishPayload(ids, publishType)
-	pubBody, _ := json.Marshal(pub)
-	status, respBody, err = doRequest("POST", u, vercelJSONHeaders(token), pubBody)
-	if err != nil {
-		return err
-	}
-	if status < 200 || status >= 300 {
-		ae := classifyError(status, respBody)
-		return fmt.Errorf("publish: status %d: %s", status, ae.errorMessage())
-	}
-	// len(ids) comes off the LOCAL seed file, not the response — the count is
-	// not a measurement, so the receipt it appears in has to be.
-	if serr := builtinWriteReceiptErr("publish", status, respBody); serr != nil {
-		return serr
-	}
-	out.progressf("  ✓ published %d document(s) of type '%s'", len(ids), publishType)
 	return nil
 }
 
-// vercelSeedIDs extracts the document ids from a seed payload's mutations,
-// reading createOrReplace._id then create._id (matching the shell script's jq).
-func vercelSeedIDs(seed []byte) ([]string, error) {
-	var env struct {
-		Mutations []struct {
-			CreateOrReplace map[string]json.RawMessage `json:"createOrReplace"`
-			Create          map[string]json.RawMessage `json:"create"`
-		} `json:"mutations"`
-	}
-	if err := json.Unmarshal(seed, &env); err != nil {
-		return nil, fmt.Errorf("parse seed mutations: %w", err)
-	}
-	var ids []string
-	for _, m := range env.Mutations {
-		if id := rawID(m.CreateOrReplace); id != "" {
-			ids = append(ids, id)
+// vercelPublishDocs fails when a document stays an unpublished draft: the site
+// would go up without it.
+func vercelPublishDocs(out *writer, scopedBase, dataset, token string, docs []map[string]any) error {
+	target := newDocTarget(scopedBase, dataset, vercelJSONHeaders(token))
+	published, drafts := 0, 0
+	for _, doc := range docs {
+		outcome, err := publishNewDoc(target, doc)
+		if err != nil {
+			return fmt.Errorf("publish: %w", err)
+		}
+		switch {
+		case outcome == firstpublish.Published:
+			published++
 			continue
+		case !outcome.Live():
+			drafts++
 		}
-		if id := rawID(m.Create); id != "" {
-			ids = append(ids, id)
-		}
+		out.progressf("  · %s", notPublishedNote(target, doc, outcome))
 	}
-	return ids, nil
-}
-
-// rawID pulls a string "_id" out of a mutation document map.
-func rawID(doc map[string]json.RawMessage) string {
-	if doc == nil {
-		return ""
+	if drafts > 0 {
+		return fmt.Errorf("%d of %d document(s) are drafts that are not published. Publish them as named above, then run this again", drafts, len(docs))
 	}
-	raw, ok := doc["_id"]
-	if !ok {
-		return ""
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return ""
-	}
-	return s
-}
-
-// vercelPublishPayload builds the {"mutations":[{"publish":{"id","type"}}]} body.
-// publish needs BOTH id and type, else the server 400s.
-func vercelPublishPayload(ids []string, publishType string) map[string]any {
-	muts := make([]map[string]any, 0, len(ids))
-	for _, id := range ids {
-		muts = append(muts, map[string]any{
-			"publish": map[string]string{"id": id, "type": publishType},
-		})
-	}
-	return map[string]any{"mutations": muts}
+	out.progressf("  ✓ published %d of %d document(s)", published, len(docs))
+	return nil
 }
 
 // vercelMintReadToken mints a read-only, workspace-bound token over HTTPS via the

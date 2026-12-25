@@ -124,7 +124,13 @@ func isKnownGlobalFlag(tok string) bool {
 	if eq := strings.IndexByte(tok, '='); eq >= 0 && strings.HasPrefix(tok, "--") {
 		key = tok[:eq]
 	}
-	return valueFlags[key] || boolFlags[key]
+	return valueFlags[key] || boolFlags[key] || asksForHelp(key)
+}
+
+// asksForHelp is true for --help, for -h, and for -h written together with other
+// short global flags (-qh). A word like -fixed is text.
+func asksForHelp(a string) bool {
+	return a == "--help" || strings.HasPrefix(a, "-") && strings.Contains(a, "h") && strings.Trim(a[1:], "swpdoqvhV") == ""
 }
 
 // parseGlobals extracts recognised global flags from anywhere in args and
@@ -145,6 +151,22 @@ func isKnownGlobalFlag(tok string) bool {
 // KNOWN global value-flags.
 func parseGlobals(args []string) (globals, []string, error) {
 	g := globals{}
+	// Help first, so that no spelling of it becomes an argument or a flag's value.
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if valueFlags[a] && i+1 < len(args) && args[i+1] == "--" {
+			i++ // the value of a, as it is read below
+			continue
+		}
+		if flag, _, valued := strings.Cut(a, "="); asksForHelp(flag) {
+			if g.help = true; valued {
+				return g, nil, fmt.Errorf("flag %q takes no value", flag)
+			}
+		}
+	}
 	var rest []string
 	i := 0
 	for i < len(args) {
@@ -154,6 +176,11 @@ func parseGlobals(args []string) (globals, []string, error) {
 		// command's own parser sees it too (task-379127ebdf341017).
 		if a == "--" {
 			return g, append(rest, args[i:]...), nil
+		}
+
+		if asksForHelp(a) {
+			i++
+			continue
 		}
 
 		// Plain positional or bare "-": passes through to rest.
@@ -285,8 +312,6 @@ func (g *globals) set(key, val string) error {
 		}
 		g.offset = n
 		g.offsetSet = true
-	case "-h", "--help":
-		g.help = true
 	case "--version", "-V":
 		g.version = true
 	default:

@@ -3264,10 +3264,10 @@ defmodule Barkpark.Content.Papers.BlockOps do
        when is_binary(doc_id) and is_binary(type) and is_binary(field) and is_list(ops) do
     # The batch writes the draft, so it reads and fences the draft when one exists (#28388).
     target_doc_id = DraftId.draft_id(DraftId.published_id(doc_id))
+    base = fn -> get_document_op_base(target_doc_id, doc_id, type, dataset, opts) end
 
-    with {:ok, %Document{} = doc} <-
-           get_document_op_base(target_doc_id, doc_id, type, dataset, opts),
-         {:ok, doc} <- hold_fields_fenced_row(doc, opts),
+    with {:ok, %Document{} = doc} <- base.(),
+         {:ok, doc} <- hold_fields_fenced_row(doc, opts, base),
          {:ok, opts} <- field_ops_fence(doc, field, ops, dataset, opts),
          {:ok, field_def, schema} <- field_definition(type, dataset, field, opts),
          content = doc.content || %{},
@@ -3396,23 +3396,43 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # (task-826d977bfd0a6ad8): the document-ops lock orders field batches, but not a writer
   # that skips it, which could otherwise commit between this read and the rev-fenced
   # write and turn a field check into a bare 412. Re-read by primary key, inside the
-  # batch transaction, so the scope checks of the first read stand.
-  defp hold_fields_fenced_row(%Document{id: pk} = doc, opts) do
+  # batch transaction, so the scope checks of the first read stand. A row gone in between
+  # (a publish moved the draft) reads the base once more, as `FieldFence.hold_base/5` does.
+  defp hold_fields_fenced_row(%Document{id: pk} = doc, opts, refetch, retries \\ 1) do
     if Keyword.get(opts, :fence) == :fields do
       case Repo.one(from(d in Document, where: d.id == ^pk, lock: "FOR UPDATE")) do
-        %Document{} = held -> {:ok, held}
-        nil -> {:error, :not_found}
+        %Document{} = held ->
+          {:ok, held}
+
+        nil when retries > 0 ->
+          with {:ok, base} <- refetch.(),
+               do: hold_fields_fenced_row(base, opts, refetch, retries - 1)
+
+        nil ->
+          {:error, :not_found}
       end
     else
       {:ok, doc}
     end
   end
 
-  defp field_unchanged_since(doc, field, if_rev, dataset, opts) do
+  # The stored copy of this document at `if_rev`, or `:error`. Two types can share a
+  # document id. What the database cannot look up (a NUL byte) is no copy.
+  defp content_at(doc, if_rev, dataset, opts) do
     # The snapshot is read with the caller's own opts: the owner rule on history applies.
-    with {:ok, %{doc_id: snap_id, content: %{} = snap}} <-
+    with true <- String.valid?(if_rev) and not String.contains?(if_rev, <<0>>),
+         {:ok, %{doc_id: snap_id, content: %{} = snap} = copy} <-
            Content.get_revision_by_rev(if_rev, dataset, opts),
+         true <- copy.type == doc.type,
          true <- DraftId.published_id(snap_id) == DraftId.published_id(doc.doc_id) do
+      {:ok, snap}
+    else
+      _ -> :error
+    end
+  end
+
+  defp field_unchanged_since(doc, field, if_rev, dataset, opts) do
+    with {:ok, snap} <- content_at(doc, if_rev, dataset, opts) do
       # A missing field is not a `null` one, and `1` is not `1.0`.
       Map.fetch(snap, field) === Map.fetch(doc.content || %{}, field)
     else
@@ -3421,10 +3441,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   end
 
   defp blocks_unchanged_since?(doc, field, ops, if_rev, dataset, opts) do
-    # The snapshot is read with the caller's own opts: the owner rule on history applies.
-    with {:ok, %{doc_id: snap_id, content: %{} = snap}} <-
-           Content.get_revision_by_rev(if_rev, dataset, opts),
-         true <- DraftId.published_id(snap_id) == DraftId.published_id(doc.doc_id) do
+    with {:ok, snap} <- content_at(doc, if_rev, dataset, opts) do
       now = doc.content || %{}
 
       __MODULE__.BlockFence.unchanged?(
@@ -4779,7 +4796,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   defp normalize_render_block(%{"type" => "list", "items" => items} = block)
        when is_list(items) do
-    Map.put(block, "items", Enum.map(items, &normalize_wrapped_list_item/1))
+    item = if block["task"] == true, do: &wrapped_words/1, else: &normalize_wrapped_list_item/1
+    Map.put(block, "items", Enum.map(items, item))
   end
 
   defp normalize_render_block(%{"type" => "table", "content" => content} = block)
@@ -4938,8 +4956,15 @@ defmodule Barkpark.Content.Papers.BlockOps do
       block,
       "items",
       Enum.map(items, fn
-        item when is_list(item) -> item |> unwrap_block_wrappers() |> normalize_inline_nodes()
-        item -> item
+        item when is_list(item) ->
+          item |> unwrap_block_wrappers() |> normalize_inline_nodes()
+
+        # A checklist's item that is only words, which stays a map.
+        %{"content" => words} = item when is_list(words) and map_size(item) == 1 ->
+          %{"content" => words |> unwrap_block_wrappers() |> normalize_inline_nodes()}
+
+        item ->
+          item
       end)
     )
   end
@@ -5070,6 +5095,13 @@ defmodule Barkpark.Content.Papers.BlockOps do
        do: [%{"type" => "text", "value" => text}]
 
   defp normalize_wrapped_list_item(item), do: item
+
+  # A checklist item stays a map: Studio's Markdown view reads a bare array in a
+  # checklist as an item whose box it cannot keep, and opens the Paper read-only.
+  defp wrapped_words(%{"text" => text} = item) when is_binary(text) and map_size(item) == 1,
+    do: %{"content" => [%{"type" => "text", "value" => text}]}
+
+  defp wrapped_words(item), do: item
 
   defp normalize_legacy_list_shape(block, ordered_default) do
     source =

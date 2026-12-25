@@ -28,7 +28,7 @@
   background: var(--bark-toggle-bg);
   color: var(--bark-toggle-fg);
   font-size: var(--bark-toggle-text);
-  font-weight: 500;
+  font-weight: var(--bark-button-weight);
   line-height: 1;
   transition: none;
 

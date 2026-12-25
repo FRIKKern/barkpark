@@ -159,5 +159,36 @@ defmodule Barkpark.Sites.BuildLogScrubLockTest do
       refute folded =~ @pat
       assert folded =~ "BARKPARK_TOKEN=[redacted]"
     end
+
+    test "a big log is written in blocks, not a line at a time" do
+      # Counts the messages the fold sends, not its time: the time of the same
+      # fold has been 0.5 s and over 60 s in CI, depending on the runner's load.
+      lines = 20_000
+      path = tmp_log(String.duplicate("npm WARN deprecated something@1.0.0\n", lines))
+
+      fold =
+        Task.async(fn ->
+          receive do: (:go -> BuildLogScrub.scrub_file(path))
+        end)
+
+      :erlang.trace(fold.pid, true, [:send])
+      send(fold.pid, :go)
+      assert Task.await(fold, :infinity) == :ok
+
+      delivered = :erlang.trace_delivered(fold.pid)
+      assert_receive {:trace_delivered, _, ^delivered}, 30_000
+
+      sent = count_sends(fold.pid, 0)
+      assert sent > 0, "the trace saw nothing, so this test measured nothing"
+      assert sent < div(lines, 100), "folding #{lines} lines sent #{sent} messages"
+    end
+
+    defp count_sends(pid, n) do
+      receive do
+        {:trace, ^pid, :send, _msg, _to} -> count_sends(pid, n + 1)
+      after
+        0 -> n
+      end
+    end
   end
 end

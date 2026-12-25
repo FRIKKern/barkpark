@@ -126,6 +126,7 @@ defmodule BarkparkWeb.Studio.Caps do
   alias BarkparkWeb.Studio.Desk.DocStatus
   alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.DeskLive
+  alias BarkparkWeb.Studio.StudioLive.LeftPost
 
   # ── event classification (default-DENY: unclassified ⇒ :deny) ───────────────
 
@@ -1166,7 +1167,7 @@ defmodule BarkparkWeb.Studio.Caps do
             ctx,
             type,
             doc_id,
-            edited_fields(event, params, assigns),
+            edited_fields(event, LeftPost.params(params), assigns),
             dataset,
             opts
           )

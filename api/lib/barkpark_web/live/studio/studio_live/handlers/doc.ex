@@ -531,38 +531,53 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
   @doc """
   The open document read from the store now, for a copy of it, as the page
   reads it when it opens: in the socket's scope, the draft if there is one,
-  else the published version, redacted for a viewer (`ViewerClamp`). nil when
-  the store no longer has the document the page holds.
+  else the published version, redacted for a viewer (`ViewerClamp`). The
+  viewer's access is asked first (`ViewerClamp.reader/1`). `{:ok, doc}`, or
+  `{:error, words}` when the viewer may not read, or the store no longer has
+  the document the page holds.
   """
   def stored(%{assigns: %{editor_doc: %{doc_id: id} = held, editor_type: type}} = socket) do
-    scope = ScopeHelpers.scope_opts(socket)
-    {doc, _, _} = Content.fetch_doc_with_draft(type, id, socket.assigns.dataset, scope)
-
-    if doc && place(doc) == place(held),
-      do: ViewerClamp.doc(doc, socket.assigns[:editor_schema], socket)
+    with {:ok, viewer, reader} <- ViewerClamp.reader(socket.assigns),
+         scope = Keyword.put(ScopeHelpers.scope_opts(socket), :caller_context, reader),
+         {%{} = doc, _, _} <-
+           Content.fetch_doc_with_draft(type, id, socket.assigns.dataset, scope),
+         true <- place(doc) == place(held) do
+      {:ok, ViewerClamp.for_viewer(doc, socket.assigns[:editor_schema], viewer)}
+    else
+      :error -> {:error, no_access()}
+      _ -> {:error, gettext("The document is no longer there")}
+    end
   end
 
-  def stored(_socket), do: nil
+  @doc "What a copy says when the viewer may not read."
+  def no_access, do: gettext("You don't have access to do that.")
 
   defp place(doc), do: {Map.get(doc, :workspace_id), Map.get(doc, :project_id)}
 
   # What the editor typed or cleared that the store has not taken is not in the
-  # copy, and the page may leave it: both are said.
+  # copy, and the page says so.
   defp name_left_out(socket) do
     case LeaveGuard.not_stored(socket.assigns) do
-      nil ->
-        socket
-
-      fields ->
-        put_flash(
-          socket,
-          :error,
-          gettext(
-            "Not saved, so not in the copy: %{fields}. The original stays as it was last saved.",
-            fields: fields
-          )
-        )
+      nil -> socket
+      fields -> put_flash(socket, :error, left_out(desk?(socket), fields))
     end
+  end
+
+  # The desk goes on to the copy at once, and the words with the page
+  # (`LeaveGuard.done/2`). Elsewhere the page keeps them, and asks before it
+  # goes to the copy (`LeaveAsk.params/4`).
+  defp left_out(true, fields) do
+    gettext(
+      "Not saved, so not in the copy and no longer on the page: %{fields}. The original stays as it was last saved.",
+      fields: fields
+    )
+  end
+
+  defp left_out(false, fields) do
+    gettext(
+      "Not saved, so not in the copy: %{fields}. The original stays as it was last saved.",
+      fields: fields
+    )
   end
 
   # The type's rules refused the copy: each field by its title, with its words.
@@ -577,7 +592,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
 
   def duplicate_doc(%{assigns: %{editor_doc: %{}, editor_type: type}} = socket)
       when is_binary(type) do
-    if doc = stored(socket) do
+    with {:ok, doc} <- stored(socket) do
       opts = Shared.hook_opts(socket) ++ copy_opts(socket)
 
       dataset = socket.assigns.dataset
@@ -620,7 +635,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
           {:noreply, put_flash(socket, :error, gettext("Failed to duplicate"))}
       end
     else
-      {:noreply, put_flash(socket, :error, gettext("The document is no longer there"))}
+      {:error, words} -> {:noreply, put_flash(socket, :error, words)}
     end
   end
 

@@ -1,12 +1,16 @@
 defmodule BarkparkWeb.Studio.CopyIsThePage.HaltOnFail do
   @moduledoc false
-  # Refuses a write whose note holds "FAIL" or is empty: what the editor typed,
-  # or cleared, is not saved.
+  # Refuses a write whose note holds "FAIL" or is empty, or with "FAIL" in a
+  # row: what the editor typed, or cleared, is not saved.
   def lifecycle_hooks, do: %{before_save: [&__MODULE__.halt/1]}
 
   def halt(%{doc: doc}) do
     note = get_in(doc, ["content", "note"])
-    if note in [nil, ""] or String.contains?(note, "FAIL"), do: {:halt, "test"}, else: :ok
+    rows = for %{"label" => label} <- get_in(doc, ["content", "rows"]) || [], do: label
+
+    if note in [nil, ""] or Enum.any?([note | rows], &(&1 =~ "FAIL")),
+      do: {:halt, "test"},
+      else: :ok
   end
 
   def halt(_), do: :ok
@@ -20,23 +24,31 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
 
   Words typed just before the press are saved first: the page's script posts a
   waiting input before the click (`bp-array-focus.js`). What the store refused
-  is not in the copy, and the page says so.
+  is not in the copy, and the page says so. The desk goes on to the copy, and
+  those words are gone; the classic view keeps them and asks before it leaves.
 
-  Duplicate is in the desk and the classic view; Copy document, Copy field and
-  a row's Copy are the desk's.
+  They ask first whether the viewer may still read.
+
+  A row's Copy takes the row the page shows: the editor's own words also when
+  the store refused them, and never a neighbour somebody else put in its place.
+
+  Duplicate is in the desk and the classic view; the two Copy items are the
+  desk's.
   """
   use BarkparkWeb.ConnCase, async: false
 
+  import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
 
-  alias Barkpark.{Auth, Content, Repo}
-  alias Barkpark.Content.Validation
+  alias Barkpark.{Accounts, Auth, Content, Repo, Tenancy}
+  alias Barkpark.Content.{CallerContext, Validation}
   alias BarkparkWeb.EditorPost
   alias BarkparkWeb.Studio.CopyIsThePage.HaltOnFail
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Doc
 
   @dataset "production"
-  @left_out "Not saved, so not in the copy: Note. The original stays as it was last saved."
   @gone "The document is no longer there"
+  @no_access "You don't have access to do that."
 
   @fields [
     %{"name" => "title", "title" => "Title", "type" => "string"},
@@ -57,8 +69,22 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
       "name" => "rows",
       "title" => "Rows",
       "type" => "arrayOf",
-      "of" => %{"type" => "composite", "fields" => [%{"name" => "label", "type" => "string"}]}
+      "of" => %{
+        "type" => "composite",
+        "fields" => [
+          %{"name" => "label", "type" => "string"},
+          %{
+            "name" => "parts",
+            "type" => "arrayOf",
+            "of" => %{
+              "type" => "composite",
+              "fields" => [%{"name" => "word", "type" => "string"}]
+            }
+          }
+        ]
+      }
     },
+    %{"name" => "tags", "title" => "Tags", "type" => "arrayOf", "of" => %{"type" => "string"}},
     %{"name" => "body", "title" => "Body", "type" => "richText"}
   ]
 
@@ -119,9 +145,24 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
 
   defp open(c, view) do
     path = if view == :desk, do: "_desk/#{c.type};#{c.id}", else: "#{c.type}/#{c.id}"
-    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => c.token})
+    session = c[:session] || %{"api_token" => c.token}
+    conn = Plug.Test.init_test_session(scoped_conn(), session)
     {:ok, page, _html} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{path}"))
+    # The desk reads the document after the first page is there.
+    render_async(page, 5_000)
+    _ = EditorPost.marks(page)
+    assert showing(page, "note") == (stored(c).content["note"] || "")
     page
+  end
+
+  # What the form has in a field.
+  defp showing(page, name) do
+    page
+    |> element(~s(#editor-form input[name="doc[#{name}]"]))
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.attribute("value")
+    |> List.first()
   end
 
   # The page's own post, with one input changed.
@@ -131,19 +172,85 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
     |> render_change(%{"doc" => %{name => value}, "_target" => ["doc", name]})
   end
 
+  # The test itself sees every owner's documents.
+  @sees_all [caller_context: %CallerContext{principal_type: :user, is_admin: true}]
+
   # The draft, else the published document.
   defp stored(c) do
-    {doc, _draft?, _published?} = Content.fetch_doc_with_draft(c.type, c.id, @dataset)
+    {doc, _draft?, _published?} =
+      Content.fetch_doc_with_draft(c.type, c.id, @dataset, @sees_all)
+
     doc
   end
 
-  defp all(c), do: Content.list_documents(c.type, @dataset, perspective: :raw)
+  defp all(c),
+    do: Content.list_documents(c.type, @dataset, [perspective: :raw] ++ @sees_all)
 
-  # A change the page has not heard of.
-  defp store_silently(c, more) do
+  # New words the page has not heard of: it still shows the old ones.
+  defp store_silently(c, page) do
     doc = stored(c)
-    doc |> Ecto.Changeset.change(content: Map.merge(doc.content, more)) |> Repo.update!()
+    content = Map.put(doc.content, "note", "New words")
+    doc |> Ecto.Changeset.change(content: content) |> Repo.update!()
+    assert showing(page, "note") == "Old words"
   end
+
+  # Another editor puts a row first in both lists; the page still shows its own.
+  defp rows_first_silently(c, page) do
+    doc = stored(c)
+    first = %{"_key" => "r0", "label" => "Put above", "parts" => [%{"word" => "other"}]}
+
+    content =
+      doc.content
+      |> Map.update!("rows", &[first | &1])
+      |> Map.update!("tags", &["Put above" | &1])
+
+    doc |> Ecto.Changeset.change(content: content) |> Repo.update!()
+    refute render(page) =~ "Put above"
+  end
+
+  # The viewer's token ends while the page is open, and nobody tells the page.
+  defp end_access!(c) do
+    {:ok, token} = Auth.verify_token(c.token)
+    past = DateTime.add(DateTime.utc_now(), -60)
+    from(t in Auth.ApiToken, where: t.id == ^token.id) |> Repo.update_all(set: [expires_at: past])
+  end
+
+  # A person with a seat in the workspace.
+  defp person!(role) do
+    {:ok, user} =
+      Accounts.register_user(%{
+        email: "copy-page-#{System.unique_integer([:positive])}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    workspace_id = Barkpark.TenancyFixtures.default_workspace_id!()
+    {:ok, _} = Tenancy.Auth.create_membership(workspace_id, user.id, role, "user")
+    user
+  end
+
+  # A document somebody else owns, of a type where only its owner and an admin
+  # may read it. The viewer is an admin, signed in with a token of their own:
+  # the token itself never says admin.
+  defp anothers_document!(c) do
+    c = %{c | type: c.type <> "o", id: c.id <> "o"}
+    schema!(c.type, %{"fields" => @fields, "owner_scoped" => true})
+    seed!(c, full())
+    c |> stored() |> Ecto.Changeset.change(owner_id: person!("member").id) |> Repo.update!()
+
+    admin = person!("admin")
+    raw = "copy-page-own-" <> Ecto.UUID.generate()
+    workspace_id = Barkpark.TenancyFixtures.default_workspace_id!()
+
+    {:ok, _} =
+      Auth.create_token(raw, "copy-page-own", @dataset, ~w(read write publish), workspace_id,
+        owner_user_id: admin.id
+      )
+
+    c |> Map.put(:token, raw) |> Map.put(:person, admin)
+  end
+
+  defp seat(user),
+    do: from(m in Tenancy.Membership, where: m.principal_id == ^user.id)
 
   # The document deleted, and the marks a press made just before carries: the
   # desk can find out by itself, and then draws no form to read them from.
@@ -183,6 +290,31 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
 
     assert Content.draft?(copy.doc_id)
     copy
+  end
+
+  # What the page says of a field whose words the store refused.
+  defp left_out(:desk),
+    do:
+      "Not saved, so not in the copy and no longer on the page: Note. " <>
+        "The original stays as it was last saved."
+
+  defp left_out(:classic),
+    do: "Not saved, so not in the copy: Note. The original stays as it was last saved."
+
+  @question "#studio-leave-dialog"
+
+  # Where the refused words are after Duplicate. The desk is at the copy.
+  defp words_go(:desk, page), do: refute(render(page) =~ "My words FAIL")
+
+  # The classic view still has them, and asks; Leave goes on to the copy.
+  defp words_go(:classic, page) do
+    assert has_element?(page, @question, "Not saved: Note. What you typed there will be lost.")
+    assert showing(page, "note") == "My words FAIL"
+
+    page |> element(~s(#{@question} button[phx-click="desk-leave-go"])) |> render_click()
+    refute has_element?(page, @question)
+    refute render(page) =~ "My words FAIL"
+    assert showing(page, "note") == "Old words"
   end
 
   # Every field but the title, which the classic view gives " (copy)".
@@ -228,7 +360,7 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
       test "a save the page has not drawn yet is in the copy", c do
         seed!(c, full())
         a = open(c, @view)
-        store_silently(c, %{"note" => "New words"})
+        store_silently(c, a)
 
         copy = duplicate(c, a)
         assert copy.content["note"] == "New words"
@@ -256,6 +388,39 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
         EditorPost.press(a, "duplicate-doc", %{}, marks)
         assert render(a) =~ @gone
         assert all(c) == []
+      end
+
+      test "a viewer who may no longer read gets no copy", c do
+        seed!(c, full())
+        a = open(c, @view)
+        end_access!(c)
+
+        # The page's gate refuses the press.
+        EditorPost.press(a, "duplicate-doc")
+        assert render(a) =~ Plug.HTML.html_escape(@no_access)
+        assert [_the_original] = all(c)
+
+        # So does the handler, which the gate comes before.
+        socket = Phoenix.LiveView.clear_flash(:sys.get_state(a.pid).socket)
+        {:noreply, socket} = Doc.duplicate_doc(socket)
+        assert Phoenix.Flash.get(socket.assigns.flash, :error) == @no_access
+        assert [_the_original] = all(c)
+      end
+
+      test "an admin with a token of their own copies somebody else's document", c do
+        c = anothers_document!(c)
+        a = open(c, @view)
+        assert duplicate(c, a).content["note"] == "Old words"
+      end
+
+      test "one who is no longer an admin does not copy somebody else's document", c do
+        c = anothers_document!(c)
+        a = open(c, @view)
+        {1, _} = Repo.update_all(seat(c.person), set: [role: "member"])
+
+        EditorPost.press(a, "duplicate-doc")
+        assert render(a) =~ @gone
+        assert [_the_original] = all(c)
       end
 
       test "a slug and a date with a value are copied, not made anew", c do
@@ -291,7 +456,8 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
         copy = duplicate(c, a)
         assert copy.content["note"] == "Old words"
         assert copy.content["summary"] == "New summary"
-        assert render(a) =~ @left_out
+        assert render(a) =~ left_out(@view)
+        words_go(@view, a)
       end
 
       test "a clear the store refused is not in the copy, and the page names the field", c do
@@ -302,7 +468,7 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
         assert stored(c).content["note"] == "Old words"
 
         assert duplicate(c, a).content["note"] == "Old words"
-        assert render(a) =~ @left_out
+        assert render(a) =~ left_out(@view)
       end
 
       test "a copy the type's rules refuse names the field", c do
@@ -345,7 +511,7 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
     test "a save the page has not drawn yet is copied, and a document that is gone is not", c do
       seed!(c, full())
       a = open(c, :desk)
-      store_silently(c, %{"note" => "New words"})
+      store_silently(c, a)
       assert copy_field(a, "note") == "New words"
       assert copy_document(a)["note"] == "New words"
 
@@ -356,25 +522,82 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
       assert_push_event(a, "desk:doc-copied", %{empty: @gone})
     end
 
-    test "a row's Copy takes the row as it is stored, also before the page has drawn it", c do
+    test "a row's Copy takes the editor's own words when the store refused them", c do
+      refuse_fail()
       seed!(c, full())
       a = open(c, :desk)
+      name = "doc[rows][0].label"
 
-      store_silently(c, %{
-        "rows" => [
-          %{"_key" => "r0", "label" => "Zero"},
-          %{"_key" => "r1", "label" => "New words"}
-        ]
-      })
+      a
+      |> form("#editor-form")
+      |> render_change(%{name => "My words FAIL", "_target" => [name]})
+
+      assert [%{"label" => "One"}, _] = stored(c).content["rows"]
+      assert has_element?(a, ~s(#editor-form input[name="#{name}"][value="My words FAIL"]))
 
       row = %{"field" => "rows", "path" => "doc[rows]", "index" => "0", "key" => "r1"}
-      EditorPost.press(a, "desk-item-copy", row)
-      assert_push_event(a, "desk:field-copied", %{field: "rows", json: json})
-      assert [%{"_key" => "r1", "label" => "New words"}] = Jason.decode!(json)["value"]
+      assert %{"_key" => "r1", "label" => "My words FAIL"} = copy_row(a, row)
+    end
 
-      marks = gone!(c, a)
-      EditorPost.press(a, "desk-item-copy", row, marks)
-      assert_push_event(a, "desk:field-copied", %{field: "rows", empty: @gone})
+    test "a row's Copy takes the row on the page when somebody put one above it", c do
+      rows = [%{"_key" => "r1", "label" => "One", "parts" => [%{"word" => "mine"}]}]
+      seed!(c, Map.merge(full(), %{"rows" => rows, "tags" => ["Red", "Blue"]}))
+      a = open(c, :desk)
+      rows_first_silently(c, a)
+
+      # A text without a key, and a list in a row, are found by their place.
+      assert copy_row(a, %{"field" => "tags", "path" => "doc[tags]", "index" => "0"}) == "Red"
+
+      part = %{"field" => "rows", "path" => "doc[rows][0].parts", "index" => "0"}
+      assert %{"word" => "mine"} = copy_row(a, part)
+    end
+
+    for {what, event, params, answer} <- [
+          {"Copy field", "desk-field-copy", %{"field" => "note"}, "desk:field-copied"},
+          {"Copy document", "desk-doc-copy", %{}, "desk:doc-copied"}
+        ] do
+      test "#{what}: a viewer who may no longer read gets a plain message and no words", c do
+        seed!(c, full())
+        a = open(c, :desk)
+        store_silently(c, a)
+        end_access!(c)
+
+        EditorPost.press(a, unquote(event), unquote(Macro.escape(params)))
+        assert_push_event(a, unquote(answer), said)
+        assert %{empty: @no_access} = said
+        refute Map.has_key?(said, :json)
+      end
+    end
+
+    test "an admin with a token of their own copies from somebody else's document", c do
+      c = anothers_document!(c)
+      a = open(c, :desk)
+      store_silently(c, a)
+      assert copy_field(a, "note") == "New words"
+      assert copy_document(a)["note"] == "New words"
+
+      # No longer an admin: no words.
+      {1, _} = Repo.update_all(seat(c.person), set: [role: "member"])
+      EditorPost.press(a, "desk-field-copy", %{"field" => "note"})
+      assert_push_event(a, "desk:field-copied", %{field: "note", empty: @gone})
+      EditorPost.press(a, "desk-doc-copy")
+      assert_push_event(a, "desk:doc-copied", %{empty: @gone})
+    end
+
+    test "one who is signed in with an account copies until their seat is taken away", c do
+      seed!(c, full())
+      user = person!("member")
+      {:ok, raw} = Accounts.create_user_session_token(user)
+      a = open(Map.put(c, :session, %{"user_session" => raw}), :desk)
+      store_silently(c, a)
+      assert copy_field(a, "note") == "New words"
+      assert copy_document(a)["note"] == "New words"
+
+      {1, _} = Repo.delete_all(seat(user))
+      EditorPost.press(a, "desk-field-copy", %{"field" => "note"})
+      assert_push_event(a, "desk:field-copied", %{field: "note", empty: @no_access})
+      EditorPost.press(a, "desk-doc-copy")
+      assert_push_event(a, "desk:doc-copied", %{empty: @no_access})
     end
 
     test "words the store refused stay on the page as not saved, and the stored ones are copied",
@@ -441,6 +664,13 @@ defmodule BarkparkWeb.Studio.CopyIsThePageTest do
     EditorPost.press(page, "desk-field-copy", %{"field" => name})
     assert_push_event(page, "desk:field-copied", %{field: ^name, json: json})
     Jason.decode!(json)["value"]
+  end
+
+  defp copy_row(page, %{"field" => field} = row) do
+    EditorPost.press(page, "desk-item-copy", row)
+    assert_push_event(page, "desk:field-copied", %{field: ^field, json: json})
+    assert %{"value" => [copied]} = Jason.decode!(json)
+    copied
   end
 
   defp enforce_rules do

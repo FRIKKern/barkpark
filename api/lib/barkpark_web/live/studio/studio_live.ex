@@ -112,8 +112,15 @@ defmodule BarkparkWeb.Studio.StudioLive do
 
     socket =
       socket
-      # A desk-default admin's old-shape document URL opens on the desk.
-      |> BarkparkWeb.Studio.DeskDefault.attach_doc_redirect(session)
+      |> BarkparkWeb.Studio.OldPage.watch()
+      # A desk-default admin's old-shape document URL opens on the desk; a page
+      # that is of a former version is not sent away from what is written in it.
+      |> then(
+        &if(BarkparkWeb.Studio.OldPage.here?(),
+          do: &1,
+          else: BarkparkWeb.Studio.DeskDefault.attach_doc_redirect(&1, session)
+        )
+      )
       |> reset_read_memo_per_callback()
       # The schema table's version, read at mount and moved by a schema
       # write's broadcast, not once per callback (task-5ebd32518e2aaae4).
@@ -602,7 +609,7 @@ defmodule BarkparkWeb.Studio.StudioLive do
   end
 
   def handle_event("save", params, socket),
-    do: params |> Fields.save(socket) |> Scope.settle_group()
+    do: params |> LeftPost.params() |> Fields.save(socket) |> Scope.settle_group()
 
   def handle_event("reload-remote-doc", _params, socket), do: Fields.reload_remote_doc(socket)
   # The presses that write the open document without posting its form name
@@ -612,7 +619,7 @@ defmodule BarkparkWeb.Studio.StudioLive do
     do: PostIdentity.pressed(params, socket, &Fields.slug_generate/2)
 
   # A reading of the page before a patch took a row's rich text editor off
-  # it comes decoded (`LeftPost`).
+  # it, and a form too large for LiveView, come packed (`LeftPost`).
   def handle_event("autosave", params, socket),
     do: params |> LeftPost.params() |> Fields.autosave(socket) |> Scope.settle_group()
 

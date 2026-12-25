@@ -34,7 +34,7 @@ export const packageSource = `${js}\n${packageCss}`;
 const escape = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export const appears = (name, text) => new RegExp(`(?<![\\w-])${escape(name)}(?![\\w-])`).test(text);
 
-export const EDITOR_INTERNAL = new Set(["bp-canvas-image-pick", "bp-activate-field-editor", "data-action", "data-bp-opaque", "data-bp-text-boundary", "data-test-id", "data-bp-paste-notice", "bp-canvas-image-chrome"]);
+export const EDITOR_INTERNAL = new Set(["bp-canvas-image-pick", "bp-activate-field-editor", "data-action", "data-bp-opaque", "data-bp-paste-status", "data-bp-text-boundary", "data-test-id", "data-bp-paste-notice", "bp-canvas-image-chrome"]);
 export const reachIns = new Set([...reachInsInContract(md)].map((key) => key.split("|")[1]));
 export const NO_ON_PROPERTY = new Set(["DOMCharacterDataModified", "DOMContentLoaded", "compositionend", "compositionstart", "compositionupdate", "focusin", "focusout", "gotpointercapture", "lostpointercapture", "pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout", "pointerover", "pointerup", "selectionchange", "animationend", "animationstart", "transitionend"]);
 export const UNREFLECTED_GLOBAL_ATTRIBUTES = new Set(["inert"]);

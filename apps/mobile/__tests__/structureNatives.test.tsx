@@ -60,8 +60,8 @@ import {
   LEGEND_ROLES,
   STATUS_ROLES,
   glyphChar,
-  roleOf,
 } from '../src/papers/portabledoc/blocks/core-doc'
+import { roleOf } from '../src/papers/portabledoc/blocks/taskboard'
 import { MermaidIsland } from '../src/papers/portabledoc/MermaidIsland'
 import { light } from '../src/ui/theme'
 import { roles } from '../src/ui/typography'
@@ -431,12 +431,12 @@ describe('roadmap groups its lanes and marks today', () => {
       snapshot: [{ title: 'a', left: 0, width: 40 }, { title: 'b', left: 40, width: 30 }],
     })
     expect(withToday.text).toContain('today · 55%')
-    const marks = withToday.styles.filter((s) => s.width === 2 && s.left === '55%')
+    const marks = withToday.styles.filter((s) => s.width === 4 && s.left === '55%')
     expect(marks).toHaveLength(2) // one per track, so it lines up down the column
     // No `today` field → no marker at all (never an invented "now").
     const noToday = walk({ type: 'roadmap', snapshot: [{ title: 'a', left: 0, width: 40 }] })
     expect(noToday.text).not.toContain('today')
-    expect(noToday.styles.filter((s) => s.width === 2)).toHaveLength(0)
+    expect(noToday.styles.filter((s) => s.width === 4)).toHaveLength(0)
   })
 
   it('keeps a lane that starts at the left edge (left: 0 is a value, not a blank)', () => {

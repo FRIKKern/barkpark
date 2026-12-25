@@ -273,6 +273,13 @@ func claimPrimingStart(doc apiclient.Doc) json.RawMessage {
 	return c.PrimingStart
 }
 
+const taskResumeUsage = "usage: barkpark task resume <doc-id> <worker-id>\n" +
+	"  rebuilds the loadout a crashed agent held at claim time and prints a crash brief.\n" +
+	"  prefers the manifest the ledger holds at claim.priming_start, and falls back to the\n" +
+	"  local file `bp task claim` wrote under BARKPARK_PRIMING_DIR; writes nothing and takes no lease."
+
+func printTaskResumeHelp(out *writer) { out.outf("%s", taskResumeUsage) }
+
 // runTaskResume is the builtin entry point: `bp task resume <doc-id> <worker>`.
 func runTaskResume(out *writer, g globals, ctx manifest.Context, tail []string) int {
 	var pos []string
@@ -283,7 +290,7 @@ func runTaskResume(out *writer, g globals, ctx manifest.Context, tail []string) 
 		pos = append(pos, strings.TrimSpace(a))
 	}
 	if len(pos) < 2 || pos[0] == "" || pos[1] == "" {
-		out.userErr("usage: barkpark task resume <doc-id> <worker-id>\n  rebuilds the loadout a crashed agent held at claim time and prints a crash brief.\n  prefers the manifest the ledger holds at claim.priming_start, and falls back to the\n  local file `bp task claim` wrote under BARKPARK_PRIMING_DIR; writes nothing and takes no lease.")
+		out.userErr("%s", taskResumeUsage)
 		return exitUsage
 	}
 	docID, worker := pos[0], pos[1]

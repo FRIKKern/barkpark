@@ -14,7 +14,7 @@ msgstr ""
 "Language: nb_NO\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1057
+#: lib/barkpark_web/components/studio_components/editor.ex:1060
 #, elixir-autogen, elixir-format
 msgid "%{count} warning — publishing is still allowed"
 msgid_plural "%{count} warnings — publishing is still allowed"
@@ -347,7 +347,7 @@ msgstr "Denne desken har ingen seksjon som heter"
 msgid "Unpublish"
 msgstr "Avpubliser"
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1552
+#: lib/barkpark_web/components/studio_components/editor.ex:1555
 #: lib/barkpark_web/components/studio_components/editor_fields.ex:139
 #: lib/barkpark_web/components/studio_components/editor_fields.ex:410
 #: lib/barkpark_web/components/studio_components/modals.ex:673
@@ -700,7 +700,7 @@ msgid "Describe the image for people who cannot see it"
 msgstr "Beskriv bildet for dem som ikke kan se det"
 
 #: lib/barkpark/plugins/onixedit/web/bokbasen_live.ex:285
-#: lib/barkpark_web/components/studio_components/editor.ex:1567
+#: lib/barkpark_web/components/studio_components/editor.ex:1570
 #: lib/barkpark_web/live/studio/desk/field_comments.ex:461
 #: lib/barkpark_web/live/studio/desk/field_slots.ex:99
 #: lib/barkpark_web/live/studio/desk/vision_saved.ex:231
@@ -818,7 +818,7 @@ msgstr "Navn på arket"
 msgid "The sheet's latest edits could not be saved, so it was not published. Try again."
 msgstr "De siste endringene i arket kunne ikke lagres, så det ble ikke publisert. Prøv igjen."
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1103
+#: lib/barkpark_web/components/studio_components/editor.ex:1106
 #: lib/barkpark_web/live/studio/desk/live_refresh.ex:542
 #, elixir-autogen, elixir-format
 msgid "%{names} are editing"
@@ -829,7 +829,7 @@ msgstr "%{names} redigerer"
 msgid "%{count} others are editing: %{names}"
 msgstr "%{count} andre redigerer: %{names}"
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1102
+#: lib/barkpark_web/components/studio_components/editor.ex:1105
 #: lib/barkpark_web/live/studio/desk/doc_status.ex:237
 #: lib/barkpark_web/live/studio/desk/live_refresh.ex:541
 #, elixir-autogen, elixir-format
@@ -11062,7 +11062,7 @@ msgstr "Ingen oppføringer."
 msgid "No matches for \"%{query}\"."
 msgstr "Ingen treff for «%{query}»."
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1467
+#: lib/barkpark_web/components/studio_components/editor.ex:1470
 #: lib/barkpark_web/components/studio_components/nav.ex:53
 #, elixir-autogen, elixir-format
 msgid "Reload"
@@ -11083,12 +11083,12 @@ msgstr "Viser de første %{cols} av %{used} kolonner"
 msgid "Start collapsed"
 msgstr "Start sammenlagt"
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1437
+#: lib/barkpark_web/components/studio_components/editor.ex:1440
 #, elixir-autogen, elixir-format
 msgid "Updated by another user — your unsaved edits are kept."
 msgstr "Oppdatert av en annen bruker — endringene du ikke har lagret, beholdes."
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1458
+#: lib/barkpark_web/components/studio_components/editor.ex:1461
 #, elixir-autogen, elixir-format
 msgid "%{count} more"
 msgstr "%{count} til"
@@ -11587,6 +11587,66 @@ msgstr "en %{type}-blokk"
 #, elixir-autogen, elixir-format
 msgid "a video"
 msgstr "en video"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "a diagram"
+msgstr "et diagram"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "API call"
+msgstr "API-kall"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Chat message"
+msgstr "Chatmelding"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Code change"
+msgstr "Kodeendring"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Links to papers"
+msgstr "Lenker til artikler"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Map"
+msgstr "Kart"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Numbers"
+msgstr "Tall"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Shared"
+msgstr "Delt"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Timeline"
+msgstr "Tidslinje"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "an unknown block"
+msgstr "en ukjent blokk"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "something in the text"
+msgstr "noe i teksten"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "the name on a quote"
+msgstr "navnet på et sitat"
 
 #: lib/barkpark_web/studio_locale.ex:623
 #, elixir-autogen, elixir-format
@@ -12485,21 +12545,21 @@ msgstr "Begynn å redigere for å se ONIX"
 msgid "updates on publish"
 msgstr "oppdateres ved publisering"
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1367
+#: lib/barkpark_web/components/studio_components/editor.ex:1370
 #, elixir-autogen, elixir-format
 msgid "1 issue:"
 msgid_plural "%{count} issues:"
 msgstr[0] "1 problem:"
 msgstr[1] "%{count} problemer:"
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1370
+#: lib/barkpark_web/components/studio_components/editor.ex:1373
 #, elixir-autogen, elixir-format
 msgid "1 error"
 msgid_plural "%{count} errors"
 msgstr[0] "1 feil"
 msgstr[1] "%{count} feil"
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1376
+#: lib/barkpark_web/components/studio_components/editor.ex:1379
 #, elixir-autogen, elixir-format
 msgid "1 warning"
 msgid_plural "%{count} warnings"
@@ -16120,12 +16180,12 @@ msgstr "Du trenger skrivetilgang i dette arbeidsområdet for å opprette et arbe
 msgid "This workspace is suspended, so no workspace can be created from it"
 msgstr "Dette arbeidsområdet er suspendert, så det kan ikke opprettes noe arbeidsområde herfra"
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1441
+#: lib/barkpark_web/components/studio_components/editor.ex:1444
 #, elixir-autogen, elixir-format
 msgid "Autosave is paused for %{fields} until you Save or Reload."
 msgstr "Autolagring er satt på pause for %{fields} til du trykker Lagre eller Last inn på nytt."
 
-#: lib/barkpark_web/components/studio_components/editor.ex:1446
+#: lib/barkpark_web/components/studio_components/editor.ex:1449
 #, elixir-autogen, elixir-format
 msgid "Your text was in a row another editor moved or removed. Copy it before you reload."
 msgstr "Teksten din lå i en rad en annen redaktør flyttet eller fjernet. Kopier den før du laster inn på nytt."
@@ -17120,7 +17180,87 @@ msgstr "Ingen utkast å publisere."
 msgid "Approve and publish"
 msgstr "Godkjenn og publiser"
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex:567
+#: lib/barkpark_web/live/studio/old_page.ex
+#, elixir-autogen, elixir-format
+msgid "Studio has been updated."
+msgstr "Studio er oppdatert."
+
+#: lib/barkpark_web/live/studio/old_page.ex
+#, elixir-autogen, elixir-format
+msgid "What you write here is no longer saved. Copy anything you wrote just now, then reload."
+msgstr "Det du skriver her, blir ikke lenger lagret. Kopier det du nettopp skrev, og last deretter inn siden på nytt."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't undo this: it has been changed elsewhere since."
+msgstr "Kan ikke angre dette: det er endret et annet sted siden."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't redo this: it has been changed elsewhere since."
+msgstr "Kan ikke gjøre om dette: det er endret et annet sted siden."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Some of the text was left out."
+msgstr "Noe av teksten kom ikke med."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Read as Markdown: some signs became formatting."
+msgstr "Lest som Markdown: noen tegn ble til formatering."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Read as Markdown: a number changed."
+msgstr "Lest som Markdown: et tall ble endret."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Read as Markdown: some signs became formatting, and a number changed."
+msgstr "Lest som Markdown: noen tegn ble til formatering, og et tall ble endret."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste."
+msgstr "Ingenting ble limt inn. Det som er kopiert, kan ikke vises her. Kopier tekst eller en bildefil for å lime inn."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The address of a link was left out."
+msgstr "Adressen til en lenke kom ikke med."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "To paste it as plain text: undo the paste, then %{keys}."
+msgstr "For å lime inn som ren tekst: angre innlimingen, og trykk %{keys}."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "A number or label in a list was changed or left out."
+msgstr "Et tall eller en bokstav i en liste ble endret eller falt bort."
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex
+#, elixir-autogen, elixir-format
+msgid "Not saved, so not in the copy and no longer on the page: %{fields}. The original stays as it was last saved."
+msgstr "Ikke lagret, så ikke med i kopien og ikke lenger på siden: %{fields}. Originalen er som den sist ble lagret."
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/doc.ex
 #, elixir-autogen, elixir-format
 msgid "Not saved, so not in the copy: %{fields}. The original stays as it was last saved."
 msgstr "Ikke lagret, så ikke med i kopien: %{fields}. Originalen er som den sist ble lagret."
+
+#: lib/barkpark_web/components/studio_components/editor.ex:1034
+#, elixir-autogen, elixir-format
+msgid "Not saved: this document is too large for Studio to save. What you typed is still here. Copy it before you leave the page."
+msgstr "Ikke lagret: dokumentet er for stort til at Studio kan lagre det. Det du skrev, står fortsatt her. Kopier det før du forlater siden."
+
+#: lib/barkpark_web/components/studio_components/editor.ex:1035
+#, elixir-autogen, elixir-format
+msgid "Not saved: load the page again to go on writing. What you typed is still here. Copy it first."
+msgstr "Ikke lagret: last siden på nytt for å skrive videre. Det du skrev, står fortsatt her. Kopier det først."
+
+#: lib/barkpark_web/components/studio_components/editor.ex:1036
+#, elixir-autogen, elixir-format
+msgid "The last press was not carried out. The Copy buttons only copy what is saved: select the text and copy it with the keyboard."
+msgstr "Det siste trykket ble ikke utført. Kopier-knappene tar bare med det som er lagret: merk teksten og kopier den med tastaturet."

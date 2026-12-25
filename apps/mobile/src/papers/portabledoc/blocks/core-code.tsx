@@ -4,8 +4,8 @@
 //
 // Metro TDZ law (D49): this module imports renderBlockNative ONLY — never
 // BLOCK_RENDERERS, which is a const assembled from spreads and therefore
-// undefined while the family modules evaluate. `../chat` is imported for the
-// ONE shared constant (CHAT_DIFF_BUDGET) and carries no runtime edge back here.
+// undefined while the family modules evaluate. `../diff` carries no runtime
+// edge back here.
 //
 // TWO structural notes for this band:
 //
@@ -27,7 +27,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native'
 
 import type { Theme } from '../../../ui/theme'
 import { roles, scale } from '../../../ui/typography'
-import { CHAT_DIFF_BUDGET } from '../chat'
+import { renderDiff, type DiffLine } from '../diff'
 import { asList, isMap, str, type Block } from '../model'
 import { MONO, type Render } from '../register'
 import { renderBlockNative } from '../registry'
@@ -451,13 +451,6 @@ const filetree: Render = (b, ctx, key) => {
 
 /* ── diff ───────────────────────────────────────────────────────────────────── */
 
-interface DiffRow {
-  /** '+' | '-' | ' ' | '@' | 'file' today. Typed as a plain string so the
-   * drawable-only filter below can name 'gap' — see drawableCount. */
-  op: string
-  text: string
-}
-
 // Metadata lines that are never a row (D77).
 const DIFF_METADATA: readonly string[] = [
   'diff --git',
@@ -483,7 +476,7 @@ function diffHeaderPath(p: string): string {
 }
 
 /** Parse VERBATIM unified-diff text into {op,text} rows — the same row shape
- * chat-tool-diff carries pre-derived, so the fold arithmetic below is shared
+ * chat-tool-diff carries pre-derived, so the fold in ../diff is shared
  * rather than re-invented (D76: differentiate the front-end, share the back-
  * end). Transliterated from internal/pdrender/diff.go parseUnifiedDiff, the
  * completest of the three siblings: it folds mode/rename/binary metadata away
@@ -491,8 +484,8 @@ function diffHeaderPath(p: string): string {
  * honest header — both of which react's core.ts diffLineRow drops on the floor.
  * `@@` hunk headers stay VERBATIM (D77: the line numbers are load-bearing PR
  * context). Nothing is ever invented and no body line is ever dropped. */
-function parseUnifiedDiffRows(text: string): DiffRow[] {
-  const rows: DiffRow[] = []
+function parseUnifiedDiffRows(text: string): DiffLine[] {
+  const rows: DiffLine[] = []
   let lastFrom = ''
   for (const line of text.replace(/\n+$/, '').split('\n')) {
     if (DIFF_METADATA.some((prefix) => line.startsWith(prefix))) continue
@@ -514,155 +507,34 @@ function parseUnifiedDiffRows(text: string): DiffRow[] {
   return rows
 }
 
-/** The DRAWABLE denominator the D40 fold counts against: a `gap` is a hunk-
- * separator rule, not a line of code, so it never spends budget and never draws
- * once the budget is spent. THE TWIN is chat.tsx's chatToolDiff loop (and
- * chat_blocks.go diffOverflow) — chat.tsx exports the shared CHAT_DIFF_BUDGET,
- * imported above, but not the loop, and chat.tsx is another slice's territory
- * this round, so the ~10 lines are DUPLICATED with the twin named rather than
- * forked silently. parseUnifiedDiffRows emits no `gap` rows (D40's confined-
- * divergence clause: the divergence is chat-tool-diff-from-MultiEdit's alone),
- * so this equals rows.length today; it is written as the filter anyway so a
- * parser that later learns to collapse hunks inherits the law instead of
- * quietly changing the fold. */
-function drawableCount(rows: DiffRow[]): number {
-  return rows.filter((r) => r.op !== 'gap').length
-}
-
-function diffRowStyle(op: string, theme: Theme): { prefix: string; color: string; bg?: string } {
-  switch (op) {
-    case '+':
-      return { prefix: '+ ', color: theme.success, bg: theme.successSoft }
-    case '-':
-      return { prefix: '- ', color: theme.danger, bg: theme.dangerSoft }
-    default:
-      // '@' hunk headers and context rows share the dim two-space gutter; an
-      // unknown op degrades here rather than vanishing.
-      return { prefix: '  ', color: theme.textMuted }
-  }
-}
-
 const diff: Render = (b, ctx, key) => {
   // The D75 `diff` attr, falling back to the starter-era `text` key so
   // round-1-born content degrades honestly instead of vanishing (diff.go's
   // attrStrFirst discipline).
   const source = str(b.diff) !== '' ? str(b.diff) : str(b.text)
   if (source.trim() === '') return null // honest empty state
-  const theme = ctx.theme
-  const rows = parseUnifiedDiffRows(source)
-  const added = rows.filter((r) => r.op === '+').length
-  const removed = rows.filter((r) => r.op === '-').length
-
-  const body: ReactNode[] = []
-  let shown = 0
-  rows.forEach((r, i) => {
-    if (shown >= CHAT_DIFF_BUDGET) return
-    if (r.op === 'gap') {
-      body.push(
-        <View
-          key={`g${i}`}
-          style={{ height: 1, backgroundColor: theme.border, marginVertical: 4, minWidth: 120 }}
-        />,
-      )
-      return
-    }
-    if (r.op === 'file') {
-      // The `+++` transition's bold path sub-header — one per file section in a
-      // multi-file diff (D77). It spends budget like any other drawn row.
-      body.push(
-        <Text
-          key={i}
-          style={{
-            ...roles.chatApparatus,
-            fontFamily: MONO,
-            fontWeight: '700',
-            color: theme.text,
-            marginTop: 4,
-          }}
-        >
-          {r.text}
-        </Text>,
-      )
-      shown++
-      return
-    }
-    const s = diffRowStyle(r.op, theme)
-    body.push(
-      <Text
-        key={i}
-        style={{
-          ...roles.chatApparatus,
-          fontFamily: MONO,
-          color: s.color,
-          backgroundColor: s.bg,
-        }}
-      >
-        {s.prefix + r.text}
-      </Text>,
-    )
-    shown++
-  })
-
-  const overflow = drawableCount(rows) - CHAT_DIFF_BUDGET
-  const file = str(b.file)
-  const lang = str(b.lang)
-
-  return (
-    <View
-      key={key}
-      style={{
-        backgroundColor: theme.codeBg,
-        borderRadius: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        marginVertical: 10,
-      }}
-    >
-      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginBottom: 4 }}>
-        {file !== '' && (
-          <Text
-            numberOfLines={1}
-            style={{
-              ...scale.xs,
-              flexShrink: 1,
-              fontFamily: MONO,
-              fontWeight: '700',
-              color: theme.text,
-            }}
-          >
-            {file}
-          </Text>
-        )}
-        {lang !== '' && <Text style={{ ...scale.xs, color: theme.textMuted }}>{lang}</Text>}
-        <Text style={{ ...scale.xs, fontFamily: MONO, color: theme.success }}>
-          {'+' + added}
-          <Text style={{ color: theme.textMuted }}>{' '}</Text>
-          <Text style={{ color: theme.danger }}>{'−' + removed}</Text>
-        </Text>
-      </View>
-      {/* A diff must never re-wrap — that breaks column alignment — so the body
-          scrolls sideways: ONE scroller for this row (the chat-tool-diff and
-          code-block posture). */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        <View>{body}</View>
-      </ScrollView>
-      {overflow > 0 && (
-        <Text style={{ ...scale.micro, fontFamily: MONO, color: theme.textMuted, marginTop: 2 }}>
-          {`… +${overflow} more lines`}
-        </Text>
-      )}
-    </View>
+  return renderDiff(
+    {
+      lines: parseUnifiedDiffRows(source),
+      path: str(b.file),
+      lang: str(b.lang),
+      // One heading per file section in a multi-file diff (D77).
+      fileHeadings: true,
+      marginVertical: 10,
+    },
+    ctx.theme,
+    key,
   )
 }
 
 /* ── exports ────────────────────────────────────────────────────────────────── */
 
-// Test seams for coreCodeBlocks.test.tsx: the diff parse front-end, the fold
-// denominator and the filetree marker split are the three places a silent
-// regression could hide behind a tree that still LOOKS right; TabsBlock is
-// exported so the mounted switch test asserts the component the Render actually
-// mounts rather than a re-implementation.
-export { TabsBlock, drawableCount, parseUnifiedDiffRows, splitFiletreeNote, type DiffRow }
+// Test seams for coreCodeBlocks.test.tsx: the diff parse front-end and the
+// filetree marker split are the two places a silent regression could hide
+// behind a tree that still LOOKS right; TabsBlock is exported so the mounted
+// switch test asserts the component the Render actually mounts rather than a
+// re-implementation.
+export { TabsBlock, parseUnifiedDiffRows, splitFiletreeNote }
 
 export const coreCodeRenderers: Record<string, Render> = {
   tabs,

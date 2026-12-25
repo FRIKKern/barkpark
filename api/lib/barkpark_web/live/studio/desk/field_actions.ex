@@ -65,6 +65,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
   alias BarkparkWeb.Studio.Desk.FieldLock
   alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.Menu
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Doc
   alias BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
@@ -176,13 +177,19 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
   def handle_event("desk-field-copy", %{"field" => name}, %{assigns: %{editor_doc: %{}}} = socket)
       when is_binary(name) do
     case ViewerClamp.recheck_desk_viewer(socket, "desk field copy") do
-      {:ok, viewer, checked} ->
+      {:ok, viewer, %{assigns: %{caps: %{read: true}}} = checked} ->
         socket = LiveRefresh.sync_viewer_with_refs(checked, viewer)
 
-        case copy(DocClip.to_copy(socket), name, viewer) do
-          nil -> {:noreply, socket}
-          answer -> {:noreply, push_event(socket, @copied, answer)}
-        end
+        answer =
+          case DocClip.to_copy(socket) do
+            {:ok, assigns} -> copy(assigns, name, viewer)
+            {:error, words} -> %{field: name, empty: words}
+          end
+
+        if answer, do: {:noreply, push_event(socket, @copied, answer)}, else: {:noreply, socket}
+
+      {:ok, _viewer, checked} ->
+        {:noreply, push_event(checked, @copied, %{field: name, empty: Doc.no_access()})}
 
       {:error, checked} ->
         {:noreply, checked}
@@ -278,9 +285,6 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
         end
     end
   end
-
-  defp copy(_assigns, name, _viewer),
-    do: %{field: name, empty: gettext("The document is no longer there")}
 
   @doc """
   The field a paste may write: one of the open document's, shown by the

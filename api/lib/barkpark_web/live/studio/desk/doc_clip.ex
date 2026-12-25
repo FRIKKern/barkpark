@@ -106,10 +106,17 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   @doc "The document's clipboard events: `desk-doc-copy` and `desk-doc-paste`."
   def handle_event("desk-doc-copy", _params, %{assigns: %{editor_doc: %{}}} = socket) do
     case ViewerClamp.recheck_desk_viewer(socket, "desk doc copy") do
-      {:ok, viewer, checked} ->
+      {:ok, viewer, %{assigns: %{caps: %{read: true}}} = checked} ->
         socket = LiveRefresh.sync_viewer_with_refs(checked, viewer)
 
-        {:noreply, push_event(socket, @copied, copy(to_copy(socket), viewer))}
+        case to_copy(socket) do
+          {:ok, assigns} -> {:noreply, push_event(socket, @copied, copy(assigns, viewer))}
+          {:error, words} -> {:noreply, push_event(socket, @copied, %{empty: words})}
+        end
+
+      # No read seat any more: nothing is read, and the clipboard is left alone.
+      {:ok, _viewer, checked} ->
+        {:noreply, push_event(checked, @copied, %{empty: Doc.no_access()})}
 
       {:error, checked} ->
         {:noreply, checked}
@@ -132,14 +139,16 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
 
   @doc """
   The page's assigns for a Copy, with the open document as the store has it
-  now (nil when it is gone). An old revision or the published version is
-  copied as it is shown, and a new document that is not stored yet as the
-  form opened it.
+  now, or `{:error, words}` when the viewer may not read or the document is
+  gone (`Doc.stored/1`). An old revision or the published version is copied as
+  it is shown, and a new document that is not stored yet as the form opened it.
   """
   def to_copy(%{assigns: assigns} = socket) do
-    if RevisionView.shown?(assigns) or PublishedView.shown?(assigns) or NewDoc.unborn?(assigns),
-      do: assigns,
-      else: %{assigns | editor_doc: Doc.stored(socket)}
+    if RevisionView.shown?(assigns) or PublishedView.shown?(assigns) or NewDoc.unborn?(assigns) do
+      {:ok, assigns}
+    else
+      with {:ok, doc} <- Doc.stored(socket), do: {:ok, %{assigns | editor_doc: doc}}
+    end
   end
 
   defp copy(%{editor_doc: %{}} = assigns, viewer) do
@@ -157,8 +166,6 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
       FieldClip.doc_copy(fields, id, assigns[:editor_type])
     end
   end
-
-  defp copy(_assigns, _viewer), do: %{empty: gettext("The document is no longer there")}
 
   @doc """
   The version the pane shows, which a Copy copies, as TanStack's copies what

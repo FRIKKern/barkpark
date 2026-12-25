@@ -76,7 +76,9 @@
 # presence allowlist alone, neutering the classifier's `grep -vE` half FAILS on
 # the BEHAVIOURAL arm alone, widening the exclusion to all of `api/` FAILS on the
 # CONTROL alone, and dropping the whole diff instead of just the excluded files
-# FAILS on the MIXED case alone. Modelled on
+# FAILS on the MIXED case alone. For the starting point of the diff, each
+# safeguard taken away alone FAILS on exactly its own cases
+# (scripts/lib/deploy-anchor-arm.sh). Modelled on
 # scripts/connectors-catalog-drift-check.sh's bundled selftest.
 
 set -euo pipefail
@@ -89,6 +91,10 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # the `changes` job — see the lib header.
 # shellcheck source=scripts/lib/deploy-yaml-scope.sh
 . "$REPO_ROOT/scripts/lib/deploy-yaml-scope.sh"
+# The anchor arm: which earlier run the diff starts from. Its `gh` stand-in also
+# answers for the producer, target and exclusion arms below.
+# shellcheck source=scripts/lib/deploy-anchor-arm.sh
+. "$REPO_ROOT/scripts/lib/deploy-anchor-arm.sh"
 
 DEPLOY_YML_DEFAULT=".github/workflows/deploy.yml"
 
@@ -104,7 +110,7 @@ DEPLOY_YML_DEFAULT=".github/workflows/deploy.yml"
 # that line, and BOTH deploy gates still printed `OK[...]` at rc=0, real run and
 # --selftest alike. GitHub answers such a file with a `startup_failure` run
 # carrying total_jobs=0: report-deploy-failure never runs, no issue is filed,
-# and the `changes` job's `gh run list --status=success` anchor freezes.
+# and nothing deploys until somebody notices.
 #
 # So: parse first, fail CLOSED, and never confuse "I could not look" with "it is
 # fine" — a missing python3/PyYAML is HARNESS-UNAVAILABLE at a NON-ZERO exit,
@@ -165,8 +171,8 @@ PY
   echo "Cure: re-indent the heredoc payload INSIDE the run block, at or past the block's content indent" >&2
   echo "(the terminator line included), then re-run this gate." >&2
   echo "Why this arm fails closed: GitHub answers an unparseable workflow with a startup_failure run" >&2
-  echo "carrying total_jobs=0 — report-deploy-failure never runs, no issue is filed, and the 'changes'" >&2
-  echo "job's 'gh run list --status=success' anchor freezes. Do NOT skip past this to the text scan:" >&2
+  echo "carrying total_jobs=0 — report-deploy-failure never runs, no issue is filed, and nothing" >&2
+  echo "deploys until somebody notices. Do NOT skip past this to the text scan:" >&2
   echo "awk and grep cannot see that the file stopped being a workflow." >&2
   return 1
 }
@@ -545,8 +551,8 @@ EOF
 # So this arm EXTRACTS the `changes` step body out of the file under test and
 # EXECUTES it against real git fixtures. It cannot paraphrase what CI runs. The
 # `${{ … }}` expressions are substituted from the environment (the only way to
-# run an Actions body outside Actions) and `gh` is stubbed to return nothing, so
-# the base resolution falls to the supplied anchor and no network is touched.
+# run an Actions body outside Actions) and `gh` answers with one earlier run that
+# deployed the fixture's base commit, so no network is touched.
 #
 # --selftest case 11 restores the pre-fix producer on a copy and proves both
 # shapes go RED here, so this arm has been shown to lose.
@@ -594,11 +600,12 @@ producer_fixture() {
   git -C "$dr" add -A >/dev/null 2>&1
   git -C "$dr" -c user.email=t@t -c user.name=t commit -qm docsonly >/dev/null 2>&1
 
-  # the gh stub: `gh run list` answers empty, so `base` falls through to the
-  # anchor this harness supplies. No token, no network, no live GitHub.
-  mkdir -p "$PRODUCER_TMP/bin"
-  printf '#!/bin/sh\nexit 0\n' >"$PRODUCER_TMP/bin/gh"
-  chmod +x "$PRODUCER_TMP/bin/gh"
+  # GitHub as these arms see it: this run, and before it one run that deployed
+  # the base commit. No token, no network, no live GitHub.
+  deploy_gh_stub "$PRODUCER_TMP/bin"
+  mkdir -p "$PRODUCER_TMP/gh"
+  printf '999 1 %s main -\n100 1 %s main success\n' "$PRODUCER_BASE" "$PRODUCER_BASE" >"$PRODUCER_TMP/gh/list"
+  echo 100 >"$PRODUCER_TMP/gh/legs"
   return 0
 }
 
@@ -619,19 +626,30 @@ open(sys.argv[2], "w").write(body)
 PY
 }
 
-# classify <step.sh> <branch> <key> -> prints the emitted value, or nothing
+# classify <step.sh> <branch> <key> -> prints the emitted value. A step that
+# stopped, or started its diff anywhere but at the fixture's base commit, prints
+# `<rc=…, diff base …>` instead: its answer is about another range.
 classify() {
   local step="$1" br="$2" key="$3" dr="$PRODUCER_TMP/repo"
-  local out="$PRODUCER_TMP/gh_output"
+  local out="$PRODUCER_TMP/gh_output" rc=0 base
   git -C "$dr" checkout -q "$br"
   : >"$out"
   ( cd "$dr" && env -u DISPATCH_TARGETS -u DISPATCH_REASON \
       PATH="$PRODUCER_TMP/bin:$PATH" \
+      GH_FIX="$PRODUCER_TMP/gh" \
       GITHUB_EVENT_NAME=push \
+      GITHUB_REPOSITORY=FRIKKern/barkpark \
+      GITHUB_RUN_ID=999 \
+      GITHUB_RUN_ATTEMPT=1 \
       GITHUB_OUTPUT="$out" \
       T_SHA="$(git -C "$dr" rev-parse HEAD)" \
       T_BEFORE="$PRODUCER_BASE" \
-      bash --noprofile --norc "$step" ) >"$PRODUCER_TMP/step.out" 2>&1 || true
+      bash --noprofile --norc -e "$step" ) >"$PRODUCER_TMP/step.out" 2>&1 || rc=$?
+  base="$(sed -n 's/^diff base: //p' "$PRODUCER_TMP/step.out" | tail -1)"
+  if [ "$rc" -ne 0 ] || [ "$base" != "$PRODUCER_BASE" ]; then
+    printf '<rc=%s, diff base %s>\n' "$rc" "${base:-none}"
+    return 0
+  fi
   sed -n "s/^${key}=//p" "$out" | tail -1
 }
 
@@ -680,304 +698,6 @@ check_producer() {
     echo "  FAIL     a docs-only change  ->  cp=${got:-<none>}, wanted false — the filter says true to" >&2
     echo "           everything, so the two cases above prove nothing." >&2
     rc=1
-  fi
-
-  return "$rc"
-}
-
-# ── anchor: the last run that DEPLOYED, not the last that SUCCEEDED ──────────
-#
-# THE BUG THIS ARM EXISTS FOR (task-220b847a8072f82e)
-#
-# The `changes` step anchors its diff to a previous run of this workflow. It
-# used to pick that run with `gh run list --status=success --limit=1` — a
-# RUN-LEVEL conclusion. But two arms of that same step finish a run in seconds
-# having deployed NOTHING: "superseded at start" (deploy-supersede-exit.sh rc 3)
-# and "already covered". Both write cp=false + instance=false and exit 0, and a
-# run whose only job succeeded IS a success run. So the anchor was routinely a
-# run that never touched a box, the next run's range collapsed to
-# <superseded sha>..<its sha>, and every deployable file merged BEFORE that sha
-# dropped silently out of the classification under a GREEN run.
-#
-# MEASURED 2026-09-18: run 35334681747 (bfbdd50ff) exited superseded -> success;
-# run 35335602083 (ffb3b90c9) then printed `diff base: bfbdd50ff…` and
-# classified instance=false while api/lib changes from #19327 sat undeployed.
-#
-# No LIST arm can see this — the two path lists are untouched, the producer line
-# is untouched, and the classifier answers correctly about the range it was
-# given. Only the RANGE is wrong. So this arm, like the producer arm, EXTRACTS
-# the real `changes` step body and EXECUTES it, against a real git fixture and a
-# `gh` stub that serves a run history in which the newest success deployed
-# nothing. The stub applies the workflow's own `--jq` filters with real jq, so
-# the jq expressions are under test rather than paraphrased.
-
-ANCHOR_TMP=""
-ANCHOR_BASE_SHA=""
-ANCHOR_DEPLOYED_SHA=""
-ANCHOR_SUPERSEDED_SHA=""
-ANCHOR_HEAD_SHA=""
-anchor_cleanup() { [ -n "$ANCHOR_TMP" ] && rm -rf "$ANCHOR_TMP"; return 0; }
-
-# The history, in merge order:
-#   C0 base
-#   C1 cloud/a.ex      <- head of run 111, the run that ACTUALLY deployed
-#   C2 api/lib/x.ex    <- the deployable merge a collapsed range loses (#19327)
-#   C3 docs only       <- head of run 222, which exited SUPERSEDED (no leg ran)
-#   C4 docs only       <- this run's sha
-# C4's own push is docs-only, so instance=true is reachable ONLY by anchoring
-# back past C3 to C1. That is the whole defect, expressed as a fixture.
-anchor_fixture() {
-  [ -n "$ANCHOR_TMP" ] && return 0
-  ANCHOR_TMP="$(mktemp -d)"
-  local dr="$ANCHOR_TMP/repo"
-  mkdir -p "$dr/docs" "$dr/api/lib" "$dr/cloud"
-  git -C "$dr" init -q
-  printf 'guide\n' >"$dr/docs/guide.md"
-  git -C "$dr" add -A >/dev/null 2>&1
-  git -C "$dr" -c user.email=t@t -c user.name=t commit -qm c0 >/dev/null 2>&1
-  ANCHOR_BASE_SHA="$(git -C "$dr" rev-parse HEAD)"
-
-  printf 'cp\n' >"$dr/cloud/a.ex"
-  git -C "$dr" add -A >/dev/null 2>&1
-  git -C "$dr" -c user.email=t@t -c user.name=t commit -qm c1-deployed >/dev/null 2>&1
-  ANCHOR_DEPLOYED_SHA="$(git -C "$dr" rev-parse HEAD)"
-
-  printf 'x\n' >"$dr/api/lib/x.ex"
-  git -C "$dr" add -A >/dev/null 2>&1
-  git -C "$dr" -c user.email=t@t -c user.name=t commit -qm c2-stranded >/dev/null 2>&1
-
-  printf 'more\n' >>"$dr/docs/guide.md"
-  git -C "$dr" add -A >/dev/null 2>&1
-  git -C "$dr" -c user.email=t@t -c user.name=t commit -qm c3-superseded >/dev/null 2>&1
-  ANCHOR_SUPERSEDED_SHA="$(git -C "$dr" rev-parse HEAD)"
-
-  printf 'more2\n' >>"$dr/docs/guide.md"
-  git -C "$dr" add -A >/dev/null 2>&1
-  git -C "$dr" -c user.email=t@t -c user.name=t commit -qm c4-head >/dev/null 2>&1
-  ANCHOR_HEAD_SHA="$(git -C "$dr" rev-parse HEAD)"
-
-  mkdir -p "$ANCHOR_TMP/bin"
-  cat >"$ANCHOR_TMP/bin/gh" <<'GHSTUB'
-#!/bin/sh
-# gh stub. Answers `run list` and `api .../runs/<id>/jobs` from two fixture
-# files, then applies the caller's REAL --jq filter with real jq.
-filter=""; prev=""
-for a in "$@"; do
-  [ "$prev" = "--jq" ] && filter="$a"
-  prev="$a"
-done
-case "$1" in
-  run)
-    # The supersede enumeration above asks WITHOUT --status; answer it empty so
-    # this fixture measures the anchor and nothing else.
-    case " $* " in
-      *" --status success "*|*" --status=success "*) ;;
-      *) exit 0 ;;
-    esac
-    # Assigned in two steps on purpose: bash 3.2 (macOS /bin/sh) mis-parses a
-    # single-quoted awk program nested inside "$( … )" and brace-expands the
-    # braces of the JSON object, which silently yields an EMPTY run list — i.e. a
-    # green arm that measured nothing.
-    rows=$(awk '{ printf "%s{\"databaseId\":%s,\"headSha\":\"%s\"}", (NR>1 ? "," : ""), $1, $2 }' "$ANCHOR_RUNS_FILE")
-    printf '[%s]' "$rows" | jq -r "$filter"
-    ;;
-  api)
-    id=$(printf '%s' "$2" | sed -n 's#.*/runs/\([0-9][0-9]*\)/jobs.*#\1#p')
-    # `changes` succeeds on EVERY run, superseded ones included — a stub that
-    # omitted it would let a name-blind selector pass.
-    if grep -qx "$id" "$ANCHOR_LEGS_FILE" 2>/dev/null; then
-      printf '{"jobs":[{"name":"changes","conclusion":"success"},{"name":"control-plane","conclusion":"skipped"},{"name":"instance","conclusion":"success"}]}'
-    else
-      printf '{"jobs":[{"name":"changes","conclusion":"success"},{"name":"control-plane","conclusion":"skipped"},{"name":"instance","conclusion":"skipped"}]}'
-    fi | jq -r "$filter"
-    ;;
-esac
-exit 0
-GHSTUB
-  chmod +x "$ANCHOR_TMP/bin/gh"
-  return 0
-}
-
-# anchor_run <step.sh> <runs> <legs> -> "<observed base sha>|<instance>"
-# <runs> is "<id> <sha>" per line, NEWEST FIRST; <legs> lists the ids whose
-# instance job concluded success.
-anchor_run() {
-  local step="$1" runs="$2" legs="$3" dr="$ANCHOR_TMP/repo"
-  local out="$ANCHOR_TMP/gh_output"
-  printf '%s\n' "$runs" >"$ANCHOR_TMP/runs.txt"
-  printf '%s\n' "$legs" >"$ANCHOR_TMP/legs.txt"
-  : >"$out"
-  # T_BEFORE is C0, deliberately DIFFERENT from both candidate anchors: a base
-  # that silently fell through to the github.event.before fallback is then
-  # visible as C0 rather than masquerading as a correct answer.
-  ( cd "$dr" && env -u DISPATCH_TARGETS -u DISPATCH_REASON \
-      PATH="$ANCHOR_TMP/bin:$PATH" \
-      GITHUB_EVENT_NAME=push \
-      GITHUB_REPOSITORY=FRIKKern/barkpark \
-      GITHUB_RUN_ID=999 \
-      GITHUB_OUTPUT="$out" \
-      ANCHOR_RUNS_FILE="$ANCHOR_TMP/runs.txt" \
-      ANCHOR_LEGS_FILE="$ANCHOR_TMP/legs.txt" \
-      T_SHA="$ANCHOR_HEAD_SHA" \
-      T_BEFORE="$ANCHOR_BASE_SHA" \
-      bash --noprofile --norc "$step" ) >"$ANCHOR_TMP/step.out" 2>&1 || true
-  printf '%s|%s' \
-    "$(sed -n 's/^diff base: //p' "$ANCHOR_TMP/step.out" | tail -1)" \
-    "$(sed -n 's/^instance=//p' "$out" | tail -1)"
-}
-
-# anchor_plant_drain <step.sh> <dst.sh> — the extracted step body with a
-# STDIN-DRAINING CHILD planted as the first statement of the anchor loop.
-#
-# WHY A PLANT AND NOT A FIXTURE. The hazard is not in the candidate list; it is
-# in the loop's own fd 0. `cat >/dev/null` in the body is the smallest exact
-# stand-in for the shapes that actually appear in deploy code — `ssh` without
-# -n, a `-` operand, `docker exec -i` — each of which reads the REST of the
-# heredoc and ends the loop after one iteration. deploy-w5 measured this on a
-# copy: every child in the real body processes 3 of 3 candidates, an unguarded
-# `cat` processes 1 of 3. So the plant is a MEASURED shape, not an invented one.
-#
-# It refuses rather than writing a copy that is silently unmutated: a plant that
-# did not apply would make the arm below certify nothing at all.
-anchor_plant_drain() {
-  local src="$1" dst="$2" n
-  n="$(grep -c '^[[:space:]]*while read -r cand_id cand_sha; do$' "$src" || true)"
-  if [ "${n:-0}" -ne 1 ]; then
-    echo "PLANT-REFUSED: the anchor loop header matched ${n:-0} time(s) in the extracted step, wanted 1 — the loop no longer looks as this arm expects. Fix the arm, do not loosen it." >&2
-    return 1
-  fi
-  awk '{ print; if ($0 ~ /^[[:space:]]*while read -r cand_id cand_sha; do$/) print "  cat >/dev/null 2>&1 || true" }' \
-    "$src" >"$dst"
-  if cmp -s "$src" "$dst"; then
-    echo "PLANT-REFUSED: the stdin-draining child produced an IDENTICAL file — it did not apply." >&2
-    return 1
-  fi
-  return 0
-}
-
-# check_anchor <yml> <label> — 0 if a run that deployed nothing is never the
-# anchor AND a run that did deploy still is.
-check_anchor() {
-  local yml="$1" label="$2" step got base inst rc=0 hist
-  if ! command -v python3 >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
-    echo "HARNESS-UNAVAILABLE[$label]: python3 and jq are both required — the anchor arm cannot run." >&2
-    return 2
-  fi
-  anchor_fixture
-  step="$ANCHOR_TMP/changes-step.sh"
-  if ! extract_changes_step "$yml" "$step" 2>"$ANCHOR_TMP/extract.err"; then
-    echo "FAIL[$label]: could not extract the 'changes' job's step id 'f': $(cat "$ANCHOR_TMP/extract.err")" >&2
-    return 1
-  fi
-  hist="222 $ANCHOR_SUPERSEDED_SHA
-111 $ANCHOR_DEPLOYED_SHA"
-
-  # THE INVARIANT. Newest success (222) had BOTH legs skipped; the older run
-  # (111) deployed. The anchor must be 111's head, and the api/lib/ file merged
-  # between them must come back into the range.
-  got="$(anchor_run "$step" "$hist" "111")"
-  base="${got%%|*}"; inst="${got##*|}"
-  if [ "$base" = "$ANCHOR_DEPLOYED_SHA" ] && [ "$inst" = "true" ]; then
-    echo "  anchor   newest success deployed NOTHING  ->  diff base: $base (run 111, the last that deployed), instance=true"
-  else
-    echo "  ESCAPE   newest success deployed NOTHING  ->  diff base: ${base:-<none>}, instance=${inst:-<none>}" >&2
-    echo "           wanted diff base: $ANCHOR_DEPLOYED_SHA (run 111, instance job concluded success) and instance=true." >&2
-    echo "           run 222's head is $ANCHOR_SUPERSEDED_SHA — it exited superseded-at-start, so both" >&2
-    echo "           legs SKIPPED and no box moved; github.event.before is $ANCHOR_BASE_SHA." >&2
-    echo "           Anchoring on a run-level 'success' collapses the range and strands every deployable" >&2
-    echo "           file merged before it. Fix: select the newest run whose control-plane or instance" >&2
-    echo "           JOB concluded success (gh api repos/<repo>/actions/runs/<id>/jobs)." >&2
-    rc=1
-  fi
-
-  # THE COUNT, PRINTED. A healthy scan examines every candidate it was handed,
-  # and the log must SAY so — an identity nobody can read is an identity nobody
-  # can act on, and the shortfall arm below is only trustworthy if the same line
-  # is present and equal when nothing is wrong.
-  if grep -q '^anchor: candidates examined 2 of 2 listed$' "$ANCHOR_TMP/step.out"; then
-    echo "  anchor   healthy scan                     ->  candidates examined 2 of 2 listed (identity holds)"
-  else
-    echo "  ESCAPE   healthy scan did not print an EQUAL examined/listed count" >&2
-    echo "           wanted the line 'anchor: candidates examined 2 of 2 listed' in the step log." >&2
-    echo "           got: $(grep -c '^anchor: candidates examined' "$ANCHOR_TMP/step.out" || true) count line(s):" >&2
-    grep '^anchor: candidates examined' "$ANCHOR_TMP/step.out" >&2 || echo "           (none)" >&2
-    echo "           Without the count the next arm's shortfall test has no baseline: a loop that" >&2
-    echo "           ALWAYS reads short would look identical to one that never does." >&2
-    rc=1
-  fi
-
-  # THE POSITIVE CONTROL. Without it, a selector that simply always reached one
-  # run further back would satisfy the case above and this arm would certify a
-  # rule nobody stated.
-  got="$(anchor_run "$step" "$hist" "222
-111")"
-  base="${got%%|*}"; inst="${got##*|}"
-  if [ "$base" = "$ANCHOR_SUPERSEDED_SHA" ] && [ "$inst" = "false" ]; then
-    echo "  anchor   newest success DID deploy       ->  diff base: $base (run 222), instance=false (the range still answers)"
-  else
-    echo "  FAIL     newest success DID deploy       ->  diff base: ${base:-<none>}, instance=${inst:-<none>}," >&2
-    echo "           wanted diff base: $ANCHOR_SUPERSEDED_SHA (run 222) and instance=false. The selector reaches" >&2
-    echo "           past a run that DID deploy, so the case above proves nothing about leg conclusions." >&2
-    rc=1
-  fi
-
-  # ── THE SHORTFALL ARM (task-5c4cd03a726b0a0c) ──────────────────────────────
-  #
-  # Both cases above hand the loop input it fully consumes. This one STEALS the
-  # input mid-scan and asks what base comes out. A three-run history in which NO
-  # run proved a leg is the arm's own control: scanned whole it walks to the
-  # OLDEST candidate (111 / C1, the widest the window holds); scanned short it
-  # stops at the NEWEST (333 / C4, this run's own sha — an EMPTY range). The two
-  # answers are at opposite ends of the same list, so a narrowed base cannot be
-  # mistaken for a correct one.
-  #
-  # The fix must not answer C4 and must not answer C1 either: a scan that ended
-  # early has not SEEN the window, so C1 is unproven. It must widen to the safe
-  # base the file already falls through to, github.event.before (C0) — WIDER
-  # than every candidate — and say in the log that it did.
-  local drain="$ANCHOR_TMP/changes-step-drained.sh" hist3 want
-  hist3="333 $ANCHOR_HEAD_SHA
-222 $ANCHOR_SUPERSEDED_SHA
-111 $ANCHOR_DEPLOYED_SHA"
-
-  # (a) The control: the SAME history, the SAME no-leg answer, no plant. If this
-  # does not reach C1 then the plant below proves nothing — the scan would have
-  # been short for some other reason.
-  got="$(anchor_run "$step" "$hist3" "")"
-  base="${got%%|*}"; inst="${got##*|}"
-  if [ "$base" = "$ANCHOR_DEPLOYED_SHA" ] && [ "$inst" = "true" ]; then
-    echo "  anchor   no leg anywhere, scan INTACT     ->  diff base: $base (run 111, the oldest scanned), instance=true"
-  else
-    echo "  FAIL     no leg anywhere, scan INTACT     ->  diff base: ${base:-<none>}, instance=${inst:-<none>}," >&2
-    echo "           wanted diff base: $ANCHOR_DEPLOYED_SHA (the OLDEST of the three candidates) and instance=true." >&2
-    echo "           This is the shortfall arm's control: without it a base of $ANCHOR_BASE_SHA below would" >&2
-    echo "           prove only that this fixture never reaches the end of its list." >&2
-    rc=1
-  fi
-
-  # (b) The plant.
-  if ! anchor_plant_drain "$step" "$drain"; then
-    echo "FAIL[$label]: could not plant the stdin-draining child — the shortfall arm proves nothing." >&2
-    rc=1
-  else
-    got="$(anchor_run "$drain" "$hist3" "")"
-    base="${got%%|*}"; inst="${got##*|}"
-    want="$ANCHOR_BASE_SHA"
-    if [ "$base" = "$want" ] && [ "$inst" = "true" ] &&
-       grep -q 'anchor scan short read' "$ANCHOR_TMP/step.out"; then
-      echo "  anchor   a body child DRAINS stdin       ->  diff base: $base (github.event.before, the WIDEST safe base), instance=true, shortfall named in the log"
-    else
-      echo "  SHORTFALL a body child DRAINS stdin      ->  diff base: ${base:-<none>}, instance=${inst:-<none>}" >&2
-      echo "           wanted diff base: $want (github.event.before) and instance=true, plus an 'anchor scan" >&2
-      echo "           short read' line in the log. The loop was handed 3 candidates and a child in its body" >&2
-      echo "           read fd 0, so it saw 1. The list is NEWEST FIRST: \$anchor_widest then holds $ANCHOR_HEAD_SHA" >&2
-      echo "           (this run's own sha, an EMPTY range) instead of $ANCHOR_DEPLOYED_SHA. Nothing in the loop" >&2
-      echo "           notices, because 'read returned non-zero' is the same exit whether stdin was exhausted" >&2
-      echo "           or STOLEN. Fix: count the candidates handed in, count the ones examined, and when they" >&2
-      echo "           differ WITHOUT a leg-proven break, discard \$anchor_widest and fall through to the safe" >&2
-      echo "           base. A narrowed base strands a commit (deploy.yml:171, task-220b847a8072f82e)." >&2
-      rc=1
-    fi
   fi
 
   return "$rc"
@@ -1286,16 +1006,14 @@ exclusion_branch() {
 }
 
 # "true" if ANY job the classifier dispatches came back true for this branch,
-# "false" if every one came back false. A job flag the step did not emit at all
-# is reported as `<none>` by classify and counts as not-true — which is the safe
-# reading here only because the control case demands a true, so a step that
-# emitted nothing reds rather than passing.
+# "false" if every one came back false, and otherwise whatever classify said
+# instead of an answer — so a step that stopped never reads as "deploys nothing".
 any_job_true() {
   local step="$1" br="$2" yml="$3" jr_job jr_re got
   while IFS=$'\t' read -r jr_job jr_re; do
     [ -n "$jr_job" ] || continue
     got="$(classify "$step" "$br" "$jr_job")"
-    if [ "$got" = "true" ]; then printf 'true\n'; return 0; fi
+    if [ "$got" != "false" ]; then printf '%s\n' "${got:-<none>}"; return 0; fi
   done <<EOF
 $(extract_job_regexes "$yml")
 EOF
@@ -1755,7 +1473,7 @@ EOF
     return 1
   fi
 
-  echo "OK[$label]: $checked path(s) each target at least one deploy job ($exempted exempt, each bounded; $excluded exclusion(s) not judged here); reverse: $REVERSE_PREFIXES regex prefix(es), all reachable from on.push.paths; target: $TARGET_CHECKED declared (prefix -> job) pair(s), each reaching the job that builds it, and every listed tree has a row; exclusions: $EXCLUSIONS_CHECKED judged behaviourally (negative shallow+deep, control, mixed); README: $README_ROWS published routing row(s) equal the classifier, exclusion included; anchor: the diff base is the newest run with a leg-proven deploy, proved against a history whose newest success deployed nothing."
+  echo "OK[$label]: $checked path(s) each target at least one deploy job ($exempted exempt, each bounded; $excluded exclusion(s) not judged here); reverse: $REVERSE_PREFIXES regex prefix(es), all reachable from on.push.paths; target: $TARGET_CHECKED declared (prefix -> job) pair(s), each reaching the job that builds it, and every listed tree has a row; exclusions: $EXCLUSIONS_CHECKED judged behaviourally (negative shallow+deep, control, mixed); README: $README_ROWS published routing row(s) equal the classifier, exclusion included; anchor: the diff starts at the newest run that deployed, or the step ends red with nothing written."
   return 0
 }
 
@@ -1803,14 +1521,14 @@ selftest() {
   local rc=0
   local out sub_rc
 
-  echo "selftest 1/23: the real workflow passes"
+  echo "selftest 1/21: the real workflow passes"
   if ! check_file "$real" "real"; then
     echo "SELFTEST FAIL: the real deploy.yml does not pass" >&2
     rc=1
   fi
 
   echo
-  echo "selftest 2/23: dropping 'templates' from the instance regex must FAIL (the original bug)"
+  echo "selftest 2/21: dropping 'templates' from the instance regex must FAIL (the original bug)"
   sed "s#|connectors|templates|scripts/connectors)/#|connectors|scripts/connectors)/#" "$real" > "$tmp/mutated.yml"
   if cmp -s "$real" "$tmp/mutated.yml"; then
     echo "SELFTEST FAIL: the mutation changed nothing — the instance regex no longer looks as expected" >&2
@@ -1823,7 +1541,7 @@ selftest() {
   fi
 
   echo
-  echo "selftest 3/23: an unexplained targetless path must FAIL"
+  echo "selftest 3/21: an unexplained targetless path must FAIL"
   awk '{ print } /^      - "connectors\/\*\*"$/ { print "      - \"totally-unrouted/**\"" }' \
     "$real" > "$tmp/orphan.yml"
   sub_rc=0
@@ -1848,7 +1566,7 @@ selftest() {
   fi
 
   echo
-  echo "selftest 4/23: another job's own regex must NOT rescue a drifted dispatch filter"
+  echo "selftest 4/21: another job's own regex must NOT rescue a drifted dispatch filter"
   # The disarm shape, verbatim: strip `templates` from the instance filter AND
   # append a recorder job whose shell carries a copy of the same regex. Before
   # extract_regexes was scoped to `changes`, this read OK at rc=0.
@@ -1872,7 +1590,7 @@ YML
   fi
 
   echo
-  echo "selftest 5/23: the YAML arm must PASS the real workflow and FAIL an unparseable one"
+  echo "selftest 5/21: the YAML arm must PASS the real workflow and FAIL an unparseable one"
   # The measured shape, verbatim: a heredoc body written at two spaces inside a
   # `run: |` block. Two spaces is LESS than the block scalar's content indent, so
   # the scalar ends there and the line is parsed as a YAML key with no ':'.
@@ -1904,7 +1622,7 @@ YML
   fi
 
   echo
-  echo "selftest 6/23: deleting the required scripts/connectors/** path must FAIL (the presence allowlist)"
+  echo "selftest 6/21: deleting the required scripts/connectors/** path must FAIL (the presence allowlist)"
   # Mirror of case 2, but for DELETION not drift: strip the required push-path
   # line entirely. The drift arm now sees nothing to judge — the false-green W35
   # exists to close (charter D275). (Since the reverse arm landed, this half also
@@ -1923,7 +1641,7 @@ YML
   fi
 
   echo
-  echo "selftest 7/23: a job-filter prefix absent from on.push.paths must FAIL (the reverse direction)"
+  echo "selftest 7/21: a job-filter prefix absent from on.push.paths must FAIL (the reverse direction)"
   # `web` is dispatched by the control-plane filter, but no on.push.paths entry
   # delivers a web/ file — so a web-only merge never starts the workflow and that
   # arm of the filter can only ever fire on somebody else's co-triggering merge.
@@ -1947,7 +1665,7 @@ YML
   fi
 
   echo
-  echo "selftest 8/23: the reverse arm must actually RUN on the real workflow (non-vacuity)"
+  echo "selftest 8/21: the reverse arm must actually RUN on the real workflow (non-vacuity)"
   # A direction that silently checks nothing is worse than no direction: it puts
   # the word "reverse" in a green line. So the count must be non-zero AND the
   # per-prefix verdicts must be present, on the REAL file.
@@ -1970,7 +1688,7 @@ YML
   fi
 
   echo
-  echo "selftest 9/23: deleting BOTH halves must still FAIL — on the presence allowlist ALONE"
+  echo "selftest 9/21: deleting BOTH halves must still FAIL — on the presence allowlist ALONE"
   # The D275 shape, and the reason the allowlist is not made redundant by the
   # reverse arm: with the push-path line AND its regex prefix both gone, the
   # forward arm has no path to judge and the reverse arm has no prefix to judge.
@@ -2002,7 +1720,7 @@ YML
   fi
 
   echo
-  echo "selftest 10/23: a 'changes' filter the reverse arm cannot decompose must FAIL, not be skipped"
+  echo "selftest 10/21: a 'changes' filter the reverse arm cannot decompose must FAIL, not be skipped"
   # The fail-closed arm of prefixes_of, proven rather than asserted. A dispatch
   # filter that is not an anchored alternation is a filter this direction cannot
   # answer for — and "could not look" must never print as "it is fine". Without
@@ -2028,7 +1746,7 @@ YML
   fi
 
   echo
-  echo "selftest 11/23: restoring the PRE-FIX producer must FAIL (the behaviour arm)"
+  echo "selftest 11/21: restoring the PRE-FIX producer must FAIL (the behaviour arm)"
   # THE MUTATION THAT MATTERS. Every case above mutates a LIST; this one mutates
   # the line that feeds them, back to exactly what deploy.yml carried before the
   # wave-10 sweep. Both false-green shapes must reappear, or the behaviour arm is
@@ -2086,7 +1804,7 @@ PYMUT
   fi
 
   echo
-  echo "selftest 12/23: stripping 'cmd' from the instance regex must FAIL — on the TARGET arm ALONE"
+  echo "selftest 12/21: stripping 'cmd' from the instance regex must FAIL — on the TARGET arm ALONE"
   # THE MUTATION THIS ARM EXISTS FOR, and the one no other arm can feel. cmd/**
   # stays listed in on.push.paths and stays matched by the CONTROL-PLANE regex,
   # so the forward arm still prints `ok`, the reverse arm still finds every
@@ -2147,7 +1865,7 @@ PYMUT
   fi
 
   echo
-  echo "selftest 13/23: Mutation C — a TREE exempted from every job, its prefix stripped from BOTH regexes, must FAIL"
+  echo "selftest 13/21: Mutation C — a TREE exempted from every job, its prefix stripped from BOTH regexes, must FAIL"
   # THE MEASURED FALSE GREEN (task-9ece1f95b89111cf). Before the bounded
   # exemption: `# deploy-filter-exempt:` above `- "internal/**"` plus
   # `internal|` removed from the cp AND instance filters read
@@ -2212,7 +1930,7 @@ PYMUT
   fi
 
   echo
-  echo "selftest 14/23: the legacy UNBOUNDED 'deploy-filter-exempt:' spelling must FAIL"
+  echo "selftest 14/21: the legacy UNBOUNDED 'deploy-filter-exempt:' spelling must FAIL"
   # The spelling the measured green used. An exemption that names no job
   # exempts from every job — over a tree it is Mutation C, over a file it is a
   # claim nobody can check. Either way it is refused by name.
@@ -2249,7 +1967,7 @@ PYMUT
   fi
 
   echo
-  echo "selftest 15/23: a listed, ROUTED tree with no TARGET_PAIRS row must FAIL — on the coverage predicate ALONE"
+  echo "selftest 15/21: a listed, ROUTED tree with no TARGET_PAIRS row must FAIL — on the coverage predicate ALONE"
   # The enumeration hole with no exemption involved: add web/** to
   # on.push.paths AND to the cp regex. Forward prints its cheerful ok, reverse
   # finds web reachable, presence and producer read clean, every declared pair
@@ -2301,7 +2019,7 @@ PYMUT
   fi
 
   echo
-  echo "selftest 16/23: an exemption whose named job's filter STILL matches the path must FAIL"
+  echo "selftest 16/21: an exemption whose named job's filter STILL matches the path must FAIL"
   # A bounded exemption is a checkable claim; this is the check. cloud/** is
   # matched by the cp filter, so `deploy-filter-exempt[cp]` above it is false.
   python3 - "$real" "$tmp/stale-exempt.yml" <<'PYMUT'
@@ -2337,7 +2055,7 @@ PYMUT
   fi
 
   echo
-  echo "selftest 17/23: deleting the '!api/test/**' push-path exclusion must FAIL (the exclusion presence allowlist)"
+  echo "selftest 17/21: deleting the '!api/test/**' push-path exclusion must FAIL (the exclusion presence allowlist)"
   # The push arm alone. The classifier keeps its grep -vE, so the BEHAVIOURAL
   # arm still reads clean — only the presence allowlist can see this half go.
   grep -v '^      - "!api/test/\*\*"$' "$real" > "$tmp/noexcl.yml"
@@ -2360,7 +2078,7 @@ PYMUT
   fi
 
   echo
-  echo "selftest 18/23: neutering the CLASSIFIER half must FAIL on the exclusion arm (LEAKS)"
+  echo "selftest 18/21: neutering the CLASSIFIER half must FAIL on the exclusion arm (LEAKS)"
   # The other half, and the one no arm could see before: on.push.paths still
   # carries the exclusion, so presence, forward, reverse, coverage and target all
   # read clean. Only driving the real step body against an api/test-only tree
@@ -2389,7 +2107,7 @@ PYMUT
   fi
 
   echo
-  echo "selftest 19/23: widening the exclusion to the whole api/ tree must FAIL on the CONTROL (OVER-EXCLUDED)"
+  echo "selftest 19/21: widening the exclusion to the whole api/ tree must FAIL on the CONTROL (OVER-EXCLUDED)"
   # The opposite failure, and the reason the arm carries a control at all: a
   # classifier that says false to everything satisfies the negative case and
   # deploys nothing. Without this case, selftest 18 could be answered by simply
@@ -2414,7 +2132,7 @@ PYMUT
   fi
 
   echo
-  echo "selftest 20/23: dropping the WHOLE diff when an excluded file is present must FAIL on the MIXED case"
+  echo "selftest 20/21: dropping the WHOLE diff when an excluded file is present must FAIL on the MIXED case"
   # The third distinct way to get an exclusion wrong, and the one both cases
   # above pass: subtract the excluded FILES and a real code change riding
   # alongside a test file still deploys; subtract the whole DIFF and it strands.
@@ -2457,192 +2175,8 @@ PY
   fi
 
   echo
-  echo "selftest 21/23: restoring the RUN-LEVEL success anchor must FAIL (the anchor arm)"
-  # THE MUTATION THIS ARM EXISTS FOR, and the one no other arm can feel. Every
-  # list, every regex, the producer line and the exclusion all stay byte-identical;
-  # only the RANGE the classifier is handed moves. Restoring
-  # `--status=success --limit=1` makes the superseded run the anchor again — which
-  # is exactly what shipped and what stranded #19327 on 2026-09-18.
-  #
-  # This mutation cuts the WHOLE anchor region, so the shortfall arm (which
-  # lives inside it) reds here too — correctly, since the identity it tests is
-  # gone. Cases 22 and 23 below cut the identity and the count line SURGICALLY,
-  # which is where the isolation claim for those two lives.
-  #
-  # The POSITIVE CONTROL inside the arm must stay green under this mutation: a
-  # run-level selector is RIGHT whenever the newest success did deploy. A
-  # mutation that reddened both cases would prove the arm notices a diff, not
-  # that it notices THIS defect.
-  python3 - "$real" "$tmp/run-level-anchor.yml" <<'PYANCHOR'
-import sys
-src, dst = sys.argv[1], sys.argv[2]
-s = open(src).read()
-start_mark = '          base=""\n'
-end_mark = '(already-covered stays disarmed)"\n          fi\n'
-ns, ne = s.count(start_mark), s.count(end_mark)
-if ns != 1 or ne != 1:
-    sys.exit("MUTATION ANCHORS matched %d/%d times, wanted 1/1 — the anchor selection no "
-             "longer looks as this selftest expects. Fix the anchor, do not loosen it." % (ns, ne))
-start = s.index(start_mark)
-end = s.index(end_mark) + len(end_mark)
-if start >= end:
-    sys.exit("MUTATION ANCHORS are out of order — refusing to cut a region backwards")
-legacy = ('          base="$(gh run list --workflow=deploy.yml --branch=main --status=success \\\n'
-          '                    --limit=1 --json headSha --jq \'.[0].headSha\' 2>/dev/null || true)"\n'
-          '          last_deployed=""\n'
-          '          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then\n'
-          '            last_deployed="$base"\n'
-          '          fi\n')
-out = s[:start] + legacy + s[end:]
-if out == s:
-    sys.exit("MUTATION produced an IDENTICAL file — it did not apply")
-open(dst, "w").write(out)
-PYANCHOR
-  mut_rc=$?
-  if [ "$mut_rc" -ne 0 ]; then
-    echo "SELFTEST FAIL: the run-level-anchor mutation could not be applied — case 21 proves nothing" >&2
-    rc=1
-  elif cmp -s "$real" "$tmp/run-level-anchor.yml"; then
-    echo "SELFTEST FAIL: the run-level-anchor mutation changed nothing" >&2
-    rc=1
-  else
-    sub_rc=0
-    out="$(check_file "$tmp/run-level-anchor.yml" "run-level-anchor" 2>&1)" || sub_rc=$?
-    if [ "$sub_rc" -eq 0 ]; then
-      echo "SELFTEST FAIL: the RUN-LEVEL success anchor read GREEN — the anchor arm cannot fail" >&2
-      printf '%s\n' "$out" >&2
-      rc=1
-    elif ! grep -q 'ESCAPE   newest success deployed NOTHING' <<<"$out"; then
-      echo "SELFTEST FAIL: it red, but not on the anchor arm naming the superseded run" >&2
-      printf '%s\n' "$out" >&2
-      rc=1
-    elif ! grep -q 'anchor   newest success DID deploy' <<<"$out"; then
-      echo "SELFTEST FAIL: the POSITIVE CONTROL also red — this mutation must isolate the" >&2
-      echo "               superseded case; a selector that is wrong in BOTH directions" >&2
-      echo "               would prove the arm notices a diff, not that it notices this defect." >&2
-      printf '%s\n' "$out" >&2
-      rc=1
-    elif grep -qE 'DRIFT|UNREACHABLE|MISSING|LEAKS|OVER-EXCLUDED|STRANDS-MIXED|ESCAPE   a cloud/' <<<"$out"; then
-      echo "SELFTEST FAIL: another arm also red — this fixture is meant to prove the list," >&2
-      echo "               producer and exclusion arms see NOTHING when only the RANGE moves," >&2
-      echo "               which is why the anchor arm is load-bearing and not redundant" >&2
-      printf '%s\n' "$out" >&2
-      rc=1
-    else
-      echo "  ok: the gate reds when the anchor reverts to run-level success; every other arm reads clean"
-    fi
-  fi
-
-  echo
-  echo "selftest 22/23: removing the COUNT IDENTITY must FAIL (the shortfall arm ALONE)"
-  # SURGICAL, unlike case 21: the candidate capture, the per-iteration counter,
-  # the printed count and every regex stay byte-identical. Only the decision the
-  # identity drives is cut. A run whose scan ends early then widens to
-  # $anchor_widest exactly as it did before this fix — which, the list being
-  # NEWEST FIRST, is the NARROWEST base in the window.
-  python3 - "$real" "$tmp/no-anchor-identity.yml" <<'PYIDENT'
-import sys
-src, dst = sys.argv[1], sys.argv[2]
-s = open(src).read()
-block = ('          if [ "$anchor_broke" -eq 0 ] && [ "$anchor_examined" -ne "$anchor_listed" ]; then\n')
-if s.count(block) != 1:
-    sys.exit("MUTATION ANCHOR matched %d times, wanted 1 — the count identity no longer "
-             "looks as this selftest expects. Fix the identity, do not loosen it." % s.count(block))
-start = s.index(block)
-end_mark = '            anchor_widest=""\n          fi\n'
-if s.count(end_mark) != 1:
-    sys.exit("MUTATION END ANCHOR matched %d times, wanted 1" % s.count(end_mark))
-end = s.index(end_mark) + len(end_mark)
-if end <= start:
-    sys.exit("MUTATION ANCHORS are out of order — refusing to cut a region backwards")
-out = s[:start] + s[end:]
-if out == s:
-    sys.exit("MUTATION produced an IDENTICAL file — it did not apply")
-open(dst, "w").write(out)
-PYIDENT
-  mut_rc=$?
-  if [ "$mut_rc" -ne 0 ]; then
-    echo "SELFTEST FAIL: the identity mutation could not be applied — case 22 proves nothing" >&2
-    rc=1
-  elif cmp -s "$real" "$tmp/no-anchor-identity.yml"; then
-    echo "SELFTEST FAIL: the identity mutation changed nothing" >&2
-    rc=1
-  else
-    sub_rc=0
-    out="$(check_file "$tmp/no-anchor-identity.yml" "no-anchor-identity" 2>&1)" || sub_rc=$?
-    if [ "$sub_rc" -eq 0 ]; then
-      echo "SELFTEST FAIL: a loop with no count identity read GREEN — the shortfall arm cannot fail" >&2
-      printf '%s\n' "$out" >&2
-      rc=1
-    elif ! grep -q 'SHORTFALL a body child DRAINS stdin' <<<"$out"; then
-      echo "SELFTEST FAIL: it red, but not on the shortfall arm naming the drained stdin" >&2
-      printf '%s\n' "$out" >&2
-      rc=1
-    elif ! grep -q 'anchor   healthy scan' <<<"$out"; then
-      echo "SELFTEST FAIL: the printed-count assertion also red — this mutation cuts only the" >&2
-      echo "               DECISION, not the count line, so an arm that reds on both is judging" >&2
-      echo "               the diff rather than the invariant." >&2
-      printf '%s\n' "$out" >&2
-      rc=1
-    elif ! grep -q 'anchor   no leg anywhere, scan INTACT' <<<"$out"; then
-      echo "SELFTEST FAIL: the shortfall arm's own CONTROL also red — an intact scan must still" >&2
-      echo "               reach the oldest candidate without the identity; a fixture that reads" >&2
-      echo "               short in BOTH directions proves nothing about the plant." >&2
-      printf '%s\n' "$out" >&2
-      rc=1
-    elif grep -qE 'DRIFT|UNREACHABLE|MISSING|LEAKS|OVER-EXCLUDED|STRANDS-MIXED|ESCAPE   newest success' <<<"$out"; then
-      echo "SELFTEST FAIL: another arm also red — this fixture is meant to prove that only the" >&2
-      echo "               shortfall arm can feel a missing count identity" >&2
-      printf '%s\n' "$out" >&2
-      rc=1
-    else
-      echo "  ok: the gate reds when the count identity is cut; the count line, the control and every other arm read clean"
-    fi
-  fi
-
-  echo
-  echo "selftest 23/23: removing the PRINTED count must FAIL (the count assertion ALONE)"
-  # The identity can be RIGHT and still unreadable. An operator reading a job log
-  # cannot act on a decision that leaves no trace, and the shortfall arm's own
-  # baseline is the healthy run's equal count. So the printed line is a separate
-  # invariant with its own mutation.
-  python3 - "$real" "$tmp/no-anchor-count.yml" <<'PYCOUNT'
-import sys
-src, dst = sys.argv[1], sys.argv[2]
-s = open(src).read()
-line = '          echo "anchor: candidates examined ${anchor_examined} of ${anchor_listed} listed"\n'
-if s.count(line) != 1:
-    sys.exit("MUTATION ANCHOR matched %d times, wanted 1 — the printed count no longer looks "
-             "as this selftest expects." % s.count(line))
-out = s.replace(line, "", 1)
-if out == s:
-    sys.exit("MUTATION produced an IDENTICAL file — it did not apply")
-open(dst, "w").write(out)
-PYCOUNT
-  mut_rc=$?
-  if [ "$mut_rc" -ne 0 ]; then
-    echo "SELFTEST FAIL: the count-print mutation could not be applied — case 23 proves nothing" >&2
-    rc=1
-  else
-    sub_rc=0
-    out="$(check_file "$tmp/no-anchor-count.yml" "no-anchor-count" 2>&1)" || sub_rc=$?
-    if [ "$sub_rc" -eq 0 ]; then
-      echo "SELFTEST FAIL: a run that never prints its examined/listed count read GREEN" >&2
-      printf '%s\n' "$out" >&2
-      rc=1
-    elif ! grep -q 'ESCAPE   healthy scan did not print an EQUAL examined/listed count' <<<"$out"; then
-      echo "SELFTEST FAIL: it red, but not on the printed-count assertion" >&2
-      printf '%s\n' "$out" >&2
-      rc=1
-    elif ! grep -q 'anchor   a body child DRAINS stdin' <<<"$out"; then
-      echo "SELFTEST FAIL: the shortfall arm also red — deleting the count PRINT must not change" >&2
-      echo "               the base a short scan chooses; an arm that reds on both is judging the diff." >&2
-      printf '%s\n' "$out" >&2
-      rc=1
-    else
-      echo "  ok: the gate reds when the count is computed but never printed; the shortfall decision still holds"
-    fi
-  fi
+  echo "selftest 21/21: each safeguard of the starting point, taken away alone, must FAIL on its own cases"
+  anchor_selftest || rc=1
 
   echo
   echo "selftest: the exclusion arm must be NON-VACUOUS on the real workflow"

@@ -23,6 +23,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { ListItemSource } from "./list-item-source.js";
 import { HeadingSource } from "./heading-source.js";
 import { ParagraphSource } from "./paragraph-source.js";
+import { RedoKeys } from "./redo-keys.js";
 import { portableTextBoundary } from "./portable-text-boundary.js";
 import { PortableLink as Link } from "./link-mark.js";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -223,6 +224,7 @@ class BpPaperEditor extends HTMLElement {
       extensions: [
       ListItemSource,
       HeadingSource,
+      RedoKeys,
         ...(this._editorMode === "block" && this._blockType === "paragraph" ? [ParagraphSource] : []),
         portableTextBoundary(this, () => this._editorMode === "block" ? this._blockType : null),
         ...(this._editorMode === "card-body" ? [
