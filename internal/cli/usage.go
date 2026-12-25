@@ -350,6 +350,12 @@ func usageCommand(out *writer, cmd manifest.Command) {
 			out.errf("%s", line)
 		}
 	}
+	if needsPublishReview(cmd) {
+		out.errf("")
+		for _, line := range publishReviewHelpLines(cmd) {
+			out.errf("%s", line)
+		}
+	}
 	if cmd.ID == docMutateCommandID {
 		out.errf("")
 		for _, line := range mutateShapeLines() {

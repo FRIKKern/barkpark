@@ -276,7 +276,8 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
 
   # Shipped studio JS that emits `position: fixed` from script. Each MUST portal
   # to document.body — that is what makes its floating surface immune to any
-  # containing block the panel might grow.
+  # containing block the panel might grow. bp-large-form.js: the "Not saved"
+  # message for a form too large to send, `document.body.append(notice)`.
   @portaling_js ~w(
     bp-paper-editor.bundle.js
     bp-overflow-menu.js
@@ -284,6 +285,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
     bp-desk.js
     bp-paper-find-bar.js
     bp-paper-export.js
+    bp-large-form.js
   )
 
   # A file that portals through its anchor's own document (`doc` is

@@ -11,8 +11,10 @@ package provisioner
 // fakes captured.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/FRIKKern/barkpark/internal/cli/cloud"
 	"github.com/FRIKKern/barkpark/internal/cli/setup"
+	"github.com/FRIKKern/barkpark/internal/firstpublish/publishtest"
 )
 
 // supportFakeRunner is the recording cloud.SupportRunner: every step script,
@@ -106,8 +109,9 @@ var _ cloud.CaddyStepper = (*supportFakeCaddy)(nil)
 type supportHarness struct {
 	mu sync.Mutex
 
-	cp   *httptest.Server
-	main *httptest.Server
+	cp    *httptest.Server
+	main  *httptest.Server
+	store *publishtest.Store // the main's documents, under the publish review rule
 
 	claims     int
 	claimJSON  func() string // built lazily so it can reference main.URL
@@ -143,6 +147,7 @@ type supportHarness struct {
 func newSupportHarness(t *testing.T) *supportHarness {
 	t.Helper()
 	h := &supportHarness{
+		store:       publishtest.New(),
 		rosterLive:  true,
 		mintToken:   "sup-ledger-tok-abc123",
 		mintTokenID: "tid-1",
@@ -166,13 +171,21 @@ func newSupportHarness(t *testing.T) *supportHarness {
 			return
 		}
 		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/data/doc/"):
+			h.store.ServeHTTP(w, r)
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/data/mutate/"):
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(`"dryRun":true`)) {
+				h.store.ServeHTTP(w, r)
+				return
+			}
 			h.add("mutate")
 			if h.failEchoLeg == "mutate" {
 				echoFail(w)
 				return
 			}
-			fmt.Fprint(w, `{"ok":true}`)
+			h.store.ServeHTTP(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/fleet/support-tokens":
 			h.add("mint")
 			if h.failEchoLeg == "mint" {
@@ -1328,4 +1341,70 @@ func TestSupportSeams_HealthDefaults(t *testing.T) {
 			t.Fatalf("the injected Health func must be the one probing, got %d calls", probes)
 		}
 	})
+}
+
+// A main that would refuse the roster row says so before a box is ordered.
+func TestRunOnceSupport_RefusalComesBeforeTheOrder(t *testing.T) {
+	type refusal struct {
+		status     int
+		code       string
+		rowIsThere bool
+	}
+	var cases []refusal
+	for status, code := range map[int]string{402: "quota_exceeded", 403: "forbidden", 404: "not_found", 422: "workspace_scope_required"} {
+		cases = append(cases, refusal{status, code, false}, refusal{status, code, true})
+	}
+	for _, c := range cases {
+		status := c.status
+		t.Run(fmt.Sprintf("%s, row there: %v", c.code, c.rowIsThere), func(t *testing.T) {
+			h := newSupportHarness(t)
+			h.store.Refuse, h.store.RefuseCode = c.status, c.code
+			if c.rowIsThere {
+				h.store.Live["listener/listener-helper"] = map[string]any{"worker": "helper", "status": "idle"}
+			}
+			ordered := false
+			w := h.worker(&supportFakeRunner{}, &[]string{})
+			w.SupportProvision = DefaultSupportProvision(SupportSeams{
+				CreateServer: func(context.Context, string) (cloud.Server, error) {
+					ordered = true
+					return cloud.Server{}, errors.New("must not be called")
+				},
+				DNS:          h.dns,
+				Caddy:        h.caddy,
+				StepReporter: (&HTTPStepReporter{ControlURL: h.cp.URL, Token: "wtok"}).Report,
+			})
+			if _, err := w.RunOnceSupport(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if ordered || len(h.fails) != 1 || !strings.Contains(h.fails[0], fmt.Sprintf("main answered %d", status)) {
+				t.Errorf("ordered=%v fails=%v, want one refusal and no box", ordered, h.fails)
+			}
+			for _, e := range h.events {
+				if e == "mutate" || e == "mint" {
+					t.Errorf("the run went on after the refusal: %v", h.events)
+				}
+			}
+		})
+	}
+}
+
+// A draft row is not on the roster, so the report does not say it is there.
+func TestRunOnceSupport_NamesADraftRosterRow(t *testing.T) {
+	h := newSupportHarness(t)
+	h.store.Drafts["listener/listener-helper"] = map[string]any{"worker": "helper", "status": "idle"}
+	w := h.worker(&supportFakeRunner{capacityJSON: `{"size_class":"standard"}`}, &[]string{})
+	if _, err := w.RunOnceSupport(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	said := strings.Join(h.stepBodies, "\n")
+	if !strings.Contains(said, "only as a draft") || !strings.Contains(said, "bp doc publish listener listener-helper") || strings.Contains(said, "already on the main") {
+		t.Errorf("the draft row is not named:\n%s", said)
+	}
+	if len(h.store.Writes) != 0 {
+		t.Errorf("written over an existing row: %v", h.store.Writes)
+	}
 }

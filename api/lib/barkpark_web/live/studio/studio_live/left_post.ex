@@ -18,14 +18,36 @@ defmodule BarkparkWeb.Studio.StudioLive.LeftPost do
   names the document it was drawn for (`_bp_doc`, `PostIdentity`): it wins
   over what the push carries, so a reading of another document is refused
   as before.
+
+  A form with more fields than LiveView decodes comes the same way
+  (bp-large-form.js). Plug decodes at most 10,000 params unless told otherwise,
+  LiveView does not tell it, and the page then lost what was typed: an
+  untouched text field posts two params, so that was about 5,000 fields.
+
+  The limits here are for a post no page of ours sends. Every field of the
+  editor is named `doc[…]`, so the largest message the socket takes, 10 MB,
+  holds fewer than a million params. The page does not send a larger one, and
+  says so. Who may save what is asked as for any post of the form: `Caps`
+  reads the fields of a packed post too, where a read seat may change some of
+  them, and `PostIdentity` the document it names.
   """
 
   @key "_bp_left"
 
-  @doc "`params` with a reading under `_bp_left` decoded in their place; any other params as they are."
+  # Bytes: the socket's `max_frame_size`, which long polling does not have.
+  # Params: more than a form of that size holds.
+  @max_bytes 10_000_000
+  @max_params 1_000_000
+
+  @doc "`params` with a reading under `_bp_left` decoded in their place, once; any other params as they are."
   def params(%{@key => query} = params) when is_binary(query) do
-    left = query |> Plug.Conn.Query.decode() |> target()
-    params |> Map.delete(@key) |> Map.merge(left)
+    if byte_size(query) > @max_bytes do
+      raise Plug.Conn.InvalidQueryError,
+        message: "a packed form holds at most #{@max_bytes} bytes"
+    end
+
+    left = query |> Plug.Conn.Query.decode(%{}, max_params: @max_params) |> target()
+    params |> Map.merge(left) |> Map.delete(@key)
   end
 
   def params(params), do: params
