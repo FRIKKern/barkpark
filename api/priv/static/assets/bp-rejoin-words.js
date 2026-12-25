@@ -305,7 +305,8 @@
     if (was.down) return was.bases;
     // Answered: the one posted is the one it holds.
     if (down ? was.answered : answered(el, was)) return [was.value];
-    return posted(el, was) ? was.bases.concat([was.value]) : was.bases;
+    // Nothing is posted while the line is down, however long ago it was written.
+    return (down ? was.asked : posted(el, was)) ? was.bases.concat([was.value]) : was.bases;
   }
 
   // Whether a change has left the page: after its field's delay, or as it blurred.
