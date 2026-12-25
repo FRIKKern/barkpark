@@ -281,6 +281,10 @@ defmodule Barkpark.StudioChat.Provider.Claude do
       stays the boundary): `--resume <session_id>` when the session is BOUND to a
       sandbox, else a fresh `--session-id <session_id>`.
 
+  The chat's model and effort ride the same segment (`--model <alias>` and
+  `--effort <tier>`, as on the host). A turn is one process, so one picked during
+  a turn applies to the next.
+
   D139 LAW: resume-ness derives SOLELY from the sandbox binding, NEVER from
   `session_opts[:resume]`/a message_count — a session whose bound sandbox
   vanished must mint a fresh `--session-id`, never `--resume` into an empty
@@ -435,9 +439,12 @@ defmodule Barkpark.StudioChat.Provider.Claude do
   # is emitted LAST so its variadic tool list has an unambiguous argv boundary.
   # The session-identity flags (D135/D139) ride at the FRONT of this segment so
   # `--disallowedTools` stays the final boundary — the shim passes the whole
-  # segment through to `claude` untouched.
+  # segment through to `claude` untouched. The chat's model and effort follow them,
+  # as in `build_args/2`; without them Claude Code in the sandbox picks its own.
   defp cloud_claude_args(mode, session_opts) do
     cloud_session_args(session_opts) ++
+      model_args(session_opts) ++
+      effort_args(session_opts) ++
       [
         "--input-format",
         "stream-json",
@@ -566,8 +573,8 @@ defmodule Barkpark.StudioChat.Provider.Claude do
   defp session_args(%{session_id: id}) when is_binary(id), do: ["--session-id", id]
   defp session_args(_), do: []
 
-  # A chosen model rides the spawn (`--model <alias>`); absent/default = the
-  # CLI's own setting. Allowlisted aliases only — never a raw user string.
+  # The chat's model rides the spawn (`--model <name>`). Callers hold it to
+  # normalize_model/1 — never a raw user string.
   defp model_args(%{model: m}) when is_binary(m) and m != "", do: ["--model", m]
   defp model_args(_), do: []
 
@@ -589,12 +596,19 @@ defmodule Barkpark.StudioChat.Provider.Claude do
   def normalize_effort(e) when e in @efforts, do: e
   def normalize_effort(_), do: nil
 
-  @doc ~S"""
-  Clamp a picker value to an allowlisted model alias, or nil for the CLI
-  default. Fail-closed: an unknown string never reaches the argv.
+  @doc """
+  A model a chat may name: an allowlisted alias or one full Claude name, else
+  nil. A full name is written as Anthropic writes it: `claude-opus-4-8`, maybe
+  with a snapshot date (`-20251001`, `@20251101`) or `[1m]`. Fail-closed: any
+  other string never reaches the argv. Whether a full name exists only Claude
+  Code can say (`ClaudeResult.model_not_found?/1`).
   """
   @spec normalize_model(term()) :: String.t() | nil
   def normalize_model(m) when m in @models, do: m
+
+  def normalize_model(m) when is_binary(m),
+    do: if(m =~ ~r/\Aclaude-[a-z0-9][a-z0-9.@-]{0,100}(\[1m\])?\z/, do: m)
+
   def normalize_model(_), do: nil
 
   @doc "Permission modes the chat may run in. `plan` is read-only; the others ask."
@@ -675,44 +689,9 @@ defmodule Barkpark.StudioChat.Provider.Claude do
 
   def mcp_connected?(_), do: false
 
-  # ── runtime auth guard (chat-task-hands, charter decision 5) ──────────────
-
-  @doc ~S"""
-  Whether a stream frame is the unauthed-CLI footgun (charter Verified ground
-  2026-07-11, captured live on 2.1.207): a logged-out `claude` ends the turn
-  with a result frame that says `subtype:"success"` BUT carries
-  `is_error:true` / `terminal_reason:"api_error"`, and the assistant frame
-  before it carries top-level `error:"authentication_failed"`. Subtype alone
-  MISCLASSIFIES — never trust it; this classifier keys on the error facts.
-
-  `test/fixtures/claude_chat/unauthed_stream.ndjson` holds the captured wire
-  truth these clauses are written against.
-  """
-  @spec auth_failure?(term()) :: boolean()
-  def auth_failure?(%{"type" => "assistant"} = ev) do
-    ev["error"] == "authentication_failed" or
-      get_in(ev, ["message", "error"]) == "authentication_failed"
-  end
-
-  def auth_failure?(%{"type" => "result"} = ev) do
-    ev["is_error"] == true and
-      (ev["terminal_reason"] == "api_error" or ev["api_error_status"] == 401)
-  end
-
-  def auth_failure?(_), do: false
-
-  @doc ~S"""
-  Whether a result frame is a REAL success. `subtype == "success"` alone is a
-  proven lie (see `auth_failure?/1`): an unauthed turn ends `subtype:"success"`
-  with `is_error:true`. A result only counts as a success when the subtype
-  says so AND the error facts agree.
-  """
-  @spec result_success?(term()) :: boolean()
-  def result_success?(%{"type" => "result"} = ev) do
-    ev["subtype"] == "success" and ev["is_error"] != true
-  end
-
-  def result_success?(_), do: false
+  # What a frame says about how its turn ended lives in ClaudeResult.
+  defdelegate auth_failure?(event), to: Barkpark.StudioChat.Provider.ClaudeResult
+  defdelegate result_success?(event), to: Barkpark.StudioChat.Provider.ClaudeResult
 
   @doc """
   The per-session MCP config map (charter D63/D64; connectors D69/D73) —

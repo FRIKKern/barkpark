@@ -1561,6 +1561,7 @@ defmodule Barkpark.ChatHosts do
       approval_id: value(event, :approval_id),
       terminal_state: normalize_terminal_state(value(event, :terminal_state)),
       error: value(event, :error),
+      observed_model: answering_model(value(event, :model)),
       native: native
     }
 
@@ -1568,6 +1569,17 @@ defmodule Barkpark.ChatHosts do
   catch
     :exit, _ -> nil
   end
+
+  # The model that answers, as the host's program names it. A host that sends no
+  # `model` (every one before task-d0fa3f8e9d43fce5) leaves it unknown.
+  defp answering_model(model) when is_binary(model) do
+    case model |> String.trim() |> String.slice(0, 200) do
+      "" -> nil
+      name -> name
+    end
+  end
+
+  defp answering_model(_model), do: nil
 
   @doc false
   def replay_unprojected(session_id) when is_binary(session_id) do

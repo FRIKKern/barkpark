@@ -169,7 +169,8 @@ type Model struct {
 	managedSessions map[string]string
 	managedAsked    map[string]bool
 
-	// D14 writable continuity set, hydrated from the full GET and PATCHed back.
+	// D14 continuity set, hydrated from the full GET. All but modelChoice, which
+	// is only shown, is PATCHed back.
 	mode         string
 	modelChoice  string
 	effortChoice string
@@ -614,7 +615,7 @@ func (m Model) moveOptionCursor(delta int) (Model, bool) {
 	return m, true
 }
 
-// leaveSession PATCHes the writable continuity set (draft/mode/model/effort)
+// leaveSession PATCHes the writable continuity set (draft/mode/effort)
 // back to the server (charter D14) and returns to the picker, stopping the live
 // stream. It returns the command that persists the draft so a quit/switch never
 // loses in-flight composer text.
@@ -633,9 +634,11 @@ func (m Model) leaveSession() (Model, tea.Cmd) {
 	return m, tea.Batch(patch, m.loadSessionsCmd())
 }
 
-// patchContinuityCmd persists the writable continuity set. Nil when there is no
-// open session (nothing to persist). It is fire-and-forget — a failed PATCH is
-// not worth blocking a quit over (the next resume re-GETs truth anyway).
+// patchContinuityCmd persists the writable continuity set. The model is not part
+// of it: nothing here changes it, and the one this chat opened with would undo a
+// choice made in Studio since. Nil when there is no open session (nothing to
+// persist). It is fire-and-forget — a failed PATCH is not worth blocking a quit
+// over (the next resume re-GETs truth anyway).
 func (m Model) patchContinuityCmd() tea.Cmd {
 	if m.st.SessionID == "" {
 		return nil
@@ -645,9 +648,6 @@ func (m Model) patchContinuityCmd() tea.Cmd {
 	fields := map[string]any{"draft": m.input}
 	if m.mode != "" {
 		fields["mode"] = m.mode
-	}
-	if m.modelChoice != "" {
-		fields["model_choice"] = m.modelChoice
 	}
 	if m.effortChoice != "" {
 		fields["effort_choice"] = m.effortChoice

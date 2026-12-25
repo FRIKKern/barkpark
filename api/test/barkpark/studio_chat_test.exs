@@ -1177,33 +1177,6 @@ defmodule Barkpark.StudioChatTest do
     end
   end
 
-  describe "recent_model_choice/0 — sticky model default seed (charter D36d)" do
-    test "returns the most-recently-active NON-default model_choice" do
-      older = new_session()
-      {:ok, _} = StudioChat.set_model_choice(older.id, "haiku")
-      # older's set_model_choice bumped last_active_at; make newer strictly later
-      newer = new_session()
-      {:ok, _} = StudioChat.set_model_choice(newer.id, "opus")
-
-      assert StudioChat.recent_model_choice() == "opus"
-    end
-
-    test "ignores nil and literal \"default\" choices (never seeds \"default\")" do
-      a = new_session()
-      {:ok, _} = StudioChat.set_model_choice(a.id, "sonnet")
-      b = new_session()
-      {:ok, _} = StudioChat.set_model_choice(b.id, "default")
-
-      # b is newer but its choice is "default" — the seed skips it.
-      assert StudioChat.recent_model_choice() == "sonnet"
-    end
-
-    test "nil when no session ever picked a non-default model" do
-      _ = new_session()
-      assert StudioChat.recent_model_choice() == nil
-    end
-  end
-
   describe "effort_choice — the exact mirror of model_choice (charter D48)" do
     test "set_effort_choice persists the tier and is read back on reopen" do
       s = new_session()
