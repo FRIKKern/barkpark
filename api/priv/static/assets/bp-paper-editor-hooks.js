@@ -5418,7 +5418,7 @@
             event.preventDefault();
             event.stopPropagation();
             if (this._pendingSaves.size) return;
-            if (this._autosaveTimer) {
+            if (this._autosaveTimer || (this._dirty && this._sentVersion !== this._formVersion)) {
               clearTimeout(this._autosaveTimer);
               this._autosaveTimer = null;
               this._dirty = false;
@@ -5469,6 +5469,7 @@
         };
 
         this._pushCorrelated = (event, params, version) => {
+          this._sentVersion = version;
           const requestId = this._exitCoordinator?.requestId() || bpPaperRequestId();
           if (!requestId) return this._trackSave(Promise.resolve(false), version);
           const target = this.el.getAttribute("phx-target") || this.el;
