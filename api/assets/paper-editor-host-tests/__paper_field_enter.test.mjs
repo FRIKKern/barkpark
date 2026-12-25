@@ -148,10 +148,19 @@ async function open(...blocks) {
     close() { this.readyState = 3; }
   }
   for (const script of [phoenix, liveView, paperHookSource]) w.eval(script);
+  // The page is ready when every block's hook is on, however slow the machine.
+  const bridge = w.BarkparkPaperEditorHooks.BarkparkFieldBridge;
+  let ready = 0;
   new w.LiveView.LiveSocket("/live", w.Phoenix.Socket, {
-    params: {}, transport: Network, hooks: w.BarkparkPaperEditorHooks,
+    params: {},
+    transport: Network,
+    hooks: {
+      ...w.BarkparkPaperEditorHooks,
+      BarkparkFieldBridge: { ...bridge, mounted() { bridge.mounted.call(this); ready++; } },
+    },
   }).connect();
-  await wait(50);
+  for (let i = 0; i < 1000 && ready < blocks.length; i++) await wait(10);
+  assert.equal(ready, blocks.length, "CONTROL: every block's hook is on");
   const at = (cid) => w.document.querySelector(`#block-${cid}-form input:not([type="hidden"])`);
   return {
     seen,
@@ -303,6 +312,23 @@ await check("Enter after a break, with new words typed since: the new words are 
   await wait(500);
   assert.equal(page.seen.left, 0, "the page is not left");
   assert.deepEqual(page.stored().at(-1), { title: "New words" });
+  assert.equal(page.asks(), false, "saved words need no guard");
+  page.close();
+});
+
+await check("Enter after a break, when a press that saves first came in between: the new words are stored", async () => {
+  const page = await open(fieldBlock(1, HEAD.group, textField("title")));
+  page.seen.answer = "broken";
+  page.type(1, "New");
+  await wait(500);
+  page.type(1, "New words");
+  // A link or Done: it hears no, and the new words' own wait is over.
+  assert.equal(await page.flush(1), false, "CONTROL: the press hears no");
+  page.seen.answer = "saved";
+  await page.enter(1);
+  await wait(500);
+  assert.equal(page.seen.left, 0, "the page is not left");
+  assert.deepEqual(page.stored(), [{ title: "New" }, { title: "New words" }]);
   assert.equal(page.asks(), false, "saved words need no guard");
   page.close();
 });
