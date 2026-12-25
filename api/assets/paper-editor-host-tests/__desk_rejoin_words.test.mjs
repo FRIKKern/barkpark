@@ -31,6 +31,7 @@ import "./__desk_rejoin_fields.test.mjs";
 import "./__desk_rejoin_words_choice.test.mjs";
 import "./__desk_rejoin_words_instant.test.mjs";
 import "./__desk_rejoin_words_picks.test.mjs";
+import "./__desk_rejoin_words_plain.test.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const API = path.join(__dirname, "../..");
@@ -420,9 +421,9 @@ await check("another editor puts a row in front meanwhile: the words are sent fr
 });
 
 // The server cannot tell whether somebody else changed these too
-// (`RejoinWords`): sent alone all the same, right after the title. With the whole
-// form they carried the title as it was before the server's answer to it.
-for (const [name, value] of [["doc[when]", "2026-02-02"], ["doc[lang].en", "l0 Y"], ["doc[rows][0].in.deep", "d0 Y"]]) {
+// (`RejoinWords`), but the page can: sent alone, right after the title. With the
+// whole form they carried the title as it was before the server's answer to it.
+for (const [name, value] of [["doc[when]", "2026-02-02"], ["doc[lang].en", "l0 Y"]]) {
   await check(`${name}, which the server cannot tell about: kept and sent at once, alone, after the title`, async () => {
     const rows = [["plain1", "n1"]];
     const p = page(form({ rows }));
@@ -458,6 +459,22 @@ await check("a language's rich text beside a title: each alone; a reference is d
   assert.deepEqual(p.posts, want, "nothing is posted later");
   assert.equal(p.el("doc[ref]").value, "p1");
   assert.equal(p.el("doc[blurb].en").value, "r0 Y");
+});
+
+// Nor can the page tell which row it is, when the row has no key: it was sent to
+// whatever row had come to that place.
+await check("a string deep in a row that has no key: drawn as stored, only the title is sent", async () => {
+  const rows = [["plain1", "n1"]];
+  const p = page(form({ rows }));
+  p.drop();
+  p.type("doc[rows][0].in.deep", "d0 Y");
+  p.type("doc[title]", "T0 Y");
+  p.el(ROW).focus();
+  p.posts.length = 0;
+  p.patch(form({ rows }));
+  await p.back();
+  assert.equal(p.el("doc[rows][0].in.deep").value, "d0");
+  assert.deepEqual(p.posts, ["doc[title]"]);
 });
 
 await check("a string deep in a row that has its key: sent alone", async () => {
