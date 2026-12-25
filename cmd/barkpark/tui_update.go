@@ -12,7 +12,9 @@ import (
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case DataStoreRefreshMsg:
+		start := keyClock()
 		m.refreshDocViews()
+		m.pauseLeaveWait(keyClock().Sub(start))
 		return m, nil
 	case tea.KeyMsg:
 		return m.handleKey(msg)

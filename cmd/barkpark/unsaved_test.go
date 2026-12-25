@@ -378,7 +378,7 @@ func TestUnsavedQuitIsDirectWithoutEdits(t *testing.T) {
 	for _, keys := range [][]string{
 		{"q"},
 		{"enter", "q"},
-		{"enter", "enter", "!", "esc", "q"},             // the field was cancelled
+		{"enter", "enter", "!", "esc", "q"}, // the field was cancelled
 		{"enter", "enter", "!", "enter", "ctrl+s", "q"}, // the edit was saved
 	} {
 		if d := newDesk(t).press(keys...); !d.quit {

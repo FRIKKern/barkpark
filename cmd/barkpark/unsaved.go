@@ -19,8 +19,9 @@ import (
 // ║                                                                          ║
 // ║  The question is the two-press shape of delete, with two rules more. A   ║
 // ║  press confirms only leaveWait after the one before it, so keys that     ║
-// ║  were queued behind a slow save answer nothing. And esc never confirms:  ║
-// ║  it takes the question back, so going back asks for X instead.           ║
+// ║  were queued behind a slow save answer nothing. The time a refresh takes ║
+// ║  does not count. And esc never confirms: it takes the question back, so  ║
+// ║  going back asks for X instead.                                          ║
 // ║                                                                          ║
 // ║  Edits are dropped only when the switch has worked. editBase then puts   ║
 // ║  the stored values back, with no read from the server.                   ║
@@ -178,6 +179,15 @@ func (m *model) askLeave(action string, confirms bool) bool {
 	}
 	m.leaveNow = leaveAsk{action: action, at: now}
 	return false
+}
+
+// pauseLeaveWait takes d, the time a refresh held the keys back, out of
+// leaveWait: a press queued behind it is no answer. The questions move by d and
+// not to the present, or a stream of refreshes would keep any press from
+// counting.
+func (m *model) pauseLeaveWait(d time.Duration) {
+	m.leaveNow.at = m.leaveNow.at.Add(d)
+	m.discardAt = m.discardAt.Add(d)
 }
 
 // mayLeave is askLeave with the question in the status line. leave says which
