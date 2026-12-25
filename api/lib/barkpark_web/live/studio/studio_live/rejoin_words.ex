@@ -46,6 +46,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
 
   import Phoenix.Component, only: [assign: 2]
 
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Fields
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldFields
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldSeed
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
@@ -126,15 +127,39 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
         form = socket.assigns[:editor_form] || %{}
         {form, _held} = HeldFields.stored(socket, HeldSeed.form(socket, form), [key])
 
-        with [_ | _] = path <- PostedRows.form_path(form, PostedRows.keys(params), posted),
-             value when not is_nil(value) <- FormPath.get(doc, path) do
-          form |> Map.take([key]) |> Path.put_value_at(path, value)
-        else
+        case PostedRows.form_path(form, PostedRows.keys(params), posted) do
+          [_ | _] = path -> put(Map.take(form, [key]), path, {doc, params, socket})
           _ -> %{}
         end
 
       [] ->
         %{}
+    end
+  end
+
+  # No value at the path in the post after the fold: the field is not there now, or
+  # the fold took it out, as the desk does with an emptied language.
+  defp put(form, path, {doc, params, socket}) do
+    case FormPath.get(doc, path) do
+      nil ->
+        if emptied?(path, doc, params, socket),
+          do: Fields.unset_language(form, Enum.drop(path, -1), List.last(path)),
+          else: %{}
+
+      value ->
+        Path.put_value_at(form, path, value)
+    end
+  end
+
+  defp emptied?([key | _] = path, doc, params, socket) do
+    with [name] <- params["_target"],
+         "" <- params[name],
+         true <- is_map_key(doc, key),
+         %{"type" => "localizedText"} <-
+           Shared.find_field_by_path(socket, Enum.drop(path, -1)) do
+      true
+    else
+      _ -> false
     end
   end
 

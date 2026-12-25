@@ -1239,7 +1239,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # set. A top-level field is unset by writing "" (the save takes the key
   # off). Inside an array row nothing is unset outward, as TanStack's: the
   # language only loses its key, and an object left empty stays `{}`.
-  defp unset_language(doc, parent, lang) do
+  # Also one emptied while the connection was down (`RejoinWords.only/3`).
+  @doc false
+  def unset_language(doc, parent, lang) do
     case value_at(doc, parent) do
       %{} = map when not is_struct(map) ->
         left = Map.delete(map, lang)
