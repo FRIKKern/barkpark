@@ -40,8 +40,11 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   import Phoenix.Component, only: [assign: 2, assign: 3]
 
   alias Barkpark.Content.Forms
+  alias Barkpark.Content.PortableText
   alias BarkparkWeb.Components.FieldInputs
+  alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.PostPath
 
   @doc """
@@ -78,7 +81,18 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
     socket
     |> merge(PostPath.into_buffer(params, socket), kept)
     |> keep_references(saved_doc.content || %{}, socket.assigns[:editor_schema])
+    |> keep_drawn(socket.assigns[:editor_post_path])
   end
+
+  # The rich text in an object or a row that was typed in, drawn here, where
+  # the save's own drawings are at hand, for the render that follows.
+  defp keep_drawn(form, [_, _ | _] = path) do
+    text = FormPath.get(form, path)
+    if PortableText.value?(text), do: CompositeField.keep_drawn(text)
+    form
+  end
+
+  defp keep_drawn(form, _path), do: form
 
   @doc """
   `socket` after a post that changed nothing against `editor_doc`: "Saved",

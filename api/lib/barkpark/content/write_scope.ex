@@ -716,6 +716,18 @@ defmodule Barkpark.Content.WriteScope do
     end
   end
 
+  @doc """
+  Puts `value` in the request memo under `key`, over what it holds: a later
+  `request_memo/3` of `key` in the same callback gives it. Nothing is kept in a
+  process that has not opted in.
+  """
+  def keep_for_request(key, value) do
+    if Process.get(@process_memo_flag, false),
+      do: Process.put({:barkpark_request_memo, key}, value)
+
+    :ok
+  end
+
   # A CAPPED bucket keeps only its `cap` newest entries. The gain is a REPEAT
   # (one request asking for the same schema row four times); a caller walking
   # every type once (`/v1/graph`'s corpus fold) gains nothing from the memo,
