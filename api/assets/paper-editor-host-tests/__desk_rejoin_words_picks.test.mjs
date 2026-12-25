@@ -7,7 +7,9 @@
 // A language's rich text at the top is words: it is sent, alone, when the server
 // still holds the text it was written on. If somebody else has written there, theirs
 // stays and is shown, and what was written is told in full. The text is not
-// taken from under the caret: it stays until the focus leaves it.
+// taken from under the caret: it stays until the focus leaves it. The same in an
+// object and in a row, which can have moved meanwhile. In a row with no `_key` it is
+// always told.
 //
 // The shipped LiveView, its delays and its own patches, with the wrappers of
 // `field_inputs.ex` and `composite_field.ex`. The widgets are stand-ins that show
@@ -21,14 +23,18 @@ import { JSDOM } from "./jsdom.mjs";
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const ASSETS = "../../priv/static/assets/";
 const scripts = ["phoenix.js", "phoenix_live_view.js", "bp-pending-switch.js"].map((name) => read(ASSETS + name));
-scripts.push(read(process.env.REJOIN_WORDS || ASSETS + "bp-rejoin-words.js"));
+scripts.push(read(process.env.REJOIN_WORDS || ASSETS + "bp-rejoin-words.js"), read(ASSETS + "bp-rt-rename.js"));
 const layout = read("../../lib/barkpark_web/layouts/root.html.heex");
 const callback = layout.match(/onBeforeElUpdated: (\(fromEl, toEl\) => \{[\s\S]*?\n        \}),/);
 assert.ok(callback, "the layout defines the LiveSocket patch callback");
 
 const image = (id) => JSON.stringify({ alt: "", assetId: id });
 const LONG = "word ".repeat(100).trim();
-const START = { title: "Title", ref: "p1", image: image("i1"), on: "false", row: "r1", blurb: "<p>First</p>" };
+const FIRST = "<p>First</p>";
+const START = {
+  title: "Title", ref: "p1", image: image("i1"), on: "false", row: "r1",
+  blurb: FIRST, inner: FIRST, para: FIRST, loose: FIRST,
+};
 const MINE = { title: "Title offline", ref: "p2", image: image("i2"), row: "r2", blurb: `<p>First</p><p>${LONG}</p>` };
 const THEIRS = { ref: "p3", image: image("i3"), on: "true", row: "r3", blurb: "<p>Theirs</p>" };
 const NAMES = {
@@ -38,12 +44,19 @@ const NAMES = {
   on: "doc[on]",
   row: "doc[rows][0].ref",
   blurb: "doc[blurb].en",
+  // A language's text in an object, in a row, and in a row that has no key.
+  inner: "doc[meta].blurb.en",
+  para: "doc[paras][0].blurb.en",
+  loose: "doc[loose][0].blurb.en",
 };
 const WIDGETS = {
   ref: "bp-reference-picker",
   image: "bp-media-picker",
   row: "bp-reference-picker",
   blurb: "bp-rich-text-editor",
+  inner: "bp-rich-text-editor",
+  para: "bp-rich-text-editor",
+  loose: "bp-rich-text-editor",
 };
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const quoted = (value) => value.replace(/</g, "&lt;").replace(/"/g, "&quot;");
@@ -63,11 +76,18 @@ function page(t) {
   const stored = { ...START };
   // The `_key` of the row at the reference's place.
   let key = "k1";
+  // The `_key` of the row the text `para` is in, and whether somebody else has put
+  // another row in front of it.
+  let paraKey = "k1";
+  let front = false;
+  // How many times these texts' editors were drawn anew (`LanguageRows.suffix/2`).
+  let mounts = 0;
+  const nameOf = (name) => (name === "para" && front ? "doc[paras][1].blurb.en" : NAMES[name]);
   // The document's revision: another one after each save.
   let revision = 0;
   let saved;
   const rev = () => {
-    const now = JSON.stringify([key, stored]);
+    const now = JSON.stringify([key, paraKey, front, stored]);
     if (now !== saved) revision += 1;
     saved = now;
     return revision;
@@ -78,6 +98,18 @@ function page(t) {
     `<input type="hidden" id="hidden-${name}" name="${NAMES[name]}" value="${quoted(stored[name])}" phx-debounce="500">` +
     `<input type="hidden" name="_bp_drawn[${name}]" value="${quoted(stored[name])}">` +
     `<${WIDGETS[name]} tabindex="0" value="${quoted(stored[name])}">${quoted(stored[name])}</${WIDGETS[name]}></div>`;
+  // A language's text in an object or a row (`LocalizedTextField.lang_control/1`):
+  // its wrapper is named by its row, and says which place that has now.
+  const text = (id, name, value) =>
+    `<div id="bp-rt-lang-${id}-en-m${mounts}" phx-update="ignore" data-pt-subfield="${name}">` +
+    `<input type="hidden" id="bp-rt-hidden-lang-${id}-en" name="${name}" value="${quoted(value)}" phx-debounce="500" data-lang="en">` +
+    `<input type="hidden" name="_bp_rt_owner[]" value="${quoted(JSON.stringify([name, null, "", [], "language"]))}">` +
+    `<bp-rich-text-editor tabindex="0" value="${quoted(value)}">${quoted(value)}</bp-rich-text-editor></div>`;
+  const texts = () =>
+    text("inner", NAMES.inner, stored.inner) + text("loose", NAMES.loose, stored.loose) +
+    [...(front ? [["k0", "<p>Zero</p>"]] : []), [paraKey, stored.para]].map(([k, value], i) =>
+      `<input type="hidden" id="key-${k}" name="doc[paras][${i}]._key" value="${k}">` +
+      text(`para-${k}`, `doc[paras][${i}].blurb.en`, value)).join("");
   const on = () =>
     `<label class="form-switch"><input type="hidden" name="doc[on]" value="false">` +
     `<input id="f-on" type="checkbox" name="doc[on]" value="true"${stored.on === "true" ? " checked" : ""} phx-debounce="100" data-switch-value="${stored.on}" data-switch-doc="d1">` +
@@ -87,7 +119,7 @@ function page(t) {
     `<input type="hidden" name="_bp_seen" id="bp-seen-d1" value="{}" phx-update="ignore">` +
     `<input type="text" id="f-title" name="doc[title]" value="${stored.title}" phx-debounce="300">` +
     widget("ref") + widget("image") + widget("blurb") + on() +
-    `<input type="hidden" name="doc[rows][0]._key" value="${key}">` + widget("row") +
+    `<input type="hidden" name="doc[rows][0]._key" value="${key}">` + widget("row") + texts() +
     `</form><button id="elsewhere">x</button>`;
 
   const socket = new window.LiveView.LiveSocket("/live", window.Phoenix.Socket, {
@@ -114,7 +146,8 @@ function page(t) {
     else posts.push([target, only]);
     const callbacks = {};
     setTimeout(() => {
-      for (const [name, key] of tell ? [] : Object.entries(NAMES)) {
+      for (const name of tell ? [] : Object.keys(NAMES)) {
+        const key = nameOf(name);
         if (params.has(key) && (!only || key === target)) stored[name] = params.getAll(key).at(-1);
       }
       callbacks.ok({ diff: { 0: render() } });
@@ -126,6 +159,7 @@ function page(t) {
   const event = (name, kind) =>
     window.dispatchEvent(new window.CustomEvent(`phx:page-loading-${name}`, { detail: { kind, to: "http://localhost/" } }));
   const $ = (id) => window.document.getElementById(id);
+  const input = (name) => window.document.querySelector(`input[name="${nameOf(name)}"]`);
   // The field bridge: a widget's `bp-change` to its hidden input.
   window.document.addEventListener("bp-change", (e) => {
     const hidden = e.target.parentNode.querySelector('input[name^="doc["]');
@@ -134,7 +168,7 @@ function page(t) {
   });
   // As an editor does: the text it shows, and then it says so.
   const pick = (name, value) => {
-    const widget = $(`hidden-${name}`).parentNode.querySelector(WIDGETS[name]);
+    const widget = input(name).parentNode.querySelector(WIDGETS[name]);
     widget.textContent = value;
     widget.dispatchEvent(new window.CustomEvent("bp-change", { bubbles: true, detail: { value } }));
   };
@@ -145,7 +179,7 @@ function page(t) {
     // What the widget shows, and what the form would post of it.
     shows: (name) => {
       if (name === "on") return [String($("f-on").checked), String($("f-on").checked)];
-      const hidden = $(`hidden-${name}`);
+      const hidden = input(name);
       return [hidden.parentNode.querySelector(WIDGETS[name]).textContent, hidden.value];
     },
     dies() {
@@ -163,9 +197,9 @@ function page(t) {
       $("f-title").dispatchEvent(new window.Event("input", { bubbles: true }));
     },
     // In the language's text, with the caret in it.
-    write(value) {
-      $("hidden-blurb").parentNode.querySelector(WIDGETS.blurb).focus();
-      pick("blurb", value);
+    write(value, name = "blurb") {
+      input(name).parentNode.querySelector(WIDGETS[name]).focus();
+      pick(name, value);
     },
     // Stored without the page being drawn: a post whose answer was lost, or
     // somebody else's.
@@ -177,6 +211,14 @@ function page(t) {
     otherRow(ref) {
       key = "k2";
       stored.row = ref;
+    },
+    otherPara(value) {
+      paraKey = "k2";
+      stored.para = value;
+    },
+    // Somebody else put a row in front of the text's.
+    rowInFront() {
+      front = true;
     },
     // The link row in the editor: the document's picker says which one, and the editor
     // then puts the link in its text (bp-rich-text-editor.js).
@@ -192,6 +234,13 @@ function page(t) {
     },
     leave: () => $("elsewhere").focus(),
     draw: () => view.update({ 0: render() }, []),
+    // Somebody else's save of a text in an object or a row takes its editor away and
+    // draws another (`RowMounts.languages/3`). The layout says when a patch is done.
+    drawAnew() {
+      mounts += 1;
+      view.update({ 0: render() }, []);
+      window.dispatchEvent(new window.CustomEvent("bp:patch-end"));
+    },
     // Through LiveView's own rejoin.
     back() {
       up = true;
@@ -293,7 +342,7 @@ test("the row is gone, and the one in its place has what was picked, or what was
 });
 
 const SENT = [NAMES.blurb, true];
-const wrote = (words) => ({ name: NAMES.blurb, mine: words, wrote: true });
+const wrote = (words, name = "blurb") => ({ name: NAMES[name], mine: words, wrote: true });
 
 for (const beside of [false, true]) {
   for (const left of [true, false]) {
@@ -464,5 +513,108 @@ test("posted on a line that had died unnoticed, heard or not, and written on: th
     p.back();
     await wait(300);
     assert.deepEqual([p.stored.blurb, p.posts, p.tells], ["<p>One two</p>", [SENT], []]);
+  }
+});
+
+// The server cannot tell who changed a language's text in an object or a row
+// either (`LanguageRows.split/1` takes its marks out of the post). It was sent
+// over somebody else's, without a word, and an emptied one took theirs away.
+for (const [name, where] of [["inner", "an object"], ["para", "a row"]]) {
+  for (const mine of [MINE.blurb, ""]) {
+    for (const left of [true, false]) {
+      const how = `a language's text in ${where} ${mine ? "written" : "emptied"}, ${left ? "left" : "the caret still in it"}`;
+
+      test(`${how}, nobody else there: sent alone, and stays on the page`, async (t) => {
+        const p = page(t);
+        p.down();
+        p.write(mine, name);
+        if (left) p.leave();
+        await wait(600);
+        p.back();
+        await wait(800);
+        assert.deepEqual(p.stored, { ...START, [name]: mine });
+        assert.deepEqual(p.shows(name), [mine, mine]);
+        assert.deepEqual([p.posts, p.tells], [[[NAMES[name], true]], []]);
+      });
+
+      test(`${how}, and somebody else wrote there: theirs stays, mine is told in full`, async (t) => {
+        const p = page(t);
+        p.down();
+        p.write(mine, name);
+        if (left) p.leave();
+        p.stored[name] = THEIRS.blurb;
+        await wait(600);
+        p.back();
+        await wait(800);
+        assert.deepEqual(p.stored, { ...START, [name]: THEIRS.blurb });
+        assert.deepEqual(p.shows(name), [left ? THEIRS.blurb : mine, THEIRS.blurb], "a post of the form carries theirs");
+        assert.deepEqual([p.posts, p.tells], [[], [wrote(mine && `First ${LONG}`, name)]]);
+      });
+    }
+  }
+
+  test(`a language's text in ${where} that waits under the caret, and its editor is drawn anew: what was written on is told`, async (t) => {
+    const p = page(t);
+    p.down();
+    p.write("<p>First offline</p>", name);
+    p.stored[name] = THEIRS.blurb;
+    await wait(600);
+    p.back();
+    await wait(100);
+    p.write("<p>First offline and on</p>", name);
+    p.stored[name] = "<p>Theirs again</p>";
+    p.drawAnew();
+    await wait(300);
+    assert.deepEqual(p.shows(name), ["<p>Theirs again</p>", "<p>Theirs again</p>"]);
+    assert.deepEqual(p.tells, [wrote("First offline", name), wrote("First offline and on", name)]);
+    assert.deepEqual([p.posts, p.stored[name]], [[], "<p>Theirs again</p>"]);
+  });
+}
+
+test("a language's text in a row that has moved: sent to its new place; not over somebody else's", async (t) => {
+  for (const theirs of [null, THEIRS.blurb]) {
+    const p = page(t);
+    p.down();
+    p.write(MINE.blurb, "para");
+    p.leave();
+    p.rowInFront();
+    if (theirs) p.stored.para = theirs;
+    await wait(600);
+    p.back();
+    await wait(300);
+    assert.deepEqual([p.stored.para, p.shows("para")[0]], [theirs || MINE.blurb, theirs || MINE.blurb]);
+    assert.deepEqual(p.posts, theirs ? [] : [["doc[paras][1].blurb.en", true]]);
+    assert.deepEqual(p.tells, theirs ? [wrote(`First ${LONG}`, "para")] : []);
+  }
+});
+
+test("the row a language's text was written in is gone, and the one in its place has the same text, or mine: told", async (t) => {
+  for (const value of [START.para, MINE.blurb]) {
+    const p = page(t);
+    p.down();
+    p.write(MINE.blurb, "para");
+    p.leave();
+    p.otherPara(value);
+    await wait(600);
+    p.back();
+    await wait(300);
+    assert.deepEqual([p.posts, p.stored.para, p.shows("para")], [[], value, [value, value]]);
+    assert.deepEqual(p.tells, [wrote(`First ${LONG}`, "para")]);
+  }
+});
+
+test("a language's text in a row with no key: never sent, and told", async (t) => {
+  for (const theirs of [null, THEIRS.blurb]) {
+    const p = page(t);
+    p.down();
+    p.write(MINE.blurb, "loose");
+    p.leave();
+    if (theirs) p.stored.loose = theirs;
+    await wait(600);
+    p.back();
+    await wait(300);
+    const is = theirs || START.loose;
+    assert.deepEqual([p.posts, p.stored.loose, p.shows("loose")], [[], is, [is, is]]);
+    assert.deepEqual(p.tells, [wrote(`First ${LONG}`, "loose")]);
   }
 });

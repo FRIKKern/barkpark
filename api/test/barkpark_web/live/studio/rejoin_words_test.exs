@@ -40,9 +40,16 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
     do: Map.merge(%{"name" => name, "title" => name, "type" => type}, more)
 
   defp fields do
+    rich = %{"languages" => ["en", "nb"], "format" => "rich"}
+
     row =
       field("row", "composite", %{
-        "fields" => [field("note", "string"), field("rt", "richText"), field("day", "date")]
+        "fields" => [
+          field("note", "string"),
+          field("rt", "richText"),
+          field("day", "date"),
+          field("pair", "localizedText", rich)
+        ]
       })
 
     [
@@ -54,11 +61,12 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
       field("count", "number"),
       field("mail", "email"),
       field("lang", "localizedText", %{"languages" => ["en", "nb"], "format" => "plain"}),
-      field("pair", "localizedText", %{"languages" => ["en", "nb"], "format" => "rich"}),
+      field("pair", "localizedText", rich),
       field("solo", "localizedText", %{"languages" => ["en"], "format" => "plain"}),
       field("meta", "composite", %{
         "fields" => [
           field("lang", "localizedText", %{"languages" => ["en", "nb"], "format" => "plain"}),
+          field("pair", "localizedText", rich),
           field("size", "number")
         ]
       }),
@@ -77,7 +85,11 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
         "lang" => %{"en" => "e0", "nb" => "b0"},
         "pair" => %{"en" => "<p>p0</p>", "nb" => "<p>q0</p>"},
         "solo" => %{"en" => "s0"},
-        "meta" => %{"lang" => %{"en" => "m0", "nb" => "o0"}, "size" => 1},
+        "meta" => %{
+          "lang" => %{"en" => "m0", "nb" => "o0"},
+          "pair" => %{"en" => "<p>r0</p>", "nb" => "<p>s0</p>"},
+          "size" => 1
+        },
         "words" => ["w0", "w1"],
         "rows" => [row("r1", "n1", "one"), row("r2", "n2", "two")]
       },
@@ -283,7 +295,8 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
           {"one of two formatted languages", "doc[pair].en", ["pair"]},
           {"the only language", "doc[solo].en", ["solo"]},
           {"the only formatted language", "doc[blurb].en", ["blurb"]},
-          {"a language in an object", "doc[meta].lang.en", ["meta", "lang"]}
+          {"a language in an object", "doc[meta].lang.en", ["meta", "lang"]},
+          {"a formatted language in an object", "doc[meta].pair.en", ["meta", "pair"]}
         ] do
       @name name
       @path path
@@ -294,7 +307,11 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
             "intro" => "iB",
             "lang" => %{"en" => "e0", "nb" => "bB"},
             "pair" => %{"en" => "<p>p0</p>", "nb" => "<p>qB</p>"},
-            "meta" => %{"lang" => %{"en" => "m0", "nb" => "oB"}, "size" => 2}
+            "meta" => %{
+              "lang" => %{"en" => "m0", "nb" => "oB"},
+              "pair" => %{"en" => "<p>r0</p>", "nb" => "<p>sB</p>"},
+              "size" => 2
+            }
           })
 
         {a, inputs, marks} = away(c, @surface, theirs)
@@ -309,6 +326,33 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
 
         for key <- ~w(intro count blurb lang pair solo meta words) -- @path,
             do: assert(now[key] == theirs[key], key)
+      end
+    end
+
+    # The page sends it only when nobody else has written there.
+    for {what, mine} <- [{"written", "<p>t0 A</p>"}, {"emptied", ""}] do
+      @mine mine
+
+      test "#{surface}: a formatted language in a row, #{what} while away: that one alone", c do
+        name = "doc[rows][0].pair.en"
+        pair = &Map.put(&1, "pair", %{"en" => "<p>t0</p>", "nb" => &2})
+        store(c, content(%{"rows" => [pair.(row("r1", "n1", "one"), "<p>u0</p>")]}))
+
+        theirs =
+          content(%{
+            "intro" => "iB",
+            "rows" => [pair.(row("r1", "nB", "one"), "<p>uB</p>"), row("r2", "n2", "two")]
+          })
+
+        {a, inputs, marks} = away(c, @surface, theirs)
+        assert inputs[name] =~ "t0"
+        send_alone(a, Map.put(inputs, name, @mine), marks, name)
+
+        left = hd(stored(c)["rows"])["pair"]
+        if @mine == "", do: assert(left["en"] in ["", nil]), else: assert(left["en"] =~ "t0 A")
+        assert left["nb"] == "<p>uB</p>"
+        assert texts(c) == [{"r1", "nB", ["one"]}, {"r2", "n2", ["two"]}]
+        assert stored(c)["intro"] == "iB"
       end
     end
 
