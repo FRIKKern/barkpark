@@ -242,7 +242,10 @@ defmodule BarkparkWeb.Studio.PaperFieldBlockSaveTest do
   defp refused_op(socket, params) do
     stored = socket.assigns.block
     {pending, sent} = array_op(socket, params, "press-1")
-    assert {:ok, refused} = PaperFieldBlock.update(%{id: "paper-fb-c-rows", block: stored}, pending)
+
+    assert {:ok, refused} =
+             PaperFieldBlock.update(%{id: "paper-fb-c-rows", block: stored}, pending)
+
     {refused, sent}
   end
 
