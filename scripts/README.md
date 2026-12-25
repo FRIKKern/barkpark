@@ -37,20 +37,20 @@ A file nothing runs is a candidate for deletion; git history keeps it.
 
 | Family | What it covers | Run by |
 |---|---|---|
-| `pds-*` (51) | The PDS ledger censuses, receipt census, pull proof, door census and their tests | `shell-harnesses.yml`, `pds-scratch-round-trip.yml`, `elixir-nightly.yml`, API tests under `api/test/barkpark/pds_*` |
-| `required-checks*` (34) | Generate, verify and apply the required-check list; `required-checks.test.sh` is its mutation suite and `required-checks-test-*` are that suite's arm modules | `required-checks-drift.yml`, `ci.yml` and others |
-| `studio-*` (25) | Studio desk measurement (`studio-desk-measure.mjs`), browser probes, literal and link lint | `studio-instrument-selftests.yml`, `studio-browser.yml`, `studio-journey-smoke.yml`, `doc-gates.yml` |
-| `main-*` (18) | The main-red breaker (is a red inherited from main?), main gate watch, run-window checks | `main-gate-watch.yml` and most CI workflows' red-attribution steps |
-| `deploy-*` (15) | Deploy rebuild (`make rebuild`), convergence, concurrency and supersede checks | `deploy.yml`, `main-gate-watch.yml`, `.githooks/post-merge` |
-| `workflow-*` (13) | Lints for workflow files: job shape, run-block length, owners, trigger coverage | `pr-meta.yml`, `shell-harnesses.yml`, `required-checks-drift.yml` |
-| `console-*` (12) | Cloud console harness, pins, path-escape and export checks | `console-harness.yml` |
-| `ci-*` (10) | CI plumbing: apt fallbacks, test watchdog, job measurement (`ci-measure.sh`) | `elixir.yml`, `cloud.yml`, `security.yml`, `pr-meta.yml` |
-| `elixir-*` (12) | The list of test files, partitioning and weights, test lanes, impacted tests, path-escape check | `elixir.yml`, `elixir-main-red-attribution.yml` |
-| `landed-*` (6) | Landed marks on tasks and the open-landed report | `landed-mark.yml`, `landed-open-report.yml`, `pr-meta.yml` |
-| `release-*` (5) | Release scan, migrations and curator draft | `release-curator-draft.yml`, `shell-harnesses.yml` |
-| `cp-*` (7) | Control-plane operator commands (`cp-ops.sh`) | `cp-ops.yml`, `shell-harnesses.yml` |
-| `merge-*`, `pr-*` | Merge check, merge-gate stamps, PR task gate, PR overlap | `pr-task-gate.yml`, `doc-gates.yml`, `elixir.yml`, `security.yml` |
-| `check-*`, `*-ratchet*`, `*-census*` | Repository gates: doc budgets, file size, deploy filters, vendor freshness | `doc-gates.yml`, `elixir.yml` and the workflow named in each header |
+| `pds-*` | The PDS ledger censuses, receipt census, pull proof, door census and their tests | `shell-harnesses.yml`, `pds-scratch-round-trip.yml`, `elixir-nightly.yml`, API tests under `api/test/barkpark/pds_*` |
+| `required-checks*` | Generate, verify and apply the required-check list; `required-checks.test.sh` is its mutation suite and `required-checks-test-*` are that suite's arm modules | `required-checks-drift.yml`, `ci.yml` and others |
+| `studio-*` | Studio desk measurement (`studio-desk-measure.mjs`), browser probes, literal and link lint | `studio-instrument-selftests.yml`, `studio-browser.yml`, `studio-journey-smoke.yml`, `lane-gates.yml` |
+| `main-*` | The main-red breaker (is a red inherited from main?), main gate watch, run-window checks | `main-gate-watch.yml` and most CI workflows' red-attribution steps |
+| `deploy-*` | Deploy rebuild (`make rebuild`), convergence, concurrency and supersede checks | `deploy.yml`, `main-gate-watch.yml`, `.githooks/post-merge` |
+| `workflow-*` | Lints for workflow files: job shape, run-block length, owners, trigger coverage | `pr-meta.yml`, `shell-harnesses.yml`, `required-checks-drift.yml` |
+| `console-*` | Cloud console harness, pins, path-escape and export checks | `console-harness.yml` |
+| `ci-*` | CI plumbing: apt fallbacks, test watchdog, job measurement (`ci-measure.sh`) | `elixir.yml`, `cloud.yml`, `security.yml`, `pr-meta.yml` |
+| `elixir-*` | The list of test files, partitioning and weights, test lanes, impacted tests, path-escape check | `elixir.yml`, `elixir-main-red-attribution.yml` |
+| `landed-*` | Landed marks on tasks and the open-landed report | `landed-mark.yml`, `landed-open-report.yml`, `pr-meta.yml` |
+| `release-*` | Release scan, migrations and curator draft | `release-curator-draft.yml`, `shell-harnesses.yml` |
+| `cp-*` | Control-plane operator commands (`cp-ops.sh`) | `cp-ops.yml`, `shell-harnesses.yml` |
+| `merge-*`, `pr-*` | Merge check, merge-gate stamps, PR task gate, PR overlap | `pr-task-gate.yml`, `pr-meta.yml`, `lane-gates.yml`, `elixir.yml`, `security.yml` |
+| `check-*`, `*-ratchet*`, `*-census*` | Repository gates: doc budgets, file size, deploy filters, vendor freshness | `lane-gates.yml`, `elixir.yml` and the workflow named in each header |
 | `setup-*`, `install-*`, `github-*` | Operator setup: GitHub app and projects, guerrilla provisioning, self-host guide | by hand; documented in `docs/setup/` and `docs/ops/` |
 
 The remaining top-level scripts are single tools; each header says what runs it.
