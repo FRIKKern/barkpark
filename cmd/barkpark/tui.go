@@ -119,6 +119,18 @@ type model struct {
 	textInput   textinput.Model   // single-line text input for current field
 	dirtyValues map[string]string // unsaved field changes (fieldName -> value)
 	dirty       bool              // has unsaved changes
+	// Whose the unsaved changes are, and what leaving them asks (unsaved.go).
+	// editBase holds the owner's stored values. saveFailed is the last save's
+	// error while its edits still wait. leaveNow is the question on screen, and
+	// leaveWas the one the current key may answer.
+	editOwner  docKey
+	editBase   *Doc
+	saveFailed string
+	leaveNow   leaveAsk
+	leaveWas   leaveAsk
+	// editSeed is the text an open field started with; nil when leaving it
+	// alone is a change (an empty slug starts with a suggestion).
+	editSeed *string
 	// Multi-line editing (FieldText + legacy-string FieldRichText): a bubbles
 	// textarea takes the keystream instead of textInput. While the flag is up,
 	// enter inserts a newline INSIDE the textarea and ctrl+s commits the edit
@@ -148,6 +160,7 @@ type model struct {
 	discardArmed   bool
 	discardDocID   string // the BARE published id (what the mutation takes)
 	discardDocType string
+	discardAt      time.Time // when it was asked; unsaved edits need leaveWait
 	// docReadFailed marks a NodeDocument pane whose single-document query did
 	// NOT succeed. It is the editor-pane twin of Pane.ReadFailed: with no rows
 	// AND no successful read, selectedDoc stays nil and renderEditor would fall

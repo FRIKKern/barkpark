@@ -67,6 +67,7 @@ func saveSlug(t *testing.T, extra map[string]json.RawMessage, edited string) jso
 	m.ds = apiclient.New(apiclient.Config{BaseURL: srv.URL, Token: "t"})
 	m.dirtyValues = map[string]string{"slug": edited}
 	m.dirty = true
+	m.editOwner = m.openDocKey()
 	m.saveDocument()
 	var body struct {
 		Mutations []struct {

@@ -187,6 +187,7 @@ func TestSaveSendsTypedArrayBody(t *testing.T) {
 		"subtitle": "plain words",
 	}
 	m.dirty = true
+	m.editOwner = m.openDocKey()
 	m.saveDocument()
 
 	var body struct {

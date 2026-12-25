@@ -86,10 +86,16 @@ func (m *model) startFieldEdit() tea.Cmd {
 		// same value the static render ghosts — so enter→enter ACCEPTS the
 		// generation (Sanity's Generate button, two keypresses here). The
 		// [gen] label annotation finally describes a real behavior.
+		suggested := false
 		if field.Type == FieldSlug && val == "" && m.selectedDoc != nil {
 			val = m.generatedSlug(field)
+			suggested = true
 		}
 		m.textInput.SetValue(val)
+		m.seedField()
+		if suggested {
+			m.editSeed = nil // enter on the suggestion accepts it
+		}
 		return textinput.Blink
 	case FieldSelect:
 		// Short option lists cycle in place (space muscle-memory); long ones
@@ -148,6 +154,7 @@ func (m *model) openMultilineEditor(val string, schemaRows int) tea.Cmd {
 	m.textArea.SetWidth(taWidth)
 	m.textArea.SetHeight(rows)
 	m.textArea.SetValue(val)
+	m.seedField()
 	return m.textArea.Focus()
 }
 
@@ -213,12 +220,32 @@ func (m model) editorField(name string) *Field {
 	return nil
 }
 
-// commitFieldEdit saves the text input value to dirtyValues.
+// openFieldText is the text in the open field's widget.
+func (m model) openFieldText() string {
+	if m.editingMultiline {
+		return m.textArea.Value()
+	}
+	return m.textInput.Value()
+}
+
+// seedField remembers the text the field was opened with.
+func (m *model) seedField() {
+	seed := m.openFieldText()
+	m.editSeed = &seed
+}
+
+// commitFieldEdit makes the open field's value an unsaved edit (setEdit).
 func (m *model) commitFieldEdit() bool {
 	if m.fieldCursor >= len(m.editorSchema.Fields) {
 		return true
 	}
 	field := m.editorSchema.Fields[m.fieldCursor]
+	// A field left as it was opened is no edit. Asked of the widget, because
+	// a value it cannot hold whole (a 600-letter string in a 500-letter input)
+	// already differs from the stored one.
+	if m.editSeed != nil && m.openFieldText() == *m.editSeed {
+		return true
+	}
 	val := m.textInput.Value()
 
 	// Validating field types refuse a bad commit and KEEP the editor open
@@ -304,14 +331,7 @@ func (m *model) commitFieldEdit() bool {
 		}
 	}
 
-	if m.dirtyValues == nil {
-		m.dirtyValues = make(map[string]string)
-	}
-	m.dirtyValues[field.Name] = val
-	m.dirty = true
-
-	// Also update the in-memory doc for immediate display
-	m.applyDirtyToDoc()
+	m.setEdit(field.Name, val)
 	return true
 }
 
@@ -401,18 +421,14 @@ func (m *model) toggleField() {
 	}
 	field := m.editorSchema.Fields[m.fieldCursor]
 
-	if m.dirtyValues == nil {
-		m.dirtyValues = make(map[string]string)
-	}
-
 	current := m.getFieldValue(field.Name)
 
 	switch field.Type {
 	case FieldBoolean:
 		if current == "true" {
-			m.dirtyValues[field.Name] = "false"
+			m.setEdit(field.Name, "false")
 		} else {
-			m.dirtyValues[field.Name] = "true"
+			m.setEdit(field.Name, "true")
 		}
 	case FieldSelect:
 		if len(field.Options) > 0 {
@@ -423,11 +439,9 @@ func (m *model) toggleField() {
 					break
 				}
 			}
-			m.dirtyValues[field.Name] = field.Options[idx]
+			m.setEdit(field.Name, field.Options[idx])
 		}
 	}
-	m.dirty = true
-	m.applyDirtyToDoc()
 }
 
 // parseImageValue splits an image field's stored value into (url, assetId).

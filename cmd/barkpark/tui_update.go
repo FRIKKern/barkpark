@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
@@ -65,14 +66,32 @@ func (m *model) refreshDocViews() {
 	if m.selectedDoc != nil {
 		prevID, prevType = m.selectedDoc.ID, m.selectedDoc.Type
 	}
+	// Unsaved edits or an open field hold the document open, whatever the lists
+	// say: it can have left them, or never been in them (a search hit), or the
+	// read can have failed.
+	prevDoc, prevSchema, prevKey := m.selectedDoc, m.editorSchema, m.openDocKey()
+	hold := prevDoc != nil && prevSchema != nil && (m.dirty || m.editing || m.refPicker.active)
 	m.rebuildPanes()
+	if hold && m.openDocKey() != prevKey {
+		m.selectedDoc = nil
+	}
 	// Re-resolve the previously-selected doc against the freshly-queried panes
 	// so its (possibly edited) blocks re-parse. Only needed when rebuildPanes
 	// did not itself restore a selection (the doc-list drill-in case).
 	if hadEditor && m.selectedDoc == nil && prevID != "" {
-		if doc := m.findDocInPanes(prevID, prevType); doc != nil {
+		doc := m.findDocInPanes(prevID, prevType)
+		if doc == nil {
+			doc = m.findDocTwin(prevID, prevType)
+		}
+		if doc == nil && hold {
+			doc = prevDoc
+		}
+		if doc != nil {
 			m.selectedDoc = doc
 			m.editorSchema = findSchema(prevType)
+			if m.editorSchema == nil && hold {
+				m.editorSchema = prevSchema
+			}
 			m.showEditor = true
 			m.syncSelectedPaper()
 			// Restore editor focus too: rebuildPanes nils the editor state
@@ -87,6 +106,12 @@ func (m *model) refreshDocViews() {
 			}
 		}
 	}
+	if m.dirty && m.selectedDoc != prevDoc {
+		// A fresh copy: its values are the stored ones now, and the edits go
+		// back on top.
+		m.editBase = copyDocFields(m.selectedDoc)
+		m.applyDirtyToDoc()
+	}
 	if m.showEditor && m.selectedDoc != nil {
 		m.refreshViewport()
 	}
@@ -98,6 +123,12 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Any keystroke dismisses the transient status line. saveDocument re-sets
 	// it after this, so the save outcome still surfaces on the ctrl+s press.
 	m.clearStatus()
+
+	// ── The key after a question about unsaved edits: esc stays, ctrl+s saves,
+	//    X goes back. Any other key drops the question and is handled below. ──
+	if m.handleLeaveAnswer(key) {
+		return m, nil
+	}
 
 	// ── Scope selector modal: all input goes to the selector ──
 	if m.selector.active {
@@ -240,6 +271,9 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.discardDocID, m.discardDocType = "", ""
 		switch key {
 		case "R":
+			if m.discardTooSoon(armedID, armedType) {
+				return m, nil
+			}
 			return m.performDiscard(armedID, armedType)
 		case "esc":
 			return m, nil
@@ -259,16 +293,23 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	// ── Save (from the list too: the document is still open beside it) ──
+	if key == "ctrl+s" && m.dirty {
+		m.saveDocument()
+		m.refreshViewport()
+		return m, nil
+	}
+
 	// ── Read-only paper: the editor is a scroll surface, not a field form ──
 	// A focused paper BYPASSES every field-editing handler (startFieldEdit,
-	// toggleField, commitFieldEdit, ctrl+s save) — a paper is read-only in the
+	// toggleField, commitFieldEdit) — a paper is read-only in the
 	// TUI (the documented v1 constraint; editing happens in Studio). Scroll the
 	// viewport directly; the ~3-lines-per-field scrollToField heuristic does not
 	// apply to free-form blocks. Pane/back navigation still works.
 	if m.focus.Target == FocusEditor && m.isCurrentPaper() {
 		switch key {
 		case "q", "ctrl+c":
-			return m, tea.Quit
+			return m.quit(key)
 		case "?":
 			m.helpOpen = true
 			m.helpScroll = 0
@@ -319,13 +360,6 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// ── Save ──
-	if key == "ctrl+s" && m.focus.Target == FocusEditor && m.dirty {
-		m.saveDocument()
-		m.refreshViewport()
-		return m, nil
-	}
-
 	// ── Publish (publish-only by design: ctrl+p never unpublishes) ──
 	if key == "ctrl+p" && m.focus.Target == FocusEditor {
 		m.publishDocument()
@@ -371,7 +405,7 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch key {
 
 	case "q", "ctrl+c":
-		return m, tea.Quit
+		return m.quit(key)
 
 	// ── Help overlay (`?` — help.go): the full key reference ──
 	case "?":
@@ -419,8 +453,7 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		} else if m.focus.PaneIndex > 0 {
 			m.focus.PaneIndex--
 		} else if len(m.path) > 0 {
-			m.path = m.path[:len(m.path)-1]
-			m.rebuildPanes()
+			m.goBack()
 		}
 
 	// ── Navigate within pane / editor fields ──
@@ -492,6 +525,9 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.setStatus("new document refused: "+why+".", true)
 					return m, nil
 				}
+			}
+			if !m.mayLeave("new", true, "n again makes one without them") {
+				return m, nil
 			}
 			m.startCreateDoc()
 			return m, textinput.Blink
@@ -590,8 +626,7 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		} else if m.focus.Target == FocusEditor {
 			m.focus = focusState{Target: FocusPane, PaneIndex: len(m.panes) - 1}
 		} else if len(m.path) > 0 {
-			m.path = m.path[:len(m.path)-1]
-			m.rebuildPanes()
+			m.goBack()
 		}
 	}
 
@@ -612,6 +647,17 @@ func (m model) drillIn() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if pane.IsDocList {
+		if m.dirty && item.Doc != nil {
+			key := docKey{typ: pane.Node.TypeName, id: publishedID(item.Doc.ID)}
+			if key == m.openDocKey() {
+				m.backIntoEditor()
+				return m, nil
+			}
+			if !m.mayOpen(key.typ + " " + key.id) {
+				return m, nil
+			}
+			m.dropEdits()
+		}
 		m.selectedDoc = item.Doc
 		m.editorSchema = findSchema(pane.Node.TypeName)
 		m.showEditor = true
@@ -620,17 +666,8 @@ func (m model) drillIn() (tea.Model, tea.Cmd) {
 		m.syncSelectedPaper()
 		m.cacheRefTitlesFor(m.editorSchema)
 		m.resetViewport()
-	} else {
-		m.path = m.path[:m.focus.PaneIndex]
-		m.path = append(m.path, item.ID)
-		m.rebuildPanes()
-		if m.showEditor {
-			m.focus.Target = FocusEditor
-			m.fieldCursor = 0
-			m.resetViewport()
-		} else if m.focus.PaneIndex < len(m.panes)-1 {
-			m.focus.PaneIndex++
-		}
+		return m, nil
 	}
-	return m, nil
+	path := append(slices.Clone(m.path[:m.focus.PaneIndex]), item.ID)
+	return m.drillStructure(item, path)
 }
