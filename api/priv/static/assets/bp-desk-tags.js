@@ -43,6 +43,8 @@
     var box = input.closest(BOX);
     var add = box && box.querySelector("button[data-tags-add]");
     if (!add) return;
+    // The tag would not be sent (bp-large-form.js): its text stays in the input.
+    if (window.BarkparkPressesStopped && window.BarkparkPressesStopped()) return;
     var desk = input.closest("[data-desk-tags]");
     if (desk && typeof desk.bpPush === "function" && window.BarkparkDocMark) {
       desk.bpPush(add.getAttribute("phx-click"), {

@@ -99,6 +99,27 @@ defmodule BarkparkWeb.EditorPost do
     end
   end
 
+  @doc """
+  The page's HTML without the three messages every editor form carries for the
+  page's script to show (`data-bp-too-large`, `-stale`, `-stopped`;
+  bp-large-form.js). They say "Not saved" on a form where all is saved, so a
+  test that looks for those words in the whole page reads this. Everything else
+  stays, also the words in other attributes. Raises when the page has a form
+  that does not carry them: then this is no longer the way to read it.
+  """
+  def without_script_messages(html) when is_binary(html) do
+    messages = ~r/\sdata-bp-(?:too-large|stale|stopped)="[^"]*"/
+
+    forms = length(Regex.scan(~r/<form\b[^>]*\sid="editor-form"/, html))
+    count = length(Regex.scan(messages, html))
+
+    if forms == 0 or count != 3 * forms do
+      raise ArgumentError, "#{forms} editor forms on the page, with #{count} messages, not 3 each"
+    end
+
+    Regex.replace(messages, html, "")
+  end
+
   # The form's mark alone: a press reads the form tag, not its last child.
   defp doc(_view, %{} = marks), do: Map.take(marks, [PostIdentity.key()])
   defp doc(view, nil), do: mark(view)
