@@ -41,6 +41,7 @@
   var doc = null; // the editor's document when it dropped
   var typed = {}; // field name -> true: typed in while down (or just before)
   var last = {}; // field name -> when it was last typed in
+  var lastDoc = null; // the document those names were typed in
   var kept = []; // fields the rejoin's patch left showing what was typed
   var settling = false;
 
@@ -68,10 +69,18 @@
     function (e) {
       if (!field(e.target)) return;
       last[e.target.name] = now();
+      lastDoc = docOf(form());
       if (down) typed[e.target.name] = true;
     },
     true,
   );
+
+  // The form shows another document: the names typed in the last one say
+  // nothing about its fields. A page with no form yet clears nothing.
+  window.addEventListener("bp:patch-end", function () {
+    var f = form();
+    if (f && docOf(f) !== lastDoc) last = {};
+  });
 
   // LiveView's main view announces a dropped channel this way (`displayError`).
   window.addEventListener("phx:page-loading-start", function (e) {
