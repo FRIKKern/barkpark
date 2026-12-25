@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -66,6 +67,10 @@ const (
 	FocusPane   FocusTarget = iota // a list pane has focus
 	FocusEditor                    // the editor/inspect panel has focus
 )
+
+// keyClock is the time a key press is handled at. Tests replace it, so a press
+// a second later needs no real second.
+var keyClock = time.Now
 
 type focusState struct {
 	Target    FocusTarget
