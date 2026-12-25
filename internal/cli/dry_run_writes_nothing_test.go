@@ -78,6 +78,9 @@ func TestDryRunCarriesNothingOut(t *testing.T) {
 				if err != nil {
 					t.Errorf("%v\n%s", err, said)
 				}
+				if !strings.Contains(string(said), "--- PASS: TestDryRunChild") {
+					t.Errorf("the process did not run TestDryRunChild, so nothing was asked:\n%s", said)
+				}
 				mu.Lock()
 				defer mu.Unlock()
 				for _, m := range dryRunSaidRe.FindAllStringSubmatch(string(said), -1) {
@@ -443,6 +446,7 @@ func TestDryRunRefusesByName(t *testing.T) {
 		"cloud hetzner server delete bp-okey-1", "cloud instance decommission okey --provider fake",
 		"task next me --frontier", "paper new x", "paper push x", "use one", "logout", "whoami",
 		"setup", "setup --yes", "setup agent run", "setup agent print", "setup agent", "setup other", "cloud workspace", "cmux", "cmux install",
+		"sites env set shop KEY=synthetic-secret", "cloud site env set shop KEY=synthetic-secret", "login synthetic-secret",
 	} {
 		t.Run(line, func(t *testing.T) {
 			server.signIn(t)
@@ -455,6 +459,9 @@ func TestDryRunRefusesByName(t *testing.T) {
 			}
 			if !strings.Contains(strings.ToLower(stdout+stderr), "nothing was ") {
 				t.Errorf("it does not say that nothing was done:\n%s%s", stdout, stderr)
+			}
+			if strings.Contains(stdout+stderr, "synthetic-secret") {
+				t.Errorf("it repeats what was typed, which can be a secret:\n%s%s", stdout, stderr)
 			}
 		})
 	}

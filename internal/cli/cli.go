@@ -123,7 +123,7 @@ func Execute(args []string) int {
 	// that sends or writes may come before this.
 	if g.dryRun && !g.help {
 		if name, refused := dryRunRefused(rest, g); refused {
-			return useError(out, "no_dry_run", "bp "+name+" has no dry run. Nothing was sent or changed.", exitUsage)
+			return useError(out, "no_dry_run", "This bp "+name+" command has no dry run. Nothing was sent or changed.", exitUsage)
 		}
 	}
 

@@ -67,7 +67,9 @@ var dryRunBuiltins = map[string]bool{
 	"uninstall":                            false,
 }
 
-// dryRunRefused names the built-in that rest runs, when it has no dry run.
+// dryRunRefused names the built-in that rest runs, when it has no dry run. The name
+// is bp's own words, never what was typed after them: that can be a secret
+// (`sites env set shop KEY=value`).
 func dryRunRefused(rest []string, g globals) (string, bool) {
 	noun, verb := rest[0], ""
 	var tail []string
@@ -89,10 +91,10 @@ func dryRunRefused(rest []string, g globals) (string, bool) {
 	}
 	for n := len(words); n > 0; n-- {
 		if takesWords, ok := dryRunBuiltins[strings.Join(words[:n], " ")]; ok {
-			return strings.Join(words, " "), n < len(words) && !takesWords
+			return noun, n < len(words) && !takesWords
 		}
 	}
-	return strings.Join(words, " "), true
+	return noun, true
 }
 
 // isBuiltinNoun is true when Execute's switch runs the command itself. The four
