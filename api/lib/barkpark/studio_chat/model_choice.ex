@@ -10,10 +10,11 @@ defmodule Barkpark.StudioChat.ModelChoice do
 
   The default is one setting, `config :barkpark, :studio_chat, default_model:`,
   shipped in config.exs and set per host with `BARKPARK_CHAT_DEFAULT_MODEL`
-  (runtime.exs). It counts only when the provider offers it
-  (`Runtime.capabilities/1`), so a misspelt value is no default rather than a
-  surprise, and `missing_default/0` says so. A provider that offers no choice of
-  model (Codex today) has nothing to pick or default, and is not refused.
+  (runtime.exs). It counts only when it is a name the provider takes (`known?/2`:
+  one from the menu, or a full name such as `claude-opus-4-8`), so a misspelt
+  value is no default rather than a surprise, and `missing_default/0` says so.
+  A provider that offers no choice of model (Codex today) has nothing to pick or
+  default, and is not refused.
 
   `observe/3` records the model that answered in the conversation's `model`
   column, beside `model_choice`. When the two are different models it stores one
@@ -37,16 +38,40 @@ defmodule Barkpark.StudioChat.ModelChoice do
   @spec offered(String.t()) :: [String.t()]
   def offered(provider), do: Map.get(Runtime.capabilities(provider), :models) || []
 
+  @doc "True for a model `provider` takes: one it offers, or a full name it can pass on."
+  @spec known?(String.t(), term()) :: boolean()
+  def known?(provider, model) do
+    is_binary(model) and
+      (model in offered(provider) or Runtime.normalize_model(provider, model) == model)
+  end
+
+  @doc """
+  The menu's models: the offered ones, then the server's default and `choice`
+  when those are full names.
+  """
+  @spec menu(String.t(), String.t() | nil) :: [String.t()]
+  def menu(provider, choice) do
+    offered = offered(provider)
+
+    full =
+      for model <- [configured(provider), choice],
+          model not in @unchosen,
+          known?(provider, model),
+          do: model
+
+    if offered == [], do: [], else: Enum.uniq(offered ++ full)
+  end
+
   @doc "The server's default model for `provider`, or nil when none is set up."
   @spec configured(String.t()) :: String.t() | nil
   def configured(provider) do
     model = setting()
-    if model in offered(provider), do: model
+    if offered(provider) != [] and known?(provider, model), do: model
   end
 
   @doc """
   Why there is no default to run on, for a refusal: none is set up, or the
-  setting holds a name that is not offered. The value itself is not shown.
+  setting holds a name that is not known. The value itself is not shown.
   """
   @spec missing_default() :: String.t()
   def missing_default do
@@ -66,16 +91,14 @@ defmodule Barkpark.StudioChat.ModelChoice do
   end
 
   @doc """
-  The model a turn runs on: `choice` when the provider offers it, else the
+  The model a turn runs on: `choice` when the provider takes it, else the
   server's default. `{:ok, nil}` only for a provider that offers no choice.
   """
   @spec resolve(String.t(), String.t() | nil) :: resolved()
   def resolve(provider, choice) do
-    offered = offered(provider)
-
     cond do
-      offered == [] -> {:ok, nil}
-      choice in offered -> {:ok, choice}
+      offered(provider) == [] -> {:ok, nil}
+      choice not in @unchosen and known?(provider, choice) -> {:ok, choice}
       model = configured(provider) -> {:ok, model}
       true -> {:error, :no_chat_model}
     end
@@ -178,25 +201,54 @@ defmodule Barkpark.StudioChat.ModelChoice do
 
   @doc """
   True when `answered` (a provider's full model name, `claude-opus-4-8`) is not
-  the chosen model (`opus`). False when nothing was chosen.
+  the chosen model (`opus`). False when nothing was chosen. A full name is
+  compared whole, but for a snapshot date or `[1m]`, which either side may add.
   """
   @spec differs?(String.t() | nil, String.t()) :: boolean()
   def differs?(choice, _answered) when choice in @unchosen, do: false
 
+  def differs?("claude-" <> _ = choice, answered), do: version(choice) != version(answered)
+
   def differs?(choice, answered),
     do: not String.contains?(String.downcase(answered), String.downcase(choice))
 
-  @doc "The name a person reads for a model: `sonnet` is Sonnet."
+  defp version(name) do
+    name
+    |> String.downcase()
+    |> String.replace(~r/\[.*\]\z/, "")
+    |> String.replace(~r/([@-]\d{8}|-latest)\z/, "")
+  end
+
+  @doc "The name a person reads for a model: `sonnet` is Sonnet, a full name stays whole."
   @spec label(String.t()) :: String.t()
+  def label("claude-" <> _ = model), do: model
   def label(model), do: StudioChat.model_family(model)
 
-  @doc "The models a person may choose, as one phrase: \"haiku, sonnet, opus or fable\"."
+  @full_example "claude-opus-4-8"
+
+  @doc """
+  The models a person may choose, as one phrase: "haiku, sonnet, opus or fable,
+  or a full name such as claude-opus-4-8".
+  """
   @spec offered_phrase(String.t()) :: String.t()
   def offered_phrase(provider) do
-    case Enum.split(offered(provider), -1) do
-      {[], last} -> Enum.join(last)
-      {first, [last]} -> Enum.join(first, ", ") <> " or " <> last
-    end
+    short =
+      case Enum.split(offered(provider), -1) do
+        {[], last} -> Enum.join(last)
+        {first, [last]} -> Enum.join(first, ", ") <> " or " <> last
+      end
+
+    if known?(provider, @full_example),
+      do: short <> ", or a full name such as " <> @full_example,
+      else: short
+  end
+
+  @doc "The refusal of a name `provider` does not take."
+  @spec unknown_text(String.t()) :: String.t()
+  def unknown_text(provider) do
+    if offered(provider) == [],
+      do: "#{provider} offers no choice of model",
+      else: "unknown model. Use #{offered_phrase(provider)}"
   end
 
   defp differs_line(choice, answered),

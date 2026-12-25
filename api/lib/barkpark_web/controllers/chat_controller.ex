@@ -1592,8 +1592,8 @@ defmodule BarkparkWeb.ChatController do
   defp req_model(value, provider) do
     cond do
       not is_binary(value) -> {:error, "model must be a string"}
-      value in Runtime.capabilities(provider).models -> {:ok, value}
-      true -> {:error, "invalid model"}
+      ModelChoice.known?(provider, value) -> {:ok, value}
+      true -> {:error, ModelChoice.unknown_text(provider)}
     end
   end
 

@@ -54,7 +54,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
   alias BarkparkWeb.ChatSendFailure
   alias BarkparkWeb.Studio.{ChatAttachmentChip, ChatHostGate, ChatModel, ChatReopen, ChatSteer}
   alias BarkparkWeb.Studio.ChatPlanToggle
-  alias BarkparkWeb.Studio.CodexFailureLine
+  alias BarkparkWeb.Studio.ClaudeFailureLine
   alias BarkparkWeb.Studio.Desk.Navbar
   alias BarkparkWeb.Studio.ChatTaskSeam
   alias BarkparkWeb.Studio.ChatToolRenderer
@@ -552,7 +552,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
         {:noreply,
          socket
          |> clear_persisted_draft()
-         |> append_message(:system, "Usage: /model default · haiku · sonnet · opus · fable")
+         |> append_message(:system, ChatModel.usage_text())
          |> clear_composer()}
 
       :task_usage ->
@@ -1515,16 +1515,17 @@ defmodule BarkparkWeb.Studio.ChatLive do
   # map with the reason. Without a clause they fell to the bare %Runtime.Event{}
   # catch-all below and rendered NOTHING — a hard failure left the transcript
   # silent (recorder.ex records these kinds; only this LiveView surface was dark).
-  # Surface the reason as an honest :system line (CodexFailureLine; a retrying
-  # error says so). Purely additive: the turn lifecycle (status/streaming) is
-  # left to the terminal turn_completed / DOWN paths, so a mid-stream malformed
-  # line does not falsely settle the turn.
+  # Surface the reason as an honest :system line (ClaudeFailureLine for a host's
+  # Claude, else CodexFailureLine; a retrying error says so). Purely additive: the
+  # turn lifecycle (status/streaming) is left to the terminal turn_completed / DOWN
+  # paths, so a mid-stream malformed line does not falsely settle the turn.
   def handle_info(
         {:studio_chat_runtime_event, %Runtime.Event{kind: kind} = event},
         socket
       )
       when kind in [:protocol_error, :error, :process_failed] do
-    {:noreply, append_message(socket, :system, CodexFailureLine.line(event))}
+    line = ClaudeFailureLine.event(event, socket.assigns.model_choice)
+    {:noreply, append_message(socket, :system, line)}
   end
 
   def handle_info({:studio_chat_runtime_event, %Runtime.Event{}}, socket),
@@ -1729,10 +1730,9 @@ defmodule BarkparkWeb.Studio.ChatLive do
     socket =
       cond do
         # Runtime auth guard (chat-task-hands, charter decision 5): an unauthed
-        # turn's terminal result says `subtype:"success"` BUT `is_error:true` /
-        # `terminal_reason:"api_error"` (captured wire truth —
-        # fixtures/claude_chat/unauthed_stream.ndjson). This clause runs FIRST:
-        # subtype alone is never trusted.
+        # turn's terminal result says `subtype:"success"` BUT `is_error:true`
+        # with the login's own status or text (ClaudeResult). This clause runs
+        # FIRST: subtype alone is never trusted.
         Runtime.auth_failure?(socket.assigns.provider, ev) ->
           flag_auth_failure(socket)
 
@@ -1743,7 +1743,11 @@ defmodule BarkparkWeb.Studio.ChatLive do
           append_message(socket, :system, "⊘ Interrupted — the session is still live.")
 
         true ->
-          append_message(socket, :system, "The turn ended with an error (#{ev["subtype"]}).")
+          append_message(
+            socket,
+            :system,
+            ClaudeFailureLine.result(ev, socket.assigns.model_choice)
+          )
       end
 
     socket = record_result(socket, ev)

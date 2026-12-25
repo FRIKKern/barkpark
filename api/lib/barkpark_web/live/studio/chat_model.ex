@@ -32,7 +32,7 @@ defmodule BarkparkWeb.Studio.ChatModel do
           <option value="default" selected={@choice == "default"}>
             <%= default_label(@provider) %>
           </option>
-          <option :for={m <- ModelChoice.offered(@provider)} value={m} selected={m == @choice}>
+          <option :for={m <- ModelChoice.menu(@provider, @choice)} value={m} selected={m == @choice}>
             <%= ModelChoice.label(m) %>
           </option>
         </select>
@@ -149,6 +149,10 @@ defmodule BarkparkWeb.Studio.ChatModel do
     init = assigns[:init] || %{model: nil, session_id: nil, permission_mode: nil}
     [model_choice: choice || "default", init: %{init | model: answered || init.model}]
   end
+
+  @doc "What `/model` takes."
+  @spec usage_text() :: String.t()
+  def usage_text, do: "Usage: /model default, " <> ModelChoice.offered_phrase("claude")
 
   @doc "The system line for a message that had no model to run on."
   @spec missing_text() :: String.t()

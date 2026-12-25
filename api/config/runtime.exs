@@ -218,8 +218,8 @@ if System.get_env("BARKPARK_CLAUDE_CHAT") in ["0", "false", "no", "off"] do
   config :barkpark, :claude_chat, enabled: false
 end
 
-# The model a chat runs on when nobody chose one: haiku, sonnet, opus or fable.
-# Unset or empty keeps the shipped default (config.exs); `none` means no default.
+# The model a chat runs on when nobody chose one: haiku, sonnet, opus or fable, or
+# a full name such as claude-opus-4-8. Unset or empty keeps the shipped default (config.exs); `none` means no default.
 case System.get_env("BARKPARK_CHAT_DEFAULT_MODEL") do
   model when is_binary(model) and model != "" ->
     config :barkpark, :studio_chat, default_model: String.trim(model)

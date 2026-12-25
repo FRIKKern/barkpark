@@ -7,6 +7,9 @@ defmodule BarkparkWeb.Studio.CodexFailureLine do
   registered host forwards the notification's params, so its reason sits one
   level down, under `error["error"]` (task-1ea3bfbe6d47e2bb).
 
+  A Claude failure on a registered host is worded here too (ClaudeFailureLine):
+  its reason is the `result` text of the frame the host forwards.
+
   A codex `error` that will retry (`Runtime.Event.retrying_error?/1`) is not
   the end of the turn: the Recorder keeps it open and the reply follows, so
   its line says the turn is retrying (task-4644f29b5663bc5f).
@@ -22,6 +25,7 @@ defmodule BarkparkWeb.Studio.CodexFailureLine do
         Event.retrying_error?(event) -> "The codex turn hit an error and is retrying"
         kind == :process_failed -> "The codex process exited unexpectedly"
         kind == :protocol_error -> "The codex stream hit a protocol error"
+        event.provider == "claude" -> "The turn ended with an error"
         true -> "The codex turn ended with an error"
       end
 
@@ -37,7 +41,7 @@ defmodule BarkparkWeb.Studio.CodexFailureLine do
 
   defp detail(error) when is_map(error) do
     reason =
-      [error["message"], error["detail"]]
+      [error["message"], error["detail"], error["result"]]
       |> Enum.map(&text/1)
       |> Enum.reject(&(&1 == ""))
       |> Enum.uniq()

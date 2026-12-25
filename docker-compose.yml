@@ -327,8 +327,8 @@ services:
       - BARKPARK_CAPABILITIES_OFF
       - BARKPARK_CLAUDE_CHAT
       # The model a Studio chat runs on when nobody chose one: haiku, sonnet, opus
-      # or fable. Unset keeps the shipped default; none means no
-      # default.
+      # or fable, or a full name such as claude-opus-4-8. Unset keeps the shipped
+      # default; none means no default.
       - BARKPARK_CHAT_DEFAULT_MODEL
       - BARKPARK_TMUX_CONSOLE
       # Write admission for a dedicated managed instance (Barkdown C083).
