@@ -18,6 +18,10 @@ const drafts = new Map<string, Doc>()
 let writes = 0
 /** The server fails once this many writes have landed. */
 let breakAfter = -1
+/** Servers from before the review rule publish any stored draft at once. */
+let reviews = true
+/** Runs once, right before the next write: somebody else gets there first. */
+let beforeWrite: ((key: string) => void) | undefined
 const refused: number[] = []
 
 const server = http.createServer((req, res) => {
@@ -36,6 +40,9 @@ const server = http.createServer((req, res) => {
       return doc ? answer(200, { result: doc }) : answer(404, { error: { code: 'not_found' } })
     }
     const { mutations } = JSON.parse(raw) as { mutations: Record<string, Doc>[] }
+    const sent = mutations[0]!.create ?? mutations[0]!.createOrReplace
+    beforeWrite?.(`${sent?._type}/${sent?._id}`)
+    beforeWrite = undefined
     if (breakAfter === writes) return answer(503, { error: { code: 'storage_unavailable' } })
     const [first, second] = mutations
     const newPair =
@@ -60,7 +67,7 @@ const server = http.createServer((req, res) => {
         const key = `${m.publish.type}/${m.publish.id}`
         const doc = nextDrafts.get(key)
         if (!doc) return refuse(404)
-        if (!newPair || nextLive.has(key)) return refuse(428)
+        if (reviews && (!newPair || nextLive.has(key))) return refuse(428)
         nextLive.set(key, doc)
         nextDrafts.delete(key)
       }
@@ -164,5 +171,69 @@ describe.each([
     expect(resumed.failed, resumed.out).toBe(false)
     expect([live.size, drafts.size]).toEqual([published, draftCount])
     expect(writes).toBe(published + draftCount)
+  })
+
+  it.each([
+    ['that asks for a review', true],
+    ['from before the review rule', false],
+  ])('keeps what you wrote after it stopped halfway, on a server %s', async (_name, asks) => {
+    live.clear()
+    drafts.clear()
+    writes = 0
+    refused.length = 0
+    reviews = asks
+    try {
+      breakAfter = 4
+      expect((await runSeed(template)).failed).toBe(true)
+      breakAfter = -1
+
+      const [changed, reworked, unpublished] = [...live.keys()] as [string, string, string]
+      // Changed and published, being changed right now, and taken off the site.
+      live.set(changed, { title: 'My published words' })
+      drafts.set(reworked, { title: 'My next version' })
+      drafts.set(unpublished, { title: 'My hidden words' })
+      live.delete(unpublished)
+      // Written by you before the seed got that far.
+      drafts.set(one, { title: 'My own welcome' })
+      const theirs = {
+        live: [changed, reworked].map((key) => [key, live.get(key)]),
+        drafts: [reworked, unpublished, one].map((key) => [key, drafts.get(key)]),
+      }
+
+      for (let run = 0; run < 2; run += 1) {
+        const again = await runSeed(template)
+        expect(theirs.live.map(([key]) => [key, live.get(key as string)])).toEqual(theirs.live)
+        expect(theirs.drafts.map(([key]) => [key, drafts.get(key as string)])).toEqual(theirs.drafts)
+        expect([live.has(unpublished), live.has(one)]).toEqual([false, false])
+        // Both hidden ones are named, and every other sample is in place.
+        expect(again.failed).toBe(true)
+        expect(again.out).toContain(unpublished.replace('/', ' '))
+        expect(again.out).toContain(one.replace('/', ' '))
+        expect([live.size, drafts.size]).toEqual([published - 2, draftCount + 3])
+        expect(refused).toEqual([])
+      }
+    } finally {
+      reviews = true
+      breakAfter = -1
+    }
+  })
+
+  it('stops when a document appears between the look and the write', async () => {
+    for (const place of [drafts, live]) {
+      live.clear()
+      drafts.clear()
+      writes = 0
+      refused.length = 0
+      let key = ''
+      beforeWrite = (first) => {
+        key = first
+        place.set(key, { name: 'Somebody else' })
+      }
+      const run = await runSeed(template)
+      expect(run.failed).toBe(true)
+      expect(refused).toEqual([place === drafts ? 409 : 428])
+      expect(place.get(key)).toEqual({ name: 'Somebody else' })
+      expect(live.size + drafts.size).toBe(1)
+    }
   })
 })

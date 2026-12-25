@@ -5,7 +5,8 @@
  * document needs no review when it is created and published in one request, so
  * that is how the samples are written, one request per document. A document that
  * is already there may have your edits in it: it is left exactly as it is, and
- * you can run the seed again at any time.
+ * you can run the seed again at any time. A sample you deleted is written and
+ * published again.
  *
  * Plain `fetch`, no `@barkpark/*` import: it works with any version of them.
  */
