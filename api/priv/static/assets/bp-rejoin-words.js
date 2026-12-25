@@ -323,14 +323,19 @@
 
   // As a keystroke would, but alone and without the field's delay: LiveView
   // posts a waiting input when it blurs.
-  function send(el, mark, with_) {
+  //
+  // `tell`: the post is a message and no field. It is marked as one field's too:
+  // a server rolled back to before the message then writes nothing of the form.
+  function send(el, tell) {
     var f = el.form;
-    f.setAttribute(mark, with_);
+    f.setAttribute(ONLY, "1");
+    if (tell) f.setAttribute(TOLD, tell);
     try {
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("blur"));
     } finally {
-      f.removeAttribute(mark);
+      f.removeAttribute(ONLY);
+      f.removeAttribute(TOLD);
     }
   }
 
@@ -342,7 +347,11 @@
   // The same place in a list can be another row by now.
   function unsaved(el, c) {
     var same = here(el) && shape(el.name) === shape(c.name) && rows(el) === c.rows;
-    if (here(el) && !c.instant) redraw(el);
+    if (here(el)) {
+      // The box of a date is its hook's to draw.
+      if (c.instant) el.closest("[data-value]").dispatchEvent(new Event("bp-show-stored"));
+      else redraw(el);
+    }
     if (same && (c.instant ? drawn(el) : value(el)) === c.value) return null;
     var said = line(same ? el.name : c.name, c);
     if (!same) said.gone = true;
@@ -402,11 +411,11 @@
     fresh.clear();
     kept = [];
 
-    fields.concat(others).filter(here).forEach(function (el) { send(el, ONLY, "1"); });
+    fields.concat(others).filter(here).forEach(function (el) { send(el); });
 
     var said = Array.from(tell.values()).filter(Boolean);
     var seen = form() && form().querySelector('input[name="_bp_seen"]');
-    if (said.length && seen) send(seen, TOLD, JSON.stringify(said));
+    if (said.length && seen) send(seen, JSON.stringify(said));
   }
 
   // The same input in the patch. A row that moved gives its inputs the name

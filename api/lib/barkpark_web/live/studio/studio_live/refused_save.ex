@@ -133,7 +133,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   def write(socket, params, trigger, writer) when is_map(params) and is_function(writer, 3) do
     keys = target_keys(socket, params)
     {socket, params} = drop_refused_clears(socket, params, keys)
-    {socket, params} = drop_told(socket, params, keys)
+    {socket, params} = drop_told(socket, params, keys, trigger)
 
     socket =
       assign(socket,
@@ -468,10 +468,17 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
         do: "#{title(assigns, key)}: #{reason}"
   end
 
-  defp drop_told(socket, params, keys) do
+  # A Save names no field, and Enter in one cancels its own post: a value the
+  # form does not hold is written anew, and goes with the rest.
+  defp drop_told(socket, params, keys, trigger) do
     case told(socket.assigns) do
       told when told == %{} ->
         {socket, params}
+
+      told when trigger == :save ->
+        anew = PostedEdits.submit_changes(socket, Map.take(params, Map.keys(told)))
+        told = Map.drop(told, Map.keys(anew))
+        {assign(socket, :editor_told, {doc_key(socket.assigns), told}), params}
 
       told ->
         told = Map.drop(told, keys)
