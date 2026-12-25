@@ -165,7 +165,7 @@ func everyCommand(t *testing.T) map[string][][]string {
 func waysToAsk(command []string) [][]string {
 	with := func(more ...string) []string { return append(append([]string{}, command...), more...) }
 	if command[0] == "help" {
-		return [][]string{with("--help"), with("-h"), with("-qh")}
+		return [][]string{with("--help"), with("-h"), with("-qh"), with("-help")}
 	}
 	flags := append([]string{"one", "two", "three", "--yes"}, builtinPathCandidates(strings.Join(command, " "))...)
 	return [][]string{
@@ -183,11 +183,15 @@ func waysToAsk(command []string) [][]string {
 		with("-p", "--", "--help"),
 		with("-p", "--", "-qh"),
 		with("-o", "table", "--help"), // as in a terminal, where bp writes more
+		with("-help"),                 // one dash, as many type it
+		with("one", "-help"),
+		with("one", "two", "-help"),
+		append([]string{"-help"}, command...),
 	}
 }
 
 // refusedWays asks too, in a way that is refused.
-var refusedWays = []string{"--help=1", "-h=1", "-qh=1", "-hv=1", "-hp=1", "-ph=1", "-p -h", "-p -qh", "-p -h=1", "-p -qh=1", "-p -- -h=1"}
+var refusedWays = []string{"--help=1", "-h=1", "-qh=1", "-hv=1", "-hp=1", "-ph=1", "-help=1", "-p -help", "-p -h", "-p -qh", "-p -h=1", "-p -qh=1", "-p -- -h=1"}
 
 func TestHelpCarriesNothingOut(t *testing.T) {
 	if os.Getenv(helpChildEnv) != "" {
@@ -345,10 +349,10 @@ func TestHelpAsText(t *testing.T) {
 		args []string
 		rest string
 	}{
-		{[]string{"search", "query", "--", "--help", "-h", "-qh"}, "[search query -- --help -h -qh]"},
+		{[]string{"search", "query", "--", "--help", "-h", "-qh", "-help"}, "[search query -- --help -h -qh -help]"},
 		{[]string{"doc", "ls", "-p", "--", "--", "--help"}, "[doc ls -- --help]"},
-		{[]string{"--token=--help", "doc", "patch", "--set=title=--help"}, "[doc patch --set=title=--help]"},
-		{[]string{"search", "query", "-fixed", "-help", "-do", "-qo", "-5"}, "[search query -fixed -help -do -qo -5]"},
+		{[]string{"--token=--help", "doc", "patch", "--set=title=--help", "--set=note=-help"}, "[doc patch --set=title=--help --set=note=-help]"},
+		{[]string{"search", "query", "-fixed", "-helper", "-do", "-qo", "-5"}, "[search query -fixed -helper -do -qo -5]"},
 	} {
 		if g, rest, err := parseGlobals(c.args); err != nil || g.help || fmt.Sprint(rest) != c.rest {
 			t.Errorf("%v: help=%v rest=%v err=%v; want no help and %s", c.args, g.help, rest, err, c.rest)
