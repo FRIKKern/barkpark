@@ -1327,6 +1327,31 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
       end
     end
 
+    test ":cloud passes the chosen effort to claude, on a fresh and on a bound session" do
+      for effort <- ClaudeChat.efforts(), sandbox <- [nil, @cloud_sandbox] do
+        args =
+          ClaudeChat.cloud_build_args("plan", %{
+            workspace_id: "ws-42",
+            session_id: @cloud_uuid,
+            cloud_sandbox_id: sandbox,
+            effort: effort
+          })
+
+        {shim, ["--" | claude]} = Enum.split_while(args, &(&1 != "--"))
+        refute "--effort" in shim
+        assert Enum.chunk_every(claude, 2, 1) |> Enum.member?(["--effort", effort])
+        assert Enum.count(args, &(&1 == "--effort")) == 1
+        assert_w12_belt_intact(args)
+      end
+    end
+
+    test ":cloud without a known effort sends no --effort, as on the host" do
+      for opts <- [%{}, %{effort: nil}, %{effort: "ultra"}] do
+        args = ClaudeChat.cloud_build_args("plan", Map.put(opts, :workspace_id, "ws-42"))
+        refute "--effort" in args
+      end
+    end
+
     test ":cloud DROPS the permission-prompt bridge and ALL mcp args (D109)" do
       args =
         ClaudeChat.cloud_build_args("plan", %{

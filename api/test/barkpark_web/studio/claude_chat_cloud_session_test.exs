@@ -144,8 +144,8 @@ defmodule BarkparkWeb.Studio.ClaudeChatCloudSessionTest do
     end
   end
 
-  describe "the chat's model reaches the sandbox" do
-    test "turn 1 runs on the server's default, turn 2 on the model picked in between" do
+  describe "the chat's model and effort reach the sandbox" do
+    test "turn 1 runs on the server's default, turn 2 on the model and effort picked in between" do
       argv1 = capture_path("argv1")
       argv2 = capture_path("argv2")
 
@@ -172,7 +172,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatCloudSessionTest do
       {:ok, _rec1} = Recorder.ensure(turn)
       assert_recorder_gone(sid)
 
-      {:ok, _rec2} = Recorder.ensure(Map.put(turn, :model, picked))
+      {:ok, _rec2} = Recorder.ensure(Map.merge(turn, %{model: picked, effort: "high"}))
       assert_recorder_gone(sid)
 
       for {file, model} <- [{argv1, default}, {argv2, picked}] do
@@ -181,6 +181,9 @@ defmodule BarkparkWeb.Studio.ClaudeChatCloudSessionTest do
         assert consecutive?(claude, ["--model", model])
         assert_w12_belt_intact(args)
       end
+
+      refute "--effort" in read_argv(argv1), "nobody chose an effort for turn 1"
+      assert consecutive?(read_argv(argv2), ["--effort", "high"])
 
       # Non-vacuity: turn 2 went on in turn 1's sandbox.
       assert consecutive?(read_argv(argv2), ["--sandbox-id", @sandbox_id])
