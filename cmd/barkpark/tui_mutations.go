@@ -251,7 +251,11 @@ func (m model) performDuplicate(src *Doc, typeName string) (tea.Model, tea.Cmd) 
 		return m, nil
 	}
 	m.openWritten(id, typeName)
-	m.setStatus("duplicated as "+id, false)
+	done := "duplicated as " + id
+	if m.openDocKey().id != publishedID(id) {
+		done += " — not opened: it is in no open list"
+	}
+	m.setStatus(done, false)
 	return m, nil
 }
 
@@ -376,10 +380,20 @@ func (m model) performDiscard(bareID, typeName string) (tea.Model, tea.Cmd) {
 		m.setStatus("draft discarded", false)
 		return m, nil
 	}
-	m.clearEdits()
-	m.rebuildPanes()
+	// Dropped, not only forgotten: if the published version cannot be read, the
+	// document on screen stays, and it must not show the words as saved.
+	m.dropEdits()
+	m.refreshDocViews()
 	m.selectAndOpenDoc(bareID, typeName)
-	m.setStatus("draft discarded — showing published", false)
+	done := "draft discarded"
+	if m.openDocKey() == (docKey{typ: typeName, id: bareID}) {
+		if publishState(m.selectedDoc) == "published" {
+			done += " — showing published"
+		} else {
+			done += " — could not read the published version"
+		}
+	}
+	m.setStatus(done, false)
 	return m, nil
 }
 

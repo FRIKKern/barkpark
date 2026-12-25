@@ -321,14 +321,9 @@ func (m model) openReadFailed() bool {
 }
 
 // openWritten re-queries the lists and opens the document that was just made.
-// Unsaved edits of the one that was open are dropped only when the new one is
+// The one that was open stays, with its unsaved edits, unless the new one is
 // there to open.
 func (m *model) openWritten(id, typeName string) {
-	if !m.dirty {
-		m.rebuildPanes()
-		m.selectAndOpenDoc(id, typeName)
-		return
-	}
 	m.refreshDocViews()
 	if m.findDocInPanes(id, typeName) == nil {
 		return
