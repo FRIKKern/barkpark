@@ -365,9 +365,13 @@
 
   // A widget says that it has changed, before the field bridge writes it to the
   // hidden input. What is written in a text that is held goes nowhere but here.
+  // The picker in a text's link row says so too, of a document's id: the text puts
+  // the link in, and says so itself after that.
   document.addEventListener(
     "bp-change",
     function (e) {
+      var inside = e.target.parentElement;
+      if (inside && inside.closest("bp-rich-text-editor")) return;
       var wrap = e.target.closest(IGNORED);
       var h = held.get(wrap);
       if (h) {
