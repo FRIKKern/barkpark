@@ -390,6 +390,27 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
       GenServer.stop(a.pid, :normal)
       assert page_rev(rejoined(c, @surface, join)) == shown
     end
+
+    # With nothing unsaved the Studio reads the document anew at another's save
+    # (`Lifecycle.document_changed/2`). With a field that was refused it does not, and
+    # the desk never does.
+    test "#{surface}: with a refused field, an open page carries the revision of another's save",
+         c do
+      {a, inputs, marks} = page(c, @surface)
+      own = page_rev(a)
+      long = String.duplicate("x", 300)
+      send_alone(a, Map.put(inputs, "doc[title]", long), marks, "doc[title]")
+      assert assigns(a)[:editor_dirty], "the title was to be refused, and held"
+      assert {page_rev(a), stored_rev(c)} == {own, own}
+
+      store(c, content(%{"count" => 2}))
+      assert stored_rev(c) != own
+      assert eventually(fn -> page_rev(a) == stored_rev(c) end)
+
+      {join, shown} = {join_params(a), page_rev(a)}
+      GenServer.stop(a.pid, :normal)
+      assert page_rev(rejoined(c, @surface, join)) == shown
+    end
   end
 
   defp drawn_rev(c, surface) do
