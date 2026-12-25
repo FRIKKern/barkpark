@@ -415,11 +415,11 @@ await check("another editor puts a row in front meanwhile: the words are sent fr
   }
 });
 
-// The server cannot tell about these (`RejoinWords`): posted with the whole form,
-// as a keystroke posts them, but right after the title, which is sent alone. The
-// answer to the title would draw their stored value back.
+// The server cannot tell whether somebody else changed these too
+// (`RejoinWords`): sent alone all the same, right after the title. With the whole
+// form they carried the title as it was before the server's answer to it.
 for (const [name, value] of [["doc[when]", "2026-02-02"], ["doc[lang].en", "l0 Y"], ["doc[rows][0].in.deep", "d0 Y"]]) {
-  await check(`${name}, which the server cannot tell about: kept and posted at once with the whole form, the title alone first`, async () => {
+  await check(`${name}, which the server cannot tell about: kept and sent at once, alone, after the title`, async () => {
     const rows = [["plain1", "n1"]];
     const p = page(form({ rows }));
     p.drop();
@@ -431,24 +431,26 @@ for (const [name, value] of [["doc[when]", "2026-02-02"], ["doc[lang].en", "l0 Y
     assert.equal(p.el(name).value, value);
     p.back();
     await null;
-    assert.deepEqual(p.sent.map((s) => [s.name, s.only]), [["doc[title]", "1"], [name, null]]);
+    assert.deepEqual(p.sent.map((s) => [s.name, s.only]), [["doc[title]", "1"], [name, "1"]]);
     assert.deepEqual(p.sent[1].form.filter(([key]) => key === name), [[name, value]]);
     await p.back();
     assert.deepEqual(p.posts, ["doc[title]", name], "each is posted once");
   });
 }
 
-await check("a reference chosen beside a title: the title alone at once, then the whole form with the reference", async () => {
+await check("a reference and a language's rich text beside a title: each alone, and no field nobody touched", async () => {
   const p = page();
   p.drop();
   p.write("doc[ref]", "p2");
+  p.write("doc[blurb].en", "r0 Y");
   p.type("doc[title]", "T0 Y");
   p.el(ROW).focus();
   p.posts.length = 0;
   p.patch(form());
   await p.back();
-  assert.deepEqual(p.sent.map((s) => [s.name, s.only]), [["doc[title]", "1"]]);
-  assert.deepEqual(p.posts, ["doc[title]", "doc[title]"]);
+  const want = ["doc[title]", "doc[ref]", "doc[blurb].en"];
+  assert.deepEqual(p.sent.map((s) => [s.name, s.only]), want.map((name) => [name, "1"]));
+  assert.deepEqual(p.posts, want, "nothing is posted later");
   assert.equal(p.el("doc[ref]").value, "p2");
 });
 

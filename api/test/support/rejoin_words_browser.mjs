@@ -229,8 +229,8 @@ async function language() {
 }
 
 // A field the server cannot tell about, with the title, both left. The answer to
-// the title draws the form again.
-const beside = (path, id, name, value) => async () => {
+// the title draws the form again. `theirs`: another editor changes the title.
+const beside = (path, id, name, value, theirs = '') => async () => {
   const page = await visit(path);
   const box = page.locator(`#editor-form [name="doc[${name}]"]`);
   await box.waitFor();
@@ -238,8 +238,9 @@ const beside = (path, id, name, value) => async () => {
   await typed(page, ['doc[title]']);
   await box.fill(value);
   await page.locator('#editor-form [name="doc[short]"]').click();
+  if (theirs) await ask({ ask: 'other', id, rows: {}, title: `${theirs}Document ${id}` });
   await back(page);
-  const want = [`Document ${id} offline`, value];
+  const want = [`${theirs}Document ${id} offline`, value];
   let last;
   for (let i = 0; i < 50; i += 1) {
     const doc = await ask({ ask: 'stored', id });
@@ -266,6 +267,7 @@ for (const [what, step] of [
   ['a language\'s text too', language],
   ['a title and a number, in the classic view', beside(`${classic}/count`, 'count', 'count', '57')],
   ['a title and a date, in the classic view', beside(`${classic}/day`, 'day', 'day', '2026-02-03')],
+  ['the same, and theirs in the title', beside(`${classic}/both`, 'both', 'count', '57', 'Theirs: ')],
 ]) {
   current = what;
   try {

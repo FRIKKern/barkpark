@@ -4,6 +4,9 @@
 // and the server's answer to it draws the form again: before the other field was
 // sent, that put its stored value back, and the next post saved it so.
 //
+// Somebody else changed the title meanwhile: the server puts the two together,
+// and what is sent next may not carry the title as it was written here.
+//
 // The shipped LiveView, its delays and its own patches, against a server that
 // stores what it is posted and answers after a while. `__desk_rejoin_words`
 // runs this file.
@@ -29,6 +32,7 @@ const FIELDS = {
   link: ["url", 500, "https://x.example/", "https://y.example/"],
   mail: ["email", 500, "a@x.example", "b@x.example"],
 };
+const THEIRS = "Theirs: ";
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 function page(t, answersAfter) {
@@ -65,6 +69,12 @@ function page(t, answersAfter) {
     posts.push([target, only]);
     const callbacks = {};
     setTimeout(() => {
+      // Theirs in front of the title, mine at its end, as the server merges
+      // them from the title's own post. In another field's post the title counts
+      // as written, unless it is alone.
+      const title = params.get("doc[title]");
+      if (target === "doc[title]" && stored.title.startsWith(THEIRS) && !title.startsWith(THEIRS))
+        params.set("doc[title]", THEIRS + title);
       for (const name of Object.keys(stored)) {
         const key = `doc[${name}]`;
         if (params.has(key) && (!only || key === target)) stored[name] = params.get(key);
@@ -85,6 +95,9 @@ function page(t, answersAfter) {
     down() {
       up = false;
       event("start", "error");
+    },
+    theirs() {
+      stored.title = THEIRS + stored.title;
     },
     type(name) {
       el(name).focus();
@@ -119,5 +132,24 @@ for (const answersAfter of [40, 700]) {
           assert.equal(p.stored[other], FIELDS[other][2]);
       });
     }
+  }
+}
+
+for (const answersAfter of [40, 700]) {
+  for (const name of Object.keys(FIELDS).filter((key) => key !== "title")) {
+    test(`title and ${name}, theirs in the title, answered after ${answersAfter} ms: all three are stored`, async (t) => {
+      const p = page(t, answersAfter);
+      p.down();
+      p.type("title");
+      p.type(name);
+      p.leave();
+      p.theirs();
+      await wait(20);
+      p.back();
+      await wait(answersAfter * 3 + 700);
+      assert.deepEqual([p.stored.title, p.stored[name]], [THEIRS + FIELDS.title[3], FIELDS[name][3]],
+        `posted ${JSON.stringify(p.posts)}`);
+      assert.deepEqual(p.posts, [["doc[title]", true], [`doc[${name}]`, true]]);
+    });
   }
 }

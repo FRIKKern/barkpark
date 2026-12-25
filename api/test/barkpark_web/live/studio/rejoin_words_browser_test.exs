@@ -52,7 +52,7 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
         @dataset
       )
 
-    for id <- ~w(alone same moved left classic language count day) do
+    for id <- ~w(alone same moved left classic language count day both) do
       {:ok, _} =
         Content.upsert_document(
           type,
@@ -167,7 +167,8 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
 
     rows = if other["front"], do: [row("z", "Their row", "Their row's words") | rows], else: rows
     content = %{doc.content | "rows" => rows, "blurb" => %{"en" => "<p>Their blurb</p>"}}
-    attrs = %{"doc_id" => doc.doc_id, "title" => doc.title, "content" => content}
+    title = other["title"] || doc.title
+    attrs = %{"doc_id" => doc.doc_id, "title" => title, "content" => content}
     {:ok, _} = Content.upsert_document(type, attrs, @dataset)
     "ok"
   end

@@ -51,6 +51,10 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
       field("body", "richText"),
       field("blurb", "localizedText", %{"languages" => ["en"], "format" => "rich"}),
       field("day", "date"),
+      field("count", "number"),
+      field("mail", "email"),
+      field("lang", "localizedText", %{"languages" => ["en", "nb"], "format" => "plain"}),
+      field("words", "arrayOf", %{"of" => %{"type" => "string"}}),
       field("rows", "arrayOf", %{"of" => [row]})
     ]
   end
@@ -60,6 +64,10 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
       %{
         "intro" => "i0",
         "blurb" => %{"en" => "<p>l0</p>"},
+        "count" => 1,
+        "mail" => "a@x.example",
+        "lang" => %{"en" => "e0", "nb" => "b0"},
+        "words" => ["w0", "w1"],
         "rows" => [row("r1", "n1", "one"), row("r2", "n2", "two")]
       },
       changes
@@ -129,7 +137,7 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
     target =
       case Regex.run(~r/^doc\[([^\]]+)\]$/, name) do
         [_, key] -> ["doc", key]
-        nil -> [name]
+        nil -> listed(name)
       end
 
     params =
@@ -140,6 +148,14 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
       |> Map.merge(%{"_target" => target, "_bp_only" => "1"})
 
     EditorPost.hook(view, "autosave", params)
+  end
+
+  # `doc[words][1]` reaches the server split, `doc[rows][1].note` whole.
+  defp listed(name) do
+    case Regex.run(~r/^doc\[([^\]]+)\]\[(\d+)\]$/, name) do
+      [_, key, i] -> ["doc", key, i]
+      nil -> [name]
+    end
   end
 
   defp conflict?(view), do: assigns(view)[:doc_conflict] == true
@@ -204,6 +220,41 @@ defmodule BarkparkWeb.Studio.RejoinWordsTest do
       assert conflict?(a)
       assert Map.has_key?(assigns(a).editor_rt_held, @rich)
       assert inspect(hd(assigns(a).editor_form["rows"])["rt"]) =~ "one A"
+    end
+
+    # The server cannot tell whether B changed these too: they are written, and
+    # nothing beside them.
+    test "#{surface}: a number, a date, an address, a language and a word of a list, each alone",
+         c do
+      theirs =
+        content(%{
+          "intro" => "iB",
+          "lang" => %{"en" => "e0", "nb" => "bB"},
+          "words" => ["wB", "w1"],
+          "rows" => [row("r1", "nB", "one"), row("r2", "n2", "two B")]
+        })
+
+      {a, inputs, marks} = away(c, @surface, theirs)
+
+      mine = %{
+        "doc[title]" => "T0 A",
+        "doc[count]" => "7",
+        "doc[day]" => "2026-02-03",
+        "doc[mail]" => "b@x.example",
+        "doc[lang].en" => "e0 A",
+        "doc[words][1]" => "w1 A"
+      }
+
+      for {name, _} <- mine, do: assert(is_map_key(inputs, name), name)
+      for {name, _} <- mine, do: send_alone(a, Map.merge(inputs, mine), marks, name)
+
+      now = stored(c)
+      assert {now["title"], now["count"], now["day"]} == {"T0 A", 7, "2026-02-03"}
+      assert now["mail"] == "b@x.example"
+      assert now["lang"] == %{"en" => "e0 A", "nb" => "bB"}
+      assert now["words"] == ["wB", "w1 A"]
+      assert now["intro"] == "iB"
+      assert texts(c) == [{"r1", "nB", ["one"]}, {"r2", "n2", ["two B"]}]
     end
 
     test "#{surface}: a text emptied while away is stored empty, in its own row", c do
