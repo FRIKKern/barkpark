@@ -7,6 +7,7 @@ name: barkpark-in-ci
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/actions/barkpark/**"
       - ".github/workflows/barkpark-in-ci.yml"
@@ -16,12 +17,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: barkpark-in-ci-${{ github.ref }}
+  group: barkpark-in-ci-${{ github.ref }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   cancel-in-progress: true
 
 jobs:
   try:
     name: Save and publish against Barkpark (${{ matrix.build }})
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
