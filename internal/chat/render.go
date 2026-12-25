@@ -2358,7 +2358,7 @@ func modeBadge(mode string) string {
 
 // modelBadgeText is the header's model label: the observed answering model's
 // family when a turn has revealed it, else the picker intent ("Default" when
-// unset — the CLI chooses).
+// unset: an older chat whose next message runs on the server's default).
 func (m Model) modelBadgeText() string {
 	id := m.st.Model
 	if id == "" {
