@@ -106,6 +106,8 @@ async function open(...blocks) {
     { url: "http://studio.test/studio/production/paper/a?desk=d", runScripts: "outside-only", pretendToBeVisual: true },
   );
   const w = page.window;
+  // Every browser has it; LiveView calls it when the line comes back.
+  w.CSS = { escape: (text) => String(text).replace(/[^\w-]/g, "\\$&") };
   const seen = { left: 0, sent: [], stored: new Map(), answer: "saved", held: null };
   // What a browser does before it leaves; here the author always answers Stay
   // when it asks. Not asked, the page is gone.
@@ -120,12 +122,15 @@ async function open(...blocks) {
   class Network {
     constructor() {
       this.readyState = 0;
+      seen.line = this;
       setTimeout(() => { this.readyState = 1; this.onopen({}); }, 0);
     }
     send(message) {
       const [joinRef, ref, topic, event, payload] = JSON.parse(message);
       let response = {};
       let status = "ok";
+      if (event === "phx_join") seen.push = (diff) =>
+        this.onmessage({ data: JSON.stringify([joinRef, null, topic, "diff", diff]) });
       if (event === "phx_join") response = { rendered, liveview_version: w.LiveView.LiveSocket.prototype.version() };
       if (event === "event") {
         response = { diff: {} };
@@ -789,6 +794,61 @@ await check("The paper was changed elsewhere, more words, another field and Keep
   await askedUntilStored(page, "ab");
   await wait(600);
   assert.equal(title(page).value, "ab");
+  page.close();
+});
+
+await check("Unsaved words in an input you have left, and the line drops and comes back: they are kept, and a press saves them", async () => {
+  const page = await drawnPage();
+  words(page, "title", "ab");
+  focus(page, "place");
+  const { line } = page.seen;
+  line.readyState = 3;
+  line.onclose({ code: 1006 });
+  for (let i = 0; i < 300 && page.seen.line === line; i++) await wait(10);
+  await wait(100);
+  assert.equal(title(page).value, "ab");
+  assert.equal(await page.press(), true);
+  assert.equal(newest(page, "title"), "ab");
+  assert.equal(page.asks(), false, "saved words need no guard");
+  page.close();
+});
+
+await check("What another writes is drawn: beside unsaved words at once, and over them once they are saved", async () => {
+  const page = await drawnPage();
+  words(page, "title", "ab");
+  focus(page, "place");
+  page.seen.push({ c: { 1: { 1: "theirs" } } });
+  await wait(20);
+  assert.deepEqual([title(page).value, title(page, "subtitle").value], ["ab", "theirs"]);
+  await askedUntilStored(page, "ab");
+  await wait(100);
+  page.seen.push({ c: { 1: { 0: "theirs too" } } });
+  await wait(20);
+  assert.equal(title(page).value, "theirs too");
+  page.close();
+});
+
+await check("Words in a list while a row above is being removed do not go over another row", async () => {
+  const remove = '<button type="button" phx-click="inner-array-op" phx-value-action="remove_row" phx-value-index="0"></button>';
+  const page = await open(
+    fieldBlock(1, HEAD.chips, ["[0]", "[1]", "[2]"].map(drawnField).join("") + remove),
+    fieldBlock(2, HEAD.group, drawnField("place")),
+  );
+  page.seen.push({ c: { 1: { 0: "A", 1: "B", 2: "C" } } });
+  await wait(20);
+  page.hold();
+  page.at(1).form.querySelector("button").click();
+  await wait(20);
+  words(page, "[1]", "B more");
+  focus(page, "place");
+  page.seen.push({ c: { 1: { 0: "B", 1: "C", 2: "" } } });
+  page.release();
+  await wait(20);
+  const { request_id } = page.seen.sent.at(-1)[1];
+  page.seen.push({ e: [["bp:paper-field-save-result", { request_id, saved: true, rev: "r50" }]] });
+  await wait(600);
+  assert.equal(title(page, "[1]").value, "C");
+  assert.ok(page.saved().every((values) => values["[1]"] === "C"), "C is not saved over");
   page.close();
 });
 
