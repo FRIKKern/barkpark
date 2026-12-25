@@ -8,6 +8,8 @@
 // the new document's form (doc_swap.ex; the desk loads it in a second step).
 //
 // RØD: red without the per-document clearing. VERN: what must keep working.
+// DOWN: the rejoin ends also when it draws no form, or another document's.
+// AWAY: from a document to a page with no form, and back.
 //
 // Run: node ../paper-editor-host-tests/__desk_rejoin_words_document.test.mjs
 import assert from "node:assert/strict";
@@ -48,11 +50,13 @@ const form = ({ doc = "A", title = `${doc}0`, amount = 1, rows = [] } = {}) =>
     .map(([key, qty], i) => `<li${key ? ` data-row-key="${key}"` : ""}><input type="number" id="f-people-${key ?? i}-qty" name="${QTY(i)}" value="${qty}"></li>`)
     .join("") +
   `</ol></form></div>`;
-// What the page shows between two documents.
+// A list, a document with no form, or the step between two documents.
 const NO_FORM = `<div id="holder"></div>`;
+// Another view on the page (the server vitals): it rejoins with its own patch.
+const other = (n) => `<div id="other"><i>${n}</i></div>`;
 
 function page(first) {
-  const dom = new JSDOM(`<!doctype html><html><body>${first}</body></html>`, { runScripts: "outside-only", url: "http://localhost/", pretendToBeVisual: true });
+  const dom = new JSDOM(`<!doctype html><html><body>${first}${other(1)}</body></html>`, { runScripts: "outside-only", url: "http://localhost/", pretendToBeVisual: true });
   const { window } = dom;
   const { document } = window;
   window.eval(read(ASSETS, "phoenix.js"));
@@ -70,11 +74,11 @@ function page(first) {
     el,
     posts,
     value: (name) => el(name)?.value,
-    patch(next) {
+    patch(next, root = "holder") {
       const focused = document.activeElement;
       const to = document.createElement("div");
       to.innerHTML = next;
-      window.__m(document.getElementById("holder"), to.firstChild, {
+      window.__m(document.getElementById(root), to.firstChild, {
         getNodeKey: (node) => node.id,
         onBeforeElUpdated: (fromEl, toEl) => {
           before(fromEl, toEl);
@@ -213,6 +217,72 @@ await check("VERN 4: only the title is typed, in B: kept and posted, and only th
   assert.equal(p.value("doc[title]"), "B0 y");
   assert.equal(p.value("doc[amount]"), "200");
   assert.deepEqual(p.posts, [["doc[title]", "B0 y"]]);
+});
+
+await check("DOWN 1: the socket drops in the list, B opens, the socket drops again: the word in B is kept and posted", async () => {
+  const p = page(NO_FORM);
+  p.drop();
+  p.patch(NO_FORM);
+  await p.settle();
+  p.patch(form({ doc: "B" }));
+  p.type("doc[title]", "B0 x");
+  p.posts.length = 0;
+  p.drop();
+  p.patch(form({ doc: "B" }));
+  await p.settle();
+  assert.equal(p.value("doc[title]"), "B0 x");
+  assert.deepEqual(p.posts, [["doc[title]", "B0 x"]]);
+});
+
+await check("DOWN 2: the socket drops between the two patches from A to B, then again in B: the word in B is kept and posted", async () => {
+  const p = page(form({ doc: "A" }));
+  p.patch(NO_FORM);
+  p.drop();
+  p.patch(form({ doc: "B" }));
+  await p.settle();
+  p.type("doc[title]", "B0 x");
+  p.posts.length = 0;
+  p.drop();
+  p.patch(form({ doc: "B" }));
+  await p.settle();
+  assert.equal(p.value("doc[title]"), "B0 x");
+  assert.deepEqual(p.posts, [["doc[title]", "B0 x"]]);
+});
+
+await check("DOWN 3: another view rejoins first: the word in A is kept and posted", async () => {
+  const p = page(form({ doc: "A" }));
+  p.drop();
+  p.type("doc[title]", "A0 x");
+  p.posts.length = 0;
+  p.patch(other(2), "other");
+  await p.settle();
+  p.patch(form({ doc: "A" }));
+  await p.settle();
+  assert.equal(p.value("doc[title]"), "A0 x");
+  assert.deepEqual(p.posts, [["doc[title]", "A0 x"]]);
+});
+
+await check("DOWN 4: the socket drops in the list, B opens, nobody types: the stored title shows and nothing is posted", async () => {
+  const p = page(NO_FORM);
+  p.drop();
+  p.patch(NO_FORM);
+  p.patch(form({ doc: "B" }));
+  p.patch(form({ doc: "B", title: "B0 other" }));
+  await p.settle();
+  assert.equal(p.value("doc[title]"), "B0 other");
+  assert.deepEqual(p.posts, []);
+});
+
+await check("AWAY 1: from A to a page with no form and back to A: the stored number shows and nothing is posted", async () => {
+  const p = page(form({ doc: "A" }));
+  p.type("doc[amount]", "7");
+  p.open(form({ doc: "A", amount: 7 }));
+  p.posts.length = 0;
+  p.drop();
+  p.patch(form({ doc: "A", amount: 9 }));
+  await p.settle();
+  assert.equal(p.value("doc[amount]"), "9");
+  assert.deepEqual(p.posts, []);
 });
 
 console.log(failures ? `${failures} FAIL` : "all PASS");

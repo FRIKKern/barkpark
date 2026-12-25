@@ -75,11 +75,13 @@
     true,
   );
 
-  // The form shows another document: the names typed in the last one say
-  // nothing about its fields. A page with no form yet clears nothing.
+  // The form is gone, or shows another document: the names typed in the last
+  // one say nothing about the fields drawn next. If the socket dropped, the
+  // rejoin is over too: no field it held is on the page.
   window.addEventListener("bp:patch-end", function () {
     var f = form();
-    if (f && docOf(f) !== lastDoc) last = {};
+    if (docOf(f) !== lastDoc) last = {};
+    if (down && !settling && (!f || docOf(f) !== doc)) settle();
   });
 
   // LiveView's main view announces a dropped channel this way (`displayError`).
