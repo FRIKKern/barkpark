@@ -41,7 +41,8 @@
 // A reference, a picture or a language's rich text sits in an ignored wrapper as
 // the rich texts do. One changed while the line was down goes with a field that
 // is kept, as it did when that field's post carried the whole form; without one
-// nothing is sent, as before.
+// nothing is sent, as before. So does a choice in a drop-down the page still
+// shows: LiveView leaves it there while it has the focus.
 //
 // The line is back when LiveView says so for the main view
 // (`phx:page-loading-stop`, after the rejoin's patch and its events), on a page
@@ -69,6 +70,8 @@
   var last = new Map(); // an input of the form -> when it last changed
   var typed = new Set(); // those changed while down, just before, or unanswered
   var kept = []; // fields the rejoin's patch left showing what was typed
+  var chosen = new WeakMap(); // a drop-down -> what was last chosen in it here
+  var asked = new Set(); // those of `typed` that are a choice posted long ago, unanswered
 
   function form() {
     return document.getElementById("editor-form");
@@ -133,6 +136,17 @@
     return ours(el) && el.type === "hidden" && !!el.closest('[phx-update="ignore"]');
   }
 
+  // A drop-down that shows what was chosen in it here, not what the server drew.
+  function choice(el) {
+    return ours(el) && el.tagName === "SELECT" && !el.disabled && chosen.get(el) === el.value;
+  }
+
+  // What the server drew as chosen; LiveView sets the value over it.
+  function drawn(el) {
+    var option = el.querySelector("option[selected]");
+    return option && option.value;
+  }
+
   // LiveView marks an input from its post until the server's answer.
   function unanswered(el) {
     return el.hasAttribute("data-phx-ref-lock");
@@ -150,7 +164,9 @@
         if (!el.isConnected) last.delete(el);
       });
       last.set(e.target, now());
+      if (e.target.tagName === "SELECT") chosen.set(e.target, e.target.value);
       if (down) typed.add(e.target);
+      asked.delete(e.target);
     },
     true,
   );
@@ -165,6 +181,10 @@
     last.forEach(function (at, el) {
       if (!el.isConnected || !ours(el)) return;
       if (t - at <= RECENT_MS || (unanswered(el) && (told(el) || carried(el)))) typed.add(el);
+      else if (unanswered(el) && choice(el)) {
+        typed.add(el);
+        asked.add(el);
+      }
     });
   });
 
@@ -190,15 +210,16 @@
   function settle() {
     var same = docOf(form()) === doc;
     var fields = kept;
-    var hidden = same ? Array.from(typed).filter(function (el) {
-      return richField(el) || (fields.length > 0 && carried(el));
+    var others = same ? Array.from(typed).filter(function (el) {
+      return richField(el) || (fields.length > 0 && (carried(el) || choice(el)));
     }) : [];
     down = false;
     doc = null;
     typed.clear();
+    asked.clear();
     kept = [];
 
-    fields.concat(hidden).forEach(function (el) {
+    fields.concat(others).forEach(function (el) {
       if (document.body.contains(el) && ours(el)) send(el);
     });
   }
@@ -215,6 +236,10 @@
   // rejoins with its own patch (a nested one, like the server vitals, may
   // come first), and what came for the page meanwhile is drawn after it.
   function keep(fromEl, toEl) {
+    // Somebody else chose since: a choice from long ago is not sent over theirs.
+    if (asked.has(fromEl) && toEl.tagName === "SELECT") {
+      if (drawn(toEl) !== drawn(fromEl) && drawn(toEl) !== chosen.get(fromEl)) typed.delete(fromEl);
+    }
     if (!down || !field(fromEl) || !sameInput(fromEl, toEl)) return;
     if (!typed.has(fromEl) || fromEl.readOnly || toEl.readOnly || toEl.disabled) return;
     if (docOf(form()) !== doc) return;
