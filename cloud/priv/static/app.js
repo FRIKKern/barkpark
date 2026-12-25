@@ -17350,9 +17350,10 @@
   }
 
   // Is this site's inbox what the person looks at now? An answer can come after
-  // they have gone on to another site, and must not paint over that one.
+  // they have gone on to another site, and must not paint over that one. On any
+  // other page the inbox is still in the document, only hidden, so ask the route.
   function formsOnScreen(site) {
-    return !!$("#site-forms") && String(formsView.siteId) === String(site.id);
+    return currentView() === "site" && !!$("#site-forms") && String(formsView.siteId) === String(site.id);
   }
 
   // A toast about a site that is not on the screen says which one it means.
@@ -17485,14 +17486,19 @@
           b.disabled = true;
           api("PATCH", "/v1/sites/" + encodeURIComponent(site.id) + "/forms/submissions/" + encodeURIComponent(id), body)
             .then(function (r) {
-              if (r.ok && r.data && r.data.submission && formsView.data) {
+              if (r.ok && r.data && r.data.submission) {
+                // It went through. They may have gone on to another site, whose
+                // rows are not ours to change.
+                if (String(formsView.siteId) !== String(site.id)) return;
+                // Back here with no rows yet: that read may be older than this change.
+                if (!formsView.data) { if (formsOnScreen(site)) loadSiteForms(site); return; }
                 formsView.data.submissions = (formsView.data.submissions || []).map(function (s) {
                   return String(s.id) === String(id) ? r.data.submission : s;
                 });
                 formsRepaint(site);
               } else {
                 b.disabled = false;
-                toast({ kind: "error", title: "Couldn't update the submission",
+                formsToast(site, { kind: "error", title: "Couldn't update the submission",
                   body: readFailureCopy(r, "You don't have permission to change this site's submissions.",
                     "The change didn't go through, and the answer didn't say why.") });
               }

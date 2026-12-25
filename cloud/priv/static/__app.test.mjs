@@ -36827,6 +36827,7 @@ test("N-08: forms_unsupported has curated copy (the console reader census keys o
 async function formsMount(respond, site, drive) {
   const priorDoc = sandbox.document;
   const priorFetch = sandbox.fetch;
+  const priorLocation = sandbox.location;
   const part = () => {
     const on = {};
     return {
@@ -36841,7 +36842,18 @@ async function formsMount(respond, site, drive) {
   };
   const ui = { root: part(), body: part(), go: part(), toggle: part(), toasts: part(), said: [] };
   ui.toasts.appendChild = (el) => { ui.said.push(el.innerHTML || el.textContent || ""); };
-  const box = { innerHTML: "", querySelectorAll: () => [],
+  // The site's page is the one shown, until `goTo` takes the person elsewhere.
+  ui.goTo = (hash) => { sandbox.location = { ...priorLocation, hash }; };
+  ui.goTo("#site/" + encodeURIComponent(site.id));
+  const box = { innerHTML: "", querySelectorAll: (sel) => {
+      if (!drive || sel !== "[data-forms-act]") return [];
+      ui.acts = [...box.innerHTML.matchAll(/<button[^>]*data-forms-act="[^>]*>/g)].map(([tag]) => {
+        const b = part();
+        for (const name of ["data-forms-act", "data-sub-id"]) b.attrs[name] = (new RegExp(name + '="([^"]*)"').exec(tag) || [])[1];
+        return b;
+      });
+      return ui.acts;
+    },
     querySelector: (sel) => {
       if (!drive || sel !== "[data-forms-toggle]") return null;
       ui.toggle.attrs["data-forms-toggle"] = (/data-forms-toggle="(on|off)"/.exec(box.innerHTML) || [])[1];
@@ -36853,12 +36865,11 @@ async function formsMount(respond, site, drive) {
   sandbox.document = { ...priorDoc, querySelector: (sel) => mounts[sel] || null, createElement: () => part(), activeElement: null };
   sandbox.fetch = (url, init) => {
     calls.push({ url, method: init && init.method, body: init && init.body ? JSON.parse(init.body) : undefined });
-    const [status, body] = respond(url, init);
-    return Promise.resolve({
+    return Promise.resolve(respond(url, init)).then(([status, body]) => ({
       ok: status >= 200 && status < 300, status,
       headers: { get: () => "application/json" },
       json: () => Promise.resolve(body),
-    });
+    }));
   };
   try {
     const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((r) => setImmediate(r)); };
@@ -36867,6 +36878,7 @@ async function formsMount(respond, site, drive) {
     if (drive) await drive(ui, settle);
     return { box, calls, ui };
   } finally {
+    sandbox.location = priorLocation;
     sandbox.document = priorDoc;
     sandbox.fetch = priorFetch;
   }
@@ -37005,6 +37017,60 @@ test("N-08: loadSiteForms reads THIS site's inbox and paints it, and a change to
     if (next === bare) assert.equal(late.box.innerHTML, "");
   }
   answer = [200, { forms: OFF, redeploy_needed: true }];
+
+  // On Billing or the list the inbox is hidden, not gone: no dialog opens over
+  // that page either, and the toast names the site.
+  for (const hash of ["#billing", "#sites"]) {
+    const away = await formsMount(server, site, async (ui, settle) => {
+      ui.toggle.click();
+      ui.goTo(hash); await settle();
+      assert.equal(ui.root.hidden, true, "no dialog over " + hash);
+    });
+    assert.deepEqual(puts(away.calls), [{ enabled: false }, { discard_draft: "rev-7" }]);
+    assert.match(away.ui.said.join(""), /Your change was not made \(blog\)/);
+  }
+
+  // A submission marked as seen, and gone on before the answer: it went through,
+  // so nothing says that it failed, and the other site's inbox stays as it was.
+  const seen = { ...FORMS_SUBS[0], state: "seen" };
+  const mine = FORMS_SUBS[0];
+  const theirs = { ...mine, fields: { name: "Another site" } };
+  let patched = [200, { submission: seen }];
+  const inbox = (url, init) => init.method === "PATCH" ? patched
+    : [200, { forms: FORMS_ON, submissions: [url.includes("/s1/") ? mine : theirs], has_more: false }];
+  const mark = async (then) => formsMount(inbox, site, async (ui, settle) => {
+    const b = ui.acts.find((x) => x.attrs["data-forms-act"] === "seen");
+    assert.equal(b.attrs["data-sub-id"], String(mine.id));
+    b.click();
+    await then(ui, settle); await settle();
+  });
+  const rows = () => JSON.parse(JSON.stringify(hooks.getFormsView().data && hooks.getFormsView().data.submissions));
+  for (const next of [shop, bare]) {
+    // The answer comes before the other site's rows are read, and after.
+    for (const late of [false, true]) {
+      let answerNow;
+      patched = late ? new Promise((done) => { answerNow = () => done([200, { submission: seen }]); }) : [200, { submission: seen }];
+      const gone = await mark(async (ui, settle) => {
+        hooks.loadSiteForms(next);
+        if (late) { await settle(); answerNow(); }
+      });
+      assert.equal(gone.calls.filter((c) => c.method === "PATCH").length, 1);
+      assert.deepEqual(gone.ui.said, [], "it went through, to " + next.slug);
+      assert.equal(String(hooks.getFormsView().siteId), next.id);
+      assert.deepEqual(rows(), next === bare ? null : [theirs]);
+      if (next === bare) assert.equal(gone.box.innerHTML, "");
+    }
+  }
+  patched = [200, { submission: seen }];
+  // Away and back before the answer: no failure, and the rows are read again.
+  const back = await mark(() => { hooks.loadSiteForms(shop); hooks.loadSiteForms(site); });
+  assert.deepEqual(back.ui.said, []);
+  assert.equal(back.calls.filter((c) => c.method === "GET" && c.url.includes("/s1/")).length, 3, "first, on the way back, and after the answer");
+  // Still here: the row changes. And a real failure is still told, by name.
+  assert.deepEqual((await mark(() => {})).ui.said, []);
+  assert.deepEqual(rows(), [seen]);
+  patched = [502, { error: "instance_unreachable" }];
+  assert.match((await mark(() => { hooks.loadSiteForms(bare); })).ui.said.join(""), /Couldn.{1,5}t update the submission \(blog\)/);
 
   // And a dialog that takes the review's place counts as a no.
   const replaced = await formsMount(server, site, async (ui, settle) => {
