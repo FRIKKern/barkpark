@@ -10,10 +10,13 @@ defmodule BarkparkWeb.MutateReservedEnvelopeKeysTest do
   @id "reserved-keys"
   @draft_id "drafts." <> @id
 
-  setup do
+  setup %{conn: conn} do
+    # This test's own token: a shared one queues the async files (gh-36553).
+    token = "reserved-envelope-keys-#{System.unique_integer([:positive])}"
+
     assert {:ok, _} =
              Barkpark.Auth.create_token(
-               "barkpark-dev-token",
+               token,
                "dev",
                "test",
                ["read", "write", "admin"],
@@ -26,7 +29,7 @@ defmodule BarkparkWeb.MutateReservedEnvelopeKeysTest do
                "test"
              )
 
-    :ok
+    {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> token)}
   end
 
   test "set of _createdAt leaves only the ordinary edit in stored content", %{conn: conn} do
@@ -182,7 +185,6 @@ defmodule BarkparkWeb.MutateReservedEnvelopeKeysTest do
   defp publish!(conn) do
     review_resp =
       conn
-      |> put_req_header("authorization", "Bearer barkpark-dev-token")
       |> put_req_header("content-type", "application/json")
       |> post("/v1/data/publish-review/test", Jason.encode!(target()))
 
@@ -201,7 +203,6 @@ defmodule BarkparkWeb.MutateReservedEnvelopeKeysTest do
 
   defp mutate(conn, mutation) do
     conn
-    |> put_req_header("authorization", "Bearer barkpark-dev-token")
     |> put_req_header("content-type", "application/json")
     |> post("/v1/data/mutate/test", Jason.encode!(%{"mutations" => [mutation]}))
   end

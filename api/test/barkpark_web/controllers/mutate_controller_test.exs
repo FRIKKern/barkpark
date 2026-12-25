@@ -4,10 +4,15 @@ defmodule BarkparkWeb.MutateControllerTest do
   alias Barkpark.{Content, Idempotency, TenancyFixtures}
   alias BarkparkWeb.Plugs.Idempotency, as: IdempotencyPlug
 
-  setup do
+  setup %{conn: conn} do
+    # This test's own tokens: shared ones queue the async files (gh-36553).
+    suffix = System.unique_integer([:positive])
+    write_raw = "mutate-controller-#{suffix}"
+    readonly_raw = "mutate-controller-readonly-#{suffix}"
+
     {:ok, token} =
       Barkpark.Auth.create_token(
-        "barkpark-dev-token",
+        write_raw,
         "dev",
         "test",
         ["read", "write", "admin"],
@@ -15,7 +20,7 @@ defmodule BarkparkWeb.MutateControllerTest do
       )
 
     Barkpark.Auth.create_token(
-      "barkpark-readonly-token",
+      readonly_raw,
       "ro",
       "test",
       ["read"],
@@ -27,23 +32,24 @@ defmodule BarkparkWeb.MutateControllerTest do
       "test"
     )
 
-    %{write_token: token}
+    %{
+      conn: put_req_header(conn, "authorization", "Bearer " <> write_raw),
+      write_token: token,
+      readonly_raw: readonly_raw
+    }
   end
 
-  defp authed(conn) do
-    conn
-    |> put_req_header("authorization", "Bearer barkpark-dev-token")
-    |> put_req_header("content-type", "application/json")
-  end
+  # The bearer is already on the setup's conn; only that conn may be passed in.
+  defp authed(conn), do: put_req_header(conn, "content-type", "application/json")
 
-  defp authed_readonly(conn) do
+  defp authed_readonly(conn, readonly_raw) do
     conn
-    |> put_req_header("authorization", "Bearer barkpark-readonly-token")
+    |> put_req_header("authorization", "Bearer " <> readonly_raw)
     |> put_req_header("content-type", "application/json")
   end
 
   test "pre-rollout idempotency replays omit documents only on success with returnDocuments=false",
-       %{write_token: token} do
+       %{conn: conn, write_token: token} do
     {workspace, project} = TenancyFixtures.ensure_default_scope!()
     prefix = "/w/#{workspace.slug}/p/#{project.slug}"
     write_scope = [workspace_id: workspace.id, project_id: project.id]
@@ -73,7 +79,7 @@ defmodule BarkparkWeb.MutateControllerTest do
       ])
 
       replay =
-        scoped_conn()
+        conn
         |> authed()
         |> put_req_header("idempotency-key", id)
         |> post(path <> query, Jason.encode!(body))
@@ -99,8 +105,12 @@ defmodule BarkparkWeb.MutateControllerTest do
     # A read-only token must be rejected with 403 BEFORE Content.apply_mutations
     # runs. We send an otherwise-invalid payload: a write token would reach
     # validation (422); the read-only token is gated first (403).
-    test "read-only token is rejected with 403 at the write-gate", %{conn: conn} do
-      resp = conn |> authed_readonly() |> post("/v1/data/mutate/test", invalid_payload())
+    test "read-only token is rejected with 403 at the write-gate",
+         %{conn: conn, readonly_raw: readonly_raw} do
+      resp =
+        conn
+        |> authed_readonly(readonly_raw)
+        |> post("/v1/data/mutate/test", invalid_payload())
 
       assert resp.status == 403
       body = Jason.decode!(resp.resp_body)
@@ -2772,7 +2782,6 @@ defmodule BarkparkWeb.MutateControllerTest do
 
     defp patch_mutate(conn, mutations) do
       conn
-      |> put_req_header("authorization", "Bearer barkpark-dev-token")
       |> put_req_header("content-type", "application/json")
       |> post("/v1/data/mutate/test", Jason.encode!(%{"mutations" => mutations}))
     end
