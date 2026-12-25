@@ -127,10 +127,10 @@ func isKnownGlobalFlag(tok string) bool {
 	return valueFlags[key] || boolFlags[key] || asksForHelp(key)
 }
 
-// asksForHelp is true for --help, for -h, and for -h written together with other
-// short global flags (-qh). A word like -fixed is text.
+// asksForHelp is true for --help and -help, for -h, and for -h written together
+// with other short global flags (-qh). A word like -fixed is text.
 func asksForHelp(a string) bool {
-	return a == "--help" || strings.HasPrefix(a, "-") && strings.Contains(a, "h") && strings.Trim(a[1:], "swpdoqvhV") == ""
+	return a == "--help" || a == "-help" || strings.HasPrefix(a, "-") && strings.Contains(a, "h") && strings.Trim(a[1:], "swpdoqvhV") == ""
 }
 
 // parseGlobals extracts recognised global flags from anywhere in args and
