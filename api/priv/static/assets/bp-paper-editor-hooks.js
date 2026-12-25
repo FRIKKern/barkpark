@@ -5427,7 +5427,7 @@
             // its parent write participates in the same correlated barrier.
             event.preventDefault();
             event.stopImmediatePropagation();
-            const params = { action: button.getAttribute("phx-value-action"), op_id: bpPaperRequestId() };
+            const params = { action: button.getAttribute("phx-value-action") };
             const index = button.getAttribute("phx-value-index");
             if (index != null) params.index = index;
             bpRunPaperAction(this._exitCoordinator, () => {
