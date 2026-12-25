@@ -180,6 +180,55 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
       refute ClaudeChat.auth_failure?(nil)
       refute ClaudeChat.auth_failure?(%{"type" => "system", "subtype" => "init"})
     end
+
+    # Claude Code 2.1.211 and 2.1.352 end EVERY failed call with
+    # terminal_reason:"api_error", so that alone says nothing about the login
+    # (task-d0fa3f8e9d43fce5).
+    test "a model Claude Code cannot use is not an auth failure" do
+      frames =
+        "../../fixtures/claude_chat/model_not_found_stream.ndjson"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> String.split("\n", trim: true)
+        |> Enum.map(&Jason.decode!/1)
+
+      assert %{"error" => "model_not_found"} = Enum.find(frames, &(&1["type"] == "assistant"))
+
+      assert %{"api_error_status" => 404, "terminal_reason" => "api_error"} =
+               result = Enum.find(frames, &(&1["type"] == "result"))
+
+      for frame <- frames, do: refute(ClaudeChat.auth_failure?(frame))
+      refute ClaudeChat.result_success?(result)
+    end
+
+    test "no other failed call is an auth failure either" do
+      for {status, text} <- [
+            {400, "Credit balance is too low"},
+            {429, "API Error: Request rejected (429)"},
+            {500, "API Error: 500 Internal server error."},
+            {529, "API Error: 529 Overloaded."},
+            {nil, "API Error: Unable to connect to API (ConnectionRefused)"}
+          ] do
+        refute ClaudeChat.auth_failure?(failed_result(status, text)), "#{status} #{text}"
+      end
+    end
+
+    test "a refused or missing login is one, also without a status" do
+      assert ClaudeChat.auth_failure?(failed_result(401, "Invalid API key"))
+      assert ClaudeChat.auth_failure?(failed_result(403, "Failed to authenticate."))
+      assert ClaudeChat.auth_failure?(failed_result(nil, "Not logged in · Please run /login"))
+    end
+
+    defp failed_result(status, text) do
+      %{
+        "type" => "result",
+        "subtype" => "success",
+        "is_error" => true,
+        "api_error_status" => status,
+        "terminal_reason" => "api_error",
+        "result" => text
+      }
+    end
   end
 
   describe "parse_chunk/2 (NDJSON line assembly)" do
@@ -2733,6 +2782,31 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
       assert ClaudeChat.normalize_model("fable") == "fable"
       assert ClaudeChat.normalize_model("gpt-4; rm -rf /") == nil
       assert ClaudeChat.normalize_model(nil) == nil
+    end
+
+    test "normalize_model passes one full model name, and nothing that only looks like one" do
+      for name <- [
+            "claude-opus-4-8",
+            "claude-opus-4-8[1m]",
+            "claude-haiku-4-5-20251001",
+            "claude-opus-4-5@20251101"
+          ] do
+        assert ClaudeChat.normalize_model(name) == name
+      end
+
+      for name <- [
+            "claude",
+            "claude-",
+            "opsu",
+            "Claude-Opus-4-8",
+            "claude-opus-4-8 --dangerously-skip-permissions",
+            "claude-opus-4-8; rm -rf /",
+            "claude-opus-4-8\n",
+            "--claude-opus-4-8",
+            "claude-" <> String.duplicate("x", 200)
+          ] do
+        assert ClaudeChat.normalize_model(name) == nil, inspect(name)
+      end
     end
   end
 

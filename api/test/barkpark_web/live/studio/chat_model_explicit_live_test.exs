@@ -256,6 +256,110 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
     assert has_element?(view, "form[phx-change=set-model] span", "claude-fable-5-2")
   end
 
+  test "a full model name set up on the server is shown whole, and kept", %{conn: conn} do
+    server_default("claude-opus-4-8")
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    assert picked(view) == "Default: claude-opus-4-8"
+
+    submit(view, "hello")
+    assert_receive {:opened, %{model: "claude-opus-4-8"}}
+    assert picked(view) == "claude-opus-4-8"
+    sid = lv_assigns(view).store_session_id
+    assert StudioChat.get_session(sid).model_choice == "claude-opus-4-8"
+
+    # Once in the menu, also beside another choice, so it can be chosen again.
+    render_change(element(view, "form[phx-change=set-model]"), %{"model" => "haiku"})
+    assert picked(view) == "Haiku"
+    assert has_element?(view, ~s(select[name="model"] option[value="claude-opus-4-8"]))
+    render_change(element(view, "form[phx-change=set-model]"), %{"model" => "claude-opus-4-8"})
+    assert picked(view) == "claude-opus-4-8"
+  end
+
+  test "/model takes a full name, and says which names it takes", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    submit(view, "/model claude-opus-4-8")
+    assert lv_assigns(view).model_choice == "claude-opus-4-8"
+
+    assert submit(view, "/model opsu") =~ "or a full name such as claude-opus-4-8"
+    assert lv_assigns(view).model_choice == "claude-opus-4-8"
+  end
+
+  # The frames Claude Code sends when it cannot use the model it was given.
+  defp model_not_found do
+    "../../../fixtures/claude_chat/model_not_found_stream.ndjson"
+    |> Path.expand(__DIR__)
+    |> File.read!()
+    |> String.split("\n", trim: true)
+    |> Enum.map(&Jason.decode!/1)
+    |> Enum.reject(&(&1["type"] == "fixture_provenance"))
+  end
+
+  test "a model Claude Code cannot use is said, and the message box stays", %{conn: conn} do
+    server_default("claude-opus-9-9")
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    submit(view, "hello")
+    sid = lv_assigns(view).store_session_id
+
+    frames(sid, model_not_found())
+    html = render(view)
+
+    assert html =~ "Claude Code could not use claude-opus-9-9, the model this chat is set to."
+    assert html =~ "Choose another model in the menu below the message box, then send again."
+    assert html =~ "BARKPARK_CHAT_DEFAULT_MODEL"
+    refute html =~ ~s(data-readiness="not_logged_in")
+    refute html =~ "ended with an error"
+    refute lv_assigns(view).readiness == :not_logged_in
+    assert has_element?(view, "form[phx-submit=send]")
+
+    render_change(element(view, "form[phx-change=set-model]"), %{"model" => "haiku"})
+    assert picked(view) == "Haiku"
+  end
+
+  test "another failed call is said without a login card, and without \"success\"", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    submit(view, "hello")
+
+    frames(lv_assigns(view).store_session_id, [
+      %{
+        "type" => "result",
+        "subtype" => "success",
+        "is_error" => true,
+        "api_error_status" => 529,
+        "terminal_reason" => "api_error",
+        "result" => "API Error: 529 Overloaded."
+      }
+    ])
+
+    html = render(view)
+    assert html =~ "The turn ended with an error."
+    refute html =~ "(success)"
+    refute lv_assigns(view).readiness == :not_logged_in
+    assert has_element?(view, "form[phx-submit=send]")
+  end
+
+  test "a registered host's Claude says the same, and is not called codex", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/studio/chat")
+    submit(view, "hello")
+    recorder = Recorder.whereis(lv_assigns(view).store_session_id)
+    result = Enum.find(model_not_found(), &(&1["type"] == "result"))
+
+    for error <- [result, %{"message" => "claude: exit status 1"}] do
+      event = %Event{
+        provider: "claude",
+        session_id: lv_assigns(view).store_session_id,
+        kind: :error,
+        error: error
+      }
+
+      GenServer.call(recorder, {:project_runtime_event, event, Ecto.UUID.generate()})
+    end
+
+    html = render(view)
+    assert html =~ "Claude Code could not use Sonnet, the model this chat is set to."
+    assert html =~ "The turn ended with an error — claude: exit status 1."
+    refute html =~ "codex turn"
+  end
+
   test "a new chat never takes over another conversation's model", %{conn: conn} do
     other = Ecto.UUID.generate()
     {:ok, _} = StudioChat.create_session(%{id: other, mode: "plan"})

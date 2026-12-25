@@ -232,6 +232,40 @@ defmodule BarkparkWeb.ChatModelExplicitTest do
     end
   end
 
+  describe "a full model name" do
+    test "set up on the server, it is what a chat runs on", %{admin: admin} do
+      server_default("claude-opus-4-8")
+      session = create!(admin)
+      assert session["model_choice"] == "claude-opus-4-8"
+
+      assert send_turn(admin, session["id"]).status == 202
+      assert_receive {:opened, %{model: "claude-opus-4-8"}}
+
+      claude_turn(session["id"], "claude-opus-4-8")
+      assert notices(admin, session["id"]) == []
+    end
+
+    test "chosen for a chat, it is kept; an unknown name is refused in plain words",
+         %{admin: admin} do
+      sid = create!(admin, %{model: "claude-opus-4-8"})["id"]
+
+      for {name, status} <- [{"claude-sonnet-5-5", 200}, {"opsu", 400}, {"claude-x; rm", 400}] do
+        body = Jason.encode!(%{model_choice: name})
+        answer = json_conn(admin) |> patch("/v1/chat/sessions/#{sid}", body)
+        json = json_response(answer, status)
+
+        if status == 400 do
+          assert Jason.encode!(json) =~
+                   "unknown model. Use haiku, sonnet, opus or fable, or a full"
+        end
+      end
+
+      assert show(admin, sid)["model_choice"] == "claude-sonnet-5-5"
+      assert send_turn(admin, sid).status == 202
+      assert_receive {:opened, %{model: "claude-sonnet-5-5"}}
+    end
+  end
+
   describe "a chat on this server" do
     test "shows the model that answered, not a helper's", %{admin: admin} do
       sid = create!(admin, %{model: "opus"})["id"]

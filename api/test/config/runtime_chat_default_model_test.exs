@@ -56,6 +56,15 @@ defmodule Barkpark.Config.RuntimeChatDefaultModelTest do
     assert resolved("FABLE") == {:ok, "fable"}
   end
 
+  test "a full model name is the default, case and whitespace ignored" do
+    assert resolved("claude-opus-4-8") == {:ok, "claude-opus-4-8"}
+    assert resolved(" Claude-Sonnet-5-5 ") == {:ok, "claude-sonnet-5-5"}
+
+    # Stored on the conversation, it goes on being its model.
+    assert ModelChoice.resolve("claude", "claude-opus-4-8") == {:ok, "claude-opus-4-8"}
+    assert ModelChoice.resolve("claude", "claude-opus-4-8; rm") == {:ok, "claude-sonnet-5-5"}
+  end
+
   test "none means no default" do
     for value <- ["none", "None"] do
       assert resolved(value) == {:error, :no_chat_model}
@@ -66,5 +75,22 @@ defmodule Barkpark.Config.RuntimeChatDefaultModelTest do
   test "a name this server does not know is no default, and is said to be unknown" do
     assert resolved("sonet") == {:error, :no_chat_model}
     assert ModelChoice.missing_default() == @unknown
+  end
+
+  test "the names a person may use are said, a full one included" do
+    assert ModelChoice.offered_phrase("claude") ==
+             "haiku, sonnet, opus or fable, or a full name such as claude-opus-4-8"
+  end
+
+  test "a full name is shown whole, and is the model that answers under it" do
+    assert ModelChoice.label("claude-opus-4-8") == "claude-opus-4-8"
+    assert ModelChoice.label("opus") == "Opus"
+
+    refute ModelChoice.differs?("claude-opus-4-8", "claude-opus-4-8")
+    refute ModelChoice.differs?("claude-opus-4-8[1m]", "claude-opus-4-8")
+    refute ModelChoice.differs?("claude-opus-4-5@20251101", "claude-opus-4-5-20251101")
+    refute ModelChoice.differs?("claude-haiku-4-5", "claude-haiku-4-5-20251001")
+    assert ModelChoice.differs?("claude-opus-4-8", "claude-opus-5-5")
+    assert ModelChoice.differs?("claude-opus-5", "claude-opus-5-5")
   end
 end
