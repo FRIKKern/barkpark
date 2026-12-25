@@ -5411,6 +5411,23 @@
           this._onFormChange = ownFormChange;
           this.el.addEventListener("input", this._onFormInput);
           this.el.addEventListener("change", this._onFormChange);
+          // Enter in a one-line field submits the form, and LiveView would let the
+          // browser load the page again. Save now instead, through the queue: new
+          // words go at once, and a save that failed is sent again as it was.
+          this._onFormSubmit = (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (this._pendingSaves.size) return;
+            if (this._autosaveTimer) {
+              clearTimeout(this._autosaveTimer);
+              this._autosaveTimer = null;
+              this._dirty = false;
+              this._pushForm();
+            } else if (this._fieldMutationEntries.length) {
+              this._trackSave(this._exitCoordinator.retryMutation(this._fieldMutationEntries[0]), this._formVersion);
+            }
+          };
+          this.el.addEventListener("submit", this._onFormSubmit);
           this._onPaperFieldSaveResult = (payload) => {
             const request = payload && this._pendingRequests.get(payload.request_id);
             if (request) request.finish(payload);
@@ -5568,6 +5585,7 @@
         this.el.removeEventListener("bp-flush-pending", this._onFlushPending);
         if (this._onFormInput) this.el.removeEventListener("input", this._onFormInput);
         if (this._onFormChange) this.el.removeEventListener("change", this._onFormChange);
+        if (this._onFormSubmit) this.el.removeEventListener("submit", this._onFormSubmit);
         if (this._onArrayOpClick) this.el.removeEventListener("click", this._onArrayOpClick, true);
         if (this._paperSaveResultRef != null && typeof this.removeHandleEvent === "function") {
           this.removeHandleEvent(this._paperSaveResultRef);
