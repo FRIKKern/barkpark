@@ -1547,6 +1547,15 @@
               expiresAt: Date.now() + PAPER_OP_RETRY_TTL_MS,
               waiters: [],
             };
+            // A field's save covers what was written when it joined the queue.
+            // Words written after that stay unsaved until their own save.
+            if (record && source.matches?.("form[data-paper-field-flush]")) {
+              if (!record.dirty) {
+                record.version += 1;
+                record.dirty = true;
+              }
+              entry.formVersion = record.version;
+            }
             mutationById.set(requestId, entry);
             mutationQueue.push(entry);
           }
@@ -2634,8 +2643,8 @@
         const token = entry.trackDraft === false ? null : coordinator.beginSave(entry.source);
         if (token && entry.source.matches?.(".bp-paper-edit-form[phx-change]")) {
           entry.formVersion ??= token.version;
-          token.version = entry.formVersion;
         }
+        if (token && entry.formVersion != null) token.version = entry.formVersion;
         mutationActive = true;
         let sent;
         try {
@@ -5377,18 +5386,21 @@
         // send one debounced, correlated `inner-flush` through the mutation
         // queue instead, so each field save advances the confirmed revision.
         this._autosaveTimer = null;
+        // Words no save carries yet. `_dirty` alone is also true for words whose
+        // save waits in the queue; saving those again would store them twice.
+        this._hasUnsentWords = () => this._dirty && this._sentVersion !== this._formVersion;
         this._scheduleAutosave = () => {
           clearTimeout(this._autosaveTimer);
           const rawDelay = this.el.getAttribute("phx-debounce");
           const delay = /^\d+$/.test(rawDelay || "") ? Number(rawDelay) : 400;
           this._autosaveTimer = setTimeout(() => {
             this._autosaveTimer = null;
-            if (!this._dirty || !this.el.isConnected) return;
+            if (!this._hasUnsentWords() || !this.el.isConnected) return;
             if (this._pendingSaves.size) {
               // One save at a time from this form: the next one carries the
               // whole form, so wait for the one in flight and send after it.
               Promise.allSettled([...this._pendingSaves]).then(() => {
-                if (this._dirty && !this._autosaveTimer) this._scheduleAutosave();
+                if (this._hasUnsentWords() && !this._autosaveTimer) this._scheduleAutosave();
               });
               return;
             }
@@ -5428,7 +5440,7 @@
             event.preventDefault();
             event.stopPropagation();
             if (this._pendingSaves.size) return;
-            if (this._autosaveTimer || (this._dirty && this._sentVersion !== this._formVersion)) {
+            if (this._autosaveTimer || this._hasUnsentWords()) {
               clearTimeout(this._autosaveTimer);
               this._autosaveTimer = null;
               this._dirty = false;
@@ -5479,9 +5491,9 @@
         };
 
         this._pushCorrelated = (event, params, version) => {
-          this._sentVersion = version;
           const requestId = this._exitCoordinator?.requestId() || bpPaperRequestId();
           if (!requestId) return this._trackSave(Promise.resolve(false), version);
+          this._sentVersion = version;
           const target = this.el.getAttribute("phx-target") || this.el;
           const send = (wire) => new Promise((resolve) => {
             let finished = false;
@@ -5577,7 +5589,7 @@
               this._exitCoordinator.retryMutation(this._fieldMutationEntries[0]),
               this._formVersion,
             );
-          } else if (this._dirty) {
+          } else if (this._hasUnsentWords()) {
             this._dirty = false;
             this._pushForm();
           }
