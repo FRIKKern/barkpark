@@ -186,6 +186,22 @@ for (const name of Object.keys(FIELDS)) {
   }
 }
 
+test("a language's plain text emptied: sent empty; not over somebody else's", async (t) => {
+  for (const theirs of [null, "Their text"]) {
+    const p = page(t);
+    p.down();
+    p.type("lang", "");
+    p.leave();
+    if (theirs) p.stored.lang = theirs;
+    await wait(20);
+    p.back();
+    await wait(300);
+    assert.deepEqual([p.stored.lang, p.shows("lang")], [theirs || "", theirs || ""]);
+    assert.deepEqual(p.posts, theirs ? [] : [["doc[lang].en", true]]);
+    assert.deepEqual(p.tells, theirs ? [line("doc[lang].en", "")] : []);
+  }
+});
+
 test("somebody else wrote the same: nothing to send or tell", async (t) => {
   const p = page(t);
   p.down();

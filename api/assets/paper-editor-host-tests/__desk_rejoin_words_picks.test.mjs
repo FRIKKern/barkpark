@@ -156,6 +156,18 @@ function page(t) {
       $("hidden-blurb").parentNode.querySelector(WIDGETS.blurb).focus();
       pick("blurb", value);
     },
+    // The link row in the editor: the document's picker says which one, and the editor
+    // then puts the link in its text (bp-rich-text-editor.js).
+    link(id, value) {
+      const editor = $("hidden-blurb").parentNode.querySelector(WIDGETS.blurb);
+      const row = window.document.createElement("div");
+      const picker = window.document.createElement("bp-reference-picker");
+      row.append(picker);
+      editor.append(row);
+      row.addEventListener("bp-change", (e) => e.stopPropagation());
+      picker.addEventListener("bp-change", () => pick("blurb", value));
+      picker.dispatchEvent(new window.CustomEvent("bp-change", { bubbles: true, detail: { value: id } }));
+    },
     leave: () => $("elsewhere").focus(),
     draw: () => view.update({ 0: render() }, []),
     // Through LiveView's own rejoin.
@@ -303,6 +315,51 @@ test("writing on as the line comes back, and somebody else wrote there: nothing 
   assert.deepEqual(p.shows("blurb"), ["<p>Theirs again</p>", "<p>Theirs again</p>"]);
   assert.deepEqual(p.tells, [wrote("First offline"), wrote("First offline and on")]);
   assert.deepEqual([p.posts, p.stored.blurb], [[], "<p>Theirs again</p>"]);
+});
+
+test("a link to a document put in the text that waits under the caret: it is in the text, and the text is told, not the document's id", async (t) => {
+  const p = page(t);
+  p.down();
+  p.write("<p>First offline</p>");
+  p.stored.blurb = THEIRS.blurb;
+  await wait(600);
+  p.back();
+  await wait(100);
+  const linked = '<p>First offline <a href="#internal:p9">linked</a></p>';
+  p.link("p9", linked);
+  assert.equal(p.shows("blurb")[0], linked, "the editor heard its picker");
+  p.leave();
+  await wait(200);
+  assert.deepEqual(p.tells, [wrote("First offline"), wrote("First offline linked")]);
+  assert.deepEqual([p.posts, p.stored.blurb], [[], THEIRS.blurb]);
+});
+
+test("a link to a document put in the text while the line is down: sent with the text", async (t) => {
+  const p = page(t);
+  const linked = '<p>First <a href="#internal:p9">linked</a></p>';
+  p.down();
+  p.write("<p>First linked</p>");
+  p.link("p9", linked);
+  p.leave();
+  await wait(600);
+  p.back();
+  await wait(300);
+  assert.deepEqual([p.stored.blurb, p.posts, p.tells], [linked, [SENT], []]);
+});
+
+test("a language's text emptied while the line was down: sent empty; not over somebody else's", async (t) => {
+  for (const theirs of [null, THEIRS.blurb]) {
+    const p = page(t);
+    p.down();
+    p.write("");
+    p.leave();
+    if (theirs) p.stored.blurb = theirs;
+    await wait(600);
+    p.back();
+    await wait(300);
+    assert.deepEqual([p.stored.blurb, p.posts], [theirs || "", theirs ? [] : [SENT]]);
+    assert.deepEqual(p.tells, theirs ? [wrote("")] : []);
+  }
 });
 
 test("written on a text of mine saved before the line went: sent; not when that was undone meanwhile", async (t) => {
