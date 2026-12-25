@@ -17236,6 +17236,7 @@ msgstr ""
 #: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
 #, elixir-autogen, elixir-format
 msgid "you wrote “%{mine}” while the connection was down, and it is not saved. Copy the words and put them in again."
+msgstr ""
 
 #: lib/barkpark_web/components/studio_components/editor.ex:1034
 #, elixir-autogen, elixir-format
