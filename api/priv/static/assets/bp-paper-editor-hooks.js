@@ -5584,14 +5584,16 @@
           if (this._paperForm && !this._ownsPaperForm) return;
           clearTimeout(this._autosaveTimer);
           this._autosaveTimer = null;
-          if (!this._pendingSaves.size && this._fieldMutationEntries.length) {
+          // The wait of new words ends here, so they join the queue now, behind a
+          // save that failed. That one is sent again first.
+          if (this._hasUnsentWords()) {
+            this._dirty = false;
+            this._pushForm();
+          } else if (!this._pendingSaves.size && this._fieldMutationEntries.length) {
             this._trackSave(
               this._exitCoordinator.retryMutation(this._fieldMutationEntries[0]),
               this._formVersion,
             );
-          } else if (this._hasUnsentWords()) {
-            this._dirty = false;
-            this._pushForm();
           }
           if (this._pendingSaves.size) {
             event.detail.waitUntil(Promise.all([...this._pendingSaves]).then((results) => results.every(Boolean)));
