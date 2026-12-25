@@ -133,6 +133,28 @@ func asksForHelp(a string) bool {
 	return a == "--help" || a == "-help" || strings.HasPrefix(a, "-") && strings.Contains(a, "h") && strings.Trim(a[1:], "swpdoqvhV") == ""
 }
 
+// inCapitals is true for --help and -help with capital letters in them, as in
+// -Help and --HELP, and for -H, which no command uses for anything else.
+func inCapitals(a string) bool {
+	return a == "-H" || !asksForHelp(a) && (strings.EqualFold(a, "--help") || strings.EqualFold(a, "-help"))
+}
+
+// asksInCapitals is true for args[i] such as -Help, unless it may be the value of
+// the flag before it: `--name -Help` is a name. Only the command knows which of its
+// own flags take a value, so any flag that is not known to take none counts.
+func asksInCapitals(args []string, i int) bool {
+	word, _, _ := strings.Cut(args[i], "=")
+	if !inCapitals(word) {
+		return false
+	}
+	if i == 0 {
+		return true
+	}
+	before := args[i-1]
+	flag := before != "--" && (strings.HasPrefix(before, "--") || len(before) == 2 && before[0] == '-')
+	return !flag || boolFlags[before] || strings.Contains(before, "=") || inCapitals(before)
+}
+
 // looksLikeValue is true for a word such as -show right after a flag such as
 // --title. asksForHelp takes it for short flags written together, but one of them
 // needs a value (valueFlags), so it was meant as the value of the flag before it.
@@ -182,8 +204,8 @@ func parseGlobals(args []string) (globals, []string, error) {
 			i++ // the value of a, as it is read below
 			continue
 		}
-		if flag, _, valued := strings.Cut(a, "="); asksForHelp(flag) {
-			if i > 0 && looksLikeValue(args[i-1], flag) {
+		if flag, _, valued := strings.Cut(a, "="); asksForHelp(flag) || asksInCapitals(args, i) {
+			if i > 0 && asksForHelp(flag) && looksLikeValue(args[i-1], flag) {
 				noValue = needsValue(args[i-1])
 				continue
 			}
@@ -206,7 +228,7 @@ func parseGlobals(args []string) (globals, []string, error) {
 			return g, append(rest, args[i:]...), nil
 		}
 
-		if asksForHelp(a) {
+		if asksForHelp(a) || asksInCapitals(args, i) {
 			i++
 			continue
 		}
