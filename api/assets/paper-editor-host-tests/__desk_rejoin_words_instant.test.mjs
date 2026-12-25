@@ -33,8 +33,18 @@ const START = {
   at: "2026-10-03T08:30:00Z",
   color: "#111111",
   row: "2026-10-04T08:30:00Z",
+  objcolor: "#333333",
+  rowcolor: "#444444",
 };
-const NAMES = { title: "doc[title]", count: "doc[count]", at: "doc[at]", color: "doc[color]", row: "doc[rows][0].at" };
+const NAMES = {
+  title: "doc[title]",
+  count: "doc[count]",
+  at: "doc[at]",
+  color: "doc[color]",
+  row: "doc[rows][0].at",
+  objcolor: "doc[brand].color",
+  rowcolor: "doc[rows][0].color",
+};
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (stored, local) => new Date(stored).getTime() === new Date(local).getTime();
 const LOCAL = "2026-12-31T18:00";
@@ -56,6 +66,9 @@ function page(t, view_) {
   const stored = { ...START };
   const hidden = (name, mark) =>
     `<input type="hidden" name="${NAMES[name]}" value="${stored[name]}" ${mark} phx-debounce="300">`;
+  // In an object or a row a colour is one plain box, with no hook.
+  const plainColor = (name) =>
+    `<input type="color" id="f-${name}" name="${NAMES[name]}" value="${stored[name]}" phx-debounce="300">`;
   const box = view_ === "desk"
     ? `<div id="dt-pick" phx-update="ignore"><input type="text" id="f-at" data-datetime-text></div>`
     : `<span id="dt-pick" phx-update="ignore"><input type="datetime-local" id="f-at"></span>`;
@@ -73,6 +86,7 @@ function page(t, view_) {
     `<span id="row-dt" phx-hook="BarkparkDatetimeField" class="bp-datetime-field" data-value="${stored.row}">` +
     hidden("row", "data-datetime-value") +
     `<span id="row-pick" phx-update="ignore"><input type="datetime-local" id="f-row"></span></span>` +
+    plainColor("objcolor") + plainColor("rowcolor") +
     `</form><button id="elsewhere">x</button>`;
 
   const socket = new window.LiveView.LiveSocket("/live", window.Phoenix.Socket, {
@@ -114,7 +128,7 @@ function page(t, view_) {
   const event = (name, kind) =>
     window.dispatchEvent(new window.CustomEvent(`phx:page-loading-${name}`, { detail: { kind, to: "http://localhost/" } }));
   const el = (name) => window.document.getElementById(`f-${name}`);
-  const values = { title: "Title offline", count: "57", at: BOX[view_], color: COLOR, row: LOCAL };
+  const values = { title: "Title offline", count: "57", at: BOX[view_], color: COLOR, row: LOCAL, objcolor: COLOR, rowcolor: COLOR };
   return {
     stored,
     posts,
@@ -238,5 +252,25 @@ for (const view of ["desk", "classic"]) {
       await wait(500);
       assert.ok(isMine("row", p.stored.row), `chosen again, ${p.stored.row} is stored`);
     });
+
+    for (const name of ["objcolor", "rowcolor"]) {
+      test(`${view}: a colour in ${name === "objcolor" ? "an object" : "a row"}, ${left ? "left" : "the focus still in it"}: not sent, told, and saved when chosen again`, async (t) => {
+        const p = page(t, view);
+        p.down();
+        p.change("title");
+        p.change(name);
+        if (left) p.leave();
+        await wait(400);
+        p.back();
+        await wait(900);
+        assert.deepEqual(p.stored, { ...START, title: "Title offline" });
+        assert.equal(p.box(name), START[name], "the box shows what is stored");
+        assert.deepEqual(p.posts, [["doc[title]", true]]);
+        assert.deepEqual(p.tells, [{ name: NAMES[name], mine: COLOR }]);
+        p.change(name);
+        await wait(500);
+        assert.equal(p.stored[name], COLOR, "chosen again, it is stored");
+      });
+    }
   }
 }
