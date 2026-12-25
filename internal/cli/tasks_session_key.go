@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // THE SESSION KEY (task-f79e39f4992749a5).
@@ -39,6 +40,10 @@ const sessionHeader = "X-Barkpark-Session"
 var (
 	sessionKeyOnce  sync.Once
 	sessionKeyValue string
+
+	// sessionKeyUnsaved is set by --dry-run, which changes no file: a key that is not
+	// there yet is made for this process and not written down.
+	sessionKeyUnsaved atomic.Bool
 )
 
 // sessionKey resolves this process's session key, minting one on first use.
@@ -90,6 +95,9 @@ func sessionKeyFromFile(path string) string {
 		return ""
 	}
 	key := hex.EncodeToString(buf)
+	if sessionKeyUnsaved.Load() {
+		return key
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		// No durable home for the key: still return it, so THIS process is
 		// attributable even though the next one will mint a different id.

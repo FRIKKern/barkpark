@@ -81,6 +81,7 @@ func Execute(args []string) int {
 	// --no-retry (retry_optout.go in internal/apiclient): every HTTP client in
 	// this process reads the switch, so it is set once, before any request.
 	apiclient.SetNoRetry(g.noRetry)
+	sessionKeyUnsaved.Store(g.dryRun)
 
 	// `bp --version` / `bp -V` print the version and exit, before any noun
 	// dispatch — so it works offline, with no manifest fetch.

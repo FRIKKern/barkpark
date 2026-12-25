@@ -262,13 +262,12 @@ func (s *dryRunServer) asked() (reads, writes []string) {
 	return reads, writes
 }
 
-// dryRunFiles names every file below dir with its size and time, but the key of the
-// session, which bp makes for a read too.
+// dryRunFiles names every file below dir with its size and time.
 func dryRunFiles(t *testing.T, dir string) string {
 	t.Helper()
 	var all []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || d.Name() == "session.key" {
+		if err != nil || d.IsDir() {
 			return err
 		}
 		info, err := d.Info()
