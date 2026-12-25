@@ -14,9 +14,24 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 die() { echo "::error title=Barkpark in CI::$*"; exit 1; }
 out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
 
+# What must hold before anything starts. barkpark.test.sh tries each of these.
+check_runner() { # KIND, from the runner itself (action.yml), and SYSTEM
+  [ "$1" = github-hosted ] || die "This action only runs on GitHub's own runners, and this one is '$1'."
+  [ "$2" = "Linux x86_64" ] || die "This action only runs on Linux x86_64 (runs-on: ubuntu-latest), not $2."
+}
+check_port() { # digits only: the keys are sent to http://localhost:<port>
+  [[ "$1" =~ ^[1-9][0-9]{3,4}$ ]] && [ "$1" -ge 1024 ] && [ "$1" -le 65535 ] && [ "$1" != 55432 ] ||
+    die "port must be a number from 1024 to 65535, and not 55432."
+}
+check_commit() { [[ "$1" =~ ^[0-9a-f]{40}$ ]] || die "commit must be a full commit SHA, 40 characters."; }
+check_local_only() { # a Barkpark that does not know the setting listens on every address
+  grep -q BARKPARK_HTTP_IP "$1" ||
+    die "This commit is too old: it cannot be told to listen on 127.0.0.1 only. Use one from 6 October 2026 or later."
+}
+
 find_commit() {
-  [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "$(uname -sm)" = "Linux x86_64" ] ||
-    die "This action only runs on GitHub's own Linux x86_64 runners (runs-on: ubuntu-latest)."
+  check_runner "${RUNNER_KIND:-unknown}" "$(uname -sm)"
+  check_port "$BARKPARK_PORT"
   out started "$(date +%s)"
   out image "${ImageOS:-unknown}"
 
@@ -26,12 +41,14 @@ find_commit() {
       '[.[] | select(.draft | not) | select(.tag_name | startswith("build-"))] | max_by(.created_at) | .tag_name // "" | ltrimstr("build-")')"
     [ -n "$sha" ] || die "$REPO has no ready-made build right now. Name a commit."
   fi
-  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || die "commit must be 7 to 40 characters of a commit SHA."
+  check_commit "$sha"
   sha="$(gh api "repos/$REPO/commits/$sha" --jq .sha)" || die "$REPO has no commit $COMMIT."
   out sha "$sha"
 
   mkdir -p "$RUN"
   curl -fsSL --retry 3 "https://raw.githubusercontent.com/$REPO/$sha/.tool-versions" -o "$RUN/.tool-versions"
+  curl -fsSL --retry 3 "https://raw.githubusercontent.com/$REPO/$sha/api/config/runtime.exs" -o "$RUN/runtime.exs"
+  check_local_only "$RUN/runtime.exs"
 
   # 404 is the only answer that means "no build".
   found="$(curl -sL --retry 3 -o /dev/null -w '%{http_code}' "https://github.com/$REPO/releases/download/build-$sha/stamp.json")"
@@ -78,8 +95,10 @@ start_postgres() { # Postgres is already on the runner. Its own folder and port,
   "$bin/createdb" -h 127.0.0.1 -p 55432 -U postgres barkpark
 }
 
-secret() { openssl rand -base64 "$1" | tr -d '\n'; }
-new_key() { local k; k="bp_ci_$(openssl rand -hex 24)"; echo "::add-mask::$k" >&2; echo "$k"; }
+# Every made-up value is masked before anything can print it.
+masked() { echo "::add-mask::$1" >&2; echo "$1"; }
+secret() { masked "$(openssl rand -base64 "$1" | tr -d '\n')"; }
+new_key() { masked "bp_ci_$(openssl rand -hex 24)"; }
 
 add_page() { # one document as JSON: create and publish it in one request
   local code
@@ -90,9 +109,12 @@ add_page() { # one document as JSON: create and publish it in one request
 }
 
 start() {
+  check_runner "${RUNNER_KIND:-unknown}" "$(uname -sm)"
+  check_port "$BARKPARK_PORT"
   mkdir -p "$RUN"
   export MIX_ENV=prod LANG=C.UTF-8
   get_build
+  check_local_only "$SRC/api/config/runtime.exs"
   start_postgres
 
   EDITOR_KEY="$(new_key)"; PUBLISHER_KEY="$(new_key)"; BARKPARK_SEED_ADMIN_TOKEN="$(new_key)"
@@ -127,6 +149,7 @@ start() {
   echo "::notice title=Barkpark in CI::$SHA answers on $url after $seconds s"
 }
 
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0 # sourced by barkpark.test.sh
 case "${1:-}" in
   find) find_commit ;;
   start) start ;;

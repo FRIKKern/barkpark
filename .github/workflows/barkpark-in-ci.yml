@@ -36,16 +36,30 @@ jobs:
             commit: 382b4a590b3ee09234e6cd366ac8f72615619ba0
             older: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           sparse-checkout: .github/actions/barkpark
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
+      - name: What the step refuses
+        run: bash .github/actions/barkpark/barkpark.test.sh
+
       - id: barkpark
         uses: ./.github/actions/barkpark
         with:
           commit: ${{ matrix.commit }}
+
+      - name: Only 127.0.0.1 answers
+        run: |
+          set -euo pipefail
+          ss -ltnpH > listening.txt
+          for port in 4000 55432; do
+            where="$(awk -v p=":$port" 'substr($4, length($4) - length(p) + 1) == p { print $4 }' listening.txt)"
+            [ "$where" = "127.0.0.1:$port" ] || { echo "::error::port $port listens on: ${where:-nothing}"; exit 1; }
+          done
+          # Nor any other port that Barkpark or its database opened.
+          awk '/"(beam|postgres)/ && $4 !~ /^127\.0\.0\.1:/ { print "::error::also open: " $0; bad = 1 } END { exit bad }' listening.txt
 
       - name: Read, save a draft, publish
         env:

@@ -2,7 +2,7 @@ name: Barkpark in CI
 description: Starts a throwaway Barkpark from a chosen commit, with made-up pages and two keys. For tests only, never for running Barkpark for real.
 inputs:
   commit:
-    description: A FRIKKern/barkpark commit. Empty means the newest commit with a ready-made build.
+    description: A FRIKKern/barkpark commit, the full SHA. Empty means the newest commit with a ready-made build.
     default: ""
   port:
     description: The port on 127.0.0.1 Barkpark answers on.
@@ -41,15 +41,17 @@ runs:
     - id: find
       shell: bash
       env:
+        RUNNER_KIND: ${{ runner.environment }}
+        BARKPARK_PORT: ${{ inputs.port }}
         COMMIT: ${{ inputs.commit }}
         GH_TOKEN: ${{ github.token }}
       run: bash "$GITHUB_ACTION_PATH/barkpark.sh" find
     # A commit's build stays here after barkpark has removed the ready-made one.
-    - uses: actions/cache@v6
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ runner.temp }}/barkpark-src
         key: barkpark-in-ci-1-${{ steps.find.outputs.image }}-${{ steps.find.outputs.sha }}
-    - uses: erlef/setup-beam@v1
+    - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
       with:
         # The chosen commit's own file.
         version-file: ${{ runner.temp }}/barkpark-run/.tool-versions
@@ -57,6 +59,7 @@ runs:
     - id: start
       shell: bash
       env:
+        RUNNER_KIND: ${{ runner.environment }}
         SHA: ${{ steps.find.outputs.sha }}
         READY_MADE: ${{ steps.find.outputs.ready-made }}
         STARTED: ${{ steps.find.outputs.started }}
