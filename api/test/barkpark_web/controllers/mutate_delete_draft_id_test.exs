@@ -89,6 +89,7 @@ defmodule BarkparkWeb.MutateDeleteDraftIdTest do
 
     stale =
       mutate(conn, [%{"id" => "drafts.n3", "type" => "note", "ifRevisionID" => "not-the-rev"}])
+
     assert stale.status == 412
     assert Jason.decode!(stale.resp_body)["error"]["code"] == "precondition_failed"
     assert title("drafts.n3") == "draft edit"
