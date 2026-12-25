@@ -37,7 +37,8 @@ defmodule BarkparkWeb.Studio.TwoEditorsInFlightTest do
           "visibility" => "public",
           "fields" => [
             %{"name" => "title", "title" => "Title", "type" => "string"},
-            %{"name" => "excerpt", "title" => "Excerpt", "type" => "text"}
+            %{"name" => "excerpt", "title" => "Excerpt", "type" => "text"},
+            %{"name" => "count", "title" => "Count", "type" => "number"}
           ]
         },
         @dataset
@@ -251,6 +252,47 @@ defmodule BarkparkWeb.Studio.TwoEditorsInFlightTest do
         assert stored(c)["title"] == "bbb " <> unquote(offline)
         assert form_of(rejoined)["title"] == stored(c)["title"]
         refute has_element?(rejoined, ~s([data-test-id="doc-conflict-banner"]))
+      end
+    end
+
+    # The page sends a number it holds right after the title, before the answer
+    # to the title is there: with the whole form, which still has the title as A
+    # wrote it, or alone (`_bp_only`, bp-rejoin-words.js).
+    for {how, more} <- [{"the whole form", %{}}, {"alone", %{"_bp_only" => "1"}}],
+        surface <- [:desk, :studio] do
+      test "a number posted after a merged title keeps B's prefix (#{how}, #{surface})", c do
+        at = if unquote(surface) == :desk, do: c.desk, else: c.url
+        a = open(c, at)
+        b = open(c, at)
+        assert_push_event(a, "bp:form-born", %{seqs: seqs})
+        send_post(a, "title", %{"title" => "Fixture post 14 A"})
+        assert_push_event(a, "bp:form-confirmed", %{oks: oks})
+        seen = %{"doc[title]" => seqs["doc[title]"], "ok" => oks}
+        GenServer.stop(a.pid, :normal)
+
+        {_, b_seqs} = told(b)
+        b_seen = %{"doc[title]" => List.last(b_seqs["doc[title]"])}
+        send_post(b, "title", %{"title" => "bbb Fixture post 14 A"}, b_seen)
+
+        rejoined = open(c, at)
+        offline = %{"title" => "Fixture post 14 A aaa"}
+        send_post(rejoined, "title", offline, seen)
+        assert stored(c)["title"] == "bbb Fixture post 14 A aaa"
+
+        rejoined
+        |> element("#editor-form")
+        |> render_change(
+          Map.merge(unquote(Macro.escape(more)), %{
+            "_target" => ["doc", "count"],
+            "doc" => rejoined |> form_of() |> Map.merge(offline) |> Map.put("count", "7"),
+            "_bp_seen" => Jason.encode!(Map.put(seen, "v", 2))
+          })
+        )
+
+        assert stored(c)["title"] == "bbb Fixture post 14 A aaa"
+        {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.doc_id, @dataset)
+        assert doc.content["count"] == 7
+        assert form_of(rejoined)["title"] == "bbb Fixture post 14 A aaa"
       end
     end
 
