@@ -39,13 +39,19 @@ func writeImportRows(t testing.TB, published, drafts, pad int) string {
 func TestRunImportSendsDirectPublishBatchesInParallel(t *testing.T) {
 	path := writeImportRows(t, 400, 40, 200)
 	dst := newImportFakeServer(t)
+	// The server answers nothing until four batches are in it at once. The
+	// import syncs its journal to disk before each batch it sends, so on a
+	// busy disk a batch held for a fixed time can be answered before the next
+	// one leaves.
+	dst.together = 4
+	// Held a little longer, so a fifth batch would be seen.
 	dst.delay = 20 * time.Millisecond
 	code, stdout, stderr := runImportForTest(t, dst.ctx(), globals{output: "json"}, path, "--concurrency", "4", "--batch-bytes", "8192")
 	if code != exitOK {
 		t.Fatalf("import exit = %d; stdout=%s stderr=%s", code, stdout, stderr)
 	}
-	if dst.maxActive < 2 || dst.maxActive > 4 {
-		t.Errorf("the server saw %d requests at once, want 2 to 4", dst.maxActive)
+	if dst.maxActive != 4 {
+		t.Errorf("the server saw %d requests at once, want 4", dst.maxActive)
 	}
 	if len(dst.docs) != 440 {
 		t.Fatalf("target holds %d documents, want 440", len(dst.docs))

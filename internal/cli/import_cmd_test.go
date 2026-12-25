@@ -63,6 +63,13 @@ type importFakeServer struct {
 	delay     time.Duration
 	active    int
 	maxActive int
+	// together, when set, holds every mutate request until that many are in
+	// the handler at once, and then holds none again. A sender that never has
+	// that many in flight is let through after importTogetherLimit, and
+	// maxActive stays below together.
+	together int
+	metOnce  sync.Once
+	met      chan struct{}
 	// failIDs makes a request carrying any of these ids answer 422.
 	failIDs map[string]bool
 	// perMutation holds a mutate request this long for each mutation it
@@ -74,6 +81,10 @@ type importFakeServer struct {
 	dropAfterApply int
 }
 
+// importTogetherLimit only ends a run that never sends enough at once. The
+// requests of a working import meet as soon as they are sent.
+const importTogetherLimit = 30 * time.Second
+
 type importFakeRequest struct {
 	mutations int
 	bytes     int
@@ -82,7 +93,7 @@ type importFakeRequest struct {
 
 func newImportFakeServer(t testing.TB) *importFakeServer {
 	t.Helper()
-	f := &importFakeServer{t: t, docs: map[string]map[string]json.RawMessage{}}
+	f := &importFakeServer{t: t, docs: map[string]map[string]json.RawMessage{}, met: make(chan struct{})}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -167,6 +178,9 @@ func (f *importFakeServer) mutate(w http.ResponseWriter, r *http.Request) {
 	if f.active > f.maxActive {
 		f.maxActive = f.active
 	}
+	if f.together > 0 && f.active >= f.together {
+		f.metOnce.Do(func() { close(f.met) })
+	}
 	delay := f.delay
 	f.mu.Unlock()
 	defer func() {
@@ -174,6 +188,13 @@ func (f *importFakeServer) mutate(w http.ResponseWriter, r *http.Request) {
 		f.active--
 		f.mu.Unlock()
 	}()
+	if f.together > 0 {
+		select {
+		case <-f.met:
+		case <-time.After(importTogetherLimit):
+			f.metOnce.Do(func() { close(f.met) })
+		}
+	}
 	var req struct {
 		Mutations []map[string]json.RawMessage `json:"mutations"`
 	}
