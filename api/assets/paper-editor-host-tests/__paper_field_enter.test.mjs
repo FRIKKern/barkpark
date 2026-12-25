@@ -78,7 +78,7 @@ const textField = (name) => input(field("composite"), "defp leaf_input(assigns)"
 const FIELDS = [
   ["a group with one text field", HEAD.group, textField("title"), { title: "New words" }],
   ["a list with one chip", HEAD.chips, input(block, HEAD.chips, "value={chip}", "[0]"), { "[0]": "New words" }],
-  ["a list with one row", HEAD.rows, input(field("array"), "defp leaf_input", "value={leaf_display", "[0]"), { "[0]": "New words" }],
+  ["a list with one row", HEAD.rows, input(field("array"), "defp leaf_input(assigns)", "name={@input_name}", "[0]"), { "[0]": "New words" }],
   ["a code list of more than 100", HEAD.codelist, input(field("codelist"), "~H", 'data-codelist-combobox="true"', "value"), { value: "New words" }],
 ];
 const codeSearch = `<input type="hidden" name="value" value="NO">` +
@@ -100,7 +100,7 @@ async function open(...blocks) {
     { url: "http://studio.test/studio/production/paper/a?desk=d", runScripts: "outside-only", pretendToBeVisual: true },
   );
   const w = page.window;
-  const seen = { left: 0, sent: [] };
+  const seen = { left: 0, sent: [], stored: new Map(), answer: "saved" };
   // What a browser does before it leaves; here the author always answers Stay
   // when it asks. Not asked, the page is gone.
   const asks = () => {
@@ -119,18 +119,29 @@ async function open(...blocks) {
     send(message) {
       const [joinRef, ref, topic, event, payload] = JSON.parse(message);
       let response = {};
+      let status = "ok";
       if (event === "phx_join") response = { rendered, liveview_version: w.LiveView.LiveSocket.prototype.version() };
       if (event === "event") {
         response = { diff: {} };
         seen.sent.push([payload.event, payload.value]);
         if (payload.event === "inner-flush") {
-          response.diff.e = [["bp:paper-field-save-result",
-            { request_id: payload.value.request_id, saved: true, rev: `r${++rev}` }]];
+          const { request_id, values } = payload.value;
+          if (seen.answer === "broken") status = "error";
+          else {
+            // Like the server, one request sent twice is stored once.
+            if (seen.answer === "saved" && !seen.stored.has(request_id)) {
+              seen.stored.set(request_id, values);
+              rev++;
+            }
+            response.diff.e = [["bp:paper-field-save-result", seen.answer === "saved"
+              ? { request_id, saved: true, rev: `r${rev}` }
+              : { request_id, saved: false, conflict: true, current_rev: "r99" }]];
+          }
         }
       }
       setTimeout(() => {
         if (this.readyState === 1) {
-          this.onmessage({ data: JSON.stringify([joinRef, ref, topic, "phx_reply", { status: "ok", response }]) });
+          this.onmessage({ data: JSON.stringify([joinRef, ref, topic, "phx_reply", { status, response }]) });
         }
       }, 1);
     }
@@ -148,6 +159,18 @@ async function open(...blocks) {
     at,
     close: () => w.close(),
     saved: () => seen.sent.filter(([event]) => event === "inner-flush").map(([, value]) => value.values),
+    stored: () => [...seen.stored.values()],
+    // What Publish waits for: true, false, or "no answer".
+    flush(cid) {
+      const waits = [];
+      at(cid).form.dispatchEvent(new w.CustomEvent("bp-flush-pending", {
+        detail: { waitUntil: (promise) => waits.push(promise) },
+      }));
+      return Promise.race([
+        Promise.all(waits).then((saved) => saved.every(Boolean)),
+        wait(1000).then(() => "no answer"),
+      ]);
+    },
     type(cid, value) {
       const el = at(cid);
       el.focus();
@@ -236,6 +259,63 @@ await check("Enter in one field, Stay, then new words and Enter in the next: the
   const kept = page.saved().some((values) => values.place === "Second words");
   assert.ok(kept, `"Second words" never reached the server; the browser asked before it left: ${page.seen.asked}`);
   assert.equal(page.seen.left, 0, "the page is not left");
+  page.close();
+});
+
+// The connection breaks, or someone else changed the paper.
+await check("CONTROL: a save that failed is sent again as the same save, and stored once", async () => {
+  const page = await open(fieldBlock(1, HEAD.group, textField("title")));
+  page.seen.answer = "broken";
+  page.type(1, "New words");
+  await wait(500);
+  assert.equal(page.saved().length, 1, "it was sent");
+  assert.deepEqual(page.stored(), [], "and not stored");
+  assert.equal(page.asks(), true, "the words are still guarded");
+  page.seen.answer = "saved";
+  assert.equal(await page.flush(1), true);
+  assert.deepEqual(page.stored(), [{ title: "New words" }]);
+  page.close();
+});
+
+await check("Enter four times while the connection is broken: the words are stored once", async () => {
+  const page = await open(fieldBlock(1, HEAD.group, textField("title")));
+  page.seen.answer = "broken";
+  page.type(1, "New words");
+  for (let i = 0; i < 4; i++) await page.enter(1);
+  assert.equal(page.seen.left, 0, "the page is not left");
+  assert.equal(page.asks(), true, "the words are still guarded");
+  page.seen.answer = "saved";
+  await page.enter(1);
+  await wait(500);
+  assert.deepEqual(page.stored(), [{ title: "New words" }], "Enter sends the save that waits, not one more");
+  assert.equal(page.asks(), false, "saved words need no guard");
+  page.close();
+});
+
+await check("Enter after a break, with new words typed since: the new words are stored", async () => {
+  const page = await open(fieldBlock(1, HEAD.group, textField("title")));
+  page.seen.answer = "broken";
+  page.type(1, "New");
+  await page.enter(1);
+  page.type(1, "New words");
+  page.seen.answer = "saved";
+  await page.enter(1);
+  await wait(500);
+  assert.equal(page.seen.left, 0, "the page is not left");
+  assert.deepEqual(page.stored().at(-1), { title: "New words" });
+  assert.equal(page.asks(), false, "saved words need no guard");
+  page.close();
+});
+
+await check("Enter after the paper was changed elsewhere: Publish hears no at once", async () => {
+  const page = await open(fieldBlock(1, HEAD.group, textField("title")));
+  page.seen.answer = "changed elsewhere";
+  page.type(1, "New words");
+  await wait(500);
+  await page.enter(1);
+  assert.equal(page.seen.left, 0, "the page is not left");
+  assert.equal(await page.flush(1), false, "no, and not no answer");
+  assert.equal(page.asks(), true, "the words are still guarded");
   page.close();
 });
 
