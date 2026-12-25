@@ -33,9 +33,9 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinWords do
 
   A choice made in a list while the connection was down is never sent (decided 25
   December 2026, task-f52ddf06af07cceb): it could be written over somebody
-  else's. Neither is a switch, a reference, a picture or a language's rich text at
-  the top (what was written is shown in full, to be copied), nor a date with a
-  time, a colour or a number the page finds another value stored in since. The page
+  else's. Neither is a switch, a reference or a picture, nor a language's rich text
+  at the top, a date with a time, a colour or a number the page finds another value
+  stored in since (what was written is shown in full, to be copied). The page
   shows what is stored and posts what the person had chosen, marked
   (`phx-value-_bp_told`). Nothing is written. Each field says that it is not saved,
   and what to do (`tell/2`, `RefusedSave.tell/2`), until it is changed or the

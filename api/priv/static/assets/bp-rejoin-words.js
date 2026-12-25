@@ -46,9 +46,16 @@
 // chosen, in one post that writes nothing (`phx-value-_bp_told`). The field then
 // says that it was not saved, and the person chooses again. A switch, a reference
 // and a picture are such choices. The last two sit in an ignored wrapper: what the
-// rejoin's patch brought for it is put in the place of the widget there. A
-// language's rich text at the top is told the same way, with all that was
-// written, to be copied: the server cannot tell whose text is stored there.
+// rejoin's patch brought for it is put in the place of the widget there.
+//
+// A language's rich text at the top sits in one too, and is words. The page never
+// draws the editor again for somebody else's save, so the page itself knows which
+// text mine was written on (`bases`). Does the rejoin's patch bring that one, or
+// one I posted since, nobody else has written there: mine is sent, alone. Any other
+// is somebody else's (or cannot be told from it): it is shown, and all that was
+// written is told, to be copied. Not under the caret, though: with the focus in the
+// text, the form carries theirs from then on, the text stays as written, and it is
+// put away when the focus leaves it (`held`).
 //
 // A date with a time and a colour sit in a hidden input their hooks put back
 // after a patch, for as long as the server shows the value they were set over.
@@ -79,6 +86,7 @@
   // A pick's own delay (500 ms), and a moment for LiveView's timer. After that
   // its post is marked until it is answered (`unanswered`).
   var PICK_MS = 600;
+  var DELAY_MS = 500;
   var IGNORED = '[phx-update="ignore"]';
   var ONLY = "phx-value-_bp_only";
   var TOLD = "phx-value-_bp_told";
@@ -90,6 +98,8 @@
   var kept = []; // fields the rejoin's patch left showing what was typed
   var stored = new Map(); // an input that is not to be sent -> what the patch draws in it
   var fresh = new Map(); // the wrapper of a pick -> the same, as the patch brought it
+  var before = new WeakMap(); // the hidden input of a widget -> its value before the last change
+  var held = new Map(); // the wrapper of a text somebody else wrote in, with the caret in it
 
   function form() {
     return document.getElementById("editor-form");
@@ -259,7 +269,24 @@
     c.words = words(el);
     c.wrote = wrote(el);
     c.rows = rows(el);
+    if (c.pick && c.wrote) {
+      c.down = down;
+      c.bases = bases(el);
+    }
     return c;
+  }
+
+  // The texts the server can hold when nobody else has written there: the one
+  // this change was made on, and each I posted since that it has not answered.
+  // None when that is not known.
+  function bases(el) {
+    var was = last.get(el);
+    if (!was || !was.bases) return before.has(el) ? [before.get(el)] : [];
+    var posted = was.posted || now() - was.at >= DELAY_MS;
+    // Answered: the one posted is the one it holds.
+    if (down ? !typed.has(el) : posted && !unanswered(el)) return [was.value];
+    // What was written while the line is down has not left the page.
+    return posted && !was.down ? was.bases.concat([was.value]) : was.bases;
   }
 
   // LiveView marks an input from its post until the server's answer.
@@ -293,6 +320,55 @@
     true,
   );
 
+  // The one input of the document in a widget's wrapper.
+  function inputOf(wrap) {
+    return wrap ? wrap.querySelector('input[name^="doc["]') : null;
+  }
+
+  // A widget says that it has changed, before the field bridge writes it to the
+  // hidden input. What is written in a text that is held goes nowhere but here.
+  document.addEventListener(
+    "bp-change",
+    function (e) {
+      var wrap = e.target.closest(IGNORED);
+      var h = held.get(wrap);
+      if (h) {
+        h.mine = e.detail.value;
+        e.stopImmediatePropagation();
+      } else if (ours(inputOf(wrap))) before.set(inputOf(wrap), inputOf(wrap).value);
+    },
+    true,
+  );
+
+  // The field bridge blurs a hidden input to have it posted at once; and the focus
+  // leaves a text.
+  document.addEventListener(
+    "blur",
+    function (e) {
+      var c = last.get(e.target);
+      if (c && !down) c.posted = true;
+      var wrap = held.size && e.target.closest ? e.target.closest(IGNORED) : null;
+      // The focus may only have moved in it, or the text in the page.
+      if (held.has(wrap)) setTimeout(function () { release(wrap); }, 0);
+    },
+    true,
+  );
+
+  function put(wrap, next) {
+    wrap.replaceChildren.apply(wrap, Array.from(next.childNodes));
+  }
+
+  // The focus has left a text that was held: theirs is shown, and what was written
+  // since it was told is told.
+  function release(wrap) {
+    var h = held.get(wrap);
+    if (!h || down || wrap.contains(document.activeElement)) return;
+    held.delete(wrap);
+    if (docOf(form()) !== h.doc) return;
+    if (document.body.contains(wrap)) put(wrap, h.next);
+    if (h.mine !== h.told) tell([{ name: h.name, mine: textOf(h.mine), wrote: true }]);
+  }
+
   // LiveView's main view announces a dropped channel this way (`displayError`),
   // and again for each attempt that fails.
   window.addEventListener("phx:page-loading-start", function (e) {
@@ -324,12 +400,12 @@
   // As a keystroke would, but alone and without the field's delay: LiveView
   // posts a waiting input when it blurs.
   //
-  // `tell`: the post is a message and no field. It is marked as one field's too:
-  // a server rolled back to before the message then writes nothing of the form.
-  function send(el, tell) {
+  // `message`: the post is one and no field. It is marked as one field's too: a
+  // server rolled back to before the message then writes nothing of the form.
+  function send(el, message) {
     var f = el.form;
     f.setAttribute(ONLY, "1");
-    if (tell) f.setAttribute(TOLD, tell);
+    if (message) f.setAttribute(TOLD, message);
     try {
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("blur"));
@@ -337,6 +413,12 @@
       f.removeAttribute(ONLY);
       f.removeAttribute(TOLD);
     }
+  }
+
+  // The changes that are not saved, each to its field.
+  function tell(lines) {
+    var seen = form() && form().querySelector('input[name="_bp_seen"]');
+    if (lines.length && seen) send(seen, JSON.stringify(lines));
   }
 
   function here(el) {
@@ -373,21 +455,26 @@
     }
   }
 
+  // Whether a language's text is to be sent: the server holds another, and it is one
+  // that mine was written on.
+  function untouched(el, c) {
+    var now = c.bases && here(el) && inputOf(fresh.get(el.closest(IGNORED)));
+    return !!now && el.value === c.value && now.value !== c.value && c.bases.indexOf(now.value) >= 0;
+  }
+
   // The same of a pick: its widget is put back as the server draws it, unless
   // that is what was picked. One in a row is drawn under another id when another
   // value is stored: then the page has the new widget already.
   function unpicked(el, c) {
     var wrap = here(el) ? el.closest(IGNORED) : null;
     var next = fresh.get(wrap);
-    var now = next && next.querySelector('input[name^="doc["]');
-    if (!wrap) now = form().elements.namedItem(c.name);
+    var now = wrap ? inputOf(next) : form().elements.namedItem(c.name);
     if (now && plainly(now.value) === plainly(c.value)) return null;
-    if (next) {
-      var writing = wrap.contains(document.activeElement);
-      wrap.replaceChildren.apply(wrap, Array.from(next.childNodes));
-      var body = writing && wrap.querySelector(".bp-rte-body");
-      if (body) body.focus();
-    }
+    if (next && c.wrote && wrap.contains(document.activeElement)) {
+      held.set(wrap, { name: c.name, doc: doc, next: next, mine: c.value, told: c.value });
+      el.value = now.value;
+      last.delete(el);
+    } else if (next) put(wrap, next);
     if (c.wrote) c.words = textOf(c.value);
     return line(c.name, c);
   }
@@ -395,13 +482,14 @@
   function settle() {
     var fields = kept;
     var others = [];
-    var tell = new Map();
+    var lines = new Map();
     if (docOf(form()) !== doc) typed.clear();
     typed.forEach(function (c, el) {
       if (c.instant && here(el) && drawn(el) !== c.value && el.value === c.value) others.push(el);
-      else if (c.pick) tell.set(c.name, unpicked(el, c));
+      else if (untouched(el, c)) others.push(el);
+      else if (c.pick) lines.set(c.name, unpicked(el, c));
       // One entry for the radio buttons of a choice, one for each tick.
-      else if (c.choice || c.instant || stored.has(el)) tell.set(el.type === "checkbox" ? el : c.name, unsaved(el, c));
+      else if (c.choice || c.instant || stored.has(el)) lines.set(el.type === "checkbox" ? el : c.name, unsaved(el, c));
       else if (richField(el)) others.push(el);
     });
     down = false;
@@ -413,9 +501,9 @@
 
     fields.concat(others).filter(here).forEach(function (el) { send(el); });
 
-    var said = Array.from(tell.values()).filter(Boolean);
-    var seen = form() && form().querySelector('input[name="_bp_seen"]');
-    if (said.length && seen) send(seen, JSON.stringify(said));
+    tell(Array.from(lines.values()).filter(Boolean));
+    // One the focus left while the line was down.
+    Array.from(held.keys()).forEach(release);
   }
 
   // The same input in the patch. A row that moved gives its inputs the name
@@ -438,6 +526,11 @@
   // rejoins with its own patch (a nested one, like the server vitals, may
   // come first), and what came for the page meanwhile is drawn after it.
   function keep(fromEl, toEl) {
+    // The newest of theirs, for the form to carry and to be shown.
+    if (held.has(fromEl) && inputOf(toEl)) {
+      held.get(fromEl).next = toEl.cloneNode(true);
+      inputOf(fromEl).value = inputOf(toEl).value;
+    }
     if (!down || !toEl || toEl.tagName !== fromEl.tagName) return;
     if (fromEl.matches(IGNORED)) {
       typed.forEach(function (c, el) {
