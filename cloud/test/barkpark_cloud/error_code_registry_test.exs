@@ -134,6 +134,7 @@ defmodule BarkparkCloud.ErrorCodeRegistryTest do
              "domain_required",
              "domain_taken",
              "domain_verification_required",
+             "draft_left",
              "email_invalid",
              "email_mismatch",
              "email_required",

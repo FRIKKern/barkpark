@@ -33394,7 +33394,7 @@ const CCHW65_MUST_ANSWER = [
   "forms_unsupported",
   // PUT /v1/sites/:id/forms: somebody else's change is in the way, or the read
   // after the publish failed.
-  "publish_review_stale", "unpublished_changes", "publish_unconfirmed",
+  "publish_review_stale", "unpublished_changes", "publish_unconfirmed", "draft_left",
   // task-8b4a4776ba35a9cd: the 409 on /v1/billing/checkout for a team that already pays.
   "already_subscribed",
   // task-e4cdc0f2e7766e1a: the 409 on /v1/account/two-factor/enroll while 2FA is ON.
@@ -36799,7 +36799,9 @@ test("N-08: the status line tells the four enabled × accepting states apart", (
   assert.equal(hooks.formsToggleFailureCopy(refused(422), true), "Nothing was changed. Forms are still off.");
   assert.doesNotMatch(hooks.formsToggleFailureCopy(refused(500), false), /Nothing was changed/);
   const conflict = (error) => hooks.formsToggleFailureCopy({ ok: false, status: 409, data: { error } }, false);
-  assert.match(conflict("publish_review_stale"), /changed while you were reading, so your change was not made/);
+  // The instance gives one answer for "changed" and "older than 30 minutes".
+  assert.match(conflict("publish_review_stale"), /^Your change was not made\..*changed.*or .*more than 30 minutes/);
+  assert.match(conflict("draft_left"), /^Your change was not made\..*draft of it is in Studio/);
   assert.match(conflict("unpublished_changes"), /^There are unpublished changes/);
 });
 
@@ -36898,17 +36900,23 @@ test("N-08: loadSiteForms reads THIS site's inbox and paints it, and a change to
   const gone = hooks.formsReviewHtml({ before: { title: null, content: { a: null, b: [] } }, result: { title: "T", content: {} } }, true);
   assert.match(gone, /<th scope="row">a<\/th><td>Null<\/td><td>Not set<\/td>/);
   assert.match(gone, /<th scope="row">b<\/th><td>Empty list<\/td><td>Not set<\/td>/);
+  // What a yes does to somebody else's change, and what it does not do to the pages.
+  assert.match(html, /replaces the left side, also what somebody else has published/);
+  assert.match(html, /stays on the site's pages until you redeploy/);
+  assert.match(gone, /appears on the site's pages when you redeploy/);
 
   // The click only asks. Nothing is confirmed until the person presses the
   // button in the dialog, and then exactly what was shown is sent back.
   const site = { id: "s1", slug: "blog", bootstrap_dataset: "production" };
   const OFF = { ...FORMS_ON, enabled: false, accepting: false };
   let answer = [200, { forms: OFF, redeploy_needed: true }];
+  let review = FORMS_REVIEW;
+  let dropped = [200, { discarded: true }];
   const server = (url, init) => {
     if (init.method === "GET") return [200, { forms: FORMS_ON, submissions: [], has_more: false }];
     const sent = JSON.parse(init.body);
-    if (sent.discard_draft) return [200, { discarded: true }];
-    return sent.publishApproval ? answer : [409, { error: "publish_review_required", review: FORMS_REVIEW }];
+    if (sent.discard_draft) return dropped;
+    return sent.publishApproval ? answer : [409, { error: "publish_review_required", review }];
   };
   const puts = (calls) => calls.filter((c) => c.method === "PUT").map((c) => c.body);
   const confirmed = { enabled: false, publishApproval: { review: "signed.by.the.instance", confirm: true } };
@@ -36932,15 +36940,56 @@ test("N-08: loadSiteForms reads THIS site's inbox and paints it, and a change to
   assert.deepEqual(puts(no.calls), [{ enabled: false }, { discard_draft: "rev-7" }]);
   assert.equal(no.ui.said.length, 0);
 
+  // A no that leaves a draft in Studio says so, whatever the reason.
+  const left = async () => (await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click(); await settle();
+    hooks.closeModal(); await settle();
+  })).ui.said.join("");
+  dropped = [200, { discarded: false }];
+  assert.match(await left(), /Your change was not made.*edited the draft.*still in Studio/s);
+  dropped = [502, { error: "instance_unreachable" }];
+  assert.match(await left(), /Your change was not made.*may still be in Studio/s);
+  review = { ...FORMS_REVIEW, draft_revision: null };
+  assert.match(await left(), /Your change was not made.*already a draft.*in Studio/s);
+  review = FORMS_REVIEW;
+  dropped = [200, { discarded: true }];
+
+  // Another dialog is open when the review comes: it stays, with what is in it.
+  const busy = await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click();
+    hooks.openModal("<p>half a sentence</p>"); await settle();
+    assert.equal(ui.body.innerHTML, "<p>half a sentence</p>");
+    assert.equal(ui.root.hidden, false);
+  });
+  assert.deepEqual(puts(busy.calls), [{ enabled: false }, { discard_draft: "rev-7" }]);
+  assert.match(busy.ui.said.join(""), /Your change was not made/);
+
+  // And a dialog that takes the review's place counts as a no.
+  const replaced = await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click(); await settle();
+    hooks.openModal("<p>other</p>"); await settle();
+  });
+  assert.deepEqual(puts(replaced.calls), [{ enabled: false }, { discard_draft: "rev-7" }]);
+
   // Changed meanwhile: told so, no second try by itself, and the page is read again.
   answer = [409, { error: "publish_review_stale" }];
   const stale = await formsMount(server, site, async (ui, settle) => {
     ui.toggle.click(); await settle();
     ui.go.click(); await settle();
   });
-  assert.deepEqual(puts(stale.calls), [{ enabled: false }, confirmed]);
-  assert.match(stale.ui.said.join(""), /changed while you were reading/);
+  assert.deepEqual(puts(stale.calls), [{ enabled: false }, confirmed, { discard_draft: "rev-7" }]);
+  assert.match(stale.ui.said.join(""), /Your change was not made/);
+  assert.doesNotMatch(stale.ui.said.join(""), /still be in Studio/);
   assert.equal(stale.calls.at(-1).method, "GET");
+
+  // "Nothing was changed" never hides a draft that is left.
+  answer = [502, { error: "instance_refused", status: 403 }];
+  dropped = [502, { error: "instance_refused", status: 403 }];
+  const refusedYes = await formsMount(server, site, async (ui, settle) => {
+    ui.toggle.click(); await settle();
+    ui.go.click(); await settle();
+  });
+  assert.match(refusedYes.ui.said.join(""), /Nothing was changed\. Forms are still on\..*may still be in Studio/);
 
   // The toast says what the instance holds, not what the button asked for.
   answer = [200, { forms: FORMS_ON, redeploy_needed: false }];

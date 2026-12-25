@@ -88,7 +88,8 @@ defmodule BarkparkCloud.Sites.FormsEndpointTest do
     assert Forms.discard_draft(site(), bp(), revision) == {:ok, true}
     assert FormsBox.draft(box, @id) == nil
     assert FormsBox.live(box, @id) == content()
-    assert Forms.discard_draft(site(), bp(), revision) == {:ok, false}
+    # Gone already: nothing is left to tell about.
+    assert Forms.discard_draft(site(), bp(), revision) == {:ok, true}
   end
 
   test "a no leaves the draft when somebody has changed it since" do
@@ -134,6 +135,43 @@ defmodule BarkparkCloud.Sites.FormsEndpointTest do
     assert Forms.put_endpoint(site(), bp(), false) == {:error, :unpublished_changes}
     assert FormsBox.draft(box, @id) == theirs
     assert FormsBox.live(box, @id) == content()
+  end
+
+  test "a publication that comes while we save our draft is never offered to be taken back" do
+    theirs = content(%{"note" => "theirs"})
+    arrive = &put_in(&1, [:live, @id], %{title: "T", content: theirs, rev: "theirs"})
+    box = FormsBox.start(live: %{@id => content()}, race: {2, arrive})
+
+    assert Forms.put_endpoint(site(), bp(), false) == {:error, :publish_review_stale}
+    assert FormsBox.live(box, @id) == theirs
+    assert FormsBox.draft(box, @id) == nil
+
+    # The next try starts from what they published.
+    assert {:review, %{result: result}} = Forms.put_endpoint(site(), bp(), false)
+    assert result["content"] == Map.put(off(), "note", "theirs")
+  end
+
+  test "a box that gives no review keeps no draft of ours, or we say that one is left" do
+    box = FormsBox.start(live: %{@id => content()}, review_refusal: 403)
+    assert Forms.put_endpoint(site(), bp(), false) == {:error, {:instance, 403}}
+    assert FormsBox.draft(box, @id) == nil
+
+    # Somebody edits the draft before we remove it (the third write).
+    theirs = content(%{"note" => "theirs"})
+    arrive = &put_in(&1, [:drafts, @id], %{title: "T", content: theirs, rev: "theirs"})
+
+    box =
+      FormsBox.start(live: %{@id => content()}, review_refusal: 403, race: {3, arrive})
+
+    assert Forms.put_endpoint(site(), bp(), false) == {:error, :draft_left}
+    assert FormsBox.draft(box, @id) == theirs
+
+    # It was there before we came.
+    box =
+      FormsBox.start(live: %{@id => content()}, drafts: %{@id => off()}, review_refusal: 403)
+
+    assert Forms.put_endpoint(site(), bp(), false) == {:error, :draft_left}
+    assert FormsBox.draft(box, @id) == off()
   end
 
   test "a change between the review and the yes publishes nothing" do

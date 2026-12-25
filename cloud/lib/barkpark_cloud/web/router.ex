@@ -12870,7 +12870,9 @@ defmodule BarkparkCloud.Web.Router do
   #                           intake route does not exist there)
   #   409 not_live / no_admin_token   the box cannot be driven yet
   #   409 unpublished_changes / publish_review_stale   somebody else's change
-  #                           stands in the way; ours was not made
+  #                           stands in the way, or the review is older than 30
+  #                           minutes; ours was not made
+  #   409 draft_left          ours was not made, but a draft of it is on the box
   #   502 instance_unreachable / instance_refused   the box did not answer / refused
   #   502 publish_unconfirmed   published, but the read afterwards failed
 
@@ -12896,7 +12898,8 @@ defmodule BarkparkCloud.Web.Router do
   #   → 409 {error: "publish_review_required", review: {before, result, review,
   #     draft_revision}} when a published endpoint has to change. Show `before`
   #     and `result` whole. On a yes, send {enabled, publishApproval: {review,
-  #     confirm: true}}. On a no, send {discard_draft: draft_revision}.
+  #     confirm: true}}. On a no, send {discard_draft: draft_revision} → 200
+  #     {discarded: false} when somebody has changed the draft, so it stays.
   #     The box's rule: docs/contracts/publish-approval.md.
   #
   # The box write happens FIRST; the control plane's `forms_enabled` bit moves
@@ -13055,6 +13058,8 @@ defmodule BarkparkCloud.Web.Router do
 
   defp forms_refusal(conn, :publish_review_stale),
     do: json(conn, 409, %{error: "publish_review_stale"})
+
+  defp forms_refusal(conn, :draft_left), do: json(conn, 409, %{error: "draft_left"})
 
   defp forms_refusal(conn, :publish_unconfirmed),
     do: json(conn, 502, %{error: "publish_unconfirmed"})

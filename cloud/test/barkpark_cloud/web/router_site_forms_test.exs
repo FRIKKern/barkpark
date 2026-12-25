@@ -492,6 +492,26 @@ defmodule BarkparkCloud.Web.RouterSiteFormsTest do
       assert Registry.get_site(site.id).forms_enabled
     end
 
+    test "a draft that is left without a review is told about" do
+      {user, team} = user_with_team()
+      bp = live_barkpark(team)
+      {:ok, site} = Registry.set_site_forms_enabled(static_site(bp), true)
+      id = Forms.endpoint_doc_id(site)
+
+      box =
+        FormsBox.start(
+          live: %{id => form(site, true)},
+          drafts: %{id => form(site, false)},
+          review_refusal: 403
+        )
+
+      conn = put_forms(site, user, %{"enabled" => false})
+      assert conn.status == 409
+      assert decode(conn) == %{"error" => "draft_left"}
+      assert FormsBox.draft(box, id) == form(site, false)
+      assert Registry.get_site(site.id).forms_enabled
+    end
+
     test "a box that refuses the write leaves the control plane's bit where it was" do
       {user, team} = user_with_team()
       bp = live_barkpark(team)

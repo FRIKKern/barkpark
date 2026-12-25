@@ -190,7 +190,10 @@ defmodule BarkparkCloud.Sites.Forms do
       `draft_revision` is set only when this call saved the draft; give it to
       `discard_draft/3` on a no.
     * `{:error, :unpublished_changes}`: a draft with other content is there.
-    * `{:error, :publish_review_stale}`: something changed since the review.
+    * `{:error, :publish_review_stale}`: something changed, or the review is
+      older than 30 minutes. The box does not tell which.
+    * `{:error, :draft_left}`: the box gave no review, and a draft of the change
+      is on it: one that was there before, or ours, if it could not be removed.
     * `{:error, :publish_unconfirmed}`: it was published, but the box did not
       answer the read afterwards.
 
@@ -216,7 +219,7 @@ defmodule BarkparkCloud.Sites.Forms do
         same?(live || newest, want) -> {:ok, endpoint_json(live || newest)}
         is_nil(newest) -> create(bp, at, site, want)
         # Our own draft from a dialog that was closed, or the same change by hand.
-        live && draft?(newest) && same?(newest, want) -> review(bp, at, nil)
+        live && draft?(newest) && same?(newest, want) -> review(bp, at, live, nil)
         draft?(newest) -> {:error, :unpublished_changes}
         true -> change(bp, at, site, live, want)
       end
@@ -250,23 +253,21 @@ defmodule BarkparkCloud.Sites.Forms do
 
   @doc """
   Remove the draft a `{:review, _}` saved, after a no. Only at the revision it
-  was saved with: `{:ok, false}` when it is gone or somebody has changed it.
+  was saved with: `{:ok, false}` when somebody has changed it, so it is still
+  there. `{:ok, true}` when it is gone, also when it was gone already.
   """
   def discard_draft(%Site{} = site, bp, revision) when is_binary(revision) do
-    with {:ok, triple} <- content_binding(site) do
-      at = place(site, triple)
+    with {:ok, triple} <- content_binding(site),
+         do: delete_draft(bp, place(site, triple), revision)
+  end
 
-      op = %{
-        "id" => "drafts." <> at.id,
-        "type" => @endpoint_type,
-        "ifRevisionID" => revision
-      }
+  defp delete_draft(bp, at, revision) do
+    op = %{"id" => "drafts." <> at.id, "type" => @endpoint_type, "ifRevisionID" => revision}
 
-      case mutate(bp, at, [%{"deleteExactDraft" => op}]) do
-        {:ok, status, _} when status in 200..299 -> {:ok, true}
-        {:ok, status, _} when status in [404, 412] -> {:ok, false}
-        other -> relay_error(other)
-      end
+    case mutate(bp, at, [%{"deleteExactDraft" => op}]) do
+      {:ok, status, _} when status in 200..299 or status == 404 -> {:ok, true}
+      {:ok, 412, _} -> {:ok, false}
+      other -> relay_error(other)
     end
   end
 
@@ -349,7 +350,7 @@ defmodule BarkparkCloud.Sites.Forms do
     kept = Map.reject(live, fn {key, _} -> key == "title" or String.starts_with?(key, "_") end)
 
     case mutate(bp, at, [%{"create" => document(at, live["title"], Map.merge(kept, want))}]) do
-      {:ok, status, body} when status in 200..299 -> review(bp, at, saved_revision(body))
+      {:ok, status, body} when status in 200..299 -> review(bp, at, live, saved_revision(body))
       {:ok, 409, _} -> {:error, :unpublished_changes}
       other -> relay_error(other)
     end
@@ -358,10 +359,16 @@ defmodule BarkparkCloud.Sites.Forms do
   defp saved_revision(%{"results" => [%{"document" => %{"_rev" => rev}} | _]}), do: rev
   defp saved_revision(_), do: nil
 
-  defp review(bp, at, draft_revision) do
+  # `live` is what our change was made from. If somebody has published since, a
+  # yes would take their change back, so that review is never shown.
+  defp review(bp, at, live, draft_revision) do
     ask = %{"id" => at.id, "type" => @endpoint_type}
+    from = live["_rev"]
 
     case Registry.relay_admin(bp, :post, "#{at.data}/publish-review/#{at.dataset}", ask) do
+      {:ok, status, %{"publishedRevision" => now}} when status in 200..299 and now != from ->
+        no_review(bp, at, draft_revision, {:error, :publish_review_stale})
+
       {:ok, status, %{"review" => token, "result" => %{} = result} = body}
       when status in 200..299 and is_binary(token) ->
         {:review,
@@ -376,7 +383,17 @@ defmodule BarkparkCloud.Sites.Forms do
         {:error, :publish_review_stale}
 
       other ->
-        relay_error(other)
+        no_review(bp, at, draft_revision, relay_error(other))
+    end
+  end
+
+  # Nobody will be asked about the draft, so it must not lie there unmentioned.
+  defp no_review(_bp, _at, nil, _error), do: {:error, :draft_left}
+
+  defp no_review(bp, at, draft_revision, error) do
+    case delete_draft(bp, at, draft_revision) do
+      {:ok, true} -> error
+      _ -> {:error, :draft_left}
     end
   end
 

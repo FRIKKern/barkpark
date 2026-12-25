@@ -731,8 +731,9 @@ const PIN = [
   { key: "MAP|ERRORS.instance_unreachable", verdict: "CONSULTED", copy: "Couldn't reach the instance — try again in a moment." },
   // task-71082f5541c13b53 (N-08): every /v1/sites/:id/forms route's 409 (router.ex forms_refusal/2).
   { key: "MAP|ERRORS.forms_unsupported", verdict: "CONSULTED", copy: "This instance doesn't have the forms plugin turned on, so it can't tak..." },
-  // PUT /v1/sites/:id/forms (router.ex forms_refusal/2): two 409s and the 502 after a publish.
-  { key: "MAP|ERRORS.publish_review_stale", verdict: "CONSULTED", copy: "The form settings changed while you were reading, so your change was n..." },
+  // PUT /v1/sites/:id/forms (router.ex forms_refusal/2): three 409s and the 502 after a publish.
+  { key: "MAP|ERRORS.publish_review_stale", verdict: "CONSULTED", copy: "Your change was not made. Either the form settings changed meanwhile, o..." },
+  { key: "MAP|ERRORS.draft_left", verdict: "CONSULTED", copy: "Your change was not made. A draft of it is in Studio. Publish or disca..." },
   { key: "MAP|ERRORS.unpublished_changes", verdict: "CONSULTED", copy: "There are unpublished changes to this form's settings. Publish or disc..." },
   { key: "MAP|ERRORS.publish_unconfirmed", verdict: "CONSULTED", copy: "Your change was sent, but the instance didn't say where the forms stan..." },
   // task-8b4a4776ba35a9cd: the 409 on POST /v1/billing/checkout for a team that already pays.

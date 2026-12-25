@@ -7,6 +7,7 @@ defmodule BarkparkCloud.FormsBox do
   exactly that published version. The one exception is a request of a `create`
   and a `publish` alone, for a document that has no version yet. A refused
   request stores nothing. `review: false` is a box from before the rule.
+  `review_refusal: 403` is a box that saves drafts but gives no review.
   """
 
   @doc """
@@ -17,6 +18,7 @@ defmodule BarkparkCloud.FormsBox do
   def start(opts \\ []) do
     state = %{
       review: Keyword.get(opts, :review, true),
+      review_refusal: opts[:review_refusal],
       live: stored(opts[:live] || %{}),
       drafts: stored(opts[:drafts] || %{}),
       race: opts[:race],
@@ -98,8 +100,13 @@ defmodule BarkparkCloud.FormsBox do
       nil ->
         refuse(404, "not_found")
 
+      _ when is_integer(s.review_refusal) ->
+        refuse(s.review_refusal, "forbidden")
+
       draft ->
         answer(200, %{
+          "draftRevision" => draft.rev,
+          "publishedRevision" => s.live[id][:rev],
           "before" => shown(s.live[id]),
           "result" => shown(draft),
           "review" => sign(s, id)
