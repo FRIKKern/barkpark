@@ -32,7 +32,8 @@ type deskServer struct {
 	*httptest.Server
 	mu           sync.Mutex
 	rows         map[string][]string
-	docs         map[string]string // GET doc by id (the published twin)
+	docs         map[string]string // GET doc by id, in the perspective asked for
+	docStatus    int               // answers every GET doc when set
 	hits         []string
 	nextID       string // id a create answers with
 	refuseWrites bool
@@ -94,12 +95,29 @@ func (s *deskServer) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = fmt.Fprintf(w, `{"result":{"documents":[%s]}}`, strings.Join(s.rows[last], ","))
 	case strings.Contains(path, "/v1/data/doc/"):
-		doc, ok := s.docs[last]
-		if !ok {
-			w.WriteHeader(http.StatusNotFound)
+		if s.docStatus != 0 {
+			w.WriteHeader(s.docStatus)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"result":%s}`, doc)
+		// The order the real route tries the two rows in.
+		ids, draft := []string{last}, "drafts."+strings.TrimPrefix(last, "drafts.")
+		switch r.URL.Query().Get("perspective") {
+		case "drafts":
+			ids = []string{draft, last}
+		case "raw":
+			ids = []string{last, draft}
+		}
+		for _, id := range ids {
+			if doc, ok := s.docs[id]; ok {
+				_, _ = fmt.Fprintf(w, `{"result":%s}`, doc)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+	case strings.Contains(path, "/v1/data/history/"):
+		_, _ = w.Write([]byte(`{"revisions":[{"id":"r1","action":"update","title":"Older","status":"draft","timestamp":"2026-06-09T10:00:00Z"}]}`))
+	case strings.Contains(path, "/v1/data/revision/"):
+		_, _ = w.Write([]byte(`{"revision":{"id":"r1","doc_id":"a","title":"Older","status":"draft","content":{}}}`))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -861,43 +879,44 @@ func TestUnsavedMeansChanged(t *testing.T) {
 
 // Somebody else saves while A has unsaved edits or an open field.
 func TestUnsavedRefreshKeepsTheDocumentOpen(t *testing.T) {
-	// A has left the list.
-	d := newDesk(t).editA()
-	d.srv.rows["post"] = d.srv.rows["post"][1:]
-	d.refresh()
-	d.wantOpen("drafts.a")
-	d.wantSavedToA()
-
-	// The list cannot be read.
-	d = newDesk(t).editA()
-	d.srv.refuseReads = true
-	d.refresh()
-	d.wantOpen("drafts.a")
-	d.wantSavedToA()
-
-	// A was opened from a search and is in no open list, and a word is half
-	// typed.
-	d = newDesk(t)
-	d.m.path = nil
-	d.m.rebuildPanes()
-	d.m.focus = focusState{Target: FocusPane, PaneIndex: 0}
-	d.srv.hits = []string{deskDoc("post", "drafts.a", "A")}
-	d.press("/", "a", "enter", "enter", "enter").refresh().press("!", "enter")
-	d.wantOpen("drafts.a")
-	d.wantSavedToA()
-
-	// The same with the reference picker open.
-	d = newDesk(t)
-	d.press("enter", "j", "j", "j", "enter")
-	if !d.m.refPicker.active {
-		t.Fatal("setup: want the reference picker")
-	}
-	d.srv.rows["post"] = d.srv.rows["post"][1:]
-	d.refresh().press("enter", "ctrl+s")
-	ps := d.patches()
-	if len(ps) != 1 || ps[0]["id"] != "drafts.a" || ps[0]["set"].(map[string]any)["author"] != "ann" {
-		t.Fatalf("server got %v, want the picked author on drafts.a", ps)
-	}
+	t.Run("A has left the list", func(t *testing.T) {
+		d := newDesk(t).editA()
+		d.srv.rows["post"] = d.srv.rows["post"][1:]
+		d.refresh()
+		d.wantOpen("drafts.a")
+		d.wantSavedToA()
+	})
+	t.Run("the list cannot be read", func(t *testing.T) {
+		d := newDesk(t).editA()
+		d.srv.refuseReads = true
+		d.refresh()
+		d.wantOpen("drafts.a")
+		d.wantSavedToA()
+	})
+	// A is in no open list.
+	t.Run("a half typed word in a search hit", func(t *testing.T) {
+		d := newDesk(t)
+		d.m.path = nil
+		d.m.rebuildPanes()
+		d.m.focus = focusState{Target: FocusPane, PaneIndex: 0}
+		d.srv.hits = []string{deskDoc("post", "drafts.a", "A")}
+		d.press("/", "a", "enter", "enter", "enter").refresh().press("!", "enter")
+		d.wantOpen("drafts.a")
+		d.wantSavedToA()
+	})
+	t.Run("the reference picker", func(t *testing.T) {
+		d := newDesk(t)
+		d.press("enter", "j", "j", "j", "enter")
+		if !d.m.refPicker.active {
+			t.Fatal("setup: want the reference picker")
+		}
+		d.srv.rows["post"] = d.srv.rows["post"][1:]
+		d.refresh().press("enter", "ctrl+s")
+		ps := d.patches()
+		if len(ps) != 1 || ps[0]["id"] != "drafts.a" || ps[0]["set"].(map[string]any)["author"] != "ann" {
+			t.Fatalf("server got %v, want the picked author on drafts.a", ps)
+		}
+	})
 }
 
 // Saving a published document gives it a draft under a new id. The editor
