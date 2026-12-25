@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { JSDOM } from "./jsdom.mjs";
+import { paperHookSource } from "./paper-hook-source.mjs";
 
 const hooksSource = readFileSync(new URL("../../priv/static/assets/bp-paper-editor-hooks.js", import.meta.url), "utf8");
 const dom = new JSDOM(`<!doctype html><body><main data-paper-doc-key="production:beta:fields" data-document-rev="opaque-1">
@@ -167,4 +168,69 @@ try {
   formBridge.destroyed();
   pickerBridge.destroyed();
   window.close();
+}
+
+// One press of a row button keeps one `op_id`, whichever way it is sent again:
+// a retry keeps the request id, Keep mine takes a new one. The server knows by
+// it that the press is already in its list (`paper_field_block.ex`).
+{
+  const page = new JSDOM(`<!doctype html><body><main data-paper-doc-key="production:paper:rows" data-paper-rev="1">
+    <div class="bp-paper-editor">
+      <form id="rows" phx-change="inner-change" phx-target="17" phx-hook="BarkparkFieldBridge" data-paper-field-flush>
+        <input name="[0]" value="A">
+        <button type="button" phx-click="inner-array-op" phx-value-action="remove_row" phx-value-index="0">Remove</button>
+      </form>
+    </div>
+  </main></body>`, { url: "http://localhost/" }).window;
+  vm.runInContext(paperHookSource, vm.createContext({ window: page, document: page.document,
+    CustomEvent: page.CustomEvent, Event: page.Event, FormData: page.FormData, setTimeout, clearTimeout, console }));
+  const sent = [];
+  let answer;
+  const bridge = {
+    ...page.BarkparkPaperEditorHooks.BarkparkFieldBridge,
+    el: page.document.getElementById("rows"),
+    handleEvent: (event, handler) => {
+      if (event === "bp:paper-field-save-result") answer = handler;
+      return event;
+    },
+    removeHandleEvent: () => {},
+    pushEventTo: (_target, event, payload) => {
+      sent.push({ event, ...payload });
+      return Promise.resolve([{ status: "fulfilled", value: { reply: {} } }]);
+    },
+  };
+  bridge.mounted();
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const press = async () => {
+    page.document.querySelector("#rows button").click();
+    await settle();
+  };
+  const reply = async (result) => {
+    answer({ request_id: sent.at(-1).request_id, ...result });
+    await settle();
+  };
+  try {
+    await press();
+    assert.equal(sent.length, 1);
+    await reply({ saved: false });
+    bridge.el.dispatchEvent(new page.CustomEvent("bp-flush-pending", { detail: { waitUntil() {} } }));
+    assert.equal(sent.length, 2, "a refused press is sent again");
+    assert.equal(sent[1].request_id, sent[0].request_id);
+    await reply({ saved: false, conflict: true, current_rev: 5 });
+    page.document.querySelector('[data-bp-paper-conflict] [data-action="keep"]').click();
+    await settle();
+    assert.equal(sent.length, 3, "Keep mine sends it again");
+    assert.equal(sent[2].if_rev, 5);
+    assert.notEqual(sent[2].request_id, sent[0].request_id, "Keep mine takes a new request id");
+    await reply({ saved: true, rev: 6 });
+    await press();
+    assert.equal(sent.length, 4, "a second press");
+    assert.match(sent[0].op_id ?? "", /^[0-9a-f-]{36}$/i, "a press has an id of its own");
+    assert.deepEqual(sent.map(({ op_id }) => op_id === sent[0].op_id), [true, true, true, false],
+      "the same press keeps its id, a new press gets another");
+    console.log("PASS row buttons: one press, one op_id");
+  } finally {
+    bridge.destroyed();
+    page.close();
+  }
 }
