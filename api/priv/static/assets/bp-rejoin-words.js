@@ -55,9 +55,9 @@
 // and a picture are such choices. The last two sit in an ignored wrapper: what the
 // rejoin's patch brought for it is put in the place of the widget there.
 //
-// A language's rich text at the top sits in one too, and is words. The page never
-// draws the editor again for somebody else's save, so the page itself knows which
-// text mine was written on (`bases`). Does the rejoin's patch bring that one, or
+// A language's rich text sits in one too, at the top, in an object or in a row, and is
+// words. The server cannot tell who changed it, so the page itself knows which text
+// mine was written on (`bases`). Does the rejoin's patch bring that one, or
 // one I posted since, nobody else has written there: mine is sent, alone. Any other
 // is somebody else's (or cannot be told from it): it is shown, and all that was
 // written is told, to be copied. Not under the caret, though: with the focus in the
@@ -156,9 +156,10 @@
     return true;
   }
 
-  // The hidden input a rich text editor writes its words to.
+  // The hidden input a rich text editor writes its words to. A language's
+  // (`data-lang`) is a `pick`: the server cannot tell who changed it.
   function richField(el) {
-    if (!ours(el) || el.type !== "hidden") return false;
+    if (!ours(el) || el.type !== "hidden" || el.hasAttribute("data-lang")) return false;
     var wrap = el.closest(IGNORED);
     if (!wrap || !wrap.querySelector("bp-rich-text-editor")) return false;
     return wrap.hasAttribute("data-pt-subfield") || named(el);
@@ -422,6 +423,14 @@
     if (h.mine !== h.told) tell([{ name: h.name, mine: textOf(h.mine), wrote: true }]);
   }
 
+  // Somebody else's save of a text in an object or a row takes its editor off the
+  // page and draws another. Not every browser says that the focus left it then.
+  window.addEventListener("bp:patch-end", function () {
+    held.forEach(function (_h, wrap) {
+      if (!document.body.contains(wrap)) setTimeout(function () { release(wrap); }, 0);
+    });
+  });
+
   // LiveView's main view announces a dropped channel this way (`displayError`),
   // and again for each attempt that fails.
   window.addEventListener("phx:page-loading-start", function (e) {
@@ -528,10 +537,10 @@
     return mine && c.bases.lastIndexOf(now) === 0 && revs[0] !== revs[1];
   }
 
-  // Whether a language's text is to be sent.
+  // Whether a language's text is to be sent: in the same row, and one that has a key.
   function untouched(el, c) {
-    var now = c.pick && c.bases && here(el) && inputOf(fresh.get(el.closest(IGNORED)));
-    return !!now && el.value === c.value && mineOver(c, now.value);
+    var now = c.pick && c.bases && !c.loose && here(el) && inputOf(fresh.get(el.closest(IGNORED)));
+    return !!now && rows(el) === c.rows && el.value === c.value && mineOver(c, now.value);
   }
 
   // Whether a box typed in is not to be sent: the page did not keep mine in it, or
