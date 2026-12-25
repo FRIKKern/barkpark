@@ -1031,6 +1031,9 @@ defmodule BarkparkWeb.StudioComponents.Editor do
               data-desk-undo-keys={desk?(@parent_assigns) && BarkparkWeb.Studio.Desk.DocUndo.names(@editor_schema)}
               data-studio-held={not desk?(@parent_assigns) && BarkparkWeb.Studio.Desk.LeaveGuard.message(@parent_assigns)}
               phx-value-_bp_doc={BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, @editor_doc.type, @editor_doc.doc_id)}
+              data-bp-too-large={gettext("Not saved: this document is too large for Studio to save. What you typed is still here. Copy it before you leave the page.")}
+              data-bp-stale={gettext("Not saved: load the page again to go on writing. What you typed is still here. Copy it first.")}
+              data-bp-stopped={gettext("The last press was not carried out. The Copy buttons only copy what is saved: select the text and copy it with the keyboard.")}
             >
               <%!-- Per field, the number of the last remote value this page
                     showed (bp-array-focus.js; `RemoteValues.seen_value/1`

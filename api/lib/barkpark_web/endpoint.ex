@@ -420,6 +420,26 @@ defmodule BarkparkWeb.Endpoint do
 
   def body_read_timeout(_conn), do: 15_000
 
+  # Since 1.20.5 Plug decodes a large JSON body in a process with a heap limit.
+  # Its default is too low for the batches the data routes take. The limit
+  # follows the body cap at the rate of Plug's guide, 2.5 million words per MB,
+  # up to 75 million words. A very large body under the cap can still get a 413;
+  # the answer says to split it. The ticket door keeps the default.
+  @default_json_heap_words 4_000_000
+  @max_json_heap_words 75_000_000
+
+  @doc """
+  The heap limit `parse_body` gives the decoding of this request's JSON body,
+  in words. Public so it can be asserted in tests.
+  """
+  def json_heap_words(%Plug.Conn{path_info: ["v1", "tickets" | _]}), do: @default_json_heap_words
+
+  def json_heap_words(conn) do
+    div(body_length(conn) * 5, 2)
+    |> max(@default_json_heap_words)
+    |> min(@max_json_heap_words)
+  end
+
   @doc """
   The level of Phoenix's request log lines (`GET /path`, `Sent 200 in …`), or
   `false` for none. A route declared `log: false` keeps its path out of the
@@ -445,6 +465,7 @@ defmodule BarkparkWeb.Endpoint do
           pass: ["*/*"],
           json_decoder: Phoenix.json_library(),
           length: body_length(conn),
+          max_parse_heap_size: json_heap_words(conn),
           read_timeout: body_read_timeout(conn),
           # Tee the RAW body into conn.assigns[:raw_body] ONLY on the GitHub
           # webhook path, so BarkparkWeb.Plugs.GithubWebhookSignature can verify
@@ -466,17 +487,25 @@ defmodule BarkparkWeb.Endpoint do
       # The limit named in the message and hint is the one THIS route applied
       # (`body_length/1`): the code-keyed default hint says "100 MB", which told
       # an anonymous form poster refused at 64 KB to keep their 200 KB body.
-      Plug.Parsers.RequestTooLargeError ->
-        limit = route_limit(conn)
+      e in Plug.Parsers.RequestTooLargeError ->
+        {message, hint} = too_large_copy(e, conn)
 
-        BarkparkWeb.ErrorResponse.emit_custom(
-          conn,
-          413,
-          "payload_too_large",
-          "request body exceeds the maximum allowed size (#{limit} for this route)",
-          %{},
-          "Reduce the request body — this route accepts at most #{limit}. Upload a smaller file or split the request."
-        )
+        BarkparkWeb.ErrorResponse.emit_custom(conn, 413, "payload_too_large", message, %{}, hint)
+    end
+  end
+
+  # Plug raises one error for two limits: the size of the body, and the memory
+  # decoding its JSON takes (`json_heap_words/1`). Only its text tells them apart;
+  # endpoint_json_heap_test.exs goes red if Plug rewords it.
+  defp too_large_copy(%{message: message}, conn) do
+    if message =~ "max_parse_heap_size" do
+      {"the JSON in the request body needs more memory to decode than this route allows",
+       "The body is within the size limit, but holds too many small values. Split it into several smaller requests."}
+    else
+      limit = route_limit(conn)
+
+      {"request body exceeds the maximum allowed size (#{limit} for this route)",
+       "Reduce the request body — this route accepts at most #{limit}. Upload a smaller file or split the request."}
     end
   end
 
