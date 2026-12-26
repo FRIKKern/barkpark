@@ -21,6 +21,7 @@ import {
 import { allowedBlockTypes, parseVocabulary, quoteTypeFor, slashItemsForVocabulary } from "./vocabulary.js";
 import { Fragment, Slice } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
+import { liftListItem } from "@tiptap/pm/schema-list";
 import { ReplaceAroundStep } from "@tiptap/pm/transform";
 
   // ── P4 `/` slash menu (canvas DIRECT-INSERT variant) ───────────────────────
@@ -420,6 +421,39 @@ export function _closeSlash() {
     return true;
   }
 
+  // Lift the caret's item out of every list it stands in.
+  function liftOutOfLists(editor) {
+    for (let depth = editor.state.selection.$from.depth; depth > 1;) {
+      if (!liftSlashItem(editor)) break;
+      const next = editor.state.selection.$from.depth;
+      if (next >= depth) break; // refused by a lock: the "/query" line stays where it is
+      depth = next;
+    }
+  }
+
+  // `nodes` below the list item $pos stands in, as if picked from "/" on a new line there:
+  //   (A, B|, C)  ─►  (A, B|) · nodes · (C)
+  // One transaction, so one undo; null where $pos is in no list of the page's own.
+  export function belowListItem(state, $pos, nodes) {
+    // Between two items: below the upper one.
+    if ($pos.nodeBefore && isListItem($pos.nodeBefore)) $pos = state.doc.resolve($pos.pos - 1);
+    let depth = $pos.depth;
+    while (depth > 1 && !isListItem($pos.node(depth))) depth -= 1;
+    if (depth < 2) return null;
+    const all = state.tr;
+    // The lifts run on a copy without the page's plugins: a lock judges the whole, not the way there.
+    const copy = {
+      state: state.reconfigure({ plugins: [] }),
+      view: { dispatch(tr) { tr.steps.forEach((step) => all.step(step)); copy.state = copy.state.apply(tr); } },
+      commands: { liftListItem: (name) => liftListItem(state.schema.nodes[name])(copy.state, copy.view.dispatch) },
+    };
+    const line = copy.state.tr.insert($pos.after(depth), $pos.node(depth).type.createAndFill());
+    copy.view.dispatch(line.setSelection(TextSelection.create(line.doc, $pos.after(depth) + 2)));
+    liftOutOfLists(copy);
+    const { $from } = copy.state.selection;
+    return $from.depth === 1 ? all.replaceWith($from.before(), $from.after(), nodes) : null;
+  }
+
 export function _chooseSlash(item) {
     this._closeSlash();
     if (item && !item.object && !item.inline && !item.master && !insertFilterFor(this)(item.type)) {
@@ -435,12 +469,7 @@ export function _chooseSlash(item) {
     }
     // A slash pick inside a list item first lifts the item out of the list, so the chosen block
     // lands at the top level where insertSlashTypeAtSelection replaces the paragraph.
-    for (let depth = this._editor.state.selection.$from.depth; depth > 1;) {
-      if (!liftSlashItem(this._editor)) break;
-      const next = this._editor.state.selection.$from.depth;
-      if (next >= depth) break; // refused by a lock: the "/query" line stays where it is
-      depth = next;
-    }
+    liftOutOfLists(this._editor);
     this._closeSlash(); // each lift is an update, and an update opens the menu again
     // A COMPOUND starter row (the Starters group): insert the whole pre-composed
     // subtree through the shared landing seam — same guard, same caret rules as a

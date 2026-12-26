@@ -1,6 +1,7 @@
 import { t } from "../i18n.js";
 import { ONE_LINE, cannotStore, isList, isListItem } from "../portable-text-boundary.js";
 import { paragraphAfterSelectedBlock } from "./block-boundary.js";
+import { belowListItem } from "./canvas-methods-slash-palette.js";
 import { asCellLines, inCell } from "./cell-paste.js";
 import { clipboardPastePolicy } from "./clipboard-paste-policy.js";
 import { copyFromClipboard, exactSliceFromClipboard } from "./clipboard-slice.js";
@@ -364,11 +365,12 @@ export function _insertImageFiles(view, files, atPos, imageAlt = null) {
     const { state } = view;
     const imageType = state.schema.nodes.bpImage;
     if (!imageType) return;
-    const $pos = atPos != null ? state.doc.resolve(atPos) : state.selection.$from;
+    // A selected block stays: the picture goes after it.
+    const { $from, $to, node: selected } = state.selection;
+    const $pos = atPos != null ? state.doc.resolve(atPos) : selected ? $to : $from;
     const inTable = Array.from({ length: $pos.depth }, (_, at) => $pos.node(at + 1).type.name).includes("bpTable");
     // Insert after the block the position sits in (top-level), never inside it.
-    let insertAt = $pos.depth >= 1 ? $pos.after(1) : $pos.pos;
-    const tr = state.tr;
+    const insertAt = $pos.depth >= 1 ? $pos.after(1) : $pos.pos;
     const nodes = files.map((file) => {
       const key = "up-" + (++this._uploadSeq) + "-" + Date.now().toString(36);
       const alt = imageAlt ?? String(file.name || "image").replace(/\.[a-z0-9]+$/i, "");
@@ -376,7 +378,12 @@ export function _insertImageFiles(view, files, atPos, imageAlt = null) {
       try { previewUrl = URL.createObjectURL(file); } catch (_) {}
       return { key, file, node: imageType.create({ bpId: null, bpType: "image", src: null, alt, uploadFileAlt: imageAlt == null ? alt : null, uploading: true, previewUrl, uploadKey: key }) };
     });
-    for (const n of nodes) { tr.insert(insertAt, n.node); insertAt += n.node.nodeSize; }
+    const images = nodes.map((n) => n.node);
+    // In a list: below the item, not below the whole list. A list that may not be split stays whole.
+    // Words marked over several items: below the last one, so that the picture is not marked with them.
+    const $item = atPos == null && $to.node(1) === $pos.node(1) ? $to : $pos;
+    const inList = isList($pos.node(1) ?? state.doc) ? belowListItem(state, $item, images) : null;
+    const tr = inList && state.filterTransaction(inList) ? inList : state.tr.insert(insertAt, images);
     // Dropped in a cell, the page stays at that cell: the cursor may be far from it.
     view.dispatch(inTable && atPos != null ? tr : tr.scrollIntoView());
     // Where the page refused them, there is nothing below the table.
