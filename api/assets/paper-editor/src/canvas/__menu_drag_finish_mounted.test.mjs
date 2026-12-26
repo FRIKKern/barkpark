@@ -166,6 +166,91 @@ for (const [how, call] of Object.entries(CALLED_OFF)) for (const moved of [true,
     document.removeEventListener("keydown", hear, true);
   }
 });
+/** A press, move or release by the pointer with this number. */
+const pointer = (canvas, name, clientY, pointerId) => grip(canvas).dispatchEvent(Object.assign(new window.MouseEvent(name, { bubbles: true, cancelable: true, button: 0, clientY }), { pointerId }));
+/** What a drag has taken: the pointers the grip holds (jsdom has no such thing), and how many listeners there are on it and the window. */
+function taken(canvas) {
+  const held = new Set();
+  const heard = [];
+  const own = [window, grip(canvas)].map((on) => {
+    const { addEventListener, removeEventListener } = on;
+    on.addEventListener = (type, hear, how) => { heard.push([on, type, hear]); addEventListener.call(on, type, hear, how); };
+    on.removeEventListener = (type, hear, how) => {
+      const row = heard.findIndex((each) => each[0] === on && each[1] === type && each[2] === hear);
+      if (row >= 0) heard.splice(row, 1);
+      removeEventListener.call(on, type, hear, how);
+    };
+    return () => Object.assign(on, { addEventListener, removeEventListener });
+  });
+  Object.assign(grip(canvas), { setPointerCapture: (id) => held.add(id), hasPointerCapture: (id) => held.has(id), releasePointerCapture: (id) => held.delete(id) });
+  return { pointers: () => [...held], listeners: () => heard.length, stop: () => own.forEach((back) => back()) };
+}
+const dragging = (canvas) => canvas.querySelector(".bp-block-handle").classList.contains("bp-block-handle--dragging");
+test("the browser cancels a drag, moved or not: nothing moves, nothing is left hanging, and the next drag works", async () => {
+  const { canvas, save } = await saved(FOUR);
+  const has = taken(canvas);
+  try {
+    for (const moved of [true, false]) {
+      mouse(canvas, "mousemove", EACH + 20);
+      pointer(canvas, "pointerdown", EACH + 20, 1);
+      if (moved) pointer(canvas, "pointermove", 3 * EACH, 1);
+      assert.deepEqual([line(canvas), dragging(canvas), has.pointers()], [moved ? "block" : "none", moved, [1]]);
+      assert.ok(has.listeners() > 0);
+      pointer(canvas, "pointercancel", 0, 1);
+      assert.deepEqual([line(canvas), dragging(canvas), has.pointers(), has.listeners()], ["none", false, [], 0]);
+      pointer(canvas, "lostpointercapture", 0, 1);
+      pointer(canvas, "pointermove", 10, 1);
+      pointer(canvas, "pointerup", 10, 1);
+      assert.equal(line(canvas), "none");
+      assert.equal(menu(), null);
+      assert.deepEqual(ids(canvas), ["a", "b", "c", "d"]);
+      assert.equal(canvas.can("undo"), false);
+    }
+    assert.deepEqual(await save(), FOUR);
+    mouse(canvas, "mousemove", EACH + 20);
+    pointer(canvas, "pointerdown", EACH + 20, 2);
+    pointer(canvas, "pointermove", 3 * EACH - 1, 2);
+    pointer(canvas, "pointerup", 3 * EACH - 1, 2);
+    assert.deepEqual(ids(canvas), ["a", "c", "b", "d"], "the next drag works");
+    assert.deepEqual([line(canvas), dragging(canvas), has.pointers(), has.listeners()], ["none", false, [], 0]);
+  } finally {
+    has.stop();
+  }
+});
+test("a new press while a drag is running ends the first one, and only the second one counts", async () => {
+  const { canvas, save } = await saved(FOUR);
+  const has = taken(canvas);
+  try {
+    const twice = () => {
+      mouse(canvas, "mousemove", EACH + 20);
+      pointer(canvas, "pointerdown", EACH + 20, 1);
+      const one = has.listeners();
+      pointer(canvas, "pointermove", 4 * EACH - 10, 1);
+      assert.deepEqual([line(canvas), dragging(canvas), has.pointers()], ["block", true, [1]]);
+      pointer(canvas, "pointerdown", EACH + 20, 2);
+      assert.deepEqual([line(canvas), dragging(canvas), has.pointers(), has.listeners()], ["none", false, [2], one], "the first one is over");
+      pointer(canvas, "lostpointercapture", 0, 1); // the browser tells it a little later
+      assert.deepEqual([has.pointers(), has.listeners()], [[2], one], "and that does not end the second one");
+      assert.deepEqual(ids(canvas), ["a", "b", "c", "d"]);
+    };
+    twice();
+    pointer(canvas, "pointermove", 1, 2);
+    assert.equal(line(canvas), "block");
+    pointer(canvas, "pointerup", 1, 2);
+    assert.deepEqual(ids(canvas), ["b", "a", "c", "d"], "where the second one let go");
+    assert.deepEqual([line(canvas), dragging(canvas), has.pointers(), has.listeners(), menu()], ["none", false, [], 0, null]);
+    assert.deepEqual((await save()).map(({ id }) => id), ["b", "a", "c", "d"]);
+    canvas.undo();
+    assert.deepEqual(ids(canvas), ["a", "b", "c", "d"], "one undo");
+    assert.equal(canvas.can("undo"), false);
+    twice();
+    pointer(canvas, "pointerup", EACH + 20, 2);
+    assert.ok(menu(), "a second one that does not move is a click");
+    assert.deepEqual(ids(canvas), ["a", "b", "c", "d"], "and the first one's place is forgotten");
+  } finally {
+    has.stop();
+  }
+});
 test("the editor is removed in a drag: Escape is free again", async () => {
   const canvas = await mount({}, FOUR);
   grab(canvas, 1, 3 * EACH);
