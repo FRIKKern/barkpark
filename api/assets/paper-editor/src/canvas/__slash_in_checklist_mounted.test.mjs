@@ -183,20 +183,28 @@ await run([
     }
   }],
 
+  // A host answers every save with the stored blocks (EMBED-CONTRACT.md, "Save echoes"), and so does Studio's
+  // hook. Until that answer comes the canvas keeps any later version back, the one with the picture too.
   ["undo after the server's block has come: the block stays, and so does every item", async () => {
     const { canvas, asked } = await open(around(tasks("list", MILK, BREAD)));
+    const saves = [];
+    canvas.addEventListener("bp-canvas-ops", () => saves.push(structuredClone(canvas.blocks)));
+    const answer = (stored) => canvas.applyServerBlocks(stored, { mode: "own" });
     write(canvas, "image", { after: "Milk" });
     await tick(600);
+    saves.splice(0).forEach(answer);
     choose(canvas, "image");
-    const next = structuredClone(canvas.blocks);
+    await tick(100); // the way to the server and back; the pick itself has let go of the caret
+    assert.equal(saves.length, 1, "the line's removal is one save");
+    const next = structuredClone(saves[0]);
     next.splice(next.findIndex((block) => block.id === asked[0].after_id) + 1, 0, { id: "picture", type: "image", src: "", alt: "" });
-    canvas._editor.view.dom.blur();
-    canvas.applyServerBlocks(next);
+    saves.splice(0).forEach(answer);
+    answer(next);
     await tick(20);
     assert.equal(shown(canvas), "Above | ([x]Milk) | <bpImage> | ([x]Rye bread) | Below");
-    canvas._editor.commands.undo();
+    assert.equal(canvas._editor.commands.undo(), true, "there is a step to undo");
     const now = shown(canvas);
-    for (const each of ["Above", "[x]Milk", "<bpImage>", "[x]Rye bread", "Below"]) assert.equal(now.split(each).length, 2, `${each} once: ${now}`);
+    for (const each of ["Above", "[x]Milk", "<bpImage>", "/image", "[x]Rye bread", "Below"]) assert.equal(now.split(each).length, 2, `${each} once: ${now}`);
     console.log(`      ${now}`);
   }],
 ]);
