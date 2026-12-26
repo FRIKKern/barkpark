@@ -8,6 +8,8 @@
   "+ footer": "+ footer",
   "2-track grid · 2 cards": "2-track grid · 2 cards",
   "7 blocks · kicker → TOC": "7 blocks · kicker → TOC",
+  "A cell holds only text, so the picture is below the table.": "A cell holds only text, so the picture is below the table.",
+  "A cell holds only text, so the pictures are below the table.": "A cell holds only text, so the pictures are below the table.",
   "A number or label in a list was changed or left out.": "A number or label in a list was changed or left out.",
   "API call": "API call",
   "Accept new baseline: update the pinned literal to the current value": "Accept new baseline: update the pinned literal to the current value",

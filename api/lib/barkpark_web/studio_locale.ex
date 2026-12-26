@@ -894,6 +894,11 @@ defmodule BarkparkWeb.StudioLocale do
         gettext(
           "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste."
         ),
+      # A picture pasted or dropped in a table's cell (canvas-methods-paste-media.js).
+      "A cell holds only text, so the picture is below the table." =>
+        gettext("A cell holds only text, so the picture is below the table."),
+      "A cell holds only text, so the pictures are below the table." =>
+        gettext("A cell holds only text, so the pictures are below the table."),
       "A number or label in a list was changed or left out." =>
         gettext("A number or label in a list was changed or left out."),
       "The address of a link was left out." => gettext("The address of a link was left out."),

@@ -342,11 +342,30 @@ export function _onPaste(view, _event, slice) {
     return true;
   }
 
+const PICTURE_BELOW = "A cell holds only text, so the picture is below the table.";
+const PICTURES_BELOW = "A cell holds only text, so the pictures are below the table.";
+
+// Says where a picture meant for a table's cell went: below the table, which may be off the screen. Gives what is to be
+// called when one of them is through: the notice may cover the picture that says it failed, so it says that too.
+function sayBelowTable(canvas, several) {
+  const where = t(several ? PICTURES_BELOW : PICTURE_BELOW);
+  const show = (message) => {
+    canvas._showHTMLPasteNotice(message);
+    return canvas.querySelector("[data-bp-paste-notice]");
+  };
+  let notice = show(where);
+  return (key) => {
+    const reason = canvas._findUploadNode(key)?.node.attrs.uploadError;
+    if (reason && notice.isConnected) notice = show(`${where} ${t("Upload failed: %{reason}", { reason })}`);
+  };
+}
+
 export function _insertImageFiles(view, files, atPos, imageAlt = null) {
     const { state } = view;
     const imageType = state.schema.nodes.bpImage;
     if (!imageType) return;
     const $pos = atPos != null ? state.doc.resolve(atPos) : state.selection.$from;
+    const inTable = Array.from({ length: $pos.depth }, (_, at) => $pos.node(at + 1).type.name).includes("bpTable");
     // Insert after the block the position sits in (top-level), never inside it.
     let insertAt = $pos.depth >= 1 ? $pos.after(1) : $pos.pos;
     const tr = state.tr;
@@ -358,8 +377,14 @@ export function _insertImageFiles(view, files, atPos, imageAlt = null) {
       return { key, file, node: imageType.create({ bpId: null, bpType: "image", src: null, alt, uploadFileAlt: imageAlt == null ? alt : null, uploading: true, previewUrl, uploadKey: key }) };
     });
     for (const n of nodes) { tr.insert(insertAt, n.node); insertAt += n.node.nodeSize; }
-    view.dispatch(tr.scrollIntoView());
-    for (const n of nodes) this._uploadImage(n.key, n.file, n.node.attrs.previewUrl);
+    // Dropped in a cell, the page stays at that cell: the cursor may be far from it.
+    view.dispatch(inTable && atPos != null ? tr : tr.scrollIntoView());
+    // Where the page refused them, there is nothing below the table.
+    const through = inTable && view.state.doc !== state.doc ? sayBelowTable(this, nodes.length > 1) : null;
+    for (const n of nodes) {
+      const sent = this._uploadImage(n.key, n.file, n.node.attrs.previewUrl);
+      if (through) void sent.then(() => through(n.key));
+    }
   }
 
 export function _findUploadNode(key) {
