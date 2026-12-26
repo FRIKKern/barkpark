@@ -1,6 +1,6 @@
 // marks.js — internal-link TipTap marks (wikilink / blockref / tag).
 //
-// DOM-free on purpose: this module imports only `@tiptap/core` (which loads in
+// DOM-free on purpose: this module imports only TipTap and ProseMirror (which load in
 // plain Node), so the pure-Node smoke harness can import these marks and assert
 // their schema (name + attrs) matches what convert.js reads — WITHOUT pulling in
 // index.js, which extends HTMLElement and crashes outside a browser.
@@ -13,6 +13,7 @@
 // `inclusive:false` keeps a leaf mark from bleeding onto adjacent typed text.
 
 import { Mark, Node } from "@tiptap/core";
+import { Plugin } from "@tiptap/pm/state";
 import { NEWLINE, newlineText } from "./line-break.js";
 import { jsonAttr } from "./opaque-mark.js";
 
@@ -172,6 +173,10 @@ const Newline = Node.create({
   renderText({ node }) {
     return newlineText(node.attrs);
   },
+  // A paste leaves out a <br> that stands last in its block. A copy that ends in an old newline keeps it, as a <span>.
+  addProseMirrorPlugins: () => [new Plugin({
+    props: { transformPastedHTML: (html) => html.replace(/<br\b([^>]*\sdata-bp-newline\b[^>]*)>/gi, "<span$1></span>") },
+  })],
 });
 
 // StarterKit with both line breaks: its hardBreak is the writer's own, and remembers the marks it was stored with.

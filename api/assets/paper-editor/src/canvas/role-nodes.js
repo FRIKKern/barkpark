@@ -42,6 +42,10 @@
 
 import { Node, mergeAttributes } from "@tiptap/core";
 
+// Text without marks, and the line breaks (../line-break.js), so that joining, pasting or turning text into one of these
+// never glues two words. Both are saved as the "\n" of the plain string.
+const PLAIN_TEXT = "(text | bpNewline | hardBreak)*";
+
 // Shared attr skeleton: bpId + bpType on data-* (verbatim the callout-node.js
 // pattern). bpType default is the node name so a freshly-minted node still carries
 // its type; renderHTML omits an absent id so an id-less node round-trips clean.
@@ -75,12 +79,12 @@ function splitNamedQuote(editor, type) {
 }
 
 // The eyebrow: an uppercase, letter-spaced, accent kicker. Reader class
-// bp-role-eyebrow. content:"text*" + marks:"" — a plain string surface (its persist
+// bp-role-eyebrow. PLAIN_TEXT + marks:"" — a plain string surface (its persist
 // is a bare `text` string with no place for marks).
 export const Eyebrow = Node.create({
   name: "eyebrow",
   group: "block",
-  content: "text*",
+  content: PLAIN_TEXT,
   marks: "",
   defining: true,
   selectable: true,
@@ -104,11 +108,11 @@ export const Eyebrow = Node.create({
 
 // The byline: a muted line with a bottom rule. Its persist is an `items` LIST
 // joined/split on " · " — a plain string surface in the canvas (run-convert.js maps
-// the joined display text ⇄ items). content:"text*" + marks:"".
+// the joined display text ⇄ items). PLAIN_TEXT + marks:"".
 export const Byline = Node.create({
   name: "byline",
   group: "block",
-  content: "text*",
+  content: PLAIN_TEXT,
   marks: "",
   defining: true,
   selectable: true,

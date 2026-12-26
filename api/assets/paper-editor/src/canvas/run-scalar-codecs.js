@@ -1,4 +1,5 @@
 import { inlineArrayToTiptap, tiptapInlineToPd } from "../convert.js";
+import { splitNewlines } from "../line-break.js";
 import { rememberedText, shownInline, storedWords } from "../markdown/reader-inline.js";
 import { CODE_FORMS, codeAttrs, codeBody, writtenForms } from "./code-forms.js";
 import { canonicalJSON, joinRuns } from "./projection-json.js";
@@ -149,7 +150,7 @@ function stableStageKey(node) {
 // The concatenated text of a node's inline text children (an eyebrow/byline body is a
 // single text run; a contentless node yields "").
 function roleNodeText(node) {
-  return ((node && node.content) || []).map((n) => n.text || "").join("");
+  return joinRuns(node && node.content).map((n) => n.text || "").join("");
 }
 
 // Split a byline display string into its items — the BYTE-MIRROR of blocks.ex:60-67
@@ -196,7 +197,7 @@ function roleBlockToNode(block, bpId, bpType) {
   // text / items → a single text run of the display string (contentless when "").
   const text =
     model === "items" ? bylineDisplay(block) : (block && block.text) || "";
-  if (text) node.content = [{ type: "text", text }];
+  if (text) node.content = splitNewlines([{ type: "text", text }]);
   return node;
 }
 

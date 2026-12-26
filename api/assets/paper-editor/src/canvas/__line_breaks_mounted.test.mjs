@@ -124,6 +124,40 @@ for (const [name, content] of BOTH) {
     canvas.undo();
     kept(canvas);
   });
+  test(`${name}: joined, pasted, dropped or turned into an eyebrow or a byline, no two words are glued`, async () => {
+    for (const role of [{ id: "r", type: "eyebrow", text: "Top" }, { id: "r", type: "byline", items: ["Ada", "Lin"] }]) {
+      const shown = role.text ?? role.items.join(" · ");
+      const first = (canvas) => { const [{ text, items }] = saved(canvas); return text ?? items.join(" · "); };
+      const two = async () => { const canvas = await mount({}, [role, p("p-1", content)]); return { canvas, end: canvas._editor.state.doc.firstChild.nodeSize - 1 }; };
+      const joined = await two();
+      select(joined.canvas, joined.end + 2);
+      press(joined.canvas, "Backspace", { keyCode: 8 });
+      assert.equal(first(joined.canvas), `${shown}one\ntwo`, `${role.type}, joined`);
+      joined.canvas.undo();
+      assert.equal(first(joined.canvas), shown);
+      kept(joined.canvas);
+      const pasted = await two();
+      const clip = copy(pasted.canvas, pasted.end + 2, pasted.end + 9);
+      select(pasted.canvas, pasted.end);
+      paste(pasted.canvas, clip.html, clip.text);
+      await tick(5);
+      assert.equal(first(pasted.canvas), `${shown}one\ntwo`, `${role.type}, pasted`);
+      const dropped = await two();
+      const { view } = dropped.canvas._editor;
+      select(dropped.canvas, dropped.end + 2, dropped.end + 9);
+      view.dragging = { slice: view.state.selection.content(), move: true };
+      view.posAtCoords = () => ({ pos: dropped.end, inside: 0 });
+      const drop = new window.Event("drop", { bubbles: true, cancelable: true });
+      Object.assign(drop, { clientX: 1, clientY: 1, dataTransfer: { types: [], files: [], getData: () => "" } });
+      view.dom.dispatchEvent(drop);
+      await tick(5);
+      assert.equal(first(dropped.canvas), `${shown}one\ntwo`, `${role.type}, dropped`);
+      const turned = await mount({}, [p("p-1", content)]);
+      turned._editor.commands.setNode(role.type, { bpType: role.type });
+      assert.equal(first(turned), "one\ntwo", `${role.type}, turned`);
+      for (const canvas of [joined.canvas, pasted.canvas, dropped.canvas, turned]) canvas.remove();
+    }
+  });
   test(`${name}: in a quote, a callout and a table cell the paper can be edited`, async () => {
     for (const block of [{ id: "b", type: "blockquote", content }, { id: "b", type: "callout", tone: "info", content }, { id: "b", type: "table", rows: [[content]] }]) {
       const canvas = await mount({}, [block, p("p-2", [t("End")])]);
@@ -157,6 +191,46 @@ test("a link over an old newline is one link", async () => {
   select(canvas, 2);
   canvas._editor.chain().extendMarkRange("link").unsetLink().run();
   assert.deepEqual(saved(canvas), [p("p-1", OLD)]);
+});
+
+test("an eyebrow and a byline with an old newline open with nothing to save, and keep it when typed in", async () => {
+  const blocks = [{ id: "e", type: "eyebrow", text: "one\ntwo" }, { id: "b", type: "byline", items: ["Ada\nBerg", "Lin"] }];
+  const canvas = await mount({}, blocks);
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.deepEqual(saved(canvas), blocks);
+  await typedInPage(canvas, "two", "two!");
+  await typedInPage(canvas, "Berg", "Berg!");
+  assert.deepEqual(saved(canvas), [{ ...blocks[0], text: "one\ntwo!" }, { ...blocks[1], items: ["Ada\nBerg!", "Lin"] }]);
+});
+test("a break made with Shift+Enter is not joined into an eyebrow without its place: the edit is refused in words", async () => {
+  const canvas = await mount({}, [{ id: "e", type: "eyebrow", text: "Top" }, p("p-1", [t("onetwo")])]);
+  select(canvas, 9);
+  press(canvas, "Enter", { keyCode: 13, shiftKey: true });
+  const before = words(canvas);
+  assert.equal(before, "Top|one/two");
+  select(canvas, 6);
+  press(canvas, "Backspace", { keyCode: 8 });
+  assert.equal(words(canvas), before);
+  assert.ok(canvas.querySelector("[data-bp-text-boundary]"));
+});
+test("a copy that ends in an old newline keeps it, in the one-block editor and from there to the paper", async () => {
+  await import("../index.js");
+  const host = document.createElement("bp-paper-editor");
+  host.block = p("p-1", [t("one\n")]);
+  document.body.append(host);
+  await tick(5);
+  const clip = copy(host, 1, 5);
+  assert.equal(clip.text, "one\n");
+  select(host, 1);
+  paste(host, clip.html, clip.text);
+  await tick(5);
+  assert.equal(host._editor.state.doc.textContent, "one\none\n");
+  const canvas = await mount({}, [p("p-2", [t("End")])]);
+  select(canvas, 1);
+  paste(canvas, clip.html, clip.text);
+  await tick(5);
+  assert.equal(words(canvas), "one/End");
+  host.remove();
 });
 
 await run(tests);
