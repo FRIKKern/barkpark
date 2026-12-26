@@ -8,6 +8,7 @@
 // Runs the TRACKED asset api/priv/static/assets/bp-rt-rename.js under jsdom.
 // Run: node ../paper-editor-host-tests/__rt_rename.test.mjs
 import assert from "node:assert/strict";
+import { imageRows } from "./image-row-rename.mjs";
 import { JSDOM } from "./jsdom.mjs";
 
 const owner = (name, key, digest) => JSON.stringify([name, key, digest]).replace(/"/g, "&quot;");
@@ -190,6 +191,9 @@ await check("an input the patch took off the page posts nothing", async () => {
   await tick();
   assert.equal(posts, 0);
 });
+
+// The image of a row follows it the same way, on pages of their own.
+failures += await imageRows();
 
 if (failures) {
   console.log(`\n${failures} failure(s)`);
