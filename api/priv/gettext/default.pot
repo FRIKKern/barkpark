@@ -5276,6 +5276,7 @@ msgid "Step identities need repair before editing; original content is preserved
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:4390
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Step title"
 msgstr ""
@@ -10413,6 +10414,7 @@ msgid "Sync key"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/components/technical_block_editor.ex:347
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Tab label"
 msgstr ""
@@ -17626,4 +17628,44 @@ msgstr ""
 #: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Remove row %{n}"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "step title"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Edit step title"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Remove this step"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "+ step"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "tab title"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Remove this tab"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "+ tab"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "edit %{type} content"
 msgstr ""

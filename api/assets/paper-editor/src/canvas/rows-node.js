@@ -25,7 +25,10 @@ import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 
 import { Node, mergeAttributes } from "@tiptap/core";
 import { BP_SECTION_CONTENT } from "./section-node.js";
+import { t } from "../i18n.js";
 
+// The words are English here and go through t() when a row is drawn: this object is read before the language is.
+// `rowWord` only makes test ids; a sentence is whole, one per kind, so that each language can bend it.
 export const ROWS_SPECS = {
   steps: {
     bpType: "steps",
@@ -40,6 +43,9 @@ export const ROWS_SPECS = {
     titleClass: "bp-steps__title bp-canvas-row__title",
     bodyClass: "bp-steps__body bp-canvas-row__body",
     titlePlaceholder: "Step title",
+    titleName: "step title",
+    editTitleName: "Edit step title",
+    removeName: "Remove this step",
     addLabel: "+ step",
     rowWord: "step",
   },
@@ -56,6 +62,8 @@ export const ROWS_SPECS = {
     titleClass: "bp-tabs__tab bp-tabs__tab--active bp-canvas-row__title",
     bodyClass: "bp-canvas-row__body",
     titlePlaceholder: "Tab label",
+    titleName: "tab title",
+    removeName: "Remove this tab",
     addLabel: "+ tab",
     rowWord: "tab",
   },
@@ -143,24 +151,24 @@ function makeRow(spec) {
           readerTitle.className = "bp-steps__title";
           readerTitle.setAttribute("contenteditable", "false");
           readerTitle.setAttribute("role", "button");
-          readerTitle.setAttribute("aria-label", `Edit ${spec.rowWord} title`);
+          readerTitle.setAttribute("aria-label", t(spec.editTitleName));
           head.classList.add("bp-canvas-row__head--semantic");
         }
 
         const titleEl = document.createElement("input");
         titleEl.type = "text";
         titleEl.className = readerTitle ? "bp-canvas-row__title bp-canvas-row__title-editor" : spec.titleClass;
-        titleEl.placeholder = spec.titlePlaceholder;
+        titleEl.placeholder = t(spec.titlePlaceholder);
         titleEl.spellcheck = false;
-        titleEl.setAttribute("aria-label", `${spec.rowWord} title`);
+        titleEl.setAttribute("aria-label", t(spec.titleName));
         titleEl.setAttribute("data-test-id", `paper-${spec.rowWord}-title`);
 
         const removeBtn = document.createElement("button");
         removeBtn.type = "button";
         removeBtn.className = "bp-canvas-row__remove";
         removeBtn.textContent = "×";
-        removeBtn.title = `Remove this ${spec.rowWord}`;
-        removeBtn.setAttribute("aria-label", `Remove this ${spec.rowWord}`);
+        removeBtn.title = t(spec.removeName);
+        removeBtn.setAttribute("aria-label", t(spec.removeName));
 
         head.append(titleEl, removeBtn);
 
@@ -336,7 +344,7 @@ function makeContainer(spec, RowNode) {
         const addBtn = document.createElement("button");
         addBtn.type = "button";
         addBtn.className = "bp-canvas-rows__add";
-        addBtn.textContent = spec.addLabel;
+        addBtn.textContent = t(spec.addLabel);
         addBtn.setAttribute("data-test-id", `paper-${spec.rowWord}-add`);
         foot.appendChild(addBtn);
 

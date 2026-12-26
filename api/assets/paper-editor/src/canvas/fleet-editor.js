@@ -10,6 +10,7 @@ import {
   fleetEditorText,
   fleetEditorParse,
 } from "./fleet-model.js";
+import { t } from "../i18n.js";
 
 // Build the fleet edit island DOM for a block. Returns { el, refresh, destroy }.
 //   onEdit(nextBlock) — called with a fresh mutated block clone; the
@@ -286,7 +287,8 @@ export function buildFleetEditor(initialBlock, { onEdit, isEditable, hold = () =
   const area = document.createElement("textarea");
   area.className = "bp-fleet-edit-area";
   area.setAttribute("spellcheck", "false");
-  area.setAttribute("aria-label", `edit ${type} content`);
+  // The type is a stored name: only the English says it, and a translation may leave the slot out.
+  area.setAttribute("aria-label", t("edit %{type} content", { type }));
   area.rows = 6;
   area.style.width = "100%";
   area.style.fontFamily = "var(--paper-font-mono, monospace)";

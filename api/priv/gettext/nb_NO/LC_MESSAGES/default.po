@@ -5279,6 +5279,7 @@ msgid "Step identities need repair before editing; original content is preserved
 msgstr "Trinnidentiteter må repareres før redigering; det opprinnelige innholdet er bevart."
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:4390
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Step title"
 msgstr "Trinntittel"
@@ -10416,6 +10417,7 @@ msgid "Sync key"
 msgstr "Synkroniseringsnøkkel"
 
 #: lib/barkpark_web/live/studio/studio_live/components/technical_block_editor.ex:347
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Tab label"
 msgstr "Fanetekst"
@@ -17662,3 +17664,43 @@ msgstr "Flytt rad %{n} ned"
 #, elixir-autogen, elixir-format
 msgid "Remove row %{n}"
 msgstr "Fjern rad %{n}"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "step title"
+msgstr "Trinntittel"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Edit step title"
+msgstr "Rediger trinntittelen"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Remove this step"
+msgstr "Fjern dette trinnet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "+ step"
+msgstr "+ trinn"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "tab title"
+msgstr "Fanetekst"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Remove this tab"
+msgstr "Fjern denne fanen"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "+ tab"
+msgstr "+ fane"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "edit %{type} content"
+msgstr "Rediger innholdet i blokken"
