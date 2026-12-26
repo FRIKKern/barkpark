@@ -60,7 +60,14 @@ const SAVED = 750;
 
 const image = (key) => JSON.stringify({ url: `/${key}.png`, assetId: key });
 
-function page() {
+// The library itself, with one picture in it, for the cases that ask for it.
+const libraryScripts = [
+  read("../../priv/static/assets/bp-modal-focus.js"),
+  read("../../priv/static/assets/bp-asset-browser.js"),
+];
+const HIT = { id: "new", assetDocId: "asset-new", url: "/new.png", originalName: "New", mimeType: "image/png", kind: "image" };
+
+function page({ realLibrary = false } = {}) {
   const { window } = new JSDOM('<div id="root" data-phx-session="session"></div>', {
     runScripts: "outside-only",
     url: "http://localhost/",
@@ -71,8 +78,20 @@ function page() {
   let library = null;
   window.BpAssetBrowser = { ensure: () => ({ open: (opts) => (library = opts) }) };
   let answer = null;
-  window.fetch = () => new Promise((done) => (answer = done));
-  for (const script of scripts) window.eval(script);
+  window.fetch = (url) =>
+    String(url).includes("/search?")
+      ? Promise.resolve({ ok: true, json: async () => ({ result: { hits: [HIT] } }) })
+      : new Promise((done) => (answer = done));
+  // jsdom draws no modal dialogs: which one was opened as one is noted here.
+  const modals = [];
+  window.HTMLDialogElement.prototype.showModal = function () {
+    modals.push(this);
+    this.setAttribute("open", "");
+  };
+  window.HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute("open");
+  };
+  for (const script of realLibrary ? [...libraryScripts, ...scripts] : scripts) window.eval(script);
 
   let doc = "d1";
   let rows = ["r1", "r2", "r3"].map((key) => ({ key, pic: image(key) }));
@@ -135,6 +154,10 @@ function page() {
       rows = keys.map((key) => rows.find((row) => row.key === key));
       patch();
     },
+    saves(key, value) {
+      rows.find((row) => row.key === key).pic = JSON.stringify(value);
+      patch();
+    },
     opensAnother() {
       doc = "d2";
       rows = [{ key: "x1", pic: image("x1") }];
@@ -167,6 +190,30 @@ function page() {
     typesAlt() {
       const alt = picker().querySelector(".bp-mp-alt");
       alt.value = "New words";
+      alt.dispatchEvent(new window.Event("input", { bubbles: true }));
+    },
+    modals,
+    // The library itself, opened by the row's button as a person presses it.
+    async pressesBrowse(key) {
+      const button = picker(key).querySelector(".bp-mp-browse");
+      button.focus();
+      button.click();
+      await wait(20);
+      return document.querySelector("bp-asset-browser");
+    },
+    picks: () => document.querySelector("bp-asset-browser .bp-ab-card").click(),
+    // The row and the control the focus is in.
+    focus() {
+      const at = document.activeElement;
+      const li = at.closest("li");
+      return li ? `${li.id} ${at.className.split(" ")[0]}` : at.tagName;
+    },
+    writesAlt(text) {
+      const alt = document.activeElement;
+      assert.equal(alt.className, "bp-mp-alt", "the caret is in an alt text");
+      const at = alt.selectionStart;
+      alt.value = alt.value.slice(0, at) + text + alt.value.slice(alt.selectionEnd);
+      alt.setSelectionRange(at + text.length, at + text.length);
       alt.dispatchEvent(new window.Event("input", { bubbles: true }));
     },
     // The notices on the page itself, outside the pickers.
@@ -294,11 +341,88 @@ CASES.push(
   }],
 );
 
+// With the library itself.
+const REAL = { realLibrary: true };
+const chosenIn = (p, key) => JSON.parse(p.stored()[key]).assetId;
+
+CASES.push(
+  ["the library is the page's own modal dialog, so it is over a row's dialog", async (p) => {
+    const library = await p.pressesBrowse("r2");
+    const dialog = library.querySelector('[role="dialog"]');
+    assert.equal(dialog.tagName, "DIALOG");
+    assert.deepEqual(p.modals, [dialog]);
+    assert.equal(p.window.document.activeElement, library.querySelector(".bp-ab-search"));
+    library.querySelector(".bp-ab-close").click();
+    assert.equal(library.hidden, true);
+    assert.equal(dialog.open, false);
+    assert.equal(p.focus(), "row-r2 bp-mp-browse");
+  }, REAL],
+  ["the browser closes the dialog itself: the library is closed", async (p) => {
+    const library = await p.pressesBrowse("r2");
+    const dialog = library.querySelector("dialog");
+    dialog.close();
+    dialog.dispatchEvent(new p.window.Event("close"));
+    assert.equal(library.hidden, true);
+    assert.equal(p.focus(), "row-r2 bp-mp-browse");
+  }, REAL],
+  ["two rows each get what was chosen for them, and the focus stays through the save", async (p) => {
+    await p.pressesBrowse("r1");
+    p.picks();
+    assert.equal(p.focus(), "row-r1 bp-mp-browse");
+    const before = p.picker("r1");
+    await wait(SAVED);
+    assert.notEqual(p.picker("r1"), before, "the save draws the picker again");
+    assert.equal(p.focus(), "row-r1 bp-mp-browse");
+    assert.deepEqual(["r1", "r2", "r3"].map((key) => chosenIn(p, key)), ["new", "r2", "r3"]);
+    await p.pressesBrowse("r3");
+    p.picks();
+    await wait(SAVED);
+    assert.equal(p.focus(), "row-r3 bp-mp-browse");
+    assert.deepEqual(["r1", "r2", "r3"].map((key) => chosenIn(p, key)), ["new", "r2", "new"]);
+  }, REAL],
+  ["the row is moved while the library is open: its button gets the focus back", async (p) => {
+    await p.pressesBrowse("r3");
+    p.draws(["r3", "r1", "r2"]);
+    p.picks();
+    assert.equal(p.focus(), "row-r3 bp-mp-browse");
+    await wait(SAVED);
+    assert.deepEqual(["r1", "r2", "r3"].map((key) => chosenIn(p, key)), ["r1", "r2", "new"]);
+  }, REAL],
+  ["an alt text is written on while it is saved: no word and no caret is lost", async (p) => {
+    p.picker("r2").querySelector(".bp-mp-alt").focus();
+    p.writesAlt("A boat");
+    // The post is on its way, and its answer draws the field again.
+    await wait(510);
+    p.writesAlt(" at sea");
+    await wait(SAVED);
+    assert.equal(p.focus(), "row-r2 bp-mp-alt");
+    p.writesAlt(" today");
+    await wait(SAVED);
+    assert.equal(JSON.parse(p.stored().r2).alt, "A boat at sea today");
+    assert.equal(chosenIn(p, "r2"), "r2");
+  }, REAL],
+  ["another editor's alt text is not written over by one that was only read", async (p) => {
+    p.picker("r2").querySelector(".bp-mp-alt").focus();
+    p.saves("r2", { url: "/r2.png", assetId: "r2", alt: "Theirs" });
+    await wait(SAVED);
+    assert.equal(JSON.parse(p.stored().r2).alt, "Theirs");
+    assert.equal(p.posts.length, 0);
+  }, REAL],
+  ["the focus the person has moved elsewhere is left there", async (p) => {
+    await p.pressesBrowse("r2");
+    p.picks();
+    const elsewhere = p.window.document.body.appendChild(p.window.document.createElement("button"));
+    elsewhere.focus();
+    await wait(SAVED);
+    assert.equal(p.window.document.activeElement, elsewhere);
+  }, REAL],
+);
+
 // Runs the cases and gives the number that failed.
 export async function imageRows() {
   let failures = 0;
-  for (const [name, run] of CASES) {
-    const p = page();
+  for (const [name, run, options] of CASES) {
+    const p = page(options);
     try {
       await run(p);
       console.log(`PASS  ${name}`);
