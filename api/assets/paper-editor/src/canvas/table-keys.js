@@ -5,7 +5,10 @@
 // stands under the wrong heading. Here the letters go and the cells stay. Every place that holds BpTable gets this with it.
 import { Extension } from "@tiptap/core";
 import { Plugin, Selection, TextSelection } from "@tiptap/pm/state";
+import { t } from "../i18n.js";
+import { asCellLines, inCell } from "./cell-paste.js";
 import { joinWay, takesTurnBack } from "./joining.js";
+import { NOTHING_HELD } from "./paste-says.js";
 
 // The table round a place, where it stands, and the text of each of its cells.
 function tableAt($pos) {
@@ -96,6 +99,40 @@ function writes(view, from, to, text) {
   return true;
 }
 
+// Where a paper's own paste (canvas-methods-paste-media.js) is not asked, as in the single Table editor. What a cell can't
+// hold goes on to that editor, which refuses it and says so.
+function pastes(view, slice) {
+  const { state } = view;
+  const cleared = clearCells(state);
+  if (!inCell((cleared ?? state).selection)) return false;
+  const lines = asCellLines(slice);
+  if (lines === null || (!cleared && !lines)) return false;
+  view.dispatch((cleared ?? state.tr).replaceSelection(lines ?? slice).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
+  return true;
+}
+
+// Lines dropped in a cell. A block that is dropped whole goes beside the table, as ProseMirror places it.
+function drops(view, event, slice, moved) {
+  const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+  const $at = at && view.state.doc.resolve(at.pos);
+  if (!view.editable || !at || !inCell({ $from: $at, $to: $at })) return false;
+  if (!slice.size || (!slice.openStart && !slice.content.firstChild.isInline)) return false;
+  const canvas = view.dom.closest("bp-paper-canvas");
+  const lines = canvas?._paste?.names.length ? null : asCellLines(slice);
+  if (lines === undefined || (!lines && !canvas)) return false; // the single Table editor refuses it, and says so
+  if (!lines) {
+    queueMicrotask(() => canvas._showHTMLPasteNotice(t(NOTHING_HELD)));
+    return true;
+  }
+  const tr = (moved && clearCells(view.state)) || view.state.tr;
+  if (moved && !tr.docChanged) view.dragging?.node ? view.dragging.node.replace(tr) : tr.deleteSelection();
+  const from = tr.mapping.map(at.pos);
+  tr.replace(from, from, lines).setSelection(TextSelection.create(tr.doc, from, from + lines.size));
+  view.focus();
+  view.dispatch(tr.setMeta("uiEvent", "drop"));
+  return true;
+}
+
 export const TableKeys = Extension.create({
   name: "bpTableKeys",
   // Before the typed marks and the keys that act on any selection.
@@ -117,6 +154,8 @@ export const TableKeys = Extension.create({
           return way !== 0 && erases(view, way);
         },
         handleTextInput: (view, from, to, text) => writes(view, from, to, text),
+        handlePaste: (view, _event, slice) => pastes(view, slice),
+        handleDrop: (view, event, slice, moved) => drops(view, event, slice, moved),
         handleDOMEvents: {
           // As ProseMirror cuts, but for what is taken away.
           cut(view, event) {
