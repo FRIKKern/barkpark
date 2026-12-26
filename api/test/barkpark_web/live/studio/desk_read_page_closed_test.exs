@@ -97,4 +97,34 @@ defmodule BarkparkWeb.Studio.DeskReadPageClosedTest do
 
     assert %{rows: [[1]]} = Repo.query!("SELECT 1")
   end
+
+  test "a read still out when a test ends is over before the connection is given back" do
+    test = self()
+
+    read =
+      StudioBrowserReads.wrap(fn _pane, _node, _dataset, _scope, _title ->
+        send(test, :reading)
+        Repo.query!("SELECT pg_sleep(0.3)")
+        send(test, :read)
+      end)
+
+    reader = spawn(fn -> read.(%{kind: :list}, nil, @dataset, [], nil) end)
+    assert_receive :reading, 5_000
+
+    StudioBrowserReads.finish_reads()
+    refute Process.alive?(reader)
+    assert_received :read
+  end
+
+  test "a reader a test has put in place is kept, and still called" do
+    Application.put_env(:barkpark, PaneComponent,
+      reader: fn _pane, _node, _dataset, _scope, _title -> :of_the_test end
+    )
+
+    on_exit(fn -> Application.delete_env(:barkpark, PaneComponent) end)
+
+    StudioBrowserReads.install()
+    installed = Application.get_env(:barkpark, PaneComponent)[:reader]
+    assert installed.(%{kind: :list}, nil, @dataset, [], nil) == :of_the_test
+  end
 end
