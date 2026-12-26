@@ -18,7 +18,9 @@ defmodule BarkparkWeb.ChatSendIdempotencyKeyTest do
       `idempotency_key_in_use`;
     * a 503 is not remembered: the turn was not sent, so the retry sends it.
 
-  The key lives in the shared `idempotency_keys` store for 24 hours.
+  The key lives in the shared `idempotency_keys` store for 24 hours. After that
+  the stored row still carries it: the same words name that row, and other words
+  are refused 422 `idempotency_key_reused`, as within the 24 hours.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -223,6 +225,46 @@ defmodule BarkparkWeb.ChatSendIdempotencyKeyTest do
     assert [%{source_markdown: "retry me"}] = StudioChat.list_messages(sid, :global)
   end
 
+  describe "a key older than its 24-hour record" do
+    test "with other words is refused and dispatches nothing", %{host_id: host_id, raw: raw} do
+      sid = create_host_session!(raw, host_id)
+      first = send_message(raw, sid, %{content: "first"}, "key-old") |> json_response(202)
+      expire_keys!()
+
+      body = send_message(raw, sid, %{content: "second"}, "key-old") |> json_response(422)
+      assert body["error"]["code"] == "idempotency_key_reused"
+
+      host = Repo.get!(RegisteredHost, host_id)
+      assert [%{command: %{payload: %{content: "first"}}}] = send_turns(host, sid)
+      assert [_] = leases(sid)
+      assert [%{source_markdown: "first"}] = StudioChat.list_messages(sid, :global)
+
+      # The refusal does not take the key: the first words still name their row.
+      assert send_message(raw, sid, %{content: "first"}, "key-old") |> json_response(202) == first
+      assert [_] = StudioChat.list_messages(sid, :global)
+
+      # The refused words go through under a key of their own.
+      assert send_message(raw, sid, %{content: "second"}, "key-new") |> json_response(202)
+
+      assert [%{source_markdown: "first"}, %{source_markdown: "second"}] =
+               StudioChat.list_messages(sid, :global)
+    end
+
+    test "with the same words names the first row and stores no other",
+         %{host_id: host_id, raw: raw} do
+      sid = create_host_session!(raw, host_id)
+      first = send_message(raw, sid, %{content: "same"}, "key-old") |> json_response(202)
+      expire_keys!()
+
+      again = send_message(raw, sid, %{content: "same"}, "key-old")
+      assert json_response(again, 202) == first
+      assert get_resp_header(again, "idempotency-replay") == []
+
+      assert [_] = leases(sid)
+      assert [%{source_markdown: "same"}] = StudioChat.list_messages(sid, :global)
+    end
+  end
+
   # The claim, its completion, and the read for a row already stored under the
   # key (`ChatUserTurn.persist_sent_once/4`, task-3c949e2977c56597).
   test "a keyed send costs three more queries than an unkeyed one; a replay runs no turn query",
@@ -236,6 +278,13 @@ defmodule BarkparkWeb.ChatSendIdempotencyKeyTest do
 
     assert keyed == plain + 3
     assert replay < plain
+  end
+
+  # A day passes and the hourly sweep runs: the store forgets every key.
+  defp expire_keys! do
+    Repo.query!("UPDATE idempotency_keys SET inserted_at = inserted_at - interval '25 hours'")
+    assert Idempotency.sweep() >= 1
+    assert Repo.aggregate(Key, :count) == 0
   end
 
   # Statements the request process issues, counted from Ecto's own telemetry.
