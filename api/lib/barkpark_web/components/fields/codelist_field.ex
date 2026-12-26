@@ -47,7 +47,8 @@ defmodule BarkparkWeb.Components.Fields.CodelistField do
   ## Assigns
 
     * `:field` (required) — `%Field{type: "codelist", codelist_id: "<plugin>:<list>", version: int}`
-    * `:value` — selected code (string) or `nil`
+    * `:value` — selected code (string) or `nil`. A stored number is shown
+      as its text: 7 is the pick of the code "7", or "7 (not in list)".
     * `:errors` — list of error strings (or `%{__self__: [...]}` for nested call sites)
     * `:on_change` — `phx-change` event name
     * `:plugin_name` — plugin scope (defaults to `"core"`; OnixEdit will pass `"onixedit"`)
@@ -56,12 +57,14 @@ defmodule BarkparkWeb.Components.Fields.CodelistField do
       defaults to `&Barkpark.Content.Codelists.get/2`. Test seam.
     * `:readonly` — disable the `<select>` (defaults to `false`).
     * `:kept` — the stored value is not a code (a number, an object, a
-      list), so `:value` is `nil`. The desk's tree then posts no value for
-      the field. The select shows "Not a code" as its pick and the combobox
-      as its placeholder; they still post "" with every change of the form,
-      and the save drops it unless the change is this field's
-      (`StudioLive.KeptCodes`), so a change to another field keeps what is
-      stored.
+      list), so `:value` is `nil`, or the number. The desk's tree then posts
+      no value for the field. Over a number the select and the combobox show
+      the number (above), and post its text, which the save reads as
+      untouched. Over anything else the select shows "Not a code" as its
+      pick and the combobox as its placeholder; they still post "" with
+      every change of the form, and the save drops it unless the change is
+      this field's (`StudioLive.KeptCodes`), so a change to another field
+      keeps what is stored.
   """
 
   use Phoenix.Component
@@ -83,7 +86,7 @@ defmodule BarkparkWeb.Components.Fields.CodelistField do
   @tree_threshold 100
 
   attr :field, :map, required: true
-  attr :value, :string, default: nil
+  attr :value, :any, default: nil
   attr :errors, :map, default: %{}
   attr :on_change, :string, default: nil
   attr :plugin_name, :string, default: "core"
@@ -120,6 +123,7 @@ defmodule BarkparkWeb.Components.Fields.CodelistField do
 
     assigns =
       assigns
+      |> number_as_code(use_tree?)
       |> Map.put(:title, title_for(assigns.field))
       |> Map.put(:plugin_name, plugin_name)
       |> Map.put(:list_id, list_id)
@@ -131,7 +135,7 @@ defmodule BarkparkWeb.Components.Fields.CodelistField do
       |> Map.put(:empty_phrase, @no_codelist_phrase)
       |> Map.put(:use_combobox, use_combobox?)
       |> Map.put(:use_tree, use_tree?)
-      |> Map.put(:unknown_value, unknown_value(assigns.value, options))
+      |> then(&Map.put(&1, :unknown_value, unknown_value(&1.value, options)))
 
     # The editor's field label cannot point at this control (`FieldInputs.
     # label_target/3` has no id for it, and the tree variant has no single
@@ -258,6 +262,20 @@ defmodule BarkparkWeb.Components.Fields.CodelistField do
       segments -> "f-" <> Enum.join(segments, "-")
     end
   end
+
+  # A number an import stored is drawn as its text, so the code it reads as is
+  # the pick and the control posts it back (task-06f9fe167ea290dc). `Forms`
+  # and `Handlers.Fields` read that text as untouched and keep the number. The
+  # tree draws a kept value as no code, so there it stays none.
+  defp number_as_code(%{value: value, kept: kept} = assigns, tree?) when is_number(value) do
+    cond do
+      not tree? -> Map.merge(assigns, %{value: to_string(value), kept: false})
+      kept -> Map.put(assigns, :value, nil)
+      true -> assigns
+    end
+  end
+
+  defp number_as_code(assigns, _tree?), do: assigns
 
   defp unknown_value(value, options) when is_binary(value) and value != "" do
     if Enum.any?(options, &(&1.value == value)), do: nil, else: value

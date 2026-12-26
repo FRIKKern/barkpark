@@ -151,7 +151,8 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
       "codelist" ->
         FieldComponents.codelist(%{
           field: parsed,
-          value: ensure_string(value),
+          # A stored number is drawn as its text (`CodelistField`).
+          value: if(is_number(value), do: value, else: ensure_string(value)),
           # A stored value that is no code (a number, an object) is drawn as
           # no code; the tree then posts nothing for it, so it is kept.
           kept: not (is_nil(value) or is_binary(value)),

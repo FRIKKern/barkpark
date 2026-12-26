@@ -436,7 +436,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
     sub_assigns = %{
       field: sub,
-      value: if(kept, do: nil, else: value),
+      # A stored number is drawn as its text (`CodelistField`).
+      value: if(kept and not is_number(value), do: nil, else: value),
       kept: kept,
       errors: nested_errors(assigns.errors, sub.name),
       on_change: assigns.on_change,
@@ -1028,7 +1029,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # (`Handlers.Fields`), so an edit elsewhere leaves it. A paper block's
   # composite (path `code`) writes whatever its controls post, and a Portable
   # Text block's dialog (`doc[__object]`, `ObjectBlocks`) keeps a posted
-  # value over a stored one, so both are drawn as before.
+  # value over a stored one, so both are drawn as before. A number is still
+  # handed on: only the tree draws it as none (`CodelistField`).
   defp kept_code?("doc[__object]" <> _, _value), do: false
   defp kept_code?("doc[" <> _, value), do: not (is_nil(value) or is_binary(value))
   defp kept_code?(_path, _value), do: false
