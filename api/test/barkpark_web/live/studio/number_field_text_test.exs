@@ -101,13 +101,13 @@ defmodule BarkparkWeb.Studio.NumberFieldTextTest do
   end
 
   # The top-level inputs as the page shows them, with one changed.
-  defp form(view, changes),
+  defp doc_form(view, changes),
     do: ~w(title count note) |> Map.new(&{&1, shown(view, &1)}) |> Map.merge(changes)
 
   defp change(view, name, value) do
     EditorPost.change(view, %{
       "_target" => ["doc", name],
-      "doc" => form(view, %{name => value})
+      "doc" => doc_form(view, %{name => value})
     })
   end
 
@@ -197,7 +197,7 @@ defmodule BarkparkWeb.Studio.NumberFieldTextTest do
 
   test "the Save button saves the rest and keeps the text on the page", c do
     view = open(c)
-    EditorPost.submit(view, %{"doc" => form(view, %{"count" => "abc", "note" => "N2"})})
+    EditorPost.submit(view, %{"doc" => doc_form(view, %{"count" => "abc", "note" => "N2"})})
 
     assert %{"count" => 5, "note" => "N2"} = stored(c)
     assert shown(view, "count") == "abc"
@@ -211,7 +211,7 @@ defmodule BarkparkWeb.Studio.NumberFieldTextTest do
     typed = fn target, meta ->
       EditorPost.change(
         view,
-        Map.merge(%{"_target" => [target], "doc" => form(view, %{})}, meta)
+        Map.merge(%{"_target" => [target], "doc" => doc_form(view, %{})}, meta)
       )
     end
 
@@ -241,7 +241,7 @@ defmodule BarkparkWeb.Studio.NumberFieldTextTest do
     typed = fn target, n, label ->
       EditorPost.change(view, %{
         "_target" => [target],
-        "doc" => form(view, %{}),
+        "doc" => doc_form(view, %{}),
         "doc[rows][0]._key" => "a",
         "doc[rows][0].n" => n,
         "doc[rows][0].label" => label
