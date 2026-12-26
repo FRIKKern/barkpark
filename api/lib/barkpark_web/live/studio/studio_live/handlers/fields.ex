@@ -931,7 +931,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         saved =
           written
           |> assign(editor_text_held: text_held)
-          |> RemoteValues.settle(socket, keys -- RefusedSave.keys(written), doc, path)
+          |> RemoteValues.settle(socket, keys -- RefusedSave.not_written(written), doc, path)
 
         bases = based.assigns[:editor_field_bases] || %{}
 
