@@ -3956,6 +3956,10 @@
         "x-alias-of": "strong",
         "x-kind": "style"
       },
+      "br": {
+        "description": "The writer's own line break. Exactly {\"type\":\"text\",\"value\":\"\\n\",\"marks\":[{\"type\":\"br\"}]}; a writer puts br after any other mark. A \"\\n\" without it is not a break. A reader that does not know br draws that \"\\n\" as any other. On any other text the words are drawn and br is ignored.",
+        "x-kind": "break"
+      },
       "code": {
         "x-kind": "style"
       },

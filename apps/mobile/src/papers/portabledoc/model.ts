@@ -81,11 +81,25 @@ export function paragraphInline(b: Record<string, unknown>): Inline[] | string {
  *
  * An empty paragraph is an editor scaffold (Enter, Enter), not reader content:
  * web, email, CLI, TUI and React all render it as nothing, in any position.
- * Only a run of UNMARKED whitespace text leaves is blank; a number, any other
- * inline type, any marked run, or a leaf with prose under `value` or legacy
- * `text` keeps the paragraph. */
+ * Only a run of UNMARKED whitespace text leaves and own line breaks is blank; a
+ * number, any other inline type, any other marked run, or a leaf with prose under
+ * `value` or legacy `text` keeps the paragraph. */
 function textLeafValue(n: Record<string, unknown>): string {
   return str(n.value) || str(n.text)
+}
+
+const DRAWS_OWN_WORDS = ['wikilink', 'blockref', 'tag', 'valueref']
+
+/** The writer's own line break, line for line isOwnLineBreak in
+ * js/packages/react/src/inline.tsx: the text is exactly "\n" and carries the
+ * object mark `br`, and no mark that draws words of its own. */
+export function isOwnLineBreak(node: Record<string, unknown>): boolean {
+  const marks = asList(node.marks)
+  return (
+    node.value === '\n' &&
+    marks.some((m) => isMap(m) && m.type === 'br') &&
+    !marks.some((m) => DRAWS_OWN_WORDS.includes(markName(m)))
+  )
 }
 
 export function isBlankParagraphRun(nodes: unknown, depth = 0): boolean {
@@ -108,6 +122,7 @@ function isBlankParagraphNode(n: unknown, depth: number): boolean {
   if (typeof n === 'number') return false // renders its digits
   if (Array.isArray(n)) return isBlankParagraphRun(n, depth + 1) // shallow-flattened shape
   if (!isMap(n)) return true // null/bool render nothing
+  if (str(n.type) === 'text' && isOwnLineBreak(n)) return true // breaks around no words
   return str(n.type) === 'text' && asList(n.marks).length === 0 && textLeafValue(n).trim() === ''
 }
 

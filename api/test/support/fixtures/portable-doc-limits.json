@@ -1605,6 +1605,58 @@
           }
         ]
       }
+    },
+    {
+      "name": "own line break",
+      "doc": {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "value": "An own break"
+          },
+          {
+            "type": "text",
+            "value": "\n",
+            "marks": [
+              {
+                "type": "br"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "value": "starts a new line. An old \nnewline is a space. "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com",
+            "children": [
+              {
+                "type": "text",
+                "value": "A link"
+              },
+              {
+                "type": "text",
+                "value": "\n",
+                "marks": [
+                  {
+                    "type": "br"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "value": "breaks too"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "value": "."
+          }
+        ]
+      }
     }
   ]
 }

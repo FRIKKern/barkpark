@@ -80,8 +80,11 @@ func headingLevel(m map[string]any) int {
 type paragraphRenderer struct{ ir InlineRenderer }
 
 func (p paragraphRenderer) Render(b Block, ctx RenderCtx) []string {
+	ctx.ownBreaks = true
 	inline := p.ir.Inline(proseContent(b.Attrs), ctx)
-	if inline == "" {
+	// Own line breaks around no words are the empty paragraph too (walk.ex
+	// blank_paragraph_children?/1).
+	if inline == "" || (strings.Contains(inline, "\n") && blankInline(inline)) {
 		return nil
 	}
 	return wrapLines(inline, ctx.Width)
@@ -143,7 +146,9 @@ func (lr listRenderer) Render(b Block, ctx RenderCtx) []string {
 		bodyWidth := clampWidth(ctx.Width - indent)
 		// An item is an array of inline nodes (or a bare scalar — tolerated by
 		// the inline node coercion).
-		styled := lr.ir.Inline(itemNodes(item), ctx)
+		itemCtx := ctx
+		itemCtx.ownBreaks = true
+		styled := lr.ir.Inline(itemNodes(item), itemCtx)
 		wrapped := wrapLines(styled, bodyWidth)
 		for j, line := range wrapped {
 			if done {

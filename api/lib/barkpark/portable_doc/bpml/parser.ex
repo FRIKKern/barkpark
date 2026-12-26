@@ -82,6 +82,7 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
     "meta" => [],
     "description" => [],
     "a" => ~w(href),
+    "br" => [],
     "hr" => ~w(id),
     "expandable" => ~w(id summary open),
     # The flagship taste tier (task-2957c0caa1ffd1b0) — the three types the
@@ -103,7 +104,7 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
     "article" => "the document root is <paper>; inside it, group with <section>",
     "aside" => "use <callout tone=\"info\"> for side notes",
     "span" => "plain text needs no wrapper; use <b>/<i>/<code> for emphasis",
-    "br" => "line breaks are separate <p> blocks",
+    "br" => "a line break is <br/>, inside a text-bearing element like <p>",
     "img" => "the image block is not in the BPML kernel yet",
     "layout" => "<layout> is the first child of its <section>, before the blocks it lays out",
     "ol" => "ordered lists are not in the BPML kernel yet — use <ul>",
@@ -1262,6 +1263,17 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
 
           error ->
             error
+        end
+
+      # The writer's own line break (Spec.Marks `br`), after the marks around it.
+      tag == "br" and self_closed ->
+        case check_attrs("br", attrs, line(cur)) do
+          [] ->
+            br = text_node("\n", marks ++ [%{"type" => "br"}])
+            inline_seq(cur2, marks, [br | acc], stop)
+
+          attr_errors ->
+            {:error, attr_errors, cur2}
         end
 
       tag == "a" and marks == [] and not self_closed ->

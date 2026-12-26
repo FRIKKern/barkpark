@@ -73,7 +73,7 @@
     "test/support/fixtures/nested-list-carriers.json",
     "test/support/fixtures/portable-doc-limits.json"
   ],
-  "inputs_sha256": "c2b5fba7e2e0c794cfd7267c61d2a02f2e99d7820a4026c1aaeacc8af2f3c895",
-  "render_version": "b649b757d86b6aae41b032e51e183aeab136686e4983e656f839f8cbc83a526a",
+  "inputs_sha256": "b0168c941e614cbe7ae87702d47cdc41429efb536073927c0ae5402c9ccd6392",
+  "render_version": "e31fa050d0ec6065c6394fcd630b5dc5ca2ed1e703b94768c64a24fec867e099",
   "stylesheet_sha256": "c69495379132067d89088d86e9a94c56c6a3635b51cd931b50a98a813f2e48ff"
 }

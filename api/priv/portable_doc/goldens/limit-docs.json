@@ -1325,6 +1325,58 @@
         "type": "paragraph"
       },
       "name": "bare lists at the depth limit"
+    },
+    {
+      "doc": {
+        "content": [
+          {
+            "type": "text",
+            "value": "An own break"
+          },
+          {
+            "marks": [
+              {
+                "type": "br"
+              }
+            ],
+            "type": "text",
+            "value": "\n"
+          },
+          {
+            "type": "text",
+            "value": "starts a new line. An old \nnewline is a space. "
+          },
+          {
+            "children": [
+              {
+                "type": "text",
+                "value": "A link"
+              },
+              {
+                "marks": [
+                  {
+                    "type": "br"
+                  }
+                ],
+                "type": "text",
+                "value": "\n"
+              },
+              {
+                "type": "text",
+                "value": "breaks too"
+              }
+            ],
+            "href": "https://example.com",
+            "type": "link"
+          },
+          {
+            "type": "text",
+            "value": "."
+          }
+        ],
+        "type": "paragraph"
+      },
+      "name": "own line break"
     }
   ]
 }

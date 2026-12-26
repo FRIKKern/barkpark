@@ -22,6 +22,11 @@ an alignment patches `align`, returning to left patches `align: null` (the
 shallow merge drops the key). The reader renders it as an inline `text-align`
 on every surface, and BPML spells it as `<p align="center">`.
 
+The writer's own line break is a text leaf `"\n"` with the mark `{"type": "br"}`,
+after any other mark (`definitions.marks.br` in the block spec). Paragraphs and
+list items draw it as a break on every surface; BPML spells it `<br/>`. A `"\n"`
+without the mark is not a break. The editor does not write the mark yet.
+
 `bpParagraphSource` is editor-only history state, never rendered into HTML or
 imported from pasted HTML. Native splits may retain the text carrier while the
 canvas assigns the new block its own identity. This introduces no document

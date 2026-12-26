@@ -3,7 +3,10 @@ package pdrender
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+
+	"github.com/charmbracelet/lipgloss"
 )
 
 // Inline renders a run of inline nodes to ONE styled ANSI string (no wrapping).
@@ -140,6 +143,12 @@ func (ir InlineRenderer) typed(n map[string]any, ctx RenderCtx, insideLink bool,
 		if node := markedLeafNode(attrStrFirst(n, "value", "text"), marks); node != nil {
 			return ir.typed(node, ctx, insideLink, depth)
 		}
+		if isOwnBreak(n["value"], marks) {
+			if ctx.ownBreaks {
+				return "\n"
+			}
+			return " "
+		}
 		value := sanitizeDisplayText(attrStrFirst(n, "value", "text"))
 		if hasCodeMark(marks) {
 			value = sanitizeText(attrStrFirst(n, "value", "text"))
@@ -159,24 +168,24 @@ func (ir InlineRenderer) typed(n map[string]any, ctx RenderCtx, insideLink bool,
 
 	case "strong":
 		inner := ir.children(n, ctx, insideLink, depth+1)
-		return ir.theme.markStyle("bold").Render(inner)
+		return renderEachLine(ir.theme.markStyle("bold"), inner)
 
 	case "em":
 		inner := ir.children(n, ctx, insideLink, depth+1)
-		return ir.theme.markStyle("italic").Render(inner)
+		return renderEachLine(ir.theme.markStyle("italic"), inner)
 
 	case "underline":
 		inner := ir.children(n, ctx, insideLink, depth+1)
-		return ir.theme.markStyle("underline").Render(inner)
+		return renderEachLine(ir.theme.markStyle("underline"), inner)
 
 	case "strikethrough", "strike", "s":
 		inner := ir.children(n, ctx, insideLink, depth+1)
-		return ir.theme.markStyle("strikethrough").Render(inner)
+		return renderEachLine(ir.theme.markStyle("strikethrough"), inner)
 
 	case "highlight":
 		// `==text==` / <mark>: walk.ex paints it as a <mark>; here, reverse video.
 		inner := ir.children(n, ctx, insideLink, depth+1)
-		return ir.theme.markStyle("highlight").Render(inner)
+		return renderEachLine(ir.theme.markStyle("highlight"), inner)
 
 	case "code":
 		// The chip body is a FLAT STRING, but 66 published paragraphs (the
@@ -210,7 +219,7 @@ func (ir InlineRenderer) typed(n map[string]any, ctx RenderCtx, insideLink bool,
 		// style, with the ordered fallback alias → children → target (wire §4
 		// amended — a chip-shaped node ships alias + children:[], which
 		// previously rendered as an empty string).
-		return ir.theme.Link.Render(ir.wikilinkLabel(n, ctx, insideLink, depth))
+		return renderEachLine(ir.theme.Link, ir.wikilinkLabel(n, ctx, insideLink, depth))
 
 	case "blockref":
 		// Leaf — the "^anchor" pointer token, dimmed.
@@ -468,7 +477,7 @@ func (ir InlineRenderer) applyMarks(value string, marks []any, ctx RenderCtx, in
 }
 
 func (ir InlineRenderer) renderLink(href, text string, ctx RenderCtx) string {
-	return ir.wrapLink(href, ir.theme.Link.Render(text), ctx)
+	return ir.wrapLink(href, renderEachLine(ir.theme.Link, text), ctx)
 }
 
 // wrapLink adds OSC 8 around a styled label, or a dim URL suffix on terminals
@@ -494,6 +503,35 @@ var displayHTMLEntities = strings.NewReplacer(
 
 func sanitizeDisplayText(s string) string {
 	return sanitizeText(displayHTMLEntities.Replace(s))
+}
+
+// isOwnBreak reports the writer's own line break: a text leaf whose value is
+// exactly "\n" and which carries the object mark br. Nothing else on the leaf is
+// drawn. A mark that draws words of its own is taken by markedLeafNode first, and
+// on any other text br is an unknown mark: the words are drawn, br is ignored.
+// Twins: own_break?/1 in render/inline.ex, isOwnLineBreak in js/packages/react.
+func isOwnBreak(value any, marks []any) bool {
+	return value == "\n" && slices.ContainsFunc(marks, isBreakMark)
+}
+
+func isBreakMark(mark any) bool {
+	m, ok := mark.(map[string]any)
+	return ok && m["type"] == "br"
+}
+
+// renderEachLine is st.Render(s) with each line of s styled on its own: lipgloss
+// pads the lines of one Render to the longest, and an own line break must not.
+func renderEachLine(st lipgloss.Style, s string) string {
+	if !strings.Contains(s, "\n") {
+		return st.Render(s)
+	}
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		if line != "" {
+			lines[i] = st.Render(line)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func hasCodeMark(marks []any) bool {
@@ -663,6 +701,8 @@ func markedLeafNode(raw string, marks []any) map[string]any {
 			rest := make([]any, 0, len(marks)-1)
 			rest = append(rest, marks[:i]...)
 			rest = append(rest, marks[i+1:]...)
+			// A wikilink draws words of its own, so a br mark beside it is ignored.
+			rest = slices.DeleteFunc(rest, isBreakMark)
 			node := map[string]any{"type": t, "target": markAttr(m, "target"),
 				"children": []any{map[string]any{"type": "text", "value": raw, "marks": rest}}}
 			for _, k := range []string{"alias", "docId", "doc_id"} {

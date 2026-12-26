@@ -83,7 +83,7 @@
     "from-markdown/unsafe-link-keeps-text.json": "c94b74bf2fcb1fa6e7d23fa830528c1adcab61629f3fcff3a7640e41f1deb6c7",
     "i18n/paper-canvas.en.json": "4c91448991bf50d8dc302ee4fb57207e564105584b9efc5eef536949505ea152",
     "i18n/paper-canvas.nb-NO.json": "d3f7808de619e7ac71d7edd3c08890fa30248c618e4e4e996744c3328014b9dc",
-    "limit-docs.json": "e5175fed71323162c9565200e962dc007080ea41c285bb750cfa27cfeb69cb49",
+    "limit-docs.json": "032dc9c1187b2a04defb8c91cf5504da8f2d329a8de05ccbdc98d65ebf4df1e4",
     "limits/bar-chart-number-past-the-range.golden.json": "f5cf186a1dc6c0226a490735fa4ff2ea49e4d34477c310eff2122a529d67a671",
     "limits/bar-chart-value-with-many-digits.golden.json": "c0d6c24ad8a5e453d3a15bc0e2f6c79a9d67422a53fc53f3b55150b175e5547f",
     "limits/bare-lists-at-the-depth-limit.golden.json": "af713953e42dcea510854d57646b4c3aa6706d94028af24eb9c227294a1aa482",
@@ -113,6 +113,7 @@
     "limits/list-one-level-above-the-depth-limit.golden.json": "89a47ef4acc76f3688af62c8f26d30abb7ae0c4d340ed64aa647f4584dcbeea1",
     "limits/marks-at-the-depth-limit.golden.json": "bbb1e9602f886bd20ec2a528385db9ca75f1ffb7b0093adc1a0ae1f1accbf666",
     "limits/marks-one-level-above-the-depth-limit.golden.json": "3370f7f1ed01f98930c2b2a230155f69289434c5fda910b9009ef43c47d4ab0d",
+    "limits/own-line-break.golden.json": "0c61d8979b2706c07f4e4c3517292a9d869eae7df3b9ef836997059edc38984a",
     "limits/record-table-past-the-cap.golden.json": "6ed90920954f9095c91d2b8ea2aa8b415354b6814fa74ce1b94acb067dc67cab",
     "limits/section-at-the-depth-limit.golden.json": "70e31451d2f531df83bbb5409c8835903acb36efcfc76a1ef4d2f5d8e8ff6381",
     "limits/section-one-level-above-the-depth-limit.golden.json": "c67de062db9b8c47fca3a4f823c4fd78aab34115bcfbf2e783da492451b24c3a",
@@ -186,7 +187,7 @@
     "test/support/fixtures/nested-list-carriers.json",
     "test/support/fixtures/portable-doc-limits.json"
   ],
-  "inputs_sha256": "c2b5fba7e2e0c794cfd7267c61d2a02f2e99d7820a4026c1aaeacc8af2f3c895",
-  "render_version": "b649b757d86b6aae41b032e51e183aeab136686e4983e656f839f8cbc83a526a",
+  "inputs_sha256": "b0168c941e614cbe7ae87702d47cdc41429efb536073927c0ae5402c9ccd6392",
+  "render_version": "e31fa050d0ec6065c6394fcd630b5dc5ca2ed1e703b94768c64a24fec867e099",
   "stylesheet_sha256": "c69495379132067d89088d86e9a94c56c6a3635b51cd931b50a98a813f2e48ff"
 }

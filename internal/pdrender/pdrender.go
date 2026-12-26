@@ -139,6 +139,11 @@ type RenderCtx struct {
 	// opt-out for a caller that wants to honor the TUI's documented "JSON dump"
 	// constraint literally; the summary path is the recommended default.
 	V2AsJSON bool
+
+	// ownBreaks is set by a block that lays out lines of its own (paragraph,
+	// list): the writer's own line break (isOwnBreak) reaches it as "\n". In
+	// every other block it is a space, so the words on each side stay apart.
+	ownBreaks bool
 }
 
 // WithWidth returns a copy of the ctx with a new target width.

@@ -623,7 +623,24 @@ const cutMarks = (value: string, marks: unknown[], fit: number): string =>
     ? `<span>${applyMarks(value, marks.slice(0, Math.max(fit, 0)))} ${escapeHtml(tooDeepNotice)}</span>`
     : ''
 
+const DRAWS_OWN_WORDS = ['wikilink', 'blockref', 'tag', 'valueref']
+
+/** The writer's own line break: the text is exactly "\n" and carries the object
+ * mark `br`. It draws as the break alone, so another mark on it opens no element
+ * around nothing. A mark that draws words of its own wins, and `br` is ignored
+ * there, as it is on any other text. Twins: own_break? (render/inline.ex),
+ * isOwnBreak (internal/pdrender/inline.go), isOwnLineBreak (mobile's model.ts). */
+export function isOwnLineBreak(node: Record<string, unknown>): boolean {
+  const marks = asList(node.marks)
+  return (
+    node.value === '\n' &&
+    marks.some((m) => isMap(m) && m.type === 'br') &&
+    !marks.some((m) => DRAWS_OWN_WORDS.includes(markName(m)))
+  )
+}
+
 function renderTextLeaf(node: Record<string, unknown>, depth: number): string {
+  if (isOwnLineBreak(node)) return '<br>'
   const value = escapeHtml(textLeafValue(node))
   const marks = asList(node.marks)
   return cutMarks(value, marks, MAX_DEPTH - depth) || applyMarks(value, marks)

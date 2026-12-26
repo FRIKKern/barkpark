@@ -23,7 +23,17 @@ import type { Theme } from '../../ui/theme'
 import { scale } from '../../ui/typography'
 import { chromeWord } from './chrome'
 import { cutInline, isInlineWrapper } from './inline-depth'
-import { MAX_DEPTH, asList, isMap, markAttr, markName, openableUrl, str, type Inline } from './model'
+import {
+  MAX_DEPTH,
+  asList,
+  isMap,
+  isOwnLineBreak,
+  markAttr,
+  markName,
+  openableUrl,
+  str,
+  type Inline,
+} from './model'
 
 /** Which typographic voice the same tree speaks in. `paper` is the reader's
  * serif document register; `chat` is the transcript's sans register (charter
@@ -199,6 +209,8 @@ export function renderInlineNode(node: Inline, ctx: InlineCtx, key: number, dept
   const theme = ctx.theme
   switch (str(node.type)) {
     case 'text': {
+      // The writer's own line break is the "\n" alone: no mark draws around it.
+      if (isOwnLineBreak(node)) return '\n'
       const value = str(node.value)
       const marks = asList(node.marks)
       // The marks that fit under the depth limit are drawn; past them the word is

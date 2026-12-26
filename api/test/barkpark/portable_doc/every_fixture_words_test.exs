@@ -33,7 +33,8 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
   # 217 since the from-markdown cases gained the 15 importer-parity cases of
   # #27283; the round-trip fence case's callout is a document already read under
   # another name, so it folds into that one.
-  @documents 217
+  # 218 since the limit pack gained "own line break".
+  @documents 218
 
   @callout_documents [
     "blocks/callout",

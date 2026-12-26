@@ -141,6 +141,9 @@ defmodule Barkpark.PortableDoc.Render.Walk do
   def walk(%{"kind" => "PdText"} = n, width, pal), do: text(n, width, pal)
   def walk(%{"kind" => "PdLink"} = n, width, pal), do: link(n, width, pal)
 
+  # The writer's own line break (Render.Inline own_break?/1), the same in a mail.
+  def walk(%{"kind" => "PdBreak"}, _width, _pal), do: "<br>"
+
   # Article inline code is a BARE `<code>` — the `.bp-paper-surface code`
   # element rule (font/size/bg/padding/radius, single-sourced from the `--bp-*`
   # code tokens) owns the rounded chip in both View and Edit by construction.
@@ -406,10 +409,10 @@ defmodule Barkpark.PortableDoc.Render.Walk do
   # keeps it, doctrine invariant 1) but renders NOTHING here (no element at all),
   # never an empty `<p>` (invariant 2). Suppression is exact and narrow
   # (invariant 4): only a children list that is nothing but whitespace strings
-  # vanishes — any composed inline node (PdText/PdLink/PdInlineCode/…, i.e. any
-  # marked or non-text run) keeps its `<p>` byte-faithful. Cadence between the
-  # remaining blocks stays reader-owned CSS margins (invariant 3). The JS twin is
-  # blocks/core.ts `paragraph`; legacy cached `<p></p>` HTML is belt-and-braces
+  # and own line breaks vanishes — any other composed inline node
+  # (PdText/PdLink/PdInlineCode/…, i.e. any marked or non-text run) keeps its
+  # `<p>` byte-faithful. Cadence between the remaining blocks stays
+  # reader-owned CSS margins (invariant 3). The JS twin is blocks/core.ts `paragraph`; legacy cached `<p></p>` HTML is belt-and-braces
   # suppressed by `.bp-paper-surface p:empty` in paper-surface.css.
   defp paragraph(n, width, pal) do
     children = Map.get(n, "children", [])
@@ -424,6 +427,7 @@ defmodule Barkpark.PortableDoc.Render.Walk do
   defp blank_paragraph_children?(children) when is_list(children) do
     Enum.all?(children, fn
       k when is_binary(k) -> String.trim(k) == ""
+      %{"kind" => "PdBreak"} -> true
       _ -> false
     end)
   end

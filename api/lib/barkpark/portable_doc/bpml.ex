@@ -135,6 +135,9 @@ defmodule Barkpark.PortableDoc.Bpml do
       layout out and the write wall refused every edit inside a laid-out
       section (`bpml_unshown` at `layout`). A section without a layout prints
       byte-identically.
+    * `<br/>`: the writer's own line break, the mark `br` on a "\\n"
+      (`Spec.Marks`). Before it, a pull kept such a block out of the text. A
+      "\\n" without the mark prints byte-identically.
   """
   @spec vocabulary() :: map()
   def vocabulary do
@@ -180,7 +183,8 @@ defmodule Barkpark.PortableDoc.Bpml do
             "meta",
             "description",
             "tag",
-            "a"
+            "a",
+            "br"
           ]
       )
 

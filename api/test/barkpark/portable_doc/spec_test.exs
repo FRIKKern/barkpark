@@ -618,6 +618,10 @@ defmodule Barkpark.PortableDoc.SpecTest do
                Enum.sort(~w(strong em underline strike code highlight sub sup))
 
       assert Enum.sort(kind.("link-like")) == Enum.sort(~w(link wikilink blockref tag valueref))
+      assert kind.("break") == ["br"]
+
+      assert marks["br"]["description"] =~
+               ~S({"type":"text","value":"\n","marks":[{"type":"br"}]})
 
       aliases = for {name, %{"x-alias-of" => target}} <- marks, into: %{}, do: {name, target}
 

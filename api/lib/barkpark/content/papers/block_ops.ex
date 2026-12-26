@@ -4021,6 +4021,13 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   defp valid_card_editor_inline?(_nodes), do: false
 
+  # The writer's own line break (`PortableDoc.Spec.Marks`), and no other mark.
+  defp valid_card_editor_inline_node?(
+         %{"type" => "text", "value" => "\n", "marks" => [%{"type" => "br"} = br]} = node,
+         _rank
+       ),
+       do: exact_map_keys?(br, ~w(type)) and exact_map_keys?(node, ~w(type value marks))
+
   defp valid_card_editor_inline_node?(%{"type" => "text", "value" => value} = node, _rank)
        when is_binary(value) and value != "",
        do: exact_map_keys?(node, ~w(type value))

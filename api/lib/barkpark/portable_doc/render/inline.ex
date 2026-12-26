@@ -143,7 +143,10 @@ defmodule Barkpark.PortableDoc.Render.Inline do
         canonical -> canonical
       end
 
-    case Map.get(n, "marks") do
+    case if(own_break?(n), do: :own_break, else: Map.get(n, "marks")) do
+      :own_break ->
+        %{"kind" => "PdBreak"}
+
       nil ->
         value
 
@@ -410,6 +413,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     case compose_inline(node, inside_link, depth) do
       s when is_binary(s) -> s
       %{"kind" => "PdText"} = t -> t
+      %{"kind" => "PdBreak"} = br -> br
       # `code` or a flattened nested link → wrap in a PdText so the type holds.
       other -> %{"kind" => "PdText", "children" => [other]}
     end
@@ -486,6 +490,21 @@ defmodule Barkpark.PortableDoc.Render.Inline do
   defp coerce_text_value(v) when is_binary(v), do: v
   defp coerce_text_value(v) when is_number(v), do: to_string(v)
   defp coerce_text_value(_), do: ""
+
+  # The writer's own line break: the text is exactly "\n" and carries the object
+  # mark `br` (Spec.Marks). It draws as the break alone, so another mark on it
+  # opens no element around nothing. A mark that draws words of its own wins, and
+  # `br` is ignored there, as it is on any other text.
+  # Twins: isOwnLineBreak (js/packages/react/src/inline.tsx and mobile's model.ts)
+  # and isOwnBreak (internal/pdrender/inline.go).
+  @draws_own_words ~w(wikilink blockref tag valueref)
+
+  defp own_break?(%{"value" => "\n", "marks" => [_ | _] = marks}) do
+    Enum.any?(marks, &match?(%{"type" => "br"}, &1)) and
+      not Enum.any?(marks, &match?(%{"type" => t} when t in @draws_own_words, mark_map(&1)))
+  end
+
+  defp own_break?(_leaf), do: false
 
   # Fold a ProseMirror-style mark list right-to-left around a text leaf,
   # so the first mark in the list ends up as the OUTERMOST wrapper (matches

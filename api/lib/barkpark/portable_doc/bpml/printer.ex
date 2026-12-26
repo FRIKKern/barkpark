@@ -885,8 +885,20 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # Anything else (a number, nil, a boolean) is genuinely unspellable.
   defp expand(_other, _marks), do: raise(UnprintableError.new(:inline, nil))
 
-  defp expand_node(%{"type" => "text"} = n, marks),
-    do: [{marks ++ node_marks(n), text_value(Map.get(n, "value", ""))}]
+  # The writer's own line break, inside the element of each mark before it. Only
+  # the spelling the parser gives back prints: `br` last, once, an object with
+  # nothing else in it. Any other `br` keeps its whole block (`unshown_break/0`).
+  defp expand_node(%{"type" => "text", "value" => "\n", "marks" => [_ | _] = own} = n, marks) do
+    case Enum.split(own, -1) do
+      {before, [%{"type" => "br"} = br]} when map_size(br) == 1 ->
+        [{marks ++ node_marks(%{"marks" => before}), "<br/>"}]
+
+      _ ->
+        [text_run(n, marks)]
+    end
+  end
+
+  defp expand_node(%{"type" => "text"} = n, marks), do: [text_run(n, marks)]
 
   # Node-spelled inline marks — the corpus's real shapes (census: `code` 87
   # papers, `strong` 84, `em` 34). `code` carries its text in the VALUE key (a
@@ -925,6 +937,9 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # lands here too, so the read path can label it 422 rather than 500.
   defp expand_node(%{"type" => type}, _marks), do: raise(UnprintableError.new(:inline, type))
   defp expand_node(_other, _marks), do: raise(UnprintableError.new(:inline, nil))
+
+  defp text_run(n, marks),
+    do: {marks ++ node_marks(n), text_value(Map.get(n, "value", ""))}
 
   defp expand_child_mark(n, type, marks) do
     children = Map.get(n, "children") || []
@@ -1016,11 +1031,19 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # way an alias KEY canonicalizes (`alias_get`'s contract, one level down).
   defp mark_tag("bold"), do: "b"
   defp mark_tag("italic"), do: "i"
+  defp mark_tag("br"), do: unshown_break()
 
   defp mark_tag(other) when is_binary(other) or is_atom(other),
     do: raise(UnprintableError.new(:mark, other))
 
   defp mark_tag(_other), do: raise(UnprintableError.new(:mark, nil))
+
+  # A `br` this text has no spelling for: in a plain-text position (a heading), or
+  # on other words. The whole top-level block prints as `<kept>`, so the mark
+  # neither goes missing nor stops the Paper's pull.
+  @spec unshown_break() :: no_return()
+  defp unshown_break,
+    do: raise(Unwritable, block: "text", reason: "it holds a line break BPML cannot write here")
 
   # ── alias-key read tolerance ────────────────────────────────────────────────
   #
@@ -1086,9 +1109,11 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   defp flatten_plain(nodes) do
     Enum.map_join(nodes, "", fn
       %{"type" => "text", "value" => v} = n when is_binary(v) ->
-        if Map.get(n, "marks", []) == [],
-          do: v,
-          else: raise(UnprintableError.new(:mark, "plain-text position"))
+        case Map.get(n, "marks", []) do
+          [] -> v
+          [%{"type" => "br"}] -> unshown_break()
+          _ -> raise(UnprintableError.new(:mark, "plain-text position"))
+        end
 
       s when is_binary(s) ->
         s

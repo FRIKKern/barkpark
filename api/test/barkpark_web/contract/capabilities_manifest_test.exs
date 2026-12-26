@@ -1893,6 +1893,8 @@ defmodule BarkparkWeb.Contract.CapabilitiesManifestTest do
       # `id` last, by the same rule (task-0b448ea0847a6b4f): a list item's id
       # prints, so an edit keeps it.
       assert blocks["li"] == ["checked", "id"]
+      # the writer's own line break, <br/>: a new tag, no other row moves.
+      assert blocks["br"] == []
       # aliases ride the table — <strong> teaches nothing new
       assert inline["b"] == "strong"
       assert inline["strong"] == "strong"

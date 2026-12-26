@@ -24,6 +24,7 @@ import {
   meaningForRole,
   LEGEND_ROLES,
   textLeafValue,
+  isOwnLineBreak,
   codeSource,
   MAX_DEPTH,
 } from '../inline'
@@ -488,6 +489,7 @@ function isBlankParagraphNode(n: unknown, depth: number): boolean {
   if (typeof n === 'number') return false // renders its digits
   if (Array.isArray(n)) return isBlankParagraphRun(n, depth + 1) // shallow-flattened shape
   if (!isMap(n)) return true // null/bool — renderInline emits '' for these
+  if (str(n.type) === 'text' && isOwnLineBreak(n)) return true // breaks around no words
   // Only an UNMARKED whitespace text leaf counts as scaffold; every other node
   // type (and any marked run) is authored content and keeps the paragraph.
   // Dual-read value || legacy text (textLeafValue): a legacy-keyed leaf with
