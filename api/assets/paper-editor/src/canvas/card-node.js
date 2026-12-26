@@ -263,7 +263,7 @@ export const Card = Node.create({
       ]) {
         const o = document.createElement("option");
         o.value = value;
-        o.textContent = text;
+        o.textContent = t(text);
         actionPrioritySelect.appendChild(o);
       }
 

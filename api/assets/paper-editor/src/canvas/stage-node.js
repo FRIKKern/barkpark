@@ -180,10 +180,10 @@ export const Stage = Node.create({
         return el;
       };
 
-      const kindInput = mkInput("bp-canvas-stage__k", "kind", "paper-stage-kind");
-      const titleInput = mkInput("bp-canvas-stage__t", "title", "paper-stage-title");
-      const detailInput = mkInput("bp-canvas-stage__d", "detail", "paper-stage-detail");
-      const filesInput = mkInput("bp-canvas-stage__f", "files", "paper-stage-files");
+      const kindInput = mkInput("bp-canvas-stage__k", t("kind"), "paper-stage-kind");
+      const titleInput = mkInput("bp-canvas-stage__t", t("title"), "paper-stage-title");
+      const detailInput = mkInput("bp-canvas-stage__d", t("detail"), "paper-stage-detail");
+      const filesInput = mkInput("bp-canvas-stage__f", t("files"), "paper-stage-files");
 
       const srcLabel = document.createElement("label");
       srcLabel.className = "bp-canvas-stage__src-toggle";

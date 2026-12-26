@@ -8597,6 +8597,7 @@ msgid "denied"
 msgstr "avslått"
 
 #: lib/barkpark_web/live/studio/chat_live.ex:4550
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "detail"
 msgstr "detaljer"
@@ -18216,6 +18217,26 @@ msgstr "Bytt bilde på kortet: %{alt}"
 #, elixir-autogen, elixir-format
 msgid "· %{type} ·"
 msgstr "· %{name} ·"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "kind"
+msgstr "type"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "files"
+msgstr "filer"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Select%{image}"
+msgstr "Velg%{image}"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "link"
+msgstr "lenke"
 
 #: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format

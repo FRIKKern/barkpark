@@ -227,7 +227,8 @@ export const Image = Node.create({
       const pick = document.createElement("button");
       pick.type = "button";
       pick.className = "bp-canvas-image-pick";
-      pick.textContent = t("Select");
+      // "Select" is also the name of a field type, so this one has a key of its own; the slot is always empty.
+      pick.textContent = t("Select%{image}", { image: "" });
       pick.setAttribute("contenteditable", "false");
       pick.addEventListener("mousedown", (e) => e.preventDefault());
       pick.addEventListener("click", (e) => {
