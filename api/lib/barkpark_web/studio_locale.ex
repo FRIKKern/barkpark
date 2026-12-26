@@ -1069,6 +1069,17 @@ defmodule BarkparkWeb.StudioLocale do
       "Move row %{n} up" => gettext("Move row %{n} up", n: "%{n}"),
       "Move row %{n} down" => gettext("Move row %{n} down", n: "%{n}"),
       "Remove row %{n}" => gettext("Remove row %{n}", n: "%{n}"),
+      # The words in Steps and Tabs, and the name of the fleet text field.
+      "Step title" => gettext("Step title"),
+      "step title" => gettext("step title"),
+      "Edit step title" => gettext("Edit step title"),
+      "Remove this step" => gettext("Remove this step"),
+      "+ step" => gettext("+ step"),
+      "Tab label" => gettext("Tab label"),
+      "tab title" => gettext("tab title"),
+      "Remove this tab" => gettext("Remove this tab"),
+      "+ tab" => gettext("+ tab"),
+      "edit %{type} content" => gettext("edit %{type} content", type: "%{type}"),
       "This is the header row. To remove it, first press \"header\" to make it a normal row." =>
         gettext(
           "This is the header row. To remove it, first press \"header\" to make it a normal row."

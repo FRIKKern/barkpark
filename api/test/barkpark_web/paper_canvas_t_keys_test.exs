@@ -67,8 +67,10 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
   # What the editor refuses, and what it says of a part it could not open. That
   # none of it goes past t() is __refusals_in_language.test.mjs's to hold, and
   # __block_editor_language_mounted.test.mjs's for the last six, but for
-  # locked-line.js, which is __locked_line_mounted.test.mjs's, and table-node.js,
-  # whose buttons are __table_button_words_mounted.test.mjs's.
+  # locked-line.js, which is __locked_line_mounted.test.mjs's, table-node.js,
+  # whose buttons are __table_button_words_mounted.test.mjs's, and rows-node.js,
+  # whose words are __rows_words_mounted.test.mjs's. That one holds fleet-editor.js
+  # too, which is not listed: its Norwegian leaves out the slot, a stored type name.
   @refusals ~w(
     portable-text-boundary.js
     canvas/clipboard-paste-policy.js
@@ -78,6 +80,7 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
     canvas/index.js
     canvas/note-node.js
     canvas/opaque-node.js
+    canvas/rows-node.js
     canvas/table-node.js
     index.js
     locked-line.js
