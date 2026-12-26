@@ -9,6 +9,7 @@
 // shapes. The handle is purely additive: read-mode canvases never mount it.
 import { Selection, TextSelection, NodeSelection } from "@tiptap/pm/state";
 import { t, te } from "../i18n.js";
+import { DragScroll } from "./drag-scroll.js";
 
 // Six-dot braille cell: reads as a drag grip without letter-spacing tricks.
 const GRIP = "⠿";
@@ -206,6 +207,7 @@ export class BlockHandle {
     this._index = -1;
     this._menu = null;
     this._drag = null;
+    this._endDrag = null; // set from the press on the grip until its drag is over
     this._hideTimer = null;
     this._el = document.createElement("div");
     this._el.className = "bp-block-handle";
@@ -255,6 +257,8 @@ export class BlockHandle {
   }
 
   destroy() {
+    this._endDrag?.();
+    this._cancelHide();
     this._closeMenu();
     if (this._touch && this._editor && typeof this._editor.off === "function") {
       this._editor.off("selectionUpdate", this._onSelection);
@@ -325,28 +329,42 @@ export class BlockHandle {
   _startDrag(e) {
     if (e.button !== 0 || this._index < 0) return;
     e.preventDefault();
+    this._endDrag?.();
     const grip = e.currentTarget;
     const startY = e.clientY;
     const source = this._index;
+    let y = startY;
     let moved = false;
     let target = null;
+    const aim = () => {
+      target = this._dropTargetAt(y, scroll.edges);
+      this._showDrop(target);
+    };
+    const scroll = new DragScroll({ host: this._host, content: this._editor.view.dom, startY, onScroll: aim });
     const onMove = (ev) => {
       if (!moved && Math.abs(ev.clientY - startY) < 4) return;
       moved = true;
       this._drag = { source };
       this._el.classList.add("bp-block-handle--dragging");
-      target = this._dropTargetAt(ev.clientY);
-      this._showDrop(target);
+      y = ev.clientY;
+      scroll.move(y);
+      aim();
     };
-    const onUp = () => {
-      grip.releasePointerCapture?.(e.pointerId);
+    // Released, cancelled by the browser, or the handle is removed: the drag leaves nothing behind.
+    const end = () => {
+      scroll.stop();
       grip.removeEventListener("pointermove", onMove);
       grip.removeEventListener("pointerup", onUp);
-      grip.removeEventListener("pointercancel", onUp);
+      grip.removeEventListener("pointercancel", end);
+      if (grip.hasPointerCapture?.(e.pointerId)) grip.releasePointerCapture(e.pointerId);
       this._drop.style.display = "none";
       this._el.classList.remove("bp-block-handle--dragging");
-      if (!moved) { this._drag = null; this._openMenu(); return; }
       this._drag = null;
+      this._endDrag = null;
+    };
+    const onUp = () => {
+      end();
+      if (!moved) { this._openMenu(); return; }
       if (target && target.index !== source) {
         // target.index is the boundary index in the ORIGINAL doc; after removal, boundaries above the source shift down by one.
         const to = target.index > source ? target.index - 1 : target.index;
@@ -355,28 +373,54 @@ export class BlockHandle {
         this._reposition();
       }
     };
+    this._endDrag = end;
     grip.setPointerCapture?.(e.pointerId);
     grip.addEventListener("pointermove", onMove);
     grip.addEventListener("pointerup", onUp);
-    grip.addEventListener("pointercancel", onUp);
+    grip.addEventListener("pointercancel", end);
   }
 
   // Boundary index (0..childCount) nearest to clientY: dropping at boundary i puts the block before child i.
-  _dropTargetAt(clientY) {
+  // With `edges` ({ top, bottom } of what the reader sees), a boundary in sight comes first.
+  // Top-level blocks stand one below the other, so the nearest is found by halving: this runs on
+  // every frame of a scroll, and measuring all the blocks of a long paper there would stutter.
+  _dropTargetAt(clientY, edges = null) {
     const { view, state } = this._editor;
-    let best = { index: 0, y: -Infinity, distance: Infinity };
-    let offset = 0;
     const count = state.doc.childCount;
-    for (let i = 0; i < count; i++) {
-      const dom = view.nodeDOM(offset);
-      const r = dom && dom.getBoundingClientRect ? dom.getBoundingClientRect() : null;
-      if (r) {
-        const dTop = Math.abs(clientY - r.top);
-        if (dTop < best.distance) best = { index: i, y: r.top, distance: dTop };
-        const dBottom = Math.abs(clientY - r.bottom);
-        if (dBottom < best.distance) best = { index: i + 1, y: r.bottom, distance: dBottom };
+    const y = edges ? Math.max(edges.top, Math.min(clientY, edges.bottom)) : clientY;
+    const starts = [];
+    state.doc.forEach((_node, offset) => starts.push(offset));
+    const rects = new Map();
+    // The box of block i, null when it has none (not drawn, display: none).
+    const rect = (i) => {
+      if (!rects.has(i)) {
+        const r = view.nodeDOM(starts[i])?.getBoundingClientRect?.();
+        rects.set(i, r && (r.width || r.height) ? r : null);
       }
-      offset += state.doc.child(i).nodeSize;
+      return rects.get(i);
+    };
+    const boxFrom = (i, step) => {
+      while (i >= 0 && i < count && !rect(i)) i += step;
+      return i;
+    };
+    // The first block that ends at or below y.
+    let found = count;
+    for (let low = 0, high = count; low < high;) {
+      const middle = (low + high) >> 1;
+      const i = boxFrom(middle, 1);
+      if (i >= high) high = middle;
+      else if (rect(i).bottom >= y) { found = i; high = middle; }
+      else low = i + 1;
+    }
+    let best = null;
+    for (const i of [boxFrom(found - 1, -1), found, boxFrom(found + 1, 1)]) {
+      const r = i >= 0 && i < count ? rect(i) : null;
+      if (!r) continue;
+      for (const [index, at] of [[i, r.top], [i + 1, r.bottom]]) {
+        const distance = Math.abs(y - at);
+        const inSight = !edges || (at >= edges.top && at <= edges.bottom);
+        if (!best || (inSight && !best.inSight) || (inSight === best.inSight && distance < best.distance)) best = { index, y: at, distance, inSight };
+      }
     }
     return best;
   }
