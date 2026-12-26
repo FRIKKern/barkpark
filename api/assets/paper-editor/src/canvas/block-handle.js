@@ -13,6 +13,7 @@ import { Selection, TextSelection, NodeSelection } from "@tiptap/pm/state";
 import { tiptapToBlock } from "../convert.js";
 import { t, te } from "../i18n.js";
 import { isList, isListItem } from "../portable-text-boundary.js";
+import { parseVocabulary, quoteTypeFor } from "./vocabulary.js";
 
 // Six-dot braille cell: reads as a drag grip without letter-spacing tricks.
 const GRIP = "⠿";
@@ -466,7 +467,8 @@ export function sayNotTurned(editor, why, still) {
   });
 }
 
-// A turn somebody asked for with a key or in the palette. If the page is as it was afterwards, they are told why.
+// A turn somebody asked for with a key, in the palette or in the block menu. If the page is as it was afterwards, they
+// are told why.
 export function askTurn(editor, kind, turn, index) {
   const { doc } = editor.state;
   const why = whyNotTurned(editor, kind, index);
@@ -563,7 +565,7 @@ function onlyCaret(editor) {
 }
 
 // "Turn into" for prose blocks. Non-prose targets are handled by the caller through the slash insert path.
-export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote" } = {}) {
+export function turnTopLevelInto(editor, index, kind, { quoteType = quoteTypeFor(parseVocabulary(canvasOf(editor)?.getAttribute("data-vocabulary"))) } = {}) {
   const { state } = editor;
   const src = topLevelAt(state, index);
   if (!src) return false;
@@ -1113,9 +1115,16 @@ export class BlockHandle {
     if (action.startsWith("turn:")) {
       // Somebody else can have made it a block the menu does not offer this for.
       if (!MENU_TURNS.includes(topLevelAt(this._editor.state, index)?.node.type.name)) return;
-      caretInBlock(this._editor, index);
-      turnTopLevelInto(this._editor, index, action.slice(5));
-      this._editor.commands.focus(); // the menu had it
+      const editor = this._editor;
+      const { doc, selection } = editor.state;
+      const kind = action.slice("turn:".length);
+      caretInBlock(editor, index);
+      askTurn(editor, kind, () => turnTopLevelInto(editor, index, kind), index);
+      if (editor.state.doc === doc && whyNotTurned(editor, kind, index)) {
+        // Refused: the person's own selection is back, and the page is not scrolled to it.
+        editor.view.dispatch(editor.state.tr.setSelection(selection));
+        editor.view.focus();
+      } else editor.commands.focus(); // the menu had it
       return;
     }
     if (action === "edit") {
