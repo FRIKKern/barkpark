@@ -136,10 +136,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
   @doc """
   Whether a posted name is one LiveView's client adds beside an input nobody has
   typed in, and so not a field: `[0]_unused_.name` for `[0].name`, `[_unused_0]`
-  for `[0]`, `_unused_nb` for `nb`. A field whose own name holds `_unused_` reads
-  as one too.
+  for `[0]`, `_unused_nb` for `nb`. The client writes `_unused_` first in a name
+  or after a bracket, so `is_unused_flag` is a field.
   """
-  def unused_name?(name), do: is_binary(name) and String.contains?(name, "_unused_")
+  def unused_name?(name), do: is_binary(name) and name =~ ~r/(^|[\[\]])_unused_/
 
   @doc false
   def parse_path("doc[" <> rest), do: parse_brackets(rest, [])

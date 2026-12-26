@@ -22,6 +22,9 @@ defmodule BarkparkWeb.Studio.PaperFieldInputNamesTest do
   @price "c-price"
   @blurb "c-blurb"
   @code "c-code"
+  # Their field's own name holds `_unused_`.
+  @flags "c-flags"
+  @flag "c-flag"
   @drawn ~w(c-people c-tasks c-teams c-titles c-price c-words c-blurb)
 
   # `note` is stored in the row and not drawn, so no page ever posts it.
@@ -80,6 +83,16 @@ defmodule BarkparkWeb.Studio.PaperFieldInputNamesTest do
         "codelistId" => "onixedit:audience",
         "version" => 73,
         "value" => "01"
+      },
+      list(@flags, object("flag", [text("is_unused_flag")]), [
+        %{"_key" => "f1", "is_unused_flag" => "row"}
+      ]),
+      %{
+        "id" => @flag,
+        "type" => "composite",
+        "label" => "Flag",
+        "fields" => [text("is_unused_flag")],
+        "value" => %{"is_unused_flag" => "object"}
       }
     ]
   end
@@ -166,6 +179,20 @@ defmodule BarkparkWeb.Studio.PaperFieldInputNamesTest do
       form = page |> controls(@blurb) |> type(%{"nb" => ""})
       post!(page, @blurb, serialize(form, ["nb"]))
       assert stored(@blurb) == %{"nb" => "", "en" => "Blurb"}
+    end
+  end
+
+  describe "a field whose own name holds _unused_" do
+    test "is stored in a row", %{page: page} do
+      form = page |> controls(@flags) |> type(%{"[0].is_unused_flag" => "typed"})
+      post!(page, @flags, serialize(form, []))
+      assert stored(@flags) == [%{"_key" => "f1", "is_unused_flag" => "typed"}]
+    end
+
+    test "is stored in an object", %{page: page} do
+      [%{"name" => name}] = form = controls(page, @flag)
+      post!(page, @flag, form |> type(%{name => "typed"}) |> serialize([]))
+      assert stored(@flag) == %{"is_unused_flag" => "typed"}
     end
   end
 
