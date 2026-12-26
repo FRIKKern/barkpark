@@ -214,7 +214,7 @@ defmodule BarkparkWeb.Studio.DeskFooterRemoteEditedTest do
     {:ok, _} = Content.discard_draft(id, c.type, @dataset)
     assert eventually(fn -> has_element?(b, @discarded) end), "the discard never reached B"
 
-    send(b.pid, {:doc_updated, older})
+    send(b.pid, {:doc_updated, %{older | rev: older.rev <> "-late"}})
     render(b)
 
     assert title(b) == "Here", "the dead draft came back: #{inspect(title(b))}"
