@@ -5,7 +5,9 @@
 // Tiptap still counts the rule as run: `#` and Enter gave no heading, and no new line either. Such a
 // rule now answers null, Tiptap's word for "not mine", so the key does what it always does. The same
 // answer turns every rule off for a host that asks (`typing-rules`, host-switches.js), at once and
-// for as long as it asks.
+// for as long as it asks. A mark that turns a whole block (`# `, `- `) also answers null in a block the
+// turn-into keys leave alone, such as a callout, whose title would go: there the letters stay letters.
+import { canTurn } from "./block-handle.js";
 import { typingRulesOff } from "./host-switches.js";
 import { markAllowed, parseVocabulary, transactionVetoesVocabulary } from "./vocabulary.js";
 import { Extension, getExtensionField } from "@tiptap/core";
@@ -18,7 +20,7 @@ export function withTypingRules(host, extensions) {
     const askPlugins = { link: askLinks, orderedList: askPastedLists }[extension.name];
     const wrapped = extension.extend({
       addExtensions() { return own("addExtensions", this).map(wrap); },
-      addInputRules() { return own("addInputRules", this).map((rule) => ask(host, rule)); },
+      addInputRules() { return own("addInputRules", this).map((rule) => ask(host, rule, extension.type === "node")); },
       ...(askPlugins && { addProseMirrorPlugins() { return askPlugins(host, own("addProseMirrorPlugins", this), this.type); } }),
     });
     // As Tiptap's configure(): the same extension, not a child that runs its fields twice, and no
@@ -50,10 +52,10 @@ function marksToType(host) {
   });
 }
 
-function ask(host, rule) {
+function ask(host, rule, turnsBlock) {
   const { handler } = rule;
   rule.handler = (props) => {
-    if (typingRulesOff(host)) return null;
+    if (typingRulesOff(host) || (turnsBlock && !canTurn(host._editor))) return null;
     const answer = handler(props);
     const vocab = parseVocabulary(host.getAttribute("data-vocabulary"));
     return vocab && transactionVetoesVocabulary(props.state.tr, host._editor.state, vocab) ? null : answer;
