@@ -7,6 +7,8 @@
 // normal ProseMirror transaction on the canvas editor, so the existing
 // runToOps diff turns it into patch/insert/remove/move ops with no new wire
 // shapes. The handle is purely additive: read-mode canvases never mount it.
+import { Extension } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import { Selection, TextSelection, NodeSelection } from "@tiptap/pm/state";
 import { t, te } from "../i18n.js";
 import { DragScroll } from "./drag-scroll.js";
@@ -56,6 +58,20 @@ function focusInto(editor, tr, pos) {
   editor.commands.focus();
 }
 
+// The caret, or what the person had selected, goes along with a block that is moved by `shift`. Of a selection that
+// reaches outside the block only the end inside it is left, as a caret. False: it was not in the block.
+function goAlong(tr, { selection }, block, shift) {
+  if (selection instanceof NodeSelection && selection.from >= block.from && selection.to <= block.to) {
+    tr.setSelection(NodeSelection.create(tr.doc, selection.from + shift));
+    return true;
+  }
+  if (!(selection instanceof TextSelection)) return false;
+  const ends = [selection.anchor, selection.head].filter((pos) => pos > block.from && pos < block.to);
+  if (!ends.length) return false;
+  tr.setSelection(TextSelection.create(tr.doc, ends[0] + shift, ends.at(-1) + shift));
+  return true;
+}
+
 // Move top-level block `from` so it lands at top-level index `to` (index in the
 // document AFTER removal, i.e. 0 puts it first, childCount-1 puts it last).
 export function moveTopLevel(editor, from, to) {
@@ -69,7 +85,10 @@ export function moveTopLevel(editor, from, to) {
   let insertAt = 0;
   for (let i = 0; i < target; i++) insertAt += tr.doc.child(i).nodeSize;
   tr = tr.insert(insertAt, src.node);
-  focusInto(editor, tr, insertAt + 1);
+  if (goAlong(tr, state, src, insertAt - src.from)) {
+    editor.view.dispatch(tr);
+    editor.commands.focus();
+  } else focusInto(editor, tr, insertAt + 1);
   return true;
 }
 
@@ -103,6 +122,53 @@ export function insertParagraphAfter(editor, index) {
   return true;
 }
 
+// The blocks the block menu offers "Turn into" for, and the others the keys turn with every word kept. Any other block has
+// something a heading has no place for, such as a callout's title, a note's label or a card's picture.
+const MENU_TURNS = ["paragraph", "heading", "bulletList", "orderedList"];
+const KEY_TURNS = new Set([...MENU_TURNS, "taskList", "blockquote", "pullquote", "ingress", "eyebrow", "byline"]);
+
+// The one rule for the turn-into keys and the palette's "Turn into" rows. With `index` it is about that whole top-level
+// block, which turnTopLevelInto turns; without, about the lines the selection stands in, which Tiptap's own commands
+// turn (also inside a section or a tab). A quote with a name under it stays: the name would go.
+export function canTurn(editor, index = null) {
+  const { state } = editor;
+  const block = index == null ? null : topLevelAt(state, index);
+  if (index != null && !(block && KEY_TURNS.has(block.node.type.name))) return false;
+  const { from, to } = block || state.selection;
+  let lines = 0;
+  let kept = true;
+  state.doc.nodesBetween(from, to, (node) => {
+    if (!node.isTextblock) return true;
+    lines += 1;
+    if (!KEY_TURNS.has(node.type.name) || node.attrs.cite) kept = false;
+    return false;
+  });
+  return kept && lines > 0;
+}
+
+// Tiptap's own turn-into keys ask first. True: the key is taken and nothing happens. False: it goes on to Tiptap, which
+// also decides what counts as the key (AltGr+2 on Windows is a letter, not Mod-Alt-2).
+export const TurnKeys = Extension.create({
+  name: "bpTurnKeys",
+  priority: 1000,
+  addKeyboardShortcuts() {
+    const keys = [0, 1, 2, 3, 4, 5, 6].map((digit) => `Mod-Alt-${digit}`).concat([7, 8, 9].map((digit) => `Mod-Shift-${digit}`));
+    return Object.fromEntries(keys.map((key) => [key, () => !canTurn(this.editor)]));
+  },
+});
+
+// Before a turn from the block menu, which can stand on another block than the caret: the caret stays where it is in this
+// block, or goes to the end of its text. Nothing is left selected, so the next letter erases nothing.
+function caretInBlock(editor, index) {
+  const { state } = editor;
+  const block = topLevelAt(state, index);
+  if (!block) return;
+  const { $head } = state.selection;
+  const here = $head.parent.isTextblock && $head.pos > block.from && $head.pos < block.to;
+  const caret = here ? TextSelection.create(state.doc, $head.pos) : Selection.findFrom(state.doc.resolve(block.to), -1, true);
+  if (caret && !caret.eq(state.selection)) editor.view.dispatch(state.tr.setSelection(caret));
+}
+
 // "Turn into" for prose blocks. Non-prose targets are handled by the caller through the slash insert path.
 export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote" } = {}) {
   const { state } = editor;
@@ -119,19 +185,20 @@ export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote"
     : Math.min(src.from + 1, src.to - 1);
   const chain = editor.chain().setTextSelection(range);
   const LISTS = ["bulletList", "orderedList", "taskList"];
-  // A list turned into another list kind is the SAME block: keep its id, so the
-  // save is a same-id replace and references to the block survive.
-  const keepListId = (ok) => {
+  // The last part of the same change, so a turn is one undo step of its own.
+  const turn = (turned) => turned.command(({ tr }) => {
+    // A list turned into another list kind is the SAME block: keep its id, so the
+    // save is a same-id replace and references to the block survive.
     const id = src.node.attrs?.bpId;
-    if (!ok || !id || !LISTS.includes(src.node.type.name)) return ok;
-    const after = topLevelAt(editor.state, index);
+    const after = id && LISTS.includes(src.node.type.name) ? topLevelAt(tr, index) : null;
     if (after && LISTS.includes(after.node.type.name) && after.node.attrs.bpId == null &&
         "bpId" in after.node.attrs) {
-      const tr = editor.state.tr.setNodeMarkup(after.from, undefined, { ...after.node.attrs, bpId: id });
-      editor.view.dispatch(tr.setMeta("addToHistory", false));
+      tr.setNodeMarkup(after.from, undefined, { ...after.node.attrs, bpId: id });
     }
-    return ok;
-  };
+    // The selection above was only for the turn. The person's own is followed through every step of it.
+    closeHistory(tr).setSelection(state.selection.map(tr.doc, tr.mapping));
+    return true;
+  }).run();
   // Paragraph <-> quote (owner ruling 2026-10-03 #62): both hold the same inline
   // content, so the block is swapped in place with its id kept — the save is a
   // same-id replace-block, never a remove + insert that would orphan references.
@@ -144,26 +211,26 @@ export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote"
     } catch (_e) {
       return false;
     }
-    const tr = state.tr.replaceWith(src.from, src.to, node);
-    try { tr.setSelection(TextSelection.near(tr.doc.resolve(src.from + 1))); } catch (_e) { /* keep selection */ }
-    editor.view.dispatch(tr);
+    const tr = closeHistory(state.tr.replaceWith(src.from, src.to, node));
+    // The same letters stand in the same places, so the person's own selection still fits.
+    editor.view.dispatch(tr.setSelection(Selection.fromJSON(tr.doc, state.selection.toJSON())));
     return true;
   };
   switch (kind) {
     case "paragraph":
-      return src.node.type.name === "blockquote" || src.node.type.name === "pullquote" ? swapTextblock("paragraph") : chain.setParagraph().run();
+      return src.node.type.name === "blockquote" || src.node.type.name === "pullquote" ? swapTextblock("paragraph") : turn(chain.setParagraph());
     case "quote":
       // `quoteType`: the quote a field admits (vocabulary.js quoteTypeFor), as `> ` makes.
       return src.node.type.name === quoteType ? true : swapTextblock(quoteType);
-    case "h1": return chain.setHeading({ level: 1 }).run();
-    case "h2": return chain.setHeading({ level: 2 }).run();
-    case "h3": return chain.setHeading({ level: 3 }).run();
-    case "h4": return chain.setHeading({ level: 4 }).run();
-    case "h5": return chain.setHeading({ level: 5 }).run();
-    case "h6": return chain.setHeading({ level: 6 }).run();
-    case "bullet": return src.node.type.name === "bulletList" ? true : keepListId(chain.toggleBulletList().run());
-    case "ordered": return src.node.type.name === "orderedList" ? true : keepListId(chain.toggleOrderedList().run());
-    case "task": return src.node.type.name === "taskList" ? true : keepListId(chain.toggleTaskList().run());
+    case "h1": return turn(chain.setHeading({ level: 1 }));
+    case "h2": return turn(chain.setHeading({ level: 2 }));
+    case "h3": return turn(chain.setHeading({ level: 3 }));
+    case "h4": return turn(chain.setHeading({ level: 4 }));
+    case "h5": return turn(chain.setHeading({ level: 5 }));
+    case "h6": return turn(chain.setHeading({ level: 6 }));
+    case "bullet": return src.node.type.name === "bulletList" ? true : turn(chain.toggleBulletList());
+    case "ordered": return src.node.type.name === "orderedList" ? true : turn(chain.toggleOrderedList());
+    case "task": return src.node.type.name === "taskList" ? true : turn(chain.toggleTaskList());
     default: return false;
   }
 }
@@ -446,7 +513,7 @@ export class BlockHandle {
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", t("Block options"));
     const node = this._editor.state.doc.child(index);
-    const prose = ["paragraph", "heading", "bulletList", "orderedList"].includes(node.type.name);
+    const prose = MENU_TURNS.includes(node.type.name);
     // A role=menu owns menuitems, grouped (axe aria-required-children): each
     // visible heading names its role=group, and the heading itself is hidden
     // from the tree so it is not read twice.
@@ -528,7 +595,12 @@ export class BlockHandle {
   }
 
   _runAction(action, index) {
-    if (action.startsWith("turn:")) { turnTopLevelInto(this._editor, index, action.slice(5)); return; }
+    if (action.startsWith("turn:")) {
+      caretInBlock(this._editor, index);
+      turnTopLevelInto(this._editor, index, action.slice(5));
+      this._editor.commands.focus(); // the menu had it
+      return;
+    }
     if (action === "edit") {
       // Hide first: the editor that opens takes focus, and the handle must not linger.
       this._index = -1;

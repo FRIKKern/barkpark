@@ -1,4 +1,5 @@
 import {
+  canTurn,
   duplicateTopLevel,
   moveTopLevel,
   topLevelIndexAtSelection,
@@ -58,7 +59,8 @@ const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey 
         const kind = { 0: "paragraph", 1: "h1", 2: "h2", 3: "h3", 4: "task", 5: "bullet", 6: "ordered", 8: "bullet" }[digit];
         if (kind) {
           event.preventDefault();
-          turnTopLevelInto(this._editor, topLevelIndexAtSelection(this._editor), kind);
+          const index = topLevelIndexAtSelection(this._editor);
+          if (canTurn(this._editor, index)) turnTopLevelInto(this._editor, index, kind);
           return true;
         }
       }

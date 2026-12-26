@@ -258,6 +258,7 @@ const IMPORTS = [
   {"consumer":"canvas-editor-schema.js","source":"../redo-keys.js","kind":"named","imported":"RedoKeys","local":"RedoKeys"},
   {"consumer":"canvas-editor-schema.js","source":"./action-node.js","kind":"named","imported":"Action","local":"Action"},
   {"consumer":"canvas-editor-schema.js","source":"./block-boundary.js","kind":"named","imported":"BlockBoundary","local":"BlockBoundary"},
+  {"consumer":"canvas-editor-schema.js","source":"./block-handle.js","kind":"named","imported":"TurnKeys","local":"TurnKeys"},
   {"consumer":"canvas-editor-schema.js","source":"./bp-attrs.js","kind":"named","imported":"BpAttrs","local":"BpAttrs"},
   {"consumer":"canvas-editor-schema.js","source":"./callout-node.js","kind":"named","imported":"Callout","local":"Callout"},
   {"consumer":"canvas-editor-schema.js","source":"./canvas-editor-policy.js","kind":"named","imported":"ownDomReadback","local":"ownDomReadback"},
@@ -516,8 +517,8 @@ const DAG_EDGES = [
 ];
 const FILES = {
   "canvas-editor-schema.js": [
-    779,
-    "e72a19dcad5df424a163be924209d9fc8f156bce0bca6832cf58449750a5ad35"
+    781,
+    "819208a32b15eab791433cd45992aba2d1ef2a73d4f47f0f026132c5b4888709"
   ],
   "canvas-editor-policy.js": [
     73,
@@ -595,7 +596,7 @@ const COMMENT_OWNERS = {
 assert.equal(DEFINITIONS.length, 206, "all class definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.exportSymbol).length, 77, "all newly moved definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.bodySha256).length, 203, "every non-field body is hash-locked");
-assert.equal(IMPORTS.length, 192, "complete lexical import closure is specified");
+assert.equal(IMPORTS.length, 193, "complete lexical import closure is specified");
 assert.equal(EXPORTS.length, 86, "complete leaf export surface is specified");
 assert.deepEqual(COMMENTS, { count: 1188, multisetSha256: "818e671a06376eaa17cedca84e8e36a1012a56a4fe9aa7e0c70ccb7d2c2b7cd0" });
 

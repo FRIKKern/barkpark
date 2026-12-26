@@ -193,7 +193,7 @@ for (const [holder, hold] of Object.entries(FOUR)) for (const [name, way] of Obj
 });
 // Written in after the turn is saved: a turn that went out as a patch left a paragraph on the server, and the words after it
 // went into a field that is not read there.
-for (const [holder, hold] of Object.entries(FOUR)) for (const name of ["a paragraph", "a pull quote", "a callout"]) for (const last of ["written on", "emptied"]) {
+for (const [holder, hold] of Object.entries(FOUR)) for (const name of ["a paragraph", "a pull quote"]) for (const last of ["written on", "emptied"]) {
   test(`${name} turned into a heading with the keys, saved, ${last}, saved: that is what is read, on the page and when it is opened again / ${holder}`, async () => {
     const blocks = [paragraph("p", "Top"), ...hold([{ id: "k", ...structuredClone(TURNED[name]) }, paragraph("q", "Side")])];
     const canvas = await mount({}, blocks);
