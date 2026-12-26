@@ -17319,3 +17319,33 @@ msgstr "Du er logget inn med en nøkkel som bare kan lese. Logg ut, og logg så 
 #, elixir-autogen, elixir-format
 msgid "You need write access in this workspace to create a project — ask an owner to add you"
 msgstr "Du trenger skrivetilgang i dette arbeidsområdet for å opprette et prosjekt — be en eier om å legge deg til"
+
+#: lib/barkpark_web/studio_locale.ex:919
+#, elixir-autogen, elixir-format
+msgid "This is the header row. To remove it, first press \"header\" to make it a normal row."
+msgstr "Dette er overskriftsraden. Trykk «header» for å gjøre den til en vanlig rad før du fjerner den."
+
+#: lib/barkpark_web/studio_locale.ex:923
+#, elixir-autogen, elixir-format
+msgid "This cell spans several rows. Press \"split\" first, then remove the row."
+msgstr "Cellen går over flere rader. Trykk «split» først, og fjern så raden."
+
+#: lib/barkpark_web/studio_locale.ex:925
+#, elixir-autogen, elixir-format
+msgid "This cell spans several columns. Press \"split\" first, then remove the column."
+msgstr "Cellen går over flere kolonner. Trykk «split» først, og fjern så kolonnen."
+
+#: lib/barkpark_web/studio_locale.ex:929
+#, elixir-autogen, elixir-format
+msgid "More than one row is selected. Put the cursor in the row to remove."
+msgstr "Du har merket mer enn én rad. Sett markøren i raden du vil fjerne."
+
+#: lib/barkpark_web/studio_locale.ex:931
+#, elixir-autogen, elixir-format
+msgid "More than one column is selected. Put the cursor in the column to remove."
+msgstr "Du har merket mer enn én kolonne. Sett markøren i kolonnen du vil fjerne."
+
+#: lib/barkpark_web/studio_locale.ex:933
+#, elixir-autogen, elixir-format
+msgid "Without this column, one row would only have merged cells. Split them first, then remove the column."
+msgstr "Uten denne kolonnen ville en rad bare hatt sammenslåtte celler. Del dem først, og fjern så kolonnen."
