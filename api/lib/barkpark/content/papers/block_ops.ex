@@ -46,7 +46,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
   alias Barkpark.Content.Papers
-  alias Barkpark.Content.Papers.BlockOps.{FieldPatch, RevisionFence}
+  alias Barkpark.Content.Papers.BlockOps.{DraftBase, FieldPatch, RevisionFence}
   alias Barkpark.Content.Papers.CanvasRunContext
   alias Barkpark.Content.Papers.ChangeEvents
   alias Barkpark.Content.Papers.ContextualHistory
@@ -2460,6 +2460,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
   success, mirroring `apply_paper_block_op/3`'s result shape (minus the
   paper-only streaming `rev`/`fragment_html`, which the document editor does
   not stream). `opts` is forwarded to `upsert_document/4` for hook context.
+  `continue_draft: true` builds on an existing draft of a published id, see
+  `BlockOps.DraftBase`.
   """
   @spec apply_document_block_op(String.t(), String.t(), map(), String.t(), keyword()) ::
           {:ok, map()} | {:error, term()}
@@ -2603,7 +2605,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   defp admitted_apply_document_block_op(doc_id, type, op, dataset, opts)
        when is_binary(doc_id) and is_binary(type) and is_map(op) do
-    with {:ok, %Document{} = doc} <- Content.get_document(doc_id, type, dataset, opts),
+    with {:ok, %Document{} = doc} <- DraftBase.fetch(doc_id, type, dataset, opts),
          :ok <- reject_implicit_html_conversion(doc),
          if_rev = Keyword.get(opts, :if_rev),
          :ok <- require_editor_op_revision(op, if_rev),

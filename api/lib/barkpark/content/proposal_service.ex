@@ -23,7 +23,8 @@ defmodule Barkpark.Content.ProposalService do
     MutationEvent,
     ProposalRows,
     Schema,
-    Scope
+    Scope,
+    SessionPublish
   }
 
   defmodule Proposal do
@@ -385,6 +386,7 @@ defmodule Barkpark.Content.ProposalService do
 
       # Follow the mutation door's destination-before-document lock order.
       doc_id = Repo.one(select(query, [r], r.doc_id)) || abort(404, :not_found)
+      :ok = SessionPublish.lock!(scope.type, doc_id)
       InsertOnly.lock!(DraftId.published_id(doc_id), scope.dataset, scope.workspace_id)
       # Deletion locks the document before clearing its foreign keys.
       current = get(scope, doc_id, true)
