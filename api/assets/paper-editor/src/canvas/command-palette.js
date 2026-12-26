@@ -25,7 +25,7 @@
 
 import { SlashMenu } from "../slash-menu.js";
 import { t as tr, te } from "../i18n.js";
-import { canTurn, toggleLinesHeading, topLevelIndexAtSelection, turnLinesToText, turnTopLevelInto } from "./block-handle.js";
+import { canTurn, toggleLinesHeading, toggleLinesList, topLevelIndexAtSelection, turnLinesToText, turnTopLevelInto } from "./block-handle.js";
 import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection, NodeSelection } from "@tiptap/pm/state";
 import {
@@ -560,8 +560,8 @@ export function buildCommandRegistry(editor, opts) {
     { id: "turn-h4", label: "Heading 4", hint: "H", run: (ed) => toggleLinesHeading(ed, 4), need: "toggleHeading" },
     { id: "turn-h5", label: "Heading 5", hint: "H", run: (ed) => toggleLinesHeading(ed, 5), need: "toggleHeading" },
     { id: "turn-h6", label: "Heading 6", hint: "H", run: (ed) => toggleLinesHeading(ed, 6), need: "toggleHeading" },
-    { id: "turn-bullet", label: "Bullet list", hint: "•", keys: "Mod-Shift-8", run: (ed) => ed.chain().focus().toggleBulletList().run(), need: "toggleBulletList" },
-    { id: "turn-ordered", label: "Ordered list", hint: "1.", keys: "Mod-Shift-7", run: (ed) => ed.chain().focus().toggleOrderedList().run(), need: "toggleOrderedList" },
+    { id: "turn-bullet", label: "Bullet list", hint: "•", keys: "Mod-Shift-8", run: (ed) => toggleLinesList(ed, "toggleBulletList"), need: "toggleBulletList" },
+    { id: "turn-ordered", label: "Ordered list", hint: "1.", keys: "Mod-Shift-7", run: (ed) => toggleLinesList(ed, "toggleOrderedList"), need: "toggleOrderedList" },
     // Paragraph -> quote keeps the block id (turnTopLevelInto's same-id swap).
     { id: "turn-quote", label: "Quote", hint: "❝", run: (ed) => turnTopLevelInto(ed, topLevelIndexAtSelection(ed), "quote"), need: "setParagraph" },
   ];
