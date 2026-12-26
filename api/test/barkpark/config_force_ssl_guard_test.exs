@@ -96,10 +96,17 @@ defmodule Barkpark.ConfigForceSslGuardTest do
     files
   end
 
+  # Not `File.read!/1`: that waits in line at the VM's one file server, which
+  # every other test uses too.
+  defp read_raw!(path) do
+    {:ok, src} = :file.read_file(path, [:raw])
+    src
+  end
+
   test "no config file carries the bare `force_ssl: [hsts: true]` boilerplate" do
     offenders =
       for path <- config_files(),
-          {line, n} <- Enum.with_index(String.split(File.read!(path), "\n"), 1),
+          {line, n} <- Enum.with_index(String.split(read_raw!(path), "\n"), 1),
           String.contains?(line, "force_ssl: [hsts: true]"),
           do: "#{Path.basename(path)}:#{n}: #{String.trim(line)}"
 
@@ -121,7 +128,7 @@ defmodule Barkpark.ConfigForceSslGuardTest do
   test "no config file sets force_ssl in live (uncommented) code" do
     offenders =
       for path <- config_files(),
-          {line, n} <- Enum.with_index(String.split(File.read!(path), "\n"), 1),
+          {line, n} <- Enum.with_index(String.split(read_raw!(path), "\n"), 1),
           # Strip any trailing comment, then look for a live `force_ssl:` set.
           code = line |> String.split("#", parts: 2) |> hd(),
           String.contains?(code, "force_ssl"),
@@ -155,8 +162,7 @@ defmodule Barkpark.ConfigForceSslGuardTest do
   defp scanned_sources do
     files =
       Path.wildcard(Path.join(@api_root, "config/**/*.exs")) ++
-        Path.wildcard(Path.join(@api_root, "lib/**/*.ex")) ++
-        Path.wildcard(Path.join(@api_root, "lib/**/*.exs"))
+        Path.wildcard(Path.join(@api_root, "lib/**/*.{ex,exs}"))
 
     # Non-vacuity. Both globs must resolve; an empty lib/ corpus would make the
     # widened assertion pass precisely where the old one already passed.
@@ -169,7 +175,7 @@ defmodule Barkpark.ConfigForceSslGuardTest do
     assert Enum.any?(files, &String.ends_with?(&1, "barkpark_web/endpoint.ex")),
            "lib/barkpark_web/endpoint.ex missing from the scanned corpus"
 
-    Enum.map(files, &{Path.relative_to(&1, @api_root), File.read!(&1)})
+    Enum.map(files, &{Path.relative_to(&1, @api_root), read_raw!(&1)})
   end
 
   # The CODE half of each line: `""` for anything inside a `\"\"\"` heredoc
@@ -192,8 +198,12 @@ defmodule Barkpark.ConfigForceSslGuardTest do
     |> elem(0)
   end
 
-  defp live_lines(sources, matcher) do
+  # `tokens`: text that every line `matcher` accepts must contain. A code half
+  # is a piece of its file, so a file with none of them has no live line, and is
+  # not split into lines.
+  defp live_lines(sources, tokens, matcher) do
     for {path, body} <- sources,
+        String.contains?(body, tokens),
         {n, line, code} <- code_lines(body),
         matcher.(code),
         do: "#{path}:#{n}: #{String.trim(line)}"
@@ -204,9 +214,8 @@ defmodule Barkpark.ConfigForceSslGuardTest do
   # enforcement on — the sugar (`force_ssl`) or what it desugars into
   # (`Plug.SSL`).
   def enforcement_sites(sources) do
-    live_lines(sources, fn code ->
-      String.contains?(code, "force_ssl") or String.contains?(code, "Plug.SSL")
-    end)
+    tokens = ["force_ssl", "Plug.SSL"]
+    live_lines(sources, tokens, &String.contains?(&1, tokens))
   end
 
   @doc false
@@ -219,7 +228,7 @@ defmodule Barkpark.ConfigForceSslGuardTest do
   # `connect-src 'self' https: ws:` in paper_reader_csp.ex's CSP string each
   # matched a looser form.
   def app_tier_https_listener(sources) do
-    live_lines(sources, &Regex.match?(~r/(?:^|[,\[{])\s*https:\s*\[/, &1))
+    live_lines(sources, ["https:"], &Regex.match?(~r/(?:^|[,\[{])\s*https:\s*\[/, &1))
   end
 
   describe "the derivation flips in both directions (synthetic corpora)" do

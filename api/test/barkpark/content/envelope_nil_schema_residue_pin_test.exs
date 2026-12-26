@@ -98,6 +98,12 @@ defmodule Barkpark.Content.EnvelopeNilSchemaResiduePinTest do
   alias Barkpark.Content.{CallerContext, Document, Envelope, SchemaDefinition}
   alias Barkpark.Repo
 
+  # Holds the result of the source scan, so the two census tests share one.
+  # The first of them to run does the scan, inside its own time limit.
+  setup_all do
+    %{scan: start_supervised!({Agent, fn -> nil end})}
+  end
+
   setup do
     # capture_io: the seed profile narrates via IO.puts — keep test output clean
     ExUnit.CaptureIO.capture_io(fn ->
@@ -182,8 +188,9 @@ defmodule Barkpark.Content.EnvelopeNilSchemaResiduePinTest do
   # downstream — the same set envelope_internal_sentinel_test.exs sanctions.
   @expected_nil_schema %{"barkpark/content/broadcast.ex" => 3}
 
-  test "every Envelope render site in lib/ threads a schema, except the sanctioned Broadcast three" do
-    sites = render_sites()
+  test "every Envelope render site in lib/ threads a schema, except the sanctioned Broadcast three",
+       %{scan: scan} do
+    sites = render_sites(scan)
 
     # NON-VACUITY: the scan must actually be seeing the call graph. 18 sites on
     # origin/main 95633e704; a floor of 14 survives ordinary churn but not a
@@ -209,14 +216,16 @@ defmodule Barkpark.Content.EnvelopeNilSchemaResiduePinTest do
     """
   end
 
-  test "no source under lib/barkpark_web/ renders with a literal nil schema" do
+  test "no source under lib/barkpark_web/ renders with a literal nil schema", %{scan: scan} do
+    sites = render_sites(scan)
+
     web =
-      for {file, line, :nil_schema} <- render_sites(),
+      for {file, line, :nil_schema} <- sites,
           file =~ ~r{^barkpark_web/},
           do: {file, line}
 
     # NON-VACUITY: the web layer must be in the scan's field of view at all.
-    web_total = Enum.count(render_sites(), fn {file, _, _} -> file =~ ~r{^barkpark_web/} end)
+    web_total = Enum.count(sites, fn {file, _, _} -> file =~ ~r{^barkpark_web/} end)
 
     assert web_total >= 5,
            "only #{web_total} web-layer render sites seen — the scan is not reaching lib/barkpark_web/"
@@ -233,14 +242,38 @@ defmodule Barkpark.Content.EnvelopeNilSchemaResiduePinTest do
     """
   end
 
-  defp render_sites do
+  defp render_sites(scan) do
+    case Agent.get(scan, & &1) do
+      nil ->
+        sites = scan_render_sites()
+        Agent.update(scan, fn nil -> sites end)
+        sites
+
+      sites ->
+        sites
+    end
+  end
+
+  # `envelope_call/1` matches only an alias whose last part is `Envelope`, and
+  # an alias is always written out in the source. A file without that word has
+  # no site to find, so it is read but not parsed.
+  defp scan_render_sites do
     for file <- Path.wildcard(Path.join(@lib_dir, "**/*.ex")),
         (rel = Path.relative_to(file, @lib_dir)) != @definition_site,
-        {:ok, ast} <- [Code.string_to_quoted(File.read!(file))],
+        src = read_raw!(file),
+        String.contains?(src, "Envelope"),
+        {:ok, ast} <- [Code.string_to_quoted(src)],
         {line, kind} <- envelope_render_calls(unpipe_all(ast)) do
       {rel, line, kind}
     end
     |> Enum.sort()
+  end
+
+  # Not `File.read!/1`: that waits in line at the VM's one file server, which
+  # every other test uses too.
+  defp read_raw!(path) do
+    {:ok, src} = :file.read_file(path, [:raw])
+    src
   end
 
   # Rewrite `a |> Envelope.render(b, c)` into `Envelope.render(a, b, c)` so the
