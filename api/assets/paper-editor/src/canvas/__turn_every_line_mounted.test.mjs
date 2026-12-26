@@ -5,7 +5,7 @@
 // lists in it behind.
 // Run: node src/canvas/__turn_every_line_mounted.test.mjs
 import assert from "node:assert/strict";
-import { mount, paragraph, run, select, tick, type, window, words } from "./__mounted_canvas.mjs";
+import { mount, paragraph, press, run, select, tick, type, window, words } from "./__mounted_canvas.mjs";
 import { applyOps } from "./patch-fold.js";
 
 // jsdom has no layout. Here every block is 40 px high, one each 50 px.
@@ -177,6 +177,35 @@ for (const [action, kind] of [["bullet", "bulletList"], ["ordered", "orderedList
   canvas.redo();
   type(canvas, "X");
   assert.equal(doc(canvas).textContent, "AboveOneBetaKiXdLastBelow");
+});
+const key = (digit) => (canvas) => { select(canvas, at(canvas, "Beta", 2)); press(canvas, `${digit}`, { code: `Digit${digit}`, keyCode: 48 + digit, ctrlKey: true, shiftKey: true }); };
+const pick = (action) => (canvas) => { open(canvas, 1); choose(action); };
+const ticks = (canvas) => { const out = []; doc(canvas).descendants((node) => { if (node.type.name === "taskItem") out.push(node.attrs.checked); }); return out; };
+for (const [way, turn, kind] of [["the menu's Bulleted list", pick("turn:bullet"), "bulletList"], ["the menu's Numbered list", pick("turn:ordered"), "orderedList"], ["Mod-Shift-5", key(5), "bulletList"], ["Mod-Shift-6", key(6), "orderedList"]]) test(`${way} on a checklist, saved and opened again: no boxes; undone and saved: the ticks are back`, async () => {
+  const { canvas, save } = await saved(between(TASKS));
+  canvas._editor.view.focus();
+  turn(canvas);
+  const stored = structuredClone(await save());
+  assert.deepEqual([stored[1].id, stored[1].task], ["k", false]);
+  const again = await mount({}, stored);
+  assert.deepEqual([kinds(again)[1], ticks(again)], [kind, []]);
+  again.remove();
+  canvas.undo();
+  const back = structuredClone(await save());
+  assert.deepEqual(back, between(TASKS));
+  assert.deepEqual(ticks(await mount({}, back)), [true, false, true, true]);
+});
+test("a list that never was a checklist is saved without a word about it", async () => {
+  const canvas = await mount({}, between(LIST));
+  const sent = [];
+  canvas.addEventListener("bp-canvas-ops", (event) => sent.push(...event.detail.ops));
+  canvas._editor.view.focus();
+  key(6)(canvas);
+  type(canvas, "X");
+  canvas.flushPendingChanges();
+  await tick(5);
+  assert.ok(sent.length);
+  assert.equal(JSON.stringify(sent).includes('"task"'), false);
 });
 test("Checklist on a checklist: nothing happens, and the page has the focus", async () => {
   const canvas = await mount({}, between(TASKS));

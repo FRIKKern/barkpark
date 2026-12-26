@@ -153,4 +153,11 @@ function withListStartDrop(patch, node, prevBlock) {
   return { ...patch, start: null };
 }
 
-export { minimalMoves, withAlignDrop, withListStartDrop };
+// The same for a checklist the author made a bulleted or a numbered list: tiptapToBlock says `task` only while it is a
+// checklist, so the shallow merge would keep the baseline's, and the list would open as a checklist again with no ticks.
+// `prevNode` is the baseline as the canvas shows it: only what stood there as a checklist gets the key.
+function withTaskDrop(patch, node, prevNode) {
+  return prevNode.type === "taskList" && node.type !== "taskList" ? { ...patch, task: false } : patch;
+}
+
+export { minimalMoves, withAlignDrop, withListStartDrop, withTaskDrop };
