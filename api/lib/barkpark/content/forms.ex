@@ -32,6 +32,7 @@ defmodule Barkpark.Content.Forms do
     PatchLock,
     PortableText,
     SchemaDefinition,
+    SelectOptions,
     SlugValue,
     TextRebase,
     Writer
@@ -337,6 +338,13 @@ defmodule Barkpark.Content.Forms do
           same_ticks?(posted, List.wrap(stored)) ->
         stored
 
+      # One tick more or less: every value that was ticked before keeps the
+      # type it is stored with, also one that is not among the options.
+      select_list?(field) and is_list(coerced) and (is_list(stored) or is_binary(stored)) ->
+        Enum.map(coerced, fn value ->
+          Enum.find(List.wrap(stored), value, &(tick(&1) == tick(value)))
+        end)
+
       # Plain rich text stored as HTML becomes Portable Text blocks on its
       # next save, touched or not (owner ruling #44).
       plain_rich_text?(field) and is_binary(stored) and is_list(coerced) ->
@@ -391,6 +399,11 @@ defmodule Barkpark.Content.Forms do
 
       field["type"] == "composite" and is_map(coerced) and is_map(stored) ->
         restore_composite(field, coerced, stored, posted)
+
+      # Each language is a text of its own.
+      field["type"] == "localizedText" and is_map(coerced) and not is_struct(coerced) and
+          is_map(stored) ->
+        Map.new(coerced, fn {lang, value} -> {lang, restore_language(value, stored[lang])} end)
 
       # Rows that carry Sanity's `_key` are matched to the stored row with the
       # same key, so an untouched row keeps its stored bytes after a reorder,
@@ -456,6 +469,8 @@ defmodule Barkpark.Content.Forms do
     end
   end
 
+  # A row of a list of texts is drawn as a one-line box, as a string's is.
+  defp array_row_field(%{"of" => %{"type" => "text"} = of}, _row), do: %{of | "type" => "string"}
   defp array_row_field(field, _row), do: Map.get(field, "of") || %{}
 
   # Every stored row is an object with a `_key`, the keys are unique, and every
@@ -546,6 +561,15 @@ defmodule Barkpark.Content.Forms do
               {:value, value} -> Map.put(acc, name, value)
             end
 
+          # A stored null is drawn as no value is, and stays null the same way
+          # (task-d044767b9fb2b1f4): every edit of the document turned the
+          # switch of an untouched row from null to false.
+          {{:ok, p}, {:ok, nil}} ->
+            case absent_post(sub, p) do
+              :absent -> Map.put(acc, name, nil)
+              {:value, value} -> Map.put(acc, name, value)
+            end
+
           _ ->
             acc
         end
@@ -581,8 +605,45 @@ defmodule Barkpark.Content.Forms do
     posted == image or coerced === coerce_field_value(field, image)
   end
 
-  defp image_post?(field, _posted, coerced, stored),
-    do: coerced === coerce_field_value(field, form_image(field, stored))
+  defp image_post?(field, _posted, coerced, stored) do
+    drawn = form_image(field, stored)
+    held = held_by_browser(field, drawn)
+
+    coerced === coerce_field_value(field, drawn) or
+      (held !== drawn and coerced === coerce_field_value(field, held))
+  end
+
+  # ── The value a browser gives back for a control nobody touched ───────────
+  #
+  # Not always the one it was drawn with (task-d044767b9fb2b1f4). By the rules
+  # of HTML a one-line box holds no line breaks, and a text area drops a line
+  # break right after its tag and turns Windows line breaks into plain ones.
+  # Such a value came back changed with every post of the form, was read as an
+  # edit, and "one\ntwo" was stored as "onetwo" when another field was edited.
+  # The person never saw the value as it is stored, so a post of what the
+  # browser made of it is not a change. An edit of that field itself is
+  # written as posted, without what the browser took away.
+  #
+  # This is the one place that knows those rules. A new control whose value a
+  # browser changes gets its line here, or a hidden input with the value.
+  defp held_by_browser(%{"type" => "text"}, drawn) when is_binary(drawn) do
+    case drawn |> String.replace("\r\n", "\n") |> String.replace("\r", "\n") do
+      "\n" <> rest -> rest
+      text -> text
+    end
+  end
+
+  defp held_by_browser(%{"type" => type}, drawn)
+       when is_binary(drawn) and type not in ~w(richText image select),
+       do: String.replace(drawn, ["\r", "\n"], "")
+
+  defp held_by_browser(_field, drawn), do: drawn
+
+  defp restore_language(value, stored) when is_binary(value) and is_binary(stored) do
+    if value == held_by_browser(%{"type" => "text"}, stored), do: stored, else: value
+  end
+
+  defp restore_language(value, _stored), do: value
 
   # What the Classic input showed for a stored value — the value the browser
   # posts back when the author does not touch it.
@@ -779,7 +840,12 @@ defmodule Barkpark.Content.Forms do
   # pass through unchanged.
   defp coerce_field_value(_field, %Unset{} = unset), do: unset
 
-  defp coerce_field_value(%{"type" => "number"}, val) when is_binary(val) do
+  #
+  # A field declared `integer` or `float` is a number too: it was stored as
+  # the text the box holds (task-d044767b9fb2b1f4), which its own check then
+  # refused.
+  defp coerce_field_value(%{"type" => type}, val)
+       when type in ~w(number integer float) and is_binary(val) do
     trimmed = String.trim(val)
 
     case Integer.parse(trimmed) do
@@ -803,6 +869,11 @@ defmodule Barkpark.Content.Forms do
   # validator rejects it loudly rather than this path guessing.
   defp coerce_field_value(%{"type" => "boolean"}, "true"), do: true
   defp coerce_field_value(%{"type" => "boolean"}, "false"), do: false
+
+  # A select posts the text of the option picked. Options that are numbers (or
+  # booleans) are stored as declared, not as that text.
+  defp coerce_field_value(%{"type" => "select", "options" => opts}, val) when is_binary(val),
+    do: SelectOptions.declared(opts, val)
 
   # Schema `"image"` fields arrive from the picker as a STRING: a bare URL, or
   # a JSON object {url, assetId, alt?, focalX?, focalY?} (Gyldendal parity E1
@@ -1433,7 +1504,7 @@ defmodule Barkpark.Content.Forms do
     params
     |> drop_undeclared_status(schema)
     |> Map.reject(fn {key, posted} ->
-      key == "title" and posted == Map.get(base_doc, :title)
+      key == "title" and title_drawn?(posted, Map.get(base_doc, :title))
     end)
     |> edits(Map.get(base_doc, :content) || %{}, CanonicalShapes.for_type(schema, type))
     |> Map.keys()
@@ -1894,11 +1965,19 @@ defmodule Barkpark.Content.Forms do
     current_title = Map.get(current, :title)
 
     case Map.fetch(params, "title") do
-      {:ok, ^base_title} -> current_title || base_title
-      {:ok, posted} -> posted
-      :error -> current_title
+      {:ok, posted} ->
+        if title_drawn?(posted, base_title), do: current_title || base_title, else: posted
+
+      :error ->
+        current_title
     end
   end
+
+  # The title as its box holds it, untouched.
+  defp title_drawn?(posted, title),
+    do:
+      posted == title or
+        (title != nil and posted == held_by_browser(%{"type" => "string"}, title))
 
   defp upsert_draft_once(base_doc, current, type, schema, params, dataset, opts) do
     {whole, opts} = Keyword.pop(opts, :whole_fields, [])

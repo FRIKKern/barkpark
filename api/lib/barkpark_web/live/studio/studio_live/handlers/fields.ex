@@ -1324,7 +1324,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   defp coerce_leaf(socket, path, value) when is_binary(value) do
     case Shared.find_field_by_path(socket, path) do
       %{"type" => "boolean"} -> coerce_boolean(value)
-      %{"type" => "number"} -> coerce_number(value)
+      %{"type" => type} when type in ~w(number integer float) -> coerce_number(value)
       _ -> value
     end
   end
