@@ -25,7 +25,7 @@
 
 import { SlashMenu } from "../slash-menu.js";
 import { t as tr, te } from "../i18n.js";
-import { topLevelIndexAtSelection, turnTopLevelInto } from "./block-handle.js";
+import { canTurn, topLevelIndexAtSelection, turnTopLevelInto } from "./block-handle.js";
 import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection, NodeSelection } from "@tiptap/pm/state";
 import {
@@ -573,7 +573,8 @@ export function buildCommandRegistry(editor, opts) {
       group: "Turn into",
       hint: t.hint,
       keys: t.keys,
-      run: t.run,
+      // The keys' own rule: a block that would lose something, such as a callout's title, is left alone.
+      run: (ed) => canTurn(ed) && t.run(ed),
     });
   }
 
