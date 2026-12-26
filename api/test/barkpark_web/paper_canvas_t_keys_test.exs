@@ -64,14 +64,15 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
   # listed: their Norwegian leaves out a slot, a stored type name.
   # __chip_words_mounted.test.mjs holds readonly-atom-node.js, and
   # painted-text-inline.js with the files that name its fields, and
-  # __control_words_mounted.test.mjs holds image-node.js, technical-node.js and
-  # terminal-node.js.
+  # __control_words_mounted.test.mjs holds card-node.js, image-node.js,
+  # stage-node.js, technical-node.js and terminal-node.js.
   @refusals ~w(
     portable-text-boundary.js
     canvas/clipboard-paste-policy.js
     canvas/html-table-paste.js
     canvas/canvas-lifecycle.js
     canvas/canvas-methods-paste-media.js
+    canvas/card-node.js
     canvas/diff-inline.js
     canvas/filetree-inline.js
     canvas/image-node.js
@@ -82,6 +83,7 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
     canvas/readonly-atom-node.js
     canvas/rows-node.js
     canvas/section-node.js
+    canvas/stage-node.js
     canvas/table-node.js
     canvas/technical-node.js
     canvas/terminal-node.js

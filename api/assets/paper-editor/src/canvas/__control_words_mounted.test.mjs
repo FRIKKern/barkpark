@@ -1,7 +1,7 @@
-// The words on the canvas's own controls are in the page's language: the fields on a picture, a diff and a file tree, the
-// button over a Card's picture, a Terminal's "live", the chip of a block carried in a column or a terminal, and the slash
-// menu's rows for masters and declared blocks. They are read off what is drawn, never from a list: a word the server's map
-// lacks fails here.
+// The words on the canvas's own controls are in the page's language: the fields on a picture, a diff, a file tree and a
+// Stage, a Card's picture and button, a Terminal's "live", the link button over marked text, the chip of a block carried in
+// a column or a terminal, and the slash menu's rows for masters and declared blocks. They are read off what is drawn, never
+// from a list: a word the server's map lacks fails here.
 // Run: node src/canvas/__control_words_mounted.test.mjs
 import assert from "node:assert/strict";
 import { mount, paragraph, run, tick, window } from "./__mounted_canvas.mjs";
@@ -9,6 +9,7 @@ import { EN, MARKED, NB, inLanguage, keysIn, pastTheMap, wordsIn } from "./__wor
 import { SHOWN } from "./paste-shown.js";
 import { FLEET_KIND_LABELS, heldChipLabel } from "./fleet-model.js";
 import { parseVocabulary, slashItemsForVocabulary } from "./vocabulary.js";
+import { FormatBubble } from "../format-bubble.js";
 import { SlashMenu, readMasterItems } from "../slash-menu.js";
 import { loadStringsFrom } from "../i18n.js";
 
@@ -66,6 +67,21 @@ test("the button over a Card's picture", async () => {
   await inBoth(card(""), button, ["Replace Card image"]);
   await inBoth(card("7"), button, ["Replace Card image: 7"]);
 });
+
+test("the choice on a Card's button", () => inBoth([{ id: "c", type: "card" }], inside('[data-test-id="paper-card-action-priority"]'), ["Primary", "Secondary"]));
+
+test("the hints on a Stage", () => inBoth([{ id: "s", type: "stage", title: "1" }], inside(".bp-canvas-stage__controls"),
+  ["kind", "title", "detail", "files", "source"]));
+
+test("the button that picks an image does not share its word with a field type", () =>
+  drawn([{ id: "i", type: "image", src: "/1.png", alt: "" }], NB, (canvas) =>
+    assert.equal(canvas.querySelector(".bp-canvas-image-pick").textContent, "Velg")));
+
+test("the link button over marked text", () => inBoth([paragraph("p", "1")], () => {
+  const bubble = new FormatBubble({ editor: null });
+  bubble._build();
+  try { return wordsIn(bubble._el.querySelector(".bp-paper-format__btn--link")); } finally { bubble.destroy(); }
+}, ["Link", "Link", "link"]));
 
 test("a Terminal's live button, off and on", async () => {
   const terminal = (more) => [{ id: "t", type: "terminal", children: [paragraph("t-1", "1")], ...more }];

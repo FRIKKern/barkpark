@@ -184,7 +184,7 @@ export class FormatBubble {
     sep.className = "bp-paper-format__sep";
     el.appendChild(sep);
 
-    el.appendChild(this._mkBtn("link", "link", "bp-paper-format__btn--link", "Link"));
+    el.appendChild(this._mkBtn("link", t("link"), "bp-paper-format__btn--link", "Link"));
 
     // Inline link input row (hidden until the link button is pressed).
     const row = document.createElement("div");

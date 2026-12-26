@@ -8597,6 +8597,7 @@ msgid "denied"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/chat_live.ex:4550
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "detail"
 msgstr ""
@@ -18183,6 +18184,26 @@ msgstr ""
 #: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "· %{type} ·"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "kind"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "files"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Select%{image}"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "link"
 msgstr ""
 
 #: lib/barkpark_web/studio_locale.ex

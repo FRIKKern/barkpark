@@ -1212,6 +1212,12 @@ defmodule BarkparkWeb.StudioLocale do
       "Replace Card image: %{alt}" => gettext("Replace Card image: %{alt}", alt: "%{alt}"),
       # A block carried in a column or a terminal.
       "· %{type} ·" => gettext("· %{type} ·", type: "%{type}", name: "%{name}"),
+      # The fields on a Stage, the button that picks an image, and the link button over marked text.
+      "kind" => gettext("kind"),
+      "detail" => gettext("detail"),
+      "files" => gettext("files"),
+      "Select%{image}" => gettext("Select%{image}", image: "%{image}"),
+      "link" => gettext("link"),
       # The slash menu: the blocks a field declares, and the masters, by size.
       "Blocks" => gettext("Blocks"),
       "custom block" => gettext("custom block"),
