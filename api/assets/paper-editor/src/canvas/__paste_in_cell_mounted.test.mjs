@@ -42,6 +42,8 @@ const LINES = {
   "one cell from a spreadsheet": ["", "Tea\r\n", "Tea"],
   "a Markdown list": ["", "- Tea\n- Cake", "Tea\nCake"],
   "one numbered line": ["", "1. Tea", "1. Tea"],
+  "one numbered line that begins with spaces": ["", "   1. Tea", "   1. Tea"],
+  "a name that begins with a letter and a full stop": ["", " C. Hansen", " C. Hansen"],
   "paragraphs": ["<p>Tea <b>hot</b></p><p>Cake <a href=\"https://example.com/c\">here</a></p>", "Tea hot\nCake here", "Tea hot\nCake here"],
   "a nested list": ["<ul><li>Tea<ul><li>Green</li></ul></li><li>Cake</li></ul>", "Tea\nGreen\nCake", "Tea\nGreen\nCake"],
   "a line break": ["<p>Tea<br>Cake</p>", "Tea\nCake", "Tea\nCake"],
@@ -54,6 +56,7 @@ const HOLDS_NOT = {
 };
 for (const [name, table] of Object.entries({ "a table": TABLE, "a table with merged cells": MERGED })) for (const [where, hold] of Object.entries(PLACES)) {
   const page = () => mount({}, hold([paragraph("p", "Above"), table, paragraph("q", "Below")]));
+  const last = table.spans ? "b3" : "c3"; // a merged b3 covers the place of c3, which is not there
 
   test(`lines stay in a cell of ${name} ${where}, and one undo takes them away`, async () => {
     for (const [way, [html, text, want]] of Object.entries(LINES)) for (const cell of ["Ship", "a1", "b3"]) {
@@ -89,7 +92,7 @@ for (const [name, table] of Object.entries({ "a table": TABLE, "a table with mer
     }
   });
   test(`a paste over several cells, and out of ${name} ${where}`, async () => {
-    for (const [from, to, lands] of [["b1", "c2", "b1"], ["Above", "a1", null], ["c3", "Below", "c3"]]) {
+    for (const [from, to, lands] of [["b1", "c2", "b1"], ["Above", "a1", null], [last, "Below", last]]) {
       const canvas = await page();
       const before = doc(canvas);
       select(canvas, spot(canvas, from).from + 1, spot(canvas, to).from + 1);
