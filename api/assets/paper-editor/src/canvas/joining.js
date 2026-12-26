@@ -17,15 +17,18 @@ export function holdsBesideText(node) {
 }
 
 // Which way a key joins, as ProseMirror binds them: -1 back, 1 forward, 0 not such a key. Held keys change nothing in
-// that, but on a Mac there are three more.
-function joinWay(event) {
+// that, but on a Mac there are four more.
+export function joinWay(event) {
   const { key, code, ctrlKey, altKey, metaKey } = event;
   if (key === "Backspace") return ctrlKey && altKey && isMacPlatform() ? 1 : -1;
   if (key === "Delete") return 1;
   if (metaKey || !isMacPlatform()) return 0;
-  if (ctrlKey && !altKey && key === "h") return -1;
+  if (ctrlKey && !altKey) return key === "h" ? -1 : key === "d" ? 1 : 0;
   return altKey && !ctrlKey && code === "KeyD" ? 1 : 0;
 }
+
+// Right after a typed mark was turned, Backspace takes the turn back.
+export const takesTurnBack = (state) => state.plugins.some((plugin) => plugin.spec.isInputRules && plugin.getState(state));
 
 // The block beside the caret's, out of a list if need be, but never out of a section, a tab or a table. `near`: they
 // have the same parent.
@@ -46,8 +49,7 @@ export function keepsBesideText(editor, event) {
   const { state, view } = editor;
   const { $cursor } = state.selection;
   if (!$cursor || $cursor.parentOffset !== (way < 0 ? 0 : $cursor.parent.content.size)) return false;
-  // Right after a typed mark was turned, Backspace takes the turn back.
-  if (way < 0 && state.plugins.some((plugin) => plugin.spec.isInputRules && plugin.getState(state))) return false;
+  if (way < 0 && takesTurnBack(state)) return false;
 
   const here = $cursor.parent;
   const empty = here.content.size === 0;
