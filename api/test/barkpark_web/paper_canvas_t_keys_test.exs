@@ -11,8 +11,8 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
   alias BarkparkWeb.StudioLocale
 
   @pinned_misses %{
-    {"canvas/canvas-editor-schema.js:353", "an expression it cannot follow"} =>
-      "PLACEHOLDER.heading is a function; a heading returns at line 351, before this line",
+    {"canvas/canvas-editor-schema.js:354", "an expression it cannot follow"} =>
+      "PLACEHOLDER.heading is a function; a heading returns at line 352, before this line",
     {"canvas/fleet-model.js:77", "nameOf(): not a function of this file"} =>
       "a block's name from paste-shown.js; __chip_words_mounted.test.mjs holds each to the strings",
     {"canvas/fleet-model.js:84", "nameOf(): not a function of this file"} =>
