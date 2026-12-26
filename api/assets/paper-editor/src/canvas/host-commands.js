@@ -18,7 +18,7 @@
 // callout, a note or a named quote is not turned, because its title or name would go.
 
 import { allowedBlockTypes, allowedHeadingLevels, markAllowed, quoteTypeFor, pdTypeOf } from "./vocabulary.js";
-import { canTurn, canTurnLines, isLineOf, QUOTES, selectedLines, topLevelIndexAtSelection, turnLinesInto, turnTopLevelInto } from "./block-handle.js";
+import { canTurn, canTurnLines, inLockedList, isLineOf, QUOTES, selectedLines, topLevelIndexAtSelection, turnLinesInto, turnTopLevelInto } from "./block-handle.js";
 import { applyLink, applyMark, linkHref, markToggle } from "../format-bubble.js";
 
 // Portable-doc mark names (the contract's) → the canvas's TipTap marks.
@@ -141,7 +141,7 @@ export function canSetBlockStyle(editor, style, vocab) {
 export function canToggleList(editor, kind, vocab) {
   if (!LIST_TOGGLE[kind]) return false;
   if (vocab && !vocab.lists.includes(kind)) return false;
-  return canRun(editor, LIST_TOGGLE[kind]);
+  return !inLockedList(editor.state) && canRun(editor, LIST_TOGGLE[kind]);
 }
 
 // ── apply ──────────────────────────────────────────────────────────────────
@@ -189,6 +189,8 @@ export function setBlockStyle(editor, style, vocab) {
 }
 
 export function toggleList(editor, kind) {
+  // As the palette's rows: a list of the document's template keeps its kind and its lines.
+  if (inLockedList(editor.state)) return false;
   const current = listKindAt(editor.state);
   const { $from } = editor.state.selection;
   // A whole top-level list changing kind stays the same block (its id is kept).
