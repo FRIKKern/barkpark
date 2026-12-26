@@ -1075,7 +1075,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     {dotted, rest} =
       Enum.split_with(params, fn {k, v} ->
         doc_key?(k) and foldable?(k, v, touched) and
-          not kept_value?(k, v, targets, {row_keys, base_form})
+          not kept_value?(k, v, targets, {row_keys, base_form, socket})
       end)
 
     if dotted == [] do
@@ -1361,17 +1361,36 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # The stored value is read at the row the post is for: by its posted `_key`,
   # where the row is now (`row_path/4`), never at the posted index, which
   # after another editor moved the rows holds another row (task-9dc943bf59b530fa).
-  defp kept_value?(key, "", targets, {row_keys, form}) do
-    key not in targets and
+  #
+  # A codelist over a stored number posts the number's text ("7" for 7,
+  # `CodelistField`). That is kept as the number by the same rule
+  # (task-06f9fe167ea290dc).
+  defp kept_value?(key, value, targets, {row_keys, form, socket}) do
+    (value == "" or number_text?(value)) and key not in targets and
       with [_ | _] = path <- StudioLive.parse_path(key),
            {:ok, path} <- row_path(path, row_keys, form, nil) do
-        stored_at(form, path) |> then(&(not is_nil(&1) and not is_binary(&1)))
+        case stored_at(form, path) do
+          stored when value == "" ->
+            not is_nil(stored) and not is_binary(stored)
+
+          stored when is_number(stored) ->
+            to_string(stored) == value and
+              match?(%{"type" => "codelist"}, Shared.find_field_by_path(socket, path))
+
+          _ ->
+            false
+        end
       else
         _ -> false
       end
   end
 
-  defp kept_value?(_key, _value, _targets, _form), do: false
+  # What `to_string/1` can make of a number, told by its start and length, so
+  # a long text's path is not walked for it.
+  defp number_text?(<<c, _::binary>> = value) when c in ?0..?9 or c == ?-,
+    do: byte_size(value) <= 32
+
+  defp number_text?(_value), do: false
 
   defp doc_key?(key), do: is_binary(key) and String.starts_with?(key, "doc[")
 

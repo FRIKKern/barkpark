@@ -209,6 +209,55 @@ defmodule BarkparkWeb.Components.Fields.CodelistFieldTest do
     end
   end
 
+  # task-06f9fe167ea290dc: an import stored the number 7 where the list has the
+  # code "7". The control showed no pick, or "Not a code".
+  describe "a stored number" do
+    setup do
+      code = &%{code: "#{&1}", translations: [%{language: "eng", label: "No #{&1}"}]}
+      {few, many} = {Enum.map(7..8, code), Enum.map(1..101, code)}
+      {:ok, _} = Codelists.register("onixedit", "onixedit:num_few", %{issue: "1", values: few})
+      {:ok, _} = Codelists.register("onixedit", "onixedit:num_many", %{issue: "1", values: many})
+      :ok
+    end
+
+    defp draw(list, value, kept) do
+      render_component(&CodelistField.codelist_field/1, %{
+        field: %Field{name: "n", type: "codelist", codelist_id: "onixedit:" <> list, version: 1},
+        value: value,
+        kept: kept,
+        plugin_name: "onixedit"
+      })
+      |> LazyHTML.from_fragment()
+    end
+
+    defp selected(html) do
+      for option <- LazyHTML.query(html, "option[selected]"),
+          do: {LazyHTML.attribute(option, "value"), String.trim(LazyHTML.text(option))}
+    end
+
+    for kept <- [true, false] do
+      test "is the pick of the code it reads as (kept: #{kept})" do
+        assert [{["7"], text}] = selected(draw("num_few", 7, unquote(kept)))
+        assert text =~ "No 7"
+      end
+
+      test "that the list does not hold is shown as not in the list (kept: #{kept})" do
+        assert selected(draw("num_few", 9, unquote(kept))) == [{["9"], "9 (not in list)"}]
+        assert selected(draw("num_few", 1.5, unquote(kept))) == [{["1.5"], "1.5 (not in list)"}]
+      end
+
+      test "is the combobox's text (kept: #{kept})" do
+        input = LazyHTML.query(draw("num_many", 7, unquote(kept)), "input")
+        assert LazyHTML.attribute(input, "value") == ["7"]
+        assert LazyHTML.attribute(input, "data-codelist-kept") == []
+      end
+    end
+
+    test "a value that is no code and no number is still drawn as kept" do
+      assert [{[""], "Not a code" <> _}] = selected(draw("num_few", nil, true))
+    end
+  end
+
   describe "no blocking script in head (golden rule #4)" do
     test "component emits no <script> tag at all" do
       field = %Field{

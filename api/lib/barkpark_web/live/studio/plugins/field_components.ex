@@ -47,7 +47,7 @@ defmodule BarkparkWeb.Studio.Plugins.FieldComponents do
   def array_of(assigns), do: ArrayField.array_field(assigns)
 
   attr :field, :map, required: true
-  attr :value, :string, default: nil
+  attr :value, :any, default: nil
   attr :errors, :map, default: %{}
   attr :on_change, :string, default: nil
   attr :plugin_name, :string, default: "core"
