@@ -1196,6 +1196,35 @@ defmodule BarkparkWeb.StudioLocale do
       "File tree line %{n}" => gettext("File tree line %{n}", n: "%{n}"),
       "File tree legend" => gettext("File tree legend"),
       "Diff line %{n}" => gettext("Diff line %{n}", n: "%{n}"),
+      # The fields on a picture, a diff and a file tree, and the button over a Card's picture.
+      "alt text" => gettext("alt text"),
+      "image alt text" => gettext("image alt text"),
+      "image url" => gettext("image url"),
+      "width px" => gettext("width px"),
+      "image width in pixels" => gettext("image width in pixels"),
+      "Unified diff" => pgettext("paper editor", "Unified diff"),
+      "Edit diff" => gettext("Edit diff"),
+      "Edit file tree" => gettext("Edit file tree"),
+      "diff File" => gettext("diff File"),
+      "diff Language" => gettext("diff Language"),
+      "filetree Legend" => gettext("filetree Legend"),
+      "Replace Card image" => gettext("Replace Card image"),
+      "Replace Card image: %{alt}" => gettext("Replace Card image: %{alt}", alt: "%{alt}"),
+      # A block carried in a column or a terminal.
+      "· %{type} ·" => gettext("· %{type} ·", type: "%{type}", name: "%{name}"),
+      # The slash menu: the blocks a field declares, and the masters, by size.
+      "Blocks" => gettext("Blocks"),
+      "custom block" => gettext("custom block"),
+      "Master" => gettext("Master"),
+      "%{title} (linked)" => gettext("%{title} (linked)", title: "%{title}"),
+      "master" => gettext("master"),
+      "master element" => gettext("master element"),
+      "master widget" => gettext("master widget"),
+      "master section" => gettext("master section"),
+      "linked master" => gettext("linked master"),
+      "linked master element" => gettext("linked master element"),
+      "linked master widget" => gettext("linked master widget"),
+      "linked master section" => gettext("linked master section"),
       "This is the header row. To remove it, first press \"header\" to make it a normal row." =>
         gettext(
           "This is the header row. To remove it, first press \"header\" to make it a normal row."

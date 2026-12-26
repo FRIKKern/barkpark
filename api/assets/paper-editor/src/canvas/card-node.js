@@ -415,8 +415,8 @@ export const Card = Node.create({
         mediaPaint.setAttribute(
           "aria-label",
           media && typeof media.alt === "string" && media.alt !== ""
-            ? `Replace Card image: ${media.alt}`
-            : "Replace Card image",
+            ? t("Replace Card image: %{alt}", { alt: media.alt })
+            : t("Replace Card image"),
         );
         if (directMedia) {
           if (mediaPicker.previousElementSibling !== mediaPaint) mediaPaint.after(mediaPicker);

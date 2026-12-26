@@ -214,9 +214,9 @@ export const Image = Node.create({
         input.spellcheck = false;
         return input;
       };
-      const altInput = mkInput("bp-canvas-image-alt", "alt text", "image alt text");
-      const srcInput = mkInput("bp-canvas-image-src", "image url", "image url");
-      const widthInput = mkInput("bp-canvas-image-width", "width px", "image width in pixels");
+      const altInput = mkInput("bp-canvas-image-alt", t("alt text"), t("image alt text"));
+      const srcInput = mkInput("bp-canvas-image-src", t("image url"), t("image url"));
+      const widthInput = mkInput("bp-canvas-image-width", t("width px"), t("image width in pixels"));
       widthInput.type = "number";
       widthInput.min = "16";
       chrome.appendChild(altInput);
