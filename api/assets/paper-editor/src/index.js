@@ -93,6 +93,17 @@ function ghostText(type) {
   }
 }
 
+// Installs a stored card body, or the empty stand-in a locked version has in its
+// place. The stand-in is nobody's words: with nothing to undo it stays out of the
+// history, so undo after the card opens can't bring it back and send it.
+function installCardBody(editor, doc, shownFrom) {
+  if (!cardBodyProjection(shownFrom).editable && !editor.can().undo()) {
+    editor.chain().setMeta("addToHistory", false).setContent(doc, { emitUpdate: false }).run();
+  } else {
+    editor.commands.setContent(doc, { emitUpdate: false });
+  }
+}
+
 // Destroys the editor of an element that has left the page (not merely
 // moved: see `disconnectedCallback`). A function, not a method, so the
 // element's prototype stays the pinned boundary.
@@ -130,6 +141,11 @@ function teardown(el) {
     el._tableEditStatus = null;
   }
   updateLockedLine(el); // no editor, no line
+  if (el._tableDraftKept) { // the kept words left with the editor
+    el._tableDraftKept = false;
+    el._tableDraftJSON = null;
+    el._tableDirtyToken = null;
+  }
   el._settleTableLifecycle(false);
 }
 
@@ -175,6 +191,7 @@ class BpPaperEditor extends HTMLElement {
     this._cardBodySourceError = false;
     this._tableEditable = true;
     this._tableDraftJSON = null;
+    this._tableDraftKept = false; // shown, but never sent: it doesn't fit the server's version
     this._tableDirtyToken = null;
     this._tableAwaitingCells = [];
     this._tablePendingAction = null;
@@ -439,6 +456,7 @@ class BpPaperEditor extends HTMLElement {
           this._editorMode !== "card-body" && this._editorMode !== "table",
         );
         updateLockedLine(this);
+        if (this._tableDraftKept) this._scheduleEmit();
       }
     }
   }
@@ -670,6 +688,7 @@ class BpPaperEditor extends HTMLElement {
       this._blockType = value.type || this._blockType;
       if (this._editorMode === "card-body") {
         const projection = cardBodyProjection(value);
+        const opens = projection.editable && !this._cardBodyEditable;
         this._cardBodyEditable = projection.editable;
         // TipTap 2.27 emits an update from setEditable by default. A server
         // projection changing only editability must never become a local body
@@ -691,14 +710,21 @@ class BpPaperEditor extends HTMLElement {
             }));
           }
           if (this._discardCardBodyDraft) {
+            installCardBody(this._editor, projection.doc, this._sourceBlock);
             this._sourceBlock = JSON.parse(JSON.stringify(value));
-            this._editor.commands.setContent(projection.doc, { emitUpdate: false });
           }
           updateLockedLine(this);
           return;
         }
         this._cardBodySourceError = false;
         updateLockedLine(this);
+        if (opens) {
+          // A mount with the locked version, or an `editable` toggle during the lock,
+          // turned sending off; the open card sends again, unless the host says read-only.
+          this._editable = this.getAttribute("editable") !== "false";
+          if (this._editable && !this._bubble) this._bubble = new FormatBubble({ editor: this._editor });
+        }
+        const shownFrom = this._sourceBlock;
         this._sourceBlock = JSON.parse(JSON.stringify(value));
         // Body mutations are FIFO. Retire only the head: a concurrent chrome
         // echo can legitimately carry content equal to a later compensating
@@ -713,7 +739,7 @@ class BpPaperEditor extends HTMLElement {
         if (!preservesDraft) {
           this._cardBodyDraftJSON = null;
           this._cardBodyDirtyToken = null;
-          this._editor.commands.setContent(projection.doc, { emitUpdate: false });
+          installCardBody(this._editor, projection.doc, shownFrom);
         }
       } else {
         this._editor.commands.setContent(blockToTiptap(value), { emitUpdate: false });

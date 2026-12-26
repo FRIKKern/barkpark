@@ -56,7 +56,7 @@ empty paragraph and emits `bp-error` (below).
 |---|---|---|
 | `wikilinkSource` / `tagSource` | the `[[` and `#` menus' sources, as on the canvas (Host callbacks) | — |
 | `flushPendingChanges()` | send the debounced op now | `true` when it sent one |
-| `hasPendingChanges()` | a debounced op, or a table structure change not yet settled | boolean |
+| `hasPendingChanges()` | a debounced op, a table structure change not yet settled, or a table draft kept unsent after `table_draft_incompatible` (until a later version fits it and it is sent, `resolveConflictWithServerBlock()`, or the element leaves the page) | boolean |
 | `focusSelection()` | focus the editing surface where its selection already is (1.22.0) | `true` when it has focus; `false` unmounted |
 | `resolveConflictWithServerBlock(block)` | the user's "use latest": drop the debounce and any draft and take `block` | `false` in table mode for another block's id, else `true` |
 | `applyTableProjection(value, { requestId, rev }?)` | table mode: the server's projection; while a structure change is in flight, only the echo of its request | `true` when taken |

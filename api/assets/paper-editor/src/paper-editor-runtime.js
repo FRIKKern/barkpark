@@ -32,9 +32,10 @@ export const paperEditorRuntimeMethods = Object.freeze({
   },
 
   // Synchronous host seam for navigation / beforeunload guards. The editor is
-  // dirty as soon as its debounce exists, before bp-op has been dispatched.
+  // dirty as soon as its debounce exists, before bp-op has been dispatched, and
+  // while it shows a table draft the server's version has no room for.
   hasPendingChanges() {
-    return Boolean(this._debounceTimer || this._tableSettlement);
+    return Boolean(this._debounceTimer || this._tableSettlement || this._tableDraftKept);
   },
 
   _filterTableTransaction(transaction) {
@@ -111,6 +112,7 @@ export const paperEditorRuntimeMethods = Object.freeze({
     this._cardBodyAwaitingContents = [];
     this._cardBodyDirtyToken = null;
     this._tableDraftJSON = null;
+    this._tableDraftKept = false;
     this._tableDirtyToken = null;
     this._tableAwaitingCells = [];
     this._tablePendingAction = null;
@@ -195,6 +197,11 @@ export const paperEditorRuntimeMethods = Object.freeze({
     } else if (this._editorMode === "table") {
       const forcedCells = this._tableAwaitingCells.flatMap((entry) => entry);
       const initial = buildTableCellsOp(json, this._sourceBlock, forcedCells);
+      // Nothing to send is not the same as nothing changed: a draft that doesn't fit
+      // is kept and counts as unsent, and no bp-noop calls it settled.
+      this._tableDraftKept = !initial && this._tableDraftJSON !== null &&
+        !tableTiptapDocSupported(json, this._sourceBlock);
+      if (this._tableDraftKept) return false;
       if (!initial) {
         const settledToken = this._tableDraftJSON ? this._tableDirtyToken : null;
         this._tableDraftJSON = null;
@@ -436,12 +443,19 @@ export const paperEditorRuntimeMethods = Object.freeze({
       (buildTableCellsOp(this._tableDraftJSON, value, forcedCells) !== null ||
         this._tableAwaitingCells.length > 0);
     if (!preservesDraft) {
-      this._tableDraftJSON = null;
-      this._tableDirtyToken = null;
+      if (!this._tableDraftKept) {
+        this._tableDraftJSON = null;
+        this._tableDirtyToken = null;
+      }
       this._installTableProjectionDoc(projection.doc);
     }
     if (this._tablePendingAction && this._tableAwaitingCells.length === 0) {
       this._emitTableStructure();
+    }
+    // A kept draft fits again: send it, or settle it when the server has the same words.
+    if (this._tableDraftKept) {
+      if (preservesDraft) this._scheduleEmit();
+      else this._emitOp();
     }
     return true;
   },
