@@ -252,6 +252,46 @@ func TestRolloutStatusRendersState(t *testing.T) {
 	}
 }
 
+func TestRolloutStatusSaysWhyItStopped(t *testing.T) {
+	const why = "The rollout stopped at acme. It was asked to update to v0.3.0, and 20 minutes later it does not answer."
+	autoupdateServer(t, 200, `{"halted":true,"halted_reason":"`+why+`","eligible":3,"behind":4,"in_flight":0}`)
+	stdout, stderr, code := runRollout(t, "table", "status")
+	if code != exitOK {
+		t.Fatalf("exit=%d stderr=%s", code, stderr)
+	}
+	for _, want := range []string{"HALTED", why, "bp cloud rollout resume"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("status lacks %q:\n%s", want, stdout)
+		}
+	}
+}
+
+// The reason holds names from outside: nothing in it steers the terminal.
+func TestRolloutStatusReasonIsPlainText(t *testing.T) {
+	autoupdateServer(t, 200, `{"halted":true,"halted_reason":"stopped at a\u001b[2J\nrollout: running"}`)
+	stdout, stderr, code := runRollout(t, "table", "status")
+	if code != exitOK {
+		t.Fatalf("exit=%d stderr=%s", code, stderr)
+	}
+	if strings.Contains(stdout, "\x1b") || !strings.Contains(stdout, "stopped at a[2J rollout: running\n") {
+		t.Fatalf("the reason was not made plain:\n%q", stdout)
+	}
+}
+
+// Halted by a person, or an older control plane: no reason, and no empty line for one.
+func TestRolloutStatusHaltedWithoutAReason(t *testing.T) {
+	for _, body := range []string{`{"halted":true}`, `{"halted":true,"halted_reason":null}`} {
+		autoupdateServer(t, 200, body)
+		stdout, stderr, code := runRollout(t, "table", "status")
+		if code != exitOK {
+			t.Fatalf("exit=%d stderr=%s", code, stderr)
+		}
+		if strings.Contains(stdout, "why:") {
+			t.Fatalf("a reason nobody gave:\n%s", stdout)
+		}
+	}
+}
+
 func TestRolloutHaltPostsAndReceipts(t *testing.T) {
 	rec := autoupdateServer(t, 200, `{"ok":true,"halted":true}`)
 	stdout, _, code := runRollout(t, "table", "halt")

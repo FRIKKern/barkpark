@@ -330,12 +330,16 @@ func runRolloutAction(out *writer, g globals, args []string, verb string) int {
 	return exitOK
 }
 
-// renderRolloutState prints the human view: the headline halted/running line and
-// any counters the control plane reported (each shown only when present — an
+// renderRolloutState prints the human view: the headline halted/running line, why
+// the rollout stopped if it did so by itself, and any counters the control plane reported (each shown only when present — an
 // older CP that omits them is honest about that, never a fabricated zero).
 func renderRolloutState(out *writer, state cloudclient.RolloutState) {
 	if state.Halted {
 		out.outf("%s", out.paintCell("rollout: HALTED", "warn"))
+		if state.HaltedReason != "" {
+			out.outf("  why:       %s", sanitizeCell(state.HaltedReason))
+			out.outf("  go on:     bp cloud rollout resume")
+		}
 	} else {
 		out.outf("%s", out.paintCell("rollout: running", "ok"))
 	}
@@ -450,6 +454,8 @@ WHAT IT DOES
 
     status   is the rollout running or halted, and how many boxes are eligible /
              behind / in-flight (each shown when the control plane reports it).
+             The rollout halts by itself when a box does not get to the new
+             version. Then status says which box, why, and how to go on.
     halt     stop advancing ANY instance — the emergency brake when a blessed
              release turns out bad. In-flight boxes finish; nothing new starts.
     resume   restart a halted rollout.

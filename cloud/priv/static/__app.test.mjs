@@ -3235,7 +3235,7 @@ test("cch-w63-bl: operatorRowState's unknown NOTE never asserts an absence the p
   );
 });
 
-test("gr-p5: operatorRowState settle math — null-guarded, 20m grace, overdue is pause-not-retry", () => {
+test("gr-p5: operatorRowState settle math — null-guarded, 20m grace, overdue stops the rollout", () => {
   const now = Date.parse("2026-07-19T18:00:00.000000Z");
   // GR48: autoupdate_triggered_at is NULL for a freshly-registered box.
   assert.equal(hooks.operatorRowState({ update_state: "behind", autoupdate_triggered_at: null }, now).label, "Behind");
@@ -3254,8 +3254,8 @@ test("gr-p5: operatorRowState settle math — null-guarded, 20m grace, overdue i
   assert.match(hooks.operatorRowState({ update_state: "current", autoupdate_triggered_at: at12 }, now).label, /^SETTLE/);
   const overdue = hooks.operatorRowState({ update_state: "behind", autoupdate_triggered_at: "2026-07-19T17:30:00.000000Z" }, now);
   assert.equal(overdue.label, "SETTLE — overdue past 20m");
-  assert.match(overdue.note, /pauses this instance instead of retrying it/,
-    "the overdue note states the worker's real behaviour: pause, not retry");
+  assert.match(overdue.note, /stops the whole rollout until someone resumes it/,
+    "the overdue note states the worker's real behaviour: a stop, not a retry");
   // A garbage timestamp degrades to the update_state, never NaN.
   assert.equal(hooks.operatorRowState({ update_state: "behind", autoupdate_triggered_at: "nonsense" }, now).label, "Behind");
 });
@@ -3391,9 +3391,9 @@ test("gr-p5: operatorCanaryCardHtml reads the REAL envelope — staging_gate_ope
   // A per-row staging_gate_open is NOT the contract and must not be read.
   const perRow = hooks.operatorCanaryCardHtml({ barkparks: [{ name: "x", channel: "prod", staging_gate_open: true }] });
   assert.match(perRow, /closed — staging is behind or paused/, "an absent top-level flag reads closed, never per-row");
-  // GR40/GR50 vocabulary: 20 minutes, serial, pause-not-retry — and NEVER 30m.
+  // GR40/GR50 vocabulary: 20 minutes, serial, a stop until someone resumes — and NEVER 30m.
   assert.match(html, /Gates: SETTLE 20m &rarr; health GATE &rarr; ADVANCE/);
-  assert.match(html, /hasn't reported itself current within 20 minutes is paused, not retried/);
+  assert.match(html, /hasn't reported itself current within 20 minutes stops the whole rollout until someone resumes it/);
   assert.match(html, /serial — one instance at a time/);
   assert.ok(!html.includes("30m") && !html.includes("30 minutes"), "the design mock's 30m is never rendered");
   // Empty + unreadable states.

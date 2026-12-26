@@ -165,14 +165,14 @@ defmodule BarkparkCloud.Web.RouterAutoupdateRolloutGaugeTest do
   ## §1 — the cross-surface lock
 
   describe "§1 the emitted key set is pinned to the Go RolloutState json tags" do
-    test "the Go side is READ, non-empty, and exactly the four rollout fields" do
+    test "the Go side is READ, non-empty, and exactly the five rollout fields" do
       # THE ANTI-VACUITY FLOOR. Every arm below compares against this set; a
       # regex that silently matched nothing would make all of them pass on an
       # empty MapSet, which is the shape a broken extractor takes.
       src = File.read!(@client_go)
       tags = Go.struct_tags(src, "RolloutState")
 
-      assert tags == MapSet.new(["halted", "in_flight", "behind", "eligible"]),
+      assert tags == MapSet.new(["halted", "halted_reason", "in_flight", "behind", "eligible"]),
              "internal/cloudclient/client.go RolloutState tags drifted: #{inspect(tags)}"
 
       # The control that the extractor can answer NO: a struct that does not
@@ -240,7 +240,7 @@ defmodule BarkparkCloud.Web.RouterAutoupdateRolloutGaugeTest do
       # The control first: unmutated, the two sides agree.
       assert live == tags
 
-      for dropped <- ["eligible", "behind", "in_flight", "halted"] do
+      for dropped <- ["eligible", "behind", "in_flight", "halted", "halted_reason"] do
         refute MapSet.delete(live, dropped) == tags,
                "dropping #{dropped} from the payload must red this lock; it did not"
       end
