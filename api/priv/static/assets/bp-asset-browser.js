@@ -3,6 +3,11 @@
 // Modal grid over GET /v1/media/:dataset/search. Used standalone
 // or opened from bp-media-picker ("Browse library"). Emits
 // CustomEvent("bp-asset-select", { detail: { id, url, title, mime, asset } }).
+//
+// The library is a modal <dialog>. In the desk a row of a list opens in one too,
+// and over that only another modal <dialog> can be seen and pressed, whatever
+// the z-index. The element stays under <body>, so a page redrawn meanwhile does
+// not take the library away.
 
 (function () {
   function esc(s) {
@@ -45,7 +50,7 @@
       this.hidden = true;
       this.className = "bp-ab-overlay";
       this.innerHTML =
-        '<div class="bp-ab-dialog" role="dialog" aria-modal="true" aria-label="Media library">' +
+        '<dialog class="bp-ab-dialog" role="dialog" aria-modal="true" aria-label="Media library">' +
         '<header class="bp-ab-header">' +
         '<h2 class="bp-ab-title">Media library</h2>' +
         '<input type="search" class="bp-ab-search form-input" placeholder="Search assets…" aria-label="Search assets" />' +
@@ -56,7 +61,7 @@
         '<div class="bp-ab-empty text-sm text-muted" hidden>No matching assets</div>' +
         '<div class="bp-ab-loading text-sm text-muted">Loading…</div>' +
         "</div>" +
-        "</div>";
+        "</dialog>";
 
       this._dialog = this.querySelector(".bp-ab-dialog");
       this._grid = this.querySelector(".bp-ab-grid");
@@ -65,14 +70,33 @@
       this._search = this.querySelector(".bp-ab-search");
 
       this.querySelector(".bp-ab-close").addEventListener("click", () => this.close());
+      // A press on the dimmed page round the library lands on the dialog itself.
       this.addEventListener("click", (e) => {
-        if (e.target === this) this.close();
+        if (e.target === this || (e.target === this._dialog && this._isOutside(e))) this.close();
+      });
+      // The browser closed it (a phone's back button).
+      this._dialog.addEventListener("close", () => {
+        if (this._open && !this._dialog.open) this.close();
       });
       this._search.addEventListener("input", (e) => {
         this._filter = e.target.value || "";
         clearTimeout(this._searchTimer);
         this._searchTimer = setTimeout(() => this._loadAssets(), 250);
       });
+    }
+
+    _isOutside(e) {
+      const r = this._dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    }
+
+    // Shows or shuts the dialog (a host without modal dialogs: the attribute).
+    _setShown(shown) {
+      const d = this._dialog;
+      if (!d || d.open === shown) return;
+      const native = shown ? d.showModal : d.close;
+      if (typeof native === "function") native.call(d);
+      else d.toggleAttribute("open", shown);
     }
 
     // The opener's words (bp-media-picker hands over its stamped media map),
@@ -102,9 +126,12 @@
       // closes, Tab stays inside, and close() gives focus back to the opener.
       if (!this._open) {
         const mf = window.BarkparkModalFocus;
-        this._release =
-          mf && typeof mf.trap === "function" ? mf.trap(this, { onEscape: () => this.close() }) : null;
+        this._trap = { onEscape: () => this.close() };
+        this._release = mf && typeof mf.trap === "function" ? mf.trap(this, this._trap) : null;
       }
+      // `opener()` answers with the button that opens the library now: the one
+      // pressed can be drawn again while the library is open.
+      this._opener = opts.opener || null;
       clearTimeout(this._searchTimer);
       this._searchTimer = null;
       this._onSelect = opts.onSelect || null;
@@ -119,6 +146,7 @@
 
       this.hidden = false;
       this._open = true;
+      this._setShown(true);
       this._filter = "";
       if (this._search) this._search.value = "";
       this._assets = [];
@@ -134,11 +162,18 @@
       this._open = false;
       this._loadGeneration++;
       this._requestContext = null;
+      // Shut before the focus goes back: until then the page takes none.
+      this._setShown(false);
       this.hidden = true;
       this._onSelect = null;
       const release = this._release;
+      const opener = this._opener;
       this._release = null;
-      if (release) release();
+      this._opener = null;
+      if (release) {
+        this._trap.fallback = opener ? opener() : null;
+        release();
+      }
     }
 
     _dataset() {

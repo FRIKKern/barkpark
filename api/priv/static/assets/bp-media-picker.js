@@ -464,6 +464,69 @@ function bpMediaPickerDoc() {
   return form ? form.getAttribute("phx-value-_bp_doc") : null;
 }
 
+// ── the focus, when a save draws the field again ────────────────────────────
+// A row's picker is named by the value it holds, so the save of a new picture or
+// alt text puts another picker in its place, and the focus went to the page with
+// the old one: from the button the library had just given it back to, or from the
+// middle of an alt text. The new picker takes it, with the caret and the words
+// typed since the save was sent. `bp:patch-start` and `bp:patch-end` are the
+// page's own word round each redraw (root.html.heex).
+const BP_MP_KEEPS = [".bp-mp-browse", ".bp-mp-alt"];
+
+function bpMediaPickerHeld() {
+  const at = document.activeElement;
+  const control = at && at.matches ? BP_MP_KEEPS.find((sel) => at.matches(sel)) : null;
+  const picker = control ? at.closest("bp-media-picker") : null;
+  if (!picker || !picker._inForm) return null;
+  return {
+    control: control,
+    picker: picker,
+    place: picker.parentElement.parentElement,
+    doc: bpMediaPickerDoc(),
+    from: at.selectionStart,
+    to: at.selectionEnd
+  };
+}
+
+function bpMediaPickerHandOver(held) {
+  const at = document.activeElement;
+  if ((at && at !== document.body) || held.doc !== bpMediaPickerDoc()) return;
+  const same = held.picker.isConnected;
+  const next = same
+    ? held.picker
+    : held.place && held.place.isConnected
+      ? held.place.querySelector(':scope > [phx-hook="BarkparkFieldBridge"] > bp-media-picker')
+      : null;
+  const to = next && next.querySelector(held.control);
+  if (!to) return;
+  if (held.control !== ".bp-mp-alt") return to.focus();
+  // Words go with their own picture only: a row with no key can have given its
+  // place to another.
+  const picture = (m) => m.assetRef || m.assetId || m.url;
+  const was = held.picker.meta;
+  if (!same && (!picture(was) || picture(was) !== picture(next.meta))) return;
+  const drawn = bpParseMediaValue(held.picker.getAttribute("value") || "").alt;
+  if (!same && was.alt !== drawn && was.alt !== next.meta.alt) {
+    to.value = was.alt;
+    next.setPart("alt", was.alt);
+  }
+  to.focus();
+  to.setSelectionRange(held.from, held.to);
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  let held = null;
+  window.addEventListener("bp:patch-start", () => {
+    held = bpMediaPickerHeld();
+  });
+  // A microtask: after a redraw that follows this one at once, and before a key.
+  window.addEventListener("bp:patch-end", () => {
+    const was = held;
+    held = null;
+    if (was) queueMicrotask(() => bpMediaPickerHandOver(was));
+  });
+}
+
 class BpMediaPicker extends HTMLElement {
   constructor() {
     super();
@@ -919,7 +982,12 @@ class BpMediaPicker extends HTMLElement {
       this._clearBtn.addEventListener("click", () => this._removeAndFocusEmpty());
     }
     if (this._browseBtn) {
-      this._browseBtn.addEventListener("click", () => this._openBrowser());
+      // Safari gives a pressed button no focus, and the library gives the focus
+      // back to where it was.
+      this._browseBtn.addEventListener("click", () => {
+        this._browseBtn.focus();
+        this._openBrowser();
+      });
     }
 
     // Ghost mode's actions are right-click-only — a hover tooltip is the
@@ -939,7 +1007,9 @@ class BpMediaPicker extends HTMLElement {
       }
       // Select is the library; with none wired, the file dialog (as the
       // ghost menu's Browse falls back).
-      if (e.target.closest(".bp-mp-bar-select")) {
+      const select = e.target.closest(".bp-mp-bar-select");
+      if (select) {
+        select.focus();
         if (!this._openBrowser()) this._fileInput.click();
         return;
       }
@@ -1050,9 +1120,18 @@ class BpMediaPicker extends HTMLElement {
       scopePrefix: this._scopePrefix(),
       accept: "image/*",
       strings: this._strings,
+      opener: () => this._libraryButton(),
       onSelect: (detail) => this._selectAsset(detail)
     });
     return true;
+  }
+
+  // The button that opens the library, as the field is drawn now. In the bar
+  // "Select" is gone once a picture is chosen: its menu has it.
+  _libraryButton() {
+    if (!this.isConnected) return null;
+    const bar = this._bar && (this.querySelector(".bp-mp-bar-select") || this.querySelector(".bp-mp-options"));
+    return bar || this._browseBtn;
   }
 
   _clearValue() {
