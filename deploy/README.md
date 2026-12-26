@@ -154,7 +154,7 @@ while the status-scoped form answers **404** — with two controls (an existing
 file → 200, the proxied path → 503) identical under both arms, so the difference
 is the status list and nothing else. Reference block + manual arming:
 `deploy/caddy/barkpark-maintenance.caddy`. Offline test harness for the deploy
-script: `bash deploy/instance-deploy_test.sh` — 603 checks: slot selection,
+script: `bash deploy/instance-deploy_test.sh` — 655 checks: slot selection,
 flip, failure semantics, channel seam, coalesce, rollback happy flip-back +
 typed refusals + unhealthy fail-closed, /mcp + /connectors route idempotence
 and their install guards, the precompressed .gz/.br static siblings, and the
@@ -246,6 +246,55 @@ on its own port, flip Caddy only on green, rewrite `.instance-deploy-last`.
 Unhealthy = fail closed: slot re-disabled, Caddy untouched, checkout reset
 back, exit 24. Schema stays forward — rolling back code does NOT undo a
 migration; write a compensating one.
+
+### A chosen version
+
+`DEPLOY_VERSION=<version> bash scripts/self-update.sh`, run in the checkout as
+root, installs exactly that version instead of the newest `main`. It works on a
+box with one checkout and one service (`scripts/deploy-rebuild.sh`) and on a
+slot box (`instance-deploy.sh`), with the same rules
+(`scripts/lib/chosen-version.sh`).
+
+- **What it accepts.** A full 40-character commit sha, or a release tag
+  `vX.Y.Z`. The commit must be on `origin/main`, or be the tip of a branch on
+  `origin` named `release/vX.Y.Z`. That branch must carry the current update
+  scripts, or the box could not move on to `main` afterwards.
+- **An older version** is refused unless `DEPLOY_VERSION_ALLOW_OLDER=1` is set.
+  No migration is run backwards, so older code can meet a newer database. On a
+  box without slots this is the only way back once a version has been accepted;
+  a slot box also has `--rollback`.
+- **The way back.** A box without slots keeps the running build, its dependencies
+  and its commit in `api/_build/kept` until the chosen version has answered
+  healthy as itself. If it does not, they are put back and the service is
+  restarted on them (exit 19). Migrations that were run stay applied. A run that
+  was cut off is finished or undone by the next update, with a choice or
+  without; `api/_build/kept/state` says how far it came. This takes disk: the
+  size of the build, twice that of `api/deps`, and 512 MB. With less free the
+  run is refused (exit 20). A slot box keeps its old slot, as always.
+- **The answer.** The run ends with `asked for:` and `serving:`, which it reads
+  from the server. It fails when they differ. The last pair is kept in
+  `.git/barkpark-chosen-version`, or in `.slots/<slot>.version` on a slot box.
+- **Optional builds** (client, wasm, compressed assets, agent) run after the
+  chosen version serves, so a slow one cannot delay it.
+- **It is one install, not a hold.** The next update without a choice goes to
+  `main`, and so does a merge that deploys to that box.
+- **The new scripts must be on the box first.** Older ones do not read
+  `DEPLOY_VERSION`. If you copied them in and the run is refused, the box still
+  has them as local edits, and a later update may refuse because of that. Undo
+  the copy with `git checkout -- scripts deploy` and
+  `git clean -f scripts/lib/chosen-version.sh`.
+
+| Exit | Meaning |
+|---|---|
+| 16 | Refused: not a version this box may install. Nothing was changed. |
+| 17 | Refused: older than the running version. Nothing was changed. |
+| 25 | Refused: the older version cannot read field seals this box holds. Nothing was changed. |
+| 20 | Refused: too little disk to keep the running version. Nothing was changed. |
+| 19 | Failed: the chosen version did not work, and the previous one serves again. |
+| 18 | Failed: the server does not report the chosen version. A slot box that finds this before the switch keeps the running version. |
+| 11 | Git could not move the checkout. The running version stays. |
+| 15 | On a box without slots: the chosen version failed and the previous one does not serve either, or there was none. |
+| other | As without a choice. A failed build or migration keeps the running version. |
 
 **Rollback past bound field seals is one-way (e067ef7cd, ruling #18).** Since
 that commit, encrypted fields are sealed as `"_bpenc": 2` envelopes, which older
@@ -762,10 +811,10 @@ marker file — the **fail-closed safety boundary**:
 | guerrilla / prod | **absent** | merge → `deploy.yml` | strict **fast-forward `origin/main`** only |
 | staging | **present** | on-demand only — never a merge job | `DEPLOY_REF` (any branch, or a PR as `pull/<n>/head`) from `DEPLOY_REMOTE` (default `origin`), hard reset |
 
-Marker absent, the script refuses any non-ff move — every fleet box can only ever
-advance along `main`, so a random branch can never be pushed to it. Present, it
-opts that ONE box into arbitrary-ref, hard-reset deploys. The boundary is the file,
-not a flag: no marker, no non-`main` deploy, ever.
+Marker absent, the script refuses every `DEPLOY_REF` but `main`, so a random branch
+can never be pushed to a fleet box. The one other door is [a chosen
+version](#a-chosen-version): a commit on `main` or the tip of a `release/vX.Y.Z`
+branch. Present, it opts that ONE box into arbitrary-ref, hard-reset deploys.
 
 **The verb.** `bp cloud deploy staging [--branch <x> | --pr <n>] [--clean]` sshes
 the staging host and runs `instance-deploy.sh` with `DEPLOY_REF` set (default: the
