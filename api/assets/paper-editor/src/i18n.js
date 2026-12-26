@@ -10,18 +10,30 @@
 
 let strings = {};
 
-// Load the map from the nearest `[data-strings]` ancestor of `el` (the canvas
-// run host). No host, or a malformed map, reads English.
-export function loadStringsFrom(el) {
-  strings = {};
+// The map on the nearest `[data-strings]` ancestor of `el`; {} when there is no
+// host or its map is malformed.
+function readStrings(el) {
   const host = el && typeof el.closest === "function" ? el.closest("[data-strings]") : null;
-  if (!host) return;
+  if (!host) return {};
   try {
     const parsed = JSON.parse(host.getAttribute("data-strings") || "{}");
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) strings = parsed;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
   } catch (_e) {
-    strings = {};
+    return {};
   }
+}
+
+// Load the map for a canvas (its run host). No host, or a malformed map, reads
+// English.
+export function loadStringsFrom(el) {
+  strings = readStrings(el);
+}
+
+// The same for an editor of one block (<bp-paper-editor>), which can stand beside
+// or inside a canvas: its host's words are laid over the page's, so an editor whose
+// host sends none, or only some, leaves the rest as the canvas loaded them.
+export function addStringsFrom(el) {
+  strings = { ...strings, ...readStrings(el) };
 }
 
 // `text` is the English (and the key); `vars` fill its %{name} slots.

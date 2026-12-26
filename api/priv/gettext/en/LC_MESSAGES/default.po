@@ -17452,3 +17452,33 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "A table cannot be nested inside another table. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead."
 msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "That change would remove protected Table content. Keep this cell as one non-empty text run."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "This image has no stable ID yet. Try again after saving."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Loading note preview (read-only)…"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Note preview unavailable (read-only)."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Note lead (optional)"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Note label"
+msgstr ""

@@ -9,6 +9,7 @@
 import { Node, mergeAttributes } from "@tiptap/core";
 import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { t } from "../i18n.js";
 import { readerPaintClass } from "./embed-node.js";
 
 export const BP_NOTE_BP_TYPE = "note";
@@ -47,7 +48,7 @@ function leadControl(editor, getWidgetPos, shown, key) {
   const onInput = () => { dirty = true; commit(); };
   const onFocus = () => {
     el.setAttribute("role", "textbox");
-    el.setAttribute("aria-label", "Note lead (optional)");
+    el.setAttribute("aria-label", t("Note lead (optional)"));
     el.setAttribute("aria-multiline", "false");
     const live = currentNote(editor, getWidgetPos);
     const raw = live?.node?.attrs?.lead || "";
@@ -224,7 +225,7 @@ export const Note = Node.create({
       fallbackLead.type = "text";
       fallbackLead.className = "bp-canvas-note-field";
       fallbackLead.setAttribute("data-test-id", "paper-note-lead");
-      fallbackLead.setAttribute("aria-label", "Note lead (optional)");
+      fallbackLead.setAttribute("aria-label", t("Note lead (optional)"));
       fallbackLead.setAttribute("role", "textbox");
       fallbackLead.setAttribute("contenteditable", "false");
       dom.appendChild(fallbackLead);
@@ -278,7 +279,7 @@ export const Note = Node.create({
       const onLabelEnd = () => { labelComposing = false; commitLabel(); };
       const onLabelFocus = () => {
         label.setAttribute("role", "textbox");
-        label.setAttribute("aria-label", "Note label");
+        label.setAttribute("aria-label", t("Note label"));
         label.setAttribute("aria-multiline", "false");
       };
       const onLabelBlur = () => {

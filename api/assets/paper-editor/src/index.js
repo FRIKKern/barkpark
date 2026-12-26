@@ -39,6 +39,7 @@ import {
 } from "./convert.js";
 import { BpTable, BpTableRow, BpTableCell, BpTableHeaderCell } from "./canvas/table-node.js";
 import { FormatBubble } from "./format-bubble.js";
+import { addStringsFrom } from "./i18n.js";
 import { paperEditorRuntimeMethods } from "./paper-editor-runtime.js";
 import { paperEditorAutocompleteMethods } from "./paper-editor-autocomplete.js";
 // Internal-link marks (wikilink/blockref/tag) — schema registration only, so
@@ -173,6 +174,7 @@ class BpPaperEditor extends HTMLElement {
     if (this._editor) return; // double-mount guard
 
     ensureStyles();
+    addStringsFrom(this);
 
     // Upgrade-safe property reclaim: a host may set `el.wikilinkSource = …` or
     // `el.block = …` BEFORE the custom-element definition upgrades this node. In

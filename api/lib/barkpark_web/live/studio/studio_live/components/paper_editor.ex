@@ -1621,7 +1621,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
     <div
       phx-update="ignore"
       id={"paper-ed-" <> Map.fetch!(@block, "id")}
-      phx-hook="BarkparkPaperEditor"
+      phx-hook="BarkparkPaperEditor" data-strings={BarkparkWeb.StudioLocale.component_strings(:paper_canvas)}
       class="bp-paper-edit-wc"
       data-test-id="paper-block-editor-wc"
     >
@@ -1637,7 +1637,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
     <div
       phx-update="ignore"
       id={"paper-ed-" <> Map.fetch!(@block, "id")}
-      phx-hook="BarkparkPaperEditor"
+      phx-hook="BarkparkPaperEditor" data-strings={BarkparkWeb.StudioLocale.component_strings(:paper_canvas)}
       class="bp-paper-edit-wc bp-paper-card-body-editor"
       data-test-id="paper-card-body-editor"
     >
@@ -2501,7 +2501,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
         <div
           phx-update="ignore"
           id={"paper-ed-" <> @id}
-          phx-hook="BarkparkPaperEditor"
+          phx-hook="BarkparkPaperEditor" data-strings={BarkparkWeb.StudioLocale.component_strings(:paper_canvas)}
           class="bp-paper-edit-wc"
           data-test-id="paper-table-contextual-editor"
         >

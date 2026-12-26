@@ -30,6 +30,7 @@
 // The shipped <bp-paper-editor> behavior is byte-unchanged.
 
 import { BUILD_SHA, CONTRACT_VERSION, EDITOR_VERSION } from "../contract.js";
+import { t } from "../i18n.js";
 import { safeUrl } from "../safe-url.js";
 import * as documentMethods from "./canvas-document.js";
 import * as focusMethods from "./canvas-focus.js";
@@ -364,7 +365,7 @@ class BpPaperCanvas extends HTMLElement {
     const imageId = n => pending.provisional.get(n)?.id ?? n.attrs.bpId;
     const id = imageId(node);
     if (!id || pending.ambiguous) {
-      this._showFigureConstraint("This image has no stable ID yet. Try again after saving.");
+      this._showFigureConstraint(t("This image has no stable ID yet. Try again after saving."));
       return false;
     }
     const generation = ++pending.version;
