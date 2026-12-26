@@ -1,9 +1,10 @@
 defmodule BarkparkWeb.Studio.CanvasStringsTest do
   @moduledoc """
   task-addade22d350314a: the paper canvas (the paper-editor bundle) rendered its
-  own words in English whatever the workspace's Studio language. Each canvas
-  run's host now carries `StudioLocale.component_strings(:paper_canvas)`, a map
-  keyed by the English text that the canvas reads through its one `t()` helper.
+  own words in English whatever the workspace's Studio language. The paper
+  editor's outer element carries `StudioLocale.component_strings(:paper_canvas)`,
+  a map keyed by the English text that every canvas below it reads through its
+  one `t()` helper.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -101,7 +102,7 @@ defmodule BarkparkWeb.Studio.CanvasStringsTest do
     assert en["Warning"] == "Warning"
   end
 
-  test "an nb-NO paper's canvas run host carries the Norwegian strings", %{
+  test "an nb-NO paper's canvas stands under the Norwegian strings", %{
     conn: conn,
     ws: ws,
     proj: proj
@@ -109,12 +110,12 @@ defmodule BarkparkWeb.Studio.CanvasStringsTest do
     {:ok, _view, html} =
       live(conn, "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio/paper/canvas-loc-paper")
 
-    [host] =
-      html
-      |> LazyHTML.from_document()
-      |> LazyHTML.query(~s([data-test-id="paper-canvas-run"]))
-      |> LazyHTML.attribute("data-strings")
+    tree = LazyHTML.from_document(html)
+    editor = ~s([data-test-id="studio-paper-block-editor"][data-strings])
 
+    assert Enum.count(LazyHTML.query(tree, ~s(#{editor} [data-test-id="paper-canvas-run"]))) == 1
+
+    [host] = tree |> LazyHTML.query(editor) |> LazyHTML.attribute("data-strings")
     strings = Jason.decode!(host)
     assert strings["Add a block below"] == "Legg til en blokk under"
     assert strings["Paragraph"] == "Avsnitt"

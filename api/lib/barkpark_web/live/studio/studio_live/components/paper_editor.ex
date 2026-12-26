@@ -945,7 +945,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
       data-canvas-picker-browse={@picker_browse && "true" || "false"}
       data-canvas-locked-tail={@locked_tail && "true"}
       data-canvas-constraints={@constraints}
-      data-strings={BarkparkWeb.StudioLocale.component_strings(:paper_canvas)}
       data-canvas-media-strings={BarkparkWeb.StudioLocale.component_strings(:media)}
       data-canvas-reference-strings={BarkparkWeb.StudioLocale.component_strings(:reference)}
       data-paper-doc-key={@doc_key}

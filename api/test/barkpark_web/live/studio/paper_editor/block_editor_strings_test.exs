@@ -1,9 +1,9 @@
 defmodule BarkparkWeb.Studio.PaperEditor.BlockEditorStringsTest do
   @moduledoc """
-  An editor of one block (`<bp-paper-editor>`) reads its words from the nearest
-  element above it that carries them. The paper editor's outer element sends
-  the canvas's map once, in the viewer's Studio language, for every such editor
-  on the page; each canvas host still sends its own.
+  A canvas (`<bp-paper-canvas>`) and an editor of one block (`<bp-paper-editor>`)
+  read their words from the nearest element above them that carries them. The
+  paper editor's outer element sends the canvas's map once, in the viewer's
+  Studio language, for every canvas and every such editor on the page.
   """
   use ExUnit.Case, async: true
 
@@ -16,6 +16,7 @@ defmodule BarkparkWeb.Studio.PaperEditor.BlockEditorStringsTest do
 
   @outer "#paper-editor-block-editor-strings"
   @wrapper "[phx-hook='BarkparkPaperEditor']"
+  @canvas "[data-test-id='paper-canvas-run']"
 
   @body %{
     "id" => "body",
@@ -69,16 +70,40 @@ defmodule BarkparkWeb.Studio.PaperEditor.BlockEditorStringsTest do
     end
   end
 
-  test "a page with canvases sends the words once, and once more per canvas host" do
+  test "a page with canvases and editors of one block sends the words once" do
     tree = render_editor([@body, @table, Map.put(@body, "id", "after"), @section], true)
-    canvases = tree |> LazyHTML.query("[data-test-id='paper-canvas-run']") |> Enum.count()
+    canvases = tree |> LazyHTML.query(@canvas) |> Enum.count()
 
     assert canvases >= 2
-    assert length(maps(tree)) == 1 + canvases
+    assert length(maps(tree)) == 1
+    assert Enum.count(LazyHTML.query(tree, "#{@outer}[data-strings] #{@canvas}")) == canvases
 
     wrappers = tree |> LazyHTML.query(@wrapper) |> Enum.count()
     assert wrappers == 2
     assert Enum.count(LazyHTML.query(tree, "#{@outer}[data-strings] #{@wrapper}")) == wrappers
+  end
+
+  test "three canvases share one map, and each stands under the element that has it" do
+    tree =
+      render_editor(
+        [
+          @body,
+          @table,
+          Map.put(@body, "id", "second"),
+          Map.put(@table, "id", "second-table"),
+          Map.put(@body, "id", "third")
+        ],
+        true
+      )
+
+    assert Enum.count(LazyHTML.query(tree, @canvas)) == 3
+    assert length(maps(tree)) == 1
+    assert Enum.count(LazyHTML.query(tree, "#{@outer}[data-strings] #{@canvas}")) == 3
+
+    # Nothing between the outer element and a canvas has words of its own: a
+    # canvas would read those instead.
+    assert Enum.empty?(LazyHTML.query(tree, "#{@canvas}[data-strings]"))
+    assert Enum.empty?(LazyHTML.query(tree, "#{@outer} [data-strings] #{@canvas}"))
   end
 
   test "a change to the blocks does not send the words again" do
