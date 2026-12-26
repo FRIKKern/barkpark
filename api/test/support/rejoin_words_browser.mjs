@@ -258,6 +258,108 @@ const beside = (path, id, name, value, theirs = '') => async () => {
   await leave(page);
 };
 
+// In the page. LiveView sends the forms that are not the editor's once more as it
+// joins again, and draws the page when they are answered. From that question on, what
+// the server says waits for `__say`.
+const holdBack = () => {
+  const own = window.WebSocket.prototype;
+  const native = Object.getPrototypeOf(own);
+  const hearing = Object.getOwnPropertyDescriptor(native, 'onmessage');
+  const copy = () => document.getElementById('desk-panes')?.phxPrivate?.['data-phx-ref-lock'];
+  const moment = { asked: false, pushed: false, drawn: null };
+  window.__moment = moment;
+  let waiting = null;
+  let old;
+  own.send = function send(frame) {
+    const [, , , kind, payload] = typeof frame === 'string' ? JSON.parse(frame) : [];
+    if (kind === 'event' && payload.type === 'form' && !moment.asked) {
+      moment.asked = true;
+      waiting = [];
+    }
+    if (kind === 'event' && payload.event === 'desk-presence-field' && moment.asked && !moment.pushed) {
+      moment.pushed = true;
+      old = copy();
+    }
+    native.send.call(this, frame);
+  };
+  Object.defineProperty(own, 'onmessage', {
+    configurable: true,
+    get: hearing.get,
+    set(hear) {
+      hearing.set.call(this, (e) => (waiting ? waiting.push(() => hear(e)) : hear(e)));
+    },
+  });
+  // Each in a turn of its own, as they come from a line.
+  window.__say = async () => {
+    while (waiting.length) {
+      waiting.shift()();
+      await new Promise((next) => { setTimeout(next); });
+    }
+    waiting = null;
+  };
+  // Right after the rejoin's patch, before anything else is heard.
+  window.addEventListener('phx:page-loading-stop', ({ detail }) => {
+    if (detail?.kind !== 'initial' || moment.drawn) return;
+    moment.drawn = {
+      locked: !!document.getElementById('desk-panes')?.hasAttribute('data-phx-ref-lock'),
+      onCopy: !!copy()?.querySelector('#editor-form') && copy() !== old,
+    };
+  });
+};
+const MISSED = 'the moment was missed, so this says nothing of the words';
+const reached = (page, what) => page.waitForFunction((one) => window.__moment[one], what)
+  .catch((e) => { throw new Error(`${MISSED}: not ${what}: ${e.message}`); });
+
+// The desk says which field the person is in, and the answer is on its way as the page
+// is drawn again: the panes are locked, and LiveView draws on a copy of them.
+async function locked() {
+  const want = {
+    'doc[short]': 'Short offline',
+    'doc[long]': 'Long offline',
+    'doc[lang].en': 'English offline',
+    'doc[title]': 'Document locked offline',
+  };
+  const page = await visit(`${desk};locked`);
+  const field = (name) => page.locator(`#editor-form [name="${name}"]`);
+  await field('doc[short]').waitFor();
+  await cut(page);
+  await page.evaluate(holdBack);
+  await typed(page, Object.keys(want));
+  // Left while the line is down, so nothing waits to be posted when it is back.
+  await field('doc[count]').click();
+  const returned = back(page);
+  returned.catch(() => {});
+  await reached(page, 'asked');
+  await field('doc[day]').click();
+  await reached(page, 'pushed');
+  await page.evaluate(() => window.__say());
+  await returned;
+  const drawn = await page.evaluate(() => window.__moment.drawn);
+  if (!drawn?.locked || !drawn.onCopy) throw new Error(`${MISSED}: drawn ${JSON.stringify(drawn)}`);
+  console.log('       the page was drawn on a copy of the locked panes');
+
+  const look = async () => {
+    const doc = await ask({ ask: 'stored', id: 'locked' });
+    const is = { 'doc[short]': doc.short, 'doc[long]': doc.long, 'doc[lang].en': doc.lang.en, 'doc[title]': doc.title };
+    const told = (await page.locator('[data-test-id="told-banner"]').allTextContents()).join(' ');
+    const all = [];
+    for (const [name, words] of Object.entries(want)) {
+      const shows = await field(name).inputValue();
+      const how = is[name] === words && shows === words ? 'stored' : told.includes(words) ? 'told' : 'gone';
+      all.push({ name, how, stored: is[name], shows });
+    }
+    return all;
+  };
+  const gone = (all) => all.filter(({ how }) => how === 'gone');
+  for (let i = 0; i < 50 && gone(await look()).length; i += 1) await page.waitForTimeout(100);
+  // A save still on its way could put the old value back.
+  await page.waitForTimeout(1_500);
+  const last = await look();
+  console.log(`       ${last.map(({ name, how }) => `${name} ${how}`).join(', ')}`);
+  check('neither stored and shown nor told', gone(last), []);
+  await leave(page);
+}
+
 for (const [what, step] of [
   ['another editor saved other fields', alone],
   ['another editor saved the same fields', same],
@@ -268,6 +370,7 @@ for (const [what, step] of [
   ['a title and a number, in the classic view', beside(`${classic}/count`, 'count', 'count', '57')],
   ['a title and a date, in the classic view', beside(`${classic}/day`, 'day', 'day', '2026-02-03')],
   ['the same, and theirs in the title', beside(`${classic}/both`, 'both', 'count', '57', 'Theirs: ')],
+  ['the page drawn while its panes are locked', locked],
 ]) {
   current = what;
   try {

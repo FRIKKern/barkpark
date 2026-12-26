@@ -77,6 +77,15 @@
 // until the server answers, so a redraw as the desk loads cannot put the stored
 // value back first.
 //
+// LiveView can draw the rejoin's patch on a copy of the form. It does when a post of
+// the desk (the field each person is in) waits for its answer just then: the panes are
+// locked, and the copy is laid over them when the answer is there. What is kept, sent
+// and told is then read from the copy, for the field on the page it stands for
+// (`onPage`).
+//
+// Free text the server can tell about, that is not kept and is not what is stored
+// either (its row is gone, the field is locked), is told in full (`forgotten`).
+//
 // Only the rejoin's patch is read this way, and only for the document the
 // editor held when the socket dropped. Any other patch draws the server's
 // value as before.
@@ -105,6 +114,9 @@
   var before = new WeakMap(); // a box, or the hidden input of a widget -> what it showed before the change
   var held = new Map(); // the wrapper of a text somebody else wrote in, with the caret in it
   var revs = []; // the document's revision when it dropped, and as the rejoin's patch draws it
+  var drew = null; // the document the rejoin's patch draws
+  var copied = false; // whether it draws the form on a copy
+  var twins = new WeakMap(); // a field, or a widget's wrapper, of a copy -> the one on the page
 
   function form() {
     return document.getElementById("editor-form");
@@ -275,12 +287,13 @@
   }
 
   // What was last done in an input, and where. `plain`: words the server cannot
-  // tell about.
+  // tell about. `free`: free text it can tell about.
   function change(el) {
-    var c = { at: now(), choice: choice(el), pick: pick(el), instant: instant(el), plain: field(el) && !told(el) };
-    if (!c.choice && !c.pick && !c.instant && !c.plain) return c;
+    var free = told(el);
+    var c = { at: now(), choice: choice(el), pick: pick(el), instant: instant(el), plain: field(el) && !free, free: free };
     c.name = el.name;
     c.value = value(el);
+    if (!c.choice && !c.pick && !c.instant && !c.plain) return c;
     c.words = words(el);
     c.wrote = wrote(el);
     c.rows = rows(el);
@@ -440,6 +453,9 @@
     down = true;
     doc = docOf(form());
     revs = [revOf(form()), revOf(form())];
+    drew = doc;
+    copied = false;
+    twins = new WeakMap();
     var t = now();
     last.forEach(function (c, el) {
       if (!el.isConnected || !ours(el)) return;
@@ -448,6 +464,7 @@
       if (t - c.at > (c.pick ? PICK_MS : RECENT_MS) && !unanswered(el)) return;
       // Another value is drawn in it since: mine was posted before that.
       if (c.plain && el.value !== c.value) return;
+      if (c.free) c.value = el.value;
       typed.set(el, c);
       flush(el, c);
     });
@@ -498,13 +515,14 @@
   function unsaved(el, c) {
     var same = here(el) && shape(el.name) === shape(c.name) && rows(el) === c.rows;
     if (here(el)) {
+      if (c.instant && copied && c.now !== undefined) el.value = c.now;
       // The box of a date is its hook's to draw.
       if (c.instant) el.closest("[data-value]").dispatchEvent(new Event("bp-show-stored"));
       else redraw(el);
       // What is typed next would be typed into theirs, and posted.
       if (c.plain && !c.choice && el.value !== c.value && document.activeElement === el) el.blur();
     }
-    if (same && (c.instant ? drawn(el) : value(el)) === c.value) return null;
+    if (same && (c.instant ? (copied ? c.now : drawn(el)) : value(el)) === c.value) return null;
     var said = line(same ? el.name : c.name, c);
     if (!same) said.gone = true;
     return said;
@@ -554,6 +572,28 @@
     return true;
   }
 
+  // Whether a date with a time, or a colour, is to be sent: its hook put it back. No
+  // hook runs on a copy: there the server shows the value it was set over, and it is in
+  // no row.
+  function restored(el, c) {
+    if (!here(el) || drawn(el) === c.value || el.value !== c.value) return false;
+    return !copied || (c.now === drawn(el) && !/\[\d+\]/.test(c.name));
+  }
+
+  // Whether free text the server can tell about is neither to be sent nor what is
+  // stored. A rich text is sent while its editor is there (`there`), or when no patch
+  // came for it.
+  function forgotten(el, c) {
+    if (!c.free || c.now === c.value) return false;
+    if (here(el) && (kept.indexOf(el) >= 0 || (richField(el) && (c.there || (!copied && c.now === undefined))))) return false;
+    // Drawn anew, with an input of its own.
+    var other = here(el) ? null : form().elements.namedItem(c.name);
+    if (other && other.value === c.value) return false;
+    c.words = el.type === "hidden" ? textOf(c.value) : c.value.trim();
+    c.wrote = true;
+    return true;
+  }
+
   // The same of a pick: its widget is put back as the server draws it, unless
   // that is what was picked. One in a row is drawn under another id when another
   // value is stored: then the page has the new widget already, with an input of its
@@ -578,13 +618,14 @@
   function settle() {
     var others = [];
     var lines = new Map();
-    if (docOf(form()) !== doc) typed.clear();
+    if (docOf(form()) !== doc || drew !== doc) typed.clear();
     typed.forEach(function (c, el) {
-      if (c.instant && here(el) && drawn(el) !== c.value && el.value === c.value) others.push(el);
+      if (c.instant && restored(el, c)) others.push(el);
       else if (untouched(el, c)) others.push(el);
       else if (c.pick) lines.set(c.name, unpicked(el, c));
       // One entry for the radio buttons of a choice, one for each tick.
       else if (c.choice || c.instant || lost(el, c)) lines.set(el.type === "checkbox" ? el : c.name, unsaved(el, c));
+      else if (forgotten(el, c)) lines.set(c.name, line(c.name, c));
       else if (richField(el)) others.push(el);
     });
     var fields = kept.filter(function (el) { return !stored.has(el); });
@@ -614,15 +655,43 @@
   // is not sent over it. `now`: as the box would show it.
   function theirs(fromEl, toEl) {
     var c = typed.get(fromEl);
-    if (!c || !c.plain) return false;
+    if (!c || c.pick) return false;
     c.now = toEl.value;
+    if (!c.plain) return false;
     return stored.has(fromEl) || (c.now !== c.value && (c.loose || !mineOver(c, c.now)));
+  }
+
+  function parts(root) {
+    return [root].concat(Array.from(root.querySelectorAll('[name^="doc["], ' + IGNORED)));
+  }
+
+  // The field on the page that `el` of a copy stands for; `el` itself when it is no
+  // copy's. The top of a copy comes here first, before anything in it is patched: it is
+  // just like the page then, so the fields are paired one by one, in order. If any two
+  // differ (a copy left from before the drop) none is, and what was written is told.
+  // A row that moves in the copy takes its fields with it, and they stay paired.
+  function onPage(el) {
+    var on = !el.parentNode && el.id && !twins.has(el) && document.getElementById(el.id);
+    if (on) {
+      var ones = parts(on);
+      var copies = parts(el);
+      var alike = ones.length === copies.length && copies.every(function (copy, i) {
+        var one = ones[i];
+        if (copy.tagName !== one.tagName || copy.id !== one.id || copy.name !== one.name) return false;
+        return !/\._key$/.test(copy.name) || copy.value === one.value;
+      });
+      if (alike) copies.forEach(function (copy, i) { twins.set(copy, ones[i]); });
+    }
+    return twins.get(el) || el;
   }
 
   // Called for each patched element, before LiveView's own rule. Each view
   // rejoins with its own patch (a nested one, like the server vitals, may
   // come first), and what came for the page meanwhile is drawn after it.
-  function keep(fromEl, toEl) {
+  function keep(patched, toEl) {
+    var fromEl = down || held.size ? onPage(patched) : patched;
+    // A copy is laid over the page: what is in it has been here.
+    if (twins.has(toEl)) return;
     // The newest of theirs, for the form to carry and to be shown.
     if (held.has(fromEl) && inputOf(toEl)) {
       held.get(fromEl).next = toEl.cloneNode(true);
@@ -630,10 +699,16 @@
     }
     if (!down || !toEl || toEl.tagName !== fromEl.tagName) return;
     // The form comes before the fields in it.
-    if (fromEl.id === "editor-form") revs[1] = revOf(toEl);
+    if (fromEl.id === "editor-form") {
+      revs[1] = revOf(toEl);
+      drew = docOf(toEl);
+      copied = !patched.isConnected;
+    }
     if (fromEl.matches(IGNORED)) {
       typed.forEach(function (c, el) {
-        if (c.pick && fromEl.contains(el)) fresh.set(fromEl, toEl.cloneNode(true));
+        if (!fromEl.contains(el)) return;
+        if (c.pick) fresh.set(fromEl, toEl.cloneNode(true));
+        c.there = true;
       });
       return;
     }
@@ -645,9 +720,9 @@
       stored.set(fromEl, drawn(toEl));
       return;
     }
-    if (!field(fromEl) || !sameInput(fromEl, toEl)) return;
+    if (!field(fromEl) || !sameInput(patched, toEl)) return;
     if (!typed.has(fromEl) || fromEl.readOnly || toEl.readOnly || toEl.disabled) return;
-    if (docOf(form()) !== doc) return;
+    if (docOf(form()) !== doc || drew !== doc) return;
     if (fromEl.value === toEl.value) return;
     toEl.value = fromEl.value;
     if (kept.indexOf(fromEl) < 0) kept.push(fromEl);

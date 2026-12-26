@@ -52,7 +52,7 @@ defmodule BarkparkWeb.Studio.RejoinWordsBrowserTest do
         @dataset
       )
 
-    for id <- ~w(alone same moved left classic language count day both) do
+    for id <- ~w(alone same moved left classic language count day both locked) do
       {:ok, _} =
         Content.upsert_document(
           type,
