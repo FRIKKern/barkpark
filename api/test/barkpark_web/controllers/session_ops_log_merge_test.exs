@@ -155,6 +155,26 @@ defmodule BarkparkWeb.SessionOpsLogMergeTest do
       assert ids(draft(slug)) == ~w(a b c d e)
       assert notes(row(slug)) == ~w(before p1 p2 p3)
     end
+
+    test "two events with the same time, one in each row, are both kept, op after op" do
+      slug = seed()
+      append!(slug, "b")
+      log!(slug, "p1")
+      log!("drafts." <> slug, "d1")
+      ts = List.last(row(slug).content["events"])["ts"]
+      rewrite!(draft(slug), "events", fn [a, d1] -> [a, %{d1 | "ts" => ts}] end)
+
+      append!(slug, "c")
+      assert Enum.sort(notes(draft(slug))) == ~w(before d1 p1)
+
+      append!(slug, "d")
+      log!(slug, "p2")
+      append!(slug, "e")
+      assert ["before", first, second, "p2"] = notes(draft(slug))
+      assert Enum.sort([first, second]) == ~w(d1 p1)
+      assert ids(draft(slug)) == ~w(a b c d e)
+      assert notes(row(slug)) == ~w(before p1 p2)
+    end
   end
 
   describe "the logs differ in more than added entries" do
