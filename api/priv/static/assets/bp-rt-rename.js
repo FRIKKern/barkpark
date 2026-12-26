@@ -14,9 +14,9 @@
 // the hidden value input, the name in the `_bp_rt_owner[]` entry (its key
 // and draw digest stay: they say what the editor was drawn on), and the
 // name in `_bp_rt_seen[]` and `_bp_rt_drew[]`. The editor is not remounted, so words not posted
-// yet stay. A MutationObserver callback runs as a microtask right after the
-// patch that changed the attribute, before any timer or input event, so the
-// next post (the 500 ms debounce, a click) reads the new names.
+// yet stay. The names are given as the patch ends (`bp:patch-end`), so the next
+// post reads the new ones. A change outside such a patch is followed by the
+// MutationObserver's own callback, a microtask: before any timer or key.
 //
 // One post did not wait for that (task-3ac37cde7539502e). When a row above is
 // removed, LiveView moves the rows below it in the page. An editor that has the
@@ -68,9 +68,11 @@
     for (const w of document.querySelectorAll(WRAP)) follow(w);
   };
 
-  new MutationObserver((records) => {
+  const followed = (records) => {
     for (const r of records) if (r.target.matches && r.target.matches(WRAP)) follow(r.target);
-  }).observe(document.documentElement, {
+  };
+  const observer = new MutationObserver(followed);
+  observer.observe(document.documentElement, {
     subtree: true,
     attributes: true,
     attributeFilter: ["data-pt-subfield", "data-pick-subfield"],
@@ -83,7 +85,10 @@
   // A patch runs to its end in one go, so a microtask comes after all of it (and
   // after one that follows it at once) and before a click, a timer or the page
   // being left.
+  //
+  // The names do not wait for it: a post can come right after the patch.
   const done = () => {
+    followed(observer.takeRecords());
     patching = false;
     if (!late.size) return;
     queueMicrotask(() => {
