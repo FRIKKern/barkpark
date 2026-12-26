@@ -167,7 +167,8 @@ defmodule BarkparkWeb.Studio.NumberFieldTextTest do
     end
 
     change(view, "count", "1e3")
-    assert stored(c)["count"] === 1000.0
+    # The number, not its type: jsonb hands a float written as 1.0e3 back as 1000.
+    assert stored(c)["count"] == 1000
     assert status(view) == "Saved"
   end
 
