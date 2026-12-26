@@ -369,7 +369,7 @@ const NOT_HERE_MORE = "The pictures were not added. They cannot be placed here."
 
 // Says why the page refused `count` pictures (`tr` would have put them in), and what else came with them: no words land
 // beside a picture file, and of what was left out only these pictures are told of already.
-function sayNotAdded(canvas, state, tr, count) {
+export function sayNotAdded(canvas, state, tr, count) {
   const locked = transactionVetoesLock(tr, state, canvas.getAttribute("data-locked-tail") === "true");
   const why = !holdsImages(canvas) ? NO_IMAGES.blocked
     : locked ? t(count > 1 ? LOCKED_BELOW_MORE : LOCKED_BELOW) : t(count > 1 ? NOT_HERE_MORE : NOT_HERE);
@@ -474,13 +474,8 @@ export function getMediaPicker() {
   export function _pickInsertedImage() {
     const editor = this._editor;
     if (!this._mediaPicker || !editor) return;
-    const { from } = editor.state.selection;
-    let best = null;
-    editor.state.doc.descendants((n, p) => {
-      if (n.type.name === "bpImage" && !n.attrs.src && !n.attrs.uploadKey && (best == null || Math.abs(p - from) < Math.abs(best - from))) best = p;
-      return true;
-    });
-    if (best != null) void this._pickImageAt(best);
+    const { from, node } = editor.state.selection;
+    if (node?.type.name === "bpImage" && !node.attrs.src && !node.attrs.uploadKey) void this._pickImageAt(from);
   }
 
 export function getMediaUploader() {

@@ -26,6 +26,7 @@
 import { SlashMenu } from "../slash-menu.js";
 import { t as tr, te } from "../i18n.js";
 import { canTurn, topLevelIndexAtSelection, turnLinesToText, turnTopLevelInto } from "./block-handle.js";
+import { sayNotAdded } from "./canvas-methods-paste-media.js";
 import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection, NodeSelection } from "@tiptap/pm/state";
 import {
@@ -65,7 +66,7 @@ import {
 //   * Caret placement: INTO the body for a textable node (prose/callout), or a
 //     NodeSelection on the atom (divider/code/diagram/field).
 //
-// Returns true iff a node was inserted, false on the no-op (non-insertable type).
+// Returns true iff a node was inserted, false on the no-op (non-insertable type, or an insert the page refuses).
 export function insertSlashTypeAtSelection(editor, type, fieldName, opts) {
   if (!editor || !CANVAS_SLASH_TYPES.has(type)) return false;
 
@@ -250,7 +251,12 @@ function insertNodesAtSelection(editor, nodes, caretTarget, opts) {
   view.dispatch(tr);
   editor.commands.focus();
   if (!caretTarget && newNodes.length === 1) focusInsertedIsland(editor);
-  return true;
+  if (editor.state.doc !== state.doc) return true;
+  // The page refused it (a lock, a constraint, a field's vocabulary). A picture from the toolbar or the palette says so;
+  // a slash pick (`replaceText`) does not.
+  const canvas = newNode.type.name === "bpImage" && !opts?.replaceText ? view.dom.closest("bp-paper-canvas") : null;
+  if (canvas) sayNotAdded(canvas, state, tr, 1);
+  return false;
 }
 
 // An atom whose node-view edits in its own control island lands NodeSelection-ed.
