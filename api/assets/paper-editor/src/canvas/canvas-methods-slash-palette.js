@@ -340,6 +340,45 @@ export function _closeSlash() {
     editor.view.dispatch(tr);
   }
 
+  // Ask the host for a block at the caret's line. The host answers in the order it is asked, so the
+  // question goes out behind the save that takes the "/query" line away. While an earlier save is on
+  // its way the canvas holds that one back, and the question waits with it:
+  //   save 1 ─► (answer) ─► save 2: the line is gone, the list is in two ─► the question
+  function askHost(canvas, name, detail, removeLine) {
+    const editor = canvas._editor;
+    const index = topLevelIndexAtSelection(editor);
+    // A block that stays (a palette pick, or the line stood inside a container) is itself the block above.
+    const at = removeLine && isSlashLine(editor.state.doc.child(index)) ? index : index + 1;
+    const before = canvas._blocks;
+    const idsNow = () => editor.state.doc.content.content.map((node) => node.attrs.bpId);
+    // A split leaves the same id on both halves until a save; the second one is the new block.
+    const aboveIsStored = (ids) => at === 0 ||
+      (ids.indexOf(ids[at - 1]) === at - 1 && (canvas._blocks || []).some((block) => block?.id === ids[at - 1]));
+    // A new block above goes in a save of its own, so that its answer is there before the question.
+    if (removeLine && canvas._acknowledgedSaves && !aboveIsStored(idsNow())) canvas.flushPendingChanges();
+    if (removeLine) removeSlashLine(editor, index);
+    canvas.flushPendingChanges();
+    const ids = idsNow();
+    editor.commands.blur();
+    const ask = () => {
+      // After a refused save only confirmed blocks count; after an accepted one, the next save's too.
+      const stored = (canvas._blocks !== before && canvas._inflightOps?.afterBlocks) || canvas._blocks || [];
+      const after_id = masterInsertAnchor([...ids.slice(0, at), null, ...ids.slice(at)], at, new Set(stored.map((block) => block && block.id)));
+      canvas.dispatchEvent(new CustomEvent(name, { detail: { ...detail, after_id }, bubbles: true, composed: true }));
+    };
+    const { _inflightOps: batch, _pendingInput: { seed } } = canvas;
+    if (!batch || (!canvas._dirtyWhileInflight && aboveIsStored(ids))) return ask();
+    const settled = (event) => {
+      if (event ? event.target !== canvas : canvas._inflightOps === batch) return;
+      clearInterval(timer);
+      for (const each of ["bp-canvas-ops", "bp-noop"]) canvas.removeEventListener(each, settled);
+      // The canvas hears its own save before the host does.
+      queueMicrotask(() => { if (canvas._pendingInput.seed === seed) ask(); });
+    };
+    for (const each of ["bp-canvas-ops", "bp-noop"]) canvas.addEventListener(each, settled);
+    const timer = setInterval(() => settled(), 50); // an answer with nothing left to send says nothing
+  }
+
   function clearNestedSlashText(tr, $from) {
     if ($from.depth > 1 && isSlashLine($from.parent)) tr.delete($from.start(), $from.end());
     return tr;
@@ -549,28 +588,7 @@ export function _canSaveMaster(node) {
   export function _insertMaster(masterId, mode = null) {
     const editor = this._editor;
     if (!editor || typeof masterId !== "string" || masterId === "") return false;
-    const slashIndex = topLevelIndexAtSelection(editor);
-    const liveIds = [];
-    editor.state.doc.forEach((node) => liveIds.push(node.attrs.bpId));
-    const confirmed = new Set((this._blocks || []).map((block) => block && block.id));
-    // A block that stays (the line stood inside a container) is itself the block above.
-    const goes = isSlashLine(editor.state.doc.child(slashIndex));
-    const afterId = masterInsertAnchor(liveIds, goes ? slashIndex : slashIndex + 1, confirmed);
-
-    // Drop the "/query" block (an only child is replaced by an empty paragraph).
-    removeSlashLine(editor, slashIndex);
-    this.flushPendingChanges();
-    editor.commands.blur();
-
-    this.dispatchEvent(
-      new CustomEvent("bp-master-insert", {
-        detail: mode === "linked"
-          ? { master_id: masterId, after_id: afterId, mode: "linked" }
-          : { master_id: masterId, after_id: afterId },
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    askHost(this, "bp-master-insert", mode === "linked" ? { master_id: masterId, mode } : { master_id: masterId }, true);
     return true;
   }
 
@@ -591,26 +609,7 @@ export function _canSaveMaster(node) {
 export function _insertViaServer(type, replaceSlashLine = false) {
     const editor = this._editor;
     if (!editor || !this._editable || !serverBuildsInsert(type, this._hostBuildsInserts())) return false;
-    const index = topLevelIndexAtSelection(editor);
-    const liveIds = [];
-    editor.state.doc.forEach((node) => liveIds.push(node.attrs.bpId));
-    const confirmed = new Set((this._blocks || []).map((block) => block && block.id));
-    // A pick may anchor ON the caret's block (search from index + 1 down) when that block stays;
-    // a slash pick never anchors on the line it removes.
-    const goes = replaceSlashLine && isSlashLine(editor.state.doc.child(index));
-    const afterId = masterInsertAnchor(liveIds, goes ? index : index + 1, confirmed);
-
-    if (replaceSlashLine) removeSlashLine(editor, index);
-    this.flushPendingChanges();
-    editor.commands.blur();
-
-    this.dispatchEvent(
-      new CustomEvent("bp-server-insert", {
-        detail: { type, after_id: afterId },
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    askHost(this, "bp-server-insert", { type }, replaceSlashLine);
     return true;
   }
 
