@@ -1,6 +1,7 @@
 import { t } from "../i18n.js";
 import { ONE_LINE, cannotStore, isList, isListItem } from "../portable-text-boundary.js";
 import { paragraphAfterSelectedBlock } from "./block-boundary.js";
+import { asCellLines, inCell } from "./cell-paste.js";
 import { clipboardPastePolicy } from "./clipboard-paste-policy.js";
 import { copyFromClipboard, exactSliceFromClipboard } from "./clipboard-slice.js";
 import { isFigureSingletonCanvas } from "./figure-context.js";
@@ -10,6 +11,7 @@ import { dropLostUploads, outOfStep } from "./image-upload.js";
 import { markdownForField, markdownForPaper } from "./paste-markdown.js";
 import { QUOTE_NAME, blocksNeedFitting, droppedNotice, fitBlocksToVocabulary, holdsMore, spreadList } from "./paste-vocabulary.js";
 import { docToBlocks } from "./run-convert.js";
+import { clearCells } from "./table-keys.js";
 import { countsFromOne, plainNodes } from "./plain-paste.js";
 import { NOTHING_HELD, beforeDrop, beforePaste, copiedLetters, leftOut, ownCopy, plainPasteKeys, readAloud, readAsMarkdown } from "./paste-says.js";
 import { allowedBlockTypes, markAllowed, parseVocabulary } from "./vocabulary.js";
@@ -77,10 +79,28 @@ const COPIES = new WeakMap();
 // What a slice was fitted from: ProseMirror has it fitted before it says which paste it is.
 const CAME = new WeakMap();
 
-// Lines in a table cell take the table apart. A field without ordinary text has no place for them beside it either.
-function splitsTable(canvas, { doc, selection: { $from } }, tr) {
-  const vocab = parseVocabulary(canvas.getAttribute("data-vocabulary"));
-  return vocab !== null && !allowedBlockTypes(vocab).has("paragraph") && $from.node(1)?.type.name === "bpTable" && tr.doc.childCount > doc.childCount;
+// Over several cells, or from a cell to a line outside the table, a paste lands where what was selected is taken away
+// first (table-keys.js). What answers a paste sees the page like that, and its change goes in together with the taking
+// away, as one step. A paste that is refused takes nothing. Null: nothing may be taken away there.
+function overCells(view) {
+  const cleared = clearCells(view.state);
+  if (!cleared) return view;
+  const { state, transactions } = view.state.applyTransaction(cleared);
+  if (!transactions.length) return null;
+  for (const { steps } of transactions.slice(1)) for (const step of steps) cleared.step(step);
+  let through = false;
+  return {
+    get state() { return through ? view.state : state; },
+    input: view.input,
+    dispatch(tr) {
+      if (through) view.dispatch(tr);
+      if (through || !tr.docChanged) return;
+      through = true;
+      for (const step of tr.steps) cleared.step(step);
+      for (const [key, value] of Object.entries(tr.meta)) cleared.setMeta(key, value);
+      view.dispatch(cleared.setSelection(Selection.fromJSON(cleared.doc, tr.selection.toJSON())));
+    },
+  };
 }
 
 const ordinary = (slice) => (PLAIN.add(slice), slice);
@@ -144,8 +164,17 @@ const lands = (tr, doc, at, content) => holds(tr.doc) === holds(doc.slice(0, at)
 // All of the paste lands, in its order, or `tr` is answered, which is refused in words. So is a paste that is more
 // than ordinary text (plain-paste.js) and more than one block: it is refused, as it always was.
 function pasted(canvas, state, slice, tr = state.tr.replaceSelection(slice)) {
+  if (inCell(state.selection)) {
+    // All of it stays in the cell, or none of it is pasted.
+    const lines = canvas._paste?.names.length ? null : asCellLines(slice);
+    if (lines === null) {
+      sayRefused(canvas);
+      return state.tr;
+    }
+    if (lines) tr = state.tr.replaceSelection(lines);
+  }
   // Every rule here refuses an edit in silence, but the one on what a list item stores.
-  if (!cannotStore(tr.doc) && (!state.filterTransaction(tr) || splitsTable(canvas, state, tr))) {
+  if (!cannotStore(tr.doc) && !state.filterTransaction(tr)) {
     sayRefused(canvas, slice);
     return state.tr;
   }
@@ -217,7 +246,7 @@ function plainTransaction(canvas, state, text, written) {
 function asWritten(canvas, state, text) {
   if (isFigureSingletonCanvas(canvas)) return null;
   const quiet = { getAttribute: (name) => canvas.getAttribute(name), _showHTMLPasteNotice() {} };
-  const opened = paragraphAfterSelectedBlock(state);
+  const opened = clearCells(state) ?? paragraphAfterSelectedBlock(state);
   const from = opened ? state.apply(opened) : state;
   const tr = plainTransaction(quiet, from, text, true);
   return tr && !cannotStore(tr.doc) && from.filterTransaction(tr) ? { doc: tr.doc, maps: tr.mapping.maps } : null;
@@ -230,12 +259,18 @@ const holdsImages = (host) => {
 
 export function _onPaste(view, _event, slice) {
     let refitted = false;
+    const page = view;
     const policy = this._editable ? clipboardPastePolicy(view, _event, slice, holdsImages(this)) : null;
     if (this._editable) {
       beforePaste(this, view, _event?.clipboardData, slice, !!policy?.plain, (state, text) => asWritten(this, state, text));
       if (policy?.blocked) {
         const said = `Nothing was pasted. ${policy.blocked}`;
         this._showHTMLPasteNotice(said === NOTHING_HELD ? t(NOTHING_HELD) : said);
+        return true;
+      }
+      view = overCells(page);
+      if (!view) {
+        sayRefused(this);
         return true;
       }
       // A paste over a selected non-text block lands in a new paragraph after it
@@ -282,7 +317,7 @@ export function _onPaste(view, _event, slice) {
         });
       }
     }
-    if (this._editable && !isFigureSingletonCanvas(this) && this._pasteImageFiles(view, _event, policy?.imageAlt)) return true;
+    if (this._editable && !isFigureSingletonCanvas(this) && this._pasteImageFiles(page, _event, policy?.imageAlt)) return true;
     if (this._editable && !isFigureSingletonCanvas(this) && this._pasteHTMLTables(view, _event)) return true;
     if (this._editable && !isFigureSingletonCanvas(this) && this._pasteMarkdown(view, _event)) return true;
     if (this._editable && !isFigureSingletonCanvas(this) && this._pastePlainText(view, _event)) return true;
@@ -291,7 +326,7 @@ export function _onPaste(view, _event, slice) {
       // ProseMirror pastes the rest, unless it is refused, or a list item or a quote would have to hold more than it can.
       const native = asItIs(view.state, slice);
       const tr = pasted(this, view.state, slice, native);
-      if (tr === native && !refitted) return false;
+      if (tr === native && !refitted && view === page) return false;
       view.dispatch(tr.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
       return true;
     }
@@ -464,6 +499,7 @@ export function _pasteMarkdown(view, event) {
     const slice = single ? Slice.maxOpen(Fragment.from(nodes)) : new Slice(Fragment.from(nodes), 0, 0);
     if (plain) PLAIN.add(slice);
     const line = parseVocabulary(this.getAttribute("data-vocabulary")) ? plainLine(nodes) : null;
+    leftOut(this, dropped);
     const tr = line === null ? pasted(this, view.state, slice) : insertLine(view.state, line);
     view.dispatch(tr.scrollIntoView());
     this._noticeLeftOut({ names: dropped, content: slice.content, doc: tr.before });
