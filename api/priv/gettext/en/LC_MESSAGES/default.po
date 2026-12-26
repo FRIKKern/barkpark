@@ -17482,3 +17482,23 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Note label"
 msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "This table can't be edited here right now. What you wrote is still here."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "This table can't be edited here right now."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The text in this card can't be edited here right now. What you wrote is still here."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The text in this card can't be edited here right now."
+msgstr ""

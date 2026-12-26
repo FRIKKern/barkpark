@@ -66,7 +66,8 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
 
   # What the editor refuses, and what it says of a part it could not open. That
   # none of it goes past t() is __refusals_in_language.test.mjs's to hold, and
-  # __block_editor_language_mounted.test.mjs's for the last five.
+  # __block_editor_language_mounted.test.mjs's for the last six, but for
+  # locked-line.js, which is __locked_line_mounted.test.mjs's.
   @refusals ~w(
     portable-text-boundary.js
     canvas/clipboard-paste-policy.js
@@ -77,6 +78,7 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
     canvas/note-node.js
     canvas/opaque-node.js
     index.js
+    locked-line.js
     paper-editor-runtime.js
   )
 

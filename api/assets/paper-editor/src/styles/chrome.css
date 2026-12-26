@@ -105,6 +105,9 @@
 /* Table cells are editable text too: preserve stored newlines. */
 bp-paper-canvas .ProseMirror :is(.bp-table__th, .bp-table__td) { white-space: pre-wrap; }
 
+/* The locked line is about the paper, not part of it: selecting and copying skip it. */
+[data-bp-block-locked] { -webkit-user-select: none; user-select: none; }
+[data-bp-block-locked],
 [data-bp-text-boundary] {
   margin-block: 12px;
   padding: 10px 12px;
