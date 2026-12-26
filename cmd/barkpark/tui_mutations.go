@@ -232,6 +232,17 @@ func deskWithholdsCopy(typeName string) string {
 	return ""
 }
 
+// copyName is doc's title for the copy question, or its id without one. It is
+// quoted as in the delete question, which also shows a character that cannot be
+// printed as its code. Escape codes go first, or truncate would keep them.
+func copyName(doc *Doc) string {
+	name := strings.TrimSpace(oneLineCell(doc.Title))
+	if name == "" {
+		name = oneLineCell(doc.ID)
+	}
+	return fmt.Sprintf("%q", truncate(name, 24))
+}
+
 // performDuplicate clones the doc via Client.Duplicate — the same shape
 // Studio's duplicate-doc lands server-side (fresh draft, " (copy)" title,
 // content copied verbatim) — then re-queries and drills into the new draft,
@@ -242,7 +253,10 @@ func (m model) performDuplicate(src *Doc, typeName string) (tea.Model, tea.Cmd) 
 		m.setStatus("duplicate refused: "+why+". Nothing was written.", true)
 		return m, nil
 	}
-	if !m.mayLeave("copy", true, "y again copies without them") {
+	// The question names the exact row, for a refresh can move the cursor before
+	// the second y. The id keeps its drafts. prefix, unlike in mayOpen: a draft
+	// and its published row are two different things to copy.
+	if !m.mayLeave("copy "+typeName+" "+src.ID, true, "y again copies "+copyName(src)+" without them") {
 		return m, nil
 	}
 	id, err := m.ds.Duplicate(typeName, src.ID)

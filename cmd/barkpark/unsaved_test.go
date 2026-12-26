@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -687,6 +688,155 @@ func TestUnsavedNewAndCopyAsk(t *testing.T) {
 	d := newDesk(t).editA().press("esc", "n").wait().press("n", "New", "esc")
 	d.wantOpen("drafts.a")
 	d.wantSavedToA()
+}
+
+// The second y is a yes to the document the first one asked about. A refresh
+// between them can put the cursor on another row.
+func TestUnsavedCopyIsForTheDocumentAskedAbout(t *testing.T) {
+	// start presses keys and then y, with C in the list for a copy to open as.
+	start := func(t *testing.T, keys ...string) *deskRun {
+		d := newDesk(t)
+		d.srv.nextID = "drafts.c"
+		d.srv.docs["drafts.a"] = d.srv.rows["post"][0]
+		d.srv.docs["drafts.b"] = d.srv.rows["post"][1]
+		d.srv.docs["b"] = deskDoc("post", "b", "B published")
+		d.srv.rows["post"] = append(d.srv.rows["post"], deskDoc("post", "drafts.c", "C"))
+		d.refresh().editA().press(keys...).press("y")
+		d.wantAsked()
+		return d
+	}
+	// copied is what the server was asked to create, as "type title".
+	copied := func(d *deskRun) string {
+		d.srv.mu.Lock()
+		defer d.srv.mu.Unlock()
+		var out []string
+		for _, w := range d.srv.writes {
+			if c, ok := w["create"]; ok {
+				out = append(out, fmt.Sprint(c["_type"], " ", c["title"]))
+			}
+		}
+		return strings.Join(out, ", ")
+	}
+
+	for name, tc := range map[string]struct {
+		keys []string         // to the row of the first y
+		move func(d *deskRun) // puts another document under the cursor
+		want string           // what a yes to the new question copies
+	}{
+		"another row": {
+			keys: []string{"esc", "j"},
+			move: func(d *deskRun) {},
+			want: "post A (copy)",
+		},
+		"the published row of the same document": {
+			keys: []string{"esc", "j"},
+			move: func(d *deskRun) {
+				d.srv.rows["post"] = append([]string{d.srv.docs["b"]}, d.srv.rows["post"]...)
+			},
+			want: "post B published (copy)",
+		},
+		"the same id in another type": {
+			keys: []string{"esc"},
+			move: func(d *deskRun) {
+				d.srv.rows["page"] = []string{deskDoc("page", "drafts.a", "A page")}
+				d.m.path = []string{"page"}
+			},
+			want: "page A (copy)", // the test server finds a document by id alone
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			again := func(t *testing.T) *deskRun {
+				d := start(t, tc.keys...)
+				tc.move(d)
+				d.refresh().wait().press("y")
+				if got := copied(d); got != "" {
+					t.Fatalf("y copied %q, which it never asked about", got)
+				}
+				d.wantAsked()
+				d.wantOpen("drafts.a")
+				return d
+			}
+			again(t).wantSavedToA()
+
+			d := again(t).wait().press("y")
+			if got := copied(d); got != tc.want {
+				t.Fatalf("copied %q, want %q after its own question", got, tc.want)
+			}
+		})
+	}
+
+	// The document asked about is still under the cursor: a refresh alone does
+	// not take the question back.
+	d := start(t, "esc", "j")
+	rows := d.srv.rows["post"]
+	d.srv.rows["post"] = []string{rows[1], rows[0], rows[2]}
+	d.refresh().wait().press("y")
+	if got := copied(d); got != "post B (copy)" {
+		t.Fatalf("copied %q, want B", got)
+	}
+	d.wantOpen("drafts.c")
+	d.wantNothingToSave()
+}
+
+// The question says which document y would copy, so a new target can be seen.
+func TestUnsavedCopyQuestionNamesTheDocument(t *testing.T) {
+	// ask presses y on B, whose title is given as the inside of a JSON string.
+	ask := func(t *testing.T, title string) *deskRun {
+		d := newDesk(t)
+		d.srv.rows["post"][1] = strings.Replace(deskDoc("post", "drafts.b", "TITLE"), "TITLE", title, 1)
+		d.refresh().editA().press("esc", "j", "y")
+		d.wantAsked()
+		return d
+	}
+	wantNamed := func(t *testing.T, d *deskRun, name string) {
+		t.Helper()
+		if want := "y again copies " + name + " without them"; !strings.Contains(d.m.status, want) {
+			t.Fatalf("the question is %q, want %q in it", d.m.status, want)
+		}
+	}
+
+	for name, tc := range map[string]struct{ title, want string }{
+		"its title":        {"B", `"B"`},
+		"a long title":     {strings.Repeat("ord ", 20), `"ord ord ord ord ord ord…"`},
+		"no title":         {"  ", `"drafts.b"`},
+		"after a failure":  {"B", `"B"`},
+		"Norwegian titles": {"Blåbærøl", `"Blåbærøl"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := ask(t, tc.title)
+			if name == "after a failure" {
+				d.srv.refuseWrites = true
+				d.press("ctrl+s", "y")
+				if !strings.Contains(d.m.status, "save failed") {
+					t.Fatalf("setup: want the failed save in the question, got %q", d.m.status)
+				}
+			}
+			wantNamed(t, d, tc.want)
+		})
+	}
+
+	t.Run("nothing in a title steers the terminal", func(t *testing.T) {
+		// Clear the screen, set the window title, new lines, right to left.
+		d := ask(t, `B\u001b[2J\u001b]0;x\u0007\r\n\u009b2J\u202eC`)
+		for _, r := range d.m.status {
+			if !unicode.IsPrint(r) {
+				t.Fatalf("the question holds %U: %q", r, d.m.status)
+			}
+		}
+		if !strings.Contains(d.m.status, `copies "B`) {
+			t.Errorf("the question must still name B, got %q", d.m.status)
+		}
+	})
+
+	t.Run("a new target has a new name", func(t *testing.T) {
+		d := ask(t, "B")
+		wantNamed(t, d, `"B"`)
+		d.refresh().wait().press("y") // the refresh put the cursor on A
+		wantNamed(t, d, `"A!"`)
+		if n := d.wrote("create"); n != 0 {
+			t.Fatalf("%d documents created before the answer", n)
+		}
+	})
 }
 
 func TestUnsavedDiscardDraft(t *testing.T) {
