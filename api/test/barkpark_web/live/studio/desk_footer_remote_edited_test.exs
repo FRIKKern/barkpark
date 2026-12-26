@@ -11,7 +11,8 @@ defmodule BarkparkWeb.Studio.DeskFooterRemoteEditedTest do
     lands, then "Edited …" (TanStack's `justSaved`, J04; live-edit.spec.ts
     :68 and :103 wait for it). The desk said "Edited just now" at once.
   - task-587080a7cb3415ad: another editor's save that creates the draft of an
-    open published document says "Edited …" too, in a tab that never typed.
+    open published document says "Edited …" too, in a tab that never typed,
+    and "Last published …" again once that draft is discarded.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -166,6 +167,58 @@ defmodule BarkparkWeb.Studio.DeskFooterRemoteEditedTest do
 
     {:ok, _} = Content.publish_document(id, c.type, @dataset)
     assert eventually(fn -> render(b) && status(b) == "Last published just now" end), status(b)
+  end
+
+  @discarded "[data-pane-editing] [data-desk-discarded]"
+
+  # The published row is not touched by a discard, so B's own row is the same
+  # before and after: only the frame B took in was of the draft.
+  test "the draft A made is discarded: B, who never typed, says Last published again", c do
+    {id, [a, b]} = open_published(c)
+
+    types(a, "From A")
+    assert eventually(fn -> render(b) && title(b) == "From A" end), "A's save never reached B"
+    assert status(b) == "Edited just now"
+
+    {:ok, _} = Content.discard_draft(id, c.type, @dataset)
+    assert eventually(fn -> has_element?(b, @discarded) end), "the discard never reached B"
+    assert title(b) == "Here"
+
+    assert status(b) == "Last published 10m ago"
+    assert :sys.get_state(b.pid).socket.assigns.page_title == "Here"
+
+    # What another editor does next still counts.
+    b_saves(%{c | id: id}, "Again")
+    assert eventually(fn -> render(b) && title(b) == "Again" end), "the new draft never reached B"
+    assert status(b) == "Edited just now"
+
+    {:ok, _} = Content.publish_document(id, c.type, @dataset)
+    assert eventually(fn -> render(b) && status(b) == "Last published just now" end), status(b)
+  end
+
+  # Each writer broadcasts from its own process, so a save's frame can come
+  # after the discard's.
+  test "an older save's frame after the discard leaves B on the published version", c do
+    {id, [a, b]} = open_published(c)
+    {ws, _proj} = Barkpark.TenancyFixtures.ensure_default_scope!()
+    topic = Content.Broadcast.workspace_list_topic(@dataset, ws.id)
+    :ok = Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
+
+    types(a, "From A")
+    assert_receive {:document_changed, %{doc: %{title: "From A"}} = older}, 5_000
+    types(a, "From A, more")
+
+    assert eventually(fn -> render(b) && title(b) == "From A, more" end),
+           "A's saves never reached B"
+
+    {:ok, _} = Content.discard_draft(id, c.type, @dataset)
+    assert eventually(fn -> has_element?(b, @discarded) end), "the discard never reached B"
+
+    send(b.pid, {:doc_updated, older})
+    render(b)
+
+    assert title(b) == "Here", "the dead draft came back: #{inspect(title(b))}"
+    assert status(b) == "Last published 10m ago"
   end
 
   test "a save that did not land goes before another editor's new draft" do
