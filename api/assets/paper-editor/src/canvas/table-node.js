@@ -351,15 +351,15 @@ function cellDepthInfo($pos) {
   return null;
 }
 
-// Every cell's content range in the table, in row-major order.
+// Every cell's content range and visible coordinates in the table, in row-major order.
 // cell-content-start = tablePos + rowOffset + cellOffset + 3
 //   (+1 into the table, +1 into the row, +1 into the cell); end = start + content size.
 function collectCells(tableNode, tablePos) {
   const cells = [];
-  tableNode.forEach((rowNode, rowOffset) => {
-    rowNode.forEach((cellNode, cellOffset) => {
+  tableNode.forEach((rowNode, rowOffset, rowIndex) => {
+    rowNode.forEach((cellNode, cellOffset, cellIndex) => {
       const start = tablePos + rowOffset + cellOffset + 3;
-      cells.push({ start, end: start + cellNode.content.size });
+      cells.push({ start, end: start + cellNode.content.size, rowIndex, cellIndex });
     });
   });
   return cells;
@@ -442,15 +442,15 @@ const cellCoordsOf = ($p, tablePos) => {
 };
 
 // The first and last cell the selection covers in the table at `tablePos`, or null when it is not in
-// it. A selected block (`sel.node`) is not a caret or words in the table.
+// it. The whole table selected as a block, or a block around it, is not in it; an object in a cell, a
+// cell or a row is. A place between two cells is in none: it gives the whole table, so no row is guessed.
 function selectedEnds(sel, table, tablePos) {
-  if (sel.node) return null;
-  const first = { rowIndex: 0, cellIndex: 0 };
-  const last = { rowIndex: table.childCount - 1, cellIndex: table.lastChild.childCount - 1 };
-  const from = cellCoordsOf(sel.$from, tablePos);
-  const to = cellCoordsOf(sel.$to, tablePos);
-  if (from || to) return [from || first, to || last];
-  return sel.from <= tablePos && sel.to >= tablePos + table.nodeSize ? [first, last] : null;
+  if (sel.to <= tablePos || sel.from >= tablePos + table.nodeSize) return null;
+  if (sel.node && sel.from <= tablePos) return null;
+  const cells = collectCells(table, tablePos);
+  const covered = cells.filter((cell) => cell.start <= sel.to && cell.end >= sel.from);
+  const ends = covered.length ? covered : cells;
+  return [ends[0], ends[ends.length - 1]];
 }
 
 // Why a row or column button did nothing, in the author's words. The button names are as painted.
@@ -483,6 +483,8 @@ function transformTable(editor, pos, name, dir, { atRest = false, refuse } = {})
   const ctx = { anchor: cellCoordsOf(sel.$anchor, pos), head: cellCoordsOf(sel.$head, pos) };
   ctx.caret = ctx.anchor || ctx.head;
   ctx.ends = atRest ? null : selectedEnds(sel, cur, pos);
+  // A selected cell or row has no caret of its own: it goes in the first cell.
+  if (!ctx.caret && sel.node && ctx.ends) ctx.caret = ctx.ends[0];
   const line = LINES.includes(name);
   const rows = extractRows(cur);
   const outcome = TRANSFORMS[name](rows, ctx, dir);
@@ -508,7 +510,7 @@ function transformTable(editor, pos, name, dir, { atRest = false, refuse } = {})
         tr.replaceWith(pos, pos + cur.nodeSize, newTable);
         if (line) {
           const cell = outcome.visibleIndex == null ? null : collectCells(newTable, pos)[outcome.visibleIndex];
-          const offset = (ctx.anchor ? sel.$anchor : sel.$head).parentOffset;
+          const offset = ctx.anchor ? sel.$anchor.parentOffset : ctx.head ? sel.$head.parentOffset : 0;
           if (cell) tr.setSelection(TextSelection.create(tr.doc, Math.min(cell.start + offset, cell.end)));
         } else if (outcome && typeof outcome.visibleIndex === "number") {
           // A merge or split lands the caret in the cell it acted on.
