@@ -2,25 +2,21 @@
 // are read off what is drawn, never from a list: a word the server's map lacks fails here.
 // Run: node src/canvas/__rows_words_mounted.test.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { mount, paragraph, run, tick, window } from "./__mounted_canvas.mjs";
 import { FLEET_CONFIG_EDITORS, FLEET_ITEM_EDITORS } from "./fleet-model.js";
+import { EN, MARKED, NB, hasWords, inLanguage, keysIn, pastTheMap } from "./__words_drawn.mjs";
 import { loadStringsFrom } from "../i18n.js";
 
 const { document } = window;
-const map = (locale) => JSON.parse(readFileSync(new URL(`../../../../priv/portable_doc/goldens/i18n/paper-canvas.${locale}.json`, import.meta.url), "utf8"));
-const [EN, NB] = [map("en"), map("nb-NO")];
-// The server's map with every word in marks: what is drawn without them never went through it.
-const MARKED = Object.fromEntries(Object.keys(EN).map((key) => [key, `‹${key}›`]));
 
 // The author's own words are numbers, so whatever has a letter is the editor's.
 const BLOCKS = {
   steps: { id: "s-1", type: "steps", steps: [{ id: "r-1", title: "1", blocks: [paragraph("p-1", "2")] }, { id: "r-2", title: "3", blocks: [paragraph("p-2", "4")] }] },
   tabs: { id: "t-1", type: "tabs", tabs: [{ id: "u-1", label: "1", blocks: [paragraph("p-3", "2")] }, { id: "u-2", label: "3", blocks: [paragraph("p-4", "4")] }] },
 };
-const STEP = ["Edit step title", "Step title", "step title", "Remove this step", "Remove this step"];
+const STEP = (title) => [`Edit step title: ${title}`, "Step title", "step title", "Remove this step", "Remove this step"];
 const TAB = ["Tab label", "tab title", "Remove this tab", "Remove this tab"];
-const ENGLISH = { steps: [...STEP, ...STEP, "+ step"], tabs: [...TAB, ...TAB, "+ tab"] };
+const ENGLISH = { steps: [...STEP(1), ...STEP(3), "+ step"], tabs: [...TAB, ...TAB, "+ tab"] };
 const FLEET = [...Object.keys(FLEET_ITEM_EDITORS), ...Object.keys(FLEET_CONFIG_EDITORS), "tasks", "task-list", "task-detail", "task-board", "roadmap"];
 
 // `look` at the blocks drawn on a page that sends `strings`.
@@ -37,7 +33,6 @@ async function drawn(blocks, strings, look) {
     loadStringsFrom(null);
   }
 }
-const hasWords = (text) => /\p{L}/u.test(text ?? "");
 // Every word in the block that is not the author's, in the order it is drawn.
 const wordsIn = (kind) => (canvas) => {
   const block = canvas.querySelector(`.bp-canvas-${kind}`);
@@ -48,10 +43,6 @@ const wordsIn = (kind) => (canvas) => {
   ]).filter(hasWords);
 };
 const read = (kind, strings) => drawn([BLOCKS[kind]], strings, wordsIn(kind));
-const keyOf = (text) => {
-  const key = /^‹([^‹›]*)›$/.exec(text)?.[1];
-  return key != null && Object.hasOwn(EN, key) ? key : null;
-};
 const fields = (strings) => drawn(FLEET.map((type) => ({ id: `f-${type}`, type })), strings, (canvas) => FLEET.map((type) =>
   canvas.querySelector(`[data-test-id="paper-fleet-editor-${type}"] .bp-fleet-edit-area`).getAttribute("aria-label")));
 
@@ -62,17 +53,14 @@ for (const kind of ["steps", "tabs"]) {
   test(`${kind}: every word is in the server's map`, async () => {
     const all = await read(kind, MARKED);
     assert.equal(all.length, ENGLISH[kind].length, `the reading is broken, or a word came or went: ${all.join(" | ")}`);
-    assert.deepEqual(all.filter((text) => !keyOf(text)), []);
+    assert.deepEqual(all.filter(pastTheMap), []);
   });
   test(`${kind}: in Norwegian every one of them is Norwegian`, async () => {
     const marked = await read(kind, MARKED);
     const norwegian = await read(kind, NB);
     assert.equal(norwegian.length, marked.length);
-    norwegian.forEach((text, at) => {
-      const key = keyOf(marked[at]);
-      assert.ok(NB[key] && NB[key] !== key, `in English: ${marked[at]}`);
-      assert.equal(text, NB[key]);
-    });
+    for (const key of marked.flatMap(keysIn)) assert.ok(NB[key] && NB[key] !== key, `in English: ${key}`);
+    assert.deepEqual(norwegian, marked.map((text) => inLanguage(text, NB)));
   });
   test(`${kind}: the English is as it was, with the English map and with none`, async () => {
     assert.deepEqual((await read(kind, null)).sort(), [...ENGLISH[kind]].sort());
@@ -93,6 +81,29 @@ for (const kind of ["steps", "tabs"]) {
     assert.deepEqual(rows().map((input) => input.value), ["3", ""]);
   }));
 }
+
+test("a tab without a label has a name, and a labelled one keeps its label", async () => {
+  const names = (canvas) => [...canvas.querySelectorAll(".bp-tabs__strip [role=tab]")].map((tab) => [tab.textContent, tab.getAttribute("aria-label")]);
+  const tabs = { ...BLOCKS.tabs, tabs: BLOCKS.tabs.tabs.map((tab, at) => (at ? tab : { ...tab, label: "" })) };
+  assert.deepEqual(await drawn([tabs], null, names), [["", "Tab 1"], ["3", null]]);
+  assert.deepEqual(await drawn([tabs], NB, names), [["", "Fane 1"], ["3", null]]);
+});
+
+test("a step's name says its title, follows it, and does without", () => drawn([BLOCKS.steps], NB, async (canvas) => {
+  const name = () => canvas.querySelector('.bp-steps__title[role="button"]').getAttribute("aria-label");
+  const retitle = async (title) => {
+    const input = canvas.querySelector('[data-test-id="paper-step-title"]');
+    input.value = title;
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    input.dispatchEvent(new window.Event("blur"));
+    await tick(5);
+  };
+  assert.equal(name(), "Rediger trinntittelen: 1");
+  await retitle("9");
+  assert.equal(name(), "Rediger trinntittelen: 9");
+  await retitle("");
+  assert.equal(name(), "Rediger trinntittelen");
+}));
 
 test("the fleet text field: the English is as it was, for every type", async () => {
   const english = FLEET.map((type) => `edit ${type} content`);

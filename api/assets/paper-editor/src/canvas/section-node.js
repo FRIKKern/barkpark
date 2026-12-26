@@ -419,7 +419,7 @@ export const Section = Node.create({
           body.style.setProperty("--bp-tracks", String(tracks));
           body.style.setProperty("--bp-grid-gap", gapVar(layout && layout.gap));
           modeBtn.textContent = t("grid");
-          tracksLabel.textContent = `${tracks} col`;
+          tracksLabel.textContent = tracks === 1 ? t("1 col") : t("%{n} col", { n: tracks });
           tracksLabel.style.display = "";
           tracksDec.style.display = "";
           tracksInc.style.display = "";

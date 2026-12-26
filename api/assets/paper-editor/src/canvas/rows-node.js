@@ -45,6 +45,7 @@ export const ROWS_SPECS = {
     titlePlaceholder: "Step title",
     titleName: "step title",
     editTitleName: "Edit step title",
+    editNamedTitle: "Edit step title: %{title}",
     removeName: "Remove this step",
     addLabel: "+ step",
     rowWord: "step",
@@ -151,7 +152,6 @@ function makeRow(spec) {
           readerTitle.className = "bp-steps__title";
           readerTitle.setAttribute("contenteditable", "false");
           readerTitle.setAttribute("role", "button");
-          readerTitle.setAttribute("aria-label", t(spec.editTitleName));
           head.classList.add("bp-canvas-row__head--semantic");
         }
 
@@ -198,10 +198,11 @@ function makeRow(spec) {
         };
         const paint = (n) => {
           n = draftNode(editor, n);
-          const t = n.attrs && n.attrs.title;
-          const shown = t != null && t !== "" ? t : "";
+          const title = n.attrs && n.attrs.title;
+          const shown = title != null && title !== "" ? title : "";
           if (readerTitle) {
             readerTitle.textContent = shown;
+            readerTitle.setAttribute("aria-label", shown.trim() ? t(spec.editNamedTitle, { title: shown }) : t(spec.editTitleName));
             readerTitle.tabIndex = editor.isEditable ? 0 : -1;
           }
           if (titleEl.value !== shown) {
@@ -391,7 +392,10 @@ function makeContainer(spec, RowNode) {
             button.className = selected ? "bp-tabs__tab bp-tabs__tab--active" : "bp-tabs__tab";
             button.setAttribute("aria-selected", String(selected));
             button.tabIndex = selected ? 0 : -1;
-            button.textContent = row.attrs.title || "";
+            const label = row.attrs.title || "";
+            button.textContent = label;
+            if (label.trim()) button.removeAttribute("aria-label");
+            else button.setAttribute("aria-label", t("Tab %{n}", { n: index + 1 }));
           });
           while (strip.children.length > current.childCount) strip.lastElementChild.remove();
           queueMicrotask(() => {

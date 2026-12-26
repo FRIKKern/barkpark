@@ -69,18 +69,21 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
   # __block_editor_language_mounted.test.mjs's for the last six, but for
   # locked-line.js, which is __locked_line_mounted.test.mjs's, table-node.js,
   # whose buttons are __table_button_words_mounted.test.mjs's, and rows-node.js,
-  # whose words are __rows_words_mounted.test.mjs's. That one holds fleet-editor.js
-  # too, which is not listed: its Norwegian leaves out the slot, a stored type name.
+  # whose words are __rows_words_mounted.test.mjs's. __fleet_words_mounted.test.mjs
+  # holds embed-node.js and section-node.js, and fleet-editor.js and fleet-model.js,
+  # which are not listed: their Norwegian leaves out a slot, a stored type name.
   @refusals ~w(
     portable-text-boundary.js
     canvas/clipboard-paste-policy.js
     canvas/html-table-paste.js
     canvas/canvas-lifecycle.js
     canvas/canvas-methods-paste-media.js
+    canvas/embed-node.js
     canvas/index.js
     canvas/note-node.js
     canvas/opaque-node.js
     canvas/rows-node.js
+    canvas/section-node.js
     canvas/table-node.js
     index.js
     locked-line.js
