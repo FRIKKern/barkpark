@@ -21,11 +21,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
       there (another editor's save, an undo, a row without a key moved), and the
       page draws that one editor anew. A row that moved, a save that was refused
       and an edit beside it leave the editor, and the caret in it, alone.
-    * **The stop** (`split/1`, `place/4`): in a list whose rows have keys of
+    * **The stop** (`split/1`, `place/5`): in a list whose rows have keys of
       their own, each editor posts which rows it was drawn in. A text whose rows
       are other ones in the form now is not written, and words someone typed in
-      it are shown in the banner. Rows without keys of their own have the guards
-      they had (`KeylessRowDraw`, `RowAt`, `PostedRows.index/5`).
+      it are shown in the banner. When a row without a key of its own has come to
+      the list since, that goes for each text in it but the one the post names as
+      changed, if nobody else has put another there (`place/5`). Rows without keys
+      of their own have the guards they had (`KeylessRowDraw`, `RowAt`,
+      `PostedRows.index/5`).
 
   Two rows without keys that hold the same text, or none, look the same here:
   when another editor swaps them, words not saved yet stay at their place.
@@ -33,6 +36,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
 
   alias Barkpark.Content.PortableText
   alias BarkparkWeb.Components.Fields.CompositeField
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Path
 
@@ -45,7 +49,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
   is one (a list of them).
   """
   @spec row(String.t(), String.t() | nil, map() | nil, map() | nil, String.t() | nil) ::
-          %{id: String.t(), name: String.t(), mounts: map(), rows: [String.t() | nil]} | nil
+          %{
+            id: String.t(),
+            name: String.t(),
+            path: String.t(),
+            field: String.t() | nil,
+            mounts: map(),
+            rows: [String.t() | nil]
+          }
+          | nil
   def row(path, field, root, mounts, doc)
 
   def row("doc[" <> _ = path, field, root, mounts, doc) do
@@ -55,12 +67,35 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
     %{
       id: "#{String.replace(name, ~r/[^A-Za-z0-9_-]+/, "-")}-#{:erlang.phash2({doc, name})}",
       name: name,
+      path: path,
+      field: field,
       mounts: mounts,
       rows: drawn(root, path)
     }
   end
 
   def row(_path, _field, _root, _mounts, _doc), do: nil
+
+  @doc """
+  `{row, stem}`: what one language's wrapper is named by, `row` or the stem of
+  `bp-rt-wrap-…`. A stopped page drawn before the row named it (`OldPage`,
+  `RejoinForm.loaded/1`) gets the stem it drew: the field alone, a row that is
+  the text itself by its place. It keeps its editors, and the words in them can
+  be copied.
+  """
+  def wrapper(%{mounts: %{field_language_ids: true}} = row, stem), do: {nil, former(row, stem)}
+  def wrapper(row, stem), do: {row, stem}
+
+  defp former(%{field: field}, _stem) when is_binary(field), do: field
+
+  defp former(%{path: path}, stem) do
+    [place] = Regex.run(~r/\[\d+\]$/, path)
+
+    # The desk's stem is a path (`texts[_key=="t1"]`), the classic view's an id.
+    if String.contains?(stem, "["),
+      do: String.replace(stem, ~r/\[_key=="(?:(?!"\]).)*"\]$/, place),
+      else: "f-" <> (path |> String.replace(~r/[^A-Za-z0-9_-]+/, "-") |> String.trim("-"))
+  end
 
   @doc "The end of one language's wrapper id: how many times its text was replaced."
   def suffix(%{name: name, mounts: mounts}, lang) do
@@ -70,8 +105,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
     end
   end
 
-  @doc "The entry one language's editor posts beside its text: which rows it was drawn in."
-  def entry(name, %{rows: rows}), do: Jason.encode!([name, List.last(rows), "", rows, @mark])
+  @doc """
+  The entry one language's editor posts beside its text: which rows it was drawn in, and
+  how many times its text had been replaced then (`suffix/2`).
+  """
+  def entry(name, %{rows: rows} = row, lang),
+    do: Jason.encode!([name, List.last(rows), "", rows, @mark, suffix(row, lang)])
 
   # Each row on the way to `path`, outermost first: its `_key`, or nil in a list
   # whose keys do not tell its rows apart.
@@ -122,8 +161,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
 
   defp parse(entry) when is_binary(entry) do
     case Jason.decode(entry) do
-      {:ok, [name, _key, _digest, rows, @mark]} when is_binary(name) and is_list(rows) ->
-        {name, rows}
+      {:ok, [name, _key, _digest, rows, @mark | count]} when is_binary(name) and is_list(rows) ->
+        {name, {rows, List.first(count)}}
 
       _ ->
         nil
@@ -155,15 +194,39 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
   @doc """
   `:drop` when the text posted as `name` was drawn in a row with a key of its own
   and `path`, its place in the form now (`Fields.row_path/4`), goes through
-  another row; else `:ok`.
+  another row; else `:ok`. In a list where a row without a key of its own has come
+  since, also when the post does not name the text as changed (`named`), or somebody
+  else has put another text there since it was drawn (`mounts`, `RowMounts.drawn/1`).
   """
-  @spec place(map(), String.t(), [term()], map()) :: :ok | :drop
-  def place(languages, name, path, form) do
+  @spec place(map(), String.t(), [term()], map(), {[term()], map()}) :: :ok | :drop
+  def place(languages, name, path, form, {named, mounts}) do
+    {rows, count} = Map.get(languages, name, {[], nil})
+
     now =
       for {i, n} <- Enum.with_index(path), is_integer(i), do: {Enum.take(path, n), i}
 
-    other? = fn {key, {list, i}} -> is_binary(key) and own_key(form, list, i) != key end
-    if languages |> Map.get(name, []) |> Enum.zip(now) |> Enum.any?(other?), do: :drop, else: :ok
+    changed? = fn -> name in named and count == count(path, form, mounts) end
+
+    other? = fn {key, {list, i}} ->
+      is_binary(key) and own_key(form, list, i) != key and
+        not (still?(form, list, i, key) and changed?.())
+    end
+
+    if rows |> Enum.zip(now) |> Enum.any?(other?), do: :drop, else: :ok
+  end
+
+  # `suffix/2` of the text at `path` as the page draws it now.
+  defp count(path, form, mounts) do
+    {at, [lang]} = Enum.split(path, -1)
+    field = if(is_integer(List.last(at)), do: [], else: [List.last(at)])
+    at = at |> Enum.drop(-length(field)) |> RichTextRemote.input_name()
+    at |> row(List.first(field), form, mounts, nil) |> suffix(lang)
+  end
+
+  # The row at `i` has `key`, and no other row of the list has it.
+  defp still?(form, list, i, key) do
+    keys = form |> FormPath.get(list) |> keys()
+    Enum.at(keys, i) == key and Enum.count(keys, &(&1 == key)) == 1
   end
 
   @doc """
@@ -173,7 +236,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.LanguageRows do
   def with_keys(leaves, languages) do
     keys =
       for {name, _value} <- leaves,
-          key when is_binary(key) <- [languages |> Map.get(name, []) |> List.last()],
+          {rows, _count} <- [languages[name]],
+          key when is_binary(key) <- [List.last(rows)],
           [row] <- [Regex.run(~r/^.*\[\d+\]/, name)],
           do: {row <> "._key", key}
 

@@ -1085,13 +1085,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
       doc = Map.get(rest, "doc", %{})
 
       seed = HeldSeed.form(socket, base_form)
+      # The inputs the post says were changed, for a page that has been here all the time.
+      named = if(socket.assigns[:editor_joined_again] == true, do: [], else: targets)
+      drawn = {named, RowMounts.drawn(socket.assigns)}
 
       {doc, dropped} =
         Enum.reduce(dotted, {doc, []}, fn {key, value}, {acc, dropped} ->
           with [_ | _] = posted <- StudioLive.parse_path(key),
                {:ok, path} <-
                  row_path(posted, {row_keys, over}, seed, socket.assigns[:editor_schema]),
-               :ok <- LanguageRows.place(params[@languages] || %{}, key, path, seed),
+               :ok <- LanguageRows.place(params[@languages] || %{}, key, path, seed, drawn),
                false <- HeldSeed.moved_hold?(socket, posted, path) do
             {acc |> seed_root(path, seed) |> write_leaf(socket, path, value), dropped}
           else

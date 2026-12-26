@@ -177,7 +177,7 @@ defmodule BarkparkWeb.Studio.NestedRowItemIdMovedTest do
          c do
       store(c, [section("s1", [item("i1")]), section("s2", [item("i2")])])
       a = tab(c, @surface)
-      assert ids_attr(a) == ["items"]
+      assert ids_attr(a) == ["languages"]
 
       for older <- ~w(dialogs copies paths rows key) do
         old = rejoined(c, @surface, join_params(a, older))
@@ -188,7 +188,7 @@ defmodule BarkparkWeb.Studio.NestedRowItemIdMovedTest do
 
       again = rejoined(c, @surface, join_params(a, "items"))
       assert items(again) == items(a)
-      assert ids_attr(again) == ["items"]
+      assert ids_attr(again) == ["languages"]
     end
 
     # Control: an outer row with no `_key` names no one row: its index, as
