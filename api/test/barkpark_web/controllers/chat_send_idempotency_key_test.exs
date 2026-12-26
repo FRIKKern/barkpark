@@ -73,7 +73,7 @@ defmodule BarkparkWeb.ChatSendIdempotencyKeyTest do
     sid = create_host_session!(raw, host_id)
 
     first = send_message(raw, sid, %{content: "once"}, "key-once")
-    assert json_response(first, 202) == %{"accepted" => true}
+    assert %{"accepted" => true, "id" => id, "seq" => 1} = json_response(first, 202)
     assert get_resp_header(first, "idempotency-replay") == []
 
     again = send_message(raw, sid, %{content: "once"}, "key-once")
@@ -85,7 +85,9 @@ defmodule BarkparkWeb.ChatSendIdempotencyKeyTest do
     assert [%{command: command}] = send_turns(host, sid)
     assert command.payload.content == "once"
     assert [%ExecutionLease{}] = leases(sid)
-    assert [%{role: "user", source_markdown: "once"}] = StudioChat.list_messages(sid, :global)
+
+    assert [%{id: ^id, role: "user", source_markdown: "once"}] =
+             StudioChat.list_messages(sid, :global)
   end
 
   test "the same key with a different body is refused and dispatches nothing",
@@ -180,8 +182,8 @@ defmodule BarkparkWeb.ChatSendIdempotencyKeyTest do
     first = send_message(raw, sid, %{content: "twice"}, nil)
     second = send_message(raw, sid, %{content: "twice"}, nil)
 
-    assert json_response(first, 202) == %{"accepted" => true}
-    assert json_response(second, 202) == %{"accepted" => true}
+    assert %{"accepted" => true, "seq" => 1} = json_response(first, 202)
+    assert %{"accepted" => true, "seq" => 2} = json_response(second, 202)
     assert get_resp_header(second, "idempotency-replay") == []
 
     host = Repo.get!(RegisteredHost, host_id)
