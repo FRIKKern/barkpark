@@ -317,7 +317,11 @@ bp-paper-canvas[data-media-picker] .bp-canvas-image-pick { display: inline-block
 .bp-canvas-image-chrome .bp-canvas-image-src { flex: 2 1 0; }
 .bp-canvas-image-chrome .bp-canvas-image-width { flex: 0 0 90px; }
 .bp-canvas-image-badge { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 4px; background: var(--paper-chrome-bg); border: 1px solid var(--paper-chrome-border); color: var(--paper-ink-soft); font: 0.75rem/1.4 var(--paper-font-sans, system-ui, sans-serif); }
-.bp-canvas-image-badge--error { color: var(--bp-tone-danger-fg); border-color: var(--bp-tone-danger-fg); }
+.bp-canvas-image-badge--error { display: flex; align-items: center; gap: 8px; box-sizing: border-box; max-width: calc(100% - 16px); color: var(--bp-tone-danger-fg); border-color: var(--bp-tone-danger-fg); }
+.bp-canvas-image-badge > span { min-width: 0; overflow-wrap: anywhere; }
+.bp-canvas-image-retry { flex: none; min-height: 24px; padding: 1px 8px; border: 1px solid currentColor; border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.bp-canvas-image-retry:focus-visible { outline: 2px solid var(--paper-accent); outline-offset: 2px; }
+.bp-canvas-image-retry[hidden] { display: none; }
 .ProseMirror-selectednode.bp-canvas-image { outline: 2px solid var(--paper-accent); outline-offset: 2px; border-radius: 4px; }
 /* Contract 1.11.0 `block-cards`: an image is a card, as Sanity's block object: a 1 px ring
    (darker on hover, the accent when selected), a 33 px head with the file name and a … menu,
