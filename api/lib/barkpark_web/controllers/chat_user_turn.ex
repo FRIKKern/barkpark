@@ -196,6 +196,34 @@ defmodule BarkparkWeb.ChatUserTurn do
   end
 
   @doc """
+  Whether a send may use its Idempotency-Key. Call it before the turn is
+  dispatched.
+
+  The key store forgets a key after 24 hours, but the row stored under it
+  keeps it, and so does a registered host's lease: a turn sent under it again
+  is taken as the first one. So the same key with other words or attachments
+  is `{:error, :idempotency_key_reused}`, the refusal `Plugs.Idempotency`
+  gives within the 24 hours. The same send is `:ok`, a resend. When the row
+  cannot be read, nothing has been sent and the client may retry:
+  `{:error, :turn_not_stored}`.
+
+  An unkeyed send, and the first in a session with no messages, reads nothing.
+  """
+  @spec check_key(StudioChat.Session.t(), String.t(), map(), String.t()) ::
+          :ok | {:error, :idempotency_key_reused | :turn_not_stored}
+  def check_key(%StudioChat.Session{} = session, text, metadata, command_key) do
+    if (session.message_count || 0) > 0 and command_key == Barkpark.Idempotency.held_key() do
+      case stored_row(session.id, user_row(text, metadata, command_key)) do
+        {:ok, nil} -> {:error, :idempotency_key_reused}
+        :unknown -> {:error, :turn_not_stored}
+        _ -> :ok
+      end
+    else
+      :ok
+    end
+  end
+
+  @doc """
   Store the user's row for a turn that was just dispatched, and say what the
   send's answer is (task-583b6031c13b28ac).
 
@@ -279,9 +307,9 @@ defmodule BarkparkWeb.ChatUserTurn do
   end
 
   # The row stored under `row`'s key: one query, on the failure path and
-  # before a keyed send stores (above). `{:ok, nil}` when its words or attachments
-  # are not `row`'s. `nil` when there is none, `:unknown` when the read fails
-  # too.
+  # before a keyed send is dispatched and stores (above). `{:ok, nil}` when its
+  # words or attachments are not `row`'s. `nil` when there is none, `:unknown`
+  # when the read fails too.
   defp stored_row(session_id, %{metadata: %{"command_key" => command_key}} = row) do
     Message
     |> where([m], m.session_id == ^session_id and m.role == "user")

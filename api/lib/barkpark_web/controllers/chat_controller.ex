@@ -380,12 +380,19 @@ defmodule BarkparkWeb.ChatController do
       # Persist the user's OWN turn (D140) AFTER dispatch: ensure_and_send
       # derived `resume?` from the pre-turn message_count, so the append cannot
       # false-flip turn 1 into a resume.
-      with :ok <- ensure_and_send(id, session, turn.content, command_key, conn),
+      with :ok <- ChatUserTurn.check_key(session, content, turn.metadata, command_key),
+           :ok <- ensure_and_send(id, session, turn.content, command_key, conn),
            {:ok, row} <-
              ChatUserTurn.persist_sent_once(session, content, turn.metadata, command_key) do
         conn |> put_status(:accepted) |> json(Map.merge(%{accepted: true}, row || %{}))
       else
-        {:error, reason} -> send_failure_response(conn, reason)
+        {:error, :idempotency_key_reused = reason} ->
+          # Not remembered: the key stays the first send's.
+          conn = BarkparkWeb.Plugs.Idempotency.release_on_send(conn)
+          ErrorResponse.emit(conn, {:error, reason})
+
+        {:error, reason} ->
+          send_failure_response(conn, reason)
       end
     else
       nil -> not_found(conn)
