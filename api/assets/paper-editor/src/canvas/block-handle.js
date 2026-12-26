@@ -350,35 +350,77 @@ function swapList(editor, from, list) {
   return true;
 }
 
+// Whether a selected line stands in a list of the document's template. Such a list stays as it is, with the lists in it.
+function inLockedList({ doc, selection }) {
+  return selectedLines({ doc, selection }).some(({ pos }) => {
+    const $line = doc.resolve(pos + 1);
+    for (let depth = $line.depth; depth > 0; depth -= 1) if (isList($line.node(depth)) && $line.node(depth).attrs.locked === true) return true;
+    return false;
+  });
+}
+
+// The palette's "Bullet list" and "Ordered list": Tiptap's own command, but not in a locked list. `name`: the command's.
+export function toggleLinesList(editor, name) {
+  return !inLockedList(editor.state) && editor.chain().focus()[name]().run();
+}
+
+// Mod-Shift-9 across text and a list that stand side by side: one checklist with the list's id, each line of text an open
+// item in its place, and the list's items at their depth. Tiptap's own command puts the list into the text's item.
+// False: something else is selected, and Tiptap's goes on.
+function joinToTicks(editor) {
+  const { state } = editor;
+  const { paragraph, taskList, taskItem } = state.schema.nodes;
+  const { parent, startIndex, endIndex, start } = state.selection.$from.blockRange(state.selection.$to);
+  const blocks = parent.content.content.slice(startIndex, endIndex);
+  const list = blocks.find(isList);
+  if (!list || blocks.every(isList) || !blocks.every((node) => isList(node) || (node.isTextblock && paragraph.validContent(node.content)))) return false;
+  if (!parent.canReplaceWith(startIndex, endIndex, taskList)) return true;
+  const tr = closeHistory(state.tr);
+  // A list keeps its size as another kind, so the person's own selection still fits. The later steps take it along.
+  let pos = start;
+  for (const node of blocks) {
+    if (isList(node) && node.type !== taskList) tr.replaceWith(pos, pos + node.nodeSize, withTicks(node));
+    pos += node.nodeSize;
+  }
+  tr.setSelection(Selection.fromJSON(tr.doc, state.selection.toJSON()));
+  for (const node of [...blocks].reverse()) {
+    pos -= node.nodeSize;
+    if (!isList(node)) {
+      tr.setNodeMarkup(pos, paragraph, { ...node.attrs, bpId: null, bpType: null });
+      tr.wrap(tr.doc.resolve(pos + 1).blockRange(), [{ type: taskList }, { type: taskItem, attrs: { checked: false } }]);
+    }
+    if (node !== blocks.at(-1)) tr.join(pos + tr.doc.nodeAt(pos).nodeSize);
+  }
+  editor.view.dispatch(tr.setNodeMarkup(start, taskList, list.attrs));
+  return true;
+}
+
 // Mod-Shift-9 in a bulleted or a numbered list: the innermost one that all of the selection stands in becomes a checklist
-// where it is. Tiptap's own command takes the items out of it. False: there is no such list, and Tiptap's goes on.
+// where it is. Tiptap's own command takes the items out of it. False: Tiptap's goes on.
 function turnListToTicks(editor) {
   const { $from, $to } = editor.state.selection;
   const lists = [];
   for (let depth = $from.sharedDepth($to.pos); depth > 0; depth -= 1) if (isList($from.node(depth))) lists.push(depth);
-  if (!lists.length || $from.node(lists[0]).type.name === "taskList") return false;
-  // A list of the document's template stays as it is, with the lists in it.
-  const locked = lists.some((depth) => $from.node(depth).attrs.locked === true);
-  if (!locked) swapList(editor, $from.before(lists[0]), withTicks($from.node(lists[0])));
+  if (!lists.length) return joinToTicks(editor);
+  if ($from.node(lists[0]).type.name === "taskList") return false;
+  swapList(editor, $from.before(lists[0]), withTicks($from.node(lists[0])));
   return true;
 }
 
 // The palette's "Paragraph" and Mod-Alt-0: the lines the selection stands in become text. Tiptap's own command does it
-// for one line; when several are selected it leaves the items of a list as they are.
+// where none of them is an item of a list; an item it leaves as it is, or takes out without the list's id.
 export function turnLinesToText(editor) {
   const { state } = editor;
   const { from, to } = state.selection;
   const others = [];
-  let lines = 0;
   let items = 0;
   state.doc.nodesBetween(from, to, (node, pos, parent) => {
     if (!node.isTextblock) return true;
-    lines += 1;
     if (isListItem(parent)) items += 1;
     else if (node.type.name !== "paragraph") others.push(pos + 1);
     return false;
   });
-  if (lines < 2 || !items) return editor.chain().focus().setParagraph().run();
+  if (!items) return editor.chain().focus().setParagraph().run();
   return editor.chain().focus().command(({ tr }) => {
     closeHistory(tr);
     if (!itemsToBlocks(tr, from, to, state.schema.nodes.paragraph)) return true;
@@ -390,8 +432,8 @@ export function turnLinesToText(editor) {
   }).run();
 }
 
-// The palette's headings: the lines the selection stands in, or text again when they are that heading already. Where one of
-// them is an item of a list, Tiptap's own command leaves some as they are.
+// The palette's headings and Mod-Alt-1 to 6: the lines the selection stands in, or text again when they are that heading
+// already. Where one of them is an item of a list, Tiptap's own command leaves some as they are.
 export function toggleLinesHeading(editor, level) {
   if (selectedLines(editor.state).some(({ inList }) => inList)) return turnLinesInto(editor, "heading", { level });
   return editor.chain().focus().toggleHeading({ level }).run();
@@ -404,11 +446,14 @@ export const TurnKeys = Extension.create({
   priority: 1000,
   addKeyboardShortcuts() {
     const keys = [0, 1, 2, 3, 4, 5, 6].map((digit) => `Mod-Alt-${digit}`).concat([7, 8, 9].map((digit) => `Mod-Shift-${digit}`));
-    const ask = Object.fromEntries(keys.map((key) => [key, () => !canTurn(this.editor)]));
+    const ask = Object.fromEntries(keys.map((key) => [key, () => !canTurn(this.editor) || inLockedList(this.editor.state)]));
+    // A turn that is refused takes the key too: Tiptap's own would leave some of the lines as they are.
+    const headings = Object.fromEntries([1, 2, 3, 4, 5, 6].map((level) => [`Mod-Alt-${level}`, () => !canTurn(this.editor) || toggleLinesHeading(this.editor, level) || true]));
     return {
       ...ask,
+      ...headings,
       "Mod-Alt-0": () => !canTurn(this.editor) || turnLinesToText(this.editor),
-      "Mod-Shift-9": () => !canTurn(this.editor) || turnListToTicks(this.editor),
+      "Mod-Shift-9": () => ask["Mod-Shift-9"]() || turnListToTicks(this.editor),
     };
   },
 });
@@ -494,7 +539,7 @@ export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote"
   const toList = (name, toggled) => {
     if (src.node.type.name === name) return true;
     if (src.node.type.name !== "taskList") return turn(toggled());
-    return swapList(editor, src.from, withoutTicks(src.node, name));
+    return src.node.attrs.locked !== true && swapList(editor, src.from, withoutTicks(src.node, name));
   };
   // Tiptap's own command takes a list with lists in it apart.
   const toTicks = () => {
