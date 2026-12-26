@@ -36,7 +36,7 @@ defmodule BarkparkWeb.ChatUserTurn do
 
   require Logger
 
-  import Ecto.Query, only: [where: 3, order_by: 3, limit: 2, select: 3]
+  import Ecto.Query, only: [where: 3, order_by: 3, limit: 2]
 
   alias Barkpark.ChatHosts
   alias Barkpark.Repo
@@ -207,7 +207,8 @@ defmodule BarkparkWeb.ChatUserTurn do
 
   `{:ok, %{id, seq}}` (202) when the row is stored, naming that row and no
   other: it is the insert's own result, or the row found under this turn's
-  `command_key` (task-24937c842104d1a4). A failed store is tried once more, so
+  `command_key` when it holds the same words and attachments
+  (task-24937c842104d1a4). A failed store is tried once more, so
   a passing fault does not lose the row for good. When it still fails, the
   answer follows the turn: a registered-host lease the server ends
   (`ChatHosts.withdraw_turn/2`, under the `command_key` the turn was leased
@@ -231,20 +232,16 @@ defmodule BarkparkWeb.ChatUserTurn do
         command_key,
         append \\ &StudioChat.append_message/2
       ) do
-    row = %{
-      role: "user",
-      source_markdown: text,
-      metadata: Map.put(metadata, "command_key", command_key)
-    }
+    row = user_row(text, metadata, command_key)
 
     # An insert can commit and still raise (the reply to COMMIT is lost), so
     # a failed store looks for the turn's row before it stores again and
     # before it withdraws the lease. Found, or not knowable: the turn stays
     # sent, never stored twice, never answered "not sent" (task-f2b66baab8a251f2).
     with {:error, _reason} <- persist(session.id, row, append),
-         nil <- stored_row(session.id, command_key),
+         nil <- stored_row(session.id, row),
          {:error, _reason} <- persist(session.id, row, append),
-         nil <- stored_row(session.id, command_key),
+         nil <- stored_row(session.id, row),
          "registered_host" <- session.execution_target,
          :ok <- ChatHosts.withdraw_turn(session.id, command_key) do
       {:error, :turn_not_stored}
@@ -257,40 +254,59 @@ defmodule BarkparkWeb.ChatUserTurn do
   @doc """
   `persist_sent/4` for a send that may be a resend: when `command_key` is the
   request's Idempotency hash (`Barkpark.Idempotency.held_key/0`), a turn
-  already stored under it is not stored again (task-3c949e2977c56597), and the
-  answer names that first row. Any other send stores as `persist_sent/4` does,
+  already stored under it is not stored again (task-3c949e2977c56597) and is
+  the row the answer names. Any other send stores as `persist_sent/4` does,
   with no extra read.
   """
   @spec persist_sent_once(StudioChat.Session.t(), String.t(), map(), String.t()) ::
           {:ok, stored_row() | nil} | {:error, :turn_not_stored}
   def persist_sent_once(%StudioChat.Session{} = session, text, metadata, command_key) do
     with true <- command_key == Barkpark.Idempotency.held_key(),
-         {:ok, _row} = stored <- stored_row(session.id, command_key) do
+         {:ok, _row} = stored <-
+           stored_row(session.id, user_row(text, metadata, command_key)) do
       stored
     else
       _ -> persist_sent(session, text, metadata, command_key)
     end
   end
 
-  # The turn's own row, found by its key: one query, on the failure path and
-  # before a keyed send stores (above). `nil` when there is none, `:unknown`
-  # when the read fails too.
-  defp stored_row(session_id, command_key) do
+  defp user_row(text, metadata, command_key) do
+    %{
+      role: "user",
+      source_markdown: text,
+      metadata: Map.put(metadata, "command_key", command_key)
+    }
+  end
+
+  # The row stored under `row`'s key: one query, on the failure path and
+  # before a keyed send stores (above). `{:ok, nil}` when its words or attachments
+  # are not `row`'s. `nil` when there is none, `:unknown` when the read fails
+  # too.
+  defp stored_row(session_id, %{metadata: %{"command_key" => command_key}} = row) do
     Message
     |> where([m], m.session_id == ^session_id and m.role == "user")
     |> where([m], fragment("?->>'command_key' = ?", m.metadata, ^command_key))
     |> order_by([m], m.seq)
     |> limit(1)
-    |> select([m], %{id: m.id, seq: m.seq})
     |> Repo.one()
     |> case do
       nil -> nil
-      row -> {:ok, row}
+      stored -> {:ok, if(same_send?(stored, row), do: Map.take(stored, [:id, :seq]))}
     end
   rescue
     _ -> :unknown
   catch
     :exit, _ -> :unknown
+  end
+
+  # The key holds the sender (`Barkpark.Idempotency.hash_key/4`), so the same
+  # key, words and attachments are the same send. The words are read through
+  # the changeset that stored them: it keeps blank text as nil.
+  defp same_send?(stored, row) do
+    sent = Message.changeset(%Message{}, row)
+
+    stored.source_markdown == Ecto.Changeset.get_field(sent, :source_markdown) and
+      stored.metadata == row.metadata
   end
 
   defp persist(session_id, row, append) do
