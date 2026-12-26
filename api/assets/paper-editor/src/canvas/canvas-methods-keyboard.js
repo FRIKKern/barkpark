@@ -7,6 +7,7 @@ import {
 } from "./block-handle.js";
 import { insertSlashTypeAtSelection } from "./command-palette.js";
 import { isFigureSingletonCanvas } from "./figure-context.js";
+import { keepsBesideText } from "./joining.js";
 import { slashTriggerAllowsParent } from "./slash-insert.js";
 
 // Only a bare Enter closes an empty picker; Shift/Mod/Alt+Enter stay with it.
@@ -89,19 +90,26 @@ const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey 
         if ((itemType === "listItem" || itemType === "taskItem") && $from.index(-1) === 0 && $from.index(-2) === 0) {
           if (this._editor.commands.liftListItem(itemType)) { event.preventDefault(); return true; }
         }
-        if ($from.depth === 1 && $from.parent.type.name === "pullquote") {
+        // A quote with a name under it is not turned: the name would go.
+        const turns = $from.depth === 1 && canTurn(this._editor, $from.index(0));
+        if (turns && $from.parent.type.name === "pullquote") {
           event.preventDefault();
           this._editor.commands.setNode("paragraph");
           return true;
         }
         // A plain quote turns back into text the same way, keeping its id
         // (owner ruling 2026-10-03 #62), instead of joining the block above.
-        if ($from.depth === 1 && $from.parent.type.name === "blockquote") {
+        if (turns && $from.parent.type.name === "blockquote") {
           event.preventDefault();
           turnTopLevelInto(this._editor, $from.index(0), "paragraph");
           return true;
         }
       }
+    }
+    // Nothing else is lost by joining two blocks either, with any key held.
+    if (this._editable && this._editor && keepsBesideText(this._editor, event)) {
+      event.preventDefault();
+      return true;
     }
     // P5 MARKDOWN SOURCE-MODE — Mod-Shift-m (Cmd-Shift-M on mac / Ctrl-Shift-M
     // elsewhere) ENTERS source mode from the rich editor. Detected FIRST, before the

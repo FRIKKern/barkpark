@@ -13,10 +13,11 @@
 //     kind (it keeps the list's id).
 // can() also asks the field's vocabulary, because the canvas's veto drops an
 // out-of-vocabulary edit silently: a command the field forbids answers false
-// rather than "applying" a no-op.
+// rather than "applying" a no-op. And it asks canTurn, as the turn-into keys do: a
+// callout, a note or a named quote is not turned, because its title or name would go.
 
 import { allowedBlockTypes, allowedHeadingLevels, markAllowed, quoteTypeFor, pdTypeOf } from "./vocabulary.js";
-import { topLevelIndexAtSelection, turnTopLevelInto } from "./block-handle.js";
+import { canTurn, topLevelIndexAtSelection, turnTopLevelInto } from "./block-handle.js";
 import { applyLink, applyMark, linkHref, markToggle } from "../format-bubble.js";
 
 // Portable-doc mark names (the contract's) → the canvas's TipTap marks.
@@ -108,16 +109,18 @@ export function canSetBlockStyle(editor, style, vocab) {
   if (!BLOCK_STYLES.includes(style)) return false;
   if (style === "blockquote") {
     if (vocab && !allowedBlockTypes(vocab).has(quoteTypeFor(vocab))) return false;
-    return !!topTextblock(editor.state);
+    const top = topTextblock(editor.state);
+    return !!top && (top.type.name === quoteTypeFor(vocab) || canTurn(editor, topLevelIndexAtSelection(editor)));
   }
   if (style === "normal") {
     if (vocab && !allowedBlockTypes(vocab).has("paragraph")) return false;
     const top = topTextblock(editor.state);
-    return (top && QUOTES.has(top.type.name)) || canRun(editor, "setParagraph");
+    if (top && QUOTES.has(top.type.name)) return canTurn(editor, topLevelIndexAtSelection(editor));
+    return canTurn(editor) && canRun(editor, "setParagraph");
   }
   const level = Number(style.slice(1));
   if (vocab && !allowedHeadingLevels(vocab).has(level)) return false;
-  return canRun(editor, "setHeading", { level });
+  return canTurn(editor) && canRun(editor, "setHeading", { level });
 }
 
 export function canToggleList(editor, kind, vocab) {
