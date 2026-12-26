@@ -1080,6 +1080,84 @@ defmodule BarkparkWeb.StudioLocale do
       "Remove this tab" => gettext("Remove this tab"),
       "+ tab" => gettext("+ tab"),
       "edit %{type} content" => gettext("edit %{type} content", type: "%{type}"),
+      # The blocks the server paints: their names, then the button that opens their fields.
+      "↪ arrayOf" => gettext("↪ arrayOf"),
+      "↪ codelist" => gettext("↪ codelist"),
+      "↪ composite" => gettext("↪ composite"),
+      "↪ localizedText" => gettext("↪ localizedText"),
+      "↪ paper-links" => gettext("↪ paper-links"),
+      "↪ pre-gate-badge" => gettext("↪ pre-gate-badge"),
+      "API endpoint" => gettext("API endpoint"),
+      "Bar chart" => gettext("Bar chart"),
+      "Code tabs" => gettext("Code tabs"),
+      "Criteria progress" => gettext("Criteria progress"),
+      "Gauge list" => gettext("Gauge list"),
+      "Route" => gettext("Route"),
+      "Task detail" => gettext("Task detail"),
+      "Task board" => gettext("Task board"),
+      "Roadmap" => gettext("Roadmap"),
+      "Notes" => pgettext("block name", "Notes"),
+      "Cards" => gettext("Cards"),
+      "Pipeline" => gettext("Pipeline"),
+      "Status legend" => gettext("Status legend"),
+      "Terminal cast" => gettext("Terminal cast"),
+      "Questionnaire" => gettext("Questionnaire"),
+      "Stat" => gettext("Stat"),
+      "Stats" => gettext("Stats"),
+      "Stat grid" => gettext("Stat grid"),
+      "Heatmap" => gettext("Heatmap"),
+      "Duel" => gettext("Duel"),
+      "Lineage" => gettext("Lineage"),
+      "Block · %{type}" => gettext("Block · %{type}", type: "%{type}"),
+      "%{block} — locked, part of the document template" =>
+        gettext("%{block} — locked, part of the document template", block: "%{block}"),
+      "Configure Cards" => gettext("Configure Cards"),
+      "Configure Notes" => gettext("Configure Notes"),
+      "Configure Stats" => gettext("Configure Stats"),
+      "Configure Pipeline" => gettext("Configure Pipeline"),
+      "Configure Heatmap" => gettext("Configure Heatmap"),
+      "Configure Chart" => gettext("Configure Chart"),
+      "Configure Duel" => gettext("Configure Duel"),
+      "Configure Lineage" => gettext("Configure Lineage"),
+      "Configure Task list" => gettext("Configure Task list"),
+      "Configure Task detail" => gettext("Configure Task detail"),
+      "Configure Task board" => gettext("Configure Task board"),
+      "Configure Roadmap" => gettext("Configure Roadmap"),
+      # The fields themselves: the hints, then the rows of a Duel and the stops of a Lineage.
+      "Edit items as JSON — add / remove / reorder rows" =>
+        gettext("Edit items as JSON — add / remove / reorder rows"),
+      "Edit config as JSON — keys: %{keys}" =>
+        gettext("Edit config as JSON — keys: %{keys}", keys: "%{keys}"),
+      "Edit query — filter label + task id" => gettext("Edit query — filter label + task id"),
+      "Edit each row — type in the empty row to add one, clear every field to remove it, pick a position to reorder. Kilde overrides the block's default source for that row." =>
+        gettext(
+          "Edit each row — type in the empty row to add one, clear every field to remove it, pick a position to reorder. Kilde overrides the block's default source for that row."
+        ),
+      "Edit each stop — type in the empty stop to add one, clear every field to remove it, pick a position to reorder. Kilde overrides the block's default source for that stop." =>
+        gettext(
+          "Edit each stop — type in the empty stop to add one, clear every field to remove it, pick a position to reorder. Kilde overrides the block's default source for that stop."
+        ),
+      "position of row %{n} of %{count}" =>
+        gettext("position of row %{n} of %{count}", n: "%{n}", count: "%{count}"),
+      "position of stop %{n} of %{count}" =>
+        gettext("position of stop %{n} of %{count}", n: "%{n}", count: "%{count}"),
+      "%{field} of row %{n}" => gettext("%{field} of row %{n}", field: "%{field}", n: "%{n}"),
+      "%{field} of a new row" => gettext("%{field} of a new row", field: "%{field}"),
+      "%{field} of stop %{n}" => gettext("%{field} of stop %{n}", field: "%{field}", n: "%{n}"),
+      "%{field} of a new stop" => gettext("%{field} of a new stop", field: "%{field}"),
+      "Label" => gettext("Label"),
+      "Value" => gettext("Value"),
+      "Value A" => gettext("Value A"),
+      "Value B" => gettext("Value B"),
+      "Delta" => gettext("Delta"),
+      "Overline" => gettext("Overline"),
+      "Body" => gettext("Body"),
+      "Kilde" => gettext("Kilde"),
+      # The columns in a Section, a tab without a label and a step's title.
+      "1 col" => gettext("1 col"),
+      "%{n} col" => gettext("%{n} col", n: "%{n}"),
+      "Tab %{n}" => gettext("Tab %{n}", n: "%{n}"),
+      "Edit step title: %{title}" => gettext("Edit step title: %{title}", title: "%{title}"),
       "This is the header row. To remove it, first press \"header\" to make it a normal row." =>
         gettext(
           "This is the header row. To remove it, first press \"header\" to make it a normal row."

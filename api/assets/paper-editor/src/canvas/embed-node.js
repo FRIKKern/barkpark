@@ -10,15 +10,21 @@ import {
   readOnlyAtomAttributes,
   readerPaintClass,
   isBlockLocked,
-  atomAriaLabel,
   wireAtomAccessibility,
 } from "./readonly-atom-node.js";
 import {
   BP_FLEET_NODE_NAME,
   fleetChipLabel,
+  fleetConfigureLabel,
   fleetKindEditable,
 } from "./fleet-model.js";
 import { buildFleetEditor } from "./fleet-editor.js";
+import { t } from "../i18n.js";
+
+// The block's spoken name: atomAriaLabel's English, in the page's language.
+const fleetAriaLabel = (block) => isBlockLocked(block)
+  ? t("%{block} — locked, part of the document template", { block: fleetChipLabel(block) })
+  : fleetChipLabel(block);
 
 export {
   BP_SHEET_NODE_NAME,
@@ -180,8 +186,7 @@ export const Fleet = Node.create({
         nativeConfig.className = `bp-paper-contextual-controls bp-paper-${configKind}-config`;
         const summary = document.createElement("summary");
         summary.className = "bp-paper-contextual-toggle";
-        summary.textContent = { cards: "Configure Cards", notes: "Configure Notes", stats: "Configure Stats" }[configKind]
-          || `Configure ${fleetChipLabel(block)}`;
+        summary.textContent = fleetConfigureLabel(bpType);
         nativeConfig.appendChild(summary);
         fleetEditor.el.classList.add("bp-paper-contextual-panel");
         nativeConfig.appendChild(fleetEditor.el);
@@ -208,6 +213,7 @@ export const Fleet = Node.create({
         editor,
         getPos,
       });
+      dom.setAttribute("aria-label", fleetAriaLabel(block));
 
       return {
         dom,
@@ -224,7 +230,7 @@ export const Fleet = Node.create({
           const b = (updated.attrs && updated.attrs.bpBlock) || {};
           if (b.type !== bpType) return false;
           dom.setAttribute("data-bp-fleet-id", updated.attrs.bpId || "");
-          dom.setAttribute("aria-label", atomAriaLabel(fleetChipLabel(b), b));
+          dom.setAttribute("aria-label", fleetAriaLabel(b));
           if (isBlockLocked(b)) dom.setAttribute("data-bp-locked", "true");
           else dom.removeAttribute("data-bp-locked");
           // Re-seed the editor from an echo / undo WITHOUT clobbering an in-progress

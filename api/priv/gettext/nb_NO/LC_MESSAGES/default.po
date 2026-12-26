@@ -3797,6 +3797,7 @@ msgid "+ Add property"
 msgstr "+ Legg til egenskap"
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:689
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "API endpoint"
 msgstr "API-endepunkt"
@@ -4044,6 +4045,7 @@ msgid "Automatic: sum of values"
 msgstr "Automatisk: summen av verdiene"
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:681
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Bar chart"
 msgstr "Stolpediagram"
@@ -4158,6 +4160,7 @@ msgid "Code list"
 msgstr "Kodeliste"
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:688
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Code tabs"
 msgstr "Kodefaner"
@@ -4270,6 +4273,7 @@ msgid "Counts from snapshot"
 msgstr "Antall fra øyeblikksbilde"
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:679
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Criteria progress"
 msgstr "Kriteriefremdrift"
@@ -4560,6 +4564,7 @@ msgid "Form"
 msgstr "Skjema"
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:680
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Gauge list"
 msgstr "Målerliste"
@@ -4615,6 +4620,7 @@ msgstr "Interaktiv"
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:4791
 #: lib/barkpark_web/live/studio/studio_live/components/technical_block_editor.ex:503
 #: lib/barkpark_web/studio/plugin_schema_copy.ex:34
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Label"
 msgstr "Etikett"
@@ -4982,6 +4988,7 @@ msgstr "Spørsmålsidentiteter eller aktive svardata må repareres før redigeri
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:694
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:5328
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Questionnaire"
 msgstr "Spørreskjema"
@@ -5159,6 +5166,7 @@ msgid "Replace figure image: %{alt}"
 msgstr "Bytt figurbilde: %{alt}"
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:677
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Route"
 msgstr "Rute"
@@ -5315,6 +5323,7 @@ msgstr "Sammendrag"
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:5213
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:5216
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Tab %{n}"
 msgstr "Fane %{n}"
@@ -5497,6 +5506,7 @@ msgstr "Løsne: følg malens nyeste versjon"
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:4627
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:4702
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:4794
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Value"
 msgstr "Verdi"
@@ -17704,3 +17714,274 @@ msgstr "+ fane"
 #, elixir-autogen, elixir-format
 msgid "edit %{type} content"
 msgstr "Rediger innholdet i blokken"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "↪ arrayOf"
+msgstr "↪ Liste"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "↪ codelist"
+msgstr "↪ Kodeliste"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "↪ composite"
+msgstr "↪ Sammensatt felt"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "↪ localizedText"
+msgstr "↪ Lokalisert tekst"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "↪ paper-links"
+msgstr "↪ Artikkellenker"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "↪ pre-gate-badge"
+msgstr "↪ Merke for eldre artikkel"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Task detail"
+msgstr "Oppgavedetaljer"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Task board"
+msgstr "Oppgavetavle"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Roadmap"
+msgstr "Veikart"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgctxt "block name"
+msgid "Notes"
+msgstr "Notater"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Cards"
+msgstr "Kort"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Pipeline"
+msgstr "Prosess"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Status legend"
+msgstr "Statusforklaring"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Terminal cast"
+msgstr "Terminalopptak"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Stat"
+msgstr "Nøkkeltall"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Stats"
+msgstr "Nøkkeltall"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Stat grid"
+msgstr "Rutenett med nøkkeltall"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Heatmap"
+msgstr "Varmekart"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Duel"
+msgstr "Duell"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Lineage"
+msgstr "Utviklingslinje"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Block · %{type}"
+msgstr "Blokk"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "%{block} — locked, part of the document template"
+msgstr "%{block} — låst, del av dokumentmalen"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Configure Cards"
+msgstr "Sett opp kort"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Configure Notes"
+msgstr "Sett opp notater"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Configure Stats"
+msgstr "Sett opp nøkkeltall"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Configure Pipeline"
+msgstr "Sett opp prosess"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Configure Heatmap"
+msgstr "Sett opp varmekart"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Configure Chart"
+msgstr "Sett opp diagram"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Configure Duel"
+msgstr "Sett opp duell"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Configure Lineage"
+msgstr "Sett opp utviklingslinje"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Configure Task list"
+msgstr "Sett opp oppgaveliste"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Configure Task detail"
+msgstr "Sett opp oppgavedetaljer"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Configure Task board"
+msgstr "Sett opp oppgavetavle"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Configure Roadmap"
+msgstr "Sett opp veikart"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Edit items as JSON — add / remove / reorder rows"
+msgstr "Rediger innholdet som JSON — legg til, fjern eller flytt rader"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Edit config as JSON — keys: %{keys}"
+msgstr "Rediger oppsettet som JSON — nøkler: %{keys}"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Edit query — filter label + task id"
+msgstr "Rediger spørringen — filter og oppgave-ID"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Edit each row — type in the empty row to add one, clear every field to remove it, pick a position to reorder. Kilde overrides the block's default source for that row."
+msgstr "Rediger hver rad. Skriv i den tomme raden for å legge til en, tøm alle feltene for å fjerne den, eller velg en plassering for å flytte den. Kilde i en rad gjelder foran kilden for hele blokken."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Edit each stop — type in the empty stop to add one, clear every field to remove it, pick a position to reorder. Kilde overrides the block's default source for that stop."
+msgstr "Rediger hvert stopp. Skriv i det tomme stoppet for å legge til et, tøm alle feltene for å fjerne det, eller velg en plassering for å flytte det. Kilde på et stopp gjelder foran kilden for hele blokken."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "position of row %{n} of %{count}"
+msgstr "Plassering for rad %{n} av %{count}"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "position of stop %{n} of %{count}"
+msgstr "Plassering for stopp %{n} av %{count}"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "%{field} of row %{n}"
+msgstr "%{field} i rad %{n}"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "%{field} of a new row"
+msgstr "%{field} i en ny rad"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "%{field} of stop %{n}"
+msgstr "%{field} på stopp %{n}"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "%{field} of a new stop"
+msgstr "%{field} på et nytt stopp"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Value A"
+msgstr "Verdi A"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Value B"
+msgstr "Verdi B"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Delta"
+msgstr "Endring"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Overline"
+msgstr "Stikktittel"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Body"
+msgstr "Brødtekst"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Kilde"
+msgstr "Kilde"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "1 col"
+msgstr "1 kolonne"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "%{n} col"
+msgstr "%{n} kolonner"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Edit step title: %{title}"
+msgstr "Rediger trinntittelen: %{title}"
