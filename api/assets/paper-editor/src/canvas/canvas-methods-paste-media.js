@@ -348,7 +348,9 @@ export function _patchUploadNode(key, receipt) {
     // Completion owns the pending upload, not those subsequent edits.
     const tr = editor.state.tr;
     for (const { node, pos, patch } of outOfStep(tr.doc, key, receipt)) {
-      tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...patch });
+      // One attribute at a time: a new node here would take with it the undo of an alt text
+      // written before.
+      for (const [name, value] of Object.entries(patch)) if (node.attrs[name] !== value) tr.setNodeAttribute(pos, name, value);
     }
     if (tr.docChanged) editor.view.dispatch(tr.setMeta("addToHistory", false));
   }

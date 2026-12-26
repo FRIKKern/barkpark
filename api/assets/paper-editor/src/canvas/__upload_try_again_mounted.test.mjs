@@ -64,6 +64,9 @@ function mount({ strings, uploader = true } = {}) {
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     },
+    // Read `commands` for each use, as the keys do: reading it starts the transaction it sends.
+    undo: () => canvas._editor.commands.undo(),
+    redo: () => canvas._editor.commands.redo(),
     async fail(reason = "the network is down") { sent.at(-1).reject(new Error(reason)); await tick(); },
     async land(answer = { src: "/media/kite.png" }) { sent.at(-1).resolve(answer); await tick(); },
     async save() { canvas.flushPendingChanges(); await tick(400); canvas.flushPendingChanges(); await tick(400); },
@@ -140,22 +143,24 @@ try {
   });
 
   await test("undo and redo around a retry", {}, async (f) => {
-    const { commands } = f.canvas._editor;
     f.paste();
     await f.fail();
     f.type(".bp-canvas-image-alt", "A red kite");
     f.button().click();
-    assert.equal(commands.undo(), true);
-    if (f.images().length) assert.equal(f.text(), "Uploading…", "the old failure is not put back");
-    assert.equal(commands.redo(), true);
+    assert.equal(f.undo(), true);
+    assert.equal(f.images().length, 1);
+    assert.equal(f.attrs().alt, "red-kite", "the alt text is what the undo takes back, also after the retry");
+    assert.equal(f.text(), "Uploading…", "the old failure is not put back");
+    assert.equal(f.redo(), true);
+    assert.equal(f.attrs().alt, "A red kite");
     assert.equal(f.text(), "Uploading…");
     await f.land();
     while (f.images().length) {
       assert.equal(f.attrs().src, "/media/kite.png");
       assert.equal(f.attrs().uploadError, null);
-      assert.equal(commands.undo(), true);
+      assert.equal(f.undo(), true);
     }
-    while (commands.redo()) assert.equal(f.attrs().src, "/media/kite.png");
+    while (f.redo()) assert.equal(f.attrs().src, "/media/kite.png");
     assert.equal(f.attrs().alt, "A red kite");
     assert.equal(f.sent.length, 2, "history never sends a file");
   });
@@ -163,13 +168,47 @@ try {
   await test("a failed picture that was removed comes back with its button", {}, async (f) => {
     f.paste();
     await f.fail();
-    f.canvas._editor.commands.undo();
+    f.undo();
     assert.equal(f.images().length, 0);
-    f.canvas._editor.commands.redo();
+    f.redo();
     assert.ok(live.has(f.preview()));
     f.button().click();
     await f.land();
     assert.equal(f.attrs().src, "/media/kite.png");
+  });
+
+  await test("undo and redo after a retry that failed again", {}, async (f) => {
+    f.paste();
+    await f.fail();
+    f.type(".bp-canvas-image-alt", "A red kite");
+    f.button().click();
+    await f.fail("the disk is full");
+    for (const [step, alt] of [[f.undo, "red-kite"], [f.redo, "A red kite"]]) {
+      assert.equal(step(), true);
+      assert.equal(f.attrs().alt, alt);
+      assert.equal(f.text(), "Upload failed: the disk is full");
+      assert.ok(f.button());
+    }
+  });
+
+  await test("a picture removed during a retry comes back with the latest answer", {}, async (f) => {
+    f.paste();
+    await f.fail();
+    f.type(".bp-canvas-image-alt", "A red kite");
+    f.button().click();
+    const { node, pos } = f.images()[0];
+    f.canvas._editor.view.dispatch(f.canvas._editor.state.tr.delete(pos, pos + node.nodeSize));
+    assert.equal(f.images().length, 0);
+    await f.fail("the disk is full");
+    assert.equal(f.undo(), true);
+    assert.equal(f.text(), "Upload failed: the disk is full");
+    assert.equal(f.attrs().alt, "A red kite");
+    assert.ok(f.button());
+    assert.equal(f.undo(), true);
+    assert.equal(f.attrs().alt, "red-kite");
+    assert.equal(f.redo(), true);
+    assert.equal(f.redo(), true);
+    assert.equal(f.images().length, 0);
   });
 
   await test("another paper lets go of the file, and an old answer does not land in it", {}, async (f) => {

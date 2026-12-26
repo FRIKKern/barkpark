@@ -92,7 +92,7 @@ export function retryUpload(editor, getPos) {
   // A URL written and taken out again is no longer a choice against the upload.
   if (node.attrs.uploadSrcEdited) {
     editor.view.dispatch(editor.state.tr
-      .setNodeMarkup(pos, undefined, { ...node.attrs, uploadSrcEdited: null })
+      .setNodeAttribute(pos, "uploadSrcEdited", null)
       .setMeta("addToHistory", false));
   }
   const { file, previewUrl } = host._uploadResults.get(node.attrs.uploadKey);
