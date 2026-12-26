@@ -34,7 +34,7 @@ defmodule Barkpark.Accounts.ResetRetiresTokensTest do
              Accounts.reset_user_password(leftover_reset, %{"password" => @newer_password})
 
     assert Accounts.get_user_by_email_and_password(user.email, @new_password)
-    refute match?({:ok, _}, Accounts.consume_login_token(leftover_login))
+    assert :error = Accounts.consume_login_token(leftover_login)
   end
 
   test "a password change retires outstanding reset links" do

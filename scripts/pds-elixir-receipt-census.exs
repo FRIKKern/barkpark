@@ -1156,8 +1156,7 @@ defmodule PDS.Census do
      :validate, :status_only_receipt},
     # The render route (R4.4a) is the same class: a POST that stores nothing and
     # answers {html} or a 422 violation list, so there is no row to read back.
-    {:post, "/v1/plugins/bulldocs/render", "BarkparkWeb.BulldocsIngestController",
-     :render_doc, :status_only_receipt},
+    {:post, "/v1/plugins/bulldocs/render", "BarkparkWeb.BulldocsIngestController", :render_doc, :status_only_receipt},
     # THE ONE ROW ROUTED-DISPOSITION-UNSHADOWED FOUND ON MERGED MAIN, AND ITS DELETION.
     # `{:post, "/v1/plugins/bulldocs/papers/:slug/sync", "BarkparkWeb.BulldocsIngestController",
     # :sync, :status_only_receipt}` stood here, and its own comment said the receipts "live
@@ -1179,6 +1178,7 @@ defmodule PDS.Census do
     {:post, "/api/workspaces/:workspace_slug/projects", "BarkparkWeb.WorkspaceController", :create_project, :status_only_receipt},
     {:post, "/api/workspaces/:workspace_slug/restore", "BarkparkWeb.WorkspaceController", :restore, :status_only_receipt},
     {:post, "/auth/confirm/:token", "BarkparkWeb.SessionController", :confirm_submit, :status_only_receipt},
+    {:post, "/auth/magic/:token", "BarkparkWeb.SessionController", :magic_submit, :status_only_receipt},
     {:post, "/auth/reset/:token", "BarkparkWeb.SessionController", :reset_submit, :status_only_receipt},
     {:post, "/login", "BarkparkWeb.SessionController", :create, :status_only_receipt},
     {:post, "/login/account", "BarkparkWeb.SessionController", :account, :status_only_receipt},

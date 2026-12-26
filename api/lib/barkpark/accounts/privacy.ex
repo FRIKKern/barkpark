@@ -26,6 +26,7 @@ defmodule Barkpark.Accounts.Privacy do
   import Ecto.Query, warn: false
 
   alias Barkpark.Access.Grant
+  alias Barkpark.Accounts
   alias Barkpark.Audit
   alias Barkpark.Auth
   alias Barkpark.Auth.ApiToken
@@ -638,57 +639,57 @@ defmodule Barkpark.Accounts.Privacy do
   prior social links and owned API tokens are removed or revoked, TOTP is
   cleared, and the account is confirmed. Memberships are kept. A CONFIRMED
   account is returned untouched.
+
+  Joins the caller's transaction when there is one. The sockets of the removed
+  sessions and tokens are closed once the outermost transaction has committed.
   """
   @spec reclaim_unconfirmed(User.t()) :: {:ok, User.t()} | {:error, term()}
   def reclaim_unconfirmed(%User{confirmed_at: %{}} = user), do: {:ok, user}
 
   def reclaim_unconfirmed(%User{} = user) do
-    result =
-      Repo.transaction(fn ->
-        # Restore locks users before the api_tokens FK pass.
-        Repo.query!("LOCK TABLE public.users IN ROW EXCLUSIVE MODE", [])
+    Repo.transaction(fn ->
+      # Restore locks users before the api_tokens FK pass.
+      Repo.query!("LOCK TABLE public.users IN ROW EXCLUSIVE MODE", [])
 
-        # SCIM deprovision takes the global chain before it revokes sessions.
-        Audit.lock_chains!([nil])
+      # SCIM deprovision takes the global chain before it revokes sessions.
+      Audit.lock_chains!([nil])
 
-        Repo.delete_all(from s in UserSession, where: s.user_id == ^user.id)
-        Repo.delete_all(from t in UserEmailToken, where: t.user_id == ^user.id)
-        Repo.delete_all(from c in WebauthnCredential, where: c.user_id == ^user.id)
-        Repo.delete_all(from i in SocialIdentity, where: i.user_id == ^user.id)
-        revoked = revoke_owned_tokens!(user)
+      {_, session_ids} =
+        Repo.delete_all(from s in UserSession, where: s.user_id == ^user.id, select: s.id)
 
-        reclaimed =
-          user
-          |> Ecto.Changeset.change(%{
-            hashed_password: Argon2.hash_pwd_salt(Base.encode16(:crypto.strong_rand_bytes(32))),
-            totp_secret: nil,
-            totp_enabled: false,
-            recovery_codes_hashed: [],
-            last_totp_at: nil,
-            confirmed_at: DateTime.utc_now()
-          })
-          |> Repo.update!()
+      Repo.delete_all(from t in UserEmailToken, where: t.user_id == ^user.id)
+      Repo.delete_all(from c in WebauthnCredential, where: c.user_id == ^user.id)
+      Repo.delete_all(from i in SocialIdentity, where: i.user_id == ^user.id)
+      revoked = revoke_owned_tokens!(user)
 
-        Audit.emit(%{
-          category: "auth",
-          action: "unconfirmed_account_reclaimed",
-          subject: user.id,
-          actor_type: "user",
-          actor_id: user.id,
-          metadata: %{"api_tokens_revoked" => length(revoked)}
+      reclaimed =
+        user
+        |> Ecto.Changeset.change(%{
+          hashed_password: Argon2.hash_pwd_salt(Base.encode16(:crypto.strong_rand_bytes(32))),
+          totp_secret: nil,
+          totp_enabled: false,
+          recovery_codes_hashed: [],
+          last_totp_at: nil,
+          confirmed_at: DateTime.utc_now()
         })
+        |> Repo.update!()
 
-        {reclaimed, revoked}
+      Audit.emit(%{
+        category: "auth",
+        action: "unconfirmed_account_reclaimed",
+        subject: user.id,
+        actor_type: "user",
+        actor_id: user.id,
+        metadata: %{"api_tokens_revoked" => length(revoked)}
+      })
+
+      Repo.after_commit(fn ->
+        Accounts.broadcast_session_teardown(session_ids)
+        Enum.each(revoked, &Auth.broadcast_socket_teardown(%ApiToken{id: &1}))
       end)
 
-    case result do
-      {:ok, {reclaimed, revoked_ids}} ->
-        Enum.each(revoked_ids, &Auth.broadcast_socket_teardown(%ApiToken{id: &1}))
-        {:ok, reclaimed}
-
-      other ->
-        other
-    end
+      reclaimed
+    end)
   end
 
   @doc """

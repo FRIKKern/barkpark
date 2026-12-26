@@ -1,0 +1,22 @@
+<div class="bp-auth">
+  <.auth_styles />
+  <div class="bp-auth-card">
+    <.auth_brand />
+
+    <h1 class="bp-auth-title"><%= gettext("Your email is confirmed") %></h1>
+    <p class="bp-auth-sub">
+      <%= gettext("You are signed in. This was the first time this address was confirmed, so we reset the account to make sure only you can sign in to it.") %>
+    </p>
+    <p class="bp-auth-sub">
+      <%= gettext("Your old password no longer works. Set a new one to sign in with a password again.") %>
+    </p>
+    <p class="bp-auth-sub">
+      <%= gettext("Other devices are signed out, and your API tokens have stopped working. Passkeys, linked logins and two-step sign-in are removed too, so set up again the ones you use. Your content and workspaces are unchanged.") %>
+    </p>
+
+    <div class="bp-auth-stack">
+      <a class="bp-auth-btn" href={~p"/login/reset"}><%= gettext("Set a new password") %></a>
+      <a class="bp-auth-btn bp-auth-btn-quiet" href={@return_to}><%= gettext("Continue to Studio") %></a>
+    </div>
+  </div>
+</div>

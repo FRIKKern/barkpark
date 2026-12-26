@@ -12695,6 +12695,7 @@ msgstr "Barkpark — innholdsstudioet du drifter selv"
 
 #: lib/barkpark_web/controllers/session_controller.ex:476
 #: lib/barkpark_web/controllers/session_controller.ex:494
+#: lib/barkpark_web/controllers/session_html/account_reset.html.heex:18
 #: lib/barkpark_web/controllers/session_html/reset.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Set a new password"
@@ -12757,6 +12758,37 @@ msgstr "Klikk nedenfor for å bekrefte kontoen din."
 #, elixir-autogen, elixir-format
 msgid "Confirm email"
 msgstr "Bekreft e-post"
+
+#: lib/barkpark_web/controllers/session_controller.ex:636
+#: lib/barkpark_web/controllers/session_html/account_reset.html.heex:6
+#, elixir-autogen, elixir-format
+msgid "Your email is confirmed"
+msgstr "E-postadressen din er bekreftet"
+
+#: lib/barkpark_web/controllers/session_html/account_reset.html.heex:8
+#, elixir-autogen, elixir-format
+msgid "You are signed in. This was the first time this address was confirmed, so we reset the account to make sure only you can sign in to it."
+msgstr "Du er logget inn. Dette var første gang adressen ble bekreftet, så vi har nullstilt kontoen for å være sikre på at bare du kan logge inn på den."
+
+#: lib/barkpark_web/controllers/session_html/account_reset.html.heex:11
+#, elixir-autogen, elixir-format
+msgid "Your old password no longer works. Set a new one to sign in with a password again."
+msgstr "Det gamle passordet virker ikke lenger. Velg et nytt for å logge inn med passord igjen."
+
+#: lib/barkpark_web/controllers/session_html/account_reset.html.heex:14
+#, elixir-autogen, elixir-format
+msgid "Other devices are signed out, and your API tokens have stopped working. Passkeys, linked logins and two-step sign-in are removed too, so set up again the ones you use. Your content and workspaces are unchanged."
+msgstr "Andre enheter er logget ut, og API-tokenene dine har sluttet å virke. Passnøkler, tilknyttede innlogginger og totrinnsinnlogging er også fjernet, så sett opp igjen dem du bruker. Innholdet og arbeidsområdene dine er uendret."
+
+#: lib/barkpark_web/controllers/session_html/account_reset.html.heex:19
+#, elixir-autogen, elixir-format
+msgid "Continue to Studio"
+msgstr "Fortsett til Studio"
+
+#: lib/barkpark_web/controllers/session_html/magic.html.heex:7
+#, elixir-autogen, elixir-format
+msgid "Click below to sign in. The link works once."
+msgstr "Klikk nedenfor for å logge inn. Lenken virker én gang."
 
 #: lib/barkpark_web/controllers/session_html/magic_request.html.heex:9
 #, elixir-autogen, elixir-format
