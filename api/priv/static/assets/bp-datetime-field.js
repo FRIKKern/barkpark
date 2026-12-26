@@ -152,6 +152,17 @@
 
       this.el.addEventListener("input", this._onPicker);
       this.el.addEventListener("change", this._onPicker);
+
+      // The page has told the person that the date set here is not saved
+      // (bp-rejoin-words.js): the stored one is shown, also while the picker has
+      // the focus (`_sync` leaves that one alone). Else the same date chosen
+      // again would be no change of the picker, and never posted.
+      this._onStored = function () {
+        var hidden = self._hidden();
+        var picker = self._picker();
+        if (hidden && picker) picker.value = toLocalInput(hidden.value);
+      };
+      this.el.addEventListener("bp-show-stored", this._onStored);
     },
 
     updated: function () {
@@ -162,6 +173,7 @@
     destroyed: function () {
       this.el.removeEventListener("input", this._onPicker);
       this.el.removeEventListener("change", this._onPicker);
+      if (this._onStored) this.el.removeEventListener("bp-show-stored", this._onStored);
       if (this._offText) this._offText();
     },
 

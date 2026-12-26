@@ -17250,6 +17250,36 @@ msgstr "Ikke lagret, så ikke med i kopien og ikke lenger på siden: %{fields}. 
 msgid "Not saved, so not in the copy: %{fields}. The original stays as it was last saved."
 msgstr "Ikke lagret, så ikke med i kopien: %{fields}. Originalen er som den sist ble lagret."
 
+#: lib/barkpark_web/components/studio_components/editor.ex
+#, elixir-autogen, elixir-format
+msgid "Not everything you changed while the connection was down is saved."
+msgstr "Ikke alt du endret mens forbindelsen var borte, er lagret."
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "nothing"
+msgstr "ingenting"
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you changed this while the connection was down. The field shows what is stored. Change it again to save it."
+msgstr "du endret dette mens forbindelsen var borte. Feltet viser det som er lagret. Endre det på nytt for å lagre det."
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you chose “%{mine}” while the connection was down. The field is no longer in the same place. Open it and check what is stored."
+msgstr "du valgte «%{mine}» mens forbindelsen var borte. Feltet er ikke lenger på samme sted. Åpne det og se hva som er lagret."
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you chose “%{mine}” while the connection was down. The field shows what is stored. Choose again to change it."
+msgstr "du valgte «%{mine}» mens forbindelsen var borte. Feltet viser det som er lagret. Velg på nytt for å endre det."
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you wrote “%{mine}” while the connection was down, and it is not saved. Copy the words and put them in again."
+msgstr "du skrev «%{mine}» mens forbindelsen var borte, og det er ikke lagret. Kopier ordene og sett dem inn på nytt."
+
 #: lib/barkpark_web/components/studio_components/editor.ex:1034
 #, elixir-autogen, elixir-format
 msgid "Not saved: this document is too large for Studio to save. What you typed is still here. Copy it before you leave the page."

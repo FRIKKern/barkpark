@@ -28,6 +28,23 @@ defmodule BarkparkWeb.Studio.StudioLive.PostBases do
 
   def remember(socket, _doc), do: reset(socket)
 
+  # What the page still shows (`shown`, by top-level field) after a save that
+  # stored something else there, a merge with another editor's words. Until the
+  # page takes that, a post of another field carries these untouched.
+  @doc false
+  def shown(socket, shown) do
+    case bases(socket) do
+      [latest | previous] when map_size(shown) > 0 ->
+        {title, content} = Map.pop(shown, "title", latest.title)
+        page = %{title: title, content: Map.merge(latest.content, content)}
+        bases = Enum.take([latest, page | previous], @limit)
+        assign(socket, :editor_post_bases, {PostIdentity.of(socket), bases})
+
+      _ ->
+        socket
+    end
+  end
+
   @doc false
   def explicit_keys(socket) do
     assigns = socket.assigns
