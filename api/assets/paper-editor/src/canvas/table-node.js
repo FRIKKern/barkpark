@@ -65,6 +65,7 @@ import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
 // Merged cells (plan #24): the grid <-> visible-rows model and its structural transforms.
 import { visibleToGrid, gridToVisible, gridTransforms, coverMap, normalizeSpans, areaBetween, changeLine, columnListAfter, originOf, width as gridWidth } from "./table-grid.js";
+import { TableKeys } from "./table-keys.js";
 import { t } from "../i18n.js";
 
 // Project the production ProseMirror table to the reader's sectioned DOM without
@@ -550,6 +551,11 @@ export const BpTable = Node.create({
 
   addAttributes() {
     return tableAttributes();
+  },
+
+  // Backspace, Delete, cut and typing over a selection empty cells; they never join or remove one.
+  addExtensions() {
+    return [TableKeys];
   },
 
   // A mounted canvas rests its caret in the first text, which can be a table's. Until the text has had
