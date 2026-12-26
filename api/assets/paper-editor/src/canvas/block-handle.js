@@ -333,6 +333,37 @@ function withoutTicks(node, name) {
   return plain(node);
 }
 
+// A bulleted or a numbered list as a checklist with open items, all with what they store. The lists in it stay what they
+// are, a checklist with its ticks too.
+function withTicks(node) {
+  const { taskList, taskItem } = node.type.schema.nodes;
+  return taskList.create(node.attrs, node.content.content.map((item) => taskItem.create({ ...item.attrs, checked: false }, item.content)));
+}
+
+// Puts `list` where the same one stands as another kind, in an undo step of its own. The same letters stand in the same
+// places, so the person's own selection still fits. False: that kind can't stand there, such as a checklist in a column.
+function swapList(editor, from, list) {
+  const { state } = editor;
+  const $from = state.doc.resolve(from);
+  if (!$from.parent.canReplaceWith($from.index(), $from.index() + 1, list.type)) return false;
+  const tr = closeHistory(state.tr.replaceWith(from, from + state.doc.nodeAt(from).nodeSize, list));
+  editor.view.dispatch(tr.setSelection(Selection.fromJSON(tr.doc, state.selection.toJSON())));
+  return true;
+}
+
+// Mod-Shift-9 in a bulleted or a numbered list: the innermost one that all of the selection stands in becomes a checklist
+// where it is. Tiptap's own command takes the items out of it. False: there is no such list, and Tiptap's goes on.
+function turnListToTicks(editor) {
+  const { $from, $to } = editor.state.selection;
+  const lists = [];
+  for (let depth = $from.sharedDepth($to.pos); depth > 0; depth -= 1) if (isList($from.node(depth))) lists.push(depth);
+  if (!lists.length || $from.node(lists[0]).type.name === "taskList") return false;
+  // A list of the document's template stays as it is, with the lists in it.
+  const locked = lists.some((depth) => $from.node(depth).attrs.locked === true);
+  if (!locked) swapList(editor, $from.before(lists[0]), withTicks($from.node(lists[0])));
+  return true;
+}
+
 // The palette's "Paragraph" and Mod-Alt-0: the lines the selection stands in become text. Tiptap's own command does it
 // for one line; when several are selected it leaves the items of a list as they are.
 export function turnLinesToText(editor) {
@@ -360,6 +391,13 @@ export function turnLinesToText(editor) {
   }).run();
 }
 
+// The palette's headings: the lines the selection stands in, or text again when they are that heading already. Where one of
+// them is an item of a list, Tiptap's own command leaves some as they are.
+export function toggleLinesHeading(editor, level) {
+  if (selectedLines(editor.state).some(({ inList }) => inList)) return turnLinesInto(editor, "heading", { level });
+  return editor.chain().focus().toggleHeading({ level }).run();
+}
+
 // Tiptap's own turn-into keys ask first. True: the key is taken and nothing happens. False: it goes on to Tiptap, which
 // also decides what counts as the key (AltGr+2 on Windows is a letter, not Mod-Alt-2).
 export const TurnKeys = Extension.create({
@@ -368,7 +406,11 @@ export const TurnKeys = Extension.create({
   addKeyboardShortcuts() {
     const keys = [0, 1, 2, 3, 4, 5, 6].map((digit) => `Mod-Alt-${digit}`).concat([7, 8, 9].map((digit) => `Mod-Shift-${digit}`));
     const ask = Object.fromEntries(keys.map((key) => [key, () => !canTurn(this.editor)]));
-    return { ...ask, "Mod-Alt-0": () => !canTurn(this.editor) || turnLinesToText(this.editor) };
+    return {
+      ...ask,
+      "Mod-Alt-0": () => !canTurn(this.editor) || turnLinesToText(this.editor),
+      "Mod-Shift-9": () => !canTurn(this.editor) || turnListToTicks(this.editor),
+    };
   },
 });
 
@@ -453,10 +495,12 @@ export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote"
   const toList = (name, toggled) => {
     if (src.node.type.name === name) return true;
     if (src.node.type.name !== "taskList") return turn(toggled());
-    const tr = closeHistory(state.tr.replaceWith(src.from, src.to, withoutTicks(src.node, name)));
-    // The same letters stand in the same places here too.
-    editor.view.dispatch(tr.setSelection(Selection.fromJSON(tr.doc, state.selection.toJSON())));
-    return true;
+    return swapList(editor, src.from, withoutTicks(src.node, name));
+  };
+  // Tiptap's own command takes a list with lists in it apart.
+  const toTicks = () => {
+    if (!isList(src.node)) return turn(chain.toggleTaskList());
+    return src.node.type.name === "taskList" || (src.node.attrs.locked !== true && swapList(editor, src.from, withTicks(src.node)));
   };
   switch (kind) {
     case "paragraph":
@@ -473,7 +517,7 @@ export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote"
     case "h6": return toHeading(6);
     case "bullet": return toList("bulletList", () => chain.toggleBulletList());
     case "ordered": return toList("orderedList", () => chain.toggleOrderedList());
-    case "task": return src.node.type.name === "taskList" ? true : turn(chain.toggleTaskList());
+    case "task": return toTicks();
     default: return false;
   }
 }

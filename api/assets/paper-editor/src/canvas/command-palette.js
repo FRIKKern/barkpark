@@ -25,7 +25,7 @@
 
 import { SlashMenu } from "../slash-menu.js";
 import { t as tr, te } from "../i18n.js";
-import { canTurn, topLevelIndexAtSelection, turnLinesToText, turnTopLevelInto } from "./block-handle.js";
+import { canTurn, toggleLinesHeading, topLevelIndexAtSelection, turnLinesToText, turnTopLevelInto } from "./block-handle.js";
 import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection, NodeSelection } from "@tiptap/pm/state";
 import {
@@ -554,12 +554,12 @@ export function buildCommandRegistry(editor, opts) {
   // TURN INTO — set the current block via the TipTap node commands.
   const turnInto = [
     { id: "turn-paragraph", label: "Paragraph", hint: "¶", run: (ed) => turnLinesToText(ed), need: "setParagraph" },
-    { id: "turn-h1", label: "Heading 1", hint: "H", run: (ed) => ed.chain().focus().toggleHeading({ level: 1 }).run(), need: "toggleHeading" },
-    { id: "turn-h2", label: "Heading 2", hint: "H", run: (ed) => ed.chain().focus().toggleHeading({ level: 2 }).run(), need: "toggleHeading" },
-    { id: "turn-h3", label: "Heading 3", hint: "H", run: (ed) => ed.chain().focus().toggleHeading({ level: 3 }).run(), need: "toggleHeading" },
-    { id: "turn-h4", label: "Heading 4", hint: "H", run: (ed) => ed.chain().focus().toggleHeading({ level: 4 }).run(), need: "toggleHeading" },
-    { id: "turn-h5", label: "Heading 5", hint: "H", run: (ed) => ed.chain().focus().toggleHeading({ level: 5 }).run(), need: "toggleHeading" },
-    { id: "turn-h6", label: "Heading 6", hint: "H", run: (ed) => ed.chain().focus().toggleHeading({ level: 6 }).run(), need: "toggleHeading" },
+    { id: "turn-h1", label: "Heading 1", hint: "H", run: (ed) => toggleLinesHeading(ed, 1), need: "toggleHeading" },
+    { id: "turn-h2", label: "Heading 2", hint: "H", run: (ed) => toggleLinesHeading(ed, 2), need: "toggleHeading" },
+    { id: "turn-h3", label: "Heading 3", hint: "H", run: (ed) => toggleLinesHeading(ed, 3), need: "toggleHeading" },
+    { id: "turn-h4", label: "Heading 4", hint: "H", run: (ed) => toggleLinesHeading(ed, 4), need: "toggleHeading" },
+    { id: "turn-h5", label: "Heading 5", hint: "H", run: (ed) => toggleLinesHeading(ed, 5), need: "toggleHeading" },
+    { id: "turn-h6", label: "Heading 6", hint: "H", run: (ed) => toggleLinesHeading(ed, 6), need: "toggleHeading" },
     { id: "turn-bullet", label: "Bullet list", hint: "•", keys: "Mod-Shift-8", run: (ed) => ed.chain().focus().toggleBulletList().run(), need: "toggleBulletList" },
     { id: "turn-ordered", label: "Ordered list", hint: "1.", keys: "Mod-Shift-7", run: (ed) => ed.chain().focus().toggleOrderedList().run(), need: "toggleOrderedList" },
     // Paragraph -> quote keeps the block id (turnTopLevelInto's same-id swap).
