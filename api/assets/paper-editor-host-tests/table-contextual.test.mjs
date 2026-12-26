@@ -544,6 +544,121 @@ try {
     badMain.remove();
   }
 
+  // Words typed while the answer to an earlier save changes the Table underneath: the
+  // reader is told at once, in a paper (number) and in a document (string revision).
+  const { DEBOUNCE_MS } = await import("../paper-editor/src/contract.js");
+  const settle = () => new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 60));
+  for (const [attribute, rev] of [["paperRev", (n) => n], ["documentRev", (n) => `r${n}`]]) {
+    const at = (n) => `${attribute} ${n}`;
+    const keptWrapper = document.createElement("div");
+    keptWrapper.id = "paper-ed-table-kept";
+    keptWrapper.setAttribute("phx-hook", "BarkparkPaperEditor");
+    keptWrapper.innerHTML = `<bp-paper-editor data-editor-mode="table"></bp-paper-editor>`;
+    const keptMain = document.createElement("main");
+    keptMain.dataset.paperDocKey = `drafts:table-kept-${attribute}`;
+    keptMain.dataset[attribute] = String(rev(10));
+    keptMain.innerHTML = '<span data-test-id="bp-paper-footer-save" role="status"></span>';
+    keptMain.append(keptWrapper);
+    document.body.append(keptMain);
+    const keptEditor = keptWrapper.querySelector("bp-paper-editor");
+    const stored = (href, first = "Beta", source = "Source") => {
+      const block = { ...clone(metadataProjection), id: "table-kept" };
+      block.rows[0][0][0].value = first;
+      block.rows[0][1][0] = { type: "link", href, children: [{ type: "text", value: source }] };
+      return block;
+    };
+    keptEditor.block = stored("/papers/source");
+    const keptReplies = [];
+    const keptHandlers = new Map();
+    const keptHook = {
+      ...window.BarkparkPaperEditorHooks.BarkparkPaperEditor,
+      el: keptWrapper,
+      handleEvent: (name, handler) => keptHandlers.set(name, handler),
+      pushEvent: (_name, payload) => new Promise((resolve) =>
+        keptReplies.push({ payload: clone(payload), resolve })),
+    };
+    keptHook.mounted();
+    const { view } = keptEditor._editor;
+    const type = (after, text) => {
+      let end = null;
+      view.state.doc.descendants((node, pos) => {
+        if (node.isText && node.text === after) end = pos + node.nodeSize;
+      });
+      keptEditor._editor.commands.setTextSelection(end);
+      view.dispatch(view.state.tr.insertText(text));
+    };
+    const shown = () => keptEditor._editor.state.doc.textContent;
+    const footer = () => keptMain.querySelector('[role="status"][data-test-id]').textContent;
+    const box = () => keptMain.querySelector("[data-bp-paper-conflict]");
+    const keep = async (first, number) => {
+      type(first, " one");
+      assert.equal(keptEditor.flushPendingChanges(), true);
+      type("Source", " two");
+      const { payload, resolve } = keptReplies.at(-1);
+      resolve({
+        saved: true, request_id: payload.request_id, rev: rev(number),
+        table_projection: stored("/papers/elsewhere", `${first} one`), table_projection_rev: rev(number),
+      });
+      await settle();
+      assert.equal(shown(), `${first} oneSource twoCanonical`, at("the words stay"));
+      assert.equal(keptEditor._editor.isEditable, false);
+      assert.ok(box(), at("the review box is there with nobody else's version"));
+      assert.equal(footer(), "Save paused — review required.");
+    };
+    const comes = (number, block) => keptHandlers.get("bp:block-update")({
+      block_id: "table-kept", rev: rev(number), table_projection: block,
+    });
+
+    await keep("Beta", 11);
+    let left = false;
+    await keptHook._exitCoordinator.run(() => { left = true; });
+    assert.equal(left, false);
+    assert.equal(document.activeElement, box().querySelector('[data-action="review"]'),
+      at("leaving puts the focus in the box"));
+    box().querySelector('[data-action="review"]').click();
+    const draft = JSON.parse(box().querySelector("[data-conflict-draft]").textContent);
+    assert.deepEqual(draft.values.find(({ name }) => name === "cells").value,
+      ["Beta one", "Source two", "Canonical"], at("the words can be copied from the box"));
+    assert.equal(box().querySelector('[data-action="keep"]').disabled, true);
+
+    const caret = keptEditor._editor.state.selection.from;
+    comes(12, stored("/papers/source", "Beta one"));
+    assert.equal(box(), null, at("the box goes by itself when the words fit again"));
+    assert.equal(keptEditor._editor.isEditable, true);
+    assert.equal(keptEditor._editor.state.selection.from, caret, at("the caret stays"));
+    await settle();
+    assert.equal(keptReplies.length, 2, at("the words are sent once"));
+    assert.equal(keptReplies[1].payload.if_rev, rev(12));
+    keptReplies[1].resolve({
+      saved: true, request_id: keptReplies[1].payload.request_id, rev: rev(13),
+      table_projection: stored("/papers/source", "Beta one", "Source two"), table_projection_rev: rev(13),
+    });
+    await settle();
+    assert.equal(keptHook._exitCoordinator.hasUnsaved(), false);
+    keptEditor._editor.commands.undo();
+    assert.equal(shown(), "Beta oneSourceCanonical", at("undo takes back the last words only"));
+    keptEditor._editor.commands.redo();
+    await settle();
+    assert.equal(keptHook._exitCoordinator.hasUnsaved(), false);
+
+    comes(14, stored("/papers/source"));
+    assert.equal(shown(), "BetaSourceCanonical");
+    await keep("Beta", 15);
+    comes(16, stored("/papers/elsewhere", "Somebody else"));
+    assert.equal(shown(), "Beta oneSource twoCanonical", at("another version drops no word"));
+    box().querySelector('[data-action="latest"]').click();
+    assert.equal(shown(), "Somebody elseSourceCanonical", at("Use latest takes the newest version"));
+    assert.equal(box(), null);
+    assert.equal(footer(), "");
+    await settle();
+    assert.equal(keptHook._exitCoordinator.hasUnsaved(), false);
+    assert.equal(keptReplies.length, 3, at("nothing is sent by Use latest"));
+    await keptHook._exitCoordinator.run(() => { left = true; });
+    assert.equal(left, true);
+    keptHook.destroyed();
+    keptMain.remove();
+  }
+
   console.log("PASS  contextual Table projection, editing, sequencing, echo, and fail-closed boundary");
 } catch (error) {
   console.error("FAIL  contextual Table projection, editing, sequencing, echo, and fail-closed boundary");

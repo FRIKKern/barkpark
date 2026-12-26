@@ -745,6 +745,19 @@
     return typeof rev === "number" && typeof baseRev === "number" && rev < baseRev;
   }
 
+  // A stored Table without the addresses its cells protect. Kept words may go into a
+  // later version only when nothing else differs: they are sent cell by cell, and would
+  // write over whatever somebody else has changed.
+  function bpPaperTableWords(block) {
+    const cells = (row, shape) => row?.map?.((cell, index) => {
+      const own = shape?.cells?.[index]?.inline?.opaque ?? [];
+      return JSON.stringify(cell, (_key, value) => own.includes(value?.type) && value.children
+        ? { type: value.type, children: value.children } : value);
+    });
+    return JSON.stringify([block?.shape, cells(block?.head, block?.shape?.head?.row),
+      block?.rows?.map?.((row, index) => cells(row, block.shape?.rows?.[index]))]);
+  }
+
   function bpPaperReplyFrom(results) {
     if (!Array.isArray(results) || results.length === 0) return null;
     const replies = results
@@ -1009,6 +1022,7 @@
       const blockRevisions = new Map();
       const quarantinedEchoes = [];
       const detachedReferenceDrafts = [];
+      const keptWords = new Map();
       const contextualHistory = { undo: [], redo: [] };
       let mutationActive = false;
       let mutationPaused = false;
@@ -1130,7 +1144,8 @@
           record.dirty && source.isConnected &&
           source.matches?.(".bp-paper-edit-form[phx-change]") &&
           source.checkValidity?.() === false);
-        if (conflict || detachedReferenceDrafts.length) {
+        if (keptWords.size) coordinator._renderConflict();
+        if (conflict || detachedReferenceDrafts.length || coordinator._keptReview()) {
           return setSaveStatus("Save paused — review required.");
         }
         if (invalidFallback) {
@@ -1359,13 +1374,15 @@
           coordinator._reloadIfClean();
           return true;
         },
-        hasUnsaved(includePendingHistoryAction = true) {
+        hasUnsaved(includePendingHistoryAction = true, includeKeptWords = true) {
           if (detachedReferenceDrafts.length) return true;
-          for (const record of sources.values()) {
-            if (record.dirty || record.active > 0) return true;
+          const counts = (source) => includeKeptWords || !keptWords.has(source);
+          for (const [source, record] of sources) {
+            if ((record.dirty || record.active > 0) && counts(source)) return true;
           }
           return [...main.querySelectorAll("bp-paper-canvas, bp-paper-editor")]
-            .some((editor) => editor.hasPendingChanges?.() === true) ||
+            .some((editor) => editor.hasPendingChanges?.() === true &&
+              counts(editor.closest?.(PAPER_FLUSH_TARGETS))) ||
             mutationQueue.some((entry) => entry.kind === "history") ||
             (includePendingHistoryAction && Boolean(historyRequestPending));
         },
@@ -1495,7 +1512,7 @@
                 : coordinator._sendFallback(source, driver));
             }
 
-            if (!pending.length) return !coordinator.hasUnsaved(false);
+            if (!pending.length) return !coordinator.hasUnsaved(false) || coordinator._showKeptWords();
             if (!(await Promise.all(pending)).every(Boolean)) return false;
           }
           return false;
@@ -1593,7 +1610,7 @@
             apply = (mode) => {
               if (mode === "own-stale" ||
                   bpPaperRevisionIsOlder(rev, order, block.rev, block.order) ||
-                  (mode !== "external-resync" && !requestId &&
+                  (mode !== "external-resync" && !requestId && !keptWords.has(source) &&
                     coordinator.firstUnsavedWithin(source))) return false;
               if (install(mode) === false) return false;
               block.rev = rev;
@@ -1608,16 +1625,16 @@
           if (bpPaperRevisionIsOlder(rev, order, confirmedRevision, confirmedOrder)) return false;
           if (rev === confirmedRevision) {
             confirmedOrder = order ?? confirmedOrder;
-            if (block && !requestId && coordinator.firstUnsavedWithin(source)) {
+            if (block && !requestId && !keptWords.has(source) && coordinator.firstUnsavedWithin(source)) {
               quarantinedEchoes.push({ rev, order, apply, documentKey, source });
-            } else if (block || !coordinator.hasUnsaved()) {
+            } else if (block || !coordinator.hasUnsaved(true, false)) {
               apply?.("current");
             }
             return true;
           }
-          if (mutationQueue.length || coordinator.hasUnsaved()) {
+          if (mutationQueue.length || coordinator.hasUnsaved(true, false)) {
             // Clean Beta blocks can display peer edits while drafts stay pinned.
-            if (block) apply?.("external");
+            if (block || keptWords.has(source)) apply?.("external");
             quarantinedEchoes.push({
               rev, order, requestId, apply, documentKey, reloadOnLatest, source,
             });
@@ -2303,7 +2320,92 @@
         coordinator._renderConflict();
         renderSaveStatus();
       };
-      coordinator._renderConflict = () => {
+      // Words a Table shows but can't send, because they don't fit the stored version. No
+      // save of theirs can be refused, so the review box opens here, as soon as nothing of
+      // theirs is on its way. It is not a `conflict`: it holds back no other save.
+      coordinator._keptReview = () => {
+        const [source, kept] = (!detachedReferenceDrafts.length && [...keptWords].find(([candidate]) =>
+          !mutationQueue.some((entry) => entry.source === candidate))) || [];
+        return source ? { source, currentRev: kept.rev ?? confirmedRevision, keepUnavailable: true } : null;
+      };
+      coordinator._keepWords = (source, editor) => {
+        const block = editor.block;
+        keptWords.set(source, {
+          editor, block, latest: block, own: false, rev: null, order: null, seen: new Set(),
+          draft: { documentKey, authoredRev: confirmedRevision, payload: {
+            block_id: block?.id,
+            cells: [...editor.querySelectorAll("td, th")].map((cell) => cell.textContent),
+          } },
+        });
+        renderSaveStatus();
+      };
+      // The answer to the Table's own save: the version the kept words are written on.
+      coordinator._keptWordsAnswered = (source, { rev, table_projection: block, table_projection_rev: blockRev }) => {
+        const kept = keptWords.get(source);
+        if (!kept || !block?.shape || block.id !== kept.block?.id) return;
+        kept.seen.add(blockRev);
+        Object.assign(kept, { block, latest: block, own: blockRev === rev, rev: blockRev === rev ? null : blockRev });
+      };
+      // A stored version for a Table with kept words: "Use latest" takes the newest one,
+      // and one that has the words' own addresses again lets them go out by themselves.
+      coordinator._offerKeptWords = (source, block, { rev, snapshot_order: stamp }, install) => {
+        const kept = keptWords.get(source);
+        if (!kept) return install();
+        const order = orderSnapshot(stamp);
+        if (block?.id !== kept.block?.id || (rev != null && kept.seen.has(rev)) ||
+            bpPaperRevisionIsOlder(rev, order, kept.rev, kept.order)) return false;
+        kept.seen.add(rev);
+        Object.assign(kept, { latest: block, rev, order });
+        const fits = kept.own && bpPaperTableWords(block) === bpPaperTableWords(kept.block) && install() === true;
+        if (fits) {
+          const record = sources.get(source);
+          if (record) record.authoredRev = rev ?? record.authoredRev;
+          coordinator._releaseKeptWords(source);
+        }
+        renderSaveStatus();
+        return fits;
+      };
+      // The words fit again, or Use latest let them go. With nothing left to send they are settled.
+      coordinator._releaseKeptWords = (source) => {
+        const kept = keptWords.get(source);
+        if (!keptWords.delete(source)) return;
+        if (!kept.editor.hasPendingChanges()) coordinator.settleNoop(source, coordinator.dirtyTokenFor(source));
+        coordinator._renderConflict();
+      };
+      // Words typed while the first save was on its way can already be queued when they stop
+      // fitting. Sent again they are refused again, and the queue would stand still behind them.
+      coordinator._terminalKeptWordsFailure = (entry, reply) => {
+        if (!keptWords.has(entry.source) || reply?.saved !== false || reply.request_id !== entry.requestId) return false;
+        mutationQueue.shift();
+        mutationById.delete(entry.requestId);
+        mutationPaused = false;
+        coordinator._notifyResult(entry, false, { ...reply, discarded: true });
+        coordinator._resolveWaiters(entry, false);
+        coordinator._pumpMutations();
+        return true;
+      };
+      coordinator._useLatestForKeptWords = (source) => {
+        const { editor, latest, rev, order } = keptWords.get(source);
+        // A Table that has left the page takes no version; its words are only let go.
+        if (source.isConnected && editor.resolveConflictWithServerBlock(latest) !== true) return false;
+        const block = blockRevisions.get(source);
+        if (block) {
+          if (rev != null) Object.assign(block, { rev, order: order ?? block.order });
+          for (let index = quarantinedEchoes.length - 1; index >= 0; index--) {
+            if (quarantinedEchoes[index].source === source) quarantinedEchoes.splice(index, 1);
+          }
+        }
+        coordinator._releaseKeptWords(source);
+        renderSaveStatus();
+        return true;
+      };
+      coordinator._showKeptWords = () => {
+        if (keptWords.size) main.querySelector("[data-bp-paper-conflict]")?.querySelector('[data-action="review"]')?.focus();
+        return false;
+      };
+      coordinator._shownReview = () => conflict || coordinator._keptReview();
+      coordinator._renderConflict = (review = false) => {
+        const conflict = coordinator._shownReview();
         let banner = main.querySelector(
           "[data-bp-paper-conflict]:not([data-bp-paper-reference-draft])",
         );
@@ -2315,7 +2417,7 @@
         main.querySelector("[data-bp-paper-reference-draft]")?.remove();
         const renderDetail = (notify = false) => {
           const detail = banner.querySelector("[data-conflict-detail]");
-          const head = conflict.entry;
+          const head = conflict.entry || keptWords.get(conflict.source)?.draft;
           const positional = conflict.positional;
           const detached = coordinator._conflictDetachedReferenceDraft();
           const detachedLocalOnly = detached?.source === conflict.source &&
@@ -2373,14 +2475,14 @@
               return;
             }
             if (event.target.closest?.("[data-reference-draft-discard]") &&
-                detached?.source === conflict?.source &&
+                detached?.source === coordinator._shownReview()?.source &&
                 coordinator._detachedReferenceDraftIsLocalOnly(detached)) {
               coordinator._discardConflictDetachedReferenceDraft(detached);
               return;
             }
             const action = event.target.closest?.("[data-action]")?.dataset.action;
             if (action === "review") {
-              renderDetail(true);
+              coordinator._renderConflict(true);
             } else if (action === "keep") {
               coordinator._keepMine();
             } else if (action === "latest") {
@@ -2470,7 +2572,7 @@
           latest.title = "";
         }
         const openDetail = banner.querySelector("[data-conflict-detail]:not([hidden])");
-        if (openDetail) renderDetail();
+        if (openDetail || review) renderDetail(review);
       };
       // Retry disjoint canvas edits at the store revision. Overlap or repeated races require review.
       coordinator._autoRebase = (entry, reply) => {
@@ -2527,6 +2629,8 @@
         return true;
       };
       coordinator._useLatest = () => {
+        const kept = !conflict && coordinator._keptReview();
+        if (kept) return coordinator._useLatestForKeptWords(kept.source);
         const chosenSource = conflict?.source;
         if (coordinator._conflictDetachedReferenceDraft()) return false;
         const chosenRecord = sources.get(chosenSource);
@@ -2652,7 +2756,8 @@
           if (!saved && (coordinator._terminalHistoryFailure(entry, reply) ||
               coordinator._terminalMasterFailure(entry, reply) ||
               coordinator._terminalSlashFailure(entry, reply) ||
-              coordinator._terminalHaltFailure(entry, reply))) {
+              coordinator._terminalHaltFailure(entry, reply) ||
+              coordinator._terminalKeptWordsFailure(entry, reply))) {
             renderSaveStatus(false);
             return;
           }
@@ -3535,7 +3640,9 @@
                     },
                   });
                 tableProjectionApplied = observed === true && applied;
+                if (tableProjectionApplied) this._exitCoordinator?._releaseKeptWords(this.el);
                 if (!tableProjectionApplied) {
+                  this._exitCoordinator?._keptWordsAnswered(this.el, result);
                   this._exitCoordinator?.markDirty(this.el);
                   editor?.dispatchEvent?.(new CustomEvent("bp-error", {
                     detail: {
@@ -3581,6 +3688,10 @@
           this._exitCoordinator?.settleNoop(this.el, e.detail?.token);
         };
         this.el.addEventListener("bp-noop", this._onNoop);
+        this._onKeptWords = (e) => {
+          if (e.detail?.code === "table_draft_incompatible") this._exitCoordinator?._keepWords(this.el, e.target);
+        };
+        this.el.addEventListener("bp-error", this._onKeptWords);
         this._onFlushPending = (event) => {
           const editor = this.el.querySelector("bp-paper-editor");
           editor?.flushPendingChanges?.();
@@ -3660,12 +3771,15 @@
           const apply = (mode) => {
             if (tableMode && typeof wc.applyTableProjection === "function") {
               if (mode === "external-resync") {
-                return wc.resolveConflictWithServerBlock(nextBlock);
+                const taken = wc.resolveConflictWithServerBlock(nextBlock);
+                if (taken) this._exitCoordinator?._releaseKeptWords(this.el);
+                return taken;
               }
-              return wc.applyTableProjection(nextBlock, {
+              const install = () => wc.applyTableProjection(nextBlock, {
                 requestId: payload.request_id,
                 rev: payload.rev,
               });
+              return this._exitCoordinator ? this._exitCoordinator._offerKeptWords(this.el, nextBlock, payload, install) : install();
             }
             if (mode === "external-resync" &&
                 typeof wc.resolveConflictWithServerBlock === "function") {
@@ -3689,6 +3803,7 @@
         this.el.removeEventListener("bp-op", this._onOp);
         this.el.removeEventListener("bp-local-change", this._onLocalChange);
         this.el.removeEventListener("bp-noop", this._onNoop);
+        this.el.removeEventListener("bp-error", this._onKeptWords);
         this.el.removeEventListener("bp-flush-pending", this._onFlushPending);
         this.el.removeEventListener("bp-slash-insert", this._onSlash);
         bpReleasePaperExitCoordinator(this);
