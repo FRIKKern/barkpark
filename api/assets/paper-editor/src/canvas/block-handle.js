@@ -9,7 +9,7 @@
 // shapes. The handle is purely additive: read-mode canvases never mount it.
 import { Selection, TextSelection, NodeSelection } from "@tiptap/pm/state";
 import { t, te } from "../i18n.js";
-import { DragScroll } from "./drag-scroll.js";
+import { DragScroll, screenPixel } from "./drag-scroll.js";
 
 // Six-dot braille cell: reads as a drag grip without letter-spacing tricks.
 const GRIP = "⠿";
@@ -350,12 +350,27 @@ export class BlockHandle {
       scroll.move(y);
       aim();
     };
-    // Released, cancelled by the browser, or the handle is removed: the drag leaves nothing behind.
+    // The keyboard is wherever the focus is, so the window hears Escape first, and nobody else gets it.
+    const onKey = (ev) => {
+      if (ev.key !== "Escape" && ev.key !== "Esc") return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      end();
+    };
+    // Heard on the window: when the canvas is moved in the page, the document gets it and not the grip.
+    const onLost = (ev) => { if (ev.pointerId === e.pointerId) end(); };
+    // The browser's own menu can take the release. On a touch screen a long press asks for it, and the finger is still down.
+    const onContextMenu = () => { if (e.pointerType !== "touch") end(); };
+    // Released, called off, cancelled by the browser, or the handle is removed: the drag leaves nothing behind.
     const end = () => {
       scroll.stop();
       grip.removeEventListener("pointermove", onMove);
       grip.removeEventListener("pointerup", onUp);
       grip.removeEventListener("pointercancel", end);
+      window.removeEventListener("lostpointercapture", onLost, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("contextmenu", onContextMenu, true);
+      window.removeEventListener("blur", end);
       if (grip.hasPointerCapture?.(e.pointerId)) grip.releasePointerCapture(e.pointerId);
       this._drop.style.display = "none";
       this._el.classList.remove("bp-block-handle--dragging");
@@ -378,6 +393,10 @@ export class BlockHandle {
     grip.addEventListener("pointermove", onMove);
     grip.addEventListener("pointerup", onUp);
     grip.addEventListener("pointercancel", end);
+    window.addEventListener("lostpointercapture", onLost, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("contextmenu", onContextMenu, true);
+    window.addEventListener("blur", end);
   }
 
   // Boundary index (0..childCount) nearest to clientY: dropping at boundary i puts the block before child i.
@@ -391,6 +410,8 @@ export class BlockHandle {
     const starts = [];
     state.doc.forEach((_node, offset) => starts.push(offset));
     const rects = new Map();
+    const pixel = screenPixel(view.dom.ownerDocument.defaultView);
+    const slack = pixel > 1 ? pixel + 0.5 : 1;
     // The box of block i, null when it has none (not drawn, display: none).
     const rect = (i) => {
       if (!rects.has(i)) {
@@ -418,8 +439,8 @@ export class BlockHandle {
       if (!r) continue;
       for (const [index, at] of [[i, r.top], [i + 1, r.bottom]]) {
         const distance = Math.abs(y - at);
-        // Blocks end at parts of a pixel, and `edges` may be rounded to whole ones.
-        const inSight = !edges || (at > edges.top - 1 && at < edges.bottom + 1);
+        // Blocks end at parts of a pixel. `edges` and the end of a scroll may be rounded to whole ones.
+        const inSight = !edges || (at > edges.top - slack && at < edges.bottom + slack);
         if (!best || (inSight && !best.inSight) || (inSight === best.inSight && distance < best.distance)) best = { index, y: at, distance, inSight };
       }
     }

@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 
 // ── the stand-in page ───────────────────────────────────────────────────────
 let reads = 0;
+let snap = Math.round; // where a browser lets a scroll stand
 let frames = new Map(), nextFrame = 1, now = 0;
 globalThis.requestAnimationFrame = (fn) => { frames.set(nextFrame, fn); return nextFrame++; };
 globalThis.cancelAnimationFrame = (id) => frames.delete(id);
@@ -52,7 +53,7 @@ class Box extends Target {
   scrollTo({ top, behavior }) {
     if (this.css.smooth && behavior !== "instant") return; // on its way: nothing has moved yet
     if (!this.isWindow && !/auto|scroll/.test(this.css.overflowY || "")) return;
-    this.scrolled = Math.max(0, Math.min(Math.round(top), this.scrollHeight - this.clientHeight));
+    this.scrolled = snap(Math.max(0, Math.min(top, this.scrollHeight - this.clientHeight)));
   }
   get top() { return this.at ?? (this.parentElement ? this.parentElement.top + this.y : 0) - (this.parentElement?.scrolled || 0); }
   getBoundingClientRect() {
@@ -193,6 +194,33 @@ check("a page that scrolls smoothly does not lag", () => {
   assert.equal(go({ smooth: true }), go({}));
 });
 
+check("on a page zoomed out or in it scrolls both ways, slowly too, to the last place", () => {
+  try {
+    for (const ratio of [0.25, 1 / 3, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 2, 3]) for (const round of [Math.floor, Math.round, Math.ceil]) {
+      window.devicePixelRatio = ratio;
+      snap = (top) => round(Math.fround(top * ratio)) / ratio; // whole pixels of the screen
+      const how = `${round.name} at ${ratio}`;
+      for (const [from, to, way] of [[0, 385, 1], [1500, 115, -1]]) {
+        const p = page(inPanel);
+        p.frame.scrollTop = from;
+        const start = p.frame.scrollTop;
+        p.grab(way > 0 ? 1 : 35); p.to(250); p.to(to);
+        run(2000);
+        assert.ok((p.frame.scrollTop - start) * way > 60, `${how}: from ${start} to ${p.frame.scrollTop}`);
+      }
+      const p = page({ heights: Array(20).fill(40.02), gap: 0, canvas: { h: 400, css: { overflowY: "auto" } } });
+      p.grab(1); p.to(250); p.to(440);
+      run(8000);
+      assert.equal(frames.size, 0, `${how}: it rests at the end`);
+      p.drop();
+      assert.equal(p.order.at(-1), "b1", `${how}: the last place`);
+    }
+  } finally {
+    delete window.devicePixelRatio;
+    snap = Math.round;
+  }
+});
+
 // ── what scrolls, and how far ───────────────────────────────────────────────
 check("the canvas first, then the panel around it, then the window", () => {
   // The canvas shows 500 of its 3000; the panel 450 of the canvas; the window cuts the panel.
@@ -305,6 +333,25 @@ check("a cancelled drag moves no block, opens no menu and leaves nothing behind"
   assert.equal(p.grip.listeners.length, before);
   p.grab(1); p.cancel();
   assert.deepEqual([p.changes, p.menus], [0, 0], "nor before it had moved");
+});
+check("a drag that loses its pointer, the window or the reader's wish ends there: the release does nothing", () => {
+  const key = { key: "Escape", stopImmediatePropagation() {} };
+  for (const [type, event] of [["lostpointercapture", {}], ["blur", {}], ["contextmenu", {}], ["keydown", key]]) {
+    const p = page(inPanel);
+    const before = [p.grip.listeners.length, window.listeners.length];
+    p.grab(1); p.to(300); p.to(440); run(500);
+    const at = p.frame.scrollTop;
+    assert.ok(at > 0);
+    window.fire("lostpointercapture", { pointerId: 2 });
+    window.fire("keydown", { key: "a" });
+    assert.equal(frames.size, 1, "another pointer and another key change nothing");
+    window.fire(type, event);
+    assert.equal(frames.size, 0, `${type}: frames`);
+    assert.equal(p.line, null, `${type}: the line`);
+    assert.deepEqual([p.grip.listeners.length, window.listeners.length], before, `${type}: listeners`);
+    p.drop(); run(500);
+    assert.deepEqual([p.frame.scrollTop, p.changes, p.menus], [at, 0, 0], type);
+  }
 });
 check("the editor removed in the middle of a drag: no frame, timer or listener is left", () => {
   const timers = new Set();

@@ -14,6 +14,9 @@ const RAMP = 300; // ms to full speed
 const LONGEST_FRAME = 50; // ms: after a pause the page goes on, it does not jump
 const AIR = 16; // px shown past the canvas's own end, so the drop line there is whole
 
+// One pixel of the screen, in the page's own: more than 1 when the page is zoomed out.
+export const screenPixel = (view) => 1 / (view?.devicePixelRatio || 1);
+
 const outer = (el) => el.assignedSlot || el.parentElement || el.getRootNode?.().host || null;
 const shows = (overflow) => !overflow || overflow === "visible";
 const clipTo = (a, b) => ({
@@ -91,10 +94,12 @@ export class DragScroll {
     this._direction = pull.direction;
     this._held += passed;
     const speed = (SLOW + (FAST - SLOW) * pull.depth ** 2) * Math.min(1, this._held / RAMP);
-    // Whole pixels: a browser may round a part of one away, and slow would be still.
+    // Whole pixels, and at least one of the screen's: a browser may round less than that away. The page
+    // would stand still, and look as if it was at its end.
+    const least = Math.ceil(screenPixel(this._host.ownerDocument.defaultView));
     this._carry += (speed * passed) / 1000;
     const step = Math.floor(this._carry);
-    if (step > 0) {
+    if (step >= least) {
       this._carry -= step;
       if (!this._scroll(pull.direction, step)) { this._rest(); return; }
       this._onScroll?.();
