@@ -10065,6 +10065,7 @@ msgid "description"
 msgstr "beskrivelse"
 
 #: lib/barkpark_web/studio_locale.ex:457
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "master"
 msgstr "mal"
@@ -18144,3 +18145,129 @@ msgstr "Forklaring til filtreet"
 #, elixir-autogen, elixir-format
 msgid "Diff line %{n}"
 msgstr "Linje %{n} i kodeendringen"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "alt text"
+msgstr "alt-tekst"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "image alt text"
+msgstr "alt-tekst for bildet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "image url"
+msgstr "bildeadresse"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "width px"
+msgstr "bredde i px"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "image width in pixels"
+msgstr "bildebredde i piksler"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgctxt "paper editor"
+msgid "Unified diff"
+msgstr "Kodeendring (unified diff)"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Edit diff"
+msgstr "Rediger kodeendringen"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Edit file tree"
+msgstr "Rediger filtreet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "diff File"
+msgstr "Fil for kodeendringen"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "diff Language"
+msgstr "Språk for kodeendringen"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "filetree Legend"
+msgstr "Forklaring til filtreet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Replace Card image"
+msgstr "Bytt bilde på kortet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Replace Card image: %{alt}"
+msgstr "Bytt bilde på kortet: %{alt}"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "· %{type} ·"
+msgstr "· %{name} ·"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Blocks"
+msgstr "Blokker"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "custom block"
+msgstr "egendefinert blokk"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Master"
+msgstr "Mal"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "%{title} (linked)"
+msgstr "%{title} (koblet)"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "master element"
+msgstr "elementmal"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "master widget"
+msgstr "widgetmal"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "master section"
+msgstr "seksjonsmal"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "linked master"
+msgstr "koblet mal"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "linked master element"
+msgstr "koblet elementmal"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "linked master widget"
+msgstr "koblet widgetmal"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "linked master section"
+msgstr "koblet seksjonsmal"

@@ -15,6 +15,8 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
       "PLACEHOLDER.heading is a function; a heading returns at line 351, before this line",
     {"canvas/fleet-model.js:77", "nameOf(): not a function of this file"} =>
       "a block's name from paste-shown.js; __chip_words_mounted.test.mjs holds each to the strings",
+    {"canvas/fleet-model.js:84", "nameOf(): not a function of this file"} =>
+      "the same, for a block in a column or a terminal",
     {"canvas/paste-vocabulary.js:345", "a list built at run time"} =>
       "the names a paste left out: DROP_NAMES values and block:<name>, collected while pasting",
     {"canvas/paste-vocabulary.js:345", "an expression it cannot follow"} =>
@@ -29,22 +31,8 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
       "an expected field's own label or name from data-expected-fields: schema data"
   }
 
-  @pinned_patterns %{
-    {"slash-menu.js:357", "^.+\\ \\(linked\\)$"} =>
-      "a master's title (user data) + \" (linked)\", English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:357", "^linked\\ master.+$"} =>
-      "\"linked master\" + a master's tier (user data), English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:357", "^master.+$"} =>
-      "\"master\" + a master's tier (user data), English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:308", "^.+\\ \\(linked\\)$"} =>
-      "a master's title (user data) + \" (linked)\", English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:525", "^.+\\ \\(linked\\)$"} =>
-      "a master's title (user data) + \" (linked)\", English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:530", "^linked\\ master.+$"} =>
-      "\"linked master\" + a master's tier (user data), English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:530", "^master.+$"} =>
-      "\"master\" + a master's tier (user data), English untranslated: task-0e2edc6dc4f3089f"
-  }
+  # Every template key fits a word that is sent; a new one that is user data is pinned here.
+  @pinned_patterns %{}
 
   setup_all do
     %{scan: PaperCanvasTKeys.scan()}
@@ -75,7 +63,9 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
   # holds section-node.js, and fleet-editor.js and fleet-model.js, which are not
   # listed: their Norwegian leaves out a slot, a stored type name.
   # __chip_words_mounted.test.mjs holds readonly-atom-node.js, and
-  # painted-text-inline.js with the files that name its fields.
+  # painted-text-inline.js with the files that name its fields, and
+  # __control_words_mounted.test.mjs holds image-node.js, technical-node.js and
+  # terminal-node.js.
   @refusals ~w(
     portable-text-boundary.js
     canvas/clipboard-paste-policy.js
@@ -84,6 +74,7 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
     canvas/canvas-methods-paste-media.js
     canvas/diff-inline.js
     canvas/filetree-inline.js
+    canvas/image-node.js
     canvas/index.js
     canvas/note-node.js
     canvas/opaque-node.js
@@ -92,6 +83,8 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
     canvas/rows-node.js
     canvas/section-node.js
     canvas/table-node.js
+    canvas/technical-node.js
+    canvas/terminal-node.js
     index.js
     locked-line.js
     paper-editor-runtime.js

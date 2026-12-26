@@ -37,6 +37,7 @@
 // the grid identically — zero editor CSS drift, the same lesson as callout/role.
 
 import { Node, mergeAttributes } from "@tiptap/core";
+import { heldChipLabel } from "./fleet-model.js";
 
 // Node NAMES. bpColumns / bpColumn / bpColumnAtom (the canvas bp-prefix convention).
 // There is NO StarterKit collision for any of the three (StarterKit ships no
@@ -246,7 +247,7 @@ export const ColumnAtom = Node.create({
       dom.setAttribute("contenteditable", "false");
       dom.setAttribute("data-bp-type", "column-atom");
       dom.setAttribute("data-test-id", "paper-column-atom");
-      dom.textContent = `· ${bpType} ·`;
+      dom.textContent = heldChipLabel(bpType);
 
       return {
         dom,
@@ -257,7 +258,7 @@ export const ColumnAtom = Node.create({
           const b = (updated.attrs && updated.attrs.bpBlock) || {};
           const t =
             (updated.attrs && updated.attrs.bpType) || (b && b.type) || "block";
-          dom.textContent = `· ${t} ·`;
+          dom.textContent = heldChipLabel(t);
           return true;
         },
         // PM must NOT turn a click into a transaction — a click only ever selects

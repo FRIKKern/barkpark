@@ -183,7 +183,7 @@ export function readMasterItems(root = document) {
   return parsed
     .filter((m) => m && typeof m.id === "string" && m.id !== "")
     .flatMap((m) => {
-      const label = typeof m.title === "string" && m.title !== "" ? m.title : m.block_type || "Master";
+      const label = typeof m.title === "string" && m.title !== "" ? m.title : m.block_type || t("Master");
       const tier = typeof m.tier === "string" && m.tier !== "" ? ` ${m.tier}` : "";
       return [
         {
@@ -204,7 +204,7 @@ export function readMasterItems(root = document) {
           type: "master-linked",
           master: m.id,
           linked: true,
-          label: `${label} (linked)`,
+          label: t("%{title} (linked)", { title: label }),
           hint: "⛓",
           desc: `linked master${tier}`,
         },

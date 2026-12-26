@@ -78,6 +78,13 @@ export function carriedChipLabel(type) {
   return label.startsWith("↪ ") ? name : t("↪ %{type}", { type, name });
 }
 
+// The same for a block carried inside a column or a terminal: "· table ·", and in a translation "· Tabell ·".
+export function heldChipLabel(type) {
+  const own = Object.hasOwn(FLEET_KIND_LABELS, type) && FLEET_KIND_LABELS[type];
+  const name = t(own && !own.startsWith("↪ ") ? own : nameOf(type) || "Block");
+  return t("· %{type} ·", { type, name });
+}
+
 // The words on an editable kind's disclosure: whole, one per kind, so that each language can bend them.
 const FLEET_CONFIGURE_LABELS = {
   cards: "Configure Cards",
