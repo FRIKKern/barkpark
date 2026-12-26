@@ -214,6 +214,10 @@ defmodule Barkpark.Content.ErrorsEnvelopeTableTest do
       # THE VETO — deterministic, 409, and it must NOT move when the outage arm
       # below does.
       {"halted", {:error, {:halted, "tenant is over quota"}}, "halted", 409, []},
+      # A session's draft and its published row cannot be combined.
+      {"session_conflict",
+       {:error, {:session_conflict, %{id: "s1", draft: "drafts.s1", reason: "text"}}},
+       "session_conflict", 409, [:details]},
       # THE OUTAGE — transient, 503, its own retry hint, wearing the public
       # transient-storage code (one code = one status: `halted` stays 409),
       # `reason` discriminating it from a media-volume fault.

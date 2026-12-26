@@ -207,6 +207,7 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
   end
 
   defp reason({:halted, why}) when is_binary(why), do: why
+  defp reason({:session_conflict, conflict}), do: Content.SessionPublish.text(conflict)
   # Another project owns the paper's public URL (`Papers.SlugOwner`).
   defp reason({:slug_taken, %{slug: slug}}) when is_binary(slug), do: BulkTally.taken_reason(slug)
 

@@ -1,7 +1,7 @@
 defmodule Barkpark.Content.DocumentOpsLock do
   @moduledoc "Transaction lock shared by block operations, draft removal and save receipts."
 
-  alias Barkpark.Content.DraftId
+  alias Barkpark.Content.{DraftId, SessionPublish}
   alias Barkpark.Content.Writer.CreateDestination
   alias Barkpark.Repo
 
@@ -22,21 +22,26 @@ defmodule Barkpark.Content.DocumentOpsLock do
 
   # Acquire the whole set before any destination or row locks. Sort actual
   # lock keys so even aliases and hash collisions agree on the order.
+  # The locks of the batch's sessions come next, for the same reason.
   def lock_batch!(mutations, dataset, opts) do
-    if Enum.any?(mutations, &removes_draft?/1) do
-      keys =
-        for mutation when is_map(mutation) <- mutations,
-            {verb, attrs} when is_map(attrs) <- mutation,
-            {id, declared} = target(verb, attrs),
-            is_binary(id),
-            type = declared || stored_type(id, dataset, opts),
-            is_binary(type),
-            do: key(id, type, dataset)
+    targets =
+      for mutation when is_map(mutation) <- mutations,
+          {verb, attrs} when is_map(attrs) <- mutation,
+          {id, declared} = target(verb, attrs),
+          is_binary(id),
+          type = declared || stored_type(id, dataset, opts),
+          is_binary(type),
+          do: {id, type}
 
-      keys |> Enum.uniq() |> Enum.sort() |> Enum.each(&lock!/1)
+    if Enum.any?(mutations, &removes_draft?/1) do
+      targets
+      |> Enum.map(fn {id, type} -> key(id, type, dataset) end)
+      |> Enum.uniq()
+      |> Enum.sort()
+      |> Enum.each(&lock!/1)
     end
 
-    :ok
+    SessionPublish.lock_batch!(targets)
   end
 
   # A later untyped delete cannot look up a new row yet. Include the

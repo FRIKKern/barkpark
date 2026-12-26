@@ -1317,6 +1317,7 @@
                   "save_capacity",
                   "schema_has_documents",
                   "searchable_text_too_large",
+                  "session_conflict",
                   "session_restarting",
                   "session_start_failed",
                   "share_expired",

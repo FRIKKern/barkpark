@@ -274,6 +274,7 @@ defmodule Barkpark.Content.Errors do
                          "missing_slug",
                          "invalid_kind",
                          "conflict_retry",
+                         "session_conflict",
                          # Session-conversations slice: a touch_session_conversation
                          # call with a nil/non-binary/empty conversation id
                          # (`Barkpark.Content.Sessions.touch_conversation/5`).
@@ -1191,6 +1192,8 @@ defmodule Barkpark.Content.Errors do
 
   defp build({:error, {:halted, reason}}),
     do: %{code: "halted", message: halt_message(reason), status: 409}
+
+  defp build({:error, {:session_conflict, c}}), do: Barkpark.Content.SessionPublish.error(c)
 
   # The task dedup gate could not RUN (PDS wave 24). It carries its OWN internal
   # tag rather than reusing `:halted`, and that distinction is load-bearing

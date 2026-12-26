@@ -43,6 +43,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.PostedRows
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.RefusedSave
+  alias BarkparkWeb.Studio.StudioLive.RejoinWords
   alias BarkparkWeb.Studio.StudioLive.Shared
 
   # [untitled-is-a-fallback-not-a-seed] A new document is born WITHOUT a
@@ -773,13 +774,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   def autosave(%{"_target" => ["undefined"]}, socket), do: {:noreply, socket}
 
   def autosave(params, socket) when is_map(params) do
-    if PostIdentity.ours?(params, socket),
-      do: KeptPicks.through(params, socket, &autosave_open(&1, &2, :page)),
-      else: {:noreply, socket}
+    cond do
+      not PostIdentity.ours?(params, socket) -> {:noreply, socket}
+      RejoinWords.told?(params) -> {:noreply, RejoinWords.tell(params, socket)}
+      true -> KeptPicks.through(params, socket, &autosave_page/2)
+    end
   end
 
   def autosave(_params, socket) do
     {:noreply, socket}
+  end
+
+  # Words written while the connection was down come one field in a post.
+  defp autosave_page(params, socket) do
+    save = fn -> autosave_open(params, socket, :page) end
+
+    if RejoinWords.only?(params),
+      do: RejoinWords.around(socket, target_key(params, socket.assigns[:editor_schema]), save),
+      else: save.()
   end
 
   @doc """
@@ -836,6 +848,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
     case params
          |> fold_dot_paths(socket)
+         |> RejoinWords.only(params, socket)
          |> KeptRows.only_stored(base_form(socket), params, socket.assigns[:editor_schema])
          |> KeyOnce.only_once(base_form(socket))
          |> KeptCodes.only_touched(base_form(socket), socket.assigns[:editor_schema]) do
@@ -936,8 +949,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
           |> TextUnderLock.hold(text_held, doc)
           |> TextRejoin.hold(typed)
           |> TextConfirmed.confirm(targets, posted)
-          |> RowConfirmed.confirm(rows, sent, params["_bp_seen"])
-          |> PlainRowText.confirm(plain, sent, params["_bp_seen"])
+          |> RowConfirmed.confirm(RejoinWords.own(rows, params), sent, params["_bp_seen"])
+          |> PlainRowText.confirm(RejoinWords.own(plain, params), sent, params["_bp_seen"])
 
         {saved, held} = RichTextRemote.UnderLock.acts(saved, held, rich, {doc, posted})
 
@@ -1226,7 +1239,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # set. A top-level field is unset by writing "" (the save takes the key
   # off). Inside an array row nothing is unset outward, as TanStack's: the
   # language only loses its key, and an object left empty stays `{}`.
-  defp unset_language(doc, parent, lang) do
+  # Also one emptied while the connection was down (`RejoinWords.only/3`).
+  @doc false
+  def unset_language(doc, parent, lang) do
     case value_at(doc, parent) do
       %{} = map when not is_struct(map) ->
         left = Map.delete(map, lang)
