@@ -130,29 +130,51 @@ export function width(grid) {
 }
 
 // ── structural transforms on a grid (rectangular rows + spans) ─────────────────────────────────
+
+// The spans after a row or column (`start`/`size`: "row"/"rowspan" or "col"/"colspan") is put in at
+// `at`: one that starts there or later moves on, one it lands inside grows.
+function spansOpened(spans, start, size, at) {
+  return (spans || []).map((s) => {
+    if (s[start] >= at) return { ...s, [start]: s[start] + 1 };
+    return s[start] + s[size] > at ? { ...s, [size]: s[size] + 1 } : s;
+  });
+}
+// ... and after the one at `at` is taken out: a later one moves back, one that held it shrinks.
+function spansClosed(spans, start, size, at) {
+  return (spans || []).map((s) => {
+    if (s[start] > at) return { ...s, [start]: s[start] - 1 };
+    return s[start] + s[size] > at ? { ...s, [size]: s[size] - 1 } : s;
+  }).filter((s) => s[size] > 0);
+}
+
 export const gridTransforms = {
-  addRow(grid, placeholder) {
+  // `at` is where the new row or column goes, or which one is taken out: the end when left out.
+  addRow(grid, placeholder, at = grid.rows.length) {
     const w = width(grid) || 1;
-    grid.rows.push(Array.from({ length: w }, placeholder));
+    grid.rows.splice(at, 0, Array.from({ length: w }, placeholder));
+    grid.spans = spansOpened(grid.spans, "row", "rowspan", at);
   },
-  // Removes the LAST body row; a span reaching it shrinks.
-  removeRow(grid) {
+  // Removes a body row; a span reaching it shrinks, and one that starts there and goes on keeps
+  // its cell, one row down.
+  removeRow(grid, at = grid.rows.length - 1) {
     if (grid.rows.length <= 1) return;
-    const last = grid.rows.length - 1;
-    grid.rows.pop();
-    grid.spans = normalizeSpans((grid.spans || []).map((s) => ({ ...s, rowspan: Math.min(s.rowspan, last - s.row) })), grid.rows.length, width(grid));
+    for (const s of grid.spans || []) if (s.row === at && s.rowspan > 1) grid.rows[at + 1][s.col] = grid.rows[at][s.col];
+    grid.rows.splice(at, 1);
+    grid.spans = normalizeSpans(spansClosed(grid.spans, "row", "rowspan", at), grid.rows.length, width(grid));
   },
-  addCol(grid, placeholder) {
-    if (grid.head) grid.head.push(placeholder());
-    grid.rows.forEach((row) => row.push(placeholder()));
+  addCol(grid, placeholder, at = width(grid)) {
+    if (grid.head) grid.head.splice(at, 0, placeholder());
+    grid.rows.forEach((row) => row.splice(at, 0, placeholder()));
+    grid.spans = spansOpened(grid.spans, "col", "colspan", at);
   },
-  // Removes the LAST column; a span reaching it shrinks.
-  removeCol(grid) {
+  // Removes a column; spans as in removeRow, one column to the right.
+  removeCol(grid, at = width(grid) - 1) {
     const w = width(grid);
     if (w <= 1) return;
-    if (grid.head) grid.head.pop();
-    grid.rows.forEach((row) => row.pop());
-    grid.spans = normalizeSpans((grid.spans || []).map((s) => ({ ...s, colspan: Math.min(s.colspan, w - 1 - s.col) })), grid.rows.length, w - 1);
+    for (const s of grid.spans || []) if (s.col === at && s.colspan > 1) grid.rows[s.row][at + 1] = grid.rows[s.row][at];
+    if (grid.head) grid.head.splice(at, 1);
+    grid.rows.forEach((row) => row.splice(at, 1));
+    grid.spans = normalizeSpans(spansClosed(grid.spans, "col", "colspan", at), grid.rows.length, w - 1);
   },
   // Header on: the first body row becomes the head (its spans are split first — a head never spans).
   // Header off: the head becomes the first body row (span rows shift down by one).
@@ -208,3 +230,73 @@ export const gridTransforms = {
     grid.spans = spans.filter((s) => !(s.row <= r && r <= s.row + s.rowspan - 1));
   },
 };
+
+// ── the row and column buttons: which row or column they act on ─────────────────────────────────
+
+// The visible cell at or over body position (r, c). The head row is r = -1 and never merges.
+export function originOf(grid, r, c) {
+  const s = coverMap(normalizeSpans(grid.spans, grid.rows.length, width(grid))).get(r + "," + c);
+  return s ? { r: s.row, c: s.col } : { r, c };
+}
+
+// From one cell to another: the rectangle between them, merged cells whole.
+export function areaBetween(grid, a, b) {
+  const spans = normalizeSpans(grid.spans, grid.rows.length, width(grid));
+  const end = ({ r, c }) => { const s = spanAt(spans, r, c); return { r: r + (s ? s.rowspan : 1) - 1, c: c + (s ? s.colspan : 1) - 1 }; };
+  const [x, y] = [end(a), end(b)];
+  return {
+    top: Math.min(a.r, b.r), left: Math.min(a.c, b.c), bottom: Math.max(x.r, y.r), right: Math.max(x.c, y.c),
+    oneCell: a.r === b.r && a.c === b.c,
+  };
+}
+
+// Why a button can't act on `area`, or null.
+function refusal(grid, name, area) {
+  if (name === "removeRow") {
+    if (area.bottom > area.top) return area.oneCell ? "mergedRows" : "severalRows";
+    if (area.top < 0) return "headRow";
+  }
+  if (name === "removeCol") {
+    if (area.right > area.left) return area.oneCell ? "mergedCols" : "severalCols";
+    // A row whose only cell of its own is in this column would be left with none.
+    const spans = normalizeSpans(grid.spans, grid.rows.length, width(grid));
+    const covered = coverMap(spans);
+    const emptied = grid.rows.some((row, r) => {
+      const own = row.map((_, c) => c).filter((c) => !covered.has(r + "," + c));
+      return own.length === 1 && own[0] === area.left && !(spanAt(spans, r, area.left)?.colspan > 1);
+    });
+    if (emptied) return "onlyMerged";
+  }
+  return null;
+}
+
+// One press of addRow / removeRow / addCol / removeCol. `area` is what the caret or selection covers
+// (areaBetween), null when it is not in the table: then the end. `caret` is the caret's own cell or null.
+// Returns { refused } with the grid untouched ("last": the only row or column), or
+// { line, caret }: the row or column put in or taken out, and the cell the caret belongs in now.
+export function changeLine(grid, name, area, caret, placeholder) {
+  const row = name === "addRow" || name === "removeRow";
+  const adds = name === "addRow" || name === "addCol";
+  const count = row ? grid.rows.length : width(grid);
+  if (!adds && count <= 1) return { refused: "last" };
+  const refused = area ? refusal(grid, name, area) : null;
+  if (refused) return { refused };
+  let line = adds ? count : count - 1;
+  if (area && adds) line = (row ? area.bottom : area.right) + 1;
+  else if (area) line = row ? area.top : area.left;
+  if (adds) gridTransforms[name](grid, placeholder, line);
+  else gridTransforms[name](grid, line);
+  if (!caret) return { line, caret: null };
+  // With the caret in the table a new row or column leaves it where it is.
+  const near = adds && area ? (row ? caret.r : caret.c) : Math.min(line, count - (adds ? 0 : 2));
+  return { line, caret: row ? originOf(grid, near, caret.c) : originOf(grid, caret.r, near) };
+}
+
+// A list with one entry per column (widths, column types), kept beside its columns.
+export function columnListAfter(list, name, line, empty) {
+  if (!Array.isArray(list) || line >= list.length) return list;
+  const out = list.slice();
+  if (name === "addCol") out.splice(line, 0, empty);
+  else out.splice(line, 1);
+  return out;
+}
