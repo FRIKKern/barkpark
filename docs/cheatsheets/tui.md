@@ -11,7 +11,7 @@ Launch `bp` (no args). Miller columns: structure → doc lists → editor. `?` s
 | `enter` | drill in / open document |
 | `/` | search scope (`enter` opens a hit) |
 | `s` | workspace / project / dataset selector |
-| `?` · `q` | key overlay · quit |
+| `?` · `q` | key overlay · quit (asks first when edits are unsaved) |
 
 ## Mouse (task board)
 
@@ -53,7 +53,7 @@ Hermetic gate: `taskboard-drive/drive.sh DRIVE_MODE=hermetic` (deterministic fix
 | `H` | revisions — `enter` diffs one vs current |
 | `R R` | discard draft (published twin kept) |
 
-**Drafts** save to `drafts.<id>`; restore-from-revision is Studio-only.
+**Drafts** save to `drafts.<id>`.
 
 **Blocks-doc bodies & Papers**: read-only (edits would corrupt blocks) — scroll `j/k`, `ctrl+d/u`; edit in Studio.
 

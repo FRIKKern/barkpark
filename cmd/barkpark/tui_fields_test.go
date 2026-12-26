@@ -72,6 +72,7 @@ func TestNameFieldReadsAndSavesTheStoredName(t *testing.T) {
 	}
 
 	m.dirty = true
+	m.editOwner = m.openDocKey()
 	m.dirtyValues = map[string]string{"name": "Newer"}
 	m.applyDirtyToDoc()
 	if m.selectedDoc.Title != "Old" {
