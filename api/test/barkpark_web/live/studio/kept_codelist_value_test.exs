@@ -179,4 +179,118 @@ defmodule BarkparkWeb.Studio.KeptCodelistValueTest do
       assert stored(c, :number)["long"] == 7
     end
   end
+
+  # task-06f9fe167ea290dc: the list has the code "7" (or, for 9, has not). The
+  # field showed no pick, and in an object or a row none at all. 7 is an
+  # integer in the store before and after: an edit elsewhere does not touch it.
+  describe "a stored number a short list reads as a code" do
+    setup c do
+      n = System.unique_integer([:positive])
+      list = "onixedit:kc-num-#{n}"
+      type = "kc_num_#{n}"
+
+      {:ok, _} =
+        Codelists.register("onixedit", list, %{
+          issue: "1",
+          name: "Numbers",
+          values:
+            for(
+              i <- 7..8,
+              do: %{code: "#{i}", translations: [%{language: "eng", label: "No #{i}"}]}
+            )
+        })
+
+      code = %{"name" => "code", "type" => "codelist", "codelistId" => list}
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => type,
+            "title" => "Numbers",
+            "visibility" => "public",
+            "fields" => [
+              %{"name" => "title", "type" => "string"},
+              Map.put(code, "name", "flat"),
+              %{"name" => "box", "type" => "composite", "fields" => [code]},
+              %{"name" => "codes", "type" => "arrayOf", "of" => code},
+              %{
+                "name" => "lists",
+                "type" => "composite",
+                "fields" => [%{"name" => "codes", "type" => "arrayOf", "of" => code}]
+              },
+              %{"name" => "notes", "type" => "string"}
+            ]
+          },
+          @dataset
+        )
+
+      docs =
+        for value <- [7, 9], into: %{} do
+          id = "kc-num-#{value}-#{n}"
+
+          {:ok, _} =
+            Content.create_document(
+              type,
+              %{"doc_id" => id, "title" => "Book", "content" => numbers(value)},
+              @dataset
+            )
+
+          {value, id}
+        end
+
+      {:ok, type: type, docs: Map.merge(c.docs, docs)}
+    end
+
+    defp numbers(value) do
+      %{
+        "flat" => value,
+        "box" => %{"code" => value},
+        "codes" => [value, "8"],
+        "lists" => %{"codes" => [value, "8"]}
+      }
+    end
+
+    defp picked(view, name) do
+      for option <-
+            view
+            |> render()
+            |> LazyHTML.from_fragment()
+            |> LazyHTML.query(~s(#editor-form select[name="#{name}"] option[selected])),
+          do: {LazyHTML.attribute(option, "value"), LazyHTML.text(option)}
+    end
+
+    @selects ["doc[flat]", "doc[box].code", "doc[codes][0]", "doc[lists].codes[0]"]
+
+    for surface <- [:studio, :desk], {value, words} <- [{7, "No 7"}, {9, "9 (not in list)"}] do
+      test "#{surface}, #{value}: every control shows it, and edits elsewhere and a Save keep the number",
+           c do
+        view = open(c, unquote(surface), unquote(value))
+        code = to_string(unquote(value))
+
+        for name <- @selects do
+          assert [{[^code], text}] = picked(view, name)
+          assert text =~ unquote(words), name
+        end
+
+        for words <- ["typed", "typed again"] do
+          change(view, %{"notes" => words}, "notes")
+          held = stored(c, unquote(value))
+          assert held["notes"] == words
+          assert Map.take(held, ~w(flat box codes lists)) == numbers(unquote(value))
+        end
+
+        if unquote(surface) == :studio do
+          view |> form("#editor-form", %{"doc" => %{"notes" => "saved"}}) |> render_submit()
+          held = stored(c, unquote(value))
+          assert held["notes"] == "saved"
+          assert Map.take(held, ~w(flat box codes lists)) == numbers(unquote(value))
+        end
+
+        # A pick in the field itself is still written.
+        change(view, %{"flat" => "8"}, "flat")
+        assert stored(c, unquote(value))["flat"] == "8"
+        assert stored(c, unquote(value))["box"] == %{"code" => unquote(value)}
+      end
+    end
+  end
 end
