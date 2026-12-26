@@ -40,8 +40,6 @@ const LINES = {
   "a lead": { id: "k", type: "ingress", content: words("Beta") }, "an eyebrow": { id: "k", type: "eyebrow", text: "Beta" }, "a byline": { id: "k", type: "byline", items: ["Beta"] },
 };
 for (const [name, block] of Object.entries({ ...LISTS, ...LINES })) for (const [n, want] of Object.entries(TURNED)) {
-  // A list with several items does not become text with Mod-Shift-0. That is as it was.
-  if (name in LISTS && n === "0") continue;
   test(`Mod-Shift-${n} in ${name}: typing goes on at the same letter, and undo brings the block back`, async () => {
     const canvas = await mount({}, between(block));
     const was = doc(canvas);
