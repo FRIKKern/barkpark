@@ -65,13 +65,18 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
   end
 
   # What the editor refuses, and what it says of a part it could not open. That
-  # none of it goes past t() is __refusals_in_language.test.mjs's to hold.
+  # none of it goes past t() is __refusals_in_language.test.mjs's to hold, and
+  # __block_editor_language_mounted.test.mjs's for the last four.
   @refusals ~w(
     portable-text-boundary.js
     canvas/clipboard-paste-policy.js
     canvas/html-table-paste.js
     canvas/canvas-lifecycle.js
     canvas/canvas-methods-paste-media.js
+    canvas/index.js
+    canvas/note-node.js
+    canvas/opaque-node.js
+    paper-editor-runtime.js
   )
 
   test "every refusal the editor says is sent in Norwegian, with its slots", %{scan: scan} do

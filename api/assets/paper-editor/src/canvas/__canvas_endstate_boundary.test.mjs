@@ -109,7 +109,7 @@ const DEFINITIONS = [
   {"key":"instance:set:mediaUploader","owner":"index.js","exportSymbol":null,"static":false,"kind":"set","name":"mediaUploader","async":false,"runtimeLength":1,"header":"set mediaUploader(fn) ","bodySha256":"a41e58bae4b58151217234a9c5618bc14ce3c5df453989e2a2f31500cb2ca43c","wrapper":null,"wrapperSha256":null},
   {"key":"instance:set:mediaPicker","owner":"index.js","exportSymbol":null,"static":false,"kind":"set","name":"mediaPicker","async":false,"runtimeLength":1,"header":"set mediaPicker(fn) ","bodySha256":"9cf75f3f1b8a9586246f9d1e638da197f3cb67768bc56e5e0e3b042a209be06f","wrapper":null,"wrapperSha256":null},
   {"key":"instance:get:mediaPicker","owner":"index.js","exportSymbol":null,"static":false,"kind":"get","name":"mediaPicker","async":false,"runtimeLength":0,"header":"get mediaPicker() ","bodySha256":"9de7d719adb239cdffdc69aa03e8fd31a480ead5ab3a528bed95ef07e7cd4518","wrapper":null,"wrapperSha256":null},
-  {"key":"instance:method:_pickImageAt","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_pickImageAt","async":true,"runtimeLength":1,"header":"async _pickImageAt(pos) ","bodySha256":"268f6a1e8cf5c6e1fd922551ddf802650adc1a6cf4497909ce261a0c52a94748","wrapper":null,"wrapperSha256":null},
+  {"key":"instance:method:_pickImageAt","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_pickImageAt","async":true,"runtimeLength":1,"header":"async _pickImageAt(pos) ","bodySha256":"112d082488a4aad0efa980cfacb36b4f1b33aa968914a1df76114019202aa2e9","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_pickInsertedImage","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_pickInsertedImage","async":false,"runtimeLength":0,"header":"_pickInsertedImage() ","bodySha256":"23bb44a81d0405c597f6941aa2d9914e32f86f7ab15da7dda219dd9b2285ae58","wrapper":null,"wrapperSha256":null},
   {"key":"instance:get:mediaUploader","owner":"index.js","exportSymbol":null,"static":false,"kind":"get","name":"mediaUploader","async":false,"runtimeLength":0,"header":"get mediaUploader() ","bodySha256":"d43e3791fef9e4761bea3a6b68b18d54fdbfd7b66a27199bec965971e056bfaa","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_pasteHTMLTables","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_pasteHTMLTables","async":false,"runtimeLength":2,"header":"_pasteHTMLTables(view, event) ","bodySha256":"814867493f96740549feb51535d5cd207328afe45635b80cdee80f1f86542ba1","wrapper":null,"wrapperSha256":null},
@@ -373,6 +373,7 @@ const IMPORTS = [
   {"consumer":"index.js","source":"../contract.js","kind":"named","imported":"BUILD_SHA","local":"BUILD_SHA"},
   {"consumer":"index.js","source":"../contract.js","kind":"named","imported":"CONTRACT_VERSION","local":"CONTRACT_VERSION"},
   {"consumer":"index.js","source":"../contract.js","kind":"named","imported":"EDITOR_VERSION","local":"EDITOR_VERSION"},
+  {"consumer":"index.js","source":"../i18n.js","kind":"named","imported":"t","local":"t"},
   {"consumer":"index.js","source":"../safe-url.js","kind":"named","imported":"safeUrl","local":"safeUrl"},
   {"consumer":"index.js","source":"./canvas-document.js","kind":"namespace","imported":"*","local":"documentMethods"},
   {"consumer":"index.js","source":"./canvas-editor-policy.js","kind":"reexport","imported":"ReaderTextAlign","local":"ReaderTextAlign"},
@@ -549,8 +550,8 @@ const FILES = {
     "473076e4a3b99de4e2592e83df4627cc14555b87c22ffac3c05c8d93f5bc7d84"
   ],
   "index.js": [
-    722,
-    "f32a4325616c2b0df2d841f7f64f21a0f39bfcbaa3cfc7c6c756ac203174e504"
+    723,
+    "18f23c1f4305bdc8974f87ed9a4f4db357395cb3fc2382aeac431d767f0d9485"
   ]
 };
 const COMMENTS = {"count":1188,"multisetSha256":"818e671a06376eaa17cedca84e8e36a1012a56a4fe9aa7e0c70ccb7d2c2b7cd0"};
@@ -596,7 +597,7 @@ const COMMENT_OWNERS = {
 assert.equal(DEFINITIONS.length, 206, "all class definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.exportSymbol).length, 77, "all newly moved definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.bodySha256).length, 203, "every non-field body is hash-locked");
-assert.equal(IMPORTS.length, 193, "complete lexical import closure is specified");
+assert.equal(IMPORTS.length, 194, "complete lexical import closure is specified");
 assert.equal(EXPORTS.length, 86, "complete leaf export surface is specified");
 assert.deepEqual(COMMENTS, { count: 1188, multisetSha256: "818e671a06376eaa17cedca84e8e36a1012a56a4fe9aa7e0c70ccb7d2c2b7cd0" });
 

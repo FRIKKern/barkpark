@@ -996,6 +996,17 @@ defmodule BarkparkWeb.StudioLocale do
           "A table cannot be nested inside another table. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
           keys: "%{keys}"
         ),
+      "That change would remove protected Table content. Keep this cell as one non-empty text run." =>
+        gettext(
+          "That change would remove protected Table content. Keep this cell as one non-empty text run."
+        ),
+      "This image has no stable ID yet. Try again after saving." =>
+        gettext("This image has no stable ID yet. Try again after saving."),
+      # A note in the canvas: its preview, and the names of its two fields.
+      "Loading note preview (read-only)…" => gettext("Loading note preview (read-only)…"),
+      "Note preview unavailable (read-only)." => gettext("Note preview unavailable (read-only)."),
+      "Note lead (optional)" => gettext("Note lead (optional)"),
+      "Note label" => gettext("Note label"),
       "A number or label in a list was changed or left out." =>
         gettext("A number or label in a list was changed or left out."),
       "The address of a link was left out." => gettext("The address of a link was left out."),

@@ -8,6 +8,7 @@ import {
   tableProjectionMatchesCells,
   tableProjectionMatchesAction,
 } from "./convert.js";
+import { t } from "./i18n.js";
 
 export const paperEditorRuntimeMethods = Object.freeze({
   // Synchronously emit the debounced patch, if one is pending. Returns true only
@@ -54,7 +55,7 @@ export const paperEditorRuntimeMethods = Object.freeze({
     this._tableEditStatus.dataset.state = "refused";
     this._tableEditStatus.hidden = false;
     this._tableEditStatus.textContent =
-      "That change would remove protected Table content. Keep this cell as one non-empty text run.";
+      t("That change would remove protected Table content. Keep this cell as one non-empty text run.");
   },
 
   _clearTableEditRefusal() {
