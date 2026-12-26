@@ -64,6 +64,38 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
     assert Enum.uniq(missing) == []
   end
 
+  # What the editor refuses, and what it says of a part it could not open. That
+  # none of it goes past t() is __refusals_in_language.test.mjs's to hold.
+  @refusals ~w(
+    portable-text-boundary.js
+    canvas/clipboard-paste-policy.js
+    canvas/html-table-paste.js
+    canvas/canvas-lifecycle.js
+    canvas/canvas-methods-paste-media.js
+  )
+
+  test "every refusal the editor says is sent in Norwegian, with its slots", %{scan: scan} do
+    sent = fn locale ->
+      Gettext.with_locale(BarkparkWeb.Gettext, locale, fn ->
+        :paper_canvas |> StudioLocale.component_strings() |> Jason.decode!()
+      end)
+    end
+
+    {en, nb} = {sent.("en"), sent.("nb_NO")}
+    slots = &Regex.scan(~r/%\{\w+\}/, &1)
+
+    for file <- @refusals do
+      keys = for site <- scan.sites, site.file == file, key <- site.keys, do: key
+      assert keys != [], "#{file}: the scan found no refusal, so it is broken"
+
+      for key <- Enum.uniq(keys) do
+        assert en[key] == key
+        assert nb[key] not in [nil, "", key], "#{file} says this in English: #{key}"
+        assert slots.(nb[key]) == slots.(key)
+      end
+    end
+  end
+
   test "every branch a t() call cannot follow is pinned here with its reason", %{scan: scan} do
     misses =
       for site <- scan.sites,

@@ -1,8 +1,10 @@
-import { plainPasteKeys } from "./paste-says.js";
+import { t } from "../i18n.js";
+import { NOTHING_HELD, plainPasteKeys } from "./paste-says.js";
 
 // Clipboard format selection runs before any transaction or media upload.
 // Files and HTML can be different items, not necessarily alternate renditions.
-const NO_IMAGES = { blocked: "Pictures cannot be placed in this field." };
+// `blocked` is all the page says of a refused paste, in its language.
+const noImages = () => ({ blocked: t("Nothing was pasted. Pictures cannot be placed in this field.") });
 
 export function clipboardPastePolicy(view, event, slice, holdsImages = true) {
   const data = event?.clipboardData;
@@ -12,7 +14,7 @@ export function clipboardPastePolicy(view, event, slice, holdsImages = true) {
   const files = [...(data.files || [])].filter(file => file?.type?.startsWith("image/"));
   const plain = view.input?.shiftKey && view.input.lastKeyCode !== 45;
   if (plain) return text ? { plain: true } : {
-    blocked: "The clipboard has no plain text. Copy text to paste, or paste an image file without Shift.",
+    blocked: t("Nothing was pasted. The clipboard has no plain text. Copy text to paste, or paste an image file without Shift."),
   };
   if (files.length === 1 && html) {
     const doc = new DOMParser().parseFromString(html, "text/html");
@@ -26,18 +28,21 @@ export function clipboardPastePolicy(view, event, slice, holdsImages = true) {
       .filter(Boolean).map(value => value.trim());
     if (images.length === 1 && onlyImageWrappers && !doc.body.textContent.trim() &&
         (!text.trim() || imageText.includes(text.trim()))) {
-      return holdsImages ? { imageAlt: image.getAttribute("alt") || null } : NO_IMAGES;
+      return holdsImages ? { imageAlt: image.getAttribute("alt") || null } : noImages();
     }
   }
   if (files.length && (html.trim() || text.trim())) return {
-    blocked: "The clipboard contains both image files and formatted content or text. Paste text with " + plainPasteKeys() + (holdsImages ? ", or drag the image files into the editor separately." : "."),
+    blocked: t(holdsImages
+      ? "Nothing was pasted. The clipboard contains both image files and formatted content or text. Paste text with %{keys}, or drag the image files into the editor separately."
+      : "Nothing was pasted. The clipboard contains both image files and formatted content or text. Paste text with %{keys}.",
+    { keys: plainPasteKeys() }),
   };
-  if (files.length) return holdsImages ? null : NO_IMAGES; // Existing host-owned upload path.
+  if (files.length) return holdsImages ? null : noImages(); // Existing host-owned upload path.
   // An <img> inside formatted content is no longer a reason to refuse the whole
   // paste (task-76c5440175affe20): stripPastedImages leaves it out, the text
   // lands, and the canvas names what was left out.
   if (slice && !slice.content.size && (html || text || data.files?.length)) return {
-    blocked: "This clipboard content cannot be represented here. Copy text or an image file to paste.",
+    blocked: t(NOTHING_HELD),
   };
   return null;
 }

@@ -65,7 +65,7 @@ function insertLines(state, lines) {
 
 const caretBefore = (tr, at) => tr.setSelection(Selection.near(tr.doc.resolve(at), -1));
 
-const sayRefused = (canvas, slice) => queueMicrotask(() => canvas._showHTMLPasteNotice(SPREAD.has(slice) ? ONE_LINE : t(NOTHING_HELD)));
+const sayRefused = (canvas, slice) => queueMicrotask(() => canvas._showHTMLPasteNotice(t(SPREAD.has(slice) ? ONE_LINE : NOTHING_HELD)));
 // Pastes whose list items were taken apart: refused, they are refused for what they were.
 const SPREAD = new WeakSet();
 // Pastes that are nothing but ordinary text, or one block that is not, made into the lines the field holds of it.
@@ -233,9 +233,8 @@ export function _onPaste(view, _event, slice) {
     const policy = this._editable ? clipboardPastePolicy(view, _event, slice, holdsImages(this)) : null;
     if (this._editable) {
       beforePaste(this, view, _event?.clipboardData, slice, !!policy?.plain, (state, text) => asWritten(this, state, text));
-      if (policy?.blocked) {
-        const said = `Nothing was pasted. ${policy.blocked}`;
-        this._showHTMLPasteNotice(said === NOTHING_HELD ? t(NOTHING_HELD) : said);
+      if (policy?.blocked != null) {
+        this._showHTMLPasteNotice(policy.blocked);
         return true;
       }
       // A paste over a selected non-text block lands in a new paragraph after it
@@ -299,7 +298,7 @@ export function _onPaste(view, _event, slice) {
     if (plan.native) return false;
     if (plan.blocked) {
       this._showFigureConstraint(
-        "A Figure keeps one content block. Paste one paragraph at a time; lists and blocks stay on the clipboard.",
+        t("A Figure keeps one content block. Paste one paragraph at a time; lists and blocks stay on the clipboard."),
       );
       return true;
     }
@@ -407,8 +406,8 @@ export function _pasteHTMLTables(view, event) {
     if (!plan) return false;
     const insideTable = [...Array(view.state.selection.$from.depth).keys()]
       .some((depth) => view.state.selection.$from.node(depth + 1).type.name === "bpTable");
-    if (plan.blocked || insideTable) {
-      this._showHTMLPasteNotice(`${plan.blocked || "A table cannot be nested inside another table."} Nothing was pasted. Paste as plain text with ${plainPasteKeys()}, or copy the cell text instead.`);
+    if (plan.blocked != null || insideTable) {
+      this._showHTMLPasteNotice(plan.blocked ?? t("A table cannot be nested inside another table. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.", { keys: plainPasteKeys() }));
       return true;
     }
     const parsed = PMDOMParser.fromSchema(view.state.schema).parse(plan.dom);
@@ -638,7 +637,10 @@ export function _clearHTMLPasteNotice() {
     this._pasteNoticeDismiss = null;
   }
 
-export function _showFigureConstraint(message = "A Figure keeps one content block. Enter cannot split or remove it.") {
+// What the class says in English (index.js) when its caller names no reason.
+const FIGURE_KEEPS_ONE = "A Figure keeps one content block. Enter cannot split or remove it.";
+
+export function _showFigureConstraint(message = FIGURE_KEEPS_ONE) {
     let notice = this.querySelector("[data-bp-figure-constraint]");
     if (!notice) {
       notice = document.createElement("div");
@@ -647,7 +649,7 @@ export function _showFigureConstraint(message = "A Figure keeps one content bloc
       notice.setAttribute("role", "status");
       this.appendChild(notice);
     }
-    notice.textContent = message;
+    notice.textContent = message === FIGURE_KEEPS_ONE ? t(FIGURE_KEEPS_ONE) : message;
   }
 
 export function _clearFigureConstraint(transaction = null) {
