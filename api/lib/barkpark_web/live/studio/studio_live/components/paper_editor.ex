@@ -307,7 +307,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
       class="bp-paper-editor"
       data-test-id="studio-paper-block-editor"
       data-paper-strings={BarkparkWeb.StudioLocale.component_strings(:paper_hooks)}
-      phx-hook="BarkparkPaperSortable"
+      phx-hook="BarkparkPaperSortable" data-strings={BarkparkWeb.StudioLocale.component_strings(:paper_canvas)}
       data-paper-packs={if @canvas_on?, do: Jason.encode!(@packs || [])}
       data-paper-doc-key={@paper_doc_key}
       data-paper-rev={@doc_type == "paper" && @paper_rev}
@@ -945,7 +945,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
       data-canvas-picker-browse={@picker_browse && "true" || "false"}
       data-canvas-locked-tail={@locked_tail && "true"}
       data-canvas-constraints={@constraints}
-      data-strings={BarkparkWeb.StudioLocale.component_strings(:paper_canvas)}
       data-canvas-media-strings={BarkparkWeb.StudioLocale.component_strings(:media)}
       data-canvas-reference-strings={BarkparkWeb.StudioLocale.component_strings(:reference)}
       data-paper-doc-key={@doc_key}

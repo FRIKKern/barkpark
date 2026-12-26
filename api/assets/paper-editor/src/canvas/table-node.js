@@ -767,14 +767,14 @@ export const BpTable = Node.create({
         const rows = extractRows(n);
         if (!contextualHost) {
           if (!colRail.childNodes.length) {
-            colRail.appendChild(mkBtn("+ col", "Add column", "addCol"));
-            delColBtn = mkBtn("− col", "Remove column", "removeCol");
+            colRail.appendChild(mkBtn(t("+ col"), t("Add column"), "addCol"));
+            delColBtn = mkBtn(t("− col"), t("Remove column"), "removeCol");
             colRail.appendChild(delColBtn);
-            rowRail.appendChild(mkBtn("+ row", "Add row", "addRow"));
-            delRowBtn = mkBtn("− row", "Remove row", "removeRow");
+            rowRail.appendChild(mkBtn(t("+ row"), t("Add row"), "addRow"));
+            delRowBtn = mkBtn(t("− row"), t("Remove row"), "removeRow");
             rowRail.appendChild(delRowBtn);
-            rowRail.appendChild(mkBtn("header", "Toggle header row", "toggleHeader"));
-            colRail.appendChild(mkBtn("header col", "Toggle header column", "toggleHeadCol"));
+            rowRail.appendChild(mkBtn(t("header"), t("Toggle header row"), "toggleHeader"));
+            colRail.appendChild(mkBtn(t("header col"), t("Toggle header column"), "toggleHeadCol"));
             // Merged cells (plan #24): merge the selected cells (or the cell to the right / below
             // of the caret) and split a merged cell back into its grid positions.
             const mergeRow = document.createElement("div");
@@ -785,9 +785,9 @@ export const BpTable = Node.create({
               if (dir) b.addEventListener("click", (e) => { e.stopImmediatePropagation(); e.preventDefault(); runTransform(name, dir); }, true);
               return b;
             };
-            mergeRow.appendChild(mkMergeBtn("merge", "Merge the selected cells (or with the cell to the right)", "merge", "right"));
-            mergeRow.appendChild(mkMergeBtn("merge ↓", "Merge with the cell below", "merge", "down"));
-            mergeRow.appendChild(mkBtn("split", "Split the merged cell", "split"));
+            mergeRow.appendChild(mkMergeBtn(t("merge"), t("Merge the selected cells (or with the cell to the right)"), "merge", "right"));
+            mergeRow.appendChild(mkMergeBtn(t("merge ↓"), t("Merge with the cell below"), "merge", "down"));
+            mergeRow.appendChild(mkBtn(t("split"), t("Split the merged cell"), "split"));
             controls.appendChild(mergeRow);
           }
           delRowBtn.disabled = bodyRowCount(rows) <= 1;
@@ -800,30 +800,30 @@ export const BpTable = Node.create({
           : rowRail.contains(active) ? rowRail : null;
         const focusedAction = focusedRail ? active.dataset?.tableAction : null;
 
-        colRail.replaceChildren(mkBtn("+ col", "Add column", "add-column"));
+        colRail.replaceChildren(mkBtn(t("+ col"), t("Add column"), "add-column"));
         for (let column = 0; column < colCount(rows); column += 1) {
-          colRail.appendChild(mkBtn("←", `Move column ${column + 1} left`,
+          colRail.appendChild(mkBtn("←", t("Move column %{n} left", { n: column + 1 }),
             `left-column:${column}`, column === 0));
-          colRail.appendChild(mkBtn("→", `Move column ${column + 1} right`,
+          colRail.appendChild(mkBtn("→", t("Move column %{n} right", { n: column + 1 }),
             `right-column:${column}`, column + 1 === colCount(rows)));
-          colRail.appendChild(mkBtn("−", `Remove column ${column + 1}`,
+          colRail.appendChild(mkBtn("−", t("Remove column %{n}", { n: column + 1 }),
             `remove-column:${column}`, colCount(rows) <= 1));
         }
 
         const hasHeader = rows[0]?.header === true;
-        rowRail.replaceChildren(mkBtn("+ row", "Add row", "add-row"));
+        rowRail.replaceChildren(mkBtn(t("+ row"), t("Add row"), "add-row"));
         rowRail.appendChild(mkBtn(
-          hasHeader ? "− header" : "+ header",
-          hasHeader ? "Remove header" : "Add header",
+          hasHeader ? t("− header") : t("+ header"),
+          hasHeader ? t("Remove header") : t("Add header"),
           hasHeader ? "remove-header" : "add-header",
         ));
         const bodyRows = rows.filter((row) => !row.header);
         bodyRows.forEach((_row, row) => {
-          rowRail.appendChild(mkBtn("↑", `Move row ${row + 1} up`,
+          rowRail.appendChild(mkBtn("↑", t("Move row %{n} up", { n: row + 1 }),
             `up-row:${row}`, row === 0));
-          rowRail.appendChild(mkBtn("↓", `Move row ${row + 1} down`,
+          rowRail.appendChild(mkBtn("↓", t("Move row %{n} down", { n: row + 1 }),
             `down-row:${row}`, row + 1 === bodyRows.length));
-          rowRail.appendChild(mkBtn("−", `Remove row ${row + 1}`,
+          rowRail.appendChild(mkBtn("−", t("Remove row %{n}", { n: row + 1 }),
             `remove-row:${row}`, bodyRows.length <= 1));
         });
 

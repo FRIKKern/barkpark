@@ -22,12 +22,14 @@
 // (`div[data-bp-opaque]`) so it never contends with another node's parse rule.
 
 import { Node, mergeAttributes } from "@tiptap/core";
+import { t } from "../i18n.js";
 import { readerPaintClass, selectAtomNode } from "./embed-node.js";
 import { canEditObjectBlock, editObjectBlockAt, objectBlockFor, objectBlockValue } from "./inline-object.js";
 import { cardMoreButton, wireCardMenu } from "./card-menu.js";
 import { calloutReadonlyView } from "./callout-readonly-view.js";
 import { inlineDepthReadonlyView, inlineTooDeep } from "./inline-depth.js";
 import { isCanvasContentType, isProseType } from "./run-kinds.js";
+import { carriedChipLabel } from "./fleet-model.js";
 
 export const BP_OPAQUE_NODE_NAME = "bpOpaque";
 
@@ -197,7 +199,7 @@ function paintChip(dom, chip, bpType, block, el) {
   dom.classList.toggle("bp-canvas-object-row", row);
   if (!row) {
     dom.removeAttribute("data-object-type");
-    chip.textContent = bpType ? `↪ ${bpType}` : "↪ block";
+    chip.textContent = carriedChipLabel(bpType || "block");
     return;
   }
   dom.setAttribute("data-object-type", bpType);
@@ -252,7 +254,7 @@ function readonlyNoteView(initialNode, editor) {
     if (!sourceBlock || sourceBlock.id !== node.attrs.bpId ||
         !node.type.create({ ...node.attrs, bpBlock: sourceBlock }).eq(node)) return;
     if (typeof html !== "string" || html.trim() === "") {
-      fallback("Note preview unavailable (read-only).");
+      fallback(t("Note preview unavailable (read-only)."));
       return;
     }
     // This HTML comes from bp:block-html, never from a source-block HTML field.
@@ -267,14 +269,14 @@ function readonlyNoteView(initialNode, editor) {
     }
   });
   body.addEventListener("bp-fleet-paint", onPaint);
-  fallback("Loading note preview (read-only)…");
+  fallback(t("Loading note preview (read-only)…"));
   signalReady();
   return {
     dom,
     update(updated) {
       if (updated.type.name !== BP_OPAQUE_NODE_NAME || updated.attrs.bpType !== "note") return false;
       const changed = !updated.eq(node);
-      if (changed) fallback("Loading note preview (read-only)…");
+      if (changed) fallback(t("Loading note preview (read-only)…"));
       node = updated;
       dom.setAttribute("data-bp-fleet-id", node.attrs.bpId || "");
       if (changed) signalReady();

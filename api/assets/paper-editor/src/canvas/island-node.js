@@ -429,7 +429,7 @@ export function makeIslandNode(spec) {
         dom.addEventListener("focusout", onFocusOut);
         dom.addEventListener("bp-flush-node", flush);
 
-        wireAtomAccessibility(dom, { block: { type: spec.bpType }, chipText: spec.chip, editor, getPos });
+        wireAtomAccessibility(dom, { block: { type: spec.bpType }, chipText: t(spec.chip), editor, getPos });
 
         return {
           dom,

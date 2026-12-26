@@ -1,4 +1,4 @@
-import { wirePaintedTextInline } from "./painted-text-inline.js";
+import { named, wirePaintedTextInline } from "./painted-text-inline.js";
 
 export const isStatsType = type => ["stat", "stats", "stat-grid"].includes(type);
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -23,9 +23,9 @@ export function wireStatsInline(body, options) {
           // remain separate, protected reader spans.
           const textNode = el.firstChild;
           if (!textNode || textNode.nodeType !== 3) return [];
-          return [{ el, textNode, item, index, key, label: "Stat value" }];
+          return [{ el, textNode, item, index, key, ...named("Stat value") }];
         }
-        return [{ el, item, index, key, label: key === "value" ? "Stat value" : "Stat label" }];
+        return [{ el, item, index, key, ...named(key === "value" ? "Stat value" : "Stat label") }];
       });
     });
   });

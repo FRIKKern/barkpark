@@ -4,12 +4,14 @@ import {
   FLEET_ITEM_EDITORS,
   FLEET_CONFIG_EDITORS,
   datumEditorSpec,
+  datumFieldLabel,
   datumEditorRows,
   datumEditorSet,
   datumEditorMove,
   fleetEditorText,
   fleetEditorParse,
 } from "./fleet-model.js";
+import { t } from "../i18n.js";
 
 // Build the fleet edit island DOM for a block. Returns { el, refresh, destroy }.
 //   onEdit(nextBlock) — called with a fresh mutated block clone; the
@@ -59,10 +61,7 @@ function buildDatumGrid(initialBlock, { onEdit, isEditable }) {
 
   const hint = document.createElement("div");
   hint.style.opacity = "0.65";
-  hint.textContent =
-    `Edit each ${spec.itemNoun} — type in the empty ${spec.itemNoun} to add one, ` +
-    `clear every field to remove it, pick a position to reorder. ` +
-    `Kilde overrides the block's default source for that ${spec.itemNoun}.`;
+  hint.textContent = spec.hint();
   el.appendChild(hint);
 
   const list = document.createElement("div");
@@ -148,10 +147,7 @@ function buildDatumGrid(initialBlock, { onEdit, isEditable }) {
       const pos = document.createElement("select");
       pos.className = "bp-fleet-datum-pos";
       pos.setAttribute("data-bp-datum-index", String(index));
-      pos.setAttribute(
-        "aria-label",
-        `position of ${spec.itemNoun} ${index + 1} of ${count}`,
-      );
+      pos.setAttribute("aria-label", spec.positionName(index + 1, count));
       for (let i = 0; i < count; i++) {
         const opt = document.createElement("option");
         opt.value = String(i);
@@ -171,13 +167,14 @@ function buildDatumGrid(initialBlock, { onEdit, isEditable }) {
     }
 
     for (const field of spec.fields) {
+      const fieldLabel = datumFieldLabel(field);
       const label = document.createElement("label");
       label.style.display = "inline-flex";
       label.style.flexDirection = "column";
       label.style.flex = "1 1 6rem";
       label.style.minWidth = "5rem";
       const cap = document.createElement("span");
-      cap.textContent = field.label;
+      cap.textContent = fieldLabel;
       cap.style.opacity = "0.6";
       cap.style.fontSize = "0.75em";
       const input = document.createElement("input");
@@ -189,8 +186,8 @@ function buildDatumGrid(initialBlock, { onEdit, isEditable }) {
       input.setAttribute(
         "aria-label",
         index === count
-          ? `${field.label} of a new ${spec.itemNoun}`
-          : `${field.label} of ${spec.itemNoun} ${index + 1}`,
+          ? spec.newFieldName(fieldLabel)
+          : spec.fieldName(fieldLabel, index + 1),
       );
       const v = datum ? datum[field.key] : "";
       input.value = v === undefined || v === null ? "" : String(v);
@@ -277,16 +274,17 @@ export function buildFleetEditor(initialBlock, { onEdit, isEditable, hold = () =
   hint.style.opacity = "0.65";
   hint.style.marginBottom = "0.25rem";
   hint.textContent = itemEditor
-    ? "Edit items as JSON — add / remove / reorder rows"
+    ? t("Edit items as JSON — add / remove / reorder rows")
     : configEditor
-      ? `Edit config as JSON — keys: ${configEditor.keys.join(", ")}`
-      : "Edit query — filter label + task id";
+      ? t("Edit config as JSON — keys: %{keys}", { keys: configEditor.keys.join(", ") })
+      : t("Edit query — filter label + task id");
   el.appendChild(hint);
 
   const area = document.createElement("textarea");
   area.className = "bp-fleet-edit-area";
   area.setAttribute("spellcheck", "false");
-  area.setAttribute("aria-label", `edit ${type} content`);
+  // The type is a stored name: only the English says it, and a translation may leave the slot out.
+  area.setAttribute("aria-label", t("edit %{type} content", { type }));
   area.rows = 6;
   area.style.width = "100%";
   area.style.fontFamily = "var(--paper-font-mono, monospace)";

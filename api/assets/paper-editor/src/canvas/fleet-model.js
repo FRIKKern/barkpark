@@ -1,5 +1,8 @@
 // fleet-model.js — pure data contracts for the shared Fleet canvas node.
 
+import { t } from "../i18n.js";
+import { nameOf } from "./paste-shown.js";
+
 // ── pdd-t8: the fleet SERVER-PAINTED read-only atom (`bpFleet`) ────────────────
 //
 // The component-fleet blocks (tasks / task-board / roadmap / cards / pipeline /
@@ -22,8 +25,9 @@ export const BP_FLEET_NODE_NAME = "bpFleet";
 // The human label for the loading chip, derived from the fleet block's kind. A
 // terse, capitalized noun ("Task board", "Cards", …) so the pre-paint fallback
 // reads as an intentional placeholder, not a broken block. Unknown kinds fall back
-// to the raw type so a never-seen fleet kind still shows SOMETHING legible.
-const FLEET_KIND_LABELS = {
+// to the raw type so a never-seen fleet kind still shows SOMETHING legible: in English;
+// a translation may leave the stored name out. The words go through t() when drawn.
+export const FLEET_KIND_LABELS = {
   // Static reader receivers used to mount as opaque carried blocks. Keep their
   // established placeholder text while the server paint is loading.
   arrayOf: "↪ arrayOf",
@@ -62,7 +66,46 @@ const FLEET_KIND_LABELS = {
 
 export function fleetChipLabel(block) {
   const type = (block && block.type) || "";
-  return FLEET_KIND_LABELS[type] || (type ? `Block · ${type}` : "Block");
+  if (FLEET_KIND_LABELS[type]) return t(FLEET_KIND_LABELS[type]);
+  return type ? t("Block · %{type}", { type }) : t("Block");
+}
+
+// The chip of a block that is shown by its kind only (opaque-node.js, callout-readonly-view.js). In English it says
+// the stored type, "↪ table"; a translation may say the block's name instead, "↪ Tabell".
+export function carriedChipLabel(type) {
+  const label = Object.hasOwn(FLEET_KIND_LABELS, type) ? FLEET_KIND_LABELS[type] : nameOf(type) || "Block";
+  const name = t(label);
+  return label.startsWith("↪ ") ? name : t("↪ %{type}", { type, name });
+}
+
+// The same for a block carried inside a column or a terminal: "· table ·", and in a translation "· Tabell ·".
+export function heldChipLabel(type) {
+  const own = Object.hasOwn(FLEET_KIND_LABELS, type) && FLEET_KIND_LABELS[type];
+  const name = t(own && !own.startsWith("↪ ") ? own : nameOf(type) || "Block");
+  return t("· %{type} ·", { type, name });
+}
+
+// The words on an editable kind's disclosure: whole, one per kind, so that each language can bend them.
+const FLEET_CONFIGURE_LABELS = {
+  cards: "Configure Cards",
+  notes: "Configure Notes",
+  stat: "Configure Stats",
+  stats: "Configure Stats",
+  "stat-grid": "Configure Stats",
+  pipeline: "Configure Pipeline",
+  heatmap: "Configure Heatmap",
+  chart: "Configure Chart",
+  duel: "Configure Duel",
+  lineage: "Configure Lineage",
+  tasks: "Configure Task list",
+  "task-list": "Configure Task list",
+  "task-detail": "Configure Task detail",
+  "task-board": "Configure Task board",
+  roadmap: "Configure Roadmap",
+};
+
+export function fleetConfigureLabel(type) {
+  return t(FLEET_CONFIGURE_LABELS[type]);
 }
 
 // ── pd-ee-fleet-editors: the fleet EDIT ISLAND ────────────────────────────────
@@ -152,7 +195,10 @@ export const FLEET_CONFIG_EDITORS = {
 const FLEET_DATUM_EDITORS = {
   duel: {
     arrayKey: "rows",
-    itemNoun: "row",
+    hint: () => t("Edit each row — type in the empty row to add one, clear every field to remove it, pick a position to reorder. Kilde overrides the block's default source for that row."),
+    positionName: (n, count) => t("position of row %{n} of %{count}", { n, count }),
+    fieldName: (field, n) => t("%{field} of row %{n}", { field, n }),
+    newFieldName: (field) => t("%{field} of a new row", { field }),
     fields: [
       { key: "label", label: "Label" },
       { key: "valueA", label: "Value A" },
@@ -164,7 +210,10 @@ const FLEET_DATUM_EDITORS = {
   },
   lineage: {
     arrayKey: "nodes",
-    itemNoun: "stop",
+    hint: () => t("Edit each stop — type in the empty stop to add one, clear every field to remove it, pick a position to reorder. Kilde overrides the block's default source for that stop."),
+    positionName: (n, count) => t("position of stop %{n} of %{count}", { n, count }),
+    fieldName: (field, n) => t("%{field} of stop %{n}", { field, n }),
+    newFieldName: (field) => t("%{field} of a new stop", { field }),
     fields: [
       { key: "overline", label: "Overline" },
       { key: "title", label: "Title" },
@@ -179,6 +228,10 @@ const FLEET_DATUM_EDITORS = {
 // The descriptor for a block kind, or null when the kind carries no per-datum array.
 export function datumEditorSpec(type) {
   return FLEET_DATUM_EDITORS[type] || null;
+}
+
+export function datumFieldLabel(field) {
+  return t(field.label);
 }
 
 function isPlainObject(v) {

@@ -73,8 +73,8 @@ export const TECHNICAL_ATOM_SPECS = {
     body: "diff",
     bodyLabel: "Unified diff",
     meta: [
-      { key: "file", label: "File", placeholder: "path/to/file" },
-      { key: "lang", label: "Language", placeholder: "language" },
+      { key: "file", label: "File", placeholder: "path/to/file", spoken: "diff File" },
+      { key: "lang", label: "Language", placeholder: "language", spoken: "diff Language" },
     ],
     chipText: "Diff",
     summary: "Edit diff",
@@ -83,7 +83,7 @@ export const TECHNICAL_ATOM_SPECS = {
     nodeName: BP_FILETREE_NODE_NAME,
     body: "text",
     bodyLabel: "File tree",
-    meta: [{ key: "legend", label: "Legend", placeholder: "legend" }],
+    meta: [{ key: "legend", label: "Legend", placeholder: "legend", spoken: "filetree Legend" }],
     chipText: "File tree",
     summary: "Edit file tree",
   },
@@ -226,7 +226,7 @@ function createTechnicalNode(bpType) {
         body.setAttribute("data-bp-fleet-body", "");
         const chip = document.createElement("div");
         chip.className = "bp-canvas-readonly-chip";
-        chip.textContent = spec.chipText;
+        chip.textContent = t(spec.chipText);
         body.appendChild(chip);
         dom.appendChild(body);
 
@@ -237,7 +237,7 @@ function createTechnicalNode(bpType) {
         disclosure.setAttribute("contenteditable", "false");
         const summary = document.createElement("summary");
         summary.className = "bp-canvas-technical-editor-toggle";
-        summary.textContent = spec.summary;
+        summary.textContent = t(spec.summary);
         disclosure.appendChild(summary);
 
         const fields = document.createElement("div");
@@ -248,11 +248,11 @@ function createTechnicalNode(bpType) {
         const bodyLabel = document.createElement("label");
         bodyLabel.className = "bp-canvas-technical-field";
         const bodyLabelText = document.createElement("span");
-        bodyLabelText.textContent = spec.bodyLabel;
+        bodyLabelText.textContent = t(spec.bodyLabel);
         const area = document.createElement("textarea");
         area.className = "bp-canvas-technical-area";
         area.setAttribute("spellcheck", "false");
-        area.setAttribute("aria-label", spec.bodyLabel);
+        area.setAttribute("aria-label", t(spec.bodyLabel));
         area.setAttribute("contenteditable", "false");
         area.style.fontFamily =
           "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
@@ -277,7 +277,7 @@ function createTechnicalNode(bpType) {
           input.type = "text";
           input.className = "bp-canvas-technical-meta";
           input.placeholder = t(meta.placeholder);
-          input.setAttribute("aria-label", `${bpType} ${t(meta.label)}`);
+          input.setAttribute("aria-label", t(meta.spoken));
           input.setAttribute("contenteditable", "false");
           label.appendChild(labelText);
           label.appendChild(input);
@@ -353,7 +353,7 @@ function createTechnicalNode(bpType) {
         // a keystroke inside the textarea from triggering atom-select.
         wireAtomAccessibility(dom, {
           block: node.attrs || {},
-          chipText: spec.chipText,
+          chipText: t(spec.chipText),
           editor,
           getPos,
         });

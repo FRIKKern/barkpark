@@ -894,6 +894,130 @@ defmodule BarkparkWeb.StudioLocale do
         gettext(
           "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste."
         ),
+      # What the editor refuses: an edit, a paste, or a part of the paper it could not open.
+      "Line breaks are not supported in this field yet. This edit was not applied." =>
+        gettext("Line breaks are not supported in this field yet. This edit was not applied."),
+      "Multiple paragraphs per list item are not supported yet. Use one paragraph followed by nested lists. This edit was not applied." =>
+        gettext(
+          "Multiple paragraphs per list item are not supported yet. Use one paragraph followed by nested lists. This edit was not applied."
+        ),
+      "This field edits one block. Add the next block with + Add block below. This edit was not applied." =>
+        gettext(
+          "This field edits one block. Add the next block with + Add block below. This edit was not applied."
+        ),
+      "A Figure keeps one content block. Enter cannot split or remove it." =>
+        gettext("A Figure keeps one content block. Enter cannot split or remove it."),
+      "A Figure keeps one content block. Paste one paragraph at a time; lists and blocks stay on the clipboard." =>
+        gettext(
+          "A Figure keeps one content block. Paste one paragraph at a time; lists and blocks stay on the clipboard."
+        ),
+      "This part of the paper could not open for editing. It is shown read-only; nothing in it was changed." =>
+        gettext(
+          "This part of the paper could not open for editing. It is shown read-only; nothing in it was changed."
+        ),
+      "Nothing was pasted. Pictures cannot be placed in this field." =>
+        gettext("Nothing was pasted. Pictures cannot be placed in this field."),
+      "Nothing was pasted. The clipboard has no plain text. Copy text to paste, or paste an image file without Shift." =>
+        gettext(
+          "Nothing was pasted. The clipboard has no plain text. Copy text to paste, or paste an image file without Shift."
+        ),
+      "Nothing was pasted. The clipboard contains both image files and formatted content or text. Paste text with %{keys}, or drag the image files into the editor separately." =>
+        gettext(
+          "Nothing was pasted. The clipboard contains both image files and formatted content or text. Paste text with %{keys}, or drag the image files into the editor separately.",
+          keys: "%{keys}"
+        ),
+      "Nothing was pasted. The clipboard contains both image files and formatted content or text. Paste text with %{keys}." =>
+        gettext(
+          "Nothing was pasted. The clipboard contains both image files and formatted content or text. Paste text with %{keys}.",
+          keys: "%{keys}"
+        ),
+      "This table contains content that cannot fit inside a table cell. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table contains content that cannot fit inside a table cell. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table has a caption that cannot be kept inside the table. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table has a caption that cannot be kept inside the table. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table has an empty row that cannot be represented. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table has an empty row that cannot be represented. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "Open-ended row spans cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "Open-ended row spans cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table has an irregular span layout that cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table has an irregular span layout that cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table has overlapping cells that cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table has overlapping cells that cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "Merged header cells are not supported. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "Merged header cells are not supported. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "Only a first header row or a first header column can be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "Only a first header row or a first header column can be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table has a cell spanning beyond its last row. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table has a cell spanning beyond its last row. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table contains unsupported cell structure. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table contains unsupported cell structure. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table contains nested paragraph structure that cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table contains nested paragraph structure that cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "Only a consistent first header column can be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "Only a consistent first header column can be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "A table cannot be nested inside another table. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "A table cannot be nested inside another table. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "That change would remove protected Table content. Keep this cell as one non-empty text run." =>
+        gettext(
+          "That change would remove protected Table content. Keep this cell as one non-empty text run."
+        ),
+      # A table or a card body the server's version has locked.
+      "This table can't be edited here right now. What you wrote is still here." =>
+        gettext("This table can't be edited here right now. What you wrote is still here."),
+      "This table can't be edited here right now." =>
+        gettext("This table can't be edited here right now."),
+      "The text in this card can't be edited here right now. What you wrote is still here." =>
+        gettext(
+          "The text in this card can't be edited here right now. What you wrote is still here."
+        ),
+      "The text in this card can't be edited here right now." =>
+        gettext("The text in this card can't be edited here right now."),
+      "This image has no stable ID yet. Try again after saving." =>
+        gettext("This image has no stable ID yet. Try again after saving."),
+      # A note in the canvas: its preview, and the names of its two fields.
+      "Loading note preview (read-only)…" => gettext("Loading note preview (read-only)…"),
+      "Note preview unavailable (read-only)." => gettext("Note preview unavailable (read-only)."),
+      "Note lead (optional)" => gettext("Note lead (optional)"),
+      "Note label" => gettext("Note label"),
       "A number or label in a list was changed or left out." =>
         gettext("A number or label in a list was changed or left out."),
       "The address of a link was left out." => gettext("The address of a link was left out."),
@@ -915,6 +1039,198 @@ defmodule BarkparkWeb.StudioLocale do
       "Table" => gettext("Table"),
       "Table columns" => gettext("Table columns"),
       "Table rows" => gettext("Table rows"),
+      # The buttons in the Table's two rails: the label, then the name.
+      "+ col" => gettext("+ col"),
+      "Add column" => gettext("Add column"),
+      "− col" => gettext("− col"),
+      "Remove column" => gettext("Remove column"),
+      "+ row" => gettext("+ row"),
+      "Add row" => gettext("Add row"),
+      "− row" => gettext("− row"),
+      "Remove row" => gettext("Remove row"),
+      "header" => gettext("header"),
+      "Toggle header row" => gettext("Toggle header row"),
+      "header col" => gettext("header col"),
+      "Toggle header column" => gettext("Toggle header column"),
+      "merge" => gettext("merge"),
+      "Merge the selected cells (or with the cell to the right)" =>
+        gettext("Merge the selected cells (or with the cell to the right)"),
+      "merge ↓" => gettext("merge ↓"),
+      "Merge with the cell below" => gettext("Merge with the cell below"),
+      "split" => gettext("split"),
+      "Split the merged cell" => gettext("Split the merged cell"),
+      "Move column %{n} left" => gettext("Move column %{n} left", n: "%{n}"),
+      "Move column %{n} right" => gettext("Move column %{n} right", n: "%{n}"),
+      "Remove column %{n}" => gettext("Remove column %{n}", n: "%{n}"),
+      "+ header" => gettext("+ header"),
+      "Add header" => gettext("Add header"),
+      "− header" => gettext("− header"),
+      "Remove header" => gettext("Remove header"),
+      "Move row %{n} up" => gettext("Move row %{n} up", n: "%{n}"),
+      "Move row %{n} down" => gettext("Move row %{n} down", n: "%{n}"),
+      "Remove row %{n}" => gettext("Remove row %{n}", n: "%{n}"),
+      # The words in Steps and Tabs, and the name of the fleet text field.
+      "Step title" => gettext("Step title"),
+      "step title" => gettext("step title"),
+      "Edit step title" => gettext("Edit step title"),
+      "Remove this step" => gettext("Remove this step"),
+      "+ step" => gettext("+ step"),
+      "Tab label" => gettext("Tab label"),
+      "tab title" => gettext("tab title"),
+      "Remove this tab" => gettext("Remove this tab"),
+      "+ tab" => gettext("+ tab"),
+      "edit %{type} content" => gettext("edit %{type} content", type: "%{type}"),
+      # The blocks the server paints: their names, then the button that opens their fields.
+      "↪ arrayOf" => gettext("↪ arrayOf"),
+      "↪ codelist" => gettext("↪ codelist"),
+      "↪ composite" => gettext("↪ composite"),
+      "↪ localizedText" => gettext("↪ localizedText"),
+      "↪ paper-links" => gettext("↪ paper-links"),
+      "↪ pre-gate-badge" => gettext("↪ pre-gate-badge"),
+      "API endpoint" => gettext("API endpoint"),
+      "Bar chart" => gettext("Bar chart"),
+      "Code tabs" => gettext("Code tabs"),
+      "Criteria progress" => gettext("Criteria progress"),
+      "Gauge list" => gettext("Gauge list"),
+      "Route" => gettext("Route"),
+      "Task detail" => gettext("Task detail"),
+      "Task board" => gettext("Task board"),
+      "Roadmap" => gettext("Roadmap"),
+      "Notes" => pgettext("block name", "Notes"),
+      "Cards" => gettext("Cards"),
+      "Pipeline" => gettext("Pipeline"),
+      "Status legend" => gettext("Status legend"),
+      "Terminal cast" => gettext("Terminal cast"),
+      "Questionnaire" => gettext("Questionnaire"),
+      "Stat" => gettext("Stat"),
+      "Stats" => gettext("Stats"),
+      "Stat grid" => gettext("Stat grid"),
+      "Heatmap" => gettext("Heatmap"),
+      "Duel" => gettext("Duel"),
+      "Lineage" => gettext("Lineage"),
+      "Block · %{type}" => gettext("Block · %{type}", type: "%{type}"),
+      "%{block} — locked, part of the document template" =>
+        gettext("%{block} — locked, part of the document template", block: "%{block}"),
+      "Configure Cards" => gettext("Configure Cards"),
+      "Configure Notes" => gettext("Configure Notes"),
+      "Configure Stats" => gettext("Configure Stats"),
+      "Configure Pipeline" => gettext("Configure Pipeline"),
+      "Configure Heatmap" => gettext("Configure Heatmap"),
+      "Configure Chart" => gettext("Configure Chart"),
+      "Configure Duel" => gettext("Configure Duel"),
+      "Configure Lineage" => gettext("Configure Lineage"),
+      "Configure Task list" => gettext("Configure Task list"),
+      "Configure Task detail" => gettext("Configure Task detail"),
+      "Configure Task board" => gettext("Configure Task board"),
+      "Configure Roadmap" => gettext("Configure Roadmap"),
+      # The fields themselves: the hints, then the rows of a Duel and the stops of a Lineage.
+      "Edit items as JSON — add / remove / reorder rows" =>
+        gettext("Edit items as JSON — add / remove / reorder rows"),
+      "Edit config as JSON — keys: %{keys}" =>
+        gettext("Edit config as JSON — keys: %{keys}", keys: "%{keys}"),
+      "Edit query — filter label + task id" => gettext("Edit query — filter label + task id"),
+      "Edit each row — type in the empty row to add one, clear every field to remove it, pick a position to reorder. Kilde overrides the block's default source for that row." =>
+        gettext(
+          "Edit each row — type in the empty row to add one, clear every field to remove it, pick a position to reorder. Kilde overrides the block's default source for that row."
+        ),
+      "Edit each stop — type in the empty stop to add one, clear every field to remove it, pick a position to reorder. Kilde overrides the block's default source for that stop." =>
+        gettext(
+          "Edit each stop — type in the empty stop to add one, clear every field to remove it, pick a position to reorder. Kilde overrides the block's default source for that stop."
+        ),
+      "position of row %{n} of %{count}" =>
+        gettext("position of row %{n} of %{count}", n: "%{n}", count: "%{count}"),
+      "position of stop %{n} of %{count}" =>
+        gettext("position of stop %{n} of %{count}", n: "%{n}", count: "%{count}"),
+      "%{field} of row %{n}" => gettext("%{field} of row %{n}", field: "%{field}", n: "%{n}"),
+      "%{field} of a new row" => gettext("%{field} of a new row", field: "%{field}"),
+      "%{field} of stop %{n}" => gettext("%{field} of stop %{n}", field: "%{field}", n: "%{n}"),
+      "%{field} of a new stop" => gettext("%{field} of a new stop", field: "%{field}"),
+      "Label" => gettext("Label"),
+      "Value" => gettext("Value"),
+      "Value A" => gettext("Value A"),
+      "Value B" => gettext("Value B"),
+      "Delta" => gettext("Delta"),
+      "Overline" => gettext("Overline"),
+      "Body" => gettext("Body"),
+      "Kilde" => gettext("Kilde"),
+      # The columns in a Section, a tab without a label and a step's title.
+      "1 col" => gettext("1 col"),
+      "%{n} col" => gettext("%{n} col", n: "%{n}"),
+      "Tab %{n}" => gettext("Tab %{n}", n: "%{n}"),
+      "Edit step title: %{title}" => gettext("Edit step title: %{title}", title: "%{title}"),
+      # A sheet, an embed, a block shown by its kind only, and a diff.
+      "↪ (untitled)" => gettext("↪ (untitled)"),
+      "↪ %{type}" => gettext("↪ %{type}", type: "%{type}", name: "%{name}"),
+      "File tree" => gettext("File tree"),
+      "Embed" => gettext("Embed"),
+      "Diff" => pgettext("block name", "Diff"),
+      # The − and + for a Section's columns.
+      "Fewer columns" => gettext("Fewer columns"),
+      "More columns" => gettext("More columns"),
+      # A painted block with nothing in it, and the fields edited where the server painted them.
+      "Nothing to show yet." => gettext("Nothing to show yet."),
+      "Card body" => gettext("Card body"),
+      "Note lead" => gettext("Note lead"),
+      "Note body" => gettext("Note body"),
+      "Stat value" => gettext("Stat value"),
+      "Stat label" => gettext("Stat label"),
+      "Stage kind" => gettext("Stage kind"),
+      "Stage title" => gettext("Stage title"),
+      "Stage detail" => gettext("Stage detail"),
+      "Stage source" => gettext("Stage source"),
+      "Entry kicker" => gettext("Entry kicker"),
+      "Entry title" => gettext("Entry title"),
+      "Entry body" => gettext("Entry body"),
+      "Entry unit" => gettext("Entry unit"),
+      "Entry value" => gettext("Entry value"),
+      "Legend A" => gettext("Legend A"),
+      "Legend B" => gettext("Legend B"),
+      "Row delta" => gettext("Row delta"),
+      "Row label" => gettext("Row label"),
+      "Column label" => gettext("Column label"),
+      "Chart caption" => gettext("Chart caption"),
+      "Series label" => gettext("Series label"),
+      "Question" => gettext("Question"),
+      "Question note" => gettext("Question note"),
+      "Option" => gettext("Option"),
+      "File tree line %{n}" => gettext("File tree line %{n}", n: "%{n}"),
+      "File tree legend" => gettext("File tree legend"),
+      "Diff line %{n}" => gettext("Diff line %{n}", n: "%{n}"),
+      # The fields on a picture, a diff and a file tree, and the button over a Card's picture.
+      "alt text" => gettext("alt text"),
+      "image alt text" => gettext("image alt text"),
+      "image url" => gettext("image url"),
+      "width px" => gettext("width px"),
+      "image width in pixels" => gettext("image width in pixels"),
+      "Unified diff" => pgettext("paper editor", "Unified diff"),
+      "Edit diff" => gettext("Edit diff"),
+      "Edit file tree" => gettext("Edit file tree"),
+      "diff File" => gettext("diff File"),
+      "diff Language" => gettext("diff Language"),
+      "filetree Legend" => gettext("filetree Legend"),
+      "Replace Card image" => gettext("Replace Card image"),
+      "Replace Card image: %{alt}" => gettext("Replace Card image: %{alt}", alt: "%{alt}"),
+      # A block carried in a column or a terminal.
+      "· %{type} ·" => gettext("· %{type} ·", type: "%{type}", name: "%{name}"),
+      # The fields on a Stage, the button that picks an image, and the link button over marked text.
+      "kind" => gettext("kind"),
+      "detail" => gettext("detail"),
+      "files" => gettext("files"),
+      "Select%{image}" => gettext("Select%{image}", image: "%{image}"),
+      "link" => gettext("link"),
+      # The slash menu: the blocks a field declares, and the masters, by size.
+      "Blocks" => gettext("Blocks"),
+      "custom block" => gettext("custom block"),
+      "Master" => gettext("Master"),
+      "%{title} (linked)" => gettext("%{title} (linked)", title: "%{title}"),
+      "master" => gettext("master"),
+      "master element" => gettext("master element"),
+      "master widget" => gettext("master widget"),
+      "master section" => gettext("master section"),
+      "linked master" => gettext("linked master"),
+      "linked master element" => gettext("linked master element"),
+      "linked master widget" => gettext("linked master widget"),
+      "linked master section" => gettext("linked master section"),
       "This is the header row. To remove it, first press \"header\" to make it a normal row." =>
         gettext(
           "This is the header row. To remove it, first press \"header\" to make it a normal row."

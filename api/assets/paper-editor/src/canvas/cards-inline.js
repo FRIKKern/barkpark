@@ -1,4 +1,4 @@
-import { wirePaintedTextInline } from "./painted-text-inline.js";
+import { named, wirePaintedTextInline } from "./painted-text-inline.js";
 
 export function wireCardsInline(body, options) {
   return wirePaintedTextInline(body, options, (body, block) => {
@@ -12,7 +12,7 @@ export function wireCardsInline(body, options) {
       if (!item || typeof item !== "object" || Array.isArray(item)) return [];
       return ["title", "text"].map(key => ({
         el: cells[index].querySelector(key === "title" ? ".bp-card__t" : ".bp-card__d"),
-        item, index, key, label: key === "title" ? "Card title" : "Card body",
+        item, index, key, ...named(key === "title" ? "Card title" : "Card body"),
       }));
     });
   });

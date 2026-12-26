@@ -214,9 +214,9 @@ export const Image = Node.create({
         input.spellcheck = false;
         return input;
       };
-      const altInput = mkInput("bp-canvas-image-alt", "alt text", "image alt text");
-      const srcInput = mkInput("bp-canvas-image-src", "image url", "image url");
-      const widthInput = mkInput("bp-canvas-image-width", "width px", "image width in pixels");
+      const altInput = mkInput("bp-canvas-image-alt", t("alt text"), t("image alt text"));
+      const srcInput = mkInput("bp-canvas-image-src", t("image url"), t("image url"));
+      const widthInput = mkInput("bp-canvas-image-width", t("width px"), t("image width in pixels"));
       widthInput.type = "number";
       widthInput.min = "16";
       chrome.appendChild(altInput);
@@ -227,7 +227,8 @@ export const Image = Node.create({
       const pick = document.createElement("button");
       pick.type = "button";
       pick.className = "bp-canvas-image-pick";
-      pick.textContent = t("Select");
+      // "Select" is also the name of a field type, so this one has a key of its own; the slot is always empty.
+      pick.textContent = t("Select%{image}", { image: "" });
       pick.setAttribute("contenteditable", "false");
       pick.addEventListener("mousedown", (e) => e.preventDefault());
       pick.addEventListener("click", (e) => {
@@ -371,7 +372,7 @@ export const Image = Node.create({
 
       wireAtomAccessibility(dom, {
         block: { type: "image", locked: node.attrs && node.attrs.locked === true },
-        chipText: "Image",
+        chipText: t("Image"),
         editor,
         getPos,
       });

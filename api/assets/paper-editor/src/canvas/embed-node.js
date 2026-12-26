@@ -16,6 +16,7 @@ import {
 import {
   BP_FLEET_NODE_NAME,
   fleetChipLabel,
+  fleetConfigureLabel,
   fleetKindEditable,
 } from "./fleet-model.js";
 import { buildFleetEditor } from "./fleet-editor.js";
@@ -180,8 +181,7 @@ export const Fleet = Node.create({
         nativeConfig.className = `bp-paper-contextual-controls bp-paper-${configKind}-config`;
         const summary = document.createElement("summary");
         summary.className = "bp-paper-contextual-toggle";
-        summary.textContent = { cards: "Configure Cards", notes: "Configure Notes", stats: "Configure Stats" }[configKind]
-          || `Configure ${fleetChipLabel(block)}`;
+        summary.textContent = fleetConfigureLabel(bpType);
         nativeConfig.appendChild(summary);
         fleetEditor.el.classList.add("bp-paper-contextual-panel");
         nativeConfig.appendChild(fleetEditor.el);

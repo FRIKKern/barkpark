@@ -676,6 +676,8 @@
        very first block in the editor zeroes its leading margin so the document
        doesn't open with a gap. */
     .bp-paper-editor-body { outline: none; }
+    [data-bp-block-locked] { -webkit-user-select: none; user-select: none; }
+    [data-bp-block-locked],
     [data-bp-text-boundary] {
       margin-block: 12px;
       padding: 10px 12px;

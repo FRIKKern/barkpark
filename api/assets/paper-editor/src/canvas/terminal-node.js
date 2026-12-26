@@ -44,6 +44,7 @@
 
 import { Node, mergeAttributes } from "@tiptap/core";
 import { t } from "../i18n.js";
+import { heldChipLabel } from "./fleet-model.js";
 
 // Node NAMES (the canvas bp-prefix convention). No StarterKit collision (StarterKit
 // ships no terminal node), so NO StarterKit node is disabled. Keep aligned with
@@ -309,7 +310,7 @@ export const Terminal = Node.create({
 
         const isLive = a.live === true;
         liveBadge.style.display = isLive ? "" : "none";
-        liveToggle.textContent = isLive ? "live ✓" : "live";
+        liveToggle.textContent = isLive ? `${t("live")} ✓` : t("live");
         liveToggle.classList.toggle("is-on", isLive);
 
         const hasFooterControl = a.footer != null;
@@ -436,7 +437,7 @@ export const TerminalAtom = Node.create({
       dom.setAttribute("contenteditable", "false");
       dom.setAttribute("data-bp-type", "terminal-atom");
       dom.setAttribute("data-test-id", "paper-terminal-atom");
-      dom.textContent = `· ${bpType} ·`;
+      dom.textContent = heldChipLabel(bpType);
 
       return {
         dom,
@@ -445,7 +446,7 @@ export const TerminalAtom = Node.create({
           const b = (updated.attrs && updated.attrs.bpBlock) || {};
           const t =
             (updated.attrs && updated.attrs.bpType) || (b && b.type) || "block";
-          dom.textContent = `· ${t} ·`;
+          dom.textContent = heldChipLabel(t);
           return true;
         },
         stopEvent: () => true,

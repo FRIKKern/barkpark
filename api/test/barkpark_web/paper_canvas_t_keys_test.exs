@@ -13,6 +13,10 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
   @pinned_misses %{
     {"canvas/canvas-editor-schema.js:353", "an expression it cannot follow"} =>
       "PLACEHOLDER.heading is a function; a heading returns at line 351, before this line",
+    {"canvas/fleet-model.js:77", "nameOf(): not a function of this file"} =>
+      "a block's name from paste-shown.js; __chip_words_mounted.test.mjs holds each to the strings",
+    {"canvas/fleet-model.js:84", "nameOf(): not a function of this file"} =>
+      "the same, for a block in a column or a terminal",
     {"canvas/paste-vocabulary.js:345", "a list built at run time"} =>
       "the names a paste left out: DROP_NAMES values and block:<name>, collected while pasting",
     {"canvas/paste-vocabulary.js:345", "an expression it cannot follow"} =>
@@ -27,22 +31,8 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
       "an expected field's own label or name from data-expected-fields: schema data"
   }
 
-  @pinned_patterns %{
-    {"slash-menu.js:357", "^.+\\ \\(linked\\)$"} =>
-      "a master's title (user data) + \" (linked)\", English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:357", "^linked\\ master.+$"} =>
-      "\"linked master\" + a master's tier (user data), English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:357", "^master.+$"} =>
-      "\"master\" + a master's tier (user data), English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:308", "^.+\\ \\(linked\\)$"} =>
-      "a master's title (user data) + \" (linked)\", English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:525", "^.+\\ \\(linked\\)$"} =>
-      "a master's title (user data) + \" (linked)\", English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:530", "^linked\\ master.+$"} =>
-      "\"linked master\" + a master's tier (user data), English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:530", "^master.+$"} =>
-      "\"master\" + a master's tier (user data), English untranslated: task-0e2edc6dc4f3089f"
-  }
+  # Every template key fits a word that is sent; a new one that is user data is pinned here.
+  @pinned_patterns %{}
 
   setup_all do
     %{scan: PaperCanvasTKeys.scan()}
@@ -62,6 +52,66 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
           do: "#{inspect(key)} (src/#{site.file}:#{site.line})"
 
     assert Enum.uniq(missing) == []
+  end
+
+  # What the editor refuses, and what it says of a part it could not open. That
+  # none of it goes past t() is __refusals_in_language.test.mjs's to hold, and
+  # __block_editor_language_mounted.test.mjs's for the last six, but for
+  # locked-line.js, which is __locked_line_mounted.test.mjs's, table-node.js,
+  # whose buttons are __table_button_words_mounted.test.mjs's, and rows-node.js,
+  # whose words are __rows_words_mounted.test.mjs's. __fleet_words_mounted.test.mjs
+  # holds section-node.js, and fleet-editor.js and fleet-model.js, which are not
+  # listed: their Norwegian leaves out a slot, a stored type name.
+  # __chip_words_mounted.test.mjs holds readonly-atom-node.js, and
+  # painted-text-inline.js with the files that name its fields, and
+  # __control_words_mounted.test.mjs holds card-node.js, image-node.js,
+  # stage-node.js, technical-node.js and terminal-node.js.
+  @refusals ~w(
+    portable-text-boundary.js
+    canvas/clipboard-paste-policy.js
+    canvas/html-table-paste.js
+    canvas/canvas-lifecycle.js
+    canvas/canvas-methods-paste-media.js
+    canvas/card-node.js
+    canvas/diff-inline.js
+    canvas/filetree-inline.js
+    canvas/image-node.js
+    canvas/index.js
+    canvas/note-node.js
+    canvas/opaque-node.js
+    canvas/painted-text-inline.js
+    canvas/readonly-atom-node.js
+    canvas/rows-node.js
+    canvas/section-node.js
+    canvas/stage-node.js
+    canvas/table-node.js
+    canvas/technical-node.js
+    canvas/terminal-node.js
+    index.js
+    locked-line.js
+    paper-editor-runtime.js
+  )
+
+  test "every refusal the editor says is sent in Norwegian, with its slots", %{scan: scan} do
+    sent = fn locale ->
+      Gettext.with_locale(BarkparkWeb.Gettext, locale, fn ->
+        :paper_canvas |> StudioLocale.component_strings() |> Jason.decode!()
+      end)
+    end
+
+    {en, nb} = {sent.("en"), sent.("nb_NO")}
+    slots = &Regex.scan(~r/%\{\w+\}/, &1)
+
+    for file <- @refusals do
+      keys = for site <- scan.sites, site.file == file, key <- site.keys, do: key
+      assert keys != [], "#{file}: the scan found no refusal, so it is broken"
+
+      for key <- Enum.uniq(keys) do
+        assert en[key] == key
+        assert nb[key] not in [nil, "", key], "#{file} says this in English: #{key}"
+        assert slots.(nb[key]) == slots.(key)
+      end
+    end
   end
 
   test "every branch a t() call cannot follow is pinned here with its reason", %{scan: scan} do
