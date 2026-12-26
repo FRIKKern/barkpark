@@ -10,6 +10,8 @@ defmodule BarkparkWeb.ChatSendNamesRowTest do
     * the row is the one THIS request stored, also when another sender's row
       with the same words landed at the same time;
     * a resend whose turn was already stored names that row, not a newer one;
+    * a row found by its key is named only when it holds this send's words and
+      attachments;
     * a turn that runs without a stored row answers `accepted: true` alone, never
       another row's id.
   """
@@ -127,6 +129,72 @@ defmodule BarkparkWeb.ChatSendNamesRowTest do
 
       capture_log(fn -> assert_names_first_row(sid, append) end)
     end
+  end
+
+  # After a failed insert `persist_sent/5` reads the row under the turn's key.
+  # Only a row with this turn's words and attachments is this turn's row.
+  describe "persist_sent/5 when the insert fails and the key already has a row" do
+    test "names the row when words and attachments are the same", %{sid: sid} do
+      for {words, metadata} <- [
+            {"same", @metadata},
+            {"same", with_attachment("a")},
+            # Blank text, as an attachment-only turn has, is stored as NULL.
+            {"", with_attachment("a")}
+          ] do
+        {key, row} = append_under_new_key!(sid, words, metadata)
+        assert persist_failing(sid, words, metadata, key) == {:ok, %{id: row.id, seq: row.seq}}
+      end
+    end
+
+    test "names no row when the words differ", %{sid: sid} do
+      {key, _row} = append_under_new_key!(sid, "first words", @metadata)
+      assert persist_failing(sid, "other words", @metadata, key) == {:ok, nil}
+    end
+
+    test "names no row when the attachments differ", %{sid: sid} do
+      {key, _row} = append_under_new_key!(sid, "same", with_attachment("a"))
+      assert persist_failing(sid, "same", with_attachment("b"), key) == {:ok, nil}
+      assert persist_failing(sid, "same", @metadata, key) == {:ok, nil}
+    end
+  end
+
+  defp with_attachment(char) do
+    sha = String.duplicate(char, 64)
+
+    pointer = %{
+      "path" => "session/#{sha}",
+      "media_type" => "image/png",
+      "sha256" => sha,
+      "byte_size" => 8
+    }
+
+    Map.put(@metadata, "attachments", [pointer])
+  end
+
+  defp append_under_new_key!(sid, words, metadata) do
+    key = Ecto.UUID.generate()
+
+    {:ok, row} =
+      StudioChat.append_message(sid, %{
+        role: "user",
+        source_markdown: words,
+        metadata: Map.put(metadata, "command_key", key)
+      })
+
+    {key, row}
+  end
+
+  defp persist_failing(sid, words, metadata, key) do
+    append = fn _session_id, _attrs ->
+      raise DBConnection.ConnectionError, "connection not available"
+    end
+
+    {result, _log} =
+      with_log(fn ->
+        ChatUserTurn.persist_sent(StudioChat.get_session(sid), words, metadata, key, append)
+      end)
+
+    result
   end
 
   defp assert_names_first_row(sid, append) do
