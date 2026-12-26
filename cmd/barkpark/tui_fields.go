@@ -72,7 +72,7 @@ func (m *model) startFieldEdit() tea.Cmd {
 		m.editing = true
 		m.textInput = textinput.New()
 		m.textInput.Focus()
-		m.textInput.CharLimit = 500
+		m.textInput.CharLimit = 0 // no character limit, as in the multi-line field
 		m.textInput.Width = m.calcEditorWidth() - 12
 		m.textInput.Prompt = ""
 

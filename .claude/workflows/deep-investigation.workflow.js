@@ -67,7 +67,7 @@ const PD_CRAFT_BLOCK = `PORTABLEDOC CRAFT (Papers are PortableDoc documents — 
 
 const PAPER_CONTRACT_BLOCK = `THE PAPER CONTRACT (every Paper this run creates follows it — no exceptions):
 - style=article is MANDATORY (without it the render falls back to the ugly email look).
-- \`bp doc create\` ignores stdin — create the doc with --set fields, then write/extend the body via the HTTP /v1/data/mutate path (patch merges into content), then \`bp doc publish\`. \`bp capabilities -o json\` shows the verbs this binary actually has.
+- \`bp doc create\` ignores stdin — create the doc with --set fields, then write/extend the body via the HTTP /v1/data/mutate path (patch merges into content), then \`bp doc publish <type> <id> --review -o json > review.json\`, read it, and publish with \`--confirm-review review.json --yes\`. \`bp capabilities -o json\` shows the verbs this binary actually has.
 - The publish wall requires a real description AND weighted tags: [{tag, strength 1-100, rationale}] with DISTINCT strengths (max strength = the main tag). Each tag MUST be a registered tag doc (\`bp doc ls tag\`) or publish 422s unknown_tag.
 - Read the Paper BACK from the server after publishing before reporting paper_created=true — a stranded draft is not a Paper.
 - Link Papers to each other by slug in the body (the capstone names all 5 lane Papers; each lane Paper names the capstone slug it will appear in).

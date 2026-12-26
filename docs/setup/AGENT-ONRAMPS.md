@@ -103,11 +103,13 @@ bp doc ls note --perspective raw
 # `description` (≥20 chars) AND weighted `tags` [{tag, strength 1–100 distinct,
 # rationale ≥20 chars}] whose every `tag` is already a registered tag doc — else
 # 422 `label_spine` or 422 `unknown_tag`. A FRESH instance registers NO tags;
-# register one by publishing a `type:tag` doc whose id IS the tag string:
-bp doc create tag --yes --set _id=docs --set title="Docs"
-bp doc publish tag docs --yes
-bp doc create tag --yes --set _id=search --set title="Search"
-bp doc publish tag search --yes
+# register one by publishing a `type:tag` doc whose id IS the tag string.
+# A new document goes live without a review when it is created and published in
+# one request. A saved draft needs one: `bp doc publish <type> <id>` shows the
+# change and asks (docs/contracts/publish-approval.md).
+for tag in docs search; do
+  bp doc mutate --yes --file '{"mutations":[{"create":{"_id":"'$tag'","_type":"tag","title":"'$tag'"}},{"publish":{"id":"'$tag'","type":"tag"}}]}'
+done
 bp doc ls tag                                    # both now registered
 
 bp task create "Draft the launch note" --publish \

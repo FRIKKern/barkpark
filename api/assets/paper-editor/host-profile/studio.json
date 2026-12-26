@@ -96,6 +96,7 @@
         "recoverySnapshot",
         "replaceAll",
         "replaceCurrent",
+        "resendPendingOps",
         "resolveConflictWithServerBlocks",
         "resolveConflictWithServerBlocksV2",
         "restoreResumeFocus",

@@ -147,9 +147,10 @@ defmodule BarkparkWeb.Studio.StudioLiveCreateAccountSessionTest do
 
       # WHERE the refusal comes from is the point. `Caps.gate/3` classifies
       # `create-project` as `:write` and HALTS a principal-carrying socket
-      # without write before `Handlers.Scope` ever runs — which is why this
-      # module deliberately carries no membership arm of its own (it would be
-      # unreachable). The socket flash is the gate's, and it is honest.
+      # without write before `Handlers.Scope` ever runs. The handler's own seat
+      # question answers those the gate lets through on a write grant or on the
+      # other principal's seat (`studio_create_project_seat_test.exs`). The
+      # socket flash here is the gate's, and it is honest.
       flash = :sys.get_state(view.pid).socket.assigns.flash
 
       refused? = flash["error"] == "You don't have access to do that."

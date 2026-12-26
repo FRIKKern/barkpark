@@ -159,7 +159,9 @@ install_apt() {
 install_asdf_beam() {
   if [ ! -d "$ASDF_DIR" ]; then
     log "cloning asdf → $ASDF_DIR"
-    git clone --depth 1 https://github.com/asdf-vm/asdf.git "$ASDF_DIR"
+    # v0.15.0 is the last release written in shell. From v0.16.0 on asdf is a Go
+    # program: a clone has no asdf.sh and no bin/asdf, and `asdf global` is gone.
+    git clone --depth 1 --branch v0.15.0 https://github.com/asdf-vm/asdf.git "$ASDF_DIR"
   else
     log "asdf already present at $ASDF_DIR"
   fi

@@ -23,7 +23,7 @@ type globals struct {
 	quiet   bool // -q: minimal receipt on writes
 	verbose bool // -v
 	noColor bool // --no-color
-	dryRun  bool // --dry-run: print the request, do not send (M0 decision A1)
+	dryRun  bool // --dry-run: print the request, do not send (M0 decision A1); built-ins: dry_run.go
 	yes     bool // --yes: skip the prod write-guard confirm
 	help    bool // -h/--help
 	version bool // --version/-V: print the CLI version and exit
@@ -124,7 +124,74 @@ func isKnownGlobalFlag(tok string) bool {
 	if eq := strings.IndexByte(tok, '='); eq >= 0 && strings.HasPrefix(tok, "--") {
 		key = tok[:eq]
 	}
-	return valueFlags[key] || boolFlags[key]
+	return valueFlags[key] || boolFlags[key] || asksForHelp(key)
+}
+
+// asksForHelp is true for --help and -help, for -h, and for -h written together
+// with other short global flags (-qh). A word like -fixed is text.
+func asksForHelp(a string) bool {
+	return a == "--help" || a == "-help" || strings.HasPrefix(a, "-") && strings.Contains(a, "h") && strings.Trim(a[1:], "swpdoqvhV") == ""
+}
+
+// misdashed is the long global flag that a spells with one dash or with the long
+// dash some keyboards make of two (-dry-run, —json, —help), with or without a
+// =value, or "". Only the whole word counts: -fixed is text. --dry-run counts in
+// capitals too: a command that skips flags it does not know would be carried out.
+func misdashed(a string) string {
+	word, _, _ := strings.Cut(a, "=")
+	if name := strings.TrimLeft(word, "-–—"); name != word && word != "--dry-run" && strings.EqualFold(name, "dry-run") {
+		return "--dry-run"
+	}
+	for _, dash := range []string{"-", "–", "—"} {
+		if name, ok := strings.CutPrefix(word, dash); ok && word != "-help" {
+			if flag := "--" + name; valueFlags[flag] || boolFlags[flag] {
+				return flag
+			}
+		}
+	}
+	return ""
+}
+
+// inCapitals is true for --help and -help with capital letters in them, as in
+// -Help and --HELP, and for -H, which no command uses for anything else.
+func inCapitals(a string) bool {
+	return a == "-H" || !asksForHelp(a) && (strings.EqualFold(a, "--help") || strings.EqualFold(a, "-help"))
+}
+
+// asksInCapitals is true for args[i] such as -Help, unless it may be the value of
+// the flag before it: `--name -Help` is a name. Only the command knows which of its
+// own flags take a value, so any flag that is not known to take none counts.
+func asksInCapitals(args []string, i int) bool {
+	word, _, _ := strings.Cut(args[i], "=")
+	if !inCapitals(word) {
+		return false
+	}
+	if i == 0 {
+		return true
+	}
+	before := args[i-1]
+	flag := before != "--" && (strings.HasPrefix(before, "--") || len(before) == 2 && before[0] == '-')
+	return !flag || boolFlags[before] || strings.Contains(before, "=") || inCapitals(before)
+}
+
+// looksLikeValue is true for a word such as -show right after a flag such as
+// --title. asksForHelp takes it for short flags written together, but one of them
+// needs a value (valueFlags), so it was meant as the value of the flag before it.
+func looksLikeValue(before, word string) bool {
+	if !strings.HasPrefix(before, "--") || before == "--" || strings.Contains(before, "=") || boolFlags[before] || word == "--help" || word == "-help" {
+		return false
+	}
+	return strings.ContainsFunc(word, func(letter rune) bool { return valueFlags["-"+string(letter)] })
+}
+
+// needsValue does not repeat the word after the flag, which may be a password.
+// It names --flag=<value> only for the flags of task create: every command with a
+// flag of one of those names reads that form, and not every command does.
+func needsValue(flag string) error {
+	if taskCreateValueFlags[flag] {
+		return fmt.Errorf("flag %q needs a value; write one that starts with a dash as %s=<value>", flag, flag)
+	}
+	return fmt.Errorf("flag %q needs a value", flag)
 }
 
 // parseGlobals extracts recognised global flags from anywhere in args and
@@ -145,6 +212,39 @@ func isKnownGlobalFlag(tok string) bool {
 // KNOWN global value-flags.
 func parseGlobals(args []string) (globals, []string, error) {
 	g := globals{}
+	// Help first, so that no spelling of it becomes an argument or a flag's value.
+	var noValue error
+	meant := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if valueFlags[a] && i+1 < len(args) && args[i+1] == "--" {
+			i++ // the value of a, as it is read below
+			continue
+		}
+		if flag, _, valued := strings.Cut(a, "="); asksForHelp(flag) || asksInCapitals(args, i) {
+			if i > 0 && asksForHelp(flag) && looksLikeValue(args[i-1], flag) {
+				noValue = needsValue(args[i-1])
+				continue
+			}
+			if g.help = true; valued {
+				return g, nil, fmt.Errorf("flag %q takes no value", flag)
+			}
+		}
+		if meant == "" {
+			meant = misdashed(a)
+		}
+	}
+	if noValue != nil && !g.help {
+		return g, nil, noValue
+	}
+	// As text, -dry-run would carry out what somebody asked to have shown. The
+	// answer names the flag alone: what follows it can be a token.
+	if meant != "" && !g.help {
+		return g, nil, flagValueErrorf("a long flag takes two dashes and small letters: did you mean %s? For the word itself, write it after --", meant)
+	}
 	var rest []string
 	i := 0
 	for i < len(args) {
@@ -154,6 +254,20 @@ func parseGlobals(args []string) (globals, []string, error) {
 		// command's own parser sees it too (task-379127ebdf341017).
 		if a == "--" {
 			return g, append(rest, args[i:]...), nil
+		}
+
+		if asksForHelp(a) || asksInCapitals(args, i) {
+			i++
+			continue
+		}
+		// Only with help: left out with its value, so the page is the command's.
+		if flag := misdashed(a); flag != "" {
+			i++
+			if valueFlags[flag] && !strings.Contains(a, "=") && i < len(args) &&
+				args[i] != "--" && !isKnownGlobalFlag(args[i]) && misdashed(args[i]) == "" {
+				i++
+			}
+			continue
 		}
 
 		// Plain positional or bare "-": passes through to rest.
@@ -285,8 +399,6 @@ func (g *globals) set(key, val string) error {
 		}
 		g.offset = n
 		g.offsetSet = true
-	case "-h", "--help":
-		g.help = true
 	case "--version", "-V":
 		g.version = true
 	default:

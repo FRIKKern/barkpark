@@ -34,6 +34,8 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
       {:drafts_only, "Writer passes draft IDs to the create insert"},
     "barkpark/content/writer/collection_share.ex" =>
       {:drafts_only, "turn_off_at_unpublish/1 refuses a row that is not drafts.<id>"},
+    "barkpark/content/session_publish.ex" =>
+      {:drafts_only, "keep_log/2 writes only a row that is drafts.<id>"},
     "barkpark/content/insert_only.ex" =>
       {:drafts_only, "the birth insert of Writer's upsert; Writer passes only drafts.<id> attrs"},
     "barkpark/content/papers/proposals.ex" =>

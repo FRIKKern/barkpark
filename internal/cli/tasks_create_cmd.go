@@ -242,12 +242,12 @@ func runTaskCreate(out *writer, g globals, ctx manifest.Context, tail []string) 
 	return renderTaskCreated(out, draftID, created, dedupeMutateWarnings(warnings))
 }
 
-// Older servers accept the identity-only command. A publisher must use the
-// two-step review contract where approval is enforced, even with --yes.
-const taskPublishReviewNote = "For servers requiring review (HTTP 428), confirm the full draft in Studio or follow docs/contracts/publish-approval.md. --yes cannot confirm a review."
+// A stored draft is published after its change has been read and confirmed
+// (publish_review.go). --yes answers the production question only.
+const taskPublishReviewNote = "At a terminal the command shows the change and asks. In a script, use --review -o json > review.json, then --confirm-review review.json. --yes does not confirm a review."
 
 func taskDraftFirstNotice(bareID string) string {
-	return "note: created as a DRAFT — not on the board and not in `bp task ready` as a pair. Review and publish in Studio (legacy servers: " + taskPublishCommand(bareID) + ")."
+	return "note: created as a DRAFT — not on the board and not in `bp task ready` as a pair. Read the change and publish it with `" + taskPublishCommand(bareID) + "`, or in Studio."
 }
 
 // Keep the machine-readable classes stable for ambiguous batch outcomes.
@@ -553,7 +553,7 @@ func renderTaskCreated(out *writer, draftID string, rec taskCreateRecord, warnin
 	return exitOK
 }
 
-// taskPublishCommand names the legacy identity-only command.
+// taskPublishCommand is the command that publishes a stored task draft.
 // It is `bp doc publish`, not `bp task publish`: `task` has no publish verb
 // (ls, ready, prime, events, get, claim, close, release, stamp, next, move,
 // stage, pulse), so a remedy naming a `bp task publish` would send the reader
@@ -573,7 +573,7 @@ func taskDraftRemedyLines(bareID string, onBoard bool) []string {
 	}
 	return []string{
 		"  NOT ON THE BOARD — a draft is invisible to `bp task ready` and cannot be claimed.",
-		"  publish it on a legacy server:  " + taskPublishCommand(bareID),
+		"  read the change and publish it:  " + taskPublishCommand(bareID),
 		"  or create it published next time:  bp task create --publish …",
 	}
 }
@@ -1040,8 +1040,8 @@ func printTaskCreateHelp(out *writer) {
   lifecycle_status="open" defaults, so you only supply the title (and any
   optional fields). By default the task is created as a DRAFT — not on the
   board, and not in "bp task ready" as a published pair — and bp task create
-  says so on stderr. For a saved draft, review and confirm in Studio
-  (docs/contracts/publish-approval.md). --publish creates and publishes
+  says so on stderr. "bp doc publish task <id>" shows the change and asks
+  before it publishes a saved draft. --publish creates and publishes
   a new document in one atomic request.
 
   ASYMMETRY, ON PURPOSE: the MCP task_create tool defaults publish TRUE while

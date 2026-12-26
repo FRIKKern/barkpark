@@ -47,6 +47,9 @@ func runTaskClaim(out *writer, g globals, ctx manifest.Context, m *manifest.Mani
 	}
 
 	rc := runCommand(out, g, ctx, m, cmd, tail)
+	if g.dryRun {
+		return rc // nothing was claimed, so there is nothing to write down
+	}
 	if rc == exitOK {
 		// CLAIMING AND PROTECTING ARE ONE ACT (task-f79e39f4992749a5). The
 		// claim landed; now it has to reach the file the pulse loop reads, and

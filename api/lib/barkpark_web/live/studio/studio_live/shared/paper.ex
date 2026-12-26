@@ -1225,7 +1225,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
       opts = BarkparkWeb.Studio.PublishReview.opts(socket, pid, Shared.hook_opts(socket))
 
-      case Content.publish_document(pid, type, socket.assigns.dataset, opts) do
+      case Shared.told(Content.publish_document(pid, type, socket.assigns.dataset, opts)) do
         {:ok, _published} ->
           # The draft row is gone; re-open the pane on the PUBLISHED identity
           # via the reserved ["open", type, id] path (the open_backlink route —

@@ -41,6 +41,16 @@ defmodule Barkpark.Content.Sessions do
   # session's trail may ever carry.
   @event_kinds ["paper-published", "task-closed", "epic-wave-complete", "push", "note"]
 
+  @doc """
+  The lock every writer of the row `slug` takes first, until its transaction
+  ends. The key is the one `BlockOps.upsert_blocks_doc/3` takes.
+  """
+  @spec lock!(binary(), binary()) :: :ok
+  def lock!(slug, type \\ "session") do
+    _ = Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["#{type}:#{slug}"])
+    :ok
+  end
+
   @doc "The closed whitelist of session event kinds."
   def event_kinds, do: @event_kinds
 
@@ -65,7 +75,7 @@ defmodule Barkpark.Content.Sessions do
 
   def append_event(slug, kind, attrs, dataset, opts) do
     Repo.transaction(fn ->
-      _ = Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["session:#{slug}"])
+      :ok = lock!(slug)
 
       case Content.get_blocks_doc(slug, "session", dataset, opts) do
         nil ->
@@ -141,7 +151,7 @@ defmodule Barkpark.Content.Sessions do
 
   def touch_conversation(slug, conversation_id, attrs, dataset, opts) do
     Repo.transaction(fn ->
-      _ = Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["session:#{slug}"])
+      :ok = lock!(slug)
 
       case Content.get_blocks_doc(slug, "session", dataset, opts) do
         nil ->

@@ -157,6 +157,11 @@ defmodule BarkparkWeb.StudioLocale do
       "broken" => gettext("Image unavailable — drop a file, or click to replace"),
       "uploading" => gettext("Uploading…"),
       "options" => gettext("Right-click for image options"),
+      "not_added" => gettext("The image was not added"),
+      "not_added_why" =>
+        gettext(
+          "Its field was removed or changed first. The image is in the library: choose it again where you want it."
+        ),
       "library" => gettext("Media library"),
       "search" => gettext("Search assets…"),
       "close" => gettext("Close"),

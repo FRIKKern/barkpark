@@ -23,6 +23,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias Barkpark.Content.WriteScope
   alias BarkparkWeb.Components.Fields.{ArrayField, CodelistField, LocalizedTextField, Visibility}
   alias BarkparkWeb.Components.Fields.DomId
   alias BarkparkWeb.Studio.Desk.Fieldsets
@@ -266,6 +267,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       owner_key = get_value(assigns.value, "_key", nil)
       input_id = rt_editor_id(assigns, sub.name, owner_key)
       outer = outer_keys(assigns, sub.name)
+      html = drawn_html(value)
 
       rich_text_subfield_input(%{
         input_name: child_path(assigns.path, sub.name),
@@ -279,8 +281,9 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
         wrap_id:
           "bp-rt-sub-#{input_id}-#{:erlang.phash2(if(outer == nil, do: owner_key, else: {outer, owner_key}))}" <>
             mount_suffix(assigns),
-        owner: owner_entry(child_path(assigns.path, sub.name), owner_key, value, outer),
-        html: drawn_html(value),
+        owner: owner_entry(child_path(assigns.path, sub.name), owner_key, html, outer),
+        # Escaped once: it is written in two attributes.
+        html: Phoenix.HTML.html_escape(html),
         label: title_for(sub),
         vocabulary:
           case Barkpark.Content.PortableText.editor_vocabulary(Map.get(sub, :raw) || %{},
@@ -319,7 +322,22 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   (task-9b705d11bf85560e).
   """
   def drawn_html(value) when value in [nil, "", []], do: ""
-  def drawn_html(value), do: Barkpark.Content.PortableText.to_html(value)
+
+  def drawn_html(value) do
+    case WriteScope.request_memo([], :drawn_rich_text, fn -> nil end) do
+      {^value, html} -> html
+      _ -> Barkpark.Content.PortableText.to_html(value)
+    end
+  end
+
+  @doc """
+  Draws `value` and keeps its HTML for the render of the same callback. A save
+  has drawn almost all of a text it changed (`PortableText.ParseMemo`), and the
+  render after it drew the text from the start: 50k inline objects, twice
+  (task-e3b226e2f1f90700). One text is kept, and only until the next callback.
+  """
+  def keep_drawn(value),
+    do: WriteScope.keep_for_request(:drawn_rich_text, {value, drawn_html(value)})
 
   def drawn_digest(value), do: TextConfirmed.digest(drawn_html(value))
 
@@ -418,7 +436,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
     sub_assigns = %{
       field: sub,
-      value: if(kept, do: nil, else: value),
+      # A stored number is drawn as its text (`CodelistField`).
+      value: if(kept and not is_number(value), do: nil, else: value),
       kept: kept,
       errors: nested_errors(assigns.errors, sub.name),
       on_change: assigns.on_change,
@@ -606,9 +625,13 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # picker and hidden input, and the next autosave posted its image here
   # (task-1a8a3e408d787608). A picked image changes the value, so the remount
   # it causes lands on the value the picker just chose.
+  #
+  # On the desk the id names the row by its `_key`, so the wrapper goes with its
+  # row. Only the wrapper is patched: `data-pick-subfield` says which place the
+  # row has now, and bp-rt-rename.js gives the inputs inside that name.
   defp image_subfield_input(assigns) do
     ~H"""
-    <div id={"bp-mp-wrap-#{@input_id}-#{:erlang.phash2(@value)}"} phx-update="ignore" phx-hook="BarkparkFieldBridge">
+    <div id={"bp-mp-wrap-#{@input_id}-#{:erlang.phash2(@value)}"} phx-update="ignore" phx-hook="BarkparkFieldBridge" data-pick-subfield={@input_name}>
       <input type="hidden" id={"bp-mp-hidden-#{@input_id}"} name={@input_name} value={@value} phx-debounce="500" />
       <input :if={String.starts_with?(@input_name, "doc[")} type="hidden" name="_bp_drawn_in[]" value={Jason.encode!([@input_name, @value])} />
       <bp-media-picker data-strings={BarkparkWeb.StudioLocale.component_strings(:media)}
@@ -993,8 +1016,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # `_key`, the digest of the HTML drawn, and, in a row inside another row,
   # the outer row keys. An object's or a top-level row's entry has none and
   # keeps its three elements.
-  defp owner_entry(name, key, value, outer) do
-    entry = [name, key, TextConfirmed.digest(drawn_html(value))]
+  defp owner_entry(name, key, html, outer) do
+    entry = [name, key, TextConfirmed.digest(html)]
     Jason.encode!(if(outer in [nil, []], do: entry, else: entry ++ [outer]))
   end
 
@@ -1010,7 +1033,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # (`Handlers.Fields`), so an edit elsewhere leaves it. A paper block's
   # composite (path `code`) writes whatever its controls post, and a Portable
   # Text block's dialog (`doc[__object]`, `ObjectBlocks`) keeps a posted
-  # value over a stored one, so both are drawn as before.
+  # value over a stored one, so both are drawn as before. A number is still
+  # handed on: only the tree draws it as none (`CodelistField`).
   defp kept_code?("doc[__object]" <> _, _value), do: false
   defp kept_code?("doc[" <> _, value), do: not (is_nil(value) or is_binary(value))
   defp kept_code?(_path, _value), do: false

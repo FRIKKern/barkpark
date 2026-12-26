@@ -102,7 +102,8 @@ const GATES_BLOCK = `Local gates available (every task must name at least one th
 const TASKS_BLOCK = `THE BP TASK CONTRACT (the ledger is the spine — every phase reads and writes it):
 - Tasks are type:task documents in Barkpark, driven via the bp CLI. Try \`bp task create\` first; if this binary lacks the verb, the fallback is:
     bp doc create task --yes --set _id=<slug> --set title="..." --set kind=task --set lifecycle_status=open --set 'priority:=1' --set parent_id=<epic-task-slug> --set description="..." --set 'tags:=[{"tag":"docs","strength":80,"rationale":"..."},{"tag":"search","strength":40,"rationale":"..."}]' --set 'acceptance_criteria:=[{"criterion":"...","met":false,"evidence":""}]'
-    bp doc publish task <slug> --yes        # tasks MUST be published — gates and boards read the published ledger only. tags are weighted [{tag,strength 1–100,rationale}] with DISTINCT strengths (max = main tag); each tag MUST be a registered tag doc (bp doc ls tag) or publish 422s unknown_tag
+    bp doc publish task <slug> --review -o json > review.json   # shows the whole change; read it
+    bp doc publish task <slug> --confirm-review review.json --yes        # tasks MUST be published — gates and boards read the published ledger only. tags are weighted [{tag,strength 1–100,rationale}] with DISTINCT strengths (max = main tag); each tag MUST be a registered tag doc (bp doc ls tag) or publish 422s unknown_tag
 - Fields are FLAT top-level in content. priority 0=highest..4. parent_id is a slug. Typed values use key:=json.
 - Acceptance criteria to the authoring rubric: concrete, evidence-bearing, one per real proof obligation — {criterion, met, evidence}.
 - Claim BEFORE working: \`bp task claim <task-id> <worker>\` — the claim epoch is at doc.claim.epoch in the JSON response.
@@ -111,7 +112,7 @@ const TASKS_BLOCK = `THE BP TASK CONTRACT (the ledger is the spine — every pha
 - Never TodoWrite, never markdown TODO lists. Work without a published, claimable bp task does not exist.`
 
 const PAPER_BLOCK = `THE CYCLE PAPER (the cycle's living story — one Barkpark Paper, opened at Plan, closed at Verdict):
-- style=article is MANDATORY. bp doc create ignores stdin — write/extend the body via the HTTP /v1/data/mutate path (patch merges into content), then bp doc publish; \`bp capabilities -o json\` shows the verbs.
+- style=article is MANDATORY. bp doc create ignores stdin — write/extend the body via the HTTP /v1/data/mutate path (patch merges into content), then bp doc publish with --review and --confirm-review as for tasks; \`bp capabilities -o json\` shows the verbs.
 - ONLY the single-agent phases (Plan, Digest, Harmonize, Verdict) write the Paper; multi-agent phases and every fan-out worker NEVER write it (concurrent patches clobber each other) — they write their OWN bp tasks, and the next single-agent phase folds their reports in.
 - Link both ways: the Paper's id lives on the epic task (flat wave_paper field) and on every cycle task; the Paper names the task ids it drives.
 - WALL DIALECT (what the publish wall ENFORCES — the cycle Paper carries tag epic-cycle-wave-paper and is gated by api/lib/barkpark/content/papers/epic_quality.ex on origin/main):

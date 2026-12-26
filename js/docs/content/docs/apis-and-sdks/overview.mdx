@@ -33,7 +33,9 @@ curl -s "http://localhost:4000/v1/data/query/production/post"
 
 curl -X POST http://localhost:4000/v1/data/mutate/production \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"mutations":[{"publish":{"id":"hello","type":"post"}}]}'
+  -d '{"mutations":[
+        {"create":{"_id":"hello","_type":"post","title":"Hello"}},
+        {"publish":{"id":"hello","type":"post"}}]}'
 ```
 
 The full reference — envelope shape, every mutation kind, expansion, error codes,

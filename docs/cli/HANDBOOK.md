@@ -100,7 +100,9 @@ Prints the resolved request (method, URL, headers redacted, body) then exits 0 *
 dry-run: client-side preview only (server validate-only not available)
 ```
 
-The manifest's per-command `dry_run` is `false` everywhere in v1. Flips to `true` (sends the request) only once a server supports validate-only for it.
+A built-in shows its own plan, or refuses, reads too: exit 2, nothing sent or changed.
+
+The manifest's per-command `dry_run` is `false` everywhere in v1. `true` (sends it) waits for a validate-only server.
 
 ### Production write-guard
 
@@ -155,7 +157,7 @@ bp migrate prod local --include-schemas --yes -o json
 
 CLI-native built-ins (no manifest), like `setup`/`migrate`:
 - `bp make schema <name>` — print a fill-the-blanks **schema v2 JSON skeleton** (stdout or file; local, no network).
-- `bp seed <type> [--count N] [--publish]` — fabricate schema-valid sample docs as **drafts** (honours the prod write-guard); `--publish` also publishes them for the public read API.
+- `bp seed <type> [--count N] [--publish]` — fabricate schema-valid sample docs as **drafts** (honours the prod write-guard); `--publish` puts new ones live and leaves existing ones alone.
 - `bp tinker [--dataset <ds>]` — interactive authenticated **REPL** (query/doc/mutate) against a live dataset.
 - `bp export [--type <t>] [--perspective <p>] [--out <file>]` — stream the active dataset as **NDJSON** (one doc per line) for backup: `bp export > backup.ndjson`. CLI twin of the SDK `exportDataset`. `--out` streams into `<file>.partial` (same directory, so the promoting rename is atomic) and moves it onto `<file>` **only after a clean completion**, followed by its `<file>.meta` sidecar `{documents,bytes,sha256,scope,completed_at}` — artifact renamed first, the stale sidecar removed, the new sidecar renamed LAST, so the only reachable in-between state is file-without-sidecar. A dying run leaves `<file>.partial` and never touches `<file>` or its sidecar; a missing sidecar is the truncation signal. Restore with `bp import <file>` (`--dry-run`, `--overwrite`, `--from-line N`). `bp export --verify <file>` re-derives sha/count/bytes from the artifact alone and **fails closed** on a missing, empty, unparsable or sha-less sidecar.
 
@@ -174,7 +176,6 @@ CLI-native built-ins (no manifest), like `setup`/`migrate`:
 
 ## v1 deferrals
 
-- `--dry-run` is client-side only; no server validate-only.
 - Dataset discovery absent; `production` is the assumed default.
 - `login`/`signup` authenticate to Barkpark Cloud; `completion` generates bash/zsh/fish scripts; `bp --version`/`-V` prints the version offline.
 - `scoped_prefix` is inert.

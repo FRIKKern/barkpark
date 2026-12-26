@@ -791,7 +791,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # A typed edit of the form: the editor's, and a step of the document's
   # undo when it landed (`DocUndo`).
   # A reading of the page before a patch took a row's rich text editor off
-  # it comes decoded (`LeftPost`).
+  # it, and a form too large for LiveView, come packed (`LeftPost`).
   def handle_event("autosave" = event, params, socket) do
     params = LeftPost.params(params)
 
@@ -880,6 +880,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # Vision's saved queries (`VisionSaved`).
   def handle_event("vision-saved-" <> _ = event, params, socket),
     do: VisionSaved.handle_event(event, params, socket)
+
+  # The whole form, sent by its submit: packed as an autosave can be.
+  def handle_event("save", %{"_bp_left" => query} = params, socket) when is_binary(query),
+    do: handle_event("save", LeftPost.params(params), socket)
 
   # The rest is the editor's; a list's buttons (`array_op`) are a step of the
   # document's undo when they landed (`DocUndo`).

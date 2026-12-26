@@ -419,4 +419,108 @@ defmodule BarkparkWeb.Studio.NestedCodelistValueTest do
       assert saved["code"] == 7
     end
   end
+
+  # task-06f9fe167ea290dc: the same dialog over a list short enough for a
+  # select. It had no pick for a number and posted "", so an edit to `label`
+  # and Save wrote "" over it.
+  for surface <- [:studio, :desk], value <- [7, 9] do
+    test "#{surface}: a short codelist in a Portable Text block's dialog keeps a stored #{value} on another field's edit and Save",
+         c do
+      n = System.unique_integer([:positive])
+      list = "onixedit:nc-pts-#{n}"
+
+      for ns <- ["onixedit", "core"] do
+        {:ok, _} = Codelists.register(ns, list, %{issue: "1", name: "Short", values: sevens()})
+      end
+
+      {block_type, type, id} = {"nc_sblk_#{n}", "nc_spt_#{n}", "nc-spt-#{n}"}
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => block_type,
+            "kind" => "object",
+            "title" => "Coded block",
+            "fields" => [
+              %{"name" => "label", "type" => "string"},
+              %{"name" => "code", "title" => "Code", "type" => "codelist", "codelistId" => list}
+            ]
+          },
+          @dataset
+        )
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => type,
+            "title" => "PT codes",
+            "visibility" => "public",
+            "fields" => [
+              %{"name" => "title", "type" => "string"},
+              %{"name" => "body", "type" => "richText"}
+            ]
+          },
+          @dataset
+        )
+
+      para = %{
+        "_key" => "p1",
+        "_type" => "block",
+        "style" => "normal",
+        "markDefs" => [],
+        "children" => [%{"_key" => "p1s", "_type" => "span", "text" => "Hello", "marks" => []}]
+      }
+
+      block = %{"_key" => "k1", "_type" => block_type, "label" => "x", "code" => unquote(value)}
+
+      {:ok, _} =
+        Content.create_document(
+          type,
+          %{"doc_id" => id, "title" => "T", "content" => %{"body" => [para, block]}},
+          @dataset
+        )
+
+      view = open(%{c | type: type}, unquote(surface), {:id, id})
+      BarkparkWeb.EditorPost.push(view, "pt-block-open", %{"field" => "body", "key" => "k1"})
+
+      view
+      |> form("#bp-object-dialog-form-k1", %{"doc[__object].label" => "y"})
+      |> render_change(%{"_target" => ["doc[__object].label"]})
+
+      view |> form("#bp-object-dialog-form-k1") |> render_submit()
+
+      {doc, _, _} = Content.fetch_doc_with_draft(type, id, @dataset)
+
+      assert %{"label" => "y", "code" => unquote(value)} =
+               Enum.find(doc.content["body"], &(&1["_key"] == "k1"))
+    end
+  end
+
+  # A paper block writes what its form posts, so an edit to `label` stores the
+  # number as its text ("7"), as over a long list. It posted "" before.
+  test "a paper composite block's short codelist over a stored number posts the number's text" do
+    list = "core:nc-paper-short-#{System.unique_integer([:positive])}"
+    {:ok, _} = Codelists.register("core", list, %{issue: "1", name: "Short", values: sevens()})
+
+    for value <- [7, 9] do
+      block = %{
+        "id" => "c-meta",
+        "type" => "composite",
+        "fields" => [
+          %{"name" => "code", "title" => "Code", "type" => "codelist", "codelistId" => list}
+        ],
+        "value" => %{"code" => value}
+      }
+
+      html = render_component(PaperFieldBlock, %{id: "paper-fb-c-meta", block: block, if_rev: 1})
+
+      assert html
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query(~s(select[name="code"] option[selected]))
+             |> LazyHTML.attribute("value") == [to_string(value)]
+    end
+  end
+
+  defp sevens,
+    do: for(i <- 7..8, do: %{code: "#{i}", translations: [%{language: "eng", label: "No #{i}"}]})
 end

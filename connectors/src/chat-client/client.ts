@@ -5,7 +5,7 @@
 // Contract transcribed from api/lib/barkpark_web/controllers/chat_controller.ex:
 //   POST   /v1/chat/sessions            {provider?,execution_target?,execution_host_id?,mode?,model?,effort?} -> 201 full session
 //   GET    /v1/chat/sessions/:id        [?since=<seq>]         -> 200 full session
-//   POST   /v1/chat/sessions/:id/messages {content}            -> 202 {accepted:true}
+//   POST   /v1/chat/sessions/:id/messages {content}            -> 202 {accepted:true,id?,seq?}
 // Auth: Bearer = a workspace-bound `chat`-permission ApiToken. A `chat` token
 // with NO workspace binding is 403 `forbidden` (require_chat_access.ex) — never
 // retried, surfaced verbatim.
@@ -190,7 +190,7 @@ export function createChatClient(config: ChatClientConfig): ChatClient {
     },
 
     /**
-     * Send a user turn. 202 `{accepted:true}` — the server brings the runtime
+     * Send a user turn. 202 `{accepted:true,id?,seq?}` — the server brings the runtime
      * up lazily; deltas arrive on the SSE stream, not in this response.
      */
     async postMessage(id: string, content: string): Promise<PostMessageResult> {
