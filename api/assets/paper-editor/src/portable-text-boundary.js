@@ -1,5 +1,6 @@
 import { Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
+import { t } from "./i18n.js";
 
 const ITEMS = ["listItem", "taskItem"];
 const LISTS = ["bulletList", "orderedList", "taskList"];
@@ -16,17 +17,24 @@ const itemHolds = (item) => {
 
 export const ONE_LINE = "Multiple paragraphs per list item are not supported yet. Use one paragraph followed by nested lists. This edit was not applied.";
 
-// Why the stored form has no place for something in this document, or null.
+// What the page says of each refusal, in English. It is read in the page's language when it is shown, not before.
+const REFUSALS = {
+  lineBreak: "Line breaks are not supported in this field yet. This edit was not applied.",
+  oneLine: ONE_LINE,
+  oneBlock: "This field edits one block. Add the next block with + Add block below. This edit was not applied.",
+};
+
+// Why the stored form has no place for something in this document (a key of REFUSALS), or null.
 export function cannotStore(doc) {
-  let message = null;
+  let why = null;
   doc.descendants((node, _pos, parent) => {
     if (node.type.name === "hardBreak" && !["paragraph", "heading"].includes(parent?.type.name)) {
-      message = "Line breaks are not supported in this field yet. This edit was not applied.";
+      why = "lineBreak";
     } else if (isListItem(node) && !itemHolds(node)) {
-      message = ONE_LINE;
+      why = "oneLine";
     }
   });
-  return message;
+  return why;
 }
 
 // PortableDoc list items hold one inline body followed by nested lists. Its inline
@@ -38,18 +46,18 @@ export function portableTextBoundary(host, singleBlockType = () => null) {
     addProseMirrorPlugins: () => [new Plugin({
       filterTransaction(tr) {
         if (!tr.docChanged) return true;
-        let message;
+        let why;
         const type = singleBlockType();
         if (type) {
           const allowed = type === "list" ? ["bulletList", "orderedList"]
             : type === "heading" ? ["heading"] : ["paragraph"];
           if (tr.doc.childCount !== 1 || !allowed.includes(tr.doc.firstChild?.type.name)) {
-            message = "This field edits one block. Add the next block with + Add block below. This edit was not applied.";
+            why = "oneBlock";
           }
         }
-        message = cannotStore(tr.doc) ?? message;
+        why = cannotStore(tr.doc) ?? why;
         let notice = host.querySelector("[data-bp-text-boundary]");
-        if (!message) {
+        if (!why) {
           notice?.remove();
           return true;
         }
@@ -60,7 +68,7 @@ export function portableTextBoundary(host, singleBlockType = () => null) {
           notice.setAttribute("role", "status");
           host.appendChild(notice);
         }
-        notice.textContent = message;
+        notice.textContent = t(REFUSALS[why]);
         return false;
       },
     })],

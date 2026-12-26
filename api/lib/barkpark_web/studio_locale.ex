@@ -894,6 +894,108 @@ defmodule BarkparkWeb.StudioLocale do
         gettext(
           "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste."
         ),
+      # What the editor refuses: an edit, a paste, or a part of the paper it could not open.
+      "Line breaks are not supported in this field yet. This edit was not applied." =>
+        gettext("Line breaks are not supported in this field yet. This edit was not applied."),
+      "Multiple paragraphs per list item are not supported yet. Use one paragraph followed by nested lists. This edit was not applied." =>
+        gettext(
+          "Multiple paragraphs per list item are not supported yet. Use one paragraph followed by nested lists. This edit was not applied."
+        ),
+      "This field edits one block. Add the next block with + Add block below. This edit was not applied." =>
+        gettext(
+          "This field edits one block. Add the next block with + Add block below. This edit was not applied."
+        ),
+      "A Figure keeps one content block. Enter cannot split or remove it." =>
+        gettext("A Figure keeps one content block. Enter cannot split or remove it."),
+      "A Figure keeps one content block. Paste one paragraph at a time; lists and blocks stay on the clipboard." =>
+        gettext(
+          "A Figure keeps one content block. Paste one paragraph at a time; lists and blocks stay on the clipboard."
+        ),
+      "This part of the paper could not open for editing. It is shown read-only; nothing in it was changed." =>
+        gettext(
+          "This part of the paper could not open for editing. It is shown read-only; nothing in it was changed."
+        ),
+      "Nothing was pasted. Pictures cannot be placed in this field." =>
+        gettext("Nothing was pasted. Pictures cannot be placed in this field."),
+      "Nothing was pasted. The clipboard has no plain text. Copy text to paste, or paste an image file without Shift." =>
+        gettext(
+          "Nothing was pasted. The clipboard has no plain text. Copy text to paste, or paste an image file without Shift."
+        ),
+      "Nothing was pasted. The clipboard contains both image files and formatted content or text. Paste text with %{keys}, or drag the image files into the editor separately." =>
+        gettext(
+          "Nothing was pasted. The clipboard contains both image files and formatted content or text. Paste text with %{keys}, or drag the image files into the editor separately.",
+          keys: "%{keys}"
+        ),
+      "Nothing was pasted. The clipboard contains both image files and formatted content or text. Paste text with %{keys}." =>
+        gettext(
+          "Nothing was pasted. The clipboard contains both image files and formatted content or text. Paste text with %{keys}.",
+          keys: "%{keys}"
+        ),
+      "This table contains content that cannot fit inside a table cell. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table contains content that cannot fit inside a table cell. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table has a caption that cannot be kept inside the table. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table has a caption that cannot be kept inside the table. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table has an empty row that cannot be represented. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table has an empty row that cannot be represented. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "Open-ended row spans cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "Open-ended row spans cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table has an irregular span layout that cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table has an irregular span layout that cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table has overlapping cells that cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table has overlapping cells that cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "Merged header cells are not supported. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "Merged header cells are not supported. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "Only a first header row or a first header column can be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "Only a first header row or a first header column can be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table has a cell spanning beyond its last row. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table has a cell spanning beyond its last row. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table contains unsupported cell structure. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table contains unsupported cell structure. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "This table contains nested paragraph structure that cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "This table contains nested paragraph structure that cannot be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "Only a consistent first header column can be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "Only a consistent first header column can be kept. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
+      "A table cannot be nested inside another table. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead." =>
+        gettext(
+          "A table cannot be nested inside another table. Nothing was pasted. Paste as plain text with %{keys}, or copy the cell text instead.",
+          keys: "%{keys}"
+        ),
       "A number or label in a list was changed or left out." =>
         gettext("A number or label in a list was changed or left out."),
       "The address of a link was left out." => gettext("The address of a link was left out."),

@@ -1,5 +1,6 @@
 import { PendingInput } from "./pending-input.js";
 import { FormatBubble } from "../format-bubble.js";
+import { t } from "../i18n.js";
 import { syncBlockHandle } from "./block-handle-switch.js";
 import { startVersions } from "./undo-own-steps.js";
 
@@ -447,7 +448,7 @@ function _failMount(stage, error) {
   notice.className = "bp-canvas-mount-failed__notice";
   notice.setAttribute("role", "alert");
   notice.textContent =
-    "This part of the paper could not open for editing. It is shown read-only; nothing in it was changed.";
+    t("This part of the paper could not open for editing. It is shown read-only; nothing in it was changed.");
   fallback.appendChild(notice);
   for (const block of this._blocks || []) {
     const row = document.createElement("div");
