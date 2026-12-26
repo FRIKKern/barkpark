@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 const map = (locale) => JSON.parse(readFileSync(new URL(`../../../../priv/portable_doc/goldens/i18n/paper-canvas.${locale}.json`, import.meta.url), "utf8"));
 export const [EN, NB] = [map("en"), map("nb-NO")];
 const KEYS = Object.keys(EN);
-const slots = (key) => [...key.matchAll(/%\{(\w+)\}/g)].map(([slot]) => slot);
+// The Norwegian may fill a slot the English leaves out.
+const slots = (key) => [...new Set(`${key} ${NB[key]}`.match(/%\{\w+\}/g))];
 
 // The server's map with a mark for every word: ‹k12› for the twelfth key, ‹k12|2|3› when two slots are filled.
 export const MARKED = Object.fromEntries(KEYS.map((key, at) => [key, `‹${["k" + at, ...slots(key)].join("|")}›`]));

@@ -226,7 +226,7 @@ function createTechnicalNode(bpType) {
         body.setAttribute("data-bp-fleet-body", "");
         const chip = document.createElement("div");
         chip.className = "bp-canvas-readonly-chip";
-        chip.textContent = spec.chipText;
+        chip.textContent = t(spec.chipText);
         body.appendChild(chip);
         dom.appendChild(body);
 
@@ -353,7 +353,7 @@ function createTechnicalNode(bpType) {
         // a keystroke inside the textarea from triggering atom-select.
         wireAtomAccessibility(dom, {
           block: node.attrs || {},
-          chipText: spec.chipText,
+          chipText: t(spec.chipText),
           editor,
           getPos,
         });

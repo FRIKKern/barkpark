@@ -297,7 +297,7 @@ export const Figure = Node.create({
       // atom-select. The child is passed for the (never-set) locked-state announcement.
       wireAtomAccessibility(dom, {
         block: (node.attrs && node.attrs.bpChild) || {},
-        chipText: "Figure",
+        chipText: t("Figure"),
         editor,
         getPos,
       });

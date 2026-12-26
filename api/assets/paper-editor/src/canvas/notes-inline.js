@@ -1,4 +1,4 @@
-import { wirePaintedTextInline } from "./painted-text-inline.js";
+import { named, wirePaintedTextInline } from "./painted-text-inline.js";
 
 // notes: each row's label, lead and body edit where the reader paints them
 // (task-bbfdcf4c80b8300d wave 2). The row is the reader's own server paint
@@ -22,16 +22,16 @@ export function wireNotesInline(body, options) {
       const cell = cells[index];
       const out = [];
       const label = cell.querySelector(":scope > .bp-note__k");
-      if (label) out.push({ el: label, item, index, key: "label", label: "Note label" });
+      if (label) out.push({ el: label, item, index, key: "label", ...named("Note label") });
       const d = cell.querySelector(":scope > .bp-note__d");
       if (!d) return out;
       const lead = d.querySelector(":scope > b");
-      if (lead) out.push({ el: lead, item, index, key: "lead", label: "Note lead" });
+      if (lead) out.push({ el: lead, item, index, key: "lead", ...named("Note lead") });
       // The body: the last child text node (after "<b>lead</b> " when a lead exists).
       const text = d.lastChild;
       if (text && text.nodeType === 3 && text.nodeValue !== "" && text !== lead) {
         const leading = lead ? text.nodeValue.match(/^ /)?.[0] || "" : "";
-        out.push({ el: d, textNode: text, domPrefix: leading, item, index, key: "text", label: "Note body" });
+        out.push({ el: d, textNode: text, domPrefix: leading, item, index, key: "text", ...named("Note body") });
       }
       return out;
     });

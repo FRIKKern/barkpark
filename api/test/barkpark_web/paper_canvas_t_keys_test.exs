@@ -13,6 +13,8 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
   @pinned_misses %{
     {"canvas/canvas-editor-schema.js:353", "an expression it cannot follow"} =>
       "PLACEHOLDER.heading is a function; a heading returns at line 351, before this line",
+    {"canvas/fleet-model.js:77", "nameOf(): not a function of this file"} =>
+      "a block's name from paste-shown.js; __chip_words_mounted.test.mjs holds each to the strings",
     {"canvas/paste-vocabulary.js:345", "a list built at run time"} =>
       "the names a paste left out: DROP_NAMES values and block:<name>, collected while pasting",
     {"canvas/paste-vocabulary.js:345", "an expression it cannot follow"} =>
@@ -70,18 +72,23 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
   # locked-line.js, which is __locked_line_mounted.test.mjs's, table-node.js,
   # whose buttons are __table_button_words_mounted.test.mjs's, and rows-node.js,
   # whose words are __rows_words_mounted.test.mjs's. __fleet_words_mounted.test.mjs
-  # holds embed-node.js and section-node.js, and fleet-editor.js and fleet-model.js,
-  # which are not listed: their Norwegian leaves out a slot, a stored type name.
+  # holds section-node.js, and fleet-editor.js and fleet-model.js, which are not
+  # listed: their Norwegian leaves out a slot, a stored type name.
+  # __chip_words_mounted.test.mjs holds readonly-atom-node.js, and
+  # painted-text-inline.js with the files that name its fields.
   @refusals ~w(
     portable-text-boundary.js
     canvas/clipboard-paste-policy.js
     canvas/html-table-paste.js
     canvas/canvas-lifecycle.js
     canvas/canvas-methods-paste-media.js
-    canvas/embed-node.js
+    canvas/diff-inline.js
+    canvas/filetree-inline.js
     canvas/index.js
     canvas/note-node.js
     canvas/opaque-node.js
+    canvas/painted-text-inline.js
+    canvas/readonly-atom-node.js
     canvas/rows-node.js
     canvas/section-node.js
     canvas/table-node.js

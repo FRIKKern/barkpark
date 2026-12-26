@@ -371,7 +371,7 @@ export const Image = Node.create({
 
       wireAtomAccessibility(dom, {
         block: { type: "image", locked: node.attrs && node.attrs.locked === true },
-        chipText: "Image",
+        chipText: t("Image"),
         editor,
         getPos,
       });

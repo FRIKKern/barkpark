@@ -1,4 +1,5 @@
 import { wirePaintedTextInline } from "./painted-text-inline.js";
+import { t } from "../i18n.js";
 import { splitLines, replaceLine } from "./filetree-inline.js";
 
 // diff: each painted +/-/context/hunk row's text edits where the reader paints it
@@ -49,7 +50,8 @@ export function wireDiffInline(body, options) {
       const stored = row.stored;
       return [{
         el, textNode: node, domPrefix: row.shown,
-        item: block, index: null, key: "diff", label: `Diff line ${row.index + 1}`, verbatim: true,
+        item: block, index: null, key: "diff", label: `Diff line ${row.index + 1}`,
+        name: t("Diff line %{n}", { n: row.index + 1 }), verbatim: true,
         read: b => {
           const line = splitLines(b.diff)[row.index];
           return typeof line === "string" && line.startsWith(stored) ? line.slice(stored.length) : undefined;

@@ -4542,6 +4542,7 @@ msgstr "Figurtekst"
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:686
 #: lib/barkpark_web/live/studio/studio_live/components/technical_block_editor.ex:62
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "File tree"
 msgstr "Filtre"
@@ -5260,12 +5261,14 @@ msgid "Stage"
 msgstr "Scene"
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:2831
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Stage detail"
 msgstr "Scenedetalj"
 
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:2826
 #: lib/barkpark_web/live/studio/studio_live/components/paper_editor.ex:2826
+#: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "Stage title"
 msgstr "Scenetittel"
@@ -17985,3 +17988,159 @@ msgstr "%{n} kolonner"
 #, elixir-autogen, elixir-format
 msgid "Edit step title: %{title}"
 msgstr "Rediger trinntittelen: %{title}"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "↪ (untitled)"
+msgstr "↪ (uten tittel)"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "↪ %{type}"
+msgstr "↪ %{name}"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Embed"
+msgstr "Innbygging"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgctxt "block name"
+msgid "Diff"
+msgstr "Kodeendring"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Fewer columns"
+msgstr "Færre kolonner"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "More columns"
+msgstr "Flere kolonner"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Card body"
+msgstr "Brødtekst i kortet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Note lead"
+msgstr "Innledning til notatet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Note body"
+msgstr "Brødtekst i notatet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Stat value"
+msgstr "Verdi i nøkkeltallet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Stat label"
+msgstr "Etikett på nøkkeltallet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Stage kind"
+msgstr "Scenetype"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Stage source"
+msgstr "Scenekilde"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Entry kicker"
+msgstr "Stikktittel på stoppet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Entry title"
+msgstr "Tittel på stoppet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Entry body"
+msgstr "Brødtekst på stoppet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Entry unit"
+msgstr "Enhet på stoppet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Entry value"
+msgstr "Verdi på stoppet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Legend A"
+msgstr "Forklaring A"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Legend B"
+msgstr "Forklaring B"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Row delta"
+msgstr "Endring i raden"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Row label"
+msgstr "Radetikett"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Column label"
+msgstr "Kolonneetikett"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Chart caption"
+msgstr "Diagramtekst"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Series label"
+msgstr "Etikett på serien"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Question"
+msgstr "Spørsmål"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Question note"
+msgstr "Merknad til spørsmålet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Option"
+msgstr "Alternativ"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "File tree line %{n}"
+msgstr "Linje %{n} i filtreet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "File tree legend"
+msgstr "Forklaring til filtreet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Diff line %{n}"
+msgstr "Linje %{n} i kodeendringen"
