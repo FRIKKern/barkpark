@@ -32,6 +32,7 @@ import { RedoKeys } from "../redo-keys.js";
 // StarterKit collision. See ./action-node.js.
 import { Action } from "./action-node.js";
 import { BlockBoundary } from "./block-boundary.js";
+import { TurnKeys } from "./block-handle.js";
 
 // The attr-preservation extension — the make-or-break of S1 (see ./bp-attrs.js).
 import { BpAttrs } from "./bp-attrs.js";
@@ -431,6 +432,7 @@ function createCanvasEditor() {
       // A key acts on the caret a click just put down, not the one before it. See
       // ./caret-before-keys.js.
       CaretBeforeKeys,
+      TurnKeys,
       // S3: the divider atom node — a non-prose leaf living INSIDE the canvas
       // document. Registers the `divider` node type (toDOM <hr>, bpId/bpType
       // attrs) so runToTiptap's { type:"divider" } node mounts as an atom and
