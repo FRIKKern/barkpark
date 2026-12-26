@@ -74,7 +74,7 @@ All events are `bubbles: true, composed: true` (cross Shadow DOM). Detail shapes
 | `bp-op` | on debounced edit (300ms) | `{ op: "patch-block", id, patch }`, or an intent op by `data-editor-mode` (below) |
 | `bp-slash-insert` | slash-menu pick | `{ type, afterId, fieldName? }` |
 | `bp-slash-insert` | `> [!type]` callout shorthand | `{ type: "callout", afterId, tone, collapsible: true, collapsed }` |
-| `bp-error` | bad `data-block` JSON; in card-body and table modes, a server shape the editor cannot edit (the draft stays, editing stops) | `{ error, raw }`, or `{ code, error }` with `code` `card_body_source_unsupported`, `table_source_unsupported` or `table_draft_incompatible` |
+| `bp-error` | bad `data-block` JSON; in card-body and table modes, a server shape the editor cannot edit (the draft stays, editing stops, and until it can be edited again a line under the block tells the reader so, in the words of `data-strings`) | `{ error, raw }`, or `{ code, error }` with `code` `card_body_source_unsupported`, `table_source_unsupported` or `table_draft_incompatible` |
 | `bp-local-change` | card-body and table modes: each local edit, before the debounce | `{ token: null }`; a listener may set `token` |
 | `bp-noop` | card-body and table modes: the edit settled to no op | `{ token }`, what the host set on `bp-local-change` |
 

@@ -9,6 +9,7 @@ import {
   tableProjectionMatchesAction,
 } from "./convert.js";
 import { t } from "./i18n.js";
+import { updateLockedLine } from "./locked-line.js";
 
 export const paperEditorRuntimeMethods = Object.freeze({
   // Synchronously emit the debounced patch, if one is pending. Returns true only
@@ -396,6 +397,7 @@ export const paperEditorRuntimeMethods = Object.freeze({
           ? JSON.parse(JSON.stringify(value)) : value;
         this._installTableProjectionDoc(projection.doc);
       }
+      updateLockedLine(this);
       return false;
     }
     if (this._tableDraftJSON &&
@@ -417,9 +419,11 @@ export const paperEditorRuntimeMethods = Object.freeze({
           composed: true,
         }));
       }
+      updateLockedLine(this);
       return false;
     }
     this._tableSourceError = false;
+    updateLockedLine(this);
     this._blockId = value.id;
     this._blockType = "table";
     this._sourceBlock = JSON.parse(JSON.stringify(value));

@@ -1363,6 +1363,7 @@
       "data-alt",
       "data-body-key",
       "data-bp-block",
+      "data-bp-block-locked",
       "data-bp-body",
       "data-bp-callout-body-block",
       "data-bp-callout-readonly",

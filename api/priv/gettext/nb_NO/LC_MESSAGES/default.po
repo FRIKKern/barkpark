@@ -17514,3 +17514,23 @@ msgstr "Innledning til notatet (valgfri)"
 #, elixir-autogen, elixir-format
 msgid "Note label"
 msgstr "Etikett på notatet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "This table can't be edited here right now. What you wrote is still here."
+msgstr "Tabellen kan ikke redigeres her akkurat nå. Det du har skrevet, er fortsatt her."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "This table can't be edited here right now."
+msgstr "Tabellen kan ikke redigeres her akkurat nå."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The text in this card can't be edited here right now. What you wrote is still here."
+msgstr "Teksten i kortet kan ikke redigeres her akkurat nå. Det du har skrevet, er fortsatt her."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The text in this card can't be edited here right now."
+msgstr "Teksten i kortet kan ikke redigeres her akkurat nå."

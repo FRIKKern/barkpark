@@ -1000,6 +1000,17 @@ defmodule BarkparkWeb.StudioLocale do
         gettext(
           "That change would remove protected Table content. Keep this cell as one non-empty text run."
         ),
+      # A table or a card body the server's version has locked.
+      "This table can't be edited here right now. What you wrote is still here." =>
+        gettext("This table can't be edited here right now. What you wrote is still here."),
+      "This table can't be edited here right now." =>
+        gettext("This table can't be edited here right now."),
+      "The text in this card can't be edited here right now. What you wrote is still here." =>
+        gettext(
+          "The text in this card can't be edited here right now. What you wrote is still here."
+        ),
+      "The text in this card can't be edited here right now." =>
+        gettext("The text in this card can't be edited here right now."),
       "This image has no stable ID yet. Try again after saving." =>
         gettext("This image has no stable ID yet. Try again after saving."),
       # A note in the canvas: its preview, and the names of its two fields.

@@ -40,6 +40,7 @@ import {
 import { BpTable, BpTableRow, BpTableCell, BpTableHeaderCell } from "./canvas/table-node.js";
 import { FormatBubble } from "./format-bubble.js";
 import { addStringsFrom, t } from "./i18n.js";
+import { updateLockedLine } from "./locked-line.js";
 import { paperEditorRuntimeMethods } from "./paper-editor-runtime.js";
 import { paperEditorAutocompleteMethods } from "./paper-editor-autocomplete.js";
 // Internal-link marks (wikilink/blockref/tag) — schema registration only, so
@@ -128,6 +129,7 @@ function teardown(el) {
     el._tableEditStatus.remove();
     el._tableEditStatus = null;
   }
+  updateLockedLine(el); // no editor, no line
   el._settleTableLifecycle(false);
 }
 
@@ -402,6 +404,7 @@ class BpPaperEditor extends HTMLElement {
     if (this._editable) {
       this._bubble = new FormatBubble({ editor: this._editor });
     }
+    updateLockedLine(this); // back in the page, and still locked
     // Lifecycle: one-shot bubbling/composed signal a host hook can await
     // (LiveView ignores unknown events → additive, zero regression).
     this.dispatchEvent(
@@ -435,6 +438,7 @@ class BpPaperEditor extends HTMLElement {
           this._editable,
           this._editorMode !== "card-body" && this._editorMode !== "table",
         );
+        updateLockedLine(this);
       }
     }
   }
@@ -690,9 +694,11 @@ class BpPaperEditor extends HTMLElement {
             this._sourceBlock = JSON.parse(JSON.stringify(value));
             this._editor.commands.setContent(projection.doc, { emitUpdate: false });
           }
+          updateLockedLine(this);
           return;
         }
         this._cardBodySourceError = false;
+        updateLockedLine(this);
         this._sourceBlock = JSON.parse(JSON.stringify(value));
         // Body mutations are FIFO. Retire only the head: a concurrent chrome
         // echo can legitimately carry content equal to a later compensating
