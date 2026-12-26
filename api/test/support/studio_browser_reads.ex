@@ -52,11 +52,14 @@ defmodule BarkparkWeb.StudioBrowserReads do
   """
   def wrap(read) when is_function(read, 5) do
     fn pane, node, dataset, scope, title ->
-      IO.puts("pane read by #{inspect(self())}: #{inspect(Map.take(pane, [:kind, :type, :id]))}")
       Process.put(@reading, true)
       trapped = Process.flag(:trap_exit, true)
 
       try do
+        IO.puts(
+          "pane read by #{inspect(self())}: #{inspect(Map.take(pane, [:kind, :type, :id]))}"
+        )
+
         read.(pane, node, dataset, scope, title)
       after
         Process.flag(:trap_exit, trapped)
