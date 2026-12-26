@@ -7090,8 +7090,7 @@
     // phx-update="ignore".
     Hooks.BarkparkFieldCanvas = {
       mounted() {
-        const field = this.el.dataset.field;
-        const docKey = this.el.dataset.docKey;
+        const { field, docKey } = this.el.dataset;
         const seed = (el) => {
           if (!el) return;
           const ds = this.el.dataset.canvasDataset;
@@ -7103,13 +7102,9 @@
           // The canvas holds each batch until the server answers it (below), so
           // a refused or conflicting save is never silently counted as saved.
           el.acknowledgedSaves = true;
-          const raw = this.el.dataset.canvasBlocks;
-          if (!raw) return;
-          try {
-            el.blocks = JSON.parse(raw);
-          } catch (_e) {
-            // Malformed payload — leave the element on its empty default.
-          }
+          const raw = this.el.dataset.canvasBlocks; if (!raw) return;
+          // Malformed payload — leave the element on its empty default.
+          try { el.blocks = JSON.parse(raw); } catch (_e) {}
         };
         seed(this.el.querySelector("bp-paper-canvas"));
         customElements.whenDefined("bp-paper-canvas").then(() => {
@@ -7131,8 +7126,7 @@
         //               the change again), and "Not saved" stays up until a save lands
         this._rev = this.el.dataset.documentRev || null;
         this._requests = 0;
-        let words = {};
-        try { words = JSON.parse(this.el.dataset.saveStrings || "{}"); } catch (_e) {}
+        let words = {}; try { words = JSON.parse(this.el.dataset.saveStrings || "{}"); } catch (_e) {}
         const w = (text) => words[text] || text;
         const banner = (kind, actions) => {
           this._banner?.remove();
@@ -7165,15 +7159,14 @@
           this.el.prepend(el);
           this._banner = el;
         };
-        const clearBanner = () => {
-          this._banner?.remove();
-          this._banner = null;
-        };
-        const send = (ops, seq, _bp_doc = window.BarkparkDocMark ? window.BarkparkDocMark() : "") => { // "Keep mine" resends the first mark
+        const clearBanner = () => { this._banner?.remove(); this._banner = null; };
+        const send = (ops, seq, _bp_doc = window.BarkparkDocMark ? window.BarkparkDocMark() : "") => { // "Keep mine" and a rejoin send the first mark
           const requestId = `field-${field}-${Date.now().toString(36)}-${++this._requests}`;
           const wc = this.el.querySelector("bp-paper-canvas");
+          const sent = this._unanswered = { stored: this.el.dataset.canvasBlocks, ...this._unanswered, seq, _bp_doc }; // `stored`: as the first unanswered batch found it
           this.pushEvent("field-block-ops", { field, ops, if_rev: this._rev, request_id: requestId, _bp_doc }, (reply) => {
             if (!reply || reply.request_id !== requestId) return;
+            if (this._unanswered === sent) this._unanswered = null;
             if (reply.saved === true) {
               if (reply.rev) this._rev = reply.rev;
               clearBanner();
@@ -7198,12 +7191,20 @@
             if (seq != null) wc?.discardInflightOps?.(seq, reply.reason ? { reason: reply.reason } : undefined);
           });
         };
-        this._onCanvasOps = (e) => {
-          const ops = e.detail && e.detail.ops;
-          if (!Array.isArray(ops) || ops.length === 0) return;
-          send(ops, e.detail.seq);
-        };
+        // A batch sent while another is unanswered takes that one's place (below), in the document that one was written in.
+        this._onCanvasOps = ({ detail }) => { if (Array.isArray(detail?.ops) && detail.ops.length) send(detail.ops, detail.seq, this._unanswered?._bp_doc); };
         this.el.addEventListener("bp-canvas-ops", this._onCanvasOps);
+        // The line is back. A push made while it was down is never answered, and the canvas held that batch, and all written after it, for good. The
+        // batch is let go and all of it goes as one, in the document and at the revision the first was written in. If the field was saved meanwhile,
+        // or that batch was and only its answer was lost, that is a conflict as above.
+        this._rejoined = () => {
+          const sent = this._unanswered, wc = this.el.querySelector("bp-paper-canvas"); if (!sent) return;
+          wc?.flushPendingChanges?.(); wc?.discardInflightOps?.(sent.seq); // the flush takes along what still waits for its delay
+          if (this._unanswered === sent) wc?.resendPendingOps?.();
+          if (this._unanswered !== sent || wc?.hasPendingChanges?.()) return; // sent, or a character is being composed: the canvas sends when it is done
+          this._unanswered = null; // all taken back: nothing to send, but that batch may be stored
+          if (this.el.dataset.canvasBlocks !== sent.stored) banner("conflict", [["latest", "Use latest", () => window.location.reload()]]);
+        };
 
         this._onUpdate = (payload) => {
           if (!payload || payload.field !== field || payload.doc_key !== docKey) return;
@@ -7214,9 +7215,8 @@
         };
         this.handleEvent("bp:field-canvas-update", this._onUpdate);
       },
-      destroyed() {
-        if (this._onCanvasOps) this.el.removeEventListener("bp-canvas-ops", this._onCanvasOps);
-      },
+      reconnected() { this._rejoined?.(); },
+      destroyed() { if (this._onCanvasOps) this.el.removeEventListener("bp-canvas-ops", this._onCanvasOps); },
     };
 
     // The paper editor hooks (/assets/bp-paper-editor-hooks.js, non-defer above, the SAME objects the public reader registers). The ones named at bp-paper-bundle-gate:end live next to the async bundle's elements, which can land after the socket joins: each `mounted` waits for both
