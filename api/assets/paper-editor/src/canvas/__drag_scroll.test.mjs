@@ -337,6 +337,7 @@ check("a cancelled drag moves no block, opens no menu and leaves nothing behind"
 check("a drag that loses its pointer, the window or the reader's wish ends there: the release does nothing", () => {
   const key = { key: "Escape", stopImmediatePropagation() {} };
   for (const [type, event] of [["lostpointercapture", {}], ["blur", {}], ["contextmenu", {}], ["keydown", key]]) {
+    window.listeners = []; // the checks above leave drags open, and those would end here too
     const p = page(inPanel);
     const before = [p.grip.listeners.length, window.listeners.length];
     p.grab(1); p.to(300); p.to(440); run(500);
