@@ -17284,3 +17284,33 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "You need write access in this workspace to create a project — ask an owner to add you"
 msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:919
+#, elixir-autogen, elixir-format
+msgid "This is the header row. To remove it, first press \"header\" to make it a normal row."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:923
+#, elixir-autogen, elixir-format
+msgid "This cell spans several rows. Press \"split\" first, then remove the row."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:925
+#, elixir-autogen, elixir-format
+msgid "This cell spans several columns. Press \"split\" first, then remove the column."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:929
+#, elixir-autogen, elixir-format
+msgid "More than one row is selected. Put the cursor in the row to remove."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:931
+#, elixir-autogen, elixir-format
+msgid "More than one column is selected. Put the cursor in the column to remove."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:933
+#, elixir-autogen, elixir-format
+msgid "Without this column, one row would only have merged cells. Split them first, then remove the column."
+msgstr ""

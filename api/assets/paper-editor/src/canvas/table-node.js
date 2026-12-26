@@ -61,9 +61,10 @@
 // in the pure-Node harness (same lazy-DOM discipline as callout-node.js).
 
 import { Node, mergeAttributes } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
 // Merged cells (plan #24): the grid <-> visible-rows model and its structural transforms.
-import { visibleToGrid, gridToVisible, gridTransforms, coverMap, normalizeSpans, width as gridWidth } from "./table-grid.js";
+import { visibleToGrid, gridToVisible, gridTransforms, coverMap, normalizeSpans, areaBetween, changeLine, columnListAfter, originOf, width as gridWidth } from "./table-grid.js";
 import { t } from "../i18n.js";
 
 // Project the production ProseMirror table to the reader's sectioned DOM without
@@ -211,6 +212,8 @@ function colCount(rows) {
   return rows.length ? rows[0].cells.length : 0;
 }
 
+const gridCols = (rows) => gridWidth(toGrid(rows));
+
 function bodyRowCount(rows) {
   return rows.filter((r) => !r.header).length;
 }
@@ -257,11 +260,30 @@ function visibleIndexOf(grid, r, c) {
   }
   return idx;
 }
+// The grid cell of a visible one ({ rowIndex, cellIndex }); the head row is r = -1.
+function gridCell(grid, at) {
+  const head = grid.head ? 1 : 0;
+  if (head && at.rowIndex === 0) return { r: -1, c: at.cellIndex };
+  // A row merged away whole can hold a spare cell with no place in the grid: it is the merged cell's.
+  return gridCoords(grid, at.rowIndex, at.cellIndex) || originOf(grid, at.rowIndex - head, 0);
+}
+// The row and column buttons: the row or column of the caret (`ctx.ends`, `ctx.caret`), else the
+// end. The answer is changeLine's, with the caret's cell as a visible index.
+const LINES = ["addRow", "removeRow", "addCol", "removeCol"];
+function lineTransform(name, rows, ctx) {
+  const g = toGrid(rows);
+  const [a, b] = (ctx?.ends || []).map((at) => gridCell(g, at));
+  const caret = ctx?.caret ? gridCell(g, ctx.caret) : null;
+  const outcome = changeLine(g, name, a ? areaBetween(g, a, b) : null, caret, emptyCell);
+  if (outcome.refused) return outcome;
+  fromGrid(rows, g);
+  return { line: outcome.line, visibleIndex: outcome.caret ? visibleIndexOf(g, outcome.caret.r, outcome.caret.c) : null };
+}
 const TRANSFORMS = {
-  addRow(rows) { const g = toGrid(rows); gridTransforms.addRow(g, emptyCell); fromGrid(rows, g); },
-  removeRow(rows) { const g = toGrid(rows); if (g.rows.length <= 1) return; gridTransforms.removeRow(g); fromGrid(rows, g); },
-  addCol(rows) { const g = toGrid(rows); gridTransforms.addCol(g, emptyCell); fromGrid(rows, g); },
-  removeCol(rows) { const g = toGrid(rows); if (gridWidth(g) <= 1) return; gridTransforms.removeCol(g); fromGrid(rows, g); },
+  addRow(rows, ctx) { return lineTransform("addRow", rows, ctx); },
+  removeRow(rows, ctx) { return lineTransform("removeRow", rows, ctx); },
+  addCol(rows, ctx) { return lineTransform("addCol", rows, ctx); },
+  removeCol(rows, ctx) { return lineTransform("removeCol", rows, ctx); },
   toggleHeader(rows) { const g = toGrid(rows); gridTransforms.toggleHeader(g, emptyCell); fromGrid(rows, g); },
   toggleHeadCol() { return { headCol: "toggle" }; },
   // Merge: the rectangle between the selection's anchor and head cells; with the caret in one cell,
@@ -329,15 +351,15 @@ function cellDepthInfo($pos) {
   return null;
 }
 
-// Every cell's content range in the table, in row-major order.
+// Every cell's content range and visible coordinates in the table, in row-major order.
 // cell-content-start = tablePos + rowOffset + cellOffset + 3
 //   (+1 into the table, +1 into the row, +1 into the cell); end = start + content size.
 function collectCells(tableNode, tablePos) {
   const cells = [];
-  tableNode.forEach((rowNode, rowOffset) => {
-    rowNode.forEach((cellNode, cellOffset) => {
+  tableNode.forEach((rowNode, rowOffset, rowIndex) => {
+    rowNode.forEach((cellNode, cellOffset, cellIndex) => {
       const start = tablePos + rowOffset + cellOffset + 3;
-      cells.push({ start, end: start + cellNode.content.size });
+      cells.push({ start, end: start + cellNode.content.size, rowIndex, cellIndex });
     });
   });
   return cells;
@@ -419,55 +441,102 @@ const cellCoordsOf = ($p, tablePos) => {
   return { rowIndex: $p.index(td), cellIndex: $p.index(ci.depth - 1) };
 };
 
-export function tableAction(editor, name, apply) {
-  if (!["addRow", "removeRow", "addCol", "removeCol"].includes(name)) return false;
-  const { $from, $to } = editor.state.selection;
-  const depth = tableDepthInfo($from);
-  if (depth < 0 || !$from.sameParent($to)) return false;
-  const rows = extractRows($from.node(depth));
-  if (name === "removeRow" && bodyRowCount(rows) <= 1) return false;
-  if (name === "removeCol" && colCount(rows) <= 1) return false;
-  return !apply || transformTable(editor, $from.before(depth), name);
+// The first and last cell the selection covers in the table at `tablePos`, or null when it is not in
+// it. The whole table selected as a block, or a block around it, is not in it; an object in a cell, a
+// cell or a row is. A place between two cells is in none: it gives the whole table, so no row is guessed.
+function selectedEnds(sel, table, tablePos) {
+  if (sel.to <= tablePos || sel.from >= tablePos + table.nodeSize) return null;
+  if (sel.node && sel.from <= tablePos) return null;
+  const cells = collectCells(table, tablePos);
+  const covered = cells.filter((cell) => cell.start <= sel.to && cell.end >= sel.from);
+  const ends = covered.length ? covered : cells;
+  return [ends[0], ends[ends.length - 1]];
 }
 
-function transformTable(editor, pos, name, dir) {
+// Why a row or column button did nothing, in the author's words. The button names are as painted.
+const REFUSED = {
+  headRow: 'This is the header row. To remove it, first press "header" to make it a normal row.',
+  mergedRows: 'This cell spans several rows. Press "split" first, then remove the row.',
+  mergedCols: 'This cell spans several columns. Press "split" first, then remove the column.',
+  severalRows: "More than one row is selected. Put the cursor in the row to remove.",
+  severalCols: "More than one column is selected. Put the cursor in the column to remove.",
+  onlyMerged: "Without this column, one row would only have merged cells. Split them first, then remove the column.",
+};
+
+export function tableAction(editor, name, apply) {
+  if (!LINES.includes(name)) return false;
+  const sel = editor.state.selection;
+  const depth = tableDepthInfo(sel.$from);
+  if (depth < 0 || !sel.$from.sameParent(sel.$to)) return false;
+  const pos = sel.$from.before(depth);
+  const table = sel.$from.node(depth);
+  if (TRANSFORMS[name](extractRows(table), { ends: selectedEnds(sel, table, pos) }).refused) return false;
+  return !apply || transformTable(editor, pos, name);
+}
+
+// `atRest`: nobody has put the caret in the text yet, so a row or column button works at the end.
+// `refuse` hears why a row or column button did nothing.
+function transformTable(editor, pos, name, dir, { atRest = false, refuse } = {}) {
   const cur = editor.state.doc.nodeAt(pos);
   if (!cur || cur.type.name !== "bpTable") return false;
   const sel = editor.state.selection;
   const ctx = { anchor: cellCoordsOf(sel.$anchor, pos), head: cellCoordsOf(sel.$head, pos) };
+  ctx.caret = ctx.anchor || ctx.head;
+  ctx.ends = atRest ? null : selectedEnds(sel, cur, pos);
+  // A selected cell or row has no caret of its own: it goes in the first cell.
+  if (!ctx.caret && sel.node && ctx.ends) ctx.caret = ctx.ends[0];
+  const line = LINES.includes(name);
+  const rows = extractRows(cur);
+  const outcome = TRANSFORMS[name](rows, ctx, dir);
+  if (line && outcome.refused) {
+    if (REFUSED[outcome.refused]) refuse?.(t(REFUSED[outcome.refused]));
+    return false;
+  }
   const before = editor.state.doc;
   editor
     .chain()
     .focus()
     .command(({ tr, dispatch }) => {
-      const rows = extractRows(cur);
-      const outcome = TRANSFORMS[name](rows, ctx, dir);
       if (!rows.length) return false;
       if ((name === "merge" || name === "split") && !outcome) return false;
       const headCol = name === "toggleHeadCol" ? !cur.attrs.headCol : !!cur.attrs.headCol;
       const newTable = editor.schema.nodes.bpTable.create(
-        { ...cur.attrs, headCol },
+        { ...cur.attrs, headCol, ...(name === "addCol" || name === "removeCol" ? columnAttrs(cur.attrs, name, outcome.line) : {}) },
         buildRowNodes(editor.schema, rows, headCol)
       );
       if (dispatch) {
+        // A row or column is a step of its own: undo does not take the words typed just before with it.
+        if (line) closeHistory(tr);
         tr.replaceWith(pos, pos + cur.nodeSize, newTable);
-        // A merge or split lands the caret in the cell it acted on.
-        if (outcome && typeof outcome.visibleIndex === "number") {
+        if (line) {
+          const cell = outcome.visibleIndex == null ? null : collectCells(newTable, pos)[outcome.visibleIndex];
+          const offset = ctx.anchor ? sel.$anchor.parentOffset : ctx.head ? sel.$head.parentOffset : 0;
+          if (cell) tr.setSelection(TextSelection.create(tr.doc, Math.min(cell.start + offset, cell.end)));
+        } else if (outcome && typeof outcome.visibleIndex === "number") {
+          // A merge or split lands the caret in the cell it acted on.
           const cell = collectCells(newTable, pos)[outcome.visibleIndex];
           if (cell) tr.setSelection(TextSelection.create(tr.doc, cell.end, cell.end));
-        } else if (ctx.anchor && ["addRow", "removeRow", "addCol", "removeCol"].includes(name)) {
-          const row = Math.min(ctx.anchor.rowIndex, newTable.childCount - 1);
-          const col = Math.min(ctx.anchor.cellIndex, newTable.child(row).childCount - 1);
-          let offset = col;
-          for (let i = 0; i < row; i++) offset += newTable.child(i).childCount;
-          const cell = collectCells(newTable, pos)[offset];
-          if (cell) tr.setSelection(TextSelection.create(tr.doc, Math.min(cell.start + sel.$anchor.parentOffset, cell.end)));
         }
       }
       return true;
     })
     .run();
   return editor.state.doc !== before;
+}
+
+// What the table keeps per column follows its column: the widths, and the column types (numbers set
+// to the right) that ride in the stored block.
+function columnAttrs(attrs, name, line) {
+  const widths = columnListAfter(attrs.colWidths, name, line, null);
+  const out = { colWidths: Array.isArray(widths) && widths.some((w) => w != null) ? widths : null };
+  const block = attrs.bpTableSource?.block;
+  if (Array.isArray(block?.cols)) {
+    const { cols, ...rest } = block;
+    const next = columnListAfter(cols, name, line, {});
+    const left = next.some((c) => c && (typeof c !== "object" || Object.keys(c).length));
+    out.bpTableSource = { ...attrs.bpTableSource, block: left ? { ...rest, cols: next } : rest };
+  }
+  return out;
 }
 
 export const BpTable = Node.create({
@@ -481,6 +550,15 @@ export const BpTable = Node.create({
 
   addAttributes() {
     return tableAttributes();
+  },
+
+  // A mounted canvas rests its caret in the first text, which can be a table's. Until the text has had
+  // the focus nobody has put it there, or seen it.
+  addStorage() {
+    return { focused: false };
+  },
+  onFocus() {
+    this.storage.focused = true;
   },
 
   // Specific parse so our own DOM round-trips first; a pasted BARE <table> (no
@@ -641,7 +719,10 @@ export const BpTable = Node.create({
         if (typeof getPos !== "function") return;
         const pos = getPos();
         if (pos == null) return;
-        transformTable(editor, pos, name, dir);
+        transformTable(editor, pos, name, dir, {
+          atRest: !editor.storage.bpTable.focused,
+          refuse: (message) => dom.closest("bp-paper-canvas")?._showHTMLPasteNotice(message),
+        });
       };
 
       const mkBtn = (label, title, name, disabled = false) => {
@@ -704,7 +785,7 @@ export const BpTable = Node.create({
             controls.appendChild(mergeRow);
           }
           delRowBtn.disabled = bodyRowCount(rows) <= 1;
-          delColBtn.disabled = colCount(rows) <= 1;
+          delColBtn.disabled = gridCols(rows) <= 1;
           return;
         }
 

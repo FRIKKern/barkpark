@@ -915,6 +915,22 @@ defmodule BarkparkWeb.StudioLocale do
       "Table" => gettext("Table"),
       "Table columns" => gettext("Table columns"),
       "Table rows" => gettext("Table rows"),
+      "This is the header row. To remove it, first press \"header\" to make it a normal row." =>
+        gettext(
+          "This is the header row. To remove it, first press \"header\" to make it a normal row."
+        ),
+      "This cell spans several rows. Press \"split\" first, then remove the row." =>
+        gettext("This cell spans several rows. Press \"split\" first, then remove the row."),
+      "This cell spans several columns. Press \"split\" first, then remove the column." =>
+        gettext("This cell spans several columns. Press \"split\" first, then remove the column."),
+      "More than one row is selected. Put the cursor in the row to remove." =>
+        gettext("More than one row is selected. Put the cursor in the row to remove."),
+      "More than one column is selected. Put the cursor in the column to remove." =>
+        gettext("More than one column is selected. Put the cursor in the column to remove."),
+      "Without this column, one row would only have merged cells. Split them first, then remove the column." =>
+        gettext(
+          "Without this column, one row would only have merged cells. Split them first, then remove the column."
+        ),
       "Tabs" => gettext("Tabs"),
       "Task list" => gettext("Task list"),
       "task list query filter" => gettext("task list query filter"),
