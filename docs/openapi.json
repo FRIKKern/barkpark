@@ -21949,15 +21949,35 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "properties": {
+                    "accepted": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "description": "Id of the stored user row. Absent, with seq, when the turn runs but its row could not be stored.",
+                      "type": "integer"
+                    },
+                    "seq": {
+                      "description": "The row's seq in the session, as in the session's messages.",
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "accepted"
+                  ],
+                  "type": "object"
                 }
               }
             },
-            "description": "Mutation applied."
+            "description": "Accepted: the turn was sent. id and seq name the user row this request stored."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

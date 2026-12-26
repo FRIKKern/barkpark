@@ -357,11 +357,12 @@ defmodule BarkparkWeb.ChatController do
   # ── POST /v1/chat/sessions/:id/messages ────────────────────────────────────
 
   @doc """
-  Send a user turn. `{content, attachments?}` → 202 `{accepted:true}`, where
-  `attachments` names up to four images or files stored for THIS session (after
-  the tenant oracle, `ChatUserTurn`). Brings the runtime up (`Recorder.ensure/1`)
-  and dispatches through the single Session process; the server does not
-  distinguish queued (the client badges from local turn state, D12).
+  Send a user turn. `{content, attachments?}` → 202 `{accepted:true, id, seq}`,
+  the stored user row's id and seq (both absent when the turn runs but its row
+  could not be stored). `attachments` names up to four images or files stored for
+  THIS session (after the tenant oracle, `ChatUserTurn`). Brings the runtime up
+  (`Recorder.ensure/1`) and dispatches through the single Session process; the
+  server does not distinguish queued (the client badges from local turn state, D12).
   """
   def create_message(conn, %{"id" => id} = params) do
     body = Map.drop(params, ["id"])
@@ -380,8 +381,9 @@ defmodule BarkparkWeb.ChatController do
       # derived `resume?` from the pre-turn message_count, so the append cannot
       # false-flip turn 1 into a resume.
       with :ok <- ensure_and_send(id, session, turn.content, command_key, conn),
-           :ok <- ChatUserTurn.persist_sent_once(session, content, turn.metadata, command_key) do
-        conn |> put_status(:accepted) |> json(%{accepted: true})
+           {:ok, row} <-
+             ChatUserTurn.persist_sent_once(session, content, turn.metadata, command_key) do
+        conn |> put_status(:accepted) |> json(Map.merge(%{accepted: true}, row || %{}))
       else
         {:error, reason} -> send_failure_response(conn, reason)
       end

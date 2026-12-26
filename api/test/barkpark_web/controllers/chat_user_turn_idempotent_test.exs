@@ -34,7 +34,7 @@ defmodule BarkparkWeb.ChatUserTurnIdempotentTest do
     {:ok, session} = StudioChat.create_session(%{id: Ecto.UUID.generate(), mode: "plan"})
     key = Ecto.UUID.generate()
 
-    assert :ok =
+    assert {:ok, named} =
              ChatUserTurn.persist_sent(
                session,
                "once",
@@ -44,6 +44,7 @@ defmodule BarkparkWeb.ChatUserTurnIdempotentTest do
              )
 
     assert [row] = user_rows(session.id)
+    assert named == %{id: row.id, seq: row.seq}
     assert row.source_markdown == "once"
     assert row.metadata["command_key"] == key
   end
@@ -51,7 +52,7 @@ defmodule BarkparkWeb.ChatUserTurnIdempotentTest do
   test "a commit that raised and a retry that failed: 202, one row, the host's lease left to run" do
     %{session: session, key: key, lease_id: lease_id} = registered_host_turn()
 
-    assert :ok =
+    assert {:ok, %{id: id}} =
              ChatUserTurn.persist_sent(
                session,
                "kept",
@@ -60,7 +61,7 @@ defmodule BarkparkWeb.ChatUserTurnIdempotentTest do
                appends([:commit_then_raise, :raise])
              )
 
-    assert [%{source_markdown: "kept"}] = user_rows(session.id)
+    assert [%{id: ^id, source_markdown: "kept"}] = user_rows(session.id)
     assert %ExecutionLease{status: "leased"} = Repo.get!(ExecutionLease, lease_id)
     assert Repo.all(from(e in ExecutionEvent, where: e.lease_id == ^lease_id)) == []
   end
@@ -79,8 +80,10 @@ defmodule BarkparkWeb.ChatUserTurnIdempotentTest do
     {:ok, session} = StudioChat.create_session(%{id: Ecto.UUID.generate(), mode: "plan"})
     key = Ecto.UUID.generate()
 
-    assert :ok = ChatUserTurn.persist_sent(session, "plain", @metadata, key)
-    assert [%{metadata: %{"origin" => "api", "command_key" => ^key}}] = user_rows(session.id)
+    assert {:ok, %{id: id}} = ChatUserTurn.persist_sent(session, "plain", @metadata, key)
+
+    assert [%{id: ^id, metadata: %{"origin" => "api", "command_key" => ^key}}] =
+             user_rows(session.id)
   end
 
   # An append function that plays `steps` in order, one per call, then the

@@ -188,11 +188,12 @@ defmodule BarkparkWeb.ChatMessageFileAttachmentsTest do
        %{member: member, host_id: host_id, sid: sid} do
     id = upload!(member, sid, @csv)
 
-    assert send_message(member, sid, %{
-             content: "read this",
-             attachments: [%{id: id, name: "notes.csv"}]
-           })
-           |> json_response(202) == %{"accepted" => true}
+    answer =
+      send_message(member, sid, %{
+        content: "read this",
+        attachments: [%{id: id, name: "notes.csv"}]
+      })
+      |> json_response(202)
 
     # What the runtime is handed: the text block and a document block titled
     # with the name (the Messages API shape).
@@ -226,6 +227,7 @@ defmodule BarkparkWeb.ChatMessageFileAttachmentsTest do
 
     # The user row and its wire reference carry the name.
     [row] = StudioChat.list_messages(sid, :global)
+    assert answer == %{"accepted" => true, "id" => row.id, "seq" => row.seq}
     assert [%{"name" => "notes.csv", "media_type" => "text/plain"}] = row.metadata["attachments"]
 
     [message] =
