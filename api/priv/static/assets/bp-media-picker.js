@@ -441,6 +441,29 @@ function bpSerializeNoPicture(meta, refShape) {
   return empty ? "" : JSON.stringify(o);
 }
 
+// Says something on the page itself, for a field that is no longer there to say
+// it: the desk's toast, else a notice under <body>, outside what LiveView draws.
+const BP_MP_TELL_MS = 10000;
+function bpMediaPickerTell(title, description) {
+  const desk = window.BarkparkDeskToast;
+  if (desk && desk.toast({ tone: "caution", title: title, description: description, ms: BP_MP_TELL_MS }) != null) return;
+  const notice = document.createElement("div");
+  notice.setAttribute("role", "alert");
+  notice.className = "flash flash-error";
+  notice.style.cssText =
+    "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:1000;margin:0;" +
+    "width:max-content;max-width:min(560px,calc(100vw - 32px));";
+  notice.textContent = description ? title + ". " + description : title;
+  document.body.appendChild(notice);
+  setTimeout(() => notice.remove(), BP_MP_TELL_MS);
+}
+
+// The document the editor form holds, or null on a page with no such form.
+function bpMediaPickerDoc() {
+  const form = document.getElementById("editor-form");
+  return form ? form.getAttribute("phx-value-_bp_doc") : null;
+}
+
 class BpMediaPicker extends HTMLElement {
   constructor() {
     super();
@@ -457,6 +480,8 @@ class BpMediaPicker extends HTMLElement {
     this._strings = bpMediaPickerStrings(this);
     if (this._mounted) return;
     this._mounted = true;
+    // A field of a form, not a picker a paper's canvas holds.
+    this._inForm = typeof this.closest === "function" && !!this.closest('[phx-update="ignore"][phx-hook="BarkparkFieldBridge"]');
 
     const raw = this.getAttribute("value") || "";
     // A move in the page (a patch that re-inserts the field) connects it
@@ -591,8 +616,59 @@ class BpMediaPicker extends HTMLElement {
     return typeof strings[key] === "string" ? strings[key] : fallback;
   }
 
+  // ── an image chosen for a field that is gone ──────────────────────────────
+  // The library or an upload can be open when somebody else's save takes the
+  // row away. There is no field to put the image in, and it goes in no other
+  // row: the page says that it was not added. It is in the library.
+  _isGone() {
+    return !!this._inForm && this.isConnected === false;
+  }
+
+  _tellNotAdded() {
+    bpMediaPickerTell(
+      this._t("not_added", "The image was not added"),
+      this._t("not_added_why", "Its field was removed or changed first. The image is in the library: choose it again where you want it.")
+    );
+  }
+
+  // The row can also go in the moment before the choice is posted (the hidden
+  // input's own delay); LiveView then drops the post. Not when the picker only
+  // moved, was drawn anew, or another document was opened.
+  //
+  // So can a refused upload's: LiveView holds a redraw back until the page's own
+  // post is answered, so the field can show the words and go a moment later.
+  // They are then said on the page. A patch runs to its end in one go: the
+  // microtask comes after all of it.
+  _tellWhatWasLeft() {
+    for (const kind of ["_lastPick", "_lastError"]) {
+      const left = this[kind];
+      this[kind] = null;
+      if (!left || Date.now() >= left.until) continue;
+      queueMicrotask(() => {
+        if (this.isConnected) this[kind] = this[kind] || left;
+        else if (bpMediaPickerDoc() === left.doc && !document.getElementById(left.input)) left.tell();
+      });
+    }
+  }
+
+  _noted(input, ms, tell) {
+    const doc = bpMediaPickerDoc();
+    return input && doc !== null && ms > 0 ? { input: input.id, doc: doc, until: Date.now() + ms, tell: tell } : null;
+  }
+
+  _hiddenInput() {
+    return document.getElementById(this.dataset.bridgeTarget || "");
+  }
+
+  _notePick() {
+    const input = this._hiddenInput();
+    const delay = input ? parseInt(input.getAttribute("phx-debounce"), 10) : NaN;
+    this._lastPick = this._noted(input, delay, () => this._tellNotAdded());
+  }
+
   disconnectedCallback() {
     this._mounted = false;
+    this._tellWhatWasLeft();
     const hadFocus = this._menuHasFocus();
     this._closeContextMenu();
     // A remote save re-mounts the field (its wrapper's id changes), so the
@@ -1256,6 +1332,9 @@ class BpMediaPicker extends HTMLElement {
   }
 
   _setError(msg) {
+    const gone = this._isGone();
+    if (msg && gone) bpMediaPickerTell(msg);
+    if (this._inForm) this._lastError = msg && !gone ? this._noted(this._hiddenInput(), BP_MP_TELL_MS, () => bpMediaPickerTell(msg)) : null;
     if (!this._errorEl) return;
     this._errorEl.textContent = msg || "";
     this._errorEl.style.display = msg ? "" : "none";
@@ -1440,6 +1519,8 @@ class BpMediaPicker extends HTMLElement {
     this._setError("");
     this._renderPreview();
     if (this._altInput) this._altInput.value = this._meta.alt || "";
+    if (this._isGone()) return this._tellNotAdded();
+    if (this._inForm) this._notePick();
     this._emit();
     if (this._meta.assetId && (this._meta.width == null || this._meta.height == null)) {
       this._resolveDimensions(this._meta.assetId);

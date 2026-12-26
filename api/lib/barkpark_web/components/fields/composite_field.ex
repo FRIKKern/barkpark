@@ -624,9 +624,13 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # picker and hidden input, and the next autosave posted its image here
   # (task-1a8a3e408d787608). A picked image changes the value, so the remount
   # it causes lands on the value the picker just chose.
+  #
+  # On the desk the id names the row by its `_key`, so the wrapper goes with its
+  # row. Only the wrapper is patched: `data-pick-subfield` says which place the
+  # row has now, and bp-rt-rename.js gives the inputs inside that name.
   defp image_subfield_input(assigns) do
     ~H"""
-    <div id={"bp-mp-wrap-#{@input_id}-#{:erlang.phash2(@value)}"} phx-update="ignore" phx-hook="BarkparkFieldBridge">
+    <div id={"bp-mp-wrap-#{@input_id}-#{:erlang.phash2(@value)}"} phx-update="ignore" phx-hook="BarkparkFieldBridge" data-pick-subfield={@input_name}>
       <input type="hidden" id={"bp-mp-hidden-#{@input_id}"} name={@input_name} value={@value} phx-debounce="500" />
       <input :if={String.starts_with?(@input_name, "doc[")} type="hidden" name="_bp_drawn_in[]" value={Jason.encode!([@input_name, @value])} />
       <bp-media-picker data-strings={BarkparkWeb.StudioLocale.component_strings(:media)}
