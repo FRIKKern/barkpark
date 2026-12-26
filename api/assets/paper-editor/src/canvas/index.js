@@ -43,6 +43,7 @@ import * as mountMethods from "./canvas-mount.js";
 import * as opsMethods from "./canvas-ops.js";
 import * as serverMethods from "./canvas-server.js";
 import { isFigureSingletonCanvas } from "./figure-context.js";
+import { uploadImage } from "./image-upload.js";
 import { canvasToMarkdown } from "./markdown-export.js";
 import { sawVersion } from "./undo-own-steps.js";
 import {
@@ -334,35 +335,7 @@ class BpPaperCanvas extends HTMLElement {
   }
 
   async _uploadImage(key, file, previewUrl) {
-    const uploader = this._mediaUploader;
-    const editor = this._editor;
-    const seed = this._pendingInput.seed;
-    const initialAlt = this._findUploadNode(key)?.node.attrs.alt;
-    const release = () => { if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch (_) {} } };
-    const settle = patch => {
-      // A disconnected/remounted canvas must never consume an old callback.
-      if (this._editor !== editor || editor.isDestroyed || seed !== this._pendingInput.seed) return;
-      const receipt = { editor, initialAlt, patch: { ...patch, uploadKey: null } };
-      this._uploadResults.set(key, receipt);
-      this._patchUploadNode(key, receipt);
-    };
-    if (typeof uploader !== "function") {
-      settle({ uploading: null, uploadError: "no media uploader is connected" });
-      return;
-    }
-    try {
-      const result = await uploader(file);
-      const src = result && typeof result === "object" ? result.src || result.url || "" : String(result || "");
-      if (!src) throw new Error("the uploader returned no url");
-      const patch = { src, uploading: null, uploadError: null, previewUrl: null };
-      if (result && result.alt) patch.alt = String(result.alt);
-      settle(patch);
-      // Let the <img> switch to the uploaded source before the object URL goes.
-      setTimeout(release, 2000);
-    } catch (e) {
-      settle({ uploading: null, uploadError: (e && e.message) || String(e) });
-      setTimeout(release, 60000);
-    }
+    return uploadImage(this, key, file, previewUrl);
   }
 
   set mediaUploader(fn) {
@@ -420,7 +393,7 @@ class BpPaperCanvas extends HTMLElement {
     const at = matches[0];
     const cur = editor.state.doc.nodeAt(at);
     if (cur.attrs.src !== node.attrs.src || cur.attrs.alt !== node.attrs.alt) return false;
-    const attrs = { ...cur.attrs, src, uploadError: null };
+    const attrs = { ...cur.attrs, src, uploadError: null, uploadKey: null };
     if (typeof picked.alt === "string") attrs.alt = picked.alt;
     if (Number.isFinite(picked.width) && picked.width >= 16) attrs.width = Math.round(picked.width);
     editor.view.dispatch(editor.state.tr.setNodeMarkup(at, undefined, attrs));
