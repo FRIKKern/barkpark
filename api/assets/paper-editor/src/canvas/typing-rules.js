@@ -8,6 +8,7 @@
 // for as long as it asks. A mark that turns a whole block (`# `, `- `) also answers null in a block the
 // turn-into keys leave alone, such as a callout, whose title would go: there the letters stay letters.
 import { canTurn } from "./block-handle.js";
+import { inCell } from "./cell-paste.js";
 import { typingRulesOff } from "./host-switches.js";
 import { markAllowed, parseVocabulary, transactionVetoesVocabulary } from "./vocabulary.js";
 import { Extension, getExtensionField } from "@tiptap/core";
@@ -79,14 +80,15 @@ function askLinks(host, plugins, type) {
 }
 
 // Tiptap makes a numbered list of pasted plain text whose lines start `1.` or `A.`. Where the field holds
-// none the list was refused and the text (`A. Hansen wrote`) went with it, so there it is left as text.
+// none the list was refused and the text (`A. Hansen wrote`) went with it, so there it is left as text. So it is in a
+// table's cell, which holds no list: the table was taken apart to make room for one.
 function askPastedLists(host, plugins) {
   for (const { props } of plugins) {
     const { handlePaste } = props;
     if (!handlePaste) continue;
     props.handlePaste = (...paste) => {
       const vocab = parseVocabulary(host.getAttribute("data-vocabulary"));
-      return (!vocab || vocab.lists.includes("number")) && handlePaste(...paste);
+      return (!vocab || vocab.lists.includes("number")) && !inCell(paste[0].state.selection) && handlePaste(...paste);
     };
   }
   return plugins;
