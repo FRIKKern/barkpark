@@ -351,7 +351,7 @@ function swapList(editor, from, list) {
 }
 
 // Whether a selected line stands in a list of the document's template. Such a list stays as it is, with the lists in it.
-function inLockedList({ doc, selection }) {
+export function inLockedList({ doc, selection }) {
   return selectedLines({ doc, selection }).some(({ pos }) => {
     const $line = doc.resolve(pos + 1);
     for (let depth = $line.depth; depth > 0; depth -= 1) if (isList($line.node(depth)) && $line.node(depth).attrs.locked === true) return true;
@@ -364,22 +364,28 @@ export function toggleLinesList(editor, name) {
   return !inLockedList(editor.state) && editor.chain().focus()[name]().run();
 }
 
-// Mod-Shift-9 across text and a list that stand side by side: one checklist with the list's id, each line of text an open
-// item in its place, and the list's items at their depth. Tiptap's own command puts the list into the text's item.
-// False: something else is selected, and Tiptap's goes on.
-function joinToTicks(editor) {
+// Mod-Shift-7, 8 and 9 across text and a list that stand side by side: one list of the kind `name` with the list's id, each
+// line of text an item in its place (an open one in a checklist), and the list's items at their depth. Tiptap's own command
+// puts the list into the text's item. False: something else is selected, and Tiptap's goes on.
+function joinLines(editor, name) {
   const { state } = editor;
-  const { paragraph, taskList, taskItem } = state.schema.nodes;
+  const { paragraph, taskList, taskItem, listItem, [name]: type } = state.schema.nodes;
+  const itemType = type === taskList ? taskItem : listItem;
+  const asType = (node) => {
+    if (type === taskList) return withTicks(node);
+    return node.type === taskList ? withoutTicks(node, name) : type.create(node.attrs, node.content);
+  };
   const { parent, startIndex, endIndex, start } = state.selection.$from.blockRange(state.selection.$to);
   const blocks = parent.content.content.slice(startIndex, endIndex);
   const list = blocks.find(isList);
-  if (!list || blocks.every(isList) || !blocks.every((node) => isList(node) || (node.isTextblock && paragraph.validContent(node.content)))) return false;
-  if (!parent.canReplaceWith(startIndex, endIndex, taskList)) return true;
+  // The text of an item and the lists under it are one line of a list, not lines side by side.
+  if (!list || isListItem(parent) || blocks.every(isList) || !blocks.every((node) => isList(node) || (node.isTextblock && paragraph.validContent(node.content)))) return false;
+  if (!parent.canReplaceWith(startIndex, endIndex, type)) return true;
   const tr = closeHistory(state.tr);
   // A list keeps its size as another kind, so the person's own selection still fits. The later steps take it along.
   let pos = start;
   for (const node of blocks) {
-    if (isList(node) && node.type !== taskList) tr.replaceWith(pos, pos + node.nodeSize, withTicks(node));
+    if (isList(node) && node.type !== type) tr.replaceWith(pos, pos + node.nodeSize, asType(node));
     pos += node.nodeSize;
   }
   tr.setSelection(Selection.fromJSON(tr.doc, state.selection.toJSON()));
@@ -387,11 +393,11 @@ function joinToTicks(editor) {
     pos -= node.nodeSize;
     if (!isList(node)) {
       tr.setNodeMarkup(pos, paragraph, { ...node.attrs, bpId: null, bpType: null });
-      tr.wrap(tr.doc.resolve(pos + 1).blockRange(), [{ type: taskList }, { type: taskItem, attrs: { checked: false } }]);
+      tr.wrap(tr.doc.resolve(pos + 1).blockRange(), [{ type }, { type: itemType, attrs: type === taskList ? { checked: false } : null }]);
     }
     if (node !== blocks.at(-1)) tr.join(pos + tr.doc.nodeAt(pos).nodeSize);
   }
-  editor.view.dispatch(tr.setNodeMarkup(start, taskList, list.attrs));
+  editor.view.dispatch(tr.setNodeMarkup(start, type, list.attrs));
   return true;
 }
 
@@ -401,7 +407,7 @@ function turnListToTicks(editor) {
   const { $from, $to } = editor.state.selection;
   const lists = [];
   for (let depth = $from.sharedDepth($to.pos); depth > 0; depth -= 1) if (isList($from.node(depth))) lists.push(depth);
-  if (!lists.length) return joinToTicks(editor);
+  if (!lists.length) return joinLines(editor, "taskList");
   if ($from.node(lists[0]).type.name === "taskList") return false;
   swapList(editor, $from.before(lists[0]), withTicks($from.node(lists[0])));
   return true;
@@ -453,6 +459,8 @@ export const TurnKeys = Extension.create({
       ...ask,
       ...headings,
       "Mod-Alt-0": () => !canTurn(this.editor) || turnLinesToText(this.editor),
+      "Mod-Shift-7": () => ask["Mod-Shift-7"]() || joinLines(this.editor, "orderedList"),
+      "Mod-Shift-8": () => ask["Mod-Shift-8"]() || joinLines(this.editor, "bulletList"),
       "Mod-Shift-9": () => ask["Mod-Shift-9"]() || turnListToTicks(this.editor),
     };
   },
