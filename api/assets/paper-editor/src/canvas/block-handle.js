@@ -360,15 +360,29 @@ export function inLockedList({ doc, selection }) {
   });
 }
 
-// The palette's "Bullet list" and "Ordered list": Tiptap's own command, but not in a locked list. `name`: the command's.
-export function toggleLinesList(editor, name) {
-  return !inLockedList(editor.state) && editor.chain().focus()[name]().run();
+const TOGGLED = { toggleBulletList: "bulletList", toggleOrderedList: "orderedList" };
+
+// The one way to a bulleted or a numbered list: the palette's rows, the host's toolbar, and Mod-Shift-7 and 8. Not in a
+// locked list. `name`: Tiptap's own command, which runs where joinLines has nothing to join, or what the caller has instead.
+export function toggleLinesList(editor, name, otherwise = () => editor.chain().focus()[name]().run()) {
+  const { doc } = editor.state;
+  if (inLockedList(editor.state)) return false;
+  if (!canTurn(editor) || !joinLines(editor, TOGGLED[name])) return otherwise();
+  editor.commands.focus();
+  return editor.state.doc !== doc;
 }
 
-// Mod-Shift-7, 8 and 9 across text and a list that stand side by side: one list of the kind `name` with the list's id, each
-// line of text an item in its place (an open one in a checklist), and the list's items at their depth. Tiptap's own command
-// puts the list into the text's item. False: something else is selected, and Tiptap's goes on.
-function joinLines(editor, name) {
+// Whether toggleLinesList would join the selected lines, and no lock or field rule would hold that back. Null: nothing to join.
+export function canJoinLines(editor, name) {
+  let can = false;
+  const joins = canTurn(editor) && joinLines(editor, TOGGLED[name], (tr) => { can = editor.state.filterTransaction(tr); });
+  return joins ? can : null;
+}
+
+// Text and a list that stand side by side: one list of the kind `name` with the list's id, each line of text an item in
+// its place (an open one in a checklist), and the list's items at their depth. Tiptap's own command puts the list into the
+// text's item. False: something else is selected, and Tiptap's goes on.
+function joinLines(editor, name, dispatch = (tr) => editor.view.dispatch(tr)) {
   const { state } = editor;
   const { paragraph, taskList, taskItem, listItem, [name]: type } = state.schema.nodes;
   const itemType = type === taskList ? taskItem : listItem;
@@ -398,7 +412,7 @@ function joinLines(editor, name) {
     }
     if (node !== blocks.at(-1)) tr.join(pos + tr.doc.nodeAt(pos).nodeSize);
   }
-  editor.view.dispatch(tr.setNodeMarkup(start, type, list.attrs));
+  dispatch(tr.setNodeMarkup(start, type, list.attrs));
   return true;
 }
 
@@ -416,8 +430,11 @@ function turnListToTicks(editor) {
 
 // The palette's "Paragraph" and Mod-Alt-0: the lines the selection stands in become text. Tiptap's own command does it
 // where none of them is an item of a list; an item it leaves as it is, or takes out without the list's id.
+// False: a lock held the change back, and nothing is changed.
 export function turnLinesToText(editor) {
   const { state } = editor;
+  let changes = false;
+  const run = (chain) => chain.command(({ tr }) => { changes = tr.docChanged; return true; }).run() && !(changes && editor.state.doc === state.doc);
   const { from, to } = state.selection;
   const others = [];
   let items = 0;
@@ -427,8 +444,8 @@ export function turnLinesToText(editor) {
     else if (node.type.name !== "paragraph") others.push(pos + 1);
     return false;
   });
-  if (!items) return editor.chain().focus().setParagraph().run();
-  return editor.chain().focus().command(({ tr }) => {
+  if (!items) return run(editor.chain().focus().setParagraph());
+  return run(editor.chain().focus().command(({ tr }) => {
     closeHistory(tr);
     if (!itemsToBlocks(tr, from, to, state.schema.nodes.paragraph)) return true;
     for (const line of others) {
@@ -436,7 +453,7 @@ export function turnLinesToText(editor) {
       tr.setBlockType(at, at, state.schema.nodes.paragraph);
     }
     return true;
-  }).run();
+  }));
 }
 
 // The palette's headings and Mod-Alt-1 to 6: the lines the selection stands in, or text again when they are that heading
@@ -456,12 +473,18 @@ export const TurnKeys = Extension.create({
     const ask = Object.fromEntries(keys.map((key) => [key, () => !canTurn(this.editor) || inLockedList(this.editor.state)]));
     // A turn that is refused takes the key too: Tiptap's own would leave some of the lines as they are.
     const headings = Object.fromEntries([1, 2, 3, 4, 5, 6].map((level) => [`Mod-Alt-${level}`, () => !canTurn(this.editor) || toggleLinesHeading(this.editor, level) || true]));
+    // Taken when there is something to join, also when a lock holds it back. If not, Tiptap's own goes on.
+    const join = (name) => {
+      let taken = true;
+      toggleLinesList(this.editor, name, () => { taken = false; });
+      return taken;
+    };
     return {
       ...ask,
       ...headings,
-      "Mod-Alt-0": () => !canTurn(this.editor) || turnLinesToText(this.editor),
-      "Mod-Shift-7": () => ask["Mod-Shift-7"]() || joinLines(this.editor, "orderedList"),
-      "Mod-Shift-8": () => ask["Mod-Shift-8"]() || joinLines(this.editor, "bulletList"),
+      "Mod-Alt-0": () => !canTurn(this.editor) || turnLinesToText(this.editor) || true,
+      "Mod-Shift-7": () => ask["Mod-Shift-7"]() || join("toggleOrderedList"),
+      "Mod-Shift-8": () => ask["Mod-Shift-8"]() || join("toggleBulletList"),
       "Mod-Shift-9": () => ask["Mod-Shift-9"]() || turnListToTicks(this.editor),
     };
   },
