@@ -60,8 +60,9 @@ test("every input rule of the editor is listed here, and nothing else handles ty
   assert.deepEqual(listed.sort(), Object.keys(SAMPLES).sort());
   const handlers = state.plugins.filter((plugin) => plugin.props.handleTextInput);
   assert.equal(handlers.filter((plugin) => plugin.spec.isInputRules).length, listed.length, "one plugin for each extension with rules");
-  // block-boundary.js, card-menu.js and inline-object.js guard a selected block or object; wikilink-input.js links [[Title]].
-  assert.equal(handlers.filter((plugin) => !plugin.spec.isInputRules).length, 4, "a new handler of typed text belongs in this test");
+  // block-boundary.js, card-menu.js and inline-object.js guard a selected block or object; wikilink-input.js links [[Title]];
+  // table-keys.js keeps the cells when a letter is typed over several.
+  assert.equal(handlers.filter((plugin) => !plugin.spec.isInputRules).length, 5, "a new handler of typed text belongs in this test");
 });
 
 const EVERY = [...Object.entries(SAMPLES).flatMap(([name, list]) => list.map((text) => [name, text])), ...Object.keys(OTHERS).map((text) => ["canvas", text])];
