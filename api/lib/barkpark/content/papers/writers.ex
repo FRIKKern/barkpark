@@ -122,6 +122,8 @@ defmodule Barkpark.Content.Papers.Writers do
      "appends to a session document; never a Paper"},
     {"Barkpark.Content.Sessions", :touch_conversation, :exempt,
      "stamps a session document; never a Paper"},
+    {"Barkpark.Content.SessionPublish", :keep_log, :exempt,
+     "an unpublished session's draft, which the unpublish taps; never a Paper"},
     {"Barkpark.Tasks.Internal", :admitted_fenced_content_write, :exempt,
      "task documents only (claim, pulse, stamp, close); never a Paper"},
     {"Barkpark.Tasks.StrayCriterionKeys", :migrate, :exempt,

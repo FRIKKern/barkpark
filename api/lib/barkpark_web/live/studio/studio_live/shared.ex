@@ -964,6 +964,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   defp keep_live_cells(_ok, slug, live, dataset, opts),
     do: Content.upsert_document("sheet", %{"doc_id" => slug, "content" => live}, dataset, opts)
 
+  # A session's draft and its published row cannot be combined. The refusal says
+  # how to go on, so it is shown as it is, like a `halted` reason.
+  @doc false
+  def told({:error, {:session_conflict, conflict}}),
+    do: {:error, {:halted, Content.SessionPublish.text(conflict)}}
+
+  def told(result), do: result
+
   @doc false
   def do_action(socket, action, msg) do
     doc = socket.assigns[:editor_doc]
@@ -979,7 +987,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       # norm advisory would never be captured.
       Warnings.reset()
 
-      case action.(doc, type) do
+      case told(action.(doc, type)) do
         {:ok, _} ->
           {:noreply,
            socket

@@ -1321,6 +1321,11 @@ defmodule BarkparkWeb.BulldocsIngestController do
   published row) is deliberately DEFERRED — `bp session publish` is the
   supported way to change a session's blocks, and it is what the session skill
   uses.
+
+  An op continues the draft the op before it wrote, and takes in events and
+  conversations added to the published session since, and the latest time of a
+  known conversation touched again. Any other change there is a 409 `conflict`
+  naming the draft, and nothing is written. A session with only a draft is a 404.
   """
   def apply_session_op(conn, %{"slug" => slug} = params) do
     op = Map.delete(params, "slug")
@@ -1342,7 +1347,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
                "session",
                op,
                dataset,
-               write_scope_opts(conn)
+               [continue_draft: true] ++ write_scope_opts(conn)
              ) do
           {:ok,
            %{
@@ -1372,6 +1377,24 @@ defmodule BarkparkWeb.BulldocsIngestController do
             |> ErrorResponse.emit_fields(:not_found, %{
               code: "not_found",
               message: "no session for slug #{slug}"
+            })
+
+          {:error, {:published_row_changed, draft_id}} ->
+            conn
+            |> ErrorResponse.emit_fields(:conflict, %{
+              code: "conflict",
+              message:
+                "the published session has changed since #{draft_id} was made; " <>
+                  "nothing was written and the draft is kept",
+              hint:
+                "to go on with the draft, send the op to " <>
+                  "/v1/plugins/bulldocs/sessions/#{draft_id}/ops. Ops sent there do not " <>
+                  "take in new events. Publishing the draft does, and is refused if the " <>
+                  "published session has another checkpoint, or the logs differ in more " <>
+                  "than added entries. To see what changed, " <>
+                  "GET /v1/plugins/bulldocs/sessions/#{slug} and " <>
+                  "/v1/plugins/bulldocs/sessions/#{draft_id}",
+              draft_id: draft_id
             })
 
           {:error, {:constraint, message, op_kind}} ->
