@@ -1637,6 +1637,24 @@ defmodule BarkparkWeb.BulldocsLiveEditTest do
     assert Jason.encode!(stored.content["blocks"]) =~ "Original body text"
   end
 
+  test "a canvas batch whose operations are refused names the rule", %{conn: conn, slug: slug} do
+    {:ok, view, _html} = live(writer_conn(conn), "/papers/#{slug}")
+    render_click(view, "paper-toggle-edit", %{})
+    request_id = Ecto.UUID.generate()
+
+    render_hook(view, "paper-ops", %{
+      "request_id" => request_id,
+      "if_rev" => assigns_of(view).paper_rev,
+      "container_kind" => "document",
+      "container_run_ids" => ["b-head", "b-body", "b-extra"],
+      "ops" => [%{"op" => "patch-block", "id" => "missing", "patch" => %{"content" => []}}]
+    })
+
+    assert_reply(view, %{saved: false, request_id: ^request_id} = reply)
+    assert reply[:rejected] == "block_not_found"
+    assert reply[:reason] == "This edit was not saved. Your text is still here."
+  end
+
   # The Edit/View toggle's visible label.
   defp toggle_label(html) do
     case Regex.run(~r/id="paper-edit-toggle"[^>]*>(.*?)<\/button>/s, html) do

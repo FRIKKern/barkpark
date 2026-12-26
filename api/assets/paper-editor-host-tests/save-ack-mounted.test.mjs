@@ -286,6 +286,60 @@ try {
   assert.equal(beforeUnloadPrevented(), true, "failed persistence keeps unload protection active");
   refusedNavigation.close();
 
+  // The server read the operations and said no: the same batch can never be
+  // saved, so it must not hold back what the author writes next.
+  const definiteNo = await mount({ revision: 7 });
+  const footer = document.createElement("span");
+  footer.dataset.testId = "bp-paper-footer-save";
+  footer.setAttribute("role", "status");
+  definiteNo.main.append(footer);
+  const notSaved = "This edit was not saved. Your text is still here.";
+  const refuse = request => request.resolve({ saved: false, request_id: request.payload.request_id,
+    rejected: "type_mismatch", reason: notSaved });
+  const sentText = request => JSON.stringify(request.payload.ops);
+  append(definiteNo.canvas, " one");
+  assert.equal(definiteNo.canvas.flushPendingChanges(), true);
+  append(definiteNo.canvas, " two");
+  await new Promise(resolve => setTimeout(resolve, DEBOUNCE_MS + 50));
+  assert.equal(definiteNo.requests.length, 1, "later typing waits behind the save in flight");
+  refuse(definiteNo.requests[0]);
+  await tick();
+  assert.equal(definiteNo.requests.length, 2, "later typing goes out when the refused batch is released");
+  assert.notEqual(definiteNo.requests[1].payload.request_id, definiteNo.requests[0].payload.request_id);
+  assert.equal(definiteNo.requests[1].payload.if_rev, 7, "a refusal does not move the revision");
+  assert.match(sentText(definiteNo.requests[1]), /Original one two/, "as a fresh diff from the saved text");
+  refuse(definiteNo.requests[1]);
+  await new Promise(resolve => setTimeout(resolve, DEBOUNCE_MS + 50));
+  assert.equal(definiteNo.requests.length, 2, "a second no is not answered with another try");
+  assert.match(textOf(definiteNo.canvas), /Original one two/, "the words stay on the page");
+  assert.equal(footer.textContent, notSaved, "the author is told the edit was not saved");
+  assert.equal(beforeUnloadPrevented(), true, "unsaved words keep unload protection active");
+  definiteNo.navigation.click();
+  assert.equal(definiteNo.requests.length, 3, "leaving asks once more with a fresh diff");
+  refuse(definiteNo.requests[2]);
+  await tick();
+  assert.equal(definiteNo.requests.length, 3);
+  assert.equal(definiteNo.navigations(), 0, "and a no keeps the author on the page");
+  append(definiteNo.canvas, " three");
+  assert.equal(definiteNo.canvas.flushPendingChanges(), true);
+  assert.match(sentText(definiteNo.requests[3]), /Original one two three/, "the next edit carries all of it");
+  definiteNo.requests[3].resolve({ saved: true, request_id: definiteNo.requests[3].payload.request_id, rev: 8 });
+  await tick();
+  assert.equal(beforeUnloadPrevented(), false, "an accepted save settles every word");
+  assert.equal(footer.textContent, "✓ Auto-saved");
+  append(definiteNo.canvas, " four");
+  assert.equal(definiteNo.canvas.flushPendingChanges(), true);
+  refuse(definiteNo.requests[4]);
+  await tick();
+  assert.equal(footer.textContent, notSaved);
+  definiteNo.canvas._editor.commands.undo();
+  definiteNo.canvas.flushPendingChanges();
+  assert.doesNotMatch(textOf(definiteNo.canvas), /four/);
+  assert.equal(definiteNo.requests.length, 5, "taking the refused words back sends nothing");
+  assert.equal(footer.textContent, "", "and the notice goes with them");
+  assert.equal(beforeUnloadPrevented(), false);
+  definiteNo.close();
+
   const structural = await mount();
   append(structural.canvas, " before delete");
   structural.deleteButton.click();

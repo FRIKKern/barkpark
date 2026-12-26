@@ -123,6 +123,37 @@ defmodule BarkparkWeb.Studio.PaperCanvasHaltResyncTest do
            "the stored runs do not hold the stored prose"
   end
 
+  # The operations were read at the current revision and refused, so the same
+  # batch is refused every time. The reply says which rule, and the host drops
+  # the batch instead of sending it again.
+  test "a batch whose operations are refused names the rule", %{conn: conn, slug: slug} do
+    {:ok, view, _html} = live(conn, scoped_studio("/d/#{@dataset}/studio/paper/#{slug}"))
+    prose = [%{"type" => "text", "value" => "Never stored."}]
+
+    for {op, code} <- [
+          {%{"op" => "patch-block", "id" => "missing", "patch" => %{"content" => prose}},
+           "block_not_found"},
+          {%{
+             "op" => "insert-after",
+             "afterId" => "b-body",
+             "block" => %{"id" => "b-body", "type" => "paragraph", "content" => prose}
+           }, "duplicate_id"}
+        ] do
+      request_id = Ecto.UUID.generate()
+
+      render_hook(
+        view,
+        "paper-ops",
+        Map.merge(canvas_context(view, slug), %{"request_id" => request_id, "ops" => [op]})
+      )
+
+      assert_reply(view, %{saved: false, request_id: ^request_id} = reply)
+      assert reply[:rejected] == code
+      assert reply[:reason] == "This edit was not saved. Your text is still here."
+      refute stored_text(slug) =~ "Never stored."
+    end
+  end
+
   test "an accepted batch is unaffected (no rejected/runs keys)", %{conn: conn, slug: slug} do
     {:ok, view, _html} = live(conn, scoped_studio("/d/#{@dataset}/studio/paper/#{slug}"))
     request_id = Ecto.UUID.generate()

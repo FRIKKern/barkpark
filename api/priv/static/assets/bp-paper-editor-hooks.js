@@ -115,6 +115,8 @@
   const PAPER_OP_RETRY_TTL_MS = 60 * 60 * 1000;
   // How many times one batch may be resent on a newer revision without asking.
   const PAPER_AUTO_REBASE_LIMIT = 3;
+  // The server's names for operations it refuses every time (shared/paper/refused_ops.ex).
+  const PAPER_REFUSED_OPS = new Set(["block_not_found", "type_mismatch", "duplicate_id", "locked_block", "constraint"]);
   const PAPER_CONTEXTUAL_HISTORY_LIMIT = 100;
   const PAPER_CANVAS_LEASES = Symbol("bpPaperCanvasLeases");
   const PAPER_CANVAS_LEASE_PENDING = Symbol("bpPaperCanvasLeasePending");
@@ -1755,7 +1757,7 @@
       // run to the stored blocks the reply carries.
       coordinator._terminalHaltFailure = (entry, reply) => {
         if (!entry.terminalOnHalt || reply?.request_id !== entry.requestId) return false;
-        if (reply?.rejected !== "halted") return false;
+        if (reply?.rejected !== "halted" && !PAPER_REFUSED_OPS.has(reply?.rejected)) return false;
         mutationQueue.shift();
         mutationById.delete(entry.requestId);
         mutationPaused = false;
@@ -3875,13 +3877,16 @@
             invalid: false,
           };
         };
-        const reportUnretryableOps = (entry, code, message) => {
-          this._opsFailed = true;
-          entry.unretryable = true;
+        const showSaveStatus = (text) => {
           const status = this.el.closest("main")?.querySelector(
             '[data-test-id="bp-paper-footer-save"][role="status"]',
           );
-          if (status) status.textContent = bpPaperT(this.el, message);
+          if (status) status.textContent = text;
+        };
+        const reportUnretryableOps = (entry, code, message) => {
+          this._opsFailed = true;
+          entry.unretryable = true;
+          showSaveStatus(bpPaperT(this.el, message));
           if (entry.errorReported) return;
           entry.errorReported = true;
           this.el.dispatchEvent(new CustomEvent("bp-error", {
@@ -4038,9 +4043,12 @@
                   return;
                 }
                 const requestId = entry.mutationEntry?.requestId || entry.requestId;
-                // A halt ends transport only. Retained input still protects the run.
-                if (!saved && result?.rejected === "halted" &&
+                // A final no ends transport only. Retained input still protects the run.
+                const opsRefused = PAPER_REFUSED_OPS.has(result?.rejected);
+                if (!saved && (opsRefused || result?.rejected === "halted") &&
                     result?.request_id === requestId) {
+                  this._opsRefused ||= opsRefused;
+                  if (opsRefused) showSaveStatus(result.reason || "");
                   this._sendingOps = false;
                   this._opsFailed = false;
                   this._opsReconnectRetryRequested = false;
@@ -4054,7 +4062,7 @@
                     haltedCanvas?.applyServerBlocks?.(storedRun.blocks);
                   }
                   this.el.dispatchEvent(new CustomEvent("bp-error", {
-                    detail: { code: "paper_ops_halted", error: result.reason || "" },
+                    detail: { code: opsRefused ? "paper_ops_refused" : "paper_ops_halted", error: result.reason || "" },
                     bubbles: true,
                     composed: true,
                   }));
@@ -4125,7 +4133,7 @@
                 if (saved) {
                   entry.transportRetryable = false;
                   this._opsReconnectRetryRequested = false;
-                  this._opsFailed = false;
+                  this._opsFailed = this._opsRefused = false;
                   sendNextOps();
                 } else {
                   this._opsFailed = true;
@@ -4215,7 +4223,8 @@
           if (e.target !== canvas || this._opsQueue.length || this._sendingOps ||
               canvas?.hasPendingChanges?.() === true) return;
           const token = this._exitCoordinator?.dirtyTokenFor?.(this.el);
-          if (token) this._exitCoordinator.settleNoop(this.el, token);
+          // Nothing is left of a refused edit once the author has taken it back.
+          if (token && this._exitCoordinator.settleNoop(this.el, token) && this._opsRefused) showSaveStatus("");
         };
         this.el.addEventListener("bp-noop", this._onCanvasNoop);
         // Paper masters (task-3b6e562e916c8ce4). A slash-menu master pick rides
@@ -4294,6 +4303,8 @@
         this._onFlushPending = (event) => {
           const wc = this.el.querySelector("bp-paper-canvas");
           wc?.flushPendingChanges?.();
+          // Leaving asks once more, with a fresh diff, for an edit the server refused.
+          if (this._opsRefused && !this._opsQueue.length) wc?.resendPendingOps?.();
           if (this._opsFailed && !this._sendingOps) {
             this._opsFailed = false;
             sendNextOps();
