@@ -17409,3 +17409,13 @@ msgstr "Blokken ble ikke satt inn. En blokk under er del av dokumentmalen og kan
 #, elixir-autogen, elixir-format
 msgid "The block was not added. It cannot be placed here."
 msgstr "Blokken ble ikke satt inn. Den kan ikke stå her."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The blocks were not added. A block below is part of the document template and cannot move."
+msgstr "Blokkene ble ikke satt inn. En blokk under er del av dokumentmalen og kan ikke flyttes."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The blocks were not added. They cannot be placed here."
+msgstr "Blokkene ble ikke satt inn. De kan ikke stå her."

@@ -10,6 +10,8 @@ import { mount, paragraph, press, run, select, tick, type, words } from "./__mou
 
 const LOCKED = "The block was not added. A block below is part of the document template and cannot move.";
 const NOT_HERE = "The block was not added. It cannot be placed here.";
+const SEVERAL = "The blocks were not added. A block below is part of the document template and cannot move.";
+const SEVERAL_NOT_HERE = "The blocks were not added. They cannot be placed here.";
 const PICTURE_LOCKED = "The picture was not added. A block below is part of the document template and cannot move.";
 const FIGURE = "A Figure keeps one content block. Enter cannot split or remove it.";
 const FIXED = { ...paragraph("f", "Fixed"), locked: true };
@@ -22,6 +24,8 @@ const doc = (canvas) => canvas._editor.state.doc;
 const end = (canvas, text) => { let at = null; doc(canvas).descendants((node, pos) => { if (node.isTextblock && node.textContent === text) at = pos + 1 + node.content.size; }); assert.notEqual(at, null, text); return at; };
 const notices = (canvas) => [...canvas.querySelectorAll("[data-bp-paste-notice], [data-bp-text-boundary], [data-bp-figure-constraint]")].map((notice) => notice.textContent);
 
+// Of these, only the masthead is several blocks.
+const several = (kind) => (kind.preset ?? kind) === "masthead" || kind === "preset-masthead";
 const pick = (canvas, id) => { canvas._openPalette(); canvas._choosePaletteCommand(canvas._palette._baseItems.find((each) => each.id === id)); };
 // Each way in, the text its caret stands in, and more it can put in than one block.
 const WAYS = {
@@ -38,7 +42,7 @@ for (const [way, { text, insert, more }] of Object.entries(WAYS)) {
       const before = doc(canvas).toJSON();
       insert(canvas, kind);
       await tick(60);
-      assert.deepEqual([doc(canvas).toJSON(), notices(canvas)], [before, [LOCKED]], JSON.stringify(kind));
+      assert.deepEqual([doc(canvas).toJSON(), notices(canvas)], [before, [several(kind) ? SEVERAL : LOCKED]], JSON.stringify(kind));
       canvas.remove();
     }
   });
@@ -46,8 +50,10 @@ for (const [way, { text, insert, more }] of Object.entries(WAYS)) {
     const canvas = await mount({}, [paragraph("p", text)]);
     canvas._editor.registerPlugin(new Plugin({ filterTransaction: (tr) => !tr.docChanged }));
     select(canvas, end(canvas, text));
-    insert(canvas, "callout");
-    assert.deepEqual(notices(canvas), [NOT_HERE]);
+    for (const kind of ["callout", ...more]) {
+      insert(canvas, kind);
+      assert.deepEqual(notices(canvas), [several(kind) ? SEVERAL_NOT_HERE : NOT_HERE], JSON.stringify(kind));
+    }
   });
   test(`${way}, refused: the selection, the focus and what can be undone and redone stay`, async () => {
     const canvas = await mount({}, [list(text), FIXED]);

@@ -83,13 +83,13 @@ for (const [way, insert] of Object.entries(WAYS)) {
     assert.equal(insert(canvas, "image"), false);
     assert.deepEqual([canvas.asked.length, notices(canvas)], [0, [NOT_HERE]]);
   });
-  test(`${way}, another block above a locked one: false, and nothing is said`, async () => {
+  test(`${way}, another block above a locked one: false, and one sentence`, async () => {
     for (const kind of ["heading", "callout", "code", "divider", "table"]) {
       const canvas = await page(NEXT);
       select(canvas, end(canvas, "Here"));
       const before = doc(canvas).toJSON();
       assert.equal(insert(canvas, kind), false, kind);
-      assert.deepEqual([doc(canvas).toJSON(), notices(canvas)], [before, []], kind);
+      assert.deepEqual([doc(canvas).toJSON(), notices(canvas)], [before, [LOCKED.replace("picture", "block")]], kind);
       canvas.remove();
     }
   });

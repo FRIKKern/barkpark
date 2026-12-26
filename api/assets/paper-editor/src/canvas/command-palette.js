@@ -259,7 +259,7 @@ function insertNodesAtSelection(editor, nodes, caretTarget, opts) {
   canvas._clearFigureConstraint();
   state.filterTransaction(tr);
   if (!canvas.querySelector("[data-bp-text-boundary], [data-bp-figure-constraint]")) {
-    sayNotAdded(canvas, state, tr, newNodes.length === 1 && newNode.type.name === "bpImage" ? 1 : 0);
+    sayNotAdded(canvas, state, tr, newNodes.length, newNodes.length > 1 || newNode.type.name !== "bpImage");
   }
   return false;
 }
