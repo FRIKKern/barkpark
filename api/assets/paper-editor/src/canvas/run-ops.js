@@ -11,7 +11,7 @@ import {
   calloutNodeChanged, calloutNodeToPatch, cardNodeChanged, cardNodeToPatch, noteNodeChanged,
   noteNodeToPatch,
 } from "./run-content-codecs.js";
-import { minimalMoves, withAlignDrop, withListStartDrop } from "./run-diff-utils.js";
+import { minimalMoves, withAlignDrop, withListStartDrop, withTaskDrop } from "./run-diff-utils.js";
 import { CANVAS_ROWS, blockKind, isNoteType } from "./run-kinds.js";
 import {
   classifyNode, mintId, nodeToDocEnvelope, proseNodeChanged, walkBlockIds,
@@ -635,7 +635,7 @@ export function runToOps(prevBlocks, nextDoc, options = {}) {
     const prose = ["heading", "paragraph"].includes(bpType);
     if (!changed && (!prose || source && ["content", "text"].every((key) => !prevBlock?.[key]?.length || Object.hasOwn(source, key)))) continue;
     const op = buildPatchBlockOp(nodeToDocEnvelope(entry.node), entry.id, bpType);
-    const patch = withListStartDrop(withAlignDrop(op.patch, entry.node, prevBlock), entry.node, prevBlock);
+    const patch = withTaskDrop(withListStartDrop(withAlignDrop(op.patch, entry.node, prevBlock), entry.node, prevBlock), entry.node, prevNode);
     // A heading and a paragraph from elsewhere, such as Markdown, may write in another field than the stored words stand
     // in. The old ones go when a reader would take them before the new.
     const empties = !prose ? {} : !Object.hasOwn(patch, "content") ? Array.isArray(prevBlock?.content) && prevBlock.content.length && { content: [] }
