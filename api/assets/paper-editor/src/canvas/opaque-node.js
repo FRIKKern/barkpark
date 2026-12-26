@@ -29,6 +29,7 @@ import { cardMoreButton, wireCardMenu } from "./card-menu.js";
 import { calloutReadonlyView } from "./callout-readonly-view.js";
 import { inlineDepthReadonlyView, inlineTooDeep } from "./inline-depth.js";
 import { isCanvasContentType, isProseType } from "./run-kinds.js";
+import { carriedChipLabel } from "./fleet-model.js";
 
 export const BP_OPAQUE_NODE_NAME = "bpOpaque";
 
@@ -198,7 +199,7 @@ function paintChip(dom, chip, bpType, block, el) {
   dom.classList.toggle("bp-canvas-object-row", row);
   if (!row) {
     dom.removeAttribute("data-object-type");
-    chip.textContent = bpType ? `↪ ${bpType}` : "↪ block";
+    chip.textContent = carriedChipLabel(bpType || "block");
     return;
   }
   dom.setAttribute("data-object-type", bpType);

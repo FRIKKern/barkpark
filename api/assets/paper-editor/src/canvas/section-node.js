@@ -367,6 +367,7 @@ export const Section = Node.create({
       tracksDec.className = "bp-canvas-section__btn";
       tracksDec.textContent = "−";
       tracksDec.setAttribute("data-test-id", "paper-section-tracks-dec");
+      tracksDec.setAttribute("aria-label", t("Fewer columns"));
 
       const tracksLabel = document.createElement("span");
       tracksLabel.className = "bp-canvas-section__tracks";
@@ -376,6 +377,7 @@ export const Section = Node.create({
       tracksInc.className = "bp-canvas-section__btn";
       tracksInc.textContent = "+";
       tracksInc.setAttribute("data-test-id", "paper-section-tracks-inc");
+      tracksInc.setAttribute("aria-label", t("More columns"));
 
       controls.append(modeBtn, tracksDec, tracksLabel, tracksInc);
 

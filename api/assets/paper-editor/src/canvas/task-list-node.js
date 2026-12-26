@@ -323,7 +323,7 @@ export const TaskList = Node.create({
       // atom-select.
       wireAtomAccessibility(dom, {
         block: (node.attrs && node.attrs.query) || {},
-        chipText: "Task list",
+        chipText: t("Task list"),
         editor,
         getPos,
       });

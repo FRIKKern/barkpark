@@ -1,4 +1,4 @@
-import { wirePaintedTextInline } from "./painted-text-inline.js";
+import { named, wirePaintedTextInline } from "./painted-text-inline.js";
 
 // Authored text in server-painted fleet and data-viz blocks edits where the
 // reader paints it (r2b click-to-edit census, task-bbfdcf4c80b8300d). Same
@@ -24,14 +24,14 @@ function tailText(el) {
 const rowsOf = (block, key) => (Array.isArray(block[key]) ? block[key] : []);
 // One field per stored string key that has a painted element.
 const keyed = (out, el, item, index, key, label, textNode = null) => {
-  if (el && object(item) && str(item[key])) out.push({ el, item, index, key, label, textNode });
+  if (el && object(item) && str(item[key])) out.push({ el, item, index, key, ...named(label), textNode });
 };
 // An element of a string array on `owner` (the block or a row).
 const arrayField = (out, el, owner, index, key, at, label) => {
   const list = owner?.[key];
   if (!el || !Array.isArray(list) || !str(list[at])) return;
   out.push({
-    el, item: owner, index, label,
+    el, item: owner, index, ...named(label),
     read: item => item?.[key]?.[at],
     write: (item, value) => ({ ...item, [key]: item[key].map((v, i) => (i === at ? value : v)) }),
   });

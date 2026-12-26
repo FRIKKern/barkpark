@@ -1,6 +1,7 @@
 // fleet-model.js — pure data contracts for the shared Fleet canvas node.
 
 import { t } from "../i18n.js";
+import { nameOf } from "./paste-shown.js";
 
 // ── pdd-t8: the fleet SERVER-PAINTED read-only atom (`bpFleet`) ────────────────
 //
@@ -67,6 +68,14 @@ export function fleetChipLabel(block) {
   const type = (block && block.type) || "";
   if (FLEET_KIND_LABELS[type]) return t(FLEET_KIND_LABELS[type]);
   return type ? t("Block · %{type}", { type }) : t("Block");
+}
+
+// The chip of a block that is shown by its kind only (opaque-node.js, callout-readonly-view.js). In English it says
+// the stored type, "↪ table"; a translation may say the block's name instead, "↪ Tabell".
+export function carriedChipLabel(type) {
+  const label = Object.hasOwn(FLEET_KIND_LABELS, type) ? FLEET_KIND_LABELS[type] : nameOf(type) || "Block";
+  const name = t(label);
+  return label.startsWith("↪ ") ? name : t("↪ %{type}", { type, name });
 }
 
 // The words on an editable kind's disclosure: whole, one per kind, so that each language can bend them.

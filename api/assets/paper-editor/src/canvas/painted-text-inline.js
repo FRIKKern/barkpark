@@ -1,3 +1,5 @@
+import { t, te } from "../i18n.js";
+
 // Decorate the server's reader markup, never reproduce a renderer.
 // The native editing hosts survive server paints while focused. Their changes
 // enter the existing canvas history/save/conflict pipeline immediately.
@@ -7,6 +9,8 @@ const scalar = value => typeof value === "string" || typeof value === "number";
 // stored string (a file-tree line) — a read/write pair over the item. `verbatim`
 // keeps leading/trailing whitespace the reader paints (white-space: pre).
 const valueOf = (field, item) => field.read ? field.read(item) : item[field.key];
+// `label` is a field's English name, which its test id is made of; `name` is the one a screen reader says.
+export const named = label => ({ label, name: t(label) });
 const testId = label => `paper-inline-${String(label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "")}`;
 const domValue = field => {
   const raw = field.textNode ? field.textNode.nodeValue || "" : field.el.textContent || "";
@@ -58,11 +62,11 @@ export function wirePaintedTextInline(body, { getBlock, isEditable, commit, undo
   function decorate() {
     fields = new Map();
     if (!allowed()) return;
-    for (const { el, item, index, key, label, read, write, verbatim, textNode, domPrefix } of describeFields(body, sourceBlock || getBlock())) {
+    for (const { el, item, index, key, label, name, read, write, verbatim, textNode, domPrefix } of describeFields(body, sourceBlock || getBlock())) {
       const value = read ? read(item) : item?.[key];
       if (!el || !object(item) || item.locked === true || item.query != null || !scalar(value)) continue;
       if (textNode && (textNode.nodeType !== 3 || textNode.parentNode !== el)) continue;
-      const field = { el, index, key, label, read, write, verbatim, textNode, domPrefix, original: value };
+      const field = { el, index, key, name, read, write, verbatim, textNode, domPrefix, original: value };
       field.shown = domValue(field);
       fields.set(el, field);
       el.contentEditable = "plaintext-only";
@@ -106,7 +110,7 @@ export function wirePaintedTextInline(body, { getBlock, isEditable, commit, undo
   function onPaint(event) {
     event.preventDefault();
     const html = event.detail?.html;
-    paint(typeof html === "string" && html.trim() ? html : '<div class="bp-canvas-readonly-chip">Nothing to show yet.</div>', event.detail?.sourceBlock);
+    paint(typeof html === "string" && html.trim() ? html : `<div class="bp-canvas-readonly-chip">${te("Nothing to show yet.")}</div>`, event.detail?.sourceBlock);
   }
   function onInput(event) {
     const field = fields.get(event.target);
@@ -171,7 +175,7 @@ export function wirePaintedTextInline(body, { getBlock, isEditable, commit, undo
     const field = fields.get(event.target);
     if (!field || event.target.contentEditable !== "plaintext-only") return;
     event.target.setAttribute("role", "textbox");
-    event.target.setAttribute("aria-label", field.label);
+    event.target.setAttribute("aria-label", field.name);
     event.target.setAttribute("aria-multiline", "false");
   }
   const onStart = event => { if (fields.has(event.target)) composing = true; };

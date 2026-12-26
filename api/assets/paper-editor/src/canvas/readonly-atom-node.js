@@ -60,6 +60,7 @@
 // NodeView) without a browser.
 import { Node, mergeAttributes } from "@tiptap/core";
 import { canvasScope, coercePickerValue } from "./field-node.js";
+import { t } from "../i18n.js";
 
 // The TipTap node NAMES are `bpSheet` / `bpEmbed` (the canvas naming convention, like
 // bpCode/bpDiagram/bpField). The portable-doc `bpType` stays "sheet" / "embed"
@@ -131,7 +132,7 @@ export function sheetChipLabel(block) {
     0,
   );
   const dims = `${nRows}×${nCols}`;
-  return ref ? `Sheet · ${ref} · ${dims}` : `Sheet · ${dims}`;
+  return [t("Sheet"), ...(ref ? [ref] : []), dims].join(" · ");
 }
 
 // Compute the embed chip's text from the carried block — "↪ <target>", mirroring
@@ -140,7 +141,7 @@ export function sheetChipLabel(block) {
 // transclusion.
 export function embedChipLabel(block) {
   const target = (block && block.target) || "";
-  return target ? `↪ ${target}` : "↪ (untitled)";
+  return target ? `↪ ${target}` : t("↪ (untitled)");
 }
 
 // ── pd-ee-sheet-embed-retarget: the REFERENCE retarget affordance ─────────────
@@ -583,11 +584,12 @@ export function isBlockLocked(block) {
 // when it applies, that it is immovable ("locked, part of the document template")
 // — mirroring the quiet hover cue (rule 5). `chipText` is whatever chip-label
 // helper the atom uses (sheetChipLabel / embedChipLabel / fleetChipLabel), so the
-// name is always in lockstep with the visible chip, never hand-mirrored.
+// name is always in lockstep with the visible chip, never hand-mirrored. The chip
+// text comes in the page's language, and the clause is said in it too.
 export function atomAriaLabel(chipText, block) {
-  const base = chipText || "Block";
+  const base = chipText || t("Block");
   return isBlockLocked(block)
-    ? `${base} — locked, part of the document template`
+    ? t("%{block} — locked, part of the document template", { block: base })
     : base;
 }
 

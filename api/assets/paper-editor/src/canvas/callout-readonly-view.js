@@ -15,6 +15,7 @@
 
 import { t } from "../i18n.js";
 import { calloutToneClass } from "./callout-node.js";
+import { carriedChipLabel } from "./fleet-model.js";
 import { calloutBodyBlocks } from "../markdown/callout-words.js";
 import { readerInline } from "../markdown/reader-inline.js";
 
@@ -84,7 +85,7 @@ const DRAWN = {
 function bodyBlockView(block) {
   const type = block && typeof block === "object" && typeof block.type === "string" ? block.type : "block";
   const draw = Object.prototype.hasOwnProperty.call(DRAWN, type) ? DRAWN[type] : null;
-  const view = draw ? draw(block) : el("p", `↪ ${type}`);
+  const view = draw ? draw(block) : el("p", carriedChipLabel(type));
   view.setAttribute("data-bp-callout-body-block", type);
   return view;
 }
