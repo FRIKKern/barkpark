@@ -26,21 +26,28 @@
 // text into the row that had come to that place. Such a post now waits until the
 // patch is done and the inputs have their names. An input the patch took off the
 // page posts nothing here; bp-rt-leaving.js sends its words.
+//
+// An image in a row is the same: its wrapper ([data-pick-subfield]) goes with the
+// row, and the picker writes every change (library, upload, focal point, alt
+// text) to the one hidden input inside. That input follows here too, with the
+// name in its `_bp_drawn_in[]` entry. For a choice whose own row is gone, see
+// bp-media-picker.js.
 
 (() => {
   if (window.__bpRtRename) return;
   window.__bpRtRename = true;
 
-  const WRAP = "[data-pt-subfield]";
+  const WRAP = "[data-pt-subfield], [data-pick-subfield]";
+  const VALUE = 'input[type="hidden"][id^="bp-rt-hidden-"], input[type="hidden"][id^="bp-mp-hidden-"]';
 
   const follow = (w) => {
-    const name = w.dataset.ptSubfield;
-    const input = name && w.querySelector(':scope > input[type="hidden"][id^="bp-rt-hidden-"]');
+    const name = w.dataset.ptSubfield || w.dataset.pickSubfield;
+    const input = name && [...w.children].find((el) => el.matches(VALUE));
     if (!input || input.name === name) return;
     const was = input.name;
     input.name = name;
 
-    const owner = w.querySelector(':scope > input[name="_bp_rt_owner[]"]');
+    const owner = w.querySelector(':scope > input[name="_bp_rt_owner[]"], :scope > input[name="_bp_drawn_in[]"]');
     if (owner) {
       try {
         const entry = JSON.parse(owner.value);
@@ -66,7 +73,7 @@
   }).observe(document.documentElement, {
     subtree: true,
     attributes: true,
-    attributeFilter: ["data-pt-subfield"],
+    attributeFilter: ["data-pt-subfield", "data-pick-subfield"],
   });
 
   // root.html.heex brackets each patch with these two (task-3469c917634da9d3).
@@ -101,7 +108,7 @@
     (e) => {
       const el = e.target;
       if (!patching || !el || typeof el.matches !== "function") return;
-      if (!el.matches('input[type="hidden"][id^="bp-rt-hidden-"]') || !el.closest(WRAP)) return;
+      if (!el.matches(VALUE) || !el.closest(WRAP)) return;
       e.stopImmediatePropagation();
       late.add(el);
     },

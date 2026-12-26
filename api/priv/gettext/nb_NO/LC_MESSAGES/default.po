@@ -653,6 +653,16 @@ msgstr "Fjern bilde"
 msgid "Right-click for image options"
 msgstr "Høyreklikk for bildevalg"
 
+#: lib/barkpark_web/studio_locale.ex:160
+#, elixir-autogen, elixir-format
+msgid "The image was not added"
+msgstr "Bildet ble ikke lagt til"
+
+#: lib/barkpark_web/studio_locale.ex:162
+#, elixir-autogen, elixir-format
+msgid "Its field was removed or changed first. The image is in the library: choose it again where you want it."
+msgstr "Feltet ble fjernet eller endret før bildet var på plass. Bildet ligger i biblioteket: Velg det på nytt der du vil ha det."
+
 #: lib/barkpark_web/studio_locale.ex:1036
 #, elixir-autogen, elixir-format
 msgid "Search %{types}…"
