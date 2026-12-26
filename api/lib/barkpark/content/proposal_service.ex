@@ -74,6 +74,7 @@ defmodule Barkpark.Content.ProposalService do
     use Ecto.Schema
     @primary_key {:proposal_id, :binary_id, autogenerate: false}
     schema "proposal_rejections" do
+      field :workspace_id, :binary_id
       field :rejected_by, :string
       field :rejected_at, :utc_datetime_usec
       field :reason, :string
@@ -262,6 +263,7 @@ defmodule Barkpark.Content.ProposalService do
 
         Repo.insert!(%Rejection{
           proposal_id: proposal.id,
+          workspace_id: proposal.workspace_id,
           rejected_by: scope.caller_context.user_id,
           rejected_at: DateTime.utc_now(),
           reason: reason
