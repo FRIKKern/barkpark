@@ -15,7 +15,7 @@ Clipboard format selection honors explicit plain paste before images. Unrepresen
 
 Mounted save-ack tests await native blur before settlement assertions; press-watchdog tests use a deterministic clock for the exact grace boundary. Production delays remain unchanged.
 
-Image upload completion stays outside native Undo history. Per-editor upload receipts restore settled metadata when Redo revives a pending node; they never replay uploads or cross editor teardown. Later human URL/alt edits win. Regression: `__upload_history_audit.test.mjs`.
+Image upload completion stays outside native Undo history. Per-editor upload receipts restore settled metadata when Redo revives a pending node; they never replay uploads or cross editor teardown. Later human URL/alt edits win. A failed upload keeps its file and preview for "Try again" until it lands, the canvas closes or changes paper, or the block is gone and history cannot bring it back; only that button sends the file again. Regressions: `__upload_history_audit.test.mjs`, `__upload_try_again_mounted.test.mjs`.
 
 Native splits materialize duplicate inherited top-level IDs before dispatch. The original first occurrence and unrelated references remain stable across pending writes, reorder/delete and native history. Regression: `__block_identity_mounted.test.mjs`.
 

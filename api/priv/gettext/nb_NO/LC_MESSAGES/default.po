@@ -17349,3 +17349,23 @@ msgstr "Du har merket mer enn én kolonne. Sett markøren i kolonnen du vil fjer
 #, elixir-autogen, elixir-format
 msgid "Without this column, one row would only have merged cells. Split them first, then remove the column."
 msgstr "Uten denne kolonnen ville en rad bare hatt sammenslåtte celler. Del dem først, og fjern så kolonnen."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Try again"
+msgstr "Prøv igjen"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Upload failed: %{reason}"
+msgstr "Opplastingen mislyktes: %{reason}"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "no media uploader is connected"
+msgstr "ingen opplastingstjeneste er koblet til"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "the uploader returned no url"
+msgstr "opplastingstjenesten ga ingen adresse"

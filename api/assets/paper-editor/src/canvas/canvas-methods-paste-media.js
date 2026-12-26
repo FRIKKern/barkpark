@@ -6,6 +6,7 @@ import { copyFromClipboard, exactSliceFromClipboard } from "./clipboard-slice.js
 import { isFigureSingletonCanvas } from "./figure-context.js";
 import { typingRulesOff } from "./host-switches.js";
 import { prepareHTMLTablePaste, preparePastedHTML } from "./html-table-paste.js";
+import { dropLostUploads, outOfStep } from "./image-upload.js";
 import { markdownForField, markdownForPaper } from "./paste-markdown.js";
 import { QUOTE_NAME, blocksNeedFitting, droppedNotice, fitBlocksToVocabulary, holdsMore, spreadList } from "./paste-vocabulary.js";
 import { docToBlocks } from "./run-convert.js";
@@ -340,30 +341,29 @@ export function _findUploadNode(key) {
 export function _patchUploadNode(key, receipt) {
     const editor = this._editor;
     if (!editor || editor.isDestroyed || receipt.editor !== editor) return;
-    let hit = this._findUploadNode(key);
-    if (!hit) return;
+    if (!outOfStep(editor.state.doc, key, receipt).length) return;
     // Flush the image island before its async repaint can replace draft inputs.
     this._pendingInput.project();
-    hit = this._findUploadNode(key);
-    if (!hit) return;
-    const patch = { ...receipt.patch };
     // A person may edit the URL or alt while the request is in flight.
     // Completion owns the pending upload, not those subsequent edits.
-    if (hit.node.attrs.src || hit.node.attrs.uploadSrcEdited) delete patch.src;
-    if (hit.node.attrs.uploadAltEdited || hit.node.attrs.alt !== receipt.initialAlt) delete patch.alt;
-    editor.view.dispatch(editor.state.tr
-      .setNodeMarkup(hit.pos, undefined, { ...hit.node.attrs, ...patch })
-      .setMeta("addToHistory", false));
+    const tr = editor.state.tr;
+    for (const { node, pos, patch } of outOfStep(tr.doc, key, receipt)) {
+      // One attribute at a time: a new node here would take with it the undo of an alt text
+      // written before.
+      for (const [name, value] of Object.entries(patch)) if (node.attrs[name] !== value) tr.setNodeAttribute(pos, name, value);
+    }
+    if (tr.docChanged) editor.view.dispatch(tr.setMeta("addToHistory", false));
   }
 
 export function _restoreUploadResults() {
     const editor = this._editor;
     if (!editor || editor.isDestroyed || !this._uploadResults.size) return;
-    const keys = [];
+    const keys = new Set();
     editor.state.doc.descendants(node => {
-      if (node.type.name === "bpImage" && node.attrs.uploadKey && this._uploadResults.has(node.attrs.uploadKey)) keys.push(node.attrs.uploadKey);
+      if (node.type.name === "bpImage" && this._uploadResults.has(node.attrs.uploadKey)) keys.add(node.attrs.uploadKey);
     });
     for (const key of keys) this._patchUploadNode(key, this._uploadResults.get(key));
+    dropLostUploads(this);
   }
 
 export function setMediaUploader(fn) {

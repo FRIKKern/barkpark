@@ -1,5 +1,5 @@
 {
-  "contract": "1.28.0",
+  "contract": "1.29.0",
   "editor": "0.1.0-alpha.2",
   "build": "a1758ea5b117",
   "declared": {
@@ -1102,6 +1102,7 @@
       "bp-canvas-image-more",
       "bp-canvas-image-name",
       "bp-canvas-image-pick",
+      "bp-canvas-image-retry",
       "bp-canvas-image-src",
       "bp-canvas-image-width",
       "bp-canvas-inline-depth-readonly",
@@ -1465,6 +1466,7 @@
     ],
     "events": [
       "bp-activate-field-editor",
+      "bp-canvas-editable",
       "bp-canvas-image-pick"
     ]
   }
