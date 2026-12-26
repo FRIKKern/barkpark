@@ -303,8 +303,7 @@ export function turnLinesInto(editor, name, attrs) {
   const type = state.schema.nodes[name];
   const items = lines.some(({ inList }) => inList);
   return editor.chain().focus().command(({ tr }) => {
-    // A list or a quote that is turned is an undo step of its own, as from the block menu.
-    if (items || QUOTES.has(name) || lines.some(({ node }) => QUOTES.has(node.type.name))) closeHistory(tr);
+    closeHistory(tr); // an undo step of its own, as from the block menu
     if (items) itemsToBlocks(tr, from, to, type, attrs);
     for (const line of lines) {
       if (line.inList || isLineOf(line, name, attrs)) continue;
@@ -478,39 +477,35 @@ export function askTurn(editor, kind, turn, index) {
   return answer;
 }
 
-// The palette's "Paragraph" and Mod-Alt-0: the lines the selection stands in become text. Tiptap's own command does it
-// where none of them is an item of a list; an item it leaves as it is, or takes out without the list's id.
-// False: a lock held the change back, and nothing is changed.
+// The palette's "Paragraph", Mod-Alt-0, and Mod-Shift-0 over several blocks: the lines the selection stands in become
+// text. Tiptap's own command does it for one line that is not an item of a list. It takes the ids of several, and an item
+// out of a list without asking whether the list is locked. False: a lock or the field held the change back.
 export function turnLinesToText(editor) {
-  const { state } = editor;
-  let changes = false;
-  const run = (chain) => chain.command(({ tr }) => { changes = tr.docChanged; return true; }).run() && !(changes && editor.state.doc === state.doc);
-  const { from, to } = state.selection;
-  const others = [];
-  let items = 0;
-  state.doc.nodesBetween(from, to, (node, pos, parent) => {
-    if (!node.isTextblock) return true;
-    if (isListItem(parent)) items += 1;
-    else if (node.type.name !== "paragraph") others.push(pos + 1);
-    return false;
-  });
-  if (!items) return run(editor.chain().focus().setParagraph());
-  return run(editor.chain().focus().command(({ tr }) => {
-    closeHistory(tr);
-    if (!itemsToBlocks(tr, from, to, state.schema.nodes.paragraph)) return true;
-    for (const line of others) {
-      const at = tr.mapping.map(line);
-      tr.setBlockType(at, at, state.schema.nodes.paragraph);
-    }
-    return true;
-  }));
+  const { doc } = editor.state;
+  const lines = selectedLines(editor.state);
+  if (isOneLine(lines)) editor.chain().focus().setParagraph().run();
+  else turnLinesInto(editor, "paragraph");
+  return editor.state.doc !== doc || lines.every((line) => isLineOf(line, "paragraph"));
 }
 
-// The palette's headings and Mod-Alt-1 to 6: the lines the selection stands in, or text again when they are that heading
-// already. Where one of them is an item of a list, Tiptap's own command leaves some as they are.
+// The palette's headings, Mod-Alt-1 to 6, and Mod-Shift-1 to 3 over several blocks: the lines the selection stands in, or
+// text again when they are that heading already.
 export function toggleLinesHeading(editor, level) {
-  if (selectedLines(editor.state).some(({ inList }) => inList)) return turnLinesInto(editor, "heading", { level });
-  return editor.chain().focus().toggleHeading({ level }).run();
+  const lines = selectedLines(editor.state);
+  if (isOneLine(lines)) return editor.chain().focus().toggleHeading({ level }).run();
+  if (lines.every((line) => isLineOf(line, "heading", { level }))) return turnLinesInto(editor, "paragraph");
+  return turnLinesInto(editor, "heading", { level });
+}
+
+const isOneLine = (lines) => lines.length === 1 && !lines[0].inList;
+
+// Whether the selection stands in more than one block. A list is one, with the lists in it.
+export function inSeveralBlocks(state) {
+  const lines = selectedLines(state);
+  if (lines.length < 2) return false;
+  const $first = state.doc.resolve(lines[0].pos + 1);
+  for (let depth = $first.sharedDepth(lines.at(-1).pos + 1); depth > 0; depth -= 1) if (isList($first.node(depth))) return false;
+  return true;
 }
 
 // Tiptap's own turn-into keys ask first. True: the key is taken and nothing happens. False: it goes on to Tiptap, which

@@ -2,9 +2,12 @@ import {
   askTurn,
   canTurn,
   duplicateTopLevel,
+  inSeveralBlocks,
   moveTopLevel,
+  toggleLinesHeading,
   toggleLinesList,
   topLevelIndexAtSelection,
+  turnLinesToText,
   turnTopLevelInto,
 } from "./block-handle.js";
 import { insertSlashTypeAtSelection } from "./command-palette.js";
@@ -63,10 +66,13 @@ const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey 
         if (kind) {
           event.preventDefault();
           const index = topLevelIndexAtSelection(this._editor);
-          const turn = () => canTurn(this._editor, index) && turnTopLevelInto(this._editor, index, kind);
-          // Text and a list side by side become one list, as from the palette. Anything else: the block, as from its menu.
+          // Several blocks become text or headings, and text and a list side by side one list, as from the palette.
+          // Anything else: the block, as from its menu.
           const list = { task: "toggleTaskList", bullet: "toggleBulletList", ordered: "toggleOrderedList" }[kind];
-          const several = list && this._editor.state.selection.$to.index(0) !== index;
+          const several = list ? this._editor.state.selection.$to.index(0) !== index : inSeveralBlocks(this._editor.state);
+          const turn = () => (several && !list
+            ? canTurn(this._editor) && (digit === "0" ? turnLinesToText(this._editor) : toggleLinesHeading(this._editor, Number(digit)))
+            : canTurn(this._editor, index) && turnTopLevelInto(this._editor, index, kind));
           askTurn(this._editor, kind, () => (list ? toggleLinesList(this._editor, list, turn) : turn()), several ? null : index);
           return true;
         }
