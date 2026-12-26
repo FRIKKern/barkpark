@@ -912,6 +912,13 @@ defmodule BarkparkWeb.StudioLocale do
         gettext("The picture was not added. It cannot be placed here."),
       "The pictures were not added. They cannot be placed here." =>
         gettext("The pictures were not added. They cannot be placed here."),
+      # Any other block the page refuses.
+      "The block was not added. A block below is part of the document template and cannot move." =>
+        gettext(
+          "The block was not added. A block below is part of the document template and cannot move."
+        ),
+      "The block was not added. It cannot be placed here." =>
+        gettext("The block was not added. It cannot be placed here."),
       "A number or label in a list was changed or left out." =>
         gettext("A number or label in a list was changed or left out."),
       "The address of a link was left out." => gettext("The address of a link was left out."),

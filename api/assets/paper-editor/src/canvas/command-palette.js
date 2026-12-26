@@ -252,10 +252,15 @@ function insertNodesAtSelection(editor, nodes, caretTarget, opts) {
   editor.commands.focus();
   if (!caretTarget && newNodes.length === 1) focusInsertedIsland(editor);
   if (editor.state.doc !== state.doc) return true;
-  // The page refused it (a lock, a constraint, a field's vocabulary). A picture from the toolbar or the palette says so;
-  // a slash pick (`replaceText`) does not.
-  const canvas = newNode.type.name === "bpImage" && !opts?.replaceText ? view.dom.closest("bp-paper-canvas") : null;
-  if (canvas) sayNotAdded(canvas, state, tr, 1);
+  // The page refused it (a lock, a constraint, a field's vocabulary) and says so, once. The list-item rule and the Figure's
+  // speak for themselves when they refuse: with older notices gone, the page is asked again to hear whether one of them did.
+  const canvas = view.dom.closest("bp-paper-canvas");
+  if (!canvas) return false;
+  canvas._clearFigureConstraint();
+  state.filterTransaction(tr);
+  if (!canvas.querySelector("[data-bp-text-boundary], [data-bp-figure-constraint]")) {
+    sayNotAdded(canvas, state, tr, newNodes.length === 1 && newNode.type.name === "bpImage" ? 1 : 0);
+  }
   return false;
 }
 
