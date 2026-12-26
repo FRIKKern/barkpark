@@ -131,4 +131,55 @@ test("refused twice, and after an older notice: still one", async () => {
   }
 });
 
+// "/" in a nested list: One > /x. The item is lifted out of both lists before the block takes its line.
+const nested = (text) => ({ id: "l", type: "list", items: [{ id: "i1", text: "One", children: [{ id: "n", type: "list", items: [{ id: "i2", text }] }] }] });
+const PICKS = [["callout", { type: "callout" }], ["image", { type: "image" }], ...WAYS.slash.more.map((item) => [item.type, item])];
+const holds = (canvas, text) => { let found = false; doc(canvas).descendants((node) => { found ||= node.isTextblock && node.textContent === text; }); return found; };
+const blocksOnTop = (node) => { let n = 0; node.forEach((child) => { if (!/List$|^paragraph$/.test(child.type.name)) n += 1; }); return n; };
+// What refuses the block: a template block below, one after this part of the page, or a rule that lets the lift through.
+const RULES = {
+  "a template block below": [[FIXED], {}],
+  "a template block after this part": [[], { "data-locked-tail": "true" }],
+  "a rule against the block only": [[paragraph("q", "Below")], {}, new Plugin({ filterTransaction: (tr) => blocksOnTop(tr.doc) === 0 })],
+};
+for (const [rule, [below, attributes, plugin]] of Object.entries(RULES)) for (const [name, item] of PICKS) {
+  test(`"/" for ${name} in a nested list, refused by ${rule}: the line stays where it was`, async () => {
+    const canvas = await mount(attributes, [nested("/x"), ...below]);
+    let asked = 0;
+    canvas.mediaPicker = async () => { asked += 1; return null; };
+    if (plugin) canvas._editor.registerPlugin(plugin);
+    select(canvas, end(canvas, "/x"));
+    const first = doc(canvas).toJSON();
+    type(canvas, "y");
+    const typed = doc(canvas).toJSON();
+    canvas.undo();
+    const at = end(canvas, "/x");
+    select(canvas, at);
+    canvas._chooseSlash(item);
+    await tick(60);
+    assert.deepEqual(doc(canvas).toJSON(), first);
+    assert.deepEqual([canvas._editor.state.selection.from, canvas._editor.state.selection.to, asked, notices(canvas).length], [at, at, 0, 1]);
+    canvas.redo();
+    assert.deepEqual(doc(canvas).toJSON(), typed, "what was undone can still be redone");
+    canvas.undo();
+    assert.deepEqual(doc(canvas).toJSON(), first);
+  });
+}
+test("\"/\" in a nested list, taken: the block stands below the list, and undo brings the line back", async () => {
+  for (const [name, item] of PICKS) {
+    const canvas = await mount({}, [nested("/x"), paragraph("q", "Below")]);
+    canvas.mediaPicker = async () => null;
+    select(canvas, end(canvas, "/x"));
+    const before = doc(canvas).toJSON();
+    canvas._chooseSlash(item);
+    await tick(60);
+    assert.ok(blocksOnTop(doc(canvas)) > 0, name);
+    assert.ok(!holds(canvas, "/x"), name);
+    assert.deepEqual(notices(canvas), [], name);
+    for (let i = 0; i < 8 && JSON.stringify(doc(canvas).toJSON()) !== JSON.stringify(before); i += 1) canvas.undo();
+    assert.deepEqual(doc(canvas).toJSON(), before, name);
+    canvas.remove();
+  }
+});
+
 await run(cases);
