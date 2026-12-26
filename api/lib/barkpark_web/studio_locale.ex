@@ -922,9 +922,7 @@ defmodule BarkparkWeb.StudioLocale do
       "This cell spans several rows. Press \"split\" first, then remove the row." =>
         gettext("This cell spans several rows. Press \"split\" first, then remove the row."),
       "This cell spans several columns. Press \"split\" first, then remove the column." =>
-        gettext(
-          "This cell spans several columns. Press \"split\" first, then remove the column."
-        ),
+        gettext("This cell spans several columns. Press \"split\" first, then remove the column."),
       "More than one row is selected. Put the cursor in the row to remove." =>
         gettext("More than one row is selected. Put the cursor in the row to remove."),
       "More than one column is selected. Put the cursor in the column to remove." =>
