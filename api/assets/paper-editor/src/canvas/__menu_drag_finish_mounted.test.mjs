@@ -251,6 +251,59 @@ test("a new press while a drag is running ends the first one, and only the secon
     has.stop();
   }
 });
+/** Two fingers on Bread's grip. The second press has ended the first one's drag, and the first finger is still down. */
+async function twoFingers() {
+  const { canvas, save } = await saved(FOUR);
+  mouse(canvas, "mousemove", EACH + 20);
+  pointer(canvas, "pointerdown", EACH + 20, 1);
+  pointer(canvas, "pointerdown", EACH + 20, 2);
+  pointer(canvas, "lostpointercapture", 0, 1);
+  const place = () => [line(canvas), canvas.querySelector(".bp-block-drop").style.top, dragging(canvas)];
+  const untouched = () => { assert.equal(menu(), null, "no menu"); assert.deepEqual(ids(canvas), ["a", "b", "c", "d"]); assert.equal(canvas.can("undo"), false); };
+  const lands = async () => {
+    pointer(canvas, "pointerup", 1, 2);
+    assert.deepEqual(ids(canvas), ["b", "a", "c", "d"], "where the second finger let go");
+    assert.deepEqual([line(canvas), dragging(canvas), menu()], ["none", false, null]);
+    assert.deepEqual((await save()).map(({ id }) => id), ["b", "a", "c", "d"]);
+  };
+  return { canvas, place, untouched, lands };
+}
+test("the first finger moves before the second one does: no drag begins, and the second one's release is a click", async () => {
+  const { canvas, untouched } = await twoFingers();
+  pointer(canvas, "pointermove", 4 * EACH - 10, 1);
+  assert.deepEqual([line(canvas), dragging(canvas)], ["none", false]);
+  untouched();
+  pointer(canvas, "pointerup", EACH + 20, 2);
+  assert.ok(menu(), "the menu is open");
+  assert.deepEqual(ids(canvas), ["a", "b", "c", "d"]);
+});
+test("the first finger moves while the second one drags: the line and the landing are the second one's", async () => {
+  const { canvas, place, untouched, lands } = await twoFingers();
+  pointer(canvas, "pointermove", 1, 2);
+  const was = place();
+  assert.deepEqual([was[0], was[2]], ["block", true]);
+  pointer(canvas, "pointermove", 4 * EACH - 10, 1);
+  assert.deepEqual(place(), was);
+  untouched();
+  await lands();
+});
+test("the first finger lifts before the second one moves: no menu, and the second one can still drag", async () => {
+  const { canvas, place, untouched, lands } = await twoFingers();
+  pointer(canvas, "pointerup", EACH + 20, 1);
+  untouched();
+  pointer(canvas, "pointermove", 1, 2);
+  assert.equal(place()[0], "block");
+  await lands();
+});
+test("the first finger lifts while the second one drags: nothing lands until the second one lets go", async () => {
+  const { canvas, place, untouched, lands } = await twoFingers();
+  pointer(canvas, "pointermove", 1, 2);
+  const was = place();
+  pointer(canvas, "pointerup", 4 * EACH - 10, 1);
+  assert.deepEqual(place(), was);
+  untouched();
+  await lands();
+});
 test("the editor is removed in a drag: Escape is free again", async () => {
   const canvas = await mount({}, FOUR);
   grab(canvas, 1, 3 * EACH);

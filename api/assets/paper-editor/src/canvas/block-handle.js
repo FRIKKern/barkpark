@@ -883,7 +883,9 @@ export class BlockHandle {
       if (line == null) aim();
       else this._showDrop(target = { ...target, y: line });
     };
+    // Another finger can be on the grip too: only the pointer that began the drag moves it and lets go of it.
     const onMove = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
       if (!moved && Math.abs(ev.clientY - startY) < 4) return;
       moved = true;
       this._drag = { source };
@@ -916,7 +918,8 @@ export class BlockHandle {
       this._drag = null;
       this._endDrag = this._followDrag = this._redrawDrop = null;
     };
-    const onUp = () => {
+    const onUp = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
       this._follow();
       if (!this._endDrag) return; // the block is gone
       end();
