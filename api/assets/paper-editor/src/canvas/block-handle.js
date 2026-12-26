@@ -418,7 +418,8 @@ export class BlockHandle {
       if (!r) continue;
       for (const [index, at] of [[i, r.top], [i + 1, r.bottom]]) {
         const distance = Math.abs(y - at);
-        const inSight = !edges || (at >= edges.top && at <= edges.bottom);
+        // Blocks end at parts of a pixel, and `edges` may be rounded to whole ones.
+        const inSight = !edges || (at > edges.top - 1 && at < edges.bottom + 1);
         if (!best || (inSight && !best.inSight) || (inSight === best.inSight && distance < best.distance)) best = { index, y: at, distance, inSight };
       }
     }

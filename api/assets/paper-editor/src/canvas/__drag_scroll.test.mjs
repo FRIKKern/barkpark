@@ -44,9 +44,9 @@ class Box extends Target {
   getRootNode() { return document; }
   get ownerDocument() { return document; }
   get isWindow() { return this === document.documentElement; }
-  get clientHeight() { return this.isWindow ? window.innerHeight : this.h; }
+  get clientHeight() { return this.isWindow ? window.innerHeight : Math.round(this.h); } // whole pixels, as in a browser
   get clientWidth() { return 800; }
-  get scrollHeight() { return Math.max(this.clientHeight, ...this.children.filter((c) => c.at == null).map((c) => c.y + Math.max(c.h, c.css.overflowY ? 0 : c.scrollHeight))); }
+  get scrollHeight() { return Math.round(Math.max(this.clientHeight, ...this.children.filter((c) => c.at == null).map((c) => c.y + Math.max(c.h, c.css.overflowY ? 0 : c.scrollHeight)))); }
   get scrollTop() { return this.scrolled; }
   set scrollTop(to) { this.scrollTo({ top: to }); }
   scrollTo({ top, behavior }) {
@@ -236,6 +236,17 @@ check("a canvas held to a height its words run past scrolls to the last word", (
   p.grab(1); p.to(150); p.to(310);
   run(8000);
   assert.equal(p.frame.scrollTop, 60 * 50 - 300);
+});
+check("blocks that end at parts of a pixel: the last place can still be reached", () => {
+  const scrolls = page({ heights: Array(20).fill(40.02), gap: 0, canvas: { h: 400, css: { overflowY: "auto" } } });
+  scrolls.grab(1); scrolls.to(250); scrolls.to(440);
+  run(8000);
+  scrolls.drop();
+  assert.equal(scrolls.order.at(-1), "b1", "in a canvas that scrolls itself");
+  const cut = page({ heights: Array(6).fill(40.05), gap: 0, panel: { css: { overflowY: "hidden" } } });
+  cut.grab(1); cut.to(150); cut.to(250);
+  cut.drop();
+  assert.equal(cut.order.at(-1), "b1", "in a box that ends where the words do");
 });
 check("a page that is locked, and one behind a fixed box, stay still", () => {
   for (const options of [{ body: { overflowY: "hidden" } }, { html: { overflowY: "hidden" } }, { panel: { css: { position: "fixed" } } }]) {
