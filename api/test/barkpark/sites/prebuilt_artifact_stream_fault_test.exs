@@ -65,7 +65,8 @@ defmodule Barkpark.Sites.PrebuiltArtifactStreamFaultTest do
   setup do
     base = Path.join(System.tmp_dir!(), "bp-stream-fault-#{System.unique_integer([:positive])}")
     File.mkdir_p!(base)
-    on_exit(fn -> File.rm_rf(base) end)
+    # `rm`, not `File.rm_rf/1`: one test leaves 4096 trees here.
+    on_exit(fn -> System.cmd("rm", ["-rf", base]) end)
     {:ok, base: base}
   end
 
@@ -326,13 +327,23 @@ defmodule Barkpark.Sites.PrebuiltArtifactStreamFaultTest do
     # `unique_integer([:positive])` hands out early, then stage in a fresh VM.
     dest = Path.join(ctx.base, "site-after-kill")
 
-    planted =
-      for n <- 1..4096 do
-        dir = "#{dest}.staging-#{n}"
-        File.mkdir_p!(dir)
-        File.write!(Path.join(dir, "index.html"), "<html>a dead run's page</html>")
-        Path.basename(dir)
-      end
+    planted = for n <- 1..4096, do: Path.basename("#{dest}.staging-#{n}")
+
+    # One shell, not 8192 calls through the VM's one file server: that queue is
+    # shared with every other test, and passed the 60 s limit in CI.
+    plant = """
+    while read -r name; do
+      mkdir "$1/$name" && printf '%s' "<html>a dead run's page</html>" > "$1/$name/index.html" || exit 1
+    done < "$2"
+    """
+
+    list = Path.join(ctx.base, "planted.txt")
+    File.write!(list, Enum.map(planted, &[&1, "\n"]))
+    assert {"", 0} = System.cmd("sh", ["-c", plant, "sh", ctx.base, list], stderr_to_stdout: true)
+
+    # The planting is real, or the run below proves nothing.
+    assert staging_residue(dest) == Enum.sort(planted)
+    assert File.read!("#{dest}.staging-4096/index.html") == "<html>a dead run's page</html>"
 
     result = inject(ctx, :enomem, 0, dest)
     outcome = result.outcome
