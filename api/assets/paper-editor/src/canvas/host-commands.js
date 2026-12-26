@@ -10,15 +10,15 @@
 //     setHeading), and the block menu's turnTopLevelInto for a quote (a same-id swap
 //     that keeps the text), in the quote kind the field admits (quoteTypeFor, as `> `
 //     does); for several lines, or an item of a list, turnLinesInto: all of them or none;
-//   * lists — the palette's list toggles, and turnTopLevelInto when a list changes
-//     kind (it keeps the list's id).
+//   * lists — the palette's and the keys' toggleLinesList, and turnTopLevelInto when a
+//     list alone changes kind (it keeps the list's id).
 // can() also asks the field's vocabulary, because the canvas's veto drops an
 // out-of-vocabulary edit silently: a command the field forbids answers false
 // rather than "applying" a no-op. And it asks canTurn, as the turn-into keys do: a
 // callout, a note or a named quote is not turned, because its title or name would go.
 
 import { allowedBlockTypes, allowedHeadingLevels, markAllowed, quoteTypeFor, pdTypeOf } from "./vocabulary.js";
-import { canTurn, canTurnLines, inLockedList, isLineOf, QUOTES, selectedLines, topLevelIndexAtSelection, turnLinesInto, turnTopLevelInto } from "./block-handle.js";
+import { canJoinLines, canTurn, canTurnLines, inLockedList, isLineOf, QUOTES, selectedLines, toggleLinesList, topLevelIndexAtSelection, turnLinesInto, turnTopLevelInto } from "./block-handle.js";
 import { applyLink, applyMark, linkHref, markToggle } from "../format-bubble.js";
 
 // Portable-doc mark names (the contract's) → the canvas's TipTap marks.
@@ -141,7 +141,9 @@ export function canSetBlockStyle(editor, style, vocab) {
 export function canToggleList(editor, kind, vocab) {
   if (!LIST_TOGGLE[kind]) return false;
   if (vocab && !vocab.lists.includes(kind)) return false;
-  return !inLockedList(editor.state) && canRun(editor, LIST_TOGGLE[kind]);
+  if (inLockedList(editor.state)) return false;
+  // Text and a list side by side are joined. Tiptap's own answer is about its own command.
+  return canJoinLines(editor, LIST_TOGGLE[kind]) ?? canRun(editor, LIST_TOGGLE[kind]);
 }
 
 // ── apply ──────────────────────────────────────────────────────────────────
@@ -189,15 +191,13 @@ export function setBlockStyle(editor, style, vocab) {
 }
 
 export function toggleList(editor, kind) {
-  // As the palette's rows: a list of the document's template keeps its kind and its lines.
-  if (inLockedList(editor.state)) return false;
   const current = listKindAt(editor.state);
   const { $from } = editor.state.selection;
   // A whole top-level list changing kind stays the same block (its id is kept).
-  if (current && current !== kind && $from.depth >= 1 && LIST_NODE[$from.node(1).type.name]) {
-    return turnTopLevelInto(editor, topLevelIndexAtSelection(editor), LIST_TURN_INTO[kind]);
-  }
-  return editor.chain().focus()[LIST_TOGGLE[kind]]().run();
+  const turn = current && current !== kind && $from.depth >= 1 && LIST_NODE[$from.node(1).type.name]
+    ? () => turnTopLevelInto(editor, topLevelIndexAtSelection(editor), LIST_TURN_INTO[kind])
+    : undefined;
+  return toggleLinesList(editor, LIST_TOGGLE[kind], turn);
 }
 
 // ── state ──────────────────────────────────────────────────────────────────
