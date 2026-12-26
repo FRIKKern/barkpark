@@ -359,10 +359,10 @@ export function inLockedList({ doc, selection }) {
   });
 }
 
-const TOGGLED = { toggleBulletList: "bulletList", toggleOrderedList: "orderedList" };
+const TOGGLED = { toggleBulletList: "bulletList", toggleOrderedList: "orderedList", toggleTaskList: "taskList" };
 
-// The one way to a bulleted or a numbered list: the palette's rows, the host's toolbar, and Mod-Shift-7 and 8. Not in a
-// locked list. `name`: Tiptap's own command, which runs where joinLines has nothing to join, or what the caller has instead.
+// The one way to a list: the palette's rows, the host's toolbar, and the keys Mod-Shift-4 to 8. Not in a locked list.
+// `name`: Tiptap's own command, which runs where joinLines has nothing to join, or what the caller has instead.
 export function toggleLinesList(editor, name, otherwise = () => editor.chain().focus()[name]().run()) {
   const { doc } = editor.state;
   if (inLockedList(editor.state)) return false;

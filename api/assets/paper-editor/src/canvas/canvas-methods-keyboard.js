@@ -2,6 +2,7 @@ import {
   canTurn,
   duplicateTopLevel,
   moveTopLevel,
+  toggleLinesList,
   topLevelIndexAtSelection,
   turnTopLevelInto,
 } from "./block-handle.js";
@@ -61,7 +62,11 @@ const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey 
         if (kind) {
           event.preventDefault();
           const index = topLevelIndexAtSelection(this._editor);
-          if (canTurn(this._editor, index)) turnTopLevelInto(this._editor, index, kind);
+          const turn = () => canTurn(this._editor, index) && turnTopLevelInto(this._editor, index, kind);
+          // Text and a list side by side become one list, as from the palette. Anything else: the block, as from its menu.
+          const list = { task: "toggleTaskList", bullet: "toggleBulletList", ordered: "toggleOrderedList" }[kind];
+          if (list) toggleLinesList(this._editor, list, turn);
+          else turn();
           return true;
         }
       }

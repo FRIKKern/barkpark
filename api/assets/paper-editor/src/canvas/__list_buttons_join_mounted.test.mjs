@@ -1,7 +1,8 @@
-// __list_buttons_join_mounted.test.mjs — the palette's and the host's list buttons join text and a list that stand side by
-// side, as Mod-Shift-7 does, and the palette's Paragraph says no when a lock held it back.
+// __list_buttons_join_mounted.test.mjs — the palette's and the host's list buttons, and Mod-Shift-4, 5, 6 and 8, join text
+// and a list that stand side by side, as Mod-Shift-7 does, and the palette's Paragraph says no when it was held back.
 //
-// The buttons ran Tiptap's own commands, which put the list into the item of the text above it, or left lines out.
+// The buttons ran Tiptap's own commands, which put the list into the item of the text above it, or left lines out. The
+// keys turned one of the selected blocks only.
 // Run: node src/canvas/__list_buttons_join_mounted.test.mjs
 import assert from "node:assert/strict";
 import { buildCommandRegistry } from "./command-palette.js";
@@ -48,6 +49,7 @@ async function saved(blocks) {
   return { canvas, save };
 }
 const list = (canvas, digit) => press(canvas, String(digit), { code: `Digit${digit}`, keyCode: 48 + digit, ctrlKey: true, shiftKey: true });
+const taken = (canvas, digit) => assert.equal(list(canvas, digit).prevented, true);
 const turn = (canvas, digit) => press(canvas, String(digit), { code: `Digit${digit}`, keyCode: 48 + digit, ctrlKey: true, altKey: true });
 const row = (canvas, id) => canvas._choosePaletteCommand(buildCommandRegistry(canvas._editor).find((command) => command.id === id));
 
@@ -67,6 +69,10 @@ const BUTTONS = {
   "the palette's Ordered list": ["orderedList", (canvas) => row(canvas, "turn-ordered")],
   "the host's bullet": ["bulletList", (canvas) => canvas.toggleList("bullet"), "bullet"],
   "the host's number": ["orderedList", (canvas) => canvas.toggleList("number"), "number"],
+  "Mod-Shift-4": ["taskList", (canvas) => taken(canvas, 4)],
+  "Mod-Shift-5": ["bulletList", (canvas) => taken(canvas, 5)],
+  "Mod-Shift-6": ["orderedList", (canvas) => taken(canvas, 6)],
+  "Mod-Shift-8": ["bulletList", (canvas) => taken(canvas, 8)],
 };
 
 // ── text and a list side by side ─────────────────────────────────────────────
@@ -79,11 +85,13 @@ for (const [button, [kind, act, toolbar]] of Object.entries(BUTTONS)) for (const
     const joined = (line) => !["Above", "Below"].includes(line.text) || [from, to].includes(line.text);
     // A checklist in a checklist goes along, as from the block menu. Any other list in the list stays what it is.
     const under = (line) => line.lists.slice(1).map((each) => (each === "taskList" ? kind : each));
+    // In a checklist a line that was no item of one is open. The others keep their ticks.
+    const tickOf = (line) => (kind !== "taskList" ? null : line.lists.length > 1 ? line.ticked : line.ticked ?? false);
     if (toolbar) assert.equal(canvas.can("toggleList", { kind: toolbar }), true);
     const answer = act(canvas);
     if (toolbar) assert.equal(answer, true);
     const after = lines(canvas);
-    assert.deepEqual(after, before.map((line) => (joined(line) ? { ...line, lists: [kind, ...under(line)], ticked: null } : line)));
+    assert.deepEqual(after, before.map((line) => (joined(line) ? { ...line, lists: [kind, ...under(line)], ticked: tickOf(line) } : line)));
     assert.deepEqual(ids(canvas), ["a", "k", "z"].filter((id) => id === "k" || ![from, to].includes(id === "a" ? "Above" : "Below")));
     assert.deepEqual([caret(canvas).anchor, caret(canvas).head], places());
     await tick(60);
@@ -131,6 +139,45 @@ test("the host's list buttons on a list alone, and in an item with a list under 
   assert.equal(canvas.toggleList("number"), true);
   assert.deepEqual([doc(canvas).child(1).type.name, ids(canvas)], ["orderedList", ["a", "k", "z"]]);
   assert.deepEqual(lines(canvas).find((line) => line.text.startsWith("Kid")).lists.length, 2);
+});
+test("Mod-Shift-4, 5, 6 and 8 on one block: a list changes kind with its id, a line of text becomes a list of its own", async () => {
+  for (const [digit, kind, block] of [[4, "taskList", NESTED], [5, "bulletList", { ...NESTED, ordered: true }], [6, "orderedList", NESTED], [8, "bulletList", TICKED]]) {
+    const canvas = await mount({}, between(block));
+    select(canvas, at(canvas, "Last", 1));
+    taken(canvas, digit);
+    assert.deepEqual([doc(canvas).child(1).type.name, ids(canvas)], [kind, ["a", "k", "z"]]);
+    canvas.undo();
+    assert.deepEqual(ids(canvas), ["a", "k", "z"]);
+    canvas.remove();
+    const text = await mount({}, between(paragraph("b", "Beta")));
+    select(text, at(text, "Beta", 1));
+    taken(text, digit);
+    assert.deepEqual(doc(text).content.content.map((node) => node.type.name), ["paragraph", kind, "paragraph"]);
+    text.undo();
+    assert.deepEqual(ids(text), ["a", "b", "z"]);
+    text.remove();
+    await tick();
+  }
+});
+
+// ── a field's own rules ──────────────────────────────────────────────────────
+const field = (rules) => ({ "data-vocabulary": JSON.stringify({ styles: ["normal"], lists: ["bullet"], marks: [], ...rules }) });
+test("Mod-Shift-6 across text and a list in a field without numbered lists: nothing, and the key is taken", async () => {
+  const canvas = await mount(field(), between({ id: "k", type: "list", ordered: false, items: [words("One"), words("Beta")] }));
+  select(canvas, at(canvas, "Above", 1), at(canvas, "Beta", 2));
+  const was = doc(canvas);
+  taken(canvas, 6);
+  assert.equal(doc(canvas).eq(was), true);
+  assert.equal(canvas.can("undo"), false);
+});
+test("the palette's Paragraph in a field without plain text: nothing, and no", async () => {
+  const canvas = await mount(field({ styles: ["h2"] }), [{ id: "h", type: "heading", level: 2, content: words("Head") }, { id: "k", type: "list", ordered: false, items: [words("One"), words("Beta")] }]);
+  for (const [from, to] of [["Head", "Head"], ["Beta", "Beta"], ["Head", "Beta"]]) {
+    select(canvas, at(canvas, from, 1), at(canvas, to, 2));
+    const was = doc(canvas);
+    assert.equal(buildCommandRegistry(canvas._editor).find((command) => command.id === "turn-paragraph").run(canvas._editor), false, `${from} to ${to}`);
+    assert.equal(doc(canvas).eq(was), true);
+  }
 });
 
 // ── Paragraph's answer ───────────────────────────────────────────────────────
