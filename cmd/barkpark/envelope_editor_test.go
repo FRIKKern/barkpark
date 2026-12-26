@@ -76,6 +76,7 @@ func TestSaveDocumentPatchesEnvelopeID(t *testing.T) {
 		dirty:        true,
 		dirtyValues:  map[string]string{"category": "Updated"},
 	}
+	m.editOwner = m.openDocKey()
 	m.saveDocument()
 
 	if m.statusErr {

@@ -96,7 +96,17 @@ func (m *model) clearMarks() {
 // order marked. Publish skips rows with no draft. The status line reports
 // done/skipped/failed counts with the first error verbatim. Marks clear
 // afterwards and the panes re-query.
-func (m *model) bulkPublish()   { m.bulkAction("publish") }
+//
+// Publish refuses while a marked doc has unsaved edits, as ctrl+p in the
+// editor does: the server would publish the draft without them.
+func (m *model) bulkPublish() {
+	if m.markedWithEdits() {
+		m.setStatus("save first (ctrl+s) — a marked document has unsaved edits", true)
+		return
+	}
+	m.bulkAction("publish")
+}
+
 func (m *model) bulkUnpublish() { m.bulkAction("unpublish") }
 
 func (m *model) bulkAction(action string) {

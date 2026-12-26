@@ -17,6 +17,10 @@ func (m *model) saveDocument() {
 	if m.selectedDoc == nil || !m.dirty || len(m.dirtyValues) == 0 {
 		return
 	}
+	if m.editorSchema == nil || m.editOwner != m.openDocKey() {
+		m.setStatus(m.foreignEdits(), true)
+		return
+	}
 
 	setFields := make(map[string]interface{})
 	for k, v := range m.dirtyValues {
@@ -77,11 +81,11 @@ func (m *model) saveDocument() {
 		// Surface the failure — a tenancy 403, a 422 validation reject, or a
 		// network drop would otherwise vanish and leave the doc dirty with no
 		// feedback. The error string carries the status code + server body.
+		m.saveFailed = err.Error()
 		m.setStatus(fmt.Sprintf("save failed: %v", err), true)
 		return
 	}
-	m.dirtyValues = nil
-	m.dirty = false
+	m.clearEdits()
 	m.setStatus("saved", false)
 }
 
@@ -128,7 +132,7 @@ func (m *model) unpublishDocument() {
 		m.setStatus(fmt.Sprintf("unpublish failed: %v", err), true)
 		return
 	}
-	setPublishState(m.selectedDoc, "draft")
+	m.changeStored(func() { setPublishState(m.selectedDoc, "draft") })
 	m.selectedDoc.ID = "drafts." + id
 	m.setStatus("unpublished — now a draft", false)
 }
@@ -174,8 +178,7 @@ func (m model) commitCreateDoc() (tea.Model, tea.Cmd) {
 	}
 	// Optimistic refresh: re-query the panes NOW (the SSE refresh will also
 	// fire) so the new doc appears in its list, then select + drill in.
-	m.rebuildPanes()
-	m.selectAndOpenDoc(id, m.creatingType)
+	m.openWritten(id, m.creatingType)
 	m.setStatus("created "+title, false)
 	return m, nil
 }
@@ -239,14 +242,20 @@ func (m model) performDuplicate(src *Doc, typeName string) (tea.Model, tea.Cmd) 
 		m.setStatus("duplicate refused: "+why+". Nothing was written.", true)
 		return m, nil
 	}
+	if !m.mayLeave("copy", true, "y again copies without them") {
+		return m, nil
+	}
 	id, err := m.ds.Duplicate(typeName, src.ID)
 	if err != nil {
 		m.setStatus(fmt.Sprintf("duplicate failed: %v", err), true)
 		return m, nil
 	}
-	m.rebuildPanes()
-	m.selectAndOpenDoc(id, typeName)
-	m.setStatus("duplicated as "+id, false)
+	m.openWritten(id, typeName)
+	done := "duplicated as " + id
+	if m.openDocKey().id != publishedID(id) {
+		done += " — not opened: it is in no open list"
+	}
+	m.setStatus(done, false)
 	return m, nil
 }
 
@@ -281,13 +290,12 @@ func (m model) performDelete(docID, typeName string) (tea.Model, tea.Cmd) {
 		m.setStatus(fmt.Sprintf("delete failed: %v", err), true)
 		return m, nil
 	}
-	if m.showEditor && m.selectedDoc != nil && m.selectedDoc.ID == docID {
+	if m.showEditor && m.selectedDoc != nil && m.openDocKey() == (docKey{typ: typeName, id: publishedID(docID)}) {
 		// Pop out of the deleted doc's editor — there is nothing left to show.
 		m.showEditor = false
 		m.selectedDoc = nil
 		m.editorSchema = nil
-		m.dirty = false
-		m.dirtyValues = nil
+		m.clearEdits()
 		m.focus = focusState{Target: FocusPane, PaneIndex: maxInt(len(m.panes)-1, 0)}
 		m.rebuildPanes()
 	} else {
@@ -331,7 +339,30 @@ func (m *model) armDiscard(doc *Doc, typeName string) {
 	m.discardArmed = true
 	m.discardDocID = bare
 	m.discardDocType = typeName
-	m.setStatusInfo(fmt.Sprintf("discard draft of %q, revert to published? press R again · esc cancel", doc.Title))
+	m.askDiscard(doc.Title)
+}
+
+// askDiscard puts the discard question in the status line. When the document
+// has unsaved edits they go too, so it says so.
+func (m *model) askDiscard(title string) {
+	m.discardAt = keyClock()
+	what := fmt.Sprintf("discard draft of %q", title)
+	if m.dirty && m.editOwner == (docKey{typ: m.discardDocType, id: m.discardDocID}) {
+		what += " and its unsaved edits"
+	}
+	m.setStatusInfo(what + ", revert to published? press R again · esc cancel")
+}
+
+// discardTooSoon keeps the question up when the second R would drop unsaved
+// edits and came too soon to be an answer (leaveWait).
+func (m *model) discardTooSoon(bareID, typeName string) bool {
+	if !m.dirty || m.editOwner != (docKey{typ: typeName, id: bareID}) || keyClock().Sub(m.discardAt) >= leaveWait {
+		return false
+	}
+	m.discardArmed = true
+	m.discardDocID, m.discardDocType = bareID, typeName
+	m.askDiscard(m.selectedDoc.Title)
+	return true
 }
 
 // performDiscard sends the discardDraft mutation ({"discardDraft":{"id":
@@ -343,9 +374,26 @@ func (m model) performDiscard(bareID, typeName string) (tea.Model, tea.Cmd) {
 		m.setStatus(fmt.Sprintf("discard failed: %v", err), true)
 		return m, nil
 	}
-	m.rebuildPanes()
+	if m.dirty && m.editOwner != (docKey{typ: typeName, id: bareID}) {
+		// Another document has unsaved edits: it stays open.
+		m.refreshDocViews()
+		m.setStatus("draft discarded", false)
+		return m, nil
+	}
+	// Dropped, not only forgotten: if the published version cannot be read, the
+	// document on screen stays, and it must not show the words as saved.
+	m.dropEdits()
+	m.refreshDocViews()
 	m.selectAndOpenDoc(bareID, typeName)
-	m.setStatus("draft discarded — showing published", false)
+	done := "draft discarded"
+	if m.openDocKey() == (docKey{typ: typeName, id: bareID}) {
+		if publishState(m.selectedDoc) == "published" {
+			done += " — showing published"
+		} else {
+			done += " — could not read the published version"
+		}
+	}
+	m.setStatus(done, false)
 	return m, nil
 }
 
