@@ -2,7 +2,7 @@ import { plainPasteKeys } from "./paste-says.js";
 
 // Clipboard format selection runs before any transaction or media upload.
 // Files and HTML can be different items, not necessarily alternate renditions.
-const NO_IMAGES = { blocked: "Pictures cannot be placed in this field." };
+export const NO_IMAGES = { blocked: "Pictures cannot be placed in this field." };
 
 export function clipboardPastePolicy(view, event, slice, holdsImages = true) {
   const data = event?.clipboardData;

@@ -17347,3 +17347,23 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "A cell holds only text, so the pictures are below the table."
 msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The picture was not added. A block below is part of the document template and cannot move."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The pictures were not added. A block below is part of the document template and cannot move."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The picture was not added. It cannot be placed here."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The pictures were not added. They cannot be placed here."
+msgstr ""

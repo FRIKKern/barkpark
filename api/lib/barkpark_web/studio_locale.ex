@@ -899,6 +899,19 @@ defmodule BarkparkWeb.StudioLocale do
         gettext("A cell holds only text, so the picture is below the table."),
       "A cell holds only text, so the pictures are below the table." =>
         gettext("A cell holds only text, so the pictures are below the table."),
+      # A picture the page refuses (canvas-methods-paste-media.js).
+      "The picture was not added. A block below is part of the document template and cannot move." =>
+        gettext(
+          "The picture was not added. A block below is part of the document template and cannot move."
+        ),
+      "The pictures were not added. A block below is part of the document template and cannot move." =>
+        gettext(
+          "The pictures were not added. A block below is part of the document template and cannot move."
+        ),
+      "The picture was not added. It cannot be placed here." =>
+        gettext("The picture was not added. It cannot be placed here."),
+      "The pictures were not added. They cannot be placed here." =>
+        gettext("The pictures were not added. They cannot be placed here."),
       "A number or label in a list was changed or left out." =>
         gettext("A number or label in a list was changed or left out."),
       "The address of a link was left out." => gettext("The address of a link was left out."),

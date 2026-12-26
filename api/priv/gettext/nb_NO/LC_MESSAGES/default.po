@@ -17379,3 +17379,23 @@ msgstr "En celle kan bare ha tekst, så bildet ligger under tabellen."
 #, elixir-autogen, elixir-format
 msgid "A cell holds only text, so the pictures are below the table."
 msgstr "En celle kan bare ha tekst, så bildene ligger under tabellen."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The picture was not added. A block below is part of the document template and cannot move."
+msgstr "Bildet ble ikke satt inn. En blokk under er del av dokumentmalen og kan ikke flyttes."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The pictures were not added. A block below is part of the document template and cannot move."
+msgstr "Bildene ble ikke satt inn. En blokk under er del av dokumentmalen og kan ikke flyttes."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The picture was not added. It cannot be placed here."
+msgstr "Bildet ble ikke satt inn. Det kan ikke stå her."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The pictures were not added. They cannot be placed here."
+msgstr "Bildene ble ikke satt inn. De kan ikke stå her."

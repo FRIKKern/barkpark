@@ -3,12 +3,13 @@ import { ONE_LINE, cannotStore, isList, isListItem } from "../portable-text-boun
 import { paragraphAfterSelectedBlock } from "./block-boundary.js";
 import { belowListItem } from "./canvas-methods-slash-palette.js";
 import { asCellLines, inCell } from "./cell-paste.js";
-import { clipboardPastePolicy } from "./clipboard-paste-policy.js";
+import { NO_IMAGES, clipboardPastePolicy } from "./clipboard-paste-policy.js";
 import { copyFromClipboard, exactSliceFromClipboard } from "./clipboard-slice.js";
 import { isFigureSingletonCanvas } from "./figure-context.js";
 import { typingRulesOff } from "./host-switches.js";
 import { prepareHTMLTablePaste, preparePastedHTML } from "./html-table-paste.js";
 import { dropLostUploads, outOfStep } from "./image-upload.js";
+import { transactionVetoesLock } from "./locks.js";
 import { markdownForField, markdownForPaper } from "./paste-markdown.js";
 import { QUOTE_NAME, blocksNeedFitting, droppedNotice, fitBlocksToVocabulary, holdsMore, spreadList } from "./paste-vocabulary.js";
 import { docToBlocks } from "./run-convert.js";
@@ -361,6 +362,22 @@ function sayBelowTable(canvas, several) {
   };
 }
 
+const LOCKED_BELOW = "The picture was not added. A block below is part of the document template and cannot move.";
+const LOCKED_BELOW_MORE = "The pictures were not added. A block below is part of the document template and cannot move.";
+const NOT_HERE = "The picture was not added. It cannot be placed here.";
+const NOT_HERE_MORE = "The pictures were not added. They cannot be placed here.";
+
+// Says why the page refused `count` pictures (`tr` would have put them in), and what else came with them: no words land
+// beside a picture file, and of what was left out only these pictures are told of already.
+function sayNotAdded(canvas, state, tr, count) {
+  const locked = transactionVetoesLock(tr, state, canvas.getAttribute("data-locked-tail") === "true");
+  const why = !holdsImages(canvas) ? NO_IMAGES.blocked
+    : locked ? t(count > 1 ? LOCKED_BELOW_MORE : LOCKED_BELOW) : t(count > 1 ? NOT_HERE_MORE : NOT_HERE);
+  const { came = "", names = [] } = canvas._paste ?? {};
+  const others = names.filter((name) => name !== "an image" || count-- <= 0);
+  canvas._showHTMLPasteNotice([why, came.trim() && t("Some of the text was left out."), droppedNotice(others, false)].filter(Boolean).join(" "));
+}
+
 export function _insertImageFiles(view, files, atPos, imageAlt = null) {
     const { state } = view;
     const imageType = state.schema.nodes.bpImage;
@@ -371,6 +388,16 @@ export function _insertImageFiles(view, files, atPos, imageAlt = null) {
     const inTable = Array.from({ length: $pos.depth }, (_, at) => $pos.node(at + 1).type.name).includes("bpTable");
     // Insert after the block the position sits in (top-level), never inside it.
     const insertAt = $pos.depth >= 1 ? $pos.after(1) : $pos.pos;
+    // In a list: below the item, not below the whole list. A list that may not be split stays whole.
+    // Words marked over several items: below the last one, so that the picture is not marked with them.
+    const $item = atPos == null && $to.node(1) === $pos.node(1) ? $to : $pos;
+    const place = (images) => {
+      const inList = isList($pos.node(1) ?? state.doc) ? belowListItem(state, $item, images) : null;
+      return inList && state.filterTransaction(inList) ? inList : state.tr.insert(insertAt, images);
+    };
+    // Asked first: of a picture the page refuses, nothing is sent and no preview is left behind.
+    const asked = place(files.map(() => imageType.create({ bpType: "image" })));
+    if (!state.filterTransaction(asked)) return sayNotAdded(this, state, asked, files.length);
     const nodes = files.map((file) => {
       const key = "up-" + (++this._uploadSeq) + "-" + Date.now().toString(36);
       const alt = imageAlt ?? String(file.name || "image").replace(/\.[a-z0-9]+$/i, "");
@@ -378,12 +405,7 @@ export function _insertImageFiles(view, files, atPos, imageAlt = null) {
       try { previewUrl = URL.createObjectURL(file); } catch (_) {}
       return { key, file, node: imageType.create({ bpId: null, bpType: "image", src: null, alt, uploadFileAlt: imageAlt == null ? alt : null, uploading: true, previewUrl, uploadKey: key }) };
     });
-    const images = nodes.map((n) => n.node);
-    // In a list: below the item, not below the whole list. A list that may not be split stays whole.
-    // Words marked over several items: below the last one, so that the picture is not marked with them.
-    const $item = atPos == null && $to.node(1) === $pos.node(1) ? $to : $pos;
-    const inList = isList($pos.node(1) ?? state.doc) ? belowListItem(state, $item, images) : null;
-    const tr = inList && state.filterTransaction(inList) ? inList : state.tr.insert(insertAt, images);
+    const tr = place(nodes.map((n) => n.node));
     // Dropped in a cell, the page stays at that cell: the cursor may be far from it.
     view.dispatch(inTable && atPos != null ? tr : tr.scrollIntoView());
     // Where the page refused them, there is nothing below the table.
