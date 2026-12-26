@@ -161,8 +161,11 @@ test("one notice: what was left out beside the words stands in the same one", as
 });
 test("a paste that was refused in silence is told, and one refused in words says no more than that", async () => {
   const table = [{ id: "t-1", type: "table", rows: [[words("A"), words("B")]] }];
-  const silent = await pasted(field({ styles: ["h2"], of: ["table"] }), "", "- [x] Coat", { blocks: table, at: [4] });
+  const silent = await pasted(field({ styles: ["h2"], of: ["table"] }), "", "| Coat | Boots |\n| --- | --- |\n| 1 | 2 |", { blocks: table, at: [4] });
   assert.match(said(silent).textContent, /^Nothing was pasted\./);
+  assert.equal(solid(lines(silent)), "AB");
+  const lands = await pasted(field({ styles: ["h2"], of: ["table"] }), "", "- [x] Coat", { blocks: table, at: [4] });
+  assert.deepEqual([lines(lands), said(lands)], ["A[x] Coat\nB", null], "a cell has room for all of this one (cell-paste.js)");
   const list = [{ id: "l-1", type: "list", ordered: false, items: [words("Alpha")] }];
   const nobody = await pasted(field({ marks: [] }), "<h2><code>Hat</code></h2>", "Hat", { blocks: list, at: [5] });
   assert.equal(solid(lines(nobody)), "Alpha");
@@ -577,7 +580,7 @@ test("a number that a list shows does not stand in for one that was lost before 
 });
 test("a list shows the number of a line that came in from the edge", async () => {
   const cell = [{ id: "t", type: "table", rows: [[words("Zq"), words("B")]] }];
-  for (const [blocks, at] of [[[paragraph("p-1", "Zq")], [3]], [[paragraph("p-1", "")], [1]], [cell, [6]]]) {
+  for (const [blocks, at] of [[[paragraph("p-1", "Zq")], [3]], [[paragraph("p-1", "")], [1]]]) {
     for (const line of ["   1. Kok", "\t1. Kok", " 2. Kok", "   3) Kok"]) {
       const canvas = await pasted({}, "", line, { blocks, at });
       let start = null;
@@ -586,6 +589,12 @@ test("a list shows the number of a line that came in from the edge", async () =>
     }
     const letter = await pasted({}, "", "   C. Hansen", { blocks, at });
     assert.equal(said(letter)?.textContent, `${SOME} ${INSTEAD}`, "it shows 3, and no C");
+  }
+  // A cell shows no list: there the line stands as it came, and the table stays one table.
+  for (const at of [5, 7]) for (const line of ["   1. Kok", "\t1. Kok", " 2. Kok", "   3) Kok", "   C. Hansen"]) {
+    const canvas = await pasted({}, "", line, { blocks: cell, at: [at] });
+    assert.deepEqual([lines(canvas), said(canvas)], [at === 5 ? `Zq${line}\nB` : `Zq\n${line}B`, null], line);
+    assert.equal(doc(canvas).childCount, 1, line);
   }
 });
 test("an address that was refused, or that made no link of the words, is still told", async () => {
