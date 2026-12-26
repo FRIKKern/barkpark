@@ -263,7 +263,7 @@ function noteBlockToNode(block, bpId, bpType) {
   if (state.label.text !== "") attrs.label = state.label.text;
   if (state.lead.text !== "") attrs.lead = state.lead.text;
   const node = { type: bpType || "note", attrs };
-  if (state.body.text !== "") node.content = [{ type: "text", text: state.body.text }];
+  if (state.body.text !== "") node.content = inlineArrayToTiptap(state.body.text);
   return node;
 }
 
@@ -399,7 +399,7 @@ function cardSlotSupported(slots, name, validate) {
 
 function cardBodyContentSupported(block, content) {
   try {
-    if (canonicalJSON(tiptapInlineToPd(inlineArrayToTiptap(content))) ===
+    if (canonicalJSON(tiptapInlineToPd(inlineArrayToTiptap(content, { split: false }))) ===
         canonicalJSON(content)) return true;
   } catch (_) {
     return false;

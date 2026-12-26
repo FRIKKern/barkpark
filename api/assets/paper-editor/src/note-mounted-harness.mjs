@@ -15,6 +15,7 @@ globalThis.getComputedStyle = window.getComputedStyle.bind(window);
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
 const { Editor } = await import("@tiptap/core");
 const { default: StarterKit } = await import("@tiptap/starter-kit");
+const { withLineBreaks } = await import("./marks.js");
 const { Note } = await import("./canvas/note-node.js");
 const { Opaque } = await import("./canvas/opaque-node.js");
 const { runToTiptap, runToOps, docToBlocks } = await import("./canvas/run-convert.js");
@@ -78,7 +79,7 @@ const original = {
 function mount(block) {
   const element = document.createElement("div");
   document.body.appendChild(element);
-  const editor = new Editor({ element, extensions: [StarterKit.configure({ trailingNode: false }), Note, Opaque], content: runToTiptap([block]) });
+  const editor = new Editor({ element, extensions: [withLineBreaks(StarterKit.configure({ trailingNode: false })), Note, Opaque], content: runToTiptap([block]) });
   paintNotes(element, editor, [block]);
   return editor;
 }

@@ -440,7 +440,7 @@ export class LinkPreview {
     if (!parent.isTextblock) return null;
     const base = $pos.start();
     const markName = info.kind === "link" ? "link" : "wikilink";
-    const same = (node) => node.isText && node.marks.some((m) => m.type.name === markName && (info.kind === "link" ? (m.attrs.href || "") === (info.href || "") : (m.attrs.target || "") === (info.target || "")));
+    const same = (node) => node.marks.some((m) => m.type.name === markName && (info.kind === "link" ? (m.attrs.href || "") === (info.href || "") : (m.attrs.target || "") === (info.target || "")));
     let offset = 0;
     let from = null;
     let to = null;

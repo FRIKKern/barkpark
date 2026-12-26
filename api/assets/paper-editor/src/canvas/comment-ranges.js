@@ -133,7 +133,7 @@ export function commentRangesState(editor) {
       id: r.id,
       anchor: r.from.point,
       head: r.to.point,
-      text: editor.state.doc.textBetween(r.from.pos, r.to.pos, "\n", "￼"),
+      text: editor.state.doc.textBetween(r.from.pos, r.to.pos, "\n", (leaf) => (["hardBreak", "bpNewline"].includes(leaf.type.name) ? "\n" : "￼")),
     }));
 }
 

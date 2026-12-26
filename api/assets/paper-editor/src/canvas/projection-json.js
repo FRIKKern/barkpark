@@ -1,3 +1,5 @@
+import { savedRun } from "../line-break.js";
+
 // Structural deep clone, DOM-free and Node-API-free. structuredClone is a
 // global in modern V8 (and browsers); fall back to JSON for older runtimes.
 // Both are pure and create zero shared references with the source.
@@ -30,10 +32,11 @@ export function canonicalJSON(value) {
 }
 
 // Neighbouring runs with the same marks are one: the editor joins them when it opens
-// a block, and that is no change to it.
+// a block, and that is no change to it. A line break is the text it is saved as (line-break.js).
 export function joinRuns(content) {
   const out = [];
-  for (const node of content || []) {
+  for (const each of content || []) {
+    const node = savedRun(each);
     const last = out.at(-1);
     if (last?.type === "text" && node.type === "text" && canonicalJSON(last.marks || []) === canonicalJSON(node.marks || [])) {
       out[out.length - 1] = { ...last, text: last.text + node.text };

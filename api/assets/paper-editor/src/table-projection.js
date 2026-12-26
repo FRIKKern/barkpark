@@ -1,12 +1,13 @@
 // Pure table projection and table operation conversion.
 import { deepClone, jsonEqual } from "./convert-json.js";
 import { inlineArrayToTiptap, tiptapInlineToPd } from "./inline-codec.js";
+import { joinNewlines, splitNewlines } from "./line-break.js";
 
 function tableInlineToTiptap(inline) {
   if (!Array.isArray(inline)) return null;
   try {
-    const projected = inlineArrayToTiptap(inline);
-    return jsonEqual(tiptapInlineToPd(projected), inline) ? projected : null;
+    const projected = inlineArrayToTiptap(inline, { split: false });
+    return jsonEqual(tiptapInlineToPd(projected), inline) ? splitNewlines(projected) : null;
   } catch (_error) {
     return null;
   }
@@ -148,7 +149,7 @@ function tableProtectedInlineSupported(inline, sourceInline, descriptor) {
 
 const TABLE_MARKS = new Set([
   "bold", "italic", "underline", "strike", "highlight", "subscript", "superscript", "code", "link", "wikilink",
-  "blockref", "tag", "valueref",
+  "blockref", "tag", "valueref", "bpOpaqueMark",
 ]);
 
 function tableCellAttrsPlain(attrs) {
@@ -173,6 +174,7 @@ function validTableMark(mark) {
   }
   if (!exactObjectKeys(mark, ["type", "attrs"])) return false;
   const attrs = mark.attrs;
+  if (mark.type === "bpOpaqueMark") return attrs?.mark?.type === "br"; // the writer's own line break
   if (mark.type === "link") {
     if (!tableAttrsHaveOnly(attrs, ["href", "target", "rel", "class"]) ||
         typeof attrs.href !== "string") return false;
@@ -287,10 +289,10 @@ function tableCellRows(editorJSON, projection) {
       // editor edits plain grids only, so a spanning cell fails closed here (read-only), and 1/1
       // reads as the plain cell it is.
       if (cell?.type !== expectedType || !tableCellAttrsPlain(cell.attrs)) return null;
-      const inline = cell.content || [];
-      if (!Array.isArray(inline)) return null;
+      if (!Array.isArray(cell.content || [])) return null;
+      const inline = joinNewlines(cell.content);
       try {
-        if (!tableTiptapInlineEqual(inlineArrayToTiptap(tiptapInlineToPd(inline)), inline)) {
+        if (!tableTiptapInlineEqual(joinNewlines(inlineArrayToTiptap(tiptapInlineToPd(inline), { split: false })), inline)) {
           return null;
         }
         const descriptor = tableCellDescriptor(rowShape.cells[column]);

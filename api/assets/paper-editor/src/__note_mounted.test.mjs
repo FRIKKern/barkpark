@@ -703,11 +703,11 @@ try {
       assert.equal(label.textContent, "<Label>");
       assert.equal(lead.tagName, "B");
       assert.equal(lead.textContent, "Bold & lead");
-      assert.equal(body.textContent, "Bold & lead line 1\nline <2>");
+      assert.equal(body.textContent, "Bold & lead line 1line <2>", "the line break is no letter in the page");
       assert.equal(lead.nextSibling.getAttribute("data-bp-note-separator"), "");
       assert.equal(lead.nextSibling.textContent, " ");
-      assert.equal(body.lastChild.nodeValue, "line 1\nline <2>");
-      assert.match(body.innerHTML, /^<b[^>]*>Bold &amp; lead<\/b><span[^>]*data-bp-note-separator[^>]*> <\/span>line 1\nline &lt;2&gt;$/);
+      assert.equal(body.lastChild.nodeValue, "line <2>");
+      assert.match(body.innerHTML, /^<b[^>]*>Bold &amp; lead<\/b><span[^>]*data-bp-note-separator[^>]*> <\/span>line 1<br data-bp-newline="">line &lt;2&gt;$/);
       paintNotes(canvas, canvas._editor, before);
       let notePos = null;
       canvas._editor.state.doc.descendants((node, pos) => {

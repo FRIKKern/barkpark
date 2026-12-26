@@ -25,6 +25,7 @@
 import { deepClone as deepCloneJson } from "./canvas/projection-json.js";
 import { deepClone, jsonEqual } from "./convert-json.js";
 import { inlineArrayToTiptap, tiptapInlineToPd } from "./inline-codec.js";
+import { savedRun, splitNewlines } from "./line-break.js";
 import { rememberedText, unseenWords } from "./markdown/reader-inline.js";
 
 export { inlineArrayToTiptap, tiptapInlineToPd };
@@ -147,7 +148,7 @@ export function cardBodyProjection(card) {
   const content = rawContent == null || canonicalEmptyCardBody(rawContent) ? [] : rawContent;
   let tiptapInline;
   try {
-    tiptapInline = inlineArrayToTiptap(content);
+    tiptapInline = inlineArrayToTiptap(content, { split: false });
   } catch (_error) {
     return { editable: false, content: [], doc: emptyDoc };
   }
@@ -155,7 +156,7 @@ export function cardBodyProjection(card) {
     return { editable: false, content: [], doc: emptyDoc };
   }
   const node = { type: "paragraph" };
-  if (tiptapInline.length) node.content = tiptapInline;
+  if (tiptapInline.length) node.content = splitNewlines(tiptapInline);
   return { editable: true, content: deepClone(content), doc: { type: "doc", content: [node] } };
 }
 
@@ -163,7 +164,7 @@ export function cardBodyTiptapDocSupported(editorJSON) {
   const content = editorJSON && editorJSON.content;
   if (!Array.isArray(content) || content.length !== 1 || content[0].type !== "paragraph") return false;
   const inline = content[0].content || [];
-  return jsonEqual(inlineArrayToTiptap(tiptapInlineToPd(inline)), inline);
+  return jsonEqual(inlineArrayToTiptap(tiptapInlineToPd(inline)), splitNewlines(inline));
 }
 
 export function cardBodyContentMatches(content, sourceCard) {
@@ -195,14 +196,9 @@ export function buildCardBodyOp(editorJSON, sourceCard, force = false) {
 function comparableListInline(content) {
   const out = [];
   for (const node of content || []) {
-    const next = deepCloneJson(node);
-    // Chromium may parse a literal inline newline as a native break while
-    // typing. Both represent the same PortableDoc text; retain source carriers
-    // when this DOM normalization is the only difference (including Undo).
-    if (next.type === "hardBreak") {
-      next.type = "text";
-      next.text = "\n";
-    }
+    // A break compares as what is saved for it, so the writer's own break differs from an old newline
+    // (line-break.js), and a break that is saved as the same text keeps the source carrier.
+    const next = deepCloneJson(savedRun(node));
     if (!next.marks?.length) delete next.marks;
     // The Link extension decorates a mounted link mark with its render defaults
     // (target/rel/class); only `href` is PortableDoc (markToPd reads nothing else).
@@ -385,6 +381,9 @@ function reuseInlineSource(source, content) {
   return jsonEqual(comparableListInline(inlineArrayToTiptap(out)), whole) ? out : inline;
 }
 
+// Text that a flat string holds in full: one with marks of its own, as the writer's own line break has, would lose them.
+const isBareText = (node) => node.type === "text" && !node.marks;
+
 function inlineCarrierFromTiptap(item, content) {
   const inline = tiptapInlineToPd(content);
   if (jsonEqual(comparableListInline(inlineArrayToTiptap(listItemToInlineArray(item))),
@@ -392,7 +391,7 @@ function inlineCarrierFromTiptap(item, content) {
   if (item && typeof item === "object" && !Array.isArray(item)) {
     const next = deepCloneJson(item);
     if (!(Array.isArray(item.content) && item.content.length) && typeof item.text === "string" &&
-      inline.every(node => node.type === "text")) next.text = inline.map(node => node.value).join("");
+      inline.every(isBareText)) next.text = inline.map(node => node.value).join("");
     else {
       next.content = Array.isArray(item.content) && item.content.length ? reuseInlineSource(item.content, content) : inline;
       // Reader maps fall back to text when content is empty. Clearing the
@@ -404,7 +403,7 @@ function inlineCarrierFromTiptap(item, content) {
   if (typeof item === "string") {
     const decoded = listItemToInlineArray(item);
     if (!jsonEqual(decoded, [{ type: "text", value: item }])) return JSON.stringify(inline);
-    if (inline.every(node => node.type === "text")) return inline.map(node => node.value).join("");
+    if (inline.every(isBareText)) return inline.map(node => node.value).join("");
   }
   return Array.isArray(item) ? reuseInlineSource(item, content) : inline;
 }
@@ -443,7 +442,7 @@ export function tiptapToBlock(editorJSON, blockId, blockType) {
         if (jsonEqual(comparableListInline(headingInline(source)), comparableListInline(top.content))) return withAlign({ ...fields, level }, top, source);
         const content = Array.isArray(source.content) && source.content.length
           ? reuseInlineSource(source.content, top.content) : tiptapInlineToPd(top.content);
-        const rich = content.some(node => node.type !== "text");
+        const rich = !content.every(isBareText);
         if ((Array.isArray(source.content) && source.content.length) || rich) {
           fields.content = content;
         } else {
@@ -452,7 +451,7 @@ export function tiptapToBlock(editorJSON, blockId, blockType) {
         return withAlign({ ...otherField(fields, source, top.content), level }, top, source);
       }
       const content = tiptapInlineToPd(top.content);
-      if (content.some(node => node.type !== "text")) return withAlign({ content, level }, top, null);
+      if (!content.every(isBareText)) return withAlign({ content, level }, top, null);
       const text = plainText(top.content);
       return withAlign({ text, level }, top, null);
     }
@@ -524,7 +523,8 @@ function clampLevel(level) {
 // carry a flat string in portable-doc, so marks are dropped here by design.
 function plainText(content) {
   return (content || [])
-    .filter((n) => n.type === "text" || n.type === "hardBreak")
-    .map((n) => n.type === "hardBreak" ? "\n" : n.text || "")
+    .map(savedRun)
+    .filter((n) => n.type === "text")
+    .map((n) => n.text || "")
     .join("");
 }

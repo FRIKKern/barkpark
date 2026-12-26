@@ -51,7 +51,7 @@ export function countsFromOne(markdown) {
   });
 }
 
-const NODES = new Set(["text", "hardBreak", "paragraph", "heading", "bulletList", "orderedList", "listItem"]);
+const NODES = new Set(["text", "hardBreak", "bpNewline", "paragraph", "heading", "bulletList", "orderedList", "listItem"]);
 const MARKS = new Set(["bold", "code", "highlight", "italic", "link", "strike", "subscript", "superscript", "underline"]);
 const NAMES = new Set(["bpId", "bpType", "textAlign", "type"]); // attributes whose string is a name
 const STORED = new Set(["block", "children", "content", "href", "id", "item", "items", "level", "ordered", "path", "start", "text", "type", "value"]);

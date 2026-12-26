@@ -15,7 +15,7 @@ import { Mark } from "@tiptap/core";
 
 export const OPAQUE_MARK = "bpOpaqueMark";
 
-const jsonAttr = (key, name) => ({
+export const jsonAttr = (key, name) => ({
   default: null,
   parseHTML: (el) => {
     const raw = el.getAttribute(name);

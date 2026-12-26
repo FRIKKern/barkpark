@@ -30,11 +30,15 @@ for (const source of sources) for (const tag of ['bp-paper-canvas', 'bp-paper-ed
     const original = ed.getJSON();
     const expected = tiptapToBlock(blockToTiptap(source), source.id, source.type);
     let pos;
-    ed.state.doc.descendants((node, at) => { if (node.isText && node.text === 'Before\nAfter') pos = at; });
+    ed.state.doc.descendants((node, at) => { if (node.isText && node.text === 'Before') pos = at; });
     assert.ok(Number.isInteger(pos));
-    // The native DOM parser can normalize newline text to a hardBreak.
-    ed.view.dispatch(ed.state.tr.replaceWith(pos + 6, pos + 7, ed.schema.nodes.hardBreak.create()));
-    assert.deepEqual(tiptapToBlock(ed.getJSON(), source.id, source.type), expected, `${tag}/${source.type}: DOM normalization preserves exact carrier`);
+    assert.equal(ed.state.doc.nodeAt(pos + 6).type.name, 'bpNewline', `${tag}/${source.type}: an old newline is not the writer's own break`);
+    // It may stand in the page as a letter too, as after a paste.
+    ed.view.dispatch(ed.state.tr.replaceWith(pos + 6, pos + 7, ed.schema.text('\n')));
+    assert.deepEqual(tiptapToBlock(ed.getJSON(), source.id, source.type), expected, `${tag}/${source.type}: the same newline as a letter preserves exact carrier`);
+    // A break that is saved as the writer's own is another thing.
+    const own = ed.state.tr.replaceWith(pos + 6, pos + 7, ed.schema.nodes.hardBreak.create({ bpBreakSource: [{ type: 'br' }] })).doc;
+    assert.notDeepEqual(tiptapToBlock(own.toJSON(), source.id, source.type), expected, `${tag}/${source.type}: a changed kind of break is a change`);
     ed.commands.setTextSelection(pos + 1);
     ed.commands.insertContent('X');
     host.flushPendingChanges();

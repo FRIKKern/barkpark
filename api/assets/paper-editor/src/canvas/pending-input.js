@@ -72,7 +72,8 @@ function unreadText(view) {
       }
       if (parent === dom) text += leaf.data;
     }
-    if (text !== node.textContent) unread = true;
+    // Without its line breaks, which are no letters in the page.
+    if (text !== node.textBetween(0, node.content.size, "", () => "")) unread = true;
     return false;
   });
   return unread;

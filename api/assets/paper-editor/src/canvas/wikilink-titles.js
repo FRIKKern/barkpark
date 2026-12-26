@@ -33,14 +33,15 @@ function blockRuns(block, start, out = []) {
   let run = null;
   block.forEach((child, offset) => {
     const at = start + offset;
-    const mark = child.isText ? child.marks.find((m) => m.type.name === "wikilink") : null;
+    const words = child.isText ? child.text : child.type.name === "bpNewline" ? child.textContent : null;
+    const mark = words !== null ? child.marks.find((m) => m.type.name === "wikilink") : null;
     if (run && mark && run.mark.eq(mark)) {
       run.to = at + child.nodeSize;
-      run.words += child.text;
+      run.words += words;
       return;
     }
     if (run) out.push(run);
-    run = mark ? { from: at, to: at + child.nodeSize, mark, words: child.text } : null;
+    run = mark ? { from: at, to: at + child.nodeSize, mark, words } : null;
   });
   if (run) out.push(run);
   return out;

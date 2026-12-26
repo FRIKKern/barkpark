@@ -74,9 +74,9 @@ function knownMark(mark) {
 }
 
 const SAME_MARK = { bold: "strong", italic: "em", strike: "strikethrough", s: "strikethrough" };
-// The marks a text has on itself, as a name or a record: those the field holds. One it lacks would have the whole paste refused.
+// The marks a text has on itself, as a name or a record: those the field holds, and the writer's own line break (line-break.js). One it lacks would have the whole paste refused.
 function heldMarks({ marks }, allowed) {
-  const held = (Array.isArray(marks) ? marks : []).filter((mark) => allowed.has(SAME_MARK[mark?.type ?? mark] ?? mark?.type ?? mark)).map(knownMark);
+  const held = (Array.isArray(marks) ? marks : []).filter((mark) => mark?.type === "br" || allowed.has(SAME_MARK[mark?.type ?? mark] ?? mark?.type ?? mark)).map(knownMark);
   return held.length ? { marks: held } : {};
 }
 

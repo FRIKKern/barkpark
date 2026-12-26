@@ -19,7 +19,7 @@ import { ListItemSource } from "../list-item-source.js";
 // (identical role to ../index.js). The [[ / # autocomplete UI lands on top of
 // these marks in P4: a pick inserts a wikilink/tag MARK, which runToOps emits as
 // a patch-block for that block (the existing prose patch path).
-import { Blockref, InlineOpaque, Tag, Valueref, Wikilink } from "../marks.js";
+import { Blockref, InlineOpaque, Tag, Valueref, Wikilink, withLineBreaks } from "../marks.js";
 import { OpaqueMark } from "../opaque-mark.js";
 import { ParagraphSource } from "../paragraph-source.js";
 import { portableTextBoundary } from "../portable-text-boundary.js";
@@ -304,7 +304,7 @@ function createCanvasEditor() {
         ],
       }),
       ownDomReadback,
-      StarterKit.configure({
+      withLineBreaks(StarterKit.configure({
         // Same as ../index.js: heading levels 1–6 (owner ruling 2026-10-03 #63),
         // lists, history on. The levels drive the `# `…`###### ` input rules and
         // the Mod-Alt-1..6 turn-into chords.
@@ -335,7 +335,7 @@ function createCanvasEditor() {
         underline: false,
         listKeymap: false,
         trailingNode: false,
-      }),
+      })),
       // Link mark — same config as ../index.js so existing `link` inline nodes
       // render/edit and the format bubble's link button works.
       Link.configure({ openOnClick: false, autolink: true }),

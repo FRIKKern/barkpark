@@ -13,6 +13,8 @@
 // `inclusive:false` keeps a leaf mark from bleeding onto adjacent typed text.
 
 import { Mark, Node } from "@tiptap/core";
+import { NEWLINE, newlineText } from "./line-break.js";
+import { jsonAttr } from "./opaque-mark.js";
 
 export function internalLinkMark(name, attrs) {
   return Mark.create({
@@ -144,5 +146,40 @@ export const InlineOpaque = Node.create({
       },
       inlineOpaqueLabel(stored),
     ];
+  },
+});
+
+// bpNewline — a "\n" that was stored as text, without being the writer's own line break (line-break.js). It looks
+// like one, and is saved as the "\n" it was. It is also the break ProseMirror makes of a "\n" it finds in text, when
+// it reads a typed-in block back from the page or gives the block another kind: that is never the writer's doing.
+const Newline = Node.create({
+  name: NEWLINE,
+  inline: true,
+  group: "inline",
+  selectable: false,
+  linebreakReplacement: true,
+  // The text of a block still holds it, as when it was a letter.
+  extendNodeSchema: (extension) => (extension.name === NEWLINE ? { leafText: (node) => newlineText(node.attrs) } : {}),
+  addAttributes() {
+    return { cr: { default: false, rendered: false, parseHTML: (el) => el.getAttribute("data-bp-newline") === "cr" } };
+  },
+  parseHTML() {
+    return [{ tag: "br[data-bp-newline]", priority: 60 }, { tag: "span[data-bp-newline]", priority: 60 }];
+  },
+  renderHTML({ node }) {
+    return node.attrs.cr ? ["span", { "data-bp-newline": "cr" }] : ["br", { "data-bp-newline": "" }];
+  },
+  renderText({ node }) {
+    return newlineText(node.attrs);
+  },
+});
+
+// StarterKit with both line breaks: its hardBreak is the writer's own, and remembers the marks it was stored with.
+export const withLineBreaks = (kit) => kit.extend({
+  addExtensions() {
+    return [...this.parent().map((each) => (each.name !== "hardBreak" ? each : each.extend({
+      linebreakReplacement: false,
+      addAttributes: () => ({ bpBreakSource: jsonAttr("bpBreakSource", "data-bp-break") }),
+    }))), Newline];
   },
 });

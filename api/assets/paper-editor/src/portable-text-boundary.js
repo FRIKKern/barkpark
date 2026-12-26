@@ -20,7 +20,8 @@ export const ONE_LINE = "Multiple paragraphs per list item are not supported yet
 export function cannotStore(doc) {
   let message = null;
   doc.descendants((node, _pos, parent) => {
-    if (node.type.name === "hardBreak" && !["paragraph", "heading"].includes(parent?.type.name)) {
+    // One that came from storage (line-break.js) has its place there already.
+    if (node.type.name === "hardBreak" && !node.attrs.bpBreakSource && !["paragraph", "heading"].includes(parent?.type.name)) {
       message = "Line breaks are not supported in this field yet. This edit was not applied.";
     } else if (isListItem(node) && !itemHolds(node)) {
       message = ONE_LINE;

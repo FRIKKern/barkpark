@@ -44,7 +44,7 @@ import { paperEditorAutocompleteMethods } from "./paper-editor-autocomplete.js";
 // Internal-link marks (wikilink/blockref/tag) — schema registration only, so
 // the editor holds these nodes through a setContent->getJSON round-trip. Defined
 // in the DOM-free marks.js so the smoke harness can assert their schema.
-import { Wikilink, Blockref, Tag, Valueref, InlineOpaque } from "./marks.js";
+import { Wikilink, Blockref, Tag, Valueref, InlineOpaque, withLineBreaks } from "./marks.js";
 import { BUILD_SHA, CONTRACT_VERSION, DEBOUNCE_MS, EDITOR_VERSION, PLACEHOLDER } from "./contract.js";
 import { OpaqueMark } from "./opaque-mark.js";
 import "./canvas/index.js";
@@ -250,7 +250,7 @@ class BpPaperEditor extends HTMLElement {
           BpTableCell,
           BpTableHeaderCell,
         ] : []),
-        StarterKit.configure({
+        withLineBreaks(StarterKit.configure({
           // Single-block editing: heading levels 1–6, lists, history on.
           heading: { levels: [1, 2, 3, 4, 5, 6] },
           // PortableDoc quotes use their own inline carrier. The native nested
@@ -266,7 +266,7 @@ class BpPaperEditor extends HTMLElement {
           trailingNode: false,
           // Marks/nodes left enabled by StarterKit: paragraph, bold, italic,
           // strike, code, bulletList, orderedList, listItem, undoRedo.
-        }),
+        })),
         ...(this._editorMode === "table" ? [TableUnderline] : []),
         // Link mark — required for the format bubble's link button and so
         // existing `link` inline nodes (convert.js already round-trips them)

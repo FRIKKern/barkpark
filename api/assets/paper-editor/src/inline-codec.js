@@ -1,6 +1,7 @@
 // Pure portable-doc inline tree and TipTap inline conversion.
 import { deepClone as deepCloneJson } from "./canvas/projection-json.js";
 import { jsonEqual } from "./convert-json.js";
+import { isOwnBreak, joinNewlines, splitNewlines } from "./line-break.js";
 
 // ── portable-doc inline tree  →  flat TipTap text nodes ────────────────────
 
@@ -65,10 +66,11 @@ function inlineToTiptapNodes(node, marks, out) {
       // touched block keeps — what the reader paints.
       const text = coerceInlineText(node.value) || coerceInlineText(node.text);
       if (text.length === 0) return;
+      const ownBreak = isOwnBreak(node);
       const own = Array.isArray(node.marks)
-        ? node.marks.map((m) => flatMarkToTiptap(m) || opaqueMarkToTiptap(m, node.marks)).filter(Boolean) : [];
+        ? node.marks.filter((m) => !ownBreak || m?.type !== "br").map((m) => flatMarkToTiptap(m) || opaqueMarkToTiptap(m, node.marks)).filter(Boolean) : [];
       const all = [...marks, ...own];
-      const tnode = { type: "text", text };
+      const tnode = ownBreak ? { type: "hardBreak", attrs: { bpBreakSource: deepCloneJson(node.marks) } } : { type: "text", text };
       if (all.length) tnode.marks = all.map((m) => ({ ...m }));
       out.push(tnode);
       return;
@@ -222,12 +224,14 @@ function inlineOpaqueNode(node, marks) {
 // STRING where an inline ARRAY was expected — a legacy flat-string list item — is
 // coerced to a single text inline node instead of throwing on `.forEach`. The
 // canonical inline-ARRAY path is byte-unchanged; only a non-array input is coerced.
-export function inlineArrayToTiptap(inline) {
+//
+// `split: false` leaves an old newline in its text (line-break.js): what a check on the stored form compares.
+export function inlineArrayToTiptap(inline, { split = true } = {}) {
   const arr = Array.isArray(inline) ? inline
     : inline == null ? [] : [{ type: "text", value: String(inline) }];
   const out = [];
   arr.forEach((node) => inlineToTiptapNodes(node, [], out));
-  return out;
+  return split ? splitNewlines(out) : out;
 }
 
 // ── flat TipTap text nodes  →  portable-doc inline tree ────────────────────
@@ -437,12 +441,9 @@ function pdKindToMark(kind) {
 // SAME inline deserializer the per-block paragraph path uses — the callout body
 // round-trips through these two, never a reinvented inline serializer.
 export function tiptapInlineToPd(content) {
-  return (content || [])
-    .filter((n) => n.type === "text" || n.type === "hardBreak" || n.type === "bpInlineOpaque")
-    .map((n) => {
-      if (n.type === "bpInlineOpaque") return inlineOpaqueToPd(n);
-      return tiptapTextNodeToPd(n.type === "hardBreak" ? { ...n, type: "text", text: "\n" } : n);
-    });
+  return joinNewlines(content)
+    .filter((n) => n.type === "text" || n.type === "bpInlineOpaque")
+    .map((n) => (n.type === "bpInlineOpaque" ? inlineOpaqueToPd(n) : tiptapTextNodeToPd(n)));
 }
 
 // The stored node back, byte-exact, inside the wrappers its marks name (the

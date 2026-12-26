@@ -23,16 +23,18 @@ const DRAG_COPY_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/
 function stripMarks(fragment, keep) {
   const nodes = [];
   fragment.forEach((node) => {
-    if (node.isText) nodes.push(node.mark(node.marks.filter((m) => keep(m.type.name))));
+    if (node.isInline) nodes.push(node.mark(node.marks.filter((m) => keep(m.type.name))));
     else nodes.push(node.copy(stripMarks(node.content, keep)));
   });
   return Fragment.fromArray(nodes);
 }
 
+const isWords = (node) => node.isText || node.type.name === "bpNewline";
+
 function figurePastePlan(slice) {
   const direct = [];
   slice.content.forEach((node) => direct.push(node));
-  if (direct.length > 0 && direct.every((node) => node.isText)) {
+  if (direct.length > 0 && direct.every(isWords)) {
     return { native: true };
   }
   if (slice.content.childCount !== 1) return { blocked: true };
@@ -41,7 +43,7 @@ function figurePastePlan(slice) {
 
   let compatible = true;
   paragraph.content.forEach((node) => {
-    if (!node.isText) compatible = false;
+    if (!isWords(node)) compatible = false;
   });
   if (!compatible) return { blocked: true };
   return { inline: new Slice(Fragment.from(paragraph.content), 0, 0) };

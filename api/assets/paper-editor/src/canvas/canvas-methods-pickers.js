@@ -14,7 +14,7 @@ import { refreshWikilinkTitles } from "./wikilink-titles.js";
 
 const triggerText = (block) =>
   block.textBetween(0, block.content.size, undefined, (leaf) =>
-    leaf.type.name === "hardBreak" ? "\n" : "\ufffc");
+    ["hardBreak", "bpNewline"].includes(leaf.type.name) ? "\n" : "\ufffc");
 
   // The DOMRect of the current caret, used to position the popup at the cursor.
   // Ported from ../index.js:_caretRect (the canvas had no such helper — added
