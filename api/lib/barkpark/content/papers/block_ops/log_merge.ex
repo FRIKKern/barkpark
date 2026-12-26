@@ -17,8 +17,10 @@ defmodule Barkpark.Content.Papers.BlockOps.LogMerge do
 
     * its server stamp (`ts`, `first_seen`) is later than the draft. An entry
       from before the draft belongs on both sides.
-    * the other side has no entry with the same identity (`ts`, `id`). Two
-      versions of one entry mean an edit.
+    * for a conversation: the other side has none with the same `id`. Two
+      versions of one conversation mean an edit. Events have no id, and two
+      events logged at once, one in each row, can get the same `ts`, so an equal
+      `ts` alone is not an edit. A second copy of the very same event is.
     * for an entry only the published session has: no saved version of the draft
       ever held one with its identity, whatever the rest of it said. If one did,
       the draft's author has already decided about that entry.
@@ -177,8 +179,8 @@ defmodule Barkpark.Content.Papers.BlockOps.LogMerge do
 
     if ours -- only_ours == theirs -- only_theirs and
          Enum.all?(only_ours ++ only_theirs, &later?(&1, stamp, draft)) and
-         distinct?(only_ours, theirs, identity) and
-         distinct?(only_theirs, ours, identity) and
+         distinct?(field, only_ours, theirs) and
+         distinct?(field, only_theirs, ours) and
          not held_before?(draft, field, identity, only_theirs),
        do: in_time_order(ours, theirs, only_ours, only_theirs, stamp),
        else: :changed
@@ -191,10 +193,12 @@ defmodule Barkpark.Content.Papers.BlockOps.LogMerge do
     end
   end
 
-  defp distinct?(entries, others, identity) do
-    taken = MapSet.new(others, & &1[identity])
-    not Enum.any?(entries, &MapSet.member?(taken, &1[identity]))
+  defp distinct?("conversations", entries, others) do
+    taken = MapSet.new(others, & &1["id"])
+    not Enum.any?(entries, &MapSet.member?(taken, &1["id"]))
   end
+
+  defp distinct?("events", entries, others), do: not Enum.any?(entries, &(&1 in others))
 
   # One side holds everything: its own order stands.
   defp in_time_order(_ours, theirs, [], _only_theirs, _stamp), do: {:ok, theirs}

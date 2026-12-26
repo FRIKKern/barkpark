@@ -214,6 +214,15 @@ defmodule BarkparkWeb.SessionOpsLogMergeTest do
       assert_refused(slug)
     end
 
+    test "an event the draft took in and then has twice" do
+      slug = seed()
+      append!(slug, "b")
+      log!(slug, "between")
+      append!(slug, "c")
+      rewrite!(draft(slug), "events", fn [a, b] -> [a, b, b] end)
+      assert_refused(slug)
+    end
+
     test "events that changed places" do
       slug = seed()
       log!(slug, "second")
