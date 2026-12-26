@@ -18260,3 +18260,18 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "linked master section"
 msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't change this: something in it would be lost, such as its title, name or picture."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't change this: that kind of block can't be used here."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't change this: the document template doesn't allow it."
+msgstr ""

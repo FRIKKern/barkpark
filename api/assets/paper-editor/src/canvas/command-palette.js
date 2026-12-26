@@ -25,7 +25,7 @@
 
 import { SlashMenu } from "../slash-menu.js";
 import { t as tr, te } from "../i18n.js";
-import { canTurn, toggleLinesHeading, toggleLinesList, topLevelIndexAtSelection, turnLinesToText, turnTopLevelInto } from "./block-handle.js";
+import { askTurn, canTurn, toggleLinesHeading, toggleLinesList, topLevelIndexAtSelection, turnLinesToText, turnTopLevelInto } from "./block-handle.js";
 import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection, NodeSelection } from "@tiptap/pm/state";
 import {
@@ -574,7 +574,7 @@ export function buildCommandRegistry(editor, opts) {
       hint: t.hint,
       keys: t.keys,
       // The keys' own rule: a block that would lose something, such as a callout's title, is left alone.
-      run: (ed) => canTurn(ed) && t.run(ed),
+      run: (ed) => askTurn(ed, t.id.slice("turn-".length), () => canTurn(ed) && t.run(ed)),
     });
   }
 

@@ -427,6 +427,55 @@ function turnListToTicks(editor) {
   return true;
 }
 
+// Why a turn into `kind` (as in TURN_INTO) that comes to nothing is refused, in the page's language. Null: it is that kind
+// already. No `kind`: a typed mark. `index` as in canTurn; a quote is made of the whole block.
+export function whyNotTurned(editor, kind, index = kind === "quote" ? topLevelIndexAtSelection(editor) : null) {
+  const { state } = editor;
+  const lines = selectedLines({ doc: state.doc, selection: index == null ? state.selection : topLevelAt(state, index) })
+    .map((line) => ({ ...line, $at: state.doc.resolve(line.pos + 1) }));
+  const list = { bullet: "bulletList", ordered: "orderedList", task: "taskList" }[kind];
+  const level = /^h[1-6]$/.test(kind) ? Number(kind[1]) : undefined;
+  const already = (line) => (list ? line.inList && line.$at.node(-2).type.name === list
+    : kind === "quote" ? QUOTES.has(line.node.type.name) : isLineOf(line, level ? "heading" : kind, { level }));
+  if (lines.length > 0 && lines.every(already)) return null;
+  const inCell = lines.some(({ node }) => ["bpTableCell", "bpTableHeaderCell"].includes(node.type.name));
+  const lost = !canTurn(editor) || (index != null && !canTurn(editor, index))
+    || (!list && lines.some(({ inList, $at }) => inList && storesMore($at.node(-2), $at.node(-1))));
+  if (lost && !inCell) return t("Can't change this: something in it would be lost, such as its title, name or picture.");
+  // A block below that may not move holds back a list that would become several blocks.
+  const tail = canvasOf(editor)?.getAttribute("data-locked-tail") === "true";
+  const locked = ({ inList, $at }) => (inList && tail) || Array.from({ length: $at.depth }, (_, i) => $at.node(i + 1)).some(({ attrs }) => attrs.locked === true);
+  if (lines.some(locked)) return t("Can't change this: the document template doesn't allow it.");
+  return t("Can't change this: that kind of block can't be used here.");
+}
+
+const canvasOf = (editor) => editor.options.element?.closest?.("bp-paper-canvas");
+
+// Says `why` when all that the key or the letter set off is over, if it is `still` so. One message at a time: where the
+// boundary for text (portable-text-boundary.js) refused the turn, it has said why.
+const waiting = new WeakSet();
+export function sayNotTurned(editor, why, still) {
+  if (waiting.has(editor)) return;
+  waiting.add(editor);
+  queueMicrotask(() => {
+    waiting.delete(editor);
+    const canvas = canvasOf(editor);
+    if (!canvas?.isConnected || !still()) return;
+    canvas._clearFigureConstraint();
+    if (!canvas.querySelector("[data-bp-text-boundary]")) canvas._showHTMLPasteNotice(why);
+  });
+}
+
+// A turn somebody asked for with a key or in the palette. If the page is as it was afterwards, they are told why.
+export function askTurn(editor, kind, turn, index) {
+  const { doc } = editor.state;
+  const why = whyNotTurned(editor, kind, index);
+  if (why) canvasOf(editor)?.querySelector("[data-bp-text-boundary]")?.remove(); // of an earlier edit
+  const answer = turn();
+  if (why) sayNotTurned(editor, why, () => editor.state.doc === doc);
+  return answer;
+}
+
 // The palette's "Paragraph" and Mod-Alt-0: the lines the selection stands in become text. Tiptap's own command does it
 // where none of them is an item of a list; an item it leaves as it is, or takes out without the list's id.
 // False: a lock held the change back, and nothing is changed.
@@ -478,7 +527,7 @@ export const TurnKeys = Extension.create({
       toggleLinesList(this.editor, name, () => { taken = false; });
       return taken;
     };
-    return {
+    const turns = {
       ...ask,
       ...headings,
       "Mod-Alt-0": () => !canTurn(this.editor) || turnLinesToText(this.editor) || true,
@@ -486,6 +535,8 @@ export const TurnKeys = Extension.create({
       "Mod-Shift-8": () => ask["Mod-Shift-8"]() || join("toggleBulletList"),
       "Mod-Shift-9": () => ask["Mod-Shift-9"]() || turnListToTicks(this.editor),
     };
+    const kinds = { 0: "paragraph", 7: "ordered", 8: "bullet", 9: "task" };
+    return Object.fromEntries(Object.entries(turns).map(([key, turn]) => [key, () => askTurn(this.editor, kinds[key.at(-1)] ?? `h${key.at(-1)}`, turn)]));
   },
 });
 

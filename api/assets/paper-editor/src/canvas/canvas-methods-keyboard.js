@@ -1,4 +1,5 @@
 import {
+  askTurn,
   canTurn,
   duplicateTopLevel,
   moveTopLevel,
@@ -65,8 +66,8 @@ const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey 
           const turn = () => canTurn(this._editor, index) && turnTopLevelInto(this._editor, index, kind);
           // Text and a list side by side become one list, as from the palette. Anything else: the block, as from its menu.
           const list = { task: "toggleTaskList", bullet: "toggleBulletList", ordered: "toggleOrderedList" }[kind];
-          if (list) toggleLinesList(this._editor, list, turn);
-          else turn();
+          const several = list && this._editor.state.selection.$to.index(0) !== index;
+          askTurn(this._editor, kind, () => (list ? toggleLinesList(this._editor, list, turn) : turn()), several ? null : index);
           return true;
         }
       }

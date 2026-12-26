@@ -18292,3 +18292,18 @@ msgstr "koblet widgetmal"
 #, elixir-autogen, elixir-format
 msgid "linked master section"
 msgstr "koblet seksjonsmal"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't change this: something in it would be lost, such as its title, name or picture."
+msgstr "Kan ikke endre dette: noe ville gått tapt, for eksempel tittelen, navnet eller bildet."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't change this: that kind of block can't be used here."
+msgstr "Kan ikke endre dette: den typen blokk kan ikke brukes her."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Can't change this: the document template doesn't allow it."
+msgstr "Kan ikke endre dette: dokumentmalen tillater det ikke."

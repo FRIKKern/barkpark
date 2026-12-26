@@ -6,8 +6,9 @@
 // rule now answers null, Tiptap's word for "not mine", so the key does what it always does. The same
 // answer turns every rule off for a host that asks (`typing-rules`, host-switches.js), at once and
 // for as long as it asks. A mark that turns a whole block (`# `, `- `) also answers null in a block the
-// turn-into keys leave alone, such as a callout, whose title would go: there the letters stay letters.
-import { canTurn } from "./block-handle.js";
+// turn-into keys leave alone, such as a callout, whose title would go: there the letters stay letters, and
+// the page says why.
+import { canTurn, sayNotTurned, whyNotTurned } from "./block-handle.js";
 import { inCell } from "./cell-paste.js";
 import { typingRulesOff } from "./host-switches.js";
 import { markAllowed, parseVocabulary, transactionVetoesVocabulary } from "./vocabulary.js";
@@ -56,10 +57,23 @@ function marksToType(host) {
 function ask(host, rule, turnsBlock) {
   const { handler } = rule;
   rule.handler = (props) => {
-    if (typingRulesOff(host) || (turnsBlock && !canTurn(host._editor))) return null;
+    if (typingRulesOff(host)) return null;
+    const editor = host._editor;
+    const { doc } = editor.state;
+    // Asked before Enter moves the caret on. Another rule may still turn the line, `# ` into a heading 2 where the field
+    // has no heading 1: then the sign is gone.
+    const why = turnsBlock && whyNotTurned(editor);
+    const say = () => sayNotTurned(editor, why, () => editor.state.doc.textContent.length >= doc.textContent.length);
+    if (turnsBlock && !canTurn(editor)) {
+      say();
+      return null;
+    }
     const answer = handler(props);
     const vocab = parseVocabulary(host.getAttribute("data-vocabulary"));
-    return vocab && transactionVetoesVocabulary(props.state.tr, host._editor.state, vocab) ? null : answer;
+    const refused = !!vocab && transactionVetoesVocabulary(props.state.tr, editor.state, vocab);
+    // A lock drops the change after this, and the typed character with it.
+    if (why && (refused || (answer !== null && props.state.tr.docChanged))) say();
+    return refused ? null : answer;
   };
   return rule;
 }

@@ -655,6 +655,15 @@ defmodule BarkparkWeb.StudioLocale do
         gettext("Can't redo this: it has been changed elsewhere since."),
       "Can't undo this: it has been changed elsewhere since." =>
         gettext("Can't undo this: it has been changed elsewhere since."),
+      # A turn-into key, row or typed mark that is refused.
+      "Can't change this: something in it would be lost, such as its title, name or picture." =>
+        gettext(
+          "Can't change this: something in it would be lost, such as its title, name or picture."
+        ),
+      "Can't change this: that kind of block can't be used here." =>
+        gettext("Can't change this: that kind of block can't be used here."),
+      "Can't change this: the document template doesn't allow it." =>
+        gettext("Can't change this: the document template doesn't allow it."),
       "Caption" => gettext("Caption"),
       "captioned block" => gettext("captioned block"),
       "Card" => gettext("Card"),
