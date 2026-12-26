@@ -6,9 +6,10 @@
 // toolbar press is one undo step and the same ops on the wire as the bubble, the
 // block menu or the palette:
 //   * marks and links — the format bubble's own applyMark / applyLink;
-//   * block style — the palette's Turn-into chains (setParagraph / setHeading), and
-//     the block menu's turnTopLevelInto for a quote (a same-id swap that keeps the
-//     text), in the quote kind the field admits (quoteTypeFor, as `> ` does);
+//   * block style — for one line the palette's Turn-into chains (setParagraph /
+//     setHeading), and the block menu's turnTopLevelInto for a quote (a same-id swap
+//     that keeps the text), in the quote kind the field admits (quoteTypeFor, as `> `
+//     does); for several lines, or an item of a list, turnLinesInto: all of them or none;
 //   * lists — the palette's list toggles, and turnTopLevelInto when a list changes
 //     kind (it keeps the list's id).
 // can() also asks the field's vocabulary, because the canvas's veto drops an
@@ -17,7 +18,7 @@
 // callout, a note or a named quote is not turned, because its title or name would go.
 
 import { allowedBlockTypes, allowedHeadingLevels, markAllowed, quoteTypeFor, pdTypeOf } from "./vocabulary.js";
-import { canTurn, topLevelIndexAtSelection, turnTopLevelInto } from "./block-handle.js";
+import { canTurn, canTurnLines, isLineOf, QUOTES, selectedLines, topLevelIndexAtSelection, turnLinesInto, turnTopLevelInto } from "./block-handle.js";
 import { applyLink, applyMark, linkHref, markToggle } from "../format-bubble.js";
 
 // Portable-doc mark names (the contract's) → the canvas's TipTap marks.
@@ -40,7 +41,6 @@ export const BLOCK_STYLES = ["normal", "h1", "h2", "h3", "h4", "h5", "h6", "bloc
 const LIST_TOGGLE = { bullet: "toggleBulletList", number: "toggleOrderedList" };
 const LIST_NODE = { bulletList: "bullet", orderedList: "number" };
 const LIST_TURN_INTO = { bullet: "bullet", number: "ordered" };
-const QUOTES = new Set(["blockquote", "pullquote"]);
 
 const canRun = (editor, name, ...args) => {
   try {
@@ -105,21 +105,36 @@ export function canToggleMark(editor, mark, href, vocab, docId) {
   return editor.isActive("link");
 }
 
+// A style as the node it makes: its name and attributes.
+function styleNode(style, vocab) {
+  if (style === "normal") return ["paragraph"];
+  if (style === "blockquote") return [quoteTypeFor(vocab)];
+  return ["heading", { level: Number(style.slice(1)) }];
+}
+
+// One line that is no list item is turned by the canvas's own commands for one block.
+const isOneBlock = (lines) => lines.length === 1 && !lines[0].inList;
+
 export function canSetBlockStyle(editor, style, vocab) {
   if (!BLOCK_STYLES.includes(style)) return false;
+  const lines = selectedLines(editor.state);
+  const turnsAll = () => canTurnLines(editor.state, lines, ...styleNode(style, vocab));
   if (style === "blockquote") {
     if (vocab && !allowedBlockTypes(vocab).has(quoteTypeFor(vocab))) return false;
+    if (!isOneBlock(lines)) return turnsAll();
     const top = topTextblock(editor.state);
     return !!top && (top.type.name === quoteTypeFor(vocab) || canTurn(editor, topLevelIndexAtSelection(editor)));
   }
   if (style === "normal") {
     if (vocab && !allowedBlockTypes(vocab).has("paragraph")) return false;
+    if (!isOneBlock(lines)) return turnsAll();
     const top = topTextblock(editor.state);
     if (top && QUOTES.has(top.type.name)) return canTurn(editor, topLevelIndexAtSelection(editor));
     return canTurn(editor) && canRun(editor, "setParagraph");
   }
   const level = Number(style.slice(1));
   if (vocab && !allowedHeadingLevels(vocab).has(level)) return false;
+  if (!isOneBlock(lines)) return turnsAll();
   return canTurn(editor) && canRun(editor, "setHeading", { level });
 }
 
@@ -157,19 +172,20 @@ export function toggleMark(editor, mark, href, docId, target) {
   return applyMark(editor, name);
 }
 
+// True only when every selected line has the style now. The field's rules or a lock can hold a change back: then false.
 export function setBlockStyle(editor, style, vocab) {
   const { state } = editor;
+  const [name, attrs] = styleNode(style, vocab);
+  const lines = selectedLines(state);
+  if (lines.length > 0 && lines.every((line) => isLineOf(line, name, attrs))) return true;
   const top = topTextblock(state);
   const index = topLevelIndexAtSelection(editor);
-  if (style === "blockquote") return turnTopLevelInto(editor, index, "quote", { quoteType: quoteTypeFor(vocab) });
-  if (style === "normal") {
-    if (top && QUOTES.has(top.type.name)) return turnTopLevelInto(editor, index, "paragraph");
-    return state.selection.$from.parent.type.name === "paragraph" || editor.chain().focus().setParagraph().run();
-  }
-  const level = Number(style.slice(1));
-  const parent = state.selection.$from.parent;
-  if (parent.type.name === "heading" && parent.attrs.level === level) return true;
-  return editor.chain().focus().setHeading({ level }).run();
+  if (!isOneBlock(lines)) turnLinesInto(editor, name, attrs);
+  else if (style === "blockquote") turnTopLevelInto(editor, index, "quote", { quoteType: name });
+  else if (style !== "normal") editor.chain().focus().setHeading(attrs).run();
+  else if (top && QUOTES.has(top.type.name)) turnTopLevelInto(editor, index, "paragraph");
+  else editor.chain().focus().setParagraph().run();
+  return editor.state.doc !== state.doc;
 }
 
 export function toggleList(editor, kind) {

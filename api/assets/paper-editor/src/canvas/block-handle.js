@@ -181,8 +181,9 @@ export function insertParagraphAfter(editor, index) {
 
 // The blocks the block menu offers "Turn into" for, and the others the keys turn with every word kept. Any other block has
 // something a heading has no place for, such as a callout's title, a note's label or a card's picture.
-const MENU_TURNS = ["paragraph", "heading", "bulletList", "orderedList"];
-const KEY_TURNS = new Set([...MENU_TURNS, "taskList", "blockquote", "pullquote", "ingress", "eyebrow", "byline"]);
+const MENU_TURNS = ["paragraph", "heading", "bulletList", "orderedList", "taskList"];
+export const QUOTES = new Set(["blockquote", "pullquote"]);
+const KEY_TURNS = new Set([...MENU_TURNS, ...QUOTES, "ingress", "eyebrow", "byline"]);
 
 // The one rule for the turn-into keys and the palette's "Turn into" rows. With `index` it is about that whole top-level
 // block, which turnTopLevelInto turns; without, about the lines the selection stands in, which Tiptap's own commands
@@ -209,10 +210,11 @@ function storesMore(list, item) {
   return (items[0]?.children?.length ?? 0) > item.childCount - 1;
 }
 
-// Every list item with a line between `from` and `to` becomes text on its own, in reading order, with all that is in the
-// line. What stands under it, and is not between the two, goes on as a list. The first line of a list that is turned
-// whole keeps the list's id; the others are new blocks. False: an item can't be kept whole, and `tr` is as it was.
-function itemsToText(tr, from, to) {
+// Every list item with a line between `from` and `to` becomes a block of `type` (a paragraph, or a heading with its level
+// in `attrs`), in reading order, with all that is in the line. What stands under it, and is not between the two, goes on
+// as a list. The first line of a list that is turned whole keeps the list's id; the others are new blocks. False: an
+// item can't be kept whole, and `tr` is as it was.
+function itemsToBlocks(tr, from, to, type, attrs = {}) {
   const lines = [];
   const lists = new Map(); // by its place: { id, first, left }, `left` being its lines that are not turned
   let whole = true;
@@ -248,9 +250,86 @@ function itemsToText(tr, from, to) {
     // Also for the new ones: an undo then takes away the id a save has given them.
     const $line = now(line);
     const bpId = kept.get(line) ?? null;
-    tr.setNodeMarkup($line.before(), undefined, { ...$line.parent.attrs, bpId, bpType: bpId == null ? null : "paragraph" });
+    tr.setNodeMarkup($line.before(), type, { ...$line.parent.attrs, ...attrs, bpId, bpType: bpId == null ? null : type.name });
   }
   return true;
+}
+
+// The lines the selection stands in, the same ones canTurn asks about.
+export function selectedLines({ doc, selection }) {
+  const lines = [];
+  doc.nodesBetween(selection.from, selection.to, (node, pos, parent) => {
+    if (!node.isTextblock) return true;
+    lines.push({ node, pos, inList: isListItem(parent) });
+    return false;
+  });
+  return lines;
+}
+
+// Whether a line is a `name` already. The line of a list item is a paragraph of the list's, not one of the page's.
+export const isLineOf = ({ node, inList }, name, { level } = {}) =>
+  !inList && node.type.name === name && (level === undefined || node.attrs.level === level);
+
+// Whether turnLinesInto would turn every one of `lines`. One that can't be turned holds the others back.
+export function canTurnLines({ doc, schema }, lines, name, attrs) {
+  const type = schema.nodes[name];
+  return !!type && lines.length > 0 && lines.every((line) => {
+    if (isLineOf(line, name, attrs)) return true;
+    const { node, pos, inList } = line;
+    if (!KEY_TURNS.has(node.type.name) || node.attrs.cite || !type.validContent(node.content)) return false;
+    const $line = doc.resolve(pos + 1);
+    // Only a block of the page is made a quote, not one in a list or a section.
+    if (QUOTES.has(name) && $line.depth !== 1) return false;
+    let depth = $line.depth;
+    if (inList) {
+      if (storesMore($line.node(-2), $line.node(-1))) return false;
+      depth = 1;
+      while (!isList($line.node(depth))) depth += 1;
+    }
+    // A block of the document's template, such as its title, is not turned along with others.
+    if ($line.node(depth).attrs.locked === true) return false;
+    const index = $line.index(depth - 1);
+    return $line.node(depth - 1).canReplaceWith(index, index + 1, type);
+  });
+}
+
+// Every selected line that is not a `name` yet becomes one, in one change, or none does. A block keeps its id.
+export function turnLinesInto(editor, name, attrs) {
+  const { state } = editor;
+  const lines = selectedLines(state);
+  if (!canTurnLines(state, lines, name, attrs)) return false;
+  const { from, to } = state.selection;
+  const type = state.schema.nodes[name];
+  const items = lines.some(({ inList }) => inList);
+  return editor.chain().focus().command(({ tr }) => {
+    // A list or a quote that is turned is an undo step of its own, as from the block menu.
+    if (items || QUOTES.has(name) || lines.some(({ node }) => QUOTES.has(node.type.name))) closeHistory(tr);
+    if (items) itemsToBlocks(tr, from, to, type, attrs);
+    for (const line of lines) {
+      if (line.inList || isLineOf(line, name, attrs)) continue;
+      const { bpId } = line.node.attrs;
+      const at = tr.mapping.map(line.pos + 1) - 1;
+      tr.setNodeMarkup(at, type, { ...line.node.attrs, ...attrs, bpType: bpId == null ? null : name });
+    }
+    return true;
+  }).run();
+}
+
+// A checklist as a `name` list, with the checklists in it. The ticks go; the ids, and what an item stores that the page
+// does not show, stay. A bulleted or a numbered list in it stays what it is, as when those two are turned.
+function withoutTicks(node, name) {
+  const { listItem, [name]: list } = node.type.schema.nodes;
+  const plain = (each) => {
+    if (!isList(each) && !isListItem(each)) return each;
+    const inside = each.content.content.map(plain);
+    if (each.type.name === "taskList") return list.create(each.attrs, inside);
+    if (each.type.name !== "taskItem") return each.type.create(each.attrs, inside);
+    const source = each.attrs.bpListSource;
+    if (!source?.item || typeof source.item !== "object" || Array.isArray(source.item)) return listItem.create(each.attrs, inside);
+    const { checked: _tick, ...item } = source.item;
+    return listItem.create({ ...each.attrs, bpListSource: { ...source, item } }, inside);
+  };
+  return plain(node);
 }
 
 // The palette's "Paragraph" and Mod-Alt-0: the lines the selection stands in become text. Tiptap's own command does it
@@ -271,7 +350,7 @@ export function turnLinesToText(editor) {
   if (lines < 2 || !items) return editor.chain().focus().setParagraph().run();
   return editor.chain().focus().command(({ tr }) => {
     closeHistory(tr);
-    if (!itemsToText(tr, from, to)) return true;
+    if (!itemsToBlocks(tr, from, to, state.schema.nodes.paragraph)) return true;
     for (const line of others) {
       const at = tr.mapping.map(line);
       tr.setBlockType(at, at, state.schema.nodes.paragraph);
@@ -329,13 +408,14 @@ export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote"
     ? { from: first.from, to: src.node.isTextblock ? first.from : last.to }
     : Math.min(src.from + 1, src.to - 1);
   const chain = editor.chain().setTextSelection(range);
-  // Tiptap's own command leaves the items of a list as they are when there are several.
-  const listToText = () => {
+  // Tiptap's own commands leave items of a list as they are when there are several, or when lists stand in it.
+  const listToBlocks = (name, attrs) => {
     const tr = closeHistory(state.tr);
-    if (!itemsToText(tr, src.from, src.to)) return false;
+    if (!itemsToBlocks(tr, src.from, src.to, state.schema.nodes[name], attrs)) return false;
     editor.view.dispatch(tr);
     return true;
   };
+  const toHeading = (level) => (isList(src.node) ? listToBlocks("heading", { level }) : turn(chain.setHeading({ level })));
   const LISTS = ["bulletList", "orderedList", "taskList"];
   // The last part of the same change, so a turn is one undo step of its own.
   const turn = (turned) => turned.command(({ tr }) => {
@@ -368,21 +448,30 @@ export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote"
     editor.view.dispatch(tr.setSelection(Selection.fromJSON(tr.doc, state.selection.toJSON())));
     return true;
   };
+  // Tiptap's own command keeps a checklist that stands in the checklist, and takes it apart.
+  const toList = (name, toggled) => {
+    if (src.node.type.name === name) return true;
+    if (src.node.type.name !== "taskList") return turn(toggled());
+    const tr = closeHistory(state.tr.replaceWith(src.from, src.to, withoutTicks(src.node, name)));
+    // The same letters stand in the same places here too.
+    editor.view.dispatch(tr.setSelection(Selection.fromJSON(tr.doc, state.selection.toJSON())));
+    return true;
+  };
   switch (kind) {
     case "paragraph":
-      if (isList(src.node)) return listToText();
-      return src.node.type.name === "blockquote" || src.node.type.name === "pullquote" ? swapTextblock("paragraph") : turn(chain.setParagraph());
+      if (isList(src.node)) return listToBlocks("paragraph");
+      return QUOTES.has(src.node.type.name) ? swapTextblock("paragraph") : turn(chain.setParagraph());
     case "quote":
       // `quoteType`: the quote a field admits (vocabulary.js quoteTypeFor), as `> ` makes.
       return src.node.type.name === quoteType ? true : swapTextblock(quoteType);
-    case "h1": return turn(chain.setHeading({ level: 1 }));
-    case "h2": return turn(chain.setHeading({ level: 2 }));
-    case "h3": return turn(chain.setHeading({ level: 3 }));
-    case "h4": return turn(chain.setHeading({ level: 4 }));
-    case "h5": return turn(chain.setHeading({ level: 5 }));
-    case "h6": return turn(chain.setHeading({ level: 6 }));
-    case "bullet": return src.node.type.name === "bulletList" ? true : turn(chain.toggleBulletList());
-    case "ordered": return src.node.type.name === "orderedList" ? true : turn(chain.toggleOrderedList());
+    case "h1": return toHeading(1);
+    case "h2": return toHeading(2);
+    case "h3": return toHeading(3);
+    case "h4": return toHeading(4);
+    case "h5": return toHeading(5);
+    case "h6": return toHeading(6);
+    case "bullet": return toList("bulletList", () => chain.toggleBulletList());
+    case "ordered": return toList("orderedList", () => chain.toggleOrderedList());
     case "task": return src.node.type.name === "taskList" ? true : turn(chain.toggleTaskList());
     default: return false;
   }
