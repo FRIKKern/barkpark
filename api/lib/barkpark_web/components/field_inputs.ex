@@ -609,6 +609,11 @@ defmodule BarkparkWeb.Components.FieldInputs do
         radio: Barkpark.Content.SelectOptions.radio?(f)
       )
 
+    # A radio goes out at once (no `phx-debounce`), as one in a row does. While it
+    # waited, the answer to an earlier save drew the old choice back, and the page
+    # then posted that one. The menu keeps its wait: LiveView leaves a menu in use
+    # alone, but not when the first save takes the placeholder out of it, and two
+    # steps with the arrow keys must be one save (__choice_is_stored.test.mjs).
     ~H"""
     <%!-- Gyldendal parity E1.5 — options normalise through
          `Barkpark.Content.SelectOptions` (bare values or {value,title} pairs;
@@ -619,7 +624,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
     <div :if={@radio} class="form-radio-group" role="radiogroup" data-field={@n}>
       <%= for o <- @opts do %>
         <label class="form-radio">
-          <input type="radio" name={"doc[#{@n}]"} value={o.value} checked={o.value == @v} required={@required} phx-debounce="100" />
+          <input type="radio" name={"doc[#{@n}]"} value={o.value} checked={o.value == @v} required={@required} />
           <span><%= o.label %></span>
         </label>
       <% end %>

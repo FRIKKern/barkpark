@@ -17,9 +17,22 @@ defmodule BarkparkWeb.Components.FieldInputsTest do
       assert html =~ ~s(<select)
       assert html =~ ~s(class="form-input")
       assert html =~ ~s(name="doc[status]")
+      # Two steps with the arrow keys are one save (__choice_is_stored.test.mjs).
       assert html =~ ~s(phx-debounce="300")
       assert html =~ ~s(<option value="draft">draft</option>)
       assert html =~ ~s(<option value="published" selected>published</option>)
+    end
+
+    test "a radio list posts a choice at once" do
+      field = %{
+        "type" => "select",
+        "name" => "status",
+        "options" => %{"list" => ["draft", "published"], "layout" => "radio"}
+      }
+
+      html = render_input(%{field: field, editor_form: %{"status" => "published"}})
+      assert html =~ ~s(type="radio" name="doc[status]" value="published" checked)
+      refute html =~ "phx-debounce"
     end
 
     test "no id attribute by default" do
