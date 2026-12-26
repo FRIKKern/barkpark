@@ -1,4 +1,4 @@
-# `<bp-paper-editor>` and `<bp-paper-canvas>` — Embed Contract (v1.28.0)
+# `<bp-paper-editor>` and `<bp-paper-canvas>` — Embed Contract (v1.29.0)
 
 The normative spec of the editor's host seam. `<bp-paper-editor>` and
 `<bp-paper-canvas>` are framework-neutral custom elements: any host (the LiveView
@@ -6,7 +6,7 @@ hook, a React `useEffect`, plain JS) drives them through exactly the surfaces
 below. This documents what `src/index.js` and `src/canvas/index.js` implement;
 `src/contract.js` pins the version.
 
-`BpPaperEditor.CONTRACT_VERSION === "1.28.0"` (also exported as `CONTRACT_VERSION`).
+`BpPaperEditor.CONTRACT_VERSION === "1.29.0"` (also exported as `CONTRACT_VERSION`).
 Build identity, the Surface index of every name below, a dated census of what each
 host uses, and the reach-ins hosts still make are at the end.
 
@@ -20,6 +20,7 @@ unchanged from 1.0.0. 1.2.0 adds the canvas's toolbar commands, `state()` and
 1.26.0 adds host slash menus and block move and table commands.
 1.27.0 adds the attributes a host turns the canvas's typing helpers, block handle and shortcuts off with: `typing-rules`, `block-handle`, `palette-key`, `markdown-key`, `duplicate-key`, `move-key`, and `helpers` for them all. In a field without tables or lists, a pasted table or nested list keeps every word.
 1.28.0 makes the `table` command, and the canvas's own table buttons, act on the row and column the caret is in. Before, they took the last one and added at the end.
+1.29.0 adds "Try again" to an image whose upload failed: `mediaUploader` can be called again with the same `File`.
 
 ## The element
 
@@ -222,7 +223,7 @@ Optional properties. Each may return its value or a Promise of it; unset (or
 | `tagSource` | `(query) => [name, ...]` (strings) | the `#` menu never opens |
 | `linkPreviewSource` | `({ kind, href, target, docId, alias }) => { title?, excerpt?, href?, subtitle?, badge?, missing? } \| null` | the hover card shows the address only |
 | `wikilinkResolve` | `(docId) => { title?, missing? } \| null` (1.17.0) | a document link shows its stored words |
-| `mediaUploader` | `(file) => url \| { src?, url?, alt? }` | a pasted or dropped image shows `no media uploader is connected`. A failed file upload with only a generated filename shows an error but has no draft to save. Active uploads and authored image fields still guard exit. |
+| `mediaUploader` | `(file) => url \| { src?, url?, alt? }` | a pasted or dropped image shows `no media uploader is connected`. An image that failed has "Try again", which calls `mediaUploader` once more with the same `File` (1.29.0). A failed file upload with only a generated filename shows an error but has no draft to save. Active uploads and authored image fields still guard exit. |
 | `mediaPicker` | `({ kind: "insert" \| "replace", current: { src, alt } \| null }) => { src, alt?, width? } \| null` | an Image insert is the empty image block, and images offer no Select |
 | `editBlockObject` | `({ type, title, inline, fields, value, error }) => value \| null` | declared objects are edited in the canvas's own popover |
 
@@ -1065,7 +1066,7 @@ Both element classes carry three statics:
 
 | Static | Value |
 |---|---|
-| `CONTRACT_VERSION` | this document's version, `"1.28.0"`. `<bp-paper-editor>` had it before 1.21.0 |
+| `CONTRACT_VERSION` | this document's version, `"1.29.0"`. `<bp-paper-editor>` had it before 1.21.0 |
 | `EDITOR_VERSION` | since 1.21.0: the npm package version, `package.json`'s `version` (today `"0.1.0-alpha.2"`). It is not bumped per contract release |
 | `BUILD_SHA` | since 1.21.0: 12 hex of the sha-256 over esbuild's version and every input file of the bundle. The same source builds the same bytes and sha; a change to a test leaves it alone. Build options are not hashed: `npm run build` and `npm run build:dev` give the same sha and different bytes. `null` where `src/contract.js` runs unbuilt (plain Node, `dist/contract.js`) |
 

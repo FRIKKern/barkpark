@@ -16,9 +16,9 @@ const DEFINITIONS = [
   {"key":"static:field:EDITOR_VERSION","owner":"index.js","exportSymbol":null,"static":true,"kind":"field","name":"EDITOR_VERSION","async":false,"runtimeLength":null,"header":"static EDITOR_VERSION = EDITOR_VERSION;","bodySha256":null,"wrapper":null,"wrapperSha256":null},
   {"key":"static:field:BUILD_SHA","owner":"index.js","exportSymbol":null,"static":true,"kind":"field","name":"BUILD_SHA","async":false,"runtimeLength":null,"header":"static BUILD_SHA = BUILD_SHA;","bodySha256":null,"wrapper":null,"wrapperSha256":null},
   {"key":"static:get:observedAttributes","owner":"canvas-lifecycle.js","exportSymbol":"getObservedAttributes","static":true,"kind":"get","name":"observedAttributes","async":false,"runtimeLength":0,"header":"static get observedAttributes() ","bodySha256":"f32d1aa6c2193dfa3df901487bd43d8239211f043142dfb92d8d46ee3e680257","wrapper":"  static get observedAttributes() { return lifecycleMethods.getObservedAttributes.call(this, ...arguments); }","wrapperSha256":"1cfc6eb3f1b2cc79e19dffe227dda20745a468115a2d7196090a1f0b42e7f80f"},
-  {"key":"instance:constructor:constructor","owner":"canvas-lifecycle.js","exportSymbol":"initialize","static":false,"kind":"constructor","name":"constructor","async":false,"runtimeLength":0,"header":"constructor() ","bodySha256":"5d3841a9c91e62883215640eeb68ccc767b184fc26d232afd36cc46f70e81af8","wrapper":"  constructor() { super(); lifecycleMethods.initialize.call(this); }","wrapperSha256":"c91b6b54ac8c0b3bcc000a891cb9cc62037b61520b9ce31c2b69c0a8ae332871"},
+  {"key":"instance:constructor:constructor","owner":"canvas-lifecycle.js","exportSymbol":"initialize","static":false,"kind":"constructor","name":"constructor","async":false,"runtimeLength":0,"header":"constructor() ","bodySha256":"51da37aee34fe162d0dc8e28bbbe6874beb74a85f72a4c4bfbefe6368629abd2","wrapper":"  constructor() { super(); lifecycleMethods.initialize.call(this); }","wrapperSha256":"c91b6b54ac8c0b3bcc000a891cb9cc62037b61520b9ce31c2b69c0a8ae332871"},
   {"key":"instance:method:connectedCallback","owner":"canvas-mount.js","exportSymbol":"connectedCallback","static":false,"kind":"method","name":"connectedCallback","async":false,"runtimeLength":0,"header":"connectedCallback() ","bodySha256":"5d078e837c3d62ebbfdb34cb222f63c83471f8032085800037048227f11e02fb","wrapper":"  connectedCallback() { return mountMethods.connectedCallback.call(this, ...arguments); }","wrapperSha256":"698854014c0d1c62e190f62fec92920e9f123f50a7758fb64d63bd2927c65c25"},
-  {"key":"instance:method:attributeChangedCallback","owner":"canvas-lifecycle.js","exportSymbol":"attributeChangedCallback","static":false,"kind":"method","name":"attributeChangedCallback","async":false,"runtimeLength":3,"header":"attributeChangedCallback(name, _old, val) ","bodySha256":"afde1479ee6ebff20e2bf1b660bdff0dba7cf3f7370675ef810ed8c16e03bfb5","wrapper":"  attributeChangedCallback(name, _old, val) {\n    return lifecycleMethods.attributeChangedCallback.call(this, ...arguments);\n  }","wrapperSha256":"db7c9288e77a230b8137fb507dc841442063ddaba61fe36928cd9082cfaad19b"},
+  {"key":"instance:method:attributeChangedCallback","owner":"canvas-lifecycle.js","exportSymbol":"attributeChangedCallback","static":false,"kind":"method","name":"attributeChangedCallback","async":false,"runtimeLength":3,"header":"attributeChangedCallback(name, _old, val) ","bodySha256":"6435b59b1da9df22436a8a2d96997b43d24f0d49c314e410bab2c65698580421","wrapper":"  attributeChangedCallback(name, _old, val) {\n    return lifecycleMethods.attributeChangedCallback.call(this, ...arguments);\n  }","wrapperSha256":"db7c9288e77a230b8137fb507dc841442063ddaba61fe36928cd9082cfaad19b"},
   {"key":"instance:method:disconnectedCallback","owner":"canvas-lifecycle.js","exportSymbol":"disconnectedCallback","static":false,"kind":"method","name":"disconnectedCallback","async":false,"runtimeLength":0,"header":"disconnectedCallback() ","bodySha256":"234907123ad417d868d93ee9d0109bd7b7e9b38b93f96fabd739c62d343c0b2e","wrapper":"  disconnectedCallback() { return lifecycleMethods.disconnectedCallback.call(this, ...arguments); }","wrapperSha256":"6019c5c71fe15b67c8850eaa63f57d8ae9c4af6fb1ad1be8392a6e7bed1d600c"},
   {"key":"instance:method:captureResumeFocus","owner":"canvas-focus.js","exportSymbol":"captureResumeFocus","static":false,"kind":"method","name":"captureResumeFocus","async":false,"runtimeLength":0,"header":"captureResumeFocus() ","bodySha256":"0fe6b7439898339147e3c1c873246bcd5b360c7f5e0d48d8c4f67e6a7efcf9f1","wrapper":"  captureResumeFocus() { return focusMethods.captureResumeFocus.call(this, ...arguments); }","wrapperSha256":"8caa1de9c209ab83771678f66c4aeabbb0929df99e2a2a56444f4bf59b3b414c"},
   {"key":"instance:method:restoreResumeFocus","owner":"canvas-focus.js","exportSymbol":"restoreResumeFocus","static":false,"kind":"method","name":"restoreResumeFocus","async":false,"runtimeLength":0,"header":"restoreResumeFocus() ","bodySha256":"470c9a84a0043c803c8f93b6a75cb9463ec217c10b343bc19d498f3768c7f0b4","wrapper":"  restoreResumeFocus() { return focusMethods.restoreResumeFocus.call(this, ...arguments); }","wrapperSha256":"8ebbcbf06288bfae4fc453f886a78399f071af3ee98c6f219d1daa062682f3ff"},
@@ -105,11 +105,11 @@ const DEFINITIONS = [
   {"key":"instance:method:_findUploadNode","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_findUploadNode","async":false,"runtimeLength":1,"header":"_findUploadNode(key) ","bodySha256":"67758133b1c67f7f0b889615e3e27288fde7a979378952ea72fa89ef7d29d9f2","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_patchUploadNode","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_patchUploadNode","async":false,"runtimeLength":2,"header":"_patchUploadNode(key, receipt) ","bodySha256":"fbf05cf0f8c99c54e6147988123db22306456346412d95534fd4395b95842448","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_restoreUploadResults","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_restoreUploadResults","async":false,"runtimeLength":0,"header":"_restoreUploadResults() ","bodySha256":"1f98e49eb54cbf950cdc57285ed2db5f74a73a9ce5701c709807ef3be128bc60","wrapper":null,"wrapperSha256":null},
-  {"key":"instance:method:_uploadImage","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_uploadImage","async":true,"runtimeLength":3,"header":"async _uploadImage(key, file, previewUrl) ","bodySha256":"f35f980c3ebc6d892660311ceb28af08786549712655432bd8f58bb67a103787","wrapper":null,"wrapperSha256":null},
+  {"key":"instance:method:_uploadImage","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_uploadImage","async":true,"runtimeLength":3,"header":"async _uploadImage(key, file, previewUrl) ","bodySha256":"d9f882783a96fa2acefef57b4ec10e1a63ec2b017abbf18cfb32ae4b85c1dd6f","wrapper":null,"wrapperSha256":null},
   {"key":"instance:set:mediaUploader","owner":"index.js","exportSymbol":null,"static":false,"kind":"set","name":"mediaUploader","async":false,"runtimeLength":1,"header":"set mediaUploader(fn) ","bodySha256":"a41e58bae4b58151217234a9c5618bc14ce3c5df453989e2a2f31500cb2ca43c","wrapper":null,"wrapperSha256":null},
   {"key":"instance:set:mediaPicker","owner":"index.js","exportSymbol":null,"static":false,"kind":"set","name":"mediaPicker","async":false,"runtimeLength":1,"header":"set mediaPicker(fn) ","bodySha256":"9cf75f3f1b8a9586246f9d1e638da197f3cb67768bc56e5e0e3b042a209be06f","wrapper":null,"wrapperSha256":null},
   {"key":"instance:get:mediaPicker","owner":"index.js","exportSymbol":null,"static":false,"kind":"get","name":"mediaPicker","async":false,"runtimeLength":0,"header":"get mediaPicker() ","bodySha256":"9de7d719adb239cdffdc69aa03e8fd31a480ead5ab3a528bed95ef07e7cd4518","wrapper":null,"wrapperSha256":null},
-  {"key":"instance:method:_pickImageAt","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_pickImageAt","async":true,"runtimeLength":1,"header":"async _pickImageAt(pos) ","bodySha256":"d59b34606a85c3ca1e8bb3f50905afd4187961a151378382ca54f670e1528ff8","wrapper":null,"wrapperSha256":null},
+  {"key":"instance:method:_pickImageAt","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_pickImageAt","async":true,"runtimeLength":1,"header":"async _pickImageAt(pos) ","bodySha256":"268f6a1e8cf5c6e1fd922551ddf802650adc1a6cf4497909ce261a0c52a94748","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_pickInsertedImage","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_pickInsertedImage","async":false,"runtimeLength":0,"header":"_pickInsertedImage() ","bodySha256":"23bb44a81d0405c597f6941aa2d9914e32f86f7ab15da7dda219dd9b2285ae58","wrapper":null,"wrapperSha256":null},
   {"key":"instance:get:mediaUploader","owner":"index.js","exportSymbol":null,"static":false,"kind":"get","name":"mediaUploader","async":false,"runtimeLength":0,"header":"get mediaUploader() ","bodySha256":"d43e3791fef9e4761bea3a6b68b18d54fdbfd7b66a27199bec965971e056bfaa","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_pasteHTMLTables","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_pasteHTMLTables","async":false,"runtimeLength":2,"header":"_pasteHTMLTables(view, event) ","bodySha256":"814867493f96740549feb51535d5cd207328afe45635b80cdee80f1f86542ba1","wrapper":null,"wrapperSha256":null},
@@ -387,6 +387,7 @@ const IMPORTS = [
   {"consumer":"index.js","source":"./canvas-ops.js","kind":"namespace","imported":"*","local":"opsMethods"},
   {"consumer":"index.js","source":"./canvas-server.js","kind":"namespace","imported":"*","local":"serverMethods"},
   {"consumer":"index.js","source":"./figure-context.js","kind":"named","imported":"isFigureSingletonCanvas","local":"isFigureSingletonCanvas"},
+  {"consumer":"index.js","source":"./image-upload.js","kind":"named","imported":"uploadImage","local":"uploadImage"},
   {"consumer":"index.js","source":"./markdown-export.js","kind":"named","imported":"canvasToMarkdown","local":"canvasToMarkdown"},
   {"consumer":"index.js","source":"./source-mode.js","kind":"named","imported":"sourceModeActive","local":"sourceModeActive"},
   {"consumer":"index.js","source":"./source-mode.js","kind":"named","imported":"sourceModeCommit","local":"sourceModeCommit"},
@@ -527,8 +528,8 @@ const FILES = {
     "7619481a9cc48a28ff002df1a101b2aa61e0097568553066c9b895a43dffe151"
   ],
   "canvas-lifecycle.js": [
-    533,
-    "d7bed1171e1fa0fea8a639269f0d4a0d6c2be28de96f92f877df02df468bea30"
+    535,
+    "6b657cf10c7989622a984fc21267a5ae1bc14906abc7a0be17f1120a0dbe4765"
   ],
   "canvas-focus.js": [
     333,
@@ -547,11 +548,11 @@ const FILES = {
     "473076e4a3b99de4e2592e83df4627cc14555b87c22ffac3c05c8d93f5bc7d84"
   ],
   "index.js": [
-    749,
-    "7b3484aaa1adaed84e98a791d27e4f37fe69ce3b89016c50ed1698755362e262"
+    722,
+    "f32a4325616c2b0df2d841f7f64f21a0f39bfcbaa3cfc7c6c756ac203174e504"
   ]
 };
-const COMMENTS = {"count":1189,"multisetSha256":"f05155cd8723ca15e6d917974a5995a9bd6fe94153d73c77df01bcc7394160fa"};
+const COMMENTS = {"count":1188,"multisetSha256":"818e671a06376eaa17cedca84e8e36a1012a56a4fe9aa7e0c70ccb7d2c2b7cd0"};
 const COMMENT_OWNERS = {
   "canvas-editor-schema.js": {
     "count": 438,
@@ -566,8 +567,8 @@ const COMMENT_OWNERS = {
     "sequenceSha256": "36ad1fc42c7f94ea8ae2adeea230d8a04ad30c77e03e39d61a3de60e5e8b85c3"
   },
   "canvas-lifecycle.js": {
-    "count": 157,
-    "sequenceSha256": "8bdce672b2534ae7788c4469da48a7482f03740d0de35c9fc46993a840b7a18d"
+    "count": 158,
+    "sequenceSha256": "97fdbcf2f5e18cfda0af74d6e23d2d7a2d98bc3f61bc4b623fec59cb993307d5"
   },
   "canvas-focus.js": {
     "count": 48,
@@ -586,17 +587,17 @@ const COMMENT_OWNERS = {
     "sequenceSha256": "b5a121f6cd4b2a2396234b4b144ec148de2c15d1d5b147492162baa9981f24e3"
   },
   "index.js": {
-    "count": 70,
-    "sequenceSha256": "9230cb92e7305ca34848978ea6c92bba9961cd9541afce7173712810228ab4e7"
+    "count": 68,
+    "sequenceSha256": "ad076fb2cd4cfa05ea8276c411d4a0f6cc202f83306898b3bb5be05b8e98d149"
   }
 };
 
 assert.equal(DEFINITIONS.length, 206, "all class definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.exportSymbol).length, 77, "all newly moved definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.bodySha256).length, 203, "every non-field body is hash-locked");
-assert.equal(IMPORTS.length, 191, "complete lexical import closure is specified");
+assert.equal(IMPORTS.length, 192, "complete lexical import closure is specified");
 assert.equal(EXPORTS.length, 86, "complete leaf export surface is specified");
-assert.deepEqual(COMMENTS, { count: 1189, multisetSha256: "f05155cd8723ca15e6d917974a5995a9bd6fe94153d73c77df01bcc7394160fa" });
+assert.deepEqual(COMMENTS, { count: 1188, multisetSha256: "818e671a06376eaa17cedca84e8e36a1012a56a4fe9aa7e0c70ccb7d2c2b7cd0" });
 
 // The predecessor's complete historical source/runtime locks pass before the
 // first final-topology requirement. The test-first commit then fails only here.
@@ -801,7 +802,7 @@ const legacy = ["canvas-methods-host-api.js", "canvas-methods-keyboard.js", "can
 const added = ["canvas-document.js", "canvas-editor-schema.js", "canvas-focus.js", "canvas-lifecycle.js", "canvas-mount.js", "canvas-ops.js", "canvas-server.js"];
 assert.deepEqual(canvasSourceLeafNames([...legacy, ...added, "canvas-editor-policy.js", "other.js"]), [...legacy, ...added].sort());
 const memberNames = [...new Set(sourceMembers([elementClassBody(texts.get("index.js")), ...canvasSourceLeafNames([...legacy, ...added]).map((name) => texts.get(name) ?? readFileSync(join(here, name), "utf8"))].join("\n")))].sort();
-assert.equal(memberNames.length, 207, "final canvas source-member census");
-assert.equal(sha(memberNames.join("\n") + "\n"), "b82e5b099107e8fb9a07c2f53f03a91bdf3b33bd14a50e73944ef32edf314e62");
+assert.equal(memberNames.length, 206, "final canvas source-member census");
+assert.equal(sha(memberNames.join("\n") + "\n"), "dc5352652711eaa03d3814fe45ab8a52adbc5d798b461744b00f13bcacd6b671");
 dom.window.close();
 console.log("canvas endstate boundary passed", { definitions: DEFINITIONS.length, imports: IMPORTS.length, exports: EXPORTS.length, comments: COMMENTS.count });
