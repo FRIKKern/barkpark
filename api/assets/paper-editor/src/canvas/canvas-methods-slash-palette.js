@@ -19,7 +19,9 @@ import {
   slashTriggerAllowsParent,
 } from "./slash-insert.js";
 import { allowedBlockTypes, parseVocabulary, quoteTypeFor, slashItemsForVocabulary } from "./vocabulary.js";
+import { Fragment, Slice } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
+import { ReplaceAroundStep } from "@tiptap/pm/transform";
 
   // ── P4 `/` slash menu (canvas DIRECT-INSERT variant) ───────────────────────
   //
@@ -107,7 +109,7 @@ import { TextSelection } from "@tiptap/pm/state";
   export function _replaceTopBlockWithQuote(type) {
     const { state, view } = this._editor;
     const $from = state.selection.$from;
-    if ($from.depth < 1) return false;
+    if ($from.depth !== 1) return false; // inside a container the top-level block is not the "/query" line
     const start = $from.before(1);
     const end = $from.after(1);
     const nodeType = state.schema.nodes[type];
@@ -316,6 +318,69 @@ export function _closeSlash() {
     return /^\/[^\s]*$/.test($from.parent.textContent) || $from.parent.textContent === "";
   }
 
+  // A block that holds only the "/query" text (or nothing). A pick may take this away, and no other block.
+  function isSlashLine(block) {
+    const text = block.textContent;
+    return slashTriggerAllowsParent(1, block.type.name) && block.content.size === text.length && (text === "" || text[0] === "/");
+  }
+
+  // Take the caret's "/query" line away. In a container the text goes and every block stays.
+  function removeSlashLine(editor, index) {
+    const { state } = editor;
+    const line = state.doc.child(index);
+    let tr = state.tr;
+    if (isSlashLine(line)) {
+      let offset = 0;
+      for (let i = 0; i < index; i++) offset += state.doc.child(i).nodeSize;
+      tr = tr.delete(offset, offset + line.nodeSize);
+      if (tr.doc.childCount === 0) tr = tr.insert(0, state.schema.nodes.paragraph.create());
+    } else {
+      clearNestedSlashText(tr, state.selection.$from);
+    }
+    editor.view.dispatch(tr);
+  }
+
+  function clearNestedSlashText(tr, $from) {
+    if ($from.depth > 1 && isSlashLine($from.parent)) tr.delete($from.start(), $from.end());
+    return tr;
+  }
+
+  const isListItem = (node) => node.type.name === "listItem" || node.type.name === "taskItem";
+
+  // Lift the caret's item one level, by its own kind. An item in an item of the other kind
+  // (a checklist in a bulleted list) has no list command that keeps the outer item whole.
+  function liftSlashItem(editor) {
+    const { $from } = editor.state.selection;
+    const item = $from.node(-1);
+    if (!isListItem(item)) return editor.commands.liftListItem("listItem");
+    const outer = $from.depth > 4 ? $from.node(-3) : null;
+    if (!outer || !isListItem(outer)) return editor.commands.liftListItem(item.type.name);
+    return (outer.type === item.type && editor.commands.liftListItem(item.type.name)) || splitOuterItem(editor);
+  }
+
+  // The caret's item becomes the outer item's next sibling and takes what stood below it along:
+  //   A [b, /, c]  ─►  A [b] · / [c]        A keeps its words and its tick
+  function splitOuterItem(editor) {
+    const { state, view } = editor;
+    const { $from } = state.selection;
+    const list = $from.node(-2);
+    const outer = $from.node(-3);
+    const start = $from.before(-1);
+    const end = $from.after(-1);
+    const first = $from.index(-2) === 0;
+    const last = $from.index(-2) === list.childCount - 1;
+    const rest = Fragment.from(list.copy());
+    const slice = new Slice(Fragment.from([
+      outer.copy(first ? Fragment.empty : rest),
+      outer.type.create(null, last ? Fragment.empty : rest),
+    ]), first ? 1 : 2, last ? 1 : 2);
+    const tr = state.tr;
+    const step = new ReplaceAroundStep(start - (first ? 1 : 0), end + (last ? 1 : 0), start + 1, end - 1, slice, first ? 2 : 3);
+    if (tr.maybeStep(step).failed) return false;
+    view.dispatch(tr);
+    return true;
+  }
+
 export function _chooseSlash(item) {
     this._closeSlash();
     if (item && !item.object && !item.inline && !item.master && !insertFilterFor(this)(item.type)) {
@@ -331,10 +396,13 @@ export function _chooseSlash(item) {
     }
     // A slash pick inside a list item first lifts the item out of the list, so the chosen block
     // lands at the top level where insertSlashTypeAtSelection replaces the paragraph.
-    let guard = 0;
-    while (this._editor.state.selection.$from.depth > 1 && guard++ < 6) {
-      if (!this._editor.commands.liftListItem("listItem")) break;
+    for (let depth = this._editor.state.selection.$from.depth; depth > 1;) {
+      if (!liftSlashItem(this._editor)) break;
+      const next = this._editor.state.selection.$from.depth;
+      if (next >= depth) break; // refused by a lock: the "/query" line stays where it is
+      depth = next;
     }
+    this._closeSlash(); // each lift is an update, and an update opens the menu again
     // A COMPOUND starter row (the Starters group): insert the whole pre-composed
     // subtree through the shared landing seam — same guard, same caret rules as a
     // single-node pick, but the carried node is a container + seeded children.
@@ -367,7 +435,7 @@ export function _chooseSlash(item) {
     }
     // A field's Quote row makes the block the field admits (vocabulary.js quoteTypeFor).
     if (item && item.quoteAs === "pullquote") {
-      this._replaceTopBlockWithQuote("pullquote");
+      if (!this._replaceTopBlockWithQuote("pullquote")) this._editor.commands.focus();
       return;
     }
     if (item && !item.fieldName && serverBuildsInsert(item.type, this._hostBuildsInserts())) {
@@ -412,12 +480,11 @@ export function _chooseSlash(item) {
     for (let i = 0; i < index; i++) offset += state.doc.child(i).nodeSize;
     const line = state.doc.child(index);
     const node = nodeType.create({ bpId: null, bpType: type, bpBlock: bpBlock || { type } });
-    const keep = opts.keepLine && !(line.type.name === "paragraph" && line.content.size === 0);
-    editor.view.dispatch(
-      keep
-        ? state.tr.insert(offset + line.nodeSize, node)
-        : state.tr.replaceWith(offset, offset + line.nodeSize, node),
-    );
+    const keep = opts.keepLine ? !(line.type.name === "paragraph" && line.content.size === 0) : !isSlashLine(line);
+    const tr = keep
+      ? state.tr.insert(offset + line.nodeSize, node)
+      : state.tr.replaceWith(offset, offset + line.nodeSize, node);
+    editor.view.dispatch(keep && !opts.keepLine ? clearNestedSlashText(tr, state.selection.$from) : tr);
     return true;
   }
 
@@ -486,16 +553,12 @@ export function _canSaveMaster(node) {
     const liveIds = [];
     editor.state.doc.forEach((node) => liveIds.push(node.attrs.bpId));
     const confirmed = new Set((this._blocks || []).map((block) => block && block.id));
-    const afterId = masterInsertAnchor(liveIds, slashIndex, confirmed);
+    // A block that stays (the line stood inside a container) is itself the block above.
+    const goes = isSlashLine(editor.state.doc.child(slashIndex));
+    const afterId = masterInsertAnchor(liveIds, goes ? slashIndex : slashIndex + 1, confirmed);
 
     // Drop the "/query" block (an only child is replaced by an empty paragraph).
-    const { state } = editor;
-    let offset = 0;
-    for (let i = 0; i < slashIndex; i++) offset += state.doc.child(i).nodeSize;
-    const slashNode = state.doc.child(slashIndex);
-    let tr = state.tr.delete(offset, offset + slashNode.nodeSize);
-    if (tr.doc.childCount === 0) tr = tr.insert(0, state.schema.nodes.paragraph.create());
-    editor.view.dispatch(tr);
+    removeSlashLine(editor, slashIndex);
     this.flushPendingChanges();
     editor.commands.blur();
 
@@ -532,19 +595,12 @@ export function _insertViaServer(type, replaceSlashLine = false) {
     const liveIds = [];
     editor.state.doc.forEach((node) => liveIds.push(node.attrs.bpId));
     const confirmed = new Set((this._blocks || []).map((block) => block && block.id));
-    // A palette pick may anchor ON the caret's block (search from index + 1 down);
+    // A pick may anchor ON the caret's block (search from index + 1 down) when that block stays;
     // a slash pick never anchors on the line it removes.
-    const afterId = masterInsertAnchor(liveIds, replaceSlashLine ? index : index + 1, confirmed);
+    const goes = replaceSlashLine && isSlashLine(editor.state.doc.child(index));
+    const afterId = masterInsertAnchor(liveIds, goes ? index : index + 1, confirmed);
 
-    if (replaceSlashLine) {
-      const { state } = editor;
-      let offset = 0;
-      for (let i = 0; i < index; i++) offset += state.doc.child(i).nodeSize;
-      const slashNode = state.doc.child(index);
-      let tr = state.tr.delete(offset, offset + slashNode.nodeSize);
-      if (tr.doc.childCount === 0) tr = tr.insert(0, state.schema.nodes.paragraph.create());
-      editor.view.dispatch(tr);
-    }
+    if (replaceSlashLine) removeSlashLine(editor, index);
     this.flushPendingChanges();
     editor.commands.blur();
 
