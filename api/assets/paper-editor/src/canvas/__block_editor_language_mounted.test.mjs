@@ -17,8 +17,15 @@ const LOADING = "Loading note preview (read-only)…";
 const LEAD = "Note lead (optional)";
 const LABEL = "Note label";
 const MENU = "Insert block";
+const GHOSTS = [ // what an empty block of each kind shows
+  ["paragraph", "Start typing, or press / for blocks…"],
+  ["ingress", "Write the introduction…"],
+  ["pullquote", "Write the highlighted quote…"],
+  ["blockquote", "Write the quote…"],
+];
+const HEADING = "Heading %{level}";
 const said = (english) => `På norsk: ${english}`;
-const mapOf = (say) => JSON.stringify(Object.fromEntries([ONE_BLOCK, LINE_BREAK, TABLE, PICTURE, GONE, LOADING, LEAD, LABEL, MENU].map((word) => [word, say(word)])));
+const mapOf = (say) => JSON.stringify(Object.fromEntries([ONE_BLOCK, LINE_BREAK, TABLE, PICTURE, GONE, LOADING, LEAD, LABEL, MENU, HEADING, ...GHOSTS.map(([, ghost]) => ghost)].map((word) => [word, say(word)])));
 const MAP = mapOf(said);
 const same = (english) => english;
 
@@ -69,6 +76,11 @@ for (const [language, strings, say] of [["Norwegian", MAP, said], ["English", ma
     assert.equal(refusesBlock(editor), say(ONE_BLOCK));
     editor._openSlash("");
     assert.equal(editor._slash._el.getAttribute("aria-label"), say(MENU));
+  });
+  test(`${language}, alone: the ghost text of an empty block`, () => {
+    const ghost = (block) => single(strings, { block }).querySelector("[data-placeholder]")?.getAttribute("data-placeholder");
+    for (const [type, english] of GHOSTS) assert.equal(ghost({ id: `g-${type}`, type, content: [] }), say(english), type);
+    for (const level of [1, 3]) assert.equal(ghost({ id: `g-h${level}`, type: "heading", level, content: [] }), say(`Heading ${level}`));
   });
   test(`${language}, alone: the refused Table edit, and the next accepted one clears it`, () => {
     const editor = single(strings, { block: table, mode: "table" });

@@ -39,7 +39,7 @@ import {
 } from "./convert.js";
 import { BpTable, BpTableRow, BpTableCell, BpTableHeaderCell } from "./canvas/table-node.js";
 import { FormatBubble } from "./format-bubble.js";
-import { addStringsFrom } from "./i18n.js";
+import { addStringsFrom, t } from "./i18n.js";
 import { paperEditorRuntimeMethods } from "./paper-editor-runtime.js";
 import { paperEditorAutocompleteMethods } from "./paper-editor-autocomplete.js";
 // Internal-link marks (wikilink/blockref/tag) — schema registration only, so
@@ -76,6 +76,20 @@ function ensureStyles() {
   link.rel = "stylesheet";
   link.href = "/assets/bp-paper-editor.css";
   (document.head || document.documentElement).appendChild(link);
+}
+
+// The ghost text of an empty block that is not a heading, in English (contract.js).
+// Named one by one so the server's key test can follow each to t().
+function ghostText(type) {
+  switch (type) {
+    case "title": return PLACEHOLDER.title;
+    case "eyebrow": return PLACEHOLDER.eyebrow;
+    case "byline": return PLACEHOLDER.byline;
+    case "ingress": return PLACEHOLDER.ingress;
+    case "pullquote": return PLACEHOLDER.pullquote;
+    case "blockquote": return PLACEHOLDER.blockquote;
+    default: return PLACEHOLDER.paragraph;
+  }
 }
 
 // Destroys the editor of an element that has left the page (not merely
@@ -286,10 +300,9 @@ class BpPaperEditor extends HTMLElement {
           showOnlyWhenEditable: true,
           placeholder: ({ node }) => {
             if (node.type.name === "heading") {
-              return PLACEHOLDER.heading(node.attrs && node.attrs.level);
+              return t("Heading %{level}", { level: (node.attrs && node.attrs.level) || 1 });
             }
-            const hint = PLACEHOLDER[this._blockType];
-            return typeof hint === "string" ? hint : PLACEHOLDER.paragraph;
+            return t(ghostText(this._blockType));
           },
         }),
         // Smart typography (— for --, “ ” for quotes, … for ...) — parity with
