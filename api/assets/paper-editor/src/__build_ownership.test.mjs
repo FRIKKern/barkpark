@@ -55,9 +55,9 @@ const FRAGMENT_PINS = {
     "01-canvas-blocks-fields.css": [48261, "3074c3375dbfa9ae4762d0513aae1699672fefed9c8101df1f578575108c2d30"],
     "02-native-blocks-link-preview.css": [24059, "7b6bdef84cf23bf07a8a122415b85cd205bc094cc799a93bc539068128a9de6a"],
     "03-contextual-editors.css": [31385, "2dbb2786d2bfd0690be17faf7ad12c120e4cd27f91564ea7d85d7ba3742902e0"],
-    "04-contextual-panels-gutter.css": [20668, "63c6dd1a684e9b124d7da380c825ae7df1e8f91005d184dbcbf0d5074e6ece16"],
+    "04-contextual-panels-gutter.css": [21193, "9ec3a44af5c08cc13c61715aba855d50b4b5c5fd48f6c4ed037de628c4dbbe2a"],
 };
-const ASSEMBLED = { "editor-shell": "004898ef2561adc2a4f632f1a1effb99b5739928432294923412ed224279dcee" };
+const ASSEMBLED = { "editor-shell": "a41ecbe4cb72b1d6b31c2e2cbe19d9f519c8a23839351c83d0f5bda882e9a598" };
 const MERMAID = "497f333123b6d476ef8f5290824db16ae3a9b2d967ed2a9d898375a519f939a9";
 
 // ── fragments ──────────────────────────────────────────────────────────────
