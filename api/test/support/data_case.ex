@@ -129,6 +129,10 @@ defmodule Barkpark.DataCase do
       Barkpark.PubSubSingletons.drain!()
       Ecto.Adapters.SQL.Sandbox.stop_owner(pid)
     end)
+
+    # After the on_exit above, so its own runs first, while the owner is alive.
+    if tags[:studio_browser], do: BarkparkWeb.StudioBrowserReads.install()
+    :ok
   end
 
   @module_sandbox_timeout_ms 30 * 60_000
