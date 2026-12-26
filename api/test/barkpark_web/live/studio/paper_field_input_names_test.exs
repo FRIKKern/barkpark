@@ -297,7 +297,8 @@ defmodule BarkparkWeb.Studio.PaperFieldInputNamesTest do
 
     view = open(conn)
 
-    for {block, controls} <- forms, recovered?(controls),
+    for {block, controls} <- forms,
+        recovered?(controls),
         do: post!(view, block, serialize(controls, heard))
 
     view
