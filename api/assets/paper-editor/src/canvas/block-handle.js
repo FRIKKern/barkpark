@@ -48,6 +48,58 @@ function topLevelAt(state, index) {
   return { node, from: offset, to: offset + node.nodeSize };
 }
 
+// One top-level block after one step of a change. Null: the step took it out, or put something else in its place.
+// `block`: { node, from, to }. `map`: the step's. `doc`: the document after it.
+function afterStep({ node, from, to }, map, doc) {
+  let swap = null; // the step replaced all of the block
+  map.forEach((start, end, newStart, newEnd) => { if (start <= from && end >= to) swap = { start, end, newStart, newEnd }; });
+  let at;
+  if (swap) {
+    // A picture or another block without words is swapped for itself when a setting of it, or its first id, is written.
+    const now = swap.start === from && swap.end === to ? doc.nodeAt(swap.newStart) : null;
+    const id = node.attrs.bpId;
+    const same = now?.nodeSize === swap.newEnd - swap.newStart &&
+      (id != null ? now.attrs.bpId === id : now.type === node.type && now.content.eq(node.content));
+    if (!same) return null;
+    at = swap.newStart;
+  } else {
+    at = map.map(from, 1);
+    const $at = doc.resolve(at);
+    if ($at.depth) { // a box was put round it, such as a list; or it was joined to the block above, and is gone
+      if ($at.before(1) !== map.map(from, -1)) return null;
+      at = $at.before(1);
+    }
+  }
+  const now = doc.nodeAt(at);
+  return now && { node: now, from: at, to: at + now.nodeSize };
+}
+
+// Answers where row `row` of `before` stands in `after`: { row, stays }, or null when that block is gone or can't be
+// told from another. `changes`: the transactions between the two, or null when they are not known.
+//
+//   small steps                    ─► followed through each step, with or without an id, also when two have the same id
+//   all replaced, or taken out     ─► the same node object, or else the same id, if only one block has it both
+//   here and put in there             before and after (`stays`: false)
+function follower(before, changes, after) {
+  return (row) => {
+    let block = topLevelAt({ doc: before }, row);
+    let doc = before;
+    let stays = !!(block && changes);
+    for (const tr of stays ? changes : []) for (let i = 0; stays && i < tr.steps.length; i++) {
+      const next = tr.docs[i + 1] || tr.doc;
+      const now = afterStep(block, tr.mapping.maps[i], next);
+      if (now) { block = now; doc = next; } else stays = false;
+    }
+    if (stays) return { row: after.resolve(block.from).index(0), stays };
+    const id = block?.node.attrs.bpId;
+    for (const same of block ? [(node) => node === block.node, (node) => id != null && node.attrs.bpId === id] : []) {
+      const [was, is] = [doc, after].map((each) => each.content.content.flatMap((node, i) => (same(node) ? [i] : [])));
+      if (was.length === 1 && is.length === 1) return { row: is[0], stays };
+    }
+    return null;
+  };
+}
+
 function focusInto(editor, tr, pos) {
   try {
     tr.setSelection(TextSelection.near(tr.doc.resolve(pos), 1));
@@ -271,7 +323,12 @@ export class BlockHandle {
     this._saveMaster = typeof saveMaster === "function" ? saveMaster : () => false;
     this._canEdit = typeof canEdit === "function" ? canEdit : () => false;
     this._edit = typeof edit === "function" ? edit : () => false;
-    this._index = -1;
+    // Rows of `_doc`. Every change of the document moves them along with their blocks (_follow).
+    this._doc = editor?.state?.doc;
+    this._index = -1; // the block the handle stands beside
+    this._menuRow = -1; // the block the open menu is about
+    this._followDrag = null; // the same for a drag, from the press on the grip until it is over
+    this._frame = null;
     this._menu = null;
     this._drag = null;
     this._endDrag = null; // set from the press on the grip until its drag is over
@@ -308,6 +365,8 @@ export class BlockHandle {
     this._touch = typeof window !== "undefined" && typeof window.matchMedia === "function" &&
       window.matchMedia("(hover: none)").matches;
     this._onSelection = () => this._followCaret();
+    this._onTransaction = (change) => this._follow(change);
+    if (typeof editor?.on === "function") editor.on("transaction", this._onTransaction);
     if (this._touch && editor && typeof editor.on === "function") {
       this._el.classList.add("bp-block-handle--touch");
       editor.on("selectionUpdate", this._onSelection);
@@ -317,14 +376,53 @@ export class BlockHandle {
 
   _followCaret() {
     if (this._drag || this._menu || !this._editor || this._editor.isDestroyed) return;
+    this._follow();
     const index = topLevelIndexAtSelection(this._editor);
     if (index === -1) { this.hide(); return; }
     this._index = index;
     this._reposition();
   }
 
+  // The document changed. The block beside the handle, the menu's and the dragged one are found again where they stand
+  // now. One that is gone is let go of: the handle hides, the menu closes, the drag ends. Without `change`: in case the
+  // document was set back past the editor's own events (pending-resolution.js), before a row is used.
+  _follow({ transaction, appendedTransactions = [] } = {}) {
+    if (!this._editor || this._editor.isDestroyed) return;
+    const before = this._doc;
+    const after = this._editor.state.doc;
+    if (after === before) return;
+    this._doc = after;
+    if (this._index < 0 && this._menuRow < 0 && !this._followDrag) return;
+    const changes = transaction ? [transaction, ...appendedTransactions] : [];
+    const known = changes[0]?.before === before && changes.at(-1).doc === after;
+    const find = follower(before, known ? changes : null, after);
+    if (this._index >= 0) {
+      this._index = find(this._index)?.row ?? -1;
+      if (this._index < 0) this.hide();
+    }
+    if (this._menuRow >= 0) {
+      this._menuRow = find(this._menuRow)?.row ?? -1;
+      if (this._menuRow < 0) this._leaveMenu();
+    }
+    this._followDrag?.(find, before.childCount);
+    // What is on the screen follows before the next repaint, once for all the changes until then.
+    if (this._frame == null && (this._index >= 0 || this._followDrag)) {
+      this._frame = requestAnimationFrame(() => {
+        this._frame = null;
+        this._reposition();
+        this._redrawDrop?.();
+      });
+    }
+  }
+
+  // The page can have become read-only, or be gone, since the handle was shown.
+  _mayChange() { return !!this._editor && !this._editor.isDestroyed && this._editor.isEditable !== false; }
+
   destroy() {
     this._endDrag?.();
+    if (this._frame != null) cancelAnimationFrame(this._frame);
+    this._frame = null;
+    if (typeof this._editor?.off === "function") this._editor.off("transaction", this._onTransaction);
     this._cancelHide();
     this._closeMenu();
     if (this._touch && this._editor && typeof this._editor.off === "function") {
@@ -350,6 +448,7 @@ export class BlockHandle {
   _track(e) {
     if (this._drag || this._menu) return;
     if (!this._editor || this._editor.isDestroyed) return;
+    this._follow();
     const index = topLevelIndexAtY(this._editor, e.clientY);
     if (index === -1) { this._scheduleHide(); return; }
     this._cancelHide();
@@ -386,6 +485,8 @@ export class BlockHandle {
   }
 
   _add() {
+    this._follow();
+    if (!this._mayChange()) return;
     const index = this._index;
     if (index < 0) return;
     insertParagraphAfter(this._editor, index);
@@ -394,12 +495,13 @@ export class BlockHandle {
 
   // ── drag to move ───────────────────────────────────────────────────────────
   _startDrag(e) {
+    this._follow();
     if (e.button !== 0 || this._index < 0) return;
     e.preventDefault();
     this._endDrag?.();
     const grip = e.currentTarget;
     const startY = e.clientY;
-    const source = this._index;
+    let source = this._index;
     let y = startY;
     let moved = false;
     let target = null;
@@ -408,6 +510,21 @@ export class BlockHandle {
       this._showDrop(target);
     };
     const scroll = new DragScroll({ host: this._host, content: this._editor.view.dom, startY, onScroll: aim });
+    // The document changed: the drag is still about its block, and the line stands between the same two blocks. Only
+    // when they are no longer in sight is the place nearest to the pointer taken instead.
+    this._followDrag = (find, count) => {
+      const was = source;
+      source = find(was)?.row ?? -1;
+      if (source < 0) end();
+      else if (target) target = this._dropTargetAfter(target, was, find, count);
+    };
+    this._redrawDrop = () => {
+      if (!moved) return;
+      const line = target && this._dropLine(target);
+      const { edges } = scroll;
+      if (line == null || (edges && (line < edges.top - 1 || line > edges.bottom + 1))) aim();
+      else this._showDrop(target = { ...target, y: line });
+    };
     const onMove = (ev) => {
       if (!moved && Math.abs(ev.clientY - startY) < 4) return;
       moved = true;
@@ -427,16 +544,17 @@ export class BlockHandle {
       this._drop.style.display = "none";
       this._el.classList.remove("bp-block-handle--dragging");
       this._drag = null;
-      this._endDrag = null;
+      this._endDrag = this._followDrag = this._redrawDrop = null;
     };
     const onUp = () => {
+      this._follow();
+      if (!this._endDrag) return; // the block is gone
       end();
       if (!moved) { this._openMenu(); return; }
-      if (target && target.index !== source) {
+      if (target && target.index !== source && this._mayChange()) {
         // target.index is the boundary index in the ORIGINAL doc; after removal, boundaries above the source shift down by one.
         const to = target.index > source ? target.index - 1 : target.index;
         moveTopLevel(this._editor, source, to);
-        this._index = to;
         this._reposition();
       }
     };
@@ -483,14 +601,36 @@ export class BlockHandle {
     for (const i of [boxFrom(found - 1, -1), found, boxFrom(found + 1, 1)]) {
       const r = i >= 0 && i < count ? rect(i) : null;
       if (!r) continue;
-      for (const [index, at] of [[i, r.top], [i + 1, r.bottom]]) {
+      for (const [index, at, under] of [[i, r.top, false], [i + 1, r.bottom, true]]) {
         const distance = Math.abs(y - at);
         // Blocks end at parts of a pixel, and `edges` may be rounded to whole ones.
         const inSight = !edges || (at > edges.top - 1 && at < edges.bottom + 1);
-        if (!best || (inSight && !best.inSight) || (inSight === best.inSight && distance < best.distance)) best = { index, y: at, distance, inSight };
+        if (!best || (inSight && !best.inSight) || (inSight === best.inSight && distance < best.distance)) best = { index, y: at, under, distance, inSight };
       }
     }
     return best;
+  }
+
+  // The drop place after a change: beside the same block as before, or else the nearest that is left. `source`: the row
+  // the dragged block had; the place does not go with that one. `under`: the line is drawn under the block above it.
+  _dropTargetAfter({ index, under }, source, find, count) {
+    // First one of the two blocks at the line that did not move itself, then any.
+    for (const still of [true, false]) for (let far = 0; far < (still ? 1 : count); far++) {
+      const beside = [{ row: index - 1 - far, under: true }, { row: index + far, under: false }];
+      for (const each of under ? beside : beside.reverse()) {
+        const now = each.row === source ? null : find(each.row);
+        if (now && (now.stays || !still)) return { index: now.row + (each.under ? 1 : 0), under: each.under };
+      }
+    }
+    return null;
+  }
+
+  // Where the line of a drop place is on the screen, null when the block beside it has no box.
+  _dropLine({ index, under }) {
+    const { view, state } = this._editor;
+    const block = topLevelAt(state, under ? index - 1 : index);
+    const r = block && view.nodeDOM(block.from)?.getBoundingClientRect?.();
+    return r && (r.width || r.height) ? (under ? r.bottom : r.top) : null;
   }
 
   _showDrop(target) {
@@ -506,6 +646,7 @@ export class BlockHandle {
   // ── block menu ─────────────────────────────────────────────────────────────
   _openMenu() {
     this._closeMenu();
+    this._follow();
     const index = this._index;
     if (index < 0) return;
     const menu = document.createElement("div");
@@ -536,7 +677,10 @@ export class BlockHandle {
     menu.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-action]");
       if (!btn) return;
-      this._runAction(btn.dataset.action, index);
+      this._follow(); // closes the menu when its block is gone
+      const row = this._menuRow;
+      this._menuRow = -1;
+      if (row >= 0 && this._mayChange()) this._runAction(btn.dataset.action, row);
       this._closeMenu();
     });
     menu.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); this._closeMenu(); this._editor.commands.focus(); } });
@@ -552,6 +696,7 @@ export class BlockHandle {
     }
     document.body.appendChild(menu);
     this._menu = menu;
+    this._menuRow = index;
     this._placeMenu();
     window.addEventListener("resize", this._onResize);
     const first = menu.querySelector("[data-action]");
@@ -591,11 +736,25 @@ export class BlockHandle {
 
   _closeMenu() {
     window.removeEventListener("resize", this._onResize);
+    this._menuRow = -1;
     if (this._menu) { this._menu.remove(); this._menu = null; }
+  }
+
+  // The menu's block is gone. The focus the menu had goes to the page, when the change that took the block is done; the
+  // page is not scrolled for it.
+  _leaveMenu() {
+    const had = this._menu?.contains(document.activeElement);
+    this._closeMenu();
+    if (had) queueMicrotask(() => {
+      const free = !document.activeElement || document.activeElement === document.body;
+      if (free && this._mayChange()) this._editor.view.focus();
+    });
   }
 
   _runAction(action, index) {
     if (action.startsWith("turn:")) {
+      // Somebody else can have made it a block the menu does not offer this for.
+      if (!MENU_TURNS.includes(topLevelAt(this._editor.state, index)?.node.type.name)) return;
       caretInBlock(this._editor, index);
       turnTopLevelInto(this._editor, index, action.slice(5));
       this._editor.commands.focus(); // the menu had it
