@@ -324,6 +324,11 @@
         asset: this._assets.find((d) => d._id === btn.dataset.id)
       };
 
+      // Shut before the choice is used: until then nothing on the page can be
+      // changed, and a text takes no link. The focus is given back after it, as the
+      // choice can draw the button anew, or put the focus in a text.
+      this._setShown(false);
+
       this.dispatchEvent(
         new CustomEvent("bp-asset-select", {
           bubbles: true,
