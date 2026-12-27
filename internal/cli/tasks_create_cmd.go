@@ -1095,7 +1095,8 @@ flags:
                    printed task id before retrying.
 
 write globals: --dry-run (print the request, don't send) · --yes (skip the
-prod confirmation) · -o json (structured receipt)
+prod confirmation) · -o json (structured receipt) · --no-retry (send it once;
+exit 9 means the task may exist and prints how to check, exit 7 rate limited)
 
 reading it back: a new task (and any --set/patch) writes the DRAFT. Read it
 with the drafts. prefix — bp doc get task drafts.<id> --perspective raw. A bare

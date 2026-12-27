@@ -584,7 +584,7 @@ WHAT IT DOES
   content-API token (not 'bp login'), and there is deliberately no --all: a pass
   on one box says nothing about another. '--sql' prints the DB-only zero-admin
   sweep the HTTP surface cannot answer.`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete")+hzTeardownHelp)
 }
 
 func printCloudAzureHelp(out *writer) {
@@ -604,5 +604,5 @@ Talks straight to the Azure Resource Manager with YOUR service-principal
 credentials — no Barkpark control plane. The provider-neutral 'bp cloud instance
 --provider azure' is the everyday path; this escape hatch exists for scripts that
 carry Azure creds as flags.`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete"))
 }
