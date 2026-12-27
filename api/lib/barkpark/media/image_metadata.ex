@@ -186,6 +186,19 @@ defmodule Barkpark.Media.ImageMetadata do
 
   def image_values(_params, _schema), do: []
 
+  @doc """
+  Each ref `backfill_params/4` wrote anew, as `%{posted => stored}`, from its
+  params before and after. The page that posted an image knows it by the first.
+  """
+  @spec renamed_refs(map(), map(), map() | nil) :: %{String.t() => String.t()}
+  def renamed_refs(posted, stored, schema) do
+    for {%{"asset" => %{"_ref" => was}}, %{"asset" => %{"_ref" => now}}} <-
+          Enum.zip(image_values(posted, schema), image_values(stored, schema)),
+        was != now,
+        into: %{},
+        do: {was, now}
+  end
+
   defp collect_fields(params, fields, acc) when is_map(params) do
     Enum.reduce(fields, acc, fn field, acc ->
       name = Map.get(field, "name")

@@ -497,6 +497,16 @@ function bpMediaPickerHeld() {
   };
 }
 
+// A picture chosen in a field of references is stored under another id than it was
+// posted with. The server names the two in the answer to the post (`bp:image-refs`,
+// ImageMetadata.renamed_refs/3), so it is known again as the same picture.
+const bpRenamedRefs = new Map();
+
+function bpMediaPickerPicture(meta) {
+  const id = meta.assetRef || meta.assetId || meta.url;
+  return bpRenamedRefs.get(id) || id;
+}
+
 function bpMediaPickerHandOver(held) {
   const at = document.activeElement;
   if ((at && at !== document.body) || held.doc !== bpMediaPickerDoc()) return;
@@ -507,18 +517,21 @@ function bpMediaPickerHandOver(held) {
       ? held.place.querySelector(':scope > [phx-hook="BarkparkFieldBridge"] > bp-media-picker')
       : null;
   const to = next && next.querySelector(held.control);
-  if (!to) return;
   // The person may have scrolled on since the save was sent.
   const still = { preventScroll: true };
-  if (held.control !== ".bp-mp-alt") return to.focus(still);
-  // Words go with their own picture only: a row with no key can have given its
-  // place to another.
-  const picture = (m) => m.assetRef || m.assetId || m.url;
+  if (held.control !== ".bp-mp-alt") return to ? to.focus(still) : undefined;
   const was = held.picker.meta;
-  if (!same && (!picture(was) || picture(was) !== picture(next.meta))) return;
+  const theirs = next ? next.meta.alt : null;
   // Only words the store does not hold: a text that is saved gives way to a newer one.
-  const theirs = next.meta.alt;
-  if (!same && was.alt !== held.stored && was.alt !== theirs) {
+  const typed = !same && was.alt !== held.stored && was.alt !== theirs;
+  // Words go with their own picture only: a row with no key can have given its
+  // place to another. Words with nowhere to go are told on the page.
+  const picture = bpMediaPickerPicture(was);
+  if (!to || (!same && (!picture || picture !== bpMediaPickerPicture(next.meta)))) {
+    if (typed && was.alt) held.picker._tellAltNotKept(was.alt);
+    return;
+  }
+  if (typed) {
     if (theirs !== held.stored && !held.sent.includes(theirs)) next._tellTheirAlt(theirs);
     to.value = was.alt;
     next.setPart("alt", was.alt);
@@ -532,7 +545,11 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   window.addEventListener("bp:patch-start", () => {
     held = bpMediaPickerHeld();
   });
-  // A microtask: after a redraw that follows this one at once, and before a key.
+  window.addEventListener("phx:bp:image-refs", (e) => {
+    for (const [posted, stored] of Object.entries(e.detail.refs)) bpRenamedRefs.set(posted, stored);
+  });
+  // A microtask: after a redraw that follows this one at once and the events that
+  // came with it, and before a key.
   window.addEventListener("bp:patch-end", () => {
     const was = held;
     held = null;
@@ -743,6 +760,13 @@ class BpMediaPicker extends HTMLElement {
     bpMediaPickerTell(
       this._t("alt_both", "Updated by another user — your unsaved edits are kept.") +
         " " + this._t("alt", "Alt text") + ": “" + theirs + "”"
+    );
+  }
+
+  _tellAltNotKept(words) {
+    bpMediaPickerTell(
+      this._t("alt_not_kept", "The alt text was not kept"),
+      this._t("alt_not_kept_why", "Its image was changed or removed first, or none was chosen yet. You wrote: “%{text}”").replace("%{text}", () => words)
     );
   }
 

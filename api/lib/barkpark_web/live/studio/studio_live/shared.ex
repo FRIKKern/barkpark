@@ -573,6 +573,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   defp sanity_asset_ids(_doc, _schema), do: []
 
+  # The page posted a chosen image under its asset document's id, and gets it
+  # back under the file's. An alt text typed meanwhile goes with the image, so
+  # the page is told that the two are one (bp-media-picker.js).
+  defp tell_image_refs(socket, posted, stored, schema) do
+    case Barkpark.Media.ImageMetadata.renamed_refs(posted, stored, schema) do
+      refs when map_size(refs) == 0 -> socket
+      refs -> push_event(socket, "bp:image-refs", %{refs: refs})
+    end
+  end
+
   defp autosave_write(socket, params, trigger, origin) do
     # This tab's row, the post's own field as the store last showed it.
     doc = Lifecycle.post_base(socket, origin)
@@ -586,7 +596,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     # save path coerces its own copy; the buffer must see the same shape or
     # the next render walks a map where it expects a list.
     raw_params = params
-    params = Barkpark.Content.Forms.coerce_params(params, schema)
+    coerced = Barkpark.Content.Forms.coerce_params(params, schema)
 
     # Denormalised image metadata (Gyldendal parity E1.7): a freshly picked
     # asset arrives as {url, assetId, alt, focal…}; the site needs width /
@@ -594,11 +604,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     # overwriting what is already there, never raising into the save.
     params =
       Barkpark.Media.ImageMetadata.backfill_params(
-        params,
+        coerced,
         schema,
         socket.assigns.dataset,
         ScopeHelpers.scope_opts(socket)
       )
+
+    socket = tell_image_refs(socket, coerced, params, schema)
 
     # A change inside an object posts only that subfield: its siblings are
     # what the page drew (`PostPath`, task-04e50efa8405b956).
