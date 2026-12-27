@@ -104,6 +104,9 @@ func builtinGuardedWrites(t *testing.T) map[string]guardedWrite {
 		"media upload":  {inner: http.NotFoundHandler(), run: runMediaUploadBatch, tail: pictures, exit: exitUsage},
 		"doc duplicate": {inner: docs, run: runDocDuplicate, tail: []string{"post", "p1"}, exit: exitUsage},
 		"task create":   {inner: docs, run: runTaskCreate, tail: []string{"A synthetic task"}, exit: exitGeneric},
+
+		"task next --frontier": {inner: frontierBoard(t), run: runRegisteredTaskNext, tail: []string{"worker-1", "--frontier"}, exit: exitUsage},
+		"tinker mutate":        {inner: http.HandlerFunc(tinkerAnswers), run: tinkerTyping(tinkerMutateLine), exit: exitUsage},
 	}
 }
 
