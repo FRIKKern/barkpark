@@ -29,13 +29,22 @@ defmodule BarkparkWeb.Studio.Desk.ImageParts do
   has): what is typed goes to the picker (`bp-desk-image.js`), which puts
   it on the image object and saves the field as a whole.
 
+  LANGUAGES. An alt text can be stored one per language, `{nob: "…", eng:
+  "…"}`. It has the desk's language tabs (`LocalizedTabs`), a box for each
+  language it holds: what is typed in one (`alt.nob`) is written in that
+  language, and an emptied one keeps its tab. It was one empty box, whose first
+  letter took the place of every language. A stored value no box can hold is
+  shown read-only, for the same reason.
+
   THE DIALOG is drawn by `bp-desk-image.js` into the page's body, over the
   form; its look is here (`sheet/1`), in the desk's tokens.
   """
   use Phoenix.Component
+  use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.Content.CanonicalShapes
   alias BarkparkWeb.Components.Fields.DomId
+  alias BarkparkWeb.Components.Fields.LocalizedTextField
   alias BarkparkWeb.Studio.Desk.FieldActions
 
   @part_types ~w(string text)
@@ -97,39 +106,155 @@ defmodule BarkparkWeb.Studio.Desk.ImageParts do
         image: assigns.field["name"],
         image_id: DomId.desk_segment(assigns.field["name"]),
         parts: parts(assigns.field),
-        stored: decoded(assigns.value),
-        no_form: @no_form
+        stored: decoded(assigns.value)
       )
 
     ~H"""
-    <div :for={part <- @parts} class="editor-field field dk-image-part">
-      <% id = @image_id <> "." <> DomId.desk_segment(part["name"]) %>
-      <label class="editor-field-label" for={id}>{part["title"] || part["name"]}</label>
-      <FieldActions.menu name={"#{@image}.#{part["name"]}"} paste={not @locked} />
+    <.part
+      :for={part <- @parts}
+      part={part}
+      name={part["name"]}
+      path={"#{@image}.#{part["name"]}"}
+      id={@image_id <> "." <> DomId.desk_segment(part["name"])}
+      image_id={@image_id}
+      kind={kind(part["name"], @stored[part["name"]])}
+      locked={@locked}
+    />
+    """
+  end
+
+  attr :part, :map, required: true
+  attr :name, :string, required: true
+  attr :path, :string, required: true
+  attr :id, :string, required: true
+  attr :image_id, :string, required: true
+  attr :kind, :any, required: true, doc: "what `kind/2` makes of the stored value"
+  attr :locked, :boolean, required: true
+
+  defp part(%{kind: {:text, text}} = assigns) do
+    assigns = assign(assigns, text: text, no_form: @no_form)
+
+    ~H"""
+    <div class="editor-field field dk-image-part">
+      <label class="editor-field-label" for={@id}>{@part["title"] || @name}</label>
+      <FieldActions.menu name={@path} paste={not @locked} />
       <input
-        :if={part["type"] == "string"}
-        id={id}
+        :if={@part["type"] == "string"}
+        id={@id}
         type="text"
         class="form-input"
         form={@no_form}
-        value={text(@stored, part["name"])}
+        value={@text}
         readonly={@locked}
-        data-desk-image-part={part["name"]}
+        data-desk-image-part={@name}
         data-desk-image-for={@image_id}
       />
       <textarea
-        :if={part["type"] == "text"}
-        id={id}
+        :if={@part["type"] == "text"}
+        id={@id}
         class="form-input"
         rows="3"
         form={@no_form}
         readonly={@locked}
-        data-desk-image-part={part["name"]}
+        data-desk-image-part={@name}
         data-desk-image-for={@image_id}
-      >{text(@stored, part["name"])}</textarea>
+      >{@text}</textarea>
     </div>
     """
   end
+
+  defp part(%{kind: {:languages, texts, other}} = assigns) do
+    # Named by its path: `alt` alone could be a field of the document too.
+    field = %{
+      name: assigns.path,
+      title: assigns.part["title"] || assigns.name,
+      languages: texts |> Map.keys() |> Enum.sort(),
+      format: :plain,
+      fallback_chain: []
+    }
+
+    # Called by hand with a plain map, as the array and object fields do.
+    tabs = %{
+      field: field,
+      value: texts,
+      path: assigns.path,
+      readonly: assigns.locked,
+      id_base: assigns.id,
+      ranked: false,
+      attrs: language_attrs(assigns.name, assigns.image_id, assigns.locked)
+    }
+
+    assigns = assign(assigns, tabs: tabs, other: other)
+
+    ~H"""
+    <div class="editor-field field editor-field-self-titled dk-image-part">
+      <FieldActions.menu name={@path} paste={not @locked} />
+      {LocalizedTextField.localized_text_field(@tabs)}
+      <.shown :if={@other != %{}} path={@path} value={@other} />
+    </div>
+    """
+  end
+
+  defp part(%{kind: {:other, value}} = assigns) do
+    assigns = assign(assigns, value: value)
+
+    ~H"""
+    <div class="editor-field field dk-image-part">
+      <span class="editor-field-label">{@part["title"] || @name}</span>
+      <FieldActions.menu name={@path} paste={not @locked} />
+      <.shown path={@path} value={@value} />
+    </div>
+    """
+  end
+
+  attr :path, :string, required: true
+  attr :value, :any, required: true
+
+  # As `FieldInputs` draws an array or an object it has no input for.
+  defp shown(assigns) do
+    ~H"""
+    <div data-desk-image-shown={@path}>
+      <pre style="margin:0;padding:8px 10px;border:1px dashed var(--input);border-radius:6px;font-family:var(--font-mono);font-size:12px;white-space:pre-wrap;word-break:break-word;opacity:0.75;">{Jason.encode!(@value, pretty: true)}</pre>
+      <span style="display:block;margin-top:4px;font-size:11px;opacity:0.55;">{gettext("read-only — managed via API")}</span>
+    </div>
+    """
+  end
+
+  # What a language's box is besides a localizedText field's: a part of the
+  # image named `alt.nob`, in no form.
+  defp language_attrs(name, image_id, locked) do
+    fn lang ->
+      [
+        {"form", @no_form},
+        {"readonly", locked},
+        {"data-desk-image-part", "#{name}.#{lang}"},
+        {"data-desk-image-for", image_id}
+      ]
+    end
+  end
+
+  # How a stored value is drawn: a text in one box, an alt text's languages in
+  # a box each (with what no box can hold beside them), or, a value with no box
+  # at all, as it is.
+  defp kind(_name, value) when is_binary(value), do: {:text, value}
+  defp kind(_name, value) when value in [nil, []] or value == %{}, do: {:text, ""}
+
+  defp kind("alt", %{} = value) do
+    rest = Map.reject(value, fn {key, _text} -> String.starts_with?(key, "_") end)
+
+    {texts, other} =
+      Map.split_with(rest, fn {lang, text} ->
+        lang != "" and (is_binary(text) or is_nil(text))
+      end)
+
+    cond do
+      texts != %{} -> {:languages, texts, other}
+      rest == %{} -> {:text, ""}
+      true -> {:other, value}
+    end
+  end
+
+  defp kind(_name, value), do: {:other, value}
 
   defp decoded(%{} = map), do: map
 
@@ -141,13 +266,6 @@ defmodule BarkparkWeb.Studio.Desk.ImageParts do
   end
 
   defp decoded(_), do: %{}
-
-  defp text(stored, name) do
-    case Map.get(stored, name) do
-      v when is_binary(v) -> v
-      _ -> ""
-    end
-  end
 
   @doc "The crop button and the dialog's look, in the desk's tokens."
   def sheet(assigns) do
