@@ -157,8 +157,8 @@ defmodule Barkpark.Tasks.QueueGateCallerCensusTest do
   defp sources_under(root) do
     root
     |> Path.join("lib/**/*.ex")
-    |> Path.wildcard()
-    |> Enum.map(fn abs -> {Path.relative_to(abs, root), File.read!(abs)} end)
+    |> Barkpark.RawPath.wildcard()
+    |> Enum.map(fn abs -> {Path.relative_to(abs, root), Barkpark.RawFile.read!(abs)} end)
     |> Enum.sort()
   end
 

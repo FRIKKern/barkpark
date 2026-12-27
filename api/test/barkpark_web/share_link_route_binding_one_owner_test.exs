@@ -237,8 +237,8 @@ defmodule BarkparkWeb.ShareLinkRouteBindingOneOwnerTest do
     test "no second module decides on `link.kind` — one definition site in lib/" do
       owners =
         "lib/**/*.ex"
-        |> Path.wildcard()
-        |> Enum.filter(&(File.read!(&1) =~ "link.kind =="))
+        |> Barkpark.RawPath.wildcard()
+        |> Enum.filter(&(Barkpark.RawFile.read!(&1) =~ "link.kind =="))
         |> Enum.sort()
 
       assert owners == ["lib/barkpark/sharing/links.ex"],

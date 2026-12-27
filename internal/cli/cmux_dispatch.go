@@ -40,6 +40,33 @@ var (
 	cmuxSpawn = defaultCmuxSpawn
 )
 
+// runCmuxDispatchCommand handles `bp cmux dispatch`. With --claim it takes the
+// tasks on the server itself, so on production it asks: once for the whole batch,
+// before the board is read. Without --claim it only opens panes.
+func runCmuxDispatchCommand(out *writer, g globals, ctx manifest.Context, args []string) int {
+	if cmuxDispatchClaims(g, args) && needsProdConfirm(g, ctx, nil, g.yes) {
+		if !confirmProdWrite(out, manifest.Command{Noun: "cmux", Verb: "dispatch"}, ctx) {
+			out.errf("aborted: prod write not confirmed")
+			return exitUsage
+		}
+	}
+	return runCmuxDispatch(out, g, ctx, args)
+}
+
+// cmuxDispatchClaims is true when this dispatch may claim tasks. The help, a dry
+// run, a machine without cmux and a flag that is refused claim none.
+func cmuxDispatchClaims(g globals, args []string) bool {
+	if g.help || g.dryRun || !hasFlag(args, "--claim") {
+		return false
+	}
+	if _, err := parseFrontierFlags(stripFlag(args, "--claim")); err != nil {
+		return false
+	}
+	_, installed := cmuxLookPath()
+	return installed
+}
+
+// runCmuxDispatch is the dispatch itself, after the question.
 func runCmuxDispatch(out *writer, g globals, ctx manifest.Context, args []string) int {
 	if g.help {
 		printCmuxDispatchHelp(out)

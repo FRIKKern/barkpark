@@ -324,6 +324,114 @@ defmodule BarkparkWeb.Studio.DeskImageFieldTest do
     assert image(c) in [nil, ""]
   end
 
+  # An alt text can be stored one per language, `{nob: "…", eng: "…"}`. Its one
+  # box was empty, and the first letter typed in it took the place of them all.
+  @alt ~s(#editor-form .dk-image-part)
+
+  defp store(c, alt) do
+    image = %{"url" => "/media/a.png", "assetId" => "a", "alt" => alt}
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{"doc_id" => c.id, "title" => "Here", "mainImage" => image},
+        @dataset
+      )
+  end
+
+  defp box(lang),
+    do:
+      ~s(#{@alt} textarea[id="mainImage.alt.#{lang}"][data-desk-image-part="alt.#{lang}"][data-desk-image-for="mainImage"])
+
+  defp tab(lang), do: ~s(#{@alt} [role=tab][data-lang="#{lang}"])
+
+  # The image the page's picker was drawn with.
+  defp drawn(view) do
+    html = view |> element(~s(#editor-form bp-media-picker[id="mainImage"])) |> render()
+    [_, raw] = Regex.run(~r/\svalue="([^"]*)"/, html)
+    raw |> String.replace("&quot;", "\"") |> String.replace("&amp;", "&") |> Jason.decode!()
+  end
+
+  describe "an alt text stored one per language" do
+    test "has the desk's language tabs, each with its own text, in no form", c do
+      store(c, %{"_type" => "localeString", "nob" => "Båt", "eng" => "Boat"})
+      view = open(c)
+
+      for {lang, text} <- [{"nob", "Båt"}, {"eng", "Boat"}] do
+        assert has_element?(view, tab(lang), lang)
+        assert has_element?(view, box(lang), text)
+        # What is typed reaches the store through the picker, as for a plain one.
+        assert has_element?(view, box(lang) <> ~s([form="dk-image-part-no-form"]))
+      end
+
+      assert has_element?(view, ~s(#{@alt} legend), "Alternative text")
+      assert has_element?(view, ~s(#{@alt} [data-desk-field="mainImage.alt"]))
+      # No box that would write one text over them all, and `_type` is no language.
+      refute has_element?(view, ~s([data-desk-image-part="alt"][data-desk-image-for="mainImage"]))
+      refute has_element?(view, tab("_type"))
+    end
+
+    test "says nothing of which language readers get: the schema does not", c do
+      store(c, %{"nob" => "Båt", "eng" => ""})
+      view = open(c)
+
+      # The emptied language keeps its tab, with no mark of a text.
+      assert has_element?(view, tab("eng"))
+      assert has_element?(view, tab("nob") <> " .filled")
+      refute has_element?(view, tab("eng") <> " .filled")
+      refute has_element?(view, ~s(#{@alt} .localized-warning))
+      refute has_element?(view, ~s(#{@alt} [role=tab][title*="primary"]))
+    end
+
+    test "one language written in one tab, another in the other: both are stored", c do
+      store(c, %{"nob" => "Båt", "eng" => "Boat"})
+      a = open(c)
+      b = open(c)
+
+      theirs = put_in(drawn(b), ["alt", "eng"], "Ship")
+      save(b, c, %{"mainImage" => Jason.encode!(theirs)})
+      assert image(c)["alt"] == %{"nob" => "Båt", "eng" => "Ship"}
+
+      # The first tab shows it, in the box and in the image it posts next.
+      assert eventually(fn -> has_element?(a, box("eng"), "Ship") end)
+      assert has_element?(a, box("nob"), "Båt")
+      mine = put_in(drawn(a), ["alt", "nob"], "Skute")
+      save(a, c, %{"mainImage" => Jason.encode!(mine)})
+      assert image(c)["alt"] == %{"nob" => "Skute", "eng" => "Ship"}
+    end
+
+    test "a plain alt text has its one box, as before", c do
+      store(c, "Boat")
+      view = open(c)
+
+      assert has_element?(
+               view,
+               ~s(#{@alt} input[id="mainImage.alt"][data-desk-image-part="alt"][value="Boat"])
+             )
+
+      refute has_element?(view, ~s(#{@alt} [role=tab]))
+    end
+
+    test "words no box can hold are shown, read-only", c do
+      store(c, [%{"_key" => "nob", "value" => "Båt"}])
+      view = open(c)
+      assert has_element?(view, ~s(#{@alt} [data-desk-image-shown="mainImage.alt"]), "Båt")
+
+      refute has_element?(
+               view,
+               ~s([data-desk-image-part^="alt"][data-desk-image-for="mainImage"])
+             )
+    end
+
+    test "a language no box can hold is shown under the tabs of the others", c do
+      store(c, %{"nob" => "Båt", "eng" => ["Boat"]})
+      view = open(c)
+      assert has_element?(view, box("nob"), "Båt")
+      refute has_element?(view, tab("eng"))
+      assert has_element?(view, ~s(#{@alt} [data-desk-image-shown="mainImage.alt"]), "Boat")
+    end
+  end
+
   defp strings(html) do
     [_, raw] = Regex.run(~r/data-strings="([^"]*)"/, html)
 

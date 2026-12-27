@@ -154,9 +154,9 @@ defmodule Barkpark.RateLimiterAsyncIsolationTest do
   defp limiter_test_files do
     @test_root
     |> Path.join("**/*.{ex,exs}")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.filter(fn path ->
-      source = File.read!(path)
+      source = Barkpark.RawFile.read!(path)
 
       String.contains?(source, "RateLimiter") or
         String.contains?(source, "barkpark_rate_limiter")
@@ -172,6 +172,6 @@ defmodule Barkpark.RateLimiterAsyncIsolationTest do
   end
 
   defp read!(relative_path) do
-    Path.expand("../..", __DIR__) |> Path.join(relative_path) |> File.read!()
+    Path.expand("../..", __DIR__) |> Path.join(relative_path) |> Barkpark.RawFile.read!()
   end
 end

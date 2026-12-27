@@ -102,8 +102,8 @@ function initialize() {
   this._toolbarFrame = null;
   this._lastToolbarState = undefined;
   this._uploadSeq = 0;
-  // Settled receipts survive native history while this editor is mounted.
-  // They contain metadata only, never another upload request.
+  // Upload receipts survive native history while this editor is mounted. One that
+  // failed holds its file for "Try again" (image-upload.js); history never sends it.
   this._uploadResults = new Map();
   this._tagRange = null; // { from, to } PM range to replace on the current pick
   this._emoji = null; // WikilinkMenu instance reused for the `:` emoji picker (lazy)
@@ -194,6 +194,8 @@ function attributeChangedCallback(name, _old, val) {
       this._debounceTimer = this._compEndTimer = null;
     }
     this._editor.setEditable(this._editable, false);
+    // No node changed, so a picture's "Try again" is told on its own.
+    for (const image of this._mount.querySelectorAll(".bp-canvas-image")) image.dispatchEvent(new CustomEvent("bp-canvas-editable"));
     if (this._editable && _old === "false") {
       this._pendingInput.commitComposition();
       this.flushPendingChanges();

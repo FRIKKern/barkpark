@@ -18,6 +18,7 @@ defmodule BarkparkWeb.TasksController.OverrideGateCensusTest do
 
   use ExUnit.Case, async: true
 
+  alias Barkpark.{RawFile, RawPath}
   alias BarkparkWeb.TasksController.OverrideGate
 
   @api Path.expand("../../../", __DIR__)
@@ -32,9 +33,9 @@ defmodule BarkparkWeb.TasksController.OverrideGateCensusTest do
 
   defp read(globs) do
     globs
-    |> Enum.flat_map(&Path.wildcard(Path.join(@api, &1)))
+    |> Enum.flat_map(&RawPath.wildcard(Path.join(@api, &1)))
     |> Enum.reject(&String.ends_with?(&1, @gate_file))
-    |> Enum.map(&{Path.relative_to(&1, @api), File.read!(&1)})
+    |> Enum.map(&{Path.relative_to(&1, @api), RawFile.read!(&1)})
   end
 
   defp gated, do: OverrideGate.fields() |> Map.values() |> List.flatten() |> MapSet.new()
@@ -90,7 +91,7 @@ defmodule BarkparkWeb.TasksController.OverrideGateCensusTest do
   end
 
   test "every gated route calls the gate and refuses with it" do
-    src = File.read!(Path.join(@api, "lib/barkpark_web/controllers/tasks_controller.ex"))
+    src = RawFile.read!(Path.join(@api, "lib/barkpark_web/controllers/tasks_controller.ex"))
 
     for route <- Map.keys(OverrideGate.fields()) do
       assert src =~ "OverrideGate.check(conn, :#{route}, params)",

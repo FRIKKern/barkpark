@@ -755,6 +755,59 @@ export function classifyToolchainFault(command, run = {}) {
   return null;
 }
 
+// ── A REFUSED bp READ IS NOT AN ANSWER ───────────────────────────────────────
+//
+// `bp … -o json` tells a refusal as a JSON body on stdout and exits nonzero, but
+// a pipe keeps only its LAST stage's exit code: `bp … | head` prints the refusal
+// and exits 0, and `bp … | jq -r .x` prints `null` and exits 0. `pipefail` is no
+// way out: `git log | head` would then exit 141. So this reads the output, and
+// only when bp stands in front of a pipe. What it cannot see is a filter that
+// drops the refusal (`| wc -l`, `| jq '.docs | length'`).
+
+/** The stages of the pipeline bp feeds, from bp on, or null. Heads only. */
+function stagesFromBp(command) {
+  const cmd = String(command || "");
+  // `2>&1` is a redirect, not a list separator. Only heads are read here, so the
+  // blanked text will do.
+  const syntax = (blankQuotedSpans(cmd) ?? cmd).replace(/\d*>&\d+/g, " ");
+  for (const pipeline of syntax.split(/\|\||&&|[;&\n]/)) {
+    const heads = pipeline.split("|").map((stage) => (tokens(stage)[0] ?? "").split("/").pop());
+    const at = heads.indexOf("bp");
+    if (at !== -1 && at < heads.length - 1) return heads.slice(at);
+  }
+  return null;
+}
+
+/** Is this text bp's error body — whole, or cut short by the next stage? */
+function isBpRefusal(text) {
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return /^\{\s*"error"\s*:\s*\{\s*"(bp_remedy|code)"\s*:/.test(text);
+  }
+  return body?.ok === false && typeof body.error === "object" && body.error !== null;
+}
+
+/**
+ * Did bp's refusal, or the `null` jq makes of it, come out of a pipe that exited
+ * 0? Pure. It can only demote an OK, never promote anything.
+ *
+ * @returns {string|null} the reason, or null
+ */
+function classifyBpRefusal(command, run) {
+  if (run.exit !== 0) return null;
+  const text = String(run.stdout ?? "").trim();
+  if (!text) return null;
+  const stages = stagesFromBp(command);
+  if (!stages) return null;
+  if (isBpRefusal(text)) return "bp refused the read, and the pipe's exit 0 belongs to its last stage";
+  if (stages.includes("jq") && text.split("\n").every((line) => line.trim() === "null")) {
+    return "jq printed only `null` — bp refused the read, or the field is not there";
+  }
+  return null;
+}
+
 /** Is git the tool that produced this exit code? (rc128 is git's dialect.) */
 function isGitLed(command) {
   const stage = lastStageParts(command);
@@ -827,6 +880,11 @@ export function classifySilence(command, run = {}) {
       false,
     );
   }
+
+  // Above the switch for the same reason: whichever tool stands last in the
+  // pipe, a refusal it passed on is nothing read.
+  const bpRefusal = classifyBpRefusal(command, run);
+  if (bpRefusal) return ok(VERDICT.NULL_READ, bpRefusal, false);
 
   switch (family) {
     // grep rc0 must PRINT: "matched" with nothing to show is a broken read.

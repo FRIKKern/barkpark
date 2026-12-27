@@ -91,6 +91,25 @@ func hzConfirmTeardown(stdin io.Reader, out *writer, kind, name string, yes bool
 	return hzConfirmDestroy(stdin, out, kind, name, false)
 }
 
+// hzDestroyHelp ends the help page of every command that asks through
+// hzConfirmDestroy or webhookConfirmDelete, so that all of them say the same.
+// It names -y and not --yes: parseGlobals takes --yes, and most of these commands
+// read only the flags they are handed.
+func hzDestroyHelp(verbs string) string {
+	return "\n\nBEFORE IT DELETES (" + verbs + `)
+  On a terminal it asks first, and you type back the name it shows. Without a
+  terminal on stdin (cron, a pipe, CI) it deletes without asking. -y skips the
+  question.`
+}
+
+// hzTeardownHelp is the same for the command behind hzConfirmTeardown.
+const hzTeardownHelp = `
+
+BEFORE IT DELETES (decommission)
+  On a terminal it asks first, and you type back the name it shows. Without a
+  terminal on stdin (cron, a pipe, CI) it refuses and deletes nothing, unless
+  you pass -y.`
+
 // hzConfirmAbort renders a hzConfirmDestroy refusal through the shared error
 // envelope. exitGeneric, not exitUsage: the command line was fine — the human
 // declined.

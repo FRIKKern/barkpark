@@ -39,13 +39,13 @@ defmodule Barkpark.Content.Papers.WritersInventoryTest do
   def scan(root) do
     root
     |> Path.join("**/*.ex")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.flat_map(&scan_file/1)
     |> MapSet.new()
   end
 
   defp scan_file(path) do
-    lines = path |> File.read!() |> String.split("\n")
+    lines = path |> Barkpark.RawFile.read!() |> String.split("\n")
     indexed = Enum.with_index(lines)
     defs = for {line, i} <- indexed, [_, name] <- [Regex.run(@def, line)], do: {i, name}
     modules = for {line, i} <- indexed, [_, name] <- [Regex.run(@module, line)], do: {i, name}

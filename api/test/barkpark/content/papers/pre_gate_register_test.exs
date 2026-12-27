@@ -23,6 +23,7 @@ defmodule Barkpark.Content.Papers.PreGateRegisterTest do
   alias Barkpark.Content.Papers.BlockOps
   alias Barkpark.Content.Papers.PreGateRegister
   alias Barkpark.PortableDoc.Render
+  alias Barkpark.{RawFile, RawPath}
 
   # A register id from the `legacy_header_key_bare_string_cells` class (37 of
   # the 38) — reader_impact "none" → the neutral tone.
@@ -209,9 +210,9 @@ defmodule Barkpark.Content.Papers.PreGateRegisterTest do
       offenders =
         [@lib_dir, "**", "*.{ex,exs,heex}"]
         |> Path.join()
-        |> Path.wildcard()
+        |> RawPath.wildcard()
         |> Enum.flat_map(fn path ->
-          src = File.read!(path)
+          src = RawFile.read!(path)
 
           case Enum.filter(ids, &String.contains?(src, &1)) do
             hits when length(hits) >= 2 -> [{Path.relative_to(path, @lib_dir), hits}]
@@ -223,7 +224,7 @@ defmodule Barkpark.Content.Papers.PreGateRegisterTest do
              "a register id list is hand-kept in lib/ — membership must come from " <>
                "tooling/pds/pre-gate-papers.json only: #{inspect(offenders)}"
 
-      loader = File.read!(Path.join(@lib_dir, "barkpark/content/papers/pre_gate_register.ex"))
+      loader = RawFile.read!(Path.join(@lib_dir, "barkpark/content/papers/pre_gate_register.ex"))
       refute Enum.any?(ids, &String.contains?(loader, &1)), "the loader must not inline an id"
     end
   end

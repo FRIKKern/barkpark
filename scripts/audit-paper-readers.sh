@@ -156,10 +156,27 @@ cli_retryable() {
   return 1
 }
 
+# stdout_error_text <stdout file> — the text of a bp error body, in the words
+# cli_retryable looks for. With -o json bp tells a failure as one JSON object on
+# stdout. Prints nothing unless the WHOLE file is that one object (`ok` false and
+# an `error` object), so a list of Papers, or Paper text, is never read as an
+# error. A 4xx prints nothing either: it is an answer and stays loud.
+stdout_error_text() {
+  jq -rs '
+    select(length == 1) | .[0]
+    | select(type == "object" and .ok == false and (.error | type) == "object")
+    | .error
+    | select(((.status | type) == "number" and .status >= 400 and .status < 500) | not)
+    | "\"code\":\"\(.code // "")\"", "status \(.status // "unknown")", "\(.message // "")"
+  ' "$1" 2>/dev/null
+}
+
 # The inventory read gets the same narrow transport retry as the reader edges
 # below (see fetch_route): one dropped DB connection here would abort the whole
 # audit before it audits anything. Retries ONLY on the shapes cli_retryable
-# names; every other failure aborts exactly as before.
+# names, on stderr or in the error body on stdout; every other failure aborts
+# exactly as before.
+inventory_error="$tmp/inventory.error"
 inventory_ok=false
 for inventory_delay in 0 0.25 1 4; do
   [[ "$inventory_delay" == 0 ]] || sleep "$inventory_delay"
@@ -168,7 +185,8 @@ for inventory_delay in 0 0.25 1 4; do
     inventory_ok=true
     break
   fi
-  cli_retryable "$inventory_stderr" || break
+  stdout_error_text "$inventory" >"$inventory_error"
+  cli_retryable "$inventory_stderr" || cli_retryable "$inventory_error" || break
 done
 # `detail` falls back to the command's STDOUT when stderr is empty. Under
 # `-o json` bp prints its error envelope on stdout, so for 14 nights

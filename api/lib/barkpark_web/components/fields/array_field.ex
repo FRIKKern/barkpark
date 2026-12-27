@@ -638,6 +638,9 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       "image" ->
         opts = subfield_attr(item, :raw) || %{}
         map = image_row_map(row_value)
+        # As a top-level image field: the alt text may be declared as a flag, an
+        # option or a field of the image.
+        flags = BarkparkWeb.Components.FieldInputs.image_picker_flags(opts)
 
         item_row(%{
           item: item,
@@ -662,8 +665,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
               wrap_id: ref_row_id(assigns.field, row_path, map, idx),
               input_name: row_path,
               row_value: if(map == %{}, do: "", else: Jason.encode!(map)),
-              hotspot: image_opt(opts, "hotspot"),
-              alt: image_opt(opts, "alt"),
+              hotspot: flags.hotspot,
+              alt: flags.alt,
               value_shape: BarkparkWeb.Components.FieldInputs.image_value_shape(opts),
               dataset: assigns[:dataset] || "production",
               scope_prefix: assigns[:scope_prefix] || "",
@@ -1426,12 +1429,6 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         end
     end
   end
-
-  defp image_opt(opts, key) when is_map(opts) do
-    if Map.get(opts, key) == true or get_in(opts, ["options", key]) == true, do: true, else: nil
-  end
-
-  defp image_opt(_, _), do: nil
 
   defp image_row(assigns) do
     ~H"""

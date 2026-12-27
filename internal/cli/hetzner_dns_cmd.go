@@ -844,5 +844,5 @@ EXAMPLE
   bp cloud hetzner dns zone create --name example.com
   bp cloud hetzner dns record create --zone example.com --type A --name www --value 192.0.2.10 --ttl 300
   bp cloud hetzner dns record create --zone example.com --type MX --name @ --value "10 mail.example.com"`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("zone delete, record delete"))
 }

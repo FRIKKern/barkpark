@@ -22,6 +22,11 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTabs do
 
   The old Studio keeps its rows (`LocalizedTextField`): this is drawn only
   where the field has an `:id_base`, the desk.
+
+  An image's alt text stored one per language is drawn here too
+  (`Desk.ImageParts`). Its schema does not say which language is the primary,
+  so neither do the tabs (`:ranked` false), and its boxes are no inputs of the
+  form (`:attrs`, a language to the attributes its box has besides).
   """
 
   use Phoenix.Component
@@ -42,8 +47,11 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTabs do
       Map.merge(assigns, %{
         langs: langs,
         primary: primary,
+        # The one named primary; without a ranking the field only opens on it.
+        named: if(assigns.ranked, do: primary),
         map: map,
-        fallback: fallback(map, primary, field.fallback_chain || [], langs),
+        fallback:
+          if(assigns.ranked, do: fallback(map, primary, field.fallback_chain || [], langs)),
         format: field.format || :plain,
         title: title(field),
         base: assigns.id_base
@@ -64,7 +72,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTabs do
             aria-selected={to_string(lang == @primary)}
             aria-controls={panel_id(@base, lang)}
             tabindex={if lang == @primary, do: "0", else: "-1"}
-            title={lang_label(lang, @primary)}
+            title={lang_label(lang, @named)}
             phx-click={select(@base, lang)}
           ><%= lang %><span :if={filled?(@map, lang)} class="filled" aria-label={gettext(", has text")}></span><span :if={errors(@errors, lang) != []} class="has-error" aria-label={gettext(", has an error")}></span></button>
         </div>
@@ -88,7 +96,8 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTabs do
               wrap_key={@wrap_key}
               row={@row}
               title={@title}
-              aria_label={lang_label(lang, @primary)}
+              aria_label={lang_label(lang, @named)}
+              attrs={@attrs.(lang)}
             />
             <span :for={err <- errors(@errors, lang)} class="error" data-error-for={lang}><%= err %></span>
           </div>

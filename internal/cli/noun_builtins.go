@@ -178,11 +178,7 @@ var nounBuiltins = []nounBuiltin{
 		GateHint: "--frontier",
 		When:     func(g globals, tail []string) bool { return hasFlag(tail, "--frontier") },
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
-			worker, fopts, err := parseNextFrontierArgs(tail)
-			if err != nil {
-				return usageErrf(out, func() { printTaskFrontierHelp(out) }, "%v", err)
-			}
-			return runTaskNextFrontier(out, g, ctx, worker, fopts)
+			return runTaskNextFrontierCommand(out, g, ctx, tail)
 		},
 	},
 	{
