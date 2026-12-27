@@ -2,7 +2,8 @@ defmodule Barkpark.Sync.PushConflict do
   @moduledoc """
   Durable per-event PUSH conflict quarantine. One row per
   `{source, dataset, event_id}`. When the remote REJECTS a push (stale-base CAS
-  `rev_mismatch`, a fenced/stale task claim, or a resource conflict) we must
+  `rev_mismatch`, a publication it wants reviewed (`publish_approval_required`),
+  a fenced/stale task claim, or a resource conflict) we must
   NEVER silently overwrite the remote (invariant #5). Instead the local loser is
   PRESERVED here — its full envelope copied into `local_document` on INSERT only
   — and the push cursor is advanced only AFTER this durable write
