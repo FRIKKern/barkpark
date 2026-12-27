@@ -175,8 +175,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   re-posts the held text with the number before the view). Before that, the
   post is merged again against the base and theirs and held again, whatever
   its text; once it shows, a post equal to the view saves nothing over
-  theirs and keeps the banner (review H), and a post that differs is A's
-  typing on what A was shown, saved as typed.
+  theirs and keeps the banner (review H; a Save of it: `SaveHeld`), and a
+  post that differs is A's typing on what A was shown, saved as typed.
 
   A rich text not held whose number is older than a change the server
   logged for it was typed on the value before that change (the oldest such
@@ -247,7 +247,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
             # this socket.
             if Map.get(drew, name) == TextConfirmed.digest(html(theirs)),
               do: over(doc, acts, {name, path, posted}, theirs, theirs, false),
-              else: unknown(doc, acts, {name, path, posted}, theirs)
+              else: unknown(doc, acts, {name, path, posted}, theirs, :rejoin)
 
           {_born, held} ->
             read(doc, acts, {name, path, posted}, {n, gap?}, held, later)
@@ -322,9 +322,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
     end
   end
 
-  # Held, the view not shown yet: held again.
-  defp read(doc, acts, at, {n, _gap?}, %{seq: seq} = h, _later) when n < seq,
-    do: over(doc, acts, at, h.base, h.theirs, true)
+  # Held, the view not shown yet: held again, as the same kind of hold.
+  defp read(doc, acts, at, {n, _gap?}, %{seq: seq} = h, _later) when n < seq do
+    held = over(doc, acts, at, h.base, h.theirs, true)
+    if h[:rejoin], do: unknown_hold(held, elem(at, 0), :rejoin), else: held
+  end
 
   # Held, the view shown: unchanged from it, nothing is saved over theirs.
   defp read(doc, acts, {name, path, posted}, _n, %{} = h, _later) do
@@ -349,10 +351,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
 
   # Typed on a socket gone (`born/1`): the base is not known. The stored
   # value posted back saves nothing; anything else is held over it.
-  defp unknown(doc, acts, {_name, path, posted} = at, theirs) do
+  # `:rejoin`: a Save of the hold's view ends it (`SaveHeld`).
+  defp unknown(doc, acts, {_name, path, posted} = at, theirs, mark \\ :unknown) do
     if unchanged?(PortableText.from_html(posted, list(theirs)), theirs),
       do: {FormPath.put(doc, path, html(theirs)), acts},
-      else: doc |> over(acts, at, theirs, theirs, true) |> unknown_hold(elem(at, 0))
+      else: doc |> over(acts, at, theirs, theirs, true) |> unknown_hold(elem(at, 0), mark)
   end
 
   @doc """
@@ -360,10 +363,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   the head of the acts, as one on a draw not known: `hold/2` reads its
   banner from theirs. Any other head is left as it is.
   """
-  def unknown_hold({doc, [{:held, name, path, {base, theirs, view, nil}} | acts]}, name),
-    do: {doc, [{:held, name, path, {base, theirs, view, :unknown}} | acts]}
+  def unknown_hold(result, name, mark \\ :unknown)
 
-  def unknown_hold(result, _name), do: result
+  def unknown_hold({doc, [{:held, name, path, {base, theirs, view, nil}} | acts]}, name, mark),
+    do: {doc, [{:held, name, path, {base, theirs, view, mark}} | acts]}
+
+  def unknown_hold(result, _name, _mark), do: result
 
   @doc "Whether a post draws as `base`; past the merge's object cap, by `PortableTextMerge.same_drawn?/2`."
   def unchanged?(mine, base) do
@@ -430,6 +435,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
         s
         |> keep_held(name, path, view, banner_texts(texts, theirs, view))
         |> send_view(name, {base, theirs, view}, held_string(strings, name, theirs))
+        |> rejoin_hold(name, texts)
     end)
   end
 
@@ -442,10 +448,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   # base B changed only in markup the editor drops (an iframe) reads the
   # same, and the banner listed A's base line as theirs
   # (task-68b01a3cae09cef6).
-  defp banner_texts(:unknown, theirs, view),
+  defp banner_texts(mark, theirs, view) when mark in [:unknown, :rejoin],
     do: PortableTextMerge.banner(list(view), list(theirs))
 
   defp banner_texts(texts, _theirs, _view), do: texts
+
+  # The mark kept with the hold, for `SaveHeld`. Another save during the
+  # hold makes it one over a change this socket was told of (`push_held/3`).
+  defp rejoin_hold(socket, name, :rejoin) do
+    holds = Map.update!(socket.assigns.editor_rt_held, name, &Map.put(&1, :rejoin, true))
+    assign(socket, editor_rt_held: holds)
+  end
+
+  defp rejoin_hold(socket, _name, _texts), do: socket
 
   # The HTML string a hold's `theirs` (its blocks) was read from
   # (`UnderLock.html_act`), kept with the hold: a resolve reads A's post
