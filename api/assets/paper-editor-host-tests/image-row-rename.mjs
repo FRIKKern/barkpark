@@ -30,6 +30,10 @@ assert.ok(template, "composite_field.ex draws an image in a row");
 const inputs = read("../../lib/barkpark_web/components/field_inputs.ex");
 const coverTemplate = inputs.match(/<div id=\{pick_wrap_id\("bp-mp-wrap"[\s\S]*?<\/bp-media-picker>\n\s+<\/div>/);
 assert.ok(coverTemplate, "field_inputs.ex draws an image outside a row");
+// An image that is itself a row, in a list of images.
+const array = read("../../lib/barkpark_web/components/fields/array_field.ex");
+const listTemplate = array.match(/defp image_row\(assigns\) do\n\s+~H"""\n([\s\S]*?)\n\s+"""/);
+assert.ok(listTemplate, "array_field.ex draws an image as a row");
 
 const quoted = (value) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 const hash = (value) => [...value].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
@@ -59,6 +63,11 @@ const EXPR = {
   "@v": (f) => f.value,
   '@id_prefix == "" && DomId.desk_segment(@n)': () => null,
   '@id_prefix == "" && "bar"': (f) => (f.bar ? "bar" : null),
+  // A row in a list of images.
+  "@wrap_id": (f) => f.id,
+  '"#{@wrap_id}-h"': (f) => `${f.id}-h`,
+  "@row_value": (f) => f.value,
+  "@on_change": () => null,
 };
 const draw = (field, markup = template[1]) =>
   markup.replace(/\s([\w:-]+)=\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_all, attr, expr) => {
@@ -92,7 +101,8 @@ const libraryScripts = [
 ];
 const HIT = { id: "new", assetDocId: "asset-new", url: "/new.png", originalName: "New", mimeType: "image/png", kind: "image" };
 
-function page({ realLibrary = false, cover = null, references = false, namesIds = true } = {}) {
+// `kind`: the images are in rows, each in an object of its own, or a list.
+function page({ realLibrary = false, cover = null, references = false, namesIds = true, kind = "row" } = {}) {
   const { window } = new JSDOM('<div id="root" data-phx-session="session"></div>', {
     runScripts: "outside-only",
     url: "http://localhost/",
@@ -128,6 +138,14 @@ function page({ realLibrary = false, cover = null, references = false, namesIds 
   let rev = 1;
   let refuses = false;
   const field = cover && { id: "cover", name: "doc[cover]", value: cover.value, bar: cover.bar, gen: 0 };
+  const drawImage = {
+    row: (row, i) =>
+      `<input type="hidden" name="${place(i)}._key" value="${row.key}">` +
+      draw({ id: `items[_key=="${row.key}"].pic`, name: `${place(i)}.pic`, value: row.pic, shape }),
+    object: (row) => draw({ id: `${row.key}.pic`, name: `doc[${row.key}].pic`, value: row.pic, shape }),
+    list: (row, i) =>
+      draw({ id: `bp-aref-items-${i}-${hash(place(i) + row.pic)}`, name: place(i), value: row.pic, shape }, listTemplate[1]),
+  }[kind];
   const render = () =>
     `<form id="editor-form" phx-change="autosave" phx-value-_bp_doc="${doc}" data-bp-rev="${rev}">` +
     (field ? `<div id="cover">${draw(field, coverTemplate[0])}</div>` : "") +
@@ -136,8 +154,7 @@ function page({ realLibrary = false, cover = null, references = false, namesIds 
       .map(
         (row, i) =>
           `<li id="row-${row.key}" data-row-index="${i}">` +
-          `<input type="hidden" name="${place(i)}._key" value="${row.key}">` +
-          draw({ id: `items[_key=="${row.key}"].pic`, name: `${place(i)}.pic`, value: row.pic, shape }) +
+          drawImage(row, i) +
           `</li>`,
       )
       .join("") +
@@ -171,11 +188,13 @@ function page({ realLibrary = false, cover = null, references = false, namesIds 
     setTimeout(() => {
       if (unnamed) return callbacks.ok?.({});
       const named = {};
-      for (let i = 0; !refuses && params.has(`${place(i)}._key`); i++) {
-        const row = rows.find(({ key }) => key === params.get(`${place(i)}._key`));
-        const pic = params.getAll(`${place(i)}.pic`).at(-1);
-        if (row && pic !== undefined) row.pic = savedAs(pic, named);
-      }
+      const save = (row, name) => {
+        const pic = params.getAll(name).at(-1);
+        if (row && pic !== undefined && !refuses) row.pic = savedAs(pic, named);
+      };
+      for (let i = 0; params.has(`${place(i)}._key`); i++)
+        save(rows.find(({ key }) => key === params.get(`${place(i)}._key`)), `${place(i)}.pic`);
+      if (kind !== "row") rows.forEach((row, i) => save(row, kind === "list" ? place(i) : `doc[${row.key}].pic`));
       if (!refuses && field) field.value = params.get(field.name);
       if (!refuses) rev += 1;
       if (theirs) rows = theirs(rows);
@@ -231,17 +250,17 @@ function page({ realLibrary = false, cover = null, references = false, namesIds 
       picker().querySelector(".bp-mp-browse").click();
       assert.ok(library, "the library opened");
     },
-    chooses: () =>
-      library.onSelect({ id: "asset-new", url: "/new.png", title: "New", asset: { fileInfo: { width: 10, height: 20 } } }),
-    startsUpload() {
-      const input = picker().querySelector('input[type="file"]');
+    chooses: (chosen = { id: "asset-new", url: "/new.png", title: "New", asset: { fileInfo: { width: 10, height: 20 } } }) =>
+      library.onSelect(chosen),
+    startsUpload(at = picker()) {
+      const input = at.querySelector('input[type="file"]');
       const file = new window.File(["x"], "new.png", { type: "image/png" });
       Object.defineProperty(input, "files", { configurable: true, value: [file] });
       input.dispatchEvent(new window.Event("change", { bubbles: true }));
       assert.ok(answer, "the upload started");
     },
-    async uploaded(ok = true) {
-      const body = { url: "/new.png", mimeType: "image/png", assetDocId: "asset-new", fileInfo: { width: 10, height: 20 } };
+    async uploaded(ok = true, key = "new") {
+      const body = { url: `/${key}.png`, mimeType: "image/png", assetDocId: `asset-${key}`, fileInfo: { width: 10, height: 20 } };
       answer({ ok, status: ok ? 200 : 500, json: async () => body });
       await wait(20);
     },
@@ -629,6 +648,15 @@ async function writesOn(p) {
   await wait(SAVED);
 }
 
+// A picture is chosen in row r2, and another one while the first is being saved.
+const TWO = { id: "asset-two", url: "/two.png", title: "Two", asset: { fileInfo: { width: 10, height: 20 } } };
+async function choosesAgain(p) {
+  await p.pressesBrowse("r2");
+  p.picks();
+  await p.posted(1);
+  p.picker("r2")._selectAsset(TWO);
+}
+
 CASES.push(
   ["a reference: an alt text is written on while its new picture is saved: no word and no caret is lost", async (p) => {
     await writesOn(p);
@@ -658,16 +686,15 @@ CASES.push(
     assert.equal(altBox(p).value, "Theirs");
     assert.equal(theWords(p, "A boat at sea"), 1);
   }, REFERENCES],
-  ["a reference: the person chose another picture meanwhile: the first does not get its words, and they are told", async (p) => {
-    await p.pressesBrowse("r2");
-    p.picks();
-    await p.posted(1);
-    p.picker("r2")._selectAsset({ id: "asset-two", url: "/two.png", title: "Two", asset: { fileInfo: { width: 10, height: 20 } } });
+  ["a reference: the person chose another picture meanwhile: it is kept with its words, and the first does not get them", async (p) => {
+    await choosesAgain(p);
     startsAlt(p, "Two trains");
     await wait(SAVED);
-    assert.deepEqual(JSON.parse(p.stored().r2), reference("new", { alt: "New" }));
-    assert.equal(altBox(p).value, "New");
-    assert.equal(theWords(p, "Two trains"), 1);
+    assert.equal(JSON.parse(p.posts[0].getAll("doc[items][1].pic").at(-1)).alt, "New");
+    assert.deepEqual(JSON.parse(p.stored().r2), reference("two", { alt: "Two trains" }));
+    assert.equal(altBox(p).value, "Two trains");
+    assert.equal(p.focus(), "row-r2 bp-mp-alt");
+    assert.deepEqual(p.told(), []);
   }, REFERENCES],
   ["a reference: the row is removed: no other row gets the words, and they are told", async (p) => {
     const { r1, r3 } = p.stored();
@@ -692,6 +719,334 @@ CASES.push(
     assert.equal(p.told().length, 1);
     assert.match(p.told()[0], /Theirs/);
   }, REFERENCES],
+);
+
+// A choice made while the one before it is being saved.
+const removes = (p) => p.picker("r2").querySelector(".bp-mp-clear").click();
+const NOT_ADDED_TWO = /The image was not added: Two/;
+const NOT_REMOVED = /The image was not removed/;
+const changedByOther = (rows) =>
+  rows.map((row) => (row.key === "r2" ? { key: "r2", pic: JSON.stringify(reference("other", { alt: "Theirs" })) } : row));
+
+// The picture is on the page and in the store, and nothing else was touched.
+function holdsTwo(p, before, alt) {
+  for (const value of [p.stored().r2, p.picker("r2").value]) {
+    const pic = JSON.parse(value);
+    assert.ok(["two", "asset-two", storedId("two")].includes(pic.asset ? pic.asset._ref : pic.assetId), value);
+    assert.equal(pic.alt, alt);
+  }
+  const { r1, r3 } = p.stored();
+  assert.deepEqual([r1, r3], [before.r1, before.r3]);
+  assert.deepEqual(p.told(), []);
+}
+
+for (const [where, options] of [
+  ["a row that stores the address", { realLibrary: true }],
+  ["an object", { ...REFERENCES, kind: "object" }],
+  ["a list", { ...REFERENCES, kind: "list" }],
+]) {
+  CASES.push([`${where}: another picture is chosen while the first is saved: it is kept and saved, with its alt text`, async (p) => {
+    const before = p.stored();
+    await choosesAgain(p);
+    startsAlt(p, "Two trains");
+    await wait(SAVED);
+    holdsTwo(p, before, "Two trains");
+  }, options]);
+}
+
+for (const kind of ["row", "object", "list"]) {
+  const options = { references: true, kind };
+  CASES.push(
+    [`${kind}: the picture is removed while it is saved: it stays removed`, async (p) => {
+      const before = p.stored();
+      p.opensLibrary();
+      p.chooses();
+      await p.posted(1);
+      removes(p);
+      await wait(SAVED);
+      assert.deepEqual(p.stored(), { ...before, r2: "" });
+      assert.equal(p.picker("r2").value, "");
+      assert.deepEqual(p.told(), []);
+    }, options],
+    [`${kind}: the library is open when the save draws the field again: what is chosen there is kept`, async (p) => {
+      const before = p.stored();
+      p.opensLibrary();
+      p.chooses();
+      await p.posted(1);
+      const drawn = p.picker("r2");
+      p.opensLibrary();
+      await wait(100);
+      assert.notEqual(p.picker("r2"), drawn, "the save draws the picker again");
+      p.chooses(TWO);
+      await wait(SAVED);
+      holdsTwo(p, before, "New");
+    }, options],
+  );
+}
+
+CASES.push(
+  ["an upload is on its way when the save draws the field again: the picture is kept", async (p) => {
+    const before = p.stored();
+    p.opensLibrary();
+    p.chooses();
+    await p.posted(1);
+    p.startsUpload();
+    await wait(100);
+    await p.uploaded(true, "two");
+    await wait(SAVED);
+    holdsTwo(p, before, "New");
+  }, { references: true }],
+  ["another picture is chosen, and the row is moved in the same answer: it is saved in its own row", async (p) => {
+    const before = p.stored();
+    p.meanwhile(([r1, r2, r3]) => [r3, r1, r2]);
+    await choosesAgain(p);
+    await wait(SAVED);
+    assert.deepEqual(Object.keys(p.stored()), ["r3", "r1", "r2"]);
+    holdsTwo(p, before, "New");
+  }, REFERENCES],
+  ["another picture is chosen, and the save of the first is refused: the second is saved", async (p) => {
+    const before = p.stored();
+    p.refuses(true);
+    await choosesAgain(p);
+    // The first is answered, and the second is not posted yet.
+    await wait(100);
+    p.refuses(false);
+    await wait(SAVED);
+    holdsTwo(p, before, "New");
+  }, REFERENCES],
+  ["another editor writes a caption while the chosen picture gets its alt text: both are kept", async (p) => {
+    p.picker("r2")._selectAsset(TWO);
+    await wait(260);
+    startsAlt(p, "Two trains");
+    // Longer after the choice than the post waits, and not so long after the words.
+    await wait(260);
+    assert.equal(p.posts.length, 0, "nothing is posted yet");
+    p.saves("r2", reference("r2", { caption: "Theirs" }));
+    await wait(SAVED);
+    assert.deepEqual(JSON.parse(p.stored().r2), reference("two", { alt: "Two trains", caption: "Theirs" }));
+    assert.deepEqual(p.told(), []);
+  }, REFERENCES],
+  ["another picture is chosen, and another editor changed the first: theirs stays, and the choice is told", async (p) => {
+    const before = p.stored();
+    p.meanwhile(changedByOther);
+    await choosesAgain(p);
+    await wait(SAVED);
+    assert.deepEqual(p.stored(), { ...before, r2: JSON.stringify(reference("other", { alt: "Theirs" })) });
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], NOT_ADDED_TWO);
+  }, REFERENCES],
+  ["the picture is removed, and another editor changed it: theirs stays, and it is told", async (p) => {
+    const before = p.stored();
+    p.meanwhile(changedByOther);
+    p.opensLibrary();
+    p.chooses();
+    await p.posted(1);
+    removes(p);
+    await wait(SAVED);
+    assert.deepEqual(p.stored(), { ...before, r2: JSON.stringify(reference("other", { alt: "Theirs" })) });
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], NOT_REMOVED);
+  }, { references: true }],
+  ["another picture is chosen, and the row is removed: no other row gets it, and it is told", async (p) => {
+    const { r1, r3 } = p.stored();
+    p.meanwhile((rows) => rows.filter((row) => row.key !== "r2"));
+    await choosesAgain(p);
+    await wait(SAVED);
+    assert.deepEqual(p.stored(), { r1, r3 });
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], NOT_ADDED_TWO);
+  }, REFERENCES],
+  ["the picture is removed, and so is its row: there is nothing to tell", async (p) => {
+    const { r1, r3 } = p.stored();
+    p.meanwhile((rows) => rows.filter((row) => row.key !== "r2"));
+    p.opensLibrary();
+    p.chooses();
+    await p.posted(1);
+    removes(p);
+    await wait(SAVED);
+    assert.deepEqual(p.stored(), { r1, r3 });
+    assert.deepEqual(p.told(), []);
+  }, { references: true }],
+  ["another picture is chosen, and nothing says which picture the save stored: it is not put there, and is told", async (p) => {
+    await choosesAgain(p);
+    await wait(SAVED);
+    assert.deepEqual(JSON.parse(p.stored().r2), reference("new", { alt: "New" }));
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], NOT_ADDED_TWO);
+  }, { ...REFERENCES, namesIds: false }],
+  ["a list: an emptied row is known by its number only: a picture chosen for it after the save is told", async (p) => {
+    const before = p.stored();
+    removes(p);
+    await p.posted(1);
+    p.opensLibrary();
+    await wait(100);
+    p.chooses(TWO);
+    await wait(SAVED);
+    assert.deepEqual(p.stored(), { ...before, r2: "" });
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], NOT_ADDED_TWO);
+  }, { references: true, kind: "list" }],
+);
+
+// The words and the picture they are written for, when both are new.
+CASES.push(
+  ["another picture is chosen and its alt text written, and it cannot be put there: the first keeps its own words, and both are told", async (p) => {
+    await choosesAgain(p);
+    startsAlt(p, "Two trains");
+    await wait(SAVED);
+    assert.deepEqual(JSON.parse(p.stored().r2), reference("new", { alt: "New" }));
+    assert.equal(altBox(p).value, "New");
+    assert.equal(p.told().length, 2);
+    assert.equal(p.told().filter((notice) => NOT_ADDED_TWO.test(notice)).length, 1);
+    assert.equal(theWords(p, "Two trains"), 1);
+  }, { ...REFERENCES, namesIds: false }],
+  ["another picture is chosen and its alt text written, and another editor saved a newer one on the first: the words are kept, and theirs is told", async (p) => {
+    const newer = reference("new", { alt: "Theirs" });
+    p.meanwhile((rows) => rows.map((row) => (row.key === "r2" ? { key: "r2", pic: JSON.stringify(newer) } : row)));
+    await choosesAgain(p);
+    startsAlt(p, "Two trains");
+    await wait(SAVED);
+    assert.deepEqual(JSON.parse(p.stored().r2), reference("two", { alt: "Two trains" }));
+    assert.equal(p.focus(), "row-r2 bp-mp-alt");
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], /Theirs/);
+  }, REFERENCES],
+  ["the alt text is saved, another picture is chosen, and another editor's text is newer: the picture is kept, with theirs", async (p) => {
+    await written(p, "Old");
+    p.cover()._selectAsset(TWO);
+    p.savesCover(coverWith("New"));
+    await wait(SAVED);
+    assert.equal(p.coverHolds().url, "/two.png");
+    assert.equal(p.coverHolds().alt, "New");
+    assert.equal(coverBox(p).value, "New");
+    assert.deepEqual(p.told(), []);
+  }, COVER],
+  ["an upload is on its way when the save draws the field again, and an alt text is written there: the picture gets those words", async (p) => {
+    const before = p.stored();
+    p.opensLibrary();
+    p.chooses();
+    await p.posted(1);
+    p.startsUpload();
+    await wait(100);
+    startsAlt(p, "Two trains");
+    await p.uploaded(true, "two");
+    await wait(SAVED);
+    holdsTwo(p, before, "Two trains");
+  }, { references: true }],
+);
+
+// The image's other fields, such as a caption. On the desk they are written outside
+// the picker (bp-desk-image.js), and go to it by `setPart`.
+const captionWith = (caption) => ({ ...coverWith(), caption });
+async function captioned(p, text) {
+  p.cover().setPart("caption", text);
+  await wait(SAVED);
+}
+async function captionRefused(p, text) {
+  p.refuses(true);
+  await captioned(p, text);
+  p.refuses(false);
+  assert.deepEqual(p.coverHolds(), coverWith(), "it is not saved");
+}
+async function uploadsTwo(p) {
+  await p.uploaded(true, "two");
+  await wait(SAVED);
+}
+function coverIs(p, url, caption) {
+  const now = p.coverHolds();
+  assert.deepEqual([now.url, now.caption], [url, caption]);
+}
+
+CASES.push(
+  ["a caption is saved, another picture is chosen, and another editor's caption is newer: the picture is kept, with theirs", async (p) => {
+    await captioned(p, "Mine");
+    coverIs(p, "/c.png", "Mine");
+    p.cover()._selectAsset(TWO);
+    p.savesCover(captionWith("Theirs"));
+    await wait(SAVED);
+    coverIs(p, "/two.png", "Theirs");
+    assert.deepEqual(p.told(), []);
+  }, COVER],
+  ["a caption is saved, and another editor saves a newer one while an upload is on its way: the picture is kept, with theirs", async (p) => {
+    await captioned(p, "Mine");
+    p.startsUpload(p.cover());
+    p.savesCover(captionWith("Theirs"));
+    await uploadsTwo(p);
+    coverIs(p, "/two.png", "Theirs");
+    assert.deepEqual(p.told(), []);
+  }, COVER],
+  ["a caption is saved, and written anew here while an upload is on its way: the picture gets the new one", async (p) => {
+    await captioned(p, "Mine");
+    p.startsUpload(p.cover());
+    p.savesCover();
+    await captioned(p, "Mine 2");
+    coverIs(p, "/c.png", "Mine 2");
+    await uploadsTwo(p);
+    coverIs(p, "/two.png", "Mine 2");
+    assert.deepEqual(p.told(), []);
+  }, COVER],
+  ["a caption is not saved, and the image is drawn again while an upload is on its way: the picture gets the caption", async (p) => {
+    await captionRefused(p, "Mine");
+    p.startsUpload(p.cover());
+    p.savesCover();
+    await uploadsTwo(p);
+    coverIs(p, "/two.png", "Mine");
+    assert.deepEqual(p.told(), []);
+  }, COVER],
+  ["a caption is not saved, and another editor saves one while an upload is on its way: theirs stands, and this page's is told", async (p) => {
+    const { body } = p.window.document;
+    body.insertAdjacentHTML("beforeend", '<label for="box">Image text</label><input id="box" data-desk-image-part="caption" data-desk-image-for="pic">');
+    p.cover().id = "pic";
+    await captionRefused(p, "Mine");
+    p.startsUpload(p.cover());
+    p.savesCover(captionWith("Theirs"));
+    await uploadsTwo(p);
+    coverIs(p, "/two.png", "Theirs");
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], /^Image text was not kept.*“Mine”/);
+  }, COVER],
+  ["a caption is not saved, another picture is chosen, and another editor saves a caption: this page's is kept, and theirs is told", async (p) => {
+    await captionRefused(p, "Mine");
+    p.cover()._selectAsset(TWO);
+    p.savesCover(captionWith("Theirs"));
+    await wait(SAVED);
+    coverIs(p, "/two.png", "Mine");
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], /caption: “Theirs”/);
+  }, COVER],
+  ["a caption is not saved, and another editor changes the picture while an upload is on its way: theirs stays, and both are told", async (p) => {
+    await captionRefused(p, "Mine");
+    p.startsUpload(p.cover());
+    p.savesCover({ url: "/other.png", assetId: "other" });
+    await uploadsTwo(p);
+    assert.deepEqual(p.coverHolds(), { url: "/other.png", assetId: "other" });
+    assert.equal(p.told().length, 2);
+    assert.match(p.told()[0], NOT_ADDED);
+    assert.match(p.told()[1], /^caption was not kept.*“Mine”/);
+  }, COVER],
+  ["the picture is removed, and another editor's caption is newer: it stays removed, and theirs is told", async (p) => {
+    await captioned(p, "Mine");
+    p.cover().querySelector(".bp-mp-clear").click();
+    p.savesCover(captionWith("Theirs"));
+    await wait(SAVED);
+    assert.equal(p.cover().value, "");
+    assert.equal(p.posts.at(-1).get("doc[cover]"), "");
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], /caption: “Theirs”/);
+  }, COVER],
+  ["an alt text is not saved, its box is left, and the image is drawn again while an upload is on its way: the picture gets the words", async (p) => {
+    p.refuses(true);
+    await written(p, "Mine");
+    p.refuses(false);
+    coverBox(p).blur();
+    p.startsUpload(p.cover());
+    p.savesCover();
+    await uploadsTwo(p);
+    assert.equal(p.coverHolds().url, "/two.png");
+    assert.equal(p.coverHolds().alt, "Mine");
+    assert.equal(coverBox(p).value, "Mine");
+    assert.deepEqual(p.told(), []);
+  }, COVER],
 );
 
 // Runs the cases and gives the number that failed.
