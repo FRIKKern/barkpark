@@ -88,7 +88,8 @@ assertBrowserAllowed()
 await buildLookPages()
 mkdirSync(dir, { recursive: true })
 const taken = []
-const browser = await chromium.launch()
+// The library leaves the sandbox off unless it is asked for. LOOK_SHOTS_CHANNEL=chrome takes the machine's own Chrome.
+const browser = await chromium.launch({ chromiumSandbox: true, channel: process.env.LOOK_SHOTS_CHANNEL || undefined })
 try {
   for (const width of Object.keys(WIDTHS)) for (const scheme of SCHEMES) {
     const pair = []
