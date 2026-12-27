@@ -70,7 +70,7 @@ var helpSections = []helpSection{
 		{"g / G · pgdn / pgup", "ends · page"},
 		{"esc / s", "back to the herd"},
 		{"r", "re-read the shelf"},
-		{"", "`bp chat unarchive <id>` does the same from a script"},
+		{"", "`bp chat unarchive <id> --yes` does it from a script"},
 	}},
 	{"Conversation", [][2]string{
 		{"enter", "send the composer"},
