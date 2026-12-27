@@ -1035,11 +1035,11 @@
         --bark-input-hover-edge: var(--bark-clean-danger);
         caret-color: var(--bark-clean-danger);
       }
-      /* Off, its words are still there to be read; the edge tells it. */
+      /* A field that is off has a flat fill and no visible edge to invite typing. */
       &[data-disabled] {
-        --bark-input-bg: transparent;
+        --bark-input-bg: var(--bark-clean-track);
         --bark-input-fg: var(--bark-clean-faint);
-        --bark-input-edge: var(--bark-clean-hair);
+        --bark-input-edge: transparent;
       }
     }
 

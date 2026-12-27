@@ -454,7 +454,17 @@ describe('contrast', () => {
       expect(still.words, at).toBeGreaterThanOrEqual(4.5)
       expect(still.edge, at).toBeLessThan(open.edge)
       expect(still.inside, at).toBeLessThan(open.inside * 0.85)
-      for (const key of ['fill', 'edge', 'words']) expect(off[key], at).toBeLessThan(still[key])
+      expect(off.fill, at).toBeLessThanOrEqual(still.fill)
+      for (const key of ['edge', 'words']) expect(off[key], at).toBeLessThan(still[key])
+    })
+  })
+  it('a field that is off has a flat fill, no visible edge and readable words', () => {
+    onEachGround((read, at) => {
+      const off = read('#lp-kind')
+      expect(off.fill, at).toBeGreaterThanOrEqual(1.1)
+      expect(off.fill, at).toBeLessThanOrEqual(1.25)
+      expect(off.inside, at).toBe(1)
+      expect(off.words, at).toBeGreaterThanOrEqual(3)
     })
   })
   it('ordinary buttons and both triggers have a clear edge weaker than the field edge', () => {
@@ -574,14 +584,15 @@ describe('sizes, states and movement', () => {
       expect(lookOf(shape, screen).value(doc.querySelector('[data-read]'), 'transition-duration')).toBe('0.01ms')
     }
   })
-  it('off is paler words, never a grey block; open stays lit; an error is in the words, the line and the caret', () => {
+  it('off is paler words with a fill for fields and choices; open stays lit; an error is in the words, the line and the caret', () => {
     for (const shape of Object.keys(SHAPES)) {
       for (const [name, html] of HIGH) {
         const off = get(html(`data-disabled ${PIN.hover}`), { shape })
         // A field's words and the chosen answer can still be read.
         expect(off('color') ?? off('--bark-input-fg'), name).toBe(off(/^(field|choice)$/.test(name) ? '--bark-clean-faint' : '--bark-clean-off'))
         expect(off('opacity') ?? '1', name).toBe('1')
-        if (name !== 'choice') expect(off('background-color') ?? 'transparent', name).toBe('transparent')
+        if (name === 'field') expect(off('background-color'), name).toBe(off('--bark-clean-track'))
+        else if (name !== 'choice') expect(off('background-color') ?? 'transparent', name).toBe('transparent')
       }
       const open = get('<button data-read data-slot="menu-trigger" data-open>More</button>', { shape })
       expect(open('background-color')).toBe(open('--bark-clean-on'))
