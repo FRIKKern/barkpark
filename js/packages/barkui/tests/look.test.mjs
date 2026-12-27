@@ -752,7 +752,7 @@ describe('sizes, states and movement', () => {
           return { fill, edge: look.colour(el, 'border-color') }
         })
         expect(press.fill, at).not.toEqual(hover.fill)
-        expect(open.edge, at).not.toBe(press.edge)
+        for (const other of [hover, press]) expect(open.edge, at).not.toBe(other.edge)
         expect(ratio(rgba(open.edge), rgba(ground)), at).toBeGreaterThanOrEqual(3)
       }
     }
