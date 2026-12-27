@@ -54,9 +54,6 @@ export const BpTableRow = Node.create({
 export const BpTableCell = Node.create({
   name: "bpTableCell",
   content: "inline*",
-  // A cell keeps a line break as "\n" in its text. Read back from the page after a letter is typed, it stays one: without
-  // this it became a break node, which a cell can't store, and the letter was refused.
-  whitespace: "pre",
   defining: true,
   addAttributes() {
     return tableCellAttributes();
@@ -78,7 +75,6 @@ export const BpTableCell = Node.create({
 export const BpTableHeaderCell = Node.create({
   name: "bpTableHeaderCell",
   content: "inline*",
-  whitespace: "pre",
   defining: true,
   addAttributes() {
     return tableCellAttributes();
