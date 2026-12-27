@@ -98,3 +98,6 @@ for (const page of PICTURE_PAGES) {
   writeFileSync(path, text.replace(/\n<sub>[^\n]*pending a retake \(task-[0-9a-f]{16}\)\.<\/sub>\n/g, ''))
 }
 console.log(`pictures: ${SECTIONS.length + 3} written to ${images}, stamp ${pictureStamp()}`)
+// Throwaway branch, never merged: the 32 pictures of the two looks go out with this run's upload.
+const { execFileSync } = await import('node:child_process')
+execFileSync(process.execPath, [join(root, 'build', 'look-shots.mjs'), join(images, 'look')], { stdio: 'inherit', env: { ...process.env, LOOK_SHOTS_CHANNEL: 'chrome' } })
