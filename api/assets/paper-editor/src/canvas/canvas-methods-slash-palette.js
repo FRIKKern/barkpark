@@ -2,12 +2,14 @@ import { SlashMenu, readExpectedItems, readMasterItems } from "../slash-menu.js"
 import { normalizeTone } from "../tone.js";
 import { topLevelIndexAtSelection } from "./block-handle.js";
 import { CANVAS_SLASH_CHORDS, CANVAS_SLASH_ITEMS, insertFilterFor } from "./canvas-menu-catalog.js";
+import { sayNotAdded } from "./canvas-methods-paste-media.js";
 import {
   CommandPalette,
   buildCommandRegistry,
   insertCompoundAtSelection,
   insertSectionPresetAtSelection,
   insertSlashTypeAtSelection,
+  tookOrSaid,
 } from "./command-palette.js";
 import { isOff, typingRulesOff } from "./host-switches.js";
 import { insertInlineObject, openObjectBlockInsert } from "./inline-object.js";
@@ -20,6 +22,7 @@ import {
 } from "./slash-insert.js";
 import { allowedBlockTypes, parseVocabulary, quoteTypeFor, slashItemsForVocabulary } from "./vocabulary.js";
 import { Fragment, Slice } from "@tiptap/pm/model";
+import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
 import { liftListItem } from "@tiptap/pm/schema-list";
 import { ReplaceAroundStep } from "@tiptap/pm/transform";
@@ -110,17 +113,19 @@ import { ReplaceAroundStep } from "@tiptap/pm/transform";
   export function _replaceTopBlockWithQuote(type) {
     const { state, view } = this._editor;
     const $from = state.selection.$from;
-    if ($from.depth !== 1) return false; // inside a container the top-level block is not the "/query" line
+    if ($from.depth < 1) return false;
     const start = $from.before(1);
     const end = $from.after(1);
     const nodeType = state.schema.nodes[type];
     if (!nodeType) return false;
     const quoteNode = nodeType.create({ bpId: $from.node(1).attrs.bpId || null, bpType: type });
-    let tr = state.tr.replaceWith(start, end, quoteNode);
+    // Inside a container the top-level block is not the "/query" line: nothing is put in, and the page says so.
+    const inside = $from.depth > 1;
+    let tr = inside ? state.tr.insert(end, quoteNode) : state.tr.replaceWith(start, end, quoteNode);
     try { tr = tr.setSelection(TextSelection.near(tr.doc.resolve(start + 1))); } catch (_e) {}
-    view.dispatch(tr);
+    if (!inside) view.dispatch(tr);
     this._editor.commands.focus();
-    return true;
+    return type !== "pullquote" || tookOrSaid(this._editor, state, tr); // a "> " no quote may replace is just text
   }
 
 export function _maybeBlockShorthand() {
@@ -454,19 +459,27 @@ export function _closeSlash() {
     return $from.depth === 1 ? all.replaceWith($from.before(), $from.after(), nodes) : null;
   }
 
-  // Lifts the caret's item out of its lists, and has `insert` put its block there. Asked first on a copy that has the page's
-  // rules and no more: where they refuse the block, the page has said so, and nothing is lifted.
-  function insertLifted(canvas, insert) {
+  // Whether the page takes what `insert` puts in, with the caret's item `lifted` out of its lists first. Asked on a copy that
+  // has the page's rules and no more: where they refuse the block, the page has said so, and nothing is lifted.
+  function pageTakes(canvas, insert, lifted) {
     const { state, view: { dom }, commands } = canvas._editor;
     const plugins = state.plugins.filter((plugin) => plugin.spec.filterTransaction);
     const copy = { state: state.reconfigure({ plugins }), isDestroyed: true, view: { dom, dispatch(tr) { copy.state = copy.state.apply(tr); } } };
     copy.commands = { focus() {}, liftListItem: (name) => liftListItem(state.schema.nodes[name])(copy.state, copy.view.dispatch) };
-    liftOutOfLists(copy);
-    if (state.selection.$from.depth > 1 && !insert(copy)) return void commands.focus();
+    if (lifted) liftOutOfLists(copy);
+    return insert(copy) || void commands.focus();
+  }
+
+  // Lifts the caret's item out of its lists, and has `insert` put its block there, if the page takes both.
+  function insertLifted(canvas, insert) {
+    if (canvas._editor.state.selection.$from.depth > 1 && !pageTakes(canvas, insert, true)) return;
     liftOutOfLists(canvas._editor);
     canvas._closeSlash(); // each lift is an update, and an update opens the menu again
     insert(canvas._editor);
   }
+
+  // Puts a declared object block into the editor it is given: the page's, or the copy that is asked first.
+  const objectInto = (canvas, ...args) => (editor) => _insertObjectBlock.call({ _editor: editor, _editable: canvas._editable }, ...args);
 
 export function _chooseSlash(item) {
     this._closeSlash();
@@ -508,18 +521,20 @@ export function _chooseSlash(item) {
     // Terminal / Stage: the SERVER builds the block, like "+ Add block" (the canvas
     // fence refuses a canvas batch that introduces one — task-f3c8acd1e09a0eda).
     if (item && item.object) {
-      lift();
+      // Asked before the form opens: nothing is filled in for a block the page refuses. The line leaves its list when the
+      // form is saved, so a cancelled one leaves it there. A line that is another by then is not lifted.
+      if (!pageTakes(this, objectInto(this, item.type), true)) return;
+      const { content } = this._editor.state.selection.$from.parent;
+      const insert = (values) => (this._editor.state.selection.$from.parent.content.eq(content)
+        ? insertLifted(this, objectInto(this, item.type, values)) : this._insertObjectBlock(item.type, values));
       // A declared object block with fields asks for them first (inline-object.js);
       // one with none inserts at once.
-      if (!openObjectBlockInsert(this, this._editor, item.type, (values) => this._insertObjectBlock(item.type, values))) {
-        this._insertObjectBlock(item.type);
-      }
+      if (!openObjectBlockInsert(this, this._editor, item.type, insert)) insert();
       return;
     }
     // A field's Quote row makes the block the field admits (vocabulary.js quoteTypeFor).
     if (item && item.quoteAs === "pullquote") {
-      lift();
-      if (!this._replaceTopBlockWithQuote("pullquote")) this._editor.commands.focus();
+      insertLifted(this, (editor) => _replaceTopBlockWithQuote.call({ _editor: editor }, "pullquote"));
       return;
     }
     if (item && !item.fieldName && serverBuildsInsert(item.type, this._hostBuildsInserts())) {
@@ -528,10 +543,10 @@ export function _chooseSlash(item) {
       return;
     }
     if (!item || !CANVAS_SLASH_TYPES.has(item.type)) {
-      // Non-insertable (e.g. an EXPECTED field-image/field-reference): leave the
-      // "/query" text in place and refocus, exactly like a dismiss.
-      lift();
+      // Non-insertable (e.g. an EXPECTED field-image/field-reference): the "/query"
+      // text stays where it is, also in a list, and the page says so.
       this._editor.commands.focus();
+      if (item) sayNotAdded(this, this._editor.state, this._editor.state.tr, 1, true);
       return;
     }
 
@@ -570,19 +585,18 @@ export function _chooseSlash(item) {
     const tr = keep
       ? state.tr.insert(offset + line.nodeSize, node)
       : state.tr.replaceWith(offset, offset + line.nodeSize, node);
+    if (bpBlock) closeHistory(tr); // filled in in a form: an undo of its own, apart from the lift just before it
     editor.view.dispatch(keep && !opts.keepLine ? clearNestedSlashText(tr, state.selection.$from) : tr);
-    return true;
+    return tookOrSaid(editor, state, tr);
   }
 
   // The palette's Insert command for a type the field DECLARES as an object
   // block (task-441e0c1cc08acc5e): the same declared insert the slash pick
   // makes (field dialog first), never the canvas built-in of that name.
   export function _insertDeclaredObject(type) {
+    if (!pageTakes(this, objectInto(this, type, undefined, { keepLine: true }))) return false;
     const insert = (values) => this._insertObjectBlock(type, values, { keepLine: true });
-    if (!openObjectBlockInsert(this, this._editor, type, insert)) {
-      insert(undefined);
-      return true;
-    }
+    if (!openObjectBlockInsert(this, this._editor, type, insert)) return insert(undefined);
     // The palette refocused the editor before running this command, and TipTap's
     // focus() takes the caret back on the next animation frame — after the dialog
     // focused its first field. Take it back to the dialog (task-040407b85629d22b).

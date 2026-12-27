@@ -251,15 +251,20 @@ function insertNodesAtSelection(editor, nodes, caretTarget, opts) {
   view.dispatch(tr);
   editor.commands.focus();
   if (!caretTarget && newNodes.length === 1) focusInsertedIsland(editor);
+  return tookOrSaid(editor, state, tr, newNodes.length, newNodes.length > 1 || newNode.type.name !== "bpImage");
+}
+
+// True when the page took `tr`, sent from `state`; it would put in `count` blocks (`other`: not a picture alone).
+export function tookOrSaid(editor, state, tr, count = 1, other = true) {
   if (editor.state.doc !== state.doc) return true;
   // The page refused it (a lock, a constraint, a field's vocabulary) and says so, once. The list-item rule and the Figure's
   // speak for themselves when they refuse: with older notices gone, the page is asked again to hear whether one of them did.
-  const canvas = view.dom.closest("bp-paper-canvas");
+  const canvas = editor.view.dom.closest("bp-paper-canvas");
   if (!canvas) return false;
   canvas._clearFigureConstraint();
   state.filterTransaction(tr);
   if (!canvas.querySelector("[data-bp-text-boundary], [data-bp-figure-constraint]")) {
-    sayNotAdded(canvas, state, tr, newNodes.length, newNodes.length > 1 || newNode.type.name !== "bpImage");
+    sayNotAdded(canvas, state, tr, count, other);
   }
   return false;
 }
