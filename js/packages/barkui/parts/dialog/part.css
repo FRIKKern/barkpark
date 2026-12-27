@@ -1,6 +1,6 @@
 /* Dialog: UI SDK's <ui-dialog>, a trigger (a native button) and the panel it opens over the page in the top layer, a
    modal: the page behind it is inert, Tab and Shift+Tab go round inside it, and Escape, a close button or an answer
-   closes it with focus back on the trigger. The panel hangs from the top of the view, a fixed step down, in place of
+   closes it with focus back on the trigger. The panel hangs from the top of the view, at most one step down, in place of
    UI SDK's middle: a panel held by its bottom edge too is moved with the view when the browser draws the whole page
    at phone width, so the page under it jumps. Its ground, shadow and type are UI SDK's. The panel takes the text
    field's --ui-input edge, so it stands at 3:1 against the page. The answers sit at the end of their row; the close
@@ -9,14 +9,16 @@
    dialog runs, UI SDK hides it until it opens. The focus ring is base.css's, drawn once for every part. */
 
 [data-slot="dialog-content"] {
-  inset-block: calc(var(--ui-spacing) * 16) auto;
-  max-height: calc(100dvh - var(--ui-spacing) * 32);
+  /* Below 288px, take half the shortfall from each gap until the panel has the whole view. */
+  inset-block: max(0px, var(--ui-spacing) * 16 - max(0px, 144px - 50dvh)) auto;
+  max-height: calc(100dvh - max(0px, var(--ui-spacing) * 32 - max(0px, 288px - 100dvh)));
   margin-block: 0;
   border-color: var(--ui-input);
 }
 
-/* Only printed with no script: an open panel carries data-open, and a closed one is hidden. */
-[data-slot="dialog-content"]:not([data-open]) {
+/* Keep the printed panel under its trigger. A closing popover has already lost data-open. */
+[data-slot="dialog-content"]:not([data-open]):not([popover]) {
+  max-height: calc(100dvh - var(--ui-spacing) * 32);
   position: relative;
   inset: auto;
   z-index: auto;
@@ -37,7 +39,7 @@
 [data-dialog-corner] {
   position: absolute;
   top: calc(var(--ui-spacing) * 4);
-  right: calc(var(--ui-spacing) * 4);
+  inset-inline-end: calc(var(--ui-spacing) * 4);
   width: calc(var(--ui-spacing) * 8);
   padding-inline: 0;
 }

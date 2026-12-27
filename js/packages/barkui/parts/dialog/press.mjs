@@ -4,7 +4,25 @@
 // browser's own input pipeline, one key per entry, on a US layout. The check focuses the part's heading first;
 // the first Tab lands on the Rename page trigger. Inside the open dialog the Tab order is Cancel, Rename, Close.
 
-export function setup() {}
+export function setup(root, h) {
+  const box = root.querySelector('#dialog-rename-content')
+  h.state.exits = []
+  // Observe the real SDK from show to hide, including removal and replacement in a single task.
+  let lost
+  const record = (changes) => { if (changes.some((c) => c.oldValue === null)) lost = true }
+  const watch = new MutationObserver(record)
+  box.addEventListener('beforetoggle', (event) => {
+    if (event.newState === 'open') {
+      lost = !box.hasAttribute('popover')
+      watch.observe(box, { attributeFilter: ['popover'], attributeOldValue: true })
+    } else {
+      record(watch.takeRecords())
+      watch.disconnect()
+      h.state.exits.push(lost || !box.hasAttribute('popover') ? 'lost popover' :
+        box.hasAttribute('data-open') ? 'still data-open' : getComputedStyle(box).position)
+    }
+  })
+}
 
 export const steps = [
   {
@@ -26,6 +44,24 @@ export const steps = [
       const box = root.querySelector('#dialog-rename-content')
       if (!box.matches(':popover-open')) return 'the dialog is not open'
       if (box.getAttribute('aria-modal') !== 'true') return 'the dialog does not say it is modal'
+      if (!box.matches('[popover][data-open]') || getComputedStyle(box).position !== 'fixed') return 'expected a fixed open popover'
+      if (!['auto', 'scroll'].includes(getComputedStyle(box).overflowY)) return 'the panel cannot scroll vertically'
+      const words = document.createRange()
+      words.selectNodeContents(root.querySelector('#dialog-rename-title'))
+      const close = root.querySelector('#dialog-rename-close')
+      const previous = box.getAttribute('dir')
+      try {
+        for (const dir of ['ltr', 'rtl']) {
+          box.dir = dir
+          const title = words.getBoundingClientRect()
+          const cross = close.getBoundingClientRect()
+          if (getComputedStyle(close).direction !== dir || !title.width || !cross.width) return `cannot measure the cross in ${dir}`
+          if (dir === 'rtl' ? cross.right > title.left : cross.left < title.right) return `cross is not past the title in ${dir}`
+        }
+      } finally {
+        if (previous === null) box.removeAttribute('dir')
+        else box.setAttribute('dir', previous)
+      }
       const first = root.querySelector('#dialog-rename-cancel')
       return document.activeElement === first || `focus is on ${h.describe(document.activeElement)}`
     },
@@ -46,6 +82,7 @@ export const steps = [
     wait: 300,
     expect: (root, h) => {
       if (root.querySelector('#dialog-rename-content').matches(':popover-open')) return 'the dialog is still open'
+      if (h.state.exits.join() !== 'fixed') return `before hiding: ${h.state.exits.join() || 'no close seen'}`
       const t = root.querySelector('#dialog-rename-trigger')
       return document.activeElement === t || `focus is on ${h.describe(document.activeElement)}`
     },
@@ -76,6 +113,7 @@ export const steps = [
     wait: 300,
     expect: (root, h) => {
       if (root.querySelector('#dialog-rename-content').matches(':popover-open')) return 'the dialog is still open'
+      if (h.state.exits.join() !== 'fixed,fixed') return `before hiding: ${h.state.exits.join() || 'no close seen'}`
       const t = root.querySelector('#dialog-rename-trigger')
       return document.activeElement === t || `focus is on ${h.describe(document.activeElement)}`
     },
