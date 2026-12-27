@@ -17334,3 +17334,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "the uploader returned no url"
 msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "A cell holds only text, so the picture is below the table."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "A cell holds only text, so the pictures are below the table."
+msgstr ""
