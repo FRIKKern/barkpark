@@ -24,10 +24,10 @@ defmodule Barkpark.RedactionNoForkCensusTest do
   defp scan(root) do
     root
     |> Path.join("**/*.ex")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.flat_map(fn file ->
       file
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
       |> String.split("\n")
       |> Enum.with_index(1)
       |> Enum.filter(fn {line, _n} -> Regex.match?(@fork_shape, line) end)

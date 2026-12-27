@@ -58,7 +58,7 @@ defmodule BarkparkWeb.Contract.ErrorEnvelopeForkGuardTest do
     offenders =
       @lib_root
       |> Path.join("**/*.ex")
-      |> Path.wildcard()
+      |> Barkpark.RawPath.wildcard()
       |> Enum.reject(&String.ends_with?(&1, @owner))
       |> Enum.flat_map(&scan/1)
 
@@ -86,7 +86,7 @@ defmodule BarkparkWeb.Contract.ErrorEnvelopeForkGuardTest do
   # place. The site is attributed to the `error:` line, and only that line can
   # open a site, so a two-line envelope is reported once, not twice.
   defp scan(path) do
-    lines = path |> File.read!() |> strip_heredocs() |> String.split("\n")
+    lines = path |> Barkpark.RawFile.read!() |> strip_heredocs() |> String.split("\n")
     rel = Path.relative_to(path, @lib_root)
 
     lines

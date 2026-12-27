@@ -14,7 +14,7 @@ defmodule BarkparkWeb.PortableDocRendererFieldsDoorsTest do
 
   use BarkparkWeb.ConnCase, async: false
 
-  alias Barkpark.{Auth, Content, LabelFixtures, TenancyFixtures}
+  alias Barkpark.{Auth, Content, LabelFixtures, RawFile, RawPath, TenancyFixtures}
   alias Barkpark.StudioChat.PlanPapers
 
   @ingest_token "barkpark-test-ingest-token"
@@ -383,13 +383,13 @@ defmodule BarkparkWeb.PortableDocRendererFieldsDoorsTest do
     lib = Path.expand("../../../lib", __DIR__)
 
     found =
-      for file <- Path.wildcard(Path.join(lib, "**/*.ex")),
+      for file <- RawPath.wildcard(Path.join(lib, "**/*.ex")),
           rel = Path.relative_to(file, lib),
           rel not in [
             "barkpark/portable_doc/validate/new_errors.ex",
             "barkpark/portable_doc/from_markdown/kept_back.ex"
           ],
-          {line, _n} <- file |> File.read!() |> String.split("\n") |> Enum.with_index(),
+          {line, _n} <- file |> RawFile.read!() |> String.split("\n") |> Enum.with_index(),
           reduce: {%{}, MapSet.new()} do
         {current, acc} ->
           current =

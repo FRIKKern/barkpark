@@ -520,7 +520,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
     leaf_assigns = %{
       input_name: child_path(assigns.path, sub.name),
-      input_id: sub_id(assigns, sub.name),
+      input_id: row_leaf_id(assigns, sub.name),
       value: value,
       # The same picker options as a top-level image field, so an `alt`
       # declared as a subfield shows its box here too.
@@ -626,9 +626,11 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # (task-1a8a3e408d787608). A picked image changes the value, so the remount
   # it causes lands on the value the picker just chose.
   #
-  # On the desk the id names the row by its `_key`, so the wrapper goes with its
-  # row. Only the wrapper is patched: `data-pick-subfield` says which place the
-  # row has now, and bp-rt-rename.js gives the inputs inside that name.
+  # The id names the row by its `_key` (`row_leaf_id/2`), so the wrapper goes with
+  # its row. By the row's index, two rows without a picture kept each other's
+  # picker when they changed places, and a picture chosen meanwhile went to the
+  # wrong one. Only the wrapper is patched: `data-pick-subfield` says which place
+  # the row has now, and bp-rt-rename.js gives the inputs inside that name.
   defp image_subfield_input(assigns) do
     ~H"""
     <div id={"bp-mp-wrap-#{@input_id}-#{:erlang.phash2(@value)}"} phx-update="ignore" phx-hook="BarkparkFieldBridge" data-pick-subfield={@input_name}>

@@ -203,9 +203,9 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
 
   setup_all do
     texts =
-      for path <- Path.wildcard(Path.join(@lib, "**/*.ex")),
+      for path <- Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.ex")),
           into: %{},
-          do: {path, File.read!(path)}
+          do: {path, Barkpark.RawFile.read!(path)}
 
     callers = door_callers(texts)
     %{callers: callers, update_all: update_all_writers(texts)}
@@ -251,7 +251,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
 
     for {key, {:gated, _}} <- @update_all do
       [path | _] = String.split(key, " ")
-      assert File.read!(Path.join(@lib, path)) =~ "LiveWriteGate.", key
+      assert Barkpark.RawFile.read!(Path.join(@lib, path)) =~ "LiveWriteGate.", key
     end
   end
 
@@ -495,7 +495,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   end
 
   defp fun_body(rel, fun) do
-    {_mod, ast} = parse(File.read!(Path.join(@lib, rel)))
+    {_mod, ast} = parse(Barkpark.RawFile.read!(Path.join(@lib, rel)))
     for {^fun, _, b} <- defs(ast), do: b
   end
 

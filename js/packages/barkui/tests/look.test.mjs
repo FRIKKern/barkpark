@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { describe as group, expect, it as test } from 'vitest'
 import { contrast } from '../../../../design/derive.mjs'
-import { LAYERS } from '../build/dist.mjs'
+import { LAYERS, toolsFile } from '../build/dist.mjs'
 import { inPartsLayer } from '../build/css-lint.mjs'
 import { SURFACES } from '../build/page.mjs'
 import { discoverParts } from '../build/parts.mjs'
@@ -531,6 +531,7 @@ describe('sizes, states and movement', () => {
       const tools = (slot) => get(`<span data-slot="toolbar"><span data-read data-slot="toolbar-group"><button data-slot="${slot}">Bold</button></span></span>`, { shape, screen })
       for (const it of [one, tools('toggle')]) {
         expect(it('background-color'), at).toBe(it('--bark-clean-track'))
+        expect(rgba(it('background-color'))[3], at).toBeGreaterThan(0)
         expect(px(it('border-radius')), at).toBe(6)
       }
       expect(tools('toolbar-button')('background-color') ?? 'transparent', at).toBe('transparent')
@@ -592,6 +593,31 @@ describe('sizes, states and movement', () => {
       expect(fill, html(pin)).toBeDefined()
       expect(ink, html(pin)).not.toBe(fill)
     }
+  })
+  it('a choice or a group of tools with a surface of its own is painted in it, and its words can be read there', () => {
+    const own = cascade(spell(readSheet(pinStates(toolsFile('0.0.0-test', parts)))))
+    const word = '<button id="word" data-slot="segmented-control-item" data-unchecked>Web</button>'
+    const tool = '<button id="word" data-slot="toggle">Bold</button>'
+    let read = 0
+    for (const surface of SURFACES) for (const scheme of SCHEMES) {
+      const group = `<div data-slot="toolbar"><div id="on" data-slot="toolbar-group" data-surface="${surface}">${tool}</div></div>`
+      const cases = [
+        ['a choice that is the root', own, `<div id="on" data-barkui data-look="clean" data-surface="${surface}" data-color-scheme="${scheme}" data-slot="segmented-control">${word}</div>`, ''],
+        ['a choice in a root', own, `<div data-barkui data-look="clean" data-color-scheme="${scheme}"><div id="on" data-surface="${surface}" data-slot="segmented-control">${word}</div></div>`, ''],
+        ['a group in a root', own, `<div data-barkui data-look="clean" data-color-scheme="${scheme}">${group}</div>`, ''],
+        ...Object.keys(SHAPES).map((shape) => [`a group, ${shape}`, lookOf(shape), group, `data-look="clean" data-color-scheme="${scheme}"`]),
+      ]
+      for (const [name, look, body, html] of cases) {
+        const doc = page(body, html)
+        const [el, words] = ['on', 'word'].map((id) => doc.getElementById(id))
+        const at = `${name}, ${surface}, ${scheme}`
+        const ground = look.colour(el, 'background-color')
+        expect(ground, at).toBe(look.colour(el, '--ui-background'))
+        expect(ratio(rgba(look.colour(words, 'color')), rgba(ground)), at).toBeGreaterThanOrEqual(4.5)
+        read++
+      }
+    }
+    expect(read).toBe(SURFACES.length * SCHEMES.length * 5)
   })
   it('names no side by left or right, so it turns with the text', () => {
     expect(base.slice(base.indexOf('/* The clean look')).replace(/\/\*[^]*?\*\//g, '')).not.toMatch(/\b(left|right)\b/)

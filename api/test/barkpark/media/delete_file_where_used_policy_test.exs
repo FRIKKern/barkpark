@@ -189,12 +189,12 @@ defmodule Barkpark.Media.DeleteFileWhereUsedPolicyTest do
   defp call_sites do
     api_root()
     |> Path.join("lib/**/*.ex")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.flat_map(fn abs ->
       rel = "api/" <> Path.relative_to(abs, api_root())
 
       abs
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
       |> String.split("\n")
       |> Enum.filter(fn line ->
         (String.contains?(line, "Media.delete_file(") or

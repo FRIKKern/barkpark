@@ -151,10 +151,10 @@ defmodule Barkpark.Quiz.SpawnBudgetTest do
       # appear, so they are matched by shape (`def `/`defdelegate `), never by
       # filename.
       offenders =
-        Path.wildcard(Path.join([File.cwd!(), "lib", "**", "*.ex"]))
+        Barkpark.RawPath.wildcard(Path.join([File.cwd!(), "lib", "**", "*.ex"]))
         |> Enum.flat_map(fn path ->
           path
-          |> File.read!()
+          |> Barkpark.RawFile.read!()
           |> String.split("\n")
           |> Enum.with_index(1)
           |> Enum.filter(fn {line, _} ->
