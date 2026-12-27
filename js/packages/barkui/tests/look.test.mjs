@@ -265,7 +265,7 @@ describe('what somebody chose wins over the look', () => {
     // The cascade above reads no ::placeholder, so what those two read is asked of the sheet.
     const { rules } = own('a mouse')
     for (const [end, prop, name] of [['::placeholder', 'color', '--bark-clean-faint'], ['::selection', 'background-color', '--bark-clean-sel']]) {
-      const said = rules.filter((r) => r.selector.endsWith(`[data-slot="input"]${end}`)).flatMap((r) => r.decls.filter((d) => d.prop === prop).map((d) => d.value))
+      const said = rules.filter((r) => r.selector.endsWith(`[data-slot="input"])${end}`)).flatMap((r) => r.decls.filter((d) => d.prop === prop).map((d) => d.value))
       expect(said, end).toEqual([`var(${name})`])
     }
   })
