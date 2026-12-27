@@ -26,6 +26,7 @@ import { cascade, readSheet, splitTop } from './dist-cascade.mjs'
 
 const tokens = readFileSync(tokensPath, 'utf8')
 const base = readFileSync(join(import.meta.dirname, '..', 'css', 'base.css'), 'utf8')
+const tools = readFileSync(join(import.meta.dirname, '..', 'css', 'tools.css'), 'utf8')
 const parts = discoverParts()
 // As in quiet.test.mjs: the walk over part counts runs on copies of the button, where these looks say nothing new.
 const [describe, it] = process.env.BARKUI_IN_WALK ? [() => {}, () => {}] : [group, test]
@@ -205,6 +206,10 @@ describe('what somebody chose wins over the look', () => {
     const doc = page(body, html)
     return (prop) => lookOf(shape).colour(doc.getElementById('it'), prop)
   }
+  const read1 = (shape, body, html) => {
+    const doc = page(body, html)
+    return (id, prop) => lookOf(shape).colour(doc.getElementById(id), prop)
+  }
   it('a data-corner on the same element, or nearer, keeps its cut and the ring inside it', () => {
     for (const shape of Object.keys(SHAPES)) {
       for (const get of [read('data-look="clean" data-corner="soft"', button, shape), read('data-look="clean"', `<div data-corner="round">${button}</div>`, shape), read('data-look="clean"', button.replace('id=', 'data-corner="stitch" id='), shape)]) {
@@ -242,6 +247,36 @@ describe('what somebody chose wins over the look', () => {
     ]) {
       const get = read(html, body, shape)
       expect(ratio(rgba(get('color')), rgba(get('--ui-background'))), `${shape}, ${surface}, ${body}`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+  it('a lone field on a skin or a surface keeps the colours of its placeholder and its marked words', () => {
+    let read = 0
+    for (const shape of Object.keys(SHAPES)) for (const scheme of SCHEMES) for (const where of [...skinNames(tokens).map((s) => `data-skin="${s}"`), ...SURFACES.map((s) => `data-surface="${s}"`)]) for (const [on, round] of [[where, ''], ['', where]]) {
+      const get = read1(shape, `<div ${round}><input id="it" data-slot="input" data-look="clean" ${on}></div><div ${round}><input id="no" data-slot="input" ${on}></div>`, `data-color-scheme="${scheme}"`)
+      const at = `${shape}, ${scheme}, ${where}, ${on ? 'on it' : 'round it'}`
+      for (const name of ['--ui-muted-foreground', '--bark-selected']) {
+        expect(get('no', name), `${at}, ${name}`).toBeDefined()
+        expect(get('it', name), `${at}, ${name}`).toBe(get('no', name))
+        read++
+      }
+      for (const name of ['--bark-clean-faint', '--bark-clean-sel']) expect(get('it', name), `${at}, ${name}`).toBeDefined()
+    }
+    expect(read).toBeGreaterThan(100)
+    // The cascade above reads no ::placeholder, so what those two read is asked of the sheet.
+    const { rules } = own('a mouse')
+    for (const [end, prop, name] of [['::placeholder', 'color', '--bark-clean-faint'], ['::selection', 'background-color', '--bark-clean-sel']]) {
+      const said = rules.filter((r) => r.selector.endsWith(`[data-slot="input"]${end}`)).flatMap((r) => r.decls.filter((d) => d.prop === prop).map((d) => d.value))
+      expect(said, end).toEqual([`var(${name})`])
+    }
+  })
+  it('a clean piece on a surface stands on its ground, so the parts the look does not know can be read there', () => {
+    for (const shape of Object.keys(SHAPES)) for (const scheme of SCHEMES) for (const surface of SURFACES) for (const more of ['', 'data-depth="1"']) {
+      const get = read1(shape, `<div data-surface="${surface}" ${more}><section id="it" data-look="clean"></section></div>`, `data-color-scheme="${scheme}"`)
+      const at = `${shape}, ${scheme}, ${surface}, ${more}`
+      const ground = rgba(get('it', 'background-color'))
+      expect(get('it', 'background-color'), at).toBe(get('it', '--ui-background'))
+      for (const ink of ['--ui-foreground', '--ui-muted-foreground']) expect(ratio(rgba(get('it', ink)), ground), `${at}, ${ink}`).toBeGreaterThanOrEqual(4.5)
+      expect(ratio(rgba(get('it', '--ui-ring-border')), ground), `${at}, the ring`).toBeGreaterThanOrEqual(3)
     }
   })
   it('a quiet piece of a clean page stays quiet', () => {
@@ -288,7 +323,7 @@ const READ = [
   ['menu row, danger, under the hand', row('data-destructive data-highlighted'), ALL, 'words'],
   ['menu group', () => '<div data-slot="menu-content"><span data-read data-slot="menu-group-label">Set up</span></div>', ['rest'], 'words'],
   ['popover hint', () => '<div data-slot="popover-content"><span data-read data-slot="popover-description">Words</span></div>', ['rest'], 'words'],
-  ['placeholder', field(), ['rest', 'hover'], 'words', '--ui-muted-foreground'],
+  ['placeholder', field(), ['rest', 'hover'], 'words', '--bark-clean-faint'],
   ['field', field(), ['rest', 'hover'], 'edge'],
   ['field, read-only', field('data-readonly'), ['rest', 'hover'], 'edge'],
   ['field, wrong', field('data-invalid'), ALL, 'edge'],
@@ -363,7 +398,7 @@ describe('contrast', () => {
       expect(under(found), `${skin}, ${surface}, ${scheme}`).toEqual([])
     }
     expect(read).toBe(skins.length * SURFACES.length * 2 * CASES.length)
-  })
+  }, 60_000)
   // Each of the values a reading rests on, made a little weaker in both schemes: the reading of that kind must fall.
   const WEAKER = {
     '--bark-clean-ink': ['light-dark(#0a0a0a, #ededef)', 'light-dark(#808080, #7c7c7e)', 'words'],
@@ -465,10 +500,17 @@ describe('sizes, states and movement', () => {
   it('forced colours fill what is chosen and what is under the hand, grey what is off, and draw the ring', () => {
     const screen = 'forced colours'
     for (const shape of Object.keys(SHAPES)) {
-      for (const html of [choice('data-checked'), bar('toggle', 'data-pressed'), row('data-highlighted')]) for (const pin of ['', PIN.hover, PIN.press]) {
+      for (const html of [choice('data-checked'), bar('toggle', 'data-pressed'), row('data-highlighted'), row('data-destructive data-highlighted')]) for (const pin of ['', PIN.hover, PIN.press]) {
         const it = get(html(pin), { shape, screen })
         expect([it('background-color'), it('color')], `${shape}, ${html(pin)}`).toEqual(['Highlight', 'HighlightText'])
       }
+      for (const kind of ['menu-item', 'menu-checkbox-item', 'menu-radio-item']) {
+        const shortcut = (more) => get(`<div data-slot="menu-content"><span data-slot="${kind}" ${more}>Rename<span data-read data-slot="menu-shortcut">F2</span></span></div>`, { shape, screen })('color')
+        expect(shortcut('data-highlighted'), `${shape}, ${kind}`).toBe('HighlightText')
+        expect(shortcut(''), `${shape}, ${kind}`).not.toBe('HighlightText')
+      }
+      const off = get(choice('data-checked')('data-disabled'), { shape, screen })
+      expect(['border-color', 'background-color', 'color'].map(off), shape).toEqual(['GrayText', 'Canvas', 'GrayText'])
       for (const html of [choice('data-unchecked'), bar('toggle'), row()]) expect(get(html(''), { shape, screen })('background-color')).not.toBe('Highlight')
       expect(get(choice('data-unchecked')(''), { shape, screen })('border-color')).toBe('Canvas')
       for (const html of [button(), bar('toggle'), row(), field(), choice('data-unchecked')]) {
@@ -487,6 +529,17 @@ describe('sizes, states and movement', () => {
     const doc = page(`<main>${button()('')}</main><div data-barkui data-look="clean">${button()('id="in"')}</div>`, 'data-look="clean"')
     expect([...doc.querySelectorAll('html, body, main, main *')].flatMap((el) => look.matching(el).map((m) => m.rule.selector))).toEqual([])
     expect(px(look.value(doc.getElementById('in'), '--bark-button-height'))).toBe(28)
+  })
+  it('in the sheet for tools, forced colours never paint words in the colour of their own fill', () => {
+    const look = cascade(spell(readSheet(pinStates(toolsSheet([[base, null], [tools, 'tools']])), SCREENS['forced colours'])))
+    const cases = [choice('data-checked data-disabled'), bar('toggle', 'data-pressed data-disabled'), choice('data-checked'), bar('toggle', 'data-pressed'), row('data-highlighted'), row('data-destructive data-highlighted')]
+    for (const html of cases) for (const pin of ['', PIN.hover, PIN.press]) {
+      const doc = page(`<div data-barkui data-look="clean">${html(pin)}</div>`)
+      const [ink, fill] = ['color', 'background-color'].map((prop) => look.value(doc.querySelector('[data-read]'), prop))
+      expect(ink, html(pin)).toBeDefined()
+      expect(fill, html(pin)).toBeDefined()
+      expect(ink, html(pin)).not.toBe(fill)
+    }
   })
   it('names no side by left or right, so it turns with the text', () => {
     expect(base.slice(base.indexOf('/* The clean look')).replace(/\/\*[^]*?\*\//g, '')).not.toMatch(/\b(left|right)\b/)

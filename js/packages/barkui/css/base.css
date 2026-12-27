@@ -663,7 +663,8 @@
    piece of a clean page back to it. With no data-look, no rule below this line matches anything.
      nearest   the nearest data-look wins, both ways and at any depth (@scope). A data-corner on the same element, or
                nearer to the part, keeps its corner and its focus ring; a data-skin, data-surface or data-depth there, or
-               a skin other than neutral anywhere above, keeps its colours: the look then gives the shape alone.
+               a surface, a depth or a skin other than neutral anywhere above, keeps its colours: the look then gives
+               the shape alone.
      names     every value stands in a --bark-clean-* name on the root, and no --ui-* name is changed on anything that
                holds other parts, so a part the look does not know, and a retro piece, read the sheet's own as before.
      order     after the layers and in none, as the quiet profile, since apps load the parts both in their layer and one
@@ -720,11 +721,11 @@
   }
 }
 
-/* The look's own colours: black, white and alpha, and one warm light for the keyboard and the caret. Not over a skin
-   somebody chose, nor over a surface that has its own; a lone part paints no ground, so on a surface it takes that one's. */
+/* The look's own colours: greys with no hue, and amber for the focus ring and the caret. Not over a skin somebody chose,
+   nor on a surface or a depth: the parts the look does not know keep that one's ink, so its ground must stay too. */
 [data-look="clean"]:not([data-skin], [data-bp-theme], [data-surface], [data-depth]):not(
   [data-skin]:not([data-skin="neutral"]) *, [data-bp-theme]:not([data-bp-theme="neutral"]) *,
-  [data-surface] [data-slot], [data-depth] [data-slot]
+  [data-surface] *, [data-depth] *
 ) {
   --bark-clean-desk: light-dark(#ececed, #101011);
   --bark-clean-window: light-dark(#ffffff, #242425);
@@ -976,9 +977,6 @@
     &[data-slot="field-description"] { color: var(--bark-clean-soft); }
     &[data-slot="field-error"] { color: var(--bark-clean-danger); }
     &[data-slot="input"] {
-      /* An input holds no part, so the two names its placeholder and its marked words read are set on it. */
-      --ui-muted-foreground: var(--bark-clean-faint);
-      --bark-selected: var(--bark-clean-sel);
       --bark-input-height: max(1.75rem, var(--bark-clean-touch));
       /* 16px under a finger: a phone enlarges the page for anything smaller. */
       --bark-input-text: 0.8125rem;
@@ -990,6 +988,10 @@
       caret-color: var(--bark-clean-lit);
       letter-spacing: -0.003em;
       transition: none;
+
+      /* Set here and not through the sheet's own names: on a lone field those are what the look's names read. */
+      &::placeholder { color: var(--bark-clean-faint); }
+      &::selection { background-color: var(--bark-clean-sel); color: var(--bark-clean-ink); }
 
       @media (pointer: coarse) {
         --bark-input-text: 1rem;
@@ -1120,7 +1122,8 @@
       [data-slot="toolbar"] &[data-slot="toggle"][data-pressed]:not([data-disabled]),
       &[data-slot="menu-item"][data-highlighted]:not([data-disabled]),
       &[data-slot="menu-checkbox-item"][data-highlighted]:not([data-disabled]),
-      &[data-slot="menu-radio-item"][data-highlighted]:not([data-disabled]) {
+      &[data-slot="menu-radio-item"][data-highlighted]:not([data-disabled]),
+      &[data-slot="menu-item"][data-slot][data-destructive][data-highlighted]:not([data-disabled]) {
         &, &:hover, &:active {
           border-color: Highlight;
           background-color: Highlight;
@@ -1128,6 +1131,8 @@
           forced-color-adjust: none;
         }
       }
+      /* What stands in such a row is no longer adjusted either, so its shortcut takes the row's ink. */
+      :is([data-slot="menu-item"], [data-slot="menu-checkbox-item"], [data-slot="menu-radio-item"])[data-highlighted]:not([data-disabled]) &[data-slot="menu-shortcut"] { color: HighlightText; }
       &[data-slot="button"][data-disabled],
       &[data-slot="menu-trigger"][data-slot][data-disabled],
       &[data-slot="popover-trigger"][data-slot][data-disabled],
@@ -1139,7 +1144,16 @@
       &[data-slot="menu-radio-item"][data-slot][data-disabled],
       [data-slot="toolbar"] &[data-slot="toggle"][data-disabled],
       [data-slot="toolbar"] &[data-slot="toolbar-button"][data-disabled] { color: GrayText; }
-      &[data-slot="segmented-control-item"][data-checked][data-disabled],
+      /* Chosen and off: a grey frame, since the sheet for tools has the last word on the ink of what is off, and that
+         is grey too. A toggle has its own rule there, and is filled. */
+      &[data-slot="segmented-control-item"][data-checked][data-disabled] {
+        &, &:hover, &:active {
+          border-color: GrayText;
+          background-color: Canvas;
+          color: GrayText;
+          forced-color-adjust: none;
+        }
+      }
       [data-slot="toolbar"] &[data-slot="toggle"][data-pressed][data-disabled] {
         &, &:hover, &:active {
           border-color: GrayText;
