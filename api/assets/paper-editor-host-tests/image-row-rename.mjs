@@ -27,6 +27,9 @@ const scripts = [
 const composite = read("../../lib/barkpark_web/components/fields/composite_field.ex");
 const template = composite.match(/defp image_subfield_input\(assigns\) do\n\s+~H"""\n([\s\S]*?)\n\s+"""/);
 assert.ok(template, "composite_field.ex draws an image in a row");
+const inputs = read("../../lib/barkpark_web/components/field_inputs.ex");
+const coverTemplate = inputs.match(/<div id=\{pick_wrap_id\("bp-mp-wrap"[\s\S]*?<\/bp-media-picker>\n\s+<\/div>/);
+assert.ok(coverTemplate, "field_inputs.ex draws an image outside a row");
 
 const quoted = (value) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 const hash = (value) => [...value].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
@@ -46,9 +49,19 @@ const EXPR = {
   "@value_shape": () => null,
   "@hotspot": () => "",
   "@alt": () => "",
+  // Outside a row: drawn again when `gen` moves, not by the page's own save.
+  'pick_wrap_id("bp-mp-wrap", @n, @doc_key, @form_gen, @pick_gens)': (f) => `bp-mp-wrap-${f.id}-g${f.gen}`,
+  '"bp-mp-hidden-#{@n}"': (f) => `bp-mp-hidden-${f.id}`,
+  '"doc[#{@n}]"': (f) => f.name,
+  '"_bp_drawn[#{@n}]"': (f) => `_bp_drawn[${f.id}]`,
+  '"_bp_drawn_at[#{@n}]"': (f) => `_bp_drawn_at[${f.id}]`,
+  "pick_drawing(@form_gen, @pick_gens, @n)": (f) => `${f.gen}.0`,
+  "@v": (f) => f.value,
+  '@id_prefix == "" && DomId.desk_segment(@n)': () => null,
+  '@id_prefix == "" && "bar"': (f) => (f.bar ? "bar" : null),
 };
-const draw = (field) =>
-  template[1].replace(/\s([\w:-]+)=\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_all, attr, expr) => {
+const draw = (field, markup = template[1]) =>
+  markup.replace(/\s([\w:-]+)=\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_all, attr, expr) => {
     assert.ok(expr in EXPR, `the template has an expression this test does not know: ${expr}`);
     const value = EXPR[expr](field);
     return value === null ? "" : ` ${attr}="${quoted(value)}"`;
@@ -67,7 +80,7 @@ const libraryScripts = [
 ];
 const HIT = { id: "new", assetDocId: "asset-new", url: "/new.png", originalName: "New", mimeType: "image/png", kind: "image" };
 
-function page({ realLibrary = false } = {}) {
+function page({ realLibrary = false, cover = null } = {}) {
   const { window } = new JSDOM('<div id="root" data-phx-session="session"></div>', {
     runScripts: "outside-only",
     url: "http://localhost/",
@@ -96,8 +109,14 @@ function page({ realLibrary = false } = {}) {
   let doc = "d1";
   let rows = ["r1", "r2", "r3"].map((key) => ({ key, pic: image(key) }));
   const place = (i) => `doc[items][${i}]`;
+  // The document's revision: a save that lands moves it, a refused one does not.
+  let rev = 1;
+  let refuses = false;
+  const field = cover && { id: "cover", name: "doc[cover]", value: cover.value, bar: cover.bar, gen: 0 };
   const render = () =>
-    `<form id="editor-form" phx-change="autosave" phx-value-_bp_doc="${doc}"><ol>` +
+    `<form id="editor-form" phx-change="autosave" phx-value-_bp_doc="${doc}" data-bp-rev="${rev}">` +
+    (field ? `<div id="cover">${draw(field, coverTemplate[0])}</div>` : "") +
+    `<ol>` +
     rows
       .map(
         (row, i) =>
@@ -132,11 +151,13 @@ function page({ realLibrary = false } = {}) {
     posts.push(params);
     const callbacks = {};
     setTimeout(() => {
-      for (let i = 0; params.has(`${place(i)}._key`); i++) {
+      for (let i = 0; !refuses && params.has(`${place(i)}._key`); i++) {
         const row = rows.find(({ key }) => key === params.get(`${place(i)}._key`));
         const pic = params.getAll(`${place(i)}.pic`).at(-1);
         if (row && pic !== undefined) row.pic = pic;
       }
+      if (!refuses && field) field.value = params.get(field.name);
+      if (!refuses) rev += 1;
       callbacks.ok?.({ diff: { 0: render() } });
     }, 20);
     const push = { receive: (status, fn) => ((callbacks[status] = fn), push) };
@@ -156,8 +177,20 @@ function page({ realLibrary = false } = {}) {
     },
     saves(key, value) {
       rows.find((row) => row.key === key).pic = JSON.stringify(value);
+      rev += 1;
       patch();
     },
+    // The same for the image outside the rows, and for another image there: the
+    // page draws them all again.
+    savesCover(value) {
+      if (value) field.value = JSON.stringify(value);
+      field.gen += 1;
+      rev += 1;
+      patch();
+    },
+    refuses: (on) => (refuses = on),
+    cover: () => document.querySelector("#cover bp-media-picker"),
+    coverHolds: () => JSON.parse(field.value),
     opensAnother() {
       doc = "d2";
       rows = [{ key: "x1", pic: image("x1") }];
@@ -205,8 +238,8 @@ function page({ realLibrary = false } = {}) {
     // The row and the control the focus is in.
     focus() {
       const at = document.activeElement;
-      const li = at.closest("li");
-      return li ? `${li.id} ${at.className.split(" ")[0]}` : at.tagName;
+      const box = at.closest("li, #cover");
+      return box ? `${box.id} ${at.className.split(" ")[0]}` : at.tagName;
     },
     writesAlt(text) {
       const alt = document.activeElement;
@@ -436,6 +469,87 @@ CASES.push(
     elsewhere.focus();
     await wait(SAVED);
     assert.equal(p.window.document.activeElement, elsewhere);
+  }, REAL],
+);
+
+// An image outside a row. The page's own save does not draw it again: the picker
+// stays, with the value it was drawn with. Another editor's save does.
+const COVER = { realLibrary: true, cover: { value: JSON.stringify({ url: "/c.png", assetId: "c" }) } };
+const coverWith = (alt) => (alt ? { url: "/c.png", assetId: "c", alt } : { url: "/c.png", assetId: "c" });
+const coverBox = (p) => p.cover().querySelector(".bp-mp-alt");
+const written = async (p, text) => {
+  coverBox(p).focus();
+  p.writesAlt(text);
+  await wait(SAVED);
+};
+
+for (const [theirs, alt] of [["is newer", "New"], ["is emptied", ""]]) {
+  CASES.push([`an alt text is saved, and another editor's ${theirs}: theirs stands, with the caret in the box`, async (p) => {
+    await written(p, "Old");
+    assert.equal(p.coverHolds().alt, "Old");
+    const { length } = p.posts;
+    p.savesCover(coverWith(alt));
+    await wait(SAVED);
+    assert.equal(p.focus(), "cover bp-mp-alt");
+    assert.equal(coverBox(p).value, alt);
+    assert.deepEqual(p.coverHolds(), coverWith(alt));
+    assert.equal(p.posts.length, length, "the page posted by itself");
+    assert.deepEqual(p.told(), []);
+  }, COVER]);
+}
+
+CASES.push(
+  ["words not sent yet are kept when the image is drawn again, and they are saved", async (p) => {
+    await written(p, "Old");
+    p.writesAlt(" boat");
+    p.savesCover();
+    await wait(20);
+    assert.equal(p.focus(), "cover bp-mp-alt");
+    p.writesAlt(" at sea");
+    await wait(SAVED);
+    assert.equal(p.coverHolds().alt, "Old boat at sea");
+    assert.deepEqual(p.told(), []);
+  }, COVER],
+  ["words not sent yet, and another editor's newer text: this page's are kept, and theirs is told", async (p) => {
+    await written(p, "Old");
+    p.writesAlt(" boat");
+    p.savesCover(coverWith("New"));
+    await wait(SAVED);
+    assert.equal(coverBox(p).value, "Old boat");
+    assert.equal(p.coverHolds().alt, "Old boat");
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], /New/);
+  }, COVER],
+  ["a refused save leaves the words not saved: they are kept, and another editor's newer text is told", async (p) => {
+    p.refuses(true);
+    await written(p, "Old");
+    p.refuses(false);
+    assert.deepEqual(p.coverHolds(), coverWith());
+    p.savesCover(coverWith("New"));
+    await wait(SAVED);
+    assert.equal(coverBox(p).value, "Old");
+    assert.equal(p.coverHolds().alt, "Old");
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], /New/);
+  }, COVER],
+  ["in a row: words not sent yet are kept, and another editor's newer text is told", async (p) => {
+    p.picker("r2").querySelector(".bp-mp-alt").focus();
+    p.writesAlt("Mine");
+    p.saves("r2", { url: "/r2.png", assetId: "r2", alt: "Theirs" });
+    await wait(SAVED);
+    assert.equal(p.focus(), "row-r2 bp-mp-alt");
+    assert.equal(JSON.parse(p.stored().r2).alt, "Mine");
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], /Theirs/);
+  }, REAL],
+  ["in a row: the answer to the page's own save is not told as another editor's text", async (p) => {
+    p.picker("r2").querySelector(".bp-mp-alt").focus();
+    p.writesAlt("A boat");
+    await wait(510);
+    p.writesAlt(" at sea");
+    await wait(SAVED);
+    assert.equal(JSON.parse(p.stored().r2).alt, "A boat at sea");
+    assert.deepEqual(p.told(), []);
   }, REAL],
 );
 
