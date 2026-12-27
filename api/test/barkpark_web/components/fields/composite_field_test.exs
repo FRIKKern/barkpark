@@ -120,6 +120,27 @@ defmodule BarkparkWeb.Components.Fields.CompositeFieldTest do
     assert places.([r3, r1, r2])[wrap] == "doc[items][2].pic"
   end
 
+  # Two rows without a picture hold the same value. Named by its place, the picker
+  # stayed in the place, and a picture chosen for one row went to the other.
+  test "in the classic view an empty row's image goes with its row too" do
+    picture = %{"name" => "pic", "type" => "image"}
+    field = %{"name" => "items", "type" => "arrayOf", "of" => object("item", [picture])}
+    [r1, r2] = [%{"_key" => "r1"}, %{"_key" => "r2"}]
+
+    wrap_at = fn rows, place ->
+      field
+      |> render_fields(%{editor_form: %{"items" => rows}})
+      |> LazyHTML.query(~s([data-pick-subfield="#{place}"]))
+      |> LazyHTML.attribute("id")
+    end
+
+    assert [first] = wrap_at.([r1, r2], "doc[items][0].pic")
+    assert [second] = wrap_at.([r1, r2], "doc[items][1].pic")
+    refute first == second
+    assert wrap_at.([r2, r1], "doc[items][0].pic") == [second]
+    assert wrap_at.([r2, r1], "doc[items][1].pic") == [first]
+  end
+
   defp dotted_fields(type) do
     object("settings", [
       %{"name" => "a.b", "type" => type},

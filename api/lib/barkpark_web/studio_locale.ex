@@ -144,6 +144,7 @@ defmodule BarkparkWeb.StudioLocale do
       "remove_short" => gettext("Remove"),
       "alt" => gettext("Alt text"),
       "alt_placeholder" => gettext("Describe the image for people who cannot see it"),
+      "alt_both" => gettext("Updated by another user — your unsaved edits are kept."),
       "remove" => gettext("Remove image"),
       "empty" => gettext("No image selected — drop a file, or click to upload"),
       "replace" => gettext("Replace image"),
