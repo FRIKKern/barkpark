@@ -92,12 +92,19 @@
 
   var TYPED = /^(text|search|url|tel|password|email|number)$/;
 
-  // The one box whose Mod+Z stays the browser's: the document's own text
+  // Mod+Z stays with the browser for the document's own text
   // (a `doc[...]` field, or an image's part, which is named for its image)
   // typed in a box the server keeps no undo for. A checkbox, a radio or a
   // select has no undo of the browser's to keep, and a widget's own box (a
   // search) holds no document text.
   function ownTyping(el) {
+    // The nameless date box holds local edits until Enter or blur. Once it
+    // shows the hidden instant again, undo belongs to the document.
+    if (el.hasAttribute("data-datetime-text")) {
+      var field = el.closest(".bp-datetime-field");
+      var hidden = field && field.querySelector("input[data-datetime-value]");
+      return !hidden || !window.BarkparkDatetime || el.value !== window.BarkparkDatetime.toText(hidden.value);
+    }
     var typed = el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && TYPED.test(el.type));
     return typed && (/^doc\[/.test(el.name || "") || el.hasAttribute("data-desk-image-part"));
   }
