@@ -659,7 +659,7 @@
 
 /* The clean look, data-look="clean" on <html> or on any element: calm, exact, dense without being tight. Six parts have
    it so far: the button, the segmented control, the text field, the menu, the popover and the toolbar, with the triggers
-   of the two that open. The rest keep today's look inside it. data-look="retro" is the name of today's look: it gives a
+   of the two that open. The rest keep today's look inside it. data-look="retro" is the other look, further down: it gives a
    piece of a clean page back to it. With no data-look, no rule below this line matches anything.
      nearest   the nearest data-look wins, both ways and at any depth (@scope). A data-corner on the same element, or
                nearer to the part, keeps its corner and its focus ring; a data-skin, data-surface or data-depth there, or

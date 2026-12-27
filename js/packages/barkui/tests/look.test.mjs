@@ -270,11 +270,11 @@ describe('what somebody chose wins over the look', () => {
       for (const name of ['--bark-clean-faint', '--bark-clean-sel']) expect(get('it', name), `${at}, ${name}`).toBeDefined()
     }
     expect(read).toBeGreaterThan(100)
-    // The cascade above reads no ::placeholder, so what those two read is asked of the sheet.
+    // The cascade above reads no ::placeholder, so what each look's field reads there is asked of the sheet.
     const { rules } = own('a mouse')
-    for (const [end, prop, name] of [['::placeholder', 'color', '--bark-clean-faint'], ['::selection', 'background-color', '--bark-clean-sel']]) {
+    for (const [end, prop, names] of [['::placeholder', 'color', ['--bark-clean-faint', '--bark-retro-soft']], ['::selection', 'background-color', ['--bark-clean-sel']]]) {
       const said = rules.filter((r) => r.selector.endsWith(`[data-slot="input"])${end}`)).flatMap((r) => r.decls.filter((d) => d.prop === prop).map((d) => d.value))
-      expect(said, end).toEqual([`var(${name})`])
+      expect(said, end).toEqual(names.map((name) => `var(${name})`))
     }
   })
   it('a clean piece on a surface stands on its ground, so the parts the look does not know can be read there', () => {
