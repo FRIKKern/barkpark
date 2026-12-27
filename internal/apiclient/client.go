@@ -431,12 +431,48 @@ func (c *Client) Mutate(mutations []map[string]interface{}) error {
 	return err
 }
 
-// MutateResults sends a mutation batch and returns the per-mutation results.
-// Callers that need the server's outcome (e.g. Create, which needs the
-// generated drafts.<type>-<n> id back) use this; Mutate keeps the legacy
-// error-only signature. A success response whose body fails to decode returns
-// nil results, not an error — the mutation itself committed.
+// MutateResults keeps the legacy contract for operations that need no
+// receipt. Create and Duplicate check the returned id themselves.
 func (c *Client) MutateResults(mutations []map[string]interface{}) ([]MutationResult, error) {
+	receipt, err := c.mutate(mutations)
+	if receipt == nil {
+		return nil, err
+	}
+	return receipt.Results, nil
+}
+
+type mutationReceipt struct {
+	TransactionID string           `json:"transactionId"`
+	Results       []MutationResult `json:"results"`
+	DryRun        bool             `json:"dryRun"`
+	Error         json.RawMessage  `json:"error"`
+}
+
+// ErrSaveUnconfirmed leaves the edited values with the user for verification.
+var ErrSaveUnconfirmed = errors.New("save not confirmed by the server")
+
+// SavePatch requires the mutate controller's receipt for this document.
+// Patching a published id can return the new draft's id.
+func (c *Client) SavePatch(typeName, id string, fields map[string]any) error {
+	patch := map[string]any{"id": id, "type": typeName, "set": fields}
+	receipt, err := c.mutate([]map[string]any{{"patch": patch}})
+	if err != nil {
+		return err
+	}
+	if receipt == nil || receipt.DryRun || receipt.Error != nil ||
+		strings.TrimSpace(receipt.TransactionID) == "" || len(receipt.Results) != 1 {
+		return ErrSaveUnconfirmed
+	}
+	r := receipt.Results[0]
+	draft := "drafts." + strings.TrimPrefix(id, "drafts.")
+	if id == "" || r.Operation != "update" || (r.ID != id && r.ID != draft) {
+		return ErrSaveUnconfirmed
+	}
+	return nil
+}
+
+// A nil receipt on HTTP success leaves the outcome unknown.
+func (c *Client) mutate(mutations []map[string]any) (*mutationReceipt, error) {
 	endpoint := c.scopedURL("/v1/data/mutate/" + c.Dataset)
 	body, err := json.Marshal(map[string]interface{}{"mutations": mutations})
 	if err != nil {
@@ -463,13 +499,12 @@ func (c *Client) MutateResults(mutations []map[string]interface{}) ([]MutationRe
 		return nil, humanAPIError(resp.StatusCode, respBody)
 	}
 
-	var out struct {
-		Results []MutationResult `json:"results"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	var out mutationReceipt
+	dec := json.NewDecoder(resp.Body)
+	if dec.Decode(&out) != nil || dec.Decode(&struct{}{}) != io.EOF {
 		return nil, nil
 	}
-	return out.Results, nil
+	return &out, nil
 }
 
 // humanAPIError turns the server's error envelope into a one-line human

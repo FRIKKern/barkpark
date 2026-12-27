@@ -424,6 +424,10 @@ func execManifestCommand(g globals, ctx manifest.Context, m *manifest.Manifest, 
 // guards that need the resolved request (--dry-run, --all) read it in place, so
 // os.Stdin (--file -) is never consumed twice.
 func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manifest, cmd manifest.Command, tail []string) int {
+	return runCommandStep(out, g, ctx, m, cmd, tail, nil)
+}
+
+func runCommandStep(out *writer, g globals, ctx manifest.Context, m *manifest.Manifest, cmd manifest.Command, tail []string, confirmBatch func() bool) int {
 	out.resolveOutputForCommand(g, cmd.DefaultOutput)
 
 	// THE NON-EVALUATING PROSE DOOR, for every MANIFEST command that declares a
@@ -716,7 +720,11 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 	// /v1/meta (absence of the field falls back fail-closed). (scoped_admin still
 	// attempts — the guard is local UX, not the client preflight-refuse that
 	// rule #2 forbids.)
-	askAboutProd := cmd.Writes && needsProdConfirm(g, ctx, m, g.yes)
+	if cmd.Writes && confirmBatch != nil && !confirmBatch() {
+		out.errf("aborted: prod write not confirmed")
+		return exitUsage
+	}
+	askAboutProd := cmd.Writes && confirmBatch == nil && needsProdConfirm(out, ctx, g.yes)
 	// A publish at a terminal asks one question, below, with the change and the
 	// server's name in it.
 	if askAboutProd && !askAboutPublish {
