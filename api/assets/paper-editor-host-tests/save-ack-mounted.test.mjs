@@ -340,6 +340,71 @@ try {
   assert.equal(beforeUnloadPrevented(), false);
   definiteNo.close();
 
+  // Two runs of one paper. The server refuses the words written in the first and
+  // takes the ones in the second. The footer it renders is about the save it just
+  // answered, so the page must not leave "Auto-saved" there over unsaved words.
+  for (const refusal of ["halted", "type_mismatch"]) {
+    const paper = await mount({ revision: 7, blocks: [paragraph("first", "First")] });
+    const saveText = document.createElement("span");
+    saveText.dataset.testId = "bp-paper-footer-save";
+    saveText.setAttribute("role", "status");
+    const secondRun = document.createElement("div");
+    secondRun.id = "paper-canvas-probe-run-1";
+    secondRun.setAttribute("phx-hook", "BarkparkPaperCanvas");
+    secondRun.dataset.canvasBlocks = JSON.stringify([paragraph("second", "Second")]);
+    secondRun.dataset.canvasDataset = "production";
+    secondRun.innerHTML = "<bp-paper-canvas></bp-paper-canvas>";
+    paper.main.append(secondRun, saveText);
+    const secondHook = {...hooks.BarkparkPaperCanvas, el: secondRun, handleEvent() {},
+      pushEvent: paper.hook.pushEvent};
+    secondHook.mounted();
+    const editorRoot = {...hooks.BarkparkPaperSortable, el: paper.main};
+    editorRoot.mounted();
+    await new Promise(resolve => setTimeout(resolve, 350));
+    const secondCanvas = secondRun.querySelector("bp-paper-canvas");
+
+    let revision = 7;
+    let answered = 0;
+    let shown = [];
+    const answerAll = async () => {
+      while (answered < paper.requests.length) {
+        const { payload, resolve } = paper.requests[answered++];
+        const refused = payload.ops.some(op => op.id === "first");
+        // LiveView patches the footer and calls updated() before the reply lands.
+        saveText.textContent = refused ? "Save failed" : "✓ Auto-saved";
+        editorRoot.updated();
+        shown.push(saveText.textContent);
+        resolve(refused
+          ? { saved: false, request_id: payload.request_id, rejected: refusal, reason: "Refused." }
+          : { saved: true, request_id: payload.request_id, rev: ++revision });
+        await tick();
+        shown.push(saveText.textContent);
+      }
+    };
+
+    append(secondCanvas, " one");
+    assert.equal(secondCanvas.flushPendingChanges(), true);
+    await answerAll();
+    assert.equal(saveText.textContent, "✓ Auto-saved", `${refusal}: control: every word is saved`);
+
+    shown = [];
+    append(paper.canvas, " refused");
+    assert.equal(paper.canvas.flushPendingChanges(), true);
+    await answerAll();
+    append(secondCanvas, " two");
+    assert.equal(secondCanvas.flushPendingChanges(), true);
+    await answerAll();
+    assert.match(textOf(paper.canvas), /First refused/, `${refusal}: the refused words stay on the page`);
+    assert.equal(beforeUnloadPrevented(), true, `${refusal}: and are still unsaved`);
+    // A halt releases the queue, so the second run is really saved after it.
+    if (refusal === "halted") assert.equal(revision, 9);
+    assert.deepEqual(shown.filter(text => text.includes("Auto-saved")), [],
+      `${refusal}: the footer never says saved while the first run is not`);
+    secondHook.destroyed();
+    editorRoot.destroyed();
+    paper.close();
+  }
+
   const structural = await mount();
   append(structural.canvas, " before delete");
   structural.deleteButton.click();
