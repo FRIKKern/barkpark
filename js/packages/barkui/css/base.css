@@ -1396,7 +1396,8 @@
       &[data-disabled] { --bark-retro-box-ink: var(--bark-retro-off); opacity: 1; }
     }
 
-    /* The button, and what opens a menu or a popover: one rank, one box, 36px. What opens stays down while it is open. */
+    /* The button, and what opens a menu or a popover: one rank, one box, 36px. What opens keeps a pale fill while it is open,
+       between a button at rest and what is chosen: it is not an answer. It is dark only while it is pressed. */
     &[data-slot="button"],
     &[data-slot="popover-trigger"],
     &[data-slot="popover-close"],
@@ -1404,7 +1405,8 @@
       --bark-retro-box-bg: var(--bark-retro-window);
       --bark-retro-box-edge: var(--bark-retro-edge);
 
-      &[data-open]:not([data-disabled], [data-variant="solid"]) { --bark-retro-box-bg: var(--bark-retro-press); }
+      &[data-open]:not([data-disabled], [data-variant="solid"]) { --bark-retro-box-bg: var(--bark-retro-slab); }
+      &[data-open]:active:not([data-disabled], [data-pending]) { --bark-retro-box-bg: var(--bark-retro-press); }
       &[data-variant="ghost"] {
         --bark-retro-box-bg: var(--bark-retro-clear-bg);
         --bark-retro-box-edge: transparent;

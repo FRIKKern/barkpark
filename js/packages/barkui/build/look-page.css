@@ -7,9 +7,11 @@
   --lp-ink: var(--bark-retro-ink);
   --lp-soft: var(--bark-retro-soft);
   --lp-line: var(--bark-retro-hair);
-  --lp-chosen: var(--bark-retro-chosen);
+  /* Where one is in the list is quieter than what is chosen in a part: the heading is seen first. The first is the look's
+     own grey under the pointer; in the dark it has none so near the window. Another row under the pointer is paler still. */
+  --lp-chosen: light-dark(#dedede, #282828);
   --lp-frame: var(--bark-retro-edge);
-  --lp-hover: var(--bark-retro-hover);
+  --lp-hover: var(--bark-retro-track);
   --lp-depth: 0 0 0 1px var(--bark-retro-hair);
   --lp-round: 0;
   --lp-row-round: 0;

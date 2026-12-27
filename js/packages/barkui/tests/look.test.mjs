@@ -833,7 +833,7 @@ describe('the retro look', () => {
     return [['chosen', 'window', 1.5], ['chosen', 'track', 1.25], ['hover', 'menu', 1.25], ['hair', 'window', 1.8], ['hair', 'menu', 1.8], ['slab', 'window', 1.2]]
       .map(([a, b, floor]) => [`${a} on ${b}, ${scheme}`, ratio(rgba(read(`--bark-retro-${a}`)), rgba(read(`--bark-retro-${b}`))), floor]).filter(([, got, floor]) => !(got >= floor)).map(([name]) => name)
   }
-  it('the chosen row, the row under the hand and the lines are seen in the dark as in the light, and red when they fade', () => {
+  it('what is chosen, the row under the hand and the lines are seen in the dark as in the light, and red when they fade', () => {
     for (const scheme of SCHEMES) expect(steps(base, scheme)).toEqual([])
     for (const [now, faint, says] of [
       ['--bark-retro-chosen: light-dark(#cfcfcf, #3d3d3d);', '--bark-retro-chosen: light-dark(#eaeaea, #151515);', 'chosen on window'],
@@ -1093,8 +1093,8 @@ describe('the retro look', () => {
     expect([read('border-color'), read('background-color'), read('border-width'), read('mask-image')]).toEqual(['transparent', 'transparent', '1px', undefined])
     const [cut, paint, line, fill] = [knit('folder', '', 71, 36), paintOf(read, 71, 36), read('--lp-frame'), read('--lp-chosen')]
     expect(line).not.toBe(fill)
-    // Its fill says that it is chosen. Its line is an ordinary edge, so the heading is seen first.
-    expect([line, fill]).toEqual([read('--bark-retro-edge'), read('--bark-retro-chosen')])
+    // Its line is an ordinary edge, and its fill is paler than a chosen toggle's (below), so the heading is seen first.
+    expect(line).toBe(read('--bark-retro-edge'))
     expect(wrongIn(71, 36, paint, (x, y) => (cut(x, y) ? (near(cut, x, y, 1) ? line : fill) : undefined))).toBe(0)
   })
   it('where the keys are is told from what is on without colour: two lines, or one and no grey, against one line and a fill', () => {
@@ -1129,6 +1129,55 @@ describe('the retro look', () => {
       }
     })
   }, 60_000)
+  it('a button at rest, what is open and what is chosen are three fills, each a plain step from the next, and red when two are one', () => {
+    const OPENERS = ['menu-trigger', 'popover-trigger']
+    /** The steps that are too small to be seen, from rest to open and from open to chosen, by name. */
+    const small = (sheet, shape, scheme) => {
+      const fill = (html) => at(lookOf(shape, 'a mouse', sheet), html, `data-look="retro" data-color-scheme="${scheme}"`)('background-color')
+      const window = rgba(at(lookOf(shape, 'a mouse', sheet), button()(''), `data-look="retro" data-color-scheme="${scheme}"`)('--bark-retro-window'))
+      const off = (ink) => ratio(rgba(ink), window)
+      const wrong = []
+      for (const slot of OPENERS) for (const pin of ['', PIN.hover, PIN.focus]) for (const [name, chosen] of [['choice', choice('data-checked')], ['toggle', bar('toggle', 'data-pressed')]]) {
+        const [rest, open, on] = [opener(slot)(''), opener(slot, 'data-open')(pin), chosen('')].map(fill)
+        if (!(off(open) > off(rest) && ratio(rgba(open), rgba(rest)) >= 1.2)) wrong.push(`${slot}, open, ${pin}: not off its rest`)
+        if (!(off(on) > off(open) && ratio(rgba(on), rgba(open)) >= 1.2)) wrong.push(`${slot}, open, ${pin}: not under a chosen ${name}`)
+      }
+      return wrong
+    }
+    each((shape, scheme, where) => {
+      expect(small(base, shape, scheme), where).toEqual([])
+      // Only while it is pressed is it the dark one, as any button is.
+      for (const slot of OPENERS) {
+        const down = get(opener(slot, 'data-open')(PIN.press), { shape, scheme })
+        expect(down('background-color'), `${where}, ${slot}`).toBe(down('--bark-retro-press'))
+      }
+    })
+    const now = '--bark-retro-slab: light-dark(#e6e6e6, #212121);'
+    expect(base.split(now).length).toBe(2)
+    for (const scheme of SCHEMES) {
+      expect(small(base.replace(now, '--bark-retro-slab: light-dark(#cacaca, #444444);'), 'folder', scheme).join(), scheme).toContain('not under a chosen')
+      expect(small(base.replace(now, '--bark-retro-slab: light-dark(#fafafa, #101010);'), 'folder', scheme).join(), scheme).toContain('not off its rest')
+    }
+  }, 60_000)
+  it('the chosen row of the sample page is a pale fill, 1.25 to 1.4 to 1 on the window, over a row under the pointer and under a chosen toggle', () => {
+    const css = readFileSync(join(import.meta.dirname, '..', 'build', 'look-page.css'), 'utf8')
+    const look = cascade(spell(readSheet(pinStates([tokens, base, css].join('\n')))))
+    for (const scheme of SCHEMES) {
+      const doc = parser.parseFromString(renderLookPage('retro'), 'text/html')
+      doc.documentElement.setAttribute('data-color-scheme', scheme)
+      const [here, other] = ['.lp-side a[aria-current]', '.lp-side a:not([aria-current])'].map((s) => doc.querySelector(s))
+      other.setAttribute('data-pin', 'hover')
+      const [window, chosen, ink] = ['window', 'chosen', 'ink'].map((n) => rgba(look.colour(here, `--bark-retro-${n}`)))
+      const [fill, hover] = [inkOf(splitTop(look.colour(here, 'background-image'))[0]), look.colour(other, 'background-color')].map(rgba)
+      const off = (c) => ratio(c, window)
+      expect(off(fill), scheme).toBeGreaterThanOrEqual(1.25)
+      expect(off(fill), scheme).toBeLessThanOrEqual(1.4)
+      expect(off(hover), scheme).toBeGreaterThan(1.1)
+      expect(off(fill) / off(hover), scheme).toBeGreaterThan(1.1)
+      expect(off(chosen) / off(fill), scheme).toBeGreaterThan(1.1)
+      for (const ground of [fill, hover]) expect(ratio(ink, ground), scheme).toBeGreaterThanOrEqual(4.5)
+    }
+  })
   it('what is on has a fill and a frame of its own; the reversal is for the main action alone', () => {
     each((shape, scheme, where) => {
       const main = get(button('data-variant="solid"')(''), { shape, scheme })
