@@ -83,6 +83,17 @@ for (const [way, put] of Object.entries(WAYS)) {
     assert.deepEqual(notices(canvas), [`${ONE} Upload failed: the network is down`]);
   });
 }
+test("dropped in a cell together with words: it says both where the picture is and that the words are not there", async () => {
+  const canvas = await page();
+  const at = end(canvas, "a1");
+  canvas._editor.view.posAtCoords = () => ({ pos: at, inside: at });
+  const event = new window.Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: files(1), getData: (kind) => (kind === "text/html" ? "<p>Two boats</p>" : "") } });
+  canvas._editor.view.dom.dispatchEvent(event);
+  await tick(60);
+  assert.ok(image(canvas));
+  assert.deepEqual(notices(canvas), [`${ONE} Some of the text was left out.`]);
+});
 test("in Norwegian", async () => {
   document.body.setAttribute("data-strings", NB);
   try {

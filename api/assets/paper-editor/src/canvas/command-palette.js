@@ -180,8 +180,14 @@ function insertNodesAtSelection(editor, nodes, caretTarget, opts) {
     // Insert the new node AFTER the nearest TOP-LEVEL node so it lands at a valid
     // top-level spot without splitting the run. depth>=1 always has a depth-1
     // ancestor; after(1) is the position just past that top-level node.
-    const insertAt = $pos.depth >= 1 ? $pos.after(1) : state.doc.content.size;
-    tr = state.tr.insert(insertAt, newNodes);
+    tr = state.tr;
+    // The slash pick's own "/query" text goes; the item it stood in stays, and so does the whole list. One undo gives it back.
+    const { parent } = $pos;
+    if (opts && opts.replaceText === true && $pos.depth > 1 && parent.content.size === parent.textContent.length && /^\/\S*$/.test(parent.textContent)) {
+      tr = closeHistory(tr.delete($pos.start(), $pos.end()));
+    }
+    const insertAt = tr.mapping.map($pos.depth >= 1 ? $pos.after(1) : state.doc.content.size);
+    tr = tr.insert(insertAt, newNodes);
     caretAnchor = insertAt;
   }
 
@@ -257,15 +263,9 @@ function insertNodesAtSelection(editor, nodes, caretTarget, opts) {
 // True when the page took `tr`, sent from `state`; it would put in `count` blocks (`other`: not a picture alone).
 export function tookOrSaid(editor, state, tr, count = 1, other = true) {
   if (editor.state.doc !== state.doc) return true;
-  // The page refused it (a lock, a constraint, a field's vocabulary) and says so, once. The list-item rule and the Figure's
-  // speak for themselves when they refuse: with older notices gone, the page is asked again to hear whether one of them did.
+  // The page refused it (a lock, a constraint, a field's vocabulary) and says so, once.
   const canvas = editor.view.dom.closest("bp-paper-canvas");
-  if (!canvas) return false;
-  canvas._clearFigureConstraint();
-  state.filterTransaction(tr);
-  if (!canvas.querySelector("[data-bp-text-boundary], [data-bp-figure-constraint]")) {
-    sayNotAdded(canvas, state, tr, count, other);
-  }
+  if (canvas) sayNotAdded(canvas, state, tr, count, other);
   return false;
 }
 

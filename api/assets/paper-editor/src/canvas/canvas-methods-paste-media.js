@@ -322,6 +322,7 @@ function sayBelowTable(canvas, several) {
     return canvas.querySelector("[data-bp-paste-notice]");
   };
   let notice = show(where);
+  if (canvas._paste) canvas._paste.where = where;
   return (key) => {
     const reason = canvas._findUploadNode(key)?.node.attrs.uploadError;
     if (reason && notice.isConnected) notice = show(`${where} ${t("Upload failed: %{reason}", { reason })}`);
@@ -339,7 +340,13 @@ const BLOCKS_NOT_HERE = "The blocks were not added. They cannot be placed here."
 
 // Says why the page refused `count` pictures, or `other` blocks (`tr` would have put them in), and what else came with them:
 // no words land beside a picture file, and of what was left out only these pictures are told of already.
+// The list-item rule and the Figure's speak for themselves when they refuse: with older notices gone, the page is asked
+// again to hear whether one of them did, and theirs is then the one.
 export function sayNotAdded(canvas, state, tr, count, other = false) {
+  canvas._clearFigureConstraint();
+  canvas.querySelector("[data-bp-text-boundary]")?.remove();
+  state.filterTransaction(tr);
+  if (canvas.querySelector("[data-bp-text-boundary], [data-bp-figure-constraint]")) return;
   // A template block that `tr` would take the place of is not one below it.
   const after = lockedIndexMap(tr.doc);
   const locked = transactionVetoesLock(tr, state, canvas.getAttribute("data-locked-tail") === "true")
@@ -369,21 +376,27 @@ export function _insertImageFiles(view, files, atPos, imageAlt = null) {
       const inList = isList($pos.node(1) ?? state.doc) ? belowListItem(state, $item, images) : null;
       return inList && state.filterTransaction(inList) ? inList : state.tr.insert(insertAt, images);
     };
-    // Asked first: of a picture the page refuses, nothing is sent and no preview is left behind.
-    const asked = place(files.map(() => imageType.create({ bpType: "image" })));
-    if (!state.filterTransaction(asked)) return sayNotAdded(this, state, asked, files.length);
     const nodes = files.map((file) => {
       const key = "up-" + (++this._uploadSeq) + "-" + Date.now().toString(36);
       const alt = imageAlt ?? String(file.name || "image").replace(/\.[a-z0-9]+$/i, "");
-      let previewUrl = null;
-      try { previewUrl = URL.createObjectURL(file); } catch (_) {}
-      return { key, file, node: imageType.create({ bpId: null, bpType: "image", src: null, alt, uploadFileAlt: imageAlt == null ? alt : null, uploading: true, previewUrl, uploadKey: key }) };
+      return { key, file, node: imageType.create({ bpId: null, bpType: "image", src: null, alt, uploadFileAlt: imageAlt == null ? alt : null, uploading: true, previewUrl: null, uploadKey: key }) };
     });
+    // Asked first, with the pictures as they will be: of one the page refuses, nothing is sent and no preview is left behind.
+    const asked = place(nodes.map((n) => n.node));
+    if (!state.filterTransaction(asked)) return sayNotAdded(this, state, asked, files.length);
+    for (const n of nodes) {
+      let previewUrl = null;
+      try { previewUrl = URL.createObjectURL(n.file); } catch (_) {}
+      n.node = imageType.create({ ...n.node.attrs, previewUrl });
+    }
     const tr = place(nodes.map((n) => n.node));
     // Dropped in a cell, the page stays at that cell: the cursor may be far from it.
     view.dispatch(inTable && atPos != null ? tr : tr.scrollIntoView());
-    // Where the page refused them, there is nothing below the table.
-    const through = inTable && view.state.doc !== state.doc ? sayBelowTable(this, nodes.length > 1) : null;
+    if (view.state.doc === state.doc) { // refused all the same
+      for (const { node: { attrs: { previewUrl } } } of nodes) if (previewUrl) URL.revokeObjectURL(previewUrl);
+      return sayNotAdded(this, state, tr, files.length);
+    }
+    const through = inTable ? sayBelowTable(this, nodes.length > 1) : null;
     for (const n of nodes) {
       const sent = this._uploadImage(n.key, n.file, n.node.attrs.previewUrl);
       if (through) void sent.then(() => through(n.key));

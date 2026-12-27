@@ -130,6 +130,19 @@ test("refused twice, and after an older notice: still one", async () => {
     assert.deepEqual(notices(canvas), [LOCKED]);
   }
 });
+test("refused after the notice of a list item's second paragraph: the older one gives way", async () => {
+  for (const { text, insert } of Object.values(WAYS)) {
+    const canvas = await mount({}, [list(text), FIXED]);
+    const { state, view } = canvas._editor;
+    view.dispatch(state.tr.insert(end(canvas, "One") + 1, state.schema.nodes.paragraph.create(null, state.schema.text("Two"))));
+    assert.match(notices(canvas).join(), /^Multiple paragraphs per list item/);
+    select(canvas, end(canvas, text));
+    insert(canvas, "callout");
+    await tick(60);
+    assert.deepEqual(notices(canvas), [LOCKED]);
+    canvas.remove();
+  }
+});
 
 // "/" in a nested list: One > /x. The item is lifted out of both lists before the block takes its line.
 const nested = (text) => ({ id: "l", type: "list", items: [{ id: "i1", text: "One", children: [{ id: "n", type: "list", items: [{ id: "i2", text }] }] }] });

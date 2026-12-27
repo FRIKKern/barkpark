@@ -153,6 +153,48 @@ await run([
     }
   }],
 
+  // A column and a terminal hold no list by their own rules, and an item cannot leave a section. Nothing is lifted there.
+  ...["columns", "terminal", "section"].map((box) => [`a list in a box (${box}): it stays whole, the block lands below, and one undo gives it back`, async () => {
+    const boxed = (list) => (box === "columns" ? { id: "box", type: box, columns: [[list], [paragraph("said", "Words")]] } : { id: "box", type: box, blocks: [list] });
+    const numbers = (id, ...items) => ({ ...dots(id, ...items), ordered: true });
+    const rows = (canvas) => { const out = []; canvas._editor.state.doc.firstChild.descendants((node) => { if (/^(task|list)Item$/.test(node.type.name)) out.push(`${node.attrs.checked ? "x " : ""}${node.textContent}`); }); return out; };
+    const kinds = (canvas) => canvas._editor.state.doc.content.content.map((node) => node.type.name);
+    for (const list of [tasks, dots, numbers]) for (const [row, lands] of [
+      [{ type: "divider" }, ["divider", "paragraph"]], [{ type: "heading" }, ["heading"]], [{ type: "cards-grid", compound: "cards-grid" }, ["bpSection"]],
+      [{ type: "factBox", object: true }, ["bpOpaque"]], [{ type: "blockquote", quoteAs: "pullquote" }, ["pullquote"]], [{ type: "image" }, []], [{ type: "master", master: "m-1" }, []],
+    ]) {
+      const { canvas, asked } = await open([boxed(list("list", MILK, item("", false), BREAD)), paragraph("below", "Below")]);
+      const [first] = kinds(canvas), milk = rows(canvas)[0];
+      caret(canvas, "");
+      type(canvas, "/x");
+      const before = JSON.stringify(canvas._editor.state.doc.toJSON().content);
+      const named = `${row.type} from ${canvas._editor.state.selection.$from.node(-1).type.name}`;
+      canvas._chooseSlash(row);
+      assert.deepEqual(rows(canvas).slice(0, 2), [milk, ""], `${named}: only the "/" text goes`);
+      assert.equal(rows(canvas).length, 3, named);
+      assert.deepEqual(kinds(canvas), [first, ...lands, "paragraph"], named);
+      assert.equal(canvas._editor.state.doc.firstChild.textContent.replace("Words", ""), "MilkRye bread", named);
+      const ids = canvas._editor.state.doc.content.content.map((node) => node.attrs.bpId).filter(Boolean);
+      assert.equal(new Set(ids).size, ids.length, `${named}: no id twice`);
+      assert.deepEqual(asked.map((each) => each.after_id), lands.length ? [] : ["box"], named);
+      canvas._editor.commands.undo();
+      assert.equal(JSON.stringify(canvas._editor.state.doc.toJSON().content), before, `${named}: one undo`);
+      canvas.remove();
+    }
+  }]),
+
+  ["a list in a box above a block of the template: refused in one sentence, and nothing moves", async () => {
+    for (const row of [{ type: "heading" }, { type: "factBox", object: true }, { type: "blockquote", quoteAs: "pullquote" }]) {
+      const { canvas } = await open([{ id: "box", type: "columns", columns: [[tasks("list", MILK, item("/x", false), BREAD)], [paragraph("said", "Words")]] }, { ...paragraph("below", "Below"), locked: true }]);
+      caret(canvas, "/x");
+      const before = canvas._editor.state.doc.toJSON();
+      canvas._chooseSlash(row);
+      assert.deepEqual(canvas._editor.state.doc.toJSON(), before, row.type);
+      assert.deepEqual([...canvas.querySelectorAll("[data-bp-paste-notice]")].map((notice) => notice.textContent), ["The block was not added. A block below is part of the document template and cannot move."], row.type);
+      canvas.remove();
+    }
+  }],
+
   ["a bulleted list, as before", async () => {
     const { canvas, asked } = await open(around(dots("list", MILK, item("Bread"))));
     pick(canvas, "image", { after: "Milk" });

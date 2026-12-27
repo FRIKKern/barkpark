@@ -85,6 +85,27 @@ test("filled in, and refused by a rule that came meanwhile: one sentence, and th
     canvas.remove();
   }
 });
+// While the form is open the host may give the page anew. Only the line the pick was made on goes, wherever it stands now.
+const PHOTOS = "/srv/photos are here";
+const written = (canvas) => { const out = []; doc(canvas).descendants((node) => { if (node.isTextblock) out.push(node.textContent); else if (node.type.name === "bpOpaque") out.push(node.attrs.bpBlock.port); }); return out; };
+for (const [name, given, want] of [
+  ["the same lines as paragraphs", [paragraph("p1", "/ship"), paragraph("p2", PHOTOS)], ["Bergen", PHOTOS]],
+  ["the lines moved down", [paragraph("p0", "Quite new words"), paragraph("p1", "/ship"), paragraph("p2", PHOTOS)], ["Quite new words", "Bergen", PHOTOS]],
+  ["the line is gone", [paragraph("p2", PHOTOS)], [PHOTOS, "Bergen"]],
+  ["the line says more", [paragraph("p1", "/ship to be"), paragraph("p2", PHOTOS)], ["/ship to be", "Bergen", PHOTOS]],
+  ["two lines say the same", [paragraph("p1", "/ship"), paragraph("p2", "/ship")], ["/ship", "/ship", "Bergen"]],
+  ["the block says more, and another says the same", [{ id: "l", type: "list", items: ["/ship to be", PHOTOS].map(words) }, paragraph("p2", "/ship")], ["/ship to be", PHOTOS, "Bergen", "/ship"]],
+]) test(`the page is given anew while the form is open (${name}): no other words are taken away`, async () => {
+  const canvas = await mount(FIELD, [{ id: "l", type: "list", items: ["/ship", PHOTOS].map(words) }]), asks = form(canvas);
+  select(canvas, end(canvas, "/ship"));
+  canvas._chooseSlash(PICKS.ship);
+  await tick(60);
+  canvas.blocks = given;
+  await tick(60);
+  asks.answer({ port: "Bergen" });
+  await tick(60);
+  assert.deepEqual([written(canvas), notices(canvas)], [want, []]);
+});
 test("taken: the block stands below the list, nothing is said, and undo brings the line back", async () => {
   for (const [kind, item] of Object.entries(PICKS)) {
     const canvas = await mount(FIELD, [nested("/x"), paragraph("q", "Below")]), asks = form(canvas);

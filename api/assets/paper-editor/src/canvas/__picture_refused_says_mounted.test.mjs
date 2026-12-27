@@ -115,6 +115,26 @@ for (const [way, put] of Object.entries(WAYS)) {
     }
   });
 }
+const pictures = (rule) => new Plugin({ filterTransaction: (tr) => { let good = true; tr.doc.descendants((node) => { if (node.type.name === "bpImage" && !rule(node)) good = false; }); return good; } });
+for (const [way, put] of Object.entries(WAYS)) test(`${way} where a picture must have an alt text: taken, with its file's name`, async () => {
+  const canvas = await page([{}, [paragraph("p", "Here")]]);
+  canvas._editor.registerPlugin(pictures((node) => node.attrs.alt));
+  await put(canvas, end(canvas, "Here"));
+  const alts = [];
+  doc(canvas).descendants((node) => { if (node.type.name === "bpImage") alts.push(node.attrs.alt); });
+  assert.deepEqual([alts, canvas.sent.length, notices(canvas)], [["kite"], 1, []]);
+});
+test("refused only when it is put in: it says so, and nothing is sent", async () => {
+  for (const rule of [(node) => !node.attrs.uploading, (node) => !node.attrs.previewUrl]) {
+    const canvas = await page([{}, [paragraph("p", "Here")]]);
+    canvas._editor.registerPlugin(pictures(rule));
+    const before = doc(canvas);
+    await WAYS.pasted(canvas, end(canvas, "Here"));
+    assert.deepEqual(doc(canvas).toJSON(), before.toJSON());
+    assert.deepEqual([notices(canvas), canvas.sent.length], [[NOT_HERE[0]], 0]);
+    canvas.remove();
+  }
+});
 test("dropped with words and another picture: what else was lost is said too", async () => {
   for (const [html, more] of [[`<p>Two boats ${KITE}</p>`, "Some of the text was left out."], [KITE + KITE, LEFT_OUT], [`<p>Two boats ${KITE}${KITE}</p>`, `Some of the text was left out. ${LEFT_OUT}`]]) {
     const canvas = await page(NEXT);

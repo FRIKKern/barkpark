@@ -1,3 +1,4 @@
+import { isList, isListItem } from "../portable-text-boundary.js";
 import { SlashMenu, readExpectedItems, readMasterItems } from "../slash-menu.js";
 import { normalizeTone } from "../tone.js";
 import { topLevelIndexAtSelection } from "./block-handle.js";
@@ -118,12 +119,14 @@ import { ReplaceAroundStep } from "@tiptap/pm/transform";
     const end = $from.after(1);
     const nodeType = state.schema.nodes[type];
     if (!nodeType) return false;
-    const quoteNode = nodeType.create({ bpId: $from.node(1).attrs.bpId || null, bpType: type });
-    // Inside a container the top-level block is not the "/query" line: nothing is put in, and the page says so.
+    // Inside a container the top-level block is not the "/query" line: it stays, and the quote lands below it, with an id of its own.
     const inside = $from.depth > 1;
-    let tr = inside ? state.tr.insert(end, quoteNode) : state.tr.replaceWith(start, end, quoteNode);
-    try { tr = tr.setSelection(TextSelection.near(tr.doc.resolve(start + 1))); } catch (_e) {}
-    if (!inside) view.dispatch(tr);
+    const quoteNode = nodeType.create({ bpId: (!inside && $from.node(1).attrs.bpId) || null, bpType: type });
+    let tr = inside ? clearNestedSlashText(state.tr, $from) : state.tr;
+    const at = inside ? tr.mapping.map(end) : start;
+    tr = inside ? tr.insert(at, quoteNode) : tr.replaceWith(start, end, quoteNode);
+    try { tr = tr.setSelection(TextSelection.near(tr.doc.resolve(at + 1))); } catch (_e) {}
+    view.dispatch(tr);
     this._editor.commands.focus();
     return type !== "pullquote" || tookOrSaid(this._editor, state, tr); // a "> " no quote may replace is just text
   }
@@ -385,12 +388,11 @@ export function _closeSlash() {
     const timer = setInterval(() => settled(), 50); // an answer with nothing left to send says nothing
   }
 
+  // A step of its own to undo, apart from the typing of it.
   function clearNestedSlashText(tr, $from) {
-    if ($from.depth > 1 && isSlashLine($from.parent)) tr.delete($from.start(), $from.end());
+    if ($from.depth > 1 && isSlashLine($from.parent)) closeHistory(tr.delete($from.start(), $from.end()));
     return tr;
   }
-
-  const isListItem = (node) => node.type.name === "listItem" || node.type.name === "taskItem";
 
   // Lift the caret's item one level, by its own kind. An item in an item of the other kind
   // (a checklist in a bulleted list) has no list command that keeps the outer item whole.
@@ -426,7 +428,7 @@ export function _closeSlash() {
     return true;
   }
 
-  // Lift the caret's item out of every list it stands in.
+  // Lift the caret's item out of every list it stands in. Only where that brings it to the top level (comesOut).
   function liftOutOfLists(editor) {
     for (let depth = editor.state.selection.$from.depth; depth > 1;) {
       if (!liftSlashItem(editor)) break;
@@ -459,23 +461,48 @@ export function _closeSlash() {
     return $from.depth === 1 ? all.replaceWith($from.before(), $from.after(), nodes) : null;
   }
 
-  // Whether the page takes what `insert` puts in, with the caret's item `lifted` out of its lists first. Asked on a copy that
-  // has the page's rules and no more: where they refuse the block, the page has said so, and nothing is lifted.
-  function pageTakes(canvas, insert, lifted) {
-    const { state, view: { dom }, commands } = canvas._editor;
+  // A copy of the page that has its rules and no more.
+  function copyOf({ state, view: { dom } }) {
     const plugins = state.plugins.filter((plugin) => plugin.spec.filterTransaction);
     const copy = { state: state.reconfigure({ plugins }), isDestroyed: true, view: { dom, dispatch(tr) { copy.state = copy.state.apply(tr); } } };
     copy.commands = { focus() {}, liftListItem: (name) => liftListItem(state.schema.nodes[name])(copy.state, copy.view.dispatch) };
-    if (lifted) liftOutOfLists(copy);
-    return insert(copy) || void commands.focus();
+    return copy;
+  }
+
+  // Whether the caret's line can be lifted all the way out to the top level: it stands in nothing but lists, and the page's
+  // rules let every lift through. Where it cannot, nothing is lifted: the list stays whole, and only the "/query" text goes.
+  function comesOut(editor) {
+    const { $from } = editor.state.selection;
+    for (let depth = $from.depth - 1; depth > 0; depth -= 1) {
+      const node = $from.node(depth);
+      if (!isList(node) && !isListItem(node)) return false;
+    }
+    const copy = copyOf(editor);
+    liftOutOfLists(copy);
+    return copy.state.selection.$from.depth === 1;
+  }
+
+  // Whether the page takes what `insert` puts in, with the caret's item `lifted` out of its lists first where it can come
+  // out. Asked on a copy: where the page refuses the block, it has said so, and nothing is lifted.
+  function pageTakes(canvas, insert, lifted) {
+    const copy = copyOf(canvas._editor);
+    if (lifted && comesOut(canvas._editor)) liftOutOfLists(copy);
+    return insert(copy) || void canvas._editor.commands.focus();
   }
 
   // Lifts the caret's item out of its lists, and has `insert` put its block there, if the page takes both.
   function insertLifted(canvas, insert) {
     if (canvas._editor.state.selection.$from.depth > 1 && !pageTakes(canvas, insert, true)) return;
-    liftOutOfLists(canvas._editor);
+    if (comesOut(canvas._editor)) liftOutOfLists(canvas._editor);
     canvas._closeSlash(); // each lift is an update, and an update opens the menu again
     insert(canvas._editor);
+  }
+
+  // Where the lines that hold only `text`, a "/query", begin.
+  function slashLines(doc, text) {
+    const starts = [];
+    doc.descendants((node, pos) => { if (isSlashLine(node) && node.textContent === text) starts.push(pos + 1); });
+    return starts;
   }
 
   // Puts a declared object block into the editor it is given: the page's, or the copy that is asked first.
@@ -496,7 +523,8 @@ export function _chooseSlash(item) {
     }
     // A slash pick inside a list item first lifts the item out of the list, so the chosen block
     // lands at the top level where insertSlashTypeAtSelection replaces the paragraph (insertLifted).
-    const lift = () => { liftOutOfLists(this._editor); this._closeSlash(); };
+    // In a list inside a box, such as a column, nothing is lifted, and the block lands below the box.
+    const lift = () => { if (comesOut(this._editor)) liftOutOfLists(this._editor); this._closeSlash(); };
     // A COMPOUND starter row (the Starters group): insert the whole pre-composed
     // subtree through the shared landing seam — same guard, same caret rules as a
     // single-node pick, but the carried node is a container + seeded children.
@@ -522,11 +550,26 @@ export function _chooseSlash(item) {
     // fence refuses a canvas batch that introduces one — task-f3c8acd1e09a0eda).
     if (item && item.object) {
       // Asked before the form opens: nothing is filled in for a block the page refuses. The line leaves its list when the
-      // form is saved, so a cancelled one leaves it there. A line that is another by then is not lifted.
+      // form is saved, so a cancelled one leaves it there.
       if (!pageTakes(this, objectInto(this, item.type), true)) return;
-      const { content } = this._editor.state.selection.$from.parent;
-      const insert = (values) => (this._editor.state.selection.$from.parent.content.eq(content)
-        ? insertLifted(this, objectInto(this, item.type, values)) : this._insertObjectBlock(item.type, values));
+      const { state: { doc, selection: { $from } } } = this._editor;
+      const query = $from.parent.textContent;
+      const lines = slashLines(doc, query);
+      const which = lines.indexOf($from.start());
+      const idsOf = (node) => node.content.content.map((block) => block.attrs.bpId);
+      const id = $from.node(1)?.attrs.bpId;
+      const own = idsOf(doc).filter((each) => each === id).length === 1 ? id : null; // a split leaves one id on both halves
+      // The page may have changed behind the form. Only the line the pick was made on is replaced, wherever it stands now,
+      // and only while it holds the same "/query". Where it cannot be told, the block goes in and no words are taken away.
+      const insert = (values) => {
+        const { doc: page } = this._editor.state;
+        const now = slashLines(page, query);
+        const told = which >= 0 && now.length === lines.length
+          && (!own || !idsOf(page).includes(own) || page.resolve(now[which]).node(1).attrs.bpId === own);
+        if (!told) return void this._insertObjectBlock(item.type, values, { keepLine: true });
+        this._editor.commands.setTextSelection(now[which] + query.length);
+        insertLifted(this, objectInto(this, item.type, values));
+      };
       // A declared object block with fields asks for them first (inline-object.js);
       // one with none inserts at once.
       if (!openObjectBlockInsert(this, this._editor, item.type, insert)) insert();
