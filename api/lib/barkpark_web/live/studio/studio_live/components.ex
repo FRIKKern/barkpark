@@ -47,6 +47,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
   attr(:paper_rev, :integer, default: 0)
   attr(:paper_html, :string, default: "")
   attr(:paper_block_mode, :boolean, default: false)
+  attr(:paper_schema_missing, :boolean, default: false)
   attr(:paper_edit_mode, :boolean, default: false)
   attr(:paper_canvas_retained, :any, default: nil)
   attr(:paper_canvas_resume_halt, :boolean, default: false)
@@ -149,19 +150,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
         _ -> []
       end
 
-    # Doctrine rule 5 — no modes. With the canvas the mainline default (D7/D9),
-    # opening a block-backed paper IS the editor: the always-editable canvas
-    # renders DIRECTLY on open, with no View⇄Edit toggle and no `paper_edit_mode`
-    # gate. `paper_edit_mode` is derived-away here — the surface follows the flag
-    # + block_mode, not a mode the user has to be in.
-    #
-    # The flag-OFF opt-out (`BARKPARK_PAPER_CANVAS=0`, D3) keeps the legacy shape
-    # verbatim: the read-only streamed View pane PLUS the toggle, whose
-    # `paper_edit_mode` still gates Edit. HTML-only (legacy, blockless) papers have
-    # nothing to edit — they render the streamed/raw body in BOTH paths.
+    # Canvas opens directly. The opt-out path opens via the toggle.
+    # Both use the read-only stream when the paper settings are missing.
+    missing = Map.get(assigns, :paper_schema_missing, false)
     canvas_on = PaperCanvas.paper_canvas_enabled?()
-
-    show_editor = assigns.paper_block_mode && (canvas_on || assigns.paper_edit_mode)
+    show_editor = !missing && assigns.paper_block_mode && (canvas_on || assigns.paper_edit_mode)
 
     # spd-b39 / D169 — TIER 3: the inspector is a SUMMONED DESTINATION, not a
     # dock. The tier predicate itself now lives in ONE place —
@@ -177,7 +170,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
     # a paper), so the paper check stays at this call site; the sidebar's own
     # call site is already under `:if={@paper_doc}`.
     inspector_destination? =
-      assigns.paper_doc != nil and
+      not missing and assigns.paper_doc != nil and
         inspector_destination?(assigns.width_bucket, assigns.sidebar_user_opened)
 
     # spd-w18 — the pane's REAL document type. The paper pane is opened by every
@@ -213,6 +206,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
         edit_blocks: edit_blocks,
         canvas_on: canvas_on,
         show_editor: show_editor,
+        paper_schema_missing: missing,
         paper_draft?: paper_draft?,
         inspector_destination: inspector_destination?
       )
@@ -226,7 +220,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
         <:actions>
           <%!-- The paper header owns Publish. Caps checks the seat again on the event. --%>
           <button
-            :if={@slug && @paper_draft? && !@publish_refused?}
+            :if={@slug && @paper_draft? && !@publish_refused? && !@paper_schema_missing}
             type="button"
             class="btn btn-primary btn-sm"
             phx-click="paper-publish"
@@ -242,7 +236,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
                 stream and Edit renders the per-block controls. Block-backed
                 papers only. --%>
           <button
-            :if={@slug && @paper_block_mode && not @canvas_on}
+            :if={@slug && @paper_block_mode && not @canvas_on && !@paper_schema_missing}
             type="button"
             class={"btn btn-sm " <> if(@paper_edit_mode, do: "btn-primary", else: "btn-ghost")}
             phx-click="paper-toggle-edit"
@@ -334,6 +328,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
                   container. It survives a handle_info DOM diff but would be
                   torn down by a remount/navigate — the no-reload proof. --%>
             <div id="paper-sentinel" data-slug={@slug} hidden></div>
+            <p :if={@paper_schema_missing} role="status" data-paper-read-only>
+              {BarkparkWeb.Studio.StudioLive.Shared.Paper.RefusedOps.notice()}
+            </p>
 
             <%= cond do %>
               <% is_nil(@slug) -> %>
@@ -393,7 +390,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
                       later insert. `:if` on the block list means the very first
                       block the author adds removes it. --%>
                 <p
-                  :if={@edit_blocks == []}
+                  :if={@edit_blocks == [] && !@paper_schema_missing}
                   class="bp-paper-editor-empty"
                   data-test-id="paper-blocks-empty-readonly"
                 >
@@ -512,7 +509,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
               gap; sidebar_user_opened is seeded only on the paper path
               (Shared.Paper sidebar_assigns). Widening it is a new product row. --%>
         <.paper_metadata_sidebar
-          :if={@paper_doc}
+          :if={@paper_doc && !@paper_schema_missing}
           paper_doc={@paper_doc}
           dataset={@dataset}
           scope={@scope}
@@ -1849,6 +1846,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
           paper_html={@paper_html}
           paper_block_mode={@paper_block_mode}
           paper_edit_mode={@paper_edit_mode}
+          paper_schema_missing={Map.get(assigns, :paper_schema_missing, false)}
           task_previews={@paper_task_previews}
           paper_links={@paper_link_details}
           paper_masters={Map.get(assigns, :paper_masters)}

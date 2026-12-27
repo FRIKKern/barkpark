@@ -235,10 +235,14 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   Flip in/out of edit mode. Entering re-reads the paper so the editor opens on
   the stored blocks, not on a buffer that a broadcast may have left behind.
   """
-  def toggle(socket) do
+  def toggle(socket, resume? \\ false) do
     cond do
       not writable?(socket) ->
         refuse(socket)
+
+      not resume? and socket.assigns[:editing?] != true and
+          SharedPaper.RefusedOps.missing?(socket.assigns[:paper_doc]) ->
+        assign(socket, :paper_schema_missing, true)
 
       socket.assigns[:editing?] == true and
           (is_binary(socket.assigns[:paper_halt]) or socket.assigns[:last_save_ok?] == false) ->
@@ -533,11 +537,25 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
       |> assign(:last_save_ok?, true)
       |> assign(:last_save_result, history_receipt_result(receipt, request_id, outcome))
     else
-      {:error, :denied} -> failed_history_step(socket, request_id, :history_unavailable, true)
-      nil -> failed_history_step(socket, request_id, :invalid_history_request)
-      :error -> failed_history_step(socket, request_id, :invalid_history_request)
-      {:error, reason} -> failed_history_step(socket, request_id, history_error_code(reason))
-      _invalid -> failed_history_step(socket, request_id, :invalid_history_request)
+      {:error, :denied} ->
+        failed_history_step(socket, request_id, :history_unavailable, true)
+
+      nil ->
+        failed_history_step(socket, request_id, :invalid_history_request)
+
+      :error ->
+        failed_history_step(socket, request_id, :invalid_history_request)
+
+      {:error, {:view_refused, _} = reason} ->
+        if SharedPaper.RefusedOps.missing_view?(reason, socket.assigns[:paper_doc]),
+          do: refuse_ops(socket, "Edit failed", request_id, reason),
+          else: failed_history_step(socket, request_id, history_error_code(reason))
+
+      {:error, reason} ->
+        failed_history_step(socket, request_id, history_error_code(reason))
+
+      _invalid ->
+        failed_history_step(socket, request_id, :invalid_history_request)
     end
   end
 
@@ -1126,13 +1144,14 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   # A refusal of the operations themselves names its rule, so the canvas host
   # drops the batch (see `SharedPaper.RefusedOps`).
   defp refuse_ops(socket, flash, request_id, reason) do
+    rejection = SharedPaper.RefusedOps.rejection(reason, socket.assigns[:paper_doc])
     result = %{saved: false, request_id: request_id, changed: false, history_step: nil}
 
     socket
-    |> put_flash(:error, flash)
-    |> assign(:save_status, "Save failed")
+    |> put_flash(:error, SharedPaper.RefusedOps.message(rejection, flash))
+    |> assign(:save_status, SharedPaper.RefusedOps.message(rejection, "Save failed"))
     |> assign(:last_save_ok?, false)
-    |> assign(:last_save_result, Map.merge(result, SharedPaper.RefusedOps.rejection(reason)))
+    |> assign(:last_save_result, Map.merge(result, rejection))
   end
 
   defp revision(n) when is_integer(n) and n >= 0, do: {:ok, n}
