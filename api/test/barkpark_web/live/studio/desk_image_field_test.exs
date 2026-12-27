@@ -416,7 +416,11 @@ defmodule BarkparkWeb.Studio.DeskImageFieldTest do
       store(c, [%{"_key" => "nob", "value" => "Båt"}])
       view = open(c)
       assert has_element?(view, ~s(#{@alt} [data-desk-image-shown="mainImage.alt"]), "Båt")
-      refute has_element?(view, ~s([data-desk-image-part^="alt"][data-desk-image-for="mainImage"]))
+
+      refute has_element?(
+               view,
+               ~s([data-desk-image-part^="alt"][data-desk-image-for="mainImage"])
+             )
     end
 
     test "a language no box can hold is shown under the tabs of the others", c do
