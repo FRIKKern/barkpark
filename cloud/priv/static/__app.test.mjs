@@ -20151,7 +20151,80 @@ const s2RailRepo = (span) =>
   new RegExp('<span class="k">Repository</span><span class="v"><span class="mono">' +
     span + '</span></span>');
 
-test("cch-w48-s2: siteDetailHtml — #site-github is offered ONLY to a team admin; the connected member keeps the repo name in the Details rail", () => {
+// The modal body is reused, but each open mounts a fresh repository picker.
+// Extend the flat create-site DOM with one level of replaceable controls.
+function siteGithubDialog() {
+  const { h, doc, calls, answers, reply } = csRealm(CS_IDS);
+  const pending = [];
+  answers.push({ match: () => true, reply: () => new Promise(resolve => pending.push(resolve)) });
+  const query = doc.querySelector;
+  const picker = () => query("#github-connect-body");
+  doc.querySelector = sel => query(sel) || picker()?.querySelector(sel) || null;
+  function open(site) {
+    h.openSiteGithub(site, site.id + ".example");
+    const host = picker();
+    let controls = [];
+    let markup = host.innerHTML;
+    Object.defineProperty(host, "innerHTML", {
+      get: () => markup,
+      set(html) { markup = html; controls = csParse(html); },
+    });
+    host.querySelector = sel => controls.find(el => "#" + el.id === sel) || null;
+    return host;
+  }
+  async function respond(index, data, status = 200) {
+    pending[index](reply(status, data)());
+    await csFlush();
+  }
+  return { open, respond, calls, picker, close: h.closeModal, get: doc.querySelector };
+}
+
+async function checkSiteGithubAction(action) {
+  const disconnect = action === "disconnect";
+  const a = { id: "a", github_branch: "staging" };
+  const b = { id: "b", github_branch: "release", github_webhook_configured: true, github_repo: "eksempel/gammel" };
+  const repos = [{ full_name: b.github_repo }, { full_name: "eksempel/butikk" }];
+  for (const order of [[0, 1], [1, 0]]) {
+    const ui = siteGithubDialog();
+    const first = ui.open(a);
+    const loading = first.innerHTML;
+    ui.close();
+    const second = ui.open(b);
+    assert.notEqual(first, second);
+    assert.deepEqual(ui.calls.map(c => c.method + " " + c.path), ["GET /v1/github/repos", "GET /v1/github/repos"]);
+    for (const index of order) {
+      const before = ui.get("#github-connect-go");
+      await ui.respond(index, { repos });
+      if (index === 0) {
+        assert.equal(ui.get("#github-connect-go"), before, "A cannot add or replace B's buttons");
+        assert.equal(first.innerHTML, loading, "the detached picker stays untouched");
+      }
+    }
+    assert.equal(ui.get("#github-branch").value, "release");
+    assert.ok(ui.get("#github-disconnect-site"));
+    ui.get("#github-repo").value = "eksempel/butikk";
+    ui.get(disconnect ? "#github-disconnect-site" : "#github-connect-go").click();
+    assert.deepEqual(ui.calls.slice(2), [disconnect
+      ? { method: "DELETE", path: "/v1/sites/b/github", body: null }
+      : { method: "POST", path: "/v1/sites/b/github/connect", body: { repo_full_name: "eksempel/butikk", branch: "release" } }
+    ]);
+
+    // Even a new dialog for the same site must survive the previous write.
+    if (order[0] === 1) {
+      ui.close();
+      const reopened = ui.open(b);
+      await ui.respond(2, {});
+      assert.equal(ui.picker(), reopened);
+      await ui.respond(3, {}, 503);
+      assert.match(reopened.innerHTML, /GitHub isn't configured/);
+    } else {
+      await ui.respond(2, {});
+      assert.equal(ui.picker(), null, "a completed write closes its own dialog");
+    }
+  }
+}
+
+test("cch-w48-s2: only an admin can connect GitHub to the active site; the member keeps the repo name in the Details rail", async () => {
   const connected = { ...S2_GH_SITE, github_repo: "acme/site", github_branch: "main" };
 
   // THE PAIRED POSITIVE CONTROL: the admin arm still emits exactly one control,
@@ -20188,6 +20261,8 @@ test("cch-w48-s2: siteDetailHtml — #site-github is offered ONLY to a team admi
   assert.doesNotMatch(s2Badges(memberConn), /set-chip/);
   assert.doesNotMatch(s2Badges(memberConn), /<button|disabled|title=/);
   assert.doesNotMatch(memberConn, /admin on this team|You need the/);
+
+  await checkSiteGithubAction("connect");
 });
 
 test("cch-w48-s2: siteDetailHtml's authority input FAILS CLOSED — an unknown answer and an absent one both withhold the admin door", () => {
@@ -20232,7 +20307,7 @@ test("cch-w48-bl: githubReadinessFrom — only a 200 body carrying the BOOLEAN m
   assert.equal(hooks.githubReadinessFrom(null), "unknown");
 });
 
-test("cch-w48-bl: siteDetailHtml withholds #site-github on an UNCONFIGURED deployment — for an ADMIN too", () => {
+test("cch-w48-bl: an admin needs a configured deployment to open GitHub and can disconnect only the active site", async () => {
   const connected = { ...S2_GH_SITE, github_repo: "acme/site", github_branch: "main" };
 
   // THE ARM THAT DISTINGUISHES THIS FROM THE AUTHORITY FENCE: the actor is a
@@ -20271,6 +20346,8 @@ test("cch-w48-bl: siteDetailHtml withholds #site-github on an UNCONFIGURED deplo
   const open = hooks.siteDetailHtml(connected, null, [], "acme.com", [], "grant",
     null, null, null, "ready");
   assert.equal((open.match(/id="site-github"/g) || []).length, 1);
+
+  await checkSiteGithubAction("disconnect");
 });
 
 test("cch-w48-bl: the readiness argument FAILS CLOSED — unknown, garbage and an OMITTED argument all withhold", () => {

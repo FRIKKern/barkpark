@@ -32575,6 +32575,7 @@
       deployDuration: deployDuration,
       siteStatusChip: siteStatusChip,
       siteDetailHtml: siteDetailHtml,
+      openSiteGithub: openSiteGithub,
       // ssw8 (D82): the content-binding model + its two renderers, and siteRow —
       // the FIRST site row a stranger sees, which had zero hooks and zero
       // assertions until this slice. These are what the "no claim unbacked by a
