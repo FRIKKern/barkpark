@@ -35,21 +35,15 @@ export async function fetchRawDoc(
     rawResponse: true,
     kind: method === 'GET' ? 'read' : 'write',
   }
-  if (init?.body !== undefined && init.body !== null) {
-    opts.body = init.body as unknown
+  if (init?.body != null) {
+    opts.body = init.body
+    opts.rawBody = true
   }
-  if (init?.headers !== undefined) {
-    const h: Record<string, string> = {}
-    if (init.headers instanceof Headers) {
-      init.headers.forEach((v, k) => {
-        h[k] = v
-      })
-    } else if (Array.isArray(init.headers)) {
-      for (const [k, v] of init.headers) h[k] = v
-    } else {
-      for (const [k, v] of Object.entries(init.headers as Record<string, string>)) h[k] = v
-    }
-    opts.headers = h
+  if (init?.headers) {
+    opts.headers =
+      init.headers instanceof Headers || Array.isArray(init.headers)
+        ? Object.fromEntries(init.headers)
+        : init.headers
   }
   if (init?.signal != null) opts.signal = init.signal
   const { data } = await request<Response>(config, path, opts)

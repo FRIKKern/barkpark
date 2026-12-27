@@ -55,6 +55,8 @@ export type TransportMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 export interface TransportRequestOptions {
   method?: TransportMethod
   body?: unknown
+  /** Let fetch encode standard RequestInit bodies supplied through fetchRaw. */
+  rawBody?: boolean
   headers?: Record<string, string>
   signal?: AbortSignal
   /** Default 'read'. Writes default to no-retry unless caller sets retryPolicy. */
@@ -91,22 +93,6 @@ export interface TransportResult<T> {
 // ----------------------------------------------------------------------------
 // Helpers
 // ----------------------------------------------------------------------------
-
-function hasHeader(h: Record<string, string>, name: string): boolean {
-  const lower = name.toLowerCase()
-  for (const k of Object.keys(h)) {
-    if (k.toLowerCase() === lower) return true
-  }
-  return false
-}
-
-function headersToRecord(h: Headers): Record<string, string> {
-  const out: Record<string, string> = {}
-  h.forEach((v, k) => {
-    out[k] = v
-  })
-  return out
-}
 
 function parseRetryAfter(raw: string | null): number | undefined {
   if (raw === null || raw.length === 0) return undefined
@@ -385,6 +371,8 @@ export async function request<T>(
   // Headers are shared across retries — a stable Idempotency-Key (set once below
   // for 'on-idempotency-key' writes) rides every attempt so dedup can collapse them.
   const headers: Record<string, string> = buildBaseHeaders()
+  // Drop only our default, before merging caller and hook headers.
+  if (opts.rawBody) delete headers['Content-Type']
   if (config.token !== undefined && config.token.length > 0) {
     headers['Authorization'] = `Bearer ${config.token}`
   }
@@ -394,12 +382,10 @@ export async function request<T>(
   if (tagPrefix.length > 0) {
     headers['X-Barkpark-Request-Tag'] = `${tagPrefix}-${uuidv7()}`
   }
-  if (opts.headers !== undefined) {
-    for (const [k, v] of Object.entries(opts.headers)) headers[k] = v
-  }
+  Object.assign(headers, opts.headers)
 
   const policy = pickPolicy(opts)
-  if (opts.retryPolicy === 'on-idempotency-key' && !hasHeader(headers, 'idempotency-key')) {
+  if (opts.retryPolicy === 'on-idempotency-key' && !new Headers(headers).has('idempotency-key')) {
     // One stable key set ONCE, shared by every attempt (including attempt 1), so
     // the server's hash(raw_key, token, method, path) dedup collapses a retried
     // write onto the original — a lost-response-then-retry can't double-apply it.
@@ -476,20 +462,31 @@ export async function request<T>(
         if (config.onBeforeRequest) await config.onBeforeRequest(reqCtx)
 
         // After-hook values: the hook may mutate ctx to rewrite url/method/headers/body.
-        const init: RequestInit = {
+        const init: RequestInit & { duplex?: 'half' } = {
           method: reqCtx.method,
           headers: reqCtx.headers,
         }
-        if (reqCtx.body !== undefined) {
-          if (typeof reqCtx.body === 'string') {
-            init.body = reqCtx.body
-          } else if (typeof FormData !== 'undefined' && reqCtx.body instanceof FormData) {
-            // Multipart (e.g. media upload): pass FormData through and drop the JSON
-            // Content-Type so fetch sets `multipart/form-data` with its own boundary.
-            init.body = reqCtx.body
-            delete reqCtx.headers['Content-Type']
+        const { body } = reqCtx
+        if (body !== undefined) {
+          // All non-string BodyInit types have platform tags, including buffer views.
+          // Reading the tag works across realms and without globals like Blob.
+          const tag = (body as { [Symbol.toStringTag]?: string } | null)?.[Symbol.toStringTag]
+          const isForm =
+            tag === 'FormData' || (typeof FormData !== 'undefined' && body instanceof FormData)
+          if (isForm || (opts.rawBody && tag)) {
+            init.body = body as BodyInit
+            // Fetch must write the multipart type itself: it carries the boundary.
+            if (isForm) delete reqCtx.headers['Content-Type']
+            if (tag === 'ReadableStream') {
+              // Even a failed fetch can consume part of the stream.
+              policy.maxAttempts = 1
+              init.duplex = 'half'
+            }
           } else {
-            init.body = JSON.stringify(reqCtx.body)
+            init.body = typeof body === 'string' ? body : JSON.stringify(body)
+            if (opts.rawBody && !new Headers(reqCtx.headers).has('content-type')) {
+              reqCtx.headers['Content-Type'] = 'application/json'
+            }
           }
         }
         if (attemptSignal !== undefined) init.signal = attemptSignal
@@ -536,7 +533,7 @@ export async function request<T>(
           // onResponse hook runs on both success and error paths.
           if (config.onResponse) {
             const endedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-            const respHeaders = headersToRecord(response.headers)
+            const respHeaders = Object.fromEntries(response.headers)
             const respCtx: ResponseContext = {
               status: response.status,
               ok: response.ok,
