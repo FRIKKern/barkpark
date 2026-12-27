@@ -101,8 +101,12 @@ Wait for each order to reach `done`/`closed`. Use a Monitor (persistent: false, 
 timeout) over a poll:
 
 ```
-for id in <ids>; do bp task get "$id" -o json | python3 -c "import sys,json;print('$id',(json.load(sys.stdin).get('doc') or {}).get('lifecycle_status'))"; done
+bad=0
+for id in <ids>; do bp task get "$id" -o json | python3 -c "import sys,json;d=json.load(sys.stdin).get('doc') or sys.exit('$id: NOT READ, the answer has no doc');print('$id',d.get('lifecycle_status'))" || bad=1; done
+[ "$bad" = 0 ]
 ```
+
+A nonzero exit means at least one order was not read. That says nothing about its state: poll again.
 
 Emit one line per completion; stop when all are done or you hit the timeout (then report exactly
 which stalled and their last state). End your turn while waiting — the monitor wakes you.

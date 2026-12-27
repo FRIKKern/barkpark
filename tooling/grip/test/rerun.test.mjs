@@ -14,7 +14,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1175,4 +1175,89 @@ test("the fault rule reaches every toolchain family, not just UNKNOWN", () => {
     exit: 1, stdout: "  1) test it works (FooTest)\n1 test, 1 failure\n", stderr: "",
   });
   assert.equal(mixReal.verdict, VERDICT.FAILED);
+});
+
+// ── A REFUSED bp READ IS NOT AN ANSWER ───────────────────────────────────────
+//
+// `bp … -o json` tells a refusal as a JSON body on stdout and exits nonzero. In
+// a pipe the shell keeps the LAST stage's exit code, so `bp … | jq -r .x` prints
+// `null` and exits 0, and `bp … | head` prints the refusal and exits 0.
+
+const BP_REFUSAL = '{"error":{"code":"failed","message":"fetch manifest: connection refused"},"ok":false}\n';
+const afterPipe = (cmd, stdout) => classifySilence(cmd, { exit: 0, stdout, stderr: "" });
+
+test("a pipe that carries bp's refusal is a NULL-READ, never OK", () => {
+  for (const cmd of [
+    "bp task get t-1 -o json | head -1",
+    "bp task get t-1 -o json | cat",
+    "bp task get t-1 -o json | jq -c .",
+    "bp task get t-1 -o json 2>&1 | head -5",
+    "/usr/local/bin/bp task get t-1 -o json | head -1",
+    // The rule sits above the family switch: here the last stage is a MATCHER.
+    "bp task get t-1 -o json | grep -F manifest",
+  ]) {
+    const r = afterPipe(cmd, BP_REFUSAL);
+    assert.equal(r.verdict, VERDICT.NULL_READ, cmd);
+    assert.equal(admitsPassClaim(r), false, cmd);
+    assert.equal(admitsAbsenceClaim(r), false, cmd);
+    assert.match(r.reason, /bp refused/, cmd);
+  }
+});
+
+test("a refusal that was cut short or pretty-printed on the way is still a refusal", () => {
+  const cut = afterPipe("bp task get t-1 -o json | head -c 40", BP_REFUSAL.slice(0, 40));
+  assert.equal(cut.verdict, VERDICT.NULL_READ);
+  const pretty = JSON.stringify(JSON.parse(BP_REFUSAL), null, 2);
+  assert.equal(afterPipe("bp task get t-1 -o json | jq .", pretty).verdict, VERDICT.NULL_READ);
+  const firstLines = pretty.split("\n").slice(0, 3).join("\n");
+  assert.equal(afterPipe("bp task get t-1 -o json | jq . | head -3", firstLines).verdict, VERDICT.NULL_READ);
+});
+
+test("jq printing only `null` out of a bp read is a NULL-READ", () => {
+  assert.equal(afterPipe("bp task get t-1 -o json | jq -r .doc.title", "null\n").verdict, VERDICT.NULL_READ);
+  assert.equal(afterPipe("bp task get t-1 -o json | jq -r '.doc.title, .doc.status'", "null\nnull\n").verdict, VERDICT.NULL_READ);
+  assert.equal(afterPipe("bp task get t-1 -o json | jq -r .doc.title | head -1", "null\n").verdict, VERDICT.NULL_READ);
+});
+
+test("the bp rule is narrow: every real answer keeps its verdict", () => {
+  for (const [cmd, stdout] of [
+    ["bp task get t-1 -o json | jq -r .doc.title", "A title\n"],
+    ["bp task get t-1 -o json | jq -r '.doc.title, .doc.status'", "A title\nnull\n"],
+    ["bp task get t-1 -o json | head -1", '{"doc":{"title":"ok false, error null"},"ok":true}\n'],
+    // A document that TALKS about a refusal is not one.
+    ["bp task get t-1 -o json | head -1", `{"doc":{"title":${JSON.stringify(BP_REFUSAL)}},"ok":true}\n`],
+    // An `error` field that is part of an answer, as jq picked it out.
+    ["bp task get t-1 -o json | jq -c .doc.last_run", '{"error":{"code":"timeout"},"attempt":2}\n'],
+    // No bp in front of the pipe: the same bytes are somebody's fixture.
+    ["cat refusal.json | head -1", BP_REFUSAL],
+    ["git show HEAD:refusal.json | head -1", BP_REFUSAL],
+    ["cat a.json | jq -r .x", "null\n"],
+    ["jq -r .x a.json", "null\n"],
+    ["grep -n 'bp task get x | head' notes.md | head -1", BP_REFUSAL],
+    // No pipe: bp's own exit code is what the shell returned.
+    ["bp task get t-1 -o json", BP_REFUSAL],
+    // `null` that did not come out of jq.
+    ["bp task get t-1 -o json | tail -1", "null\n"],
+  ]) {
+    assert.equal(afterPipe(cmd, stdout).verdict, VERDICT.OK, `${cmd} ← ${stdout}`);
+  }
+  // A closed pipe (`| head`) is not a failure: only the output is read.
+  assert.equal(afterPipe("git log --oneline | head -1", "abc1234 a commit\n").verdict, VERDICT.OK);
+});
+
+test("EXECUTED: a refused bp in front of head is not a pass", () => {
+  const dir = mkdtempSync(join(tmpdir(), "grip-bp-"));
+  const oldPath = process.env.PATH;
+  try {
+    writeFileSync(join(dir, "bp"), `#!/bin/sh\nprintf '%s' '${BP_REFUSAL}'\nexit 1\n`);
+    chmodSync(join(dir, "bp"), 0o755);
+    process.env.PATH = `${dir}:${oldPath}`;
+    const r = runRerun("bp task get t-1 -o json | head -1");
+    assert.equal(r.exit, 0, "the shell reports head's exit code, not bp's");
+    assert.equal(r.verdict, VERDICT.NULL_READ);
+    assert.equal(r.admits.pass, false);
+  } finally {
+    process.env.PATH = oldPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
