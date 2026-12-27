@@ -15,7 +15,9 @@ import { NOTHING_HELD, beforeDrop, beforePaste, copiedLetters, leftOut, ownCopy,
 import { allowedBlockTypes, markAllowed, parseVocabulary } from "./vocabulary.js";
 import { markdownWikilinksAsBrackets, wikilinkInputKey } from "./wikilink-input.js";
 import { Fragment, DOMParser as PMDOMParser, Slice } from "@tiptap/pm/model";
-import { Selection } from "@tiptap/pm/state";
+import { Selection, TextSelection } from "@tiptap/pm/state";
+import { liftListItem } from "@tiptap/pm/schema-list";
+import { ReplaceAroundStep } from "@tiptap/pm/transform";
 
 // The key that makes a drag copy instead of move, as prosemirror-view reads it.
 const DRAG_COPY_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "altKey" : "ctrlKey";
@@ -238,15 +240,16 @@ export function _onPaste(view, _event, slice) {
         this._showHTMLPasteNotice(said === NOTHING_HELD ? t(NOTHING_HELD) : said);
         return true;
       }
+      // The canvas's own clipboard: rebuild exactly what was copied, fitted to
+      // this canvas's vocabulary like any paste (clipboard-slice.js).
+      const exact = !policy?.plain && !isFigureSingletonCanvas(this) && exactSliceFromClipboard(view.state.schema, _event, view.state.doc);
       // A paste over a selected non-text block lands in a new paragraph after it
-      // and never replaces the block (block-boundary.js).
-      const opened = paragraphAfterSelectedBlock(view.state);
+      // and never replaces the block (block-boundary.js). A picture file that is put in needs no paragraph: it is a block itself.
+      const pictures = !exact && !policy?.plain && !isFigureSingletonCanvas(this) && this.constructor._imageFiles(_event?.clipboardData?.files).length > 0;
+      const opened = pictures ? null : paragraphAfterSelectedBlock(view.state);
       if (opened) view.dispatch(opened);
       // Paste as plain text keeps Sanity's line rule too (see _pastePlainText).
       if (policy?.plain && !isFigureSingletonCanvas(this)) return this._pastePlainText(view, _event, true);
-      // The canvas's own clipboard: rebuild exactly what was copied, fitted to
-      // this canvas's vocabulary like any paste (clipboard-slice.js).
-      const exact = !isFigureSingletonCanvas(this) && exactSliceFromClipboard(view.state.schema, _event, view.state.doc);
       if (exact) {
         this._clearHTMLPasteNotice(); // of the copy as HTML, which may hold less
         const held = copyFromClipboard(view.state.schema, _event);
@@ -307,6 +310,73 @@ export function _onPaste(view, _event, slice) {
     return true;
   }
 
+// Lift the caret's item one level, by its own kind. An item in an item of the other kind
+// (a checklist in a bulleted list) has no list command that keeps the outer item whole.
+function liftItem(editor) {
+  const { $from } = editor.state.selection;
+  const item = $from.node(-1);
+  if (!isListItem(item)) return editor.commands.liftListItem("listItem");
+  const outer = $from.depth > 4 ? $from.node(-3) : null;
+  if (!outer || !isListItem(outer)) return editor.commands.liftListItem(item.type.name);
+  return (outer.type === item.type && editor.commands.liftListItem(item.type.name)) || splitOuterItem(editor);
+}
+
+// The caret's item becomes the outer item's next sibling and takes what stood below it along:
+//   A [b, □, c]  ─►  A [b] · □ [c]        A keeps its words and its tick
+function splitOuterItem(editor) {
+  const { state, view } = editor;
+  const { $from } = state.selection;
+  const list = $from.node(-2);
+  const outer = $from.node(-3);
+  const start = $from.before(-1);
+  const end = $from.after(-1);
+  const first = $from.index(-2) === 0;
+  const last = $from.index(-2) === list.childCount - 1;
+  const rest = Fragment.from(list.copy());
+  const slice = new Slice(Fragment.from([
+    outer.copy(first ? Fragment.empty : rest),
+    outer.type.create(null, last ? Fragment.empty : rest),
+  ]), first ? 1 : 2, last ? 1 : 2);
+  const tr = state.tr;
+  const step = new ReplaceAroundStep(start - (first ? 1 : 0), end + (last ? 1 : 0), start + 1, end - 1, slice, first ? 2 : 3);
+  if (tr.maybeStep(step).failed) return false;
+  view.dispatch(tr);
+  return true;
+}
+
+// Lift the caret's item out of every list it stands in. Only where that brings it to the top level.
+function liftOutOfLists(editor) {
+  for (let depth = editor.state.selection.$from.depth; depth > 1;) {
+    if (!liftItem(editor)) break;
+    const next = editor.state.selection.$from.depth;
+    if (next >= depth) break;
+    depth = next;
+  }
+}
+
+// `nodes` below the list item $pos stands in, in a single change:
+//   (A, B|, C)  ─►  (A, B|) · nodes · (C)
+// One transaction, so one undo; null where $pos is in no list of the page's own.
+function belowListItem(state, $pos, nodes) {
+  // Between two items: below the upper one.
+  if ($pos.nodeBefore && isListItem($pos.nodeBefore)) $pos = state.doc.resolve($pos.pos - 1);
+  let depth = $pos.depth;
+  while (depth > 1 && !isListItem($pos.node(depth))) depth -= 1;
+  if (depth < 2) return null;
+  const all = state.tr;
+  // The lifts run on a copy without the page's plugins: a lock judges the whole, not the way there.
+  const copy = {
+    state: state.reconfigure({ plugins: [] }),
+    view: { dispatch(tr) { tr.steps.forEach((step) => all.step(step)); copy.state = copy.state.apply(tr); } },
+    commands: { liftListItem: (name) => liftListItem(state.schema.nodes[name])(copy.state, copy.view.dispatch) },
+  };
+  const line = copy.state.tr.insert($pos.after(depth), $pos.node(depth).type.createAndFill());
+  copy.view.dispatch(line.setSelection(TextSelection.create(line.doc, $pos.after(depth) + 2)));
+  liftOutOfLists(copy);
+  const { $from } = copy.state.selection;
+  return $from.depth === 1 ? all.replaceWith($from.before(), $from.after(), nodes) : null;
+}
+
 const PICTURE_BELOW = "A cell holds only text, so the picture is below the table.";
 const PICTURES_BELOW = "A cell holds only text, so the pictures are below the table.";
 
@@ -330,11 +400,12 @@ export function _insertImageFiles(view, files, atPos, imageAlt = null) {
     const { state } = view;
     const imageType = state.schema.nodes.bpImage;
     if (!imageType) return;
-    const $pos = atPos != null ? state.doc.resolve(atPos) : state.selection.$from;
+    // A selected block stays: the picture goes after it.
+    const { $from, $to, node: selected } = state.selection;
+    const $pos = atPos != null ? state.doc.resolve(atPos) : selected ? $to : $from;
     const inTable = Array.from({ length: $pos.depth }, (_, at) => $pos.node(at + 1).type.name).includes("bpTable");
     // Insert after the block the position sits in (top-level), never inside it.
-    let insertAt = $pos.depth >= 1 ? $pos.after(1) : $pos.pos;
-    const tr = state.tr;
+    const insertAt = $pos.depth >= 1 ? $pos.after(1) : $pos.pos;
     const nodes = files.map((file) => {
       const key = "up-" + (++this._uploadSeq) + "-" + Date.now().toString(36);
       const alt = imageAlt ?? String(file.name || "image").replace(/\.[a-z0-9]+$/i, "");
@@ -342,7 +413,12 @@ export function _insertImageFiles(view, files, atPos, imageAlt = null) {
       try { previewUrl = URL.createObjectURL(file); } catch (_) {}
       return { key, file, node: imageType.create({ bpId: null, bpType: "image", src: null, alt, uploadFileAlt: imageAlt == null ? alt : null, uploading: true, previewUrl, uploadKey: key }) };
     });
-    for (const n of nodes) { tr.insert(insertAt, n.node); insertAt += n.node.nodeSize; }
+    const images = nodes.map((n) => n.node);
+    // In a list: below the item, not below the whole list. A list that may not be split stays whole.
+    // Words marked over several items: below the last one, so that the picture is not marked with them.
+    const $item = atPos == null && $to.node(1) === $pos.node(1) ? $to : $pos;
+    const inList = isList($pos.node(1) ?? state.doc) ? belowListItem(state, $item, images) : null;
+    const tr = inList && state.filterTransaction(inList) ? inList : state.tr.insert(insertAt, images);
     // Dropped in a cell, the page stays at that cell: the cursor may be far from it.
     view.dispatch(inTable && atPos != null ? tr : tr.scrollIntoView());
     // Where the page refused them, there is nothing below the table.
