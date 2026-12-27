@@ -333,7 +333,36 @@
   // not merged without a number. Written by this file only, never drawn.
   var SEEN_VERSION = 2;
 
+  // A digest of a top-level rich text drawn anew names the wrapper its text is
+  // drawn in (`wraps`, `TextConfirmed`). LiveView keeps a patch of the form back
+  // while a post is on its way, but not the events beside it: until that wrapper
+  // stands on the page the digest waits here, by name, and a post names the text
+  // the page shows. One of another document is dropped.
+  var undrawn = {};
+
+  function drawnIn(form, name, wrap) {
+    var field = form.elements.namedItem(name);
+    var at = field && field.closest && field.closest('[id^="bp-rt-wrap-"]');
+    return !at || at.id === wrap;
+  }
+
+  function takeWaiting(form) {
+    var input = form.querySelector('input[name="_bp_seen"]');
+    var names = Object.keys(undrawn);
+    if (!input || !names.length) return;
+    var seen = readSeen(input);
+    names.forEach(function (name) {
+      var late = undrawn[name];
+      var ours = late.doc === form.getAttribute("phx-value-_bp_doc");
+      if (ours && !drawnIn(form, name, late.wrap)) return;
+      delete undrawn[name];
+      if (ours) takeOk(seen, name, late.oks);
+    });
+    input.value = JSON.stringify(seen);
+  }
+
   function markSeen(form) {
+    if (form) takeWaiting(form);
     var input = form && form.querySelector('input[name="_bp_seen"]');
     if (!input) return;
     var seen = readSeen(input);
@@ -348,6 +377,13 @@
     function (e) {
       var form = e.target && e.target.form;
       if (form && form.id === "editor-form") markSeen(form);
+    },
+    true,
+  );
+  window.addEventListener(
+    "submit",
+    function (e) {
+      if (e.target && e.target.id === "editor-form") takeWaiting(e.target);
     },
     true,
   );
@@ -452,12 +488,16 @@
   // stored value (`TextConfirmed.confirm/3`).
   function onConfirmed(e) {
     var oks = (e && e.detail && e.detail.oks) || {};
+    var wraps = (e && e.detail && e.detail.wraps) || {};
     var form = document.getElementById("editor-form");
     var input = form && form.querySelector('input[name="_bp_seen"]');
     if (!input) return;
+    takeWaiting(form);
     var seen = readSeen(input);
     Object.keys(oks).forEach(function (name) {
-      takeOk(seen, name, oks);
+      if (wraps[name]) delete undrawn[name];
+      if (!wraps[name] || drawnIn(form, name, wraps[name])) takeOk(seen, name, oks);
+      else undrawn[name] = { doc: form.getAttribute("phx-value-_bp_doc"), wrap: wraps[name], oks: oks };
     });
     input.value = JSON.stringify(seen);
   }

@@ -927,7 +927,8 @@ defmodule BarkparkWeb.Components.FieldInputs do
     end
   end
 
-  defp doc_wrap_id(prefix, name, doc_key, form_gen) do
+  @doc false
+  def doc_wrap_id(prefix, name, doc_key, form_gen) do
     key = "#{prefix}-#{name}-#{Barkpark.Content.DraftId.published_id(to_string(doc_key))}"
     if is_integer(form_gen) and form_gen > 0, do: "#{key}-g#{form_gen}", else: key
   end
