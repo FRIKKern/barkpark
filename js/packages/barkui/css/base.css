@@ -1022,6 +1022,9 @@
 
       /* Set here and not through the sheet's own names: on a lone field those are what the look's names read. */
       &::placeholder { color: var(--bark-clean-faint); }
+      &[data-readonly]:not([data-disabled], :disabled, [aria-disabled="true"])::placeholder {
+        color: color-mix(in srgb, var(--bark-clean-ink) 20%, var(--bark-clean-faint));
+      }
       &::selection { background-color: var(--bark-clean-sel); color: var(--bark-clean-ink); }
 
       @media (pointer: coarse) {

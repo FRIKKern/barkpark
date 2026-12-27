@@ -75,6 +75,12 @@ const px = (value) => {
 /** A colour of the sheets as [r, g, b, alpha], channels 0 to 1; anything it does not know is an error, never a pass. */
 function rgba(text) {
   if (text === 'transparent') return [0, 0, 0, 0]
+  const mix = /^color-mix\(in srgb, (.+) ([\d.]+)%, (.+)\)$/.exec(text)
+  if (mix) {
+    const a = rgba(mix[1]), b = rgba(mix[3]), weight = Number(mix[2]) / 100
+    if (a[3] !== 1 || b[3] !== 1) throw new Error('expected two opaque colours')
+    return a.map((v, i) => v * weight + b[i] * (1 - weight))
+  }
   const hex = /^#([0-9a-f]{6})$/i.exec(text)
   if (hex) return [...[0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16) / 255), 1]
   const m = /^hsl\(([\d.]+) ([\d.]+)% ([\d.]+)%(?: \/ ([\d.]+))?\)$/.exec(text ?? '')
@@ -464,6 +470,34 @@ describe('contrast', () => {
       expect(hover, at).toBeGreaterThanOrEqual(1.05)
       expect(hover, at).toBeLessThan(chosen.fill - 0.15)
     })
+  })
+  it('an empty read-only field has a hint at 4.5:1, quieter than its words on every ground', () => {
+    const skins = skinNames(tokens)
+    for (const list of [GROUNDS, skins, SURFACES, SCHEMES, Object.keys(SHAPES)]) expect(list.length).toBeGreaterThan(0)
+    const failures = []
+    each((shape, scheme, at) => {
+      // Resolve ::placeholder on its input, keeping its colour separate from the written value.
+      const sheet = spell(readSheet(SHAPES[shape](base)))
+      for (const rule of sheet.rules) if (rule.selector.endsWith('::placeholder')) {
+        rule.selector = rule.selector.slice(0, -'::placeholder'.length)
+        rule.decls = rule.decls.map((d) => ({ ...d, prop: 'placeholder-' + d.prop }))
+      }
+      const look = cascade(sheet)
+      const check = (attrs, grounds) => {
+        const doc = page('<input data-slot="input" data-readonly placeholder="Hint">', `data-look="clean" data-color-scheme="${scheme}" ${attrs}`)
+        const get = (prop) => rgba(look.colour(doc.querySelector('input'), prop))
+        for (const ground of grounds) {
+          const fill = on(get('background-color'), get(ground))
+          const hint = ratio(get('placeholder-color'), fill)
+          const words = ratio(get('color'), fill)
+          if (!(hint >= 4.5 && hint < words)) failures.push(`${at}, ${attrs || ground}: hint ${hint.toFixed(4)}, words ${words.toFixed(4)}`)
+        }
+      }
+      check('', [...GROUNDS, '--bark-clean-well'])
+      for (const skin of skins) for (const surface of SURFACES)
+        check(`data-skin="${skin}" data-surface="${surface}"`, ['--ui-background'])
+    })
+    expect(failures).toEqual([])
   })
   function onNamedGrounds(check) {
     let count = 0
