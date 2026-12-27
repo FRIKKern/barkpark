@@ -163,12 +163,14 @@ defmodule BarkparkWeb.StudioLocale do
         gettext(
           "Its field was removed or changed first. The image is in the library: choose it again where you want it."
         ),
+      "not_removed" => gettext("The image was not removed: it was changed first"),
       "alt_not_kept" => gettext("The alt text was not kept"),
       "alt_not_kept_why" =>
         gettext(
           "Its image was changed or removed first, or none was chosen yet. You wrote: “%{text}”",
           text: "%{text}"
         ),
+      "part_not_kept" => gettext("%{field} was not kept", field: "%{field}"),
       "library" => gettext("Media library"),
       "search" => gettext("Search assets…"),
       "close" => gettext("Close"),

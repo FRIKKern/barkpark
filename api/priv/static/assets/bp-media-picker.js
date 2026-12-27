@@ -206,6 +206,11 @@ function bpStoredImage(raw) {
   }
 }
 
+// One text on it, such as a caption.
+function bpStoredText(raw, name) {
+  return bpText((bpStoredImage(raw) || {})[name]);
+}
+
 // The keys that describe the picture itself. They go when another picture is
 // chosen: an old crop, focal point, size or blur on a new picture is wrong.
 // Everything else was written by a person or a system about this place in the
@@ -491,9 +496,8 @@ function bpMediaPickerHeld() {
     doc: bpMediaPickerDoc(),
     from: at.selectionStart,
     to: at.selectionEnd,
-    // As the page knows it before the redraw (`_altPosted`).
-    stored: picker._storedAlt(),
-    sent: picker._altPosts.map((one) => one.alt)
+    stored: picker._altBefore.stored,
+    sent: picker._altBefore.sent
   };
 }
 
@@ -507,15 +511,22 @@ function bpMediaPickerPicture(meta) {
   return bpRenamedRefs.get(id) || id;
 }
 
+// Whether the store holds `words`, as the page knew it before a redraw.
+function bpMediaPickerSaved(words, before) {
+  return words === before.stored && before.sent.every((one) => one === words);
+}
+
+// The picker the page has in `place` now.
+function bpMediaPickerIn(place) {
+  if (!place || !place.isConnected) return null;
+  return place.querySelector(':scope > [phx-hook="BarkparkFieldBridge"] > bp-media-picker');
+}
+
 function bpMediaPickerHandOver(held) {
   const at = document.activeElement;
   if ((at && at !== document.body) || held.doc !== bpMediaPickerDoc()) return;
   const same = held.picker.isConnected;
-  const next = same
-    ? held.picker
-    : held.place && held.place.isConnected
-      ? held.place.querySelector(':scope > [phx-hook="BarkparkFieldBridge"] > bp-media-picker')
-      : null;
+  const next = same ? held.picker : bpMediaPickerIn(held.place);
   const to = next && next.querySelector(held.control);
   // The person may have scrolled on since the save was sent.
   const still = { preventScroll: true };
@@ -543,6 +554,7 @@ function bpMediaPickerHandOver(held) {
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   let held = null;
   window.addEventListener("bp:patch-start", () => {
+    for (const picker of document.querySelectorAll("bp-media-picker")) picker._noteAlt();
     held = bpMediaPickerHeld();
   });
   window.addEventListener("phx:bp:image-refs", (e) => {
@@ -582,6 +594,11 @@ class BpMediaPicker extends HTMLElement {
     // The alt text the store holds, and those posted that it is not known to hold.
     this._altStored = "";
     this._altPosts = [];
+    this._altBefore = { stored: "", sent: [] };
+    // The same for the whole value, for the image's other fields.
+    this._valueStored = "";
+    this._valuePosts = [];
+    this._valueBefore = { stored: "", sent: [] };
   }
 
   connectedCallback() {
@@ -600,6 +617,8 @@ class BpMediaPicker extends HTMLElement {
     const parsed = bpParseMediaValue(raw);
     this._altStored = parsed.alt;
     this._altPosts = [];
+    this._valueStored = raw;
+    this._valuePosts = [];
 
     if (this._isReferenceMode()) {
       this._value = raw;
@@ -734,9 +753,9 @@ class BpMediaPicker extends HTMLElement {
     return !!this._inForm && this.isConnected === false;
   }
 
-  _tellNotAdded() {
+  _tellNotAdded(name) {
     bpMediaPickerTell(
-      this._t("not_added", "The image was not added"),
+      this._t("not_added", "The image was not added") + (name ? ": " + name : ""),
       this._t("not_added_why", "Its field was removed or changed first. The image is in the library: choose it again where you want it.")
     );
   }
@@ -747,6 +766,7 @@ class BpMediaPicker extends HTMLElement {
   _altPosted(post) {
     const alt = this._meta.alt;
     if (this._storedAlt() !== alt || this._altPosts.length) this._altPosts.push({ alt: alt, post: post });
+    if (this._storedValue() !== this._value || this._valuePosts.length) this._valuePosts.push({ value: this._value, post: post });
   }
 
   // A post is stored when it is answered and the document has another revision.
@@ -756,16 +776,46 @@ class BpMediaPicker extends HTMLElement {
     return this._altStored;
   }
 
-  _tellTheirAlt(theirs) {
+  _storedValue() {
+    const rev = bpMediaPickerRev();
+    while (this._valuePosts.some((one) => one.post.answered && one.post.rev !== rev)) this._valueStored = this._valuePosts.shift().value;
+    return this._valueStored;
+  }
+
+  // As the page knows it before a redraw, which can bring another revision.
+  _noteAlt() {
+    this._altBefore = { stored: this._storedAlt(), sent: this._altPosts.map((one) => one.alt) };
+    this._valueBefore = { stored: this._storedValue(), sent: this._valuePosts.map((one) => one.value) };
+  }
+
+  // The same of another field of the image, such as a caption.
+  _partBefore(name) {
+    const { stored, sent } = this._valueBefore;
+    return { stored: bpStoredText(stored, name), sent: sent.map((value) => bpStoredText(value, name)) };
+  }
+
+  // What such a field is called on the page (Desk.ImageParts), else its own name.
+  _partLabel(name) {
+    const box = document.querySelector(
+      '[data-desk-image-for="' + CSS.escape(this.id) + '"][data-desk-image-part="' + CSS.escape(name) + '"]'
+    );
+    const label = box && box.labels && box.labels[0];
+    return label ? label.textContent.trim() : name;
+  }
+
+  // `name` is another field of the image than the alt text, here and below.
+  _tellTheirAlt(theirs, name) {
     bpMediaPickerTell(
       this._t("alt_both", "Updated by another user — your unsaved edits are kept.") +
-        " " + this._t("alt", "Alt text") + ": “" + theirs + "”"
+        " " + (name ? this._partLabel(name) : this._t("alt", "Alt text")) + ": “" + theirs + "”"
     );
   }
 
-  _tellAltNotKept(words) {
+  _tellAltNotKept(words, name) {
     bpMediaPickerTell(
-      this._t("alt_not_kept", "The alt text was not kept"),
+      name
+        ? this._t("part_not_kept", "%{field} was not kept").replace("%{field}", () => this._partLabel(name))
+        : this._t("alt_not_kept", "The alt text was not kept"),
       this._t("alt_not_kept_why", "Its image was changed or removed first, or none was chosen yet. You wrote: “%{text}”").replace("%{text}", () => words)
     );
   }
@@ -778,6 +828,9 @@ class BpMediaPicker extends HTMLElement {
   // post is answered, so the field can show the words and go a moment later.
   // They are then said on the page. A patch runs to its end in one go: the
   // microtask comes after all of it.
+  //
+  // The save of the picture before this choice draws the field again too. The
+  // choice then goes on in the new picker, or is told.
   _tellWhatWasLeft() {
     for (const kind of ["_lastPick", "_lastError"]) {
       const left = this[kind];
@@ -785,9 +838,119 @@ class BpMediaPicker extends HTMLElement {
       if (!left || Date.now() >= left.until) continue;
       queueMicrotask(() => {
         if (this.isConnected) this[kind] = this[kind] || left;
-        else if (bpMediaPickerDoc() === left.doc && !document.getElementById(left.input)) left.tell();
+        else if (bpMediaPickerDoc() !== left.doc) return;
+        else if (left.over ? !this._putIn(left) : !document.getElementById(left.input)) {
+          left.tell();
+          if (left.over) this._tellPartsLeft();
+        }
       });
     }
+  }
+
+  // The choice did not go in the field drawn anew: the words of the image's other
+  // fields that are not saved, and not there, are said on the page.
+  _tellPartsLeft() {
+    const next = this._drawnAnew();
+    const here = (next && next._meta.source) || {};
+    const mine = this._meta.parts || {};
+    for (const name of Object.keys(mine)) {
+      if (!mine[name] || mine[name] === bpText(here[name])) continue;
+      if (!bpMediaPickerSaved(mine[name], this._partBefore(name))) this._tellAltNotKept(mine[name], name);
+    }
+  }
+
+  // The picker drawn in this one's place. The input's id names the field and the
+  // row; in a list of images it names the value (array_field.ex), and the row is
+  // the element the library or the upload was opened in.
+  _drawnAnew() {
+    const input = this._hiddenInput();
+    if (input) return input.parentElement.querySelector(":scope > bp-media-picker");
+    return /^bp-aref-/.test(this.dataset.bridgeTarget) && this._from ? bpMediaPickerIn(this._from.place) : null;
+  }
+
+  // Puts the choice this picker holds in the one drawn in its place. Only over a
+  // picture the choice was made over (`left.over`): any other is somebody else's,
+  // or another row's. An empty field in a row known by its number can be any row.
+  _putIn(left) {
+    if (!left.doc || left.doc !== bpMediaPickerDoc()) return false;
+    const next = this._drawnAnew();
+    if (!next) return false;
+    const now = bpMediaPickerPicture(next._meta);
+    if (now === bpMediaPickerPicture(this._meta)) {
+      this._tellPartsLeft();
+      return true;
+    }
+    if (!left.over.some((meta) => bpMediaPickerPicture(meta) === now)) return false;
+    if (!now && /[-[]\d+[-\]]/.test(this.dataset.bridgeTarget)) return false;
+    next._takeChoice(this, left);
+    return true;
+  }
+
+  // What else is stored here now, such as another editor's caption, stays, unless
+  // the picture was removed before the choice.
+  _takeChoice(from, left) {
+    const over = this._meta;
+    const meta = from.meta;
+    const { stored, sent } = from._altBefore;
+    const before = left.over[0].alt;
+    if (left.late) {
+      // The words are here, also those written since the redraw. With none, before
+      // or now, the picture's own from the library stands.
+      const written = over.alt !== bpParseMediaValue(this._seenValue).alt;
+      const keeps = !written && this._keepsWords(from, null, before, over.alt, left);
+      if (!keeps && (before || over.alt)) meta.alt = over.alt;
+    } else if (!left.cleared && !sent.length && meta.alt === stored && before === stored) {
+      // An alt text nobody touched here is not written over theirs.
+      meta.alt = over.alt;
+    } else if (meta.alt !== over.alt && over.alt !== stored && !sent.includes(over.alt)) {
+      this._tellTheirAlt(over.alt);
+    }
+    meta.parts = this._takeParts(from, left);
+    meta.source = left.cleared ? null : bpWithoutPicture(over.source);
+    this._meta = meta;
+    this._assetRefShape = this._assetRefShape || from._assetRefShape;
+    // The second time for a hotspot and crop: they are written on a stored picture.
+    this._commitValue();
+    this._commitValue();
+    this._renderPreview();
+    if (this._altInput) this._altInput.value = meta.alt || "";
+    this._notePick(over, left.tell, left.cleared);
+    this._emit();
+  }
+
+  // The image's other fields, such as a caption, as the choice goes in. What was
+  // written in this field stands.
+  _takeParts(from, left) {
+    const here = this._meta.source || {};
+    const mine = from._meta.parts || {};
+    if (left.cleared) {
+      // The words went with the picture. Newer ones, from somebody else, are told.
+      for (const name of Object.keys(bpWithoutPicture(here) || {})) {
+        const now = bpText(here[name]);
+        const { stored, sent } = from._partBefore(name);
+        if (!now || name === "alt" || name[0] === "_" || now === mine[name]) continue;
+        if (now !== stored && !sent.includes(now)) this._tellTheirAlt(now, name);
+      }
+      return mine;
+    }
+    const parts = Object.assign({}, this._meta.parts);
+    for (const name of Object.keys(mine)) {
+      if (!(name in parts) && this._keepsWords(from, name, mine[name], bpText(here[name]), left)) parts[name] = mine[name];
+    }
+    return parts;
+  }
+
+  // Whether `mine`, words `from` holds, go over `now`, those stored here. Saved words
+  // do not. Unsaved ones go over what they were written over. When somebody else's
+  // are newer, the ones that give way are told: theirs right after the redraw, and
+  // `mine` when the choice comes later, as theirs have been on the page since then.
+  _keepsWords(from, name, mine, now, left) {
+    const before = name ? from._partBefore(name) : from._altBefore;
+    if (mine === now || bpMediaPickerSaved(mine, before)) return false;
+    if (now === before.stored || before.sent.includes(now)) return true;
+    if (!left.late) this._tellTheirAlt(now, name);
+    else if (mine) from._tellAltNotKept(mine, name);
+    return !left.late;
   }
 
   _noted(input, ms, tell) {
@@ -799,10 +962,21 @@ class BpMediaPicker extends HTMLElement {
     return document.getElementById(this.dataset.bridgeTarget || "");
   }
 
-  _notePick() {
+  // A choice (a picture, or none) that is not posted yet, and each picture held
+  // since the last post. `_emit` drops it as it is posted.
+  _notePick(was, tell, cleared) {
     const input = this._hiddenInput();
     const delay = input ? parseInt(input.getAttribute("phx-debounce"), 10) : NaN;
-    this._lastPick = this._noted(input, delay, () => this._tellNotAdded());
+    const before = this._lastPick || { over: [], cleared: false };
+    const note = this._noted(input, delay, tell);
+    this._lastPick =
+      note && Object.assign(note, { until: Infinity, ms: delay, over: [...before.over, was], cleared: !!cleared || before.cleared });
+  }
+
+  // Where the library or an upload is opened: the field can be drawn again before
+  // a picture comes.
+  _noteFrom() {
+    if (this._inForm && this.isConnected) this._from = { doc: bpMediaPickerDoc(), place: this.parentElement.parentElement };
   }
 
   disconnectedCallback() {
@@ -982,6 +1156,14 @@ class BpMediaPicker extends HTMLElement {
         detail: { value: this._value }
       })
     );
+    // LiveView posts the hidden input by a timer it set just now, anew for each
+    // change. This one runs right after it.
+    const pick = this._lastPick;
+    if (!pick) return;
+    clearTimeout(pick.timer);
+    pick.timer = setTimeout(() => {
+      if (this._lastPick === pick) this._lastPick = null;
+    }, pick.ms);
   }
 
   _render() {
@@ -1189,6 +1371,7 @@ class BpMediaPicker extends HTMLElement {
   _openBrowser() {
     const ensure = window.BpAssetBrowser && window.BpAssetBrowser.ensure;
     if (!ensure) return false;
+    this._noteFrom();
     const browser = ensure();
     browser.open({
       dataset: this._dataset(),
@@ -1211,10 +1394,14 @@ class BpMediaPicker extends HTMLElement {
   }
 
   _clearValue() {
+    const was = this._meta;
     this._value = "";
     // The stored object goes with the image; the shape stays (_assetRefShape).
     this._meta = { url: "", assetId: "", alt: "", focalX: null, focalY: null, width: null, height: null, lqip: null, mime: "", assetRef: "", source: null, hotspot: null, crop: null, parts: {} };
     this._renderPreview();
+    // With its row gone, the picture is gone too: nothing to tell.
+    const tell = () => this._drawnAnew() && bpMediaPickerTell(this._t("not_removed", "The image was not removed: it was changed first"));
+    if (this._inForm) this._notePick(was, tell, true);
     this._emit();
   }
 
@@ -1635,6 +1822,7 @@ class BpMediaPicker extends HTMLElement {
     // A NEW image resets the focal point (it belongs to the pixels); the alt
     // text the author typed survives a swap, else the library's own alt seeds it.
     // An alt text the picker cannot show (one per language) stays as it is.
+    const was = this._meta;
     const keptSource = bpWithoutPicture(this._meta.source);
     const hiddenAlt = keptSource && keptSource.alt != null && typeof keptSource.alt !== "string";
     const keptAlt = this._meta.alt && this._meta.alt !== "" ? this._meta.alt : (!hiddenAlt && file.alt) || "";
@@ -1674,8 +1862,13 @@ class BpMediaPicker extends HTMLElement {
     this._setError("");
     this._renderPreview();
     if (this._altInput) this._altInput.value = this._meta.alt || "";
-    if (this._isGone()) return this._tellNotAdded();
-    if (this._inForm) this._notePick();
+    const tell = () => this._tellNotAdded(file.name || file.alt);
+    if (this._isGone()) {
+      if (this._putIn({ doc: this._from && this._from.doc, over: [was], tell: tell, late: true })) return;
+      tell();
+      return this._tellPartsLeft();
+    }
+    if (this._inForm) this._notePick(was, tell);
     this._emit();
     if (this._meta.assetId && (this._meta.width == null || this._meta.height == null)) {
       this._resolveDimensions(this._meta.assetId);
@@ -1751,6 +1944,7 @@ class BpMediaPicker extends HTMLElement {
 
   async _upload(file) {
     if (this._busy) return;
+    this._noteFrom();
     const fd = new FormData();
     fd.append("file", file);
     fd.append("dataset", this._dataset());
@@ -1790,6 +1984,7 @@ class BpMediaPicker extends HTMLElement {
         // The upload receipt names the asset DOCUMENT; store the canonical blob id.
         assetId: bpCanonicalAssetId(data.assetDocId || ""),
         alt: "",
+        name: file.name,
         sha1: data.sha1,
         width: fi.width || data.width,
         height: fi.height || data.height

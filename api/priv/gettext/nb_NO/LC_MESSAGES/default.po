@@ -665,13 +665,23 @@ msgstr "Feltet ble fjernet eller endret før bildet var på plass. Bildet ligger
 
 #: lib/barkpark_web/studio_locale.ex:166
 #, elixir-autogen, elixir-format
+msgid "The image was not removed: it was changed first"
+msgstr "Bildet ble ikke fjernet: Det ble endret først"
+
+#: lib/barkpark_web/studio_locale.ex:167
+#, elixir-autogen, elixir-format
 msgid "The alt text was not kept"
 msgstr "Alt-teksten ble ikke beholdt"
 
-#: lib/barkpark_web/studio_locale.ex:168
+#: lib/barkpark_web/studio_locale.ex:169
 #, elixir-autogen, elixir-format
 msgid "Its image was changed or removed first, or none was chosen yet. You wrote: “%{text}”"
 msgstr "Bildet ble endret eller fjernet først, eller var ikke valgt ennå. Du skrev: «%{text}»"
+
+#: lib/barkpark_web/studio_locale.ex:173
+#, elixir-autogen, elixir-format
+msgid "%{field} was not kept"
+msgstr "%{field} ble ikke beholdt"
 
 #: lib/barkpark_web/studio_locale.ex:1036
 #, elixir-autogen, elixir-format

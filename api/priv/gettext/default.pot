@@ -662,12 +662,22 @@ msgstr ""
 
 #: lib/barkpark_web/studio_locale.ex:166
 #, elixir-autogen, elixir-format
+msgid "The image was not removed: it was changed first"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:167
+#, elixir-autogen, elixir-format
 msgid "The alt text was not kept"
 msgstr ""
 
-#: lib/barkpark_web/studio_locale.ex:168
+#: lib/barkpark_web/studio_locale.ex:169
 #, elixir-autogen, elixir-format
 msgid "Its image was changed or removed first, or none was chosen yet. You wrote: “%{text}”"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:173
+#, elixir-autogen, elixir-format
+msgid "%{field} was not kept"
 msgstr ""
 
 #: lib/barkpark_web/studio_locale.ex:1036
