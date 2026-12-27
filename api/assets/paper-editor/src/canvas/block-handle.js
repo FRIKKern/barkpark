@@ -13,6 +13,7 @@ import { Selection, TextSelection, NodeSelection } from "@tiptap/pm/state";
 import { tiptapToBlock } from "../convert.js";
 import { t, te } from "../i18n.js";
 import { isList, isListItem } from "../portable-text-boundary.js";
+import { holdsBesideText } from "./joining.js";
 
 // Six-dot braille cell: reads as a drag grip without letter-spacing tricks.
 const GRIP = "⠿";
@@ -49,6 +50,16 @@ function topLevelAt(state, index) {
   return { node, from: offset, to: offset + node.nodeSize };
 }
 
+// How a block without words looks, what is said about it, and the canvas's own notes on it. The rest is what it shows, such
+// as a picture's address.
+const SETTINGS = new Set(["id", "bpId", "bpType", "bpSectionCell", "locked", "role", "alt", "caption", "width", "height", "align",
+  "textAlign", "tone", "collapsible", "collapsed", "loop", "numbered", "display", "lang", "priority"]);
+function shows(value) {
+  if (value == null || typeof value !== "object") return value ?? "";
+  const kept = Object.entries(value).filter(([key]) => !SETTINGS.has(key)).map(([key, each]) => [key, shows(each)]).filter(([, each]) => each !== "");
+  return kept.length ? JSON.stringify(kept.sort()) : "";
+}
+
 // One top-level block after one step of a change. Null: the step took it out, or put something else in its place.
 // `block`: { node, from, to }. `map`: the step's. `doc`: the document after it.
 function afterStep({ node, from, to }, map, doc) {
@@ -57,10 +68,12 @@ function afterStep({ node, from, to }, map, doc) {
   let at;
   if (swap) {
     // A picture or another block without words is swapped for itself when a setting of it, or its first id, is written.
+    // Without an id to know it by, it is another block when it shows another thing.
     const now = swap.start === from && swap.end === to ? doc.nodeAt(swap.newStart) : null;
     const id = node.attrs.bpId;
     const same = now?.nodeSize === swap.newEnd - swap.newStart &&
-      (id != null ? now.attrs.bpId === id : now.type === node.type && now.content.eq(node.content));
+      (id != null ? now.attrs.bpId === id : now.type === node.type && now.content.eq(node.content) &&
+        (node.content.size > 0 || shows(now.attrs) === shows(node.attrs)));
     if (!same) return null;
     at = swap.newStart;
   } else {
@@ -180,9 +193,10 @@ export function insertParagraphAfter(editor, index) {
 }
 
 // The blocks the block menu offers "Turn into" for, and the others the keys turn with every word kept. Any other block has
-// something a heading has no place for, such as a callout's title, a note's label or a card's picture.
+// something a heading has no place for, such as a note's label or a card's picture. A callout has it only with a title.
 const MENU_TURNS = ["paragraph", "heading", "bulletList", "orderedList"];
 const KEY_TURNS = new Set([...MENU_TURNS, "taskList", "blockquote", "pullquote", "ingress", "eyebrow", "byline"]);
+const turns = (node) => KEY_TURNS.has(node.type.name) || (node.type.name === "callout" && !holdsBesideText(node));
 
 // The one rule for the turn-into keys and the palette's "Turn into" rows. With `index` it is about that whole top-level
 // block, which turnTopLevelInto turns; without, about the lines the selection stands in, which Tiptap's own commands
@@ -190,14 +204,14 @@ const KEY_TURNS = new Set([...MENU_TURNS, "taskList", "blockquote", "pullquote",
 export function canTurn(editor, index = null) {
   const { state } = editor;
   const block = index == null ? null : topLevelAt(state, index);
-  if (index != null && !(block && KEY_TURNS.has(block.node.type.name))) return false;
+  if (index != null && !(block && turns(block.node))) return false;
   const { from, to } = block || state.selection;
   let lines = 0;
   let kept = true;
   state.doc.nodesBetween(from, to, (node) => {
     if (!node.isTextblock) return true;
     lines += 1;
-    if (!KEY_TURNS.has(node.type.name) || node.attrs.cite) kept = false;
+    if (!turns(node) || node.attrs.cite) kept = false;
     return false;
   });
   return kept && lines > 0;
@@ -278,6 +292,25 @@ export function turnLinesToText(editor) {
     }
     return true;
   }).run();
+}
+
+// Mod-Shift-0 to 8 in a section, a tab, a step or an expandable: the lines the selection stands in are turned, and the others
+// in the box stay as they are. False: such a line can't become that there.
+export function turnLinesInto(editor, kind) {
+  const { doc, selection: { $from, $to } } = editor.state;
+  const level = Number(/^h([1-6])$/.exec(kind)?.[1] ?? 0);
+  if (kind === "paragraph") turnLinesToText(editor);
+  else {
+    let depth = $from.depth;
+    while (depth > 0 && !isList($from.node(depth))) depth -= 1;
+    const [list, turn] = { bullet: ["bulletList", "toggleBulletList"], ordered: ["orderedList", "toggleOrderedList"], task: ["taskList", "toggleTaskList"] }[kind] || [null, "setHeading"];
+    // It is one already.
+    if (list ? $from.node(depth).type.name === list : $from.sameParent($to) && $from.parent.attrs.level === level) return true;
+    // Not with Tiptap's own dispatch: it also sends off the first half of a turn that fails, and the line loses its id.
+    const tr = closeHistory(editor.state.tr);
+    if (editor.commandManager.createChain(tr)[turn]({ level }).run()) editor.view.dispatch(tr.scrollIntoView());
+  }
+  return !editor.state.doc.eq(doc);
 }
 
 // Tiptap's own turn-into keys ask first. True: the key is taken and nothing happens. False: it goes on to Tiptap, which

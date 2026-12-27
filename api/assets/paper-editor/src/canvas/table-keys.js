@@ -24,6 +24,8 @@ function tableAt($pos) {
   return null;
 }
 
+export const inTable = ({ $from, $to }) => !!(tableAt($from) || tableAt($to));
+
 // Takes what stands from `from` to `to` when an end of it is in a table and it is more than words in one line. Null: it
 // is not, and goes as anywhere else. Cells are emptied and keep their own settings. A table goes only when all its cells
 // are taken from outside it. The line at the other end is not joined to a cell: it stays, with the words that are left.
@@ -129,6 +131,16 @@ export const TableKeys = Extension.create({
             event.clipboardData.setData("text/plain", text);
             view.dispatch(cleared.setMeta("uiEvent", "cut"));
             return true;
+          },
+          // An input method or a dead key: ProseMirror deletes what is selected as it starts, and the browser writes.
+          compositionstart(view) {
+            const cleared = view.editable && clearCells(view.state);
+            if (!cleared) return false;
+            view.dispatch(cleared);
+            // Refused, such as in a protected cell: then nothing is selected any more, so nothing is deleted.
+            const { doc, tr } = view.state;
+            if (clearCells(view.state)) view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(cleared.selection.head))));
+            return false;
           },
           // A phone, the browser's Edit menu and Ctrl+K on a Mac delete without a key that says so.
           beforeinput(view, event) {

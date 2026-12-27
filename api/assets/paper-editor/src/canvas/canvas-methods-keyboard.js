@@ -3,12 +3,14 @@ import {
   duplicateTopLevel,
   moveTopLevel,
   topLevelIndexAtSelection,
+  turnLinesInto,
   turnTopLevelInto,
 } from "./block-handle.js";
 import { insertSlashTypeAtSelection } from "./command-palette.js";
 import { isFigureSingletonCanvas } from "./figure-context.js";
-import { keepsBesideText } from "./joining.js";
+import { joinWay, keepsBesideText } from "./joining.js";
 import { slashTriggerAllowsParent } from "./slash-insert.js";
+import { inTable } from "./table-keys.js";
 
 // Only a bare Enter closes an empty picker; Shift/Mod/Alt+Enter stay with it.
 const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey || event.altKey;
@@ -43,7 +45,8 @@ const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey 
         moveTopLevel(this._editor, index, key === "ArrowUp" ? index - 1 : index + 1);
         return true;
       }
-      if (!event.shiftKey && (key === "d" || key === "D")) {
+      // In a table on a Mac, Ctrl+D deletes forward, as in any text there. Cmd+D duplicates.
+      if (!event.shiftKey && (key === "d" || key === "D") && !(joinWay(event) && inTable(this._editor.state.selection))) {
         event.preventDefault();
         duplicateTopLevel(this._editor, topLevelIndexAtSelection(this._editor));
         return true;
@@ -59,10 +62,15 @@ const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey 
       if (event.shiftKey && digit != null && !this._slash?.isOpen?.()) {
         const kind = { 0: "paragraph", 1: "h1", 2: "h2", 3: "h3", 4: "task", 5: "bullet", 6: "ordered", 8: "bullet" }[digit];
         if (kind) {
-          event.preventDefault();
           const index = topLevelIndexAtSelection(this._editor);
-          if (canTurn(this._editor, index)) turnTopLevelInto(this._editor, index, kind);
-          return true;
+          const whole = canTurn(this._editor, index);
+          // In a section or another box only the line is turned. When it can't be, the key goes on.
+          const taken = whole || !canTurn(this._editor) || turnLinesInto(this._editor, kind);
+          if (taken) {
+            event.preventDefault();
+            if (whole) turnTopLevelInto(this._editor, index, kind);
+            return true;
+          }
         }
       }
       if (!event.shiftKey && (key === "k" || key === "K") && this._bubble && !this._editor.state.selection.empty) {

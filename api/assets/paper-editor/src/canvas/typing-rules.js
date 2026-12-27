@@ -6,7 +6,7 @@
 // rule now answers null, Tiptap's word for "not mine", so the key does what it always does. The same
 // answer turns every rule off for a host that asks (`typing-rules`, host-switches.js), at once and
 // for as long as it asks. A mark that turns a whole block (`# `, `- `) also answers null in a block the
-// turn-into keys leave alone, such as a callout, whose title would go: there the letters stay letters.
+// turn-into keys leave alone, such as a callout with a title, which would go: there the letters stay letters.
 import { canTurn } from "./block-handle.js";
 import { typingRulesOff } from "./host-switches.js";
 import { markAllowed, parseVocabulary, transactionVetoesVocabulary } from "./vocabulary.js";

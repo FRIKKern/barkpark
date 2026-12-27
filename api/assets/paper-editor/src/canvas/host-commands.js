@@ -14,7 +14,7 @@
 // can() also asks the field's vocabulary, because the canvas's veto drops an
 // out-of-vocabulary edit silently: a command the field forbids answers false
 // rather than "applying" a no-op. And it asks canTurn, as the turn-into keys do: a
-// callout, a note or a named quote is not turned, because its title or name would go.
+// callout with a title, a note or a named quote is not turned: its title or name would go.
 
 import { allowedBlockTypes, allowedHeadingLevels, markAllowed, quoteTypeFor, pdTypeOf } from "./vocabulary.js";
 import { canTurn, topLevelIndexAtSelection, turnTopLevelInto } from "./block-handle.js";

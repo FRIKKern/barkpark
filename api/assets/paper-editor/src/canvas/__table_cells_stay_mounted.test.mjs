@@ -152,6 +152,69 @@ test("Enter from the line above into a table breaks the line, not the rows", asy
   canvas.undo();
   assert.deepEqual(doc(canvas).toJSON(), before.toJSON());
 });
+test("on a Mac, Ctrl+D in a table deletes forward and Cmd+D duplicates; elsewhere Ctrl+D duplicates", async () => {
+  const d = (canvas, held) => press(canvas, "d", { code: "KeyD", keyCode: 68, ...held });
+  const tables = (canvas) => widths(canvas).length;
+  for (const mac of [true, false]) {
+    if (mac) Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
+    try {
+      const canvas = await mount({}, [paragraph("p", "Above"), TABLE, paragraph("q", "Below")]);
+      const before = doc(canvas);
+      select(canvas, spot(canvas, "a1").to);
+      d(canvas, { metaKey: true });
+      assert.equal(tables(canvas), 2, "Cmd+D");
+      canvas.undo();
+      select(canvas, spot(canvas, "a1").to);
+      const { prevented } = d(canvas, { ctrlKey: true });
+      assert.deepEqual([prevented, tables(canvas)], [true, mac ? 1 : 2]);
+      if (!mac) continue;
+      assert.ok(doc(canvas).eq(before), "last in a cell nothing goes");
+      select(canvas, spot(canvas, "a1").from + 1);
+      assert.equal(d(canvas, { ctrlKey: true }).prevented, false, "in a word the letter is the browser's to delete");
+      assert.ok(doc(canvas).eq(before));
+      select(canvas, spot(canvas, "b1").from + 1, spot(canvas, "c1").from + 1);
+      d(canvas, { ctrlKey: true });
+      assert.deepEqual([texts(canvas).slice(3, 6), widths(canvas)], [["a1", "b", "1"], [[3, 3, 3, 3]]]);
+      select(canvas, spot(canvas, "Below").from);
+      d(canvas, { ctrlKey: true });
+      assert.deepEqual(lines(canvas), ["Above", "Below", "Below"], "outside a table as before");
+    } finally {
+      if (mac) delete navigator.platform;
+    }
+  }
+});
+test("an input method or a dead key over several cells empties them and writes in the first", async () => {
+  const scroll = window.scrollBy;
+  window.scrollBy = () => {}; // jsdom has none
+  const compose = (canvas, kind, data) => canvas._editor.view.dom.dispatchEvent(new window.CompositionEvent(kind, { bubbles: true, data }));
+  for (const [from, to, want, left] of [
+    ["b1", "c2", ["a1", "b\u00e9", "", "", "", "2"], ["Above", "Below"]],
+    ["Above", "b1", ["", "1", "c1", "a2", "", "c2"], ["A\u00e9", "Below"]],
+  ]) {
+    const canvas = await mount({}, [paragraph("p", "Above"), TABLE, paragraph("q", "Below")]);
+    const { view } = canvas._editor;
+    const before = doc(canvas);
+    view.focus();
+    select(canvas, spot(canvas, from).from + 1, spot(canvas, to).from + 1);
+    compose(canvas, "compositionstart", "");
+    assert.deepEqual(widths(canvas), [[3, 3, 3, 3]], "no cell goes");
+    assert.equal(view.composing, true, "it goes on");
+    // What the browser does then: it writes where the caret is, and says it is done.
+    const { node } = view.domAtPos(caret(canvas).from);
+    const letters = node.nodeType === 3 ? node : node.firstChild;
+    letters.data += "\u00e9";
+    window.getSelection().collapse(letters, letters.length);
+    await tick(20);
+    compose(canvas, "compositionend", "\u00e9");
+    await tick(80);
+    assert.deepEqual(texts(canvas).slice(3, 9), want);
+    assert.deepEqual([widths(canvas), lines(canvas)], [[[3, 3, 3, 3]], left]);
+    for (let i = 0; i < 2 && !doc(canvas).eq(before); i++) canvas.undo();
+    assert.deepEqual(doc(canvas).toJSON(), before.toJSON(), "undo brings the words back");
+    canvas.remove();
+  }
+  window.scrollBy = scroll;
+});
 
 // ── the single Table editor ──────────────────────────────────────────────────
 await import("../index.js");
@@ -182,6 +245,9 @@ test("the single Table editor: edges stay, cells are emptied, and a protected ce
   assert.deepEqual([texts(editor), status.hidden], [["", "", "c1"], true]);
   editor._editor.commands.undo();
   assert.deepEqual(texts(editor), ["a1", "b1", "c1"]);
+  select(editor, spot(editor, "b1").from, spot(editor, "c1").to);
+  editor._editor.view.dom.dispatchEvent(new window.CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+  assert.deepEqual([texts(editor), caret(editor).empty], [["a1", "b1", "c1"], true], "an input method deletes nothing there");
   editor.remove();
 });
 

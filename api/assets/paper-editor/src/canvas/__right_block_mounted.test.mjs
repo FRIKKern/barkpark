@@ -100,6 +100,36 @@ test("a new line gets its id while the menu is open, and is still the one delete
   }
 });
 
+const picture = (id, src, more) => ({ ...(id && { id }), type: "image", src, alt: "Boat", ...more });
+for (const [what, next, stays] of [
+  ["another picture without an id", picture(null, "/other.png"), false],
+  ["another picture with an id", picture("n", "/other.png"), false],
+  ["another picture and nothing else new", picture(null, "/other.png", { alt: undefined }), false],
+  ["its first id", picture("n", "/boat.png"), true],
+  ["a new alt text", picture(null, "/boat.png", { alt: "A red boat" }), true],
+  ["a width and its first id", picture("n", "/boat.png", { width: 300 }), true],
+]) test(`the menu is open on a picture without an id, and somebody else puts there ${what}: ${stays ? "it is the same picture" : "the menu closes and nothing goes"}`, async () => {
+  const canvas = await mount({}, [picture(null, "/boat.png", what.endsWith("new") ? { alt: undefined } : {})]);
+  open(canvas, 0);
+  theirs(canvas, [next]);
+  await tick(20);
+  assert.equal(doc(canvas).child(0).attrs.src, next.src, "it is let in");
+  assert.equal(!!menu(), stays);
+  if (!stays) return;
+  choose("delete");
+  assert.deepEqual(texts(canvas), [""]);
+  assert.equal(doc(canvas).child(0).type.name, "paragraph");
+});
+test("a divider without an id gets one while the menu is open, and is still the one deleted", async () => {
+  const canvas = await mount({}, [{ type: "divider" }]);
+  open(canvas, 0);
+  theirs(canvas, [{ id: "n", type: "divider" }]);
+  await tick(20);
+  assert.ok(menu());
+  choose("delete");
+  assert.equal(doc(canvas).child(0).type.name, "paragraph");
+});
+
 for (const [what, next, want] of [
   ["a block comes above", [N, ...FOUR], ["n", "a", "c", "b", "d"]],
   ["its own words change", [A, paragraph("b", "Bread, sliced"), C, D], ["a", "c", "b", "d"]],

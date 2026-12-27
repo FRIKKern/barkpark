@@ -102,8 +102,8 @@ const HELD = {
 };
 const PLACES = {
   "on the page": (block) => block,
-  "in a section": (block) => ({ id: "s", type: "section", title: "S", blocks: [block] }),
-  "in a tab": (block) => ({ id: "s", type: "tabs", tabs: [{ id: "t", label: "S", blocks: [block] }] }),
+  "in a section": (...blocks) => ({ id: "s", type: "section", title: "S", blocks }),
+  "in a tab": (...blocks) => ({ id: "s", type: "tabs", tabs: [{ id: "t", label: "S", blocks }] }),
 };
 const KEYS = [...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(shift), ...[0, 1, 2, 3, 4, 5, 6].map(alt)];
 function untouched(canvas, turn, name) {
@@ -138,6 +138,57 @@ test("in a section and a tab, Mod-Alt and Mod-Shift-7 still turn the line the ca
     doc(canvas).descendants((node) => { kinds.push(node.type.name); });
     assert.ok(kinds.includes(want), key);
     assert.equal(caret(canvas).head, at(canvas, "Body text", 4), key);
+    canvas.remove();
+  }
+});
+const BOXES = {
+  "in a section": PLACES["in a section"], "in a tab": PLACES["in a tab"],
+  "in a step": (...blocks) => ({ id: "s", type: "steps", steps: [{ id: "t", title: "S", blocks }] }),
+  "in an expandable": (...blocks) => ({ id: "s", type: "expandable", summary: "S", blocks }),
+};
+/** Each line on the page: what it is in, itself and its words. */
+const each = (canvas) => { const out = []; doc(canvas).descendants((node, _pos, parent) => { if (node.isTextblock) out.push(`${/Item$/.test(parent.type.name) ? `${parent.type.name} ` : ""}${node.type.name}${node.attrs.level ?? ""} ${node.textContent}`); }); return out; };
+const LINE = { 1: "heading1", 2: "heading2", 3: "heading3", 4: "taskItem paragraph", 5: "listItem paragraph", 6: "listItem paragraph", 8: "listItem paragraph" };
+for (const [where, hold] of Object.entries(BOXES)) test(`Mod-Shift-1 to 8 ${where} turn the line the caret is in, and no other`, async () => {
+  for (const [n, want] of Object.entries(LINE)) for (const more of [[], [paragraph("m", "More")]]) {
+    const canvas = await mount({}, between(hold(paragraph("k", "Body text"), ...more)));
+    const was = doc(canvas);
+    select(canvas, at(canvas, "Body text", 4));
+    const turned = ["paragraph Above", `${want} Body text`, ...more.map(() => "paragraph More"), "paragraph Below"];
+    for (const again of [false, true]) {
+      assert.equal(shift(n)[1](canvas).prevented, true, n);
+      assert.deepEqual(each(canvas), turned, `${n}${again ? ", pressed again" : ""}`);
+      assert.deepEqual([caret(canvas).empty, caret(canvas).head], [true, at(canvas, "Body text", 4)]);
+    }
+    canvas.undo();
+    assert.deepEqual(doc(canvas).toJSON(), was.toJSON(), `${n}, one undo`);
+    canvas.remove();
+  }
+  const canvas = await mount({}, between(hold({ id: "k", type: "heading", level: 2, content: words("Body text") }, paragraph("m", "More"))));
+  select(canvas, at(canvas, "Body text", 4));
+  shift(0)[1](canvas);
+  assert.deepEqual(each(canvas), ["paragraph Above", "paragraph Body text", "paragraph More", "paragraph Below"]);
+});
+test("a line that can't be turned where it is leaves the key to the page", async () => {
+  const canvas = await mount({}, between({ id: "k", type: "columns", cols: 2, columns: [[paragraph("c1", "Body text")], [paragraph("c2", "More")]] }));
+  select(canvas, at(canvas, "Body text", 4));
+  assert.equal(untouched(canvas, shift(4)[1], "a checklist in a column").prevented, false);
+  assert.equal(shift(2)[1](canvas).prevented, true);
+  assert.deepEqual(each(canvas), ["paragraph Above", "heading2 Body text", "paragraph More", "paragraph Below"]);
+});
+for (const [where, hold] of Object.entries(PLACES)) test(`a callout without a title is turned by the keys, the palette, "# " and the toolbar ${where}`, async () => {
+  const TURNS = {
+    ...Object.fromEntries([...[1, 2, 3, 4, 5, 6, 8].map(shift), ...[1, 2, 3].map(alt)]),
+    palette: (canvas) => buildCommandRegistry(canvas._editor).find((row) => row.id === "turn-h2").run(canvas._editor),
+    "# ": (canvas) => { select(canvas, at(canvas, "Body text")); type(canvas, "# "); },
+    toolbar: (canvas) => { assert.equal(canvas.can("setBlockStyle", { style: "h2" }), true); assert.equal(canvas.setBlockStyle("h2"), true); },
+  };
+  for (const [name, turn] of Object.entries(TURNS)) {
+    const canvas = await mount({}, between(hold({ id: "k", type: "callout", tone: "info", content: words("Body text") })));
+    select(canvas, at(canvas, "Body text", 4));
+    turn(canvas);
+    assert.match(each(canvas)[1], /^(heading\d|(task|list)Item paragraph) Body text$/, name);
+    assert.deepEqual(lines(canvas), ["Above", "Body text", "Below"], name);
     canvas.remove();
   }
 });
