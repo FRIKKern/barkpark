@@ -148,9 +148,13 @@ function page({ realLibrary = false, cover = null } = {}) {
   const posts = [];
   view.channel.push = (_kind, payload) => {
     const params = new URLSearchParams(payload.value);
-    posts.push(params);
+    // The change of an input with no name, such as the alt text's own box, is
+    // answered and not saved (`autosave/2` in handlers/fields.ex).
+    const unnamed = payload.meta?._target === "undefined";
+    if (!unnamed) posts.push(params);
     const callbacks = {};
     setTimeout(() => {
+      if (unnamed) return callbacks.ok?.({});
       for (let i = 0; !refuses && params.has(`${place(i)}._key`); i++) {
         const row = rows.find(({ key }) => key === params.get(`${place(i)}._key`));
         const pic = params.getAll(`${place(i)}.pic`).at(-1);
