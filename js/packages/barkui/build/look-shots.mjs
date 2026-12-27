@@ -148,7 +148,7 @@ const boxOpen = async (page, where, slot, trigger, byKeys) => {
 const SCALES = [1, 1.25, 1.5, 1.75, 2]
 const SHIFTS = [0, 0.25, 0.5, 0.75]
 /** The boxes with a line of their own that stand whole in the window, where each stands, and the colours of its line and its
-    fill. Runs in the page. */
+    fill. A hidden box draws none: the sliding piece of a choice lies hidden under the chosen one. Runs in the page. */
 const linesOn = (panels) => {
   const PANEL = '[data-slot="menu-content"], [data-slot="popover-content"]'
   // The fill's three rectangles come first and the line's three after them, whether anything lies under or not.
@@ -159,7 +159,7 @@ const linesOn = (panels) => {
     const [fill, , , line] = layers(el)
     const [red, green, blue, alpha = 1] = (line ?? '').match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0, 0]
     const inside = r.left >= 4 && r.top >= 4 && r.right <= innerWidth - 4 && r.bottom <= innerHeight - 4
-    return { id, who: `${el.dataset.slot ?? 'the chosen row'} "${el.textContent.trim().replace(/\s+/g, ' ').slice(0, 24) || el.value || el.id}"`, line: [red, green, blue], alpha, box: [r.left, r.top, r.right, r.bottom], filled: fill === line, seen: r.width > 0 && el.checkVisibility() && inside }
+    return { id, who: `${el.dataset.slot ?? 'the chosen row'} "${el.textContent.trim().replace(/\s+/g, ' ').slice(0, 24) || el.value || el.id}"`, line: [red, green, blue], alpha, box: [r.left, r.top, r.right, r.bottom], filled: fill === line, seen: r.width > 0 && el.checkVisibility({ visibilityProperty: true }) && inside }
   }).filter((b) => b.seen && b.alpha === 1)
 }
 /** Each side of each box read from the outside in, 6px from the corner: the ground, then the line in its own colour for
