@@ -10,6 +10,7 @@
 import { Extension } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { Selection, TextSelection, NodeSelection } from "@tiptap/pm/state";
+import { Transform } from "@tiptap/pm/transform";
 import { tiptapToBlock } from "../convert.js";
 import { t, te } from "../i18n.js";
 import { isList, isListItem } from "../portable-text-boundary.js";
@@ -240,8 +241,9 @@ function storesMore(list, item) {
 
 // Every list item with a line between `from` and `to` becomes text on its own, in reading order, with all that is in the
 // line. What stands under it, and is not between the two, goes on as a list. The first line of a list that is turned
-// whole keeps the list's id; the others are new blocks. False: an item can't be kept whole, and `tr` is as it was.
-function itemsToText(tr, from, to) {
+// whole keeps the list's id; the others are new blocks. `others`: lines outside a list that become text too. False: an item
+// can't be kept whole or taken out where it is, such as one of several in a checklist in a column, and `tr` is as it was.
+function itemsToText(tr, from, to, others = []) {
   const lines = [];
   const lists = new Map(); // by its place: { id, first, left }, `left` being its lines that are not turned
   let whole = true;
@@ -263,13 +265,20 @@ function itemsToText(tr, from, to) {
     return false;
   });
   if (!whole) return false;
-  const before = tr.steps.length;
-  const now = (pos) => tr.doc.resolve(tr.mapping.slice(before).map(pos));
+  // Tried first on its own, so that a step the page can't hold leaves nothing half done.
+  const trial = new Transform(tr.doc);
+  let fits = true;
+  trial.step = (step) => {
+    if (trial.maybeStep(step).failed) fits = false;
+    return trial;
+  };
+  const now = (pos) => trial.doc.resolve(trial.mapping.map(pos));
   for (const line of lines) {
     // Out of one list at a time, together with all that follows in its item: an item can't begin with a list.
     for (let $line = now(line); isListItem($line.node(-1)); $line = now(line)) {
       const depth = $line.depth - 1;
-      tr.lift($line.blockRange(tr.doc.resolve($line.end(depth) - 1)), depth - 2);
+      trial.lift($line.blockRange(trial.doc.resolve($line.end(depth) - 1)), depth - 2);
+      if (!fits) return false;
     }
   }
   const kept = new Map([...lists.values()].filter(({ left }) => !left).map(({ first, id }) => [first, id]));
@@ -277,8 +286,17 @@ function itemsToText(tr, from, to) {
     // Also for the new ones: an undo then takes away the id a save has given them.
     const $line = now(line);
     const bpId = kept.get(line) ?? null;
-    tr.setNodeMarkup($line.before(), undefined, { ...$line.parent.attrs, bpId, bpType: bpId == null ? null : "paragraph" });
+    trial.setNodeMarkup($line.before(), undefined, { ...$line.parent.attrs, bpId, bpType: bpId == null ? null : "paragraph" });
   }
+  for (const line of others) {
+    const $line = now(line);
+    const around = $line.node(-1);
+    // Where there is something that has no place there, ProseMirror can't say what a line may become.
+    if (!around.type.validContent(around.content)) return false;
+    trial.setBlockType($line.pos, $line.pos, tr.doc.type.schema.nodes.paragraph);
+  }
+  if (!fits) return false;
+  for (const step of trial.steps) tr.step(step);
   return true;
 }
 
@@ -300,11 +318,7 @@ export function turnLinesToText(editor) {
   if (lines < 2 || !items) return editor.chain().focus().setParagraph().run();
   return editor.chain().focus().command(({ tr }) => {
     closeHistory(tr);
-    if (!itemsToText(tr, from, to)) return true;
-    for (const line of others) {
-      const at = tr.mapping.map(line);
-      tr.setBlockType(at, at, state.schema.nodes.paragraph);
-    }
+    itemsToText(tr, from, to, others);
     return true;
   }).run();
 }

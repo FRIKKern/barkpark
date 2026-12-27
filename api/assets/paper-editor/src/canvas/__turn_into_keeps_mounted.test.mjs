@@ -5,7 +5,7 @@
 // Run: node src/canvas/__turn_into_keeps_mounted.test.mjs
 import assert from "node:assert/strict";
 // First: the editor's libraries read which computer this is as they load, and Node's own answer on a Mac makes Mod the Cmd key.
-import { mount, paragraph, press, run, select, tick, type, words } from "./__mounted_canvas.mjs";
+import { mount, paragraph, press, run, select, tick, type, window, words } from "./__mounted_canvas.mjs";
 import { AllSelection, NodeSelection } from "@tiptap/pm/state";
 import { buildCommandRegistry } from "./command-palette.js";
 
@@ -186,6 +186,32 @@ test("a list in a section is numbered, and the title of the callout beside it st
   shift(6)[1](canvas);
   const section = doc(canvas).child(1);
   assert.deepEqual([section.child(0).type.name, section.child(1).type.name, section.child(1).attrs.title], ["orderedList", "callout", "Remember"]);
+});
+test("Mod-Alt-0 and the palette's Paragraph on several lines of a checklist in a column, which can't be taken out there, leave the page as it is without an error", async () => {
+  const errors = [];
+  const hear = (event) => { errors.push(event.error?.message ?? event.message); event.preventDefault(); };
+  window.addEventListener("error", hear);
+  const nested = { ...tasks, items: [{ content: words("Alpha"), checked: true, children: [{ ...tasks, id: "n", items: [{ content: words("Beta"), checked: false }] }] }, { content: words("Gamma"), checked: false }] };
+  const heading = { id: "h", type: "heading", level: 2, content: words("Head") };
+  const paragraphRow = (canvas) => buildCommandRegistry(canvas._editor).find((row) => row.id === "turn-paragraph").run(canvas._editor);
+  try {
+    for (const blocks of [[tasks], [nested], [heading, tasks], [list(), heading, { ...tasks, id: "t" }]]) {
+      for (const [name, turn] of [alt(0), ["the palette", paragraphRow]]) for (const to of ["Beta", "Gamma", "Below"]) {
+        const canvas = await mount({}, between(BOXES["in a column"](...blocks)));
+        select(canvas, at(canvas, blocks.includes(heading) ? "Head" : "Alpha", 2), at(canvas, to, 2));
+        if (blocks.length < 3) untouched(canvas, turn, `${name} to ${to}`);
+        assert.deepEqual(errors, [], `${name} to ${to}`);
+        canvas.remove();
+      }
+    }
+    const canvas = await mount({}, between(BOXES["in a column"](list())));
+    select(canvas, at(canvas, "Alpha", 2), at(canvas, "Beta", 2));
+    alt(0)[1](canvas);
+    assert.deepEqual(each(canvas), ["paragraph Above", "paragraph Alpha", "paragraph Beta", "listItem paragraph Gamma", "paragraph Other", "paragraph Below"]);
+    assert.deepEqual(errors, []);
+  } finally {
+    window.removeEventListener("error", hear);
+  }
 });
 for (const [where, hold] of Object.entries(PLACES)) test(`a callout without a title is turned by the keys, the palette, "# " and the toolbar ${where}`, async () => {
   const TURNS = {
