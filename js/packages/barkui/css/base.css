@@ -747,7 +747,7 @@
      person finds it by, so they stand at 3:1 on every ground above (tests/look.test.mjs). */
   --bark-clean-hair: light-dark(hsl(0 0% 0% / 0.08), hsl(0 0% 100% / 0.08));
   --bark-clean-ring: light-dark(hsl(0 0% 0% / 0.09), hsl(0 0% 100% / 0.1));
-  --bark-clean-edge: light-dark(#bebebe, #5a5a5c);
+  --bark-clean-edge: light-dark(hsl(0 0% 0% / 0.38), hsl(0 0% 100% / 0.3));
   --bark-clean-line: light-dark(#858585, #7c7c7e);
   --bark-clean-mark: light-dark(#666666, #b0b0b2);
   --bark-clean-hover: light-dark(hsl(0 0% 0% / 0.03), hsl(0 0% 100% / 0.04));
@@ -763,7 +763,7 @@
   --bark-clean-danger: light-dark(#b42222, #ff9a9a);
   --bark-clean-danger-hover: light-dark(hsl(0 68% 42% / 0.06), hsl(0 100% 80% / 0.08));
   --bark-clean-danger-press: light-dark(hsl(0 68% 42% / 0.12), hsl(0 100% 80% / 0.14));
-  --bark-clean-lit: light-dark(#ad5d00, #ffdca8);
+  --bark-clean-lit: light-dark(#9c5400, #ffdca8);
   --bark-clean-sel: light-dark(hsl(32.3 100% 33.9% / 0.18), hsl(35.9 100% 82.9% / 0.26));
 }
 
@@ -931,6 +931,9 @@
         color: var(--bark-clean-off);
         opacity: 1;
       }
+      &[data-surface]:where(:not([data-slot="popover-close"])):where(:not([data-variant="solid"]), [data-disabled]) {
+        background-color: var(--ui-background);
+      }
     }
     &[data-slot="popover-close"][aria-label]:has(> svg:only-child) {
       border-color: transparent;
@@ -954,6 +957,7 @@
       background-color: transparent;
 
       /* One with colours of its own keeps its own ground: the track is seen through, and would show the page's. */
+      &[data-surface] { background-color: var(--ui-background); }
       &:where(:not([data-skin], [data-bp-theme], [data-surface], [data-depth])) { background-color: var(--bark-clean-track); }
     }
     &[data-slot="segmented-control-indicator"] { visibility: hidden; transition: none; }
@@ -1021,7 +1025,11 @@
         padding-inline: calc(var(--ui-spacing) * 3);
       }
 
-      &[data-readonly] { --bark-input-bg: var(--bark-clean-hover); }
+      /* The button edge over this fill still clears 3:1 against the ground outside. */
+      &[data-readonly] {
+        --bark-input-bg: light-dark(var(--bark-clean-hair), var(--bark-clean-track));
+        --bark-input-edge: var(--bark-clean-edge);
+      }
       &[data-invalid] {
         --bark-input-edge: var(--bark-clean-danger);
         --bark-input-hover-edge: var(--bark-clean-danger);
@@ -1100,6 +1108,8 @@
       padding: 0;
       border-width: 0;
       background-color: transparent;
+
+      &[data-surface] { background-color: var(--ui-background); }
     }
     [data-slot="toolbar"] &[data-slot="toolbar-group"]:has([data-slot="toggle"]) {
       gap: 2px;
@@ -1240,6 +1250,13 @@
 
         @media (forced-colors: active) { outline-color: Highlight; }
       }
+    }
+    /* The gap is only 2px. Keep the ring inside the item, a pixel clear of its 1px frame. */
+    &[data-slot="segmented-control-item"],
+    [data-slot="toolbar"] &[data-slot="toggle"],
+    [data-slot="toolbar"] &[data-slot="toolbar-button"],
+    [data-slot="toolbar"] &[data-slot="toolbar-link"] {
+      &, &:focus-visible { outline-offset: -4px; }
     }
     &[data-slot="menu-item"],
     &[data-slot="menu-checkbox-item"],

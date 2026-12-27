@@ -337,7 +337,9 @@ const READ = [
   ['choice, chosen', choice('data-checked'), ['focus'], 'ring'],
   ['format, on', bar('toggle', 'data-pressed'), ['focus'], 'ring'],
   ['field', field(), ['focus'], 'ring'],
+  ['field, wrong', field('data-invalid'), ['focus'], 'ring'],
   ['menu row, under the hand', row('data-highlighted'), ['focus'], 'ring'],
+  ['menu row, pressed', () => row()('data-pin="focus-visible hover active"'), ['focus'], 'ring'],
 ]
 const FLOOR = { words: 4.5, edge: 3, frame: 3, ring: 3 }
 const GROUNDS = ['--bark-clean-desk', '--bark-clean-window', '--bark-clean-pane', '--bark-clean-menu']
@@ -379,6 +381,93 @@ function measure(look, html) {
 const under = (found) => found.filter((f) => !(f.got >= FLOOR[f.kind])).map((f) => `${f.kind}: ${f.name} on ${f.ground}: ${f.got.toFixed(2)}:1, under ${FLOOR[f.kind]}`)
 
 describe('contrast', () => {
+  it('the focus ring clears the chosen neighbour and stands at 3:1 on the track and its fills', () => {
+    each((shape, scheme, at) => {
+      const look = lookOf(shape)
+      const found = []
+      for (const [name, part, chosen] of [
+        ['choice', choice('data-unchecked'), choice('data-checked')],
+        ['format', bar('toggle'), bar('toggle', 'data-pressed')],
+        ['format button', bar('toolbar-button'), bar('toggle', 'data-pressed')],
+        ['format link', bar('toolbar-link'), bar('toggle', 'data-pressed')],
+      ]) for (const state of ['', 'hover', 'hover active']) {
+        const pair = part(`data-pin="focus-visible ${state}"`) + chosen(state ? PIN.rest : PIN.hover)
+        const doc = page(pair, `data-look="clean" data-color-scheme="${scheme}"`)
+        const [el, next] = doc.querySelectorAll('[data-read]')
+        const group = el.parentElement
+        group.appendChild(next)
+        const ring = rgba(/^2px solid (.+)$/.exec(look.colour(el, 'outline'))[1])
+        const offset = px(look.colour(el, 'outline-offset'))
+        for (const prop of GROUNDS) {
+          const ground = look.colour(group, prop)
+          const track = on(rgba(look.colour(group, 'background-color')), rgba(ground))
+          const fill = (item) => on(rgba(look.colour(item, 'background-color')), track)
+          const paints = { track, own: fill(el), neighbour: fill(next) }
+          // The same ring must clear the frame beside it and, when the keys move, its own frame.
+          if (offset + 2 >= px(look.value(group, 'gap')) || (offset < 0 && offset + 2 >= -px(look.value(next, 'border-width'))))
+            paints.frame = on(rgba(look.colour(next, 'border-color')), paints.neighbour)
+          for (const [where, paint] of Object.entries(paints))
+            found.push({ name: `${name}, ${state || 'rest'}, ${where}`, kind: 'ring', ground, got: ratio(on(ring, paint), paint) })
+        }
+      }
+      expect(found.length, at).toBeGreaterThan(0)
+      expect(under(found), at).toEqual([])
+    })
+  })
+  const sample = readFileSync(join(import.meta.dirname, '..', 'build', 'look-page.css'), 'utf8')
+  function onEachGround(check) {
+    let count = 0
+    each((shape, scheme, at) => {
+      const look = lookOf(shape, 'a mouse', base + '\n' + sample)
+      const doc = parser.parseFromString(renderLookPage('clean'), 'text/html')
+      doc.documentElement.dataset.colorScheme = scheme
+      doc.querySelector('.lp-side a:not([aria-current])').dataset.pin = 'hover'
+      for (const prop of GROUNDS) {
+        const ground = rgba(look.colour(doc.body, prop))
+        const read = (selector) => {
+          const el = doc.querySelector(selector)
+          const get = (p) => look.colour(el, p)
+          const fill = on(rgba(get('background-color') ?? 'transparent'), ground)
+          const edge = on(rgba(get('border-color') ?? 'transparent'), fill)
+          return { fill: ratio(fill, ground), words: ratio(rgba(get('color')), fill), edge: ratio(edge, ground), inside: ratio(edge, fill) }
+        }
+        check(read, `${at}, ${prop}`)
+        count++
+      }
+    })
+    expect(count).toBeGreaterThan(0)
+  }
+  it('the chosen row stands out more than hover and keeps its words clear', () => {
+    onEachGround((read, at) => {
+      const chosen = read('.lp-side a[aria-current]')
+      expect(chosen.fill, at).toBeGreaterThanOrEqual(1.35)
+      expect(chosen.fill, at).toBeLessThanOrEqual(1.6)
+      expect(chosen.words, at).toBeGreaterThanOrEqual(4.5)
+      expect(read('.lp-side a[data-pin]').fill, at).toBeLessThan(chosen.fill - 0.15)
+    })
+  })
+  it('a read-only field has a fill, a quieter edge than an editable field and more ink than one that is off', () => {
+    onEachGround((read, at) => {
+      const open = read('#lp-title'), still = read('#lp-revision'), off = read('#lp-kind')
+      expect(still.fill, at).toBeGreaterThanOrEqual(1.12)
+      expect(still.fill, at).toBeLessThanOrEqual(1.25)
+      expect(still.words, at).toBeGreaterThanOrEqual(4.5)
+      expect(still.edge, at).toBeLessThan(open.edge)
+      expect(still.inside, at).toBeLessThan(open.inside * 0.85)
+      for (const key of ['fill', 'edge', 'words']) expect(off[key], at).toBeLessThan(still[key])
+    })
+  })
+  it('ordinary buttons and both triggers have a clear edge weaker than the field edge', () => {
+    onEachGround((read, at) => {
+      const field = read('#lp-title')
+      for (const slot of ['button', 'menu-trigger', 'popover-trigger']) {
+        const { edge } = read(`.lp-bar [data-slot="${slot}"]:not([data-variant])`)
+        expect(edge, `${at}, ${slot}`).toBeGreaterThanOrEqual(2.4)
+        expect(edge, `${at}, ${slot}`).toBeLessThanOrEqual(3)
+        expect(edge, `${at}, ${slot}`).toBeLessThan(field.edge)
+      }
+    })
+  })
   it("reads at 4.5:1 and marks at 3:1 on every ground of the look, in light and dark", () => {
     each((shape, scheme, at) => {
       const found = measure(lookOf(shape), `data-look="clean" data-color-scheme="${scheme}"`)
@@ -412,7 +501,7 @@ describe('contrast', () => {
     '--bark-clean-solid-ink': ['light-dark(#ffffff, #0a0a0a)', 'light-dark(#8a8a8a, #6a6a6a)', 'words'],
     '--bark-clean-line': ['light-dark(#858585, #7c7c7e)', 'light-dark(#929292, #6c6c6e)', 'edge'],
     '--bark-clean-mark': ['light-dark(#666666, #b0b0b2)', 'light-dark(#828282, #868688)', 'frame'],
-    '--bark-clean-lit': ['light-dark(#ad5d00, #ffdca8)', 'light-dark(#d88a30, #6a5a40)', 'ring'],
+    '--bark-clean-lit': ['light-dark(#9c5400, #ffdca8)', 'light-dark(#d88a30, #6a5a40)', 'ring'],
   }
   for (const [name, [now, weak, kind]] of Object.entries(WEAKER))
     it(`is red when ${name} is made weaker`, () => {
@@ -520,7 +609,8 @@ describe('sizes, states and movement', () => {
       expect(ratio(rgba(label('color')), menu) / ratio(rgba(off('color')), menu), `${shape}, ${scheme}, heading`).toBeGreaterThan(1.8)
       for (const html of [button(), button('data-variant="destructive"'), (s) => `<button data-read data-slot="menu-trigger" ${s}>More</button>`, (s) => `<button data-read data-slot="popover-trigger" ${s}>More</button>`]) {
         const it = of(html(''))
-        expect(ratio(rgba(it('border-color')), rgba(it('--bark-clean-window'))), `${shape}, ${scheme}, ${html('')}`).toBeGreaterThan(1.8)
+        const window = rgba(it('--bark-clean-window'))
+        expect(ratio(on(rgba(it('border-color')), window), window), `${shape}, ${scheme}, ${html('')}`).toBeGreaterThan(1.8)
       }
     }
   })
@@ -592,6 +682,23 @@ describe('sizes, states and movement', () => {
       expect(ink, html(pin)).toBeDefined()
       expect(fill, html(pin)).toBeDefined()
       expect(ink, html(pin)).not.toBe(fill)
+    }
+  })
+  it('a segmented control, toolbar or trigger paints the same ground with the surface on it as round it', () => {
+    const sheets = { folder: lookOf(), 'sheet by sheet': lookOf('sheet by sheet'), tools: cascade(spell(readSheet(pinStates(toolsFile('0.0.0-test', parts))))) }
+    for (const [name, look] of Object.entries(sheets)) for (const scheme of SCHEMES) for (const surface of SURFACES) {
+      const on = `data-surface="${surface}"`
+      const doc = page(`<div data-barkui data-look="clean" data-color-scheme="${scheme}">
+        <div id="round" ${on}></div>
+        <div data-slot="segmented-control" ${on}></div><div data-slot="toolbar" ${on}></div>
+        <button data-slot="menu-trigger" ${on}>Menu</button><button data-slot="popover-trigger" ${on}>More</button>
+      </div>`)
+      const ground = look.colour(doc.getElementById('round'), 'background-color')
+      for (const el of doc.querySelectorAll('[data-slot]')) {
+        const at = `${name}, ${scheme}, ${surface}, ${el.dataset.slot}`
+        expect(ground, at).toBe(look.colour(el, '--ui-background'))
+        expect(look.colour(el, 'background-color'), at).toBe(ground)
+      }
     }
   })
   it('a choice or a group of tools with a surface of its own is painted in it, and its words can be read there', () => {
