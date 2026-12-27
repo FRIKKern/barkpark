@@ -4,9 +4,10 @@
 // The block menu left the page without focus. In a callout, a note or a card the keys threw the title away.
 // Run: node src/canvas/__turn_into_keeps_mounted.test.mjs
 import assert from "node:assert/strict";
+// First: the editor's libraries read which computer this is as they load, and Node's own answer on a Mac makes Mod the Cmd key.
+import { mount, paragraph, press, run, select, tick, type, words } from "./__mounted_canvas.mjs";
 import { AllSelection, NodeSelection } from "@tiptap/pm/state";
 import { buildCommandRegistry } from "./command-palette.js";
-import { mount, paragraph, press, run, select, tick, type, words } from "./__mounted_canvas.mjs";
 
 const cases = [];
 const test = (name, check) => cases.push([name, check]);

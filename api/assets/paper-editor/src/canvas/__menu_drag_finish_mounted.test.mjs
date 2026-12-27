@@ -5,8 +5,9 @@
 // scrolled the page, and after "Save as master", or when nothing could move, the page was left without the focus.
 // Run: node src/canvas/__menu_drag_finish_mounted.test.mjs
 import assert from "node:assert/strict";
-import { buildCommandRegistry } from "./command-palette.js";
+// First: the editor's libraries read which computer this is as they load, and Node's own answer on a Mac makes Mod the Cmd key.
 import { mount, paragraph, press, run, select, tick, type, window, words } from "./__mounted_canvas.mjs";
+import { buildCommandRegistry } from "./command-palette.js";
 import { applyOps } from "./patch-fold.js";
 
 // jsdom has no layout. Here every block is 40 px high, one each 50 px.
