@@ -104,7 +104,7 @@ Manifest `dry_run` is `false` everywhere in v1 (`m0-decisions.md` A1).
 
 ### Production write-guard
 
-Writes to any server but a loopback one (`localhost`/`127.0.0.1`/`0.0.0.0`/`::1`) prompt `⚠ PROD: … Continue? [y/N]` unless `--yes` or its `/v1/meta` says `production:false`. So do manifest writes to a server named `prod`/`production`. Local UX only.
+Doc, schema, media, task writes off loopback (`localhost`/`127.0.0.1`/`0.0.0.0`/`::1`) prompt `⚠ PROD: … Continue? [y/N]` unless `--yes` or its `/v1/meta` says `production:false`. So do manifest writes to a server named `prod`/`production`. Local UX only.
 
 ## Exit codes
 
