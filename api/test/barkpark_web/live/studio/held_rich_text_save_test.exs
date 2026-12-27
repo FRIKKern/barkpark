@@ -148,6 +148,18 @@ defmodule BarkparkWeb.Studio.HeldRichTextSaveTest do
     assert (assigns(view)[:editor_rt_held] || %{}) == %{}
   end
 
+  # `assert_saved/1` where B's save landed during A's Save, and `both` is
+  # stored. The Save told A "Saved". The word of B's save waited behind it,
+  # and over a form with nothing unsaved it ends the status and says nothing
+  # (`Lifecycle.doc_updated/2`): never a conflict, and A's form holds both.
+  defp assert_saved_both(view, path, both) do
+    assert (assigns(view).flash || %{})["info"] == "Saved"
+    assert assigns(view).save_status == ""
+    refute has_element?(view, @banner)
+    assert (assigns(view)[:editor_rt_held] || %{}) == %{}
+    assert words(FormPath.get(assigns(view).editor_form, path)) == both
+  end
+
   # A typed "mine", which is stored, and the socket went. `then` runs while
   # A's page is away, and the same page comes back on a new socket. The
   # page, its new socket, and what its editor reports.
@@ -259,6 +271,7 @@ defmodule BarkparkWeb.Studio.HeldRichTextSaveTest do
          c do
       c = %{c | surface: @surface}
       {page, a, view} = held(c, @name, @path)
+      assert_held(a, ["mine"])
       b = open(c)
       b_page = page(b)
 
@@ -269,7 +282,7 @@ defmodule BarkparkWeb.Studio.HeldRichTextSaveTest do
       )
 
       assert stored(c, @path) == ["mine more", "B para"]
-      assert_saved(a)
+      assert_saved_both(a, @path, ["mine more", "B para"])
 
       # Pressed again before the page has drawn B's paragraph.
       name = @name
