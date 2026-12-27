@@ -499,7 +499,9 @@ function bpMediaPickerHandOver(held) {
       : null;
   const to = next && next.querySelector(held.control);
   if (!to) return;
-  if (held.control !== ".bp-mp-alt") return to.focus();
+  // The person may have scrolled on since the save was sent.
+  const still = { preventScroll: true };
+  if (held.control !== ".bp-mp-alt") return to.focus(still);
   // Words go with their own picture only: a row with no key can have given its
   // place to another.
   const picture = (m) => m.assetRef || m.assetId || m.url;
@@ -510,7 +512,7 @@ function bpMediaPickerHandOver(held) {
     to.value = was.alt;
     next.setPart("alt", was.alt);
   }
-  to.focus();
+  to.focus(still);
   to.setSelectionRange(held.from, held.to);
 }
 
