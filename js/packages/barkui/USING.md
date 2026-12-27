@@ -47,7 +47,7 @@ Set these on `<html>`, or on any element to change just that part of the page. T
 | `data-surface` | `base`, `raised`, `sunken`, `inverse` | `base` |
 | `data-depth` | `-2`, `-1`, `1`, `2`, `3` | none |
 | `data-corner` | `soft`, `stitch`, `round`, `square` (knit), `smooth` (6px, uncut) | `soft` |
-| `data-look` | `clean`: a new look, for six parts so far (button, segmented control, text field, menu, popover, toolbar); `retro`: today's look, inside a clean piece. Not to be combined with `data-profile="quiet"` | none, which is today's look |
+| `data-look` | `clean`: a new look, drawn after [BarkOS](https://github.com/FRIKKern/barkos), for six parts so far (button, segmented control, text field, menu, popover, toolbar); `retro`: today's look, inside a clean piece. Not to be combined with `data-profile="quiet"` | none, which is today's look |
 | `data-profile` | `quiet`: the calm look, below | none |
 | `data-paper` | `warm`, `plain` | none; `warm` in the quiet profile |
 
