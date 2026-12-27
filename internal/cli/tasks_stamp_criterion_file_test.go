@@ -160,7 +160,7 @@ func TestCriterionTextFileRefusals(t *testing.T) {
 	}{
 		{"null file", []string{"--criterion-text-file", null}, "holds only `null`"},
 		{"null file, inline path", []string{"--criterion-text-file=" + null}, "holds only `null`"},
-		{"both doors",[]string{"--criterion-text", "x", "--criterion-text-file", good}, "not both"},
+		{"both doors", []string{"--criterion-text", "x", "--criterion-text-file", good}, "not both"},
 		{"both doors, reversed", []string{"--criterion-text-file", good, "--criterion-text", "x"}, "not both"},
 		{"no path", []string{"--criterion-text-file", "--met"}, "needs a path"},
 		{"path at the end", []string{"--criterion", "0", "--criterion-text-file"}, "needs a path"},
