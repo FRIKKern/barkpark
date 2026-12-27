@@ -119,7 +119,7 @@ export function numerals(text, { cell = 5, dot = 5 } = {}) {
     x += gw * cell + cell
   }
   const w = x - cell, h = rowsMax * cell
-  return `<span class="px-num"><svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges" aria-hidden="true">${paths.join('')}</svg><span class="sr">${text}</span></span>`
+  return `<span class="px-num"><svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges" aria-hidden="true">${paths.join('')}</svg><span class="sr" style="display:block;visibility:visible;position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap">${text}</span></span>`
 }
 
 // An SVG data URI of a glyph, for CSS masks (pixel tick in a checkbox, blob in a radio).

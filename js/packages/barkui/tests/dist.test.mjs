@@ -176,8 +176,27 @@ describe('a plain page that loads only the folder', () => {
     }
     for (const digit of '0123456789') expect(look.value(doc.body, `--bark-glyph-num-${digit}`)).toMatch(/^url\("data:image\/svg\+xml,/)
     expect(glyphs.mark('check')).toMatch(/^<svg [^>]*aria-hidden="true"/)
-    expect(glyphs.numerals('42')).toContain('<span class="sr">42</span>')
+    expect(glyphs.numerals('42')).toMatch(/<span class="sr" style="[^"]+">42<\/span>/)
     expect(readFileSync(join(first.out, 'marks', 'dog-current.svg'), 'utf8')).toMatch(/^<svg [^>]*>.*fill="currentColor"/s)
+  })
+
+  it('pixel numerals clip only the text and leave one value for a screen reader', async () => {
+    expect.assertions(16)
+    const { numerals } = await import(pathToFileURL(join(first.out, 'glyphs.mjs')).href)
+    for (const css of ['', '.sr { display: none; visibility: hidden }']) {
+      const { document, getComputedStyle } = new JSDOM(`<style>${css}</style>${numerals('1,234.5%')}`).window
+      const number = document.querySelector('.px-num')
+      expect(number.textContent).toBe('1,234.5%')
+      expect(number.querySelectorAll('svg')).toHaveLength(1)
+      expect(number.querySelectorAll('svg[aria-hidden="true"] path')).toHaveLength(8)
+      const text = number.querySelector('span.sr')
+      expect(text.textContent).toBe('1,234.5%')
+      expect(text.closest('[hidden], [aria-hidden="true"]')).toBeNull()
+      const style = getComputedStyle(text)
+      expect([style.position, style.width, style.height, style.overflow, style.clipPath]).toEqual(['absolute', '1px', '1px', 'hidden', 'inset(50%)'])
+      expect(style.display).not.toBe('none')
+      expect(style.visibility).toBe('visible')
+    }
   })
 
   it('paints the skin on <html>, a raised surface, and a nested dark skin', () => {

@@ -451,6 +451,21 @@ describe('sizes, states and movement', () => {
     ['choice', choice('data-checked'), 'height', 28], ['format toggle', bar('toggle'), 'height', 28], ['format button', bar('toolbar-button'), 'height', 28], ['format link', bar('toolbar-link'), 'height', 28],
     ['field', field(), 'height', 28], ['menu row', row(), 'min-height', 28],
   ]
+  it('a text field keeps its desktop size and reaches 16px on narrow screens or with a coarse pointer', () => {
+    let read = 0
+    for (const css of [SHAPES.folder(base), SHAPES['sheet by sheet'](base), toolsFile('test', parts)]) {
+      for (const width of [390, 600, 601, 1280]) for (const pointer of ['fine', 'coarse']) {
+        const look = cascade(readSheet(css, { width, pointer }))
+        for (const where of ['', 'data-look="clean"', 'data-look="retro"', 'data-profile="quiet"']) {
+          const el = page(`<div data-barkui ${where}>${field()('')}</div>`).querySelector('input')
+          const desktop = where === 'data-look="clean"' ? 13 : 14
+          expect(px(look.value(el, 'font-size')), `${where} ${width} ${pointer}`).toBe(width <= 600 || pointer === 'coarse' ? 16 : desktop)
+          read++
+        }
+      }
+    }
+    expect(read).toBe(96)
+  })
   it('a control is 28px for a pointer, and 44 for a finger; only the kind of pointer decides', () => {
     for (const shape of Object.keys(SHAPES)) for (const [name, html, prop, high] of HIGH) {
       expect(px(get(html(''), { shape })(prop)), `${shape}, ${name}`).toBe(high)
