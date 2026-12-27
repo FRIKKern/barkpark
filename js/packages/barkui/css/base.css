@@ -882,6 +882,12 @@
         color: var(--bark-clean-off);
       }
       &[data-variant="ghost"][data-disabled] { border-color: transparent; --bark-corner-edge: transparent; }
+      /* The surface sheet paints this element too. Keep the button's state fills above it. */
+      &[data-surface] {
+        &:not([data-variant="solid"]), &[data-disabled] { background-color: var(--ui-background); }
+        &:hover:not([data-disabled]) { background-color: var(--bark-button-hover-bg); }
+        &:active:not([data-disabled], [data-pending]) { background-color: var(--bark-button-press-bg); }
+      }
     }
 
     /* What opens a menu or a popover is a button that stays lit while it is open. */
@@ -931,6 +937,11 @@
         color: var(--bark-clean-off);
         opacity: 1;
       }
+      &[data-surface]:where(:not([data-slot="popover-close"])):where(:not([data-variant="solid"]), [data-disabled]) {
+        background-color: var(--ui-background);
+        /* On a surface, open and hover share a fill. Keep the open edge distinct. */
+        &[data-open]:not([data-disabled], [data-variant]) { border-color: var(--bark-clean-soft); }
+      }
     }
     &[data-slot="popover-close"][aria-label]:has(> svg:only-child) {
       border-color: transparent;
@@ -954,6 +965,7 @@
       background-color: transparent;
 
       /* One with colours of its own keeps its own ground: the track is seen through, and would show the page's. */
+      &[data-surface] { background-color: var(--ui-background); }
       &:where(:not([data-skin], [data-bp-theme], [data-surface], [data-depth])) { background-color: var(--bark-clean-track); }
     }
     &[data-slot="segmented-control-indicator"] { visibility: hidden; transition: none; }
@@ -1068,6 +1080,10 @@
       font-size: max(0.8125rem, var(--bark-clean-touch-text));
       line-height: 1.25;
 
+      /* Lower the capitals by half the padding. The tick already sits in the middle. */
+      padding-block-start: 3px;
+      & > [data-slot="menu-item-indicator"] { margin-block-end: 3px; }
+
       &[data-highlighted]:not([data-disabled]),
       &[data-open]:not([data-disabled]) { background-color: var(--bark-clean-on); color: var(--bark-clean-ink); }
       &:active:not([data-disabled], [data-pending], [data-readonly]) {
@@ -1100,6 +1116,8 @@
       padding: 0;
       border-width: 0;
       background-color: transparent;
+
+      &[data-surface] { background-color: var(--ui-background); }
     }
     [data-slot="toolbar"] &[data-slot="toolbar-group"]:has([data-slot="toggle"]) {
       gap: 2px;
@@ -1241,6 +1259,16 @@
         @media (forced-colors: active) { outline-color: Highlight; }
       }
     }
+    /* The gap is only 2px. Keep the ring inside the item, a pixel clear of its 1px frame. */
+    &[data-slot="segmented-control-item"],
+    [data-slot="toolbar"] &[data-slot="toggle"],
+    [data-slot="toolbar"] &[data-slot="toolbar-button"],
+    [data-slot="toolbar"] &[data-slot="toolbar-link"] {
+      &, &:focus-visible { outline-offset: -4px; }
+      @media (forced-colors: active) {
+        &:is([data-checked], [data-pressed]):not([data-disabled]):focus-visible { outline-color: HighlightText; }
+      }
+    }
     &[data-slot="menu-item"],
     &[data-slot="menu-checkbox-item"],
     &[data-slot="menu-radio-item"],
@@ -1252,6 +1280,35 @@
     &[data-slot="segmented-control"],
     [data-slot="toolbar"] &[data-slot="toolbar-group"] { border-radius: var(--bark-clean-corner); }
     &[data-slot="popover-content"]:focus-visible { outline: 2px solid var(--bark-clean-lit); outline-offset: 2px; }
+  }
+}
+
+/* Only plain clean actions get the stronger edge. A skin, surface or depth keeps its own colours. */
+@scope ([data-look="clean"]:not([data-profile="quiet"], [data-skin], [data-bp-theme], [data-surface], [data-depth]):not(
+  [data-skin]:not([data-skin="neutral"]) *, [data-bp-theme]:not([data-bp-theme="neutral"]) *, [data-surface] *, [data-depth] *
+)) to ([data-look], [data-profile="quiet"], [data-skin], [data-bp-theme], [data-surface], [data-depth]) {
+  [data-slot="button"],
+  [data-slot="menu-trigger"]:not([data-slot="menubar"] *, [data-slot="menu-content"] *),
+  [data-slot="popover-trigger"],
+  [data-slot="popover-close"] {
+    &:where(:scope, :scope *):not([data-disabled]):not([data-variant="solid"], [data-variant="ghost"]) {
+      --bark-clean-edge: light-dark(hsl(0 0% 0% / 0.43), hsl(0 0% 100% / 0.36));
+    }
+  }
+}
+
+/* Apply the darker amber to the outline itself so nothing inside a popover inherits it. */
+@scope ([data-look="clean"]:not([data-profile="quiet"], [data-corner], [data-skin], [data-bp-theme], [data-surface], [data-depth]):not(
+  [data-skin]:not([data-skin="neutral"]) *, [data-bp-theme]:not([data-bp-theme="neutral"]) *, [data-surface] *, [data-depth] *
+)) to ([data-look], [data-profile="quiet"], [data-corner], [data-skin], [data-bp-theme], [data-surface], [data-depth]) {
+  @media (forced-colors: none) {
+    [data-slot="button"], [data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+    [data-slot="popover-trigger"], [data-slot="popover-close"], [data-slot="popover-content"],
+    [data-slot="menu-item"], [data-slot="menu-checkbox-item"], [data-slot="menu-radio-item"],
+    [data-slot="segmented-control-item"], [data-slot="toolbar"] [data-slot="toggle"],
+    [data-slot="toolbar"] [data-slot="toolbar-button"], [data-slot="toolbar"] [data-slot="toolbar-link"] {
+      &[data-slot]:where(:scope, :scope *):focus-visible { outline: 2px solid light-dark(#9c5400, #ffdca8); }
+    }
   }
 }
 
