@@ -16,12 +16,18 @@ const WIDTHS = { 1440: { viewport: { width: 1440, height: 900 }, deviceScaleFact
 const SCHEMES = ['light', 'dark']
 const FACES = ['Geist', 'Geist Mono']
 const SLOTS = ['button', 'segmented-control', 'segmented-control-item', 'field', 'field-label', 'input', 'field-error', 'menu-trigger', 'popover-trigger', 'toolbar', 'toggle', 'toolbar-button', 'toolbar-separator']
+/** How high each control stands, for a pointer; under a finger every one of them, in both looks, is 44px and no other. */
+const HIGH = {
+  clean: { button: 28, 'button lg': 36, 'menu-trigger': 28, 'popover-trigger': 28, 'segmented-control-item': 28, toggle: 28, 'toolbar-button': 28, input: 28 },
+  retro: { button: 36, 'button lg': 44, 'menu-trigger': 36, 'popover-trigger': 36, 'segmented-control-item': 30, toggle: 30, 'toolbar-button': 30, input: 36 },
+}
+const FINGER = 44
 const TAGS = ['ui-button', 'ui-segmented-control', 'ui-field', 'ui-input', 'ui-menu', 'ui-popover', 'ui-toolbar', 'ui-toggle']
 const READY_MS = 15000
 const REST_MS = 5000
 
 /** What is wrong with the page as it stands, as plain lines; none when it may be pictured. Runs in the page. */
-function wrongOn({ faces, slots, tags, nested }) {
+function wrongOn({ faces, slots, tags, nested, highs, touch }) {
   const wrong = []
   const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.checkVisibility() }
   for (const face of faces) {
@@ -36,18 +42,17 @@ function wrongOn({ faces, slots, tags, nested }) {
   }
   const finger = matchMedia('(pointer: coarse)').matches
   let read = 0
-  for (const el of document.querySelectorAll('button[data-slot="button"]')) {
+  for (const slot of Object.keys(highs.clean).filter((name) => !name.includes(' '))) for (const el of document.querySelectorAll(`[data-slot="${slot}"]`)) {
     if (!shown(el)) continue
-    read++
+    if (slot === 'button') read++
     const look = el.closest('[data-look]').getAttribute('data-look')
     const s = getComputedStyle(el)
-    const who = `the ${look} button "${el.textContent.trim()}"`
+    const who = `the ${look} ${slot} "${el.textContent.trim() || el.value || el.id}"`
     if (!/^"?Geist"?,/.test(s.fontFamily)) wrong.push(`${who} is set in ${s.fontFamily}`)
     const cut = s.clipPath !== 'none'
     if (cut !== (look === 'retro')) wrong.push(`${who} ${cut ? 'has' : 'has not'} the knit corner`)
-    const large = el.getAttribute('data-size') === 'lg'
-    const high = look === 'clean' ? (finger ? 44 : large ? 36 : 28) : large ? 44 : 36
-    if (Math.abs(parseFloat(s.height) - high) > 0.5) wrong.push(`${who} is ${s.height} high, not ${high}px`)
+    const high = finger ? touch : highs[look][el.getAttribute('data-size') === 'lg' ? `${slot} lg` : slot]
+    if (!(Math.abs(parseFloat(s.height) - high) <= 0.5)) wrong.push(`${who} is ${s.height} high, not ${high}px`)
   }
   if (read < (nested ? 12 : 5)) wrong.push(`only ${read} buttons are drawn`)
   if (document.documentElement.scrollWidth > innerWidth) wrong.push(`the page is ${document.documentElement.scrollWidth}px wide in a window of ${innerWidth}`)
@@ -63,7 +68,7 @@ async function open(browser, name, width, scheme) {
   await page.goto(pathToFileURL(join(lookDir, `${name}.html`)).href)
   const where = `${name}, ${width}, ${scheme}`
   await page.waitForSelector('html[data-ready], html[data-failed]', { timeout: READY_MS }).catch(() => said.push(`not ready within ${READY_MS} ms`))
-  // Retro's chosen piece slides to its place when the page opens, so what moves is waited for, but not for ever.
+  // What moves when the page opens is waited for, but not for ever.
   const rest = await page.evaluate(async (ms) => {
     const frame = () => new Promise((done) => requestAnimationFrame(done))
     await frame()
@@ -76,7 +81,7 @@ async function open(browser, name, width, scheme) {
   if (!rest) said.push(`something still moves after ${REST_MS} ms`)
   const failed = await page.getAttribute('html', 'data-failed')
   if (failed) said.push(`a face failed: ${failed}`)
-  const wrong = [...said, ...(await page.evaluate(wrongOn, { faces: FACES, slots: name === 'nested' ? SLOTS.filter((s) => !/popover|error/.test(s)) : SLOTS, tags: TAGS, nested: name === 'nested' }))]
+  const wrong = [...said, ...(await page.evaluate(wrongOn, { faces: FACES, slots: name === 'nested' ? SLOTS.filter((s) => !/popover|error/.test(s)) : SLOTS, tags: TAGS, nested: name === 'nested', highs: HIGH, touch: FINGER }))]
   if (wrong.length) throw new Error(`no picture of ${where}:\n  ${wrong.join('\n  ')}`)
   return { page, context, where, said }
 }

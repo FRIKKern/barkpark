@@ -12,7 +12,7 @@ import { discoverParts } from './parts.mjs'
 
 const root = join(import.meta.dirname, '..')
 export const lookDir = join(root, 'dist', 'look')
-/** The parts the clean look has so far; the page holds every one of them. */
+/** The parts the two looks have so far; the page holds every one of them. */
 export const LOOKED = ['button', 'segmented-control', 'text-field', 'menu', 'popover', 'toolbar']
 export const LOOKS = ['clean', 'retro']
 export const PAGES = [...LOOKS, 'nested']

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barkpark contributors
 
-// The clean look, data-look="clean" (css/base.css, last block). Four halves of one promise:
-//   nothing    with no attribute not one rule of it reaches any part, on any screen
+// The two looks, data-look="clean" and data-look="retro" (css/base.css, last two blocks). Four halves of one promise:
+//   nothing    with no attribute not one rule of either reaches any part, on any screen
 //   nested     clean in retro and retro in clean, at any depth: each piece is what it is alone, value for value
 //   contrast   words at 4.5:1; a field's line, the frame round a choice and the focus ring at 3:1, worked out from the
 //              values on every ground they stand on, and red when one of those values is made weaker
 //   states     hover, pressed, chosen, focus, off, open and error, a finger, less motion and forced colours
 // The look is computed, not drawn (dist-cascade.mjs), from the folder and from the sheets one by one, since apps load
-// both. What it looks like is for the pictures (build/look-shots.mjs).
+// both. What it looks like is for the pictures (build/look-shots.mjs). The clean look comes first; the retro look has a
+// part of its own at the end, and what is said of both, nothing and nested, is said once.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
@@ -94,13 +95,13 @@ const own = (screen) => {
 }
 
 describe('with no data-look', () => {
-  it('not one rule of the look reaches any part, on any screen, and data-look="retro" alone is the same', () => {
+  it('not one rule of either look reaches any part, on any screen', () => {
     let read = 0
     const reached = []
     for (const screen of Object.keys(SCREENS)) {
       const { rules, look } = own(screen)
       expect(rules.length, screen).toBeGreaterThan(60)
-      for (const part of parts) for (const html of ['', 'data-look="retro"', 'data-profile="quiet"', 'data-corner="smooth" data-skin="ember"']) {
+      for (const part of parts) for (const html of ['', 'data-profile="quiet"', 'data-corner="smooth" data-skin="ember"', 'data-surface="inverse"']) {
         const doc = page(part.example, html)
         for (const el of [doc.documentElement, doc.body, ...doc.body.querySelectorAll('*')]) {
           read++
@@ -111,34 +112,40 @@ describe('with no data-look', () => {
     expect(read).toBeGreaterThan(5000)
     expect(reached).toEqual([])
   })
-  it('and with it every one of the six parts is reached, so the test above is not looking at nothing', () => {
+  it('and with either every one of the six parts is reached, so the test above is not looking at nothing', () => {
     const { look } = own('a mouse')
-    for (const name of LOOKED) {
-      const doc = page(parts.find((p) => p.name === name).example, 'data-look="clean"')
+    for (const which of ['clean', 'retro']) for (const name of LOOKED) {
+      const doc = page(parts.find((p) => p.name === name).example, `data-look="${which}"`)
       const hit = [...doc.body.querySelectorAll('[data-slot]')].filter((el) => look.matching(el).length)
-      expect(hit.length, name).toBeGreaterThan(3)
+      expect(hit.length, `${which}, ${name}`).toBeGreaterThan(3)
     }
   })
-  it('the rest of the sheet does not know of it: only the last block names it', () => {
+  it('the rest of the sheet does not know of them: only the last two blocks name them', () => {
     const at = base.indexOf('/* The clean look, data-look="clean"')
     expect(at).toBeGreaterThan(base.indexOf('@keyframes bark-spin'))
-    expect(base.slice(0, at)).not.toMatch(/data-look|--bark-clean-/)
+    expect(base.slice(0, at)).not.toMatch(/data-look|--bark-(clean|retro)-/)
+    // Neither reads the other's names.
+    const then = base.indexOf('/* The retro look, data-look="retro"')
+    expect(then).toBeGreaterThan(at)
+    expect(base.slice(at, then)).not.toMatch(/--bark-retro-/)
+    expect(base.slice(then)).not.toMatch(/--bark-clean-/)
   })
 })
 
-/** Every value the sheets set on every element of `root`, but the look's own names. */
-const valuesIn = (look, root) => [...root.querySelectorAll('*')].map((el) => Object.fromEntries(look.properties(el).filter((p) => !p.startsWith('--bark-clean-')).sort().map((p) => [p, look.colour(el, p)])))
+/** Every value the sheets set on every element of `root`, but the looks' own names. */
+const valuesIn = (look, root) => [...root.querySelectorAll('*')].map((el) => Object.fromEntries(look.properties(el).filter((p) => !/^--bark-(clean|retro)-/.test(p)).sort().map((p) => [p, look.colour(el, p)])))
 const box = (looksIn, inner) => looksIn.reduceRight((html, name, i) => `<div data-look="${name}"${i === looksIn.length - 1 ? ' id="in"' : ''}>${html}</div>`, inner)
 
 describe('nested', () => {
-  // Alone, a piece stands in no look (retro is that) or in one clean root.
+  // Alone, a piece stands in one root of its own look.
   const CASES = [
-    [['clean', 'retro'], []],
+    [['clean', 'retro'], ['retro']],
     [['retro', 'clean'], ['clean']],
     [['clean', 'retro', 'clean'], ['clean']],
-    [['retro', 'clean', 'retro'], []],
+    [['retro', 'clean', 'retro'], ['retro']],
     [['clean', 'clean'], ['clean']],
-    [['clean', 'retro', 'clean', 'retro'], []],
+    [['retro', 'retro'], ['retro']],
+    [['clean', 'retro', 'clean', 'retro'], ['retro']],
   ]
   for (const [nest, alone] of CASES)
     it(`${nest.join(' > ')}: the innermost piece is as it is alone, value for value`, () => {
@@ -148,7 +155,7 @@ describe('nested', () => {
         for (const name of LOOKED) {
           const { example } = parts.find((p) => p.name === name)
           const got = valuesIn(look, page(box(nest, example), `data-color-scheme="${scheme}"`).getElementById('in'))
-          const want = valuesIn(look, alone.length ? page(box(alone, example), `data-color-scheme="${scheme}"`).getElementById('in') : page(`<div id="in">${example}</div>`, `data-color-scheme="${scheme}"`).getElementById('in'))
+          const want = valuesIn(look, page(box(alone, example), `data-color-scheme="${scheme}"`).getElementById('in'))
           expect(got.length, `${at}, ${name}`).toBe(want.length)
           for (const [i, values] of got.entries()) {
             read += Object.keys(values).length
@@ -158,11 +165,11 @@ describe('nested', () => {
       })
       expect(read).toBeGreaterThan(5000)
     })
-  it('the two looks are two: no part of the six has the same values in both', () => {
+  it('the two looks are two, and neither is the page with none: no part of the six has the same values in any pair', () => {
     for (const name of LOOKED) {
       const { example } = parts.find((p) => p.name === name)
-      const [a, b] = [box(['clean'], example), `<div id="in">${example}</div>`].map((html) => JSON.stringify(valuesIn(lookOf(), page(html, 'data-color-scheme="light"').getElementById('in'))))
-      expect(a === b, name).toBe(false)
+      const all = [box(['clean'], example), box(['retro'], example), `<div id="in">${example}</div>`].map((html) => JSON.stringify(valuesIn(lookOf(), page(html, 'data-color-scheme="light"').getElementById('in'))))
+      expect(new Set(all).size, name).toBe(3)
     }
   })
   it('a retro piece takes back the letters and the ground, and a clean one paints its own', () => {
@@ -181,21 +188,22 @@ describe('nested', () => {
   })
   it('no --ui-* name is changed on anything that holds another part', () => {
     const sheet = own('a mouse')
-    const named = sheet.rules.filter((r) => r.decls.some((d) => /^--(ui-|bark-(?!clean-))/.test(d.prop)))
+    const named = sheet.rules.filter((r) => r.decls.some((d) => /^--(ui-|bark-(?!clean-|retro-))/.test(d.prop)))
     expect(named.length).toBeGreaterThan(5)
     // What may set such a name: the box itself, never a root or a box of parts.
     for (const r of named) expect(r.selector).not.toMatch(/data-slot="(menu-content|popover-content|toolbar|segmented-control|field)"\]$/)
     const doc = page('<div id="r" data-look="clean"><div id="p" data-slot="popover-content"></div></div>', '')
-    for (const id of ['r', 'p']) expect(sheet.look.properties(doc.getElementById(id)).filter((p) => /^--(ui-|bark-(?!clean-))/.test(p)), id).toEqual([])
+    for (const id of ['r', 'p']) expect(sheet.look.properties(doc.getElementById(id)).filter((p) => /^--(ui-|bark-(?!clean-|retro-))/.test(p)), id).toEqual([])
   })
   it('a lone part may carry the attribute, and paints no ground round itself', () => {
     each((shape, scheme, at) => {
       const look = lookOf(shape)
-      const doc = page('<button id="it" data-slot="button" data-look="clean">Save</button><div data-look="clean"><button id="in" data-slot="button">Save</button></div><div data-look="clean"><button id="re" data-slot="button" data-look="retro">Save</button></div><button id="no" data-slot="button">Save</button>', `data-color-scheme="${scheme}"`)
+      const doc = page('<button id="it" data-slot="button" data-look="clean">Save</button><div data-look="clean"><button id="in" data-slot="button">Save</button></div><div data-look="clean"><button id="re" data-slot="button" data-look="retro">Save</button></div><button id="no" data-slot="button">Save</button><div data-look="retro"><button id="alone" data-slot="button">Save</button></div><button id="one" data-slot="button" data-look="retro">Save</button>', `data-color-scheme="${scheme}"`)
       const read = (id) => ['background-color', 'border-color', 'color', 'height', 'clip-path', 'border-radius', 'font-size', 'padding-inline'].map((p) => look.colour(doc.getElementById(id), p))
       expect(read('it'), at).toEqual(read('in'))
-      expect(read('re'), at).toEqual(read('no'))
+      for (const id of ['re', 'one']) expect(read(id), `${at}, ${id}`).toEqual(read('alone'))
       expect(read('it'), at).not.toEqual(read('no'))
+      expect(read('re'), at).not.toEqual(read('no'))
     })
   })
 })
@@ -324,7 +332,7 @@ const READ = [
   ['menu row, danger, under the hand', row('data-destructive data-highlighted'), ALL, 'words'],
   ['menu group', () => '<div data-slot="menu-content"><span data-read data-slot="menu-group-label">Set up</span></div>', ['rest'], 'words'],
   ['popover hint', () => '<div data-slot="popover-content"><span data-read data-slot="popover-description">Words</span></div>', ['rest'], 'words'],
-  ['placeholder', field(), ['rest', 'hover'], 'words', '--bark-clean-faint'],
+  ['placeholder', field(), ['rest', 'hover'], 'words', 'placeholder'],
   ['field', field(), ['rest', 'hover'], 'edge'],
   ['field, read-only', field('data-readonly'), ['rest', 'hover'], 'edge'],
   ['field, wrong', field('data-invalid'), ALL, 'edge'],
@@ -340,19 +348,34 @@ const READ = [
   ['menu row, under the hand', row('data-highlighted'), ['focus'], 'ring'],
 ]
 const FLOOR = { words: 4.5, edge: 3, frame: 3, ring: 3 }
-const GROUNDS = ['--bark-clean-desk', '--bark-clean-window', '--bark-clean-pane', '--bark-clean-menu']
-const CASES = READ.flatMap(([name, html, states, kind, ink]) => states.map((state) => ({ name: `${name}, ${state}`, html: html(PIN[state]), kind, ink })))
+/** What a look says of itself: its grounds, what its choices lie on, its placeholder's ink, how its focus ring is drawn and
+    what else of it is read. */
+const CLEAN = {
+  grounds: ['--bark-clean-desk', '--bark-clean-window', '--bark-clean-pane', '--bark-clean-menu'],
+  track: '[data-slot="segmented-control"], [data-slot="toolbar-group"]',
+  placeholder: '--bark-clean-faint',
+  // Outside the box the ring lies on the ground, with the ground between; inside a row it lies on the row's fill.
+  ring: (read, name, ground, fill) => {
+    const ring = /^2px solid (.+)$/.exec(read('outline') ?? '')
+    if (!ring) throw new Error(`${name}: no ring, ${read('outline')}`)
+    return ratio(rgba(ring[1]), px(read('outline-offset')) < 0 ? fill : ground)
+  },
+  more: [],
+}
+const casesOf = (read) => read.flatMap(([name, html, states, kind, ink]) => states.map((state) => ({ name: `${name}, ${state}`, html: html(PIN[state]), kind, ink })))
+const CASES = casesOf(READ)
 
 /** Every case under one root, as { name, kind, ground, got }. A row, and all else on a menu, stands on the menu alone. */
-function measure(look, html) {
-  const doc = page(`<main id="root">${CASES.map((c, i) => `<div data-case="${i}">${c.html}</div>`).join('')}</main>`, html)
+function measure(look, html, of = CLEAN) {
+  const cases = [...CASES, ...casesOf(of.more)]
+  const doc = page(`<main id="root">${cases.map((c, i) => `<div data-case="${i}">${c.html}</div>`).join('')}</main>`, html)
   const found = []
-  for (const [i, c] of CASES.entries()) {
+  for (const [i, c] of cases.entries()) {
     const el = doc.querySelector(`[data-case="${i}"] [data-read]`)
     const get = (prop) => look.colour(el, prop)
-    const layer = el.closest('[data-slot="menu-content"], [data-slot="popover-content"]')
-    const grounds = layer ? [look.colour(layer, 'background-color')] : [...new Set(GROUNDS.map(get))]
-    const track = el.closest('[data-slot="segmented-control"], [data-slot="toolbar-group"]')
+    const layer = el.parentElement.closest('[data-slot="menu-content"], [data-slot="popover-content"]')
+    const grounds = layer ? [look.colour(layer, 'background-color')] : [...new Set(of.grounds.map(get))]
+    const track = el.closest(of.track)
     for (const text of grounds) {
       const behind = rgba(text)
       if (behind[3] !== 1) throw new Error(`${c.name}: a ground that is seen through, ${text}`)
@@ -361,15 +384,10 @@ function measure(look, html) {
       const fill = on(rgba(get('background-color') ?? 'transparent'), ground)
       const line = () => rgba(get('border-color'))
       const got = {
-        words: () => ratio(rgba(get(c.ink ?? 'color')), fill),
+        words: () => ratio(rgba(get(c.ink ? of[c.ink] : 'color')), fill),
         edge: () => ratio(on(line(), fill), ground),
         frame: () => Math.min(ratio(on(line(), fill), ground), ratio(on(line(), fill), fill)),
-        // Outside the box the ring lies on the ground, with the ground between; inside a row it lies on the row's fill.
-        ring: () => {
-          const ring = /^2px solid (.+)$/.exec(get('outline') ?? '')
-          if (!ring) throw new Error(`${c.name}: no ring, ${get('outline')}`)
-          return ratio(rgba(ring[1]), px(get('outline-offset')) < 0 ? fill : ground)
-        },
+        ring: () => of.ring(get, c.name, ground, fill),
       }[c.kind]()
       found.push({ name: c.name, kind: c.kind, ground: text, got })
     }
@@ -613,5 +631,330 @@ describe('the page in both looks', () => {
     const doc = parser.parseFromString(renderLookPage('nested'), 'text/html')
     const chain = (el) => { const out = []; for (let n = el; n; n = n.parentElement) if (n.dataset.piece) out.unshift(n.dataset.look); return out.join(' > ') }
     expect([...doc.querySelectorAll('[data-piece]')].map(chain)).toEqual(['clean', 'clean > retro', 'clean > retro > clean', 'retro', 'retro > clean', 'retro > clean > retro'])
+  })
+})
+
+// ---------- the retro look ----------
+const RETRO_SLOTS = ['button', 'segmented-control', 'segmented-control-item', 'segmented-control-indicator', 'field-label', 'field-description', 'field-error', 'input', 'menu-trigger', 'popover-trigger', 'popover-close', 'popover-content', 'popover-title', 'popover-description', 'menu-content', 'menu-item', 'menu-checkbox-item', 'menu-radio-item', 'menu-item-indicator', 'menu-group-label', 'menu-shortcut', 'menu-separator', 'toolbar', 'toolbar-separator', 'toolbar-button', 'toolbar-link', 'toggle']
+const opener = (slot, more = '') => (s) => `<button data-read data-slot="${slot}" ${more} ${s}>More</button>`
+const close = (s) => `<button data-read data-slot="popover-close" data-popover-corner aria-label="Close" ${s}><svg></svg></button>`
+const EVERY = [
+  ['button', button(), 'height', 36], ['small button', button('data-size="sm"'), 'height', 28], ['main action', button('data-variant="solid" data-size="lg"'), 'height', 44],
+  ['menu trigger', opener('menu-trigger'), 'height', 36], ['quiet menu trigger', opener('menu-trigger', 'data-variant="ghost"'), 'height', 36], ['popover trigger', opener('popover-trigger'), 'height', 36],
+  ['popover close', close, 'height', 36], ['popover close, across', close, 'width', 36],
+  ['choice', choice('data-unchecked'), 'height', 30], ['choice, chosen', choice('data-checked'), 'height', 30], ['format toggle', bar('toggle'), 'height', 30], ['format, on', bar('toggle', 'data-pressed'), 'height', 30],
+  ['format button', bar('toolbar-button'), 'height', 30], ['format link', bar('toolbar-link'), 'height', 30], ['field', field(), 'height', 36], ['menu row', row(), 'min-height', 32],
+]
+const CUT = [...EVERY.map(([name, html]) => [name, html]), ...['segmented-control', 'toolbar', 'menu-content', 'popover-content'].map((slot) => [slot, (s) => `<div data-read data-slot="${slot}" ${s}></div>`])]
+
+describe('the retro look', () => {
+  const at = (look, body, html = 'data-look="retro" data-color-scheme="light"') => {
+    const doc = page(body, html)
+    return (prop, el = doc.querySelector('[data-read]')) => look.colour(el, prop)
+  }
+  const get = (body, { shape = 'folder', screen, scheme = 'light', html = '' } = {}) => at(lookOf(shape, screen), body, `data-look="retro" data-color-scheme="${scheme}" ${html}`)
+  const RETRO = {
+    grounds: ['--bark-retro-desk', '--bark-retro-window', '--bark-retro-menu'],
+    track: '[data-slot="segmented-control"], [data-slot="toolbar"]',
+    placeholder: '--bark-retro-soft',
+    // The ring is the box's own edge, so it is read against the ground outside and against what lies inside it.
+    ring: (read, name, ground, fill) => {
+      const m = /^inset 0 0 0 1px (.+)$/.exec(read('box-shadow') ?? '')
+      if (!m || m[1] !== read('border-color')) throw new Error(`${name}: no ring, ${read('box-shadow')} in ${read('border-color')}`)
+      const gap = rgba(read('--bark-retro-gap'))
+      return Math.min(ratio(rgba(m[1]), ground), ratio(rgba(m[1]), gap[3] ? gap : fill))
+    },
+    more: [
+      ['button', button(), ['rest', 'hover'], 'edge'],
+      ['menu trigger', opener('menu-trigger'), ['rest', 'hover'], 'edge'],
+      ['popover trigger', opener('popover-trigger'), ['rest', 'hover'], 'edge'],
+      ['button, danger', button('data-variant="destructive"'), ['rest', 'hover'], 'edge'],
+      ['menu', () => '<div data-read data-slot="menu-content"></div>', ['rest'], 'edge'],
+      ['popover', () => '<div data-read data-slot="popover-content"></div>', ['rest'], 'edge'],
+      ['field, wrong', field('data-invalid'), ['focus'], 'ring'],
+      ['button, danger', button('data-variant="destructive"'), ['focus'], 'ring'],
+      ['choice, chosen and off', choice('data-checked data-disabled'), ['rest'], 'words'],
+      ['field, off', field('data-disabled'), ['rest'], 'words'],
+    ],
+  }
+
+  it('alone it reaches its six parts and no slot that is not theirs, so any other part is as with no attribute', () => {
+    for (const screen of Object.keys(SCREENS)) {
+      const { look } = own(screen)
+      const wrong = []
+      for (const part of parts) {
+        const doc = page(part.example, 'data-look="retro"')
+        const hit = [...doc.body.querySelectorAll('*')].filter((el) => look.matching(el).length)
+        for (const el of hit) if (!RETRO_SLOTS.includes(el.dataset.slot)) wrong.push(`${screen}, ${part.name}: ${el.dataset.slot ?? el.localName}`)
+        if (LOOKED.includes(part.name)) expect(hit.length, `${screen}, ${part.name}`).toBeGreaterThan(3)
+      }
+      expect(wrong).toEqual([])
+    }
+  })
+  it('changes no name of the sheet on a root but the corner, which is its own', () => {
+    const doc = page('<div data-slot="popover-content" data-read></div>', 'data-look="retro"')
+    const { look } = own('a mouse')
+    const names = (el) => look.properties(el).filter((p) => /^--(ui-|bark-(?!clean-|retro-))/.test(p))
+    expect(names(doc.documentElement).sort()).toEqual(['--bark-corner', '--bark-corner-step'])
+    expect(names(doc.querySelector('[data-read]'))).toEqual([])
+  })
+
+  it('reads at 4.5:1 and marks at 3:1 on every ground of the look, in light and dark', () => {
+    each((shape, scheme, where) => {
+      const found = measure(lookOf(shape), `data-look="retro" data-color-scheme="${scheme}"`, RETRO)
+      for (const kind of Object.keys(FLOOR)) expect(found.filter((f) => f.kind === kind).length, `${where}, ${kind}`).toBeGreaterThan(5)
+      if (shape === 'folder') console.log(`the retro look, ${scheme}: ${found.length} read; lowest ${Object.keys(FLOOR).map((kind) => { const least = found.filter((f) => f.kind === kind).reduce((a, b) => (b.got < a.got ? b : a)); return `${kind} ${least.got.toFixed(2)}:1 (${least.name}, on ${least.ground})` }).join('; ')}`)
+      expect(under(found), where).toEqual([])
+    })
+  }, 60_000)
+  it('and in every skin on every surface, where the look gives the shape alone', () => {
+    let read = 0
+    for (const skin of skinNames(tokens)) for (const surface of SURFACES) for (const scheme of SCHEMES) {
+      const found = measure(lookOf(), `data-look="retro" data-skin="${skin}" data-surface="${surface}" data-color-scheme="${scheme}"`, RETRO)
+      read += found.length
+      expect(under(found), `${skin}, ${surface}, ${scheme}`).toEqual([])
+    }
+    expect(read).toBeGreaterThan(CASES.length * SURFACES.length * 2)
+  }, 60_000)
+  const WEAKER = {
+    ink: ['light-dark(#0a0a0a, #f2f2f2)', 'light-dark(#808080, #7c7c7c)', 'words'],
+    soft: ['light-dark(#5a5a5a, #aaaaaa)', 'light-dark(#787878, #7c7c7c)', 'words'],
+    danger: ['light-dark(#a81f1f, #ff8f8f)', 'light-dark(#cc3a3a, #c06060)', 'words'],
+    'solid-ink': ['light-dark(#ffffff, #0a0a0a)', 'light-dark(#8a8a8a, #6a6a6a)', 'words'],
+    edge: ['light-dark(#6e6e6e, #929292)', 'light-dark(#949494, #585858)', 'edge'],
+    mark: ['light-dark(#3d3d3d, #cfcfcf)', 'light-dark(#858585, #7c7c7c)', 'frame'],
+    lit: ['light-dark(#0a0a0a, #f2f2f2)', 'light-dark(#949494, #545454)', 'ring'],
+  }
+  for (const [name, [now, weak, kind]] of Object.entries(WEAKER))
+    it(`is red when --bark-retro-${name} is made weaker`, () => {
+      const line = `--bark-retro-${name}: ${now};`
+      expect(base.split(line).length, `${line} stands once in the sheet`).toBe(2)
+      const planted = base.replace(line, `--bark-retro-${name}: ${weak};`)
+      for (const scheme of SCHEMES) expect(under(measure(lookOf('folder', 'a mouse', planted), `data-look="retro" data-color-scheme="${scheme}"`, RETRO)).filter((f) => f.startsWith(kind)).length, scheme).toBeGreaterThan(0)
+    })
+  /** What tells where one is and where a thing ends, by shade alone: the step each stands off its ground. */
+  const steps = (sheet, scheme) => {
+    const read = at(lookOf('folder', 'a mouse', sheet), '<i data-read></i>', `data-look="retro" data-color-scheme="${scheme}"`)
+    return [['chosen', 'window', 1.5], ['chosen', 'track', 1.25], ['hover', 'menu', 1.25], ['hair', 'window', 1.8], ['hair', 'menu', 1.8], ['slab', 'window', 1.2]]
+      .map(([a, b, floor]) => [`${a} on ${b}, ${scheme}`, ratio(rgba(read(`--bark-retro-${a}`)), rgba(read(`--bark-retro-${b}`))), floor]).filter(([, got, floor]) => !(got >= floor)).map(([name]) => name)
+  }
+  it('the chosen row, the row under the hand and the lines are seen in the dark as in the light, and red when they fade', () => {
+    for (const scheme of SCHEMES) expect(steps(base, scheme)).toEqual([])
+    for (const [now, faint, says] of [
+      ['--bark-retro-chosen: light-dark(#cfcfcf, #3d3d3d);', '--bark-retro-chosen: light-dark(#eaeaea, #151515);', 'chosen on window'],
+      ['--bark-retro-hover: light-dark(#dedede, #303030);', '--bark-retro-hover: light-dark(#f4f4f4, #1c1c1c);', 'hover on menu'],
+      ['--bark-retro-hair: light-dark(#bdbdbd, #4d4d4d);', '--bark-retro-hair: light-dark(#e0e0e0, #141414);', 'hair on menu'],
+    ]) {
+      expect(base.split(now).length, now).toBe(2)
+      for (const scheme of SCHEMES) expect(steps(base.replace(now, faint), scheme)).toContain(`${says}, ${scheme}`)
+    }
+  })
+
+  it('a control has its own height for a pointer, and 44px for a finger, every one of them', () => {
+    for (const shape of Object.keys(SHAPES)) for (const [name, html, prop, high] of EVERY) {
+      expect(px(get(html(''), { shape })(prop)), `${shape}, ${name}`).toBe(high)
+      expect(px(get(html(''), { shape, screen: 'a finger' })(prop)), `${shape}, ${name}, a finger`).toBe(44)
+    }
+    for (const shape of Object.keys(SHAPES)) {
+      expect(px(get(field()(''), { shape, screen: 'a finger' })('font-size'))).toBe(16)
+      for (const [name, html] of EVERY.filter(([n]) => !/field|close|small|main/.test(n))) expect(px(get(html(''), { shape })('font-size')), `${shape}, ${name}`).toBe(14)
+    }
+  }, 60_000)
+  it('what stands side by side is one box: a button, and what opens a menu or a popover, are the same in every state', () => {
+    const PROPS = ['height', 'padding-inline', 'font-size', 'font-weight', 'line-height', 'border-color', 'background-color', 'color', 'border-radius', 'clip-path', 'background-image', 'background-position', 'background-size', 'box-shadow', 'transition']
+    each((shape, scheme, where) => {
+      for (const more of ['', 'data-variant="solid"', 'data-variant="ghost"', 'data-variant="destructive"', 'data-disabled']) for (const pin of Object.values(PIN)) {
+        const [a, ...others] = ['button', 'menu-trigger', 'popover-trigger'].map((slot) => { const read = get(opener(slot, more)(pin), { shape, scheme }); return PROPS.map((p) => read(p)) })
+        for (const b of others) expect(b, `${where}, ${more}, ${pin}`).toEqual(a)
+      }
+    })
+  }, 60_000)
+  it('one cut and one line of stitches on every box, each line whole at every step, at rest and under the keys, in every knit corner', () => {
+    const lay = (text, W, H) => splitTop(text).map((pair) => splitTop(pair, ' ')).map(([x, y]) => [[x, W], [y, H]])
+    const length = (text, all) => { const value = px(text.replaceAll('100%', `${all}px`)); if (!Number.isFinite(value)) throw new Error(`no length: ${text}`); return value }
+    const draw = (read, W, H, bands) => {
+      const pts = lay(/^polygon\(([^]*)\)$/.exec(read('clip-path').trim())[1], W, H).map((p) => p.map(([v, all]) => length(v, all)))
+      const inside = (x, y) => {
+        if (x < 0 || y < 0 || x >= W || y >= H) return false
+        let is = false
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          const [[a, b], [c, d]] = [pts[i], pts[j]]
+          if (b > y + 0.5 !== d > y + 0.5 && x + 0.5 < ((c - a) * (y + 0.5 - b)) / (d - b) + a) is = !is
+        }
+        return is
+      }
+      const images = splitTop(read('background-image'))
+      const sizes = lay(read('background-size'), W, H).map((p) => p.map(([v, all]) => length(v, all)))
+      // A percentage in a position leaves room for the size of what is placed.
+      const rects = lay(read('background-position'), W, H).map((p, i) => { const size = sizes[i % sizes.length]; return p.map(([v, all], k) => [length(v, all) - (v.includes('100%') ? size[k] : 0), size[k]]) })
+      const [ring, gap] = [images[0], images.at(-1)]
+      let wrong = 0
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (!inside(x, y)) continue
+        const from = (w) => { for (let dy = -w; dy <= w; dy++) for (let dx = -w; dx <= w; dx++) if (!inside(x + dx, y + dy)) return true; return false }
+        const top = images.findIndex((_, i) => rects[i % rects.length].every(([start, size], k) => (k ? y : x) >= start && (k ? y : x) < start + size))
+        const side = Math.min(x, y, W - 1 - x, H - 1 - y) < bands[0]
+        const got = side ? ring : images[top]
+        const want = from(bands[0]) ? ring : bands[1] && from(bands[1]) ? gap : undefined
+        if (got !== want) wrong++
+      }
+      return wrong
+    }
+    for (const shape of Object.keys(SHAPES)) for (const [corner, deep] of [['', 4], ['data-corner="soft"', 4], ['data-corner="stitch"', 2], ['data-corner="round"', 6], ['data-corner="square"', 0]]) {
+      const [rest, keys] = ['', PIN.focus].map((pin) => get(button()(pin), { shape, html: corner }))
+      expect(px(rest('--bark-corner')), corner).toBe(deep)
+      for (const [W, H] of [[71, 36], [30, 30]]) {
+        expect(draw(rest, W, H, [1]), `${shape}, ${corner}, ${W} by ${H}, at rest`).toBe(0)
+        expect(draw(keys, W, H, [2, 4]), `${shape}, ${corner}, ${W} by ${H}, under the keys`).toBe(0)
+      }
+      for (const pin of ['', PIN.focus]) for (const [name, html] of CUT) {
+        const [it, same] = [get(html(pin), { shape, html: corner }), get(button()(pin), { shape, html: corner })]
+        for (const prop of ['clip-path', 'background-position', 'background-size', 'background-repeat', 'background-origin', 'border-radius']) expect(it(prop), `${shape}, ${corner}, ${name}, ${prop}`).toBe(same(prop))
+        // The stitches are the edge's own colour, so nothing of another line shows beside it.
+        expect(splitTop(it('background-image')).slice(0, 16), `${shape}, ${name}`).toEqual(Array(16).fill(`linear-gradient(${it('border-color')} 0 0)`))
+      }
+    }
+  }, 60_000)
+  it('what is on has a fill and a frame of its own; the reversal is for the main action alone', () => {
+    each((shape, scheme, where) => {
+      const main = get(button('data-variant="solid"')(''), { shape, scheme })
+      expect(ratio(rgba(main('background-color')), rgba(main('--bark-retro-window'))), where).toBeGreaterThan(12)
+      for (const [html, beside] of [[bar('toggle', 'data-pressed'), bar('toggle')], [choice('data-checked'), choice('data-unchecked')]]) for (const pin of Object.values(PIN).slice(0, 3)) {
+        const [is, not] = [html, beside].map((h) => get(h(pin), { shape, scheme }))
+        expect([is('background-color'), is('border-color'), is('color')], where).toEqual(['chosen', 'mark', 'ink'].map((n) => is(`--bark-retro-${n}`)))
+        expect(not('border-color'), where).toBe('transparent')
+        expect(ratio(rgba(is('background-color')), rgba(is('--bark-retro-window'))), where).toBeLessThan(3)
+      }
+    })
+  })
+  it('what can be chosen is in full ink, and what is off is pale with no edge: a field that is off is a slab, never an open box', () => {
+    each((shape, scheme, where) => {
+      const of = (html) => get(html, { shape, scheme })
+      for (const [name, html] of [['choice', choice('data-unchecked')], ['toggle', bar('toggle')], ['tool', bar('toolbar-button')], ['link', bar('toolbar-link')], ['row', row()], ['button', button()], ['main', button('data-variant="solid"')], ['opener', opener('menu-trigger')]]) for (const pin of ['', PIN.hover, PIN.press]) {
+        const [can, off] = [of(html('')), of(html(`data-disabled ${pin}`))]
+        if (name !== 'main') expect(can('color'), `${where}, ${name}`).toBe(can('--bark-retro-ink'))
+        expect(off('color'), `${where}, ${name}`).toBe(off('--bark-retro-off'))
+        expect([off('border-color'), off('opacity') ?? '1'], `${where}, ${name}`).toEqual(['transparent', '1'])
+        const ground = rgba(can('--bark-retro-window'))
+        expect(ratio(rgba(can('--bark-retro-ink')), ground) / ratio(rgba(off('color')), ground), `${where}, ${name}`).toBeGreaterThan(3.5)
+      }
+      const [open, still, off] = ['', 'data-readonly', 'data-disabled'].map((s) => of(field()(s)))
+      const both = (it) => [it('background-color'), it('border-color')]
+      expect(both(open), where).toEqual([open('--bark-retro-well'), open('--bark-retro-edge')])
+      expect(both(still), where).toEqual([open('--bark-retro-slab'), open('--bark-retro-edge')])
+      expect(both(off), where).toEqual([open('--bark-retro-slab'), 'transparent'])
+      expect([open, still, off].map((it) => it('color')), where).toEqual(['ink', 'ink', 'soft'].map((n) => open(`--bark-retro-${n}`)))
+    })
+  }, 60_000)
+  it('red is in the words, never in a fill at rest, and the cross in a popover has no box', () => {
+    each((shape, scheme, where) => {
+      const red = get(button('data-variant="destructive"')(''), { shape, scheme })
+      expect(['color', 'background-color', 'border-color'].map((p) => red(p)), where).toEqual(['danger', 'window', 'edge'].map((n) => red(`--bark-retro-${n}`)))
+      const cross = get(close(''), { shape, scheme })
+      expect(['color', 'background-color', 'border-color'].map((p) => cross(p)), where).toEqual([cross('--bark-retro-soft'), 'transparent', 'transparent'])
+      const wrong = get(field('data-invalid')(PIN.focus), { shape, scheme })
+      for (const prop of ['border-color', 'caret-color']) expect(wrong(prop), `${where}, ${prop}`).toBe(wrong('--bark-retro-danger'))
+    })
+    // Level with the title's first line, 16px down and 24px high, for a pointer and for a finger.
+    for (const shape of Object.keys(SHAPES)) for (const [screen, high] of [['a mouse', 36], ['a finger', 44]]) {
+      const it = get(close(''), { shape, screen })
+      expect(['height', 'inset-block-start', 'inset-inline-end'].map((p) => px(it(p))), `${shape}, ${screen}`).toEqual([high, 28 - high / 2, 28 - high / 2])
+    }
+  })
+  it('the mark of the keys leaves a row its room: 2px of ring, 12px to the words, and the row keeps its fill', () => {
+    for (const shape of Object.keys(SHAPES)) for (const kind of ['menu-item', 'menu-checkbox-item', 'menu-radio-item']) {
+      const it = get(`<div data-slot="menu-content"><span data-read data-slot="${kind}" data-highlighted ${PIN.focus}>Rename</span></div>`, { shape })
+      expect([px(it('padding-inline')), px(it('padding-inline-start') ?? it('padding-inline'))], kind).toEqual(kind === 'menu-item' ? [12, 12] : [12, 36])
+      expect([it('--bark-retro-gap'), it('background-color')], kind).toEqual(['transparent', it('--bark-retro-hover')])
+    }
+  })
+  it('nothing takes time, so less motion is the same', () => {
+    for (const screen of ['a mouse', 'less motion']) for (const shape of Object.keys(SHAPES)) for (const [name, html] of EVERY) expect(get(html(PIN.press), { shape, screen })('transition'), `${screen}, ${shape}, ${name}`).toBe('none')
+  })
+  it('a data-corner on the same element, or nearer, is the one that shows; a smooth page farther out is not', () => {
+    for (const shape of Object.keys(SHAPES)) for (const [name, html] of CUT.filter(([n]) => !/popover-content|menu-content|trigger|close|choice|segmented|toolbar/.test(n))) {
+      const smooth = [at(lookOf(shape), html(PIN.focus), 'data-look="retro" data-corner="smooth"'), at(lookOf(shape), `<div data-corner="smooth">${html(PIN.focus)}</div>`, 'data-look="retro"')]
+      for (const it of smooth) {
+        expect(it('clip-path'), `${shape}, ${name}`).toBe('none')
+        expect(it('box-shadow'), `${shape}, ${name}`).toMatch(/^\s*0 0 0 2px/)
+      }
+      expect(at(lookOf(shape), `<div data-corner="round">${html('')}</div>`, 'data-look="retro"')('--bark-corner'), name).toBe('6px')
+      const over = at(lookOf(shape), `<div data-look="retro">${html('')}</div>`, 'data-corner="smooth"')
+      expect([over('clip-path').slice(0, 8), over('--bark-corner'), over('border-radius')], `${shape}, ${name}`).toEqual(['polygon(', '4px', '0'])
+    }
+  }, 60_000)
+  it('a skin keeps its colours and takes the shape', () => {
+    for (const shape of Object.keys(SHAPES)) for (const skin of skinNames(tokens)) for (const it of [
+      at(lookOf(shape), button()(''), `data-look="retro" data-skin="${skin}" data-color-scheme="light"`),
+      at(lookOf(shape), `<div data-skin="${skin}">${button()('')}</div>`, 'data-look="retro" data-color-scheme="light"'),
+    ]) expect([it('color'), it('background-color'), it('--bark-retro-solid'), px(it('height')), it('clip-path').slice(0, 8)], `${shape}, ${skin}`).toEqual([it('--ui-foreground'), it('--ui-background'), it('--ui-primary'), 36, 'polygon('])
+  })
+  it('a quiet piece of a retro page stays quiet', () => {
+    const doc = page(`<div data-profile="quiet">${button()('')}</div>`, 'data-look="retro"')
+    expect(own('a mouse').look.matching(doc.querySelector('[data-read]'))).toEqual([])
+  })
+  it('a part with a surface of its own is painted in it, in the folder and in the sheet for tools, and its words can be read there', () => {
+    const lifted = cascade(spell(readSheet(pinStates(toolsSheet([[tokens, null], [readWebCss(), null], [base, null], ...parts.map((p) => [p.css, 'bark-parts']), [tools, 'tools']])))))
+    let read = 0
+    for (const surface of SURFACES) for (const scheme of SCHEMES) {
+      const said = `data-surface="${surface}"`
+      const word = '<button id="word" data-slot="segmented-control-item" data-unchecked>Web</button>'
+      const BODIES = [
+        ['a choice', `<div data-read data-slot="segmented-control" ${said}>${word}</div>`],
+        ['a toolbar', `<div data-read data-slot="toolbar" ${said}><button id="word" data-slot="toggle">Bold</button></div>`],
+        ['a group of tools', `<div data-slot="toolbar"><div data-read data-slot="toolbar-group" ${said}><button id="word" data-slot="toggle">Bold</button></div></div>`],
+        ['a menu', `<div data-read data-slot="menu-content" ${said}><span id="word" data-slot="menu-item">Rename</span></div>`],
+        ['a popover', `<div data-read data-slot="popover-content" ${said}><span id="word" data-slot="popover-description">Words</span></div>`],
+        ...[['button', button(said)], ['ghost', button(`data-variant="ghost" ${said}`)], ['opener', opener('menu-trigger', said)], ['toggle', bar('toggle', said)], ['tool', bar('toolbar-button', said)], ['one answer', choice(`data-unchecked ${said}`)], ['row', row(said)]].map(([name, html]) => [name, html('id="word"')]),
+      ]
+      for (const [name, body] of BODIES) for (const [kind, look, html, whole] of [
+        ...Object.keys(SHAPES).map((shape) => [shape, lookOf(shape), `data-look="retro" data-color-scheme="${scheme}"`, body]),
+        ['tools', lifted, '', `<div data-barkui data-look="retro" data-color-scheme="${scheme}">${body}</div>`],
+        // The root itself may be the part.
+        ...(/^<(div|button) data-read data-slot="(?!toolbar-group)/.test(body) ? [['tools, the root', lifted, '', body.replace('data-read', `data-read data-barkui data-look="retro" data-color-scheme="${scheme}"`)]] : []),
+      ]) {
+        const doc = page(whole, html)
+        const [el, words] = [doc.querySelector('[data-read]'), doc.getElementById('word')]
+        const where = `${name}, ${kind}, ${surface}, ${scheme}`
+        const ground = look.colour(el, 'background-color')
+        expect(ground, where).toBe(look.colour(el, '--ui-background'))
+        const fill = rgba(look.colour(words, 'background-color') ?? 'transparent')
+        expect(ratio(rgba(look.colour(words, 'color')), on(fill, rgba(ground))), where).toBeGreaterThanOrEqual(4.5)
+        read++
+      }
+    }
+    expect(read).toBeGreaterThan(SURFACES.length * SCHEMES.length * 36)
+  }, 60_000)
+  it('forced colours take the cut away, fill what is on and what is under the hand, and grey what is off', () => {
+    const screen = 'forced colours'
+    for (const shape of Object.keys(SHAPES)) {
+      for (const [name, html] of CUT) for (const pin of ['', PIN.focus]) {
+        const it = get(html(pin), { shape, screen })
+        expect([it('clip-path'), it('background-image'), it('box-shadow')], `${shape}, ${name}`).toEqual(['none', 'none', 'none'])
+        if (pin) expect(it('outline'), `${shape}, ${name}`).toBe('2px solid Highlight')
+      }
+      for (const html of [choice('data-checked'), bar('toggle', 'data-pressed'), row('data-highlighted'), row('data-destructive data-highlighted')]) for (const pin of ['', PIN.hover, PIN.press]) {
+        const it = get(html(pin), { shape, screen })
+        expect(['background-color', 'color', 'forced-color-adjust'].map((p) => it(p)), `${shape}, ${html(pin)}`).toEqual(['Highlight', 'HighlightText', 'none'])
+      }
+      for (const kind of ['menu-item', 'menu-checkbox-item', 'menu-radio-item']) expect(get(`<div data-slot="menu-content"><span data-slot="${kind}" data-highlighted>Rename<span data-read data-slot="menu-shortcut">F2</span></span></div>`, { shape, screen })('color'), `${shape}, ${kind}`).toBe('HighlightText')
+      for (const html of [choice('data-unchecked'), bar('toggle'), bar('toolbar-button'), row()]) expect(get(html(''), { shape, screen })('border-color')).toBe('Canvas')
+      for (const html of [button(), button('data-variant="solid"'), opener('menu-trigger'), bar('toggle'), row(), field(), choice('data-unchecked'), choice('data-checked')]) expect(get(html('data-disabled'), { shape, screen })('color'), html('')).toBe('GrayText')
+    }
+  })
+  it('in the sheet for tools it stays in the tools, and forced colours never paint words in the colour of their own fill', () => {
+    const css = toolsSheet([[base, null], [tools, 'tools']])
+    const calm = cascade(spell(readSheet(pinStates(css))))
+    const doc = page(`<main>${button()('')}</main><div data-barkui data-look="retro">${button()('id="in"')}</div>`, 'data-look="retro"')
+    expect([...doc.querySelectorAll('html, body, main, main *')].flatMap((el) => calm.matching(el).map((m) => m.rule.selector))).toEqual([])
+    expect(px(calm.value(doc.getElementById('in'), '--bark-button-height'))).toBe(36)
+    const forced = cascade(spell(readSheet(pinStates(css), SCREENS['forced colours'])))
+    for (const html of [choice('data-checked data-disabled'), bar('toggle', 'data-pressed data-disabled'), choice('data-checked'), bar('toggle', 'data-pressed'), row('data-highlighted'), row('data-destructive data-highlighted')]) for (const pin of ['', PIN.hover, PIN.press]) {
+      const it = at(forced, `<div data-barkui data-look="retro">${html(pin)}</div>`, '')
+      const [ink, fill] = [it('color'), it('background-color')]
+      expect(ink, html(pin)).toBeDefined()
+      expect(fill, html(pin)).toBeDefined()
+      expect(ink, html(pin)).not.toBe(fill)
+    }
   })
 })
