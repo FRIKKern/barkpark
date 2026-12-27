@@ -111,7 +111,7 @@ const whole = () => `<main class="lp">
     ${segmented('lp-room', 'Room between the rows', [['dense', 'Dense'], ['airy', 'Airy']])}
     ${menu('lp-guides', 'Guides')}
     ${popover('lp-connect')}
-    ${button('Publish', 'data-variant="solid"')}
+    ${button('Publish')}
     </div>
   </header>
   <nav class="lp-side" aria-label="The Barkpark family">

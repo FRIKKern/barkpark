@@ -288,7 +288,7 @@ describe('what somebody chose wins over the look', () => {
 // ---------- contrast ----------
 const PIN = { rest: '', hover: 'data-pin="hover"', press: 'data-pin="hover active"', focus: 'data-pin="focus-visible"' }
 const button = (more = '') => (s) => `<button data-read data-slot="button" ${more} ${s}>Save</button>`
-const bar = (slot, more = '') => (s) => `<span data-slot="toolbar"><button data-read data-slot="${slot}" ${more} ${s}>Bold</button></span>`
+const bar = (slot, more = '') => (s) => `<span data-slot="toolbar"><span data-slot="toolbar-group"><button data-read data-slot="${slot}" ${more} ${s}>Bold</button></span></span>`
 const choice = (more) => (s) => `<span data-slot="segmented-control"><span data-read data-slot="segmented-control-item" ${more} ${s}>Web</span></span>`
 const row = (more = '') => (s) => `<div data-slot="menu-content"><span data-read data-slot="menu-item" ${more} ${s}>Rename</span></div>`
 const field = (more = '') => (s) => `<input data-read data-slot="input" ${more} ${s} value="Words">`
@@ -307,6 +307,7 @@ const READ = [
   ['popover close', (s) => `<button data-read data-slot="popover-close" aria-label="Close" ${s}><svg></svg></button>`, ALL, 'words'],
   ['choice, not chosen', choice('data-unchecked'), ALL, 'words'],
   ['choice, chosen', choice('data-checked'), ALL, 'words'],
+  ['choice, read-only', choice('data-unchecked data-readonly'), ALL, 'words'],
   ['format, off', bar('toggle'), ALL, 'words'],
   ['format, on', bar('toggle', 'data-pressed'), ALL, 'words'],
   ['format button', bar('toolbar-button'), ALL, 'words'],
@@ -351,9 +352,12 @@ function measure(look, html) {
     const get = (prop) => look.colour(el, prop)
     const layer = el.closest('[data-slot="menu-content"], [data-slot="popover-content"]')
     const grounds = layer ? [look.colour(layer, 'background-color')] : [...new Set(GROUNDS.map(get))]
+    const track = el.closest('[data-slot="segmented-control"], [data-slot="toolbar-group"]')
     for (const text of grounds) {
-      const ground = rgba(text)
-      if (ground[3] !== 1) throw new Error(`${c.name}: a ground that is seen through, ${text}`)
+      const behind = rgba(text)
+      if (behind[3] !== 1) throw new Error(`${c.name}: a ground that is seen through, ${text}`)
+      // A choice and a tool that stays on lie on their group's track, and that on the ground.
+      const ground = track ? on(rgba(look.colour(track, 'background-color') ?? 'transparent'), behind) : behind
       const fill = on(rgba(get('background-color') ?? 'transparent'), ground)
       const line = () => rgba(get('border-color'))
       const got = {
@@ -402,12 +406,12 @@ describe('contrast', () => {
   // Each of the values a reading rests on, made a little weaker in both schemes: the reading of that kind must fall.
   const WEAKER = {
     '--bark-clean-ink': ['light-dark(#0a0a0a, #ededef)', 'light-dark(#808080, #7c7c7e)', 'words'],
-    '--bark-clean-soft': ['light-dark(#666666, #a8a8aa)', 'light-dark(#747474, #868688)', 'words'],
+    '--bark-clean-soft': ['light-dark(#606060, #a8a8aa)', 'light-dark(#747474, #868688)', 'words'],
     '--bark-clean-faint': ['light-dark(#6b6b6b, #949496)', 'light-dark(#7c7c7c, #7e7e80)', 'words'],
     '--bark-clean-danger': ['light-dark(#b42222, #ff9a9a)', 'light-dark(#cc3a3a, #d06a6a)', 'words'],
     '--bark-clean-solid-ink': ['light-dark(#ffffff, #0a0a0a)', 'light-dark(#8a8a8a, #6a6a6a)', 'words'],
     '--bark-clean-line': ['light-dark(#858585, #7c7c7e)', 'light-dark(#929292, #6c6c6e)', 'edge'],
-    '--bark-clean-mark': ['light-dark(#787878, #8e8e90)', 'light-dark(#828282, #868688)', 'frame'],
+    '--bark-clean-mark': ['light-dark(#666666, #b0b0b2)', 'light-dark(#828282, #868688)', 'frame'],
     '--bark-clean-lit': ['light-dark(#ad5d00, #ffdca8)', 'light-dark(#d88a30, #6a5a40)', 'ring'],
   }
   for (const [name, [now, weak, kind]] of Object.entries(WEAKER))
@@ -485,7 +489,8 @@ describe('sizes, states and movement', () => {
     for (const shape of Object.keys(SHAPES)) {
       for (const [name, html] of HIGH) {
         const off = get(html(`data-disabled ${PIN.hover}`), { shape })
-        expect(off('color') ?? off('--bark-input-fg'), name).toBe(off('--bark-clean-faint'))
+        // A field's words and the chosen answer can still be read.
+        expect(off('color') ?? off('--bark-input-fg'), name).toBe(off(/^(field|choice)$/.test(name) ? '--bark-clean-faint' : '--bark-clean-off'))
         expect(off('opacity') ?? '1', name).toBe('1')
         if (name !== 'choice') expect(off('background-color') ?? 'transparent', name).toBe('transparent')
       }
@@ -507,12 +512,41 @@ describe('sizes, states and movement', () => {
         const [can, off] = [of(html('')), of(html('data-disabled'))]
         expect(can('color'), `${shape}, ${scheme}, ${name}`).toBe(can('--bark-clean-ink'))
         const ground = rgba(can('--bark-clean-window'))
-        expect(ratio(rgba(can('color')), ground) / ratio(rgba(off('color')), ground), `${shape}, ${scheme}, ${name}`).toBeGreaterThan(2)
+        expect(ratio(rgba(can('color')), ground) / ratio(rgba(off('color')), ground), `${shape}, ${scheme}, ${name}`).toBeGreaterThan(3.5)
       }
+      // A heading in a menu is never taken for a row that is off.
+      const [label, off] = [of('<div data-slot="menu-content"><span data-read data-slot="menu-group-label">Run it</span></div>'), of(row()('data-disabled'))]
+      const menu = rgba(label('--bark-clean-menu'))
+      expect(ratio(rgba(label('color')), menu) / ratio(rgba(off('color')), menu), `${shape}, ${scheme}, heading`).toBeGreaterThan(1.8)
       for (const html of [button(), button('data-variant="destructive"'), (s) => `<button data-read data-slot="menu-trigger" ${s}>More</button>`, (s) => `<button data-read data-slot="popover-trigger" ${s}>More</button>`]) {
         const it = of(html(''))
         expect(ratio(rgba(it('border-color')), rgba(it('--bark-clean-window'))), `${shape}, ${scheme}, ${html('')}`).toBeGreaterThan(1.8)
       }
+    }
+  })
+  it('a choice and tools that stay on share a track, tools that only do things have none, and read-only words are softer', () => {
+    for (const shape of Object.keys(SHAPES)) for (const screen of ['a mouse', 'a finger']) {
+      const at = `${shape}, ${screen}`
+      const one = get('<span data-read data-slot="segmented-control"></span>', { shape, screen })
+      const tools = (slot) => get(`<span data-slot="toolbar"><span data-read data-slot="toolbar-group"><button data-slot="${slot}">Bold</button></span></span>`, { shape, screen })
+      for (const it of [one, tools('toggle')]) {
+        expect(it('background-color'), at).toBe(it('--bark-clean-track'))
+        expect(px(it('border-radius')), at).toBe(6)
+      }
+      expect(tools('toolbar-button')('background-color') ?? 'transparent', at).toBe('transparent')
+      for (const html of [choice('data-checked'), bar('toggle', 'data-pressed')]) {
+        const it = get(html(''), { shape, screen })
+        expect(it('background-color'), at).toBe(it('--bark-clean-chosen'))
+      }
+      const still = get(choice('data-unchecked data-readonly')(PIN.hover), { shape, screen })
+      expect(still('color'), at).toBe(still('--bark-clean-soft'))
+    }
+  })
+  it("the popover's cross stands level with the title's first line, for a pointer and for a finger", () => {
+    const cross = '<button data-read data-slot="popover-close" data-popover-corner aria-label="Close"><svg></svg></button>'
+    for (const shape of Object.keys(SHAPES)) for (const [screen, high, inset] of [['a mouse', 28, 12], ['a finger', 44, 4]]) {
+      const it = get(cross, { shape, screen })
+      expect([it('height'), it('inset-block-start'), it('inset-inline-end')].map(px), `${shape}, ${screen}`).toEqual([high, inset, inset])
     }
   })
   it('forced colours fill what is chosen and what is under the hand, grey what is off, and draw the ring', () => {

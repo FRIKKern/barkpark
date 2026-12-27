@@ -18,6 +18,7 @@ const FACES = ['Geist', 'Geist Mono']
 const SLOTS = ['button', 'segmented-control', 'segmented-control-item', 'field', 'field-label', 'input', 'field-error', 'menu-trigger', 'popover-trigger', 'toolbar', 'toggle', 'toolbar-button', 'toolbar-separator']
 const TAGS = ['ui-button', 'ui-segmented-control', 'ui-field', 'ui-input', 'ui-menu', 'ui-popover', 'ui-toolbar', 'ui-toggle']
 const READY_MS = 15000
+const REST_MS = 5000
 
 /** What is wrong with the page as it stands, as plain lines; none when it may be pictured. Runs in the page. */
 function wrongOn({ faces, slots, tags, nested }) {
@@ -62,14 +63,17 @@ async function open(browser, name, width, scheme) {
   await page.goto(pathToFileURL(join(lookDir, `${name}.html`)).href)
   const where = `${name}, ${width}, ${scheme}`
   await page.waitForSelector('html[data-ready], html[data-failed]', { timeout: READY_MS }).catch(() => said.push(`not ready within ${READY_MS} ms`))
-  // Retro's chosen piece slides to its place when the page opens, so what moves is waited for.
-  await page.evaluate(async () => {
+  // Retro's chosen piece slides to its place when the page opens, so what moves is waited for, but not for ever.
+  const rest = await page.evaluate(async (ms) => {
     const frame = () => new Promise((done) => requestAnimationFrame(done))
     await frame()
     await frame()
-    await Promise.all(document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime)).map((a) => a.finished.catch(() => {})))
+    const still = Promise.all(document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime)).map((a) => a.finished.catch(() => {}))).then(() => true)
+    const done = await Promise.race([still, new Promise((give) => setTimeout(() => give(false), ms))])
     await frame()
-  })
+    return done
+  }, REST_MS)
+  if (!rest) said.push(`something still moves after ${REST_MS} ms`)
   const failed = await page.getAttribute('html', 'data-failed')
   if (failed) said.push(`a face failed: ${failed}`)
   const wrong = [...said, ...(await page.evaluate(wrongOn, { faces: FACES, slots: name === 'nested' ? SLOTS.filter((s) => !/popover|error/.test(s)) : SLOTS, tags: TAGS, nested: name === 'nested' }))]
