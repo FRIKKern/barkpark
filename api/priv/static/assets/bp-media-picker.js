@@ -177,7 +177,11 @@ function bpImagePart(v, keys) {
 function bpApplyImageParts(o, m, src) {
   const parts = (m && m.parts) || {};
   for (const k of Object.keys(parts)) {
-    if (typeof parts[k] === "string" && parts[k] !== "") o[k] = parts[k];
+    if (k.startsWith("alt.")) {
+      // An emptied language keeps its key, and so its box. With the picture removed
+      // the languages went too: the words written since are on the one chosen next.
+      if (bpAltLanguages(o) || (!o.alt && parts[k])) o.alt = Object.assign({}, o.alt, { [k.slice(4)]: bpText(parts[k]) });
+    } else if (typeof parts[k] === "string" && parts[k] !== "") o[k] = parts[k];
     else delete o[k];
   }
   const s = src && typeof src === "object" ? src : {};
@@ -204,6 +208,16 @@ function bpStoredImage(raw) {
   } catch (_e) {
     return null;
   }
+}
+
+// An alt text can be stored one per language, `{nob: "…", eng: "…"}`. Each is a text
+// of its own here, named `alt.nob`. The languages it has a text or a place for, or
+// null for a plain alt text.
+function bpAltLanguages(src) {
+  const alt = src && src.alt;
+  if (!alt || typeof alt !== "object" || Array.isArray(alt)) return null;
+  const keys = Object.keys(alt).filter((k) => /^[^_]/.test(k));
+  return keys.length ? keys.filter((k) => alt[k] === null || typeof alt[k] === "string") : null;
 }
 
 // The keys that describe the picture itself. They go when another picture is
@@ -746,7 +760,13 @@ class BpMediaPicker extends HTMLElement {
   }
 
   // ── the desk's image parts (bp-desk-image.js) ─────────────────────────────
-  // A field of the image object (`alt`, a caption) as typed in its input.
+  // Says something of this image on the page itself, also when the picker is gone.
+  tell(title, description) {
+    bpMediaPickerTell(title, description);
+  }
+
+  // A field of the image object (`alt`, a caption) as typed in its input. `alt.nob`
+  // is the alt text in one language.
   setPart(name, value) {
     if (typeof name !== "string" || name === "") return;
     const v = typeof value === "string" ? value : "";
@@ -1481,7 +1501,9 @@ class BpMediaPicker extends HTMLElement {
     // text the author typed survives a swap, else the library's own alt seeds it.
     // An alt text the picker cannot show (one per language) stays as it is.
     const keptSource = bpWithoutPicture(this._meta.source);
-    const hiddenAlt = keptSource && keptSource.alt != null && typeof keptSource.alt !== "string";
+    // Nor does the library's go in the place of one written in a language since.
+    const written = Object.entries(this._meta.parts || {}).some(([k, text]) => k.startsWith("alt.") && text);
+    const hiddenAlt = written || (keptSource && keptSource.alt != null && typeof keptSource.alt !== "string");
     const keptAlt = this._meta.alt && this._meta.alt !== "" ? this._meta.alt : (!hiddenAlt && file.alt) || "";
     const blobId = bpCanonicalAssetId(file.assetId || "");
     // The reference shape points at the asset DOCUMENT (`asset-<blob id>`,

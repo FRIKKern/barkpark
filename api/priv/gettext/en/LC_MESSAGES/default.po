@@ -663,6 +663,16 @@ msgstr ""
 msgid "Its field was removed or changed first. The image is in the library: choose it again where you want it."
 msgstr ""
 
+#: lib/barkpark_web/studio_locale.ex:167
+#, elixir-autogen, elixir-format
+msgid "The alt text was not kept"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:169
+#, elixir-autogen, elixir-format
+msgid "Its image was changed or removed first, or none was chosen yet. You wrote: “%{text}”"
+msgstr ""
+
 #: lib/barkpark_web/studio_locale.ex:1036
 #, elixir-autogen, elixir-format
 msgid "Search %{types}…"

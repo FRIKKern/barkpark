@@ -144,6 +144,7 @@ defmodule BarkparkWeb.StudioLocale do
       "remove_short" => gettext("Remove"),
       "alt" => gettext("Alt text"),
       "alt_placeholder" => gettext("Describe the image for people who cannot see it"),
+      "alt_both" => gettext("Updated by another user — your unsaved edits are kept."),
       "remove" => gettext("Remove image"),
       "empty" => gettext("No image selected — drop a file, or click to upload"),
       "replace" => gettext("Replace image"),
@@ -161,6 +162,12 @@ defmodule BarkparkWeb.StudioLocale do
       "not_added_why" =>
         gettext(
           "Its field was removed or changed first. The image is in the library: choose it again where you want it."
+        ),
+      "alt_not_kept" => gettext("The alt text was not kept"),
+      "alt_not_kept_why" =>
+        gettext(
+          "Its image was changed or removed first, or none was chosen yet. You wrote: “%{text}”",
+          text: "%{text}"
         ),
       "library" => gettext("Media library"),
       "search" => gettext("Search assets…"),
