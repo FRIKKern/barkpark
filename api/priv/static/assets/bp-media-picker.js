@@ -464,6 +464,12 @@ function bpMediaPickerDoc() {
   return form ? form.getAttribute("phx-value-_bp_doc") : null;
 }
 
+// The revision of that document: a save that lands moves it, a refused one does not.
+function bpMediaPickerRev() {
+  const form = document.getElementById("editor-form");
+  return form ? form.getAttribute("data-bp-rev") : null;
+}
+
 // ── the focus, when a save draws the field again ────────────────────────────
 // A row's picker is named by the value it holds, so the save of a new picture or
 // alt text puts another picker in its place, and the focus went to the page with
@@ -484,7 +490,10 @@ function bpMediaPickerHeld() {
     place: picker.parentElement.parentElement,
     doc: bpMediaPickerDoc(),
     from: at.selectionStart,
-    to: at.selectionEnd
+    to: at.selectionEnd,
+    // As the page knows it before the redraw (`_altPosted`).
+    stored: picker._storedAlt(),
+    sent: picker._altPosts.map((one) => one.alt)
   };
 }
 
@@ -507,8 +516,10 @@ function bpMediaPickerHandOver(held) {
   const picture = (m) => m.assetRef || m.assetId || m.url;
   const was = held.picker.meta;
   if (!same && (!picture(was) || picture(was) !== picture(next.meta))) return;
-  const drawn = bpParseMediaValue(held.picker.getAttribute("value") || "").alt;
-  if (!same && was.alt !== drawn && was.alt !== next.meta.alt) {
+  // Only words the store does not hold: a text that is saved gives way to a newer one.
+  const theirs = next.meta.alt;
+  if (!same && was.alt !== held.stored && was.alt !== theirs) {
+    if (theirs !== held.stored && !held.sent.includes(theirs)) next._tellTheirAlt(theirs);
     to.value = was.alt;
     next.setPart("alt", was.alt);
   }
@@ -527,6 +538,18 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
     held = null;
     if (was) queueMicrotask(() => bpMediaPickerHandOver(was));
   });
+  // LiveView posts the whole form, each image's alt text with it, and says when the
+  // server has answered. Not a search box in it, which posts an event of its own, nor
+  // `_bp_only`, a post of one other field (bp-rejoin-words.js).
+  window.addEventListener("phx:push", (e) => {
+    const form = e.target;
+    const { ref, event, eventType } = e.detail || {};
+    if (form.id !== "editor-form" || form.hasAttribute("phx-value-_bp_only")) return;
+    if (eventType !== "submit" && (eventType !== "change" || event !== form.getAttribute("phx-change"))) return;
+    const post = { rev: bpMediaPickerRev(), answered: false };
+    for (const picker of form.querySelectorAll("bp-media-picker")) picker._altPosted(post);
+    form.addEventListener("phx:undo-lock:" + ref, () => (post.answered = true), { once: true });
+  });
 }
 
 class BpMediaPicker extends HTMLElement {
@@ -539,6 +562,9 @@ class BpMediaPicker extends HTMLElement {
     // Set once the field holds (or is declared to hold) the reference shape,
     // so a Remove then a new pick keeps writing it.
     this._assetRefShape = false;
+    // The alt text the store holds, and those posted that it is not known to hold.
+    this._altStored = "";
+    this._altPosts = [];
   }
 
   connectedCallback() {
@@ -555,6 +581,8 @@ class BpMediaPicker extends HTMLElement {
     if (this._seenValue === raw) return this._render();
     this._seenValue = raw;
     const parsed = bpParseMediaValue(raw);
+    this._altStored = parsed.alt;
+    this._altPosts = [];
 
     if (this._isReferenceMode()) {
       this._value = raw;
@@ -693,6 +721,28 @@ class BpMediaPicker extends HTMLElement {
     bpMediaPickerTell(
       this._t("not_added", "The image was not added"),
       this._t("not_added_why", "Its field was removed or changed first. The image is in the library: choose it again where you want it.")
+    );
+  }
+
+  // ── the alt text the store holds ──────────────────────────────────────────
+  // An image outside a row is not drawn again by the page's own save, so its
+  // `value` says what was stored before it. `post` is one of the whole form.
+  _altPosted(post) {
+    const alt = this._meta.alt;
+    if (this._storedAlt() !== alt || this._altPosts.length) this._altPosts.push({ alt: alt, post: post });
+  }
+
+  // A post is stored when it is answered and the document has another revision.
+  _storedAlt() {
+    const rev = bpMediaPickerRev();
+    while (this._altPosts.some((one) => one.post.answered && one.post.rev !== rev)) this._altStored = this._altPosts.shift().alt;
+    return this._altStored;
+  }
+
+  _tellTheirAlt(theirs) {
+    bpMediaPickerTell(
+      this._t("alt_both", "Updated by another user — your unsaved edits are kept.") +
+        " " + this._t("alt", "Alt text") + ": “" + theirs + "”"
     );
   }
 
