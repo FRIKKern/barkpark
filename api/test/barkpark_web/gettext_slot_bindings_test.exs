@@ -10,6 +10,8 @@ defmodule BarkparkWeb.GettextSlotBindingsTest do
 
   import ExUnit.CaptureLog
 
+  alias Barkpark.{RawFile, RawPath}
+
   @lib Path.expand("../../lib", __DIR__)
 
   # A single-line call with a slot in its msgid and nothing after it.
@@ -18,8 +20,8 @@ defmodule BarkparkWeb.GettextSlotBindingsTest do
   test "no gettext call in lib passes a %{slot} without a binding" do
     hits =
       for ext <- ["ex", "heex", "eex"],
-          file <- Path.wildcard(Path.join(@lib, "**/*.#{ext}")),
-          {line, n} <- file |> File.read!() |> String.split("\n") |> Enum.with_index(1),
+          file <- RawPath.wildcard(Path.join(@lib, "**/*.#{ext}")),
+          {line, n} <- file |> RawFile.read!() |> String.split("\n") |> Enum.with_index(1),
           Regex.match?(@unbound, line),
           do: "#{Path.relative_to(file, @lib)}:#{n}"
 

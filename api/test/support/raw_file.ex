@@ -28,10 +28,7 @@ defmodule Barkpark.RawFile do
         binary
 
       {:error, reason} ->
-        raise File.Error,
-          reason: reason,
-          action: "read file",
-          path: IO.chardata_to_string(path)
+        raise File.Error, reason: reason, action: "read file", path: IO.chardata_to_string(path)
     end
   end
 

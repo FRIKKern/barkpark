@@ -390,13 +390,13 @@ defmodule Barkpark.PortableDoc.Render.CanvasReaderParityGateTest do
   @editor_js_glob "../../../../assets/paper-editor/src/**/*.js"
 
   defp editor_js_files do
-    @editor_js_glob |> Path.expand(__DIR__) |> Path.wildcard()
+    @editor_js_glob |> Path.expand(__DIR__) |> Barkpark.RawPath.wildcard()
   end
 
   defp editor_js_blob do
     editor_js_files()
     |> Enum.map(fn path ->
-      source = File.read!(path)
+      source = Barkpark.RawFile.read!(path)
 
       case Path.basename(path) do
         "stats-inline.js" -> without_stats_reader_queries(source)
@@ -758,7 +758,7 @@ defmodule Barkpark.PortableDoc.Render.CanvasReaderParityGateTest do
     src =
       "../../../../assets/paper-editor/src/canvas/section-node.js"
       |> Path.expand(__DIR__)
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
 
     assert String.contains?(src, ~s(nodeName: "div", class: "bp-section__cell"))
     assert String.contains?(src, "Decoration.node(from, from + child.nodeSize")
@@ -782,7 +782,7 @@ defmodule Barkpark.PortableDoc.Render.CanvasReaderParityGateTest do
     assert File.exists?(test_path),
            "__section_parity.test.mjs is missing — the real section parity gate is gone"
 
-    body = File.read!(test_path)
+    body = Barkpark.RawFile.read!(test_path)
 
     # Non-vacuous: it must exercise the load-bearing bindings, not be an empty stub.
     for marker <- ["bp-section__title", "bp-section__body", "BP_SECTION_CONTENT", "min-width"] do
@@ -790,12 +790,12 @@ defmodule Barkpark.PortableDoc.Render.CanvasReaderParityGateTest do
              "__section_parity.test.mjs no longer asserts #{marker} — the parity gate was gutted"
     end
 
-    package_json = Path.join(base, "package.json") |> File.read!()
+    package_json = Path.join(base, "package.json") |> Barkpark.RawFile.read!()
 
     assert String.contains?(package_json, ~s("test": "node scripts/test-chain.mjs")),
            "npm test no longer runs scripts/test-chain.mjs, which runs every src/**/__*.test.mjs — the real gate never runs in CI"
 
-    runner = Path.join(base, "scripts/test-chain.mjs") |> File.read!()
+    runner = Path.join(base, "scripts/test-chain.mjs") |> Barkpark.RawFile.read!()
 
     assert String.contains?(runner, ~S"/(^|\/)__[^/]*\.test\.mjs$/"),
            "scripts/test-chain.mjs no longer runs every src/**/__*.test.mjs — __section_parity.test.mjs may be unhooked"
@@ -823,7 +823,7 @@ defmodule Barkpark.PortableDoc.Render.CanvasReaderParityGateTest do
     src =
       "../../../../assets/paper-editor/src/canvas/stage-node.js"
       |> Path.expand(__DIR__)
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
 
     assert byte_size(src) > 0,
            "stage-node.js not found — the DESIGN-1 exemption cannot be verified"

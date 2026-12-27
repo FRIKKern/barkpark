@@ -28,7 +28,7 @@ defmodule Barkpark.RawFileTest do
 
   @tag :tmp_dir
   test "wildcard/1 treats dotfiles and folders like Path.wildcard/1", %{tmp_dir: dir} do
-    for path <- ["top.ex", ".hidden.ex", ".dir/in_hidden.ex", "a/b/deep.ex", "a/folder.ex/x.ex"] do
+    for path <- ~w(top.ex .hidden.ex .dir/in_hidden.ex a/b/deep.ex a/folder.ex/x.ex) do
       file = Path.join(dir, path)
       File.mkdir_p!(Path.dirname(file))
       File.write!(file, path)

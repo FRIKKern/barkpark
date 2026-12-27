@@ -62,7 +62,7 @@ defmodule Barkpark.UnboxedGuardTest do
     end
 
     test "no test file or support module calls unboxed_run except through Barkpark.Unboxed" do
-      files = Path.wildcard(Path.join(@test_root, "**/*.{ex,exs}"))
+      files = Barkpark.RawPath.wildcard(Path.join(@test_root, "**/*.{ex,exs}"))
       assert length(files) > 1_000, "scanned #{length(files)} files under #{@test_root}"
 
       found =
@@ -84,7 +84,7 @@ defmodule Barkpark.UnboxedGuardTest do
   end
 
   defp scan(file, rel) do
-    case direct_calls(File.read!(file)) do
+    case direct_calls(Barkpark.RawFile.read!(file)) do
       {:ok, lines} ->
         Enum.map(lines, &"  #{rel}:#{&1}")
 

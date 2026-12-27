@@ -25,7 +25,7 @@ defmodule Barkpark.StudioChatTest do
   """
   use Barkpark.DataCase, async: false
 
-  alias Barkpark.StudioChat
+  alias Barkpark.{RawFile, RawPath, StudioChat}
   alias Barkpark.StudioChat.{Message, Session}
 
   defp new_session(attrs \\ %{}) do
@@ -744,7 +744,7 @@ defmodule Barkpark.StudioChatTest do
       assert pointer.byte_size == byte_size(bytes)
 
       # bytes really live on disk under the content-addressed path
-      assert File.read!(Path.join(dir, pointer.path)) == bytes
+      assert RawFile.read!(Path.join(dir, pointer.path)) == bytes
     end
 
     test "read_attachment round-trips by relative pointer; a missing/traversal path is honest" do
@@ -1639,7 +1639,7 @@ defmodule Barkpark.StudioChatTest do
   defp load_ndjson(name) do
     @fixtures_dir
     |> Path.join(name)
-    |> File.read!()
+    |> RawFile.read!()
     |> String.split("\n", trim: true)
     |> Enum.map(&Jason.decode!/1)
   end
@@ -1904,7 +1904,7 @@ defmodule Barkpark.StudioChatTest do
       }
 
       Enum.each(fresh, fn {name, produced} ->
-        committed = @go_rail_fixtures_dir |> Path.join(name) |> File.read!() |> Jason.decode!()
+        committed = @go_rail_fixtures_dir |> Path.join(name) |> RawFile.read!() |> Jason.decode!()
 
         assert committed == produced,
                "#{name} is stale against StudioChat's rail producer folds"
@@ -2645,7 +2645,7 @@ defmodule Barkpark.StudioChatTest do
         File.write!(@building_go_path, live_json)
       end
 
-      assert File.read!(@summary_api_path) |> Jason.decode!() == normalized_fresh(),
+      assert RawFile.read!(@summary_api_path) |> Jason.decode!() == normalized_fresh(),
              "workflow_summary.json is stale — re-run with REGEN_WORKFLOW_SUMMARY=1."
     end
 
@@ -2659,20 +2659,20 @@ defmodule Barkpark.StudioChatTest do
       # And the COMMITTED bytes are already in that form, so a regenerate on any
       # box rewrites nothing. The freshness test above decodes to maps and is
       # blind to key order; this one is not.
-      assert File.read!(@summary_api_path) == encode_fixture(fresh_summaries()),
+      assert RawFile.read!(@summary_api_path) == encode_fixture(fresh_summaries()),
              "workflow_summary.json is not in canonical key order — re-run with REGEN_WORKFLOW_SUMMARY=1."
 
-      assert File.read!(@building_api_path) == encode_fixture(fresh_building()),
+      assert RawFile.read!(@building_api_path) == encode_fixture(fresh_building()),
              "workflow_building.json is not in canonical key order — re-run with REGEN_WORKFLOW_SUMMARY=1."
     end
 
     test "the api and Go mirrors are byte-identical" do
-      assert File.read!(@summary_api_path) == File.read!(@summary_go_path),
+      assert RawFile.read!(@summary_api_path) == RawFile.read!(@summary_go_path),
              "the Go mirror drifted — re-run with REGEN_WORKFLOW_SUMMARY=1."
     end
 
     test "the fixture carries both the completed and interrupted card shapes" do
-      committed = File.read!(@summary_api_path) |> Jason.decode!()
+      committed = RawFile.read!(@summary_api_path) |> Jason.decode!()
       assert committed["epic_cycle_progress"]["outcome"] == "completed"
       assert committed["epic_cycle_interrupted"]["outcome"] == "interrupted"
       # the 13/17-style settled counter survives the round-trip
@@ -2681,12 +2681,12 @@ defmodule Barkpark.StudioChatTest do
     end
 
     test "the committed LIVE api mirror equals a fresh in-flight fold" do
-      assert File.read!(@building_api_path) |> Jason.decode!() == normalized_fresh_building(),
+      assert RawFile.read!(@building_api_path) |> Jason.decode!() == normalized_fresh_building(),
              "workflow_building.json is stale — re-run with REGEN_WORKFLOW_SUMMARY=1."
     end
 
     test "the LIVE api and Go mirrors are byte-identical" do
-      assert File.read!(@building_api_path) == File.read!(@building_go_path),
+      assert RawFile.read!(@building_api_path) == RawFile.read!(@building_go_path),
              "the Go live mirror drifted — re-run with REGEN_WORKFLOW_SUMMARY=1."
     end
 
@@ -2694,7 +2694,7 @@ defmodule Barkpark.StudioChatTest do
       # Non-vacuity: without this, a regenerate that silently produced a SETTLED
       # summary would still satisfy freshness + byte-parity, and the five Go
       # render tests that read this file for the mid-flight card would go quiet.
-      committed = File.read!(@building_api_path) |> Jason.decode!()
+      committed = RawFile.read!(@building_api_path) |> Jason.decode!()
 
       assert committed["outcome"] == "live",
              "the live fixture must fold an IN-FLIGHT rail, got outcome " <>
@@ -2923,7 +2923,7 @@ defmodule Barkpark.StudioChatTest do
   @detail_signal_names ~w(promptPreview lastToolName lastToolSummary resultPreview attempt)
 
   defp go_rail(name),
-    do: @go_rail_fixtures_dir |> Path.join(name) |> File.read!() |> Jason.decode!()
+    do: @go_rail_fixtures_dir |> Path.join(name) |> RawFile.read!() |> Jason.decode!()
 
   defp agent_nodes(entry),
     do:
@@ -3117,17 +3117,17 @@ defmodule Barkpark.StudioChatTest do
         File.write!(@detail_go_path, json)
       end
 
-      assert File.read!(@detail_api_path) |> Jason.decode!() == normalized_fresh_details(),
+      assert RawFile.read!(@detail_api_path) |> Jason.decode!() == normalized_fresh_details(),
              "workflow_agent_detail.json is stale — re-run with REGEN_WORKFLOW_AGENT_DETAIL=1."
     end
 
     test "the api and Go mirrors are byte-identical" do
-      assert File.read!(@detail_api_path) == File.read!(@detail_go_path),
+      assert RawFile.read!(@detail_api_path) == RawFile.read!(@detail_go_path),
              "the Go mirror drifted — re-run with REGEN_WORKFLOW_AGENT_DETAIL=1."
     end
 
     test "the fixture carries the completed and interrupted agent rosters" do
-      committed = File.read!(@detail_api_path) |> Jason.decode!()
+      committed = RawFile.read!(@detail_api_path) |> Jason.decode!()
       assert length(committed["epic_cycle_progress"]) == 29
       assert length(committed["epic_cycle_interrupted"]) == 5
       # every committed detail map carries a derived terminal flag and an agentId
@@ -3171,7 +3171,7 @@ defmodule Barkpark.StudioChatTest do
       ndjson_attempts =
         @fixtures_dir
         |> Path.join("*.ndjson")
-        |> Path.wildcard()
+        |> RawPath.wildcard()
         |> Enum.map(&Path.basename/1)
         |> Enum.flat_map(fn name ->
           name |> load_ndjson() |> Enum.flat_map(&collect_agent_attempts/1)
@@ -3180,9 +3180,9 @@ defmodule Barkpark.StudioChatTest do
       testdata_attempts =
         @testdata_dir
         |> Path.join("*.json")
-        |> Path.wildcard()
+        |> RawPath.wildcard()
         |> Enum.flat_map(fn path ->
-          path |> File.read!() |> Jason.decode!() |> collect_agent_attempts()
+          path |> RawFile.read!() |> Jason.decode!() |> collect_agent_attempts()
         end)
 
       all = ndjson_attempts ++ testdata_attempts
@@ -3589,12 +3589,12 @@ defmodule Barkpark.StudioChatTest do
 
     test "census tripwire: every agent_state update_all lives in studio_chat.ex; the literal blocked write only in set_agent_state" do
       lib = Path.expand("../../lib", __DIR__)
-      files = Path.wildcard(Path.join(lib, "**/*.ex"))
+      files = RawPath.wildcard(Path.join(lib, "**/*.ex"))
       assert files != [], "census must scan a real lib tree"
 
       set_writers =
         for f <- files,
-            Regex.match?(~r/set:\s*\[[^\]]*\bagent_state:/, File.read!(f)),
+            Regex.match?(~r/set:\s*\[[^\]]*\bagent_state:/, RawFile.read!(f)),
             do: Path.relative_to(f, lib)
 
       assert set_writers == ["barkpark/studio_chat.ex"],
@@ -3602,7 +3602,7 @@ defmodule Barkpark.StudioChatTest do
 
       blocked_writers =
         for f <- files,
-            String.contains?(File.read!(f), ~s(agent_state: "blocked")),
+            String.contains?(RawFile.read!(f), ~s(agent_state: "blocked")),
             do: Path.relative_to(f, lib)
 
       assert blocked_writers == ["barkpark/studio_chat.ex"],

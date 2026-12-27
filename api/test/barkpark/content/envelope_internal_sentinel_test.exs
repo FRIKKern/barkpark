@@ -93,9 +93,9 @@ defmodule Barkpark.Content.EnvelopeInternalSentinelTest do
   end
 
   defp sentinel_sites do
-    for file <- Path.wildcard(Path.join(@lib_dir, "**/*.ex")),
+    for file <- Barkpark.RawPath.wildcard(Path.join(@lib_dir, "**/*.ex")),
         (rel = Path.relative_to(file, @lib_dir)) != @definition_site,
-        {:ok, ast} <- [Code.string_to_quoted(File.read!(file))],
+        {:ok, ast} <- [Code.string_to_quoted(Barkpark.RawFile.read!(file))],
         line <- internal_call_lines(ast) do
       {rel, line}
     end

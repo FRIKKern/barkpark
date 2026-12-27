@@ -78,7 +78,7 @@ defmodule Barkpark.Receipts.SentinelOkReturnerLensTest do
 
   test "the sentinel-:ok-returner population across lib/ matches the adjudicated baseline" do
     population =
-      Path.wildcard("lib/**/*.ex")
+      Barkpark.RawPath.wildcard("lib/**/*.ex")
       |> Enum.flat_map(&sentinel_sites/1)
       |> Enum.sort()
 
@@ -135,7 +135,7 @@ defmodule Barkpark.Receipts.SentinelOkReturnerLensTest do
   # ── the lens itself ────────────────────────────────────────────────────────
 
   defp sentinel_sites(path) do
-    case Code.string_to_quoted(File.read!(path), columns: false) do
+    case Code.string_to_quoted(Barkpark.RawFile.read!(path), columns: false) do
       {:ok, ast} -> matches(ast) |> Enum.map(&"#{path}:#{&1}")
       {:error, _} -> []
     end
