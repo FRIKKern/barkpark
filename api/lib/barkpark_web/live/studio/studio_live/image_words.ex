@@ -1,0 +1,255 @@
+defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
+  @moduledoc """
+  Two editors on one image: each keeps the part they changed, and the one
+  whose words were left out is told.
+
+  The page posts a top-level image as one value. What it changed is read
+  against what the page showed: the value its picker was drawn with
+  (`_bp_drawn`), or the page's own last saved post from the same drawing
+  (`_bp_drawn_at`). `onto/3` puts only those changes on the image this tab
+  last saw stored, and the save does the same with what the store holds by
+  then (`Forms.ObjectRebase`). Without the first, a post that left the page
+  before another editor's save was drawn read as a change of their part too.
+
+  `landed/5` draws the picker again where the store now shows another image
+  than the page posted. It tells this editor of their words for a picture
+  another editor replaced, and the document's other tabs of words this save
+  wrote over; the tab that saved those words says so (`written_over/2`).
+  """
+  use Gettext, backend: BarkparkWeb.Gettext
+
+  import Phoenix.Component, only: [assign: 2, assign: 3]
+  import Phoenix.LiveView, only: [put_flash: 3]
+
+  alias Barkpark.Content.Forms
+  alias Barkpark.Content.Forms.ImageMerge
+  alias BarkparkWeb.Studio.StudioLive.{DocTopic, PostIdentity, RefusedSave}
+
+  @doc "Before a page's post is read: what the page showed in each image it posts."
+  def drawn(socket, %{"_bp_drawn" => %{} = drawn} = params) do
+    at = drawing(params)
+    posts = mine(socket, :editor_image_posts)
+
+    bases =
+      for name <- images(socket), value = drawn[name], is_binary(value), into: %{} do
+        case posts[name] do
+          {posted, posted_at} -> {name, if(posted_at == at[name], do: posted, else: value)}
+          nil -> {name, value}
+        end
+      end
+
+    assign(socket, :editor_image_bases, bases)
+  end
+
+  def drawn(socket, _params), do: assign(socket, :editor_image_bases, %{})
+
+  @doc "After it: each image the post saved is what the page shows, on that drawing."
+  def posted(socket, params, at) do
+    held = RefusedSave.keys(socket)
+    at = if is_map(at), do: at, else: %{}
+
+    posts =
+      if socket.assigns[:save_status] == "Saved" do
+        for name <- images(socket) -- held,
+            value = params["doc"][name],
+            is_binary(value),
+            into: mine(socket, :editor_image_posts),
+            do: {name, {value, at[name]}}
+      else
+        mine(socket, :editor_image_posts)
+      end
+
+    assign(socket,
+      editor_image_bases: %{},
+      editor_image_posts: {PostIdentity.of(socket), posts}
+    )
+  end
+
+  @doc "`params` with only the page's own changes of each image, on `doc`'s."
+  def onto(params, socket, doc) do
+    target = List.wrap(socket.assigns[:editor_post_target])
+
+    Enum.reduce(bases(socket), params, fn {name, base}, acc ->
+      stored = content(doc)[name]
+
+      case acc do
+        %{^name => %{} = image} ->
+          cond do
+            not ImageMerge.same?(image, base) ->
+              Map.put(acc, name, ImageMerge.merge(image, base, stored))
+
+            # Put there again by hand: this editor's choice, as posted.
+            name in target ->
+              acc
+
+            is_nil(stored) ->
+              Map.delete(acc, name)
+
+            true ->
+              Map.put(acc, name, stored)
+          end
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  @doc "The top-level fields that hold an image, for the save to report what it landed over."
+  def fields(socket), do: for(%{"name" => name} = field <- schema(socket), image?(field), do: name)
+
+  defp image?(%{"type" => "image"}), do: true
+  defp image?(%{"fields" => fields}) when is_list(fields), do: Enum.any?(fields, &image?/1)
+  defp image?(%{"of" => of}), do: of |> List.wrap() |> Enum.any?(&image?/1)
+  defp image?(_field), do: false
+
+  @doc """
+  After a write that landed or changed nothing. `shown` is the post as the
+  page sent it, `params` as `onto/3` gave it, `doc` the row it was read
+  against, `over` what the write landed over and `stored` what is stored now.
+  """
+  def landed(socket, {shown, params}, doc, over, stored) do
+    seen = content(doc)
+    bases = bases(socket)
+
+    page =
+      for {name, base} <- bases, is_map(shown[name]), do: {[name], shown[name], base, seen[name]}
+
+    steps = page ++ ImageMerge.each(schema(socket), params, seen, over)
+
+    socket
+    |> redraw(
+      for {[name], posted, _base, _seen} <- page,
+          is_map(stored[name]),
+          now = ImageMerge.merge(params[name] || seen[name], seen[name], over[name]),
+          not ImageMerge.same?(posted, now),
+          into: %{},
+          do: {name, stored[name]}
+    )
+    |> own(words(steps, fn {mine, base, _theirs} -> ImageMerge.changed(mine, base) end))
+    |> tell_mine(words(steps, fn {m, b, t} -> ImageMerge.dropped(m, b, t) end))
+    |> tell_theirs(words(steps, fn {m, b, t} -> ImageMerge.lost(m, b, t) end))
+  end
+
+  defp words(steps, fun) do
+    for {path, mine, base, theirs} <- steps,
+        {part, text} <- fun.({mine, base, theirs}),
+        uniq: true,
+        do: {path ++ part, text}
+  end
+
+  # The picker keeps the value it was drawn with: a new drawing shows theirs.
+  defp redraw(socket, moved) when moved == %{}, do: socket
+
+  defp redraw(socket, moved) do
+    gens =
+      Enum.reduce(Map.keys(moved), socket.assigns[:editor_pick_gens] || %{}, fn name, gens ->
+        Map.update(gens, name, 1, &(&1 + 1))
+      end)
+
+    assign(socket,
+      editor_form: Map.merge(socket.assigns[:editor_form] || %{}, moved),
+      editor_pick_gens: gens
+    )
+  end
+
+  # The words this tab saved, by their place: only their own tab is told.
+  defp own(socket, []), do: socket
+
+  defp own(socket, words) do
+    kept = Map.merge(mine(socket, :editor_image_own), Map.new(words))
+    assign(socket, :editor_image_own, {PostIdentity.of(socket), kept})
+  end
+
+  defp tell_mine(socket, []), do: socket
+
+  defp tell_mine(socket, words) do
+    put_flash(
+      socket,
+      :info,
+      gettext(
+        "Another editor chose a new picture for %{field}. Your words were for the old one and are not saved: %{words}",
+        field: title(socket, words),
+        words: quoted(words)
+      )
+    )
+  end
+
+  defp tell_theirs(socket, []), do: socket
+
+  defp tell_theirs(socket, words) do
+    if topic = DocTopic.of(socket.assigns),
+      do:
+        Phoenix.PubSub.broadcast_from(
+          Barkpark.PubSub,
+          self(),
+          topic,
+          {:image_words_over, words}
+        )
+
+    socket
+  end
+
+  @doc "Another tab saved over `words`: said here for the ones this tab wrote."
+  def written_over(words, socket) do
+    own = mine(socket, :editor_image_own)
+
+    case Enum.filter(words, fn {place, text} -> Map.get(own, place) == text end) do
+      [] ->
+        socket
+
+      gone ->
+        kept = Map.drop(own, Enum.map(gone, &elem(&1, 0)))
+
+        socket
+        |> assign(:editor_image_own, {PostIdentity.of(socket), kept})
+        |> put_flash(
+          :info,
+          gettext("Another editor saved over your words in %{field}: %{words}",
+            field: title(socket, gone),
+            words: quoted(gone)
+          )
+        )
+    end
+  end
+
+  defp quoted(words), do: Enum.map_join(words, " · ", &elem(&1, 1))
+
+  defp title(socket, [{[name | _], _text} | _]) do
+    Enum.find_value(schema(socket), name, fn field ->
+      if field["name"] == name, do: field["title"]
+    end)
+  end
+
+  # What the page showed, read as the save reads a posted image.
+  defp bases(socket) do
+    (socket.assigns[:editor_image_bases] || %{})
+    |> Forms.coerce_params(socket.assigns[:editor_schema])
+  end
+
+  defp images(socket),
+    do: for(%{"type" => "image", "name" => name} when is_binary(name) <- schema(socket), do: name)
+
+  defp drawing(%{"_bp_drawn_at" => %{} = at}), do: at
+  defp drawing(_params), do: %{}
+
+  # Kept for the open document alone.
+  defp mine(socket, key) do
+    doc = PostIdentity.of(socket)
+
+    case socket.assigns[key] do
+      {^doc, %{} = kept} -> kept
+      _ -> %{}
+    end
+  end
+
+  defp content(%{content: %{} = content}), do: content
+  defp content(_doc), do: %{}
+
+  defp schema(socket) do
+    case socket.assigns[:editor_schema] do
+      %{fields: fields} when is_list(fields) -> fields
+      _ -> []
+    end
+  end
+end

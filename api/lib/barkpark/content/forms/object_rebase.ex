@@ -34,6 +34,7 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   """
 
   alias Barkpark.Content.Forms.HtmlBody
+  alias Barkpark.Content.Forms.ImageMerge
   alias Barkpark.Content.Forms.RowOrder
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
@@ -85,6 +86,11 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
           _ ->
             acc
         end
+
+      # An image's own parts (alt text, caption, crop): each one's change is
+      # kept (`ImageMerge`).
+      %{"name" => key, "type" => "image"}, acc when is_binary(key) and is_map_key(acc, key) ->
+        Map.update!(acc, key, &ImageMerge.merge(&1, Map.get(base, key), Map.get(theirs, key)))
 
       # A row's rich text (task-2dce62676ad14c3c): the array was written as
       # posted, over a row text another editor saved under the post.
@@ -159,13 +165,21 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
       with %{} <- row,
            false <- is_struct(row),
            {b, %{} = t} <- pair(row, i, base, theirs),
-           [_ | _] = subs <- member_fields(field["of"], row) do
-        rich = for %{"name" => n, "type" => "richText"} when is_binary(n) <- subs, do: n
-
-        rich
-        |> Enum.reduce(row, &row_text(&1, &2, b, t, {seen, at ++ [i, &1]}))
-        |> untouched_theirs(rich, b, t)
-        |> then(&rebase(subs, &1, b, t, {seen, at ++ [i]}))
+           subs = member_fields(field["of"], row),
+           rich = for(%{"name" => n, "type" => "richText"} when is_binary(n) <- subs, do: n),
+           image? =
+             rich == [] and row["_key"] not in [nil, ""] and ImageMerge.row?(field["of"], row),
+           true <- image? or subs != [] do
+        # A row that is an image itself, by its `_key` (a keyless one may be
+        # another image at the same index).
+        if image? do
+          ImageMerge.merge(row, b, t)
+        else
+          rich
+          |> Enum.reduce(row, &row_text(&1, &2, b, t, {seen, at ++ [i, &1]}))
+          |> untouched_theirs(rich, b, t)
+          |> then(&rebase(subs, &1, b, t, {seen, at ++ [i]}))
+        end
       else
         _ -> row
       end

@@ -17150,6 +17150,16 @@ msgstr ""
 msgid "Yes, restore"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/studio_live/image_words.ex
+#, elixir-autogen, elixir-format
+msgid "Another editor chose a new picture for %{field}. Your words were for the old one and are not saved: %{words}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/image_words.ex
+#, elixir-autogen, elixir-format
+msgid "Another editor saved over your words in %{field}: %{words}"
+msgstr ""
+
 #: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:632
 #, elixir-autogen, elixir-format
 msgid "Remove made no changes. Check the current code and try again."
