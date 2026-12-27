@@ -173,7 +173,7 @@ exit: it follows the cause.
 | `bp task create --publish`, stopped before sending (`label_spine`, `unknown_tag`) | `2` |
 | `bp chat-host` | `1` for `not_found`, `name_taken` and other server refusals; `2` for `already_enrolled` from `new-code`; 401/403→`3` |
 | A saved server name that is not known (`not_found`) | `2` |
-| `bp login --sso` and `bp sites logs`, `not_found` | `1` |
+| `bp login` `--sso` and `bp sites logs`, `not_found` | `1` |
 | `bp export --media`, checksum mismatch (`validation_failed`) | `1` |
 | `bp cloud site`, `rollback`, `update` | By HTTP status, whatever the code: 401/403→`3`, 404→`4`, 409→`6`, 5xx→`8`, else `1`; `no_team` is always `1` |
 | `bp cloud deployments`, `deliveries` | By HTTP status: 401/403→`3`, 404→`4`, 422→`5`, 5xx→`8`, else `1` |
