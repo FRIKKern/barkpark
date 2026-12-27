@@ -50,7 +50,7 @@ function spell(sheet) {
   for (const rule of sheet.rules)
     rule.decls = rule.decls.flatMap((d) => {
       if (d.prop === 'background' && splitTop(d.value, ',').length === 1) return [d, { ...d, prop: 'background-color' }, { ...d, prop: 'background-image', value: 'none' }]
-      // Horizontal writing: bottom is block-end. Keep all four edges, including a later reset of just one.
+      // Horizontal, left to right. Keep all four edges, including a later reset of just one.
       const sides = ['block-start', 'inline-end', 'block-end', 'inline-start']
       const spread = (value) => {
         const [a, b = a, c = a, e = b] = splitTop(value, ' ')
@@ -61,7 +61,9 @@ function spell(sheet) {
         return [d, { ...d, prop: 'padding-block-start', value: start }, { ...d, prop: 'padding-block-end', value: d.prop === 'padding' ? bottom : second }]
       }
       if (/^padding-(top|bottom)$/.test(d.prop)) return [d, { ...d, prop: d.prop === 'padding-top' ? 'padding-block-start' : 'padding-block-end' }]
-      const border = /^border(?:-(block|inline)(?:-(start|end))?)?(?:-(width|style|color))?$/.exec(d.prop.replace('border-bottom', 'border-block-end'))
+      const physical = { top: 'block-start', bottom: 'block-end', left: 'inline-start', right: 'inline-end' }
+      const prop = d.prop.replace(/^border-(top|bottom|left|right)\b/, (_, side) => 'border-' + physical[side])
+      const border = /^border(?:-(block|inline)(?:-(start|end))?)?(?:-(width|style|color))?$/.exec(prop)
       if (border || d.prop === 'outline') {
         const [, axis, end, key] = border ?? []
         const [width, style = 'none', color = 'currentColor'] = splitTop(d.value, ' ')
@@ -1456,6 +1458,54 @@ describe('the retro look', () => {
     <ui-menu-sub-trigger data-read data-slot="menu-trigger" ${s}>Share</ui-menu-sub-trigger>
     </ui-menu-sub></ui-menu-content>`
   const end = (read) => ['width', 'style', 'color'].map((p) => read(`border-block-end-${p}`))
+  it('Share in File has the shape and ink of a menu row, while File keeps the bar’s own shape', () => {
+    const props = ['border-radius', 'clip-path', 'border-width', 'background-color', ...DRAWN, 'box-shadow', '--bark-retro-c', 'color', 'transition']
+    const states = [PIN.focus, '', 'data-highlighted', 'data-open', 'data-open data-highlighted', 'data-disabled', PIN.hover, PIN.press, `data-highlighted ${PIN.focus}`]
+    const corners = [['square', '0px'], ['round', '6px'], ['smooth', '0px']]
+    const sheets = [...Object.keys(SHAPES).map((s) => lookOf(s)), cascade(spell(readSheet(pinStates(toolsFile('0.0.0-test', parts)))))]
+    for (const list of [props, states, corners, SCHEMES]) expect(list.length).toBeGreaterThan(0)
+    expect(sheets.length).toBeGreaterThan(1)
+    for (const look of sheets) for (const scheme of SCHEMES) {
+      const pageOf = (body, attrs = 'data-look="retro"') => page(`<div ${attrs}>${body}</div>`, `data-barkui data-corner="square" data-color-scheme="${scheme}"`)
+      const read = (el, names = props) => names.map((p) => look.colour(el, p))
+      for (const state of states) {
+        const doc = pageOf(file(submenu(state)) + submenu(state) + row()(state))
+        const [share, alone, item] = doc.querySelectorAll('[data-read]')
+        expect(read(share), state).toEqual(read(item))
+        expect(read(share), state).toEqual(read(alone))
+        expect(look.value(share, '--bark-retro-c')).toBe('4px')
+        expect(splitTop(look.value(share, 'background-image')).length).toBe(9)
+        const top = file(submenu(''), 'data-read ' + state)
+        const bar = (attrs) => pageOf(top, attrs).querySelector('button')
+        const [inside, outside] = [bar('data-look="retro"'), bar('')]
+        const names = [...new Set([...look.properties(inside), ...look.properties(outside)])]
+        expect(names.length).toBeGreaterThan(0)
+        expect(read(inside, names), state).toEqual(read(outside, names))
+      }
+      const body = file(submenu(PIN.focus))
+      const corner = (html, attrs) => pageOf(html, attrs).querySelector('[data-read]')
+      expect(look.value(corner(body, 'data-look="retro" data-corner="square"'), '--bark-retro-c')).toBe('0px')
+      for (const [name, cut] of corners) {
+        const el = corner(`<div data-corner="stitch"><div data-corner="${name}">${body}</div></div>`)
+        expect(look.value(el, '--bark-retro-c'), name).toBe(cut)
+        expect(look.value(el, 'clip-path'), name).toBe('none')
+        if (name === 'smooth') expect(read(el, ['border-radius', 'background-image'])).toEqual(['0.375rem', 'none'])
+        else expect(look.value(el, 'background-position')).toContain(`0 ${cut},`)
+      }
+    }
+  }, 60_000)
+  it('forced colours keep Share highlighted when focus enters its submenu', () => {
+    const screen = 'forced colours'
+    const sheets = [...Object.keys(SHAPES).map((s) => lookOf(s, screen)), cascade(spell(readSheet(pinStates(toolsFile('0.0.0-test', parts)), SCREENS[screen])))]
+    expect(sheets.length).toBeGreaterThan(1)
+    expect(SCHEMES.length).toBeGreaterThan(0)
+    for (const look of sheets) for (const scheme of SCHEMES) {
+      const read = (state) => at(look, file(submenu(state)), `data-barkui data-look="retro" data-color-scheme="${scheme}"`)
+      const share = read('data-open data-highlighted')
+      expect(['background-color', 'color', 'forced-color-adjust'].map((p) => share(p))).toEqual(['Highlight', 'HighlightText', 'none'])
+      expect(read('data-disabled')('color')).toBe('GrayText')
+    }
+  })
   it('a declaration after nested media wins, and one before it loses', () => {
     const media = '@media (forced-colors: active) { outline: 2px solid Highlight; }'
     for (const [css, want] of [[`outline: none; ${media}`, '2px solid Highlight'], [`${media} outline: none;`, 'none']]) {
@@ -1473,6 +1523,16 @@ describe('the retro look', () => {
     ]) {
       const look = cascade(spell(readSheet(`i { border-block-end: 3px double currentColor; ${css}; }`)))
       expect(end(at(look, '<i data-read></i>')), css).toEqual(want)
+    }
+  })
+  it('physical borders replace the corresponding logical edges from left to right', () => {
+    for (const [edge, side] of [['top', 'block-start'], ['left', 'inline-start'], ['right', 'inline-end']]) {
+      const p = `border-${edge}`
+      for (const css of [`${p}: 7px dotted red`, `${p}-width: 7px; ${p}-style: dotted; ${p}-color: red`]) {
+        const look = cascade(spell(readSheet(`i { border: 1px solid transparent; ${css}; }`)))
+        const read = at(look, '<i data-read></i>')
+        expect(['width', 'style', 'color'].map((key) => read(`border-${side}-${key}`)), css).toEqual(['7px', 'dotted', 'red'])
+      }
     }
   })
   it('forced colours mark read-only, invalid and open without relying on colour', () => {

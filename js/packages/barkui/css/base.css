@@ -1393,6 +1393,7 @@
     &[data-slot="popover-trigger"],
     &[data-slot="popover-close"],
     &[data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+    [data-slot="menu-content"] &[data-slot="menu-trigger"],
     &[data-slot="segmented-control-item"],
     [data-slot="toolbar"] &[data-slot="toggle"],
     [data-slot="toolbar"] &[data-slot="toolbar-button"],
@@ -1644,6 +1645,7 @@
     &[data-slot="popover-trigger"],
     &[data-slot="popover-close"],
     &[data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+    [data-slot="menu-content"] &[data-slot="menu-trigger"],
     &[data-slot="segmented-control"],
     &[data-slot="segmented-control-item"],
     &[data-slot="toolbar"],
@@ -1665,12 +1667,6 @@
       }
     }
     @media (forced-colors: active) {
-      /* The bar keeps its own words. A submenu in it is a row like any other. */
-      [data-slot="menu-content"] &[data-slot="menu-trigger"] {
-        background-color: var(--bark-retro-box-bg);
-        color: var(--bark-retro-box-ink);
-        &:focus-visible { outline-offset: -5px; }
-      }
       /* Balance the extra 2px below the words, or 1px on a row with a 2px edge. */
       &[data-slot="input"][data-invalid],
       &[data-slot="popover-trigger"][data-open],
@@ -1700,6 +1696,7 @@
       &[data-slot="popover-trigger"],
       &[data-slot="popover-close"],
       &[data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+      [data-slot="menu-content"] &[data-slot="menu-trigger"],
       &[data-slot="segmented-control-item"],
       [data-slot="toolbar"] &[data-slot="toggle"],
       [data-slot="toolbar"] &[data-slot="toolbar-button"],
@@ -1761,6 +1758,7 @@
     &[data-slot="popover-trigger"],
     &[data-slot="popover-close"],
     &[data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+    [data-slot="menu-content"] &[data-slot="menu-trigger"],
     &[data-slot="segmented-control"],
     &[data-slot="segmented-control-item"],
     &[data-slot="toolbar"],
