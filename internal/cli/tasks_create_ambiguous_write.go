@@ -29,8 +29,10 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 
+	"github.com/FRIKKern/barkpark/internal/apiclient"
 	"github.com/FRIKKern/barkpark/internal/apierr"
 )
 
@@ -256,6 +258,11 @@ func renderTaskCreateRefusal(out *writer, leg string, status int, body []byte) i
 
 	if id != "" {
 		return exitConflict
+	}
+	// Under --no-retry the caller does the waiting, so a throttle gets the exit
+	// code it has in the rest of bp.
+	if status == http.StatusTooManyRequests && apiclient.RetryDisabled() {
+		return exitRateLimit
 	}
 	return exitGeneric
 }
