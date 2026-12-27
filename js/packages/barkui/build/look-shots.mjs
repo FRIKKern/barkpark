@@ -62,6 +62,14 @@ async function open(browser, name, width, scheme) {
   await page.goto(pathToFileURL(join(lookDir, `${name}.html`)).href)
   const where = `${name}, ${width}, ${scheme}`
   await page.waitForSelector('html[data-ready], html[data-failed]', { timeout: READY_MS }).catch(() => said.push(`not ready within ${READY_MS} ms`))
+  // Retro's chosen piece slides to its place when the page opens, so what moves is waited for.
+  await page.evaluate(async () => {
+    const frame = () => new Promise((done) => requestAnimationFrame(done))
+    await frame()
+    await frame()
+    await Promise.all(document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime)).map((a) => a.finished.catch(() => {})))
+    await frame()
+  })
   const failed = await page.getAttribute('html', 'data-failed')
   if (failed) said.push(`a face failed: ${failed}`)
   const wrong = [...said, ...(await page.evaluate(wrongOn, { faces: FACES, slots: name === 'nested' ? SLOTS.filter((s) => !/popover|error/.test(s)) : SLOTS, tags: TAGS, nested: name === 'nested' }))]

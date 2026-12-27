@@ -465,7 +465,7 @@ describe('sizes, states and movement', () => {
       expect([open('opacity'), open('transition')], slot).toEqual([undefined, undefined])
       const shut = get(`<div data-read data-slot="${slot}" data-ending-style></div>`, { shape })
       expect([shut('opacity'), shut('transition')], slot).toEqual(['0', 'opacity 100ms linear'])
-      expect(open('box-shadow'), slot).toMatch(/^0 0 0 1px .+, 0 2px 6px .+, 0 2\.5rem 5rem -0\.75rem /)
+      expect(open('box-shadow'), slot).toMatch(/^0 0 0 1px .+, 0 2px 6px .+, 0 1\.25rem 2\.5rem -0\.5rem /)
     }
   })
   it('with less motion nothing changes size or travels: the ring and what closes fade, and no more', () => {
@@ -495,6 +495,24 @@ describe('sizes, states and movement', () => {
       for (const prop of ['border-color', 'caret-color']) expect(wrong(prop), prop).toBe(wrong('--bark-clean-danger'))
       const chosenOff = get(choice('data-checked')('data-disabled'), { shape })
       expect(chosenOff('border-color')).toBe(chosenOff('--bark-clean-mark'))
+    }
+  })
+  it('what can be pressed is in full ink and what is off is not, and a button has an edge that is seen', () => {
+    for (const shape of Object.keys(SHAPES)) for (const scheme of SCHEMES) {
+      const of = (html) => {
+        const doc = page(html, `data-look="clean" data-color-scheme="${scheme}"`)
+        return (prop) => lookOf(shape).colour(doc.querySelector('[data-read]'), prop)
+      }
+      for (const [name, html] of [['choice', choice('data-unchecked')], ['toggle', bar('toggle')], ['button', bar('toolbar-button')], ['link', bar('toolbar-link')]]) {
+        const [can, off] = [of(html('')), of(html('data-disabled'))]
+        expect(can('color'), `${shape}, ${scheme}, ${name}`).toBe(can('--bark-clean-ink'))
+        const ground = rgba(can('--bark-clean-window'))
+        expect(ratio(rgba(can('color')), ground) / ratio(rgba(off('color')), ground), `${shape}, ${scheme}, ${name}`).toBeGreaterThan(2)
+      }
+      for (const html of [button(), button('data-variant="destructive"'), (s) => `<button data-read data-slot="menu-trigger" ${s}>More</button>`, (s) => `<button data-read data-slot="popover-trigger" ${s}>More</button>`]) {
+        const it = of(html(''))
+        expect(ratio(rgba(it('border-color')), rgba(it('--bark-clean-window'))), `${shape}, ${scheme}, ${html('')}`).toBeGreaterThan(1.8)
+      }
     }
   })
   it('forced colours fill what is chosen and what is under the hand, grey what is off, and draw the ring', () => {

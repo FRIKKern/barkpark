@@ -56,6 +56,7 @@ const popover = (id) => `<ui-popover id="${id}">
         <ui-popover-title id="${id}-title" role="heading" aria-level="2" data-slot="popover-title">Connect to a server</ui-popover-title>
         <ui-popover-description id="${id}-description" role="paragraph" data-slot="popover-description">If you already run a server, connect to it with <code>bp setup</code>.</ui-popover-description>
         ${field(`${id}-address`, { label: 'Address', placeholder: 'https://example.com' })}
+        <div class="lp-actions">${button('Connect', 'data-variant="solid"')}</div>
         <ui-popover-close><button id="${id}-close" type="button" aria-label="Close" data-slot="popover-close" data-popover-corner=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></ui-popover-close>
       </ui-popover-content>
     </ui-popover>`
@@ -137,7 +138,7 @@ const whole = () => `<main class="lp">
     ${field('lp-base', { label: 'Database', placeholder: 'barkpark_trial', hint: 'Choose a name you haven’t used.' })}
     ${field('lp-revision', { label: 'Revision', value: 'd2a46e1957e76a9d', readonly: true })}
     ${field('lp-kind', { label: 'Type', value: 'post', disabled: true })}
-    <div class="lp-actions">${button('Review the change')}${button('Cancel', 'data-variant="ghost"')}${button('Discard', 'data-variant="destructive"')}</div>
+    <div class="lp-actions">${button('Review')}${button('Cancel', 'data-variant="ghost"')}${button('Discard', 'data-variant="destructive"')}</div>
     <div class="lp-actions">${button('Publish the post', 'data-variant="solid" data-size="lg"')}</div>
   </form>
 </main>`

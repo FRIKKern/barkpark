@@ -686,6 +686,7 @@
   --bark-clean-faint: var(--ui-muted-foreground);
   --bark-clean-hair: var(--ui-border);
   --bark-clean-ring: var(--ui-border);
+  --bark-clean-edge: var(--ui-input);
   --bark-clean-line: var(--ui-input);
   --bark-clean-mark: var(--ui-muted-foreground);
   --bark-clean-hover: var(--ui-muted-hover);
@@ -705,8 +706,8 @@
      ends, a near shadow that lifts it, and a far one that says how high. */
   --bark-clean-dent: inset 0 1px 2px hsl(0 0% 0% / 0.14);
   --bark-clean-depth-back: 0 0 0 1px var(--bark-clean-hair), 0 0.75rem 1.5rem -0.75rem light-dark(hsl(0 0% 0% / 0.12), hsl(0 0% 0% / 0.5));
-  --bark-clean-depth-front: 0 0 0 1px var(--bark-clean-ring), 0 1px 3px light-dark(hsl(0 0% 0% / 0.1), hsl(0 0% 0% / 0.5)), 0 2rem 4rem -1rem light-dark(hsl(0 0% 0% / 0.2), hsl(0 0% 0% / 0.85));
-  --bark-clean-depth-over: 0 0 0 1px var(--bark-clean-ring), 0 2px 6px light-dark(hsl(0 0% 0% / 0.07), hsl(0 0% 0% / 0.4)), 0 2.5rem 5rem -0.75rem light-dark(hsl(0 0% 0% / 0.26), hsl(0 0% 0% / 0.8));
+  --bark-clean-depth-front: 0 0 0 1px var(--bark-clean-ring), 0 1px 3px light-dark(hsl(0 0% 0% / 0.1), hsl(0 0% 0% / 0.5)), 0 1rem 2rem -0.5rem light-dark(hsl(0 0% 0% / 0.1), hsl(0 0% 0% / 0.45));
+  --bark-clean-depth-over: 0 0 0 1px var(--bark-clean-ring), 0 2px 6px light-dark(hsl(0 0% 0% / 0.07), hsl(0 0% 0% / 0.4)), 0 1.25rem 2.5rem -0.5rem light-dark(hsl(0 0% 0% / 0.13), hsl(0 0% 0% / 0.4));
 }
 
 [data-look="clean"] {
@@ -735,10 +736,12 @@
   --bark-clean-ink: light-dark(#0a0a0a, #ededef);
   --bark-clean-soft: light-dark(#666666, #a8a8aa);
   --bark-clean-faint: light-dark(#6b6b6b, #949496);
-  /* The hairline and the ring only say where a thing ends. A field's line and the frame round what is chosen are what a
+  /* The hairline and the ring only say where a thing ends. A button's edge says that its words can be pressed, so it is
+     seen at a glance. A field's line and the frame round what is chosen are what a
      person finds it by, so they stand at 3:1 on every ground above (tests/look.test.mjs). */
   --bark-clean-hair: light-dark(hsl(0 0% 0% / 0.08), hsl(0 0% 100% / 0.08));
   --bark-clean-ring: light-dark(hsl(0 0% 0% / 0.09), hsl(0 0% 100% / 0.1));
+  --bark-clean-edge: light-dark(#bebebe, #5a5a5c);
   --bark-clean-line: light-dark(#858585, #7c7c7e);
   --bark-clean-mark: light-dark(#787878, #8e8e90);
   --bark-clean-hover: light-dark(hsl(0 0% 0% / 0.03), hsl(0 0% 100% / 0.04));
@@ -818,10 +821,10 @@
       --bark-button-text: max(0.8125rem, var(--bark-clean-touch-text));
       --bark-button-bg: transparent;
       --bark-button-fg: var(--bark-clean-ink);
-      --bark-button-edge: var(--bark-clean-ring);
+      --bark-button-edge: var(--bark-clean-edge);
       --bark-button-hover-bg: var(--bark-clean-hover);
       --bark-button-hover-fg: var(--bark-clean-ink);
-      --bark-button-hover-edge: var(--bark-clean-ring);
+      --bark-button-hover-edge: var(--bark-clean-edge);
       --bark-button-press-bg: var(--bark-clean-press);
       --bark-button-press-fg: var(--bark-clean-ink);
       gap: calc(var(--ui-spacing) * 1.5);
@@ -857,10 +860,10 @@
       &[data-variant="destructive"] {
         --bark-button-bg: transparent;
         --bark-button-fg: var(--bark-clean-danger);
-        --bark-button-edge: var(--bark-clean-ring);
+        --bark-button-edge: var(--bark-clean-edge);
         --bark-button-hover-bg: var(--bark-clean-danger-hover);
         --bark-button-hover-fg: var(--bark-clean-danger);
-        --bark-button-hover-edge: var(--bark-clean-ring);
+        --bark-button-hover-edge: var(--bark-clean-edge);
         --bark-button-press-bg: var(--bark-clean-danger-press);
         --bark-button-press-fg: var(--bark-clean-danger);
       }
@@ -878,7 +881,7 @@
     &[data-slot="menu-trigger"]:not([data-slot="menubar"] *, [data-slot="menu-content"] *),
     &[data-slot="popover-trigger"],
     &[data-slot="popover-close"] {
-      border-color: var(--bark-clean-ring);
+      border-color: var(--bark-clean-edge);
       background-color: transparent;
       color: var(--bark-clean-ink);
       font-weight: var(--bark-button-weight);
@@ -928,6 +931,11 @@
       &:not([data-disabled]) { color: var(--bark-clean-soft); }
       &:not([data-disabled]):hover, &:not([data-disabled]):active { color: var(--bark-clean-ink); }
     }
+    /* Its cross stands level with the title's first line, 1.625rem down, however high the button is. */
+    &[data-slot="popover-close"][data-popover-corner] {
+      inset-block-start: calc(1.625rem - max(1.75rem, var(--bark-clean-touch)) / 2);
+      inset-inline-end: calc(1.625rem - max(1.75rem, var(--bark-clean-touch)) / 2);
+    }
 
     /* The segmented control: words side by side with no track. What is chosen has a quiet fill and a thin frame, drawn on
        the item itself, so it is there at once, and with no script too; UI SDK's sliding piece has nothing left to say. */
@@ -941,9 +949,10 @@
     &[data-slot="segmented-control-item"] {
       height: max(1.75rem, var(--bark-clean-touch));
       padding-inline: calc(var(--ui-spacing) * 2.25);
-      color: var(--bark-clean-soft);
+      color: var(--bark-clean-ink);
       font-size: max(0.8125rem, var(--bark-clean-touch-text));
       font-weight: var(--bark-button-weight);
+      line-height: 1;
 
       &[data-unchecked]:hover:not([data-disabled], [data-readonly]) {
         background-color: var(--bark-clean-hover);
@@ -1068,7 +1077,8 @@
     &[data-slot="popover-title"] { font-size: 0.875rem; line-height: 1.43; letter-spacing: -0.006em; }
     &[data-slot="popover-description"] { color: var(--bark-clean-soft); font-size: 0.8125rem; }
 
-    /* The toolbar: its controls and no box of its own. One that is on has the same fill and frame as a choice. */
+    /* The toolbar: its controls and no box of its own. What can be pressed is in full ink, as a button's words are, and
+       grey is for what is off alone. One that is on has the same fill and frame as a choice. */
     &[data-slot="toolbar"] {
       padding: 0;
       border-width: 0;
@@ -1091,7 +1101,7 @@
     [data-slot="toolbar"] &[data-slot="toolbar-link"] {
       min-width: max(1.75rem, var(--bark-clean-touch));
       height: max(1.75rem, var(--bark-clean-touch));
-      color: var(--bark-clean-soft);
+      color: var(--bark-clean-ink);
       font-size: max(0.8125rem, var(--bark-clean-touch-text));
       font-weight: var(--bark-button-weight);
 
