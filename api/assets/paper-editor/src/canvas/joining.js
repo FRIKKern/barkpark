@@ -19,7 +19,9 @@ export function holdsBesideText(node) {
 // Which way a key joins, as ProseMirror binds them: -1 back, 1 forward, 0 not such a key. Held keys change nothing in
 // that, but on a Mac there are four more.
 export function joinWay(event) {
-  const { key, code, ctrlKey, altKey, metaKey } = event;
+  const { code, ctrlKey, altKey, metaKey, shiftKey } = event;
+  // With Caps Lock on, the letter is a capital without Shift.
+  const key = shiftKey ? event.key : event.key?.replace(/^[A-Z]$/, (letter) => letter.toLowerCase());
   if (key === "Backspace") return ctrlKey && altKey && isMacPlatform() ? 1 : -1;
   if (key === "Delete") return 1;
   if (metaKey || !isMacPlatform()) return 0;

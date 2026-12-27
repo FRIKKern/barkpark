@@ -152,10 +152,11 @@ test("Enter from the line above into a table breaks the line, not the rows", asy
   canvas.undo();
   assert.deepEqual(doc(canvas).toJSON(), before.toJSON());
 });
-test("on a Mac, Ctrl+D in a table deletes forward and Cmd+D duplicates; elsewhere Ctrl+D duplicates", async () => {
-  const d = (canvas, held) => press(canvas, "d", { code: "KeyD", keyCode: 68, ...held });
+test("on a Mac, Ctrl+D in a table deletes forward and Cmd+D duplicates; elsewhere Ctrl+D duplicates; the same with Caps Lock on", async () => {
+  let key = "d";
+  const d = (canvas, held) => press(canvas, key, { code: "KeyD", keyCode: 68, ...held });
   const tables = (canvas) => widths(canvas).length;
-  for (const mac of [true, false]) {
+  for (const mac of [true, false]) for (key of ["d", "D"]) {
     if (mac) Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
     try {
       const canvas = await mount({}, [paragraph("p", "Above"), TABLE, paragraph("q", "Below")]);

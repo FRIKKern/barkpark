@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { mount, paragraph, press, run, select, tick, type, words } from "./__mounted_canvas.mjs";
 import { AllSelection, NodeSelection } from "@tiptap/pm/state";
 import { buildCommandRegistry } from "./command-palette.js";
+import { applyOps } from "./patch-fold.js";
 
 const cases = [];
 const test = (name, check) => cases.push([name, check]);
@@ -175,6 +176,85 @@ test("a line that can't be turned where it is leaves the key to the page", async
   assert.equal(untouched(canvas, shift(4)[1], "a checklist in a column").prevented, false);
   assert.equal(shift(2)[1](canvas).prevented, true);
   assert.deepEqual(each(canvas), ["paragraph Above", "heading2 Body text", "paragraph More", "paragraph Below"]);
+});
+/** What a page that saves would hold after `turn`, and the operations it was sent. */
+async function saved(blocks, turn) {
+  const canvas = await mount({}, structuredClone(blocks));
+  const ops = [];
+  canvas.addEventListener("bp-canvas-ops", (event) => ops.push(...structuredClone(event.detail.ops)));
+  turn(canvas);
+  await tick(5);
+  canvas.flushPendingChanges();
+  await tick(20);
+  return { canvas, ops, stored: applyOps(structuredClone(blocks), ops) };
+}
+const HIDDEN = [{ type: "image", id: "im", src: "/x.png", alt: "Hidden" }];
+for (const [where, hold] of Object.entries(BOXES)) test(`an item that stores a picture under its words is not turned ${where}, and its neighbour is`, async () => {
+  for (const children of [HIDDEN, [paragraph("e", "Extra words"), ...HIDDEN]]) {
+    const blocks = between(hold({ id: "L", type: "list", ordered: false, items: [{ content: words("One"), children }, { content: words("Two") }] }));
+    for (const [key, turn] of KEYS) {
+      const { canvas, ops } = await saved(blocks, (it) => {
+        select(it, at(it, "One", 1));
+        assert.equal(untouched(it, turn, key).prevented, true, `${key} goes no further`);
+      });
+      assert.deepEqual(ops, [], key);
+      canvas.remove();
+    }
+    const { canvas, stored } = await saved(blocks, (it) => { select(it, at(it, "Two", 1)); shift(2)[1](it); });
+    assert.ok(each(canvas).includes("heading2 Two"));
+    assert.ok(JSON.stringify(stored).includes(JSON.stringify(children)), "all that the other item stores");
+    canvas.remove();
+  }
+});
+test("a turn into a list that can't be done changes nothing, also no id", async () => {
+  const section = between(PLACES["in a section"](paragraph("k", "Body text")));
+  const column = between({ id: "k", type: "columns", cols: 2, columns: [[paragraph("c1", "Body text")], [paragraph("c2", "More")]] });
+  for (const [blocks, to, digits] of [[section, "Below", [4, 5, 6, 7, 8, 9]], [column, "Body text", [4, 9]]]) for (const n of digits) {
+    const { canvas, ops } = await saved(blocks, (it) => {
+      select(it, at(it, "Body text", 1), at(it, to, 3));
+      // Tiptap has keys of its own for 7, 8 and 9.
+      assert.equal(untouched(it, shift(n)[1], `Mod-Shift-${n}`).prevented, n > 6, `Mod-Shift-${n}`);
+    });
+    assert.deepEqual(ops, [], `Mod-Shift-${n}`);
+    canvas.remove();
+  }
+});
+const BESIDE = { 4: { task: true }, 5: {}, 6: { ordered: true }, 7: { ordered: true }, 8: {}, 9: { task: true } };
+for (const [where, up, down] of [["above", true, false], ["below", false, true], ["above and below", true, true], ["nowhere near", false, false]]) test(`a line turned into a list in a section, with such a list ${where}: the other lines keep their list, start, id and ticks`, async () => {
+  for (const [n, more] of Object.entries(BESIDE)) {
+    const beside = (id, start) => ({ id, type: "list", ordered: false, ...more, ...(more.ordered ? { start } : {}), items: [`${id}1`, `${id}2`].map((name) => ({ content: words(name), ...(more.task ? { checked: true } : {}) })) });
+    const [above, below] = [beside("u", 12), beside("d", 24)];
+    const blocks = between(PLACES["in a section"](...(up ? [above] : []), paragraph("k", "Body text"), ...(down ? [below] : [])));
+    const { canvas, stored } = await saved(blocks, (it) => {
+      const was = doc(it);
+      select(it, at(it, "Body text", 4));
+      shift(n)[1](it);
+      assert.equal(caret(it).head, at(it, "Body text", 4), n);
+      it.undo();
+      assert.deepEqual(doc(it).toJSON(), was.toJSON(), `${n}, one undo`);
+      it.redo();
+    });
+    const now = stored[1].blocks;
+    assert.equal(now.length, down ? 2 : 1, n);
+    const own = now[0];
+    assert.equal(own.type, "list", n);
+    if (up) assert.deepEqual({ ...own, items: own.items.slice(0, 2) }, above, n);
+    assert.equal(own.items.length, up ? 3 : 1, n);
+    if (!up) assert.equal(own.start, undefined, n);
+    if (down) assert.deepEqual(now[1], below, n);
+    canvas.remove();
+  }
+});
+test("a bulleted list in a section turned into a numbered one keeps its id, and joins no other list", async () => {
+  const numbered = (id, start) => ({ id, type: "list", ordered: true, start, items: [{ content: words(id) }] });
+  const [above, below] = [numbered("u", 12), numbered("d", 24)];
+  for (const n of [6, 7]) {
+    const { canvas, stored } = await saved(between(PLACES["in a section"](above, list(), below)), (it) => { select(it, at(it, "Beta", 2)); shift(n)[1](it); });
+    const [first, own, last] = stored[1].blocks;
+    assert.deepEqual([first, last], [above, below]);
+    assert.deepEqual([own.id, own.ordered, own.items.length], ["k", true, 3]);
+    canvas.remove();
+  }
 });
 for (const [where, hold] of Object.entries(PLACES)) test(`a callout without a title is turned by the keys, the palette, "# " and the toolbar ${where}`, async () => {
   const TURNS = {
