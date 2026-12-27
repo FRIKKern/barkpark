@@ -684,8 +684,18 @@ if level == 1 and os.environ.get("ROSTER_FAILED") == "1":
 json.dump(doc, sys.stdout)
 '
 
+# stdin: one `task ls` body -> exit 0 only when it is an object with a `docs` list.
+HAS_DOCS_PY='
+import json, sys
+try:
+    page = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+sys.exit(0 if isinstance(page, dict) and isinstance(page.get("docs"), list) else 1)
+'
+
 descend_tree() { # stdin: ledger json -> stdout: ledger json with the tree flattened in
-  local ledger dir frontier id out level roster_failed
+  local ledger dir frontier id out rc level roster_failed
   ledger="$(cat)"
   level=1
   roster_failed=0
@@ -703,7 +713,10 @@ descend_tree() { # stdin: ledger json -> stdout: ledger json with the tree flatt
       [ -n "$id" ] || continue
       # shellcheck disable=SC2086  # BP_TASK_LS_CMD is a command + args, split on purpose
       out="$($BP_TASK_LS_CMD --parent "$id" --all -o json 2>/dev/null)"
-      if [ -n "$out" ]; then
+      rc=$?
+      # bp tells a refusal as JSON on stdout too, so only exit 0 AND a `docs`
+      # list is a page.
+      if [ "$rc" -eq 0 ] && printf '%s' "$out" | python3 -c "$HAS_DOCS_PY"; then
         printf '%s' "$out" >"$dir/$id.json"
       else
         echo "  note: could not read the children of $id; its subtree stays UNWALKED" >&2
