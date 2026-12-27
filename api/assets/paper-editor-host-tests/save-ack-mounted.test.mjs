@@ -548,6 +548,43 @@ try {
   assert.equal(bothRefused.requests.length, 2, "taking words back sends nothing");
   bothRefused.close();
 
+  // The author takes everything back while the save is under way, and then the
+  // server says no. Nothing is unsaved, so no notice may stay in the footer.
+  const invalidField = "Unsaved changes — fix invalid fields.";
+  const afterTakenBack = {};
+  const overInvalidField = {};
+  for (const refusal of ["type_mismatch", "halted"]) {
+    const page = await twoRuns();
+    page.write(page.first, " refused");
+    page.takeBack(page.first);
+    assert.equal(page.requests.length, 1, `${refusal}: control: the save is still under way`);
+    await page.refuse(refusal);
+    afterTakenBack[refusal] = page.footer();
+    assert.equal(textOf(page.first), "First", `${refusal}: the page shows what the author left there`);
+    assert.equal(page.requests.length, 1, `${refusal}: nothing is left to send`);
+    assert.equal(beforeUnloadPrevented(), false, `${refusal}: nothing is unsaved`);
+    page.close();
+
+    const pageWithForm = await twoRuns();
+    const form = document.createElement("form");
+    form.className = "bp-paper-edit-form";
+    form.setAttribute("phx-change", "paper-block-autosave");
+    form.innerHTML = '<input name="block_id" value="toc"><input name="title" required value="">';
+    pageWithForm.first.closest("main").append(form);
+    form.querySelector('[name="title"]').dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(pageWithForm.footer(), invalidField, `${refusal}: control: the field is invalid`);
+    pageWithForm.write(pageWithForm.first, " refused");
+    pageWithForm.takeBack(pageWithForm.first);
+    await pageWithForm.refuse(refusal);
+    overInvalidField[refusal] = pageWithForm.footer();
+    assert.equal(beforeUnloadPrevented(), true, `${refusal}: the invalid field is still unsaved`);
+    pageWithForm.close();
+  }
+  assert.deepEqual(afterTakenBack, { type_mismatch: "", halted: "" },
+    "a refused edit that is already taken back leaves the footer empty");
+  assert.deepEqual(overInvalidField, { type_mismatch: invalidField, halted: invalidField },
+    "and an invalid field shows again");
+
   const structural = await mount();
   append(structural.canvas, " before delete");
   structural.deleteButton.click();
