@@ -1,0 +1,7 @@
+{
+  "name": "empty-state",
+  "family": "display",
+  "element": "div",
+  "imports": [],
+  "summary": "What a view shows when it holds nothing: a large pixel glyph, one short line and an optional main action; with a loading state (a turning arc, a busy status) and an error state (a heavy \"!\" and a dashed edge as well as its colour, an alert, with a way to try again)."
+}

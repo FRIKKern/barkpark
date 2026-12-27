@@ -1,0 +1,7 @@
+{
+  "name": "message-box",
+  "family": "display",
+  "element": "div",
+  "imports": [],
+  "summary": "A note in a box: a pixel glyph, a title, a body and an optional action. Info, success, warning and error, each with a glyph of its own shape, and the error with a dashed edge as well as its colour; an error is an alert, the others a status."
+}
