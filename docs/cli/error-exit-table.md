@@ -20,13 +20,13 @@ The CLI maps `error.code` to an exit code. HTTP status is reference only:
 2. A `code` is a stable contract string; a status can drift (a 412 added later
    for `precondition_failed`). Keying on `code` keeps the CLI stable.
 
-When `error.code` is absent or unknown, the CLI falls back to **exit 1**. SOLE
-exception: a body that decodes to no known error shape at all — a non-JSON
-gateway/proxy page (nginx 502·503·504 HTML, a load-balancer banner) — carries no
-`code`, so as a last resort the CLI keys off the HTTP status (5xx→`8`, 429→`7`,
-401/403→`3`, 404/410→`4`, other 4xx→`2`, else→`1`) and caps the raw body to ~200
-chars so an HTML page never spews to stderr. A JSON envelope whose `code` is
-merely unknown still falls to exit 1.
+An unknown `error.code` exits **1**. An envelope with a message but no `code`
+exits **2**, or **4** when the message reads as a not-found; other shapes are
+under "Codes that don't cleanly fit". A body that decodes to no known error
+shape at all — a non-JSON gateway/proxy page (nginx 502·503·504 HTML, a
+load-balancer banner) — keys off the HTTP status as a last resort (5xx→`8`,
+429→`7`, 401/403→`3`, 404/410→`4`, other 4xx→`2`, else→`1`), and the raw body is
+capped to ~200 chars so an HTML page never spews to stderr.
 
 **Compound reason tokens.** Many tasks-API reasons carry their detail inline as
 `<family>:<detail>` (`not_holder:<worker>`, `criteria_unmet:<i,j>`, …); the rows
@@ -44,8 +44,8 @@ gets the right behaviour without parsing the message.
 
 ## The stable exit-code scheme
 
-> **Codes 0–5 are byte-identical in meaning to the published CLI handbook; 6–8 are
-> purely ADDITIVE (the handbook did not enumerate conflict / rate-limit / server).
+> **Codes 0–5 are byte-identical in meaning to the published CLI handbook; 6–9 are
+> purely ADDITIVE.
 > No handbook code meaning is redefined.**
 
 | Exit | Bucket | Meaning |
@@ -59,10 +59,10 @@ gets the right behaviour without parsing the message.
 | `6` | conflict | Optimistic-concurrency / write-conflict / precondition failure (ADDITIVE). |
 | `7` | rate-limited | Throttled; honor `Retry-After` (ADDITIVE). |
 | `8` | server (5xx) | Server-side `internal_error` / 5xx fallthrough (ADDITIVE). |
+| `9` | ambiguous | `bp task create` was sent, but the task may or may not be filed (`write_ambiguous`). Run the check it prints before any retry (ADDITIVE). |
 
 The handbook (§29) enumerated only `0`–`5`. This table keeps those six EXACTLY
-and adds `6`/`7`/`8` as a strict superset — categories the handbook folded into
-the generic bucket, broken out without redefining any handbook code.
+and adds `6`–`9` without redefining any of them.
 
 ## The canonical table
 
@@ -111,9 +111,9 @@ the API actually returns for that code.
 | `share_expired` · `unknown_task` | 410/409 | `4` | Media share link expired/gone; or the task row vanished between lookup and close. | `share expired` — gone; no retry brings it back. |
 | `rate_limited` | 429 | `7` | Throttled. | `rate limited; retry after <Retry-After>s`. |
 | `rate_limited` (+`details.retry_after`) | 429 | `7` | Throttled with an explicit hint. | Same; back off on `details.retry_after`. |
-| `internal_error` | 500 | `8` | Server-side failure. | `server error (<request_id>)` — surface it for support. |
-| `label_spine` | 422 | `5` | Publish wall: description/weighted tags break the spine; `details` is `{field, rule, fix, index}`. `bp task create --publish` pre-empts it client-side, same code and shape. | Fix the named field. NOT retryable. |
-| `unknown_tag` | 422 | `5` | Publish wall: a weighted tag is not a published `type:tag` doc; `details` is `{unknown, suggestions}` (+`registry_size` on the client pre-empt). | `bp doc ls tag --all`, use a registered name. NOT retryable. |
+| `internal_error` | 500 | `8` | Server-side failure. `bp task create` exits `9` when the task may have landed. | `server error (<request_id>)` — surface it for support. |
+| `label_spine` | 422 | `5` | Publish wall: description/weighted tags break the spine; `details` is `{field, rule, fix, index}`. `bp task create --publish` pre-empts it client-side, same code and shape, exit `2`. | Fix the named field. NOT retryable. |
+| `unknown_tag` | 422 | `5` | Publish wall: a weighted tag is not a published `type:tag` doc; `details` is `{unknown, suggestions}` (+`registry_size` and exit `2` on the client pre-empt). | `bp doc ls tag --all`, use a registered name. NOT retryable. |
 | `duplicate_of` · `duplicate_task` | 409 | `6` | Publish wall: near-duplicates a published doc; `details.duplicate_of` names the incumbent. | Extend it, or declare `content.supersedes`/`distinct_from` with that id. |
 | `tag_registry_unreadable` | *(client-only)* | `2` | `bp task create --publish` could not read the tag registry authoritatively, so tags went unchecked. No server emits it; `details.unchecked_tags` lists them. | Retry when the read works, or file as a draft. Nothing was created. |
 
