@@ -931,6 +931,9 @@
         color: var(--bark-clean-off);
         opacity: 1;
       }
+      &[data-surface]:where(:not([data-slot="popover-close"])):where(:not([data-variant="solid"]), [data-disabled]) {
+        background-color: var(--ui-background);
+      }
     }
     &[data-slot="popover-close"][aria-label]:has(> svg:only-child) {
       border-color: transparent;
@@ -954,6 +957,7 @@
       background-color: transparent;
 
       /* One with colours of its own keeps its own ground: the track is seen through, and would show the page's. */
+      &[data-surface] { background-color: var(--ui-background); }
       &:where(:not([data-skin], [data-bp-theme], [data-surface], [data-depth])) { background-color: var(--bark-clean-track); }
     }
     &[data-slot="segmented-control-indicator"] { visibility: hidden; transition: none; }
@@ -1100,6 +1104,8 @@
       padding: 0;
       border-width: 0;
       background-color: transparent;
+
+      &[data-surface] { background-color: var(--ui-background); }
     }
     [data-slot="toolbar"] &[data-slot="toolbar-group"]:has([data-slot="toggle"]) {
       gap: 2px;
@@ -1241,6 +1247,11 @@
         @media (forced-colors: active) { outline-color: Highlight; }
       }
     }
+    /* A full-width button can have no room outside it. On a solid fill use the ink that reads on it. */
+    &[data-slot="button"][data-slot] {
+      &, &:focus-visible { outline-offset: -4px; }
+      &[data-variant="solid"]:not([data-disabled]) { --bark-clean-lit: var(--bark-clean-solid-ink); }
+    }
     &[data-slot="menu-item"],
     &[data-slot="menu-checkbox-item"],
     &[data-slot="menu-radio-item"],
@@ -1348,10 +1359,10 @@
   --bark-retro-track: light-dark(#ededed, #1c1c1c);
   --bark-retro-ink: light-dark(#0a0a0a, #f2f2f2);
   --bark-retro-soft: light-dark(#5a5a5a, #aaaaaa);
-  --bark-retro-off: light-dark(#868686, #757575);
+  --bark-retro-off: light-dark(#838383, #757575);
   /* The hairline only says where a thing ends; it is still seen at a glance in the dark. */
   --bark-retro-hair: light-dark(#bdbdbd, #4d4d4d);
-  --bark-retro-edge: light-dark(#848484, #707070);
+  --bark-retro-edge: light-dark(#838383, #707070);
   /* What lies on the page has a frame one step stronger than the edge of a button or a field. */
   --bark-retro-frame: light-dark(#6e6e6e, #929292);
   --bark-retro-mark: light-dark(#3d3d3d, #cfcfcf);
@@ -1533,7 +1544,7 @@
       /* Off, it is still the answer, so its word can be read. */
       &[data-disabled] {
         --bark-retro-box-bg: var(--bark-retro-slab);
-        --bark-retro-box-edge: var(--bark-retro-hair);
+        --bark-retro-box-edge: var(--bark-retro-edge);
         --bark-retro-box-ink: var(--bark-retro-soft);
       }
     }
@@ -1641,6 +1652,11 @@
       border-color: var(--bark-retro-box-edge);
       background-color: var(--bark-retro-box-bg);
       color: var(--bark-retro-box-ink);
+
+      /* Keep the system ring inside the box and clear of the double line below. */
+      @media (forced-colors: active) {
+        &:focus-visible { outline-offset: -5px; }
+      }
     }
   }
 
@@ -1669,9 +1685,15 @@
       &[data-slot="menu-radio-item"] {
         &[data-disabled] { --bark-retro-box-ink: GrayText; }
       }
+      &[data-slot="input"][data-readonly] { border-style: dashed; }
+      &[data-slot="input"][data-invalid],
+      &[data-slot="popover-trigger"][data-open],
+      &[data-slot="menu-trigger"][data-open]:not([data-slot="menubar"] *) { border-block-end: 3px double currentColor; }
+
       /* Twice named, so no state above, a row that destroys or one that goes down, has the word over it. */
       &[data-slot="segmented-control-item"][data-slot][data-slot][data-checked]:not([data-disabled]),
       [data-slot="toolbar"] &[data-slot="toggle"][data-slot][data-slot][data-pressed]:not([data-disabled]),
+      [data-slot="menu-content"] &[data-slot="menu-trigger"][data-slot][data-highlighted]:not([data-disabled]),
       &[data-slot="menu-item"][data-slot][data-slot][data-highlighted]:not([data-disabled]),
       &[data-slot="menu-checkbox-item"][data-slot][data-slot][data-highlighted]:not([data-disabled]),
       &[data-slot="menu-radio-item"][data-slot][data-slot][data-highlighted]:not([data-disabled]) {
@@ -1679,6 +1701,9 @@
         --bark-retro-box-edge: Highlight;
         --bark-retro-box-ink: HighlightText;
         forced-color-adjust: none;
+
+        &[data-slot="menu-trigger"][data-open] { border-block-end-color: HighlightText; }
+        &:focus-visible { outline-color: HighlightText; }
       }
       [data-slot="menu-item"][data-highlighted]:not([data-disabled]) &[data-slot="menu-shortcut"],
       [data-slot="menu-checkbox-item"][data-highlighted]:not([data-disabled]) &[data-slot="menu-shortcut"],
@@ -1694,14 +1719,8 @@
         --bark-retro-box-edge: GrayText;
         --bark-retro-box-ink: Canvas;
         forced-color-adjust: none;
-      }
-      /* Rows meet, so the system's outline stands inside them. */
-      &[data-slot="menu-item"],
-      &[data-slot="menu-checkbox-item"],
-      &[data-slot="menu-radio-item"],
-      [data-slot="menu-content"] &[data-slot="menu-trigger"] {
-        &:focus-visible { outline-offset: -2px; }
-        &[data-highlighted]:not([data-disabled]):focus-visible { outline-color: HighlightText; }
+
+        &:focus-visible { outline-color: Canvas; }
       }
     }
   }

@@ -1,4 +1,4 @@
 ---
 ---
 
-Empty changeset: BarkUI gets two looks for six parts, `data-look="clean"` and `data-look="retro"`; nothing changes with no attribute; the package is private and takes no version bump.
+BarkUI adds `data-look="clean"` and `data-look="retro"` for six parts. Without `data-look`, the only change is that in right-to-left text the popover close button sits at the end of its title. This private package needs no version bump.

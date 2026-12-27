@@ -47,7 +47,7 @@ Set these on `<html>`, or on any element to change just that part of the page. T
 | `data-surface` | `base`, `raised`, `sunken`, `inverse` | `base` |
 | `data-depth` | `-2`, `-1`, `1`, `2`, `3` | none |
 | `data-corner` | `soft`, `stitch`, `round`, `square` (knit), `smooth` (6px, uncut) | `soft` |
-| `data-look` | `clean`: calm and exact, drawn after [BarkOS](https://github.com/FRIKKern/barkos); `retro`: the knit look, chosen on purpose, with every box cut in the same stitches. Both for six parts so far (button, segmented control, text field, menu, popover, toolbar), 44px to press under a finger, and one may stand inside the other. A retro box is drawn from `--bark-retro-box-edge`, its line, and `--bark-retro-box-bg`, its fill, which must be a solid colour: to change one, set it in the `style` of the box itself. `--bark-retro-ground` is the colour a box stands on, seen between the two lines that mark the keys: set it on a card or a panel of your own whose ground is not the page's. Not to be combined with `data-profile="quiet"` | none, which is today's look |
+| `data-look` | `clean`: calm and exact, drawn after [BarkOS](https://github.com/FRIKKern/barkos); `retro`: the knit look, chosen on purpose, with every box cut in the same stitches. Both for six parts so far (button, segmented control, text field, menu, popover, toolbar), 44px to press under a finger, and one may stand inside the other. The `--bark-retro-*` names belong to the sheet. Read them with `var()` and use `data-surface` on your card or panel to choose its ground. Not to be combined with `data-profile="quiet"` | none, which is today's look |
 | `data-profile` | `quiet`: the calm look, below | none |
 | `data-paper` | `warm`, `plain` | none; `warm` in the quiet profile |
 

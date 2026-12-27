@@ -95,6 +95,14 @@ const own = (screen) => {
 }
 
 describe('with no data-look', () => {
+  it('without a look the popover cross stays 12px from the top and the end of the title', () => {
+    for (const shape of Object.keys(SHAPES)) {
+      const el = page('<button data-slot="popover-close" data-popover-corner></button>').querySelector('button')
+      const read = (prop) => lookOf(shape).value(el, prop)
+      expect(['inset-block-start', 'inset-inline-end'].map((p) => px(read(p))), shape).toEqual([12, 12])
+      expect(['top', 'right'].map(read), shape).toEqual([undefined, undefined])
+    }
+  })
   it('not one rule of either look reaches any part, on any screen', () => {
     let read = 0
     const reached = []
@@ -438,6 +446,7 @@ describe('contrast', () => {
       read += found.length
       expect(under(found), `${skin}, ${surface}, ${scheme}`).toEqual([])
     }
+    expect(read).toBeGreaterThan(0)
     expect(read).toBe(skins.length * SURFACES.length * 2 * CASES.length)
   }, 60_000)
   // Each of the values a reading rests on, made a little weaker in both schemes: the reading of that kind must fall.
@@ -482,6 +491,14 @@ describe('sizes, states and movement', () => {
     expect(px(get(field()(''), { screen: 'a finger' })('font-size'))).toBe(16)
     expect(px(get(button('')(''))('font-size'))).toBe(13)
     expect(base.slice(base.indexOf('/* The clean look'))).not.toMatch(/\((min|max)-width/)
+  })
+  it('a clean button keeps the whole focus ring inside a clipped container', () => {
+    for (const shape of Object.keys(SHAPES)) for (const screen of ['a mouse', 'forced colours']) {
+      for (const variant of ['', 'data-variant="solid"']) {
+        const read = get(button(variant)(PIN.focus), { shape, screen })
+        expect(px(read('outline-offset')) + px(read('outline').split(' ')[0]), shape).toBeLessThanOrEqual(0)
+      }
+    }
   })
   it('light under the pointer is there at once, and only size, the ring and what closes take time', () => {
     for (const shape of Object.keys(SHAPES)) for (const [name, html] of HIGH) for (const pin of Object.values(PIN)) {
@@ -629,6 +646,20 @@ describe('sizes, states and movement', () => {
       expect(ink, html(pin)).toBeDefined()
       expect(fill, html(pin)).toBeDefined()
       expect(ink, html(pin)).not.toBe(fill)
+    }
+  })
+  it('a clean choice, toolbar or trigger paints its own surface as it does round it', () => {
+    const lifted = cascade(spell(readSheet(pinStates(toolsFile('0.0.0-test', parts)))))
+    expect(SURFACES.length).toBeGreaterThan(0)
+    for (const look of [lookOf(), lookOf('sheet by sheet'), lifted]) for (const scheme of SCHEMES) for (const surface of SURFACES) {
+      const on = `data-surface="${surface}"`
+      const doc = page(`<div data-barkui data-look="clean" data-color-scheme="${scheme}">
+        <div id="round" ${on}></div><div data-slot="segmented-control" ${on}></div><div data-slot="toolbar" ${on}></div>
+        <button data-slot="menu-trigger" ${on}>Menu</button><button data-slot="popover-trigger" ${on}>More</button></div>`)
+      const ground = look.colour(doc.getElementById('round'), 'background-color')
+      const boxes = doc.querySelectorAll('[data-slot]')
+      expect(boxes.length).toBe(4)
+      for (const el of boxes) expect(look.colour(el, 'background-color'), el.dataset.slot).toBe(ground)
     }
   })
   it('a choice or a group of tools with a surface of its own is painted in it, and its words can be read there', () => {
@@ -794,7 +825,7 @@ describe('the retro look', () => {
     soft: ['light-dark(#5a5a5a, #aaaaaa)', 'light-dark(#787878, #7c7c7c)', 'words'],
     danger: ['light-dark(#a81f1f, #ff8f8f)', 'light-dark(#cc3a3a, #c06060)', 'words'],
     'solid-ink': ['light-dark(#ffffff, #0a0a0a)', 'light-dark(#8a8a8a, #6a6a6a)', 'words'],
-    edge: ['light-dark(#848484, #707070)', 'light-dark(#949494, #585858)', 'edge'],
+    edge: ['light-dark(#838383, #707070)', 'light-dark(#949494, #585858)', 'edge'],
     frame: ['light-dark(#6e6e6e, #929292)', 'light-dark(#949494, #585858)', 'edge'],
     mark: ['light-dark(#3d3d3d, #cfcfcf)', 'light-dark(#858585, #7c7c7c)', 'frame'],
     lit: ['light-dark(#0a0a0a, #f2f2f2)', 'light-dark(#949494, #545454)', 'ring'],
@@ -810,6 +841,7 @@ describe('the retro look', () => {
     const ORDINARY = [button(), button('data-variant="destructive"'), opener('menu-trigger'), opener('popover-trigger'), field(), field('data-readonly')]
     each((shape, scheme, where) => {
       const of = (html) => get(html(''), { shape, scheme })
+      expect(ORDINARY.length).toBeGreaterThan(0)
       for (const html of ORDINARY) {
         const it = of(html)
         const edge = it('border-color')
@@ -1117,6 +1149,7 @@ describe('the retro look', () => {
   }, 60_000)
   it('nothing of a menu or a popover is painted outside its stepped line, so its corners show the page, under the keys too', () => {
     each((shape, scheme, where) => {
+      expect(PANELS.length).toBe(2)
       for (const [corner] of CORNERS) for (const [name, html] of PANELS) for (const pin of ['', PIN.focus]) {
         const it = get(html(pin), { shape, scheme, html: corner })
         const says = `${where}, ${corner}, ${name}, ${pin}`
@@ -1187,6 +1220,20 @@ describe('the retro look', () => {
         expect([is('background-color'), is('border-color'), is('color')], where).toEqual(['chosen', 'mark', 'ink'].map((n) => is(`--bark-retro-${n}`)))
         expect(not('border-color'), where).toBe('transparent')
         expect(ratio(rgba(is('background-color')), rgba(is('--bark-retro-window'))), where).toBeLessThan(3)
+      }
+    })
+  })
+  it('disabled words, a disabled choice frame and a read-only edge clear 3:1 on their fills', () => {
+    expect(EVERY.length).toBeGreaterThan(0)
+    each((shape, scheme, where) => {
+      for (const [name, html] of EVERY) {
+        const off = get(html('data-disabled'), { shape, scheme })
+        const fill = on(rgba(off('background-color')), rgba(off('--bark-retro-window')))
+        expect(ratio(rgba(off('color')), fill), `${where}, ${name}`).toBeGreaterThanOrEqual(3)
+      }
+      for (const html of [choice('data-checked data-disabled'), bar('toggle', 'data-pressed data-disabled'), field('data-readonly')]) {
+        const read = get(html(''), { shape, scheme })
+        expect(ratio(rgba(read('border-color')), rgba(read('background-color'))), where).toBeGreaterThanOrEqual(3)
       }
     })
   })
@@ -1292,6 +1339,33 @@ describe('the retro look', () => {
     }
     expect(read).toBeGreaterThan(SURFACES.length * SCHEMES.length * 36)
   }, 60_000)
+  it('forced colours mark read-only, invalid and open without relying on colour', () => {
+    for (const shape of Object.keys(SHAPES)) {
+      const read = (body) => get(body, { shape, screen: 'forced colours' })
+      expect(read(field('data-readonly')(''))('border-style'), shape).toBe('dashed')
+      for (const part of [field('data-invalid'), opener('menu-trigger', 'data-open'), opener('popover-trigger', 'data-open')]) {
+        expect(read(part(''))('border-block-end'), shape).toMatch(/^3px double /)
+      }
+      const sub = read(`<div data-slot="menu-content">${opener('menu-trigger')('data-open data-highlighted')}</div>`)
+      expect(sub('border-block-end-color')).toBe('HighlightText')
+      expect(read(field()(''))('border-block-end')).toBeUndefined()
+      expect(read(opener('menu-trigger')(''))('border-block-end')).toBeUndefined()
+    }
+  })
+  it('forced colours keep the ring inside each box and visible on highlighted rows including submenus', () => {
+    const screen = 'forced colours'
+    for (const shape of Object.keys(SHAPES)) {
+      for (const [name, html] of [...LINED, ...ROWS]) {
+        const read = get(html(PIN.focus), { shape, screen })
+        expect(read('outline'), name).toBe('2px solid Highlight')
+        expect(px(read('outline-offset')), name).toBeLessThanOrEqual(-2)
+      }
+      for (const [name, html] of [...ROWS, ['choice', choice('data-checked')], ['toggle', bar('toggle', 'data-pressed')]]) {
+        const read = get(html(`data-highlighted data-open ${PIN.focus}`), { shape, screen })
+        expect([read('background-color'), read('outline-color'), read('forced-color-adjust')], name).toEqual(['Highlight', 'HighlightText', 'none'])
+      }
+    }
+  })
   it('forced colours take the steps away, fill what is on and what is under the hand, and grey what is off', () => {
     const screen = 'forced colours'
     for (const shape of Object.keys(SHAPES)) {
