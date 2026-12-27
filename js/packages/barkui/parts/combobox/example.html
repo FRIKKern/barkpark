@@ -4,7 +4,10 @@
   <div data-combobox-row><input id="combobox-pin-focus" data-slot="combobox-input" type="text" role="combobox" aria-label="With focus" aria-expanded="false" value="Focus" data-closed="" data-pin="focus-visible"></div>
   <div data-combobox-row><input id="combobox-pin-empty-box" data-slot="combobox-input" type="text" role="combobox" aria-label="Empty" aria-expanded="false" value="" placeholder="Find a section" data-closed=""></div>
   <div data-combobox-row><input id="combobox-pin-readonly" data-slot="combobox-input" type="text" role="combobox" aria-label="Read-only" aria-expanded="false" value="Read-only" readonly="" data-closed="" data-readonly=""></div>
-  <div data-combobox-row><input id="combobox-pin-invalid" data-slot="combobox-input" type="text" role="combobox" aria-label="Invalid" aria-expanded="false" aria-invalid="true" value="Invalid" data-closed="" data-invalid=""></div>
+  <div data-combobox-row>
+    <input id="combobox-pin-invalid" data-slot="combobox-input" type="text" role="combobox" aria-label="Invalid" aria-expanded="false" aria-invalid="true" value="Invalid" data-closed="" data-invalid="">
+    <button id="combobox-pin-invalid-trigger" data-slot="combobox-trigger" type="button" tabindex="-1" aria-label="Show sections" aria-expanded="false" data-closed="" data-invalid=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+  </div>
 </div>
 <div data-demo-row>
   <ui-field id="combobox-section-field" data-slot="field">

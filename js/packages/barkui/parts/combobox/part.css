@@ -8,8 +8,9 @@
    invalid (kept under the pointer and with focus), --ui-muted when disabled, and its placeholder in
    --ui-muted-foreground. UI SDK sits the button inside the box's end with no edge or fill of its own; here box and
    button stand side by side in a plain [data-combobox-row] flex row, as the password input's field and button do,
-   so the button marks itself at 3:1 with the same --ui-input edge, and base.css's ring around the box is drawn whole
-   beside it; the look needs that row in the markup, as example.html prints it. The button takes no look under the
+   so each has its own knit corner and focus ring. The button shares the box's --ui-input edge at 3:1 and its
+   --bark-danger-text edge when invalid. The row in example.html lets the button follow an invalid box even
+   when only the box carries data-invalid. The button takes no look under the
    pointer: a click on it opens the list, which leaves the pointer resting there. It holds the chevron as an inline
    SVG in --ui-muted-foreground, turned while the list is open, as the select's trigger does. The list takes the select's look: the text field's --ui-input edge, so it
    stands at 3:1 against the page, the highlighted option on a quiet --bark-highlight fill and nothing
@@ -101,13 +102,19 @@ ui-combobox-list:not(:defined) {
   height: calc(var(--ui-spacing) * 9);
   margin-inline-start: 0;
   padding: 0;
-  border: 1px solid var(--ui-input);
+  --bark-corner-edge: var(--ui-input);
+  border: 1px solid var(--bark-corner-edge);
   border-radius: var(--ui-radius);
-  background: var(--ui-background);
+  background-color: var(--ui-background);
   color: var(--ui-foreground);
 
+  &[data-invalid],
+  [data-combobox-row]:has([data-slot="combobox-input"][data-invalid]) & {
+    --bark-corner-edge: var(--bark-danger-text);
+  }
+
   &[data-disabled] {
-    background: var(--ui-muted);
+    background-color: var(--ui-muted);
     opacity: 1;
   }
 }

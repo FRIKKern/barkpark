@@ -320,7 +320,7 @@ describe('the smooth corner', () => {
     return { clip: look.value(el, 'clip-path'), radius: look.value(el, 'border-radius'), image: look.value(el, 'background-image'), ring: look.value(el, 'box-shadow') }
   }
   it('is on every knit box: 6px, no cut, no stitches, and the ring outside the box', () => {
-    expect(boxes.length).toBe(16)
+    expect(boxes.length).toBe(17)
     for (const shape of Object.keys(SHAPES)) for (const slots of boxes) for (const html of ['data-corner="smooth"', 'data-profile="quiet"']) {
       const s = at(html, nest(slots), shape)
       const where = `${shape}, ${html}, ${slots.join(' ')}`

@@ -3,7 +3,12 @@
 // would be cut with no ring, or stay knit on a smooth page.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
+import { inPartsLayer } from '../build/css-lint.mjs'
+import { LAYERS } from '../build/dist.mjs'
+import { pinStates, tokensPath } from '../build/showroom.mjs'
+import { cascade, readSheet } from './dist-cascade.mjs'
 
 const css = readFileSync(join(import.meta.dirname, '..', 'css', 'base.css'), 'utf8')
 const lists = [...css.matchAll(/:(?:where|is)\(\s*((?:\[data-slot="[^"]+"\][^,)]*,\s*)+\[data-slot="[^"]+"\][^,)]*?)\s*\)/g)].map((m) =>
@@ -15,6 +20,8 @@ describe('the knit boxes in css/base.css', () => {
     expect(lists.length).toBe(5)
     for (const list of lists) expect(list).toEqual(lists[0])
     expect(lists[0]).toContain('[data-slot="button"]')
+    expect(lists[0]).toContain('[data-slot="combobox-input"]')
+    expect(lists[0]).toContain('[data-slot="combobox-trigger"]')
   })
   it('steps in by one token that one switch sets, soft by default', () => {
     expect(css).toMatch(/:root,\s*\[data-corner="soft"\] \{ --bark-corner: 4px; --bark-corner-step: 2px; \}/)
@@ -26,6 +33,48 @@ describe('the knit boxes in css/base.css', () => {
     expect([...names].sort()).toEqual(['round', 'smooth', 'soft', 'square', 'stitch'])
     expect(css).toMatch(/@scope \(\[data-corner="smooth"\], [^{]*\{\s*:scope \{\s*--bark-corner: 0px;\s*--bark-corner-step: 0px;\s*--bark-corner-radius: 0\.375rem;\s*\}/)
   })
+})
+
+it('stitches the combobox button in the colour of its border in every state', () => {
+  const parts = process.env.BARKUI_SOURCE_PARTS ?? join(import.meta.dirname, '..', 'parts')
+  const part = readFileSync(join(parts, 'combobox', 'part.css'), 'utf8')
+  const tokens = readFileSync(tokensPath, 'utf8')
+  const sheet = pinStates([tokens, LAYERS, css, inPartsLayer(part)].join('\n'))
+  const look = cascade(readSheet(sheet))
+  const { document } = new JSDOM('').window
+  for (const [field, trigger, ink] of [
+    ['', '', '--ui-input'],
+    ['data-invalid', '', '--bark-danger-text'],
+    ['', 'data-invalid', '--bark-danger-text'],
+    ['data-disabled', 'data-disabled', '--ui-input'],
+    ['data-readonly', 'data-readonly', '--ui-input'],
+    ['data-open', 'data-open', '--ui-input'],
+  ]) {
+    document.body.innerHTML = `<div data-combobox-row>
+      <ui-combobox-input><input data-slot="combobox-input" ${field}></ui-combobox-input>
+      <ui-combobox-trigger><button data-slot="combobox-trigger" ${trigger}></button></ui-combobox-trigger>
+    </div>`
+    const button = document.querySelector('button')
+    const edge = look.value(button, ink)
+    const state = `field ${field || 'at rest'}, button ${trigger || 'at rest'}`
+    expect(edge, state).toBeDefined()
+    expect(look.value(button, '--bark-corner-edge'), state).toBe(edge)
+    expect(look.value(button, 'border'), state).toBe(`1px solid ${edge}`)
+    expect(look.value(button, 'background-image'), state).toContain(`linear-gradient(${edge} 0 0)`)
+  }
+
+  const forced = cascade(readSheet(sheet, { 'forced-colors': 'active' }))
+  for (const invalid of ['', 'data-invalid']) {
+    document.body.innerHTML = `<button data-slot="combobox-trigger" data-pin="focus-visible" ${invalid}></button>`
+    const button = document.querySelector('button')
+    const ring = look.value(button, invalid ? '--bark-danger-text' : '--ui-ring-border')
+    expect(look.value(button, 'border-color')).toBe(ring)
+    expect(look.value(button, 'background-image')).toContain(`linear-gradient(${ring} 0 0)`)
+    expect(look.value(button, 'box-shadow')).toBe('none')
+    expect(forced.value(button, 'clip-path')).toBe('none')
+    expect(forced.value(button, 'background-image')).toBe('none')
+    expect(forced.value(button, 'outline')).toBe('2px solid Highlight')
+  }
 })
 
 // The focus ring on a knit box (bark-focus) is the box's own edge thickened along the cut: strips placed from the same
@@ -109,7 +158,7 @@ describe('the focus ring on a knit box', () => {
     expect(Object.keys(MODES).sort()).toEqual(['round', 'soft', 'square', 'stitch'])
   })
   for (const [mode, [c, s]] of Object.entries(MODES))
-    for (const [W, H] of [[120, 36], [64, 28], [240, 80]])
+    for (const [W, H] of [[120, 36], [36, 36], [64, 28], [240, 80]])
       it(`is the cut's own silhouette, 2px of edge then 2px of gap, in ${mode} on a ${W}x${H} box`, () => {
         const { got, want, steps } = draw(W, H, c, s)
         expect(steps).toBe(20)
