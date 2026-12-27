@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { lintPartCss, PLACE_VARIABLES } from '../build/css-lint.mjs'
+import { inPartsLayer, lintPartCss, PLACE_VARIABLES } from '../build/css-lint.mjs'
 import { SLOTS } from '../check/placement.mjs'
 import { EXTRA, KEYFRAMES, PHONE, PHONE_ONLY } from '../build/vocabulary.mjs'
 import { discoverParts } from '../build/parts.mjs'
@@ -15,6 +15,15 @@ describe('every real part.css', () => {
       expect(lintPartCss(readFileSync(join(p.dir, 'part.css'), 'utf8'))).toEqual([])
     })
   }
+})
+
+it('leaves part notes out of the page but keeps notices and quoted comment marks', () => {
+  const rule = '[data-label="/*a*/"] { /* inner note */ content: ""; }'
+  const sheet = inPartsLayer(`/*! licence */ /* outer note */ ${rule}`)
+  expect(sheet).not.toContain('note')
+  expect(sheet).toContain('/*! licence */')
+  expect(sheet).toContain('[data-label="/*a*/"]')
+  expect(sheet).toContain('content: "";')
 })
 
 describe('lintPartCss', () => {
