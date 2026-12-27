@@ -1298,6 +1298,7 @@
   --bark-retro-off: var(--ui-muted-foreground);
   --bark-retro-hair: var(--ui-input);
   --bark-retro-edge: var(--ui-input);
+  --bark-retro-frame: var(--ui-input);
   --bark-retro-mark: var(--ui-foreground);
   --bark-retro-hover: var(--ui-muted-hover);
   --bark-retro-press: var(--ui-muted-pressed);
@@ -1350,7 +1351,9 @@
   --bark-retro-off: light-dark(#868686, #757575);
   /* The hairline only says where a thing ends; it is still seen at a glance in the dark. */
   --bark-retro-hair: light-dark(#bdbdbd, #4d4d4d);
-  --bark-retro-edge: light-dark(#6e6e6e, #929292);
+  --bark-retro-edge: light-dark(#848484, #707070);
+  /* What lies on the page has a frame one step stronger than the edge of a button or a field. */
+  --bark-retro-frame: light-dark(#6e6e6e, #929292);
   --bark-retro-mark: light-dark(#3d3d3d, #cfcfcf);
   --bark-retro-hover: light-dark(#dedede, #303030);
   --bark-retro-press: light-dark(#cacaca, #444444);
@@ -1563,12 +1566,11 @@
       }
     }
 
-    /* The menu and the popover: the same stitched box, larger. A strong edge lifts them, and a band of their own ground
-       outside it (below), so the page's words and lines never touch it. */
+    /* The menu and the popover: the same stitched box, larger. They lie on the page and end at their line. */
     &[data-slot="menu-content"],
     &[data-slot="popover-content"] {
       --bark-retro-box-bg: var(--bark-retro-menu);
-      --bark-retro-box-edge: var(--bark-retro-edge);
+      --bark-retro-box-edge: var(--bark-retro-frame);
       --bark-retro-box-ink: var(--bark-retro-ink);
     }
     /* What stands in one of these stands on its fill. */
@@ -1576,14 +1578,15 @@
     &[data-slot="toolbar"],
     &[data-slot="menu-content"],
     &[data-slot="popover-content"] { --bark-retro-ground: var(--bark-retro-box-bg); }
-    /* A row has 12px on each side of its words, so the double line of the keys, 5px, never comes near them. */
+    /* A row has no line at rest. Its border is there all the same, 2px and unseen: it is where the line of the keys is
+       drawn (below), so nothing moves when they come. From there it is 11px to the words. */
     &[data-slot="menu-item"],
     &[data-slot="menu-checkbox-item"],
     &[data-slot="menu-radio-item"],
     [data-slot="menu-content"] &[data-slot="menu-trigger"] {
       min-height: max(2rem, var(--bark-retro-touch));
-      padding-inline: 0.75rem;
-      border: 1px solid transparent;
+      padding-inline: 0.6875rem;
+      border: 2px solid transparent;
       font-size: 0.875rem;
       line-height: 1.25;
 
@@ -1594,13 +1597,15 @@
       &:active:not([data-disabled], [data-pending]) { --bark-retro-box-bg: var(--bark-retro-press); }
       &[data-destructive]:active:not([data-disabled], [data-pending]) { --bark-retro-box-bg: var(--bark-retro-danger-press); }
       &[data-disabled] { --bark-retro-box-bg: var(--bark-retro-clear-bg); --bark-retro-box-ink: var(--bark-retro-off); }
-      /* Grey is the hand's, and says what is on. Where the keys are is told by their own line alone. */
+      /* Grey is the hand's, and says what is on. Where the keys are is told by their own line alone: what is inside it is
+         the menu's own ground, said as a colour, since the line's rectangles would be seen through a fill that is not there. */
+      &:focus-visible { --bark-retro-clear-bg: var(--bark-retro-ground); }
       &:focus-visible:not(:active, [data-disabled]),
       &[data-destructive]:focus-visible:not(:active, [data-disabled]) { --bark-retro-box-bg: var(--bark-retro-clear-bg); }
     }
     &[data-slot="menu-checkbox-item"],
-    &[data-slot="menu-radio-item"] { padding-inline-start: 2.25rem; }
-    &[data-slot="menu-item-indicator"] { inset-inline-start: 0.75rem; }
+    &[data-slot="menu-radio-item"] { padding-inline-start: 2.1875rem; }
+    &[data-slot="menu-item-indicator"] { inset-inline-start: 0.6875rem; }
     &[data-slot="menu-group-label"] { padding-inline: 0.8125rem; font-size: 0.8125rem; }
     &[data-slot="menu-group-label"],
     &[data-slot="menu-shortcut"],
@@ -1754,8 +1759,11 @@
         --bark-retro-out: border-box, border-box, border-box;
 
         /* The border holds the line's place and is unseen, and so is the plain ground: either would fill the corners. The
-           sheet for tools colours the border of an answer that is chosen, later and stronger, so both have the last word. */
+           sheet for tools colours the border of an answer that is chosen, later and stronger, so both have the last word.
+           The ground is written as a colour, since that sheet reads the word transparent as a part's own ground (GROUND,
+           build/tools-sheet.mjs). */
         border-color: transparent !important;
+        background-color: #0000 !important;
         background-image: var(--bark-retro-fills), var(--bark-retro-lines), var(--bark-retro-fills);
         background-position: var(--bark-retro-at);
         background-size: var(--bark-retro-size);
@@ -1763,15 +1771,15 @@
         background-origin: var(--bark-retro-in), var(--bark-retro-out), var(--bark-retro-out);
         background-clip: var(--bark-retro-in), var(--bark-retro-out), var(--bark-retro-out);
 
-        /* Written as a colour, since that sheet reads the word transparent as a part's own ground (GROUND,
-           build/tools-sheet.mjs). */
-        &:not([data-slot="menu-content"], [data-slot="popover-content"]) { background-color: #0000 !important; }
-
         /* The mark of the keys: a double line, the box's own edge, 2px of the ground, and a line of 2px inside that. Nothing
            else in the look is drawn twice, so it is never taken for what is on, which has one line and a fill, and it is
            seen on a black box too. An invalid field stays red. The same shape again and again, each one further in; the
-           ground lies under the fill as well, since a box may have none. */
-        &:not([data-slot="menu-content"], [data-slot="popover-content"]):focus-visible {
+           ground lies under the fill as well, since a box may have none. A row of a menu has no edge to double: there the
+           mark is the one line in its border, 2px, and no fill. */
+        &:not(
+          [data-slot="menu-item"], [data-slot="menu-checkbox-item"], [data-slot="menu-radio-item"],
+          [data-slot="menu-content"] [data-slot="menu-trigger"]
+        ):focus-visible {
           --bark-retro-under: linear-gradient(var(--bark-retro-ground) 0 0);
           --bark-retro-grounds: var(--bark-retro-under), var(--bark-retro-under), var(--bark-retro-under);
           --bark-retro-once: no-repeat, no-repeat, no-repeat;
@@ -1797,15 +1805,6 @@
           background-repeat: var(--bark-retro-once), var(--bark-retro-once), var(--bark-retro-once), var(--bark-retro-along), var(--bark-retro-along);
           background-origin: var(--bark-retro-in), var(--bark-retro-in), var(--bark-retro-in), var(--bark-retro-in), var(--bark-retro-out);
           background-clip: var(--bark-retro-in), var(--bark-retro-in), var(--bark-retro-in), var(--bark-retro-in), var(--bark-retro-out);
-        }
-
-        /* A menu and a popover lie on the page's own words, so they keep their colour under the shape: it is what the step
-           shows, and 4px of it go round the line. */
-        &[data-slot="menu-content"],
-        &[data-slot="popover-content"] {
-          box-shadow: 0 0 0 4px var(--bark-retro-box-bg);
-
-          &:focus-visible { box-shadow: 0 0 0 4px var(--bark-retro-box-bg), 0 0 0 6px var(--bark-retro-lit); }
         }
       }
     }

@@ -8,7 +8,7 @@
   --lp-soft: var(--bark-retro-soft);
   --lp-line: var(--bark-retro-hair);
   --lp-chosen: var(--bark-retro-chosen);
-  --lp-frame: var(--bark-retro-mark);
+  --lp-frame: var(--bark-retro-edge);
   --lp-hover: var(--bark-retro-hover);
   --lp-depth: 0 0 0 1px var(--bark-retro-hair);
   --lp-round: 0;
