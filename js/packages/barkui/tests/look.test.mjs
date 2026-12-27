@@ -328,6 +328,7 @@ const READ = [
   ['field', field(), ['rest', 'hover'], 'edge'],
   ['field, read-only', field('data-readonly'), ['rest', 'hover'], 'edge'],
   ['field, wrong', field('data-invalid'), ALL, 'edge'],
+  ['field, wrong and off', field('data-invalid data-disabled'), ['rest', 'hover'], 'edge'],
   ['choice, chosen', choice('data-checked'), ALL, 'frame'],
   ['format, on', bar('toggle', 'data-pressed'), ALL, 'frame'],
   ['button', button(), ['focus'], 'ring'],
@@ -385,27 +386,28 @@ describe('contrast', () => {
     each((shape, scheme, at) => {
       const look = lookOf(shape)
       const found = []
-      for (const [name, part, chosen] of [
+      for (const [name, part, neighbour] of [
         ['choice', choice('data-unchecked'), choice('data-checked')],
+        ['chosen choice', choice('data-checked'), choice('data-unchecked')],
+        ['pressed toggle', bar('toggle', 'data-pressed'), bar('toggle')],
         ['format', bar('toggle'), bar('toggle', 'data-pressed')],
         ['format button', bar('toolbar-button'), bar('toggle', 'data-pressed')],
         ['format link', bar('toolbar-link'), bar('toggle', 'data-pressed')],
       ]) for (const state of ['', 'hover', 'hover active']) {
-        const pair = part(`data-pin="focus-visible ${state}"`) + chosen(state ? PIN.rest : PIN.hover)
+        const pair = part(`data-pin="focus-visible ${state}"`) + neighbour(state ? PIN.rest : PIN.hover)
         const doc = page(pair, `data-look="clean" data-color-scheme="${scheme}"`)
         const [el, next] = doc.querySelectorAll('[data-read]')
         const group = el.parentElement
         group.appendChild(next)
         const ring = rgba(/^2px solid (.+)$/.exec(look.colour(el, 'outline'))[1])
         const offset = px(look.colour(el, 'outline-offset'))
+        expect(offset, `${at}, ${name}`).toBe(-4)
+        expect(offset + 2, `${at}, ${name}`).toBeLessThan(-px(look.value(el, 'border-width')))
         for (const prop of GROUNDS) {
           const ground = look.colour(group, prop)
           const track = on(rgba(look.colour(group, 'background-color')), rgba(ground))
           const fill = (item) => on(rgba(look.colour(item, 'background-color')), track)
           const paints = { track, own: fill(el), neighbour: fill(next) }
-          // The same ring must clear the frame beside it and, when the keys move, its own frame.
-          if (offset + 2 >= px(look.value(group, 'gap')) || (offset < 0 && offset + 2 >= -px(look.value(next, 'border-width'))))
-            paints.frame = on(rgba(look.colour(next, 'border-color')), paints.neighbour)
           for (const [where, paint] of Object.entries(paints))
             found.push({ name: `${name}, ${state || 'rest'}, ${where}`, kind: 'ring', ground, got: ratio(on(ring, paint), paint) })
         }
@@ -443,7 +445,10 @@ describe('contrast', () => {
       expect(chosen.fill, at).toBeGreaterThanOrEqual(1.35)
       expect(chosen.fill, at).toBeLessThanOrEqual(1.6)
       expect(chosen.words, at).toBeGreaterThanOrEqual(4.5)
-      expect(read('.lp-side a[data-pin]').fill, at).toBeLessThan(chosen.fill - 0.15)
+      const hover = read('.lp-side a[data-pin]').fill
+      expect(read('.lp-side a:not([aria-current], [data-pin])').fill, at).toBe(1)
+      expect(hover, at).toBeGreaterThanOrEqual(1.05)
+      expect(hover, at).toBeLessThan(chosen.fill - 0.15)
     })
   })
   it('a read-only field has a fill, a quieter edge than an editable field and more ink than one that is off', () => {
@@ -452,6 +457,7 @@ describe('contrast', () => {
       expect(still.fill, at).toBeGreaterThanOrEqual(1.12)
       expect(still.fill, at).toBeLessThanOrEqual(1.25)
       expect(still.words, at).toBeGreaterThanOrEqual(4.5)
+      expect(still.edge, at).toBeGreaterThanOrEqual(3)
       expect(still.edge, at).toBeLessThan(open.edge)
       expect(still.inside, at).toBeLessThan(open.inside * 0.85)
       expect(off.fill, at).toBeLessThanOrEqual(still.fill)
@@ -472,9 +478,8 @@ describe('contrast', () => {
       const field = read('#lp-title')
       for (const slot of ['button', 'menu-trigger', 'popover-trigger']) {
         const { edge } = read(`.lp-bar [data-slot="${slot}"]:not([data-variant])`)
-        expect(edge, `${at}, ${slot}`).toBeGreaterThanOrEqual(2.4)
-        expect(edge, `${at}, ${slot}`).toBeLessThanOrEqual(3)
-        expect(edge, `${at}, ${slot}`).toBeLessThan(field.edge)
+        expect(edge, `${at}, ${slot}`).toBeGreaterThanOrEqual(3)
+        expect(edge, `${at}, ${slot}`).toBeLessThan(field.edge * 0.85)
       }
     })
   })
@@ -509,7 +514,7 @@ describe('contrast', () => {
     '--bark-clean-faint': ['light-dark(#6b6b6b, #949496)', 'light-dark(#7c7c7c, #7e7e80)', 'words'],
     '--bark-clean-danger': ['light-dark(#b42222, #ff9a9a)', 'light-dark(#cc3a3a, #d06a6a)', 'words'],
     '--bark-clean-solid-ink': ['light-dark(#ffffff, #0a0a0a)', 'light-dark(#8a8a8a, #6a6a6a)', 'words'],
-    '--bark-clean-line': ['light-dark(#858585, #7c7c7e)', 'light-dark(#929292, #6c6c6e)', 'edge'],
+    '--bark-clean-line': ['light-dark(#727272, #909092)', 'light-dark(#929292, #6c6c6e)', 'edge'],
     '--bark-clean-mark': ['light-dark(#666666, #b0b0b2)', 'light-dark(#828282, #868688)', 'frame'],
     '--bark-clean-lit': ['light-dark(#9c5400, #ffdca8)', 'light-dark(#d88a30, #6a5a40)', 'ring'],
   }
@@ -598,6 +603,9 @@ describe('sizes, states and movement', () => {
       expect(open('background-color')).toBe(open('--bark-clean-on'))
       const wrong = get(field('data-invalid')(PIN.focus), { shape })
       for (const prop of ['border-color', 'caret-color']) expect(wrong(prop), prop).toBe(wrong('--bark-clean-danger'))
+      const wrongOff = get(field('data-invalid data-disabled')(''), { shape })
+      expect(wrongOff('border-color'), shape).toBe(wrongOff('--bark-clean-danger'))
+      expect(wrongOff('background-color'), shape).toBe(wrongOff('--bark-clean-track'))
       const chosenOff = get(choice('data-checked')('data-disabled'), { shape })
       expect(chosenOff('border-color')).toBe(chosenOff('--bark-clean-mark'))
     }
@@ -621,7 +629,7 @@ describe('sizes, states and movement', () => {
       for (const html of [button(), button('data-variant="destructive"'), (s) => `<button data-read data-slot="menu-trigger" ${s}>More</button>`, (s) => `<button data-read data-slot="popover-trigger" ${s}>More</button>`]) {
         const it = of(html(''))
         const window = rgba(it('--bark-clean-window'))
-        expect(ratio(on(rgba(it('border-color')), window), window), `${shape}, ${scheme}, ${html('')}`).toBeGreaterThan(1.8)
+        expect(ratio(on(rgba(it('border-color')), window), window), `${shape}, ${scheme}, ${html('')}`).toBeGreaterThanOrEqual(3)
       }
     }
   })
@@ -679,6 +687,10 @@ describe('sizes, states and movement', () => {
         expect(shortcut('data-highlighted'), `${shape}, ${kind}`).toBe('HighlightText')
         expect(shortcut(''), `${shape}, ${kind}`).not.toBe('HighlightText')
       }
+      for (const part of [choice('data-checked'), bar('toggle', 'data-pressed')]) {
+        const focused = get(part(PIN.focus), { shape, screen })
+        expect([focused('background-color'), focused('outline-color')], shape).toEqual(['Highlight', 'HighlightText'])
+      }
       const off = get(choice('data-checked')('data-disabled'), { shape, screen })
       expect(['border-color', 'background-color', 'color'].map(off), shape).toEqual(['GrayText', 'Canvas', 'GrayText'])
       for (const html of [choice('data-unchecked'), bar('toggle'), row()]) expect(get(html(''), { shape, screen })('background-color')).not.toBe('Highlight')
@@ -713,6 +725,7 @@ describe('sizes, states and movement', () => {
   })
   it('a segmented control, toolbar or trigger paints the same ground with the surface on it as round it', () => {
     const sheets = { folder: lookOf(), 'sheet by sheet': lookOf('sheet by sheet'), tools: cascade(spell(readSheet(pinStates(toolsFile('0.0.0-test', parts))))) }
+    expect(SURFACES.length).toBeGreaterThan(0)
     for (const [name, look] of Object.entries(sheets)) for (const scheme of SCHEMES) for (const surface of SURFACES) {
       const on = `data-surface="${surface}"`
       const doc = page(`<div data-barkui data-look="clean" data-color-scheme="${scheme}">
@@ -721,10 +734,26 @@ describe('sizes, states and movement', () => {
         <button data-slot="menu-trigger" ${on}>Menu</button><button data-slot="popover-trigger" ${on}>More</button>
       </div>`)
       const ground = look.colour(doc.getElementById('round'), 'background-color')
+      expect(rgba(ground)[3], surface).toBe(1)
       for (const el of doc.querySelectorAll('[data-slot]')) {
         const at = `${name}, ${scheme}, ${surface}, ${el.dataset.slot}`
         expect(ground, at).toBe(look.colour(el, '--ui-background'))
         expect(look.colour(el, 'background-color'), at).toBe(ground)
+      }
+      for (const slot of ['menu-trigger', 'popover-trigger']) {
+        const at = `${name}, ${scheme}, ${surface}, ${slot}`
+        const [hover, press, open] = [PIN.hover, PIN.press, 'data-open'].map((pin) => {
+          const body = `<button data-slot="${slot}" ${on} ${pin}>More</button>`
+          const el = page(`<div data-barkui data-look="clean" data-color-scheme="${scheme}">${body}</div>`).querySelector('button')
+          const fill = rgba(look.colour(el, 'background-color'))
+          expect(fill[3], at).toBe(1)
+          expect(ratio(fill, rgba(ground)), at).toBeGreaterThan(1.05)
+          expect(ratio(rgba(look.colour(el, 'color')), fill), at).toBeGreaterThanOrEqual(4.5)
+          return { fill, edge: look.colour(el, 'border-color') }
+        })
+        expect(press.fill, at).not.toEqual(hover.fill)
+        expect(open.edge, at).not.toBe(press.edge)
+        expect(ratio(rgba(open.edge), rgba(ground)), at).toBeGreaterThanOrEqual(3)
       }
     }
   })

@@ -747,8 +747,8 @@
      person finds it by, so they stand at 3:1 on every ground above (tests/look.test.mjs). */
   --bark-clean-hair: light-dark(hsl(0 0% 0% / 0.08), hsl(0 0% 100% / 0.08));
   --bark-clean-ring: light-dark(hsl(0 0% 0% / 0.09), hsl(0 0% 100% / 0.1));
-  --bark-clean-edge: light-dark(hsl(0 0% 0% / 0.38), hsl(0 0% 100% / 0.3));
-  --bark-clean-line: light-dark(#858585, #7c7c7e);
+  --bark-clean-edge: light-dark(hsl(0 0% 0% / 0.43), hsl(0 0% 100% / 0.36));
+  --bark-clean-line: light-dark(#727272, #909092);
   --bark-clean-mark: light-dark(#666666, #b0b0b2);
   --bark-clean-hover: light-dark(hsl(0 0% 0% / 0.03), hsl(0 0% 100% / 0.04));
   --bark-clean-on: light-dark(hsl(0 0% 0% / 0.05), hsl(0 0% 100% / 0.075));
@@ -933,6 +933,8 @@
       }
       &[data-surface]:where(:not([data-slot="popover-close"])):where(:not([data-variant="solid"]), [data-disabled]) {
         background-color: var(--ui-background);
+        /* On a surface, open and hover share a fill. Keep the open edge distinct. */
+        &[data-open]:not([data-disabled], [data-variant]) { border-color: var(--bark-clean-soft); }
       }
     }
     &[data-slot="popover-close"][aria-label]:has(> svg:only-child) {
@@ -1035,11 +1037,11 @@
         --bark-input-hover-edge: var(--bark-clean-danger);
         caret-color: var(--bark-clean-danger);
       }
-      /* A field that is off has a flat fill and no visible edge to invite typing. */
+      /* Off, only an error keeps its edge. */
       &[data-disabled] {
         --bark-input-bg: var(--bark-clean-track);
         --bark-input-fg: var(--bark-clean-faint);
-        --bark-input-edge: transparent;
+        &:not([data-invalid]) { --bark-input-edge: transparent; }
       }
     }
 
@@ -1261,6 +1263,9 @@
     [data-slot="toolbar"] &[data-slot="toolbar-button"],
     [data-slot="toolbar"] &[data-slot="toolbar-link"] {
       &, &:focus-visible { outline-offset: -4px; }
+      @media (forced-colors: active) {
+        &:is([data-checked], [data-pressed]):not([data-disabled]):focus-visible { outline-color: HighlightText; }
+      }
     }
     &[data-slot="menu-item"],
     &[data-slot="menu-checkbox-item"],
