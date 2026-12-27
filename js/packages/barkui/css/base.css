@@ -874,6 +874,8 @@
         --bark-button-press-bg: var(--bark-clean-danger-press);
         --bark-button-press-fg: var(--bark-clean-danger);
       }
+      &[data-surface]:not([data-variant="solid"]) { --bark-button-bg: var(--ui-background); }
+      &[data-surface][data-disabled] { background-color: var(--ui-background); }
       /* Off, every kind is the same: paler words in a thinner edge, never a grey block. */
       &[data-disabled] {
         border-color: var(--bark-clean-hair);
@@ -931,7 +933,7 @@
         color: var(--bark-clean-off);
         opacity: 1;
       }
-      &[data-surface]:where(:not([data-slot="popover-close"])):where(:not([data-variant="solid"]), [data-disabled]) {
+      &[data-surface]:where(:not([data-variant="solid"]), [data-disabled]) {
         background-color: var(--ui-background);
       }
     }
@@ -1660,6 +1662,23 @@
         &:focus-visible { outline-offset: -5px; }
       }
     }
+    @media (forced-colors: active) {
+      /* The bar keeps its own words. A submenu in it is a row like any other. */
+      [data-slot="menu-content"] &[data-slot="menu-trigger"] {
+        background-color: var(--bark-retro-box-bg);
+        color: var(--bark-retro-box-ink);
+        &:focus-visible { outline-offset: -5px; }
+      }
+      /* Balance the extra 2px below the words, or 1px on a row with a 2px edge. */
+      &[data-slot="input"][data-invalid],
+      &[data-slot="popover-trigger"][data-open],
+      &[data-slot="menu-trigger"][data-open]:not([data-slot="menubar"] *),
+      [data-slot="menu-content"] &[data-slot="menu-trigger"][data-open] {
+        border-block-end: 3px double currentColor;
+        padding-block: 2px 0;
+        [data-slot="menu-content"] &[data-slot="menu-trigger"] { padding-block: 1px 0; }
+      }
+    }
   }
 
   /* Forced colours draw every edge, seen or not, and no shade. So a row and a choice are filled, words beside a choice
@@ -1688,9 +1707,6 @@
         &[data-disabled] { --bark-retro-box-ink: GrayText; }
       }
       &[data-slot="input"][data-readonly] { border-style: dashed; }
-      &[data-slot="input"][data-invalid],
-      &[data-slot="popover-trigger"][data-open],
-      &[data-slot="menu-trigger"][data-open]:not([data-slot="menubar"] *) { border-block-end: 3px double currentColor; }
 
       /* Twice named, so no state above, a row that destroys or one that goes down, has the word over it. */
       &[data-slot="segmented-control-item"][data-slot][data-slot][data-checked]:not([data-disabled]),
@@ -1704,7 +1720,6 @@
         --bark-retro-box-ink: HighlightText;
         forced-color-adjust: none;
 
-        &[data-slot="menu-trigger"][data-open] { border-block-end-color: HighlightText; }
         &:focus-visible { outline-color: HighlightText; }
       }
       [data-slot="menu-item"][data-highlighted]:not([data-disabled]) &[data-slot="menu-shortcut"],
