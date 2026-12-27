@@ -101,27 +101,36 @@ const ONS = {
 }
 
 describe('with no attribute', () => {
-  it('not one rule of the profile or the smooth corner reaches any part', () => {
+  // Every element of every part against every loose rule is slow work on a busy machine, so each corner is a test of its
+  // own. The sheet and the pages are read once, by the first of them; the matching keeps nothing in between.
+  let once
+  const everyPart = () => {
+    if (once) return once
     const sheet = readSheet(pinStates(base))
-    const loose = cascade({ ...sheet, rules: sheet.rules.filter((r) => r.layer === null) })
-    expect(sheet.rules.filter((r) => r.layer === null).length).toBeGreaterThan(30)
-    const reached = []
-    let read = 0
-    // Each part's page is read once and then given one corner after the other; the matching keeps nothing in between.
-    for (const part of parts) {
+    const rules = sheet.rules.filter((r) => r.layer === null)
+    const pages = parts.map((part) => {
       const doc = page(part.example, '')
-      const all = [...doc.querySelectorAll('*')]
-      for (const corner of [null, 'soft', 'stitch', 'round', 'square']) {
-        if (corner) doc.documentElement.setAttribute('data-corner', corner)
+      return { name: part.name, root: doc.documentElement, all: [...doc.querySelectorAll('*')] }
+    })
+    return (once = { rules, loose: cascade({ ...sheet, rules }), pages })
+  }
+  for (const corner of [null, 'soft', 'stitch', 'round', 'square'])
+    it(`not one rule of the profile or the smooth corner reaches any part, corner ${corner ?? 'unset'}`, () => {
+      const { rules, loose, pages } = everyPart()
+      expect(rules.length).toBeGreaterThan(30)
+      const reached = []
+      let read = 0
+      for (const { name, root, all } of pages) {
+        if (corner) root.setAttribute('data-corner', corner)
+        else root.removeAttribute('data-corner')
         for (const el of all) {
           read++
-          for (const { rule } of loose.matching(el)) reached.push(`${part.name}, corner ${corner ?? 'unset'}, ${el.localName}: ${rule.selector}`)
+          for (const { rule } of loose.matching(el)) reached.push(`${name}, ${el.localName}: ${rule.selector}`)
         }
       }
-    }
-    expect(read).toBeGreaterThan(5000)
-    expect(reached).toEqual([])
-  })
+      expect(read).toBeGreaterThan(1000)
+      expect(reached).toEqual([])
+    })
   it('the names hold the values the parts wrote by hand', () => {
     expect(MOTION_NAMES).toEqual({ '--bark-motion-hand': '0ms', '--bark-motion-state': '120ms ease-out', '--bark-motion-slide': '200ms ease-out', '--bark-motion-home': '250ms ease' })
     each((shape, scheme, at) => {
