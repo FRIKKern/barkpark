@@ -89,10 +89,10 @@ defmodule Barkpark.PdsLiveviewProcessSurfaceTest do
     parsed =
       dir
       |> Path.join("lib/**/*.ex")
-      |> Path.wildcard()
+      |> Barkpark.RawPath.wildcard()
       |> Enum.sort()
       |> Enum.map(fn p ->
-        case Code.string_to_quoted(File.read!(p), columns: false) do
+        case Code.string_to_quoted(Barkpark.RawFile.read!(p), columns: false) do
           {:ok, ast} -> {p, ast}
           _ -> {p, nil}
         end

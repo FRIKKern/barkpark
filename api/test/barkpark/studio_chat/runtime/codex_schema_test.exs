@@ -103,7 +103,7 @@ defmodule Barkpark.StudioChat.Runtime.CodexSchemaTest do
   defp schema_files do
     @schema_root
     |> Path.join("**/*.json")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.sort_by(&Path.relative_to(&1, @schema_root))
   end
 
@@ -140,5 +140,5 @@ defmodule Barkpark.StudioChat.Runtime.CodexSchemaTest do
   defp canonical_json(value), do: Jason.encode!(value)
 
   defp decode_schema!(relative_path), do: decode!(Path.join(@schema_root, relative_path))
-  defp decode!(path), do: path |> File.read!() |> Jason.decode!()
+  defp decode!(path), do: path |> Barkpark.RawFile.read!() |> Jason.decode!()
 end

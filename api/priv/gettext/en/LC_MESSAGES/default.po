@@ -17317,3 +17317,23 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Without this column, one row would only have merged cells. Split them first, then remove the column."
 msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Try again"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Upload failed: %{reason}"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "no media uploader is connected"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "the uploader returned no url"
+msgstr ""

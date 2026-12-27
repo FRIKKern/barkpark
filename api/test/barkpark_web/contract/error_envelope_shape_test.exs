@@ -44,12 +44,12 @@ defmodule BarkparkWeb.Contract.ErrorEnvelopeShapeTest do
   @type_keyed_re ~r/error:\s*%\{\s*type:\s*"/
 
   defp emitter_files do
-    @emitter_globs |> Enum.flat_map(&Path.wildcard/1) |> Enum.uniq()
+    @emitter_globs |> Enum.flat_map(&Barkpark.RawPath.wildcard/1) |> Enum.uniq()
   end
 
   defp offenders(regex) do
     for path <- emitter_files(),
-        body = File.read!(path),
+        body = Barkpark.RawFile.read!(path),
         Regex.match?(regex, body),
         do: path
   end

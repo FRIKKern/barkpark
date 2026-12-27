@@ -6,7 +6,7 @@ defmodule Barkpark.PortReaperTest do
   """
   use ExUnit.Case, async: true
 
-  alias Barkpark.PortReaper
+  alias Barkpark.{PortReaper, RawFile, RawPath}
   alias Barkpark.Test.OsProcess
 
   defp spawn_eof_ignorer do
@@ -42,13 +42,13 @@ defmodule Barkpark.PortReaperTest do
 
   test "Port.close/1 is called in api/lib ONLY by the reaper" do
     lib = Path.expand("../../lib", __DIR__)
-    files = Path.wildcard(Path.join(lib, "**/*.ex"))
+    files = RawPath.wildcard(Path.join(lib, "**/*.ex"))
     # Positive control: the scan reaches the file that MUST contain a call.
     assert Path.join(lib, "barkpark/port_reaper.ex") in files
 
     callers =
       for file <- files,
-          {line, n} <- file |> File.read!() |> String.split("\n") |> Enum.with_index(1),
+          {line, n} <- file |> RawFile.read!() |> String.split("\n") |> Enum.with_index(1),
           not String.starts_with?(String.trim_leading(line), "#"),
           String.contains?(line, "Port.close("),
           do: "#{Path.relative_to(file, lib)}:#{n}"

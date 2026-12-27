@@ -12,6 +12,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Barkpark.{RawFile, RawPath}
   alias Barkpark.StudioChat.Provider.Claude.Session, as: ClaudeSession
   alias BarkparkWeb.Studio.ClaudeChat
 
@@ -123,7 +124,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
 
   defp unauthed_frames do
     @unauthed_fixture
-    |> File.read!()
+    |> RawFile.read!()
     |> String.split("\n", trim: true)
     |> Enum.map(&Jason.decode!/1)
     |> Enum.reject(&(&1["type"] == "fixture_provenance"))
@@ -1767,7 +1768,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
       runtime =
         "../../../config/runtime.exs"
         |> Path.expand(__DIR__)
-        |> File.read!()
+        |> RawFile.read!()
 
       runtime_secrets =
         ~r/System\.(?:get_env|fetch_env!?)\(\s*"([A-Z][A-Z0-9_]*)"/
@@ -1806,10 +1807,10 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
 
       lib_secrets =
         (lib_root <> "/**/*.ex")
-        |> Path.wildcard()
+        |> RawPath.wildcard()
         |> Enum.flat_map(fn path ->
           path
-          |> File.read!()
+          |> RawFile.read!()
           |> then(&Regex.scan(read_re, &1, capture: :all_but_first))
           |> List.flatten()
         end)
@@ -1935,7 +1936,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
 
       # The SAME mint feeds the mcp-config env block — one mint, two consumers.
       config_path = Path.join(System.tmp_dir!(), "barkpark-claude-#{uuid}.mcp.json")
-      config = config_path |> File.read!() |> Jason.decode!()
+      config = config_path |> RawFile.read!() |> Jason.decode!()
 
       assert get_in(config, ["mcpServers", "barkpark", "env", "BARKPARK_API_TOKEN"]) == token
 
@@ -1967,7 +1968,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
       # Wait for the child to boot (the env dump lands), then read the config file.
       _env = read_child_env(file)
       config_path = Path.join(System.tmp_dir!(), "barkpark-claude-#{uuid}.mcp.json")
-      servers = config_path |> File.read!() |> Jason.decode!() |> Map.fetch!("mcpServers")
+      servers = config_path |> RawFile.read!() |> Jason.decode!() |> Map.fetch!("mcpServers")
 
       # The loopback server still carries the minted token …
       assert servers["barkpark"]["env"]["BARKPARK_API_TOKEN"] |> String.starts_with?("bpcs_")
@@ -1999,7 +2000,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
 
       _env = read_child_env(file)
       config_path = Path.join(System.tmp_dir!(), "barkpark-claude-#{uuid}.mcp.json")
-      servers = config_path |> File.read!() |> Jason.decode!() |> Map.fetch!("mcpServers")
+      servers = config_path |> RawFile.read!() |> Jason.decode!() |> Map.fetch!("mcpServers")
 
       assert Map.keys(servers) == ["barkpark"]
 
@@ -2635,7 +2636,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
   # How many fake-binary invocations wrote this capture file. More than one
   # means a foreign spawn clobbered the argv under the assertion.
   defp writers(file) do
-    case File.read(file <> ".writers") do
+    case RawFile.read(file <> ".writers") do
       {:ok, body} ->
         pids = String.split(body, "\n", trim: true)
         "fake-binary invocations that wrote this file: #{length(pids)} (pids #{inspect(pids)})"
@@ -2653,7 +2654,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
   # the first poll; only a genuinely-dead fake pays the ceiling.
   defp wait_for_file(file, tries \\ 400) do
     cond do
-      File.exists?(file) and File.read!(file) != "" -> File.read!(file)
+      File.exists?(file) and RawFile.read!(file) != "" -> RawFile.read!(file)
       tries <= 0 -> flunk("capture file never written: #{file}")
       true -> Process.sleep(20) && wait_for_file(file, tries - 1)
     end

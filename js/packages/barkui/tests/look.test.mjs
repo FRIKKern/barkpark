@@ -13,7 +13,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
-import { describe as group, expect, it as test } from 'vitest'
+import { describe as group, expect, it as test, vi } from 'vitest'
 import { contrast } from '../../../../design/derive.mjs'
 import { LAYERS, toolsFile } from '../build/dist.mjs'
 import { inPartsLayer } from '../build/css-lint.mjs'
@@ -24,6 +24,9 @@ import { pinStates, skinNames, tokensPath } from '../build/showroom.mjs'
 import { toolsSheet } from '../build/tools-sheet.mjs'
 import { readWebCss } from '../sdk/assets.mjs'
 import { cascade, readSheet, splitTop } from './dist-cascade.mjs'
+
+// Reading every value on every element is slow work on a busy machine, and how long it takes is not what is asked here.
+vi.setConfig({ testTimeout: 30_000 })
 
 const tokens = readFileSync(tokensPath, 'utf8')
 const base = readFileSync(join(import.meta.dirname, '..', 'css', 'base.css'), 'utf8')
@@ -144,6 +147,17 @@ describe('with no data-look', () => {
 const valuesIn = (look, root) => [...root.querySelectorAll('*')].map((el) => Object.fromEntries(look.properties(el).filter((p) => !/^--bark-(clean|retro)-/.test(p)).sort().map((p) => [p, look.colour(el, p)])))
 const box = (looksIn, inner) => looksIn.reduceRight((html, name, i) => `<div data-look="${name}"${i === looksIn.length - 1 ? ' id="in"' : ''}>${html}</div>`, inner)
 
+/** What a part is alone, in no look or in one root of either look: read once, and held against every nest. */
+const lone = new Map()
+const aloneIn = (alone, shape, scheme, name, example) => {
+  const key = [alone.join(), shape, scheme, name].join('|')
+  if (!lone.has(key)) {
+    const html = alone.length ? box(alone, example) : `<div id="in">${example}</div>`
+    lone.set(key, valuesIn(lookOf(shape), page(html, `data-color-scheme="${scheme}"`).getElementById('in')))
+  }
+  return lone.get(key)
+}
+
 describe('nested', () => {
   // Alone, a piece stands in one root of its own look.
   const CASES = [
@@ -163,7 +177,7 @@ describe('nested', () => {
         for (const name of LOOKED) {
           const { example } = parts.find((p) => p.name === name)
           const got = valuesIn(look, page(box(nest, example), `data-color-scheme="${scheme}"`).getElementById('in'))
-          const want = valuesIn(look, page(box(alone, example), `data-color-scheme="${scheme}"`).getElementById('in'))
+          const want = aloneIn(alone, shape, scheme, name, example)
           expect(got.length, `${at}, ${name}`).toBe(want.length)
           for (const [i, values] of got.entries()) {
             read += Object.keys(values).length
@@ -176,7 +190,7 @@ describe('nested', () => {
   it('the two looks are two, and neither is the page with none: no part of the six has the same values in any pair', () => {
     for (const name of LOOKED) {
       const { example } = parts.find((p) => p.name === name)
-      const all = [box(['clean'], example), box(['retro'], example), `<div id="in">${example}</div>`].map((html) => JSON.stringify(valuesIn(lookOf(), page(html, 'data-color-scheme="light"').getElementById('in'))))
+      const all = [['clean'], ['retro'], []].map((alone) => JSON.stringify(aloneIn(alone, 'folder', 'light', name, example)))
       expect(new Set(all).size, name).toBe(3)
     }
   })
