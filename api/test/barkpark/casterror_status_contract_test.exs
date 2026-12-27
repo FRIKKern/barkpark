@@ -114,10 +114,10 @@ defmodule Barkpark.CastErrorStatusContractTest do
       offenders =
         lib
         |> Path.join("**/*.ex")
-        |> Path.wildcard()
+        |> Barkpark.RawPath.wildcard()
         |> Enum.flat_map(fn file ->
           file
-          |> File.read!()
+          |> Barkpark.RawFile.read!()
           |> String.split("\n")
           |> Enum.with_index(1)
           |> Enum.filter(fn {line, _n} ->
@@ -152,7 +152,7 @@ defmodule Barkpark.CastErrorStatusContractTest do
       refute Enum.any?(@justifiers, &String.contains?(folklore, &1))
 
       # and the corpus it scans is non-empty
-      files = Path.wildcard(Path.join([File.cwd!(), "lib", "**/*.ex"]))
+      files = Barkpark.RawPath.wildcard(Path.join([File.cwd!(), "lib", "**/*.ex"]))
       assert length(files) > 100, "the api/lib corpus scanned was #{length(files)} files"
     end
   end

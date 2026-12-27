@@ -65,10 +65,10 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
   }
 
   defp writers do
-    Path.wildcard(Path.join(@lib, "**/*.ex"))
+    Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.ex"))
     |> Enum.filter(fn path ->
       path
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
       |> String.split("\n")
       |> Enum.reject(&String.starts_with?(String.trim_leading(&1), "#"))
       |> Enum.any?(&String.contains?(&1, "Document.changeset("))
@@ -94,7 +94,7 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
 
   test "every :gated writer calls the gate" do
     for {path, :gated} <- @classified do
-      source = File.read!(Path.join(@lib, path))
+      source = Barkpark.RawFile.read!(Path.join(@lib, path))
 
       assert source =~ "LiveWriteGate." or source =~ "ensure_may_publish(",
              "#{path} is classified :gated but no longer calls LiveWriteGate"

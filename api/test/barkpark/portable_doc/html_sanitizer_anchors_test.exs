@@ -6,6 +6,7 @@ defmodule Barkpark.PortableDoc.HtmlSanitizerAnchorsTest do
 
   alias Barkpark.PortableDoc.HtmlSanitizer, as: S
   alias Barkpark.PortableDoc.HtmlSanitizer.Anchors
+  alias Barkpark.{RawFile, RawPath}
 
   defp doc(html), do: LazyHTML.from_fragment(html)
   defp ids(html), do: html |> doc() |> LazyHTML.query("[id]") |> LazyHTML.attribute("id")
@@ -55,7 +56,7 @@ defmodule Barkpark.PortableDoc.HtmlSanitizerAnchorsTest do
     end
 
     test "a footnote id the editor canvas writes, stored in a body, comes out as another id" do
-      canvas = File.read!("assets/paper-editor/src/canvas/island-node.js")
+      canvas = RawFile.read!("assets/paper-editor/src/canvas/island-node.js")
       assert canvas =~ "li.id = `fn-${n.id}`"
 
       out =
@@ -68,8 +69,8 @@ defmodule Barkpark.PortableDoc.HtmlSanitizerAnchorsTest do
   end
 
   defp page_ids do
-    Path.wildcard("lib/barkpark_web/**/*.{ex,heex}")
-    |> Enum.flat_map(fn f -> Regex.scan(~r/\bid="([A-Za-z][\w:.-]*)"/, File.read!(f)) end)
+    RawPath.wildcard("lib/barkpark_web/**/*.{ex,heex}")
+    |> Enum.flat_map(fn f -> Regex.scan(~r/\bid="([A-Za-z][\w:.-]*)"/, RawFile.read!(f)) end)
     |> Enum.map(fn [_, id] -> id end)
     |> Enum.uniq()
   end
@@ -82,15 +83,15 @@ defmodule Barkpark.PortableDoc.HtmlSanitizerAnchorsTest do
     re =
       ~r/(\bid=["{]?["'`]?|\.id\s*=\s*["'`]|setAttribute\(\s*["']id["']\s*,\s*["'`]|\bid:\s*["'`])#{p}/
 
-    Enum.filter(sources, &(File.read!(&1) =~ re))
+    Enum.filter(sources, &(RawFile.read!(&1) =~ re))
   end
 
   defp page_sources do
-    Path.wildcard("lib/barkpark_web/**/*.{ex,heex}") ++
-      Path.wildcard("assets/js/**/*.{js,ts}") ++
-      (Path.wildcard("assets/paper-editor/src/**/*.{js,mjs,ts}")
+    RawPath.wildcard("lib/barkpark_web/**/*.{ex,heex}") ++
+      RawPath.wildcard("assets/js/**/*.{js,ts}") ++
+      (RawPath.wildcard("assets/paper-editor/src/**/*.{js,mjs,ts}")
        |> Enum.reject(&(&1 =~ ~r/test\./))) ++
-      (Path.wildcard("priv/static/assets/*.js") -- ["priv/static/assets/bp-paper-anchor.js"])
+      (RawPath.wildcard("priv/static/assets/*.js") -- ["priv/static/assets/bp-paper-anchor.js"])
   end
 
   describe "the ids the renderer writes, and old in-page links" do

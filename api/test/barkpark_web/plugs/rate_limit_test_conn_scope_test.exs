@@ -115,7 +115,7 @@ defmodule BarkparkWeb.Plugs.RateLimitTestConnScopeTest do
   @credential_vocabulary ~r/plug\((?:BarkparkWeb\.Plugs\.)?:?(\w*(?:token|credential|host|auth|key)\w*)[\),]/i
 
   defp metered_pipelines do
-    src = File.read!(@router_source)
+    src = Barkpark.RawFile.read!(@router_source)
 
     Regex.scan(~r/\n  pipeline (:\w+) do\n(.*?)\n  end\n/s, src)
     |> Enum.map(fn [_, name, body] -> {name, body} end)
@@ -145,7 +145,7 @@ defmodule BarkparkWeb.Plugs.RateLimitTestConnScopeTest do
     pipelines = unidentified_metered_pipelines()
 
     @router_source
-    |> File.read!()
+    |> Barkpark.RawFile.read!()
     |> Code.string_to_quoted!()
     |> walk_routes("", [])
     |> Enum.filter(fn {_path, pipes} -> Enum.any?(pipes, &(&1 in pipelines)) end)
@@ -220,9 +220,9 @@ defmodule BarkparkWeb.Plugs.RateLimitTestConnScopeTest do
   end
 
   defp suite_sources do
-    Path.wildcard(Path.join(@test_root, "**/*.exs"))
+    Barkpark.RawPath.wildcard(Path.join(@test_root, "**/*.exs"))
     |> Enum.map(fn abs ->
-      {Path.relative_to(abs, Path.expand("..", @test_root)), File.read!(abs)}
+      {Path.relative_to(abs, Path.expand("..", @test_root)), Barkpark.RawFile.read!(abs)}
     end)
   end
 

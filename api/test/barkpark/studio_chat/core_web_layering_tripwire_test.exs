@@ -114,7 +114,7 @@ defmodule Barkpark.StudioChat.CoreWebLayeringTripwireTest do
   test "no source file under lib/barkpark/studio_chat names BarkparkWeb outside prose" do
     offenders =
       for path <- core_files(),
-          {line, n} <- offending_lines(File.read!(path)),
+          {line, n} <- offending_lines(Barkpark.RawFile.read!(path)),
           do: {path, n, line}
 
     assert offenders == [], """
@@ -126,7 +126,7 @@ defmodule Barkpark.StudioChat.CoreWebLayeringTripwireTest do
 
   test "POSITIVE CONTROL: the source scan catches a planted reference" do
     real = Path.join(@core_dir, "runtime/claude.ex")
-    body = File.read!(real)
+    body = Barkpark.RawFile.read!(real)
 
     # Sanity: the real file is clean, so a hit below can only be the plant.
     assert offending_lines(body) == []
@@ -184,7 +184,7 @@ defmodule Barkpark.StudioChat.CoreWebLayeringTripwireTest do
   defp format_mfa({m, f, a}), do: "#{inspect(m)}.#{f}/#{a}"
 
   defp core_files do
-    Path.wildcard(Path.join(@core_dir, "**/*.ex")) |> Enum.sort()
+    Barkpark.RawPath.wildcard(Path.join(@core_dir, "**/*.ex")) |> Enum.sort()
   end
 
   # Strips `#` comment LINES and @moduledoc/@doc heredocs, then returns every

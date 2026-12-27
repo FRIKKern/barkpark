@@ -67,7 +67,7 @@ defmodule Barkpark.Tenancy.RolePermitsCallsiteCensusTest do
 
   ## Mechanism
 
-  Source-read (`Path.wildcard("lib/**/*.ex")` + `File.read!`), the same
+  Source-read (every file matching `lib/**/*.ex`, read as text), the same
   instrument `Barkpark.Receipts.SentinelOkReturnerLensTest` uses. Comments and
   `@doc`/`@moduledoc` heredocs are stripped, so the many PROSE mentions of
   `role_permits?/3` scattered through `caps.ex`, `share_link_controller.ex` and
@@ -204,7 +204,7 @@ defmodule Barkpark.Tenancy.RolePermitsCallsiteCensusTest do
 
   # --- instrument -----------------------------------------------------------
 
-  defp source_files, do: Path.wildcard("lib/**/*.ex")
+  defp source_files, do: Barkpark.RawPath.wildcard("lib/**/*.ex")
 
   # Returns [{relative_path, enclosing_function_name, line}] for every real call
   # expression (definition heads, @spec and prose excluded).
@@ -219,7 +219,7 @@ defmodule Barkpark.Tenancy.RolePermitsCallsiteCensusTest do
   # line numbers in failure messages stay true.
   defp code_lines(path) do
     path
-    |> File.read!()
+    |> Barkpark.RawFile.read!()
     |> String.split("\n")
     |> Enum.with_index()
     |> Enum.map_reduce(false, fn {line, idx}, in_heredoc? ->

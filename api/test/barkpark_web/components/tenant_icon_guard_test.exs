@@ -190,13 +190,13 @@ defmodule BarkparkWeb.TenantIconGuardTest do
   defp dynamic_icon_sites do
     @lib_root
     |> Path.join("**/*.{ex,exs,heex}")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.reject(&String.ends_with?(&1, @definition_module))
     |> Enum.flat_map(&sites_in_file/1)
   end
 
   defp sites_in_file(path) do
-    source = File.read!(path)
+    source = Barkpark.RawFile.read!(path)
     rel = Path.relative_to(path, Path.expand("..", @lib_root))
 
     source

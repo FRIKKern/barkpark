@@ -38,8 +38,8 @@ defmodule BarkparkWeb.PostIdentityCallersTest do
 
   test "every PostIdentity.pressed caller is in a folder the JS check reads" do
     files =
-      for path <- Path.wildcard(Path.join(@lib, "**/*.ex")),
-          do: {Path.relative_to(path, @lib), File.read!(path)}
+      for path <- Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.ex")),
+          do: {Path.relative_to(path, @lib), Barkpark.RawFile.read!(path)}
 
     found = callers(files)
 
