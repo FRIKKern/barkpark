@@ -1126,27 +1126,27 @@
         }
       };
 
-      let shownRefusal = ""; // stays while any refused edit is unsaved, whatever else is saved
+      let shownRefusal = ""; // stays while any refused edit is unsaved; only a pause shows over it
       const renderSaveStatus = (acknowledged = false) => {
         const refusal = [...sources.values()].findLast((record) => record.refused)?.refused || "";
-        if (refusal || shownRefusal) setSaveStatus(refusal, true);
+        const force = Boolean(refusal || shownRefusal);
         shownRefusal = refusal;
-        if (refusal) return;
         const invalidFallback = [...sources].some(([source, record]) =>
           record.dirty && source.isConnected &&
           source.matches?.(".bp-paper-edit-form[phx-change]") &&
           source.checkValidity?.() === false);
         if (conflict || detachedReferenceDrafts.length) {
-          return setSaveStatus("Save paused — review required.");
+          return setSaveStatus("Save paused — review required.", force);
         }
         if (invalidFallback) {
-          return setSaveStatus("Unsaved changes — fix invalid fields.");
+          return setSaveStatus("Unsaved changes — fix invalid fields.", force);
         }
-        if (mutationPaused) return setSaveStatus("Save paused — retry required.");
+        if (mutationPaused) return setSaveStatus("Save paused — retry required.", force);
+        if (refusal) return setSaveStatus(refusal, true);
         if (coordinator.hasUnsaved() || mutationActive || mutationQueue.length) {
-          return setSaveStatus("Saving…");
+          return setSaveStatus("Saving…", force);
         }
-        setSaveStatus(acknowledged ? "✓ Auto-saved" : "", acknowledged);
+        setSaveStatus(acknowledged ? "✓ Auto-saved" : "", acknowledged || force);
       };
 
       const identityFor = (source) => {
@@ -1762,7 +1762,7 @@
         const record = sources.get(entry.source);
         const painted = saveStatus()?.textContent.trim() || "";
         if (record) record.refused = (reply.rejected !== "halted" && reply.reason) ||
-          (bpPaperTransientSaveStatus(main, painted) ? "Save failed" : painted);
+          (bpPaperTransientSaveStatus(main, painted) ? shownRefusal || "Save failed" : painted);
         mutationQueue.shift();
         mutationById.delete(entry.requestId);
         mutationPaused = false;
