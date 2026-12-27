@@ -644,6 +644,22 @@ describe('sizes, states and movement', () => {
       expect(still('color'), at).toBe(still('--bark-clean-soft'))
     }
   })
+  it('menu words sit 1.5px lower in the row while the tick stays in the middle', () => {
+    for (const shape of Object.keys(SHAPES)) for (const screen of ['a mouse', 'a finger']) {
+      const look = lookOf(shape, screen)
+      for (const slot of ['menu-item', 'menu-checkbox-item', 'menu-radio-item', 'menu-trigger']) {
+        const mark = slot.includes('checkbox') || slot.includes('radio') ? '<span data-slot="menu-item-indicator"></span>' : ''
+        const doc = page(`<div data-slot="menu-content"><div data-read data-slot="${slot}">${mark}Set up Cloud</div></div>`, 'data-look="clean"')
+        const el = doc.querySelector('[data-read]')
+        const at = `${shape}, ${screen}, ${slot}`
+        const length = (node, prop) => px(look.value(node, prop) ?? '0')
+        const shift = (length(el, 'padding-block-start') - length(el, 'padding-block-end')) / 2
+        expect(look.value(el, 'align-items'), at).toBe('center')
+        expect(shift, at).toBe(1.5)
+        if (mark) expect(shift - length(el.firstElementChild, 'margin-block-end') / 2, at).toBe(0)
+      }
+    }
+  })
   it("the popover's cross stands level with the title's first line, for a pointer and for a finger", () => {
     const cross = '<button data-read data-slot="popover-close" data-popover-corner aria-label="Close"><svg></svg></button>'
     for (const shape of Object.keys(SHAPES)) for (const [screen, high, inset] of [['a mouse', 28, 12], ['a finger', 44, 4]]) {

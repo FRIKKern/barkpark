@@ -1076,6 +1076,10 @@
       font-size: max(0.8125rem, var(--bark-clean-touch-text));
       line-height: 1.25;
 
+      /* Lower the capitals by half the padding. The tick already sits in the middle. */
+      padding-block-start: 3px;
+      & > [data-slot="menu-item-indicator"] { margin-block-end: 3px; }
+
       &[data-highlighted]:not([data-disabled]),
       &[data-open]:not([data-disabled]) { background-color: var(--bark-clean-on); color: var(--bark-clean-ink); }
       &:active:not([data-disabled], [data-pending], [data-readonly]) {
