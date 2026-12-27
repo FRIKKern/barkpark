@@ -259,6 +259,10 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
       true ->
         case find_type_node(gated.items || [], head, []) do
+          # Without its settings, paper is a single …Rest row. Open the paper itself.
+          {["rest" | _], %{type: :document}} when head == "paper" and tail != [] ->
+            {gated, ["open" | nav_path]}
+
           # Demoted-but-present: the type lives deeper in the gated tree
           # (under Plugins / …Rest). Normalize to its nested ancestor path.
           {node_path, %{type: :document}} ->
@@ -299,9 +303,17 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
               true ->
                 case find_type_node(ungated.items || [], head, []) do
-                  {node_path, %{type: :document}} -> {ungated, node_path}
-                  {node_path, _node} -> {ungated, node_path ++ tail}
-                  nil -> {ungated, nav_path}
+                  {["rest" | _], %{type: :document}} when head == "paper" and tail != [] ->
+                    {ungated, ["open" | nav_path]}
+
+                  {node_path, %{type: :document}} ->
+                    {ungated, node_path}
+
+                  {node_path, _node} ->
+                    {ungated, node_path ++ tail}
+
+                  nil ->
+                    {ungated, nav_path}
                 end
             end
         end
@@ -432,11 +444,6 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
       end)
 
     case found do
-      # Without its settings the paper type has no desk row. Open the paper
-      # anyway, so a link or a reload still shows its words.
-      nil when id == "paper" and rest != [] ->
-        walk_path(["open", id, hd(rest)], depth, current, panes, nil, dataset, opts)
-
       nil ->
         {panes, nil}
 
