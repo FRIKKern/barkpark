@@ -1,4 +1,4 @@
 ---
 ---
 
-BarkUI adds `data-look="clean"` and `data-look="retro"` for six parts. Without `data-look`, the only change is that in right-to-left text the popover close button sits at the end of its title. This private package needs no version bump.
+`data-look="retro"` now draws stepped boxes and framed choices for buttons, segmented controls, text fields, menus, popovers and toolbars. Inside `clean` it previously restored the default look. On a square page other parts, including select, stay square inside retro. Clean and pages without a look are unchanged. This private package needs no version bump.

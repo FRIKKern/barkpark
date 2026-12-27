@@ -874,8 +874,6 @@
         --bark-button-press-bg: var(--bark-clean-danger-press);
         --bark-button-press-fg: var(--bark-clean-danger);
       }
-      &[data-surface]:not([data-variant="solid"]) { --bark-button-bg: var(--ui-background); }
-      &[data-surface][data-disabled] { background-color: var(--ui-background); }
       /* Off, every kind is the same: paler words in a thinner edge, never a grey block. */
       &[data-disabled] {
         border-color: var(--bark-clean-hair);
@@ -933,9 +931,6 @@
         color: var(--bark-clean-off);
         opacity: 1;
       }
-      &[data-surface]:where(:not([data-variant="solid"]), [data-disabled]) {
-        background-color: var(--ui-background);
-      }
     }
     &[data-slot="popover-close"][aria-label]:has(> svg:only-child) {
       border-color: transparent;
@@ -959,7 +954,6 @@
       background-color: transparent;
 
       /* One with colours of its own keeps its own ground: the track is seen through, and would show the page's. */
-      &[data-surface] { background-color: var(--ui-background); }
       &:where(:not([data-skin], [data-bp-theme], [data-surface], [data-depth])) { background-color: var(--bark-clean-track); }
     }
     &[data-slot="segmented-control-indicator"] { visibility: hidden; transition: none; }
@@ -1106,8 +1100,6 @@
       padding: 0;
       border-width: 0;
       background-color: transparent;
-
-      &[data-surface] { background-color: var(--ui-background); }
     }
     [data-slot="toolbar"] &[data-slot="toolbar-group"]:has([data-slot="toggle"]) {
       gap: 2px;
@@ -1249,11 +1241,6 @@
         @media (forced-colors: active) { outline-color: Highlight; }
       }
     }
-    /* A full-width button can have no room outside it. On a solid fill use the ink that reads on it. */
-    &[data-slot="button"][data-slot] {
-      &, &:focus-visible { outline-offset: -4px; }
-      &[data-variant="solid"]:not([data-disabled]) { --bark-clean-lit: var(--bark-clean-solid-ink); }
-    }
     &[data-slot="menu-item"],
     &[data-slot="menu-checkbox-item"],
     &[data-slot="menu-radio-item"],
@@ -1346,6 +1333,16 @@
 [data-look="retro"]:not([data-corner], [data-profile="quiet"]) {
   --bark-corner: 4px;
   --bark-corner-step: 2px;
+  --bark-retro-c: 4px;
+  --bark-retro-s: 2px;
+}
+
+/* On a square page only the boxes drawn below take the look's stitch. */
+@scope ([data-corner="square"]) to ([data-corner]) {
+  [data-look="retro"]:not([data-corner], [data-profile="quiet"]):where(:scope, :scope *) {
+    --bark-corner: 0px;
+    --bark-corner-step: 0px;
+  }
 }
 
 /* The look's own colours: ink on paper, and greys with no hue. Every fill is solid, so a line reads the same wherever it
@@ -1385,6 +1382,11 @@
 }
 
 @scope ([data-look="retro"]:not([data-profile="quiet"])) to ([data-look]:not([data-look="retro"]), [data-profile="quiet"]) {
+  [data-corner]:where(:scope, :scope *) {
+    --bark-retro-c: var(--bark-corner);
+    --bark-retro-s: var(--bark-corner-step);
+  }
+
   [data-slot]:where(:scope, :scope *) {
     /* Everything that is pressed: full ink at rest, a fill under the pointer, a darker one when it goes down, at once. */
     &[data-slot="button"],
@@ -1780,8 +1782,6 @@
       &[data-invalid]:focus-visible { --bark-retro-box-edge: var(--bark-retro-danger); }
 
       @media (forced-colors: none) {
-        --bark-retro-c: var(--bark-corner);
-        --bark-retro-s: var(--bark-corner-step);
         --bark-retro-fill: linear-gradient(var(--bark-retro-box-bg) 0 0);
         --bark-retro-line: linear-gradient(var(--bark-retro-box-edge) 0 0);
         --bark-retro-fills: var(--bark-retro-fill), var(--bark-retro-fill), var(--bark-retro-fill);
