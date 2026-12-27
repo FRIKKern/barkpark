@@ -821,6 +821,33 @@
     });
   }
 
+  // A block bridge keeps each save until it is answered. A flush sends the oldest
+  // unanswered one again, and waits for all of them.
+  function bpPaperTrackSave(hook, { entry, promise }) {
+    if (entry) hook._mutationEntries.push(entry);
+    const pending = promise.finally(() => hook._pendingSaves.delete(pending));
+    hook._pendingSaves.add(pending);
+    return pending;
+  }
+
+  function bpPaperRetrySave(hook) {
+    if (hook._pendingSaves.size || !hook._mutationEntries.length) return;
+    const promise = hook._exitCoordinator?.retryMutation(hook._mutationEntries[0]);
+    if (promise) bpPaperTrackSave(hook, { promise });
+  }
+
+  function bpPaperFlushSaves(hook, event) {
+    bpPaperRetrySave(hook);
+    if (hook._pendingSaves.size) event.detail.waitUntil(
+      Promise.all([...hook._pendingSaves]).then((results) => results.every(Boolean)));
+  }
+
+  function bpPaperReportError(el, code, error) {
+    el?.dispatchEvent?.(new CustomEvent("bp-error", {
+      detail: { code, error: error || "" }, bubbles: true, composed: true,
+    }));
+  }
+
   function bpPaperContextualHistoryStep(value, requestId, expectedAction) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     if (Object.keys(value).sort().join("\n") !== "action\nref\nversion") return null;
@@ -1703,6 +1730,17 @@
         renderHistoryControls();
         return true;
       };
+      // End the head of the queue without a save, and release what waits behind it.
+      const settleRefused = (entry, reply) => {
+        mutationQueue.shift();
+        mutationById.delete(entry.requestId);
+        mutationPaused = false;
+        coordinator._notifyResult(entry, false, reply);
+        coordinator._resolveWaiters(entry, false);
+        renderHistoryControls();
+        coordinator._pumpMutations();
+        return true;
+      };
       coordinator._terminalHistoryFailure = (entry, reply) => {
         if (entry.kind !== "history" || reply?.request_id !== entry.requestId) return false;
         const reason = reply?.rejected || reply?.error || reply?.code ||
@@ -1710,17 +1748,10 @@
         if (!["history_expired", "history_ref_expired", "idempotency_receipt_expired",
               "history_ref_consumed", "history_conflict", "history_unavailable",
               "invalid_history_request"].includes(reason)) return false;
-        mutationQueue.shift();
-        mutationById.delete(entry.requestId);
         if (historyTop(entry.historyDirection) === entry.historyStep) {
           entry.historyStep.disabledReason = reason;
         }
-        mutationPaused = false;
-        coordinator._notifyResult(entry, false, reply);
-        coordinator._resolveWaiters(entry, false);
-        renderHistoryControls();
-        coordinator._pumpMutations();
-        return true;
+        return settleRefused(entry, reply);
       };
       // Paper masters (task-3b6e562e916c8ce4): a master insert the server
       // REFUSED (the master is gone or outside this paper's scope) will never
@@ -1729,14 +1760,7 @@
       coordinator._terminalMasterFailure = (entry, reply) => {
         if (entry.kind !== "master" || reply?.request_id !== entry.requestId) return false;
         if (!["master_not_found", "masters_unavailable", "invalid_master_request"].includes(reply?.rejected)) return false;
-        mutationQueue.shift();
-        mutationById.delete(entry.requestId);
-        mutationPaused = false;
-        coordinator._notifyResult(entry, false, reply);
-        coordinator._resolveWaiters(entry, false);
-        renderHistoryControls();
-        coordinator._pumpMutations();
-        return true;
+        return settleRefused(entry, reply);
       };
       // A canvas Terminal / Stage pick the server REFUSED (task-f3c8acd1e09a0eda).
       // The block was never inserted locally, so there is nothing to retry or
@@ -1745,14 +1769,7 @@
       // conflict keeps the ordinary retry / conflict path.
       coordinator._terminalSlashFailure = (entry, reply) => {
         if (entry.kind !== "slash" || reply == null || reply?.conflict === true) return false;
-        mutationQueue.shift();
-        mutationById.delete(entry.requestId);
-        mutationPaused = false;
-        coordinator._notifyResult(entry, false, reply);
-        coordinator._resolveWaiters(entry, false);
-        renderHistoryControls();
-        coordinator._pumpMutations();
-        return true;
+        return settleRefused(entry, reply);
       };
       // A canvas batch the server REFUSED (a halt or PAPER_REFUSED_OPS) is refused again if resent:
       // settle it like the master refusal above. The footer's notice stays on the unsaved draft and
@@ -1763,14 +1780,7 @@
         const record = sources.get(entry.source), painted = saveStatus()?.textContent.trim() || "";
         if (record) shownRefusal = record.refused = (reply.rejected !== "halted" && reply.reason) ||
           (bpPaperTransientSaveStatus(main, painted) ? shownRefusal || "Save failed" : painted);
-        mutationQueue.shift();
-        mutationById.delete(entry.requestId);
-        mutationPaused = false;
-        coordinator._notifyResult(entry, false, reply);
-        coordinator._resolveWaiters(entry, false);
-        renderHistoryControls();
-        coordinator._pumpMutations();
-        return true;
+        return settleRefused(entry, reply);
       };
       coordinator._requestHistory = (direction, source) => {
         const pending = historyPendingEntry();
@@ -1827,11 +1837,7 @@
             console.error(message, error);
           } catch (_) {}
           try {
-            entry.source?.dispatchEvent?.(new CustomEvent("bp-error", {
-              detail: { code: "paper_mutation_result_callback_failed", error: message },
-              bubbles: true,
-              composed: true,
-            }));
+            bpPaperReportError(entry.source, "paper_mutation_result_callback_failed", message);
           } catch (_) {}
         }
       };
@@ -2050,20 +2056,11 @@
       };
       coordinator._expireMutation = (entry) => {
         if (entry.kind === "history") {
-          mutationQueue.shift();
-          mutationById.delete(entry.requestId);
-          if (historyTop(entry.historyDirection) === entry.historyStep) {
-            entry.historyStep.disabledReason = "history_ref_expired";
-          }
-          mutationPaused = false;
-          coordinator._notifyResult(entry, false, {
+          coordinator._terminalHistoryFailure(entry, {
             saved: false,
             request_id: entry.requestId,
             rejected: "history_ref_expired",
           });
-          coordinator._resolveWaiters(entry, false);
-          renderHistoryControls();
-          coordinator._pumpMutations();
           return;
         }
         mutationPaused = true;
@@ -2072,11 +2069,7 @@
         if (status) status.textContent = bpPaperT(main, message);
         if (entry.expiryReported) return;
         entry.expiryReported = true;
-        entry.source?.dispatchEvent?.(new CustomEvent("bp-error", {
-          detail: { code: "paper_mutation_retry_expired", error: message },
-          bubbles: true,
-          composed: true,
-        }));
+        bpPaperReportError(entry.source, "paper_mutation_retry_expired", message);
       };
       coordinator._detachedReferenceDraftIsLocalOnly = (draft) => {
         const record = draft && sources.get(draft.source);
@@ -3544,14 +3537,8 @@
                 tableProjectionApplied = observed === true && applied;
                 if (!tableProjectionApplied) {
                   this._exitCoordinator?.markDirty(this.el);
-                  editor?.dispatchEvent?.(new CustomEvent("bp-error", {
-                    detail: {
-                      code: "table_projection_receipt_invalid",
-                      error: "The saved Table result could not be verified. Your draft is retained.",
-                    },
-                    bubbles: true,
-                    composed: true,
-                  }));
+                  bpPaperReportError(editor, "table_projection_receipt_invalid",
+                    "The saved Table result could not be verified. Your draft is retained.");
                 }
               }
               editor?.tableMutationResult?.(op, saved && tableProjectionApplied, result);
@@ -3561,11 +3548,7 @@
             },
           });
           editor?.trackTableMutation?.(op, mutation.requestId);
-          if (mutation.entry) this._mutationEntries.push(mutation.entry);
-          const pending = mutation.promise
-            .finally(() => this._pendingSaves.delete(pending));
-          this._pendingSaves.add(pending);
-          return pending;
+          return bpPaperTrackSave(this, mutation);
         };
         this._onOp = (e) => {
           if (!e.target?.matches?.(
@@ -3592,13 +3575,7 @@
           const editor = this.el.querySelector("bp-paper-editor");
           editor?.flushPendingChanges?.();
           const tableSettlement = editor?.waitForTableSettlement?.();
-          if (!this._pendingSaves.size && this._mutationEntries.length) {
-            const retry = this._exitCoordinator?.retryMutation(this._mutationEntries[0]);
-            if (retry) {
-              const pending = retry.finally(() => this._pendingSaves.delete(pending));
-              this._pendingSaves.add(pending);
-            }
-          }
+          bpPaperRetrySave(this);
           if (this._pendingSaves.size || tableSettlement) {
             event.detail.waitUntil((async () => {
               while (this._pendingSaves.size) {
@@ -3891,11 +3868,7 @@
           if (status) status.textContent = bpPaperT(this.el, message);
           if (entry.errorReported) return;
           entry.errorReported = true;
-          this.el.dispatchEvent(new CustomEvent("bp-error", {
-            detail: { code, error: message },
-            bubbles: true,
-            composed: true,
-          }));
+          bpPaperReportError(this.el, code, message);
         };
         const sendNextOps = () => {
           if (
@@ -3956,16 +3929,9 @@
                   this._opsReconnectRetryRequested = false;
                   if (terminal) {
                     const label = entry.payload.type === "stage" ? "Stage" : "Terminal";
-                    this.el.dispatchEvent(new CustomEvent("bp-error", {
-                      detail: {
-                        code: "paper_slash_insert_refused",
-                        error: typeof result?.error === "string" && result.error !== ""
-                          ? result.error
-                          : `The ${label} was not added. Try + Add block.`,
-                      },
-                      bubbles: true,
-                      composed: true,
-                    }));
+                    bpPaperReportError(this.el, "paper_slash_insert_refused",
+                      typeof result.error === "string" && result.error !== ""
+                        ? result.error : `The ${label} was not added. Try + Add block.`);
                   }
                   sendNextOps();
                 } else {
@@ -3996,14 +3962,8 @@
                   this._opsFailed = false;
                   this._opsReconnectRetryRequested = false;
                   if (terminal) {
-                    this.el.dispatchEvent(new CustomEvent("bp-error", {
-                      detail: {
-                        code: "paper_master_insert_refused",
-                        error: "That master is not available in this paper.",
-                      },
-                      bubbles: true,
-                      composed: true,
-                    }));
+                    bpPaperReportError(this.el, "paper_master_insert_refused",
+                      "That master is not available in this paper.");
                   }
                   sendNextOps();
                 } else {
@@ -4062,11 +4022,8 @@
                   if (storedRun && Array.isArray(storedRun.blocks)) {
                     haltedCanvas?.applyServerBlocks?.(storedRun.blocks);
                   }
-                  this.el.dispatchEvent(new CustomEvent("bp-error", {
-                    detail: { code: opsRefused ? "paper_ops_refused" : "paper_ops_halted", error: result.reason || "" },
-                    bubbles: true,
-                    composed: true,
-                  }));
+                  bpPaperReportError(this.el,
+                    opsRefused ? "paper_ops_refused" : "paper_ops_halted", result.reason);
                   sendNextOps();
                   return;
                 }
@@ -4651,11 +4608,7 @@
               );
             },
           });
-          if (mutation.entry) this._mutationEntries.push(mutation.entry);
-          const pending = mutation.promise
-            .finally(() => this._pendingSaves.delete(pending));
-          this._pendingSaves.add(pending);
-          return pending;
+          return bpPaperTrackSave(this, mutation);
         };
         const push = (value) => pushOp({
           op: "patch-block",
@@ -4675,18 +4628,7 @@
             this._t = null;
             this._sendPending?.();
           }
-          if (!this._pendingSaves.size && this._mutationEntries.length) {
-            const retry = this._exitCoordinator?.retryMutation(this._mutationEntries[0]);
-            if (retry) {
-              const pending = retry.finally(() => this._pendingSaves.delete(pending));
-              this._pendingSaves.add(pending);
-            }
-          }
-          if (this._pendingSaves.size) {
-            event.detail.waitUntil(
-              Promise.all([...this._pendingSaves]).then((results) => results.every(Boolean))
-            );
-          }
+          bpPaperFlushSaves(this, event);
         };
         this.el.addEventListener("bp-flush-pending", this._onFlushPending);
 
@@ -4857,10 +4799,7 @@
               }
             },
           });
-          if (mutation.entry) this._mutationEntries.push(mutation.entry);
-          const pending = mutation.promise.finally(() => this._pendingSaves.delete(pending));
-          this._pendingSaves.add(pending);
-          return pending;
+          return bpPaperTrackSave(this, mutation);
         };
 
         this._onClick = (event) => {
@@ -4894,20 +4833,7 @@
           this._exitCoordinator?.markDirty(this.el);
           pushSource(src);
         };
-        this._onFlushPending = (event) => {
-          if (!this._pendingSaves.size && this._mutationEntries.length) {
-            const retry = this._exitCoordinator?.retryMutation(this._mutationEntries[0]);
-            if (retry) {
-              const pending = retry.finally(() => this._pendingSaves.delete(pending));
-              this._pendingSaves.add(pending);
-            }
-          }
-          if (this._pendingSaves.size) {
-            event.detail.waitUntil(
-              Promise.all([...this._pendingSaves]).then((results) => results.every(Boolean)),
-            );
-          }
-        };
+        this._onFlushPending = (event) => bpPaperFlushSaves(this, event);
 
         this.el.addEventListener("click", this._onClick);
         this.el.addEventListener("keydown", this._onKeydown);
