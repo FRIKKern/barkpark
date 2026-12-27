@@ -631,24 +631,17 @@ class BpMediaPicker extends HTMLElement {
       if (raw && !this._meta.url) this._resolveReferencePreview(raw);
     } else {
       this._value = raw;
-      this._meta.url = parsed.url;
-      this._meta.assetId = parsed.assetId;
-      this._meta.alt = parsed.alt;
-      this._meta.focalX = parsed.focalX;
-      this._meta.focalY = parsed.focalY;
-      this._meta.width = parsed.width;
-      this._meta.height = parsed.height;
-      this._meta.lqip = parsed.lqip;
-      this._meta.hotspot = parsed.hotspot || null;
-      this._meta.crop = parsed.crop || null;
       this._takeStored(parsed, this._value);
     }
 
     this._render();
   }
 
-  // The stored object, whichever shape it has (`bpStoredImage`).
+  // What the value says, and the stored object, whichever shape it has (`bpStoredImage`).
   _takeStored(parsed, raw) {
+    for (const key of ["url", "assetId", "alt", "focalX", "focalY", "width", "height", "lqip"]) this._meta[key] = parsed[key];
+    this._meta.hotspot = parsed.hotspot || null;
+    this._meta.crop = parsed.crop || null;
     this._takeAssetRef(parsed);
     if (!this._meta.source) this._meta.source = bpStoredImage(raw);
   }
@@ -1037,16 +1030,6 @@ class BpMediaPicker extends HTMLElement {
       if (this._value) this._resolveReferencePreview(this._value);
     } else {
       const parsed = bpParseMediaValue(this._value);
-      this._meta.url = parsed.url;
-      this._meta.assetId = parsed.assetId;
-      this._meta.alt = parsed.alt;
-      this._meta.focalX = parsed.focalX;
-      this._meta.focalY = parsed.focalY;
-      this._meta.width = parsed.width;
-      this._meta.height = parsed.height;
-      this._meta.lqip = parsed.lqip;
-      this._meta.hotspot = parsed.hotspot || null;
-      this._meta.crop = parsed.crop || null;
       // What was typed for the value before belongs to that one.
       this._meta.parts = {};
       this._takeStored(parsed, this._value);
