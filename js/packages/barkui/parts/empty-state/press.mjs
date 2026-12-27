@@ -15,6 +15,7 @@ export const steps = [
     name: 'Tab reaches the main action, the ink button, focus-visible',
     keys: ['Tab'],
     expect: (root, h) => {
+      if (root.querySelector('#empty-state-loading').hasAttribute('aria-busy')) return 'loading status has aria-busy'
       const b = root.querySelector('#empty-state-browse')
       if (document.activeElement !== b) return `focus is on ${h.describe(document.activeElement)}`
       if (b.dataset.variant !== 'solid') return 'the main action is not the solid ink button'
@@ -26,7 +27,7 @@ export const steps = [
     },
     ax: {
       '#empty-state-browse': { role: 'button', name: 'Browse add-ons' },
-      '#empty-state-loading': { role: 'status', busy: true },
+      '#empty-state-loading': { role: 'status' },
       '#empty-state-error': { role: 'alert' },
     },
   },

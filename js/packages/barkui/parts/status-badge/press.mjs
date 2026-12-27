@@ -13,16 +13,16 @@ export const steps = [
     expect: (root, h) => !root.contains(document.activeElement) || `focus is on ${h.describe(document.activeElement)}`,
   },
   {
-    name: 'Each badge says its state in words, its glyph hidden, and bad alone draws a dashed edge',
+    name: 'Each badge says its state in words, its glyph hidden, and danger alone draws a dashed edge',
     expect: (root) => {
-      const want = { 'status-badge-on': 'On', 'status-badge-setup': 'Needs setup', 'status-badge-error': 'Error', 'status-badge-off': 'Off' }
+      const want = { 'status-badge-on': 'On', 'status-badge-setup': 'Needs setup', 'status-badge-danger': 'Error', 'status-badge-off': 'Off' }
       for (const [id, words] of Object.entries(want)) {
         const b = root.querySelector(`#${id}`)
-        if (b.dataset.tone !== ({ On: 'good', 'Needs setup': 'wait', Error: 'bad', Off: 'off' })[words]) return `${id} has the wrong tone`
+        if (b.dataset.tone !== ({ On: 'success', 'Needs setup': 'warning', Error: 'danger', Off: 'off' })[words]) return `${id} has the wrong tone`
         if (b.textContent.trim() !== words) return `${id} says "${b.textContent.trim()}", want "${words}"`
         if (b.querySelector('svg')?.getAttribute('aria-hidden') !== 'true') return `${id}'s glyph is not hidden from a screen reader`
         const dashed = getComputedStyle(b).borderTopStyle === 'dashed'
-        if (dashed !== (b.dataset.tone === 'bad')) return `${id} (${b.dataset.tone}) ${dashed ? 'draws' : 'does not draw'} a dashed edge`
+        if (dashed !== (b.dataset.tone === 'danger')) return `${id} (${b.dataset.tone}) ${dashed ? 'draws' : 'does not draw'} a dashed edge`
       }
       const long = root.querySelector('#status-badge-long')
       if (long.scrollWidth > long.clientWidth || long.scrollHeight > long.clientHeight) return 'badge text overflows'

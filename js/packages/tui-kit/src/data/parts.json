@@ -144,7 +144,7 @@
       "name": "empty-state",
       "family": "display",
       "element": "div",
-      "summary": "What a view shows when it holds nothing: a large pixel glyph, one short line and an optional main action; with a loading state (a turning arc, a busy status) and an error state (a heavy \"!\" and a dashed edge as well as its colour, an alert, with a way to try again).",
+      "summary": "An empty view has a large pixel glyph, a short line and an optional main action. Loading shows a turning arc and a status. Keep the status outside any busy region so readers can announce it. The page may set aria-busy on the view being loaded, outside this part. An error shows an alert with a heavy \"!\", a dashed edge and a way to try again.",
       "notCovered": []
     },
     {
@@ -214,7 +214,7 @@
       "name": "message-box",
       "family": "display",
       "element": "div",
-      "summary": "A note in a box: a pixel glyph, a title, a body and an optional action. Info, success, warning and error, each with a glyph of its own shape, and the error with a dashed edge as well as its colour; an error is an alert, the others a status.",
+      "summary": "A message has a glyph, a title, a body and an optional action. The title must convey the kind of message because screen readers skip the glyph and info, success and warning all use role=\"status\". Danger uses role=\"alert\" and a dashed edge. Each tone has a distinct glyph.",
       "notCovered": []
     },
     {
@@ -372,7 +372,7 @@
       "name": "status-badge",
       "family": "display",
       "element": "span",
-      "summary": "Says what state a thing is in, in a few words led by a pixel glyph: good, waiting, bad and off, each with a glyph of its own shape, and bad with a dashed edge as well as its colour, so a state never rides on colour alone. Not a control: it takes no focus.",
+      "summary": "A short label names the state. Each tone has its own glyph. Success shows a tick, warning an open arc, danger a heavy \"!\" with a dashed edge, and off a dash. A badge takes no focus.",
       "notCovered": []
     },
     {

@@ -2,7 +2,7 @@
 // of its script) with the part's example element and a copy of the check's helpers (`h`). Each function is sent alone,
 // so it may not reach anything else in this file. An expect returns true or a reason. Keys go through the browser's
 // own input pipeline. The check focuses the part's heading first. The info and success boxes hold no action, so the
-// first Tab lands on the warning's action and the second on the error's; the third leaves the stage.
+// first Tab lands on the warning's action and the second on the danger box's; the third leaves the stage.
 
 /** Log every click on an action, by its id. */
 export function setup(root, h) {
@@ -12,10 +12,28 @@ export function setup(root, h) {
 
 export const steps = [
   {
+    name: 'Each message’s aria-describedby gives its body',
+    expect: (root) => {
+      const bodies = {
+        info: 'Barkifact serves pages from this box. A sandbox host keeps them apart from the Studio, and stays an upgrade.',
+        success: 'It reads the shared sheet every hour, the first time within a minute.',
+        warning: 'Add the address to send events to before you turn them on.',
+        danger: 'The page server did not answer in 10 seconds. Nothing was changed.',
+      }
+      for (const [tone, words] of Object.entries(bodies)) {
+        const id = 'message-box-' + tone
+        const box = root.querySelector('#' + id)
+        if (box?.getAttribute('aria-describedby') !== id + '-body') return id + ' has the wrong description id'
+        if (box.querySelector('#' + id + '-body')?.textContent !== words) return id + ' lost its description'
+      }
+      return true
+    },
+  },
+  {
     name: 'Tab passes the boxes with no action and reaches the warning\'s action, focus-visible',
     keys: ['Tab'],
     expect: (root, h) => {
-      const b = root.querySelector('#message-box-warn-action')
+      const b = root.querySelector('#message-box-warning-action')
       if (document.activeElement !== b) return `focus is on ${h.describe(document.activeElement)}`
       for (const button of root.querySelectorAll('button')) {
         const { width, height } = button.getBoundingClientRect()
@@ -24,25 +42,25 @@ export const steps = [
       return b.matches(':focus-visible') || 'not :focus-visible'
     },
     ax: {
-      '#message-box-warn-action': { role: 'button', name: 'Open settings' },
+      '#message-box-warning-action': { role: 'button', name: 'Open settings' },
       '#message-box-info': { role: 'status', name: 'Pages open on this server' },
       '#message-box-success': { role: 'status', name: 'Sheets reader is on' },
-      '#message-box-warn': { role: 'status', name: 'Webhooks need setup' },
-      '#message-box-error-action': { role: 'button', name: 'Try again' },
-      '#message-box-error': { role: 'alert', name: 'Barkifact could not start' },
+      '#message-box-warning': { role: 'status', name: 'Webhooks need setup' },
+      '#message-box-danger-action': { role: 'button', name: 'Try again' },
+      '#message-box-danger': { role: 'alert', name: 'Barkifact could not start' },
     },
   },
   {
     name: 'Enter presses it',
     keys: ['Enter'],
-    expect: (root, h) => h.state.clicks.join() === 'message-box-warn-action' || `clicks: ${h.state.clicks}`,
+    expect: (root, h) => h.state.clicks.join() === 'message-box-warning-action' || `clicks: ${h.state.clicks}`,
   },
   {
-    name: 'Tab reaches the error\'s action, and Space presses it',
+    name: 'Tab reaches the danger box\'s action, and Space presses it',
     keys: ['Tab', 'Space'],
     expect: (root, h) => {
-      if (document.activeElement !== root.querySelector('#message-box-error-action')) return `focus is on ${h.describe(document.activeElement)}`
-      return h.state.clicks.join() === 'message-box-warn-action,message-box-error-action' || `clicks: ${h.state.clicks}`
+      if (document.activeElement !== root.querySelector('#message-box-danger-action')) return `focus is on ${h.describe(document.activeElement)}`
+      return h.state.clicks.join() === 'message-box-warning-action,message-box-danger-action' || `clicks: ${h.state.clicks}`
     },
   },
   {
@@ -51,7 +69,7 @@ export const steps = [
     expect: (root, h) => !root.contains(document.activeElement) || `focus is on ${h.describe(document.activeElement)}`,
   },
   {
-    name: 'Each tone has a glyph of its own shape, and the error alone draws a dashed edge',
+    name: 'Each tone has a glyph of its own shape, and danger alone draws a dashed edge',
     expect: (root) => {
       const boxes = [...root.querySelectorAll('[data-slot="message-box"]')]
       if (boxes.length !== 4) return 'missing message-box example'
@@ -60,7 +78,7 @@ export const steps = [
       if (shapes.size !== boxes.length) return 'two tones share a glyph'
       for (const b of boxes) {
         const dashed = getComputedStyle(b).borderTopStyle === 'dashed'
-        if (dashed !== (b.dataset.tone === 'error')) return `${b.id} (${b.dataset.tone}) ${dashed ? 'draws' : 'does not draw'} a dashed edge`
+        if (dashed !== (b.dataset.tone === 'danger')) return `${b.id} (${b.dataset.tone}) ${dashed ? 'draws' : 'does not draw'} a dashed edge`
       }
       return true
     },

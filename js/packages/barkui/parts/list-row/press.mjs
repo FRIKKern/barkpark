@@ -15,6 +15,24 @@ export function setup(root, h) {
 
 export const steps = [
   {
+    name: 'Each row’s aria-describedby gives its line and meta, in order',
+    expect: (root) => {
+      const rows = {
+        barkifact: ['Pages a seated viewer can open', 'v1.4'],
+        sheets: ['Reads a shared sheet into a dataset every hour', 'v0.9'],
+        webhooks: ['Needs the sandbox, which this server does not run', 'locked'],
+      }
+      for (const [key, [line, meta]] of Object.entries(rows)) {
+        const id = 'list-row-' + key
+        const button = root.querySelector('#' + id)
+        if (button?.getAttribute('aria-describedby') !== id + '-line ' + id + '-meta') return id + ' has the wrong description ids'
+        if (button.querySelector('#' + id + '-line')?.textContent !== line) return id + ' lost its description line'
+        if (button.querySelector('#' + id + '-meta')?.textContent !== meta) return id + ' lost its meta'
+      }
+      return true
+    },
+  },
+  {
     name: 'Tab reaches the current row, focus-visible, named by its title and marked current',
     keys: ['Tab'],
     expect: (root, h) => {

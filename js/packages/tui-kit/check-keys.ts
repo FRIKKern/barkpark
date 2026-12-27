@@ -1,6 +1,7 @@
 // Each part pressed by real keys, as BarkUI's press.mjs presses it: Tab to the control, the keys a
 // person uses, and what the screen must then show. A script returns null when it held, or why not.
 import type { createTestApp } from 'tui'
+import { createAgent } from 'tui/agent'
 import { BADGE_GLYPHS, type BadgeTone } from './src/parts/status-badge.ts'
 import { EMPTY_GLYPHS } from './src/parts/empty-state.ts'
 import { MESSAGE_GLYPHS, type MessageTone } from './src/parts/message-box.ts'
@@ -348,17 +349,17 @@ export const SCRIPTS: Record<string, Script> = {
     const tabs = order(app, [])
     if (tabs) return tabs
     const tones: [string, BadgeTone][] = [
-      ['On', 'good'],
-      ['Needs setup', 'wait'],
-      ['Error', 'bad'],
+      ['On', 'success'],
+      ['Needs setup', 'warning'],
+      ['Error', 'danger'],
       ['Off', 'off'],
     ]
-    // Each badge says its state in words after its glyph, and bad alone draws a dashed edge.
+    // Each badge says its state in words after its glyph, and danger alone draws a dashed edge.
     for (const [words, tone] of tones) {
       const face = `${BADGE_GLYPHS[tone]} ${words}`
       const edge = leftOf(app, face)
       if (edge === null) return `the ${tone} badge "${face}" is not on the stage`
-      if ((edge === '╎') !== (tone === 'bad'))
+      if ((edge === '╎') !== (tone === 'danger'))
         return `the ${tone} badge ${edge === '╎' ? 'draws' : 'does not draw'} a dashed edge`
     }
     if (new Set(tones.map(([, t]) => BADGE_GLYPHS[t])).size !== 4) return 'two tones share a glyph'
@@ -408,35 +409,35 @@ export const SCRIPTS: Record<string, Script> = {
       : `Tab went to ${app.focused()}, not off the stage`
   },
   'message-box': (app) => {
-    // Info and success hold no action: Tab stops on the warning's action, then the error's, then leaves.
-    const tabs = order(app, ['message-box-warn-action', 'message-box-error-action'])
+    // Info and success hold no action: Tab stops on the warning's action, then the danger box's, then leaves.
+    const tabs = order(app, ['message-box-warning-action', 'message-box-danger-action'])
     if (tabs) return tabs
     const tones: [string, MessageTone][] = [
       ['Pages open on this server', 'info'],
       ['Sheets reader is on', 'success'],
-      ['Webhooks need setup', 'warn'],
-      ['Barkifact could not start', 'error'],
+      ['Webhooks need setup', 'warning'],
+      ['Barkifact could not start', 'danger'],
     ]
     for (const [title, tone] of tones) {
       const glyph = leftOf(app, title)
       if (glyph === null) return `the ${tone} box "${title}" is not on the stage`
       if (glyph !== MESSAGE_GLYPHS[tone]) return `the ${tone} box leads with "${glyph}"`
       const edge = leftOf(app, title, 1)
-      if ((edge === '┆') !== (tone === 'error'))
+      if ((edge === '┆') !== (tone === 'danger'))
         return `the ${tone} box ${edge === '┆' ? 'draws' : 'does not draw'} a dashed edge`
     }
     if (new Set(tones.map(([, t]) => MESSAGE_GLYPHS[t])).size !== 4)
       return 'two tones share a glyph'
-    if (!tabTo(app, 'message-box-warn-action/')) return 'Tab never reached Open settings'
+    if (!tabTo(app, 'message-box-warning-action/')) return 'Tab never reached Open settings'
     if (!ringed(app, 'Open settings')) return 'Open settings has the focus but draws no ring'
     app.press('enter')
-    if (clicks('message-box') !== 'message-box-warn-action')
+    if (clicks('message-box') !== 'message-box-warning-action')
       return `Enter did not press Open settings (presses: ${clicks('message-box')})`
     app.press('tab')
-    if (!app.focused().startsWith('message-box-error-action/'))
-      return `Tab went to ${app.focused()}, not the error's Try again`
+    if (!app.focused().startsWith('message-box-danger-action/'))
+      return `Tab went to ${app.focused()}, not the danger box's Try again`
     app.press('space')
-    if (clicks('message-box') !== 'message-box-warn-action,message-box-error-action')
+    if (clicks('message-box') !== 'message-box-warning-action,message-box-danger-action')
       return `Space did not press Try again (presses: ${clicks('message-box')})`
     app.press('tab')
     return app.focused().startsWith('nav/')
@@ -485,9 +486,30 @@ export const SCRIPTS: Record<string, Script> = {
     app.click(locked.x, locked.y)
     if (app.focused().startsWith('list-row-webhooks'))
       return 'a click gave the locked row the focus'
-    return clicks('list-row') === 'list-row-sheets'
-      ? null
-      : `a click pressed the locked row (presses: ${clicks('list-row')})`
+    if (clicks('list-row') !== 'list-row-sheets')
+      return `a click pressed the locked row (presses: ${clicks('list-row')})`
+    const settings = seek(app, 'Webhooks settings')
+    if (!settings) return 'the locked row lost Settings'
+    const focus = app.focused()
+    app.click(settings.x, settings.y)
+    if (app.focused() !== focus || clicks('list-row') !== 'list-row-sheets')
+      return 'a click focused or pressed locked Settings'
+    // tui/agent routes press through focus. Also exercise the part's own action directly.
+    const agent = createAgent(app)
+    for (const ref of ['list-row-webhooks', 'list-row-webhooks-settings']) {
+      const result = agent.act({ steps: [{ ref, action: 'press', args: ['enter'] }] })
+      const control = app.frame.agents.find((entry) => entry.ref === ref)?.describe()
+      if (result.ok || !control?.state.disabled || !control.actions.press([]))
+        return `accepted an agent press on ${ref}`
+      if (app.focused() !== focus || clicks('list-row') !== 'list-row-sheets')
+        return `an agent focused or pressed ${ref}`
+    }
+    const live = seek(app, 'Sheets reader settings')
+    if (!live) return 'the enabled row lost Settings'
+    app.click(live.x, live.y)
+    if (clicks('list-row') !== 'list-row-sheets,list-row-sheets-settings')
+      return 'a click did not press enabled Settings'
+    return null
   },
 }
 

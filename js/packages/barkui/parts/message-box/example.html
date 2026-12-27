@@ -16,21 +16,21 @@
   </div>
 </div>
 <div data-demo-row>
-  <span data-demo-label>Warning and error, each with an action; the error has a dashed edge as well as its colour</span>
-  <div id="message-box-warn" data-slot="message-box" data-tone="warn" role="status" aria-labelledby="message-box-warn-title" aria-describedby="message-box-warn-body">
+  <span data-demo-label>Warning and danger, each with an action; danger has a dashed edge as well as its colour</span>
+  <div id="message-box-warning" data-slot="message-box" data-tone="warning" role="status" aria-labelledby="message-box-warning-title" aria-describedby="message-box-warning-body">
     <svg data-slot="message-box-glyph" width="14" height="14" viewBox="0 0 7 7" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M3 0h1v1h-1zM2 1h1v1h-1zM4 1h1v1h-1zM2 2h1v1h-1zM4 2h1v1h-1zM1 3h1v1h-1zM3 3h1v1h-1zM5 3h1v1h-1zM1 4h1v1h-1zM5 4h1v1h-1zM0 5h1v1h-1zM3 5h1v1h-1zM6 5h1v1h-1zM0 6h1v1h-1zM1 6h1v1h-1zM2 6h1v1h-1zM3 6h1v1h-1zM4 6h1v1h-1zM5 6h1v1h-1zM6 6h1v1h-1z"/></svg>
     <div data-slot="message-box-text">
-      <p id="message-box-warn-title" data-slot="message-box-title">Webhooks need setup</p>
-      <p id="message-box-warn-body" data-slot="message-box-body">Add the address to send events to before you turn them on.</p>
+      <p id="message-box-warning-title" data-slot="message-box-title">Webhooks need setup</p>
+      <p id="message-box-warning-body" data-slot="message-box-body">Add the address to send events to before you turn them on.</p>
     </div>
-    <div data-slot="message-box-actions"><button id="message-box-warn-action" data-slot="button" data-size="sm" type="button">Open settings</button></div>
+    <div data-slot="message-box-actions"><button id="message-box-warning-action" data-slot="button" data-size="sm" type="button">Open settings</button></div>
   </div>
-  <div id="message-box-error" data-slot="message-box" data-tone="error" role="alert" aria-labelledby="message-box-error-title" aria-describedby="message-box-error-body">
+  <div id="message-box-danger" data-slot="message-box" data-tone="danger" role="alert" aria-labelledby="message-box-danger-title" aria-describedby="message-box-danger-body">
     <svg data-slot="message-box-glyph" width="16" height="16" viewBox="0 0 8 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M3 0h1v1h-1zM4 0h1v1h-1zM3 1h1v1h-1zM4 1h1v1h-1zM3 2h1v1h-1zM4 2h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM3 6h1v1h-1zM4 6h1v1h-1zM3 7h1v1h-1zM4 7h1v1h-1z"/></svg>
     <div data-slot="message-box-text">
-      <p id="message-box-error-title" data-slot="message-box-title">Barkifact could not start</p>
-      <p id="message-box-error-body" data-slot="message-box-body">The page server did not answer in 10 seconds. Nothing was changed.</p>
+      <p id="message-box-danger-title" data-slot="message-box-title">Barkifact could not start</p>
+      <p id="message-box-danger-body" data-slot="message-box-body">The page server did not answer in 10 seconds. Nothing was changed.</p>
     </div>
-    <div data-slot="message-box-actions"><button id="message-box-error-action" data-slot="button" data-size="sm" type="button">Try again</button></div>
+    <div data-slot="message-box-actions"><button id="message-box-danger-action" data-slot="button" data-size="sm" type="button">Try again</button></div>
   </div>
 </div>

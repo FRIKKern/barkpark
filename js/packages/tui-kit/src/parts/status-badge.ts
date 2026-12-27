@@ -1,13 +1,13 @@
 // status-badge: says what state a thing is in, in a few words led by a glyph (parts/status-badge).
-// Four tones, each with a glyph of its own shape, so a state never rides on colour alone: good (a
-// tick), wait (an open arc), bad (a heavy "!", and a dashed edge as well as its colour) and off (a
+// Four tones, each with a glyph of its own shape, so a state never rides on colour alone: success (a
+// tick), warning (an open arc), danger (a heavy "!", and a dashed edge as well as its colour) and off (a
 // dash). Each tone's words are the sheet's -text colour on its own -soft fill; off is muted words on
 // --ui-muted. Not a control: it takes no focus and answers no key.
 import { definePrimitive, type Frame, type PrimitiveContext, type Rect, widthOf, wrap } from 'tui'
 import { type Common, K, type Size } from '../common.ts'
 import { put } from '../paint.ts'
 
-export type BadgeTone = 'good' | 'wait' | 'bad' | 'off'
+export type BadgeTone = 'success' | 'warning' | 'danger' | 'off'
 
 export interface StatusBadgeProps extends Omit<Common, 'pin' | 'inert' | 'disabled'> {
   label: string
@@ -15,7 +15,12 @@ export interface StatusBadgeProps extends Omit<Common, 'pin' | 'inert' | 'disabl
 }
 
 /** One glyph per tone, each a shape of its own, as the web's pixel glyphs are. */
-export const BADGE_GLYPHS: Record<BadgeTone, string> = { good: '✓', wait: '◠', bad: '!', off: '─' }
+export const BADGE_GLYPHS: Record<BadgeTone, string> = {
+  success: '✓',
+  warning: '◠',
+  danger: '!',
+  off: '─',
+}
 
 /** The ends and the glyph with its space take four cells; the words wrap in what is left. */
 const CHROME = 4
@@ -23,14 +28,16 @@ const CHROME = 4
 export function badgeLook(tone: BadgeTone) {
   const p = K.p
   switch (tone) {
-    case 'good':
+    case 'success':
       return { fill: p.successSoft, fg: p.successText, dashed: false }
-    case 'wait':
+    case 'warning':
       return { fill: p.warningSoft, fg: p.warningText, dashed: false }
-    case 'bad':
+    case 'danger':
       return { fill: p.dangerSoft, fg: p.dangerText, dashed: true }
     case 'off':
       return { fill: p.muted, fg: p.mutedForeground, dashed: false }
+    default:
+      throw new Error(`unknown badge tone ${tone}`)
   }
 }
 
@@ -63,7 +70,7 @@ export const StatusBadge = definePrimitive({
           r.rows > 1 ? wrap(props.label, Math.max(1, r.columns - CHROME)) : [props.label]
         lines.slice(0, r.rows).forEach((line, i) => {
           const y = r.y + i
-          // The ends: half cells of the fill, or the bad tone's dashed edge in its words' colour.
+          // The ends: half cells of the fill, or the danger tone's dashed edge in its words' colour.
           if (look.dashed) {
             put(r.x, y, '╎', { fg: look.fg, bg: look.fill })
             put(r.x + r.columns - 1, y, '╎', { fg: look.fg, bg: look.fill })

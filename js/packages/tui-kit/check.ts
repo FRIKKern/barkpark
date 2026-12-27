@@ -113,9 +113,9 @@ const paletteFaults: string[] = (() => {
         need('danger words', p.dangerText, p.background, 4.5)
         need('current row', p.foreground, p.muted, 4.5)
         need('row details and off badge', p.mutedForeground, p.muted, 4.5)
-        need('good badge and success message', p.successText, p.successSoft, 4.5)
-        need('waiting badge and warning', p.warningText, p.warningSoft, 4.5)
-        need('bad badge and error', p.dangerText, p.dangerSoft, 4.5)
+        need('success badge and message', p.successText, p.successSoft, 4.5)
+        need('warning badge and message', p.warningText, p.warningSoft, 4.5)
+        need('danger badge and message', p.dangerText, p.dangerSoft, 4.5)
         need('information', p.infoText, p.infoSoft, 4.5)
       }
   return out

@@ -11,7 +11,7 @@ const badge = (props: B.StatusBadgeProps, room = rowWidth()): Item => ({
 function sentence(): Item {
   const before = 'Barkifact is '
   const after = ' for this workspace.'
-  const props: B.StatusBadgeProps = { id: 'status-badge-inline', label: 'On', tone: 'good' }
+  const props: B.StatusBadgeProps = { id: 'status-badge-inline', label: 'On', tone: 'success' }
   const size = B.statusBadgeSize(props)
   return {
     size: { columns: B.widthOf(before) + size.columns + B.widthOf(after), rows: 1 },
@@ -28,11 +28,11 @@ export function page(): DemoRow[] {
   return [
     {
       label:
-        'The four tones, each its own glyph: good, waiting, bad (a dashed edge as well as its colour), off',
+        'The four tones, each its own glyph: success, warning, danger (a dashed edge as well as its colour), off',
       items: [
-        badge({ id: 'status-badge-on', label: 'On', tone: 'good' }),
-        badge({ id: 'status-badge-setup', label: 'Needs setup', tone: 'wait' }),
-        badge({ id: 'status-badge-error', label: 'Error', tone: 'bad' }),
+        badge({ id: 'status-badge-on', label: 'On', tone: 'success' }),
+        badge({ id: 'status-badge-setup', label: 'Needs setup', tone: 'warning' }),
+        badge({ id: 'status-badge-danger', label: 'Error', tone: 'danger' }),
         badge({ id: 'status-badge-off', label: 'Off', tone: 'off' }),
       ],
     },
@@ -43,7 +43,7 @@ export function page(): DemoRow[] {
         badge({
           id: 'status-badge-long',
           label: 'Waiting for the sandbox host to answer',
-          tone: 'wait',
+          tone: 'warning',
         }),
       ],
     },

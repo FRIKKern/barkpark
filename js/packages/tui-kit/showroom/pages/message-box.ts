@@ -33,28 +33,28 @@ export function page(): DemoRow[] {
     },
     {
       label:
-        'Warning and error, each with an action; the error has a dashed edge as well as its colour',
+        'Warning and danger, each with an action; danger has a dashed edge as well as its colour',
       items: [
         note({
-          id: 'message-box-warn',
-          tone: 'warn',
+          id: 'message-box-warning',
+          tone: 'warning',
           title: 'Webhooks need setup',
           body: 'Add the address to send events to before you turn them on.',
           action: {
-            id: 'message-box-warn-action',
+            id: 'message-box-warning-action',
             label: 'Open settings',
-            onPress: press('message-box-warn-action'),
+            onPress: press('message-box-warning-action'),
           },
         }),
         note({
-          id: 'message-box-error',
-          tone: 'error',
+          id: 'message-box-danger',
+          tone: 'danger',
           title: 'Barkifact could not start',
           body: 'The page server did not answer in 10 seconds. Nothing was changed.',
           action: {
-            id: 'message-box-error-action',
+            id: 'message-box-danger-action',
             label: 'Try again',
-            onPress: press('message-box-error-action'),
+            onPress: press('message-box-danger-action'),
           },
         }),
       ],

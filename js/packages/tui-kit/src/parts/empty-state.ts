@@ -1,6 +1,6 @@
 // empty-state: what a view shows when it holds nothing (parts/empty-state): a glyph, one short line
 // and an optional main action (the button part's), inside a --ui-border edge, in the sheet's muted
-// words. Loading turns its open arc in quarter steps and is a busy status; error is a heavy "!" in
+// words. Loading turns its open arc in quarter steps and is a status; error is a heavy "!" in
 // --bark-danger-text with a dashed edge in the same colour, an alert, its line in --ui-foreground.
 // The box takes no focus: Tab passes a state that holds no action, and stops on the action alone.
 import { definePrimitive, type Frame, type PrimitiveContext, type Rect, widthOf, wrap } from 'tui'
@@ -51,7 +51,6 @@ export const EmptyState = definePrimitive({
         text: root.props.text,
         state,
         role: state === 'error' ? 'alert' : state === 'loading' ? 'status' : '',
-        busy: state === 'loading',
       },
       items: [],
       actions: {},

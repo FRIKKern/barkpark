@@ -3,5 +3,5 @@
   "family": "display",
   "element": "div",
   "imports": [],
-  "summary": "What a view shows when it holds nothing: a large pixel glyph, one short line and an optional main action; with a loading state (a turning arc, a busy status) and an error state (a heavy \"!\" and a dashed edge as well as its colour, an alert, with a way to try again)."
+  "summary": "An empty view has a large pixel glyph, a short line and an optional main action. Loading shows a turning arc and a status. Keep the status outside any busy region so readers can announce it. The page may set aria-busy on the view being loaded, outside this part. An error shows an alert with a heavy \"!\", a dashed edge and a way to try again."
 }

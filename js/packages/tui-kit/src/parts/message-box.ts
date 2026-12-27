@@ -1,14 +1,14 @@
 // message-box: a note in a box (parts/message-box): a glyph, a title, a body and an optional action
-// at the end (the button part's small button). Info, success, warn and error, each with a glyph of
-// its own shape, on its -soft fill, edged and written in its -text colour; the error's edge is dashed
-// as well as red. An error is an alert, the others a status. The box takes no focus: Tab stops on
+// at the end (the button part's small button). Info, success, warning and danger, each with a glyph of
+// its own shape, on its -soft fill, edged and written in its -text colour; the danger box's edge is dashed
+// as well as red. Danger is an alert, the others a status. The box takes no focus: Tab stops on
 // its action alone. On a phone the action goes under the words.
 import { definePrimitive, type Frame, type PrimitiveContext, type Rect, wrap } from 'tui'
 import { type Common, K, type Size } from '../common.ts'
 import { panel, put } from '../paint.ts'
 import { button, buttonSize } from './button.ts'
 
-export type MessageTone = 'info' | 'success' | 'warn' | 'error'
+export type MessageTone = 'info' | 'success' | 'warning' | 'danger'
 
 export interface MessageBoxAction {
   id: string
@@ -27,8 +27,8 @@ export interface MessageBoxProps extends Omit<Common, 'pin' | 'inert' | 'readOnl
 export const MESSAGE_GLYPHS: Record<MessageTone, string> = {
   info: 'i',
   success: '✓',
-  warn: '▲',
-  error: '!',
+  warning: '▲',
+  danger: '!',
 }
 
 export function messageLook(tone: MessageTone) {
@@ -38,10 +38,12 @@ export function messageLook(tone: MessageTone) {
       return { fill: p.infoSoft, fg: p.infoText }
     case 'success':
       return { fill: p.successSoft, fg: p.successText }
-    case 'warn':
+    case 'warning':
       return { fill: p.warningSoft, fg: p.warningText }
-    case 'error':
+    case 'danger':
       return { fill: p.dangerSoft, fg: p.dangerText }
+    default:
+      throw new Error(`unknown message tone ${tone}`)
   }
 }
 
@@ -77,7 +79,7 @@ export const MessageBox = definePrimitive({
       title: root.props.title,
       body: root.props.body ?? '',
       tone: root.props.tone ?? 'info',
-      role: root.props.tone === 'error' ? 'alert' : 'status',
+      role: root.props.tone === 'danger' ? 'alert' : 'status',
     },
     items: [],
     actions: {},
@@ -90,7 +92,7 @@ export const MessageBox = definePrimitive({
         const tone = props.tone ?? 'info'
         const look = messageLook(tone)
         const l = layout(props, r.columns)
-        panel(r, look.fg, look.fill, tone === 'error')
+        panel(r, look.fg, look.fill, tone === 'danger')
         put(r.x + 2, r.y + 1, MESSAGE_GLYPHS[tone], { fg: look.fg, bg: look.fill, bold: true })
         let y = r.y + 1
         for (const line of l.title)

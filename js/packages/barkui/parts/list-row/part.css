@@ -1,4 +1,4 @@
-/* List row: one item of a list (an installed add-on, say) in a <ul data-slot="list">. Each <li data-slot="list-row">
+/* List row: one item of a list (an installed add-on, say) in a <ul data-slot="list-row-list">. Each <li data-slot="list-row">
    carries data-surface="raised", so the sheet paints it as a raised box and every token inside it reads the raised
    surface, whatever the page under the list is. The row holds two things side by side: its main button
    (data-slot="list-row-main"), which opens the item and holds a pixel glyph, the title, a second line and a meta value
@@ -11,7 +11,7 @@
    --ui-muted, which the sheet holds on every surface, so no state takes a fill they cannot be read on. A disabled
    row is the native disabled button with the sheet's muted words, and Tab skips it. The focus ring is base.css's. */
 
-[data-slot="list"] {
+[data-slot="list-row-list"] {
   display: flex;
   flex-direction: column;
   gap: calc(var(--ui-spacing) * 2);
