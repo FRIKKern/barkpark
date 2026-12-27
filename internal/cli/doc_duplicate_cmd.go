@@ -210,7 +210,7 @@ func runDocDuplicate(out *writer, g globals, ctx manifest.Context, tail []string
 	}
 	if isProd(ctx, &manifest.Manifest{}) && !g.yes && !serverDeclaredNonProd(ctx.Server) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "doc", Verb: "duplicate"}, ctx) {
-			out.errf("aborted: prod write not confirmed")
+			sayAborted(out, "prod write not confirmed")
 			return exitUsage
 		}
 	}

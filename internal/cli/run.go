@@ -721,7 +721,7 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 	// server's name in it.
 	if askAboutProd && !askAboutPublish {
 		if !confirmProdWrite(out, cmd, ctx) {
-			out.errf("aborted: prod write not confirmed")
+			sayAborted(out, "prod write not confirmed")
 			return exitUsage
 		}
 	}
@@ -734,7 +734,7 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 	// Runs after it (a prod destroy answers both) and before the send.
 	if destroyArgs, gated := destroyRefArgs(cmd, tail); gated {
 		if !confirmDestroy(out, g, ctx, m, cmd, destroyArgs) {
-			out.errf("aborted: destroy not confirmed")
+			sayAborted(out, "destroy not confirmed")
 			return exitUsage
 		}
 	}
@@ -823,7 +823,7 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 			return code
 		}
 		if !confirmed && askAboutProd && !confirmProdWrite(out, cmd, ctx) {
-			out.errf("aborted: prod write not confirmed")
+			sayAborted(out, "prod write not confirmed")
 			return exitUsage
 		}
 	}
@@ -4582,14 +4582,18 @@ func confirmProdWrite(out *writer, cmd manifest.Command, ctx manifest.Context) b
 	// hits EOF, the answer is empty, and the caller's "aborted" message never names
 	// the flag that unblocks it. Name --yes here instead.
 	if !(isatty.IsTerminal(os.Stdin.Fd()) && isatty.IsTerminal(os.Stderr.Fd())) {
-		out.userErr("prod write to %s needs confirmation — re-run with --yes", ctx.Server)
+		earlyError(out, "usage", exitUsage, "prod write to %s needs confirmation — re-run with --yes", ctx.Server)
 		return false
 	}
 	fmt.Fprintf(out.stderr, "⚠ PROD: %s %s writes to %s. Continue? [y/N] ", cmd.Noun, cmd.Verb, ctx.Server)
 	reader := bufio.NewReader(os.Stdin)
 	line, _ := reader.ReadString('\n')
 	line = strings.TrimSpace(strings.ToLower(line))
-	return line == "y" || line == "yes"
+	if line == "y" || line == "yes" {
+		return true
+	}
+	earlyErrorBody(out, "usage", "prod write to "+ctx.Server+" not confirmed")
+	return false
 }
 
 // isLocalHost is THE pinned classifier for the prod write-guard: true only

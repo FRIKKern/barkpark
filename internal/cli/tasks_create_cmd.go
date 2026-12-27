@@ -109,8 +109,7 @@ func runTaskCreate(out *writer, g globals, ctx manifest.Context, tail []string) 
 	// itself advertises production:false on /v1/meta (absence stays fail-closed).
 	// Deliberately NOT confirmProdWrite: this path hard-aborts non-interactively.
 	if isProdServer(ctx.Server) && !g.yes && !serverDeclaredNonProd(ctx.Server) {
-		out.userErr("prod write to %s needs confirmation — re-run with --yes", ctx.Server)
-		return exitGeneric
+		return earlyError(out, "usage", exitGeneric, "prod write to %s needs confirmation — re-run with --yes", ctx.Server)
 	}
 
 	// E3, the half that needs a read: every weighted tag must ALREADY be a

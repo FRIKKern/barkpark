@@ -64,8 +64,7 @@ type frontierSkip struct {
 // `bp task next` never lands here.
 func runTaskNextFrontier(out *writer, g globals, ctx manifest.Context, worker string, opts taskboard.FrontierOpts) int {
 	if strings.TrimSpace(worker) == "" {
-		out.userErr("task next --frontier: a worker id is required (usage: bp task next <worker> --frontier)")
-		return exitUsage
+		return earlyError(out, "usage", exitUsage, "task next --frontier: a worker id is required (usage: bp task next <worker> --frontier)")
 	}
 
 	// SessionKey (task-9af836a40731b63a): bare `bp task next` claims through
