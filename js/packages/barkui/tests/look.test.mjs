@@ -49,6 +49,8 @@ function spell(sheet) {
     rule.decls = rule.decls.flatMap((d) => {
       if (d.prop === 'background' && splitTop(d.value, ',').length === 1) return [d, { ...d, prop: 'background-color' }, { ...d, prop: 'background-image', value: 'none' }]
       // These sheets write width, style, colour in that order. A later border resets the end too.
+      // In the horizontal writing mode of these sheets, bottom and block-end share one edge.
+      if (/^border-bottom(-width|-style|-color)?$/.test(d.prop)) d = { ...d, prop: d.prop.replace('border-bottom', 'border-block-end') }
       if (['border', 'border-block-end', 'outline'].includes(d.prop)) {
         const [width, style = 'none', color = 'currentColor'] = splitTop(d.value, ' ')
         const sides = d.prop === 'border' ? ['border', 'border-block-end'] : [d.prop]
@@ -1392,27 +1394,52 @@ describe('the retro look', () => {
     }
     expect(read).toBeGreaterThan(SURFACES.length * SCHEMES.length * 36)
   }, 60_000)
-  const file = (body) => `<div data-slot="menubar">${body}</div>`
-  const submenu = (s) => `<div data-slot="menu-content">${opener('menu-trigger')(s)}</div>`
+  const file = (body, attrs = '') => `<ui-menubar data-slot="menubar"><ui-menu role="none">
+    <ui-menu-trigger role="none"><button data-slot="menu-trigger" data-open ${attrs}>File</button></ui-menu-trigger>
+    ${body}</ui-menu></ui-menubar>`
+  const submenu = (s) => `<ui-menu-content data-slot="menu-content" data-open><ui-menu-sub>
+    <ui-menu-sub-trigger data-read data-slot="menu-trigger" ${s}>Share</ui-menu-sub-trigger>
+    </ui-menu-sub></ui-menu-content>`
   const end = (read) => ['width', 'style', 'color'].map((p) => read(`border-block-end-${p}`))
-  it('a later border replaces the double line', () => {
-    const look = cascade(spell(readSheet('i { border-block-end: 3px double currentColor; border: 1px solid transparent; }')))
-    expect(end(at(look, '<i data-read></i>'))).toEqual(['1px', 'solid', 'transparent'])
+  it('a declaration after nested media wins, and one before it loses', () => {
+    const media = '@media (forced-colors: active) { outline: 2px solid Highlight; }'
+    for (const [css, want] of [[`outline: none; ${media}`, '2px solid Highlight'], [`${media} outline: none;`, 'none']]) {
+      const look = cascade(readSheet(`i { ${css} }`, SCREENS['forced colours']))
+      expect(at(look, '<i data-read></i>')('outline'), css).toBe(want)
+    }
+  })
+  it('a later border or bottom edge replaces the double line', () => {
+    for (const [css, want] of [
+      ['border: 1px solid transparent', ['1px', 'solid', 'transparent']],
+      ['border-bottom: 1px solid transparent', ['1px', 'solid', 'transparent']],
+      ['border-bottom-width: 0', ['0', 'double', 'currentColor']],
+      ['border-bottom-style: none', ['3px', 'none', 'currentColor']],
+      ['border-bottom-color: transparent', ['3px', 'double', 'transparent']],
+    ]) {
+      const look = cascade(spell(readSheet(`i { border-block-end: 3px double currentColor; ${css}; }`)))
+      expect(end(at(look, '<i data-read></i>')), css).toEqual(want)
+    }
   })
   it('forced colours mark read-only, invalid and open without relying on colour', () => {
     for (const shape of Object.keys(SHAPES)) {
       const read = (body) => get(body, { shape, screen: 'forced colours' })
       expect(read(field('data-readonly')(''))('border-style'), shape).toBe('dashed')
-      for (const part of [field('data-invalid'), opener('menu-trigger', 'data-open'), opener('popover-trigger', 'data-open')]) {
-        expect(end(read(part(''))), shape).toEqual(['3px', 'double', 'currentColor'])
-        expect(read(part(''))('padding-block'), shape).toBe('2px 0')
+      const double = (body, padding, pin) => {
+        const box = read(body)
+        expect(end(box), body).toEqual(['3px', 'double', 'currentColor'])
+        expect(box('padding-block'), body).toBe(padding)
+        if (pin) expect(px(box('outline-offset')), body).toBeLessThanOrEqual(-5)
       }
-      for (const wrap of [(body) => body, file]) {
-        const sub = read(wrap(submenu('data-open data-highlighted')))
-        expect(end(sub), shape).toEqual(['3px', 'double', 'currentColor'])
-        expect(sub('padding-block'), shape).toBe('1px 0')
+      for (const pin of [PIN.rest, PIN.focus]) {
+        for (const part of [field('data-invalid'), opener('menu-trigger', 'data-open'), opener('popover-trigger', 'data-open')])
+          double(part(pin), '2px 0', pin)
+        const sub = submenu(`data-open data-highlighted ${pin}`)
+        double(sub, '1px 0', pin)
+        double(file(sub), '1px 0', pin)
       }
-      for (const body of [field()(''), opener('menu-trigger')(''), opener('popover-trigger')(''), file(opener('menu-trigger')('data-open'))])
+      const top = read(file(submenu('data-open data-highlighted'), 'data-read'))
+      expect(end(top), shape).toEqual(['1px', 'solid', top('--ui-foreground')])
+      for (const body of [field()(''), opener('menu-trigger')(''), opener('popover-trigger')('')])
         expect(end(read(body))[1], body).not.toBe('double')
     }
   })
