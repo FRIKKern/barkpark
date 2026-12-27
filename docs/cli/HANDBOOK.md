@@ -44,10 +44,8 @@ Source: `manifest.Resolve` + `internal/cli/repofile.go`. Active context is persi
 
 | `auth_tier` | What the CLI sends |
 |---|---|
-| `none` | nothing |
-| `read` | bearer only when path is scoped |
-| `write`/`admin`/`scoped_*` | `Authorization: Bearer <token>` |
-| `ingest` | `Authorization: Bearer <secret>` (reads `BARKPARK_INGEST_TOKEN` → bearer fallback) |
+| every tier but `ingest` | `Authorization: Bearer <token>` when a token is set |
+| `ingest` | `Authorization: Bearer <secret>` (`BARKPARK_INGEST_TOKEN` → `PAPERFLOW_INGEST_TOKEN` → bearer) |
 
 **`scoped_admin` is never client-refused** (M0 contract rule #2) — the server's 403 is surfaced cleanly.
 
@@ -86,9 +84,9 @@ settings and insights tuning verbs.
 
 ## Output
 
-`-o table|json|yaml|minimal` (or `--json`, `-q`). Default: `table` on TTY, `json` piped. The CLI **unwraps** `{"result":…}` envelopes; warnings go to stderr. `doc ls`/`doc query` JSON adds `returned` (rows in this output, like `count`); `--count` adds `total` (all matches).
+`-o table|json|yaml|minimal` (or `--json`, `-q`). Default: the command's `default_output` or `table` on TTY; piped `json`, or `minimal` where that is its default. Scripts: pass `-o json`. The CLI **unwraps** `{"result":…}` envelopes; warnings go to stderr. `doc ls`/`doc query` JSON adds `returned` (rows in this output, like `count`); `--count` adds `total` (all matches).
 
-bp retries a 429 (honouring a `Retry-After` in seconds) and a read's transient 500; `--no-retry` or `BARKPARK_NO_RETRY=1` sends each request once.
+bp retries a 429 (honouring a `Retry-After` in seconds) and a read's transient 500; `--no-retry` or `BARKPARK_NO_RETRY=1` turns that off. `bp import` still resends a timed-out batch.
 
 Minimal receipts (writes, shape-keyed — never per-verb): `rev:`/`id:` lines when the body carries them; an `{"ok":true,"doc":{…}}` body prints the doc's identity line — `<doc_id>` plus `epoch=<n>` when the doc carries a claim fence, including a released claim whose worker is now null (e.g. `drafts.task-992199 epoch=2 rev=a1b2c3`); a 2xx `{"ok":false,"reason":…}` prints the reason token (e.g. `no_ready`, exit 0); otherwise a bare `ok`.
 
@@ -102,15 +100,15 @@ dry-run: client-side preview only (server validate-only not available)
 
 A built-in shows its own plan, or refuses, reads too: exit 2, nothing sent or changed.
 
-The manifest's per-command `dry_run` is `false` everywhere in v1. `true` (sends it) waits for a validate-only server.
+Manifest `dry_run` is `false` everywhere in v1 (`m0-decisions.md` A1).
 
 ### Production write-guard
 
-Writes to `api.barkpark.cloud`, or any host but `localhost`/`127.0.0.1`/`0.0.0.0`, prompt `⚠ PROD: … Continue? [y/N]` unless `--yes`. So does a local server named `prod`/`production`. Local UX only — does not client-refuse `scoped_admin`.
+Most writes outside `localhost`/`127.0.0.0/8`/`0.0.0.0`/`::1`, or to a local server named `prod`/`production`, need `--yes` or a yes to `⚠ PROD: … [y/N]`, unless `/v1/meta` says `production:false`. `bp paper push` and `bp mcp serve` never ask; `bp seed` ignores the name.
 
 ## Exit codes
 
-Source of truth: `docs/cli/error-exit-table.md`, `internal/cli/errors.go`. The CLI **never** re-derives a CODED error's exit from HTTP status (contract rule #3); only a no-`code`, non-envelope body (a gateway/proxy page) keys off status as a last resort.
+Source of truth: `docs/cli/error-exit-table.md`, `internal/cli/errors.go`. The CLI **never** re-derives a CODED error's exit from HTTP status (contract rule #3).
 
 | Exit | When |
 |---|---|
@@ -123,18 +121,20 @@ Source of truth: `docs/cli/error-exit-table.md`, `internal/cli/errors.go`. The C
 | 6 | conflict / rev mismatch / precondition |
 | 7 | rate-limited |
 | 8 | server 5xx |
+| 9 | `bp task create` may have landed; check before a retry |
 
-## `scoped_prefix` is INERT in v1
+## When `scoped_prefix` applies
 
-A command's manifest `scoped_prefix` hint does nothing in v1 — the CLI calls the flat `http.path_template`. Prepending against a flat-only server 404/403s (contract rule #4, `manifest.BuildURL`). Activates only when a future server advertises the mirror (`Context.ScopedMirror`, currently `false` everywhere).
+The CLI puts a command's `scoped_prefix` before `http.path_template` for `scoped_*` tiers, or when you set a workspace or project other than `default` (one that came with `-s <name>` does not count). Else the path stays flat (contract rule #4, `manifest.BuildURL`).
 
 ## `bp setup`
 
-On-ramp CLI-native built-in (no manifest needed). Four targets:
+Built-in, no manifest needed. Five targets:
 
 | Target | Effect |
 |---|---|
 | `connect` | Points bp at an existing server; non-destructive |
+| `cloud` | Logs in to Barkpark Cloud; you pick a Barkpark |
 | `local` | Brings up a local dev server (destructive — resets DB) |
 | `deploy` | Installs Barkpark on a remote over SSH (destructive/outbound) |
 | `provision` | STAGED — plans only unless provider CLI + credential + `--yes` present |
@@ -179,4 +179,3 @@ CLI-native built-ins (no manifest), like `setup`/`migrate`:
 
 - Dataset discovery absent; `production` is the assumed default.
 - `login`/`signup` authenticate to Barkpark Cloud; `completion` generates bash/zsh/fish scripts; `bp --version`/`-V` prints the version offline.
-- `scoped_prefix` is inert.

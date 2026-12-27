@@ -169,7 +169,7 @@ exit: it follows the cause.
 
 | Command | Exit |
 |---|---|
-| `bp task create`, refused by the server | `1` for any code; `6` when the refusal names an existing task; `7` for a 429 with `--no-retry` |
+| `bp task create`, refused by the server | `1` for any code; `6` when it names an existing task; `7` for a 429 with `--no-retry`; `9` on a 5xx |
 | `bp task create --publish`, stopped before sending (`label_spine`, `unknown_tag`) | `2` |
 | `bp chat-host` | `1` for `not_found`, `name_taken` and other server refusals; `2` for `already_enrolled` from `new-code`; 401/403→`3` |
 | A saved server name that is not known (`not_found`) | `2` |
