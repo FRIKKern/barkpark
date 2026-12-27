@@ -98,6 +98,7 @@ func builtinGuardedWrites(t *testing.T) map[string]guardedWrite {
 	writeSyncFile(t, schemas, "post", syncSchema("post", "title"))
 
 	docs := newDocFakeServer(t, map[string]string{docDiffPubPath: docDupSource}).srv.Config.Handler
+	mint := http.HandlerFunc(mintAnswers)
 	return map[string]guardedWrite{
 		"import":        {inner: newImportFakeServer(t).srv.Config.Handler, run: runImport, tail: []string{rows, "--no-resume"}, exit: exitUsage},
 		"schema push":   {inner: newSyncFakeServer(t).srv.Config.Handler, run: runSchemaPush, tail: []string{schemas}, exit: exitUsage},
@@ -107,6 +108,13 @@ func builtinGuardedWrites(t *testing.T) map[string]guardedWrite {
 
 		"task next --frontier": {inner: frontierBoard(t), run: runRegisteredTaskNext, tail: []string{"worker-1", "--frontier"}, exit: exitUsage},
 		"tinker mutate":        {inner: http.HandlerFunc(tinkerAnswers), run: tinkerTyping(tinkerMutateLine), exit: exitUsage},
+
+		"cmux dispatch --claim":      {inner: twoTaskBoard(t), run: cmuxHere(true, new(int)), tail: []string{"dispatch", "--claim"}, exit: exitUsage},
+		"chat unarchive":             {inner: mint, run: runChat, tail: []string{"unarchive", "shelved-1"}, exit: exitUsage},
+		"token create --permissions": {inner: mint, run: runRegisteredTokenCreate, tail: []string{"site", "--permissions", "read"}, exit: exitUsage},
+		"instance admin-token":       {inner: mint, run: runInstanceSignedIn, tail: []string{"admin-token", "inst-1", "--reveal"}, exit: exitUsage},
+		"instance studio-token":      {inner: mint, run: runInstanceSignedIn, tail: []string{"studio-token", "--workspace", "acme"}, exit: exitUsage},
+		"vercel quick-setup":         {inner: mint, run: runVercelWithToken, tail: []string{"quick-setup", "--site", "acme", "--seed", rows, "--no-deploy"}, exit: exitUsage},
 	}
 }
 
