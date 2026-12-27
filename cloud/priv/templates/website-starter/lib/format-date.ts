@@ -11,5 +11,10 @@ export function formatDate(iso?: string): string | null {
   if (!iso) return null
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return null
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    // Date parses a calendar day at midnight UTC and can roll invalid days into the next month.
+    if (d.toISOString().slice(0, 10) !== iso) return null
+    return d.toLocaleDateString(undefined, { timeZone: 'UTC' })
+  }
   return d.toLocaleDateString()
 }
