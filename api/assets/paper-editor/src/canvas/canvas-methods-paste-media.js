@@ -8,7 +8,7 @@ import { isFigureSingletonCanvas } from "./figure-context.js";
 import { typingRulesOff } from "./host-switches.js";
 import { prepareHTMLTablePaste, preparePastedHTML } from "./html-table-paste.js";
 import { dropLostUploads, outOfStep } from "./image-upload.js";
-import { transactionVetoesLock } from "./locks.js";
+import { lockedIndexMap, transactionVetoesLock } from "./locks.js";
 import { markdownForField, markdownForPaper } from "./paste-markdown.js";
 import { QUOTE_NAME, blocksNeedFitting, droppedNotice, fitBlocksToVocabulary, holdsMore, spreadList } from "./paste-vocabulary.js";
 import { docToBlocks } from "./run-convert.js";
@@ -331,12 +331,20 @@ const LOCKED_BELOW = "The picture was not added. A block below is part of the do
 const LOCKED_BELOW_MORE = "The pictures were not added. A block below is part of the document template and cannot move.";
 const NOT_HERE = "The picture was not added. It cannot be placed here.";
 const NOT_HERE_MORE = "The pictures were not added. They cannot be placed here.";
+const BLOCK_LOCKED_BELOW = "The block was not added. A block below is part of the document template and cannot move.";
+const BLOCKS_LOCKED_BELOW = "The blocks were not added. A block below is part of the document template and cannot move.";
+const BLOCK_NOT_HERE = "The block was not added. It cannot be placed here.";
+const BLOCKS_NOT_HERE = "The blocks were not added. They cannot be placed here.";
 
-// Says why the page refused `count` pictures (`tr` would have put them in), and what else came with them: no words land
-// beside a picture file, and of what was left out only these pictures are told of already.
-export function sayNotAdded(canvas, state, tr, count) {
-  const locked = transactionVetoesLock(tr, state, canvas.getAttribute("data-locked-tail") === "true");
-  const why = !holdsImages(canvas) ? t(NO_IMAGES.blocked)
+// Says why the page refused `count` pictures, or `other` blocks (`tr` would have put them in), and what else came with them:
+// no words land beside a picture file, and of what was left out only these pictures are told of already.
+export function sayNotAdded(canvas, state, tr, count, other = false) {
+  // A template block that `tr` would take the place of is not one below it.
+  const after = lockedIndexMap(tr.doc);
+  const locked = transactionVetoesLock(tr, state, canvas.getAttribute("data-locked-tail") === "true")
+    && [...lockedIndexMap(state.doc).keys()].every((id) => after.has(id));
+  const why = other && locked ? t(count > 1 ? BLOCKS_LOCKED_BELOW : BLOCK_LOCKED_BELOW)
+    : other ? t(count > 1 ? BLOCKS_NOT_HERE : BLOCK_NOT_HERE) : !holdsImages(canvas) ? t(NO_IMAGES.blocked)
     : locked ? t(count > 1 ? LOCKED_BELOW_MORE : LOCKED_BELOW) : t(count > 1 ? NOT_HERE_MORE : NOT_HERE);
   const { came = "", names = [] } = canvas._paste ?? {};
   const others = names.filter((name) => name !== "an image" || count-- <= 0);

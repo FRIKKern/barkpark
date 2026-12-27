@@ -454,6 +454,20 @@ export function _closeSlash() {
     return $from.depth === 1 ? all.replaceWith($from.before(), $from.after(), nodes) : null;
   }
 
+  // Lifts the caret's item out of its lists, and has `insert` put its block there. Asked first on a copy that has the page's
+  // rules and no more: where they refuse the block, the page has said so, and nothing is lifted.
+  function insertLifted(canvas, insert) {
+    const { state, view: { dom }, commands } = canvas._editor;
+    const plugins = state.plugins.filter((plugin) => plugin.spec.filterTransaction);
+    const copy = { state: state.reconfigure({ plugins }), isDestroyed: true, view: { dom, dispatch(tr) { copy.state = copy.state.apply(tr); } } };
+    copy.commands = { focus() {}, liftListItem: (name) => liftListItem(state.schema.nodes[name])(copy.state, copy.view.dispatch) };
+    liftOutOfLists(copy);
+    if (state.selection.$from.depth > 1 && !insert(copy)) return void commands.focus();
+    liftOutOfLists(canvas._editor);
+    canvas._closeSlash(); // each lift is an update, and an update opens the menu again
+    insert(canvas._editor);
+  }
+
 export function _chooseSlash(item) {
     this._closeSlash();
     if (item && !item.object && !item.inline && !item.master && !insertFilterFor(this)(item.type)) {
@@ -468,19 +482,19 @@ export function _chooseSlash(item) {
       return;
     }
     // A slash pick inside a list item first lifts the item out of the list, so the chosen block
-    // lands at the top level where insertSlashTypeAtSelection replaces the paragraph.
-    liftOutOfLists(this._editor);
-    this._closeSlash(); // each lift is an update, and an update opens the menu again
+    // lands at the top level where insertSlashTypeAtSelection replaces the paragraph (insertLifted).
+    const lift = () => { liftOutOfLists(this._editor); this._closeSlash(); };
     // A COMPOUND starter row (the Starters group): insert the whole pre-composed
     // subtree through the shared landing seam — same guard, same caret rules as a
     // single-node pick, but the carried node is a container + seeded children.
     if (item && item.compound) {
-      insertCompoundAtSelection(this._editor, item.compound, { replaceText: true });
+      insertLifted(this, (editor) => insertCompoundAtSelection(editor, item.compound, { replaceText: true }));
       return;
     }
     // A MASTER row (the Masters group): the SERVER inserts the detached copy.
     // A linked row (`item.linked`) asks for a LINKED instance instead.
     if (item && item.master) {
+      lift();
       this._insertMaster(item.master, item.linked === true ? "linked" : null);
       return;
     }
@@ -488,12 +502,13 @@ export function _chooseSlash(item) {
     // top-level blocks through the same landing seam — same guard, same degrade, and
     // the preset's declared placeholder is selected so the next keystroke overtypes it.
     if (item && item.preset) {
-      insertSectionPresetAtSelection(this._editor, item.preset, { replaceText: true });
+      insertLifted(this, (editor) => insertSectionPresetAtSelection(editor, item.preset, { replaceText: true }));
       return;
     }
     // Terminal / Stage: the SERVER builds the block, like "+ Add block" (the canvas
     // fence refuses a canvas batch that introduces one — task-f3c8acd1e09a0eda).
     if (item && item.object) {
+      lift();
       // A declared object block with fields asks for them first (inline-object.js);
       // one with none inserts at once.
       if (!openObjectBlockInsert(this, this._editor, item.type, (values) => this._insertObjectBlock(item.type, values))) {
@@ -503,16 +518,19 @@ export function _chooseSlash(item) {
     }
     // A field's Quote row makes the block the field admits (vocabulary.js quoteTypeFor).
     if (item && item.quoteAs === "pullquote") {
+      lift();
       if (!this._replaceTopBlockWithQuote("pullquote")) this._editor.commands.focus();
       return;
     }
     if (item && !item.fieldName && serverBuildsInsert(item.type, this._hostBuildsInserts())) {
+      lift();
       this._insertViaServer(item.type, { replaceSlashLine: true });
       return;
     }
     if (!item || !CANVAS_SLASH_TYPES.has(item.type)) {
       // Non-insertable (e.g. an EXPECTED field-image/field-reference): leave the
       // "/query" text in place and refocus, exactly like a dismiss.
+      lift();
       this._editor.commands.focus();
       return;
     }
@@ -527,7 +545,7 @@ export function _chooseSlash(item) {
     // items carry a `fieldName` binding (threaded through so a bound-field insert
     // round-trips). Caret placement (into-body vs atom-select) is handled by the seam.
     // `replaceText`: the block's text is the slash's own "/query", so it is replaced.
-    insertSlashTypeAtSelection(this._editor, item.type, item.fieldName, { level: item.level, replaceText: true });
+    insertLifted(this, (editor) => insertSlashTypeAtSelection(editor, item.type, item.fieldName, { level: item.level, replaceText: true }));
     if (item.type === "image") this._pickInsertedImage();
   }
 
