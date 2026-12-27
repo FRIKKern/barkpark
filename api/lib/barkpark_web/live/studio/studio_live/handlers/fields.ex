@@ -321,7 +321,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # As an autosave: a rich text in an object written over another
         # editor's change is not written over it (#28349 r2 review, V1),
         # and is read again under the lock (`RichTextRemote.UnderLock`,
-        # task-8f15f5c9c15ce748). Unlike one, a Save of the words a rejoin
+        # task-8f15f5c9c15ce748). Unlike one, a Save of new words a rejoin
         # held is A's answer to the banner (`RichTextRemote.SaveHeld`).
         {doc, held, answered} =
           socket
@@ -439,7 +439,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     written = autosave(socket, params, :save, :page)
     text_held = TextUnderLock.held(written, text, params)
     {written, held} = RichTextRemote.UnderLock.acts(written, held, rich, {params, posted})
-    held = RichTextRemote.SaveHeld.stored(held, rich, written)
+    held = RichTextRemote.SaveHeld.stored(held, rich, written, posted)
     # A rich text still held from before (`:still`) is not saved either: no
     # "Saved" beside its banner (#28832 review, N1).
     rich_held =

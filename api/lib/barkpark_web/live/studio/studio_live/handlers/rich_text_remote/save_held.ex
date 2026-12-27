@@ -14,14 +14,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.SaveHeld do
   written, read under the lock against the value the banner showed: a store
   that moved since is merged, or kept and A held anew over it.
 
-  Not answered by a Save, and held as before: a hold over a change this
-  socket was told of (A types on or reloads), and one in a row with no
-  `_key`, where the stored words can be another row's.
+  Not answered by a Save, and held as before:
+
+    * A's words were stored before (`RejoinUntyped.stored_before?/3`), or
+      are none. A page that saved its text and typed nothing since still
+      posts it: a Save of the title wrote it over what another editor had
+      saved while the page was away.
+    * The hold is over a change this socket was told of: A types on or
+      reloads.
+    * It is in a row with no `_key`, where the stored words can be another
+      row's.
   """
 
+  alias BarkparkWeb.Studio.StudioLive.Handlers.HeldFields
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.KeylessShift
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RejoinUntyped
 
   @doc """
   `split/5`'s `{doc, acts}` for a Save, with A's words put back into `doc`
@@ -29,7 +39,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.SaveHeld do
   gives a value read under the lock.
   """
   def read({doc, acts}, socket, posted) do
-    {answered, acts} = Enum.split_with(acts, &answers?(&1, socket))
+    {answered, acts} = Enum.split_with(acts, &answers?(&1, socket, posted))
 
     doc =
       Enum.reduce(answered, doc, fn {:still, _name, path}, doc ->
@@ -44,26 +54,39 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.SaveHeld do
     {doc, acts, values}
   end
 
-  defp answers?({:still, name, path}, socket) do
+  defp answers?({:still, name, path}, socket, posted) do
     at = Map.get(socket.assigns[:editor_held_paths] || %{}, {:rt, name}, path)
-    match?(%{rejoin: true}, hold(socket, name)) and not Enum.any?(at, &is_integer/1)
+
+    case hold(socket, name) do
+      %{rejoin: true, view: view} ->
+        not Enum.any?(at, &is_integer/1) and KeylessShift.words?(view) and
+          not RejoinUntyped.stored_before?(socket, posted, path)
+
+      _ ->
+        false
+    end
   end
 
-  defp answers?(_act, _socket), do: false
+  defp answers?(_act, _socket, _posted), do: false
 
   defp hold(socket, name), do: (socket.assigns[:editor_rt_held] || %{})[name]
 
   @doc """
   `acts` after the write (`written`): an answered hold ends only when A's
   words went in. A refused Save leaves the hold and the refusal's reason as
-  they are; one that left the field out (`RefusedSave`) keeps it held.
+  they are; one that left the field out (`RefusedSave`) keeps it held. The
+  row is found in the store by its `_key` in the Save's doc (`posted`):
+  another editor may have moved it during the Save.
   """
-  def stored(acts, values, written) do
+  def stored(acts, values, written, posted) do
     Enum.flat_map(acts, fn
       {:current, name} = act ->
         case values[name] do
-          {[_, _ | _] = path, theirs, :resolve} -> ended(act, written, {name, path, theirs})
-          _ -> [act]
+          {[_, _ | _] = path, theirs, :resolve} ->
+            ended(act, written, posted, {name, path, theirs})
+
+          _ ->
+            [act]
         end
 
       act ->
@@ -71,22 +94,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.SaveHeld do
     end)
   end
 
-  defp ended(act, written, {name, path, theirs}) do
+  defp ended(act, written, posted, {name, path, theirs}) do
     cond do
       written.assigns[:save_status] != "Saved" -> []
-      left_out?(written, {name, path, theirs}) -> [{:still, name, path}]
+      left_out?(written, posted, {name, path, theirs}) -> [{:still, name, path}]
       true -> [act]
     end
   end
 
-  defp left_out?(written, {name, path, theirs}) do
-    now =
-      case Lifecycle.base_doc(written) do
-        %{content: %{} = content} -> FormPath.get(content, path)
-        _ -> nil
-      end
+  defp left_out?(written, posted, {name, path, theirs}) do
+    case HeldFields.stored_at(Lifecycle.base_doc(written), posted, path) do
+      {:ok, now} ->
+        RichTextRemote.unchanged?(now, theirs) and
+          not RichTextRemote.unchanged?(hold(written, name).view, theirs)
 
-    RichTextRemote.unchanged?(now, theirs) and
-      not RichTextRemote.unchanged?(hold(written, name).view, theirs)
+      # Another editor removed the row.
+      :error ->
+        false
+    end
   end
 end

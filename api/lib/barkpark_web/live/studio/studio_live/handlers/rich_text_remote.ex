@@ -351,7 +351,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
 
   # Typed on a socket gone (`born/1`): the base is not known. The stored
   # value posted back saves nothing; anything else is held over it.
-  # `:rejoin`: a Save of the hold's view ends it (`SaveHeld`).
+  # `:rejoin`: a Save of the hold's view ends it when its words are new
+  # (`SaveHeld`).
   defp unknown(doc, acts, {_name, path, posted} = at, theirs, mark \\ :unknown) do
     if unchanged?(PortableText.from_html(posted, list(theirs)), theirs),
       do: {FormPath.put(doc, path, html(theirs)), acts},

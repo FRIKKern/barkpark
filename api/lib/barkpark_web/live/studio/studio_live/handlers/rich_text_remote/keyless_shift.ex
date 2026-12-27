@@ -176,9 +176,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.KeylessShift do
 
   defp typed?(_html, _digest), do: false
 
-  # A value that is not only empty text blocks (an image block counts).
-  defp words?(blocks) when is_list(blocks), do: not Enum.all?(blocks, &wordless_block?/1)
-  defp words?(_value), do: false
+  @doc "Whether a value is more than empty text blocks (an image block counts)."
+  def words?(blocks) when is_list(blocks), do: not Enum.all?(blocks, &wordless_block?/1)
+  def words?(_value), do: false
 
   defp wordless_block?(%{"children" => children}) when is_list(children),
     do: Enum.all?(children, &wordless_span?/1)
