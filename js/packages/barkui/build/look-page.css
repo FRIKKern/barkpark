@@ -92,6 +92,10 @@ code { font-family: var(--ui-font-mono); font-size: 0.92em; letter-spacing: 0; w
 .lp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .lp-form [data-size="lg"] { width: 100%; }
 .lp-form .lp-actions:last-child > * { flex: 1; }
+@scope ([data-look="clean"]) to ([data-look="retro"]) {
+  .lp-side a[aria-current]:where(:scope, :scope *) { --lp-chosen: light-dark(var(--bark-clean-chosen-hover), var(--bark-clean-chosen)); }
+  .lp-form > .lp-actions [data-variant="destructive"]:where(:scope, :scope *) { margin-inline-start: auto; }
+}
 
 .lp [data-slot="popover-content"] [data-slot="field"] { margin-top: 0.5rem; }
 .lp [data-slot="popover-content"] .lp-actions { justify-content: flex-end; margin-top: 0.5rem; }

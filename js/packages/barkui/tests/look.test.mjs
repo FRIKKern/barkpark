@@ -393,6 +393,110 @@ function measure(look, html) {
 const under = (found) => found.filter((f) => !(f.got >= FLOOR[f.kind])).map((f) => `${f.kind}: ${f.name} on ${f.ground}: ${f.got.toFixed(2)}:1, under ${FLOOR[f.kind]}`)
 
 describe('contrast', () => {
+  it('the focus ring clears the chosen neighbour and stands at 3:1 on the track and its fills', () => {
+    expect.hasAssertions()
+    each((shape, scheme, at) => {
+      const look = lookOf(shape)
+      const found = []
+      for (const [name, part, neighbour] of [
+        ['choice', choice('data-unchecked'), choice('data-checked')],
+        ['chosen choice', choice('data-checked'), choice('data-unchecked')],
+        ['pressed toggle', bar('toggle', 'data-pressed'), bar('toggle')],
+        ['format', bar('toggle'), bar('toggle', 'data-pressed')],
+        ['format button', bar('toolbar-button'), bar('toggle', 'data-pressed')],
+        ['format link', bar('toolbar-link'), bar('toggle', 'data-pressed')],
+      ]) for (const state of ['', 'hover', 'hover active']) {
+        const pair = part(`data-pin="focus-visible ${state}"`) + neighbour(state ? PIN.rest : PIN.hover)
+        const doc = page(pair, `data-look="clean" data-color-scheme="${scheme}"`)
+        const [el, next] = doc.querySelectorAll('[data-read]')
+        const group = el.parentElement
+        group.appendChild(next)
+        const ring = rgba(/^2px solid (.+)$/.exec(look.colour(el, 'outline'))[1])
+        const offset = px(look.colour(el, 'outline-offset'))
+        expect(offset, `${at}, ${name}`).toBe(-4)
+        expect(offset + 2, `${at}, ${name}`).toBeLessThan(-px(look.value(el, 'border-width')))
+        for (const prop of GROUNDS) {
+          const ground = look.colour(group, prop)
+          const track = on(rgba(look.colour(group, 'background-color')), rgba(ground))
+          const fill = (item) => on(rgba(look.colour(item, 'background-color')), track)
+          const paints = { track, own: fill(el), neighbour: fill(next) }
+          for (const [where, paint] of Object.entries(paints))
+            found.push({ name: `${name}, ${state || 'rest'}, ${where}`, kind: 'ring', ground, got: ratio(on(ring, paint), paint) })
+        }
+      }
+      expect(found.length, at).toBeGreaterThan(0)
+      expect(under(found), at).toEqual([])
+      const doc = page(row()('data-pin="focus-visible hover active"'), `data-look="clean" data-color-scheme="${scheme}"`)
+      const get = (prop) => look.colour(doc.querySelector('[data-read]'), prop)
+      const fill = on(rgba(get('background-color')), rgba(get('--bark-clean-menu')))
+      expect(ratio(rgba(/^2px solid (.+)$/.exec(get('outline'))[1]), fill), at).toBeGreaterThanOrEqual(3)
+    })
+  })
+  const sample = readFileSync(join(import.meta.dirname, '..', 'build', 'look-page.css'), 'utf8')
+  function onEachGround(check) {
+    let count = 0
+    each((shape, scheme, at) => {
+      const look = lookOf(shape, 'a mouse', base + '\n' + sample)
+      const doc = parser.parseFromString(renderLookPage('clean'), 'text/html')
+      doc.documentElement.dataset.colorScheme = scheme
+      doc.querySelector('.lp-side a:not([aria-current])').dataset.pin = 'hover'
+      for (const prop of GROUNDS) {
+        const ground = rgba(look.colour(doc.body, prop))
+        const read = (selector) => {
+          const el = doc.querySelector(selector)
+          const get = (p) => look.colour(el, p)
+          const fill = on(rgba(get('background-color') ?? 'transparent'), ground)
+          const edge = on(rgba(get('border-color') ?? 'transparent'), fill)
+          return { fill: ratio(fill, ground), words: ratio(rgba(get('color')), fill), edge: ratio(edge, ground) }
+        }
+        check(read, `${at}, ${prop}`)
+        count++
+      }
+    })
+    expect(count).toBeGreaterThan(0)
+  }
+  it('the chosen row stands out more than hover and keeps its words clear', () => {
+    onEachGround((read, at) => {
+      const chosen = read('.lp-side a[aria-current]')
+      expect(chosen.fill, at).toBeGreaterThanOrEqual(1.35)
+      expect(chosen.fill, at).toBeLessThanOrEqual(1.6)
+      expect(chosen.words, at).toBeGreaterThanOrEqual(4.5)
+      const hover = read('.lp-side a[data-pin]').fill
+      expect(read('.lp-side a:not([aria-current], [data-pin])').fill, at).toBe(1)
+      expect(hover, at).toBeGreaterThanOrEqual(1.05)
+      expect(hover, at).toBeLessThan(chosen.fill - 0.15)
+    })
+  })
+  it('ordinary buttons and both triggers have a 3:1 edge on every clean ground', () => {
+    onEachGround((read, at) => {
+      const slots = ['button', 'menu-trigger', 'popover-trigger']
+      expect(slots.length, at).toBeGreaterThan(0)
+      for (const slot of slots) {
+        const { edge } = read(`.lp-bar [data-slot="${slot}"]:not([data-variant])`)
+        expect(edge, `${at}, ${slot}`).toBeGreaterThanOrEqual(3)
+      }
+    })
+  })
+  it('Discard stands at the end of the sample action row', () => {
+    expect.hasAssertions()
+    each((shape, scheme, at) => {
+      const look = lookOf(shape, 'a mouse', base + '\n' + sample)
+      const doc = parser.parseFromString(renderLookPage('clean'), 'text/html')
+      doc.documentElement.dataset.colorScheme = scheme
+      const discard = doc.querySelector('.lp-form > .lp-actions [data-variant="destructive"]')
+      expect(look.value(discard, 'margin-inline-start'), at).toBe('auto')
+    })
+  })
+  it('fields keep their own edge, line and focus colour when buttons change', () => {
+    expect.hasAssertions()
+    each((shape, scheme, at) => {
+      const doc = page(field()(PIN.focus), `data-look="clean" data-color-scheme="${scheme}"`)
+      const get = (prop) => lookOf(shape).colour(doc.querySelector('input'), prop)
+      const [edge, line, lit] = scheme === 'light' ? ['#bebebe', '#858585', '#ad5d00'] : ['#5a5a5c', '#7c7c7e', '#ffdca8']
+      expect(['--bark-clean-edge', '--bark-clean-line', '--bark-clean-lit'].map(get), at).toEqual([edge, line, lit])
+      expect([get('caret-color'), get('outline')], at).toEqual([lit, `2px solid ${lit}`])
+    })
+  })
   it("reads at 4.5:1 and marks at 3:1 on every ground of the look, in light and dark", () => {
     each((shape, scheme, at) => {
       const found = measure(lookOf(shape), `data-look="clean" data-color-scheme="${scheme}"`)
@@ -517,6 +621,7 @@ describe('sizes, states and movement', () => {
     }
   })
   it('what can be pressed is in full ink and what is off is not, and a button has an edge that is seen', () => {
+    let tools = 0, actions = 0
     for (const shape of Object.keys(SHAPES)) for (const scheme of SCHEMES) {
       const of = (html) => {
         const doc = page(html, `data-look="clean" data-color-scheme="${scheme}"`)
@@ -527,6 +632,7 @@ describe('sizes, states and movement', () => {
         expect(can('color'), `${shape}, ${scheme}, ${name}`).toBe(can('--bark-clean-ink'))
         const ground = rgba(can('--bark-clean-window'))
         expect(ratio(rgba(can('color')), ground) / ratio(rgba(off('color')), ground), `${shape}, ${scheme}, ${name}`).toBeGreaterThan(3.5)
+        tools++
       }
       // A heading in a menu is never taken for a row that is off.
       const [label, off] = [of('<div data-slot="menu-content"><span data-read data-slot="menu-group-label">Run it</span></div>'), of(row()('data-disabled'))]
@@ -534,9 +640,13 @@ describe('sizes, states and movement', () => {
       expect(ratio(rgba(label('color')), menu) / ratio(rgba(off('color')), menu), `${shape}, ${scheme}, heading`).toBeGreaterThan(1.8)
       for (const html of [button(), button('data-variant="destructive"'), (s) => `<button data-read data-slot="menu-trigger" ${s}>More</button>`, (s) => `<button data-read data-slot="popover-trigger" ${s}>More</button>`]) {
         const it = of(html(''))
-        expect(ratio(rgba(it('border-color')), rgba(it('--bark-clean-window'))), `${shape}, ${scheme}, ${html('')}`).toBeGreaterThan(1.8)
+        const window = rgba(it('--bark-clean-window'))
+        expect(ratio(on(rgba(it('border-color')), window), window), `${shape}, ${scheme}, ${html('')}`).toBeGreaterThanOrEqual(3)
+        actions++
       }
     }
+    expect(tools).toBeGreaterThan(0)
+    expect(actions).toBeGreaterThan(0)
   })
   it('a choice and tools that stay on share a track, tools that only do things have none, and read-only words are softer', () => {
     for (const shape of Object.keys(SHAPES)) for (const screen of ['a mouse', 'a finger']) {
@@ -555,6 +665,23 @@ describe('sizes, states and movement', () => {
       }
       const still = get(choice('data-unchecked data-readonly')(PIN.hover), { shape, screen })
       expect(still('color'), at).toBe(still('--bark-clean-soft'))
+    }
+  })
+  it('menu words sit 1.5px lower in the row while the tick stays in the middle', () => {
+    expect.hasAssertions()
+    for (const shape of Object.keys(SHAPES)) for (const scheme of SCHEMES) for (const screen of ['a mouse', 'a finger']) {
+      const look = lookOf(shape, screen)
+      for (const slot of ['menu-item', 'menu-checkbox-item', 'menu-radio-item', 'menu-trigger']) {
+        const mark = slot.includes('checkbox') || slot.includes('radio') ? '<span data-slot="menu-item-indicator"></span>' : ''
+        const doc = page(`<div data-slot="menu-content"><div data-read data-slot="${slot}">${mark}Set up Cloud</div></div>`, `data-look="clean" data-color-scheme="${scheme}"`)
+        const el = doc.querySelector('[data-read]')
+        const at = `${shape}, ${screen}, ${slot}`
+        const length = (node, prop) => px(look.value(node, prop) ?? '0')
+        const shift = (length(el, 'padding-block-start') - length(el, 'padding-block-end')) / 2
+        expect(look.value(el, 'align-items'), at).toBe('center')
+        expect(shift, at).toBe(1.5)
+        if (mark) expect(shift - length(el.firstElementChild, 'margin-block-end') / 2, at).toBe(0)
+      }
     }
   })
   it("the popover's cross stands level with the title's first line, for a pointer and for a finger", () => {
@@ -606,6 +733,57 @@ describe('sizes, states and movement', () => {
       expect(ink, html(pin)).toBeDefined()
       expect(fill, html(pin)).toBeDefined()
       expect(ink, html(pin)).not.toBe(fill)
+    }
+  })
+  it('forced colours put the focus ring in HighlightText on a selected item', () => {
+    expect.hasAssertions()
+    each((shape, scheme, at) => {
+      const look = lookOf(shape, 'forced colours')
+      for (const part of [choice('data-checked'), bar('toggle', 'data-pressed')]) {
+        const doc = page(part(PIN.focus), `data-look="clean" data-color-scheme="${scheme}"`)
+        const get = (prop) => look.colour(doc.querySelector('[data-read]'), prop)
+        expect([get('background-color'), get('outline-color')], at).toEqual(['Highlight', 'HighlightText'])
+      }
+    })
+  })
+  it('a button, segmented control, toolbar or trigger paints the same ground with the surface on it as round it', () => {
+    const sheets = { folder: lookOf(), 'sheet by sheet': lookOf('sheet by sheet'), tools: cascade(spell(readSheet(pinStates(toolsFile('0.0.0-test', parts))))) }
+    const actions = ['button', 'menu-trigger', 'popover-trigger']
+    for (const list of [SCHEMES, SURFACES, Object.keys(sheets), actions]) expect(list.length).toBeGreaterThan(0)
+    for (const [name, look] of Object.entries(sheets)) for (const scheme of SCHEMES) for (const surface of SURFACES) {
+      const on = `data-surface="${surface}"`
+      const doc = page(`<div data-barkui data-look="clean" data-color-scheme="${scheme}">
+        <div id="round" ${on}></div>
+        ${button(on)('')}${button(on)('data-variant="solid" data-disabled')}
+        <div data-slot="segmented-control" ${on}></div><div data-slot="toolbar" ${on}></div>
+        <button data-slot="menu-trigger" ${on}>Menu</button><button data-slot="popover-trigger" ${on}>More</button>
+      </div>`)
+      const ground = look.colour(doc.getElementById('round'), 'background-color')
+      expect(rgba(ground)[3], surface).toBe(1)
+      const boxes = doc.querySelectorAll('[data-slot]')
+      expect(boxes.length).toBe(6)
+      for (const el of boxes) {
+        const at = `${name}, ${scheme}, ${surface}, ${el.dataset.slot}`
+        expect(ground, at).toBe(look.colour(el, '--ui-background'))
+        expect(look.colour(el, 'background-color'), at).toBe(ground)
+      }
+      for (const slot of actions) {
+        const at = `${name}, ${scheme}, ${surface}, ${slot}`
+        const pins = slot === 'button' ? [PIN.hover, PIN.press] : [PIN.hover, PIN.press, 'data-open']
+        const [hover, press, open] = pins.map((pin) => {
+          const body = `<button data-slot="${slot}" ${on} ${pin}>More</button>`
+          const el = page(`<div data-barkui data-look="clean" data-color-scheme="${scheme}">${body}</div>`).querySelector('button')
+          const fill = rgba(look.colour(el, 'background-color'))
+          expect(fill[3], at).toBe(1)
+          expect(ratio(fill, rgba(ground)), at).toBeGreaterThan(1.05)
+          expect(ratio(rgba(look.colour(el, 'color')), fill), at).toBeGreaterThanOrEqual(4.5)
+          return { fill, edge: look.colour(el, 'border-color') }
+        })
+        expect(press.fill, at).not.toEqual(hover.fill)
+        if (slot === 'button') continue
+        for (const other of [hover, press]) expect(open.edge, at).not.toBe(other.edge)
+        expect(ratio(rgba(open.edge), rgba(ground)), at).toBeGreaterThanOrEqual(3)
+      }
     }
   })
   it('a choice or a group of tools with a surface of its own is painted in it, and its words can be read there', () => {
