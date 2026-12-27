@@ -115,6 +115,8 @@
   const PAPER_OP_RETRY_TTL_MS = 60 * 60 * 1000;
   // How many times one batch may be resent on a newer revision without asking.
   const PAPER_AUTO_REBASE_LIMIT = 3;
+  // The server's names for operations it refuses every time (shared/paper/refused_ops.ex).
+  const PAPER_REFUSED_OPS = new Set(["block_not_found", "type_mismatch", "duplicate_id", "locked_block", "constraint"]);
   const PAPER_CONTEXTUAL_HISTORY_LIMIT = 100;
   const PAPER_CANVAS_LEASES = Symbol("bpPaperCanvasLeases");
   const PAPER_CANVAS_LEASE_PENDING = Symbol("bpPaperCanvasLeasePending");
@@ -1116,31 +1118,35 @@
         return true;
       };
 
+      const saveStatus = () => main.querySelector('[data-test-id="bp-paper-footer-save"][role="status"]');
       const setSaveStatus = (text, force = false) => {
-        const status = main.querySelector(
-          '[data-test-id="bp-paper-footer-save"][role="status"]',
-        );
+        const status = saveStatus();
         if (status && (force || bpPaperTransientSaveStatus(main, status.textContent.trim()))) {
           status.textContent = bpPaperT(main, text);
         }
       };
 
+      let shownRefusal = ""; // stays while any refused edit is unsaved; only a pause shows over it
       const renderSaveStatus = (acknowledged = false) => {
+        const refusal = [...sources.values()].findLast((record) => record.refused)?.refused || "";
+        const force = Boolean(refusal || shownRefusal);
+        shownRefusal = refusal;
         const invalidFallback = [...sources].some(([source, record]) =>
           record.dirty && source.isConnected &&
           source.matches?.(".bp-paper-edit-form[phx-change]") &&
           source.checkValidity?.() === false);
         if (conflict || detachedReferenceDrafts.length) {
-          return setSaveStatus("Save paused — review required.");
+          return setSaveStatus("Save paused — review required.", force);
         }
         if (invalidFallback) {
-          return setSaveStatus("Unsaved changes — fix invalid fields.");
+          return setSaveStatus("Unsaved changes — fix invalid fields.", force);
         }
-        if (mutationPaused) return setSaveStatus("Save paused — retry required.");
+        if (mutationPaused) return setSaveStatus("Save paused — retry required.", force);
+        if (refusal) return setSaveStatus(refusal, true);
         if (coordinator.hasUnsaved() || mutationActive || mutationQueue.length) {
-          return setSaveStatus("Saving…");
+          return setSaveStatus("Saving…", force);
         }
-        setSaveStatus(acknowledged ? "✓ Auto-saved" : "", acknowledged);
+        setSaveStatus(acknowledged ? "✓ Auto-saved" : "", acknowledged || force);
       };
 
       const identityFor = (source) => {
@@ -1334,6 +1340,7 @@
           const record = sources.get(token.source);
           if (!record) return;
           record.active = Math.max(0, record.active - 1);
+          if (saved === true) record.refused = null;
           if (saved === true && record.active === 0 && record.version === token.version) {
             record.dirty = false;
           }
@@ -1747,15 +1754,15 @@
         coordinator._pumpMutations();
         return true;
       };
-      // A canvas batch the server REFUSED with a lifecycle halt (the hollow
-      // ratchet: "a published paper cannot be hollowed out"). Resending the
-      // same batch is refused again, so pausing the queue behind it only
-      // stranded the author on a view storage never held. Settle it like the
-      // master refusal above; the canvas adapter (terminalOnHalt) resyncs its
-      // run to the stored blocks the reply carries.
+      // A canvas batch the server REFUSED (a halt or PAPER_REFUSED_OPS) is refused again if resent:
+      // settle it like the master refusal above. The footer's notice stays on the unsaved draft and
+      // goes with it, also when _notifyResult finds the edit already taken back.
       coordinator._terminalHaltFailure = (entry, reply) => {
         if (!entry.terminalOnHalt || reply?.request_id !== entry.requestId) return false;
-        if (reply?.rejected !== "halted") return false;
+        if (reply?.rejected !== "halted" && !PAPER_REFUSED_OPS.has(reply?.rejected)) return false;
+        const record = sources.get(entry.source), painted = saveStatus()?.textContent.trim() || "";
+        if (record) shownRefusal = record.refused = (reply.rejected !== "halted" && reply.reason) ||
+          (bpPaperTransientSaveStatus(main, painted) ? shownRefusal || "Save failed" : painted);
         mutationQueue.shift();
         mutationById.delete(entry.requestId);
         mutationPaused = false;
@@ -4038,9 +4045,11 @@
                   return;
                 }
                 const requestId = entry.mutationEntry?.requestId || entry.requestId;
-                // A halt ends transport only. Retained input still protects the run.
-                if (!saved && result?.rejected === "halted" &&
+                // A final no ends transport only. Retained input still protects the run.
+                const opsRefused = PAPER_REFUSED_OPS.has(result?.rejected);
+                if (!saved && (opsRefused || result?.rejected === "halted") &&
                     result?.request_id === requestId) {
+                  this._opsRefused ||= opsRefused;
                   this._sendingOps = false;
                   this._opsFailed = false;
                   this._opsReconnectRetryRequested = false;
@@ -4054,7 +4063,7 @@
                     haltedCanvas?.applyServerBlocks?.(storedRun.blocks);
                   }
                   this.el.dispatchEvent(new CustomEvent("bp-error", {
-                    detail: { code: "paper_ops_halted", error: result.reason || "" },
+                    detail: { code: opsRefused ? "paper_ops_refused" : "paper_ops_halted", error: result.reason || "" },
                     bubbles: true,
                     composed: true,
                   }));
@@ -4125,7 +4134,7 @@
                 if (saved) {
                   entry.transportRetryable = false;
                   this._opsReconnectRetryRequested = false;
-                  this._opsFailed = false;
+                  this._opsFailed = this._opsRefused = false;
                   sendNextOps();
                 } else {
                   this._opsFailed = true;
@@ -4294,6 +4303,8 @@
         this._onFlushPending = (event) => {
           const wc = this.el.querySelector("bp-paper-canvas");
           wc?.flushPendingChanges?.();
+          // Leaving asks once more, with a fresh diff, for an edit the server refused.
+          if (this._opsRefused && !this._opsQueue.length) wc?.resendPendingOps?.();
           if (this._opsFailed && !this._sendingOps) {
             this._opsFailed = false;
             sendNextOps();
