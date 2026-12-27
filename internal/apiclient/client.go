@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/FRIKKern/barkpark/internal/apierr"
 	"github.com/FRIKKern/barkpark/internal/httpx"
@@ -434,7 +435,7 @@ func (c *Client) Mutate(mutations []map[string]interface{}) error {
 // MutateResults keeps the legacy contract for operations that need no
 // receipt. Create and Duplicate check the returned id themselves.
 func (c *Client) MutateResults(mutations []map[string]interface{}) ([]MutationResult, error) {
-	receipt, err := c.mutate(mutations)
+	receipt, err := c.mutate(mutations, false)
 	if receipt == nil {
 		return nil, err
 	}
@@ -455,7 +456,7 @@ var ErrSaveUnconfirmed = errors.New("save not confirmed by the server")
 // Patching a published id can return the new draft's id.
 func (c *Client) SavePatch(typeName, id string, fields map[string]any) error {
 	patch := map[string]any{"id": id, "type": typeName, "set": fields}
-	receipt, err := c.mutate([]map[string]any{{"patch": patch}})
+	receipt, err := c.mutate([]map[string]any{{"patch": patch}}, true)
 	if err != nil {
 		return err
 	}
@@ -471,8 +472,58 @@ func (c *Client) SavePatch(typeName, id string, fields map[string]any) error {
 	return nil
 }
 
+// Match encoding/json's case folding, including non-ASCII field names.
+func foldReceiptRune(r rune) rune {
+	for {
+		next := unicode.SimpleFold(r)
+		if next <= r {
+			return next
+		}
+		r = next
+	}
+}
+
+// Only the receipt and each result are protocol objects. Leave document
+// and other field values opaque, even if they contain a key named results.
+func uniqueSaveFields(dec *json.Decoder, receipt bool) bool {
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return false
+	}
+	seen := make(map[string]bool)
+	var value json.RawMessage
+	for dec.More() {
+		token, err := dec.Token()
+		name, ok := token.(string)
+		if err != nil || !ok {
+			return false
+		}
+		key := strings.Map(foldReceiptRune, name)
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
+		if receipt && strings.EqualFold(name, "results") {
+			if start, err := dec.Token(); err != nil || start != json.Delim('[') {
+				return false
+			}
+			for dec.More() {
+				if !uniqueSaveFields(dec, false) {
+					return false
+				}
+			}
+			if end, err := dec.Token(); err != nil || end != json.Delim(']') {
+				return false
+			}
+		} else if dec.Decode(&value) != nil {
+			return false
+		}
+	}
+	end, err := dec.Token()
+	return err == nil && end == json.Delim('}')
+}
+
 // A nil receipt on HTTP success leaves the outcome unknown.
-func (c *Client) mutate(mutations []map[string]any) (*mutationReceipt, error) {
+func (c *Client) mutate(mutations []map[string]any, checkSave bool) (*mutationReceipt, error) {
 	endpoint := c.scopedURL("/v1/data/mutate/" + c.Dataset)
 	body, err := json.Marshal(map[string]interface{}{"mutations": mutations})
 	if err != nil {
@@ -500,8 +551,16 @@ func (c *Client) mutate(mutations []map[string]any) (*mutationReceipt, error) {
 	}
 
 	var out mutationReceipt
+	var raw json.RawMessage
+	var target any = &out
+	if checkSave {
+		target = &raw
+	}
 	dec := json.NewDecoder(resp.Body)
-	if dec.Decode(&out) != nil || dec.Decode(&struct{}{}) != io.EOF {
+	if dec.Decode(target) != nil || dec.Decode(&struct{}{}) != io.EOF {
+		return nil, nil
+	}
+	if checkSave && (!uniqueSaveFields(json.NewDecoder(bytes.NewReader(raw)), true) || json.Unmarshal(raw, &out) != nil) {
 		return nil, nil
 	}
 	return &out, nil
