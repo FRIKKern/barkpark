@@ -37,9 +37,6 @@
 [data-slot="input"] {
   --bark-input-height: calc(var(--ui-spacing) * 9);
   --bark-input-text: 0.875rem;
-  --bark-input-phone-text: 1rem;
-  /* Let UI SDK apply its 1rem minimum for a coarse pointer, even on a wide screen. */
-  --ui-font-size: var(--bark-input-text);
   --bark-input-bg: var(--ui-background);
   --bark-input-fg: var(--ui-foreground);
   --bark-input-edge: var(--ui-input);
@@ -54,6 +51,7 @@
   background: var(--bark-input-bg);
   color: var(--bark-input-fg);
   caret-color: var(--ui-foreground);
+  font-size: var(--bark-input-text);
   line-height: 1.25;
   transition: border-color var(--bark-motion-state);
 
@@ -82,8 +80,9 @@
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 600px), (pointer: coarse) {
   [data-slot="input"] {
+    --bark-input-phone-text: 1rem;
     font-size: var(--bark-input-phone-text);
   }
 }

@@ -181,7 +181,7 @@ describe('a plain page that loads only the folder', () => {
   })
 
   it('pixel numerals clip only the text and leave one value for a screen reader', async () => {
-    expect.assertions(16)
+    expect.assertions(18)
     const { numerals } = await import(pathToFileURL(join(first.out, 'glyphs.mjs')).href)
     for (const css of ['', '.sr { display: none; visibility: hidden }']) {
       const { document, getComputedStyle } = new JSDOM(`<style>${css}</style>${numerals('1,234.5%')}`).window
@@ -196,6 +196,8 @@ describe('a plain page that loads only the folder', () => {
       expect([style.position, style.width, style.height, style.overflow, style.clipPath]).toEqual(['absolute', '1px', '1px', 'hidden', 'inset(50%)'])
       expect(style.display).not.toBe('none')
       expect(style.visibility).toBe('visible')
+      number.parentElement.style.visibility = 'hidden'
+      expect(getComputedStyle(text).visibility).toBe('hidden')
     }
   })
 

@@ -2,7 +2,7 @@
 // It keeps to the vocabulary and EXTRA values in vocabulary.mjs and to the
 // views the check renders. Returns one message per finding.
 import { SLOTS } from '../check/placement.mjs'
-import { EXTRA, KEYFRAMES, MOTION_ONLY, PHONE, PHONE_ONLY, SMALLEST_TEXT_REM, VOCABULARY } from './vocabulary.mjs'
+import { EXTRA, KEYFRAMES, MOTION_ONLY, PHONE, PHONE_ONLY, SMALLEST_TEXT_REM, TOUCH, VOCABULARY } from './vocabulary.mjs'
 
 // part.css can also read the pixel lengths and percentages UI SDK writes to custom
 // properties on its control pieces in check/placement.mjs SLOTS.
@@ -116,6 +116,7 @@ export function lintPartCss(css) {
   // Views: a part may style the phone breakpoint and reduced motion, nothing the check does not render.
   const motion = []
   const phone = []
+  const touch = []
   for (const m of text.matchAll(/@([\w-]+)\s*([^{;]*)/g)) {
     const name = m[1].toLowerCase()
     const prelude = m[2].trim().replace(/\s+/g, ' ')
@@ -127,11 +128,15 @@ export function lintPartCss(css) {
       motion.push(block(text, m.index))
       continue
     }
+    if (name === 'media' && prelude === TOUCH.query) {
+      touch.push(block(text, m.index))
+      continue
+    }
     if (name === 'media' && prelude === PHONE) {
       phone.push(block(text, m.index))
       continue
     }
-    found.push(`line ${lineOf(m.index)}: @${name} ${prelude} is not a view the check renders; part.css may use @media ${PHONE} and @media (prefers-reduced-motion) only`)
+    found.push(`line ${lineOf(m.index)}: @${name} ${prelude} is not a view the check renders; part.css may use @media ${PHONE}, @media ${TOUCH.query} and @media (prefers-reduced-motion) only`)
   }
   const sizes = new Set()
   const customs = []
@@ -154,6 +159,8 @@ export function lintPartCss(css) {
     } else if (!VOCABULARY.has(prop)) found.push(`${at}: ${prop} is outside part.css's vocabulary (build/vocabulary.mjs)`)
     if (prop === 'content' && !/^(""|''|none)$/i.test(value)) found.push(`${at}: content: ${value}; part.css may only set content to "" or none (words belong in example.html)`)
     if (prop === 'text-decoration' && /\d|from-font/i.test(value)) found.push(`${at}: text-decoration: ${value} sets a thickness; text-decoration-thickness is outside part.css's vocabulary`)
+    if (touch.some(([a, b]) => where > a && where < b) && TOUCH.values[prop] !== value)
+      found.push(`${at}: ${prop} inside @media ${TOUCH.query}: only the input size may change`)
     if (phone.some(([a, b]) => where > a && where < b) && !PHONE_ONLY.has(prop))
       found.push(`${at}: ${prop} inside @media ${PHONE}: only layout and type may change at phone width (no paint, no decoration, no custom property)`)
     if (motion.some(([a, b]) => where > a && where < b) && !MOTION_ONLY.has(prop))

@@ -159,8 +159,8 @@ describe('with no script', () => {
     // and that is not the look at rest
     expect(look.colour(at('<button id="it" data-slot="toggle" aria-pressed="true">I</button>'), '--bark-toggle-edge')).not.toBe(look.colour(at('<button id="it" data-slot="toggle" aria-pressed="false">I</button>'), '--bark-toggle-edge'))
   })
-  it('a mixed checkbox has the same fill and dash with ARIA alone as with data-indeterminate', () => {
-    const pinned = readSheet(pinStates(css))
+  for (const [name, source] of Object.entries({ folder, tools: css })) it(name + ': a mixed checkbox has the same fill and dash with ARIA alone as with data-indeterminate', () => {
+    const pinned = readSheet(pinStates(source))
     // Resolve the box and mark separately, with the colours they inherit from the checkbox.
     for (const rule of [...pinned.rules]) for (const side of ['before', 'after']) {
       const end = `::${side}`
@@ -169,19 +169,25 @@ describe('with no script', () => {
     }
     const { colour } = cascade(pinned)
     let read = 0
-    for (const state of ['', 'disabled', 'invalid']) for (const hand of ['', 'hover', 'focus-visible', 'hover focus-visible']) {
+    const states = name === 'folder' ? ['invalid'] : ['', 'disabled', 'invalid']
+    for (const state of states) for (const hand of ['', 'hover', 'hover active', 'focus-visible', 'hover focus-visible']) {
       for (const mixed of ['aria-checked="mixed"', 'data-indeterminate']) {
         const more = !state ? '' : mixed === 'data-indeterminate' ? `data-${state}` : `aria-${state}="true"`
         const el = at(`<ui-checkbox id="it" data-slot="checkbox" role="checkbox" tabindex="0" ${mixed} ${more} data-pin="${hand}">Topics</ui-checkbox>`)
-        const fill = !state && hand.includes('hover') ? '--ui-primary-hover' : '--ui-primary'
+        const fill = state === 'invalid' ? '--bark-danger-text' : state ? '--ui-primary'
+          : hand.includes('active') ? '--ui-primary-pressed' : hand.includes('hover') ? '--ui-primary-hover' : '--ui-primary'
+        const mark = state === 'invalid' ? '--ui-background' : '--ui-primary-foreground'
         const props = ['before-background', 'after-content', 'after-width', 'after-height', 'after-border-width', 'after-border-color', 'after-rotate']
-        expect(props.map((p) => colour(el, p)), el.outerHTML).toEqual([colour(el, fill), '""', '0.5rem', '0', '2px 0 0', colour(el, '--ui-primary-foreground'), undefined])
+        expect(colour(el, fill)).toBeTruthy()
+        expect(colour(el, mark)).toBeTruthy()
+        expect(props.map((p) => colour(el, p)), el.outerHTML).toEqual([colour(el, fill), '""', '0.5rem', '0', '2px 0 0', colour(el, mark), undefined])
+        expect(colour(el, 'before-border')).toBe(`1px solid ${colour(el, fill)}`)
         if (hand.includes('focus-visible')) expect(colour(el, 'box-shadow')).toContain(colour(el, '--ui-ring-border'))
         if (state === 'disabled') expect(colour(el, 'opacity')).toBe('0.5')
         read++
       }
     }
-    expect(read).toBe(24)
+    expect(read).toBe(name === 'folder' ? 10 : 30)
   })
   const row = (more) => `<div data-slot="menu-content" data-open><button id="it" data-slot="menu-item" ${more}>Heading</button></div>`
   it('a menu row is lit under the pointer and by the keys, a step a person sees off its list, in every skin and scheme', () => {

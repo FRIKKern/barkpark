@@ -466,6 +466,21 @@ describe('sizes, states and movement', () => {
     }
     expect(read).toBe(96)
   })
+  it('keeps the wide mouse size when the page makes inputs inherit a 16px font', () => {
+    // Spell out the size in the font shorthand. An unlayered reset beats even the parts layer in the folder.
+    const reset = 'section { font-size: 1rem } input, textarea { font: inherit; font-size: inherit }'
+    const sheets = { folder: SHAPES.folder(base), loose: SHAPES['sheet by sheet'](base), tools: toolsFile('test', parts) }
+    expect.assertions(12)
+    for (const [name, css] of Object.entries(sheets)) {
+      const look = cascade(readSheet(css + reset))
+      for (const where of ['', 'data-look="clean"', 'data-look="retro"', 'data-profile="quiet"']) {
+        const el = page('<div data-barkui ' + where + '><section>' + field()('') + '</section></div>').querySelector('input')
+        const size = look.value(el, 'font-size')
+        const desktop = where === 'data-look="clean"' ? 13 : 14
+        expect(px(size === 'inherit' ? look.value(el.parentElement, 'font-size') : size), name + ' ' + where).toBe(name === 'folder' ? 16 : desktop)
+      }
+    }
+  })
   it('a control is 28px for a pointer, and 44 for a finger; only the kind of pointer decides', () => {
     for (const shape of Object.keys(SHAPES)) for (const [name, html, prop, high] of HIGH) {
       expect(px(get(html(''), { shape })(prop)), `${shape}, ${name}`).toBe(high)
