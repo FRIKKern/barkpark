@@ -156,6 +156,12 @@ defmodule BarkparkWeb.PaperSchemaMissingTest do
     assert missing?.(fresh)
     assert missing?.(Map.put(fresh, :paper_canvas_resume_attempt, %{unsent | key: key <> "x"}))
     assert missing?.(%{fresh | paper_refused_key: key <> "x"})
+
+    # A real reconnect on the ordinary link finds the paper without its desk row.
+    returning = put_connect_params(ctx.conn, %{"paper_refused_key" => key})
+    path = scoped_studio("/d/#{@dataset}/studio/paper/#{ctx.slug}")
+    {:ok, back, _} = live(returning, path)
+    assert has_element?(back, ".bp-paper-editor")
   end
 
   test "H: a failed settings lookup is never reported as missing settings", ctx do

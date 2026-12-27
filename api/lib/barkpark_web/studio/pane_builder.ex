@@ -432,6 +432,11 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
       end)
 
     case found do
+      # Without its settings the paper type has no desk row. Open the paper
+      # anyway, so a link or a reload still shows its words.
+      nil when id == "paper" and rest != [] ->
+        walk_path(["open", id, hd(rest)], depth, current, panes, nil, dataset, opts)
+
       nil ->
         {panes, nil}
 

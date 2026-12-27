@@ -34,7 +34,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   alias BarkparkWeb.Studio.StudioLive.PaperMastersSeam
   alias BarkparkWeb.Studio.StudioLive.PaperTaskSeam
   alias BarkparkWeb.Studio.StudioLive.Shared
-  alias __MODULE__.{LabelRegistration, LockedFields, RefusedOps, StoredRow}
+  alias __MODULE__.{LabelRegistration, LockedFields, OpenEditor, RefusedOps, StoredRow}
   alias BarkparkWeb.PaperCanvasLease
 
   @server_minted_block :__server_minted_block__
@@ -2950,7 +2950,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     html = reader_paper_html(socket, paper)
     {used_by, linked, unlinked} = load_backlinks(socket, paper)
     editor_view = BpmlView.editor_view(paper, Content.CallerContext.from_conn(socket))
-    missing = RefusedOps.missing?(paper) and not keeps_open_editor?(socket, paper)
+
+    missing =
+      RefusedOps.missing?(paper) and
+        not (OpenEditor.keeps?(socket, paper) and canvas_resume_authorized?(socket, paper))
+
     socket = assign(socket, paper_schema_missing: missing, paper_refused_key: nil)
 
     if is_list(blocks) do
@@ -3032,28 +3036,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   def setup_paper_view(socket, _paper), do: clear_paper_view(socket)
-
-  # The settings can go while someone writes. Their words may exist only in the
-  # open editor, so it stays: when the same paper is set up again on this page, and
-  # when a page connects again with unsent words or a refusal already shown. The
-  # client's hint grants no write authority and supplies no text or revision; the
-  # next save is refused as before.
-  defp keeps_open_editor?(socket, paper) do
-    assigns = socket.assigns
-    key = "#{assigns.dataset}:paper:#{paper.doc_id}"
-    attempt = assigns[:paper_canvas_resume_attempt] || %{}
-    open = assigns[:paper_doc]
-
-    open? =
-      assigns[:paper_schema_missing] == false and assigns[:paper_block_mode] == true and
-        doc_field(open, :doc_id) == paper.doc_id and
-        doc_field(open, :workspace_id) == paper.workspace_id
-
-    unsent? = attempt[:attempted?] == true and attempt[:key] == key
-
-    (open? or unsent? or assigns[:paper_refused_key] == key) and
-      canvas_resume_authorized?(socket, paper)
-  end
 
   @doc false
   def canvas_resume_authorized?(socket, paper) do
