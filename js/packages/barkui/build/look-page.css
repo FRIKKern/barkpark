@@ -80,7 +80,7 @@ code { font-family: var(--ui-font-mono); font-size: 0.92em; letter-spacing: 0; w
 .lp-text li strong { color: var(--lp-ink); font-weight: 500; }
 /* dense: rows to be looked through */
 .lp-list { border-top: 1px solid var(--lp-line); padding-top: 1rem; }
-.lp-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) minmax(0, 1fr); column-gap: 1.25rem; align-items: center; min-height: var(--lp-high); margin-inline: -0.5rem; padding: 0.25rem 0.5rem; border-radius: var(--lp-row-round); line-height: 1.385; }
+.lp-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) minmax(0, 1fr); column-gap: 1.25rem; align-items: baseline; min-height: var(--lp-high); margin-inline: -0.5rem; padding: 0.25rem 0.5rem; border-radius: var(--lp-row-round); line-height: 1.385; }
 .lp-row > strong { font-weight: 500; }
 .lp-row > span:last-child, .lp-head { color: var(--lp-soft); }
 .lp-head { margin-top: 0.25rem; font-size: var(--lp-small); }
@@ -94,7 +94,7 @@ code { font-family: var(--ui-font-mono); font-size: 0.92em; letter-spacing: 0; w
 .lp-form .lp-actions:last-child > * { flex: 1; }
 
 .lp [data-slot="popover-content"] [data-slot="field"] { margin-top: 0.5rem; }
-.lp [data-slot="popover-content"] .lp-actions { justify-content: flex-end; }
+.lp [data-slot="popover-content"] .lp-actions { justify-content: flex-end; margin-top: 0.5rem; }
 
 .lp-nested { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; align-items: start; max-width: 80rem; margin: 0 auto; }
 .lp-piece { display: flex; flex-direction: column; align-items: flex-start; gap: 0.875rem; padding: 1.25rem; border-radius: var(--lp-round); box-shadow: var(--lp-depth); }
@@ -108,13 +108,15 @@ code { font-family: var(--ui-font-mono); font-size: 0.92em; letter-spacing: 0; w
   body { padding: 0; background: var(--lp-card); }
   .lp { display: block; border-radius: 0; box-shadow: none; }
   .lp-bar { padding-inline: 1rem; }
-  .lp-tools { gap: 0.25rem; margin-inline: -0.375rem; width: calc(100% + 0.75rem); }
+  .lp-tools { gap: 0.25rem; margin-inline: 0 -0.375rem; width: calc(100% + 0.375rem); }
+  .lp [data-slot="popover-content"] { width: calc(100vw - 1rem); max-width: none; }
   /* The family is one row to be pushed along, so the text is on the first screen. */
   .lp-side { padding: 0.25rem 0.5rem; border-inline-end: 0; border-top: 0; border-bottom: 1px solid var(--lp-line); }
   .lp-side h2 { display: none; }
-  .lp-side ul { display: flex; overflow-x: auto; scrollbar-width: none; }
+  .lp-side ul { display: flex; overflow-x: auto; scrollbar-width: none; padding-inline-end: 3rem; mask-image: linear-gradient(to right, #000 calc(100% - 3rem), transparent); }
   .lp-side a { white-space: nowrap; }
   .lp-main { padding: 1rem; }
+  .lp-text h2 { margin-top: 1.25rem; }
   .lp-row { grid-template-columns: minmax(0, 1fr); padding-block: 0.625rem; }
   .lp-head { display: none; }
   .lp-form { border-inline-start: 0; border-top: 1px solid var(--lp-line); padding-inline: 1rem; }

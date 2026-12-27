@@ -684,6 +684,7 @@
   --bark-clean-ink: var(--ui-foreground);
   --bark-clean-soft: var(--ui-muted-foreground);
   --bark-clean-faint: var(--ui-muted-foreground);
+  --bark-clean-off: var(--ui-muted-foreground);
   --bark-clean-hair: var(--ui-border);
   --bark-clean-ring: var(--ui-border);
   --bark-clean-edge: var(--ui-input);
@@ -691,6 +692,9 @@
   --bark-clean-mark: var(--ui-muted-foreground);
   --bark-clean-hover: var(--ui-muted-hover);
   --bark-clean-on: var(--ui-muted-hover);
+  --bark-clean-track: transparent;
+  --bark-clean-chosen: var(--ui-muted-hover);
+  --bark-clean-chosen-hover: var(--ui-muted-pressed);
   --bark-clean-press: var(--ui-muted-pressed);
   --bark-clean-solid: var(--ui-primary);
   --bark-clean-solid-ink: var(--ui-primary-foreground);
@@ -734,8 +738,10 @@
   --bark-clean-menu: light-dark(#ffffff, #2a2a2b);
   --bark-clean-well: light-dark(#ffffff, #1d1d1e);
   --bark-clean-ink: light-dark(#0a0a0a, #ededef);
-  --bark-clean-soft: light-dark(#666666, #a8a8aa);
+  --bark-clean-soft: light-dark(#606060, #a8a8aa);
   --bark-clean-faint: light-dark(#6b6b6b, #949496);
+  /* What is off is paler than any words there are to read, so it is never taken for a heading or a hint. */
+  --bark-clean-off: light-dark(#949494, #707072);
   /* The hairline and the ring only say where a thing ends. A button's edge says that its words can be pressed, so it is
      seen at a glance. A field's line and the frame round what is chosen are what a
      person finds it by, so they stand at 3:1 on every ground above (tests/look.test.mjs). */
@@ -743,9 +749,12 @@
   --bark-clean-ring: light-dark(hsl(0 0% 0% / 0.09), hsl(0 0% 100% / 0.1));
   --bark-clean-edge: light-dark(#bebebe, #5a5a5c);
   --bark-clean-line: light-dark(#858585, #7c7c7e);
-  --bark-clean-mark: light-dark(#787878, #8e8e90);
+  --bark-clean-mark: light-dark(#666666, #b0b0b2);
   --bark-clean-hover: light-dark(hsl(0 0% 0% / 0.03), hsl(0 0% 100% / 0.04));
   --bark-clean-on: light-dark(hsl(0 0% 0% / 0.05), hsl(0 0% 100% / 0.075));
+  --bark-clean-track: light-dark(hsl(0 0% 0% / 0.05), hsl(0 0% 100% / 0.06));
+  --bark-clean-chosen: light-dark(hsl(0 0% 0% / 0.11), hsl(0 0% 100% / 0.14));
+  --bark-clean-chosen-hover: light-dark(hsl(0 0% 0% / 0.15), hsl(0 0% 100% / 0.19));
   --bark-clean-press: light-dark(hsl(0 0% 0% / 0.09), hsl(0 0% 100% / 0.11));
   --bark-clean-solid: light-dark(#0a0a0a, #ededef);
   --bark-clean-solid-ink: light-dark(#ffffff, #0a0a0a);
@@ -769,7 +778,6 @@
   font-weight: 400;
   line-height: 1.385;
   letter-spacing: -0.003em;
-  text-rendering: geometricPrecision;
 }
 :where(body[data-look="clean"]),
 :where(html[data-look="clean"]) :where(body:not([data-look])) { background-color: var(--bark-clean-desk); }
@@ -777,7 +785,6 @@
 /* The way back: what a retro piece of a clean page would inherit is said anew, as the page it stands on says it. */
 :where([data-look="retro"]):where([data-look="clean"] *) {
   letter-spacing: normal;
-  text-rendering: auto;
 }
 :where([data-look="retro"]:not([data-slot])):where([data-look="clean"] *) {
   background-color: var(--ui-background);
@@ -872,7 +879,7 @@
         border-color: var(--bark-clean-hair);
         --bark-corner-edge: var(--bark-clean-hair);
         background-color: transparent;
-        color: var(--bark-clean-faint);
+        color: var(--bark-clean-off);
       }
       &[data-variant="ghost"][data-disabled] { border-color: transparent; --bark-corner-edge: transparent; }
     }
@@ -921,7 +928,7 @@
       &[data-disabled] {
         border-color: var(--bark-clean-hair);
         background-color: transparent;
-        color: var(--bark-clean-faint);
+        color: var(--bark-clean-off);
         opacity: 1;
       }
     }
@@ -937,13 +944,14 @@
       inset-inline-end: calc(1.625rem - max(1.75rem, var(--bark-clean-touch)) / 2);
     }
 
-    /* The segmented control: words side by side with no track. What is chosen has a quiet fill and a thin frame, drawn on
-       the item itself, so it is there at once, and with no script too; UI SDK's sliding piece has nothing left to say. */
+    /* The segmented control: words side by side on a shared track, which is what tells a choice from a row of buttons.
+       What is chosen has a fill and a thin frame, drawn on the item itself, so it is there at once, and with no script
+       too; UI SDK's sliding piece has nothing left to say. */
     &[data-slot="segmented-control"] {
       gap: 2px;
       padding: 0;
       border-width: 0;
-      background-color: transparent;
+      background-color: var(--bark-clean-track);
     }
     &[data-slot="segmented-control-indicator"] { visibility: hidden; transition: none; }
     &[data-slot="segmented-control-item"] {
@@ -962,11 +970,14 @@
       &[data-checked] {
         border-color: var(--bark-clean-mark);
         --bark-corner-edge: var(--bark-clean-mark);
-        background-color: var(--bark-clean-on);
+        background-color: var(--bark-clean-chosen);
         color: var(--bark-clean-ink);
       }
-      &[data-disabled] { color: var(--bark-clean-faint); opacity: 1; }
+      &[data-disabled] { color: var(--bark-clean-off); opacity: 1; }
+      /* Off, the chosen one is still the answer, so its word can be read. */
+      &[data-checked][data-disabled] { color: var(--bark-clean-faint); }
       &[data-readonly]:not([data-disabled]) { cursor: default; }
+      &[data-unchecked][data-readonly]:not([data-disabled]) { color: var(--bark-clean-soft); }
     }
 
     /* The text field: 28px, its own ground, and a line a person can find it by. The caret has the warm light. */
@@ -1013,6 +1024,7 @@
         --bark-input-hover-edge: var(--bark-clean-danger);
         caret-color: var(--bark-clean-danger);
       }
+      /* Off, its words are still there to be read; the edge tells it. */
       &[data-disabled] {
         --bark-input-bg: transparent;
         --bark-input-fg: var(--bark-clean-faint);
@@ -1065,10 +1077,11 @@
         &[data-highlighted]:not([data-disabled]) { background-color: var(--bark-clean-danger-hover); color: var(--bark-clean-danger); }
         &:active:not([data-disabled]) { background-color: var(--bark-clean-danger-press); }
       }
-      &[data-disabled] { color: var(--bark-clean-faint); opacity: 1; }
+      &[data-disabled] { color: var(--bark-clean-off); opacity: 1; }
     }
     &[data-slot="menu-group-label"],
     &[data-slot="menu-shortcut"] { color: var(--bark-clean-soft); font-size: 0.75rem; }
+    &[data-slot="menu-group-label"] { font-weight: 500; }
     [data-slot="menu-item"][data-highlighted] &[data-slot="menu-shortcut"] { color: var(--bark-clean-ink); }
     &[data-slot="menu-separator"] {
       margin: calc(var(--ui-spacing) * 1) calc(var(--ui-spacing) * 2);
@@ -1078,11 +1091,16 @@
     &[data-slot="popover-description"] { color: var(--bark-clean-soft); font-size: 0.8125rem; }
 
     /* The toolbar: its controls and no box of its own. What can be pressed is in full ink, as a button's words are, and
-       grey is for what is off alone. One that is on has the same fill and frame as a choice. */
+       grey is for what is off alone. A group with something in it that stays on has the choice's track, and what is on
+       has its fill and frame; a group that only does things has none. */
     &[data-slot="toolbar"] {
       padding: 0;
       border-width: 0;
       background-color: transparent;
+    }
+    [data-slot="toolbar"] &[data-slot="toolbar-group"]:has([data-slot="toggle"]) {
+      gap: 2px;
+      background-color: var(--bark-clean-track);
     }
     &[data-slot="toolbar-separator"] {
       align-self: center;
@@ -1110,16 +1128,17 @@
 
       &:hover:not([data-disabled]) { background-color: var(--bark-clean-hover); color: var(--bark-clean-ink); }
       &:active:not([data-disabled]) { background-color: var(--bark-clean-press); color: var(--bark-clean-ink); }
-      &[data-disabled] { color: var(--bark-clean-faint); opacity: 1; }
+      &[data-disabled] { color: var(--bark-clean-off); opacity: 1; }
     }
     [data-slot="toolbar"] &[data-slot="toggle"][data-pressed] {
       &, &:not([data-disabled]), &:not([data-disabled]):hover, &:not([data-disabled]):active {
         border-color: var(--bark-clean-mark);
         --bark-corner-edge: var(--bark-clean-mark);
-        background-color: var(--bark-clean-on);
+        background-color: var(--bark-clean-chosen);
       }
       &:not([data-disabled]) { color: var(--bark-clean-ink); }
-      &:not([data-disabled]):hover, &:not([data-disabled]):active { background-color: var(--bark-clean-press); }
+      &[data-disabled] { color: var(--bark-clean-faint); }
+      &:not([data-disabled]):hover, &:not([data-disabled]):active { background-color: var(--bark-clean-chosen-hover); }
     }
   }
 
@@ -1226,6 +1245,8 @@
       &:focus-visible { @media (forced-colors: active) { outline-color: HighlightText; } }
       &[data-disabled]:focus-visible { @media (forced-colors: active) { outline-color: Highlight; } }
     }
+    &[data-slot="segmented-control"],
+    [data-slot="toolbar"] &[data-slot="toolbar-group"] { border-radius: var(--bark-clean-corner); }
     &[data-slot="popover-content"]:focus-visible { outline: 2px solid var(--bark-clean-lit); outline-offset: 2px; }
   }
 }
