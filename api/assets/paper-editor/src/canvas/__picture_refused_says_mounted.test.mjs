@@ -26,8 +26,9 @@ const notices = (canvas) => [...canvas.querySelectorAll("[data-bp-paste-notice]"
 const files = (count) => ["kite", "gull"].slice(0, count).map((name) => new window.File([new Uint8Array([137, 80, 78, 71])], `${name}.png`, { type: "image/png" }));
 
 let previews = 0;
-URL.createObjectURL = () => `blob:made-up-${previews += 1}`;
-URL.revokeObjectURL = () => {};
+let made = 0;
+URL.createObjectURL = () => { previews += 1; return `blob:made-up-${made += 1}`; };
+URL.revokeObjectURL = () => { previews -= 1; }; // those that are left
 
 function send(canvas, kind, count, html) {
   const event = new window.Event(kind, { bubbles: true, cancelable: true });
@@ -49,7 +50,7 @@ async function page([attributes, blocks]) {
 function refused(canvas, before, said) {
   assert.deepEqual(doc(canvas).toJSON(), before.toJSON());
   assert.deepEqual(notices(canvas), [said]);
-  assert.deepEqual([canvas.sent.length, previews], [0, 0], "files sent, previews made");
+  assert.deepEqual([canvas.sent.length, previews], [0, 0], "files sent, previews left");
 }
 
 for (const [way, put] of Object.entries(WAYS)) {
@@ -116,22 +117,21 @@ for (const [way, put] of Object.entries(WAYS)) {
   });
 }
 const pictures = (rule) => new Plugin({ filterTransaction: (tr) => { let good = true; tr.doc.descendants((node) => { if (node.type.name === "bpImage" && !rule(node)) good = false; }); return good; } });
-for (const [way, put] of Object.entries(WAYS)) test(`${way} where a picture must have an alt text: taken, with its file's name`, async () => {
+for (const [way, put] of Object.entries(WAYS)) test(`${way} where the page has a rule for pictures: it is asked with the picture as it goes in, preview and all`, async () => {
   const canvas = await page([{}, [paragraph("p", "Here")]]);
-  canvas._editor.registerPlugin(pictures((node) => node.attrs.alt));
+  canvas._editor.registerPlugin(pictures((node) => node.attrs.alt && node.attrs.uploading && node.attrs.previewUrl));
   await put(canvas, end(canvas, "Here"));
   const alts = [];
   doc(canvas).descendants((node) => { if (node.type.name === "bpImage") alts.push(node.attrs.alt); });
-  assert.deepEqual([alts, canvas.sent.length, notices(canvas)], [["kite"], 1, []]);
+  assert.deepEqual([alts, canvas.sent.length, previews, notices(canvas)], [["kite"], 1, 1, []]);
 });
-test("refused only when it is put in: it says so, and nothing is sent", async () => {
-  for (const rule of [(node) => !node.attrs.uploading, (node) => !node.attrs.previewUrl]) {
+test("refused for what an upload has: it says so, nothing is sent, and every preview is freed", async () => {
+  for (const rule of [(node) => !node.attrs.uploading, (node) => !node.attrs.previewUrl]) for (const count of [1, 2]) {
     const canvas = await page([{}, [paragraph("p", "Here")]]);
     canvas._editor.registerPlugin(pictures(rule));
     const before = doc(canvas);
-    await WAYS.pasted(canvas, end(canvas, "Here"));
-    assert.deepEqual(doc(canvas).toJSON(), before.toJSON());
-    assert.deepEqual([notices(canvas), canvas.sent.length], [[NOT_HERE[0]], 0]);
+    await WAYS.pasted(canvas, end(canvas, "Here"), count);
+    refused(canvas, before, NOT_HERE[count - 1]);
     canvas.remove();
   }
 });

@@ -85,26 +85,52 @@ test("filled in, and refused by a rule that came meanwhile: one sentence, and th
     canvas.remove();
   }
 });
-// While the form is open the host may give the page anew. Only the line the pick was made on goes, wherever it stands now.
+// While the form is open the host may give the page anew. The line the pick was made on goes only where its block is as it
+// was, known by its id. Else it stays, for nobody can tell whose words it holds.
 const PHOTOS = "/srv/photos are here";
-const written = (canvas) => { const out = []; doc(canvas).descendants((node) => { if (node.isTextblock) out.push(node.textContent); else if (node.type.name === "bpOpaque") out.push(node.attrs.bpBlock.port); }); return out; };
-for (const [name, given, want] of [
-  ["the same lines as paragraphs", [paragraph("p1", "/ship"), paragraph("p2", PHOTOS)], ["Bergen", PHOTOS]],
-  ["the lines moved down", [paragraph("p0", "Quite new words"), paragraph("p1", "/ship"), paragraph("p2", PHOTOS)], ["Quite new words", "Bergen", PHOTOS]],
-  ["the line is gone", [paragraph("p2", PHOTOS)], [PHOTOS, "Bergen"]],
-  ["the line says more", [paragraph("p1", "/ship to be"), paragraph("p2", PHOTOS)], ["/ship to be", "Bergen", PHOTOS]],
-  ["two lines say the same", [paragraph("p1", "/ship"), paragraph("p2", "/ship")], ["/ship", "/ship", "Bergen"]],
-  ["the block says more, and another says the same", [{ id: "l", type: "list", items: ["/ship to be", PHOTOS].map(words) }, paragraph("p2", "/ship")], ["/ship to be", PHOTOS, "Bergen", "/ship"]],
+const LINKS = { "data-vocabulary": JSON.stringify({ ...JSON.parse(FIELD["data-vocabulary"]), marks: ["link"] }) };
+const LINKED = { content: [{ type: "link", href: "https://example.org/ship", children: words("/ship") }] };
+const bullets = (...items) => ({ id: "l", type: "list", items: items.map((item) => (typeof item === "string" ? { content: words(item) } : item)) });
+const written = (canvas) => { const out = []; doc(canvas).descendants((node) => { if (node.isTextblock) out.push(`${node.textContent}${node.firstChild?.marks.length ? " (link)" : ""}`); else if (node.type.name === "bpOpaque") out.push(node.attrs.bpBlock.port); }); return out; };
+for (const [name, first, given, want] of [
+  ["its block has moved", bullets("/ship", PHOTOS), [paragraph("p0", "Quite new words"), bullets("/ship", PHOTOS)], ["Quite new words", "Bergen", PHOTOS]],
+  ["another block is new below", bullets("/ship", PHOTOS), [bullets("/ship", PHOTOS), paragraph("p2", "/ship")], ["Bergen", PHOTOS, "/ship"]],
+  ["the same lines are paragraphs", bullets("/ship", PHOTOS), [paragraph("p1", "/ship"), paragraph("p2", PHOTOS)], ["/ship", PHOTOS, "Bergen"]],
+  ["the line is gone", bullets("/ship", PHOTOS), [paragraph("p2", PHOTOS)], [PHOTOS, "Bergen"]],
+  ["the line says more", bullets("/ship", PHOTOS), [bullets("/ship to be", PHOTOS)], ["/ship to be", PHOTOS, "Bergen"]],
+  ["only another line of its block is changed", bullets("/ship", PHOTOS), [bullets("/ship", "Photos")], ["/ship", "Photos", "Bergen"]],
+  ["two items that read the same change places", bullets("/ship", LINKED), [bullets(LINKED, "/ship")], ["/ship (link)", "/ship", "Bergen"]],
+  ["the same, with an empty line above", bullets("/ship", LINKED), [paragraph("p0", "Docs"), paragraph("p1", ""), bullets(LINKED, "/ship"), paragraph("q", "Tail")], null],
+  ["another block stands where it stood, and a link reads the same", bullets("/ship"), [paragraph("p0", "Docs"), paragraph("p1", ""), paragraph("p2", "Deployment commands"), { ...paragraph("p3"), ...LINKED }], null],
 ]) test(`the page is given anew while the form is open (${name}): no other words are taken away`, async () => {
-  const canvas = await mount(FIELD, [{ id: "l", type: "list", items: ["/ship", PHOTOS].map(words) }]), asks = form(canvas);
+  const canvas = await mount(LINKS, [first]), asks = form(canvas);
   select(canvas, end(canvas, "/ship"));
   canvas._chooseSlash(PICKS.ship);
   await tick(60);
   canvas.blocks = given;
   await tick(60);
+  const before = written(canvas).filter(Boolean);
   asks.answer({ port: "Bergen" });
   await tick(60);
-  assert.deepEqual([written(canvas), notices(canvas)], [want, []]);
+  assert.deepEqual([written(canvas).filter((line) => line && line !== "Bergen"), notices(canvas)], [want ? want.filter((line) => line !== "Bergen") : before, []]);
+  assert.equal(written(canvas).filter((line) => line === "Bergen").length, 1, "the block goes in");
+  if (want) assert.deepEqual(written(canvas), want);
+});
+test("a line written just before the pick is replaced; a new paragraph that was saved meanwhile stays", async () => {
+  for (const [above, wait, want] of [[paragraph("p", "Above"), 10, ["Above", "Bergen", "Below"]], [bullets("Above"), 1200, ["Above", "Bergen", "Below"]],
+    [paragraph("p", "Above"), 1200, ["Above", "/ship", "Bergen", "Below"]]]) {
+    const canvas = await mount(FIELD, [above, paragraph("q", "Below")]), asks = form(canvas);
+    select(canvas, end(canvas, "Above"));
+    canvas._editor.commands.keyboardShortcut("Enter");
+    type(canvas, "/ship");
+    assert.ok(canvas._slash.isOpen(), "the menu is open");
+    canvas._chooseSlash(PICKS.ship);
+    await tick(wait); // the longer one is past the save of the line, and its answer
+    asks.answer({ port: "Bergen" });
+    await tick(60);
+    assert.deepEqual([written(canvas), notices(canvas)], [want, []]);
+    canvas.remove();
+  }
 });
 test("taken: the block stands below the list, nothing is said, and undo brings the line back", async () => {
   for (const [kind, item] of Object.entries(PICKS)) {

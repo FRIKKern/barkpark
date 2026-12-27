@@ -379,20 +379,14 @@ export function _insertImageFiles(view, files, atPos, imageAlt = null) {
     const nodes = files.map((file) => {
       const key = "up-" + (++this._uploadSeq) + "-" + Date.now().toString(36);
       const alt = imageAlt ?? String(file.name || "image").replace(/\.[a-z0-9]+$/i, "");
-      return { key, file, node: imageType.create({ bpId: null, bpType: "image", src: null, alt, uploadFileAlt: imageAlt == null ? alt : null, uploading: true, previewUrl: null, uploadKey: key }) };
-    });
-    // Asked first, with the pictures as they will be: of one the page refuses, nothing is sent and no preview is left behind.
-    const asked = place(nodes.map((n) => n.node));
-    if (!state.filterTransaction(asked)) return sayNotAdded(this, state, asked, files.length);
-    for (const n of nodes) {
       let previewUrl = null;
-      try { previewUrl = URL.createObjectURL(n.file); } catch (_) {}
-      n.node = imageType.create({ ...n.node.attrs, previewUrl });
-    }
+      try { previewUrl = URL.createObjectURL(file); } catch (_) {}
+      return { key, file, node: imageType.create({ bpId: null, bpType: "image", src: null, alt, uploadFileAlt: imageAlt == null ? alt : null, uploading: true, previewUrl, uploadKey: key }) };
+    });
     const tr = place(nodes.map((n) => n.node));
     // Dropped in a cell, the page stays at that cell: the cursor may be far from it.
     view.dispatch(inTable && atPos != null ? tr : tr.scrollIntoView());
-    if (view.state.doc === state.doc) { // refused all the same
+    if (view.state.doc === state.doc) { // refused: nothing is sent, and no preview is left behind
       for (const { node: { attrs: { previewUrl } } } of nodes) if (previewUrl) URL.revokeObjectURL(previewUrl);
       return sayNotAdded(this, state, tr, files.length);
     }

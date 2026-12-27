@@ -195,6 +195,46 @@ await run([
     }
   }],
 
+  ["the caret goes to another line that begins with \"/\" while the menu is open: the menu closes, and Enter takes no words", async () => {
+    const table = { id: "box", type: "table", head: [words("/etc")], rows: [[words("a1")]] };
+    const part = { id: "box", type: "section", blocks: [paragraph(null, "/etc")] };
+    for (const box of [table, part, tasks("box", item("/etc", false)), paragraph("box", "/etc")]) {
+      const { canvas } = await open([paragraph("above", ""), box]);
+      const { state } = canvas._editor;
+      let at = null;
+      state.doc.descendants((node, pos) => { if (node.isTextblock && node.textContent === "/etc") at = pos + 5; });
+      canvas._editor.view.focus();
+      select(canvas, 1);
+      type(canvas, "/head");
+      assert.ok(canvas._slash.isOpen(), "the menu is open");
+      select(canvas, 3);
+      assert.ok(canvas._slash.isOpen(), "and stays while the caret is in its line");
+      select(canvas, at + "/head".length);
+      assert.equal(canvas._editor.state.selection.$from.parent.textContent, "/etc");
+      assert.equal(canvas._slash.isOpen(), false, `${box.type}: closed`);
+      press(canvas, "Enter", { code: "Enter", keyCode: 13 });
+      const text = canvas._editor.state.doc.textContent;
+      assert.ok(text.includes("/head") && text.includes("/etc"), `${box.type}: ${text}`);
+      assert.ok(!shown(canvas).includes("<heading>"), shown(canvas));
+      canvas.remove();
+    }
+  }],
+
+  ["the menu stays through typing, a change elsewhere and the save of its line", async () => {
+    const { canvas } = await open([paragraph("above", "Above"), paragraph("below", "Below")]);
+    write(canvas, "hea", { after: "Above" });
+    const { view } = canvas._editor;
+    canvas.flushPendingChanges();
+    assert.ok(canvas._slash.isOpen(), "after its save");
+    const tr = view.state.tr.insertText("x", 1);
+    view.dispatch(tr);
+    assert.ok(canvas._slash.isOpen(), "after a change above");
+    type(canvas, "d");
+    assert.ok(canvas._slash.isOpen(), "after a letter more");
+    press(canvas, "Enter", { code: "Enter", keyCode: 13 });
+    assert.equal(shown(canvas), "xAbove | <heading> | Below");
+  }],
+
   ["a bulleted list, as before", async () => {
     const { canvas, asked } = await open(around(dots("list", MILK, item("Bread"))));
     pick(canvas, "image", { after: "Milk" });

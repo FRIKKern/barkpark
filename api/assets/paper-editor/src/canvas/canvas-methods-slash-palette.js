@@ -299,7 +299,23 @@ export function _openSlash(query = "") {
       });
       if (this.dispatchEvent(event)) offer.dismiss();
     } : null;
+    if (!this._slash.isOpen()) closeWhenLeft(this);
     this._slash.open(this._caretRect(), query, this, present);
+  }
+
+  // The menu belongs to the line it was opened on. When the caret leaves that line the menu closes, so that no key and no
+  // pick lands on another line's words. Typing on in the line keeps it.
+  function closeWhenLeft(canvas) {
+    const editor = canvas._editor;
+    let line = editor.state.selection.$from.start();
+    const look = ({ transaction, appendedTransactions = [] }) => {
+      for (const { mapping } of [transaction, ...appendedTransactions]) line = mapping.map(line, -1);
+      const { $anchor, $head } = editor.state.selection;
+      if (canvas._slash?.isOpen() && $anchor.start() === line && $head.start() === line) return;
+      editor.off("transaction", look);
+      canvas._closeSlash();
+    };
+    editor.on("transaction", look);
   }
 
 export function _closeSlash() {
@@ -498,13 +514,6 @@ export function _closeSlash() {
     insert(canvas._editor);
   }
 
-  // Where the lines that hold only `text`, a "/query", begin.
-  function slashLines(doc, text) {
-    const starts = [];
-    doc.descendants((node, pos) => { if (isSlashLine(node) && node.textContent === text) starts.push(pos + 1); });
-    return starts;
-  }
-
   // Puts a declared object block into the editor it is given: the page's, or the copy that is asked first.
   const objectInto = (canvas, ...args) => (editor) => _insertObjectBlock.call({ _editor: editor, _editable: canvas._editable }, ...args);
 
@@ -552,22 +561,19 @@ export function _chooseSlash(item) {
       // Asked before the form opens: nothing is filled in for a block the page refuses. The line leaves its list when the
       // form is saved, so a cancelled one leaves it there.
       if (!pageTakes(this, objectInto(this, item.type), true)) return;
-      const { state: { doc, selection: { $from } } } = this._editor;
-      const query = $from.parent.textContent;
-      const lines = slashLines(doc, query);
-      const which = lines.indexOf($from.start());
-      const idsOf = (node) => node.content.content.map((block) => block.attrs.bpId);
-      const id = $from.node(1)?.attrs.bpId;
-      const own = idsOf(doc).filter((each) => each === id).length === 1 ? id : null; // a split leaves one id on both halves
-      // The page may have changed behind the form. Only the line the pick was made on is replaced, wherever it stands now,
-      // and only while it holds the same "/query". Where it cannot be told, the block goes in and no words are taken away.
+      const { doc, selection: { $from } } = this._editor.state;
+      const index = $from.index(0);
+      const caret = $from.pos - $from.before(1);
+      // The page may have changed behind the form. The line is replaced only where the page is as it was, or where its block,
+      // known by an id that no other has, is: it may have moved. Else the block goes in and no words are taken away. So a new
+      // line that got its id from a save meanwhile stays.
       const insert = (values) => {
-        const { doc: page } = this._editor.state;
-        const now = slashLines(page, query);
-        const told = which >= 0 && now.length === lines.length
-          && (!own || !idsOf(page).includes(own) || page.resolve(now[which]).node(1).attrs.bpId === own);
-        if (!told) return void this._insertObjectBlock(item.type, values, { keepLine: true });
-        this._editor.commands.setTextSelection(now[which] + query.length);
+        const { doc: now } = this._editor.state;
+        const kept = doc.child(index);
+        const holds = (blocks) => blocks.content.content.flatMap((block, i) => (block.attrs.bpId === kept.attrs.bpId ? [i] : []));
+        const [at, ...more] = now.eq(doc) ? [index] : kept.attrs.bpId && holds(doc).length === 1 ? holds(now) : [];
+        if (at === undefined || more.length || !now.child(at).eq(kept)) return void this._insertObjectBlock(item.type, values, { keepLine: true });
+        this._editor.commands.setTextSelection(now.content.content.slice(0, at).reduce((sum, block) => sum + block.nodeSize, caret));
         insertLifted(this, objectInto(this, item.type, values));
       };
       // A declared object block with fields asks for them first (inline-object.js);
