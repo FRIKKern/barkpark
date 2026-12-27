@@ -865,6 +865,25 @@ describe('the retro look', () => {
     return [['chosen', 'window', 1.5], ['chosen', 'track', 1.25], ['hover', 'menu', 1.25], ['hair', 'window', 1.8], ['hair', 'menu', 1.8], ['slab', 'window', 1.2]]
       .map(([a, b, floor]) => [`${a} on ${b}, ${scheme}`, ratio(rgba(read(`--bark-retro-${a}`)), rgba(read(`--bark-retro-${b}`))), floor]).filter(([, got, floor]) => !(got >= floor)).map(([name]) => name)
   }
+  it('only in dark the passive lines step back from the frame, still 1.8:1 on the window and menu', () => {
+    const css = readFileSync(join(import.meta.dirname, '..', 'build', 'look-page.css'), 'utf8')
+    const look = lookOf('folder', 'a mouse', base + '\n' + css)
+    for (const scheme of SCHEMES) {
+      const doc = parser.parseFromString(renderLookPage('retro'), 'text/html')
+      doc.documentElement.setAttribute('data-color-scheme', scheme)
+      const read = (prop) => look.colour(doc.documentElement, prop)
+      const line = read('--lp-line')
+      expect(read('--bark-retro-hair')).toBe(scheme === 'dark' ? '#4d4d4d' : '#bdbdbd')
+      for (const slot of ['toolbar-separator', 'menu-separator'])
+        expect(look.colour(doc.querySelector(`[data-slot="${slot}"]`), 'background-color'), slot).toBe(line)
+      for (const ground of ['window', 'menu']) {
+        const step = ratio(rgba(line), rgba(read(`--bark-retro-${ground}`)))
+        expect(step, ground).toBeGreaterThanOrEqual(1.8)
+        if (scheme === 'dark') expect(step, ground).toBeLessThan(2)
+        else expect(line).toBe(read('--bark-retro-hair'))
+      }
+    }
+  })
   it('what is chosen, the row under the hand and the lines are seen in the dark as in the light, and red when they fade', () => {
     for (const scheme of SCHEMES) expect(steps(base, scheme)).toEqual([])
     for (const [now, faint, says] of [

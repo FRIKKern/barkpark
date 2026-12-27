@@ -23,6 +23,7 @@
   --lp-title: 1.25rem;
   --lp-title-weight: 600;
 }
+[data-look="retro"] { --lp-line: var(--bark-retro-divider); }
 [data-look="clean"] {
   --lp-page: var(--bark-clean-desk);
   --lp-card: var(--bark-clean-window);

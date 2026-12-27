@@ -1308,6 +1308,7 @@
   --bark-retro-soft: var(--ui-muted-foreground);
   --bark-retro-off: var(--ui-muted-foreground);
   --bark-retro-hair: var(--ui-input);
+  --bark-retro-divider: var(--bark-retro-hair);
   --bark-retro-edge: var(--ui-input);
   --bark-retro-frame: var(--ui-input);
   --bark-retro-mark: var(--ui-foreground);
@@ -1362,6 +1363,7 @@
   --bark-retro-off: light-dark(#838383, #757575);
   /* The hairline only says where a thing ends; it is still seen at a glance in the dark. */
   --bark-retro-hair: light-dark(#bdbdbd, #4d4d4d);
+  --bark-retro-divider: light-dark(var(--bark-retro-hair), #424242);
   --bark-retro-edge: light-dark(#838383, #707070);
   /* What lies on the page has a frame one step stronger than the edge of a button or a field. */
   --bark-retro-frame: light-dark(#6e6e6e, #929292);
@@ -1511,7 +1513,7 @@
       --bark-retro-box-edge: var(--bark-retro-hair);
       --bark-retro-box-ink: var(--bark-retro-ink);
     }
-    &[data-slot="toolbar-separator"] { background-color: var(--bark-retro-hair); }
+    &[data-slot="toolbar-separator"] { background-color: var(--bark-retro-divider); }
     &[data-slot="segmented-control-item"],
     [data-slot="toolbar"] &[data-slot="toggle"],
     [data-slot="toolbar"] &[data-slot="toolbar-button"],
@@ -1626,7 +1628,7 @@
     [data-slot="menu-item"][data-highlighted] &[data-slot="menu-shortcut"],
     [data-slot="menu-checkbox-item"][data-highlighted] &[data-slot="menu-shortcut"],
     [data-slot="menu-radio-item"][data-highlighted] &[data-slot="menu-shortcut"] { color: var(--bark-retro-ink); }
-    &[data-slot="menu-separator"] { background-color: var(--bark-retro-hair); }
+    &[data-slot="menu-separator"] { background-color: var(--bark-retro-divider); }
     &[data-slot="popover-title"] { font-size: 1rem; line-height: 1.5rem; }
     &[data-slot="popover-description"] { font-size: 0.875rem; }
   }
