@@ -98,3 +98,10 @@ for (const page of PICTURE_PAGES) {
   writeFileSync(path, text.replace(/\n<sub>[^\n]*pending a retake \(task-[0-9a-f]{16}\)\.<\/sub>\n/g, ''))
 }
 console.log(`pictures: ${SECTIONS.length + 3} written to ${images}, stamp ${pictureStamp()}`)
+// Throwaway branch, never merged: the pictures of the two looks and the run by keys go out with this run's upload.
+const { execFileSync, spawnSync } = await import('node:child_process')
+execFileSync(process.execPath, [join(root, 'build', 'look-shots.mjs'), join(images, 'look')], { stdio: 'inherit', env: { ...process.env, LOOK_SHOTS_CHANNEL: 'chrome' } })
+const keys = spawnSync(process.execPath, [join(root, 'build', 'look-keys.mjs'), join(images, 'look-keys')], { stdio: 'inherit', timeout: 210_000, env: { ...process.env, LOOK_SHOTS_CHANNEL: 'chrome' } })
+// Its exit code is kept beside the pictures: a red case must not stop the upload that shows it.
+writeFileSync(join(images, 'look-keys-exit.txt'), `status ${keys.status} signal ${keys.signal}\n`)
+console.log(`look-keys: status ${keys.status} signal ${keys.signal}`)
