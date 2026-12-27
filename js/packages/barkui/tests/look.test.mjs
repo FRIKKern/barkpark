@@ -382,7 +382,7 @@ function measure(look, html, of = CLEAN) {
       // A choice and a tool that stays on lie on their group's track, and that on the ground.
       const ground = track ? on(rgba(look.colour(track, 'background-color') ?? 'transparent'), behind) : behind
       const fill = on(rgba(get('background-color') ?? 'transparent'), ground)
-      const line = () => rgba(get('border-color'))
+      const line = () => rgba(of.line ? of.line(get) : get('border-color'))
       const got = {
         words: () => ratio(rgba(get(c.ink ? of[c.ink] : 'color')), fill),
         edge: () => ratio(on(line(), fill), ground),
@@ -653,6 +653,12 @@ describe('the page in both looks', () => {
     for (const name of LOOKED) expect(doc.querySelectorAll(parts.find((p) => p.name === name).json.element).length, name).toBeGreaterThan(0)
     for (const s of ['[data-slot="segmented-control-item"][data-checked]', '[data-slot="toggle"][data-pressed]', '[data-slot="input"][data-invalid]', '[data-slot="input"][data-readonly]', '[data-slot="input"][data-disabled]', '[data-slot="menu-item"][data-disabled]']) expect(doc.querySelector(s), s).not.toBeNull()
   })
+  it('has one choice of uneven words, so a box that cuts its longest is seen', () => {
+    const doc = parser.parseFromString(renderLookPage('nested'), 'text/html')
+    const lengths = [...doc.querySelectorAll('[data-look="retro"] > .lp-actions > [data-slot="segmented-control"]')].map((el) => [...el.querySelectorAll('[data-slot="segmented-control-item"]')].map((i) => i.textContent.length))
+    expect(lengths.length).toBeGreaterThan(1)
+    for (const each of lengths) expect(Math.max(...each) / Math.min(...each)).toBeGreaterThan(4)
+  })
   it('nests each look in the other, three deep', () => {
     const doc = parser.parseFromString(renderLookPage('nested'), 'text/html')
     const chain = (el) => { const out = []; for (let n = el; n; n = n.parentElement) if (n.dataset.piece) out.unshift(n.dataset.look); return out.join(' > ') }
@@ -661,17 +667,26 @@ describe('the page in both looks', () => {
 })
 
 // ---------- the retro look ----------
-const RETRO_SLOTS = ['button', 'segmented-control', 'segmented-control-item', 'segmented-control-indicator', 'field-label', 'field-description', 'field-error', 'input', 'menu-trigger', 'popover-trigger', 'popover-close', 'popover-content', 'popover-title', 'popover-description', 'menu-content', 'menu-item', 'menu-checkbox-item', 'menu-radio-item', 'menu-item-indicator', 'menu-group-label', 'menu-shortcut', 'menu-separator', 'toolbar', 'toolbar-separator', 'toolbar-button', 'toolbar-link', 'toggle']
+const RETRO_SLOTS = ['button', 'segmented-control', 'segmented-control-item', 'segmented-control-indicator', 'field-label', 'field-description', 'field-error', 'input', 'menu-trigger', 'popover-trigger', 'popover-close', 'popover-content', 'popover-title', 'popover-description', 'menu-content', 'menu-item', 'menu-checkbox-item', 'menu-radio-item', 'menu-item-indicator', 'menu-group-label', 'menu-shortcut', 'menu-separator', 'toolbar', 'toolbar-group', 'toolbar-separator', 'toolbar-button', 'toolbar-link', 'toggle']
 const opener = (slot, more = '') => (s) => `<button data-read data-slot="${slot}" ${more} ${s}>More</button>`
 const close = (s) => `<button data-read data-slot="popover-close" data-popover-corner aria-label="Close" ${s}><svg></svg></button>`
+/** Each control, the measure that says how high it is, what that is for a pointer, and for a finger where it is not 44. */
 const EVERY = [
   ['button', button(), 'height', 36], ['small button', button('data-size="sm"'), 'height', 28], ['main action', button('data-variant="solid" data-size="lg"'), 'height', 44],
   ['menu trigger', opener('menu-trigger'), 'height', 36], ['quiet menu trigger', opener('menu-trigger', 'data-variant="ghost"'), 'height', 36], ['popover trigger', opener('popover-trigger'), 'height', 36],
   ['popover close', close, 'height', 36], ['popover close, across', close, 'width', 36],
-  ['choice', choice('data-unchecked'), 'height', 30], ['choice, chosen', choice('data-checked'), 'height', 30], ['format toggle', bar('toggle'), 'height', 30], ['format, on', bar('toggle', 'data-pressed'), 'height', 30],
-  ['format button', bar('toolbar-button'), 'height', 30], ['format link', bar('toolbar-link'), 'height', 30], ['field', field(), 'height', 36], ['menu row', row(), 'min-height', 32],
+  ['choice', choice('data-unchecked'), 'height', 30, 38], ['choice, chosen', choice('data-checked'), 'height', 30, 38], ['format toggle', bar('toggle'), 'height', 30, 38], ['format, on', bar('toggle', 'data-pressed'), 'height', 30, 38],
+  ['format button', bar('toolbar-button'), 'height', 30, 38], ['format link', bar('toolbar-link'), 'height', 30, 38], ['field', field(), 'height', 36], ['menu row', row(), 'min-height', 32],
 ]
-const CUT = [...EVERY.map(([name, html]) => [name, html]), ...['segmented-control', 'toolbar', 'menu-content', 'popover-content'].map((slot) => [slot, (s) => `<div data-read data-slot="${slot}" ${s}></div>`])]
+const blank = (slot) => [slot, (s) => `<div data-read data-slot="${slot}" ${s}></div>`]
+/** What is cut out of the page, and what lies on the page's words and is painted whole. */
+const CUT = [...EVERY.map(([name, html]) => [name, html]), ...['segmented-control', 'toolbar'].map(blank)]
+const PANELS = ['menu-content', 'popover-content'].map(blank)
+const CORNERS = [['', 4], ['data-corner="soft"', 4], ['data-corner="stitch"', 2], ['data-corner="round"', 6], ['data-corner="square"', 0]]
+
+/** Everything that draws the cut and the line. */
+const DRAWN = [...['image', 'position', 'size', 'repeat', 'origin'].map((p) => `background-${p}`), ...['image', 'position', 'size', 'repeat', 'origin', 'clip', 'composite'].map((p) => `mask-${p}`)]
+const ofRetro = (rule) => Boolean(rule.scope?.from.some((s) => s.includes('data-look="retro"')))
 
 describe('the retro look', () => {
   const at = (look, body, html = 'data-look="retro" data-color-scheme="light"') => {
@@ -683,12 +698,15 @@ describe('the retro look', () => {
     grounds: ['--bark-retro-desk', '--bark-retro-window', '--bark-retro-menu'],
     track: '[data-slot="segmented-control"], [data-slot="toolbar"]',
     placeholder: '--bark-retro-soft',
-    // The ring is the box's own edge, so it is read against the ground outside and against what lies inside it.
-    ring: (read, name, ground, fill) => {
-      const m = /^inset 0 0 0 1px (.+)$/.exec(read('box-shadow') ?? '')
-      if (!m || m[1] !== read('border-color')) throw new Error(`${name}: no ring, ${read('box-shadow')} in ${read('border-color')}`)
+    // The line of a menu and a popover is painted, not a border (drawn further down).
+    line: (read) => read(read('border-color') === 'transparent' ? '--bark-retro-box-edge' : 'border-color'),
+    // The outer line is the box's own edge and is read against the ground outside; both are read against the gap between.
+    ring: (read, name, ground) => {
+      const line = read('--bark-retro-ring')
+      if (!line || line !== read('border-color')) throw new Error(`${name}: no ring, ${line} in ${read('border-color')}`)
       const gap = rgba(read('--bark-retro-gap'))
-      return Math.min(ratio(rgba(m[1]), ground), ratio(rgba(m[1]), gap[3] ? gap : fill))
+      if (gap[3] !== 1) throw new Error(`${name}: a gap that is seen through`)
+      return Math.min(ratio(rgba(line), ground), ratio(rgba(line), gap))
     },
     more: [
       ['button', button(), ['rest', 'hover'], 'edge'],
@@ -776,18 +794,52 @@ describe('the retro look', () => {
     }
   })
 
-  it('a control has its own height for a pointer, and 44px for a finger, every one of them', () => {
-    for (const shape of Object.keys(SHAPES)) for (const [name, html, prop, high] of EVERY) {
+  it('a control has its own height for a pointer, and for a finger 44px of its own or 38 in a box of 44', () => {
+    for (const shape of Object.keys(SHAPES)) for (const [name, html, prop, high, finger = 44] of EVERY) {
       expect(px(get(html(''), { shape })(prop)), `${shape}, ${name}`).toBe(high)
-      expect(px(get(html(''), { shape, screen: 'a finger' })(prop)), `${shape}, ${name}, a finger`).toBe(44)
+      expect(px(get(html(''), { shape, screen: 'a finger' })(prop)), `${shape}, ${name}, a finger`).toBe(finger)
     }
     for (const shape of Object.keys(SHAPES)) {
       expect(px(get(field()(''), { shape, screen: 'a finger' })('font-size'))).toBe(16)
       for (const [name, html] of EVERY.filter(([n]) => !/field|close|small|main/.test(n))) expect(px(get(html(''), { shape })('font-size')), `${shape}, ${name}`).toBe(14)
     }
   }, 60_000)
+  const HOSTS = [
+    ['segmented-control', '<span data-read data-slot="segmented-control"><span id="in" data-slot="segmented-control-item" data-unchecked>Web</span></span>'],
+    ['toolbar', '<span data-read data-slot="toolbar"><button id="in" data-slot="toolbar-button">Link</button></span>'],
+    ['toolbar-group', '<span data-slot="toolbar"><span data-read data-slot="toolbar-group"><button id="in" data-slot="toggle">Bold</button></span></span>'],
+  ]
+  it('a choice and a row of tools are as high as the buttons beside them, 36 and 44px, and each box in them is pressed at 44', () => {
+    for (const shape of Object.keys(SHAPES)) for (const [screen, high] of [['a mouse', 36], ['a finger', 44]]) for (const [name, html] of HOSTS) {
+      const doc = page(html, 'data-look="retro"')
+      const [host, box] = [doc.querySelector('[data-read]'), doc.getElementById('in')].map((el) => (prop) => lookOf(shape, screen).colour(el, prop))
+      const at = `${shape}, ${screen}, ${name}`
+      if (name !== 'toolbar-group') expect(px(box('height')) + 2 * px(host('padding')) + 2 * px(host('border-width')), at).toBe(high)
+      // What does not fit goes on a new line, and the lines stand 44px apart under a finger.
+      expect(host('flex-wrap'), at).toBe('wrap')
+      expect(px(box('height')) + px(host('row-gap')), at).toBe(screen === 'a finger' ? 44 : 32)
+    }
+    // The reach is a pseudo-element, which the cascade above does not read, so the sheet is asked.
+    const reach = (screen) => own(screen).rules.filter((r) => ofRetro(r) && r.selector.endsWith('::after'))
+    expect(reach('a mouse')).toEqual([])
+    const [rule, ...more] = reach('a finger')
+    expect(more).toEqual([])
+    for (const slot of ['segmented-control-item', 'toggle', 'toolbar-button', 'toolbar-link']) expect(rule.selector).toContain(`[data-slot="${slot}"]`)
+    const said = Object.fromEntries(rule.decls.map((d) => [d.prop, d.value]))
+    expect(said).toMatchObject({ position: 'absolute', content: '""', 'inset-inline': '0' })
+    const inside = 38 - 2 // what lies inside the border of a box of 38, which is what the inset counts from
+    const inset = px(said['inset-block'].replace('var(--bark-retro-touch)', '2.75rem').replace('100%', `${inside}px`))
+    expect(inside - 2 * inset).toBe(44)
+  })
+  it('a box in a choice is as wide as its own word, never one width for all', () => {
+    for (const shape of Object.keys(SHAPES)) for (const screen of ['a mouse', 'a finger']) for (const more of ['data-checked', 'data-unchecked']) {
+      const it = get(choice(more)(''), { shape, screen })
+      expect(it('flex'), `${shape}, ${screen}`).toBe('1 0 auto')
+      expect([it('width'), it('max-width'), it('flex-shrink')], `${shape}, ${screen}`).toEqual([undefined, undefined, undefined])
+    }
+  })
   it('what stands side by side is one box: a button, and what opens a menu or a popover, are the same in every state', () => {
-    const PROPS = ['height', 'padding-inline', 'font-size', 'font-weight', 'line-height', 'border-color', 'background-color', 'color', 'border-radius', 'clip-path', 'background-image', 'background-position', 'background-size', 'box-shadow', 'transition']
+    const PROPS = ['height', 'padding-inline', 'font-size', 'font-weight', 'line-height', 'border-color', 'background-color', 'color', 'border-radius', 'clip-path', ...DRAWN, 'box-shadow', 'transition']
     each((shape, scheme, where) => {
       for (const more of ['', 'data-variant="solid"', 'data-variant="ghost"', 'data-variant="destructive"', 'data-disabled']) for (const pin of Object.values(PIN)) {
         const [a, ...others] = ['button', 'menu-trigger', 'popover-trigger'].map((slot) => { const read = get(opener(slot, more)(pin), { shape, scheme }); return PROPS.map((p) => read(p)) })
@@ -795,51 +847,145 @@ describe('the retro look', () => {
       }
     })
   }, 60_000)
-  it('one cut and one line of stitches on every box, each line whole at every step, at rest and under the keys, in every knit corner', () => {
-    const lay = (text, W, H) => splitTop(text).map((pair) => splitTop(pair, ' ')).map(([x, y]) => [[x, W], [y, H]])
-    const length = (text, all) => { const value = px(text.replaceAll('100%', `${all}px`)); if (!Number.isFinite(value)) throw new Error(`no length: ${text}`); return value }
-    const draw = (read, W, H, bands) => {
-      const pts = lay(/^polygon\(([^]*)\)$/.exec(read('clip-path').trim())[1], W, H).map((p) => p.map(([v, all]) => length(v, all)))
-      const inside = (x, y) => {
-        if (x < 0 || y < 0 || x >= W || y >= H) return false
-        let is = false
-        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-          const [[a, b], [c, d]] = [pts[i], pts[j]]
-          if (b > y + 0.5 !== d > y + 0.5 && x + 0.5 < ((c - a) * (y + 0.5 - b)) / (d - b) + a) is = !is
+  const length = (text, all) => { const value = px(text.replaceAll('100%', `${all}px`)); if (!Number.isFinite(value)) throw new Error(`no length: ${text}`); return value }
+  /** The layers of a background or a mask on a box of W by H with a border of 1px, first on top, as [colour, holds(x, y)]. */
+  const layersOf = (read, kind, W, H) => {
+    const images = splitTop(read(`${kind}-image`))
+    const of = (prop, none) => { const all = splitTop(read(`${kind}-${prop}`) ?? none); return (i) => all[i % all.length] }
+    const [at, size, repeat, origin, clip] = [of('position'), of('size'), of('repeat'), of('origin'), of('clip', 'border-box')]
+    return images.map((image, i) => {
+      const [from, to] = [origin(i), clip(i)].map((name) => ({ 'border-box': 0, 'padding-box': 1 })[name])
+      if (from === undefined || to === undefined) throw new Error(`a box the test cannot read: ${origin(i)}, ${clip(i)}`)
+      const axes = [W, H].map((all, k) => {
+        const area = all - 2 * from
+        const long = length(splitTop(size(i), ' ')[k], area)
+        const place = splitTop(at(i), ' ')[k]
+        // A percentage in a position leaves room for the size of what is placed.
+        const start = from + length(place, area) - (place.includes('100%') ? long : 0)
+        const over = repeat(i) === 'repeat' || repeat(i) === (k ? 'repeat-y' : 'repeat-x')
+        return (n) => n >= to && n < all - to && (over ? long > 0 : n >= start && n < start + long)
+      })
+      return [/^linear-gradient\((.+) 0 0\)$/.exec(image)[1], (x, y) => axes[0](x) && axes[1](y)]
+    })
+  }
+  /** What is left of a box of W by H when the look has cut it: a layer that excludes turns what lies under it. */
+  const maskOf = (read, W, H) => {
+    if (read('mask-composite') !== 'exclude') throw new Error(`a mask the test cannot read: ${read('mask-composite')}`)
+    const holes = layersOf(read, 'mask', W, H)
+    return (x, y) => x >= 0 && y >= 0 && x < W && y < H && holes.filter(([, holds]) => holds(x, y)).length % 2 === 1
+  }
+  /** The same for a box with the sheet's own knit corner, which is a clip-path. */
+  const clipOf = (read, W, H) => {
+    const pts = splitTop(/^polygon\(([^]*)\)$/.exec(read('clip-path').trim())[1]).map((p) => splitTop(p, ' ').map((v, k) => length(v, k ? H : W)))
+    return (x, y) => {
+      let is = false
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [[a, b], [c, d]] = [pts[i], pts[j]]
+        if (b > y + 0.5 !== d > y + 0.5 && x + 0.5 < ((c - a) * (y + 0.5 - b)) / (d - b) + a) is = !is
+      }
+      return is && x >= 0 && y >= 0 && x < W && y < H
+    }
+  }
+  /** What is painted at each pixel of the box: the border, or the first layer that holds it; undefined is the fill. */
+  const paintOf = (read, W, H) => {
+    const layers = layersOf(read, 'background', W, H)
+    const border = read('border-color')
+    return (x, y) => (Math.min(x, y, W - 1 - x, H - 1 - y) < 1 && border !== 'transparent' ? border : layers.find(([, holds]) => holds(x, y))?.[0])
+  }
+  /** Whether a pixel of the shape lies within w of its outside, corner to corner too. */
+  const near = (inside, x, y, w) => { for (let dy = -w; dy <= w; dy++) for (let dx = -w; dx <= w; dx++) if (!inside(x + dx, y + dy)) return true; return false }
+  /** How many pixels are not what `want(x, y)` says, over the pixels of the shape. */
+  const wrongIn = (W, H, inside, got, want) => {
+    let [wrong, read] = [0, 0]
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inside(x, y)) { read++; if (got(x, y) !== want(x, y)) wrong++ }
+    if (read < (W * H) / 2) throw new Error(`only ${read} pixels are left of ${W} by ${H}`)
+    return wrong
+  }
+  const SIZES = [[71, 36], [30, 30]]
+
+  it('cuts the silhouette the sheet cuts, pixel for pixel, in every knit corner', () => {
+    for (const shape of Object.keys(SHAPES)) for (const [corner, deep] of CORNERS) {
+      const plain = at(lookOf(shape), button()(''), corner)
+      const it = get(button()(''), { shape, html: corner })
+      expect(px(it('--bark-corner')), corner).toBe(deep)
+      for (const [W, H] of SIZES) {
+        const [a, b] = [clipOf(plain, W, H), maskOf(it, W, H)]
+        let gone = 0
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+          expect(b(x, y), `${shape}, ${corner}, ${x} ${y} of ${W} by ${H}`).toBe(a(x, y))
+          if (!a(x, y)) gone++
         }
-        return is
+        // Two patches in each of four corners: 2 by the depth, and what is left of the depth by 2.
+        expect(gone, `${shape}, ${corner}`).toBe(deep ? 4 * (2 * deep + 2 * (deep - 2)) : 0)
       }
-      const images = splitTop(read('background-image'))
-      const sizes = lay(read('background-size'), W, H).map((p) => p.map(([v, all]) => length(v, all)))
-      // A percentage in a position leaves room for the size of what is placed.
-      const rects = lay(read('background-position'), W, H).map((p, i) => { const size = sizes[i % sizes.length]; return p.map(([v, all], k) => [length(v, all) - (v.includes('100%') ? size[k] : 0), size[k]]) })
-      const [ring, gap] = [images[0], images.at(-1)]
-      let wrong = 0
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        if (!inside(x, y)) continue
-        const from = (w) => { for (let dy = -w; dy <= w; dy++) for (let dx = -w; dx <= w; dx++) if (!inside(x + dx, y + dy)) return true; return false }
-        const top = images.findIndex((_, i) => rects[i % rects.length].every(([start, size], k) => (k ? y : x) >= start && (k ? y : x) < start + size))
-        const side = Math.min(x, y, W - 1 - x, H - 1 - y) < bands[0]
-        const got = side ? ring : images[top]
-        const want = from(bands[0]) ? ring : bands[1] && from(bands[1]) ? gap : undefined
-        if (got !== want) wrong++
-      }
-      return wrong
     }
-    for (const shape of Object.keys(SHAPES)) for (const [corner, deep] of [['', 4], ['data-corner="soft"', 4], ['data-corner="stitch"', 2], ['data-corner="round"', 6], ['data-corner="square"', 0]]) {
-      const [rest, keys] = ['', PIN.focus].map((pin) => get(button()(pin), { shape, html: corner }))
-      expect(px(rest('--bark-corner')), corner).toBe(deep)
-      for (const [W, H] of [[71, 36], [30, 30]]) {
-        expect(draw(rest, W, H, [1]), `${shape}, ${corner}, ${W} by ${H}, at rest`).toBe(0)
-        expect(draw(keys, W, H, [2, 4]), `${shape}, ${corner}, ${W} by ${H}, under the keys`).toBe(0)
-      }
-      for (const pin of ['', PIN.focus]) for (const [name, html] of CUT) {
+  }, 60_000)
+  it('one line on every box at rest, a double one under the keys, each whole at every step, in every knit corner', () => {
+    for (const shape of Object.keys(SHAPES)) for (const [corner] of CORNERS) for (const [name, html] of CUT) {
+      // Every box is held to the button here, value for value, and the button is drawn below.
+      for (const pin of ['', PIN.focus]) {
         const [it, same] = [get(html(pin), { shape, html: corner }), get(button()(pin), { shape, html: corner })]
-        for (const prop of ['clip-path', 'background-position', 'background-size', 'background-repeat', 'background-origin', 'border-radius']) expect(it(prop), `${shape}, ${corner}, ${name}, ${prop}`).toBe(same(prop))
-        // The stitches are the edge's own colour, so nothing of another line shows beside it.
-        expect(splitTop(it('background-image')).slice(0, 16), `${shape}, ${name}`).toEqual(Array(16).fill(`linear-gradient(${it('border-color')} 0 0)`))
+        for (const prop of [...DRAWN.filter((p) => p !== 'background-image'), 'clip-path', 'border-radius']) expect(it(prop), `${shape}, ${corner}, ${name}, ${prop}`).toBe(same(prop))
+        // The line is the border's own colour, so nothing of another line shows beside it.
+        expect(splitTop(it('background-image')).slice(0, 8), `${shape}, ${name}`).toEqual(Array(8).fill(`linear-gradient(${it('border-color')} 0 0)`))
       }
+      const keys = get(html(PIN.focus), { shape, html: corner })
+      const [ring, gap] = [keys('border-color'), keys('--bark-retro-gap')]
+      expect(splitTop(keys('background-image')).slice(8), `${shape}, ${name}`).toEqual([...Array(12).fill(`linear-gradient(${gap} 0 0)`), ...Array(12).fill(`linear-gradient(${ring} 0 0)`)])
     }
+    for (const shape of Object.keys(SHAPES)) for (const [corner] of CORNERS) for (const [W, H] of SIZES) {
+      const [rest, keys] = ['', PIN.focus].map((pin) => get(button()(pin), { shape, html: corner }))
+      const where = `${shape}, ${corner}, ${W} by ${H}`
+      const cut = maskOf(rest, W, H)
+      expect(wrongIn(W, H, cut, paintOf(rest, W, H), (x, y) => (near(cut, x, y, 1) ? rest('border-color') : undefined)), `${where}, at rest`).toBe(0)
+      const [ring, gap] = [keys('border-color'), keys('--bark-retro-gap')]
+      // 1px of line, 2 of the ground, 2 of line, and then the box.
+      const want = (x, y) => (near(cut, x, y, 1) ? ring : near(cut, x, y, 3) ? gap : near(cut, x, y, 5) ? ring : undefined)
+      expect(wrongIn(W, H, maskOf(keys, W, H), paintOf(keys, W, H), want), `${where}, under the keys`).toBe(0)
+    }
+  }, 120_000)
+  it('the cut and the line lie in one grid: no clip-path, the same patches for both, and the border alone says how thick', () => {
+    // A browser moves a border, a background and a mask to whole pixels, and leaves a clip-path where the sums put it.
+    // That a line is as thick on every side on the screen is measured in the pictures (build/look-shots.mjs, uneven).
+    for (const shape of Object.keys(SHAPES)) for (const [name, html] of CUT) for (const pin of ['', PIN.focus]) {
+      const it = get(html(pin), { shape })
+      expect(it('clip-path'), `${shape}, ${name}`).toBe('none')
+      for (const prop of ['position', 'size']) expect(splitTop(it(`background-${prop}`)).slice(0, 8), `${shape}, ${name}, ${prop}`).toEqual(splitTop(it(`mask-${prop}`)).slice(0, 8))
+      expect([it('background-origin'), it('mask-origin')], `${shape}, ${name}`).toEqual(['padding-box', 'border-box'])
+      // What must reach both ends is repeated, not measured.
+      expect(splitTop(it('mask-repeat')), `${shape}, ${name}`).toEqual([...Array(8).fill('no-repeat'), 'repeat'])
+    }
+  })
+  it('where the keys are is told from what is on without colour: two lines and no grey, against one line and a fill', () => {
+    /** The runs of paint on the way in from the middle of a side: how many times the line is met. */
+    const lines = (it) => { const paint = paintOf(it, 71, 36); const runs = []; for (let y = 0; y < 12; y++) { const now = paint(35, y); if (runs.at(-1) !== now) runs.push(now) } return runs.filter((c) => c === it('border-color')).length }
+    each((shape, scheme, where) => {
+      const of = (html) => get(html, { shape, scheme })
+      for (const html of [choice('data-checked'), bar('toggle', 'data-pressed')]) expect(lines(of(html(''))), where).toBe(1)
+      for (const [name, html] of CUT) expect(lines(of(html(PIN.focus))), `${where}, ${name}`).toBe(2)
+      for (const kind of ['menu-item', 'menu-checkbox-item', 'menu-radio-item']) for (const more of ['', 'data-destructive']) {
+        const at = (pin) => of(`<div data-slot="menu-content"><span data-read data-slot="${kind}" data-highlighted ${more} ${pin}>Rename</span></div>`)
+        const [keys, hand] = [at(PIN.focus), at('')]
+        expect(keys('background-color') ?? 'transparent', `${where}, ${kind}`).toBe('transparent')
+        expect(hand('background-color'), `${where}, ${kind}`).toBe(hand(more ? '--bark-retro-danger-hover' : '--bark-retro-hover'))
+        expect(keys('--bark-retro-gap'), `${where}, ${kind}`).toBe(keys('--bark-retro-menu'))
+      }
+    })
+  }, 60_000)
+  it('a menu and a popover are painted whole, step and line, with 4px of their own ground outside the line', () => {
+    each((shape, scheme, where) => {
+      for (const [corner] of CORNERS) for (const [name, html] of PANELS) for (const pin of ['', PIN.focus]) {
+        const it = get(html(pin), { shape, scheme, html: corner })
+        const says = `${where}, ${corner}, ${name}, ${pin}`
+        expect([it('mask-image') ?? 'none', it('clip-path') ?? 'none', it('border-color')], says).toEqual(['none', 'none', 'transparent'])
+        const [ground, line] = [it('background-color'), it('--bark-retro-box-edge')]
+        expect(rgba(ground)[3], says).toBe(1)
+        expect(splitTop(it('box-shadow')), says).toEqual([`0 0 0 4px ${ground}`, ...(pin ? [`0 0 0 6px ${it('--bark-retro-lit')}`] : [])])
+        const cut = clipOf(at(lookOf(shape), button()(''), corner), 71, 36)
+        const all = () => true
+        expect(wrongIn(71, 36, all, paintOf(it, 71, 36), (x, y) => (cut(x, y) && near(cut, x, y, 1) ? line : ground)), says).toBe(0)
+      }
+    })
   }, 60_000)
   it('what is on has a fill and a frame of its own; the reversal is for the main action alone', () => {
     each((shape, scheme, where) => {
@@ -887,33 +1033,32 @@ describe('the retro look', () => {
       expect(['height', 'inset-block-start', 'inset-inline-end'].map((p) => px(it(p))), `${shape}, ${screen}`).toEqual([high, 28 - high / 2, 28 - high / 2])
     }
   })
-  it('the mark of the keys leaves a row its room: 2px of ring, 12px to the words, and the row keeps its fill', () => {
+  it('the mark of the keys leaves a row its room: 5px of double line, and 12px to the words', () => {
     for (const shape of Object.keys(SHAPES)) for (const kind of ['menu-item', 'menu-checkbox-item', 'menu-radio-item']) {
       const it = get(`<div data-slot="menu-content"><span data-read data-slot="${kind}" data-highlighted ${PIN.focus}>Rename</span></div>`, { shape })
       expect([px(it('padding-inline')), px(it('padding-inline-start') ?? it('padding-inline'))], kind).toEqual(kind === 'menu-item' ? [12, 12] : [12, 36])
-      expect([it('--bark-retro-gap'), it('background-color')], kind).toEqual(['transparent', it('--bark-retro-hover')])
     }
   })
   it('nothing takes time, so less motion is the same', () => {
     for (const screen of ['a mouse', 'less motion']) for (const shape of Object.keys(SHAPES)) for (const [name, html] of EVERY) expect(get(html(PIN.press), { shape, screen })('transition'), `${screen}, ${shape}, ${name}`).toBe('none')
   })
   it('a data-corner on the same element, or nearer, is the one that shows; a smooth page farther out is not', () => {
-    for (const shape of Object.keys(SHAPES)) for (const [name, html] of CUT.filter(([n]) => !/popover-content|menu-content|trigger|close|choice|segmented|toolbar/.test(n))) {
+    for (const shape of Object.keys(SHAPES)) for (const [name, html] of CUT.filter(([n]) => !/trigger|close|choice|segmented|toolbar/.test(n))) {
       const smooth = [at(lookOf(shape), html(PIN.focus), 'data-look="retro" data-corner="smooth"'), at(lookOf(shape), `<div data-corner="smooth">${html(PIN.focus)}</div>`, 'data-look="retro"')]
       for (const it of smooth) {
-        expect(it('clip-path'), `${shape}, ${name}`).toBe('none')
+        expect([it('clip-path'), it('mask-image') ?? 'none'], `${shape}, ${name}`).toEqual(['none', 'none'])
         expect(it('box-shadow'), `${shape}, ${name}`).toMatch(/^\s*0 0 0 2px/)
       }
       expect(at(lookOf(shape), `<div data-corner="round">${html('')}</div>`, 'data-look="retro"')('--bark-corner'), name).toBe('6px')
       const over = at(lookOf(shape), `<div data-look="retro">${html('')}</div>`, 'data-corner="smooth"')
-      expect([over('clip-path').slice(0, 8), over('--bark-corner'), over('border-radius')], `${shape}, ${name}`).toEqual(['polygon(', '4px', '0'])
+      expect([splitTop(over('mask-image')).length, over('--bark-corner'), over('border-radius')], `${shape}, ${name}`).toEqual([9, '4px', '0'])
     }
   }, 60_000)
   it('a skin keeps its colours and takes the shape', () => {
     for (const shape of Object.keys(SHAPES)) for (const skin of skinNames(tokens)) for (const it of [
       at(lookOf(shape), button()(''), `data-look="retro" data-skin="${skin}" data-color-scheme="light"`),
       at(lookOf(shape), `<div data-skin="${skin}">${button()('')}</div>`, 'data-look="retro" data-color-scheme="light"'),
-    ]) expect([it('color'), it('background-color'), it('--bark-retro-solid'), px(it('height')), it('clip-path').slice(0, 8)], `${shape}, ${skin}`).toEqual([it('--ui-foreground'), it('--ui-background'), it('--ui-primary'), 36, 'polygon('])
+    ]) expect([it('color'), it('background-color'), it('--bark-retro-solid'), px(it('height')), splitTop(it('mask-image')).length], `${shape}, ${skin}`).toEqual([it('--ui-foreground'), it('--ui-background'), it('--ui-primary'), 36, 9])
   })
   it('a quiet piece of a retro page stays quiet', () => {
     const doc = page(`<div data-profile="quiet">${button()('')}</div>`, 'data-look="retro"')
@@ -954,9 +1099,10 @@ describe('the retro look', () => {
   it('forced colours take the cut away, fill what is on and what is under the hand, and grey what is off', () => {
     const screen = 'forced colours'
     for (const shape of Object.keys(SHAPES)) {
-      for (const [name, html] of CUT) for (const pin of ['', PIN.focus]) {
+      for (const [name, html] of [...CUT, ...PANELS]) for (const pin of ['', PIN.focus]) {
         const it = get(html(pin), { shape, screen })
-        expect([it('clip-path'), it('background-image'), it('box-shadow')], `${shape}, ${name}`).toEqual(['none', 'none', 'none'])
+        expect([it('clip-path'), it('mask-image') ?? 'none', it('background-image'), it('box-shadow')], `${shape}, ${name}`).toEqual(['none', 'none', 'none', 'none'])
+        if (/-content$/.test(name)) expect(it('border-color'), name).not.toBe('transparent')
         if (pin) expect(it('outline'), `${shape}, ${name}`).toBe('2px solid Highlight')
       }
       for (const html of [choice('data-checked'), bar('toggle', 'data-pressed'), row('data-highlighted'), row('data-destructive data-highlighted')]) for (const pin of ['', PIN.hover, PIN.press]) {
