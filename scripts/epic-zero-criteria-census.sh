@@ -1094,6 +1094,54 @@ JSON
   expect "the refusal names the shape it could not find" \
     "$out" "list, so the BEFORE set is unknown rather than empty"
 
+  # 18. A REFUSED READ IS NOT A PAGE. With -o json bp puts its refusal on
+  #     stdout, so "something was printed" does not mean the children were
+  #     read. A page counts only with exit 0 AND a `docs` list. Same fixture as
+  #     arm 12: without that rule the first three runs print SILENT and exit 0.
+  cat >"$tmp/stub-ls-refused" <<'STUB'
+#!/usr/bin/env bash
+# stub of a `bp task ls … -o json` that is refused before it starts
+printf '%s\n' '{"error":{"code":"failed","message":"fetch manifest: connection refused (stub)"},"ok":false}'
+exit 1
+STUB
+  cat >"$tmp/stub-ls-no-docs" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' '{"error":{"code":"failed","message":"exit 0, and no docs (stub)"},"ok":false}'
+STUB
+  cat >"$tmp/stub-ls-cut-short" <<'STUB'
+#!/usr/bin/env bash
+# a whole page on stdout, and an exit code that says the read did not finish
+printf '%s' '{"docs":[{"doc_id":"sub-parent","lifecycle_status":"open","child_count":0,"title":"adopter","content":{"acceptance_criteria":[{"criterion":"a"}]}}]}'
+exit 1
+STUB
+  cat >"$tmp/stub-ls-refused-below" <<'STUB'
+#!/usr/bin/env bash
+case "$2" in
+  reparented)
+    printf '%s' '{"docs":[{"doc_id":"sub-parent","lifecycle_status":"open","child_count":1,"title":"adopter","content":{"acceptance_criteria":[{"criterion":"a"}]}}]}' ;;
+  *)
+    printf '%s\n' '{"error":{"code":"failed","message":"refused (stub)"},"ok":false}'
+    exit 1 ;;
+esac
+STUB
+  chmod +x "$tmp/stub-ls-refused" "$tmp/stub-ls-no-docs" \
+    "$tmp/stub-ls-cut-short" "$tmp/stub-ls-refused-below"
+  for refused in stub-ls-refused stub-ls-no-docs stub-ls-cut-short; do
+    out="$(BP_TASK_LS_CMD="$tmp/$refused" bash "$0" --fixture "$tmp/reparent-after.json" \
+            --descend reparented 2>&1)"; rc=$?
+    check "$refused: a roster read without an answer is UNKNOWN, not green" 2 "$rc"
+    expect "$refused: the failed roster read is named" "$out" "parent-scoped roster read FAILED"
+    expect "$refused: the note says the subtree was not walked" \
+      "$out" "could not read the children of reparented; its subtree stays UNWALKED"
+    refute "$refused: no SILENT is printed" "$out" "SILENT: every live row"
+  done
+  out="$(BP_TASK_LS_CMD="$tmp/stub-ls-refused-below" bash "$0" \
+          --fixture "$tmp/reparent-after.json" --descend reparented 2>&1)"; rc=$?
+  check "a refused sub-parent read is UNKNOWN, not green" 2 "$rc"
+  expect "the refused subtree is reported UNWALKED" "$out" "1 UNWALKED"
+  expect "the note names the refused sub-parent" \
+    "$out" "could not read the children of sub-parent; its subtree stays UNWALKED"
+
   echo ""
   if [ "$fails" -eq 0 ]; then
     echo "self-test: PASS"
