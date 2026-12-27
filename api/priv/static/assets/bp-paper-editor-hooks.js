@@ -1118,16 +1118,20 @@
         return true;
       };
 
+      const saveStatus = () => main.querySelector('[data-test-id="bp-paper-footer-save"][role="status"]');
       const setSaveStatus = (text, force = false) => {
-        const status = main.querySelector(
-          '[data-test-id="bp-paper-footer-save"][role="status"]',
-        );
+        const status = saveStatus();
         if (status && (force || bpPaperTransientSaveStatus(main, status.textContent.trim()))) {
           status.textContent = bpPaperT(main, text);
         }
       };
 
+      let shownRefusal = ""; // stays while any refused edit is unsaved, whatever else is saved
       const renderSaveStatus = (acknowledged = false) => {
+        const refusal = [...sources.values()].findLast((record) => record.refused)?.refused || "";
+        if (refusal || shownRefusal) setSaveStatus(refusal, true);
+        shownRefusal = refusal;
+        if (refusal) return;
         const invalidFallback = [...sources].some(([source, record]) =>
           record.dirty && source.isConnected &&
           source.matches?.(".bp-paper-edit-form[phx-change]") &&
@@ -1336,6 +1340,7 @@
           const record = sources.get(token.source);
           if (!record) return;
           record.active = Math.max(0, record.active - 1);
+          if (saved === true) record.refused = null;
           if (saved === true && record.active === 0 && record.version === token.version) {
             record.dirty = false;
           }
@@ -1749,15 +1754,15 @@
         coordinator._pumpMutations();
         return true;
       };
-      // A canvas batch the server REFUSED with a lifecycle halt (the hollow
-      // ratchet: "a published paper cannot be hollowed out"). Resending the
-      // same batch is refused again, so pausing the queue behind it only
-      // stranded the author on a view storage never held. Settle it like the
-      // master refusal above; the canvas adapter (terminalOnHalt) resyncs its
-      // run to the stored blocks the reply carries.
+      // A canvas batch the server REFUSED (a halt or PAPER_REFUSED_OPS) is refused again if resent:
+      // settle it like the master refusal above. The footer's notice stays on the unsaved draft.
       coordinator._terminalHaltFailure = (entry, reply) => {
         if (!entry.terminalOnHalt || reply?.request_id !== entry.requestId) return false;
         if (reply?.rejected !== "halted" && !PAPER_REFUSED_OPS.has(reply?.rejected)) return false;
+        const record = sources.get(entry.source);
+        const painted = saveStatus()?.textContent.trim() || "";
+        if (record) record.refused = (reply.rejected !== "halted" && reply.reason) ||
+          (bpPaperTransientSaveStatus(main, painted) ? "Save failed" : painted);
         mutationQueue.shift();
         mutationById.delete(entry.requestId);
         mutationPaused = false;
@@ -3877,16 +3882,13 @@
             invalid: false,
           };
         };
-        const showSaveStatus = (text) => {
-          const status = this.el.closest("main")?.querySelector(
-            '[data-test-id="bp-paper-footer-save"][role="status"]',
-          );
-          if (status) status.textContent = text;
-        };
         const reportUnretryableOps = (entry, code, message) => {
           this._opsFailed = true;
           entry.unretryable = true;
-          showSaveStatus(bpPaperT(this.el, message));
+          const status = this.el.closest("main")?.querySelector(
+            '[data-test-id="bp-paper-footer-save"][role="status"]',
+          );
+          if (status) status.textContent = bpPaperT(this.el, message);
           if (entry.errorReported) return;
           entry.errorReported = true;
           this.el.dispatchEvent(new CustomEvent("bp-error", {
@@ -4048,7 +4050,6 @@
                 if (!saved && (opsRefused || result?.rejected === "halted") &&
                     result?.request_id === requestId) {
                   this._opsRefused ||= opsRefused;
-                  if (opsRefused) showSaveStatus(result.reason || "");
                   this._sendingOps = false;
                   this._opsFailed = false;
                   this._opsReconnectRetryRequested = false;
@@ -4223,8 +4224,7 @@
           if (e.target !== canvas || this._opsQueue.length || this._sendingOps ||
               canvas?.hasPendingChanges?.() === true) return;
           const token = this._exitCoordinator?.dirtyTokenFor?.(this.el);
-          // Nothing is left of a refused edit once the author has taken it back.
-          if (token && this._exitCoordinator.settleNoop(this.el, token) && this._opsRefused) showSaveStatus("");
+          if (token) this._exitCoordinator.settleNoop(this.el, token);
         };
         this.el.addEventListener("bp-noop", this._onCanvasNoop);
         // Paper masters (task-3b6e562e916c8ce4). A slash-menu master pick rides
