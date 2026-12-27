@@ -401,6 +401,27 @@ CASES.push(
     assert.equal(JSON.parse(p.stored().r2).alt, "A boat at sea today");
     assert.equal(chosenIn(p, "r2"), "r2");
   }, REAL],
+  ["the person has scrolled on when the save draws the field again: the page stays where it is", async (p) => {
+    const given = [];
+    const proto = p.window.HTMLElement.prototype;
+    const { focus } = proto;
+    proto.focus = function (options) {
+      // LiveView may try the control it has just taken out of the page.
+      if (this.isConnected) given.push([this.className.split(" ")[0], options?.preventScroll === true]);
+      return focus.call(this, options);
+    };
+    for (const [control, change] of [
+      ["bp-mp-browse", { url: "/new.png", assetId: "new" }],
+      ["bp-mp-alt", { url: "/new.png", assetId: "new", alt: "Theirs" }],
+    ]) {
+      p.picker("r2").querySelector(`.${control}`).focus();
+      given.length = 0;
+      p.saves("r2", change);
+      await wait(20);
+      assert.equal(p.focus(), `row-r2 ${control}`);
+      assert.deepEqual(given, [[control, true]]);
+    }
+  }, REAL],
   ["another editor's alt text is not written over by one that was only read", async (p) => {
     p.picker("r2").querySelector(".bp-mp-alt").focus();
     p.saves("r2", { url: "/r2.png", assetId: "r2", alt: "Theirs" });
