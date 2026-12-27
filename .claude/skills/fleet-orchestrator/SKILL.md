@@ -78,9 +78,10 @@ returns the maximal set of ready tasks that can run in parallel WITHOUT their bl
 colliding, each pick carrying a risk class (`file-iso` = path-disjoint, the strongest; through
 `isolated`, `nbhd`, `unproven`, to `SOLO` = run alone) and an OVERLAP section naming
 already-claimed collisions. Once your orders are filed, dispatch at most the frontier — do not
-hand-roll disjointness the server already computes. `bp cmux dispatch --claim` will even claim
+hand-roll disjointness the server already computes. `bp cmux dispatch --claim --yes` will even claim
 each pick declaring its file scope and spawn only the winners, naming the holder of any pick
-lost to a racing worker.
+lost to a racing worker. The claims are writes: without `--yes`, a dispatch against production
+asks once for the whole batch, and with no terminal to ask at it exits 2 and claims nothing.
 
 ## 3. File and dispatch
 
@@ -101,8 +102,12 @@ Wait for each order to reach `done`/`closed`. Use a Monitor (persistent: false, 
 timeout) over a poll:
 
 ```
-for id in <ids>; do bp task get "$id" -o json | python3 -c "import sys,json;print('$id',(json.load(sys.stdin).get('doc') or {}).get('lifecycle_status'))"; done
+bad=0
+for id in <ids>; do bp task get "$id" -o json | python3 -c "import sys,json;d=json.load(sys.stdin).get('doc') or sys.exit('$id: NOT READ, the answer has no doc');print('$id',d.get('lifecycle_status'))" || bad=1; done
+[ "$bad" = 0 ]
 ```
+
+A nonzero exit means at least one order was not read. That says nothing about its state: poll again.
 
 Emit one line per completion; stop when all are done or you hit the timeout (then report exactly
 which stalled and their last state). End your turn while waiting — the monitor wakes you.

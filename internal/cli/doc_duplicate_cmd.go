@@ -208,7 +208,7 @@ func runDocDuplicate(out *writer, g globals, ctx manifest.Context, tail []string
 	if g.dryRun {
 		return dryRun(out, manifest.Command{Noun: "doc", Verb: "duplicate", HTTP: manifest.HTTP{Method: method}}, u, headers, reqBody)
 	}
-	if isProd(ctx, &manifest.Manifest{}) && !g.yes && !serverDeclaredNonProd(ctx.Server) {
+	if needsProdConfirm(g, ctx, nil, g.yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "doc", Verb: "duplicate"}, ctx) {
 			out.errf("aborted: prod write not confirmed")
 			return exitUsage

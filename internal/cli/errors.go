@@ -811,8 +811,8 @@ func classifyErrorBody(status int, body []byte) apiError {
 		// holder, the worker and the exact overlapping path — everything the
 		// caller needs to wait, renegotiate or narrow the fence — was thrown
 		// away by the client after the server had already computed it.
-		// docs/cli/error-exit-table.md:110 has promised "`resource_conflict`
-		// carries `conflicts[]` naming the holders" the whole time.
+		// The `resource_conflict` row in docs/cli/error-exit-table.md has promised
+		// that it "carries `conflicts[]` naming the holders" the whole time.
 		// The SAME lift for the edited-under-you 409, whose two recovery values
 		// (`current_rev`, `changed_fields`) are top-level siblings of `reason`
 		// for exactly the same reason the conflicts array is — so this branch

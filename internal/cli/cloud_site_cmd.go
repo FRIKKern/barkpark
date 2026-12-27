@@ -4298,7 +4298,7 @@ OUTPUT + EXIT
   rollback and delete exit-code the control plane's typed refusal: 6 refused (the
   box refused our credential) · 8 the plane or the box failed · 1 anything else,
   each with the plane's own code in the -o json envelope.`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete"))
 }
 
 // ---------------------------------------------------------------------------

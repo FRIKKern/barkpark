@@ -106,7 +106,7 @@ The manifest's per-command `dry_run` is `false` everywhere in v1. `true` (sends 
 
 ### Production write-guard
 
-Writes against a prod-looking target (`prod`/`production`/`api.barkpark.cloud`) prompt `⚠ PROD: … Continue? [y/N]` unless `--yes`. `localhost`/`127.0.0.1`/`0.0.0.0` are never prod. Local UX only — does not client-refuse `scoped_admin`.
+Writes to `api.barkpark.cloud`, or any host but `localhost`/`127.0.0.1`/`0.0.0.0`, prompt `⚠ PROD: … Continue? [y/N]` unless `--yes`. So does a local server named `prod`/`production`. Local UX only — does not client-refuse `scoped_admin`.
 
 ## Exit codes
 
@@ -171,7 +171,8 @@ CLI-native built-ins (no manifest), like `setup`/`migrate`:
 - `bp doctor [--name <handle>] [--url <url>]` — post-deploy health gate against the active/named server; exits non-zero on any failing check.
 - `bp agent disable|uninstall [--name <handle>]` — local surface for the managed agent (renders the SSH command it would run; does not execute). `bp vercel quick-setup …` — stand up a Barkpark-backed site and ship it to Vercel in one shot.
 - `bp deploy <site> --artifact-url <url>` — enqueue a deployment for a hosted site through the control plane (needs `bp login`).
-- `bp cloud hetzner <resource> <verb>` — direct Hetzner control via the provider's own API (server: list/get/create/delete/poweron/poweroff; ssh-key: list/get/create/delete; read-only discovery: server-types/locations/images/isos/pricing). No control plane, no `bp login` Plus `instance`: archive/archives/decommission/resurrect/adopt/eject/audit + export/import — server, DNS record and registry row as one unit.
+- `bp cloud hetzner <resource> <verb>` — direct Hetzner control via the provider's own API (verbs: `-h`). No control plane, no `bp login`. `instance` takes server, DNS record and registry row as one unit.
+- `bp cloud` deletes marked `[--yes]` in `-h` ask first on a terminal. Without one they delete without asking; `-y` skips the question. `instance decommission` refuses without one, unless `-y`.
 - `bp mcp serve [--tools tasks|all]` — run a **stdio MCP server** so Cursor and any MCP client reach Barkpark as first-class tools. `tasks` (default) exposes the eight curated task tools (`task_ready`/`task_next`/`task_show`/`task_close`/`task_create`/`task_prime`/`task_stamp`/`task_pulse`); `all` generates one tool per manifest verb (mind Cursor's 40-tool cap). The manifest is fetched once at startup; **stdout carries only JSON-RPC frames** — all chrome goes to stderr. Registration recipe: `docs/setup/CURSOR.md`.
 
 ## v1 deferrals

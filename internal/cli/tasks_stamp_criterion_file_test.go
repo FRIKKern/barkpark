@@ -146,12 +146,20 @@ func TestCriterionTextFileRefusals(t *testing.T) {
 	if err := os.WriteFile(empty, []byte("\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// What `jq -r '…criterion' > crit.txt` writes when the read before it was
+	// refused: the refusal has no such field.
+	null := filepath.Join(dir, "null.txt")
+	if err := os.WriteFile(null, []byte("null\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, tc := range []struct {
 		name string
 		tail []string
 		want string
 	}{
+		{"null file", []string{"--criterion-text-file", null}, "holds only `null`"},
+		{"null file, inline path", []string{"--criterion-text-file=" + null}, "holds only `null`"},
 		{"both doors", []string{"--criterion-text", "x", "--criterion-text-file", good}, "not both"},
 		{"both doors, reversed", []string{"--criterion-text-file", good, "--criterion-text", "x"}, "not both"},
 		{"no path", []string{"--criterion-text-file", "--met"}, "needs a path"},
@@ -173,6 +181,27 @@ func TestCriterionTextFileRefusals(t *testing.T) {
 				t.Fatalf("a refusal forwarded a tail: %q", got)
 			}
 		})
+	}
+}
+
+// TestCriterionTextNullFromStdinIsRefused: `jq … | bp task stamp … -` is the same
+// recipe without the file, and wording that merely contains the word still goes
+// through.
+func TestCriterionTextNullFromStdinIsRefused(t *testing.T) {
+	old := stampStdin
+	defer func() { stampStdin = old }()
+
+	stampStdin = strings.NewReader("null\n")
+	got, err := resolveCriterionTextFile([]string{"--criterion-text-file", "-"})
+	if err == nil || got != nil {
+		t.Fatalf("`null` on stdin was taken as the wording: tail %q, err %v", got, err)
+	}
+
+	const wording = "a null value is refused"
+	stampStdin = strings.NewReader(wording + "\n")
+	got, err = resolveCriterionTextFile([]string{"--criterion-text-file", "-"})
+	if err != nil || len(got) != 1 || got[0] != "--criterion-text="+wording {
+		t.Fatalf("wording with the word null in it did not go through: tail %q, err %v", got, err)
 	}
 }
 

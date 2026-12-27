@@ -1315,5 +1315,5 @@ NOTES
     --fail-on-failed-delivery. The probe is logged with no endpoint_id, so a
     failing test never counts toward the auto-disable streak.
   An unreachable or too-old instance degrades honestly, never hangs.`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("rm"))
 }
