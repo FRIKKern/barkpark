@@ -453,6 +453,11 @@ try {
       save: () => answer("✓ Auto-saved", { saved: true, rev: ++revision }),
       refuse: rejected => answer("Save failed", { saved: false, rejected,
         reason: rejected === "halted" ? "A paper cannot be emptied." : notSaved }),
+      drop: async () => {
+        paper.requests.at(-1).reject(new Error("connection lost"));
+        await tick();
+      },
+      reconnect: () => runHook.reconnected(),
       close: () => { runHook.destroyed(); root.destroyed(); paper.close(); },
     };
   };
@@ -488,6 +493,41 @@ try {
     assert.equal(page.footer(), "Saving…", `${refusal}: and later saves read as before`);
     await page.save();
     assert.equal(page.footer(), "✓ Auto-saved");
+    page.close();
+  }
+
+  // A pause is about every word on the page, so it shows over the notice about one
+  // refused edit. The notice is back when the pause is over.
+  for (const [refusal, notice] of [["type_mismatch", notSaved], ["halted", "Save failed"]]) {
+    const page = await twoRuns();
+    page.write(page.first, " refused");
+    await page.refuse(refusal);
+    assert.equal(page.footer(), notice, `${refusal}: control: the author is told`);
+
+    page.write(page.second, " offline");
+    const lost = page.requests.at(-1);
+    await page.drop();
+    assert.equal(page.footer(), "Save paused — retry required.", `${refusal}: a lost connection shows over the notice`);
+    page.patched();
+    assert.equal(page.footer(), "Save paused — retry required.", `${refusal}: and stays after a patch`);
+    page.reconnect();
+    assert.notEqual(page.requests.at(-1), lost, `${refusal}: control: the lost save is sent again`);
+    assert.equal(page.requests.at(-1).payload.request_id, lost.payload.request_id);
+    await page.save();
+    assert.equal(page.footer(), notice, `${refusal}: the notice is back when the retry is saved`);
+    assert.equal(beforeUnloadPrevented(), true, `${refusal}: the refused words are still unsaved`);
+
+    const form = document.createElement("form");
+    form.className = "bp-paper-edit-form";
+    form.setAttribute("phx-change", "paper-block-autosave");
+    form.innerHTML = '<input name="block_id" value="toc"><input name="title" required value="">';
+    page.first.closest("main").append(form);
+    const title = form.querySelector('[name="title"]');
+    title.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(page.footer(), "Unsaved changes — fix invalid fields.", `${refusal}: so does an invalid field`);
+    title.value = "Contents";
+    title.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(page.footer(), notice, `${refusal}: and the notice is back when the field is right`);
     page.close();
   }
 
