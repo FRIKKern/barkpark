@@ -21,7 +21,7 @@ Approved at M0; binding for Wave 2+. Field names are the frozen
 1. **Existence-hiding, default-deny allow-list.** `nouns[]`/`commands[]` (and any enum surface) project through one default-deny allow-list keyed on caller `auth_tier`. An anonymous caller learns zero admin noun names or routes. A golden test enforces it.
 2. **`scoped_admin` ≠ `admin` — the CLI never client-preflight-refuses it.** Only the server knows per-workspace roles (`RequireWorkspaceRole`). Global tiers `read`/`write`/`admin` MAY be preflight-refused; `scoped_admin` may not.
 3. **One error↔exit table.** One mapping from envelope `error.code` to CLI exit code (`error-exit-table.md`); never re-derived from HTTP status.
-4. **Flat path templates; the `scoped_prefix` hint is INERT in v1.** Every `http.path_template` is FLAT and exactly what the CLI calls. The CLI does NOT prepend `scoped_prefix` — prepending `/w/:ws/p/:project` onto a flat-only server 404/403s every core command. Prepend activates only when a server advertises the mirror (`Context.ScopedMirror`, false in v1).
+4. **Flat path templates; `scoped_prefix` is added only for a scope.** Every `http.path_template` is FLAT. The CLI prepends `scoped_prefix` (`/w/:ws/p/:project`) for the `scoped_*` tiers, for a stated workspace or project other than `default`, or when a server advertises the mirror (`Context.ScopedMirror`, false in v1). Otherwise it calls the flat path.
 5. **`dry_run` is honest.** `true` ONLY when the server genuinely supports validate-only for that command; `false` across the board in v1 (see A1).
 
 ## Part D — manifest-projection rules (rescued from `cli-commands-callback.md`)
