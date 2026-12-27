@@ -20208,9 +20208,11 @@
       '<div id="github-connect-body"><div class="loading">Loading&hellip;</div></div>'
     );
 
+    // Reopening the dialog creates a new picker, even for the same site.
+    var host = $("#github-connect-body");
+    if (!host) return;
     api("GET", "/v1/github/repos").then(function (r) {
-      var host = $("#github-connect-body");
-      if (!host) return;
+      if ($("#github-connect-body") !== host) return;
 
       if (r.status === 503) {
         host.innerHTML = '<div class="empty-state"><p>GitHub isn\'t configured on this deployment yet.</p></div>' +
@@ -20260,9 +20262,9 @@
           '<button class="btn btn-primary" type="button" id="github-connect-go">' +
             (site.github_webhook_configured ? "Update" : "Connect") + "</button></div>";
 
-      $("#github-connect-go").addEventListener("click", function () { submitSiteGithub(site, domain); });
+      $("#github-connect-go").addEventListener("click", function () { submitSiteGithub(site, host); });
       var dis = $("#github-disconnect-site");
-      if (dis) dis.addEventListener("click", function () { disconnectSiteGithub(site, domain); });
+      if (dis) dis.addEventListener("click", function () { disconnectSiteGithub(site, domain, host); });
     });
   }
 
@@ -20275,7 +20277,7 @@
     });
   }
 
-  function submitSiteGithub(site, domain) {
+  function submitSiteGithub(site, host) {
     var repo = $("#github-repo").value;
     var branch = ($("#github-branch").value || "main").trim() || "main";
     var btn = $("#github-connect-go");
@@ -20283,7 +20285,7 @@
     btn.textContent = "Connecting…";
     api("POST", "/v1/sites/" + encodeURIComponent(site.id) + "/github/connect",
       { repo_full_name: repo, branch: branch }).then(function (r) {
-      closeModal();
+      if ($("#github-connect-body") === host) closeModal();
       if (r.status === 200) {
         toast({ kind: "success", title: "Repository connected", body: repo + "@" + branch + " will auto-deploy." });
         if (String(currentSiteId) === String(site.id)) loadSite(site.id);
@@ -20293,12 +20295,12 @@
     });
   }
 
-  function disconnectSiteGithub(site, domain) {
+  function disconnectSiteGithub(site, domain, host) {
     var btn = $("#github-disconnect-site");
     btn.disabled = true;
     btn.textContent = "Disconnecting…";
     api("DELETE", "/v1/sites/" + encodeURIComponent(site.id) + "/github").then(function (r) {
-      closeModal();
+      if ($("#github-connect-body") === host) closeModal();
       if (r.status === 200) {
         toast({ kind: "success", title: "Repository disconnected", body: "Pushes to " + domain + " will no longer deploy." });
         if (String(currentSiteId) === String(site.id)) loadSite(site.id);
