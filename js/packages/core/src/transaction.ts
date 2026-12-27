@@ -13,6 +13,7 @@ import { request } from './transport'
 import { dataPath } from './scope'
 import {
   FORBIDDEN_SET_KEYS,
+  accumulateDelta,
   addDiffMatchPatch,
   insertOp,
   requireItems,
@@ -109,8 +110,8 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
       const set: Record<string, unknown> = {}
       const setIfMissing: Record<string, unknown> = {}
       const unset: string[] = []
-      const inc: Record<string, number> = {}
-      const dec: Record<string, number> = {}
+      const inc: Record<string, number> = Object.create(null)
+      const dec: Record<string, number> = Object.create(null)
       const append: Record<string, unknown[]> = {}
       const prepend: Record<string, unknown[]> = {}
       const pos: { insert?: InsertOp } = {}
@@ -129,22 +130,6 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
             throw new BarkparkValidationError(`patch.${op} cannot modify ${k}`, { field: k })
           }
         }
-      }
-      const accumulateDelta = (
-        op: string,
-        target: Record<string, number>,
-        fields: Record<string, number>,
-      ): void => {
-        assertObject(op, fields)
-        assertNotForbidden(op, Object.keys(fields))
-        for (const [k, v] of Object.entries(fields)) {
-          if (typeof v !== 'number' || !Number.isFinite(v)) {
-            throw new BarkparkValidationError(`patch.${op} requires finite number deltas (${k})`, {
-              field: k,
-            })
-          }
-        }
-        Object.assign(target, fields)
       }
 
       const miniBuilder: PatchBuilder = {
