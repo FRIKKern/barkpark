@@ -310,6 +310,32 @@ defmodule BarkparkWeb.Studio.DeskImageFieldTest do
     assert image(c) in [nil, ""]
   end
 
+  # A row's picker is drawn again after the save, and knows its picture by this
+  # (bp-media-picker.js): an alt text written meanwhile stays with it.
+  test "the page is told which id a chosen image was stored under", c do
+    file = upload!(c.tenancy)
+    view = open(c)
+    stored = "image-#{file.sha1}-3x2-png"
+
+    value = fn ref, alt ->
+      Jason.encode!(%{
+        "_type" => "image",
+        "asset" => %{"_type" => "reference", "_ref" => ref},
+        "alt" => alt
+      })
+    end
+
+    save(view, c, %{"mainImage" => value.("asset-#{file.id}", "A sun")})
+    assert_push_event(view, "bp:image-refs", %{refs: refs})
+    assert refs == %{"asset-#{file.id}" => stored}
+    assert image(c)["asset"]["_ref"] == stored
+
+    # Stored as it was posted: there is nothing to tell.
+    save(view, c, %{"mainImage" => value.(stored, "A red sun")})
+    assert image(c)["alt"] == "A red sun"
+    refute_push_event(view, "bp:image-refs", %{})
+  end
+
   test "hotspot and crop posted with another document's mark write nothing", c do
     view = open(c)
 

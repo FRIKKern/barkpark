@@ -46,7 +46,7 @@ const EXPR = {
   "@dataset": () => "production",
   "@scope_prefix": () => "",
   "@api_token_raw": () => "",
-  "@value_shape": () => null,
+  "@value_shape": (f) => f.shape ?? null,
   "@hotspot": () => "",
   "@alt": () => "",
   // Outside a row: drawn again when `gen` moves, not by the page's own save.
@@ -73,6 +73,18 @@ const SAVED = 750;
 
 const image = (key) => JSON.stringify({ url: `/${key}.png`, assetId: key });
 
+// A field with `valueShape: "assetRef"` holds a reference. The page posts the asset
+// document's id, and the save stores the file's own (ImageMetadata.backfill/3).
+const storedId = (key) => `image-${hash(key).toString(16).padStart(8, "0").repeat(5)}-10x20-png`;
+const reference = (key, more) => ({ _type: "image", asset: { _ref: storedId(key), _type: "reference" }, ...more });
+const savedAs = (pic, named) => {
+  const value = pic.startsWith("{") ? JSON.parse(pic) : {};
+  const ref = value.asset?._ref || "";
+  if (!ref.startsWith("asset-")) return pic;
+  named[ref] = value.asset._ref = storedId(ref.slice("asset-".length));
+  return JSON.stringify(value);
+};
+
 // The library itself, with one picture in it, for the cases that ask for it.
 const libraryScripts = [
   read("../../priv/static/assets/bp-modal-focus.js"),
@@ -80,7 +92,7 @@ const libraryScripts = [
 ];
 const HIT = { id: "new", assetDocId: "asset-new", url: "/new.png", originalName: "New", mimeType: "image/png", kind: "image" };
 
-function page({ realLibrary = false, cover = null } = {}) {
+function page({ realLibrary = false, cover = null, references = false, namesIds = true } = {}) {
   const { window } = new JSDOM('<div id="root" data-phx-session="session"></div>', {
     runScripts: "outside-only",
     url: "http://localhost/",
@@ -107,7 +119,10 @@ function page({ realLibrary = false, cover = null } = {}) {
   for (const script of realLibrary ? [...libraryScripts, ...scripts] : scripts) window.eval(script);
 
   let doc = "d1";
-  let rows = ["r1", "r2", "r3"].map((key) => ({ key, pic: image(key) }));
+  const holds = (key) => (references ? JSON.stringify(reference(key)) : image(key));
+  const shape = references ? "asset-ref" : null;
+  let rows = ["r1", "r2", "r3"].map((key) => ({ key, pic: holds(key) }));
+  let theirs = null;
   const place = (i) => `doc[items][${i}]`;
   // The document's revision: a save that lands moves it, a refused one does not.
   let rev = 1;
@@ -122,7 +137,7 @@ function page({ realLibrary = false, cover = null } = {}) {
         (row, i) =>
           `<li id="row-${row.key}" data-row-index="${i}">` +
           `<input type="hidden" name="${place(i)}._key" value="${row.key}">` +
-          draw({ id: `items[_key=="${row.key}"].pic`, name: `${place(i)}.pic`, value: row.pic }) +
+          draw({ id: `items[_key=="${row.key}"].pic`, name: `${place(i)}.pic`, value: row.pic, shape }) +
           `</li>`,
       )
       .join("") +
@@ -155,14 +170,19 @@ function page({ realLibrary = false, cover = null } = {}) {
     const callbacks = {};
     setTimeout(() => {
       if (unnamed) return callbacks.ok?.({});
+      const named = {};
       for (let i = 0; !refuses && params.has(`${place(i)}._key`); i++) {
         const row = rows.find(({ key }) => key === params.get(`${place(i)}._key`));
         const pic = params.getAll(`${place(i)}.pic`).at(-1);
-        if (row && pic !== undefined) row.pic = pic;
+        if (row && pic !== undefined) row.pic = savedAs(pic, named);
       }
       if (!refuses && field) field.value = params.get(field.name);
       if (!refuses) rev += 1;
-      callbacks.ok?.({ diff: { 0: render() } });
+      if (theirs) rows = theirs(rows);
+      theirs = null;
+      // The answer names each id the save wrote anew, as `push_event` sends it.
+      const events = namesIds && Object.keys(named).length > 0 ? [["bp:image-refs", { refs: named }]] : [];
+      callbacks.ok?.({ diff: { 0: render(), e: events } });
     }, 20);
     const push = { receive: (status, fn) => ((callbacks[status] = fn), push) };
     return push;
@@ -199,6 +219,12 @@ function page({ realLibrary = false, cover = null } = {}) {
       doc = "d2";
       rows = [{ key: "x1", pic: image("x1") }];
       patch();
+    },
+    // Somebody else's save that is in the answer to the next post.
+    meanwhile: (change) => (theirs = change),
+    async posted(n) {
+      for (let i = 0; posts.length < n && i < 2_000; i++) await wait(1);
+      assert.equal(posts.length, n, "the post is on its way");
     },
     stored: () => Object.fromEntries(rows.map(({ key, pic }) => [key, pic])),
     opensLibrary() {
@@ -578,6 +604,94 @@ CASES.push(
     assert.equal(p.coverHolds().assetId, "new");
     assert.deepEqual(["r1", "r2", "r3"].map((key) => chosenIn(p, key)), ["r1", "r2", "r3"]);
   }, { realLibrary: true, cover: { value: "", bar: true } }],
+);
+
+// In a field that holds references the save stores the picture under another id
+// than it was posted with.
+const REFERENCES = { realLibrary: true, references: true };
+const altBox = (p) => p.picker("r2").querySelector(".bp-mp-alt");
+const theWords = (p, words) => p.told().filter((notice) => notice.includes(words)).length;
+
+function startsAlt(p, text) {
+  altBox(p).focus();
+  altBox(p).select();
+  p.writesAlt(text);
+}
+
+// A picture is chosen in row r2 and its alt text begun; the two are posted, and the
+// text is written on before the answer comes.
+async function writesOn(p) {
+  await p.pressesBrowse("r2");
+  p.picks();
+  startsAlt(p, "A boat");
+  await p.posted(1);
+  p.writesAlt(" at sea");
+  await wait(SAVED);
+}
+
+CASES.push(
+  ["a reference: an alt text is written on while its new picture is saved: no word and no caret is lost", async (p) => {
+    await writesOn(p);
+    assert.equal(p.focus(), "row-r2 bp-mp-alt");
+    assert.equal(altBox(p).value, "A boat at sea");
+    p.writesAlt(" today");
+    await wait(SAVED);
+    assert.deepEqual(JSON.parse(p.stored().r2), reference("new", { alt: "A boat at sea today" }));
+    assert.deepEqual(p.told(), []);
+  }, REFERENCES],
+  ["a reference: the row is moved in the same answer: the words stay in their own row", async (p) => {
+    const before = p.stored();
+    p.meanwhile(([r1, r2, r3]) => [r3, r1, r2]);
+    await writesOn(p);
+    assert.equal(p.focus(), "row-r2 bp-mp-alt");
+    const now = p.stored();
+    assert.deepEqual(Object.keys(now), ["r3", "r1", "r2"]);
+    assert.deepEqual(JSON.parse(now.r2), reference("new", { alt: "A boat at sea" }));
+    assert.deepEqual([now.r1, now.r3], [before.r1, before.r3]);
+    assert.deepEqual(p.told(), []);
+  }, REFERENCES],
+  ["a reference: another editor changed the picture: it does not get the words, and they are told", async (p) => {
+    const other = reference("other", { alt: "Theirs" });
+    p.meanwhile((rows) => rows.map((row) => (row.key === "r2" ? { key: "r2", pic: JSON.stringify(other) } : row)));
+    await writesOn(p);
+    assert.deepEqual(JSON.parse(p.stored().r2), other);
+    assert.equal(altBox(p).value, "Theirs");
+    assert.equal(theWords(p, "A boat at sea"), 1);
+  }, REFERENCES],
+  ["a reference: the person chose another picture meanwhile: the first does not get its words, and they are told", async (p) => {
+    await p.pressesBrowse("r2");
+    p.picks();
+    await p.posted(1);
+    p.picker("r2")._selectAsset({ id: "asset-two", url: "/two.png", title: "Two", asset: { fileInfo: { width: 10, height: 20 } } });
+    startsAlt(p, "Two trains");
+    await wait(SAVED);
+    assert.deepEqual(JSON.parse(p.stored().r2), reference("new", { alt: "New" }));
+    assert.equal(altBox(p).value, "New");
+    assert.equal(theWords(p, "Two trains"), 1);
+  }, REFERENCES],
+  ["a reference: the row is removed: no other row gets the words, and they are told", async (p) => {
+    const { r1, r3 } = p.stored();
+    p.meanwhile((rows) => rows.filter((row) => row.key !== "r2"));
+    await writesOn(p);
+    assert.deepEqual(p.stored(), { r1, r3 });
+    assert.equal(theWords(p, "A boat at sea"), 1);
+  }, REFERENCES],
+  ["a reference: nothing says that the two ids are one picture: the words are not put on it, and are told", async (p) => {
+    await writesOn(p);
+    assert.deepEqual(JSON.parse(p.stored().r2), reference("new", { alt: "A boat" }));
+    assert.equal(altBox(p).value, "A boat");
+    assert.equal(theWords(p, "A boat at sea"), 1);
+  }, { ...REFERENCES, namesIds: false }],
+  ["a reference: another editor saved a newer alt text on the same picture: the words are kept, and theirs is told", async (p) => {
+    const newer = reference("new", { alt: "Theirs" });
+    p.meanwhile((rows) => rows.map((row) => (row.key === "r2" ? { key: "r2", pic: JSON.stringify(newer) } : row)));
+    await writesOn(p);
+    assert.equal(p.focus(), "row-r2 bp-mp-alt");
+    assert.equal(altBox(p).value, "A boat at sea");
+    assert.deepEqual(JSON.parse(p.stored().r2), reference("new", { alt: "A boat at sea" }));
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], /Theirs/);
+  }, REFERENCES],
 );
 
 // Runs the cases and gives the number that failed.

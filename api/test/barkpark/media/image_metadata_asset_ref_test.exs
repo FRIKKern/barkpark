@@ -126,4 +126,42 @@ defmodule Barkpark.Media.ImageMetadataAssetRefTest do
     assert out["seo"]["ogImage"]["asset"]["_ref"] == want
     assert [%{"asset" => %{"_ref" => ^want}}] = out["gallery"]
   end
+
+  test "renamed_refs names each ref written anew, in a row and a list too, and no other" do
+    one = fixture(%{})
+    two = fixture(%{sha1: String.duplicate("a", 40)})
+    image = %{"type" => "image"}
+
+    schema = %{
+      fields: [
+        %{"name" => "heroImage", "type" => "image"},
+        %{"name" => "gallery", "type" => "arrayOf", "of" => image},
+        %{
+          "name" => "rows",
+          "type" => "arrayOf",
+          "of" => %{"type" => "composite", "fields" => [Map.put(image, "name", "pic")]}
+        }
+      ]
+    }
+
+    kept = sanity_value("image-917cdfa94037b90600d868383cd1f27ea690b55b-1000x667-jpg")
+
+    posted = %{
+      "heroImage" => kept,
+      "gallery" => [kept, sanity_value("asset-" <> one.id)],
+      "rows" => [
+        %{"pic" => %{"url" => "/a.png"}},
+        %{"pic" => sanity_value("asset-" <> two.id)}
+      ]
+    }
+
+    saved = ImageMetadata.backfill_params(posted, schema, @dataset, [])
+
+    assert ImageMetadata.renamed_refs(posted, saved, schema) == %{
+             "asset-#{one.id}" => "image-#{one.sha1}-1x1-png",
+             "asset-#{two.id}" => "image-#{two.sha1}-1x1-png"
+           }
+
+    assert ImageMetadata.renamed_refs(saved, saved, schema) == %{}
+  end
 end
