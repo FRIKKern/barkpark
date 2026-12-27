@@ -365,8 +365,27 @@ const CLEAN = {
 const casesOf = (read) => read.flatMap(([name, html, states, kind, ink]) => states.map((state) => ({ name: `${name}, ${state}`, html: html(PIN[state]), kind, ink })))
 const CASES = casesOf(READ)
 
+/** A retro box has no border to be seen and no plain fill: three rectangles are painted in the line's colour and three in the
+    fill's (css/base.css, the last block). Asked for either colour, this answers with what is painted; a box that is drawn in
+    any other way answers for itself. At rest the line is the fourth layer, under the keys, where there are 15, the last. */
+const painted = (look) => ({
+  ...look,
+  colour(el, prop) {
+    const own = look.colour(el, prop)
+    if ((prop !== 'border-color' && prop !== 'background-color') || look.colour(el, 'border-color') !== 'transparent') return own
+    const images = splitTop(look.colour(el, 'background-image') ?? 'none')
+    if (images.length !== 9 && images.length !== 15) return own
+    return inkOf(images[prop === 'background-color' ? 0 : images.length === 9 ? 3 : 14])
+  },
+})
+const inkOf = (image) => {
+  const [, ink] = /^linear-gradient\((.+) 0 0\)$/.exec(image) ?? []
+  if (!ink) throw new Error(`a layer the test cannot read: ${image}`)
+  return ink
+}
 /** Every case under one root, as { name, kind, ground, got }. A row, and all else on a menu, stands on the menu alone. */
-function measure(look, html, of = CLEAN) {
+function measure(sheets, html, of = CLEAN) {
+  const look = painted(sheets)
   const cases = [...CASES, ...casesOf(of.more)]
   const doc = page(`<main id="root">${cases.map((c, i) => `<div data-case="${i}">${c.html}</div>`).join('')}</main>`, html)
   const found = []
@@ -679,32 +698,34 @@ const EVERY = [
   ['format button', bar('toolbar-button'), 'height', 30, 38], ['format link', bar('toolbar-link'), 'height', 30, 38], ['field', field(), 'height', 36], ['menu row', row(), 'min-height', 32],
 ]
 const blank = (slot) => [slot, (s) => `<div data-read data-slot="${slot}" ${s}></div>`]
-/** What is cut out of the page, and what lies on the page's words and is painted whole. */
+/** What shows the page in its corners, and what lies on the page's words and is painted whole. */
 const CUT = [...EVERY.map(([name, html]) => [name, html]), ...['segmented-control', 'toolbar'].map(blank)]
 const PANELS = ['menu-content', 'popover-content'].map(blank)
 const CORNERS = [['', 4], ['data-corner="soft"', 4], ['data-corner="stitch"', 2], ['data-corner="round"', 6], ['data-corner="square"', 0]]
 
-/** Everything that draws the cut and the line. */
-const DRAWN = [...['image', 'position', 'size', 'repeat', 'origin'].map((p) => `background-${p}`), ...['image', 'position', 'size', 'repeat', 'origin', 'clip', 'composite'].map((p) => `mask-${p}`)]
+/** Everything that draws the box and its line. */
+const DRAWN = ['image', 'position', 'size', 'repeat', 'origin', 'clip'].map((p) => `background-${p}`)
 const ofRetro = (rule) => Boolean(rule.scope?.from.some((s) => s.includes('data-look="retro"')))
 
 describe('the retro look', () => {
   const at = (look, body, html = 'data-look="retro" data-color-scheme="light"') => {
     const doc = page(body, html)
-    return (prop, el = doc.querySelector('[data-read]')) => look.colour(el, prop)
+    return (prop, el = doc.querySelector('[data-read]')) => painted(look).colour(el, prop)
   }
+  /** What the sheet says of the box itself, painted or not. */
+  const bare = (look, body, html) => { const el = page(body, html).querySelector('[data-read]'); return (prop) => look.colour(el, prop) }
   const get = (body, { shape = 'folder', screen, scheme = 'light', html = '' } = {}) => at(lookOf(shape, screen), body, `data-look="retro" data-color-scheme="${scheme}" ${html}`)
   const RETRO = {
     grounds: ['--bark-retro-desk', '--bark-retro-window', '--bark-retro-menu'],
     track: '[data-slot="segmented-control"], [data-slot="toolbar"]',
     placeholder: '--bark-retro-soft',
-    // The line of a menu and a popover is painted, not a border (drawn further down).
-    line: (read) => read(read('border-color') === 'transparent' ? '--bark-retro-box-edge' : 'border-color'),
     // The outer line is the box's own edge and is read against the ground outside; both are read against the gap between.
     ring: (read, name, ground) => {
-      const line = read('--bark-retro-ring')
-      if (!line || line !== read('border-color')) throw new Error(`${name}: no ring, ${line} in ${read('border-color')}`)
-      const gap = rgba(read('--bark-retro-gap'))
+      const line = read('border-color')
+      if (line !== read('--bark-retro-lit') && line !== read('--bark-retro-danger')) throw new Error(`${name}: no ring, ${line}`)
+      const images = splitTop(read('background-image'))
+      if (images.length !== 15) throw new Error(`${name}: no double line, ${images.length} layers`)
+      const gap = rgba(inkOf(images[9]))
       if (gap[3] !== 1) throw new Error(`${name}: a gap that is seen through`)
       return Math.min(ratio(rgba(line), ground), ratio(rgba(line), gap))
     },
@@ -848,11 +869,11 @@ describe('the retro look', () => {
     })
   }, 60_000)
   const length = (text, all) => { const value = px(text.replaceAll('100%', `${all}px`)); if (!Number.isFinite(value)) throw new Error(`no length: ${text}`); return value }
-  /** The layers of a background or a mask on a box of W by H with a border of 1px, first on top, as [colour, holds(x, y)]. */
-  const layersOf = (read, kind, W, H) => {
-    const images = splitTop(read(`${kind}-image`))
-    const of = (prop, none) => { const all = splitTop(read(`${kind}-${prop}`) ?? none); return (i) => all[i % all.length] }
-    const [at, size, repeat, origin, clip] = [of('position'), of('size'), of('repeat'), of('origin'), of('clip', 'border-box')]
+  /** The layers of a background on a box of W by H with a border of 1px, first on top, as [colour, holds(x, y)]. */
+  const layersOf = (read, W, H) => {
+    const images = splitTop(read('background-image'))
+    const of = (prop) => { const all = splitTop(read(`background-${prop}`)); return (i) => all[i % all.length] }
+    const [at, size, repeat, origin, clip] = [of('position'), of('size'), of('repeat'), of('origin'), of('clip')]
     return images.map((image, i) => {
       const [from, to] = [origin(i), clip(i)].map((name) => ({ 'border-box': 0, 'padding-box': 1 })[name])
       if (from === undefined || to === undefined) throw new Error(`a box the test cannot read: ${origin(i)}, ${clip(i)}`)
@@ -860,21 +881,15 @@ describe('the retro look', () => {
         const area = all - 2 * from
         const long = length(splitTop(size(i), ' ')[k], area)
         const place = splitTop(at(i), ' ')[k]
-        // A percentage in a position leaves room for the size of what is placed.
-        const start = from + length(place, area) - (place.includes('100%') ? long : 0)
+        if (place.includes('%')) throw new Error(`a place the test cannot read: ${place}`)
+        const start = from + length(place, area)
         const over = repeat(i) === 'repeat' || repeat(i) === (k ? 'repeat-y' : 'repeat-x')
         return (n) => n >= to && n < all - to && (over ? long > 0 : n >= start && n < start + long)
       })
-      return [/^linear-gradient\((.+) 0 0\)$/.exec(image)[1], (x, y) => axes[0](x) && axes[1](y)]
+      return [inkOf(image), (x, y) => axes[0](x) && axes[1](y)]
     })
   }
-  /** What is left of a box of W by H when the look has cut it: a layer that excludes turns what lies under it. */
-  const maskOf = (read, W, H) => {
-    if (read('mask-composite') !== 'exclude') throw new Error(`a mask the test cannot read: ${read('mask-composite')}`)
-    const holes = layersOf(read, 'mask', W, H)
-    return (x, y) => x >= 0 && y >= 0 && x < W && y < H && holes.filter(([, holds]) => holds(x, y)).length % 2 === 1
-  }
-  /** The same for a box with the sheet's own knit corner, which is a clip-path. */
+  /** The outline of a box with the sheet's own knit corner, which is a clip-path. */
   const clipOf = (read, W, H) => {
     const pts = splitTop(/^polygon\(([^]*)\)$/.exec(read('clip-path').trim())[1]).map((p) => splitTop(p, ' ').map((v, k) => length(v, k ? H : W)))
     return (x, y) => {
@@ -886,75 +901,157 @@ describe('the retro look', () => {
       return is && x >= 0 && y >= 0 && x < W && y < H
     }
   }
-  /** What is painted at each pixel of the box: the border, or the first layer that holds it; undefined is the fill. */
+  /** The outline the sheet gives a button with no look, in one knit corner. */
+  const knit = (shape, corner, W, H) => clipOf(at(lookOf(shape), button()(''), corner), W, H)
+  /** What is painted at each pixel of the box: the first layer that holds it and is seen; undefined is the ground behind. */
   const paintOf = (read, W, H) => {
-    const layers = layersOf(read, 'background', W, H)
-    const border = read('border-color')
-    return (x, y) => (Math.min(x, y, W - 1 - x, H - 1 - y) < 1 && border !== 'transparent' ? border : layers.find(([, holds]) => holds(x, y))?.[0])
+    const layers = layersOf(read, W, H).filter(([ink]) => ink !== 'transparent')
+    return (x, y) => layers.find(([, holds]) => holds(x, y))?.[0]
   }
   /** Whether a pixel of the shape lies within w of its outside, corner to corner too. */
   const near = (inside, x, y, w) => { for (let dy = -w; dy <= w; dy++) for (let dx = -w; dx <= w; dx++) if (!inside(x + dx, y + dy)) return true; return false }
-  /** How many pixels are not what `want(x, y)` says, over the pixels of the shape. */
-  const wrongIn = (W, H, inside, got, want) => {
-    let [wrong, read] = [0, 0]
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inside(x, y)) { read++; if (got(x, y) !== want(x, y)) wrong++ }
-    if (read < (W * H) / 2) throw new Error(`only ${read} pixels are left of ${W} by ${H}`)
-    return wrong
+  /** How many pixels of the box, corners and all, are not what `want(x, y)` says. */
+  const wrongIn = (W, H, got, want) => { let wrong = 0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (got(x, y) !== want(x, y)) wrong++; return wrong }
+  /** A button at rest and under the keys, pixel for pixel: outside the knit outline nothing; then 1px of line and the fill,
+      or 1px of line, 2 of the ground, 2 of line and the fill. */
+  const wrongAt = (read, cut, W, H, keys) => {
+    const [line, fill, ground] = ['border-color', 'background-color', '--bark-retro-ground'].map((p) => read(p))
+    const want = keys
+      ? (x, y) => (near(cut, x, y, 1) ? line : near(cut, x, y, 3) ? ground : near(cut, x, y, 5) ? line : fill)
+      : (x, y) => (near(cut, x, y, 1) ? line : fill)
+    return wrongIn(W, H, paintOf(read, W, H), (x, y) => (cut(x, y) ? want(x, y) : undefined))
   }
   const SIZES = [[71, 36], [30, 30]]
+  const three = (ink) => Array(3).fill(`linear-gradient(${ink} 0 0)`)
 
-  it('cuts the silhouette the sheet cuts, pixel for pixel, in every knit corner', () => {
+  it('paints the outline the sheet cuts, pixel for pixel, in every knit corner, and nothing in the corners themselves', () => {
     for (const shape of Object.keys(SHAPES)) for (const [corner, deep] of CORNERS) {
-      const plain = at(lookOf(shape), button()(''), corner)
       const it = get(button()(''), { shape, html: corner })
       expect(px(it('--bark-corner')), corner).toBe(deep)
       for (const [W, H] of SIZES) {
-        const [a, b] = [clipOf(plain, W, H), maskOf(it, W, H)]
+        const [cut, paint] = [knit(shape, corner, W, H), paintOf(it, W, H)]
         let gone = 0
         for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-          expect(b(x, y), `${shape}, ${corner}, ${x} ${y} of ${W} by ${H}`).toBe(a(x, y))
-          if (!a(x, y)) gone++
+          expect(paint(x, y) !== undefined, `${shape}, ${corner}, ${x} ${y} of ${W} by ${H}`).toBe(cut(x, y))
+          if (!cut(x, y)) gone++
         }
-        // Two patches in each of four corners: 2 by the depth, and what is left of the depth by 2.
+        // In each of four corners 2 by the depth, and what is left of the depth by 2.
         expect(gone, `${shape}, ${corner}`).toBe(deep ? 4 * (2 * deep + 2 * (deep - 2)) : 0)
       }
     }
   }, 60_000)
   it('one line on every box at rest, a double one under the keys, each whole at every step, in every knit corner', () => {
-    for (const shape of Object.keys(SHAPES)) for (const [corner] of CORNERS) for (const [name, html] of CUT) {
-      // Every box is held to the button here, value for value, and the button is drawn below.
-      for (const pin of ['', PIN.focus]) {
+    for (const shape of Object.keys(SHAPES)) for (const [corner] of CORNERS) {
+      for (const pin of ['', PIN.focus]) for (const [name, html] of pin ? CUT : [...CUT, ...PANELS]) {
+        // Every box is held to the button here, value for value, and the button is drawn below.
         const [it, same] = [get(html(pin), { shape, html: corner }), get(button()(pin), { shape, html: corner })]
-        for (const prop of [...DRAWN.filter((p) => p !== 'background-image'), 'clip-path', 'border-radius']) expect(it(prop), `${shape}, ${corner}, ${name}, ${prop}`).toBe(same(prop))
-        // The line is the border's own colour, so nothing of another line shows beside it.
-        expect(splitTop(it('background-image')).slice(0, 8), `${shape}, ${name}`).toEqual(Array(8).fill(`linear-gradient(${it('border-color')} 0 0)`))
+        const where = `${shape}, ${corner}, ${name}, ${pin}`
+        for (const prop of [...DRAWN.filter((p) => p !== 'background-image'), 'border-radius']) expect(it(prop), `${where}, ${prop}`).toBe(same(prop))
+        const [fill, line, ground] = ['--bark-retro-box-bg', '--bark-retro-box-edge', '--bark-retro-ground'].map((p) => three(it(p)))
+        expect(splitTop(it('background-image')), where).toEqual((pin ? [fill, ground, line, ground, line] : [fill, line, fill]).flat())
       }
-      const keys = get(html(PIN.focus), { shape, html: corner })
-      const [ring, gap] = [keys('border-color'), keys('--bark-retro-gap')]
-      expect(splitTop(keys('background-image')).slice(8), `${shape}, ${name}`).toEqual([...Array(12).fill(`linear-gradient(${gap} 0 0)`), ...Array(12).fill(`linear-gradient(${ring} 0 0)`)])
-    }
-    for (const shape of Object.keys(SHAPES)) for (const [corner] of CORNERS) for (const [W, H] of SIZES) {
-      const [rest, keys] = ['', PIN.focus].map((pin) => get(button()(pin), { shape, html: corner }))
-      const where = `${shape}, ${corner}, ${W} by ${H}`
-      const cut = maskOf(rest, W, H)
-      expect(wrongIn(W, H, cut, paintOf(rest, W, H), (x, y) => (near(cut, x, y, 1) ? rest('border-color') : undefined)), `${where}, at rest`).toBe(0)
-      const [ring, gap] = [keys('border-color'), keys('--bark-retro-gap')]
-      // 1px of line, 2 of the ground, 2 of line, and then the box.
-      const want = (x, y) => (near(cut, x, y, 1) ? ring : near(cut, x, y, 3) ? gap : near(cut, x, y, 5) ? ring : undefined)
-      expect(wrongIn(W, H, maskOf(keys, W, H), paintOf(keys, W, H), want), `${where}, under the keys`).toBe(0)
+      for (const [W, H] of SIZES) for (const pin of ['', PIN.focus]) expect(wrongAt(get(button()(pin), { shape, html: corner }), knit(shape, corner, W, H), W, H, Boolean(pin)), `${shape}, ${corner}, ${W} by ${H}, ${pin}`).toBe(0)
     }
   }, 120_000)
-  it('the cut and the line lie in one grid: no clip-path, the same patches for both, and the border alone says how thick', () => {
-    // A browser moves a border, a background and a mask to whole pixels, and leaves a clip-path where the sums put it.
-    // That a line is as thick on every side on the screen is measured in the pictures (build/look-shots.mjs, uneven).
-    for (const shape of Object.keys(SHAPES)) for (const [name, html] of CUT) for (const pin of ['', PIN.focus]) {
-      const it = get(html(pin), { shape })
-      expect(it('clip-path'), `${shape}, ${name}`).toBe('none')
-      for (const prop of ['position', 'size']) expect(splitTop(it(`background-${prop}`)).slice(0, 8), `${shape}, ${name}, ${prop}`).toEqual(splitTop(it(`mask-${prop}`)).slice(0, 8))
-      expect([it('background-origin'), it('mask-origin')], `${shape}, ${name}`).toEqual(['padding-box', 'border-box'])
-      // What must reach both ends is repeated, not measured.
-      expect(splitTop(it('mask-repeat')), `${shape}, ${name}`).toEqual([...Array(8).fill('no-repeat'), 'repeat'])
+  it('is red with any one of the three rectangles taken away, at rest and under the keys', () => {
+    for (const [name, end] of [['size', ['100% calc(100% - 2 * var(--bark-retro-c)),', 'calc(100% - 2 * var(--bark-retro-s)) calc(100% - 2 * var(--bark-retro-s)),', 'calc(100% - 2 * var(--bark-retro-c)) 100%;']], ['size-4', ['calc(100% - 8px) calc(100% - 2 * var(--bark-retro-c) - 8px),', 'calc(100% - 2 * var(--bark-retro-s) - 8px) calc(100% - 2 * var(--bark-retro-s) - 8px),', 'calc(100% - 2 * var(--bark-retro-c) - 8px) calc(100% - 8px);']]]) for (const size of end) {
+      expect(base.split(size).length, `${size} stands once in the sheet`).toBe(2)
+      const planted = base.replace(size, `0px 0px${size.at(-1)}`)
+      const read = at(lookOf('folder', 'a mouse', planted), button()(PIN.focus), 'data-look="retro" data-color-scheme="light"')
+      expect(wrongAt(read, knit('folder', '', 71, 36), 71, 36, true), `${name}, ${size}`).toBeGreaterThan(0)
+      if (name === 'size') expect(wrongAt(at(lookOf('folder', 'a mouse', planted), button()(''), 'data-look="retro" data-color-scheme="light"'), knit('folder', '', 71, 36), 71, 36, false), size).toBeGreaterThan(0)
     }
+  })
+  it('nothing cuts a box: no mask and no clip-path, and no border or plain fill in its corners, in the sheet for tools too', () => {
+    // A mask or a clip-path has steps between the pixels at 1.25 to the px, and a mask cuts off what reaches out to be pressed.
+    // That a line is as thick on every side on the screen is measured in the pictures (build/look-shots.mjs, uneven).
+    const lifted = cascade(spell(readSheet(pinStates(toolsSheet([[base, null], [tools, 'tools']])))))
+    for (const [name, html] of CUT) for (const pin of ['', PIN.focus]) for (const [kind, it] of [
+      ...Object.keys(SHAPES).map((shape) => [shape, bare(lookOf(shape), html(pin), 'data-look="retro"')]),
+      // A part with a surface of its own has its ground painted by that sheet wherever a fill says transparent.
+      ['tools', bare(lifted, `<div data-barkui data-look="retro">${html(`${pin} data-surface="raised"`)}</div>`, '')],
+    ]) {
+      const where = `${name}, ${pin}, ${kind}`
+      expect([it('mask-image') ?? it('mask') ?? 'none', it('clip-path'), it('border-radius')], where).toEqual(['none', 'none', '0'])
+      expect([it('border-color'), it('background-color')], where).toEqual(['transparent', '#0000'])
+      const [fill, line] = [Array(3).fill('padding-box'), Array(3).fill('border-box')]
+      // The line's place is the border's, so the border alone says how thick it is.
+      for (const prop of ['origin', 'clip']) expect(splitTop(it(`background-${prop}`)), where).toEqual((pin ? [fill, fill, fill, fill, line] : [fill, line, line]).flat())
+      // What must reach both ends of a side is repeated, not measured.
+      expect(splitTop(it('background-repeat')).slice(-3), where).toEqual(['repeat-x', 'no-repeat', 'repeat-y'])
+    }
+  }, 60_000)
+  /** Every box that is filled, in every state that changes its fill. */
+  const FILLS = [
+    ...[...CUT, ...PANELS],
+    ...['data-variant="solid"', 'data-variant="ghost"', 'data-variant="destructive"', 'data-open', 'data-disabled', 'data-variant="ghost" data-disabled'].map((more) => [`button, ${more}`, button(more)]),
+    ...['data-readonly', 'data-disabled', 'data-invalid'].map((more) => [`field, ${more}`, field(more)]),
+    ...['data-checked data-disabled', 'data-unchecked data-readonly', 'data-unchecked data-disabled'].map((more) => [`choice, ${more}`, choice(more)]),
+    ...['data-pressed data-disabled', 'data-disabled'].map((more) => [`toggle, ${more}`, bar('toggle', more)]),
+    ...['data-highlighted', 'data-destructive data-highlighted', 'data-disabled', 'data-open'].map((more) => [`row, ${more}`, row(more)]),
+  ]
+  /** The boxes whose rectangles would be seen through one another: a fill, or a ground under the keys, that is not solid, and a
+      line with no fill inside it. */
+  const seenThrough = (look, html) => {
+    let read = 0
+    const wrong = []
+    for (const [name, body] of FILLS) for (const [state, pin] of Object.entries(PIN)) {
+      const images = splitTop(at(look, body(pin), html)('background-image')).map(inkOf)
+      const [fill, under, line] = images.length === 15 ? [images[0], images[3], images[14]] : [images[0], undefined, images[3]]
+      const alpha = (ink) => rgba(ink)[3]
+      read++
+      if (![0, 1].includes(alpha(fill)) || ![0, 1].includes(alpha(line)) || (under && alpha(under) !== 1) || (alpha(fill) === 0 && alpha(line) === 1 && !under)) wrong.push(`${name}, ${state}: ${fill} in ${line}`)
+    }
+    return { read, wrong }
+  }
+  it('every fill of the look is solid, in light and dark, in every skin on every surface, and red when one is not', () => {
+    for (const scheme of SCHEMES) {
+      const own = `data-look="retro" data-color-scheme="${scheme}"`
+      for (const shape of Object.keys(SHAPES)) expect(seenThrough(lookOf(shape), own).wrong, `${shape}, ${scheme}`).toEqual([])
+      for (const skin of skinNames(tokens)) for (const surface of SURFACES) {
+        const { read, wrong } = seenThrough(lookOf(), `${own} data-skin="${skin}" data-surface="${surface}"`)
+        expect(read).toBe(FILLS.length * 4)
+        expect(wrong, `${skin}, ${surface}, ${scheme}`).toEqual([])
+      }
+      const now = '--bark-retro-chosen: light-dark(#cfcfcf, #3d3d3d);'
+      expect(base.split(now).length).toBe(2)
+      expect(seenThrough(lookOf('folder', 'a mouse', base.replace(now, '--bark-retro-chosen: hsl(0 0% 50% / 0.5);')), own).wrong.length).toBeGreaterThan(3)
+    }
+  }, 120_000)
+  it('between and inside the two lines of the keys is what the box stands on: the page, a popover, a menu, a choice, a toolbar', () => {
+    const ghost = (s) => button('data-variant="ghost"')(s)
+    const PLACES = [
+      ['page', ghost, '--bark-retro-window'], ['page, the cross', close, '--bark-retro-window'],
+      ['popover', (s) => `<div data-slot="popover-content">${ghost(s)}</div>`, '--bark-retro-menu'], ['popover, the cross', (s) => `<div data-slot="popover-content">${close(s)}</div>`, '--bark-retro-menu'],
+      ['menu', row(), '--bark-retro-menu'], ['choice', choice('data-unchecked'), '--bark-retro-track'], ['toolbar', bar('toolbar-button'), '--bark-retro-window'],
+      ['choice in a popover', (s) => `<div data-slot="popover-content">${choice('data-unchecked')(s)}</div>`, '--bark-retro-track'], ['toolbar in a popover', (s) => `<div data-slot="popover-content">${bar('toggle')(s)}</div>`, '--bark-retro-window'],
+    ]
+    each((shape, scheme, where) => {
+      for (const html of ['', 'data-skin="ember"', 'data-surface="inverse"']) for (const [name, body, ground] of PLACES) {
+        const read = get(body(PIN.focus), { shape, scheme, html })
+        const images = splitTop(read('background-image')).map(inkOf)
+        expect(images[0], `${where}, ${html}, ${name}`).toBe('transparent')
+        for (const i of [3, 9]) expect(images[i], `${where}, ${html}, ${name}`).toBe(read(ground))
+        // And that is the fill of the box round it, as it is painted.
+        const el = page(body(PIN.focus), `data-look="retro" data-color-scheme="${scheme}" ${html}`).querySelector('[data-read]')
+        const round = el.parentElement.closest('[data-slot="popover-content"], [data-slot="menu-content"], [data-slot="segmented-control"], [data-slot="toolbar"]')
+        if (round) expect(images[3], `${where}, ${html}, ${name}`).toBe(painted(lookOf(shape)).colour(round, 'background-color'))
+      }
+      // A part that has a surface of its own holds its boxes on that.
+      const own = get(`<div data-slot="toolbar" data-surface="raised"><button data-read data-slot="toggle" ${PIN.focus}>Bold</button></div>`, { shape, scheme })
+      expect(inkOf(splitTop(own('background-image'))[3]), where).toBe(own('--ui-background'))
+    })
+  }, 60_000)
+  it('the chosen row of the sample page is the same box, painted the same', () => {
+    const css = readFileSync(join(import.meta.dirname, '..', 'build', 'look-page.css'), 'utf8')
+    const doc = parser.parseFromString(renderLookPage('retro'), 'text/html')
+    const look = cascade(spell(readSheet([tokens, base, css].join('\n'))))
+    const el = doc.querySelector('.lp-side a[aria-current]')
+    const read = (prop) => look.colour(el, prop)
+    expect([read('border-color'), read('background-color'), read('border-width'), read('mask-image')]).toEqual(['transparent', 'transparent', '1px', undefined])
+    const [cut, paint, line, fill] = [knit('folder', '', 71, 36), paintOf(read, 71, 36), read('--lp-frame'), read('--lp-chosen')]
+    expect(line).not.toBe(fill)
+    expect(wrongIn(71, 36, paint, (x, y) => (cut(x, y) ? (near(cut, x, y, 1) ? line : fill) : undefined))).toBe(0)
   })
   it('where the keys are is told from what is on without colour: two lines and no grey, against one line and a fill', () => {
     /** The runs of paint on the way in from the middle of a side: how many times the line is met. */
@@ -968,7 +1065,7 @@ describe('the retro look', () => {
         const [keys, hand] = [at(PIN.focus), at('')]
         expect(keys('background-color') ?? 'transparent', `${where}, ${kind}`).toBe('transparent')
         expect(hand('background-color'), `${where}, ${kind}`).toBe(hand(more ? '--bark-retro-danger-hover' : '--bark-retro-hover'))
-        expect(keys('--bark-retro-gap'), `${where}, ${kind}`).toBe(keys('--bark-retro-menu'))
+        expect(keys('--bark-retro-ground'), `${where}, ${kind}`).toBe(keys('--bark-retro-menu'))
       }
     })
   }, 60_000)
@@ -977,13 +1074,13 @@ describe('the retro look', () => {
       for (const [corner] of CORNERS) for (const [name, html] of PANELS) for (const pin of ['', PIN.focus]) {
         const it = get(html(pin), { shape, scheme, html: corner })
         const says = `${where}, ${corner}, ${name}, ${pin}`
-        expect([it('mask-image') ?? 'none', it('clip-path') ?? 'none', it('border-color')], says).toEqual(['none', 'none', 'transparent'])
-        const [ground, line] = [it('background-color'), it('--bark-retro-box-edge')]
+        const own = bare(lookOf(shape), html(pin), `data-look="retro" data-color-scheme="${scheme}" ${corner}`)
+        expect([own('mask-image') ?? 'none', own('clip-path') ?? 'none', own('border-color')], says).toEqual(['none', 'none', 'transparent'])
+        const [ground, line] = [own('background-color'), it('--bark-retro-box-edge')]
         expect(rgba(ground)[3], says).toBe(1)
         expect(splitTop(it('box-shadow')), says).toEqual([`0 0 0 4px ${ground}`, ...(pin ? [`0 0 0 6px ${it('--bark-retro-lit')}`] : [])])
-        const cut = clipOf(at(lookOf(shape), button()(''), corner), 71, 36)
-        const all = () => true
-        expect(wrongIn(71, 36, all, paintOf(it, 71, 36), (x, y) => (cut(x, y) && near(cut, x, y, 1) ? line : ground)), says).toBe(0)
+        const [cut, paint] = [knit(shape, corner, 71, 36), paintOf(it, 71, 36)]
+        expect(wrongIn(71, 36, (x, y) => paint(x, y) ?? ground, (x, y) => (cut(x, y) && near(cut, x, y, 1) ? line : ground)), says).toBe(0)
       }
     })
   }, 60_000)
@@ -1046,19 +1143,19 @@ describe('the retro look', () => {
     for (const shape of Object.keys(SHAPES)) for (const [name, html] of CUT.filter(([n]) => !/trigger|close|choice|segmented|toolbar/.test(n))) {
       const smooth = [at(lookOf(shape), html(PIN.focus), 'data-look="retro" data-corner="smooth"'), at(lookOf(shape), `<div data-corner="smooth">${html(PIN.focus)}</div>`, 'data-look="retro"')]
       for (const it of smooth) {
-        expect([it('clip-path'), it('mask-image') ?? 'none'], `${shape}, ${name}`).toEqual(['none', 'none'])
+        expect([it('clip-path'), it('mask-image') ?? 'none', splitTop(it('background-image') ?? 'none').length], `${shape}, ${name}`).toEqual(['none', 'none', 1])
         expect(it('box-shadow'), `${shape}, ${name}`).toMatch(/^\s*0 0 0 2px/)
       }
       expect(at(lookOf(shape), `<div data-corner="round">${html('')}</div>`, 'data-look="retro"')('--bark-corner'), name).toBe('6px')
       const over = at(lookOf(shape), `<div data-look="retro">${html('')}</div>`, 'data-corner="smooth"')
-      expect([splitTop(over('mask-image')).length, over('--bark-corner'), over('border-radius')], `${shape}, ${name}`).toEqual([9, '4px', '0'])
+      expect([splitTop(over('background-image')).length, over('--bark-corner'), over('border-radius')], `${shape}, ${name}`).toEqual([9, '4px', '0'])
     }
   }, 60_000)
   it('a skin keeps its colours and takes the shape', () => {
     for (const shape of Object.keys(SHAPES)) for (const skin of skinNames(tokens)) for (const it of [
       at(lookOf(shape), button()(''), `data-look="retro" data-skin="${skin}" data-color-scheme="light"`),
       at(lookOf(shape), `<div data-skin="${skin}">${button()('')}</div>`, 'data-look="retro" data-color-scheme="light"'),
-    ]) expect([it('color'), it('background-color'), it('--bark-retro-solid'), px(it('height')), splitTop(it('mask-image')).length], `${shape}, ${skin}`).toEqual([it('--ui-foreground'), it('--ui-background'), it('--ui-primary'), 36, 9])
+    ]) expect([it('color'), it('background-color'), it('--bark-retro-solid'), px(it('height')), splitTop(it('background-image')).length], `${shape}, ${skin}`).toEqual([it('--ui-foreground'), it('--ui-background'), it('--ui-primary'), 36, 9])
   })
   it('a quiet piece of a retro page stays quiet', () => {
     const doc = page(`<div data-profile="quiet">${button()('')}</div>`, 'data-look="retro"')
@@ -1087,16 +1184,17 @@ describe('the retro look', () => {
         const doc = page(whole, html)
         const [el, words] = [doc.querySelector('[data-read]'), doc.getElementById('word')]
         const where = `${name}, ${kind}, ${surface}, ${scheme}`
-        const ground = look.colour(el, 'background-color')
+        const { colour } = painted(look)
+        const ground = colour(el, 'background-color')
         expect(ground, where).toBe(look.colour(el, '--ui-background'))
-        const fill = rgba(look.colour(words, 'background-color') ?? 'transparent')
+        const fill = rgba(colour(words, 'background-color') ?? 'transparent')
         expect(ratio(rgba(look.colour(words, 'color')), on(fill, rgba(ground))), where).toBeGreaterThanOrEqual(4.5)
         read++
       }
     }
     expect(read).toBeGreaterThan(SURFACES.length * SCHEMES.length * 36)
   }, 60_000)
-  it('forced colours take the cut away, fill what is on and what is under the hand, and grey what is off', () => {
+  it('forced colours take the steps away, fill what is on and what is under the hand, and grey what is off', () => {
     const screen = 'forced colours'
     for (const shape of Object.keys(SHAPES)) {
       for (const [name, html] of [...CUT, ...PANELS]) for (const pin of ['', PIN.focus]) {
