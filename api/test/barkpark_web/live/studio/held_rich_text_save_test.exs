@@ -14,6 +14,10 @@ defmodule BarkparkWeb.Studio.HeldRichTextSaveTest do
   over, a refused Save ends nothing, and a hold over a change this socket
   was told of stays until A types on or reloads (`SaveTellsPageTest`, N1).
 
+  Only words of A's that were never stored are an answer. A page whose text
+  was saved before the break, and changed by another editor while the page
+  was away, shows old words: a Save of another field leaves theirs stored.
+
   Each post is the page's own: its drawn inputs, its owner entries, the
   number bp-rt-remote.js reports and the digest its editor last drew.
   """
@@ -52,6 +56,11 @@ defmodule BarkparkWeb.Studio.HeldRichTextSaveTest do
     words(FormPath.get(doc.content, path))
   end
 
+  defp stored_title(c) do
+    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
+    doc.title
+  end
+
   # The page of `view` as drawn now: its inputs, and its owner entries.
   defp page(view) do
     html = view |> render() |> LazyHTML.from_fragment()
@@ -86,6 +95,12 @@ defmodule BarkparkWeb.Studio.HeldRichTextSaveTest do
     end)
   end
 
+  # A changed the title, and nothing else.
+  @title %{"doc[title]" => "T1"}
+
+  defp target(_name, @title), do: ["doc", "title"]
+  defp target(name, _extra), do: [name]
+
   # `page` posted through `view` with `text` in the editor `name`.
   defp post(view, how, page, name, text, {seq, digest}, extra \\ %{}) do
     params =
@@ -96,7 +111,7 @@ defmodule BarkparkWeb.Studio.HeldRichTextSaveTest do
       |> Plug.Conn.Query.decode()
       |> Map.merge(%{"_bp_rt_owner" => page.owners, "_bp_rt_seen" => ["#{name}|#{seq}"]})
       |> then(&if(digest, do: Map.put(&1, "_bp_rt_drew", ["#{name}|#{digest}"]), else: &1))
-      |> then(&if(how == "autosave", do: Map.put(&1, "_target", [name]), else: &1))
+      |> then(&if(how == "autosave", do: Map.put(&1, "_target", target(name, extra)), else: &1))
 
     EditorPost.hook(view, how, params)
   end
@@ -326,6 +341,139 @@ defmodule BarkparkWeb.Studio.HeldRichTextSaveTest do
     end
   end
 
+  # A's "mine" was stored, and B changed it while A's page was away. A
+  # changes the title only.
+  for surface <- [:desk, :studio],
+      {place, {name, path, _was}} <- @places,
+      how <- ["autosave", "save"] do
+    @surface surface
+    @name name
+    @path path
+    @how how
+
+    test "#{surface} #{place}, first post #{how}: A typed nothing new: two Saves of the title leave B's words",
+         c do
+      c = %{c | surface: @surface}
+      {page, a, at} = back(c, @name, @path, fn -> b_types(c, @name, @path, "mine fixed") end)
+
+      post(a, @how, page, @name, "mine", at, @title)
+      view = held_view(a, @name)
+      assert_held(a, ["mine fixed"])
+
+      for _press <- 1..2 do
+        post(a, "save", page, @name, "mine", view, @title)
+        assert stored(c, @path) == ["mine fixed"]
+        assert_held(a, ["mine fixed"])
+      end
+
+      assert stored_title(c) == "T1"
+    end
+  end
+
+  for surface <- [:desk, :studio], {place, {name, path, _was}} <- @places do
+    @surface surface
+    @name name
+    @path path
+
+    test "#{surface} #{place}: A typed new words while away, then the title: B's are shown, one Save stores A's",
+         c do
+      c = %{c | surface: @surface}
+      {page, a, at} = back(c, @name, @path, fn -> b_types(c, @name, @path, "mine fixed") end)
+
+      post(a, "autosave", page, @name, "mine more", at, @title)
+      view = held_view(a, @name)
+      assert_held(a, ["mine fixed"])
+      assert stored(c, @path) == ["mine fixed"]
+
+      post(a, "save", page, @name, "mine more", view, @title)
+      assert stored(c, @path) == ["mine more"]
+      assert stored_title(c) == "T1"
+      assert_saved(a)
+    end
+
+    test "#{surface} #{place}: A's page shows no words and B wrote some: a Save of the title leaves B's",
+         c do
+      c = %{c | surface: @surface}
+      a = open(c)
+      page = page(a)
+      at = {born(a, @name), drew(page, @name)}
+
+      post(a, "autosave", page, @name, "", at)
+      assert eventually(fn -> stored(c, @path) in [nil, [], [""]] end)
+      b_types(c, @name, @path, "B1")
+
+      a = open(c)
+      post(a, "autosave", page, @name, "", at, @title)
+      view = held_view(a, @name)
+
+      post(a, "save", page, @name, "", view, @title)
+      assert stored(c, @path) == ["B1"]
+      assert_held(a, ["B1"])
+    end
+  end
+
+  # B puts a row in front of A's: the row is found by its `_key`.
+  for surface <- [:desk, :studio] do
+    @surface surface
+
+    test "#{surface}: A's stored words were in the row at another index: two Saves of the title leave B's words",
+         c do
+      c = %{c | surface: @surface}
+      {name, path, _was} = @places[:row]
+      a = open(c)
+      page = page(a)
+      at = {born(a, name), drew(page, name)}
+      post(a, "autosave", page, name, "mine", at)
+      assert eventually(fn -> stored(c, path) == ["mine"] end)
+
+      # One write: no stored version holds "mine" at the row's new index.
+      store_rows(c, [row("r0", "front"), row("r1", "mine fixed")])
+      {name, path} = {"doc[meta].rows[1].rt", ["meta", "rows", 1, "rt"]}
+
+      a = open(c)
+      page = page(a)
+      post(a, "autosave", page, name, "mine", at, @title)
+      view = held_view(a, name)
+      assert_held(a, ["mine fixed"])
+
+      for _press <- 1..2 do
+        post(a, "save", page, name, "mine", view, @title)
+        assert stored(c, path) == ["mine fixed"]
+        assert_held(a, ["mine fixed"])
+      end
+    end
+
+    test "#{surface}: a Save that leaves the object out while B puts a row in front: A's words are still held",
+         c do
+      c = %{c | surface: @surface}
+      {name, path, _was} = @places[:row]
+      {page, a, view} = held(c, name, path)
+
+      # A refused clear in the same object: a Save leaves the object out.
+      :sys.replace_state(a.pid, fn state ->
+        meta = state.socket.assigns.editor_form["meta"]
+        clears = {{c.type, c.id}, %{"meta" => {meta, "why"}}}
+        put_in(state.socket.assigns[:editor_refused_clears], clears)
+      end)
+
+      # A's row as it is stored, keys and all, behind B's new one.
+      {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
+      rows = [row("r0", "front") | doc.content["meta"]["rows"]]
+
+      inside(
+        a,
+        fn -> Task.await(Task.async(fn -> store_rows(c, rows) end)) end,
+        fn -> post(a, "save", page, name, "mine more", view, @title) end
+      )
+
+      assert stored_title(c) == "T1"
+      assert stored(c, ["meta", "rows", 0, "rt"]) == ["front"]
+      assert stored(c, ["meta", "rows", 1, "rt"]) == ["mine"]
+      assert Map.has_key?(assigns(a).editor_rt_held, name)
+      assert_held(a, ["mine"])
+    end
+  end
+
   # A row with no `_key` goes by its index: the stored words the hold is
   # over can be another row's, so a Save does not write over them.
   for surface <- [:desk, :studio] do
@@ -352,12 +500,16 @@ defmodule BarkparkWeb.Studio.HeldRichTextSaveTest do
     end
   end
 
-  defp store_keyless(c, text) do
+  defp store_keyless(c, text), do: store_rows(c, [Map.delete(row("w", text), "_key")])
+
+  defp row(key, text), do: %{"_type" => "row", "_key" => key, "rt" => [block(key <> "b", text)]}
+
+  defp store_rows(c, rows) do
     meta = %{
       "label" => "l0",
       "rt" => [block("k1", "one two")],
       "rt2" => [block("q1", "second")],
-      "rows" => [%{"_type" => "row", "rt" => [block("w1", text)]}]
+      "rows" => rows
     }
 
     {:ok, _} =
