@@ -65,6 +65,7 @@ class BpReferencePicker extends HTMLElement {
     this._loading = false;
     this._debounceMs = 350;
     this._debounceTimer = null;
+    this._searchVersion = 0;
     this._mounted = false;
     this._suggestions = { recent: [], popular: [], nohits: [] };
     this._suggestRecent = [];
@@ -221,8 +222,7 @@ class BpReferencePicker extends HTMLElement {
     }
     if (this._onTargets) window.removeEventListener("phx:desk:ref-targets", this._onTargets);
     if (this._onEscape) window.removeEventListener("keydown", this._onEscape);
-    if (this._debounceTimer) clearTimeout(this._debounceTimer);
-    this._debounceTimer = null;
+    this._hideDropdown();
   }
 
   _render() {
@@ -597,7 +597,9 @@ class BpReferencePicker extends HTMLElement {
       this._onSearchInput(e.target.value);
     });
     input.addEventListener("change", (e) => e.stopPropagation());
-    input.addEventListener("focus", () => this._onSearchInput(input.value));
+    input.addEventListener("focus", (e) => {
+      if (!wrap.contains(e.relatedTarget)) this._onSearchInput(input.value);
+    });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         // The first Escape closes an open list; the next one, after Change,
@@ -647,8 +649,8 @@ class BpReferencePicker extends HTMLElement {
         (at > 0 ? options[at - 1] : input).focus();
       } else if (e.key === "Escape") {
         e.preventDefault();
-        this._hideDropdown();
         input.focus();
+        this._hideDropdown();
       }
     });
     wrap.appendChild(dropdown);
@@ -667,7 +669,6 @@ class BpReferencePicker extends HTMLElement {
     // floating over the fields below (task-99bc7de193ae9efe).
     wrap.addEventListener("focusout", (e) => {
       if (wrap.contains(e.relatedTarget) || this._inHostEditor(e.relatedTarget)) return;
-      if (this._debounceTimer) clearTimeout(this._debounceTimer);
       this._hideDropdown();
     });
 
@@ -760,7 +761,8 @@ class BpReferencePicker extends HTMLElement {
   }
 
   _onSearchInput(term) {
-    if (this._debounceTimer) clearTimeout(this._debounceTimer);
+    // Invalidate old replies and options now, before the debounce expires.
+    this._hideDropdown();
     this._debounceTimer = setTimeout(() => this._search(term), this._debounceMs);
   }
 
@@ -792,19 +794,20 @@ class BpReferencePicker extends HTMLElement {
 
   async _search(term) {
     const t = (term || "").trim();
-
-    if (!t) {
-      await this._fetchSuggestions("");
-      if (this._focusInField()) this._renderSuggestDropdown();
-      return;
-    }
-
+    const version = ++this._searchVersion;
     try {
-      const matches = await this._fetchSearchResults(t);
-      // An answer that lands after focus left the field must not reopen it.
-      if (this._focusInField()) this._renderResultDropdown(matches);
+      const result = t ? await this._fetchSearchResults(t) : await this._fetchSuggestions("");
+      if (version !== this._searchVersion || !this._focusInField()) return;
+      if (t) {
+        this._captureSearchEventId(result.body);
+        this._lastSearchMatches = result.matches;
+        this._renderResultDropdown(result.matches);
+      } else {
+        this._suggestions = result;
+        this._renderSuggestDropdown();
+      }
     } catch (_e) {
-      this._hideDropdown();
+      if (version === this._searchVersion) this._hideDropdown();
     }
   }
 
@@ -818,7 +821,8 @@ class BpReferencePicker extends HTMLElement {
 
   _inHostEditor(el) {
     const editor = this.closest('[contenteditable="true"]');
-    return !!(editor && el && editor.contains(el));
+    // The editor can reclaim focus, but another field inside it is a new target.
+    return !!editor && el === editor;
   }
 
   _searchUrl(query) {
@@ -852,10 +856,10 @@ class BpReferencePicker extends HTMLElement {
       credentials: "same-origin",
       headers: this._searchHeaders({ record: true })
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error(res.statusText);
     const body = await res.json();
-    this._captureSearchEventId(body);
-    let docs = body.documents || [];
+    let docs = body.documents;
+    if (!Array.isArray(docs)) throw new TypeError("Expected documents");
     if (this._filter) {
       const allowed = await this._filterIds(docs.map((d) => d._id || d.id || "").filter(Boolean));
       docs = docs.filter((d) => allowed.has(d._id || d.id || ""));
@@ -880,8 +884,7 @@ class BpReferencePicker extends HTMLElement {
         });
       }
     }
-    this._lastSearchMatches = this._rank(Array.from(byCanonical.values()), query);
-    return this._lastSearchMatches;
+    return { body, matches: this._rank(Array.from(byCanonical.values()), query) };
   }
 
   // The desk's order for a typed search, as TanStack's (lib/ref-rank.ts) and
@@ -933,14 +936,11 @@ class BpReferencePicker extends HTMLElement {
       encodeURIComponent(this._dataset) +
       "?" +
       params.toString();
-    try {
-      const res = await fetch(url, { credentials: "same-origin" });
-      if (!res.ok) return new Set();
-      const body = await res.json();
-      return new Set(Array.isArray(body.result) ? body.result : []);
-    } catch (_e) {
-      return new Set();
-    }
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (!res.ok) throw new Error(res.statusText);
+    const body = await res.json();
+    if (!Array.isArray(body.result)) throw new TypeError("Expected filtered ids");
+    return new Set(body.result);
   }
 
   async _fetchSuggestions(prefix) {
@@ -953,21 +953,13 @@ class BpReferencePicker extends HTMLElement {
       "/suggestions?" +
       params.toString();
 
-    try {
-      const res = await fetch(url, {
-        credentials: "same-origin",
-        headers: this._searchHeaders()
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      this._suggestions = (data && data.result) || {
-        recent: [],
-        popular: [],
-        nohits: []
-      };
-    } catch (_e) {
-      /* optional */
-    }
+    const res = await fetch(url, {
+      credentials: "same-origin",
+      headers: this._searchHeaders()
+    });
+    if (!res.ok) throw new Error(res.statusText);
+    const data = await res.json();
+    return data.result || {};
   }
 
   _renderSuggestDropdown() {
@@ -1037,7 +1029,9 @@ class BpReferencePicker extends HTMLElement {
           if (row) payload = { query: row.query, filters: {} };
         }
         if (payload && payload.query) {
-          if (this._searchInput) this._searchInput.value = payload.query;
+          this._searchInput.value = payload.query;
+          this._searchInput.focus();
+          this._hideDropdown();
           this._search(payload.query);
         }
       });
@@ -1180,6 +1174,10 @@ class BpReferencePicker extends HTMLElement {
   }
 
   _hideDropdown() {
+    this._searchVersion++;
+    clearTimeout(this._debounceTimer);
+    this._debounceTimer = null;
+    this._announce("");
     if (!this._dropdown) return;
     this._dropdown.hidden = true;
     this._dropdown.replaceChildren();
