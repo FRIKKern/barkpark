@@ -951,7 +951,10 @@
       gap: 2px;
       padding: 0;
       border-width: 0;
-      background-color: var(--bark-clean-track);
+      background-color: transparent;
+
+      /* One with colours of its own keeps its own ground: the track is seen through, and would show the page's. */
+      &:where(:not([data-skin], [data-bp-theme], [data-surface], [data-depth])) { background-color: var(--bark-clean-track); }
     }
     &[data-slot="segmented-control-indicator"] { visibility: hidden; transition: none; }
     &[data-slot="segmented-control-item"] {
@@ -1100,7 +1103,8 @@
     }
     [data-slot="toolbar"] &[data-slot="toolbar-group"]:has([data-slot="toggle"]) {
       gap: 2px;
-      background-color: var(--bark-clean-track);
+
+      &:where(:not([data-skin], [data-bp-theme], [data-surface], [data-depth])) { background-color: var(--bark-clean-track); }
     }
     &[data-slot="toolbar-separator"] {
       align-self: center;
