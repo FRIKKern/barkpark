@@ -10,7 +10,6 @@
 import { Extension } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { Selection, TextSelection, NodeSelection } from "@tiptap/pm/state";
-import { ReplaceStep } from "@tiptap/pm/transform";
 import { tiptapToBlock } from "../convert.js";
 import { t, te } from "../i18n.js";
 import { isList, isListItem } from "../portable-text-boundary.js";
@@ -201,8 +200,7 @@ const turns = (node) => KEY_TURNS.has(node.type.name) || (node.type.name === "ca
 
 // The one rule for the turn-into keys and the palette's "Turn into" rows. With `index` it is about that whole top-level
 // block, which turnTopLevelInto turns; without, about the lines the selection stands in, which Tiptap's own commands
-// turn (also inside a section or a tab). A quote with a name under it stays: the name would go. So does an item in such
-// a box that stores more than its words.
+// turn (also inside a section or a tab). A quote with a name under it stays: the name would go.
 export function canTurn(editor, index = null) {
   const { state } = editor;
   const block = index == null ? null : topLevelAt(state, index);
@@ -210,17 +208,28 @@ export function canTurn(editor, index = null) {
   const { from, to } = block || state.selection;
   let lines = 0;
   let kept = true;
-  state.doc.nodesBetween(from, to, (node, pos, parent) => {
+  state.doc.nodesBetween(from, to, (node) => {
     if (!node.isTextblock) return true;
     lines += 1;
     if (!turns(node) || node.attrs.cite) kept = false;
-    if (isListItem(parent)) {
-      const $line = state.doc.resolve(pos);
-      if (!isList($line.node(1)) && storesMore($line.node(-1), parent)) kept = false;
-    }
     return false;
   });
   return kept && lines > 0;
+}
+
+// Mod-Shift-0 to 8 turn the whole top-level block the caret is in, also a section or another box with every line in it.
+// turnTopLevelInto holds a box back when a title or a name in it would go.
+export function canTurnByKey(editor, index) {
+  const { node } = topLevelAt(editor.state, index) || {};
+  const box = node?.childCount > 0 && !node.inlineContent && !isList(node) && node.type.name !== "bpTable";
+  return box || canTurn(editor, index);
+}
+
+// How many lines have a title, a name or the like beside their words.
+function titled(doc) {
+  let lines = 0;
+  doc.descendants((node) => { if (node.isTextblock && holdsBesideText(node)) lines += 1; });
+  return lines;
 }
 
 // An item can store a block the page does not show, such as a picture under its words (convert.js). As text it would go.
@@ -300,63 +309,15 @@ export function turnLinesToText(editor) {
   }).run();
 }
 
-// Tiptap's own command, sent off only when all of it could be done: its own dispatch also sends off the first half of a
-// turn that fails, and the lines lose their ids. In a section or another box the lists beside the turned lines keep
-// their items, numbers and ids: the new list joins the one above it, and never takes in the one below.
-function toggleLines(editor, turn, options) {
-  const { state } = editor;
-  const { $from, $to } = state.selection;
-  const type = state.schema.nodes[{ toggleBulletList: "bulletList", toggleOrderedList: "orderedList", toggleTaskList: "taskList" }[turn]];
-  const boxed = type && $from.depth > 1 && !isList($from.node(1));
-  const tr = closeHistory(state.tr);
-  let depth = $from.depth;
-  while (depth > 0 && !isList($from.node(depth))) depth -= 1;
-  const list = $from.node(depth);
-  if (boxed && depth > 0 && $from.blockRange($to)?.depth <= depth + 1 && list.type !== type && type.validContent(list.content)) {
-    // Bullets to numbers or back: the whole list, as Tiptap does it, but it is still the same list.
-    tr.setNodeMarkup($from.before(depth), type, list.attrs);
-  } else {
-    if (!editor.commandManager.createChain(tr)[turn](options).run()) return false;
-    const last = tr.steps.length - 1;
-    const step = tr.steps[last];
-    const joinedBelow = step instanceof ReplaceStep && step.structure && !step.slice.size && step.from >= tr.selection.to;
-    if (boxed && joinedBelow) tr.step(step.invert(tr.docs[last]));
-  }
-  editor.view.dispatch(tr.scrollIntoView());
-  return true;
-}
-
-// Mod-Shift-0 to 8 in a section, a tab, a step or an expandable: the lines the selection stands in are turned, and the others
-// in the box stay as they are. False: such a line can't become that there.
-export function turnLinesInto(editor, kind) {
-  const { doc, selection: { $from, $to } } = editor.state;
-  const level = Number(/^h([1-6])$/.exec(kind)?.[1] ?? 0);
-  if (kind === "paragraph") turnLinesToText(editor);
-  else {
-    let depth = $from.depth;
-    while (depth > 0 && !isList($from.node(depth))) depth -= 1;
-    const [list, turn] = { bullet: ["bulletList", "toggleBulletList"], ordered: ["orderedList", "toggleOrderedList"], task: ["taskList", "toggleTaskList"] }[kind] || [null, "setHeading"];
-    // It is one already.
-    if (list ? $from.node(depth).type.name === list : $from.sameParent($to) && $from.parent.attrs.level === level) return true;
-    toggleLines(editor, turn, { level });
-  }
-  return !editor.state.doc.eq(doc);
-}
-
 // Tiptap's own turn-into keys ask first. True: the key is taken and nothing happens. False: it goes on to Tiptap, which
 // also decides what counts as the key (AltGr+2 on Windows is a letter, not Mod-Alt-2).
 export const TurnKeys = Extension.create({
   name: "bpTurnKeys",
   priority: 1000,
   addKeyboardShortcuts() {
-    const ask = Object.fromEntries([1, 2, 3, 4, 5, 6].map((digit) => [`Mod-Alt-${digit}`, () => !canTurn(this.editor)]));
-    // Taken also when the lines can't become that list where they are.
-    const list = (turn) => () => !canTurn(this.editor) || toggleLines(this.editor, turn) || true;
-    return {
-      ...ask,
-      "Mod-Alt-0": () => !canTurn(this.editor) || turnLinesToText(this.editor),
-      "Mod-Shift-7": list("toggleOrderedList"), "Mod-Shift-8": list("toggleBulletList"), "Mod-Shift-9": list("toggleTaskList"),
-    };
+    const keys = [0, 1, 2, 3, 4, 5, 6].map((digit) => `Mod-Alt-${digit}`).concat([7, 8, 9].map((digit) => `Mod-Shift-${digit}`));
+    const ask = Object.fromEntries(keys.map((key) => [key, () => !canTurn(this.editor)]));
+    return { ...ask, "Mod-Alt-0": () => !canTurn(this.editor) || turnLinesToText(this.editor) };
   },
 });
 
@@ -407,6 +368,8 @@ export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote"
   const LISTS = ["bulletList", "orderedList", "taskList"];
   // The last part of the same change, so a turn is one undo step of its own.
   const turn = (turned) => turned.command(({ tr }) => {
+    // In a box: a title or a name would go, so nothing is turned.
+    if (titled(tr.doc) < titled(state.doc)) return !!tr.setMeta("preventDispatch", true);
     // A list turned into another list kind is the SAME block: keep its id, so the
     // save is a same-id replace and references to the block survive.
     const id = src.node.attrs?.bpId;
