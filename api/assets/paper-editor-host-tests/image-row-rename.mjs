@@ -553,6 +553,29 @@ CASES.push(
   }, REAL],
 );
 
+// Until the library is shut, a browser lets nothing on the page under it be changed.
+CASES.push(
+  ["the library is shut before the choice is used, and the focus is on the row's button", async (p) => {
+    const dialog = (await p.pressesBrowse("r2")).querySelector("dialog");
+    const open = [];
+    p.picker("r2").addEventListener("bp-change", () => open.push(dialog.open));
+    p.picks();
+    assert.equal(open[0], false);
+    assert.equal(p.focus(), "row-r2 bp-mp-browse");
+    await wait(SAVED);
+    assert.deepEqual(["r1", "r2", "r3"].map((key) => chosenIn(p, key)), ["r1", "new", "r3"]);
+  }, REAL],
+  ["an image outside a row, as the desk draws it: its own choice, and the focus is on its menu", async (p) => {
+    p.cover().querySelector(".bp-mp-bar-select").click();
+    await wait(20);
+    p.picks();
+    assert.equal(p.focus(), "cover bp-mp-options");
+    await wait(SAVED);
+    assert.equal(p.coverHolds().assetId, "new");
+    assert.deepEqual(["r1", "r2", "r3"].map((key) => chosenIn(p, key)), ["r1", "r2", "r3"]);
+  }, { realLibrary: true, cover: { value: "", bar: true } }],
+);
+
 // Runs the cases and gives the number that failed.
 export async function imageRows() {
   let failures = 0;

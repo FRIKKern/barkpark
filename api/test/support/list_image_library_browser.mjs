@@ -77,6 +77,42 @@ const act = {
     } else await button.click();
     await page.locator('bp-asset-browser .bp-ab-card').first().waitFor();
   },
+  // The button that opens the library for the image posted as `name`.
+  async libraryFor(page, { name }) {
+    const button = page.locator('[phx-hook="BarkparkFieldBridge"]',
+      { has: page.locator(`input[type=hidden][name=${quoted(name)}]`) }).last().locator('.bp-mp-browse');
+    await reveal(page, button);
+    await button.click();
+    await page.locator('bp-asset-browser .bp-ab-card').first().waitFor();
+  },
+  // Marks `word` in the text posted as `name`, and links it to a file of the library.
+  async linkFile(page, { name, word, id, by }) {
+    const editor = page.locator('[phx-hook="BarkparkFieldBridge"]',
+      { has: page.locator(`input[type=hidden][name=${quoted(name)}]`) }).last().locator('bp-rich-text-editor');
+    const text = editor.locator('.bp-rte-body');
+    await text.focus();
+    await text.evaluate((el, wanted) => {
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const at = walk.currentNode.data.indexOf(wanted);
+        if (at >= 0) return getSelection().setBaseAndExtent(walk.currentNode, at, walk.currentNode, at + wanted.length);
+      }
+      throw new Error(`no ${wanted} in the text`);
+    }, word);
+    await editor.locator('.bp-rte-link').click();
+    await editor.locator('.bp-rte-kind[data-kind="file"]').click();
+    await editor.locator('.bp-rte-file-pick').click();
+    const card = page.locator(`bp-asset-browser .bp-ab-card[data-id*=${quoted(id)}]`);
+    await card.waitFor();
+    const modal = await page.evaluate((selector) => document.querySelector(selector).matches(':modal'), LIBRARY);
+    const url = await card.getAttribute('data-url');
+    await act.choose(page, { id, by });
+    const link = await text.evaluate((el, wanted) => {
+      const a = [...el.querySelectorAll('a')].find((one) => one.textContent === wanted);
+      return a ? a.getAttribute('href') : null;
+    }, word);
+    return { modal, url, link, marked: await page.evaluate(() => getSelection().toString()) };
+  },
   async choose(page, { id, by }) {
     const card = page.locator(`bp-asset-browser .bp-ab-card[data-id*=${quoted(id)}]`);
     if (by !== 'keys') return void (await card.click());

@@ -4,7 +4,8 @@ defmodule BarkparkWeb.Studio.ListImageLibraryBrowserTest do
   writes its alt text. The library opens over the row's own dialog, by mouse and
   by keys, on a phone, in light and in dark. The picture is stored in the row it
   was chosen for, also when another editor has moved the row meanwhile. The focus
-  goes back to the button the library was opened with.
+  goes back to the button the library was opened with. A word marked in a text is
+  linked to a file chosen in the same library.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -191,7 +192,93 @@ defmodule BarkparkWeb.Studio.ListImageLibraryBrowserTest do
     done(c)
   end
 
+  # The library is a modal dialog: until it is shut the text under it takes no link.
+  @tag :studio_browser
+  test "a marked word is linked to a file of the library, and is still marked", c do
+    c = with_text(c)
+
+    words = %{
+      "_type" => "block",
+      "_key" => "k1",
+      "style" => "normal",
+      "markDefs" => [],
+      "children" => [
+        %{"_type" => "span", "_key" => "s1", "text" => "A boat at sea", "marks" => []}
+      ]
+    }
+
+    id = create(c, %{"body" => [words]})
+    open(c, :classic, id)
+
+    links =
+      for {word, file, by} <- [{"boat", c.one, "mouse"}, {"sea", c.two, "keys"}] do
+        said = say(c, %{do: "linkFile", name: "doc[body]", word: word, id: file, by: by})
+        assert %{"modal" => true, "open" => false, "url" => url} = said
+        assert %{"link" => ^url, "marked" => ^word, "focus" => "bp-rte-body"} = said
+        {word, url}
+      end
+
+    assert wait(fn -> file_links(c, id) == links end), inspect(stored(c, id))
+    done(c)
+  end
+
+  @tag :studio_browser
+  test "an image field and an image in a list each get the picture chosen for them", c do
+    c = with_text(c)
+    old = %{"_type" => "image", "assetId" => c.two, "url" => "/media/#{c.two}.png"}
+    id = create(c, %{"pics" => for(key <- ["a", "b"], do: Map.put(old, "_key", key))})
+    open(c, :classic, id)
+
+    chosen = fn ->
+      now = stored(c, id)
+      cover = now["cover"]
+      {is_map(cover) && cover["assetId"], Enum.map(now["pics"], & &1["assetId"])}
+    end
+
+    for {name, want} <- [
+          {"doc[cover]", {c.one, [c.two, c.two]}},
+          {"doc[pics][1]", {c.one, [c.two, c.one]}}
+        ] do
+      assert %{"on_top" => true} = say(c, %{do: "libraryFor", name: name})
+      assert %{"open" => false} = say(c, %{do: "choose", id: c.one, by: "mouse"})
+      assert wait(fn -> chosen.() == want end), "#{name}: #{inspect(stored(c, id))}"
+    end
+
+    done(c)
+  end
+
   # ── the page and the store ────────────────────────────────────────────────
+
+  # A type with a text that takes file links, an image and a list of images.
+  defp with_text(c) do
+    type = c.type <> "_text"
+    to = %{"name" => "internalLink", "type" => "reference", "to" => [%{"type" => type}]}
+    link = %{"name" => "link", "kind" => "object", "fields" => [to]}
+
+    fields = [
+      %{"name" => "title", "type" => "string"},
+      %{"name" => "body", "title" => "Body", "type" => "richText"},
+      %{"name" => "cover", "title" => "Cover", "type" => "image"},
+      %{"name" => "pics", "type" => "arrayOf", "of" => %{"type" => "image"}}
+    ]
+
+    for schema <- [link, %{"name" => type, "fields" => fields}] do
+      schema = Map.merge(%{"title" => "Text", "visibility" => "public"}, schema)
+      {:ok, _} = Content.upsert_schema(schema, @dataset)
+    end
+
+    %{c | type: type}
+  end
+
+  # Each linked word of the first paragraph, with the address of its file.
+  defp file_links(c, id) do
+    [%{"children" => spans, "markDefs" => defs} | _] = stored(c, id)["body"]
+
+    for %{"marks" => [mark], "text" => text} <- spans do
+      link = Enum.find(defs, %{}, &(&1["_key"] == mark))
+      {text, link["damFileUrl"]}
+    end
+  end
 
   defp two_rows,
     do: %{"rows" => [%{"_key" => "a", "name" => "First"}, %{"_key" => "b", "name" => "Second"}]}
