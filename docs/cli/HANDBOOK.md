@@ -106,7 +106,7 @@ The manifest's per-command `dry_run` is `false` everywhere in v1. `true` (sends 
 
 ### Production write-guard
 
-Writes against a prod-looking target (`prod`/`production`/`api.barkpark.cloud`) prompt `⚠ PROD: … Continue? [y/N]` unless `--yes`. `localhost`/`127.0.0.1`/`0.0.0.0` are never prod. Local UX only — does not client-refuse `scoped_admin`.
+Writes to `api.barkpark.cloud`, or any host but `localhost`/`127.0.0.1`/`0.0.0.0`, prompt `⚠ PROD: … Continue? [y/N]` unless `--yes`. So does a local server named `prod`/`production`. Local UX only — does not client-refuse `scoped_admin`.
 
 ## Exit codes
 

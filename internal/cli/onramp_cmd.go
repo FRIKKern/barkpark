@@ -335,7 +335,7 @@ func renderAgentsMDBody(workerPrefix, mcpDocRef string) string {
 		"- `bp task next <worker>` — atomically claim the next ready task; claim FIRST — it returns the brief and an epoch",
 		"- `bp task get <id>` — task detail (carries children + child_count)",
 		"- `bp task close <id> <worker> <epoch>` — complete; epoch comes from your claim. Lapsed? re-claim for a fresh epoch, then close.",
-		"- `bp task create ...` — file new work (older binaries lack this verb; fall back to `bp doc create task`)",
+		"- `bp task create ... --yes` — file new work (older binaries lack this verb; fall back to `bp doc create task`)",
 		"- `bp task prime <worker>` — one-call rehydration: your in-progress claims, ready head, recent events",
 		"- `bp task stamp <id> <worker> <epoch> --criterion N --criterion-text-file crit.txt --met --evidence \"…\"` — evidence on ONE criterion mid-claim. N is ZERO-BASED (first = 0); the wording guard is REQUIRED for `--met` — an unguarded flip is REFUSED. Write it FROM THE ROW (`bp task get <id> -o json | jq -r '.doc.content.acceptance_criteria[N].criterion' > crit.txt`), never inline: a shell EXECUTES the wording’s backticks. `--miss --note \"…\"` = honest attempt, no flip.",
 		"- `bp task pulse <id> <worker> --now \"…\"` — now-line + lease renewal in one write (no epoch arg — it bumps the claim epoch)",

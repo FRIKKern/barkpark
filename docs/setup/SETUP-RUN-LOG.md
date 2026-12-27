@@ -36,7 +36,7 @@ Cleanup: `scripts/setup-guide/azure.sh down <rg>` output.
 When the run is done, store the log as one task row under the goal's run-log row, so the goal links every run:
 
 ```bash
-bp task create "Run <n> log: <what>" --publish --description "$(cat run-<n>-log.md)" \
+bp task create "Run <n> log: <what>" --publish --yes --description "$(cat run-<n>-log.md)" \
   --set parent_id=<run-log row> --set 'labels:=["run-log"]' --set main_tag=docs \
   --set 'tags:=[{"tag":"docs","strength":80,"rationale":"Setup run log stored under the goal"}]'
 ```

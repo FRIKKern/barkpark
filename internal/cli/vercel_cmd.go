@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/FRIKKern/barkpark/internal/firstpublish"
+	"github.com/FRIKKern/barkpark/internal/manifest"
 )
 
 // vercel_cmd.go is `bp vercel quick-setup` — the one-shot "stand up a new
@@ -141,6 +142,17 @@ func runVercelQuickSetup(out *writer, g globals, args []string) int {
 		if _, err := vercelSeedDocs(opt.seed, opt.publishType); err != nil {
 			return vercelFail(out, machine, "seed", err.Error()+"; nothing was written", exitUsage)
 		}
+	}
+
+	// One question for the whole flow, before the first write. --static never gets
+	// here: it writes to Vercel only.
+	if needsProdConfirm(g, ctx, nil, g.yes) && !confirmProdWrite(out, manifest.Command{Noun: "vercel", Verb: "quick-setup"}, ctx) {
+		const aborted = "aborted: prod write not confirmed"
+		if machine {
+			return vercelFail(out, true, "usage", aborted, exitUsage)
+		}
+		out.errf(aborted)
+		return exitUsage
 	}
 
 	out.progressf("▸ quick-setup '%s' on %s (dataset=%s)", opt.site, base, dataset)

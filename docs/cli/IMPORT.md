@@ -12,6 +12,8 @@ bp -s <target> -w <ws> -d production import backup.ndjson --concurrency 8 --batc
 bp -s <target> -w <ws> -d production import backup.ndjson --concurrency 8 --batch-bytes 5000000
 ```
 
+When the target is remote, or a local server named `prod` or `production`, the import asks before it writes. In a script there is nobody to ask and it stops with exit 2, so add `--yes` to both import commands there, the re-run too. The `--dry-run` never asks.
+
 For a Sanity tarball, add `--asset-concurrency N` to set how many files upload at once.
 
 ## What it does
