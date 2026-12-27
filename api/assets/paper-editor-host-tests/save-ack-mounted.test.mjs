@@ -453,6 +453,7 @@ try {
       save: () => answer("✓ Auto-saved", { saved: true, rev: ++revision }),
       refuse: rejected => answer("Save failed", { saved: false, rejected,
         reason: rejected === "halted" ? "A paper cannot be emptied." : notSaved }),
+      conflict: () => answer("Save failed", { saved: false, conflict: true, current_rev: revision + 1 }),
       drop: async () => {
         paper.requests.at(-1).reject(new Error("connection lost"));
         await tick();
@@ -584,6 +585,35 @@ try {
     "a refused edit that is already taken back leaves the footer empty");
   assert.deepEqual(overInvalidField, { type_mismatch: invalidField, halted: invalidField },
     "and an invalid field shows again");
+
+  // The other way round: the notice stays for words that are still refused, here
+  // or in another run, and a conflict shows over it.
+  for (const [refusal, notice] of [["type_mismatch", notSaved], ["halted", "Save failed"]]) {
+    const page = await twoRuns();
+    page.write(page.first, " refused");
+    page.takeBack(page.first);
+    await page.refuse(refusal);
+    page.write(page.first, " again");
+    await page.refuse(refusal);
+    page.patched();
+    assert.equal(page.footer(), notice, `${refusal}: words that are still refused keep their notice`);
+    assert.match(textOf(page.first), /First again/, `${refusal}: and stay on the page`);
+    assert.equal(beforeUnloadPrevented(), true, `${refusal}: and keep unload protection active`);
+
+    page.write(page.second, " neither");
+    page.takeBack(page.second);
+    await page.refuse(refusal);
+    assert.equal(textOf(page.second), "Second");
+    assert.equal(page.footer(), notice, `${refusal}: taking back one refused edit keeps the notice of the other`);
+    assert.equal(beforeUnloadPrevented(), true, `${refusal}: which is still unsaved`);
+
+    page.write(page.second, " changed elsewhere");
+    await page.conflict();
+    page.patched();
+    assert.equal(page.footer(), "Save paused — review required.", `${refusal}: a conflict shows over the notice`);
+    assert.match(textOf(page.first), /First again/, `${refusal}: and no words are lost`);
+    page.close();
+  }
 
   const structural = await mount();
   append(structural.canvas, " before delete");

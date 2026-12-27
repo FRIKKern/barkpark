@@ -1755,13 +1755,13 @@
         return true;
       };
       // A canvas batch the server REFUSED (a halt or PAPER_REFUSED_OPS) is refused again if resent:
-      // settle it like the master refusal above. The footer's notice stays on the unsaved draft.
+      // settle it like the master refusal above. The footer's notice stays on the unsaved draft and
+      // goes with it, also when _notifyResult finds the edit already taken back.
       coordinator._terminalHaltFailure = (entry, reply) => {
         if (!entry.terminalOnHalt || reply?.request_id !== entry.requestId) return false;
         if (reply?.rejected !== "halted" && !PAPER_REFUSED_OPS.has(reply?.rejected)) return false;
-        const record = sources.get(entry.source);
-        const painted = saveStatus()?.textContent.trim() || "";
-        if (record) record.refused = (reply.rejected !== "halted" && reply.reason) ||
+        const record = sources.get(entry.source), painted = saveStatus()?.textContent.trim() || "";
+        if (record) shownRefusal = record.refused = (reply.rejected !== "halted" && reply.reason) ||
           (bpPaperTransientSaveStatus(main, painted) ? shownRefusal || "Save failed" : painted);
         mutationQueue.shift();
         mutationById.delete(entry.requestId);
