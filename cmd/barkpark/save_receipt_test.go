@@ -13,6 +13,7 @@ import (
 
 func TestDeskSaveReceipt(t *testing.T) {
 	const receipt = `{"transactionId":"t","results":[{"id":"drafts.a","operation":"update"}]}`
+	const withDocument = `{"transactionId":"t","results":[{"id":"drafts.a","operation":"update","document":{"title":"A!","Title":"B"}}]}`
 	for _, tc := range []struct {
 		name, body string
 	}{
@@ -25,6 +26,11 @@ func TestDeskSaveReceipt(t *testing.T) {
 		{"wrong document", strings.Replace(receipt, "drafts.a", "drafts.b", 1)},
 		{"wrong operation", strings.Replace(receipt, "update", "delete", 1)},
 		{"preview", `{"dryRun":true,` + receipt[1:]},
+		{"duplicate flag", `{"dryRun":true,"dryRun":false,` + receipt[1:]},
+		{"duplicate id", strings.Replace(receipt, `"id":`, `"id":"drafts.a","id":`, 1)},
+		{"mixed case flag", `{"dryRun":true,"DryRun":false,` + receipt[1:]},
+		{"mixed case operation", strings.Replace(receipt, `"operation":`, `"Operation":"delete","operation":`, 1)},
+		{"document fields", withDocument},
 		{"saved", receipt},
 	} {
 		for _, focus := range []string{"list", "editor"} {
@@ -52,7 +58,7 @@ func TestDeskSaveReceipt(t *testing.T) {
 				if posts.Load() != 1 || m.getFieldValue("title") != "A!" {
 					t.Fatalf("posts=%d title=%q", posts.Load(), m.getFieldValue("title"))
 				}
-				if tc.body == receipt {
+				if tc.body == receipt || tc.body == withDocument {
 					if m.dirty || m.statusErr || m.status != "saved" {
 						t.Fatalf("confirmed save: dirty=%v status=%q", m.dirty, m.status)
 					}

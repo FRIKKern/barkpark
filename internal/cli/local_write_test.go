@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -159,6 +160,65 @@ func TestLocalWriteBatch(t *testing.T) {
 				t.Errorf("exit %d, probes %d, claims %d, panes %d", code, probes.Load(), claims.Load(), panes)
 			}
 		})
+	}
+}
+
+func TestLocalWriteDeleteMany(t *testing.T) {
+	for _, tc := range []struct {
+		name, first string
+		code        int
+		deletes     int64
+	}{
+		{"unknown", "{}", 2, 0},
+		{"production", `{"production":true}`, 2, 0},
+		{"development", `{"production":false}`, 0, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			localWriteEnv(t)
+			checkLocalDeleteMany(t, tc.first, tc.code, tc.deletes, 0)
+		})
+	}
+}
+
+func checkLocalDeleteMany(t *testing.T, first string, wantCode int, wantDeletes int64, wantQuestions int) {
+	t.Helper()
+	var probes, deletes atomic.Int64
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case manifest.CapabilitiesPath:
+			_, _ = io.WriteString(w, strings.Replace(docDeleteManyManifestJSON, "http://replaced", "http://"+r.Host, 1))
+		case "/v1/meta":
+			reply := first
+			if probes.Add(1) > 1 {
+				reply = `{"production":true}`
+			}
+			_, _ = io.WriteString(w, reply)
+		default:
+			var batch struct {
+				Mutations []struct{ Delete struct{ ID string } }
+			}
+			if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&batch) != nil || len(batch.Mutations) != 1 {
+				t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				http.NotFound(w, r)
+				return
+			}
+			id := batch.Mutations[0].Delete.ID
+			n := deletes.Add(1)
+			if probes.Load() != 1 || n > 2 || id != []string{"a", "b"}[n-1] {
+				t.Errorf("delete %d: id %q after %d probes", n, id, probes.Load())
+			}
+			_, _ = io.WriteString(w, `{"transactionId":"t","results":[{"id":"`+id+`","operation":"delete"}]}`)
+		}
+	}))
+	defer s.Close()
+	ctx := manifest.Context{Server: s.URL, Token: "synthetic", Workspace: "acme", Project: "site", Dataset: "production",
+		WorkspaceExplicit: true, ProjectExplicit: true}
+	var se strings.Builder
+	code := runDocDeleteMany(newWriter(io.Discard, &se), globals{server: s.URL}, ctx, []string{"post", "a", "b"})
+	questions := strings.Count(se.String(), "Continue?")
+	if code != wantCode || probes.Load() != 1 || deletes.Load() != wantDeletes || questions != wantQuestions {
+		t.Errorf("exit %d, probes %d, deletes %d, questions %d: %s", code, probes.Load(), deletes.Load(), questions, se.String())
 	}
 }
 
