@@ -171,6 +171,74 @@ test("with a whole block selected the picture lands right after it, and the bloc
   }
 });
 
+const DIVIDER = { id: "b", type: "divider" };
+const CODE = { id: "b", type: "code", code: "x = 1" };
+const SEA = { id: "b", type: "image", src: "/media/sea.png", alt: "Sea" };
+const pick = (canvas) => { const { view, state } = canvas._editor; view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, state.doc.child(0).nodeSize))); };
+// What the canvas itself puts on the clipboard for one block.
+async function copyOf(block) {
+  const from = await page(block);
+  pick(from);
+  const { view, state } = from._editor;
+  const { dom } = view.serializeForClipboard(state.selection.content());
+  from.remove();
+  assert.match(dom.innerHTML, /data-bp-fragment/);
+  return dom.innerHTML;
+}
+// Pastes on the selected block, and gives the page before and after.
+async function onSelected(block, { html = "", text = "", file = false, attributes = {}, shift = false }) {
+  const canvas = await page(block);
+  for (const [name, value] of Object.entries(attributes)) canvas.setAttribute(name, value);
+  pick(canvas);
+  const before = shown(canvas);
+  const files = file ? [new window.File([new Uint8Array([137, 80, 78, 71])], "kite.png", { type: "image/png" })] : [];
+  const event = new window.Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: { types: [], files, getData: (kind) => (kind === "text/html" ? html : kind === "text/plain" ? text : "") } });
+  const { view } = canvas._editor;
+  if (shift) press(canvas, "V", { code: "KeyV", keyCode: 86, shiftKey: true, ctrlKey: true });
+  view.dom.dispatchEvent(event);
+  await tick();
+  const result = { before, after: shown(canvas), alts: alts(canvas), sent: canvas.sent.length, first: doc(canvas).child(1).attrs.bpId };
+  canvas.remove();
+  return result;
+}
+const OWN = { id: "own", type: "image", src: "/media/hill.png", alt: "Hill" };
+
+for (const block of [DIVIDER, CODE, SEA]) {
+  const kept = block.type === "image" ? ["Sea"] : [];
+
+  test(`a selected ${block.type}, our own copy and a picture file: the copy lands after it, and the block stays`, async () => {
+    const { before, after, alts: there, sent, first } = await onSelected(block, { html: await copyOf(OWN), file: true });
+    assert.equal(after, before.replace(" | Below", " | <bpImage> | Below"));
+    assert.deepEqual([there, sent, first], [[...kept, "Hill"], 0, "b"]);
+  });
+
+  test(`a selected ${block.type}, our own copy that cannot be rebuilt and a picture file: the file lands after it, with no empty line`, async () => {
+    const html = (await copyOf(OWN)).replace(/data-bp-fragment="[^"]*"/, 'data-bp-fragment="[{&quot;type&quot;:&quot;unknown&quot;}]"');
+    const { before, after, sent, first } = await onSelected(block, { html, file: true });
+    assert.equal(after, before.replace(" | Below", " | <bpImage> | Below"));
+    assert.deepEqual([sent, first], [1, "b"]);
+  });
+
+  test(`a selected ${block.type}, our own copy alone, or a picture file alone: right after it`, async () => {
+    for (const [clipboard, count] of [[{ html: await copyOf(OWN) }, 0], [{ file: true }, 1]]) {
+      const { before, after, sent, first } = await onSelected(block, clipboard);
+      assert.equal(after, before.replace(" | Below", " | <bpImage> | Below"));
+      assert.deepEqual([sent, first], [count, "b"]);
+    }
+  });
+
+  test(`a selected ${block.type} where the page takes no pictures, with a picture file: the block stays`, async () => {
+    const attributes = { "data-vocabulary": JSON.stringify({ styles: ["normal"], lists: ["bullet"], marks: [], annotations: [], of: ["code"] }) };
+    for (const clipboard of [{ text: "Words" }, { html: await copyOf(OWN) }, { html: await copyOf(OWN), text: "Words" }, {}]) {
+      const { before, after, sent } = await onSelected(block, { ...clipboard, file: true, attributes });
+      assert.deepEqual([after, sent], [before, 0], "refused, and nothing is changed");
+    }
+    const { before, after, sent } = await onSelected(block, { text: "Words", file: true, attributes, shift: true });
+    assert.deepEqual([after, sent], [before.replace(" | Below", " | Words | Below"), 0], "as plain text: in a line of its own after the block");
+  });
+}
+
 test("elsewhere as before: after the block the caret is in", async () => {
   const said = paragraph("said", "Words");
   for (const block of [said, { id: "b", type: "blockquote", content: words("Words") }, { id: "b", type: "callout", tone: "info", title: "T", content: words("Words") }, { id: "b", type: "section", title: "S", blocks: [said, KINDS.checklist("in", item("Milk"), item("Tea"))] }]) for (const text of block.type === "section" ? ["Words", "Milk"] : ["Words"]) {

@@ -240,15 +240,16 @@ export function _onPaste(view, _event, slice) {
         this._showHTMLPasteNotice(said === NOTHING_HELD ? t(NOTHING_HELD) : said);
         return true;
       }
+      // The canvas's own clipboard: rebuild exactly what was copied, fitted to
+      // this canvas's vocabulary like any paste (clipboard-slice.js).
+      const exact = !policy?.plain && !isFigureSingletonCanvas(this) && exactSliceFromClipboard(view.state.schema, _event, view.state.doc);
       // A paste over a selected non-text block lands in a new paragraph after it
-      // and never replaces the block (block-boundary.js).
-      const opened = paragraphAfterSelectedBlock(view.state);
+      // and never replaces the block (block-boundary.js). A picture file that is put in needs no paragraph: it is a block itself.
+      const pictures = !exact && !policy?.plain && !isFigureSingletonCanvas(this) && this.constructor._imageFiles(_event?.clipboardData?.files).length > 0;
+      const opened = pictures ? null : paragraphAfterSelectedBlock(view.state);
       if (opened) view.dispatch(opened);
       // Paste as plain text keeps Sanity's line rule too (see _pastePlainText).
       if (policy?.plain && !isFigureSingletonCanvas(this)) return this._pastePlainText(view, _event, true);
-      // The canvas's own clipboard: rebuild exactly what was copied, fitted to
-      // this canvas's vocabulary like any paste (clipboard-slice.js).
-      const exact = !isFigureSingletonCanvas(this) && exactSliceFromClipboard(view.state.schema, _event, view.state.doc);
       if (exact) {
         this._clearHTMLPasteNotice(); // of the copy as HTML, which may hold less
         const held = copyFromClipboard(view.state.schema, _event);

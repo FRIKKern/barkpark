@@ -350,7 +350,7 @@ export function _closeSlash() {
   // question goes out behind the save that takes the "/query" line away. While an earlier save is on
   // its way the canvas holds that one back, and the question waits with it:
   //   save 1 ─► (answer) ─► save 2: the line is gone, the list is in two ─► the question
-  function askHost(canvas, name, detail, removeLine) {
+  function askHost(canvas, event, detail, removeLine) {
     const editor = canvas._editor;
     const index = topLevelIndexAtSelection(editor);
     // A block that stays (a palette pick, or the line stood inside a container) is itself the block above.
@@ -370,7 +370,7 @@ export function _closeSlash() {
       // After a refused save only confirmed blocks count; after an accepted one, the next save's too.
       const stored = (canvas._blocks !== before && canvas._inflightOps?.afterBlocks) || canvas._blocks || [];
       const after_id = masterInsertAnchor([...ids.slice(0, at), null, ...ids.slice(at)], at, new Set(stored.map((block) => block && block.id)));
-      canvas.dispatchEvent(new CustomEvent(name, { detail: { ...detail, after_id }, bubbles: true, composed: true }));
+      canvas.dispatchEvent(event({ detail: { ...detail, after_id }, bubbles: true, composed: true }));
     };
     const { _inflightOps: batch, _pendingInput: { seed } } = canvas;
     if (!batch || (!canvas._dirtyWhileInflight && aboveIsStored(ids))) return ask();
@@ -649,7 +649,7 @@ export function _canSaveMaster(node) {
   export function _insertMaster(masterId, mode = null) {
     const editor = this._editor;
     if (!editor || typeof masterId !== "string" || masterId === "") return false;
-    askHost(this, "bp-master-insert", mode === "linked" ? { master_id: masterId, mode } : { master_id: masterId }, true);
+    askHost(this, (init) => new CustomEvent("bp-master-insert", init), mode === "linked" ? { master_id: masterId, mode } : { master_id: masterId }, true);
     return true;
   }
 
@@ -670,7 +670,7 @@ export function _canSaveMaster(node) {
 export function _insertViaServer(type, replaceSlashLine = false) {
     const editor = this._editor;
     if (!editor || !this._editable || !serverBuildsInsert(type, this._hostBuildsInserts())) return false;
-    askHost(this, "bp-server-insert", { type }, replaceSlashLine);
+    askHost(this, (init) => new CustomEvent("bp-server-insert", init), { type }, replaceSlashLine);
     return true;
   }
 
