@@ -405,6 +405,109 @@ try {
     paper.close();
   }
 
+  // The notice about a refused edit stays until that edit is saved or taken back,
+  // whatever else is saved meanwhile. `paint` plays LiveView: it patches the footer
+  // for the save just answered and calls updated() before the reply lands.
+  const twoRuns = async () => {
+    const paper = await mount({ revision: 7, blocks: [paragraph("first", "First")] });
+    const status = document.createElement("span");
+    status.dataset.testId = "bp-paper-footer-save";
+    status.setAttribute("role", "status");
+    const run = document.createElement("div");
+    run.id = "paper-canvas-probe-run-1";
+    run.setAttribute("phx-hook", "BarkparkPaperCanvas");
+    run.dataset.canvasBlocks = JSON.stringify([paragraph("second", "Second")]);
+    run.dataset.canvasDataset = "production";
+    run.innerHTML = "<bp-paper-canvas></bp-paper-canvas>";
+    paper.main.append(run, status);
+    const runHook = {...hooks.BarkparkPaperCanvas, el: run, handleEvent() {},
+      pushEvent: paper.hook.pushEvent};
+    runHook.mounted();
+    const root = {...hooks.BarkparkPaperSortable, el: paper.main};
+    root.mounted();
+    await new Promise(resolve => setTimeout(resolve, 350));
+    let revision = 7;
+    const paint = text => { status.textContent = text; root.updated(); };
+    const answer = async (text, reply) => {
+      const { payload, resolve } = paper.requests.at(-1);
+      paint(text);
+      resolve({ request_id: payload.request_id, ...reply });
+      await tick();
+    };
+    return {
+      first: paper.canvas,
+      second: run.querySelector("bp-paper-canvas"),
+      requests: paper.requests,
+      footer: () => status.textContent,
+      patched: () => root.updated(),
+      write: (canvas, text) => {
+        const sent = paper.requests.length;
+        append(canvas, text);
+        assert.equal(canvas.flushPendingChanges(), true);
+        assert.equal(paper.requests.length, sent + 1, `"${text}" is sent at once`);
+      },
+      takeBack: canvas => {
+        canvas._editor.commands.undo();
+        canvas.flushPendingChanges();
+      },
+      save: () => answer("✓ Auto-saved", { saved: true, rev: ++revision }),
+      refuse: rejected => answer("Save failed", { saved: false, rejected,
+        reason: rejected === "halted" ? "A paper cannot be emptied." : notSaved }),
+      close: () => { runHook.destroyed(); root.destroyed(); paper.close(); },
+    };
+  };
+
+  for (const [refusal, notice] of [["type_mismatch", notSaved], ["halted", "Save failed"]]) {
+    const page = await twoRuns();
+    page.write(page.second, " one");
+    page.patched();
+    assert.equal(page.footer(), "Saving…", `${refusal}: control: a save under way says so`);
+    await page.save();
+    assert.equal(page.footer(), "✓ Auto-saved", `${refusal}: control: every word is saved`);
+
+    page.write(page.first, " refused");
+    await page.refuse(refusal);
+    assert.equal(page.footer(), notice, `${refusal}: control: the author is told`);
+    page.write(page.second, " two");
+    page.patched();
+    assert.equal(page.footer(), notice, `${refusal}: the notice stays while another run is saving`);
+    await page.save();
+    assert.equal(page.footer(), notice, `${refusal}: and after that run is saved`);
+    page.patched();
+    assert.equal(page.footer(), notice, `${refusal}: and after the next patch`);
+    assert.match(textOf(page.first), /First refused/, `${refusal}: the refused words stay on the page`);
+    assert.equal(beforeUnloadPrevented(), true, `${refusal}: and keep unload protection active`);
+
+    page.write(page.first, " mended");
+    assert.match(JSON.stringify(page.requests.at(-1).payload.ops), /First refused mended/);
+    await page.save();
+    assert.equal(page.footer(), "✓ Auto-saved", `${refusal}: the notice goes when the words are saved`);
+    assert.equal(beforeUnloadPrevented(), false);
+    page.write(page.second, " three");
+    page.patched();
+    assert.equal(page.footer(), "Saving…", `${refusal}: and later saves read as before`);
+    await page.save();
+    assert.equal(page.footer(), "✓ Auto-saved");
+    page.close();
+  }
+
+  const bothRefused = await twoRuns();
+  bothRefused.write(bothRefused.first, " no");
+  await bothRefused.refuse("type_mismatch");
+  bothRefused.write(bothRefused.second, " neither");
+  await bothRefused.refuse("type_mismatch");
+  assert.equal(bothRefused.footer(), notSaved);
+  bothRefused.takeBack(bothRefused.second);
+  assert.equal(textOf(bothRefused.second), "Second");
+  assert.equal(bothRefused.footer(), notSaved, "one refused edit is taken back, the other is still unsaved");
+  assert.equal(beforeUnloadPrevented(), true);
+  bothRefused.takeBack(bothRefused.first);
+  assert.equal(textOf(bothRefused.first), "First");
+  assert.equal(bothRefused.footer(), "", "the notice goes with the last of them");
+  assert.equal(beforeUnloadPrevented(), false);
+  assert.equal(bothRefused.requests.length, 2, "taking words back sends nothing");
+  bothRefused.close();
+
   const structural = await mount();
   append(structural.canvas, " before delete");
   structural.deleteButton.click();
