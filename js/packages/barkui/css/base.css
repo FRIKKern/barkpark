@@ -693,6 +693,7 @@
   --bark-clean-hover: var(--ui-muted-hover);
   --bark-clean-on: var(--ui-muted-hover);
   --bark-clean-track: transparent;
+  --bark-clean-still: var(--ui-muted-hover);
   --bark-clean-chosen: var(--ui-muted-hover);
   --bark-clean-chosen-hover: var(--ui-muted-pressed);
   --bark-clean-press: var(--ui-muted-pressed);
@@ -753,6 +754,7 @@
   --bark-clean-hover: light-dark(hsl(0 0% 0% / 0.03), hsl(0 0% 100% / 0.04));
   --bark-clean-on: light-dark(hsl(0 0% 0% / 0.05), hsl(0 0% 100% / 0.075));
   --bark-clean-track: light-dark(hsl(0 0% 0% / 0.05), hsl(0 0% 100% / 0.06));
+  --bark-clean-still: initial; /* Use the separate read-only and disabled fills. */
   --bark-clean-chosen: light-dark(hsl(0 0% 0% / 0.11), hsl(0 0% 100% / 0.14));
   --bark-clean-chosen-hover: light-dark(hsl(0 0% 0% / 0.15), hsl(0 0% 100% / 0.19));
   --bark-clean-press: light-dark(hsl(0 0% 0% / 0.09), hsl(0 0% 100% / 0.11));
@@ -1029,7 +1031,7 @@
 
       /* The button edge over this fill still clears 3:1 against the ground outside. */
       &[data-readonly] {
-        --bark-input-bg: light-dark(var(--bark-clean-hair), var(--bark-clean-track));
+        --bark-input-bg: var(--bark-clean-still, light-dark(var(--bark-clean-hair), var(--bark-clean-track)));
         --bark-input-edge: var(--bark-clean-edge);
       }
       &[data-invalid] {
@@ -1039,7 +1041,7 @@
       }
       /* Off, only an error keeps its edge. */
       &[data-disabled] {
-        --bark-input-bg: var(--bark-clean-track);
+        --bark-input-bg: var(--bark-clean-still, var(--bark-clean-track));
         --bark-input-fg: var(--bark-clean-faint);
         &:not([data-invalid]) { --bark-input-edge: transparent; }
       }

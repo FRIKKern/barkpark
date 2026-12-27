@@ -465,6 +465,45 @@ describe('contrast', () => {
       expect(hover, at).toBeLessThan(chosen.fill - 0.15)
     })
   })
+  function onNamedGrounds(check) {
+    let count = 0
+    each((shape, scheme, at) => {
+      const look = lookOf(shape)
+      for (const skin of skinNames(tokens)) for (const surface of SURFACES) {
+        const attrs = `data-look="clean" data-skin="${skin}" data-surface="${surface}" data-color-scheme="${scheme}"`
+        const read = (state) => {
+          const el = page(`<input data-slot="input" ${state}>`, attrs).querySelector('input')
+          const get = (prop) => look.colour(el, prop)
+          const ground = rgba(get('--ui-background'))
+          const fill = on(rgba(get('background-color')), ground)
+          return { ground, fill, edge: on(rgba(get('border-color')), fill), get }
+        }
+        check(read, `${at}, ${skin}, ${surface}`)
+        count++
+      }
+    })
+    expect(count).toBeGreaterThan(0)
+  }
+  it('on named grounds a read-only field has a different fill from an editable one', () => {
+    onNamedGrounds((read, at) => {
+      expect(ratio(read('data-readonly').fill, read('').fill), at).toBeGreaterThan(1.05)
+    })
+  })
+  it('on named grounds an empty field that is off is visible and loses the read-only edge', () => {
+    onNamedGrounds((read, at) => {
+      const off = read('data-disabled'), still = read('data-readonly')
+      expect(ratio(off.fill, off.ground), at).toBeGreaterThan(1.05)
+      expect(off.edge, at).toEqual(off.fill)
+      expect(ratio(still.edge, still.fill), at).toBeGreaterThanOrEqual(3)
+    })
+  })
+  it('on named grounds a field that is off and wrong keeps its error edge at 3:1', () => {
+    onNamedGrounds((read, at) => {
+      const { ground, fill, edge, get } = read('data-disabled data-invalid')
+      expect(get('border-color'), at).toBe(get('--bark-danger-text'))
+      for (const side of [ground, fill]) expect(ratio(edge, side), at).toBeGreaterThanOrEqual(3)
+    })
+  })
   it('a read-only field has a fill, a quieter edge than an editable field and more ink than one that is off', () => {
     onEachGround((read, at) => {
       const open = read('#lp-title'), still = read('#lp-revision'), off = read('#lp-kind')
