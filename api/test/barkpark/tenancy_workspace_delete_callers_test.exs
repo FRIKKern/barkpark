@@ -26,7 +26,7 @@ defmodule Barkpark.TenancyWorkspaceDeleteCallersTest do
   @lib_dir Path.expand("../../lib", __DIR__)
 
   test "no caller in lib/ invokes Repo.delete on a Workspace outside Tenancy.delete_workspace/1" do
-    files = Path.wildcard(Path.join(@lib_dir, "**/*.ex"))
+    files = Barkpark.RawPath.wildcard(Path.join(@lib_dir, "**/*.ex"))
 
     offenders =
       for file <- files,
@@ -53,7 +53,7 @@ defmodule Barkpark.TenancyWorkspaceDeleteCallersTest do
   # ── helpers ───────────────────────────────────────────────────────────────
 
   defp parse(file) do
-    case Code.string_to_quoted(File.read!(file), columns: true) do
+    case Code.string_to_quoted(Barkpark.RawFile.read!(file), columns: true) do
       {:ok, ast} -> {:ok, ast}
       # If a file fails to parse, the project wouldn't compile — but be
       # defensive so this regression test doesn't mask a real error.

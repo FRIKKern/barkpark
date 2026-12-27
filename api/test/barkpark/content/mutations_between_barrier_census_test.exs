@@ -17,10 +17,10 @@ defmodule Barkpark.Content.MutationsBetweenBarrierCensusTest do
     hits =
       @lib
       |> Path.join("**/*.ex")
-      |> Path.wildcard()
+      |> Barkpark.RawPath.wildcard()
       |> Enum.flat_map(fn path ->
         path
-        |> File.read!()
+        |> Barkpark.RawFile.read!()
         |> String.split("\n")
         |> Enum.with_index(1)
         |> Enum.filter(fn {line, _} -> String.contains?(line, @key) end)
@@ -35,7 +35,7 @@ defmodule Barkpark.Content.MutationsBetweenBarrierCensusTest do
   end
 
   test "mutations.ex only reads and deletes the key, never puts it" do
-    source = File.read!(Path.join(@lib, "barkpark/content/mutations.ex"))
+    source = Barkpark.RawFile.read!(Path.join(@lib, "barkpark/content/mutations.ex"))
 
     assert source =~ "Process.get(@between_mutations_barrier)",
            "the barrier read is gone — this census no longer describes the seam"

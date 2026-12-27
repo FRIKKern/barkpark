@@ -98,8 +98,8 @@ defmodule Barkpark.Content.Papers.ClearBlocksHandRolledTripwireTest do
   end
 
   defp lib_files do
-    Path.wildcard(Path.join(@lib, "**/*.ex"))
-    |> Enum.map(&{Path.relative_to(&1, @lib), File.read!(&1)})
+    Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.ex"))
+    |> Enum.map(&{Path.relative_to(&1, @lib), Barkpark.RawFile.read!(&1)})
   end
 
   test "no code in api/lib hand-rolls clear_blocks truthiness or reads the param unjudged" do

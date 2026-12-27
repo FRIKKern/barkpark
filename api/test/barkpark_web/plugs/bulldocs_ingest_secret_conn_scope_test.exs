@@ -59,15 +59,8 @@ defmodule BarkparkWeb.Plugs.BulldocsIngestSecretConnScopeTest do
   end
 
   defp suite_sources do
-    Path.wildcard(Path.join(@test_root, "**/*.{ex,exs}"))
-    |> Enum.map(&{Path.relative_to(&1, @api_root), read_raw!(&1)})
-  end
-
-  # `File.read!/1` asks the VM's one file server, which every other test uses
-  # too. With thousands of files that queue alone passed the 60 s limit in CI.
-  defp read_raw!(path) do
-    {:ok, src} = :file.read_file(path, [:raw])
-    src
+    Barkpark.RawPath.wildcard(Path.join(@test_root, "**/*.{ex,exs}"))
+    |> Enum.map(&{Path.relative_to(&1, @api_root), Barkpark.RawFile.read!(&1)})
   end
 
   defp offender(secret) do

@@ -27,6 +27,9 @@ const scripts = [
 const composite = read("../../lib/barkpark_web/components/fields/composite_field.ex");
 const template = composite.match(/defp image_subfield_input\(assigns\) do\n\s+~H"""\n([\s\S]*?)\n\s+"""/);
 assert.ok(template, "composite_field.ex draws an image in a row");
+const inputs = read("../../lib/barkpark_web/components/field_inputs.ex");
+const coverTemplate = inputs.match(/<div id=\{pick_wrap_id\("bp-mp-wrap"[\s\S]*?<\/bp-media-picker>\n\s+<\/div>/);
+assert.ok(coverTemplate, "field_inputs.ex draws an image outside a row");
 
 const quoted = (value) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 const hash = (value) => [...value].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
@@ -46,9 +49,19 @@ const EXPR = {
   "@value_shape": () => null,
   "@hotspot": () => "",
   "@alt": () => "",
+  // Outside a row: drawn again when `gen` moves, not by the page's own save.
+  'pick_wrap_id("bp-mp-wrap", @n, @doc_key, @form_gen, @pick_gens)': (f) => `bp-mp-wrap-${f.id}-g${f.gen}`,
+  '"bp-mp-hidden-#{@n}"': (f) => `bp-mp-hidden-${f.id}`,
+  '"doc[#{@n}]"': (f) => f.name,
+  '"_bp_drawn[#{@n}]"': (f) => `_bp_drawn[${f.id}]`,
+  '"_bp_drawn_at[#{@n}]"': (f) => `_bp_drawn_at[${f.id}]`,
+  "pick_drawing(@form_gen, @pick_gens, @n)": (f) => `${f.gen}.0`,
+  "@v": (f) => f.value,
+  '@id_prefix == "" && DomId.desk_segment(@n)': () => null,
+  '@id_prefix == "" && "bar"': (f) => (f.bar ? "bar" : null),
 };
-const draw = (field) =>
-  template[1].replace(/\s([\w:-]+)=\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_all, attr, expr) => {
+const draw = (field, markup = template[1]) =>
+  markup.replace(/\s([\w:-]+)=\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_all, attr, expr) => {
     assert.ok(expr in EXPR, `the template has an expression this test does not know: ${expr}`);
     const value = EXPR[expr](field);
     return value === null ? "" : ` ${attr}="${quoted(value)}"`;
@@ -60,7 +73,14 @@ const SAVED = 750;
 
 const image = (key) => JSON.stringify({ url: `/${key}.png`, assetId: key });
 
-function page() {
+// The library itself, with one picture in it, for the cases that ask for it.
+const libraryScripts = [
+  read("../../priv/static/assets/bp-modal-focus.js"),
+  read("../../priv/static/assets/bp-asset-browser.js"),
+];
+const HIT = { id: "new", assetDocId: "asset-new", url: "/new.png", originalName: "New", mimeType: "image/png", kind: "image" };
+
+function page({ realLibrary = false, cover = null } = {}) {
   const { window } = new JSDOM('<div id="root" data-phx-session="session"></div>', {
     runScripts: "outside-only",
     url: "http://localhost/",
@@ -71,14 +91,32 @@ function page() {
   let library = null;
   window.BpAssetBrowser = { ensure: () => ({ open: (opts) => (library = opts) }) };
   let answer = null;
-  window.fetch = () => new Promise((done) => (answer = done));
-  for (const script of scripts) window.eval(script);
+  window.fetch = (url) =>
+    String(url).includes("/search?")
+      ? Promise.resolve({ ok: true, json: async () => ({ result: { hits: [HIT] } }) })
+      : new Promise((done) => (answer = done));
+  // jsdom draws no modal dialogs: which one was opened as one is noted here.
+  const modals = [];
+  window.HTMLDialogElement.prototype.showModal = function () {
+    modals.push(this);
+    this.setAttribute("open", "");
+  };
+  window.HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute("open");
+  };
+  for (const script of realLibrary ? [...libraryScripts, ...scripts] : scripts) window.eval(script);
 
   let doc = "d1";
   let rows = ["r1", "r2", "r3"].map((key) => ({ key, pic: image(key) }));
   const place = (i) => `doc[items][${i}]`;
+  // The document's revision: a save that lands moves it, a refused one does not.
+  let rev = 1;
+  let refuses = false;
+  const field = cover && { id: "cover", name: "doc[cover]", value: cover.value, bar: cover.bar, gen: 0 };
   const render = () =>
-    `<form id="editor-form" phx-change="autosave" phx-value-_bp_doc="${doc}"><ol>` +
+    `<form id="editor-form" phx-change="autosave" phx-value-_bp_doc="${doc}" data-bp-rev="${rev}">` +
+    (field ? `<div id="cover">${draw(field, coverTemplate[0])}</div>` : "") +
+    `<ol>` +
     rows
       .map(
         (row, i) =>
@@ -110,14 +148,20 @@ function page() {
   const posts = [];
   view.channel.push = (_kind, payload) => {
     const params = new URLSearchParams(payload.value);
-    posts.push(params);
+    // The change of an input with no name, such as the alt text's own box, is
+    // answered and not saved (`autosave/2` in handlers/fields.ex).
+    const unnamed = payload.meta?._target === "undefined";
+    if (!unnamed) posts.push(params);
     const callbacks = {};
     setTimeout(() => {
-      for (let i = 0; params.has(`${place(i)}._key`); i++) {
+      if (unnamed) return callbacks.ok?.({});
+      for (let i = 0; !refuses && params.has(`${place(i)}._key`); i++) {
         const row = rows.find(({ key }) => key === params.get(`${place(i)}._key`));
         const pic = params.getAll(`${place(i)}.pic`).at(-1);
         if (row && pic !== undefined) row.pic = pic;
       }
+      if (!refuses && field) field.value = params.get(field.name);
+      if (!refuses) rev += 1;
       callbacks.ok?.({ diff: { 0: render() } });
     }, 20);
     const push = { receive: (status, fn) => ((callbacks[status] = fn), push) };
@@ -135,6 +179,22 @@ function page() {
       rows = keys.map((key) => rows.find((row) => row.key === key));
       patch();
     },
+    saves(key, value) {
+      rows.find((row) => row.key === key).pic = JSON.stringify(value);
+      rev += 1;
+      patch();
+    },
+    // The same for the image outside the rows, and for another image there: the
+    // page draws them all again.
+    savesCover(value) {
+      if (value) field.value = JSON.stringify(value);
+      field.gen += 1;
+      rev += 1;
+      patch();
+    },
+    refuses: (on) => (refuses = on),
+    cover: () => document.querySelector("#cover bp-media-picker"),
+    coverHolds: () => JSON.parse(field.value),
     opensAnother() {
       doc = "d2";
       rows = [{ key: "x1", pic: image("x1") }];
@@ -167,6 +227,30 @@ function page() {
     typesAlt() {
       const alt = picker().querySelector(".bp-mp-alt");
       alt.value = "New words";
+      alt.dispatchEvent(new window.Event("input", { bubbles: true }));
+    },
+    modals,
+    // The library itself, opened by the row's button as a person presses it.
+    async pressesBrowse(key) {
+      const button = picker(key).querySelector(".bp-mp-browse");
+      button.focus();
+      button.click();
+      await wait(20);
+      return document.querySelector("bp-asset-browser");
+    },
+    picks: () => document.querySelector("bp-asset-browser .bp-ab-card").click(),
+    // The row and the control the focus is in.
+    focus() {
+      const at = document.activeElement;
+      const box = at.closest("li, #cover");
+      return box ? `${box.id} ${at.className.split(" ")[0]}` : at.tagName;
+    },
+    writesAlt(text) {
+      const alt = document.activeElement;
+      assert.equal(alt.className, "bp-mp-alt", "the caret is in an alt text");
+      const at = alt.selectionStart;
+      alt.value = alt.value.slice(0, at) + text + alt.value.slice(alt.selectionEnd);
+      alt.setSelectionRange(at + text.length, at + text.length);
       alt.dispatchEvent(new window.Event("input", { bubbles: true }));
     },
     // The notices on the page itself, outside the pickers.
@@ -294,11 +378,213 @@ CASES.push(
   }],
 );
 
+// With the library itself.
+const REAL = { realLibrary: true };
+const chosenIn = (p, key) => JSON.parse(p.stored()[key]).assetId;
+
+CASES.push(
+  ["the library is the page's own modal dialog, so it is over a row's dialog", async (p) => {
+    const library = await p.pressesBrowse("r2");
+    const dialog = library.querySelector('[role="dialog"]');
+    assert.equal(dialog.tagName, "DIALOG");
+    assert.deepEqual(p.modals, [dialog]);
+    assert.equal(p.window.document.activeElement, library.querySelector(".bp-ab-search"));
+    library.querySelector(".bp-ab-close").click();
+    assert.equal(library.hidden, true);
+    assert.equal(dialog.open, false);
+    assert.equal(p.focus(), "row-r2 bp-mp-browse");
+  }, REAL],
+  ["the browser closes the dialog itself: the library is closed", async (p) => {
+    const library = await p.pressesBrowse("r2");
+    const dialog = library.querySelector("dialog");
+    dialog.close();
+    dialog.dispatchEvent(new p.window.Event("close"));
+    assert.equal(library.hidden, true);
+    assert.equal(p.focus(), "row-r2 bp-mp-browse");
+  }, REAL],
+  ["two rows each get what was chosen for them, and the focus stays through the save", async (p) => {
+    await p.pressesBrowse("r1");
+    p.picks();
+    assert.equal(p.focus(), "row-r1 bp-mp-browse");
+    const before = p.picker("r1");
+    await wait(SAVED);
+    assert.notEqual(p.picker("r1"), before, "the save draws the picker again");
+    assert.equal(p.focus(), "row-r1 bp-mp-browse");
+    assert.deepEqual(["r1", "r2", "r3"].map((key) => chosenIn(p, key)), ["new", "r2", "r3"]);
+    await p.pressesBrowse("r3");
+    p.picks();
+    await wait(SAVED);
+    assert.equal(p.focus(), "row-r3 bp-mp-browse");
+    assert.deepEqual(["r1", "r2", "r3"].map((key) => chosenIn(p, key)), ["new", "r2", "new"]);
+  }, REAL],
+  ["the row is moved while the library is open: its button gets the focus back", async (p) => {
+    await p.pressesBrowse("r3");
+    p.draws(["r3", "r1", "r2"]);
+    p.picks();
+    assert.equal(p.focus(), "row-r3 bp-mp-browse");
+    await wait(SAVED);
+    assert.deepEqual(["r1", "r2", "r3"].map((key) => chosenIn(p, key)), ["r1", "r2", "new"]);
+  }, REAL],
+  ["an alt text is written on while it is saved: no word and no caret is lost", async (p) => {
+    p.picker("r2").querySelector(".bp-mp-alt").focus();
+    p.writesAlt("A boat");
+    // The post is on its way, and its answer draws the field again.
+    await wait(510);
+    p.writesAlt(" at sea");
+    await wait(SAVED);
+    assert.equal(p.focus(), "row-r2 bp-mp-alt");
+    p.writesAlt(" today");
+    await wait(SAVED);
+    assert.equal(JSON.parse(p.stored().r2).alt, "A boat at sea today");
+    assert.equal(chosenIn(p, "r2"), "r2");
+  }, REAL],
+  ["the person has scrolled on when the save draws the field again: the page stays where it is", async (p) => {
+    const given = [];
+    const proto = p.window.HTMLElement.prototype;
+    const { focus } = proto;
+    proto.focus = function (options) {
+      // LiveView may try the control it has just taken out of the page.
+      if (this.isConnected) given.push([this.className.split(" ")[0], options?.preventScroll === true]);
+      return focus.call(this, options);
+    };
+    for (const [control, change] of [
+      ["bp-mp-browse", { url: "/new.png", assetId: "new" }],
+      ["bp-mp-alt", { url: "/new.png", assetId: "new", alt: "Theirs" }],
+    ]) {
+      p.picker("r2").querySelector(`.${control}`).focus();
+      given.length = 0;
+      p.saves("r2", change);
+      await wait(20);
+      assert.equal(p.focus(), `row-r2 ${control}`);
+      assert.deepEqual(given, [[control, true]]);
+    }
+  }, REAL],
+  ["another editor's alt text is not written over by one that was only read", async (p) => {
+    p.picker("r2").querySelector(".bp-mp-alt").focus();
+    p.saves("r2", { url: "/r2.png", assetId: "r2", alt: "Theirs" });
+    await wait(SAVED);
+    assert.equal(JSON.parse(p.stored().r2).alt, "Theirs");
+    assert.equal(p.posts.length, 0);
+  }, REAL],
+  ["the focus the person has moved elsewhere is left there", async (p) => {
+    await p.pressesBrowse("r2");
+    p.picks();
+    const elsewhere = p.window.document.body.appendChild(p.window.document.createElement("button"));
+    elsewhere.focus();
+    await wait(SAVED);
+    assert.equal(p.window.document.activeElement, elsewhere);
+  }, REAL],
+);
+
+// An image outside a row. The page's own save does not draw it again: the picker
+// stays, with the value it was drawn with. Another editor's save does.
+const COVER = { realLibrary: true, cover: { value: JSON.stringify({ url: "/c.png", assetId: "c" }) } };
+const coverWith = (alt) => (alt ? { url: "/c.png", assetId: "c", alt } : { url: "/c.png", assetId: "c" });
+const coverBox = (p) => p.cover().querySelector(".bp-mp-alt");
+const written = async (p, text) => {
+  coverBox(p).focus();
+  p.writesAlt(text);
+  await wait(SAVED);
+};
+
+for (const [theirs, alt] of [["is newer", "New"], ["is emptied", ""]]) {
+  CASES.push([`an alt text is saved, and another editor's ${theirs}: theirs stands, with the caret in the box`, async (p) => {
+    await written(p, "Old");
+    assert.equal(p.coverHolds().alt, "Old");
+    const { length } = p.posts;
+    p.savesCover(coverWith(alt));
+    await wait(SAVED);
+    assert.equal(p.focus(), "cover bp-mp-alt");
+    assert.equal(coverBox(p).value, alt);
+    assert.deepEqual(p.coverHolds(), coverWith(alt));
+    assert.equal(p.posts.length, length, "the page posted by itself");
+    assert.deepEqual(p.told(), []);
+  }, COVER]);
+}
+
+CASES.push(
+  ["words not sent yet are kept when the image is drawn again, and they are saved", async (p) => {
+    await written(p, "Old");
+    p.writesAlt(" boat");
+    p.savesCover();
+    await wait(20);
+    assert.equal(p.focus(), "cover bp-mp-alt");
+    p.writesAlt(" at sea");
+    await wait(SAVED);
+    assert.equal(p.coverHolds().alt, "Old boat at sea");
+    assert.deepEqual(p.told(), []);
+  }, COVER],
+  ["words not sent yet, and another editor's newer text: this page's are kept, and theirs is told", async (p) => {
+    await written(p, "Old");
+    p.writesAlt(" boat");
+    p.savesCover(coverWith("New"));
+    await wait(SAVED);
+    assert.equal(coverBox(p).value, "Old boat");
+    assert.equal(p.coverHolds().alt, "Old boat");
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], /New/);
+  }, COVER],
+  ["a refused save leaves the words not saved: they are kept, and another editor's newer text is told", async (p) => {
+    p.refuses(true);
+    await written(p, "Old");
+    p.refuses(false);
+    assert.deepEqual(p.coverHolds(), coverWith());
+    p.savesCover(coverWith("New"));
+    await wait(SAVED);
+    assert.equal(coverBox(p).value, "Old");
+    assert.equal(p.coverHolds().alt, "Old");
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], /New/);
+  }, COVER],
+  ["in a row: words not sent yet are kept, and another editor's newer text is told", async (p) => {
+    p.picker("r2").querySelector(".bp-mp-alt").focus();
+    p.writesAlt("Mine");
+    p.saves("r2", { url: "/r2.png", assetId: "r2", alt: "Theirs" });
+    await wait(SAVED);
+    assert.equal(p.focus(), "row-r2 bp-mp-alt");
+    assert.equal(JSON.parse(p.stored().r2).alt, "Mine");
+    assert.equal(p.told().length, 1);
+    assert.match(p.told()[0], /Theirs/);
+  }, REAL],
+  ["in a row: the answer to the page's own save is not told as another editor's text", async (p) => {
+    p.picker("r2").querySelector(".bp-mp-alt").focus();
+    p.writesAlt("A boat");
+    await wait(510);
+    p.writesAlt(" at sea");
+    await wait(SAVED);
+    assert.equal(JSON.parse(p.stored().r2).alt, "A boat at sea");
+    assert.deepEqual(p.told(), []);
+  }, REAL],
+);
+
+// Until the library is shut, a browser lets nothing on the page under it be changed.
+CASES.push(
+  ["the library is shut before the choice is used, and the focus is on the row's button", async (p) => {
+    const dialog = (await p.pressesBrowse("r2")).querySelector("dialog");
+    const open = [];
+    p.picker("r2").addEventListener("bp-change", () => open.push(dialog.open));
+    p.picks();
+    assert.equal(open[0], false);
+    assert.equal(p.focus(), "row-r2 bp-mp-browse");
+    await wait(SAVED);
+    assert.deepEqual(["r1", "r2", "r3"].map((key) => chosenIn(p, key)), ["r1", "new", "r3"]);
+  }, REAL],
+  ["an image outside a row, as the desk draws it: its own choice, and the focus is on its menu", async (p) => {
+    p.cover().querySelector(".bp-mp-bar-select").click();
+    await wait(20);
+    p.picks();
+    assert.equal(p.focus(), "cover bp-mp-options");
+    await wait(SAVED);
+    assert.equal(p.coverHolds().assetId, "new");
+    assert.deepEqual(["r1", "r2", "r3"].map((key) => chosenIn(p, key)), ["r1", "r2", "r3"]);
+  }, { realLibrary: true, cover: { value: "", bar: true } }],
+);
+
 // Runs the cases and gives the number that failed.
 export async function imageRows() {
   let failures = 0;
-  for (const [name, run] of CASES) {
-    const p = page();
+  for (const [name, run, options] of CASES) {
+    const p = page(options);
     try {
       await run(p);
       console.log(`PASS  ${name}`);

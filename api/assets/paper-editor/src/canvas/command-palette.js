@@ -25,7 +25,7 @@
 
 import { SlashMenu } from "../slash-menu.js";
 import { t as tr, te } from "../i18n.js";
-import { topLevelIndexAtSelection, turnTopLevelInto } from "./block-handle.js";
+import { canTurn, topLevelIndexAtSelection, turnLinesToText, turnTopLevelInto } from "./block-handle.js";
 import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection, NodeSelection } from "@tiptap/pm/state";
 import {
@@ -553,7 +553,7 @@ export function buildCommandRegistry(editor, opts) {
 
   // TURN INTO — set the current block via the TipTap node commands.
   const turnInto = [
-    { id: "turn-paragraph", label: "Paragraph", hint: "¶", run: (ed) => ed.chain().focus().setParagraph().run(), need: "setParagraph" },
+    { id: "turn-paragraph", label: "Paragraph", hint: "¶", run: (ed) => turnLinesToText(ed), need: "setParagraph" },
     { id: "turn-h1", label: "Heading 1", hint: "H", run: (ed) => ed.chain().focus().toggleHeading({ level: 1 }).run(), need: "toggleHeading" },
     { id: "turn-h2", label: "Heading 2", hint: "H", run: (ed) => ed.chain().focus().toggleHeading({ level: 2 }).run(), need: "toggleHeading" },
     { id: "turn-h3", label: "Heading 3", hint: "H", run: (ed) => ed.chain().focus().toggleHeading({ level: 3 }).run(), need: "toggleHeading" },
@@ -573,7 +573,8 @@ export function buildCommandRegistry(editor, opts) {
       group: "Turn into",
       hint: t.hint,
       keys: t.keys,
-      run: t.run,
+      // The keys' own rule: a block that would lose something, such as a callout's title, is left alone.
+      run: (ed) => canTurn(ed) && t.run(ed),
     });
   }
 

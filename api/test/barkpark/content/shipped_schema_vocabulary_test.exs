@@ -24,7 +24,7 @@ defmodule Barkpark.Content.ShippedSchemaVocabularyTest do
     @roots
     |> Enum.map(&Path.expand(&1, File.cwd!()))
     |> Enum.filter(&File.dir?/1)
-    |> Enum.flat_map(&Path.wildcard(Path.join(&1, "**/schemas/*.json")))
+    |> Enum.flat_map(&Barkpark.RawPath.wildcard(Path.join(&1, "**/schemas/*.json")))
     |> Enum.sort()
   end
 
@@ -34,7 +34,7 @@ defmodule Barkpark.Content.ShippedSchemaVocabularyTest do
 
     refused =
       for file <- files,
-          {:ok, raw} = File.read(file),
+          {:ok, raw} = Barkpark.RawFile.read(file),
           {:ok, schema} = Jason.decode(raw),
           is_map(schema) and is_list(schema["fields"]),
           {:error, changeset} <- [Schema.validate_schema(schema, "vocab-test")],

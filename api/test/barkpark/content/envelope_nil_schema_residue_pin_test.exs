@@ -258,22 +258,15 @@ defmodule Barkpark.Content.EnvelopeNilSchemaResiduePinTest do
   # an alias is always written out in the source. A file without that word has
   # no site to find, so it is read but not parsed.
   defp scan_render_sites do
-    for file <- Path.wildcard(Path.join(@lib_dir, "**/*.ex")),
+    for file <- Barkpark.RawPath.wildcard(Path.join(@lib_dir, "**/*.ex")),
         (rel = Path.relative_to(file, @lib_dir)) != @definition_site,
-        src = read_raw!(file),
+        src = Barkpark.RawFile.read!(file),
         String.contains?(src, "Envelope"),
         {:ok, ast} <- [Code.string_to_quoted(src)],
         {line, kind} <- envelope_render_calls(unpipe_all(ast)) do
       {rel, line, kind}
     end
     |> Enum.sort()
-  end
-
-  # Not `File.read!/1`: that waits in line at the VM's one file server, which
-  # every other test uses too.
-  defp read_raw!(path) do
-    {:ok, src} = :file.read_file(path, [:raw])
-    src
   end
 
   # Rewrite `a |> Envelope.render(b, c)` into `Envelope.render(a, b, c)` so the

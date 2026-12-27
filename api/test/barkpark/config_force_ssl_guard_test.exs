@@ -83,7 +83,7 @@ defmodule Barkpark.ConfigForceSslGuardTest do
   @config_dir Path.expand("../../config", __DIR__)
 
   defp config_files do
-    files = Path.wildcard(Path.join(@config_dir, "*.exs"))
+    files = Barkpark.RawPath.wildcard(Path.join(@config_dir, "*.exs"))
 
     # Non-vacuity: if the glob ever stops resolving (moved dir, renamed files)
     # every assertion below would pass over an empty list.
@@ -96,17 +96,10 @@ defmodule Barkpark.ConfigForceSslGuardTest do
     files
   end
 
-  # Not `File.read!/1`: that waits in line at the VM's one file server, which
-  # every other test uses too.
-  defp read_raw!(path) do
-    {:ok, src} = :file.read_file(path, [:raw])
-    src
-  end
-
   test "no config file carries the bare `force_ssl: [hsts: true]` boilerplate" do
     offenders =
       for path <- config_files(),
-          {line, n} <- Enum.with_index(String.split(read_raw!(path), "\n"), 1),
+          {line, n} <- Enum.with_index(String.split(Barkpark.RawFile.read!(path), "\n"), 1),
           String.contains?(line, "force_ssl: [hsts: true]"),
           do: "#{Path.basename(path)}:#{n}: #{String.trim(line)}"
 
@@ -128,7 +121,7 @@ defmodule Barkpark.ConfigForceSslGuardTest do
   test "no config file sets force_ssl in live (uncommented) code" do
     offenders =
       for path <- config_files(),
-          {line, n} <- Enum.with_index(String.split(read_raw!(path), "\n"), 1),
+          {line, n} <- Enum.with_index(String.split(Barkpark.RawFile.read!(path), "\n"), 1),
           # Strip any trailing comment, then look for a live `force_ssl:` set.
           code = line |> String.split("#", parts: 2) |> hd(),
           String.contains?(code, "force_ssl"),
@@ -161,8 +154,8 @@ defmodule Barkpark.ConfigForceSslGuardTest do
 
   defp scanned_sources do
     files =
-      Path.wildcard(Path.join(@api_root, "config/**/*.exs")) ++
-        Path.wildcard(Path.join(@api_root, "lib/**/*.{ex,exs}"))
+      Barkpark.RawPath.wildcard(Path.join(@api_root, "config/**/*.exs")) ++
+        Barkpark.RawPath.wildcard(Path.join(@api_root, "lib/**/*.{ex,exs}"))
 
     # Non-vacuity. Both globs must resolve; an empty lib/ corpus would make the
     # widened assertion pass precisely where the old one already passed.
@@ -175,7 +168,7 @@ defmodule Barkpark.ConfigForceSslGuardTest do
     assert Enum.any?(files, &String.ends_with?(&1, "barkpark_web/endpoint.ex")),
            "lib/barkpark_web/endpoint.ex missing from the scanned corpus"
 
-    Enum.map(files, &{Path.relative_to(&1, @api_root), read_raw!(&1)})
+    Enum.map(files, &{Path.relative_to(&1, @api_root), Barkpark.RawFile.read!(&1)})
   end
 
   # The CODE half of each line: `""` for anything inside a `\"\"\"` heredoc

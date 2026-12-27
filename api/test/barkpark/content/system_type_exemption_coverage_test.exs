@@ -44,7 +44,7 @@ defmodule Barkpark.Content.SystemTypeExemptionCoverageTest do
   defp ex_files do
     @lib
     |> Path.join("**/*.ex")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
   end
 
   # type => [source_file, ...] for every statically-resolvable type found at
@@ -52,7 +52,7 @@ defmodule Barkpark.Content.SystemTypeExemptionCoverageTest do
   defp written_types do
     for file <- ex_files(), reduce: %{} do
       acc ->
-        source = File.read!(file)
+        source = Barkpark.RawFile.read!(file)
         rel = Path.relative_to(file, Path.expand("../../..", __DIR__))
 
         attrs =
@@ -77,9 +77,9 @@ defmodule Barkpark.Content.SystemTypeExemptionCoverageTest do
 
   defp schema_seeded_types do
     @schemas_glob
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.map(fn path ->
-      path |> File.read!() |> Jason.decode!() |> Map.fetch!("name")
+      path |> Barkpark.RawFile.read!() |> Jason.decode!() |> Map.fetch!("name")
     end)
     |> MapSet.new()
   end

@@ -28,7 +28,7 @@ defmodule Barkpark.Plugins.ReleasePrivPathTest do
     offenders =
       @plugins_root
       |> Path.join("**/*.ex")
-      |> Path.wildcard()
+      |> Barkpark.RawPath.wildcard()
       |> Enum.flat_map(&offenders_in_file/1)
 
     assert offenders == [], """
@@ -51,7 +51,7 @@ defmodule Barkpark.Plugins.ReleasePrivPathTest do
   # {file, attr_name} for every attribute that holds a __DIR__-derived priv
   # path AND is referenced from inside a def/defp body.
   defp offenders_in_file(file) do
-    ast = file |> File.read!() |> Code.string_to_quoted!()
+    ast = file |> Barkpark.RawFile.read!() |> Code.string_to_quoted!()
 
     baked = baked_priv_attrs(ast)
     read_at_runtime = attrs_read_in_functions(ast)
