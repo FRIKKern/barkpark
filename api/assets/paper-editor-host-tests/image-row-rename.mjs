@@ -979,6 +979,8 @@ CASES.push(
     await captioned(p, "Mine");
     p.startsUpload(p.cover());
     p.savesCover();
+    // Choosing a file is a change too: LiveView draws nothing until it is answered.
+    await wait(100);
     await captioned(p, "Mine 2");
     coverIs(p, "/c.png", "Mine 2");
     await uploadsTwo(p);
@@ -1000,6 +1002,8 @@ CASES.push(
     await captionRefused(p, "Mine");
     p.startsUpload(p.cover());
     p.savesCover(captionWith("Theirs"));
+    // Theirs is on the page before the upload is done.
+    await wait(100);
     await uploadsTwo(p);
     coverIs(p, "/two.png", "Theirs");
     assert.equal(p.told().length, 1);
