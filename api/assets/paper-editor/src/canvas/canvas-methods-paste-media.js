@@ -406,7 +406,7 @@ const NOT_HERE_MORE = "The pictures were not added. They cannot be placed here."
 // beside a picture file, and of what was left out only these pictures are told of already.
 // The list-item rule and the Figure's speak for themselves when they refuse: with older notices gone, the page is asked
 // again to hear whether one of them did, and theirs is then the one.
-function sayNotAdded(canvas, state, tr, count) {
+export function sayNotAdded(canvas, state, tr, count) {
   canvas._clearFigureConstraint();
   canvas.querySelector("[data-bp-text-boundary]")?.remove();
   state.filterTransaction(tr);
@@ -513,6 +513,13 @@ export function setMediaUploader(fn) {
 export function getMediaPicker() {
     return this._mediaPicker;
   }
+
+export function pickSelectedImage(canvas) {
+  const editor = canvas._editor;
+  if (!canvas._mediaPicker || !editor) return;
+  const { from, node } = editor.state.selection;
+  if (node?.type.name === "bpImage" && !node.attrs.src && !node.attrs.uploadKey) void canvas._pickImageAt(from);
+}
 
   // After an Image insert: open the picker for the empty image the insert left at the caret.
   export function _pickInsertedImage() {
