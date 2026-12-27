@@ -108,7 +108,7 @@ func runTaskCreate(out *writer, g globals, ctx manifest.Context, tail []string) 
 	// prod-looking target needs confirmation unless --yes, or unless the server
 	// itself advertises production:false on /v1/meta (absence stays fail-closed).
 	// Deliberately NOT confirmProdWrite: this path hard-aborts non-interactively.
-	if isProdServer(ctx.Server) && !g.yes && !serverDeclaredNonProd(ctx.Server) {
+	if needsProdConfirm(g, ctx, nil, g.yes) {
 		out.userErr("prod write to %s needs confirmation — re-run with --yes", ctx.Server)
 		return exitGeneric
 	}
