@@ -92,6 +92,34 @@ defmodule BarkparkWeb.Components.Fields.CompositeFieldTest do
     end
   end
 
+  # The picker's wrapper goes with its row, and its inputs are not patched: the
+  # wrapper says which place the row has, and bp-rt-rename.js gives them the name.
+  test "a row's image keeps its wrapper when the row moves, and the wrapper names the new place" do
+    picture = %{"name" => "pic", "type" => "image"}
+    field = %{"name" => "items", "type" => "arrayOf", "of" => object("item", [picture])}
+
+    [r1, r2, r3] =
+      for n <- 1..3,
+          do: %{"_key" => "r#{n}", "pic" => %{"url" => "/#{n}.png", "assetId" => "a#{n}"}}
+
+    places = fn rows ->
+      wraps =
+        field
+        |> render_fields(%{desk_base: "/desk", editor_form: %{"items" => rows}})
+        |> LazyHTML.query(~s([id^="bp-mp-wrap-"]))
+
+      ids = LazyHTML.attribute(wraps, "id")
+      ids |> Enum.zip(LazyHTML.attribute(wraps, "data-pick-subfield")) |> Map.new()
+    end
+
+    drawn = places.([r1, r2, r3])
+    assert drawn |> Map.values() |> Enum.sort() == for(i <- 0..2, do: "doc[items][#{i}].pic")
+    {wrap, _place} = Enum.find(drawn, fn {_wrap, place} -> place == "doc[items][1].pic" end)
+
+    assert places.([r2, r3])[wrap] == "doc[items][0].pic"
+    assert places.([r3, r1, r2])[wrap] == "doc[items][2].pic"
+  end
+
   defp dotted_fields(type) do
     object("settings", [
       %{"name" => "a.b", "type" => type},

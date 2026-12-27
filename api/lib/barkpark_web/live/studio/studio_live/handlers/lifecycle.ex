@@ -283,6 +283,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
     )
   end
 
+  @doc """
+  The draft another editor's last frame was of is discarded, and `editor_doc`
+  is the published row read again. That row can be the one the frame arrived
+  over, so the frame would still count as the newest version seen
+  (`seen_doc/1`): the row takes its place (task-587080a7cb3415ad). It keeps
+  the frame's place in commit order, so an older frame of the dead draft that
+  comes late is still dropped (`older_than_taken?/2`).
+  """
+  def drop_frame(socket) do
+    seen =
+      case {socket.assigns[:editor_store_doc], socket.assigns[:editor_doc]} do
+        {%{} = frame, %{} = own} -> Map.put(own, :event_id, Map.get(frame, :event_id))
+        _ -> nil
+      end
+
+    assign(socket, editor_store_doc: seen, editor_store_over: row_key(seen))
+  end
+
   defp row_key(%{doc_id: id} = doc), do: {id, Map.get(doc, :updated_at), Map.get(doc, :rev)}
   defp row_key(_doc), do: nil
 

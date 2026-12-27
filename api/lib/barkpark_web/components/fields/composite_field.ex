@@ -436,7 +436,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
     sub_assigns = %{
       field: sub,
-      value: if(kept, do: nil, else: value),
+      # A stored number is drawn as its text (`CodelistField`).
+      value: if(kept and not is_number(value), do: nil, else: value),
       kept: kept,
       errors: nested_errors(assigns.errors, sub.name),
       on_change: assigns.on_change,
@@ -624,9 +625,13 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # picker and hidden input, and the next autosave posted its image here
   # (task-1a8a3e408d787608). A picked image changes the value, so the remount
   # it causes lands on the value the picker just chose.
+  #
+  # On the desk the id names the row by its `_key`, so the wrapper goes with its
+  # row. Only the wrapper is patched: `data-pick-subfield` says which place the
+  # row has now, and bp-rt-rename.js gives the inputs inside that name.
   defp image_subfield_input(assigns) do
     ~H"""
-    <div id={"bp-mp-wrap-#{@input_id}-#{:erlang.phash2(@value)}"} phx-update="ignore" phx-hook="BarkparkFieldBridge">
+    <div id={"bp-mp-wrap-#{@input_id}-#{:erlang.phash2(@value)}"} phx-update="ignore" phx-hook="BarkparkFieldBridge" data-pick-subfield={@input_name}>
       <input type="hidden" id={"bp-mp-hidden-#{@input_id}"} name={@input_name} value={@value} phx-debounce="500" />
       <input :if={String.starts_with?(@input_name, "doc[")} type="hidden" name="_bp_drawn_in[]" value={Jason.encode!([@input_name, @value])} />
       <bp-media-picker data-strings={BarkparkWeb.StudioLocale.component_strings(:media)}
@@ -1028,7 +1033,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # (`Handlers.Fields`), so an edit elsewhere leaves it. A paper block's
   # composite (path `code`) writes whatever its controls post, and a Portable
   # Text block's dialog (`doc[__object]`, `ObjectBlocks`) keeps a posted
-  # value over a stored one, so both are drawn as before.
+  # value over a stored one, so both are drawn as before. A number is still
+  # handed on: only the tree draws it as none (`CodelistField`).
   defp kept_code?("doc[__object]" <> _, _value), do: false
   defp kept_code?("doc[" <> _, value), do: not (is_nil(value) or is_binary(value))
   defp kept_code?(_path, _value), do: false

@@ -108,7 +108,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
   # with nothing ticked. A key that is a top-level field's own name (`x.y`)
   # is that field's list, and stays as Plug gave it.
   defp dotted_list?("doc", k, v) when is_binary(k) and is_list(v),
-    do: String.contains?(k, ".") and not String.contains?(dotted(k), ["[", "]", "_unused_"])
+    do:
+      String.contains?(k, ".") and not unused_name?(k) and
+        not String.contains?(dotted(k), ["[", "]"])
 
   defp dotted_list?(_prefix, _k, _v), do: false
 
@@ -128,8 +130,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
   end
 
   defp flatten_value(name, v) do
-    if String.contains?(name, "_unused_"), do: %{}, else: %{name => v}
+    if unused_name?(name), do: %{}, else: %{name => v}
   end
+
+  @doc """
+  Whether a posted name is one LiveView's client adds beside an input nobody has
+  typed in, and so not a field: `[0]_unused_.name` for `[0].name`, `[_unused_0]`
+  for `[0]`, `_unused_nb` for `nb`. The client writes `_unused_` first in a name
+  or after a bracket, so `is_unused_flag` is a field.
+  """
+  def unused_name?(name), do: is_binary(name) and name =~ ~r/(^|[\[\]])_unused_/
 
   @doc false
   def parse_path("doc[" <> rest), do: parse_brackets(rest, [])

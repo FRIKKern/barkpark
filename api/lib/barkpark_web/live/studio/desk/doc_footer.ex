@@ -51,6 +51,7 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias Barkpark.Content
   alias BarkparkWeb.Studio.Desk.JustSaved
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.RefusedSave
@@ -195,7 +196,7 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
       assigns[:editor_is_draft] == true and JustSaved.now?(assigns) ->
         gettext("Saved")
 
-      assigns[:editor_is_draft] == true ->
+      assigns[:editor_is_draft] == true or draft_row?(doc) ->
         gettext("Edited %{ago}", ago: ago(at, now))
 
       Map.get(doc, :status) == "published" ->
@@ -205,6 +206,11 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
         ""
     end
   end
+
+  # `editor_is_draft` is of this tab's own row: another editor's save that
+  # creates the draft does not set it (task-587080a7cb3415ad).
+  defp draft_row?(%{doc_id: id}) when is_binary(id), do: Content.draft?(id)
+  defp draft_row?(_doc), do: false
 
   @doc "When the document this tab holds last changed: the footer's time (`status/2`)."
   def seen_at(assigns), do: Map.get(Lifecycle.seen_doc(assigns) || %{}, :updated_at)

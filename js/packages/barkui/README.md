@@ -32,13 +32,13 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
+**Friday 25 December.** One merge touched BarkUI: Thursday’s news. [The full day](../../../docs/news/2026-12-25.md)
+- **News:** Thursday’s recap reached the BarkUI README. ([#37629](https://github.com/FRIKKern/barkpark/pull/37629))
+
 **Thursday 24 December.** An app can ask BarkUI for a calm look with one attribute, and an app that does not ask looks as before. A new sheet, barkui-tools.css, is for tools that stand on top of another page, and nothing in it reaches the page underneath. It also has a link drawn as a button, a quiet button with an edge, a button sized for a finger, and a way to stop the look inside a tool. All of it is on main. [The full day](../../../docs/news/2026-12-24.md)
 - **Calm look:** Words as buttons, a thin frame round what is chosen, smooth corners and warm paper in light, all from one attribute, and a first sheet for tools on another page. ([#37587](https://github.com/FRIKKern/barkpark/pull/37587))
 - **Tools on another page:** Four things tools had to write by hand are now in the sheet. ([#37594](https://github.com/FRIKKern/barkpark/pull/37594))
 - **News:** Wednesday’s recap reached the BarkUI README. ([#37592](https://github.com/FRIKKern/barkpark/pull/37592))
-
-**Wednesday 23 December.** One merge touched BarkUI: Tuesday’s news. [The full day](../../../docs/news/2026-12-23.md)
-- **News:** Tuesday’s recap reached the BarkUI README. ([#37557](https://github.com/FRIKKern/barkpark/pull/37557))
 <!-- news:end -->
 
 ## Where things stand

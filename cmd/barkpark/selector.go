@@ -154,13 +154,27 @@ func indexOfWorkspace(list []WorkspaceInfo, slug string) int {
 // way and the previous scope is left intact — LoadSchemasFor probes the
 // prospective scope without mutating the client, and the caller-owned `schemas`
 // slice is only swapped on success.
-func (m *model) applyScope(ws, pr, dsName string) {
+//
+// Unsaved edits belong to the old scope, so it asks before it drops them. Only
+// enter answers (confirms): ctrl+s applies here but saves everywhere else, and
+// a second ctrl+s is likely a hand trying to save.
+func (m *model) applyScope(ws, pr, dsName string, confirms bool) {
 	ws = strings.TrimSpace(ws)
 	pr = strings.TrimSpace(pr)
 	dsName = strings.TrimSpace(dsName)
 
 	if ws == "" || pr == "" || dsName == "" {
 		m.selector.err = "all three fields are required"
+		return
+	}
+	if !m.askLeave(leaveScope, confirms) {
+		if m.selector.stage == stageManual {
+			m.focusSelectorField(selFieldCount - 1) // where enter applies
+		}
+		m.selector.err = "unsaved edits — enter again switches without them"
+		if m.saveFailed != "" {
+			m.selector.err = "save failed, " + m.selector.err
+		}
 		return
 	}
 
@@ -181,8 +195,7 @@ func (m *model) applyScope(ws, pr, dsName string) {
 	m.path = nil
 	m.selectedDoc = nil
 	m.editorSchema = nil
-	m.dirtyValues = nil
-	m.dirty = false
+	m.clearEdits()
 	m.focus = focusState{Target: FocusPane, PaneIndex: 0}
 	m.rebuildPanes()
 
@@ -375,7 +388,7 @@ func (m model) handleDatasetStageKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.selector.err = ""
 		return m, nil
 	case "enter", "ctrl+s":
-		m.applyScope(m.selector.chosenWorkspace, m.selector.chosenProject, m.selector.datasetInput.Value())
+		m.applyScope(m.selector.chosenWorkspace, m.selector.chosenProject, m.selector.datasetInput.Value(), msg.String() == "enter")
 		return m, nil
 	default:
 		var cmd tea.Cmd
@@ -404,6 +417,7 @@ func (m model) handleManualStageKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.selector.inputs[selFieldWorkspace].Value(),
 			m.selector.inputs[selFieldProject].Value(),
 			m.selector.inputs[selFieldDataset].Value(),
+			true,
 		)
 		return m, nil
 	case "ctrl+s":
@@ -411,6 +425,7 @@ func (m model) handleManualStageKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.selector.inputs[selFieldWorkspace].Value(),
 			m.selector.inputs[selFieldProject].Value(),
 			m.selector.inputs[selFieldDataset].Value(),
+			false,
 		)
 		return m, nil
 	default:

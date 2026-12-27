@@ -1722,7 +1722,7 @@ defmodule Barkpark.Content.Forms do
     #
     # A live-edit type (gh-27014) publishes what this writes, in the same
     # transaction and under every publish gate (`Content.LiveEdit.write/4`).
-    Barkpark.Content.LiveEdit.write(type, dataset, opts, fn ->
+    Barkpark.Content.LiveEdit.write(type, dataset, [save_id: base_doc.doc_id] ++ opts, fn ->
       PatchLock.with_lock(base_doc.doc_id, dataset, opts, fn ->
         upsert_draft_attempt(base_doc, type, schema, params, dataset, opts, @max_attempts)
       end)

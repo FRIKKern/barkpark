@@ -299,6 +299,20 @@ defmodule Barkpark.Api.OpenApiTest do
              "Request body fields: content, attachments (array)."
   end
 
+  # task-24937c842104d1a4: the send answers 202 with the row it stored. id and
+  # seq are optional: a turn that runs without a stored row names none.
+  @tag :requires_plugins
+  test "chat.send_message declares its 202 with the stored row's id and seq", %{spec: spec} do
+    responses = get_in(spec, ["paths", "/v1/chat/sessions/{id}/messages", "post", "responses"])
+    refute Map.has_key?(responses, "200")
+
+    schema = get_in(responses, ["202", "content", "application/json", "schema"])
+    assert schema["required"] == ["accepted"]
+    assert Map.keys(schema["properties"]) == ["accepted", "id", "seq"]
+    assert schema["properties"]["id"]["type"] == "integer"
+    assert schema["properties"]["seq"]["type"] == "integer"
+  end
+
   # The control: the flags the CLI consumes itself (`file` is the body, `set`
   # folds arbitrary key=value fields in, `quiet`/`all` never leave the client)
   # are not body fields, so they must not be named as ones.

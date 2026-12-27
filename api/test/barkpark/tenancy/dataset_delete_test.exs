@@ -177,7 +177,7 @@ defmodule Barkpark.Tenancy.DatasetDeleteTest do
         SELECT c.table_name FROM information_schema.columns c
         JOIN information_schema.tables t
           ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
-        WHERE c.table_schema = 'public' AND c.column_name IN ('dataset', 'scope', 'scope_dataset')
+        WHERE c.table_schema = 'public' AND c.column_name IN ('dataset', 'dataset_slug', 'scope', 'scope_dataset')
           AND c.table_name NOT IN (
             SELECT table_name FROM information_schema.columns
             WHERE table_schema = 'public' AND column_name LIKE '%dataset_id'
@@ -262,7 +262,7 @@ defmodule Barkpark.Tenancy.DatasetDeleteTest do
     %{rows: rows} =
       Repo.query!("""
       SELECT c.table_name, bool_or(c.column_name LIKE '%dataset_id' AND c.is_nullable = 'YES'),
-             bool_or(c.column_name IN ('dataset', 'scope', 'scope_dataset'))
+             bool_or(c.column_name IN ('dataset', 'dataset_slug', 'scope', 'scope_dataset'))
       FROM information_schema.columns c
       JOIN information_schema.tables t
         ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'

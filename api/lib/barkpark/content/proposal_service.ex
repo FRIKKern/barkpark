@@ -23,7 +23,8 @@ defmodule Barkpark.Content.ProposalService do
     MutationEvent,
     ProposalRows,
     Schema,
-    Scope
+    Scope,
+    SessionPublish
   }
 
   defmodule Proposal do
@@ -73,6 +74,7 @@ defmodule Barkpark.Content.ProposalService do
     use Ecto.Schema
     @primary_key {:proposal_id, :binary_id, autogenerate: false}
     schema "proposal_rejections" do
+      field :workspace_id, :binary_id
       field :rejected_by, :string
       field :rejected_at, :utc_datetime_usec
       field :reason, :string
@@ -261,6 +263,7 @@ defmodule Barkpark.Content.ProposalService do
 
         Repo.insert!(%Rejection{
           proposal_id: proposal.id,
+          workspace_id: proposal.workspace_id,
           rejected_by: scope.caller_context.user_id,
           rejected_at: DateTime.utc_now(),
           reason: reason
@@ -385,6 +388,7 @@ defmodule Barkpark.Content.ProposalService do
 
       # Follow the mutation door's destination-before-document lock order.
       doc_id = Repo.one(select(query, [r], r.doc_id)) || abort(404, :not_found)
+      :ok = SessionPublish.lock!(scope.type, doc_id)
       InsertOnly.lock!(DraftId.published_id(doc_id), scope.dataset, scope.workspace_id)
       # Deletion locks the document before clearing its foreign keys.
       current = get(scope, doc_id, true)

@@ -650,6 +650,16 @@ msgstr ""
 msgid "Right-click for image options"
 msgstr ""
 
+#: lib/barkpark_web/studio_locale.ex:160
+#, elixir-autogen, elixir-format
+msgid "The image was not added"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:162
+#, elixir-autogen, elixir-format
+msgid "Its field was removed or changed first. The image is in the library: choose it again where you want it."
+msgstr ""
+
 #: lib/barkpark_web/studio_locale.ex:1036
 #, elixir-autogen, elixir-format
 msgid "Search %{types}…"
@@ -17215,6 +17225,36 @@ msgstr ""
 msgid "Not saved, so not in the copy: %{fields}. The original stays as it was last saved."
 msgstr ""
 
+#: lib/barkpark_web/components/studio_components/editor.ex
+#, elixir-autogen, elixir-format
+msgid "Not everything you changed while the connection was down is saved."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "nothing"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you changed this while the connection was down. The field shows what is stored. Change it again to save it."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you chose “%{mine}” while the connection was down. The field is no longer in the same place. Open it and check what is stored."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you chose “%{mine}” while the connection was down. The field shows what is stored. Choose again to change it."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/rejoin_words.ex
+#, elixir-autogen, elixir-format
+msgid "you wrote “%{mine}” while the connection was down, and it is not saved. Copy the words and put them in again."
+msgstr ""
+
 #: lib/barkpark_web/components/studio_components/editor.ex:1034
 #, elixir-autogen, elixir-format
 msgid "Not saved: this document is too large for Studio to save. What you typed is still here. Copy it before you leave the page."
@@ -17243,4 +17283,34 @@ msgstr ""
 #: lib/barkpark_web/studio_chrome.ex:565
 #, elixir-autogen, elixir-format
 msgid "You need write access in this workspace to create a project — ask an owner to add you"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:919
+#, elixir-autogen, elixir-format
+msgid "This is the header row. To remove it, first press \"header\" to make it a normal row."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:923
+#, elixir-autogen, elixir-format
+msgid "This cell spans several rows. Press \"split\" first, then remove the row."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:925
+#, elixir-autogen, elixir-format
+msgid "This cell spans several columns. Press \"split\" first, then remove the column."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:929
+#, elixir-autogen, elixir-format
+msgid "More than one row is selected. Put the cursor in the row to remove."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:931
+#, elixir-autogen, elixir-format
+msgid "More than one column is selected. Put the cursor in the column to remove."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:933
+#, elixir-autogen, elixir-format
+msgid "Without this column, one row would only have merged cells. Split them first, then remove the column."
 msgstr ""

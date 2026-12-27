@@ -567,6 +567,14 @@ defmodule BarkparkWeb.StudioComponents.Editor do
     end
   end
 
+  # The newest revision this tab has heard of, another editor's save too, as a rejoin
+  # draws it (bp-rejoin-words.js). Never one from after a post of the page that has no
+  # answer yet: this process answers it before it reads of a later save.
+  defp seen_rev(parent_assigns, editor_doc) do
+    seen = BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle.seen_doc(parent_assigns)
+    Map.get(seen || editor_doc, :rev)
+  end
+
   # The version a block field's canvas is given is the one its blocks are in: that of the
   # page's own row, or of the newest row it has heard of. Blocks that are in neither get
   # none, so the first write from them is a conflict.
@@ -883,6 +891,12 @@ defmodule BarkparkWeb.StudioComponents.Editor do
               paused={paused_titles(@editor_schema, @parent_assigns[:editor_text_paused])}
             />
           </div>
+          <div id="told-slot" style="display: contents;">
+            <.told_banner
+              lines={BarkparkWeb.Studio.StudioLive.RefusedSave.told_lines(@parent_assigns)}
+              doc={BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, @editor_doc.type, @editor_doc.doc_id)}
+            />
+          </div>
           <.paper_halt_banner reason={@paper_halt} />
 
           <%= if @show_diff do %>
@@ -1028,6 +1042,8 @@ defmodule BarkparkWeb.StudioComponents.Editor do
               data-bp-form-gen={@editor_form_gen}
               data-bp-row-mounts={BarkparkWeb.Studio.StudioLive.Handlers.RowMounts.attr(@parent_assigns)}
               data-bp-rt-ids={BarkparkWeb.Studio.StudioLive.Handlers.RowMounts.ids_attr(@parent_assigns)}
+              data-bp-words={BarkparkWeb.Studio.StudioLive.RejoinWords.attr(@editor_schema)}
+              data-bp-rev={seen_rev(@parent_assigns, @editor_doc)}
               data-desk-undo-keys={desk?(@parent_assigns) && BarkparkWeb.Studio.Desk.DocUndo.names(@editor_schema)}
               data-studio-held={not desk?(@parent_assigns) && BarkparkWeb.Studio.Desk.LeaveGuard.message(@parent_assigns)}
               phx-value-_bp_doc={BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, @editor_doc.type, @editor_doc.doc_id)}
@@ -1429,6 +1445,27 @@ defmodule BarkparkWeb.StudioComponents.Editor do
         </ul>
       </div>
     <% end %>
+    """
+  end
+
+  attr :lines, :list, required: true, doc: "`RefusedSave.told_lines/1`"
+  attr :doc, :string, default: nil
+
+  # Changes made while the connection was down that are not saved: at the top too,
+  # as the field they were in may be on another tab, or its row gone.
+  defp told_banner(assigns) do
+    ~H"""
+    <div :if={@lines != []} class="bp-violations" role="alert" data-test-id="told-banner">
+      <div class="bp-violations-summary">
+        <span class="bp-violations-warning">
+          {gettext("Not everything you changed while the connection was down is saved.")}
+        </span>
+      </div>
+      <p :for={line <- @lines}>{line}</p>
+      <button type="button" class="btn btn-sm" phx-click="autosave" phx-value-_bp_doc={@doc} phx-value-_bp_told="[]">
+        {gettext("Close")}
+      </button>
+    </div>
     """
   end
 
