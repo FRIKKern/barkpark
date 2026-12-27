@@ -260,12 +260,12 @@ function insertNodesAtSelection(editor, nodes, caretTarget, opts) {
   return tookOrSaid(editor, state, tr, newNodes.length, newNodes.length > 1 || newNode.type.name !== "bpImage");
 }
 
-// True when the page took `tr`, sent from `state`; it would put in `count` blocks (`other`: not a picture alone).
-export function tookOrSaid(editor, state, tr, count = 1, other = true) {
+// True when the page took `change`, sent from `state`; it would put in `count` blocks (`other`: not a picture alone).
+export function tookOrSaid(editor, state, change, count = 1, other = true) {
   if (editor.state.doc !== state.doc) return true;
   // The page refused it (a lock, a constraint, a field's vocabulary) and says so, once.
   const canvas = editor.view.dom.closest("bp-paper-canvas");
-  if (canvas) sayNotAdded(canvas, state, tr, count, other);
+  if (canvas) sayNotAdded(canvas, state, change, count, other);
   return false;
 }
 
