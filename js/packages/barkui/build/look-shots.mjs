@@ -60,9 +60,9 @@ function wrongOn({ faces, slots, tags, nested, highs, touch, drawn, inABox }) {
     const box = slot === 'toolbar' || slot === 'segmented-control'
     if (!box && !/^"?Geist"?,/.test(s.fontFamily)) wrong.push(`${who} is set in ${s.fontFamily}`)
     // Three rectangles for the fill, three for the line and three under both, with nothing else that could fill a corner.
-    const drawn = s.backgroundImage.split('linear-gradient(').length === 10
-    if (drawn !== (look === 'retro')) wrong.push(`${who} ${drawn ? 'has' : 'has not'} the stitched box`)
-    if (drawn && [s.borderTopColor, s.backgroundColor].some((c) => c !== 'rgba(0, 0, 0, 0)')) wrong.push(`${who} has its corners filled: a border of ${s.borderTopColor} on ${s.backgroundColor}`)
+    const stitched = s.backgroundImage.split('linear-gradient(').length === 10
+    if (stitched !== (look === 'retro')) wrong.push(`${who} ${stitched ? 'has' : 'has not'} the stitched box`)
+    if (stitched && [s.borderTopColor, s.backgroundColor].some((c) => c !== 'rgba(0, 0, 0, 0)')) wrong.push(`${who} has its corners filled: a border of ${s.borderTopColor} on ${s.backgroundColor}`)
     if (s.maskImage !== 'none' || s.clipPath !== 'none') wrong.push(`${who} is cut by a mask or a clip-path, and its steps are pale between whole scales`)
     const held = inABox.includes(slot)
     const high = !finger ? own : look === 'retro' && held ? drawn : touch
