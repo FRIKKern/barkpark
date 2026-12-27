@@ -1132,7 +1132,9 @@
         }
       }
       /* What stands in such a row is no longer adjusted either, so its shortcut takes the row's ink. */
-      :is([data-slot="menu-item"], [data-slot="menu-checkbox-item"], [data-slot="menu-radio-item"])[data-highlighted]:not([data-disabled]) &[data-slot="menu-shortcut"] { color: HighlightText; }
+      [data-slot="menu-item"][data-highlighted]:not([data-disabled]) &[data-slot="menu-shortcut"],
+      [data-slot="menu-checkbox-item"][data-highlighted]:not([data-disabled]) &[data-slot="menu-shortcut"],
+      [data-slot="menu-radio-item"][data-highlighted]:not([data-disabled]) &[data-slot="menu-shortcut"] { color: HighlightText; }
       &[data-slot="button"][data-disabled],
       &[data-slot="menu-trigger"][data-slot][data-disabled],
       &[data-slot="popover-trigger"][data-slot][data-disabled],
