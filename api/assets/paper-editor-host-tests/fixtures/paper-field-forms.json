@@ -1,0 +1,203 @@
+{
+  "c-people": {
+    "controls": [
+      { "type": "hidden", "name": "[0]._key", "value": "k1" },
+      { "type": "text", "name": "[0].name", "value": "Ada", "own_change": true },
+      { "type": "text", "name": "[0].role", "value": "Author", "own_change": true },
+      { "type": "hidden", "name": "[1]._key", "value": "k2" },
+      { "type": "text", "name": "[1].name", "value": "Grace", "own_change": true },
+      { "type": "text", "name": "[1].role", "value": "Editor", "own_change": true },
+      { "type": "hidden", "name": "[2]._key", "value": "k3" },
+      { "type": "text", "name": "[2].name", "value": "Alan", "own_change": true },
+      { "type": "text", "name": "[2].role", "value": "Reader", "own_change": true }
+    ],
+    "posts": [
+      {
+        "typed": {},
+        "heard": false,
+        "sent": [
+          ["[0]._key", "k1"],
+          ["[0]_unused_.name", ""],
+          ["[0].name", "Ada"],
+          ["[0]_unused_.role", ""],
+          ["[0].role", "Author"],
+          ["[1]._key", "k2"],
+          ["[1]_unused_.name", ""],
+          ["[1].name", "Grace"],
+          ["[1]_unused_.role", ""],
+          ["[1].role", "Editor"],
+          ["[2]._key", "k3"],
+          ["[2]_unused_.name", ""],
+          ["[2].name", "Alan"],
+          ["[2]_unused_.role", ""],
+          ["[2].role", "Reader"]
+        ]
+      },
+      {
+        "typed": { "[0].role": "" },
+        "heard": true,
+        "sent": [
+          ["[0]._key", "k1"],
+          ["[0]_unused_.name", ""],
+          ["[0].name", "Ada"],
+          ["[0].role", ""],
+          ["[1]._key", "k2"],
+          ["[1]_unused_.name", ""],
+          ["[1].name", "Grace"],
+          ["[1]_unused_.role", ""],
+          ["[1].role", "Editor"],
+          ["[2]._key", "k3"],
+          ["[2]_unused_.name", ""],
+          ["[2].name", "Alan"],
+          ["[2]_unused_.role", ""],
+          ["[2].role", "Reader"]
+        ]
+      },
+      {
+        "typed": { "[0].role": "" },
+        "heard": false,
+        "sent": [
+          ["[0]._key", "k1"],
+          ["[0]_unused_.name", ""],
+          ["[0].name", "Ada"],
+          ["[0]_unused_.role", ""],
+          ["[0].role", ""],
+          ["[1]._key", "k2"],
+          ["[1]_unused_.name", ""],
+          ["[1].name", "Grace"],
+          ["[1]_unused_.role", ""],
+          ["[1].role", "Editor"],
+          ["[2]._key", "k3"],
+          ["[2]_unused_.name", ""],
+          ["[2].name", "Alan"],
+          ["[2]_unused_.role", ""],
+          ["[2].role", "Reader"]
+        ]
+      }
+    ]
+  },
+  "c-tasks": {
+    "controls": [
+      { "type": "text", "name": "[0].name", "value": "Write", "own_change": true },
+      { "type": "hidden", "name": "[0].done", "value": "false" },
+      { "type": "checkbox", "name": "[0].done", "value": "true", "own_change": true, "checked": true },
+      { "type": "text", "name": "[1].name", "value": "Print", "own_change": true },
+      { "type": "hidden", "name": "[1].done", "value": "false" },
+      { "type": "checkbox", "name": "[1].done", "value": "true", "own_change": true }
+    ],
+    "posts": [
+      {
+        "typed": {},
+        "heard": false,
+        "sent": [
+          ["[0]_unused_.name", ""],
+          ["[0].name", "Write"],
+          ["[0]_unused_.done", ""],
+          ["[0].done", "false"],
+          ["[0]_unused_.done", ""],
+          ["[0].done", "true"],
+          ["[1]_unused_.name", ""],
+          ["[1].name", "Print"],
+          ["[1]_unused_.done", ""],
+          ["[1].done", "false"]
+        ]
+      }
+    ]
+  },
+  "c-teams": {
+    "controls": [
+      { "type": "hidden", "name": "[0]._key", "value": "t1" },
+      { "type": "text", "name": "[0].title", "value": "Desk", "own_change": true },
+      { "type": "text", "name": "[0].tags[0]", "value": "news", "own_change": true },
+      { "type": "text", "name": "[0].tags[1]", "value": "sport", "own_change": true },
+      { "type": "hidden", "name": "[0].links[0]._key", "value": "l1" },
+      { "type": "text", "name": "[0].links[0].url", "value": "/desk", "own_change": true }
+    ],
+    "posts": [
+      {
+        "typed": {},
+        "heard": false,
+        "sent": [
+          ["[0]._key", "t1"],
+          ["[0]_unused_.title", ""],
+          ["[0].title", "Desk"],
+          ["[0].tags[_unused_0]", ""],
+          ["[0].tags[0]", "news"],
+          ["[0].tags[_unused_1]", ""],
+          ["[0].tags[1]", "sport"],
+          ["[0].links[0]._key", "l1"],
+          ["[0].links[0]_unused_.url", ""],
+          ["[0].links[0].url", "/desk"]
+        ]
+      }
+    ]
+  },
+  "c-titles": {
+    "controls": [
+      { "type": "hidden", "name": "[0]._key", "value": "h1" },
+      { "type": "textarea", "name": "[0].nb", "value": "Hei", "own_change": true },
+      { "type": "textarea", "name": "[0].en", "value": "Hi", "own_change": true }
+    ],
+    "posts": [
+      {
+        "typed": {},
+        "heard": false,
+        "sent": [
+          ["[0]._key", "h1"],
+          ["[0]_unused_.nb", ""],
+          ["[0].nb", "Hei"],
+          ["[0]_unused_.en", ""],
+          ["[0].en", "Hi"]
+        ]
+      }
+    ]
+  },
+  "c-price": {
+    "controls": [
+      { "type": "text", "name": "amount", "value": "299", "own_change": true },
+      { "type": "text", "name": "currency", "value": "NOK", "own_change": true },
+      { "type": "hidden", "name": "vat", "value": "false" },
+      { "type": "checkbox", "name": "vat", "value": "true", "own_change": true, "checked": true }
+    ],
+    "posts": [
+      {
+        "typed": { "currency": "" },
+        "heard": true,
+        "sent": [
+          ["_unused_amount", ""],
+          ["amount", "299"],
+          ["currency", ""],
+          ["_unused_vat", ""],
+          ["vat", "false"],
+          ["_unused_vat", ""],
+          ["vat", "true"]
+        ]
+      }
+    ]
+  },
+  "c-words": {
+    "controls": [
+      { "type": "text", "name": "[0]", "value": "one" },
+      { "type": "text", "name": "[1]", "value": "two" }
+    ],
+    "posts": [
+      {
+        "typed": {},
+        "heard": false,
+        "sent": [
+          ["[_unused_0]", ""],
+          ["[0]", "one"],
+          ["[_unused_1]", ""],
+          ["[1]", "two"]
+        ]
+      }
+    ]
+  },
+  "c-blurb": {
+    "controls": [
+      { "type": "textarea", "name": "nb", "value": "Omtale", "own_change": true },
+      { "type": "textarea", "name": "en", "value": "Blurb", "own_change": true }
+    ],
+    "posts": [{ "typed": {}, "heard": false, "sent": null }]
+  }
+}

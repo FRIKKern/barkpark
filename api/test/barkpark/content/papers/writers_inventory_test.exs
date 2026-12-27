@@ -13,7 +13,9 @@ defmodule Barkpark.Content.Papers.WritersInventoryTest do
   table named at run time (a bundle import), a staging `qi(tmp)` aside. The
   write is named by its module and the `def`/`defp` around it.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   alias Barkpark.Content.Papers.Writers
 
@@ -37,13 +39,13 @@ defmodule Barkpark.Content.Papers.WritersInventoryTest do
   def scan(root) do
     root
     |> Path.join("**/*.ex")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.flat_map(&scan_file/1)
     |> MapSet.new()
   end
 
   defp scan_file(path) do
-    lines = path |> File.read!() |> String.split("\n")
+    lines = path |> Barkpark.RawFile.read!() |> String.split("\n")
     indexed = Enum.with_index(lines)
     defs = for {line, i} <- indexed, [_, name] <- [Regex.run(@def, line)], do: {i, name}
     modules = for {line, i} <- indexed, [_, name] <- [Regex.run(@module, line)], do: {i, name}

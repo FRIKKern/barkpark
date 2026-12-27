@@ -24,12 +24,8 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 
 import { coreCodeCases } from './cases/core-code.cases'
 import { renderBlockNative, resetUnknownBlockLog, type BlockCtx } from '../src/papers/portabledoc/blocks'
-import { CHAT_DIFF_BUDGET } from '../src/papers/portabledoc/chat'
-import {
-  drawableCount,
-  parseUnifiedDiffRows,
-  splitFiletreeNote,
-} from '../src/papers/portabledoc/blocks/core-code'
+import { parseUnifiedDiffRows, splitFiletreeNote } from '../src/papers/portabledoc/blocks/core-code'
+import { CHAT_DIFF_BUDGET, drawableCount } from '../src/papers/portabledoc/diff'
 import { dark, light, type Theme } from '../src/ui/theme'
 
 // The renderer graph reaches MermaidIsland (core-media) and therefore the
@@ -531,12 +527,12 @@ describe('diff — the verbatim unified-diff front-end (D75-D77)', () => {
     ])
   })
 
-  it('paints the file/lang lead and the +N −M tally', () => {
-    const out = textOf({ type: 'diff', file: 'lib/compose.ex', lang: 'elixir', diff: UNIFIED })
-    expect(out).toContain('lib/compose.ex')
+  it('paints the file/lang lead and the counted +N −M tally, never a declared one', () => {
+    // A header path that is not in UNIFIED, whose own path is drawn in the body.
+    const out = textOf({ type: 'diff', file: 'header.ex', lang: 'elixir', added: 99, removed: 98, diff: UNIFIED })
+    expect(out).toContain('header.ex')
     expect(out).toContain('elixir')
-    expect(out).toContain('+2')
-    expect(out).toContain('−1')
+    expect(out).toContain('+2 −1')
   })
 
   it('colors + rows on the ok tone and − rows on danger, in both registers', () => {
@@ -549,6 +545,14 @@ describe('diff — the verbatim unified-diff front-end (D75-D77)', () => {
         true,
       )
     }
+  })
+
+  it('draws the `+++` path as a bold heading without a gutter, in a paper-spaced card', () => {
+    const w = render({ type: 'diff', diff: '--- a/f.ex\n+++ b/f.ex\n+x' })
+    expect(w.text).toContain('f.ex')
+    expect(w.text).not.toContain('  f.ex')
+    expect(w.styles.some((s) => s.fontWeight === '700' && s.marginTop === 4)).toBe(true)
+    expect(w.styles[0]).toMatchObject({ backgroundColor: light.codeBg, marginVertical: 10 })
   })
 
   it('reads the starter-era `text` key when `diff` is absent', () => {

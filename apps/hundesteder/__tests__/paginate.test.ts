@@ -1,35 +1,9 @@
 /**
- * Tests for the REAL pagination loop (`lib/paginate.ts`) that `fetchPlaces()`
- * walks the query API with (task-32a7f8c07041d4d6). Unlike the normalisation
- * coverage in places.test.ts these are NOT hand-kept mirrors — paginate.ts
- * imports nothing, so `node --test` loads the shipped code.
+ * Tests for the page walk in `lib/paginate.ts`, which `fetchPlaces()` uses.
  *
- * The defect class under pin (the chat roster's sibling,
- * task-35e4fa473743f866): the old fetchPlaces issued ONE query with no
- * limit/offset, and the server's default limit of 100 silently truncated any
- * corpus past 100 published places. NAMED MUTANTS each test kills:
- *   • single-page-only          → the multi-page test reds (rows lost)
- *   • advance-by-filtered-count → the raw-advance test reds (cursor stalls)
- *   • no-cap                    → the cap test never terminates / reds
- *   • swallow-failed-page       → the mid-walk failure test reds (no flag)
- *
- * THE SECOND DEFECT (task-a5b10e7a686e37bb), ported from
- * `web/__tests__/paginate.test.ts` (PR #13657): the short-page inference is
- * only sound while the server honours the requested `limit`, and it does not —
- * it clamps to 1000. Everything below the `THE SECOND DEFECT` banner pins the
- * clamp, the exact `hasMore`/`nextOffset` termination, and the `no_advance`
- * state. NAMED MUTANTS those add:
- *   • no-clamp                  → the clamp test reds (1000 of 2500 rows)
- *   • ignore-hasMore            → the full-page-hasMore:false test reds (2 calls)
- *   • ignore-nextOffset         → the cursor test reds ([0, 2] not [0, 7])
- *   • advance-past-the-clamp    → the no_advance test reds (5 calls, 'cap')
- *
- * WHY A LIMIT ABOVE 1000 AT ALL, when `places.ts` passes exactly
- * `PLACES_PAGE_LIMIT = 1000`: because that coincidence is the ONLY thing that
- * made this edition safe. The guard is caller-INDEPENDENT, so the test that
- * proves it must ask for more than the ceiling — a test pinned at 1000 is
- * vacuous and would stay green through the exact edit (raising the constant)
- * that reintroduces the defect.
+ * The clamp test asks for more than 1000 rows on purpose. `places.ts` asks for
+ * exactly 1000, where the clamp changes nothing, so a test at 1000 would still
+ * pass if the clamp were removed.
  */
 
 import { test } from "node:test";
@@ -117,11 +91,11 @@ test("a failed FIRST page is the existing degrade-to-empty, not a truncation cla
   assert.deepEqual(out, { rows: [] }); // no flag: there is no partial truth to disclaim
 });
 
-/* ── THE SECOND DEFECT: a server-clamped page read as an exhausted one ────── */
+/* ── a page the server cut short is not the end of the list ───────────────── */
 
 /**
  * A fake corpus behind a server that CLAMPS every page to `serverMax`, exactly
- * as `query_controller.ex` does — the shape the old law could not survive.
+ * as `query_controller.ex` does.
  */
 function clampingFetcher(
   total: number,
@@ -135,38 +109,7 @@ function clampingFetcher(
   };
 }
 
-/** The law as this edition shipped it before task-a5b10e7a686e37bb, kept here
- * so the defect is DEMONSTRATED rather than asserted about. */
-async function preFixLaw(
-  fetchPage: (limit: number, offset: number) => Promise<unknown[] | null>,
-  { limit, maxPages }: { limit: number; maxPages: number },
-): Promise<{ rows: unknown[]; truncated?: string }> {
-  const rows: unknown[] = [];
-  let offset = 0;
-  for (let page = 0; page < maxPages; page++) {
-    const batch = await fetchPage(limit, offset);
-    if (batch === null) {
-      return page === 0 ? { rows } : { rows, truncated: "failed_page" };
-    }
-    rows.push(...batch);
-    if (batch.length < limit) return { rows };
-    offset += batch.length;
-  }
-  return { rows, truncated: "cap" };
-}
-
-test("THE DEFECT: the pre-fix law called a server-clamped page an exhausted one", async () => {
-  const calls: Array<[number, number]> = [];
-  const out = await preFixLaw(clampingFetcher(2500, 1000, calls), {
-    limit: 2500,
-    maxPages: 20,
-  });
-  assert.equal(out.rows.length, 1000); // a silent 60% prefix
-  assert.equal(out.truncated, undefined); // and it reported CLEAN exhaustion
-  assert.equal(calls.length, 1); // one request, then it stopped
-});
-
-test("THE ROW: a limit past the ceiling is clamped, the walk warns, and the WHOLE corpus arrives", async () => {
+test("a limit past the ceiling is clamped, the walk warns, and the WHOLE corpus arrives", async () => {
   __resetPaginateWarnings();
   const warnings: string[] = [];
   const orig = console.warn;
@@ -174,7 +117,6 @@ test("THE ROW: a limit past the ceiling is clamped, the walk warns, and the WHOL
   let out: { rows: unknown[]; truncated?: string };
   const calls: Array<[number, number]> = [];
   try {
-    // PLACES_PAGE_LIMIT is 1000 today; 2500 is the edit that used to be fatal.
     out = await collectAllPages(clampingFetcher(2500, 1000, calls), {
       limit: 2500,
       maxPages: 20,
@@ -182,7 +124,7 @@ test("THE ROW: a limit past the ceiling is clamped, the walk warns, and the WHOL
   } finally {
     console.warn = orig;
   }
-  // The no-clamp mutant reds here with 1000 — the silent prefix.
+  // Without the clamp this is 1000: the walk stops after one request.
   assert.equal(out.rows.length, 2500);
   assert.equal(out.truncated, undefined);
   // Every request went out at the ceiling, never above it.
@@ -214,9 +156,8 @@ test("a limit AT the ceiling is silent — the value places.ts already passes", 
   assert.deepEqual(warnings, []); // no false alarm on the correct call
 });
 
-test("the ceiling matches the controller's clamp — drift here is the whole defect", () => {
+test("the ceiling matches the controller's clamp — a higher value would lose rows", () => {
   // query_controller.ex: limit = parse_int(params["limit"], 100) |> min(1000) |> max(1)
-  // A ceiling set ABOVE the server's clamp puts the silent-prefix defect back.
   assert.equal(SERVER_MAX_PAGE_LIMIT, 1000);
 });
 

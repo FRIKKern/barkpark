@@ -38,7 +38,8 @@
 #
 # Exit: 0 covered / the selection was ALL / the red was not a test failure
 #       3 SKIPPED — at least one failing test file is outside the selection
-#       1 unusable input (an empty log, a missing file)
+#       1 UNUSABLE — "don't know": a missing file, an empty log, or a log that
+#         does not show which tests failed or why the run is red
 #
 # It prints `verdict=<TOKEN>` on its own line; the workflow reads that.
 set -uo pipefail
@@ -68,23 +69,161 @@ verdict() { echo "verdict=$1"; }
 [ -s "$LOG" ] || { echo "::error::attribution: the log is EMPTY — nothing to attribute, and a silent pass here would look identical to a clean run" >&2; verdict UNUSABLE; exit 1; }
 
 # ── the failing test files ────────────────────────────────────────────────
-# ExUnit prints each failure as a numbered header followed by an indented
-# `test/<path>_test.exs:<line>` locator. That locator is the only place the
-# FILE appears; the header line carries the test name and the module, not the
-# path. Anchored on `test/` so a stack-trace frame into lib/ or deps/ cannot be
-# mistaken for a failing test file.
-failing="$(sed -nE 's|^[[:space:]]*(\(.*\) )?(test/[A-Za-z0-9_./-]*_test\.exs):[0-9]+.*|\2|p' "$LOG" | LC_ALL=C sort -u)"
+# ExUnit prints each failure as a numbered header, then an indented
+# `test/<path>_test.exs:<line>` locator. The header carries the test name and
+# the module, not the path. A failed setup_all has no locator; its file is in
+# the stack trace. A path counts only under such a header: compiler warnings and
+# stack traces from passing tests name test files too.
+#
+# GitHub puts `<job> TAB <step> TAB <time> ` in front of every line, and
+# setup-beam's problem matcher puts `##[error]` in front of the locator. Both
+# are taken off first. A bare ExUnit log has neither and reads the same.
+#
+# read_log prints `file <path>` for each failure it can place, and one `state`:
+#   read       every failure the log counts was placed
+#   lost       a failure could not be placed, or a suite never finished
+#   not-tests  no failure, and the log says what else went red
+#   unknown    no failure, and nothing here that explains the red
+read_log() {
+  LC_ALL=C awk '
+    function finish_step() {
+      if (want) lost = 1
+      if (open && (placed || !broke)) lost = 1
+      if (cut && (open || placed)) lost = 1
+      if (seen && !placed) {
+        if (cut) mute = 1
+        else if (clean || broke) reason = 1
+        else if (stray) lost = 1
+        else if (said) reason = 1
+        else mute = 1
+      }
+      seen = want = open = placed = broke = cut = clean = stray = said = last = group = 0
+    }
+    BEGIN {
+      stamp = "(\357\273\277)?[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z"
+      path = "(priv/plugins/[A-Za-z0-9_-]+/)?test/[A-Za-z0-9_./-]*_test[.]exs"
+      locator = "^ *" path ":[0-9]+$"
+      frame = "^ *" path ":[0-9]+: "
+      stopped = "operation was canceled|received a shutdown signal|exceeded the maximum execution time|has timed out after|lost communication with the server"
+    }
+    {
+      c = $0
+      sub(/\r$/, "", c)
+      if (match(c, "^[^\t]*\t[^\t]*\t" stamp)) {
+        split(c, col, "\t")
+        now = col[1] "\t" col[2] "\t"
+        c = substr(c, RLENGTH + 1)
+        sub(/^ /, "", c)
+        if (now != at) { finish_step(); at = now; job = col[1] }
+      } else if (at != "" && index(c, at) == 1) {
+        c = substr(c, length(at) + 1)
+      } else if (match(c, "^" stamp " ")) {
+        c = substr(c, RLENGTH + 1)
+      }
+      gsub(/\033\[[0-9;]*m/, "", c)
+
+      # The script a step runs is printed first. It is source, not output.
+      if (c ~ /^##\[group\]Run /) { group = 1; next }
+      if (c ~ /^##\[endgroup\]/) { group = 0; next }
+      if (group) next
+
+      # The gate reds because another job did. It is never a reason of its own,
+      # but it knows how the test job ended, also when that job left no log.
+      if (job == "Elixir gate") {
+        if (c ~ /^  FAIL +mix-test/) tests_red = 1
+        else if (c ~ /^  ok +mix-test: /) tests_ok = 1
+        next
+      }
+      if (c ~ /^[ \t]*$/) next
+      seen = 1
+      if (job ~ /^Test \(/) test_job = 1
+
+      err = (c ~ /^##\[error\]/ || c ~ /^::error/)
+      sub(/^##\[(error|warning)\]/, "", c)
+
+      if (c ~ /^ *[0-9]+\) .*\([A-Z][A-Za-z0-9_.]*\)$/ || c ~ /^ *[0-9]+\) .*: failure on setup_all callback/) {
+        if (want) lost = 1
+        want = (c ~ /: failure on setup_all callback/) ? "frame" : "locator"
+        last = c + 0
+        next
+      }
+      if (want) {
+        if (c ~ (want == "frame" ? frame : locator)) {
+          match(c, path)
+          print "file " substr(c, RSTART, RLENGTH)
+          placed = any = 1
+          want = 0
+          next
+        }
+        if (c ~ /^ /) next
+        lost = 1
+        want = 0
+      }
+
+      if (c ~ /^Running ExUnit with seed/) {
+        if (open) lost = 1
+        open = 1
+        last = 0
+        next
+      }
+      # The last header number is the number of failures the summary must give.
+      if (c ~ /^([0-9]+ [a-z_ ]+, )*[0-9]+ failures?(, .*)?$/) {
+        n = c
+        sub(/ failures?(, .*)?$/, "", n)
+        sub(/^.*, /, "", n)
+        if (n + 0 != last) lost = 1
+        else if (last == 0) clean = 1
+        open = last = 0
+        next
+      }
+
+      if (c ~ /borting test suite/ || (err && c ~ stopped)) { cut = 1; next }
+      if (c ~ /^== Compilation error in file /) broke = 1
+      if (c ~ locator || c ~ frame) { stray = 1; next }
+      # What a step says about its own red. `Process completed` only repeats it.
+      if (err && c !~ /^Process completed with exit code/) said = 1
+      if (c ~ /^\*\* \([A-Z]/ || c ~ /^Compilation failed due to warnings/) said = 1
+      if (c ~ /^ *(\([^)]*\) )?lib\/[^ ]+[.]ex:[0-9]+: /) said = 1
+    }
+    END {
+      finish_step()
+      if (tests_red && !test_job) lost = 1
+      if (lost) print "state lost"
+      else if (any) print "state read"
+      else if (tests_ok && !tests_red) print "state not-tests"
+      else if (reason && !mute) print "state not-tests"
+      else print "state unknown"
+    }
+  ' "$1"
+}
+
+if ! facts="$(read_log "$LOG")"; then
+  echo "::error::attribution: the log could not be parsed" >&2
+  verdict UNUSABLE
+  exit 1
+fi
+failing="$(sed -n 's/^file //p' <<<"$facts" | LC_ALL=C sort -u)"
+state="$(sed -n 's/^state //p' <<<"$facts")"
 
 if [ -z "$failing" ]; then
-  # A red run with no ExUnit locator in it: a compile error, a drift gate, the
-  # boot bar's own step, an infrastructure failure. Not a selection question.
-  echo "no ExUnit failure locators in the log — this red is not a test failure, so the selector cannot be responsible for it."
-  verdict NOT_A_TEST_FAILURE
-  exit 0
+  if [ "$state" = "not-tests" ]; then
+    # A compile error, a drift gate, another job. Not a selection question.
+    echo "the log shows a red that is not a test failure, so the selector cannot be responsible for it."
+    verdict NOT_A_TEST_FAILURE
+    exit 0
+  fi
+  if [ "$state" = "lost" ]; then
+    echo "::error::attribution: tests failed or never finished, and the log does not show which. Unknown, NOT 'not a test failure'." >&2
+  else
+    echo "::error::attribution: nothing in the log explains this red. Unknown, NOT 'not a test failure'." >&2
+  fi
+  verdict UNUSABLE
+  exit 1
 fi
 
 echo "failing test files:"
 printf '  %s\n' $failing
+[ "$state" = "read" ] || echo "the log is incomplete: there may be more failures than these."
 
 # ── what would the PR have selected? ──────────────────────────────────────
 export BP_IMPACTED_NO_XREF=1
@@ -116,6 +255,11 @@ $failing
 EOF
 
 missed="$(sed '/^$/d' <<<"$missed")"
+if [ -z "$missed" ] && [ "$state" != "read" ]; then
+  echo "::error::attribution: the failures above are inside the selection, but the log hides others. Unknown, NOT covered." >&2
+  verdict UNUSABLE
+  exit 1
+fi
 if [ -z "$missed" ]; then
   echo "every failing test file is inside the reconstructed selection — the pull request ran them and they passed there, or the failure is order/environment dependent."
   verdict COVERED

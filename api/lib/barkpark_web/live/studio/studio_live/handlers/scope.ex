@@ -296,11 +296,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Scope do
   # session — still gets "Sign in", and for that one it is TRUE.
   #
   # On StudioLive `Caps.gate/3` classifies `create-workspace` and
-  # `create-project` as `:write` and halts a principal-carrying socket with no
-  # write seat with "You don't have access to do that." — an honest sentence
+  # `create-project` as `:write` and halts a principal-carrying socket that may
+  # write nothing with "You don't have access to do that." — an honest sentence
   # that never claims the person is signed out. It passes on either seat of a
-  # token+account socket, so the principal bound as the new workspace's owner
-  # is asked its own seat below, as the chrome asks it.
+  # token+account socket.
+  # Both creates ask the acting principal for its own write seat below, as the
+  # chrome does.
   #
   # A dataset-bound token makes no workspace and no project
   # (`ApiToken.dataset_bound?/1`). The gate asks only for write, so that is
@@ -370,6 +371,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Scope do
 
   def create_project(%{"name" => name}, socket) do
     ws = socket.assigns[:current_workspace]
+    user = socket.assigns[:current_user]
 
     cond do
       is_nil(principal(socket)) ->
@@ -380,6 +382,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Scope do
 
       ApiToken.dataset_bound?(principal(socket)) ->
         {:noreply, StudioChrome.refuse_bound_create(socket)}
+
+      # The same seat question as the chrome.
+      refusal = StudioChrome.project_create_refusal(fresh(principal(socket)), user, ws) ->
+        {:noreply, put_flash(socket, :error, refusal)}
 
       true ->
         case Tenancy.create_project_with_dataset(ws, %{name: name}) do

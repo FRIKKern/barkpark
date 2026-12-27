@@ -960,10 +960,10 @@ defmodule Barkpark.PluginFreeBootTest do
   # its manifest (priv/plugins/indx, step 2.2c).
   defp removable_plugin_module_parts do
     "priv/plugins/*/plugin.json"
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.map(fn path ->
       path
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
       |> Jason.decode!()
       |> Map.fetch!("module")
       |> String.split(".")
@@ -980,7 +980,7 @@ defmodule Barkpark.PluginFreeBootTest do
 
     host_files =
       ["lib/barkpark", "lib/barkpark_web"]
-      |> Enum.flat_map(&Path.wildcard(Path.join(&1, "**/*.ex")))
+      |> Enum.flat_map(&Barkpark.RawPath.wildcard(Path.join(&1, "**/*.ex")))
       |> Enum.reject(&String.contains?(&1, "/plugins/"))
 
     for path <- host_files,
@@ -996,7 +996,7 @@ defmodule Barkpark.PluginFreeBootTest do
   # `Barkpark.Plugins.Sheets`, `...Sheets.Engine`, `...Sheets.unquote(x)` all
   # fold to the top namespace `"Barkpark.Plugins.Sheets"`.
   defp file_plugin_refs(path, removable) do
-    ast = path |> File.read!() |> Code.string_to_quoted!()
+    ast = path |> Barkpark.RawFile.read!() |> Code.string_to_quoted!()
 
     {_ast, refs} =
       Macro.prewalk(ast, [], fn

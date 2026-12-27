@@ -17,7 +17,9 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
     * `:seat_denied` — a seat token can reach it; the predicate refuses it.
     * `:wrapper` — forwards to the predicate; its callers are classified.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @lib Path.expand("../../lib", __DIR__)
 
@@ -201,8 +203,8 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
   # ── the scan ──────────────────────────────────────────────────────────────
 
   defp scan_lib do
-    for path <- Path.wildcard(Path.join(@lib, "**/*.ex")),
-        call <- scan_source(Path.relative_to(path, @lib), File.read!(path)),
+    for path <- Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.ex")),
+        call <- scan_source(Path.relative_to(path, @lib), Barkpark.RawFile.read!(path)),
         do: call
   end
 

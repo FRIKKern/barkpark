@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -171,35 +170,6 @@ func TestRunVercelUnknownSubcommand(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "unknown vercel subcommand") {
 		t.Errorf("stderr missing unknown-subcommand message: %q", stderr.String())
-	}
-}
-
-func TestVercelSeedIDs(t *testing.T) {
-	seed := []byte(`{"mutations":[
-		{"createOrReplace":{"_id":"place-a","_type":"place"}},
-		{"create":{"_id":"place-b","_type":"place"}},
-		{"createOrReplace":{"title":"no id here"}}
-	]}`)
-	ids, err := vercelSeedIDs(seed)
-	if err != nil {
-		t.Fatalf("vercelSeedIDs error: %v", err)
-	}
-	want := []string{"place-a", "place-b"}
-	if !reflect.DeepEqual(ids, want) {
-		t.Errorf("vercelSeedIDs = %v, want %v", ids, want)
-	}
-}
-
-// The publish payload must carry BOTH id AND type per mutation (id-only 400s).
-func TestVercelPublishPayload(t *testing.T) {
-	pub := vercelPublishPayload([]string{"place-a", "place-b"}, "place")
-	muts, ok := pub["mutations"].([]map[string]any)
-	if !ok || len(muts) != 2 {
-		t.Fatalf("publish payload mutations = %v", pub["mutations"])
-	}
-	first := muts[0]["publish"].(map[string]string)
-	if first["id"] != "place-a" || first["type"] != "place" {
-		t.Errorf("publish mutation = %v, want id+type", first)
 	}
 }
 

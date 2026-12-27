@@ -1,17 +1,8 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2153,SC2154  # SPEC, TMP and the first half's names are set before this is sourced
-# required-checks-test-generator-2.sh — §3d, §3e, §4 of scripts/required-checks.test.sh:
-# the generator: catch-all jobs, the newest head, fail-closed feeds.
-#
-# A MODULE, the SECOND HALF of arm `generator`: sourced right after
-# required-checks-test-generator.sh in one shell or lane (one RC_CHAINS chain), it reads
-# what that half left behind. Read the suite's header and that file first.
-
-if [ -z "${BASH_VERSION:-}" ]; then
-  echo "required-checks-test-generator-2.sh: a module of scripts/required-checks.test.sh; run: bash scripts/required-checks.test.sh" >&2; exit 2
-fi
-case ":${SHELLOPTS:-}:" in *:posix:*) echo "required-checks-test-generator-2.sh: bash is in POSIX mode; run: bash scripts/required-checks.test.sh" >&2; exit 2 ;; esac
-[ -n "${RC_SUITE:-}" ] || { echo "required-checks-test-generator-2.sh: a module of scripts/required-checks.test.sh, sourced by it; run: bash scripts/required-checks.test.sh" >&2; exit 2; }
+# required-checks-test-generator-2.sh — §3d, §3e, §4 (the generator: catch-all jobs, the newest head, fail-closed feeds)
+if [ -z "${BASH_VERSION:-}" ] || [ -z "${RC_SUITE:-}" ]; then echo "required-checks-test-generator-2.sh: module of scripts/required-checks.test.sh; run: bash scripts/required-checks.test.sh" >&2; exit 2; fi
+case ":${SHELLOPTS:-}:" in *:posix:*) echo "required-checks-test-generator-2.sh: POSIX mode unsupported; run: bash scripts/required-checks.test.sh" >&2; exit 2 ;; esac
 rc_after_arm generator
 
 section "3d. a job named after an INPUT is a catch-all — the generator refuses it instead of letting it claim every name"

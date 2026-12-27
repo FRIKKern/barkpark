@@ -200,6 +200,30 @@ defmodule BarkparkCloud.Web.CrashEnvelopeCensusTest do
     assert env["error"] == "request_too_large"
   end
 
+  test "a 5 MB body of small objects is decoded, not refused by Plug's own heap limit" do
+    rows = Enum.intersperse(List.duplicate(~s({"a":1}), 625_000), ",")
+    body = IO.iodata_to_binary([~s({"rows":[), rows, "]}"])
+
+    default = Plug.Parsers.init(parsers: [:json], json_decoder: Jason)
+    request = conn(:post, "/", body) |> put_req_header("content-type", "application/json")
+
+    assert_raise Plug.Parsers.RequestTooLargeError, ~r/max_parse_heap_size/, fn ->
+      Plug.Parsers.call(request, default)
+    end
+
+    # No session: the route itself answers, so the body got through.
+    assert {:returned, 401, _headers, _body} =
+             fault("post", "/v1/tokens", "application/json", body)
+  end
+
+  test "a body of small objects just under the 8 MB cap is decoded too" do
+    body = ~s({"rows":[) <> String.duplicate("{},", 2_666_660) <> "{}]}"
+    assert byte_size(body) in 7_999_900..8_000_000
+
+    assert {:returned, 401, _headers, _body} =
+             fault("post", "/v1/tokens", "application/json", body)
+  end
+
   test "GET routes are accounted for: they cannot enter the parse-fault class at all" do
     # Plug.Parsers only parses POST/PUT/PATCH/DELETE, so the 58 GETs are outside
     # this fault class by construction — proved, not assumed: a GET carrying the

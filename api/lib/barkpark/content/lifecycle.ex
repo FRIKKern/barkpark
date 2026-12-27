@@ -49,6 +49,7 @@ defmodule Barkpark.Content.Lifecycle do
     PrePublishFences,
     PublishApproval,
     ReferenceIntegrity,
+    SessionPublish,
     Sheets,
     StrengthenOnPublish,
     Validation,
@@ -58,7 +59,7 @@ defmodule Barkpark.Content.Lifecycle do
 
   alias Barkpark.Content.{DocumentOpsLock, DocumentSaveRequest}
   alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
-  alias Barkpark.Content.Validation.ApiPublish
+  alias Barkpark.Content.Validation.{ApiPublish, ReadableFindings}
   alias Barkpark.Content.Writer.{CollectionShare, CreateDestination}
   alias Barkpark.PortableDoc.Projection
 
@@ -167,12 +168,15 @@ defmodule Barkpark.Content.Lifecycle do
   draft) and publish it in the same transaction, with every publish gate,
   the draft-only seat gate included. A refused publish rolls the draft write
   back, so no draft is left behind. The Desk's save of a live-edit type
-  (`Content.LiveEdit.write/4`, gh-27014) writes through here.
+  (`Content.LiveEdit.write/4`, gh-27014) writes through here. `:save_id` names
+  the document `save` writes, when it exists: a session is locked before that.
   """
   @spec save_and_publish(String.t(), String.t(), keyword(), (-> {:ok, Document.t()} | term())) ::
           {:ok, Document.t()} | {:error, term()} | term()
   def save_and_publish(type, dataset, opts, save) do
     publish_atomically(fn ->
+      if id = opts[:save_id], do: SessionPublish.lock!(type, id)
+
       with {:ok, %Document{} = draft} <- save.() do
         publish_document(
           DraftId.published_id(draft.doc_id),
@@ -346,10 +350,11 @@ defmodule Barkpark.Content.Lifecycle do
          {:ok, normalized} <- prepare_paper_render_shapes(draft, draft.type) do
       candidate = StrengthenOnPublish.strengthen(normalized, draft.dataset, opts)
       content = AuthoringWall.stamp_main_tag(candidate.content, draft.type)
-      attrs = %{"content" => content}
-      attrs = if base, do: merge_published_content(attrs, base, draft.type, opts), else: attrs
-      attrs = Barkpark.Content.Envelope.drop_reserved_from_content(attrs)
-      {:ok, %{candidate | content: attrs["content"]}}
+
+      with {:ok, attrs} <- merge_base(%{"content" => content}, draft, base, opts) do
+        attrs = Barkpark.Content.Envelope.drop_reserved_from_content(attrs)
+        {:ok, %{candidate | content: attrs["content"]}}
+      end
     end
   end
 
@@ -388,17 +393,31 @@ defmodule Barkpark.Content.Lifecycle do
         :ok
 
       Keyword.get(opts, :api_shape_checks, false) ->
-        case ApiPublish.errors(draft.content, draft.title, schema) do
-          errors when errors == %{} -> :ok
-          errors -> {:error, {:schema_validation_failed, errors}}
-        end
+        draft.content
+        |> ApiPublish.check(draft.title, schema)
+        |> publish_verdict(draft, schema, opts)
 
       true ->
         case Validation.validate(draft.content, draft.title, schema) do
           {:ok, _content} -> :ok
-          {:error, errors} -> {:error, {:schema_validation_failed, errors}}
+          {:error, errors} -> publish_verdict({errors, []}, draft, schema, opts)
         end
     end
+  end
+
+  # A refused publish answers as a refused save does (`Writer`'s schema check):
+  # the errors by field, and `Validation.check_findings/3`'s list of them. The
+  # list holds only fields the caller may read; `errors` is what it always was.
+  defp publish_verdict({errors, _publish_only}, _draft, _schema, _opts) when errors == %{},
+    do: :ok
+
+  defp publish_verdict({errors, publish_only}, draft, schema, opts) do
+    %{errors: findings} = Validation.check_findings(draft.content, draft.title, schema)
+
+    readable =
+      ReadableFindings.filter(findings ++ publish_only, draft, schema, opts[:caller_context])
+
+    {:error, {:schema_validation_failed, errors, readable}}
   end
 
   # THE GATE'S SCOPE DESCENDS FROM THE READER, NOT FROM THE WRITER'S KEY.
@@ -674,6 +693,8 @@ defmodule Barkpark.Content.Lifecycle do
             Broadcast.write_atomically(fn ->
               txn =
                 Repo.transaction(fn ->
+                  :ok = SessionPublish.lock!(type, pid)
+
                   if standalone? do
                     InsertOnly.lock!(pid, dataset, pub_attrs["workspace_id"])
                   end
@@ -763,7 +784,12 @@ defmodule Barkpark.Content.Lifecycle do
                         {:ok, existing} ->
                           existing = lock_published_row(existing, type)
                           :ok = run_in_transaction_fences(fences, type, existing, pub_attrs, opts)
-                          pub_attrs = merge_published_content(pub_attrs, existing, type, opts)
+
+                          pub_attrs =
+                            case merge_base(pub_attrs, draft, existing, opts) do
+                              {:ok, merged} -> merged
+                              {:error, reason} -> Repo.rollback(reason)
+                            end
 
                           PublishApproval.verify_locked!(locked, existing, pub_attrs, opts)
 
@@ -1034,8 +1060,9 @@ defmodule Barkpark.Content.Lifecycle do
   # CORE: it is also the paper arm's revision fence, so it is not task-only.
   #
   # Media collection publishes also need the current share link and revision.
+  # A session's log is merged from this row (`SessionPublish`).
   defp lock_published_row(%Document{id: id}, type)
-       when type in ["paper", "task", "mediaCollection"] do
+       when type in ["paper", "task", "mediaCollection", "session"] do
     Repo.one(from(d in Document, where: d.id == ^id, lock: "FOR UPDATE")) ||
       Repo.rollback(:not_found)
   end
@@ -1083,6 +1110,16 @@ defmodule Barkpark.Content.Lifecycle do
       {:error, reason} -> Repo.rollback(reason)
     end
   end
+
+  # The draft's content combined with what the published row holds. The review and
+  # the write both ask here, so the reader approves what is stored.
+  defp merge_base(attrs, _draft, nil, _opts), do: {:ok, attrs}
+
+  defp merge_base(attrs, %Document{type: "session"} = draft, base, opts),
+    do: SessionPublish.merge(attrs, draft, base, opts)
+
+  defp merge_base(attrs, draft, base, opts),
+    do: {:ok, merge_published_content(attrs, base, draft.type, opts)}
 
   defp merge_published_content(attrs, %Document{content: current}, "paper", _opts) do
     Map.update!(attrs, "content", fn content ->
@@ -1326,6 +1363,8 @@ defmodule Barkpark.Content.Lifecycle do
   Draft wins, as in Sanity (orchestrator ruling, task-02e8a5799d4f35e8): an
   existing `drafts.<id>` is kept exactly as it is, so unpublished draft edits
   survive. Only when no draft exists is one created from the published content.
+  A session's draft also takes in the published events and conversations, or the
+  unpublish is refused (`SessionPublish.keep_log/2`).
 
   A live-edit type's documents are never unpublished: they have no draft to
   fall back to (`Content.LiveEdit`, 409 `halted`).
@@ -1410,6 +1449,8 @@ defmodule Barkpark.Content.Lifecycle do
             Broadcast.write_atomically(fn ->
               txn =
                 Repo.transaction(fn ->
+                  :ok = SessionPublish.lock!(type, pid)
+
                   if standalone? do
                     InsertOnly.lock!(pid, dataset, scope_attrs["workspace_id"])
                   end
@@ -1457,8 +1498,10 @@ defmodule Barkpark.Content.Lifecycle do
                       # Rev-fenced: a concurrent write to the published row since
                       # the read above surfaces a rev_mismatch (412); a vanished
                       # row resolves to {:error, :not_found} (prior semantics).
-                      # A media folder's share link goes off first (#36425).
+                      # A media folder's share link goes off first (#36425), and a
+                      # session's draft takes the published log along.
                       with {:ok, draft} <- CollectionShare.turn_off_at_unpublish(draft),
+                           {:ok, draft} <- SessionPublish.keep_log(draft, pub),
                            :ok <- fenced_delete(pub),
                            :ok <-
                              ReferenceIntegrity.audit_override(

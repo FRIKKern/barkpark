@@ -198,6 +198,19 @@ defmodule BarkparkWeb.Studio.Desk.LeaveGuard do
     end
   end
 
+  @doc """
+  The fields whose stored value is not what the editor made of them, as a
+  sentence names them: the held ones, and a clear the store refused
+  (`RefusedSave.clears/1`), which holds nothing to lose. nil when none.
+  """
+  @spec not_stored(map()) :: String.t() | nil
+  def not_stored(assigns) do
+    case keys(assigns, RefusedSave.clears(%{assigns: assigns})) do
+      [] -> nil
+      keys -> Enum.map_join(keys, ", ", &title(assigns, &1))
+    end
+  end
+
   @doc "The open document's published id while a field is held, else nil."
   @spec doc(map()) :: String.t() | nil
   def doc(assigns) do
@@ -209,11 +222,11 @@ defmodule BarkparkWeb.Studio.Desk.LeaveGuard do
     end
   end
 
-  # The held top-level fields, in the schema's order.
-  defp keys(assigns) do
+  # The held top-level fields and `more`, in the schema's order.
+  defp keys(assigns, more \\ []) do
     held =
       (assigns[:editor_unsaved_keys] || MapSet.new())
-      |> MapSet.union(MapSet.new(refused(assigns)))
+      |> MapSet.union(MapSet.new(refused(assigns) ++ more))
 
     order = Enum.map(fields(assigns), &(is_map(&1) && &1["name"]))
     Enum.sort_by(held, &(Enum.find_index(order, fn name -> name == &1 end) || length(order)))
@@ -222,7 +235,9 @@ defmodule BarkparkWeb.Studio.Desk.LeaveGuard do
   defp refused(%{editor_doc: _} = assigns), do: RefusedSave.keys(assigns)
   defp refused(_assigns), do: []
 
-  defp title(assigns, key) do
+  @doc "A top-level field's title in the open document's type, else its name."
+  @spec title(map(), String.t()) :: String.t()
+  def title(assigns, key) do
     case Enum.find(fields(assigns), &(is_map(&1) and &1["name"] == key)) do
       %{"title" => title} when is_binary(title) and title != "" -> title
       _ -> key

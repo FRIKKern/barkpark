@@ -22,8 +22,8 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   win a rev race, and each post already retried it `Forms.max_attempts/0`
   times. So one autosave makes at most that many write attempts (#26161).
 
-  A post from the explicit Save button is never cut down: it lands whole or
-  says why not.
+  A post from the explicit Save button is never cut down over a refusal: it
+  lands whole or says why not (but see text in a number field below).
 
   Only the field being changed is ever blamed or posted alone. Every other
   posted value is what the browser showed, which can be older than what the
@@ -55,6 +55,20 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   too, leaves it out. Free text stays empty on the page even after focus
   moves (`display_form/1`). A change of the field itself is a
   new try. A reload, or another document, drops it.
+
+  A change made while the connection was down and never sent is called not saved
+  the same way (`tell/2`).
+
+  ## Text in a number field is taken out before the write
+
+  Text that is not a number (`Forms.NumberText`) never reaches the store
+  (task-10e123c846032ec6). The rest of the post is written, by an explicit
+  Save too, and the field is held with what was typed and the reason. Inside
+  an object only the number waits; a list with such a text in a row waits
+  whole, as it is saved whole. A number not typed to its end (`-`, `1.`) is
+  held without a mark on the field: the save region alone names it. Text
+  the document already holds is left as it is, and so is a value the server
+  puts back whole (an undo, a Revert).
   """
   use Gettext, backend: BarkparkWeb.Gettext
 
@@ -62,9 +76,12 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
   alias Barkpark.Content
   alias Barkpark.Content.Forms
+  alias Barkpark.Content.Forms.NumberText
   alias BarkparkWeb.Studio.SaveStatus
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.PostedEdits
+  alias BarkparkWeb.Studio.StudioLive.PostPath
   alias BarkparkWeb.Studio.StudioLive.Shared
 
   @failed ["Save failed", "Save cancelled"]
@@ -129,7 +146,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   """
   def write(socket, params, trigger, writer) when is_map(params) and is_function(writer, 3) do
     keys = target_keys(socket, params)
+    posted = params
+    texts = number_texts(socket, posted)
+    params = without_texts(params, texts, keys, Lifecycle.base_doc(socket))
     {socket, params} = drop_refused_clears(socket, params, keys)
+    {socket, params} = drop_told(socket, params, keys, trigger)
 
     socket =
       assign(socket,
@@ -142,19 +163,122 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
         editor_save_error: nil,
         editor_save_error_fields: nil,
         editor_save_refused: nil,
-        editor_save_race: false
+        editor_save_race: false,
+        editor_saved_beside: []
       )
 
-    out = writer.(socket, params, trigger)
-
-    cond do
-      not failed?(out) -> release(out, params)
-      trigger == :save -> out
-      true -> fall_back(socket, out, params, trigger, keys, writer)
-    end
+    # Nothing but the text was posted: nothing is written.
+    if texts != [] and params == %{},
+      do: hold_texts(socket, posted, texts),
+      else: socket |> try_write(params, trigger, keys, writer) |> hold_texts(posted, texts)
   end
 
   def write(socket, params, trigger, writer), do: writer.(socket, params, trigger)
+
+  defp try_write(socket, params, trigger, keys, writer) do
+    out = writer.(socket, params, trigger)
+
+    cond do
+      not failed?(out) ->
+        release(out, params)
+
+      trigger == :save ->
+        out
+
+      true ->
+        posted_keys = Enum.filter(keys, &Map.has_key?(params, &1))
+        fall_back(socket, out, params, trigger, posted_keys, writer)
+    end
+  end
+
+  # The post's texts in number fields that the document does not hold, but
+  # for a field the server puts back whole (`Fields.autosave_built/2`).
+  defp number_texts(%{assigns: %{editor_doc: %{} = own}} = socket, params) do
+    bases = socket.assigns[:editor_field_bases] || %{}
+    typed = Map.reject(params, fn {key, _value} -> Map.get(bases, key) == :whole end)
+
+    stored =
+      for %{content: %{} = content} <- [own, Lifecycle.base_doc(socket)], uniq: true, do: content
+
+    NumberText.new(typed, socket.assigns[:editor_schema], stored)
+  end
+
+  defp number_texts(_socket, _params), do: []
+
+  # The post without `texts`. A top-level field is left out. So is an object
+  # the post is not a change of: what it carries beside the text was saved
+  # by its own change. In the object that was changed, or a Save's, the text
+  # gives way to the stored value.
+  defp without_texts(params, texts, keys, base) do
+    stored = if is_map(base), do: Map.get(base, :content) || %{}, else: %{}
+
+    texts
+    |> Enum.map(& &1.unit)
+    |> Enum.uniq()
+    |> Enum.reduce(params, fn [top | inside] = unit, acc ->
+      cond do
+        not is_map_key(acc, top) -> acc
+        inside == [] or (keys != [] and top not in keys) -> Map.delete(acc, top)
+        true -> acc |> PostPath.put(stored, unit) |> drop_emptied(top, stored)
+      end
+    end)
+  end
+
+  # An object the document does not have, with nothing posted but the text.
+  defp drop_emptied(params, top, stored) do
+    if params[top] == %{} and is_nil(stored[top]), do: Map.delete(params, top), else: params
+  end
+
+  # `texts` go back into the form where they were typed, each field held with
+  # its reason. The field is unsaved, so a Save's reload keeps it.
+  defp hold_texts(socket, _posted, []), do: socket
+
+  defp hold_texts(socket, posted, texts) do
+    by_top = Enum.group_by(texts, &hd(&1.unit))
+    tops = Map.keys(by_top)
+    typed = posted |> Map.take(tops) |> PostedEdits.shape(socket) |> Forms.unset_as_nil()
+
+    form =
+      Enum.reduce(texts, socket.assigns[:editor_form] || %{}, &PostPath.put(&2, typed, &1.unit))
+
+    unsaved = socket.assigns[:editor_unsaved_keys] || MapSet.new()
+
+    socket
+    |> keep(Map.take(form, tops), &text_reason(by_top[&1]))
+    |> assign(
+      editor_unsaved_keys: MapSet.union(unsaved, MapSet.new(tops)),
+      editor_saved_beside: saved_beside(socket, texts)
+    )
+  end
+
+  # The object whose changed input landed while a number in it waits.
+  defp saved_beside(socket, texts) do
+    path = socket.assigns[:editor_post_path] || []
+    waits? = Enum.any?(texts, &List.starts_with?(path, &1.unit))
+    if waits? or failed?(socket), do: [], else: Enum.take(path, 1)
+  end
+
+  @doc """
+  The held fields whose changed input was not written: `keys/1` without an
+  object where only a number beside that input waits.
+  """
+  def not_written(socket), do: keys(socket) -- (socket.assigns[:editor_saved_beside] || [])
+
+  defp text_reason(texts) do
+    case Enum.reject(texts, &NumberText.unfinished?(&1.text)) do
+      [] ->
+        :unfinished
+
+      wrong ->
+        words = BarkparkWeb.StudioLocale.validation_message("Must be a number")
+
+        wrong
+        |> Enum.map_join(" · ", fn %{unit: unit, where: where} ->
+          if unit == [where], do: words, else: "#{where}: #{words}"
+        end)
+        |> clip()
+    end
+  end
 
   # Each cut-down post is tried from the socket as it was before the refused
   # attempt, so a landed one carries no flash from the refusal. A post that
@@ -290,7 +414,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   end
 
   # The refused value goes into the form buffer in the shape a landed save
-  # leaves there (`Forms.coerce_params/2`), with the reason beside it.
+  # leaves there (`PostedEdits.shape/2`), with the reason beside it.
   #
   # A refusal that names its fields (an enforcing dataset's schema check)
   # holds only a changed field it names, with that field's own words. When it
@@ -318,10 +442,15 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
     values =
       params
-      |> Forms.coerce_params(socket.assigns[:editor_schema])
+      |> PostedEdits.shape(socket)
       |> Map.take(keys)
       |> Forms.unset_as_nil()
 
+    keep(socket, values, reason)
+  end
+
+  # `values` in the form buffer, each held with its reason.
+  defp keep(socket, values, reason) do
     doc_key = doc_key(socket.assigns)
 
     held =
@@ -432,6 +561,58 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
     end
   end
 
+  @doc """
+  Each `{key, reason}`: a change of a top-level field, or in one, that the page
+  did not send (`RejoinWords`). The field reads "Not saved" with every reason
+  until it is changed, or until `[]` closes them all. Later posts leave it as
+  stored.
+  """
+  def tell(socket, []), do: assign(socket, :editor_told, nil)
+
+  def tell(socket, changes) do
+    told =
+      Enum.reduce(changes, told(socket.assigns), fn {key, reason}, told ->
+        Map.update(told, key, [reason], &Enum.uniq(&1 ++ [reason]))
+      end)
+
+    assign(socket, :editor_told, {doc_key(socket.assigns), told})
+  end
+
+  # The reasons `tell/2` was given for the open document, by field.
+  defp told(assigns) do
+    case assigns[:editor_told] do
+      {key, %{} = told} -> if key == doc_key(assigns), do: told, else: %{}
+      _ -> %{}
+    end
+  end
+
+  @doc "What `tell/2` was given for the open document, a line each, for the message at the top."
+  def told_lines(assigns) do
+    for {key, reasons} <- Enum.sort(told(assigns)),
+        reason <- reasons,
+        do: "#{title(assigns, key)}: #{reason}"
+  end
+
+  # A Save names no field, and Enter in one cancels its own post: a value the
+  # form does not hold is written anew, and goes with the rest.
+  defp drop_told(socket, params, keys, trigger) do
+    case told(socket.assigns) do
+      told when told == %{} ->
+        {socket, params}
+
+      told when trigger == :save ->
+        anew = PostedEdits.submit_changes(socket, Map.take(params, Map.keys(told)))
+        told = Map.drop(told, Map.keys(anew))
+        {assign(socket, :editor_told, {doc_key(socket.assigns), told}), params}
+
+      told ->
+        told = Map.drop(told, keys)
+
+        {assign(socket, :editor_told, {doc_key(socket.assigns), told}),
+         Map.drop(params, Map.keys(told))}
+    end
+  end
+
   @doc "The held top-level fields of the open document."
   def keys(%{assigns: assigns}), do: keys(assigns)
   def keys(assigns), do: assigns |> live() |> Map.keys()
@@ -504,7 +685,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   def marks(errors, assigns) do
     errors = if is_map(errors), do: errors, else: %{}
 
-    Enum.reduce(not_saved(assigns), errors, fn {key, {_value, reason}}, acc ->
+    # A number not typed to its end is no error yet (`status/1` names it).
+    marked =
+      Map.reject(not_saved(assigns), fn {_key, {_value, reason}} -> reason == :unfinished end)
+
+    Enum.reduce(marked, errors, fn {key, {_value, reason}}, acc ->
       mark =
         if is_binary(reason),
           do: gettext("Not saved") <> ": " <> reason,
@@ -518,8 +703,15 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
     end)
   end
 
-  # Every field the page must call not saved: held, or a refused clear.
-  defp not_saved(assigns), do: Map.merge(live_clears(assigns), live(assigns))
+  # Every field the page must call not saved: a change it did not send, held, or
+  # a refused clear.
+  defp not_saved(assigns) do
+    assigns
+    |> told()
+    |> Map.new(fn {key, reasons} -> {key, {nil, Enum.join(reasons, " ")}} end)
+    |> Map.merge(live_clears(assigns))
+    |> Map.merge(live(assigns))
+  end
 
   # Held for the open document, and the form still holds the refused value.
   defp live(assigns), do: live(assigns, :editor_refused)

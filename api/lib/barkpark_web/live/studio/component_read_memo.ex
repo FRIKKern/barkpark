@@ -9,14 +9,17 @@ defmodule BarkparkWeb.Studio.ComponentReadMemo do
   read whatever the last parent callback had memoized.
 
   Every Studio LiveComponent that handles events calls `attach/1` from its
-  `mount/1`. Outside a memoizing process the reset is a cheap no-op.
+  `mount/1`. In a page of a former version its events stop there
+  (`OldPage.attach_component/1`). Outside a memoizing process the reset is a cheap no-op.
   """
 
   alias Barkpark.Content.WriteScope
 
   @doc "Attach the reset to a LiveComponent socket's `:handle_event` stage."
   def attach(%Phoenix.LiveView.Socket{} = socket) do
-    Phoenix.LiveView.attach_hook(socket, :read_memo_reset_event, :handle_event, &reset/3)
+    socket
+    |> BarkparkWeb.Studio.OldPage.attach_component()
+    |> Phoenix.LiveView.attach_hook(:read_memo_reset_event, :handle_event, &reset/3)
   end
 
   defp reset(_event, _params, socket) do

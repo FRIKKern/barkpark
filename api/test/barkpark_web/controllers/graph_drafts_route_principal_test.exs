@@ -239,7 +239,7 @@ defmodule BarkparkWeb.GraphDraftsRoutePrincipalTest do
 
   # ── router-source readers (a predicate over the source, never a hand list) ──
 
-  defp router_lines, do: @router_src |> File.read!() |> String.split("\n")
+  defp router_lines, do: @router_src |> Barkpark.RawFile.read!() |> String.split("\n")
 
   defp graph_show_pipelines(lines) do
     case Enum.find_index(lines, &String.contains?(&1, @graph_show_route)) do
@@ -290,9 +290,9 @@ defmodule BarkparkWeb.GraphDraftsRoutePrincipalTest do
   # assigner joins the forbidden set the moment it is written.
   defp principal_assigning_modules do
     @web_glob
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.flat_map(fn path ->
-      src = File.read!(path)
+      src = Barkpark.RawFile.read!(path)
 
       if Regex.match?(
            ~r/assign\((?:[a-z_]+,\s*)?:(?:caller_context|grant_scoped_read)\b/,

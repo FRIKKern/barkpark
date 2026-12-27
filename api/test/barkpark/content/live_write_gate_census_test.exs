@@ -16,7 +16,9 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
   caller that drops `:caller_context`, are censused in
   `lifecycle_door_census_test.exs`.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @lib Path.expand("../../../lib", __DIR__)
 
@@ -32,6 +34,8 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
       {:drafts_only, "Writer passes draft IDs to the create insert"},
     "barkpark/content/writer/collection_share.ex" =>
       {:drafts_only, "turn_off_at_unpublish/1 refuses a row that is not drafts.<id>"},
+    "barkpark/content/session_publish.ex" =>
+      {:drafts_only, "keep_log/2 writes only a row that is drafts.<id>"},
     "barkpark/content/insert_only.ex" =>
       {:drafts_only, "the birth insert of Writer's upsert; Writer passes only drafts.<id> attrs"},
     "barkpark/content/papers/proposals.ex" =>
@@ -61,10 +65,10 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
   }
 
   defp writers do
-    Path.wildcard(Path.join(@lib, "**/*.ex"))
+    Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.ex"))
     |> Enum.filter(fn path ->
       path
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
       |> String.split("\n")
       |> Enum.reject(&String.starts_with?(String.trim_leading(&1), "#"))
       |> Enum.any?(&String.contains?(&1, "Document.changeset("))
@@ -90,7 +94,7 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
 
   test "every :gated writer calls the gate" do
     for {path, :gated} <- @classified do
-      source = File.read!(Path.join(@lib, path))
+      source = Barkpark.RawFile.read!(Path.join(@lib, path))
 
       assert source =~ "LiveWriteGate." or source =~ "ensure_may_publish(",
              "#{path} is classified :gated but no longer calls LiveWriteGate"

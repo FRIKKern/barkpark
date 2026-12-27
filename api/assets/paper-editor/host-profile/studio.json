@@ -96,6 +96,7 @@
         "recoverySnapshot",
         "replaceAll",
         "replaceCurrent",
+        "resendPendingOps",
         "resolveConflictWithServerBlocks",
         "resolveConflictWithServerBlocksV2",
         "restoreResumeFocus",
@@ -300,6 +301,7 @@
         "bp-canvas-image-name",
         "bp-canvas-image-pick",
         "bp-canvas-image-pick",
+        "bp-canvas-image-retry",
         "bp-canvas-image-src",
         "bp-canvas-image-width",
         "bp-canvas-island",
@@ -441,6 +443,12 @@
         "bp-conflict-title"
       ],
       "why": "the hooks build the conflict banner the editor stylesheet styles (EMBED-CONTRACT.md, Known reach-ins)"
+    },
+    {
+      "names": [
+        "_sawServerBlocks"
+      ],
+      "why": "bp-paper-editor-hooks.js tells the canvas of each stored version as it comes, with its revision, so undo knows which changes are this page's own (EMBED-CONTRACT.md, Known reach-ins)"
     },
     {
       "names": [

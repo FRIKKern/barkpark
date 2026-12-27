@@ -132,6 +132,7 @@ Example body:
 - Read `details.expected` (the rev you sent) and `details.actual` (the server's current rev).
 - Fetch the document, reconcile, and retry with the current `rev`.
 - Omit `ifRevisionID` if you intentionally want last-writer-wins semantics.
+- If you did not send a guard yourself, the document holds a field named `ifRevisionID` or `ifMatch` that an older server stored: remove it with a `patch` and `unset: ["ifRevisionID", "ifMatch"]`.
 
 Example body:
 

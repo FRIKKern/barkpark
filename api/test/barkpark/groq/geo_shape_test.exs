@@ -152,8 +152,9 @@ defmodule Barkpark.Groq.GeoShapeTest do
     assert answered == List.duplicate(true, div(GeoShape.budget(), 1_000_000))
     assert length(answered) == 5
     assert Enum.all?(refused, &(&1 == {:error, :work_budget}))
-    # Only a hang guard: 9,995 refused calls cost nothing, five answered ones ~1 s.
-    assert micros < 5_000_000, "took #{div(micros, 1000)} ms"
+    # Only a hang guard, far above a normal run: CI has taken 5-6 s to answer the
+    # five calls and count the positions of the 9,995 refused ones.
+    assert micros < 30_000_000, "took #{div(micros, 1000)} ms"
 
     GeoShape.reset_budget()
     assert GeoShape.contains(big, pt(1, 1)) == true

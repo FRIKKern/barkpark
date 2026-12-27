@@ -63,7 +63,6 @@ import {
 } from '../src/papers/portabledoc/blocks'
 import {
   CHAT_BLOCK_TYPES,
-  CHAT_DIFF_BUDGET,
   CHAT_RENDERERS,
   chatDiffPath,
   chatStatusLabel,
@@ -71,6 +70,7 @@ import {
   todoProgress,
   todoStatus,
 } from '../src/papers/portabledoc/chat'
+import { CHAT_DIFF_BUDGET } from '../src/papers/portabledoc/diff'
 import { inlineCodeStyle, renderInlineNodes } from '../src/papers/portabledoc/inlines'
 import { light, type Theme } from '../src/ui/theme'
 
@@ -361,6 +361,21 @@ describe('chat-tool-diff', () => {
     for (let i = 0; i < CHAT_DIFF_BUDGET; i++) expect(out).toContain(`L${i}`)
     for (let i = CHAT_DIFF_BUDGET; i < 25; i++) expect(out).not.toContain(`L${i}`)
     expect(out).toContain('… +5 more lines')
+  })
+
+  it('draws an unknown op as context, `file` included, in a tight transcript card', () => {
+    const w = walk(renderBlockNative({ type: 'chat-tool-diff', lines: [{ op: 'file', text: 'lib/a.ex' }] }, chat, 0))
+    expect(w.text).toContain('  lib/a.ex')
+    expect(w.styles.some((s) => s.fontWeight === '700')).toBe(false)
+    expect(w.styles[0]).toMatchObject({ backgroundColor: theme.codeBg, marginVertical: 4 })
+  })
+
+  it('shows the declared tally over the counted one, 0 included, and no language label', () => {
+    const lines = [{ op: '+', text: 'a' }, { op: '-', text: 'b' }]
+    expect(text({ type: 'chat-tool-diff', lines, added: 7, removed: 0 })).toContain('+7 −0')
+    expect(text({ type: 'chat-tool-diff', lines, added: 0, removed: 5 })).toContain('+0 −5')
+    expect(text({ type: 'chat-tool-diff', lines })).toContain('+1 −1')
+    expect(text({ type: 'chat-tool-diff', lines, lang: 'elixir' })).not.toContain('elixir')
   })
 
   it('a diff AT the budget does not claim an overflow', () => {

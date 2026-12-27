@@ -123,6 +123,13 @@ DEFAULT_GRACE_SECONDS=900
 
 say()  { printf '%s\n' "$*"; }
 warn() { printf '%s\n' "$*" >&2; }
+# Said by every red verdict. It must never tell anybody to start a deploy: a
+# server can be behind because its updates are paused on purpose.
+say_what_to_do() {
+  say "WHAT TO DO: do not start a deploy to clear this. Tell the person who runs the servers. The"
+  say "next merge that touches this server brings the missing commit with it, unless its"
+  say "autoupdate is paused in Cloud."
+}
 
 # ── clocks, portably ───────────────────────────────────────────────
 #
@@ -621,9 +628,7 @@ RANGE_EOF
   say "serves older code. It does not self-heal — a docs-only tail after the strand triggers"
   say "nothing, so the gap persists until an UNRELATED code merge happens to drag it along."
   say ""
-  say "REPAIR: re-run deploy.yml against main's tip with the workflow_dispatch this gate ships"
-  say "beside — 'Deploy (production)' -> Run workflow -> targets: both. It is the authenticated"
-  say "replay path, and it needs no unrelated merge to carry it."
+  say_what_to_do
   return 1
 }
 
@@ -912,7 +917,7 @@ mode_adjudicate() {
         say "No other run explains this: a sibling deploy being queued says nothing about whether"
         say "THIS run's own attempt landed. In-flight suppression does NOT apply to a failed attempt."
         say ""
-        say "REPAIR: Actions -> Deploy (production) -> Run workflow, against main, targets: both."
+        say_what_to_do
         return 1
         ;;
       unchecked|absent)
@@ -1002,8 +1007,8 @@ mode_adjudicate() {
       say "No legitimately queued deploy waits longer than one lock budget, and none takes a second"
       say "one to land. A queue behind a held lock renews itself every merge; the strand does not."
       say ""
-      say "REPAIR: find who holds the box's deploy lock (the instance leg logs the holder), then"
-      say "Actions -> Deploy (production) -> Run workflow, against main, targets: both."
+      say "Find who holds the box's deploy lock: the instance leg logs the holder."
+      say_what_to_do
       return 1
     fi
   fi
@@ -1037,7 +1042,7 @@ mode_adjudicate() {
   say "nothing at all. This run CONCLUDES NON-ZERO, by name, which is the entire point of"
   say "task-103b5cc5ec4a8ccd: an instrument that cannot fail cannot inform."
   say ""
-  say "REPAIR: Actions -> Deploy (production) -> Run workflow, against main, targets: both."
+  say_what_to_do
   return 1
 }
 

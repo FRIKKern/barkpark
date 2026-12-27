@@ -27,7 +27,11 @@
 #                       SELF defaults to the script's file name
 #   harness_tmpdir [P]  TMP = a new scratch dir (named P.XXXXXX under $TMPDIR
 #                       when P is given), removed on EXIT even if a fixture
-#                       made it read-only
+#                       made it read-only. If mktemp fails, TMP is unset.
+#                       Export TMP yourself if a child process needs it.
+#   harness_cleanup     what that EXIT trap calls; call it from your own trap if
+#                       you replace it. Removes only the dir harness_tmpdir made
+#                       in this shell, never a TMP that was inherited or set later
 #   harness_finish L    print "L: $PASS passed, $FAIL failed"; exit 1 on any FAIL
 #
 # bash 3.2 safe (macOS /bin/bash). No RETURN traps, no associative arrays.
@@ -43,13 +47,18 @@ say()     { printf '%s\n' "$*"; }
 die()     { printf '%s: %s\n' "${SELF:-${0##*/}}" "$*" >&2; exit "${HARNESS_DIE_RC:-3}"; }
 
 harness_cleanup() {
-  [ -n "${TMP:-}" ] || return 0
-  chmod -R u+w "$TMP" 2>/dev/null
-  rm -rf "$TMP"
+  # The prefix is the pid of the shell that made the dir: a subshell or a child
+  # that inherits the variable must not remove it. Not $$, which a subshell
+  # shares with its parent, nor $BASH_SUBSHELL, which bash 3.2 reports as 0 in
+  # the EXIT trap of a $(...).
+  case "${_HARNESS_MADE:-}" in "$(exec /bin/sh -c 'echo "$PPID"'):"?*) ;; *) return 0 ;; esac
+  chmod -R u+w "${_HARNESS_MADE#*:}" 2>/dev/null
+  rm -rf "${_HARNESS_MADE#*:}"
 }
 
 harness_tmpdir() {
   local t
+  unset TMP   # on failure a caller must not go on with an inherited one
   if [ -n "${1:-}" ]; then
     t="$(mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX")"
   else
@@ -58,7 +67,9 @@ harness_tmpdir() {
   if [ -z "$t" ] || [ ! -d "$t" ]; then
     echo "harness_tmpdir: mktemp -d gave no directory ('$t')" >&2; return 1
   fi
+  # shellcheck disable=SC2034  # read by the test that sources this file
   TMP="$t"
+  _HARNESS_MADE="$(exec /bin/sh -c 'echo "$PPID"'):$t"
   trap harness_cleanup EXIT
 }
 

@@ -38,12 +38,12 @@ defmodule Barkpark.Sharing.NoPluginCallShapeTest do
   @plugin_call_shape ~r/\b(?:[A-Z][\w.]*\.)?Plugin\w*\.[a-z_][\w?!]*\s*\(/
 
   test "no plugin-concept module is referenced in call shape under api/lib/barkpark/sharing" do
-    files = Path.wildcard(Path.join(@sharing_dir, "**/*.ex"))
+    files = Barkpark.RawPath.wildcard(Path.join(@sharing_dir, "**/*.ex"))
     assert files != [], "no sharing sources found under #{@sharing_dir}"
 
     offenders =
       for path <- files,
-          {line, n} <- Enum.with_index(String.split(File.read!(path), "\n"), 1),
+          {line, n} <- Enum.with_index(String.split(Barkpark.RawFile.read!(path), "\n"), 1),
           match = Regex.run(@plugin_call_shape, line),
           do: "#{Path.relative_to(path, @sharing_dir)}:#{n}: #{hd(match)}"
 

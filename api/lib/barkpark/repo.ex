@@ -84,6 +84,12 @@ defmodule Barkpark.Repo do
       builds `CONCURRENTLY` on `documents` and does NOT yet carry this guard;
       it survives only because `documents` is ~10.6k rows. Any
       `CONCURRENTLY` build on `mutation_events` (2.2 GB) will NOT.
+
+  Waiting for a LOCK has its own limit during a migration run: `transact/2` has
+  a limit on lock waits put first in the transaction Ecto opens around a
+  migration, so a change that waits for a long read lets the saves behind it
+  through. A migration that runs outside a transaction, and a transaction it
+  opens itself, get no limit. See `Barkpark.MigrationLocks`.
   """
   use Ecto.Repo,
     otp_app: :barkpark,
@@ -129,7 +135,10 @@ defmodule Barkpark.Repo do
 
   # Ecto's transaction/2 delegates here, including transactions using Multi.
   # Nested calls join the outer transaction and share its callback queue.
+  # The transaction Ecto opens around a migration gets a limit on how long it
+  # waits for a lock. Every other one is passed on unchanged.
   def transact(fun_or_multi, opts) do
+    fun_or_multi = Barkpark.MigrationLocks.bound(fun_or_multi, __MODULE__)
     key = {__MODULE__, :after_commit, get_dynamic_repo()}
 
     if Process.get(key) do

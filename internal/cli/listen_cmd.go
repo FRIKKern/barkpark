@@ -15,6 +15,22 @@ import (
 	"github.com/FRIKKern/barkpark/internal/manifest"
 )
 
+func printListenHelp(out *writer) {
+	out.outf("usage: bp listen [type[,type…]] [--query <groq> [--params <json>]] [--ids a,b]")
+	out.outf("                 [--perspective published|drafts|raw] [--no-result] [--since <eventId>]")
+	out.outf("")
+	out.outf("Stream the live change feed as JSON, one event per line, until Ctrl-C.")
+	out.outf("Optional positional: a comma-separated type list (e.g. `bp listen post,article`).")
+	out.outf("")
+	out.outf("  --query <groq>       only documents matching *[…] before or after the write;")
+	out.outf("                       each frame carries its transition (appear, update, disappear)")
+	out.outf("  --params <json>      the query's parameters as a JSON object, e.g. '{\"t\":\"post\"}'")
+	out.outf("  --ids a,b            only these document ids")
+	out.outf("  --perspective <p>    published drops drafts; drafts or raw")
+	out.outf("  --no-result          leave the document out of each frame")
+	out.outf("  --since <eventId>    replay the events after this id, then stream live")
+}
+
 // runListen streams the live change feed (`bp listen [type[,type…]] [flags]`),
 // printing each event's data payload one per line until interrupted (Ctrl-C) or
 // the stream ends. The flags narrow and resume the stream as the listen API does
@@ -23,19 +39,7 @@ import (
 // single JSON body the generic command path decodes.
 func runListen(out *writer, g globals, ctx manifest.Context, args []string) int {
 	if g.help {
-		out.outf("usage: bp listen [type[,type…]] [--query <groq> [--params <json>]] [--ids a,b]")
-		out.outf("                 [--perspective published|drafts|raw] [--no-result] [--since <eventId>]")
-		out.outf("")
-		out.outf("Stream the live change feed as JSON, one event per line, until Ctrl-C.")
-		out.outf("Optional positional: a comma-separated type list (e.g. `bp listen post,article`).")
-		out.outf("")
-		out.outf("  --query <groq>       only documents matching *[…] before or after the write;")
-		out.outf("                       each frame carries its transition (appear, update, disappear)")
-		out.outf("  --params <json>      the query's parameters as a JSON object, e.g. '{\"t\":\"post\"}'")
-		out.outf("  --ids a,b            only these document ids")
-		out.outf("  --perspective <p>    published drops drafts; drafts or raw")
-		out.outf("  --no-result          leave the document out of each frame")
-		out.outf("  --since <eventId>    replay the events after this id, then stream live")
+		printListenHelp(out)
 		return exitOK
 	}
 	// Validate every argument before opening any connection, mirroring

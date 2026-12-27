@@ -131,6 +131,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemDialog do
             <BarkparkWeb.Icons.desk_icon name="close" size={21} />
           </button>
         </header>
+        <BarkparkWeb.Studio.OldPage.notice id={"#{@dialog_id}-old-page"} />
         <div class="dk-item-body">{@body}</div>
       </dialog>
       <span :for={err <- @errors} class="error" data-error-for-row={@idx}>{err}</span>

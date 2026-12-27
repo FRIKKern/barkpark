@@ -12,7 +12,7 @@
 #
 # It is the visibility-scoped twin of scripts/go-literal-check.sh — Credo does not
 # exist in this repo, so a bash+python static grep gate is the fence. Wired into
-# doc-gates.yml right after its own --selftest so it can't rot.
+# lane-gates.yml right after its own --selftest so it can't rot.
 #
 # FORBIDDEN shapes (production .ex only — test files carry nil as DATA and are out
 # of scope by construction):

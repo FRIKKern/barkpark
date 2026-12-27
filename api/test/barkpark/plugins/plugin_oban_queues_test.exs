@@ -8,9 +8,19 @@ defmodule Barkpark.Plugins.PluginObanQueuesTest do
   the queue of every `Oban.Worker` in the app. A worker belongs to a plugin
   when its module sits under the plugin's namespace.
   """
-  use ExUnit.Case, async: true
+  # Loads every module of the app. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @config_exs "config/config.exs"
+
+  # Once and in one call, outside any test's clock. `workers/0` asks about the
+  # modules one by one, and each first question is a trip through the code server.
+  setup_all do
+    {:ok, modules} = :application.get_key(:barkpark, :modules)
+    _ = Code.ensure_all_loaded(modules)
+    :ok
+  end
 
   test "the readers find workers, plugin workers and plugin queues (nothing to check fails)" do
     assert length(workers()) > 10

@@ -186,8 +186,8 @@ CHECK_RUNS_LIB="${BARKPARK_CHECK_RUNS_LIB:-$REPO_ROOT/scripts/lib/check-runs.sh}
 # A copy OUTSIDE the repo now re-execs instead of exiting 127, but carries
 # REPO_ROOT into its own parent directory; --selftest refuses that up front by
 # name rather than letting the probes red on a missing scan directory. Keep a
-# mutant inside scripts/ — that refusal is the honest report, not a bug to
-# widen away.
+# mutant inside scripts/ for --selftest. For one clause, a copy under $TMP works
+# with --spec, --workflows, --prose and BARKPARK_CHECK_RUNS_LIB (else exit 5).
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
 SPEC_REL=".github/required-checks.json"
@@ -1520,8 +1520,9 @@ EOF
 # every fixture-scoped probe for a reason that has nothing to do with prose.
 # THE DISARM PROOF, recorded here because a tripwire nobody proved can fail is
 # the thing this whole file exists to refuse. Run by hand with the §6(d)
-# direct-invocation idiom (a mutant copy INSIDE scripts/, invoked with
-# --spec/--readback/--runs/--sha/--workflows), on one fixture workflow declaring
+# direct-invocation idiom (a copy under $TMP with BARKPARK_CHECK_RUNS_LIB set,
+# else exit 5, and --spec/--readback/--runs/--sha/--workflows/--prose; a copy
+# inside scripts/ for --selftest), on one fixture workflow declaring
 # `Widget gate (blocking)` against a spec requiring only `Elixir gate`:
 #
 #     ARMED    (committed clause)                    -> rc=1

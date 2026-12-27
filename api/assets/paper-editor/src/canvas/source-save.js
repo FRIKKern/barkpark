@@ -27,9 +27,9 @@
 //
 // A second rule is derived, not named: after the save, a prose block must show in the
 // reader the words the editor showed for it (markdown/reader-inline.js mirrors the
-// reader's fallbacks). Where the editor's projection drops the key the reader reads
-// (a quote or callout holding only `text`), the save keeps that key and the reader
-// goes on showing it over what was typed, so the block counts as losing that key.
+// reader's fallbacks), and from the same key: a quote or callout holding only `text`
+// is shown by the editor as `content`, which source mode does not write yet, so the
+// block counts as losing `text` and the Paper opens read-only there.
 
 import { firstLoss, sourceLoss } from "../markdown/carries.js";
 import { markdownToBlocks } from "../markdown/parse.js";
@@ -98,13 +98,14 @@ export function sourceWallLoss(stored, live, view, { inflight = null, ...options
 }
 
 // The saved block with the reader's key dropped when the reader would show other words
-// than the editor showed for it.
+// than the editor showed for it, or when the editor shows its `text` as `content`.
 function withoutUnshownWords(block, shown) {
   const read = readerInline(block);
   if (!shown || read === null || shown.type !== block.type) return block;
   const wrap = (content) => [{ type: "paragraph", content }];
-  if (!firstLoss(wrap(readerInline(shown)), wrap(read))) return block;
   const key = readerInlineKey(block);
+  const moved = key === "text" && readerInlineKey(shown) === "content";
+  if (!moved && !firstLoss(wrap(readerInline(shown)), wrap(read))) return block;
   const { [key]: _words, ...rest } = block;
   return rest;
 }

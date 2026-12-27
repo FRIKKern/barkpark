@@ -2,8 +2,9 @@
 # file-order.sh <id> <title> <assignee> <brief_text> <criterion>
 # Files a fleet order as a published bp task routed to <assignee>, with a per-order-unique
 # fence (pocfence/<id>), surviving every task-authoring trap the live PoC hit:
-#   - priority must be 0..4        - brief must be a blocks map (not a string)
+#   - priority must be 0..4        - brief must be {version: 1, blocks} (not a string)
 #   - dedup wall at create + publish (retries with the reported duplicate_of)
+#   - an <id> that is already filed is an error: nothing is written over
 #   - fence bug: unique fence per id so a dead order never deadlocks a live one
 # Requires: bp on PATH, ~/.config/barkpark/config.json with a token, python3, curl.
 set -euo pipefail
@@ -31,27 +32,29 @@ fi
 # shellcheck source=../../../../scripts/lib/bp-curl.sh disable=SC1091
 . "$BP_CURL_LIB"
 
-build() { # $1 = optional extra distinct id to fence off
+build() { # $1 = optional extra distinct ids to fence off, comma-separated
 python3 - "$ID" "$TITLE" "$WHO" "$BRIEF" "$CRIT" "${1:-}" "$IDX" <<'PY'
 import sys, json, os
 i,t,w,b,c,extra,idx = sys.argv[1:8]
 known = []
 if os.path.exists(idx): known += [l.strip() for l in open(idx) if l.strip()]
-if extra: known.append(extra)
+known += [x for x in extra.split(",") if x]
 h = sum(ord(ch) for ch in i)
 brief = f"FENCE: pocfence/{i}. " + b
 doc = {"_id": i, "_type": "task", "title": f"{t} [{i}]", "kind": "task",
        "lifecycle_status": "open", "priority": 4, "assignee": w,
        "distinct_from": list(dict.fromkeys(known)),
        "description": f"Fleet order {i} for {w}. " + b[:130],
-       "brief": {"blocks": [{"id": "b1", "type": "paragraph",
+       "brief": {"version": 1, "blocks": [{"id": "b1", "type": "paragraph",
                  "content": [{"type": "text", "value": brief}]}]},
        "acceptance_criteria": [{"criterion": c, "met": False, "evidence": ""}],
        "tags": [{"tag": "fleet", "strength": 30 + (h % 40),
                  "rationale": f"Orchestrator-cut fleet order {i} routed to {w}."},
                 {"tag": "worker", "strength": 5 + (h % 20),
                  "rationale": f"One slice of a decomposed wish, executed by a fleet listener."}]}
-print(json.dumps({"mutations": [{"createOrReplace": doc}]}))
+# create + publish of a NEW document in one request is the only publish the server
+# takes without a review, and it lands whole or not at all: no draft is left.
+print(json.dumps({"mutations": [{"create": doc}, {"publish": {"id": i, "type": "task"}}]}))
 PY
 }
 # submit: POST the mutation, print the response BODY on stdout, and leave the
@@ -79,20 +82,34 @@ submit(){
   cat "$BODYF"
 }
 
+# stored <perspective>: the HTTP status of reading the order.
+stored(){
+  bp_curl_code -sS -o /dev/null "$SERVER/v1/data/doc/$DS/task/$(python3 -c 'import sys,urllib.parse as u; print(u.quote(sys.argv[1], safe=""))' "$ID")?perspective=$1" \
+    -H "Authorization: Bearer $TOK" || true
+}
+# Look first. An older server would write over a live order with the same id.
+case "$(stored drafts)" in
+  404) : ;;
+  200) echo "CREATE_FAILED: $ID is already an order, nothing was filed"; exit 1 ;;
+  *) echo "CREATE_FAILED: could not look for $ID on $SERVER, nothing was filed"; exit 1 ;;
+esac
+
 R=$(build "" | submit)
 if echo "$R" | grep -q duplicate_task; then
-  DUP=$(echo "$R" | python3 -c "import sys,re;t=sys.stdin.read();m=re.search(r'([a-z0-9]+(?:-[a-z0-9]+){2,})', t.split('duplicate',1)[1] if 'duplicate' in t else '');print(m.group(1) if m else '')" 2>/dev/null || true)
+  # Every order the server compared this one with, comma-separated.
+  DUP=$(echo "$R" | python3 -c 'import sys,json; d=json.load(sys.stdin)["error"].get("details") or {}; print(",".join(x["id"] for k in ("similar","advise") for x in d.get(k) or []))' 2>/dev/null || true)
   R=$(build "$DUP" | submit)
 fi
 CODE="$(cat "$CODEF" 2>/dev/null || true)"
 case "$CODE" in
   2??) : ;;
   429) echo "RATE_LIMITED: the ledger is rate limiting this client (HTTP 429 survived bp-curl's bounded retry) — backpressure, not a fault; re-run this order later"; exit 1 ;;
+  409|428) echo "CREATE_FAILED: HTTP $CODE, nothing was filed: $(echo "$R" | head -c 300)"; exit 1 ;;
   000|"") echo "CREATE_FAILED: no HTTP response from $SERVER (transport failure)"; exit 1 ;;
   *) echo "CREATE_FAILED: HTTP $CODE: $(echo "$R" | head -c 200)"; exit 1 ;;
 esac
-echo "$R" | grep -q '"results"' || { echo "CREATE_FAILED: $(echo "$R" | head -c 200)"; exit 1; }
-OUT=$(bp doc publish task "$ID" 2>&1 || true)
-echo "$OUT" | grep -q "rev:" || { echo "PUBLISH_FAILED: $(echo "$OUT" | head -c 160)"; exit 1; }
+# Read the order back: an order that is not live reaches nobody.
+LIVE="$(stored published)"
+[ "$LIVE" = "200" ] || { echo "PUBLISH_FAILED: $ID is not published (HTTP ${LIVE:-000} reading it back)"; exit 1; }
 echo "$ID" >> "$IDX"
 echo "FILED $ID (fence pocfence/$ID -> $WHO)"

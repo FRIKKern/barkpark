@@ -1,0 +1,47 @@
+name: ci-postgres-update
+
+# Says when the official postgres:15 image is newer than the one CI is locked to
+# in `.github/ci-postgres.digest`, for example after a Postgres security release.
+# It opens one issue, and changes nothing itself. To update: put the digest from
+# the issue in that file through a pull request.
+
+on:
+  schedule:
+    - cron: "37 5 * * 1" # 05:37 UTC every Monday
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  compare:
+    name: Compare CI's Postgres with the official image
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare the digests
+        id: compare
+        run: |
+          set -euo pipefail
+          locked=$(cat .github/ci-postgres.digest)
+          official=$(docker buildx imagetools inspect --format '{{json .Manifest}}' public.ecr.aws/docker/library/postgres:15 | jq -er .digest)
+          echo "locked   $locked"
+          echo "official $official"
+          echo "official=$official" >> "$GITHUB_OUTPUT"
+          [[ "$locked" == "$official" ]]
+      - name: Tell a person
+        if: failure() || cancelled()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_FAILURE_KEY: ci-postgres-update
+          CI_FAILURE_DETAIL: |
+            CI's Postgres 15 is behind the official image, or the comparison could not run.
+            Official digest: ${{ steps.compare.outputs.official || 'not read' }}
+            If a digest was read, the Barkpark Core lead puts it in .github/ci-postgres.digest through a pull request, then runs ci-postgres-image.yml on main.
+            If it was not read, open the run and see why; CI keeps the image it has.
+        run: bash scripts/file-ci-failure-issue.sh

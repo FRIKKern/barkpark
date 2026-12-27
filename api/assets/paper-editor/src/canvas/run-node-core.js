@@ -1,8 +1,8 @@
-import { canonicalJSON } from "./projection-json.js";
+import { canonicalJSON, joinRuns } from "./projection-json.js";
 import {
   CANVAS_ATTR_ATOM_BP_TYPE_BY_NODE, CANVAS_CONTAINER_BP_TYPE_BY_NODE, CANVAS_IMAGE_NODE_NAME,
   CANVAS_ISLAND_BP_TYPE_BY_NODE, CANVAS_READONLY_ATOM_BP_TYPE_BY_NODE, CANVAS_ROW_NODE_NAMES,
-  CONVERTIBLE_KINDS, CONVERTIBLE_NODE_KIND, isCanvasActionNode, isCanvasAtomType,
+  CONVERTIBLE_NODE_KIND, isProseNow, isCanvasActionNode, isCanvasAtomType,
   isCanvasAttrAtomNode, isCanvasCardNode, isCanvasContainerNode, isCanvasContentType,
   isCanvasFieldNode, isCanvasFigureNode, isCanvasFleetNode, isCanvasImageNode, isCanvasIslandNode,
   isCanvasReadOnlyAtomNode, isCanvasRoleType, isCanvasStageNode, isCanvasTableNode,
@@ -184,7 +184,7 @@ function stableProseKey(node) {
     align: align === "center" || align === "right" ? align : null,
     // An ordered list's first number is diff-relevant too; 1 and absent are one.
     start: Number.isInteger(start) && start !== 1 ? start : null,
-    content: node.content || null,
+    content: joinRuns(node.content),
   });
 }
 
@@ -265,7 +265,7 @@ function classifyNode(node) {
   // so for the kinds the canvas converts between the NODE TYPE is the truth, not the attr.
   // Kinds the canvas cannot represent natively keep their stamped bpType untouched.
   const nodeKind = isRole ? node.type : CONVERTIBLE_NODE_KIND[node.type];
-  const resolved = nodeKind && (!listAware || CONVERTIBLE_KINDS.has(listAware)) ? nodeKind : listAware;
+  const resolved = nodeKind && isProseNow(listAware) ? nodeKind : listAware;
   return {
     node,
     bpType: resolved,

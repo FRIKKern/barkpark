@@ -26,7 +26,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.{Desk.NewDoc, GraphPane, PaneBuilder, PresenceState}
-  alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues, TextConfirmed}
+  alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues, RowMounts, TextConfirmed}
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
 
   alias BarkparkWeb.Studio.StudioLive.{
@@ -578,6 +578,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     doc = Lifecycle.post_base(socket, origin)
     schema = socket.assigns[:editor_schema]
     type = socket.assigns[:editor_type]
+    params = if origin == :page, do: params, else: PostedEdits.built(params, socket)
 
     # Storage shape BEFORE the write and before the buffer merge below: the
     # browser posts `doc[featuredPublications][0]` rows as an index-keyed map
@@ -684,6 +685,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           )
           |> PostBases.remember(saved_doc)
           |> RemoteValues.push_rows(posted_form, form)
+          # What the save kept of another editor's row, in a language's editor.
+          |> RowMounts.languages(posted_form, form)
           |> maybe_refresh_content_preview()
           |> assign_page_title()
 
@@ -701,7 +704,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       # the one `Fields.do_save/2` reads to clear the dirty flag on an explicit
       # save of an untouched form. A socket with no doc/type still falls through
       # untouched, exactly as before.
-      if doc && type, do: PostedEdits.unchanged(socket, params), else: socket
+      if doc && type, do: PostedEdits.unchanged(socket, params, raw_params), else: socket
     end
   end
 
@@ -961,6 +964,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   defp keep_live_cells(_ok, slug, live, dataset, opts),
     do: Content.upsert_document("sheet", %{"doc_id" => slug, "content" => live}, dataset, opts)
 
+  # A session's draft and its published row cannot be combined. The refusal says
+  # how to go on, so it is shown as it is, like a `halted` reason.
+  @doc false
+  def told({:error, {:session_conflict, conflict}}),
+    do: {:error, {:halted, Content.SessionPublish.text(conflict)}}
+
+  def told(result), do: result
+
   @doc false
   def do_action(socket, action, msg) do
     doc = socket.assigns[:editor_doc]
@@ -976,7 +987,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       # norm advisory would never be captured.
       Warnings.reset()
 
-      case action.(doc, type) do
+      case told(action.(doc, type)) do
         {:ok, _} ->
           {:noreply,
            socket
@@ -1104,8 +1115,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         # the stale-claim race — so it is rendered directly, not re-derived. NOTE
         # the field is NOT always "lifecycle_status": "claim" and
         # "acceptance_criteria" emit the same family.
-        {:error, {reason, errors}}
-        when reason in [:invalid_task_content, :schema_validation_failed] and is_map(errors) ->
+        {:error, {:invalid_task_content, errors}} when is_map(errors) ->
+          {:noreply, put_flash(socket, :error, format_field_errors(errors))}
+
+        # The type's field rules, or a slug another document holds.
+        {:error, {:schema_validation_failed, errors, _findings}} ->
           {:noreply, put_flash(socket, :error, format_field_errors(errors))}
 
         # 4. A RAW changeset, from `Repo.rollback(cs)` on the published-row

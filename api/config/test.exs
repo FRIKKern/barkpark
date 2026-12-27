@@ -202,6 +202,12 @@ config :barkpark, Barkpark.SelfUpdate,
 # Core-auth mailer captured in-process during tests (assert_email).
 config :barkpark, Barkpark.Mailer, adapter: Swoosh.Adapters.Test
 
+# Cheap password hashes in tests, as argon2_elixir's own docs advise. At the
+# default cost each registered test user costs 3 passes over 64 MiB, and the
+# suite registers well over a thousand. The hash is still a real argon2id one.
+# sso_jit_race_test.exs needs the slow hash and sets the default cost itself.
+config :argon2_elixir, t_cost: 1, m_cost: 8
+
 # The prod register ceiling is 5/HOUR/IP (BarkparkWeb.Plugs.AuthWriteRateLimit),
 # and the limiter's ETS bucket is process-global with an hourly refill — so the
 # suite's own anonymous registers (auth_controller_test, org_require_mfa_test,

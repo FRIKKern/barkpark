@@ -32,11 +32,11 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
-**Sunday 20 December.** One merge touched BarkUI: Saturday’s news. [The full day](../../../docs/news/2026-12-20.md)
-- **News:** Saturday’s recap reached the BarkUI README. ([#37284](https://github.com/FRIKKern/barkpark/pull/37284))
+**Saturday 26 December.** One merge touched BarkUI: Friday’s news. [The full day](../../../docs/news/2026-12-26.md)
+- **News:** Friday’s recap reached the BarkUI README. ([#37688](https://github.com/FRIKKern/barkpark/pull/37688))
 
-**Saturday 19 December.** One merge touched BarkUI: Friday’s news. [The full day](../../../docs/news/2026-12-19.md)
-- **News:** Friday’s recap reached the BarkUI README. ([#37206](https://github.com/FRIKKern/barkpark/pull/37206))
+**Friday 25 December.** One merge touched BarkUI: Thursday’s news. [The full day](../../../docs/news/2026-12-25.md)
+- **News:** Thursday’s recap reached the BarkUI README. ([#37629](https://github.com/FRIKKern/barkpark/pull/37629))
 <!-- news:end -->
 
 ## Where things stand

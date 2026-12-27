@@ -100,11 +100,13 @@ Prints the resolved request (method, URL, headers redacted, body) then exits 0 *
 dry-run: client-side preview only (server validate-only not available)
 ```
 
-The manifest's per-command `dry_run` is `false` everywhere in v1. Flips to `true` (sends the request) only once a server supports validate-only for it.
+A built-in shows its own plan, or refuses, reads too: exit 2, nothing sent or changed.
+
+The manifest's per-command `dry_run` is `false` everywhere in v1. `true` (sends it) waits for a validate-only server.
 
 ### Production write-guard
 
-Writes against a prod-looking target (`prod`/`production`/`api.barkpark.cloud`) prompt `⚠ PROD: … Continue? [y/N]` unless `--yes`. `localhost`/`127.0.0.1`/`0.0.0.0` are never prod. Local UX only — does not client-refuse `scoped_admin`.
+Writes to `api.barkpark.cloud`, or any host but `localhost`/`127.0.0.1`/`0.0.0.0`, prompt `⚠ PROD: … Continue? [y/N]` unless `--yes`. So does a local server named `prod`/`production`. Local UX only — does not client-refuse `scoped_admin`.
 
 ## Exit codes
 
@@ -155,7 +157,7 @@ bp migrate prod local --include-schemas --yes -o json
 
 CLI-native built-ins (no manifest), like `setup`/`migrate`:
 - `bp make schema <name>` — print a fill-the-blanks **schema v2 JSON skeleton** (stdout or file; local, no network).
-- `bp seed <type> [--count N] [--publish]` — fabricate schema-valid sample docs as **drafts** (honours the prod write-guard); `--publish` also publishes them for the public read API.
+- `bp seed <type> [--count N] [--publish]` — fabricate schema-valid sample docs as **drafts** (honours the prod write-guard); `--publish` puts new ones live and leaves existing ones alone.
 - `bp tinker [--dataset <ds>]` — interactive authenticated **REPL** (query/doc/mutate) against a live dataset.
 - `bp export [--type <t>] [--perspective <p>] [--out <file>]` — stream the active dataset as **NDJSON** (one doc per line) for backup: `bp export > backup.ndjson`. CLI twin of the SDK `exportDataset`. `--out` streams into `<file>.partial` (same directory, so the promoting rename is atomic) and moves it onto `<file>` **only after a clean completion**, followed by its `<file>.meta` sidecar `{documents,bytes,sha256,scope,completed_at}` — artifact renamed first, the stale sidecar removed, the new sidecar renamed LAST, so the only reachable in-between state is file-without-sidecar. A dying run leaves `<file>.partial` and never touches `<file>` or its sidecar; a missing sidecar is the truncation signal. Restore with `bp import <file>` (`--dry-run`, `--overwrite`, `--from-line N`). `bp export --verify <file>` re-derives sha/count/bytes from the artifact alone and **fails closed** on a missing, empty, unparsable or sha-less sidecar.
 
@@ -169,12 +171,12 @@ CLI-native built-ins (no manifest), like `setup`/`migrate`:
 - `bp doctor [--name <handle>] [--url <url>]` — post-deploy health gate against the active/named server; exits non-zero on any failing check.
 - `bp agent disable|uninstall [--name <handle>]` — local surface for the managed agent (renders the SSH command it would run; does not execute). `bp vercel quick-setup …` — stand up a Barkpark-backed site and ship it to Vercel in one shot.
 - `bp deploy <site> --artifact-url <url>` — enqueue a deployment for a hosted site through the control plane (needs `bp login`).
-- `bp cloud hetzner <resource> <verb>` — direct Hetzner control via the provider's own API (server: list/get/create/delete/poweron/poweroff; ssh-key: list/get/create/delete; read-only discovery: server-types/locations/images/isos/pricing). No control plane, no `bp login` Plus `instance`: archive/archives/decommission/resurrect/adopt/eject/audit + export/import — server, DNS record and registry row as one unit.
+- `bp cloud hetzner <resource> <verb>` — direct Hetzner control via the provider's own API (verbs: `-h`). No control plane, no `bp login`. `instance` takes server, DNS record and registry row as one unit.
+- `bp cloud` deletes marked `[--yes]` in `-h` ask first on a terminal. Without one they delete without asking; `-y` skips the question. `instance decommission` refuses without one, unless `-y`.
 - `bp mcp serve [--tools tasks|all]` — run a **stdio MCP server** so Cursor and any MCP client reach Barkpark as first-class tools. `tasks` (default) exposes the eight curated task tools (`task_ready`/`task_next`/`task_show`/`task_close`/`task_create`/`task_prime`/`task_stamp`/`task_pulse`); `all` generates one tool per manifest verb (mind Cursor's 40-tool cap). The manifest is fetched once at startup; **stdout carries only JSON-RPC frames** — all chrome goes to stderr. Registration recipe: `docs/setup/CURSOR.md`.
 
 ## v1 deferrals
 
-- `--dry-run` is client-side only; no server validate-only.
 - Dataset discovery absent; `production` is the assumed default.
 - `login`/`signup` authenticate to Barkpark Cloud; `completion` generates bash/zsh/fish scripts; `bp --version`/`-V` prints the version offline.
 - `scoped_prefix` is inert.

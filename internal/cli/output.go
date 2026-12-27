@@ -67,6 +67,10 @@ type writer struct {
 	// rejected (getting another one changes nothing).
 	credentialSent bool
 
+	// publishing is the publish or schedule just dispatched, so a refusal can
+	// name the caller's own command (publish_review.go). Nil for the rest.
+	publishing *publishTarget
+
 	// requestedColumns are the column names the caller NAMED with `--fields`,
 	// in the order given; empty when the table's columns are
 	// inferred from the payload. renderRows honours it so a projected column
@@ -265,6 +269,14 @@ func (w *writer) cellStyler() lipgloss.Style {
 // out writes a line to stdout.
 func (w *writer) outf(format string, a ...any) {
 	fmt.Fprintf(w.stdout, format+"\n", a...)
+}
+
+// asked is w for a page somebody asked for: what the page writes as usage, on
+// stderr, goes to stdout.
+func (w *writer) asked() *writer {
+	page := *w
+	page.stderr = w.stdout
+	return &page
 }
 
 // errf writes a line to stderr.

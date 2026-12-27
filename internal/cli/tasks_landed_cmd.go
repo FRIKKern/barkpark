@@ -284,6 +284,10 @@ func landWithResolvedCriterion(out *writer, g globals, ctx manifest.Context, m *
 	withIndex := append(append([]string{}, tail...), "--criterion", strconv.Itoa(c.index))
 	rc, buffered := runLandingCaptured(out, g, ctx, m, cmd, withIndex)
 
+	if g.dryRun {
+		buffered.replay(out)
+		return rc
+	}
 	if rc == exitOK {
 		buffered.replay(out)
 		out.errf("note: criterion index %d is now met=true with the landing note as its evidence.", c.index)

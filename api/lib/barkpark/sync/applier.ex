@@ -44,7 +44,7 @@ defmodule Barkpark.Sync.Applier do
 
   alias Barkpark.Content
   alias Barkpark.Content.DraftId
-  alias Barkpark.Sync.{Cursor, DeadLetter, PushDocRev}
+  alias Barkpark.Sync.{Cursor, DeadLetter, DocumentBody, PushDocRev}
 
   @typedoc """
   Apply context: cursor source, dataset string, and local write scope.
@@ -203,7 +203,7 @@ defmodule Barkpark.Sync.Applier do
 
   defp apply_upsert(result, type, dataset, scope) do
     mutations =
-      [%{"createOrReplace" => result}] ++ maybe_publish(result, type)
+      [%{"createOrReplace" => without_guard(result)}] ++ maybe_publish(result, type)
 
     # A mirror writes what the remote holds, fixed and live-edit types too
     # (Content.FixedDocuments, Content.LiveEdit).
@@ -215,6 +215,14 @@ defmodule Barkpark.Sync.Applier do
       {:ok, _} -> {:ok, :applied}
       {:error, _} = err -> err
     end
+  end
+
+  # A mirrored document is data. One with a field that is named as a write guard
+  # would be refused by the field's value, and the pull would halt on it.
+  defp without_guard(result) do
+    if Enum.any?(~w(ifRevisionID ifMatch), &is_map_key(result, &1)),
+      do: DocumentBody.nest(result),
+      else: result
   end
 
   # Preserve status fidelity: a PUBLISHED source doc (`_draft == false`) is

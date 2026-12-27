@@ -58,6 +58,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/FRIKKern/barkpark/internal/apiclient"
 	"github.com/FRIKKern/barkpark/internal/apierr"
 	"github.com/FRIKKern/barkpark/internal/manifest"
 )
@@ -203,10 +204,17 @@ func resendableMutateOutcome(status int, body []byte, err error) bool {
 //
 // It also returns how many attempts were made, which is what lets a caller say
 // "3 attempts" instead of implying one.
+//
+// --no-retry / BARKPARK_NO_RETRY: one attempt. An unknown outcome then renders
+// as ambiguous at once, with the command that checks for the task.
 func sendMutationsIdempotent(send keyedMutationSender, ctx manifest.Context, mutations []map[string]any, key string) (status int, body []byte, attempts int, err error) {
+	most := createResendAttempts
+	if apiclient.RetryDisabled() {
+		most = 1
+	}
 	for attempts = 1; ; attempts++ {
 		status, body, err = send(ctx, mutations, key)
-		if !resendableMutateOutcome(status, body, err) || attempts >= createResendAttempts {
+		if !resendableMutateOutcome(status, body, err) || attempts >= most {
 			return status, body, attempts, err
 		}
 		d := createResendDelays[len(createResendDelays)-1]

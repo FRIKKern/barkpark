@@ -41,7 +41,7 @@ defmodule Barkpark.Sync.Pusher do
 
   require Logger
 
-  alias Barkpark.Sync.{PushConflict, PushCursor, PushDocRev}
+  alias Barkpark.Sync.{DocumentBody, PushConflict, PushCursor, PushDocRev}
 
   @type ctx :: %{
           required(:source) => String.t(),
@@ -315,7 +315,8 @@ defmodule Barkpark.Sync.Pusher do
   @doc """
   Pure mutation-payload builder (testability seam): the primary mutation plus a
   conditional `publish`. `base_rev == nil` → fail-CLOSED `create`;
-  `base_rev` known → `createOrReplace`+`ifRevisionID`.
+  `base_rev` known → `createOrReplace`+`ifRevisionID`. The document's fields go
+  under `content`, with the guard outside (`DocumentBody`).
   """
   @spec payload_mutations(map(), String.t() | nil, String.t() | nil) :: [map()]
   def payload_mutations(doc, type, base_rev),
@@ -324,10 +325,10 @@ defmodule Barkpark.Sync.Pusher do
   # base_rev unknown (never acked, never primed) → fail-CLOSED create:
   # a genuinely-new doc lands, a doc that unexpectedly exists on the remote
   # returns 409 → PushConflict (invariant #5), NEVER an unconditional overwrite.
-  defp primary_mutation(doc, nil), do: %{"create" => doc}
+  defp primary_mutation(doc, nil), do: %{"create" => DocumentBody.nest(doc)}
 
   defp primary_mutation(doc, rev) when is_binary(rev),
-    do: %{"createOrReplace" => Map.put(doc, "ifRevisionID", rev)}
+    do: %{"createOrReplace" => doc |> DocumentBody.nest() |> Map.put("ifRevisionID", rev)}
 
   defp maybe_publish(%{"_draft" => false} = doc, type) when is_binary(type) do
     case doc["_publishedId"] || doc["_id"] do

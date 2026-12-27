@@ -90,13 +90,13 @@ func TestImageFieldEditPrefillsURLNotJSON(t *testing.T) {
 func TestImageFieldCommitSemantics(t *testing.T) {
 	orig := `{"url":"/media/files/cat.png","assetId":"asset-9"}`
 
-	// Unchanged URL → the original JSON (asset linkage preserved).
+	// Unchanged URL → no edit; the original JSON stays (asset linkage preserved).
 	m := imageFieldModel(orig)
 	m.textInput = textinput.New()
 	m.textInput.SetValue("/media/files/cat.png")
 	m.commitFieldEdit()
-	if got := m.dirtyValues["cover"]; got != orig {
-		t.Errorf("unchanged URL commit = %q, want original envelope", got)
+	if got := m.getFieldValue("cover"); got != orig || m.dirty {
+		t.Errorf("unchanged URL commit = %q (dirty=%v), want the original envelope and no edit", got, m.dirty)
 	}
 
 	// Edited URL → bare string, the stale assetId is dropped.

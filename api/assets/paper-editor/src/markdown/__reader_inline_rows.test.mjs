@@ -29,7 +29,7 @@ const WORD = "Wordmark";
 const types = [...new Set(sharedFixtureWalk().docs.flatMap(([, blocks]) => blocks.map((block) => block.type)))].sort();
 const lineTypes = types.filter((type) => [{ content: [{ type: "text", value: WORD }] }, { text: WORD }].some((words) => {
   const md = blocksToMarkdown([{ id: "x", type, ...words }]);
-  return !md.startsWith("<!--bp:block") && md.includes(WORD);
+  return !md.startsWith("<!--bp:block") && !md.startsWith("```") && md.includes(WORD); // a fence is no line of words
 }));
 assert.deepEqual(lineTypes, [...fixture.line_types].sort(),
   "the fixture's line types are the types serialize.js writes as a line of words");

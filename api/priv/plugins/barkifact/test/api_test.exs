@@ -4,6 +4,13 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   # Plugins-off: these requests exercise Barkifact's registered routes.
   @moduletag :requires_plugins
 
+  # @impacted-by lib/barkpark/auth/publish_permission.ex
+  # @impacted-by lib/barkpark/content/live_write_gate.ex
+
+  # Every Barkifact write changes a published page, so a token needs `publish`
+  # beside `write` (Barkpark.Auth.PublishPermission).
+  @publisher ["read", "write", "publish"]
+
   alias Barkpark.{Accounts, Auth, Content, Repo, Tenancy}
 
   alias Barkpark.Content.{
@@ -552,7 +559,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
     end
 
     test "generic query and get hide private payloads from workspace viewers", ctx do
-      owner = token!(ctx.workspace, ["read", "write"], "member")
+      owner = token!(ctx.workspace, @publisher, "member")
       role = Repo.insert!(%Role{name: "viewer", workspace_id: ctx.workspace.id})
       Repo.insert!(%RolePermission{role_id: role.id, action: "read"})
       viewer = token!(ctx.workspace, ["read"], "viewer")
@@ -591,7 +598,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
     end
 
     test "disabling the workspace hides existing documents even from owners and admins", ctx do
-      owner = token!(ctx.workspace, ["read", "write"], "member")
+      owner = token!(ctx.workspace, @publisher, "member")
 
       receipt =
         publish(%{ctx | token: owner}, %{
@@ -855,7 +862,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
          ctx do
       {:ok, staging} = Tenancy.create_dataset(ctx.project, %{slug: "staging", name: "Staging"})
       member = {:session, session!(ctx.workspace, "member")}
-      bound = token!(ctx.workspace, ["read", "write"], "member", dataset: "staging")
+      bound = token!(ctx.workspace, @publisher, "member", dataset: "staging")
       staging_root = ctx.root <> "?dataset=staging"
       entry = %{"entry" => "<title>Staging</title>", "visibility" => "workspace"}
 
@@ -1066,10 +1073,10 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
     end
 
     test "refuses anonymous callers and viewers, and reserves deletion for owner or admin", ctx do
-      writer = token!(ctx.workspace, ["read", "write"], "member")
+      writer = token!(ctx.workspace, @publisher, "member")
       role = Repo.insert!(%Role{name: "viewer", workspace_id: ctx.workspace.id})
       Repo.insert!(%RolePermission{role_id: role.id, action: "read"})
-      viewer = token!(ctx.workspace, ["read", "write"], "viewer")
+      viewer = token!(ctx.workspace, @publisher, "viewer")
 
       receipt =
         publish(%{ctx | token: writer}, %{
@@ -1099,7 +1106,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       request(:put, path, viewer, %{"ifRev" => receipt["rev"]}) |> json_response(403)
       request(:delete, path, viewer) |> json_response(403)
 
-      other_writer = token!(ctx.workspace, ["read", "write"], "member")
+      other_writer = token!(ctx.workspace, @publisher, "member")
       request(:delete, path, other_writer) |> json_response(403)
 
       private = publish(%{ctx | token: writer}, %{"entry" => "<title>Private</title>"})
@@ -1109,6 +1116,36 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
 
       request(:delete, item(ctx, private), writer) |> json_response(202)
       request(:delete, path, ctx.token) |> json_response(202)
+    end
+
+    test "a token with read and write but not publish is refused and changes nothing", ctx do
+      receipt = publish(ctx, %{"entry" => "<title>Live</title>", "visibility" => "workspace"})
+      update = publish_update(ctx, receipt, "<title>Second</title>")
+      path = item(ctx, receipt)
+      draft_only = token!(ctx.workspace, ["read", "write"], "member")
+      change = %{"ifRev" => update["rev"], "title" => "Changed"}
+      stored = stored_barkifacts(ctx)
+
+      for {method, url, attrs} <- [
+            {:post, ctx.root, %{"entry" => "<title>New</title>"}},
+            {:post, ctx.root, Map.put(change, "id", receipt["id"])},
+            {:put, path, change},
+            {:post, path <> "/rollback", %{"toRev" => receipt["rev"], "ifRev" => update["rev"]}},
+            {:delete, path, %{}}
+          ] do
+        error = request(method, url, draft_only, attrs) |> json_response(403) |> Map.get("error")
+        assert error["code"] == "forbidden"
+        assert error["reason"] == "publish_not_permitted"
+        assert error["message"] == "this token or seat can write drafts but cannot publish"
+        assert stored_barkifacts(ctx) == stored
+      end
+
+      # Reading is untouched, and the same seat with `publish` gets through.
+      assert request(:get, path, draft_only) |> json_response(200)
+      publisher = token!(ctx.workspace, @publisher, "member")
+
+      request(:post, ctx.root, publisher, %{"entry" => "<title>New</title>"})
+      |> json_response(201)
     end
 
     test "keeps reads and writes within the workspace and project from the URL", ctx do
@@ -1173,8 +1210,8 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   end
 
   defp assert_generic_write_denied(ctx, mutation) do
-    owner = token!(ctx.workspace, ["read", "write"], "member")
-    writer = token!(ctx.workspace, ["read", "write"], "member")
+    owner = token!(ctx.workspace, @publisher, "member")
+    writer = token!(ctx.workspace, @publisher, "member")
     entry = "<title>Owner's page</title>"
 
     for enabled <- [true, false] do
@@ -1301,6 +1338,32 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   defp authenticate(conn, nil), do: conn
 
   defp publish(ctx, attrs), do: request(:post, ctx.root, ctx.token, attrs) |> json_response(201)
+
+  defp publish_update(ctx, receipt, entry) do
+    request(:put, item(ctx, receipt), ctx.token, %{"ifRev" => receipt["rev"], "entry" => entry})
+    |> json_response(200)
+  end
+
+  # Everything a write could touch: each document's row and its revisions.
+  defp stored_barkifacts(ctx) do
+    docs =
+      Repo.all(
+        from d in Document,
+          where: d.dataset_id == ^ctx.dataset.id,
+          order_by: d.doc_id,
+          select: {d.id, d.doc_id, d.rev, d.status, d.title, d.content}
+      )
+
+    revisions =
+      Repo.all(
+        from r in Revision,
+          where: r.dataset_id == ^ctx.dataset.id,
+          order_by: r.id,
+          select: {r.id, r.document_id, r.rev, r.action}
+      )
+
+    {docs, revisions}
+  end
 
   defp versions(ctx, receipt) do
     request(:get, item(ctx, receipt) <> "/versions", ctx.token)

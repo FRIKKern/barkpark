@@ -9,6 +9,7 @@ import {
   tagReplaceRange,
   wikilinkReplaceRange,
 } from "../wikilink-trigger.js";
+import { typingRulesOff } from "./host-switches.js";
 import { refreshWikilinkTitles } from "./wikilink-titles.js";
 
 const triggerText = (block) =>
@@ -252,7 +253,7 @@ export function refreshWikilinks() {
   export function _maybeEmoji() {
     if (!this._editable || !this._editor) return false;
     const $from = this._editor.state.selection.$from;
-    const hit = parseOpenEmoji($from.parent.textContent, $from.parentOffset);
+    const hit = typingRulesOff(this) ? null : parseOpenEmoji($from.parent.textContent, $from.parentOffset);
     if (!hit) {
       this._closeEmoji();
       return false;

@@ -390,7 +390,7 @@ func runSchemaPush(out *writer, g globals, ctx manifest.Context, tail []string) 
 
 	// Both confirmations come before the first write, so a refusal leaves
 	// the server as it was.
-	if isProd(ctx, &manifest.Manifest{}) && !g.yes && !serverDeclaredNonProd(ctx.Server) {
+	if needsProdConfirm(g, ctx, nil, g.yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "schema", Verb: "push"}, ctx) {
 			out.errf("aborted: prod write not confirmed")
 			return exitUsage

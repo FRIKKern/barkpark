@@ -632,9 +632,13 @@ publish_paper() {
     --set "description=Published by site-spawner-autorebuild-proof to trigger a content-auto rebuild." \
     --workspace "$ws" --project "$proj" --dataset "$ds" \
     >"$TMP/doc-create-$suffix.json" 2>"$TMP/doc-create-$suffix.err" || { echo ""; return 0; }
-  "$BP" doc publish "$DOC_TYPE" "$id" --yes \
+  "$BP" doc publish "$DOC_TYPE" "$id" --review -o json \
     --workspace "$ws" --project "$proj" --dataset "$ds" \
-    >"$TMP/doc-publish-$suffix.json" 2>"$TMP/doc-publish-$suffix.err" || { echo ""; return 0; }
+    >"$TMP/doc-review-$suffix.json" 2>"$TMP/doc-publish-$suffix.err" || { echo ""; return 0; }
+  "$BP" doc publish "$DOC_TYPE" "$id" --yes --confirm-review "$TMP/doc-review-$suffix.json" \
+    --workspace "$ws" --project "$proj" --dataset "$ds" \
+    >"$TMP/doc-publish-$suffix.json" 2>"$TMP/doc-publish-$suffix.err" || { rm -f "$TMP/doc-review-$suffix.json"; echo ""; return 0; }
+  rm -f "$TMP/doc-review-$suffix.json" # a signed permission to publish
   PUBLISHED_DOCS="${PUBLISHED_DOCS:+$PUBLISHED_DOCS,}$id"
   echo "$id"
 }

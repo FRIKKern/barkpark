@@ -133,6 +133,7 @@ on:
   # everything, exactly like a push.
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "scripts/doctor.sh"
       - "scripts/doctor.test.sh"
@@ -162,6 +163,12 @@ on:
       - "scripts/main-run-concurrency-check.sh"
       - "scripts/deploy-supersede-exit.sh"
       - "scripts/deploy-supersede-exit.test.sh"
+      - "scripts/deploy-instance-pause.test.sh"
+      - "scripts/ask-before-deploy.sh"
+      - "deploy/instance-deploy.sh"
+      - "cloud/docker-compose.yml"
+      - "scripts/read-instance-pause.sh"
+      - "scripts/fold-coverage-proof-switch.py"
       - ".github/workflows/deploy.yml"
       - "scripts/bp-merge.sh"
       - "scripts/bp-merge.test.sh"
@@ -999,6 +1006,12 @@ on:
       - "scripts/main-run-concurrency-check.sh"
       - "scripts/deploy-supersede-exit.sh"
       - "scripts/deploy-supersede-exit.test.sh"
+      - "scripts/deploy-instance-pause.test.sh"
+      - "scripts/ask-before-deploy.sh"
+      - "deploy/instance-deploy.sh"
+      - "cloud/docker-compose.yml"
+      - "scripts/read-instance-pause.sh"
+      - "scripts/fold-coverage-proof-switch.py"
       - ".github/workflows/deploy.yml"
       - "scripts/bp-merge.sh"
       - "scripts/bp-merge.test.sh"
@@ -1740,7 +1753,7 @@ concurrency:
   # main evaluates it false and so is never cancelled either); the marker's
   # collapsed shape `'refs/heads/main' && 'main'` is still present verbatim,
   # which is what scripts/main-run-concurrency-check.sh re-derives.
-  group: shell-harnesses-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || (github.ref == 'refs/heads/main' && 'main' || github.ref) }}
+  group: shell-harnesses-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || (github.ref == 'refs/heads/main' && 'main' || github.ref) }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -1773,6 +1786,7 @@ jobs:
     # a row here (a harness that would never fire) reds, and so does a row here
     # that names a path the workflow does not even trigger on.
     name: Dispatch (shell-harness paths)
+    if: github.event.pull_request.draft != true
     runs-on: ${{ vars.BARKPARK_NIGHT_RUNNER == 'bp-night' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","bp-night"]') || vars.BARKPARK_LINUX_RUNNER == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:

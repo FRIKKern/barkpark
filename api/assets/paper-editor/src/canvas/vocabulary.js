@@ -24,6 +24,8 @@
 // vocabulary" — nothing is filtered, nothing is vetoed, the paper canvas is
 // byte-unchanged (the same D3 posture constraints.js keeps).
 
+import { CONVERTIBLE_NODE_KIND, isProseNow } from "./run-kinds.js";
+
 const HEADING_STYLES = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 const STYLE_TYPES = { normal: "paragraph", blockquote: "pullquote" };
 
@@ -42,16 +44,6 @@ const MARK_TO_PD = {
   blockref: "blockref",
   tag: "tag",
   valueref: "valueref",
-};
-
-// Plain TipTap node names the canvas uses for prose; every OTHER canvas node
-// carries its portable-doc type on attrs.bpType (role nodes, bpOpaque, bpFigure,
-// field atoms) — see run-convert.js.
-const NODE_TO_PD = {
-  paragraph: "paragraph",
-  heading: "heading",
-  bulletList: "list",
-  orderedList: "list",
 };
 
 function stringList(v) {
@@ -172,12 +164,16 @@ export function markAllowed(markName, vocab) {
   return allowedInlineTypes(vocab).has(MARK_TO_PD[markName] || markName);
 }
 
-// The portable-doc type a TipTap node JSON stands for, or null when unknown.
+// The portable-doc type a TipTap node JSON stands for, or null when unknown. A canvas node
+// carries it on attrs.bpType. A turn-into keeps the stamp of the block it began as, so between
+// the kinds the canvas turns into each other the node's own type counts, as run-node-core.js's
+// classifyNode reads it: a paragraph turned into a heading is a heading.
 export function pdTypeOf(node) {
   if (!node) return null;
   const a = node.attrs || {};
-  if (typeof a.bpType === "string" && a.bpType !== "") return a.bpType;
-  return NODE_TO_PD[node.type] || null;
+  const stamp = typeof a.bpType === "string" && a.bpType !== "" ? a.bpType : null;
+  const prose = CONVERTIBLE_NODE_KIND[node.type];
+  return prose && isProseNow(stamp) ? prose : stamp;
 }
 
 function listOrdered(node) {
@@ -223,7 +219,8 @@ export function docVocabularyViolation(docJson, vocab) {
       const level = Number((node.attrs && node.attrs.level) || 1);
       if (!levels.has(level)) return `heading level ${level}`;
     }
-    if (t === "list") {
+    // A checklist is neither kind: any field with lists takes it.
+    if (t === "list" && node.type !== "taskList") {
       const kind = listOrdered(node) ? "number" : "bullet";
       if (!vocab.lists.includes(kind)) return `${kind === "number" ? "numbered" : "bulleted"} list`;
     }

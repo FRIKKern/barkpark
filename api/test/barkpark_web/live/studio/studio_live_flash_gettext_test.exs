@@ -13,7 +13,7 @@ defmodule BarkparkWeb.Studio.StudioLiveFlashGettextTest do
 
   defp files do
     Enum.flat_map(@roots, fn root ->
-      if File.dir?(root), do: Path.wildcard(Path.join(root, "**/*.ex")), else: [root]
+      if File.dir?(root), do: Barkpark.RawPath.wildcard(Path.join(root, "**/*.ex")), else: [root]
     end)
   end
 
@@ -24,7 +24,7 @@ defmodule BarkparkWeb.Studio.StudioLiveFlashGettextTest do
   test "the scan sees StudioLive's flashes" do
     count =
       files()
-      |> Enum.map(&File.read!/1)
+      |> Enum.map(&Barkpark.RawFile.read!/1)
       |> Enum.map(&length(Regex.scan(~r/put_flash\(/, &1)))
       |> Enum.sum()
 
@@ -34,7 +34,7 @@ defmodule BarkparkWeb.Studio.StudioLiveFlashGettextTest do
   test "no StudioLive flash is a bare English literal" do
     offenders =
       for file <- files(),
-          [hit] <- Regex.scan(@bare, File.read!(file)),
+          [hit] <- Regex.scan(@bare, Barkpark.RawFile.read!(file)),
           do: "#{file}: #{String.slice(hit, 0, 80)}"
 
     assert offenders == []

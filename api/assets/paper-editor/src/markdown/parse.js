@@ -16,7 +16,8 @@ export function markdownToBlocks(md) {
 // indices of blocks[k] in md.split("\n") (1.20.0: a source sync keeps the writer's
 // own text for the blocks a server change did not touch). Every pass of the loop
 // pushes one block or skips one blank line, so the loop's update records the span.
-export function markdownToBlockSpans(md) {
+// `takes` is tokenizeInline's: which inline types to read (absent: all of them).
+export function markdownToBlockSpans(md, takes) {
   const text = typeof md === "string" ? md : "";
   const lines = text.split("\n");
   const blocks = [];
@@ -94,7 +95,7 @@ export function markdownToBlockSpans(md) {
     // 5) CALLOUT admonition — > [!tone]…  (consumes the > [! header + > body lines)
     const calloutHead = matchCalloutHeader(line);
     if (calloutHead) {
-      const { block, next } = scanCallout(lines, i, calloutHead);
+      const { block, next } = scanCallout(lines, i, calloutHead, takes);
       blocks.push(block);
       i = next;
       continue;
@@ -104,7 +105,7 @@ export function markdownToBlockSpans(md) {
     //    block (the server element the BPML parser and Studio write; the canvas
     //    mounts it as a role-shaped node). `> [!tone]` above still wins as a callout.
     if (/^>\s?/.test(line)) {
-      const { block, next } = scanBlockquote(lines, i);
+      const { block, next } = scanBlockquote(lines, i, takes);
       blocks.push(block);
       i = next;
       continue;
@@ -113,7 +114,7 @@ export function markdownToBlockSpans(md) {
     // 7) LIST — a run of bullet ("- "/"+ "/"* ") or ordered ("1. ") items.
     const listItem = matchListItem(line);
     if (listItem) {
-      const { block, next } = scanList(lines, i, listItem.ordered, listItem.task === true);
+      const { block, next } = scanList(lines, i, listItem.ordered, listItem.task === true, takes);
       blocks.push(block);
       i = next;
       continue;
@@ -122,7 +123,7 @@ export function markdownToBlockSpans(md) {
     // 7b) TABLE — a GFM pipe table: a header row, a delimiter row (| --- | :-: |) that
     //     itself contains a pipe, then body rows until a blank line or another block.
     if (isTableStart(lines, i)) {
-      const { block, next } = scanTable(lines, i);
+      const { block, next } = scanTable(lines, i, takes);
       blocks.push(block);
       i = next;
       continue;
@@ -130,7 +131,7 @@ export function markdownToBlockSpans(md) {
 
     // 8) PARAGRAPH — consume consecutive non-blank lines that don't START a new
     //    block, join with a newline, tokenize as inline.
-    const { para, next } = scanParagraph(lines, i);
+    const { para, next } = scanParagraph(lines, i, takes);
     blocks.push(para);
     i = next;
   }
@@ -281,7 +282,7 @@ function matchCalloutHeader(line) {
 
 // scanCallout(lines, i, head) → a callout block + next index. Consumes the header
 // line, then every following "> "-prefixed line as the body (inline-tokenized).
-function scanCallout(lines, i, head) {
+function scanCallout(lines, i, head, takes) {
   const bodyLines = [];
   let j = i + 1;
   while (j < lines.length) {
@@ -298,12 +299,12 @@ function scanCallout(lines, i, head) {
   if (head.title != null) block.title = head.title;
   if (head.collapsible === true) block.collapsible = true;
   if (head.collapsed === true) block.collapsed = true;
-  block.content = tokenizeInline(bodyLines.join("\n"));
+  block.content = tokenizeInline(bodyLines.join("\n"), takes);
   return { block, next: j };
 }
 
 // ── blockquote (no [! header) → a neutral callout ────────────────────────────
-function scanBlockquote(lines, i) {
+function scanBlockquote(lines, i, takes) {
   const bodyLines = [];
   let j = i;
   while (j < lines.length) {
@@ -320,7 +321,7 @@ function scanBlockquote(lines, i) {
   const block = {
     id: mintId(),
     type: "blockquote",
-    content: tokenizeInline(bodyLines.join("\n")),
+    content: tokenizeInline(bodyLines.join("\n"), takes),
   };
   return { block, next: j };
 }
@@ -339,7 +340,7 @@ function matchListItem(line) {
 
 // scanList(lines, i, ordered) → a list block + next index. Consumes a run of
 // items of the SAME ordered-ness; each item's body is inline-tokenized.
-function scanList(lines, i, ordered, task = false) {
+function scanList(lines, i, ordered, task = false, takes) {
   const items = [];
   let j = i;
   while (j < lines.length) {
@@ -347,7 +348,7 @@ function scanList(lines, i, ordered, task = false) {
     if (l.trim() === "") break;
     const item = matchListItem(l);
     if (!item || item.ordered !== ordered || item.task !== task) break;
-    items.push(task ? { content: tokenizeInline(item.body), checked: item.checked === true } : tokenizeInline(item.body));
+    items.push(task ? { content: tokenizeInline(item.body, takes), checked: item.checked === true } : tokenizeInline(item.body, takes));
     j += 1;
   }
   return {
@@ -359,7 +360,7 @@ function scanList(lines, i, ordered, task = false) {
 // ── paragraph ────────────────────────────────────────────────────────────────
 // scanParagraph(lines, i) → a paragraph block + next index. Consumes consecutive
 // non-blank lines that do NOT start another block, joined by newline.
-function scanParagraph(lines, i) {
+function scanParagraph(lines, i, takes) {
   const para = [];
   let j = i;
   while (j < lines.length) {
@@ -371,7 +372,7 @@ function scanParagraph(lines, i) {
   }
   const joined = para.join("\n");
   return {
-    para: { id: mintId(), type: "paragraph", content: tokenizeInline(joined) },
+    para: { id: mintId(), type: "paragraph", content: tokenizeInline(joined, takes) },
     next: j,
   };
 }
@@ -421,13 +422,13 @@ function isTableStart(lines, i) {
   return splitTableRow(head).length === splitTableRow(delim).length;
 }
 
-function scanTable(lines, i) {
+function scanTable(lines, i, takes) {
   const alignments = splitTableRow(lines[i + 1]).map((delimiter) =>
     delimiter.startsWith(":") && delimiter.endsWith(":") ? "center"
       : delimiter.endsWith(":") ? "right" : null,
   );
   const cell = (value, column) => {
-    const content = tokenizeInline(value);
+    const content = tokenizeInline(value, takes);
     return alignments[column] ? { content, align: alignments[column] } : content;
   };
   const head = splitTableRow(lines[i]).map(cell);

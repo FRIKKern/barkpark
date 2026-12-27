@@ -146,5 +146,33 @@ assert.equal(log.some(([kind]) => kind === "resync" || kind === "apply" || kind 
   "a non-halt failure is not treated as final");
 el.dispatchEvent(new window.CustomEvent("bp-flush-pending", { detail: { waitUntil() {} } }));
 assert.equal(calls.at(-1).request_id, plain.request_id, "it is retried with the same identity");
+replies.shift()({ saved: true, request_id: plain.request_id, rev: 9 });
+await tick();
+
+// ── 4. A definite no about the operations releases the batch like a halt ────
+// The server read the operations at the current revision and refused them, so
+// the same batch can never be saved. There is no stored run to put back.
+const NOT_SAVED = "This edit was not saved. Your text is still here.";
+let seq = 4;
+let rev = 9;
+for (const rejected of ["block_not_found", "type_mismatch", "duplicate_id", "locked_block", "constraint"]) {
+  log.length = 0;
+  errors.length = 0;
+  const before = calls.length;
+  send("b-body", ++seq);
+  const refused = calls.at(-1);
+  replies.shift()({ saved: false, request_id: refused.request_id, rejected, reason: NOT_SAVED });
+  await tick();
+  assert.deepEqual(log, [["discard", seq]], `${rejected}: the batch is dropped and nothing is applied`);
+  assert.deepEqual(JSON.parse(JSON.stringify(errors)), [{ code: "paper_ops_refused", error: NOT_SAVED }],
+    `${rejected}: the author is told`);
+  assert.equal(calls.length, before + 1, `${rejected}: the same batch is not sent again`);
+
+  send("b-other", ++seq);
+  assert.equal(calls.length, before + 2, `${rejected}: a later edit is sent`);
+  assert.notEqual(calls.at(-1).request_id, refused.request_id);
+  replies.shift()({ saved: true, request_id: calls.at(-1).request_id, rev: ++rev });
+  await tick();
+}
 
 console.log("halt resync: ok");

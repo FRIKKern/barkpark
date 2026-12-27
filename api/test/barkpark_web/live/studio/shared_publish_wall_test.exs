@@ -54,7 +54,8 @@ defmodule BarkparkWeb.Studio.StudioLive.SharedPublishWallTest do
   end
 
   test "a schema refusal names the field in both Studio publish flashes" do
-    error = {:error, {:schema_validation_failed, %{"author" => ["Required"]}}}
+    finding = %{path: "/author", message: "Required", code: :required, params: %{}}
+    error = {:error, {:schema_validation_failed, %{"author" => ["Required"]}, [finding]}}
     {:noreply, socket} = Shared.do_action(socket(), fn _, _ -> error end, "Published")
     assert Phoenix.Flash.get(socket.assigns.flash, :error) == "author: Required"
 

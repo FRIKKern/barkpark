@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -495,6 +496,9 @@ func (c *Client) MutateResults(mutations []map[string]interface{}) ([]MutationRe
 // changed here is which parser runs, not what this surface is allowed to print.
 func humanAPIError(status int, body []byte) error {
 	if env, ok := apierr.Parse(body); ok {
+		if env.Code == "publish_approval_required" {
+			return errPublishNeedsReview
+		}
 		return fmt.Errorf("%s", env.Summary())
 	}
 	raw := textcut.EllipsisRunes(strings.TrimSpace(string(body)), 200)
@@ -512,8 +516,16 @@ func (c *Client) Publish(typeName, id string) error {
 			"type": typeName,
 		},
 	}
-	return c.Mutate([]map[string]interface{}{mutation})
+	err := c.Mutate([]map[string]interface{}{mutation})
+	if errors.Is(err, errPublishNeedsReview) {
+		return fmt.Errorf("%w: bp doc publish %s %s", err, typeName, id)
+	}
+	return err
 }
+
+// errPublishNeedsReview is the server's 428: it publishes a stored draft only
+// after somebody has read the whole change and confirmed it.
+var errPublishNeedsReview = errors.New("the change must be read and confirmed first, outside this app")
 
 // Unpublish demotes a published document back to a draft via the unpublish
 // mutation. id is the BARE published id, exactly like Publish; the server's

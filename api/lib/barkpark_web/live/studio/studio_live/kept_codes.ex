@@ -7,7 +7,8 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptCodes do
   A codelist stores a code, a string. A document can hold something else
   there (a number, an object, a list), written by an import or the API. The
   flat select and the combobox can only show a string, so they show "Not a
-  code" (`CodelistField`, `:kept`) and post "" for the field with every
+  code" (`CodelistField`, `:kept`; a number is shown and posted as its text,
+  "7") and post "" for the field with every
   change of the form; that "" took the key off the document on an edit to any
   other field. An array of codelist values has one such control per row, and
   turned `[7, {o: 1}, "A1"]` into `["", "", "A1"]` the same way.

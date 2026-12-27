@@ -75,6 +75,7 @@ defmodule Barkpark.Groq.DocumentSource do
     BoundValues,
     Document,
     DraftId,
+    ItemTypes,
     Schema,
     Scope
   }
@@ -1657,7 +1658,7 @@ defmodule Barkpark.Groq.DocumentSource do
     end)
   end
 
-  # An item's GROQ `_type` (item_type/2): its stored `_type`, else its
+  # An item's GROQ `_type` (ItemTypes.type_of/2): its stored `_type`, else its
   # marker field when it has one, else the member's name. A missing key is
   # tested through keyvalue(): strict mode makes `exists(@."k")` on a
   # missing key unknown, and `!unknown` never holds.
@@ -2387,75 +2388,16 @@ defmodule Barkpark.Groq.DocumentSource do
   # ── Array items' `_type` (read compat, slice 3) ──────────────────────────
   #
   # Sanity stores `_type` on every object-array item; Barkpark's single-member
-  # `arrayOf` stores the type in a marker field (`kind`, decision 0005: the
-  # member's `options.typeField`, or `kind` the import writes) or nowhere,
-  # when the member's `name` is the type. GROQ reads the item's `_type` as
-  # item_type/2 says, both on a loaded document (put_item_types/2) and in SQL
-  # (widen_item_types/2), so a filter and a read always agree.
-
-  # Its stored `_type`, else its marker field when the item has one, else
-  # the member's name. nil when none of them says.
-  defp item_type(%{"_type" => type}, _of), do: type
-
-  defp item_type(item, of) do
-    case item_marker(of) do
-      nil -> member_name(of)
-      marker when is_map_key(item, marker) -> if is_binary(item[marker]), do: item[marker]
-      _ -> member_name(of)
-    end
-  end
-
-  # The field that names an item's type: `options.typeField`, else `kind`
-  # when the member does not declare a `kind` of its own (then `kind` is the
-  # user's data, not a type).
-  defp item_marker(%{"options" => %{"typeField" => field}}) when is_binary(field), do: field
-
-  defp item_marker(of) do
-    if Enum.any?(of["fields"] || [], &match?(%{"name" => "kind"}, &1)), do: nil, else: "kind"
-  end
-
-  defp member_name(%{"name" => name}) when is_binary(name) and name != "", do: name
-  defp member_name(_of), do: nil
-
-  def put_item_types(doc, %{fields: fields}) when is_list(fields), do: typed_fields(doc, fields)
-  def put_item_types(doc, _schema), do: doc
-
-  defp typed_fields(obj, fields) do
-    Enum.reduce(fields, obj, fn
-      %{"name" => name} = field, acc when is_binary(name) and is_map_key(acc, name) ->
-        Map.update!(acc, name, &typed_value(&1, field))
-
-      _, acc ->
-        acc
-    end)
-  end
-
-  defp typed_value(items, %{"type" => "arrayOf", "of" => %{"fields" => sub} = of})
-       when is_list(items) and is_list(sub) do
-    Enum.map(items, fn
-      %{} = item ->
-        item = typed_fields(item, sub)
-
-        case item_type(item, of) do
-          type when is_binary(type) -> Map.put_new(item, "_type", type)
-          _ -> item
-        end
-
-      other ->
-        other
-    end)
-  end
-
-  defp typed_value(%{} = obj, %{"type" => t, "fields" => sub})
-       when t in ["composite", "object"] and is_list(sub),
-       do: typed_fields(obj, sub)
-
-  defp typed_value(value, _field), do: value
+  # `arrayOf` stores it in a marker field or nowhere (decision 0005). GROQ
+  # reads the item's `_type` as `ItemTypes.type_of/2` says, both on a loaded
+  # document (put_item_types/2) and in SQL (widen_item_types/2), so a filter
+  # and a read always agree.
+  defdelegate put_item_types(doc, schema), to: ItemTypes, as: :put
 
   # `count(a[_type == "x"]) > 0`, `"x" in a[]._type` and the rest Pushdown
   # reads as {:some, path, pairs} (or {:none, ...}) with a `["_type"]` pair,
   # on an array a type in scope declares as a single-member object array:
-  # that type's branch tests item_type/2 inside the same element jsonpath
+  # that type's branch tests ItemTypes.type_of/2 inside the same element jsonpath
   # ({:item_type, values, marker, name}). An exact check in, an exact check
   # out, so a filter SQL answers today, SQL still answers at any size; every
   # other shape is left as it is.
@@ -2537,7 +2479,7 @@ defmodule Barkpark.Groq.DocumentSource do
       others = (types || Map.keys(scope_schemas(state))) -- Enum.map(declaring, &elem(&1, 0))
 
       # {:some}: a stored `_type` matches in every type, as today. {:none}: a
-      # declaring type's items must all fail item_type/2, so the plain check
+      # declaring type's items must all fail ItemTypes.type_of/2, so the plain check
       # stays only for the other types.
       rest =
         cond do
@@ -2572,9 +2514,9 @@ defmodule Barkpark.Groq.DocumentSource do
         schema != nil,
         {path, of} <- object_arrays(schema, schema.fields || [], [], state.caller_context),
         # A generator, not `marker = ...`: a nil match would filter the row.
-        marker <- [item_marker(of)],
-        marker != nil or member_name(of) != nil,
-        do: {type, path, marker, member_name(of)}
+        marker <- [ItemTypes.marker(of)],
+        marker != nil or ItemTypes.member_name(of) != nil,
+        do: {type, path, marker, ItemTypes.member_name(of)}
   end
 
   defp object_arrays(schema, fields, path, ctx) do

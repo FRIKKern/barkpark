@@ -212,6 +212,10 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               "barkpark_web/controllers/tasks_controller.ex:seal_ctx",
                               "barkpark/content/export.ex:fetch_schema",
                               "barkpark/content/mutations.ex:echo_schema",
+                              # the `_type` a read added to an item, computed
+                              # over the fields the writer can read
+                              # (task-b20940a795db36b2)
+                              "barkpark/content/mutations/added_item_types.ex:drop",
                               # ctx-b6: row_field_visibility_gate and load_task_schema both read the
                               # task schema through task_schema/3 (one read per render), which calls it.
                               "barkpark/tasks/query.ex:task_schema",
@@ -317,7 +321,7 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
   end
 
   test "the helper's own module never touches Envelope, so no unqualified in-module call can leak" do
-    source = File.read!(Path.join(@lib, "barkpark/content/schema.ex"))
+    source = Barkpark.RawFile.read!(Path.join(@lib, "barkpark/content/schema.ex"))
 
     assert source =~ "def get_schema_for_redaction(",
            "the canonical helper is gone from Barkpark.Content.Schema"
@@ -338,7 +342,7 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
     |> ex_files()
     |> Enum.flat_map(fn path ->
       rel = Path.relative_to(path, @lib)
-      lines = path |> File.read!() |> String.split("\n")
+      lines = path |> Barkpark.RawFile.read!() |> String.split("\n")
 
       lines
       |> Enum.with_index()
@@ -356,7 +360,7 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
   defp ex_files(root) do
     root
     |> Path.join("**/*.ex")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.sort()
   end
 

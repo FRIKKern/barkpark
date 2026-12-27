@@ -1,74 +1,34 @@
 /**
- * The bounded pagination law for the places data layer, extracted so the REAL
- * loop is testable (task-32a7f8c07041d4d6).
+ * The bounded page walk behind `fetchPlaces()`. Same rules as
+ * `web/lib/paginate.ts`. This module imports nothing, so `node --test` runs the
+ * shipped loop; `places.ts` cannot be loaded there (`server-only`).
  *
- * WHY THIS FILE EXISTS: `places.ts` imports `server-only`, which is not
- * resolvable under bare `node --test`, so its logic could previously only be
- * tested through hand-kept mirrors (see the header of
- * `__tests__/places.test.ts`). This module deliberately imports nothing, so
- * the pagination behaviour ships and is tested as ONE artifact.
+ * The query API serves 100 rows by default and at most 1000, whatever `limit`
+ * asks for, and a shortened page is not an error. The rules below keep the walk
+ * from reading a shortened page as the end of the list:
  *
- * THE DEFECT IT RETIRES: `fetchPlaces()` issued a single query with no
- * `limit`/`offset`. The Barkpark query API defaults `limit` to 100 (clamped
- * to at most 1000 — query_controller.ex), so past 100 published places the
- * site would silently lose places: no error, no signal, every consumer
- * (landing grid, city index, map, slug lookup) simply seeing a truncated
- * corpus. That is the same silent-wrongness class the chat roster fix
- * legislated against ("PAGINATION COULD NOT TERMINATE",
- * task-35e4fa473743f866) — this is its unpaginated flavor.
- *
- * THE SECOND DEFECT, and why the law below changed (task-a5b10e7a686e37bb):
- * the original law inferred exhaustion from page LENGTH — a page with fewer
- * rows than requested was "the honest end". That inference is only sound while
- * the server honours the requested `limit`. It does not: the query controller
- * clamps it (`min(1000) |> max(1)`). So a caller asking for pages of 2500 got
- * 1000 rows back, read `1000 < 2500` as exhaustion, stopped after ONE request,
- * and reported `truncated: undefined` — a CLEAN termination over a silent
- * prefix, strictly worse than the bug this module was written to retire
- * because it also defeats the `truncated` warning. `web/lib/paginate.ts` fixed
- * this (PR #13657); this edition and the Astro one did not follow, and were
- * safe only by the coincidence that `PLACES_PAGE_LIMIT` is exactly 1000. One
- * edit to that constant reintroduced the defect with nothing to stop it. This
- * port ends that — the protection is caller-INDEPENDENT: it clamps whatever it
- * is handed. Same law as `web/lib/paginate.ts`, not a new one.
- *
- * THE LAW:
- *   - the requested `limit` is CLAMPED to `SERVER_MAX_PAGE_LIMIT` before the
- *     first request, and a caller that asked for more is warned once naming
- *     both numbers. This restores the soundness of the short-page test: the
- *     server can no longer shorten a page behind the walk's back;
- *   - when a page carries the query API's EXACT truncation signal (`hasMore`),
- *     the walk terminates on `hasMore === false` and NOT on page length. A
- *     page that is short but says `hasMore: true` keeps walking;
- *   - `nextOffset` drives the cursor when the server supplies it, otherwise
- *     the offset advances by the RAW page length (never by a post-filter
- *     count — dropping malformed rows must not stall the cursor);
- *   - a page that yields NO forward progress — the server says `hasMore` but
- *     withholds `nextOffset` (it does so past the 100_000 offset ceiling), or
- *     supplies one that does not advance — stops the walk and says
- *     `truncated: "no_advance"` rather than spinning against a clamp;
- *   - a page WITHOUT the signal (a bare array) falls back to the short-page
- *     test, which is now sound because of the clamp;
- *   - the walk is BOUNDED by `maxPages`: if every page comes back full the
- *     cap stops the loop and `truncated: "cap"` says so out loud;
- *   - a FAILED page (the fetcher returns null) mid-walk returns everything
- *     collected so far with `truncated: "failed_page"` — partial truth,
- *     honestly labeled, never a throw (the module's never-throw law).
+ *   - `limit` is clamped to `SERVER_MAX_PAGE_LIMIT`, and a caller that asked for
+ *     more is warned once.
+ *   - When a page carries `hasMore`, that decides whether to go on, not the page
+ *     length. A page without it (a bare array) ends the walk when it is shorter
+ *     than the clamped limit.
+ *   - `nextOffset` moves the cursor when the server sends it, otherwise the RAW
+ *     page length does. Never use a count taken after filtering: dropped rows
+ *     would stall the cursor.
+ *   - No progress stops the walk with `truncated: "no_advance"`. The server
+ *     sends `hasMore` without `nextOffset` past offset 100 000, where another
+ *     read would return the same page.
+ *   - `maxPages` bounds the walk: `truncated: "cap"`.
+ *   - A failed page (null) after the first returns the rows read so far with
+ *     `truncated: "failed_page"`. It never throws.
  */
 
 /**
- * The largest page the document query will serve, whatever a caller asks for:
- * `query_controller.ex` clamps `limit` to `min(1000) |> max(1)`. Requesting
- * more does not fail — it silently returns a page of 1000, which is precisely
- * what made the old short-page law unsound. Keep this in step with the
- * controller, and with `web/lib/paginate.ts`'s constant of the same name.
+ * The largest page the document query serves: `query_controller.ex` clamps
+ * `limit` with `min(1000) |> max(1)`. Keep this in step with the controller and
+ * with the constant of the same name in `web/lib/paginate.ts`.
  */
 export const SERVER_MAX_PAGE_LIMIT = 1000;
-
-export interface PageResult {
-  /** Raw rows of one page, or null when the page fetch failed outright. */
-  rows: unknown[] | null;
-}
 
 /**
  * The rich page shape: the rows PLUS the query API's truncation signal. A
@@ -110,8 +70,8 @@ export async function collectAllPages(
   fetchPage: (limit: number, offset: number) => Promise<FetchedPageResult>,
   { limit, maxPages }: { limit: number; maxPages: number },
 ): Promise<CollectedPages> {
-  // Never ask for more than the server will serve. Asking for 2500 and being
-  // handed 1000 is the whole defect: the walk read the short page as the end.
+  // Never ask for more than the server will serve: a page cut to 1000 rows
+  // would look like the short last page.
   const pageLimit = Math.max(1, Math.min(limit, SERVER_MAX_PAGE_LIMIT));
   if (limit > SERVER_MAX_PAGE_LIMIT && !warnedOverLimit) {
     warnedOverLimit = true;
@@ -127,8 +87,7 @@ export async function collectAllPages(
   for (let page = 0; page < maxPages; page++) {
     const result = await fetchPage(pageLimit, offset);
     if (result === null) {
-      // First page failing means we have nothing — that is the existing
-      // degrade-to-empty behaviour. A later page failing means partial truth.
+      // First page failed: nothing was read, so there is nothing partial to flag.
       return page === 0 ? { rows } : { rows, truncated: "failed_page" };
     }
 

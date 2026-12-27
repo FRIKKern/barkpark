@@ -22,6 +22,11 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTabs do
 
   The old Studio keeps its rows (`LocalizedTextField`): this is drawn only
   where the field has an `:id_base`, the desk.
+
+  An image's alt text stored one per language is drawn here too
+  (`Desk.ImageParts`). Its schema does not say which language is the primary,
+  so neither do the tabs (`:ranked` false), and its boxes are no inputs of the
+  form (`:attrs`, a language to the attributes its box has besides).
   """
 
   use Phoenix.Component
@@ -42,8 +47,11 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTabs do
       Map.merge(assigns, %{
         langs: langs,
         primary: primary,
+        # The one named primary; without a ranking the field only opens on it.
+        named: if(assigns.ranked, do: primary),
         map: map,
-        fallback: fallback(map, primary, field.fallback_chain || [], langs),
+        fallback:
+          if(assigns.ranked, do: fallback(map, primary, field.fallback_chain || [], langs)),
         format: field.format || :plain,
         title: title(field),
         base: assigns.id_base
@@ -64,7 +72,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTabs do
             aria-selected={to_string(lang == @primary)}
             aria-controls={panel_id(@base, lang)}
             tabindex={if lang == @primary, do: "0", else: "-1"}
-            title={lang_label(lang, @primary)}
+            title={lang_label(lang, @named)}
             phx-click={select(@base, lang)}
           ><%= lang %><span :if={filled?(@map, lang)} class="filled" aria-label={gettext(", has text")}></span><span :if={errors(@errors, lang) != []} class="has-error" aria-label={gettext(", has an error")}></span></button>
         </div>
@@ -86,8 +94,10 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTabs do
               on_change={@on_change}
               readonly={@readonly}
               wrap_key={@wrap_key}
+              row={@row}
               title={@title}
-              aria_label={lang_label(lang, @primary)}
+              aria_label={lang_label(lang, @named)}
+              attrs={@attrs.(lang)}
             />
             <span :for={err <- errors(@errors, lang)} class="error" data-error-for={lang}><%= err %></span>
           </div>
@@ -103,15 +113,23 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTabs do
   # A tab's click: it is selected and in the Tab order, the others are not,
   # and its panel is the one shown. JS commands outlive the server's redraws.
   defp select(base, lang) do
-    tabs = ~s([id="#{base}-tabs"] > [role="tab"])
-    panels = ~s([id="#{base}-panels"] > [role="tabpanel"])
+    tabs = by_id("#{base}-tabs") <> ~s( > [role="tab"])
+    panels = by_id("#{base}-panels") <> ~s( > [role="tabpanel"])
 
     JS.set_attribute({"aria-selected", "false"}, to: tabs)
     |> JS.set_attribute({"tabindex", "-1"}, to: tabs)
     |> JS.set_attribute({"aria-selected", "true"})
     |> JS.set_attribute({"tabindex", "0"})
     |> JS.set_attribute({"hidden", ""}, to: panels)
-    |> JS.remove_attribute("hidden", to: ~s([id="#{panel_id(base, lang)}"]))
+    |> JS.remove_attribute("hidden", to: by_id(panel_id(base, lang)))
+  end
+
+  # In a row the id holds the row's key in quotes (`rows[_key=="a"].intro`).
+  # Unescaped they ended the selector: the tab did nothing, and only the first
+  # language could be reached.
+  defp by_id(id) do
+    escaped = id |> String.replace("\\", "\\\\") |> String.replace("\"", "\\\"")
+    ~s([id="#{escaped}"])
   end
 
   defp input_name("", lang), do: lang

@@ -169,8 +169,7 @@ completed 2026-06-10 (`continue-on-error` dropped at that point); a failing
 test suite now prevents merge. Its job **id** is `mix-test`; the check that
 shows up on the PR is its display name,
 `Test (Elixir and OTP from .tool-versions) (<partition>)`, inside the workflow
-named `elixir`. There is no check called "Elixir Test" —
-that name is folklore, and searching for it finds nothing. **The name a reader
+named `elixir`. There is no check called "Elixir Test". **The name a reader
 looking for "the Elixir gate" actually wants is `Elixir gate`**: the `elixir`
 workflow's `elixir-gate` aggregator, which is un-matrixed (so its check-run name
 is exactly that string), runs `if: always()`, and fails when any upstream job
@@ -182,7 +181,7 @@ require — `Test (…)` is a job underneath it.
 
 **What `mix-test` runs on a PR (since 2026-12-04).** Main runs the full suite in
 three cells at every sha. A PR runs ONE cell only when every changed path is an
-`api/test/**/*_test.exs` file, a non-door `api/lib/**.ex` with a mirror test, or
+`api/test/**/*_test.exs` file or a plugin's own test, a non-door `api/lib/**.ex` with a mirror test, or
 outside the Elixir test path set; the cell runs those tests, the mirrors, and the
 selector's whole ALWAYS set (`--print-always`: pins plus the derived tenancy,
 token, authz and secret censuses). A door, an unmirrored lib file, config, priv,
@@ -191,19 +190,21 @@ so push after labelling) keeps the three-cell impacted selection. The
 dispatcher's `scope` step decides. A miss reds main and is fixed forward
 (`elixir-main-red-attribution.yml` files it against the merge).
 
+**A skipped test group keeps the PR red (Pelle, 2026-12-23).** The editor's slow
+groups run on a PR only with the label `full-ci`; adding it starts them, on a
+draft when it is marked ready. Until both have passed, `Round-trip smoke + bundle freshness` is red and nobody
+merges: the 2026-12-02 rule that slow suites may wait for main is over for them.
+The check is not required, so GitHub does not stop you.
+`scripts/skipped-group-check.sh` holds it.
+
 **Gate ORDER inside `mix-test` is load-bearing** (task-openapi-drift-chronic).
 The two generated-artifact freshness gates — `OpenAPI drift check` and
 `Paper-component golden-parity freshness` — plus the `Plugins-off boot
 invariant` step run **after** `mix test`, under an `if:` that ignores the TEST
-result but still requires the `build` and `db` steps to have succeeded (so a
-broken compile does not cascade into a bogus "stale artifact" red). They used to
-run before it. Because a failed step
-aborts the rest of the job, one stale byte in `docs/openapi.json` on `main`
-meant every open PR reported **zero** test results — a generated-file nit
-masking the real suite, twice in one afternoon on 2026-07-13. Order is the whole
-fix: both gates are still merge-blocking and unchanged in strength, and
-`!cancelled()` means a red suite and a stale artifact are now reported
-**independently** rather than each hiding the other. **Do not move a freshness
+result but still requires `build` and `db` to have succeeded (so a broken
+compile is no bogus "stale artifact" red). Above it, one stale byte in
+`docs/openapi.json` on `main` hid every PR's test results: a failed step aborts
+the job. With `!cancelled()` both reds show. **Do not move a freshness
 gate back above `mix test`.** The drift failure names its own remedy
 (`cd api && mix barkpark.openapi`), and
 `api/test/barkpark/api/openapi_test.exs` carries the asserts that make that
@@ -255,7 +256,7 @@ the PR side survivable: a PR-time selector reads compile-time edges and cannot
 see a runtime-only caller, so main-per-sha plus the nightly is the net under it.
 
 **The fail-safe is a polarity, not a list.** Exactly two path shapes can narrow —
-`api/lib/**/*.ex` and `api/test/**/*_test.exs`. Everything else selects `ALL`,
+`api/lib/**/*.ex` and `api/test/**/*_test.exs` (or a plugin's own test). Everything else selects `ALL`,
 along with an empty diff, an unresolvable `HEAD^1`, a failed `mix xref`, a lib
 file with no module in it, and a missing or empty selection file. Nothing is
 enumerated, so a new kind of path can only ever make this run more. Since an

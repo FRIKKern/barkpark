@@ -28,6 +28,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   alias BarkparkWeb.Studio.StudioLive.Handlers.{
     RemoteValues,
     RichTextRemote,
+    RowMounts,
     TextConfirmed,
     UnsavedBases,
     UnsavedObjects
@@ -91,7 +92,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
       # rich text the read replaced is drawn anew (`RowMounts`).
       |> then(fn s ->
         if shown && BarkparkWeb.Studio.StudioLive.PostIdentity.of(s) == shown,
-          do: BarkparkWeb.Studio.StudioLive.Handlers.RowMounts.replaced(s, was),
+          do: RowMounts.replaced(s, was),
           else: s
       end)
 
@@ -223,6 +224,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
          # Its row strings too, as the title (task-31ff92f48c200868).
          |> RemoteValues.push_rows(socket.assigns[:editor_form] || %{}, updated_form)
          |> RichTextRemote.push(socket.assigns[:editor_form] || %{}, updated_form)
+         |> RowMounts.languages(socket.assigns[:editor_form], updated_form)
          |> PostedEdits.remote(socket.assigns[:editor_form] || %{}, updated_form)
          |> took_frame(doc_data)
          |> PostBases.remember(doc_data)
@@ -279,6 +281,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
       editor_store_over: row_key(socket.assigns[:editor_doc]),
       desk_row_tags: next_tags
     )
+  end
+
+  @doc """
+  The draft another editor's last frame was of is discarded, and `editor_doc`
+  is the published row read again. That row can be the one the frame arrived
+  over, so the frame would still count as the newest version seen
+  (`seen_doc/1`): the row takes its place (task-587080a7cb3415ad). It keeps
+  the frame's place in commit order, so an older frame of the dead draft that
+  comes late is still dropped (`older_than_taken?/2`).
+  """
+  def drop_frame(socket) do
+    seen =
+      case {socket.assigns[:editor_store_doc], socket.assigns[:editor_doc]} do
+        {%{} = frame, %{} = own} -> Map.put(own, :event_id, Map.get(frame, :event_id))
+        _ -> nil
+      end
+
+    assign(socket, editor_store_doc: seen, editor_store_over: row_key(seen))
   end
 
   defp row_key(%{doc_id: id} = doc), do: {id, Map.get(doc, :updated_at), Map.get(doc, :rev)}
@@ -438,6 +458,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         |> RemoteValues.push_rows(local, form)
         |> RemoteValues.note_rows(base, theirs, form)
         |> RichTextRemote.push(local, form)
+        |> RowMounts.languages(local, form)
         |> PostedEdits.remote(local, form)
         |> assign(
           editor_form: form,
@@ -920,6 +941,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
          |> RemoteValues.push(old_form, new_form)
          |> RemoteValues.push_rows(old_form, new_form)
          |> RichTextRemote.push(old_form, new_form)
+         |> RowMounts.languages(old_form, new_form)
          |> push_rebuilt_beta_blocks(socket.assigns[:editor_doc])}
     end
   end

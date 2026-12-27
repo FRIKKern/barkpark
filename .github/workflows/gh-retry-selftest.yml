@@ -17,6 +17,8 @@ on:
     paths:
       - "scripts/gh-retry.sh"
       - "scripts/gh-retry-selftest.sh"
+      - "scripts/release-prebuilt.sh"
+      - "scripts/release-prebuilt-selftest.sh"
       - ".github/workflows/gh-retry-selftest.yml"
       - ".github/workflows/release-artifact.yml"
   push:
@@ -24,6 +26,8 @@ on:
     paths:
       - "scripts/gh-retry.sh"
       - "scripts/gh-retry-selftest.sh"
+      - "scripts/release-prebuilt.sh"
+      - "scripts/release-prebuilt-selftest.sh"
       - ".github/workflows/gh-retry-selftest.yml"
       - ".github/workflows/release-artifact.yml"
 
@@ -50,10 +54,19 @@ jobs:
       - uses: actions/checkout@v7
       - name: Classifier arms (non-retryable fails fast, transient retries)
         run: bash scripts/gh-retry-selftest.sh
-      - name: release-artifact.yml actually calls the helper
+      - name: A published build release is never changed
+        run: bash scripts/release-prebuilt-selftest.sh
+      - name: release-artifact.yml actually calls the helpers
         run: |
           set -euo pipefail
           # A green selftest on a helper nothing invokes measures nothing.
-          n=$(grep -c 'scripts/gh-retry.sh release ' .github/workflows/release-artifact.yml)
-          echo "release-artifact.yml gh-retry.sh call sites: $n"
-          [ "$n" -eq 2 ] || { echo "expected 2 (create + upload), got $n" >&2; exit 1; }
+          n=$(grep -c 'gh-retry.sh" ' scripts/release-prebuilt.sh)
+          echo "release-prebuilt.sh gh-retry.sh call sites: $n"
+          [ "$n" -eq 2 ] || { echo "expected 2 (create a draft + publish it), got $n" >&2; exit 1; }
+          grep -q 'bash scripts/release-prebuilt.sh "$GITHUB_SHA"' .github/workflows/release-artifact.yml
+          if grep -nE 'release (upload|delete)' scripts/release-prebuilt.sh; then
+            echo "a published release must not be changed or deleted" >&2; exit 1
+          fi
+          if grep -n 'release upload' .github/workflows/release-artifact.yml; then
+            echo "a published release must not be uploaded to" >&2; exit 1
+          fi

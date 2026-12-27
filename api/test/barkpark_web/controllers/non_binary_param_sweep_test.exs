@@ -33,7 +33,6 @@ defmodule BarkparkWeb.NonBinaryParamSweepTest do
   alias Barkpark.Search.SurfaceConfigs
   alias BarkparkWeb.ParamCoercion
 
-  @token "barkpark-dev-token"
   @ds "test"
 
   describe "ParamCoercion.bin/1 — the shared coercion seam" do
@@ -53,7 +52,9 @@ defmodule BarkparkWeb.NonBinaryParamSweepTest do
 
   describe "no controller 500s on a non-binary query param" do
     setup %{conn: conn} do
-      Auth.create_token(@token, "dev", "param-sweep", ["read", "write", "admin"])
+      # This test's own token: a shared one queues the async files (gh-36553).
+      token = "param-sweep-#{System.unique_integer([:positive])}"
+      Auth.create_token(token, "dev", "param-sweep", ["read", "write", "admin"])
       SurfaceConfigs.seed_defaults!()
 
       {:ok, _} =
@@ -64,7 +65,7 @@ defmodule BarkparkWeb.NonBinaryParamSweepTest do
 
       # A read+write+admin token satisfies both :require_token (legacy) and
       # :require_admin (synonyms) routes; the public :api routes ignore it.
-      {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> @token)}
+      {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> token)}
     end
 
     # One row per GET endpoint that reads a scalar query param. Sending BOTH `q`
@@ -103,7 +104,8 @@ defmodule BarkparkWeb.NonBinaryParamSweepTest do
   # in a synchronous request test; its catch-all is covered by the code fix.)
   describe "no controller 500s on a non-binary pagination param" do
     setup %{conn: conn} do
-      Auth.create_token(@token, "dev", "pagination-sweep", ["read", "write", "admin"])
+      token = "pagination-sweep-#{System.unique_integer([:positive])}"
+      Auth.create_token(token, "dev", "pagination-sweep", ["read", "write", "admin"])
       SurfaceConfigs.seed_defaults!()
 
       {:ok, _} =
@@ -112,7 +114,7 @@ defmodule BarkparkWeb.NonBinaryParamSweepTest do
           @ds
         )
 
-      {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> @token)}
+      {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> token)}
     end
 
     @pagination_endpoints [

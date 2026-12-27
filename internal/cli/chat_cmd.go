@@ -240,6 +240,12 @@ func runChatUnarchive(out *writer, g globals, ctx manifest.Context, args []strin
 		return usageErrf(out, func() { printChatUnarchiveHelp(out) },
 			"bp chat unarchive needs exactly one session id (got %d)", len(ids))
 	}
+	if needsProdConfirm(g, ctx, nil, g.yes) {
+		if !confirmProdWrite(out, manifest.Command{Noun: "chat", Verb: "unarchive"}, ctx) {
+			out.errf("aborted: prod write not confirmed")
+			return exitUsage
+		}
+	}
 
 	client := apiclient.New(apiclient.Config{BaseURL: ctx.Server, Token: ctx.Token})
 	session, status, raw, err := client.UnarchiveChatSessionRaw(ids[0])

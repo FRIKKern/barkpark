@@ -275,7 +275,9 @@ defmodule Barkpark.Content.Papers.BpmlView do
   `Bpml.SectionLayout.check/2`, the arrangement verbs' gate). Between the
   two, a list item id pushed twice in one block is refused (422 `bpml`,
   `Bpml.ListItems.check_ids/2`), and a list item with an id gets back what
-  BPML cannot spell (`Bpml.ListItems.carry/2`).
+  BPML cannot spell (`Bpml.ListItems.carry/2`). A list whose `task` the copy
+  changed to another text is refused too (422 `bpml`,
+  `Bpml.ListItems.check_tasks/2`).
   Refused, writing nothing, when the view cannot be built or printed. The
   Paper the ops leave is checked as saved (`saved_check/1`).
   """
@@ -298,6 +300,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
     with {:ok, shown, fields, pulled} <- verified_view(paper, dataset, copy["bpmlView"]),
          pulled = BlockIds.ensure_block_ids(pulled),
          {:ok, pushed, notes} <- CalloutBody.resolve(stored, shown, pulled, copy),
+         :ok <- ListItems.check_tasks(pushed, BlockIds.ensure_block_ids(stored)),
          {:ok, pushed, view_notes} <-
            older_view(paper, {stored, shown, fields}, pulled, pushed, copy),
          {:ok, target} <-
@@ -603,10 +606,27 @@ defmodule Barkpark.Content.Papers.BpmlView do
     else
       with {:ok, paper} <- Bpml.clean_copy(copy),
            blocks = paper["blocks"] || [],
+           :ok <- ListItems.check_tasks(blocks, []),
            :ok <- check_target(nil, blocks, nil, paper) do
         {:ok, paper}
       end
     end
+  end
+
+  @doc """
+  `ListItems.check_tasks/2` for a whole `<paper>` sent to the ingest door, which
+  replaces the Paper's blocks when it exists. `scope` is the write's own.
+  """
+  @spec check_ingest(String.t(), [map()], String.t(), keyword()) :: :ok | {:refused, map()}
+  def check_ingest(slug, blocks, dataset, scope),
+    do: ListItems.check_tasks(blocks || [], stored_blocks(slug, dataset, scope))
+
+  @doc "The blocks stored for `slug`, each with an id; none when there is no such Paper."
+  @spec stored_blocks(String.t(), String.t(), keyword()) :: [map()]
+  def stored_blocks(slug, dataset, scope) do
+    paper = Content.get_paper(slug, dataset, scope)
+    blocks = (paper && Projection.read_blocks(paper.content || %{})) || []
+    BlockIds.ensure_block_ids(blocks)
   end
 
   @doc """

@@ -57,7 +57,5 @@ in an Android release build:
 ## CI gate
 
 `.github/workflows/mobile.yml` runs typecheck, lint and jest when this folder,
-the root `pnpm-workspace.yaml`, the workflow itself or most of the files listed
-above change. It does not watch `internal/pdrender/sheet.go`,
-`api/priv/portable_doc_app_packs/`, `chat_context_band_vocabulary.json`,
-`status-manifest.json` or `capstone.json`. It is not a required check.
+the root `pnpm-workspace.yaml`, the workflow itself or any of the files listed
+above change. It is not a required check.
