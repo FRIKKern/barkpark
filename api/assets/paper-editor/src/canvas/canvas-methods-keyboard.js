@@ -1,4 +1,6 @@
 import {
+  canTurn,
+  canTurnByKey,
   duplicateTopLevel,
   moveTopLevel,
   topLevelIndexAtSelection,
@@ -6,7 +8,9 @@ import {
 } from "./block-handle.js";
 import { insertSlashTypeAtSelection } from "./command-palette.js";
 import { isFigureSingletonCanvas } from "./figure-context.js";
+import { joinWay, keepsBesideText } from "./joining.js";
 import { slashTriggerAllowsParent } from "./slash-insert.js";
+import { inTable } from "./table-keys.js";
 
 // Only a bare Enter closes an empty picker; Shift/Mod/Alt+Enter stay with it.
 const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey || event.altKey;
@@ -41,7 +45,8 @@ const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey 
         moveTopLevel(this._editor, index, key === "ArrowUp" ? index - 1 : index + 1);
         return true;
       }
-      if (!event.shiftKey && (key === "d" || key === "D")) {
+      // In a table on a Mac, Ctrl+D deletes forward, as in any text there. Cmd+D duplicates.
+      if (!event.shiftKey && (key === "d" || key === "D") && !(joinWay(event) && inTable(this._editor.state.selection))) {
         event.preventDefault();
         duplicateTopLevel(this._editor, topLevelIndexAtSelection(this._editor));
         return true;
@@ -58,7 +63,8 @@ const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey 
         const kind = { 0: "paragraph", 1: "h1", 2: "h2", 3: "h3", 4: "task", 5: "bullet", 6: "ordered", 8: "bullet" }[digit];
         if (kind) {
           event.preventDefault();
-          turnTopLevelInto(this._editor, topLevelIndexAtSelection(this._editor), kind);
+          const index = topLevelIndexAtSelection(this._editor);
+          if (canTurnByKey(this._editor, index)) turnTopLevelInto(this._editor, index, kind);
           return true;
         }
       }
@@ -87,19 +93,26 @@ const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey 
         if ((itemType === "listItem" || itemType === "taskItem") && $from.index(-1) === 0 && $from.index(-2) === 0) {
           if (this._editor.commands.liftListItem(itemType)) { event.preventDefault(); return true; }
         }
-        if ($from.depth === 1 && $from.parent.type.name === "pullquote") {
+        // A quote with a name under it is not turned: the name would go.
+        const turns = $from.depth === 1 && canTurn(this._editor, $from.index(0));
+        if (turns && $from.parent.type.name === "pullquote") {
           event.preventDefault();
           this._editor.commands.setNode("paragraph");
           return true;
         }
         // A plain quote turns back into text the same way, keeping its id
         // (owner ruling 2026-10-03 #62), instead of joining the block above.
-        if ($from.depth === 1 && $from.parent.type.name === "blockquote") {
+        if (turns && $from.parent.type.name === "blockquote") {
           event.preventDefault();
           turnTopLevelInto(this._editor, $from.index(0), "paragraph");
           return true;
         }
       }
+    }
+    // Nothing else is lost by joining two blocks either, with any key held.
+    if (this._editable && this._editor && keepsBesideText(this._editor, event)) {
+      event.preventDefault();
+      return true;
     }
     // P5 MARKDOWN SOURCE-MODE — Mod-Shift-m (Cmd-Shift-M on mac / Ctrl-Shift-M
     // elsewhere) ENTERS source mode from the rich editor. Detected FIRST, before the
