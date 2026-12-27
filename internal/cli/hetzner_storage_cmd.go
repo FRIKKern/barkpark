@@ -857,5 +857,5 @@ EXAMPLES
   bp cloud hetzner storage bucket create --name barkpark-backups --location fsn1
   pg_dump db | gzip | bp cloud hetzner storage object put --bucket barkpark-backups --key adhoc.sql.gz -
   bp cloud hetzner storage object presign --bucket barkpark-backups --key adhoc.sql.gz --expires 12h`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("bucket delete, object rm"))
 }

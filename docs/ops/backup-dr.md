@@ -43,19 +43,19 @@ export HETZNER_S3_ACCESS_KEY=… HETZNER_S3_SECRET_KEY=…  # or --s3-access-key
 
 ## Backup — routine
 
-`--bucket` is **required on every verb**: omit it and the command exits **2** with
-a usage error, having done nothing.
+`--bucket` is **required on every verb**: omit it and the command exits **2**,
+having done nothing.
 
 ```bash
 bp cloud hetzner backup create --database-url "$DATABASE_URL" \
     --bucket <your-bucket> --prefix <your-prefix>          # pg_dump → gzip → S3
 bp cloud hetzner backup list --bucket <your-bucket> --prefix <your-prefix>
 bp cloud hetzner backup prune --bucket <your-bucket> --prefix <your-prefix> \
-    --keep 168 --yes                                       # retention (e.g. 7d hourly)
+    --keep 168 -y                                          # retention (e.g. 7d hourly)
 ```
 
-`prune` wants exactly one rule — `--keep <n>` **or** `--older-than <30d>`; `--yes`
-skips its destructive confirm.
+`prune` wants one rule: `--keep <n>` or `--older-than <30d>`. Without a terminal
+it deletes without asking; `-y` skips the question.
 
 ## Restore — procedure (followed in the drill)
 

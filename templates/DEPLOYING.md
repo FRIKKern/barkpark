@@ -22,6 +22,10 @@ scripts/bp-vercel-quick-setup.sh \
 read-only token, wires Vercel env, and deploys. The script prints the live URL.
 Run `bp vercel --help` for every flag.
 
+When the server is remote, or a local one named `prod` or `production`, it asks
+once before the first write. A script or an agent has no terminal to answer at
+and gets exit 2 with nothing written: add `--yes` there.
+
 ## Static sites (no Barkpark backend)
 
 Not every site needs a content backend. For a plain static marketing page,
@@ -192,7 +196,7 @@ internal/cli/cli.go            case "vercel": return runVercel(out, g, rest[1:])
 ```
 bp vercel quick-setup --site <slug> --app-dir <path> \
                       [--schema f --seed f --publish-type t] \
-                      [--vercel-team t] [--no-deploy]
+                      [--vercel-team t] [--no-deploy] [--yes]
 # static site (no Barkpark backend — skips workspace/schema/seed/token):
 bp vercel quick-setup --static <dir-or-.html> [--vercel-project p] [--vercel-team t]
 ```

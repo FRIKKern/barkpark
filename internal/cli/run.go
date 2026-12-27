@@ -716,7 +716,7 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 	// /v1/meta (absence of the field falls back fail-closed). (scoped_admin still
 	// attempts — the guard is local UX, not the client preflight-refuse that
 	// rule #2 forbids.)
-	askAboutProd := cmd.Writes && isProd(ctx, m) && !g.yes && !serverDeclaredNonProd(ctx.Server)
+	askAboutProd := cmd.Writes && needsProdConfirm(g, ctx, m, g.yes)
 	// A publish at a terminal asks one question, below, with the change and the
 	// server's name in it.
 	if askAboutProd && !askAboutPublish {

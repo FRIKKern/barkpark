@@ -7,10 +7,10 @@ One command, any agent. Point an AI at Barkpark — local or Cloud — and it go
 
 Every unit of work — build, research, plan, audit, spike — runs under a claimed task: if no row names it, create one and claim it FIRST, then work. Unregistered work is unrecoverable — a lost session is rebuilt only from the ledger, and "what has been going on lately" is answerable only from task events.
 
-Written as mechanism, not exhortation — an agent that *believes* it registered its work behaves exactly like one that did. Before you trust a write:
+An agent that *believes* it registered its work behaves exactly like one that did. Before you trust a write:
 
-- A write to a remote server without `--yes` aborts — exit 2, `prod write not confirmed`.
-- A write never reads a piped stdin unless you pass `--file -`. Since #14994 `bp` ignores the pipe and proceeds (it used to abort), printing `piped stdin is unused` where the verb takes `--file`, so pass data as arguments.
+- A write to a remote server, or a local one named `prod` or `production`, aborts without `--yes` when there is no terminal to ask at — exit 2, `prod write not confirmed`. `bp task create` never asks: exit 1.
+- A write never reads a piped stdin unless you pass `--file -`. `bp` ignores the pipe and proceeds, printing `piped stdin is unused` where the verb takes `--file`, so pass data as arguments.
 - A printed receipt is not persistence. Read the row back and match a string you wrote.
 
 One Go constant (`internal/cli/movement_doctrine.go`) feeds the `bp onramp agents-md` block, the `bp mcp serve` instructions and `bp task prime`'s lead line; `movement_doctrine_test.go` reds if a surface drops it. Repo-local mechanics (PR trailers, merge gates) stay out — that block lands in other people's repos — and live in [TASK-SYSTEM](TASK-SYSTEM.md).
@@ -110,9 +110,9 @@ bp doc ls note --perspective raw
 for tag in docs search; do
   bp doc mutate --yes --file '{"mutations":[{"create":{"_id":"'$tag'","_type":"tag","title":"'$tag'"}},{"publish":{"id":"'$tag'","type":"tag"}}]}'
 done
-bp doc ls tag                                    # both now registered
+bp doc ls tag  # both now registered
 
-bp task create "Draft the launch note" --publish \
+bp task create "Draft the launch note" --publish --yes \
   --set 'priority:=1' \
   --set description="Write and publish the product launch note as a first agent-authored task." \
   --set 'tags:=[{"tag":"docs","strength":80,"rationale":"launch-note authoring is documentation work"},{"tag":"search","strength":40,"rationale":"the note should be findable via FTS once published"}]' \

@@ -1901,5 +1901,5 @@ EXAMPLE
   bp cloud hetzner instance export gyldendal.barkpark.cloud --out gyldendal.tar.gz
   bp cloud hetzner instance import gyldendal.tar.gz --target 203.0.113.7 --yes
   bp cloud hetzner instance audit --external @,www,api,mail,guerrilla -o json`
-	out.outf("%s", help)
+	out.outf("%s", help+hzTeardownHelp)
 }

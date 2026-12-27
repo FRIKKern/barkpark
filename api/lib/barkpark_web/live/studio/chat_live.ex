@@ -6737,7 +6737,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
   defp task_create_prompt(wish) do
     """
     Author and publish a Barkpark task for this wish: #{wish}
-    Meet the authoring rubric: a crisp title; a description carrying the WHY and the shape of done; acceptance_criteria as {criterion, met: false, evidence: ""} entries; a priority (0 = highest); and 1-12 weighted tags picked from the REGISTERED tag registry ({tag, strength, rationale} — list the registered tags first). Create it with `bp task create … --publish`; if the publish wall rejects it, fix exactly what it names and republish. Report the task id once it is live.
+    Meet the authoring rubric: a crisp title; a description carrying the WHY and the shape of done; acceptance_criteria as {criterion, met: false, evidence: ""} entries; a priority (0 = highest); and 1-12 weighted tags picked from the REGISTERED tag registry ({tag, strength, rationale} — list the registered tags first). Create it with `bp task create … --publish --yes`; if the publish wall rejects it, fix exactly what it names and republish. Report the task id once it is live.
     """
   end
 

@@ -108,7 +108,7 @@ func runTaskCreate(out *writer, g globals, ctx manifest.Context, tail []string) 
 	// prod-looking target needs confirmation unless --yes, or unless the server
 	// itself advertises production:false on /v1/meta (absence stays fail-closed).
 	// Deliberately NOT confirmProdWrite: this path hard-aborts non-interactively.
-	if isProdServer(ctx.Server) && !g.yes && !serverDeclaredNonProd(ctx.Server) {
+	if needsProdConfirm(g, ctx, nil, g.yes) {
 		out.userErr("prod write to %s needs confirmation — re-run with --yes", ctx.Server)
 		return exitGeneric
 	}
@@ -1095,7 +1095,8 @@ flags:
                    printed task id before retrying.
 
 write globals: --dry-run (print the request, don't send) · --yes (skip the
-prod confirmation) · -o json (structured receipt)
+prod confirmation) · -o json (structured receipt) · --no-retry (send it once;
+exit 9 means the task may exist and prints how to check, exit 7 rate limited)
 
 reading it back: a new task (and any --set/patch) writes the DRAFT. Read it
 with the drafts. prefix — bp doc get task drafts.<id> --perspective raw. A bare
