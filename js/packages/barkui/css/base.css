@@ -656,3 +656,566 @@
    build/vocabulary.mjs KEYFRAMES). Each only turns its element, so no shared
    motion can change a colour, a size or whether a thing is seen. */
 @keyframes bark-spin { to { rotate: 1turn; } }
+
+/* The clean look, data-look="clean" on <html> or on any element: calm, exact, dense without being tight. Six parts have
+   it so far: the button, the segmented control, the text field, the menu, the popover and the toolbar, with the triggers
+   of the two that open. The rest keep today's look inside it. data-look="retro" is the name of today's look: it gives a
+   piece of a clean page back to it. With no data-look, no rule below this line matches anything.
+     nearest   the nearest data-look wins, both ways and at any depth (@scope). A data-corner on the same element, or
+               nearer to the part, keeps its corner and its focus ring; a data-skin, data-surface or data-depth there, or
+               a skin other than neutral anywhere above, keeps its colours: the look then gives the shape alone.
+     names     every value stands in a --bark-clean-* name on the root, and no --ui-* name is changed on anything that
+               holds other parts, so a part the look does not know, and a retro piece, read the sheet's own as before.
+     order     after the layers and in none, as the quiet profile, since apps load the parts both in their layer and one
+               by one. Each selector here counts [data-slot] once more than it needs, which is what lifts it over a
+               part's own sheet in the second case.
+   A profile of its own (data-profile="quiet") inside a clean page is left as it is. */
+
+/* First the skin's own colours under the look's names: for a root that names a skin or stands on one, and for whatever
+   inside a clean page has colours of its own. */
+[data-look="clean"],
+[data-look="clean"] :is([data-skin], [data-bp-theme], [data-surface], [data-depth]) {
+  --bark-clean-desk: var(--ui-background);
+  --bark-clean-window: var(--ui-background);
+  --bark-clean-pane: var(--ui-background);
+  --bark-clean-menu: var(--ui-background);
+  --bark-clean-well: var(--ui-background);
+  --bark-clean-ink: var(--ui-foreground);
+  --bark-clean-soft: var(--ui-muted-foreground);
+  --bark-clean-faint: var(--ui-muted-foreground);
+  --bark-clean-hair: var(--ui-border);
+  --bark-clean-ring: var(--ui-border);
+  --bark-clean-line: var(--ui-input);
+  --bark-clean-mark: var(--ui-muted-foreground);
+  --bark-clean-hover: var(--ui-muted-hover);
+  --bark-clean-on: var(--ui-muted-hover);
+  --bark-clean-press: var(--ui-muted-pressed);
+  --bark-clean-solid: var(--ui-primary);
+  --bark-clean-solid-ink: var(--ui-primary-foreground);
+  --bark-clean-solid-hover: var(--ui-primary-hover);
+  --bark-clean-solid-press: var(--ui-primary-pressed);
+  --bark-clean-danger: var(--bark-danger-text);
+  --bark-clean-danger-hover: var(--bark-danger-soft-hover);
+  --bark-clean-danger-press: var(--bark-danger-soft-pressed);
+  --bark-clean-lit: var(--ui-ring-border);
+  --bark-clean-sel: var(--bark-selected);
+
+  /* Three depths: what lies behind, what is in front, and what is over everything. Each is a ring that says where it
+     ends, a near shadow that lifts it, and a far one that says how high. */
+  --bark-clean-dent: inset 0 1px 2px hsl(0 0% 0% / 0.14);
+  --bark-clean-depth-back: 0 0 0 1px var(--bark-clean-hair), 0 0.75rem 1.5rem -0.75rem light-dark(hsl(0 0% 0% / 0.12), hsl(0 0% 0% / 0.5));
+  --bark-clean-depth-front: 0 0 0 1px var(--bark-clean-ring), 0 1px 3px light-dark(hsl(0 0% 0% / 0.1), hsl(0 0% 0% / 0.5)), 0 2rem 4rem -1rem light-dark(hsl(0 0% 0% / 0.2), hsl(0 0% 0% / 0.85));
+  --bark-clean-depth-over: 0 0 0 1px var(--bark-clean-ring), 0 2px 6px light-dark(hsl(0 0% 0% / 0.07), hsl(0 0% 0% / 0.4)), 0 2.5rem 5rem -0.75rem light-dark(hsl(0 0% 0% / 0.26), hsl(0 0% 0% / 0.8));
+}
+
+[data-look="clean"] {
+  --bark-clean-corner: 0.375rem;
+  /* What a finger needs, and nothing for a pointer: a control is as high as its look says or as high as this. */
+  --bark-clean-touch: 0rem;
+  --bark-clean-touch-text: 0rem;
+
+  @media (pointer: coarse) {
+    --bark-clean-touch: 2.75rem;
+    --bark-clean-touch-text: 0.875rem;
+  }
+}
+
+/* The look's own colours: black, white and alpha, and one warm light for the keyboard and the caret. Not over a skin
+   somebody chose, nor over a surface that has its own; a lone part paints no ground, so on a surface it takes that one's. */
+[data-look="clean"]:not([data-skin], [data-bp-theme], [data-surface], [data-depth]):not(
+  [data-skin]:not([data-skin="neutral"]) *, [data-bp-theme]:not([data-bp-theme="neutral"]) *,
+  [data-surface] [data-slot], [data-depth] [data-slot]
+) {
+  --bark-clean-desk: light-dark(#ececed, #101011);
+  --bark-clean-window: light-dark(#ffffff, #242425);
+  --bark-clean-pane: light-dark(#f8f8f8, #181819);
+  --bark-clean-menu: light-dark(#ffffff, #2a2a2b);
+  --bark-clean-well: light-dark(#ffffff, #1d1d1e);
+  --bark-clean-ink: light-dark(#0a0a0a, #ededef);
+  --bark-clean-soft: light-dark(#666666, #a8a8aa);
+  --bark-clean-faint: light-dark(#6b6b6b, #949496);
+  /* The hairline and the ring only say where a thing ends. A field's line and the frame round what is chosen are what a
+     person finds it by, so they stand at 3:1 on every ground above (tests/look.test.mjs). */
+  --bark-clean-hair: light-dark(hsl(0 0% 0% / 0.08), hsl(0 0% 100% / 0.08));
+  --bark-clean-ring: light-dark(hsl(0 0% 0% / 0.09), hsl(0 0% 100% / 0.1));
+  --bark-clean-line: light-dark(#858585, #7c7c7e);
+  --bark-clean-mark: light-dark(#787878, #8e8e90);
+  --bark-clean-hover: light-dark(hsl(0 0% 0% / 0.03), hsl(0 0% 100% / 0.04));
+  --bark-clean-on: light-dark(hsl(0 0% 0% / 0.05), hsl(0 0% 100% / 0.075));
+  --bark-clean-press: light-dark(hsl(0 0% 0% / 0.09), hsl(0 0% 100% / 0.11));
+  --bark-clean-solid: light-dark(#0a0a0a, #ededef);
+  --bark-clean-solid-ink: light-dark(#ffffff, #0a0a0a);
+  --bark-clean-solid-hover: light-dark(#272727, #ffffff);
+  --bark-clean-solid-press: light-dark(#454545, #c7c7c9);
+  --bark-clean-danger: light-dark(#b42222, #ff9a9a);
+  --bark-clean-danger-hover: light-dark(hsl(0 68% 42% / 0.06), hsl(0 100% 80% / 0.08));
+  --bark-clean-danger-press: light-dark(hsl(0 68% 42% / 0.12), hsl(0 100% 80% / 0.14));
+  --bark-clean-lit: light-dark(#ad5d00, #ffdca8);
+  --bark-clean-sel: light-dark(hsl(32.3 100% 33.9% / 0.18), hsl(35.9 100% 82.9% / 0.26));
+}
+
+/* The ground and the letters of a root: a page is a desk, a piece of a page is a window on it. No strength, so a page's
+   own rule wins. Not on a root with nothing above it (<html>, whose letter size is every rem), and not on a part. */
+:where(* > [data-look="clean"]:not([data-slot])),
+:where(html[data-look="clean"]) :where(body:not([data-look])) {
+  background-color: var(--bark-clean-window);
+  color: var(--bark-clean-ink);
+  font-family: var(--ui-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.385;
+  letter-spacing: -0.003em;
+  text-rendering: geometricPrecision;
+}
+:where(body[data-look="clean"]),
+:where(html[data-look="clean"]) :where(body:not([data-look])) { background-color: var(--bark-clean-desk); }
+
+/* The way back: what a retro piece of a clean page would inherit is said anew, as the page it stands on says it. */
+:where([data-look="retro"]):where([data-look="clean"] *) {
+  letter-spacing: normal;
+  text-rendering: auto;
+}
+:where([data-look="retro"]:not([data-slot])):where([data-look="clean"] *) {
+  background-color: var(--ui-background);
+  color: var(--ui-foreground);
+  font-family: var(--ui-font-sans);
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+@scope ([data-look="clean"]:not([data-profile="quiet"])) to ([data-look]:not([data-look="clean"]), [data-profile="quiet"]) {
+  [data-slot]:where(:scope, :scope *) {
+    /* Everything that is pressed: light under the pointer at once and gone at once, a size that gives under the finger
+       and comes back. Only the size takes time: a spring of damping 0.88, sampled, that goes 0.3 % past its mark, so it is
+       felt to land and never seen to swing. 99 % of the way down takes 60 ms and of the way back 220; the rest of each
+       time is the landing. (The times stand in the rules, since tests/transition-contrast.mjs reads them there.) */
+    &[data-slot="button"],
+    &[data-slot="popover-trigger"],
+    &[data-slot="popover-close"],
+    &[data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+    &[data-slot="segmented-control-item"],
+    [data-slot="toolbar"] &[data-slot="toggle"],
+    [data-slot="toolbar"] &[data-slot="toolbar-button"],
+    [data-slot="toolbar"] &[data-slot="toolbar-link"],
+    &[data-slot="menu-item"],
+    &[data-slot="menu-checkbox-item"],
+    &[data-slot="menu-radio-item"] {
+      letter-spacing: -0.003em;
+      transition: scale 326ms linear(0, 0.191 10%, 0.493 20%, 0.751 31%, 0.909 44%, 0.975 56%, 1 72%, 1.003 81%, 1);
+
+      &:active:not([data-disabled], [data-pending], [data-readonly]) {
+        scale: 0.97;
+        transition: scale 89ms linear(0, 0.191 10%, 0.493 20%, 0.751 31%, 0.909 44%, 0.975 56%, 1 72%, 1.003 81%, 1);
+      }
+    }
+
+    /* The button. 28px, 36 for the one main action, 24 for the smallest; the ring is its edge, and its words tell it. */
+    &[data-slot="button"] {
+      --bark-button-height: max(1.75rem, var(--bark-clean-touch));
+      --bark-button-pad: calc(var(--ui-spacing) * 2.5);
+      --bark-button-text: max(0.8125rem, var(--bark-clean-touch-text));
+      --bark-button-bg: transparent;
+      --bark-button-fg: var(--bark-clean-ink);
+      --bark-button-edge: var(--bark-clean-ring);
+      --bark-button-hover-bg: var(--bark-clean-hover);
+      --bark-button-hover-fg: var(--bark-clean-ink);
+      --bark-button-hover-edge: var(--bark-clean-ring);
+      --bark-button-press-bg: var(--bark-clean-press);
+      --bark-button-press-fg: var(--bark-clean-ink);
+      gap: calc(var(--ui-spacing) * 1.5);
+
+      &:active:not([data-disabled], [data-pending]) { box-shadow: var(--bark-clean-dent); }
+
+      &[data-size="sm"] {
+        --bark-button-height: max(1.5rem, var(--bark-clean-touch));
+        --bark-button-pad: calc(var(--ui-spacing) * 2);
+        --bark-button-text: max(0.75rem, var(--bark-clean-touch-text));
+      }
+      &[data-size="lg"] {
+        --bark-button-height: max(2.25rem, var(--bark-clean-touch));
+        --bark-button-pad: calc(var(--ui-spacing) * 3.5);
+        --bark-button-text: max(0.8125rem, var(--bark-clean-touch-text));
+        --bark-clean-corner: 0.5rem;
+      }
+      &[data-variant="solid"] {
+        --bark-button-bg: var(--bark-clean-solid);
+        --bark-button-fg: var(--bark-clean-solid-ink);
+        --bark-button-edge: transparent;
+        --bark-button-hover-bg: var(--bark-clean-solid-hover);
+        --bark-button-hover-fg: var(--bark-clean-solid-ink);
+        --bark-button-hover-edge: transparent;
+        --bark-button-press-bg: var(--bark-clean-solid-press);
+        --bark-button-press-fg: var(--bark-clean-solid-ink);
+      }
+      &[data-variant="ghost"] {
+        --bark-button-bg: transparent;
+        --bark-button-edge: transparent;
+        --bark-button-hover-edge: transparent;
+      }
+      &[data-variant="destructive"] {
+        --bark-button-bg: transparent;
+        --bark-button-fg: var(--bark-clean-danger);
+        --bark-button-edge: var(--bark-clean-ring);
+        --bark-button-hover-bg: var(--bark-clean-danger-hover);
+        --bark-button-hover-fg: var(--bark-clean-danger);
+        --bark-button-hover-edge: var(--bark-clean-ring);
+        --bark-button-press-bg: var(--bark-clean-danger-press);
+        --bark-button-press-fg: var(--bark-clean-danger);
+      }
+      /* Off, every kind is the same: paler words in a thinner edge, never a grey block. */
+      &[data-disabled] {
+        border-color: var(--bark-clean-hair);
+        --bark-corner-edge: var(--bark-clean-hair);
+        background-color: transparent;
+        color: var(--bark-clean-faint);
+      }
+      &[data-variant="ghost"][data-disabled] { border-color: transparent; --bark-corner-edge: transparent; }
+    }
+
+    /* What opens a menu or a popover is a button that stays lit while it is open. */
+    &[data-slot="menu-trigger"]:not([data-slot="menubar"] *, [data-slot="menu-content"] *),
+    &[data-slot="popover-trigger"],
+    &[data-slot="popover-close"] {
+      border-color: var(--bark-clean-ring);
+      background-color: transparent;
+      color: var(--bark-clean-ink);
+      font-weight: var(--bark-button-weight);
+
+      &,
+      &:not(:has(> svg:only-child)) {
+        height: max(1.75rem, var(--bark-clean-touch));
+        padding-inline: calc(var(--ui-spacing) * 2.5);
+        font-size: max(0.8125rem, var(--bark-clean-touch-text));
+        line-height: 1;
+      }
+      &[aria-label]:has(> svg:only-child) {
+        width: max(1.75rem, var(--bark-clean-touch));
+        padding: 0;
+      }
+      & > svg { width: 1rem; height: 1rem; }
+
+      &:hover:not([data-disabled]):not([data-variant="solid"]) { background-color: var(--bark-clean-hover); }
+      &[data-open]:not([data-disabled]):not([data-variant="solid"]) { background-color: var(--bark-clean-on); }
+      &:active:not([data-disabled]):not([data-variant="solid"]) { background-color: var(--bark-clean-press); }
+
+      &[data-variant="ghost"] { border-color: transparent; }
+      &[data-variant="destructive"] {
+        color: var(--bark-clean-danger);
+
+        &:hover:not([data-disabled]) { background-color: var(--bark-clean-danger-hover); }
+        &:active:not([data-disabled]) { background-color: var(--bark-clean-danger-press); }
+      }
+      &[data-variant="solid"] {
+        border-color: transparent;
+        background-color: var(--bark-clean-solid);
+        color: var(--bark-clean-solid-ink);
+
+        &:hover:not([data-disabled]) { background-color: var(--bark-clean-solid-hover); }
+        &:active:not([data-disabled]) { background-color: var(--bark-clean-solid-press); }
+      }
+      &[data-disabled] {
+        border-color: var(--bark-clean-hair);
+        background-color: transparent;
+        color: var(--bark-clean-faint);
+        opacity: 1;
+      }
+    }
+    &[data-slot="popover-close"][aria-label]:has(> svg:only-child) {
+      border-color: transparent;
+
+      &:not([data-disabled]) { color: var(--bark-clean-soft); }
+      &:not([data-disabled]):hover, &:not([data-disabled]):active { color: var(--bark-clean-ink); }
+    }
+
+    /* The segmented control: words side by side with no track. What is chosen has a quiet fill and a thin frame, drawn on
+       the item itself, so it is there at once, and with no script too; UI SDK's sliding piece has nothing left to say. */
+    &[data-slot="segmented-control"] {
+      gap: 2px;
+      padding: 0;
+      border-width: 0;
+      background-color: transparent;
+    }
+    &[data-slot="segmented-control-indicator"] { visibility: hidden; transition: none; }
+    &[data-slot="segmented-control-item"] {
+      height: max(1.75rem, var(--bark-clean-touch));
+      padding-inline: calc(var(--ui-spacing) * 2.25);
+      color: var(--bark-clean-soft);
+      font-size: max(0.8125rem, var(--bark-clean-touch-text));
+      font-weight: var(--bark-button-weight);
+
+      &[data-unchecked]:hover:not([data-disabled], [data-readonly]) {
+        background-color: var(--bark-clean-hover);
+        color: var(--bark-clean-ink);
+      }
+      &[data-unchecked]:active:not([data-disabled], [data-readonly]) { background-color: var(--bark-clean-press); }
+      &[data-checked] {
+        border-color: var(--bark-clean-mark);
+        --bark-corner-edge: var(--bark-clean-mark);
+        background-color: var(--bark-clean-on);
+        color: var(--bark-clean-ink);
+      }
+      &[data-disabled] { color: var(--bark-clean-faint); opacity: 1; }
+      &[data-readonly]:not([data-disabled]) { cursor: default; }
+    }
+
+    /* The text field: 28px, its own ground, and a line a person can find it by. The caret has the warm light. */
+    &[data-slot="field"] { gap: calc(var(--ui-spacing) * 1.5); }
+    &[data-slot="field-label"] {
+      color: var(--bark-clean-ink);
+      font-size: 0.8125rem;
+      line-height: 1.385;
+      letter-spacing: -0.003em;
+    }
+    &[data-slot="field-description"],
+    &[data-slot="field-error"] {
+      font-size: 0.75rem;
+      line-height: 1.334;
+      letter-spacing: normal;
+    }
+    &[data-slot="field-description"] { color: var(--bark-clean-soft); }
+    &[data-slot="field-error"] { color: var(--bark-clean-danger); }
+    &[data-slot="input"] {
+      /* An input holds no part, so the two names its placeholder and its marked words read are set on it. */
+      --ui-muted-foreground: var(--bark-clean-faint);
+      --bark-selected: var(--bark-clean-sel);
+      --bark-input-height: max(1.75rem, var(--bark-clean-touch));
+      /* 16px under a finger: a phone enlarges the page for anything smaller. */
+      --bark-input-text: 0.8125rem;
+      --bark-input-bg: var(--bark-clean-well);
+      --bark-input-fg: var(--bark-clean-ink);
+      --bark-input-edge: var(--bark-clean-line);
+      --bark-input-hover-edge: var(--bark-clean-soft);
+      padding-inline: calc(var(--ui-spacing) * 2);
+      caret-color: var(--bark-clean-lit);
+      letter-spacing: -0.003em;
+      transition: none;
+
+      @media (pointer: coarse) {
+        --bark-input-text: 1rem;
+        padding-inline: calc(var(--ui-spacing) * 3);
+      }
+
+      &[data-readonly] { --bark-input-bg: var(--bark-clean-hover); }
+      &[data-invalid] {
+        --bark-input-edge: var(--bark-clean-danger);
+        --bark-input-hover-edge: var(--bark-clean-danger);
+        caret-color: var(--bark-clean-danger);
+      }
+      &[data-disabled] {
+        --bark-input-bg: transparent;
+        --bark-input-fg: var(--bark-clean-faint);
+        --bark-input-edge: var(--bark-clean-hair);
+      }
+    }
+
+    /* The menu and the popover lie over everything. They are there at once, and close in a tenth of a second: UI SDK
+       holds the box until that has run. The edge is there and unseen, for forced colours to draw. */
+    &[data-slot="menu-content"],
+    &[data-slot="popover-content"] {
+      border-color: transparent;
+      border-radius: 0.625rem;
+      background-color: var(--bark-clean-menu);
+      box-shadow: var(--bark-clean-depth-over);
+      color: var(--bark-clean-ink);
+      font-size: 0.8125rem;
+      line-height: 1.385;
+      letter-spacing: -0.003em;
+
+      &[data-ending-style] {
+        opacity: 0;
+        transition: opacity 100ms linear;
+      }
+    }
+    &[data-slot="menu-content"] {
+      min-width: 14rem;
+      padding: calc(var(--ui-spacing) - 1px);
+    }
+    /* A fill is where the hand is, and a tick is the row that is chosen; no bar and no frame (decision 0010). The keys
+       have the focus ring, inside the row, since rows meet. */
+    &[data-slot="menu-item"],
+    &[data-slot="menu-checkbox-item"],
+    &[data-slot="menu-radio-item"],
+    [data-slot="menu-content"] &[data-slot="menu-trigger"] {
+      min-height: max(1.75rem, var(--bark-clean-touch));
+      color: var(--bark-clean-ink);
+      font-size: max(0.8125rem, var(--bark-clean-touch-text));
+      line-height: 1.25;
+
+      &[data-highlighted]:not([data-disabled]),
+      &[data-open]:not([data-disabled]) { background-color: var(--bark-clean-on); color: var(--bark-clean-ink); }
+      &:active:not([data-disabled], [data-pending], [data-readonly]) {
+        background-color: var(--bark-clean-press);
+        scale: 0.985;
+      }
+      &[data-destructive] {
+        color: var(--bark-clean-danger);
+
+        &[data-highlighted]:not([data-disabled]) { background-color: var(--bark-clean-danger-hover); color: var(--bark-clean-danger); }
+        &:active:not([data-disabled]) { background-color: var(--bark-clean-danger-press); }
+      }
+      &[data-disabled] { color: var(--bark-clean-faint); opacity: 1; }
+    }
+    &[data-slot="menu-group-label"],
+    &[data-slot="menu-shortcut"] { color: var(--bark-clean-soft); font-size: 0.75rem; }
+    [data-slot="menu-item"][data-highlighted] &[data-slot="menu-shortcut"] { color: var(--bark-clean-ink); }
+    &[data-slot="menu-separator"] {
+      margin: calc(var(--ui-spacing) * 1) calc(var(--ui-spacing) * 2);
+      background-color: var(--bark-clean-hair);
+    }
+    &[data-slot="popover-title"] { font-size: 0.875rem; line-height: 1.43; letter-spacing: -0.006em; }
+    &[data-slot="popover-description"] { color: var(--bark-clean-soft); font-size: 0.8125rem; }
+
+    /* The toolbar: its controls and no box of its own. One that is on has the same fill and frame as a choice. */
+    &[data-slot="toolbar"] {
+      padding: 0;
+      border-width: 0;
+      background-color: transparent;
+    }
+    &[data-slot="toolbar-separator"] {
+      align-self: center;
+      height: 1rem;
+      margin: 0 calc(var(--ui-spacing) * 1.5);
+      background-color: var(--bark-clean-ring);
+
+      &[data-orientation="horizontal"] {
+        align-self: stretch;
+        height: 1px;
+        margin: calc(var(--ui-spacing) * 1.5) 0;
+      }
+    }
+    [data-slot="toolbar"] &[data-slot="toggle"],
+    [data-slot="toolbar"] &[data-slot="toolbar-button"],
+    [data-slot="toolbar"] &[data-slot="toolbar-link"] {
+      min-width: max(1.75rem, var(--bark-clean-touch));
+      height: max(1.75rem, var(--bark-clean-touch));
+      color: var(--bark-clean-soft);
+      font-size: max(0.8125rem, var(--bark-clean-touch-text));
+      font-weight: var(--bark-button-weight);
+
+      &:not([aria-label]:has(> svg:only-child)) { padding-inline: calc(var(--ui-spacing) * 2.25); }
+      &[aria-label]:has(> svg:only-child) { width: max(1.75rem, var(--bark-clean-touch)); }
+
+      &:hover:not([data-disabled]) { background-color: var(--bark-clean-hover); color: var(--bark-clean-ink); }
+      &:active:not([data-disabled]) { background-color: var(--bark-clean-press); color: var(--bark-clean-ink); }
+      &[data-disabled] { color: var(--bark-clean-faint); opacity: 1; }
+    }
+    [data-slot="toolbar"] &[data-slot="toggle"][data-pressed] {
+      &, &:not([data-disabled]), &:not([data-disabled]):hover, &:not([data-disabled]):active {
+        border-color: var(--bark-clean-mark);
+        --bark-corner-edge: var(--bark-clean-mark);
+        background-color: var(--bark-clean-on);
+      }
+      &:not([data-disabled]) { color: var(--bark-clean-ink); }
+      &:not([data-disabled]):hover, &:not([data-disabled]):active { background-color: var(--bark-clean-press); }
+    }
+  }
+
+  /* Forced colours draw every edge, seen or not, and no shade. So a row and a choice are filled, words beside a choice
+     lose their edge, and what is off is in the system's grey. */
+  @media (forced-colors: active) {
+    [data-slot]:where(:scope, :scope *) {
+      &[data-slot="segmented-control-item"] { border-color: Canvas; }
+      &[data-slot="segmented-control-item"][data-checked]:not([data-disabled]),
+      [data-slot="toolbar"] &[data-slot="toggle"][data-pressed]:not([data-disabled]),
+      &[data-slot="menu-item"][data-highlighted]:not([data-disabled]),
+      &[data-slot="menu-checkbox-item"][data-highlighted]:not([data-disabled]),
+      &[data-slot="menu-radio-item"][data-highlighted]:not([data-disabled]) {
+        &, &:hover, &:active {
+          border-color: Highlight;
+          background-color: Highlight;
+          color: HighlightText;
+          forced-color-adjust: none;
+        }
+      }
+      &[data-slot="button"][data-disabled],
+      &[data-slot="menu-trigger"][data-slot][data-disabled],
+      &[data-slot="popover-trigger"][data-slot][data-disabled],
+      &[data-slot="popover-close"][data-slot][data-disabled],
+      &[data-slot="input"][data-disabled],
+      &[data-slot="segmented-control-item"][data-disabled],
+      &[data-slot="menu-item"][data-slot][data-disabled],
+      &[data-slot="menu-checkbox-item"][data-slot][data-disabled],
+      &[data-slot="menu-radio-item"][data-slot][data-disabled],
+      [data-slot="toolbar"] &[data-slot="toggle"][data-disabled],
+      [data-slot="toolbar"] &[data-slot="toolbar-button"][data-disabled] { color: GrayText; }
+      &[data-slot="segmented-control-item"][data-checked][data-disabled],
+      [data-slot="toolbar"] &[data-slot="toggle"][data-pressed][data-disabled] {
+        &, &:hover, &:active {
+          border-color: GrayText;
+          background-color: GrayText;
+          color: Canvas;
+          forced-color-adjust: none;
+        }
+      }
+    }
+  }
+}
+
+/* The look's corner, 6px and uncut, and the ring that goes with it: 2px of warm light, 2px off the box, that arrives from
+   just outside. In a scope of its own, since a nearer data-corner keeps its own cut and the ring that follows it; a ring
+   outside a cut box would be cut away. */
+@scope ([data-look="clean"]:not([data-corner], [data-profile="quiet"])) to ([data-corner], [data-look]:not([data-look="clean"]), [data-profile="quiet"]) {
+  [data-slot]:where(:scope, :scope *) {
+    &[data-slot="button"],
+    &[data-slot="input"],
+    &[data-slot="popover-trigger"],
+    &[data-slot="popover-close"],
+    &[data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+    &[data-slot="segmented-control-item"],
+    [data-slot="toolbar"] &[data-slot="toggle"],
+    [data-slot="toolbar"] &[data-slot="toolbar-button"],
+    [data-slot="toolbar"] &[data-slot="toolbar-link"],
+    &[data-slot="menu-item"],
+    &[data-slot="menu-checkbox-item"],
+    &[data-slot="menu-radio-item"] {
+      border-radius: var(--bark-clean-corner);
+      clip-path: none;
+      background-image: none;
+
+      /* Where the ring comes from. Forced colours would draw it at rest too, so it is not there for them. */
+      @media (forced-colors: none) {
+        outline: 2px solid transparent;
+        outline-offset: 4px;
+      }
+
+      &:focus-visible {
+        --bark-ring-edge: var(--bark-corner-edge, var(--ui-input));
+        outline: 2px solid var(--bark-clean-lit);
+        outline-offset: 2px;
+        box-shadow: none;
+        transition:
+          scale 326ms linear(0, 0.191 10%, 0.493 20%, 0.751 31%, 0.909 44%, 0.975 56%, 1 72%, 1.003 81%, 1),
+          outline-color 120ms linear,
+          outline-offset 120ms cubic-bezier(0.2, 0, 0.2, 1);
+
+        @media (forced-colors: active) { outline-color: Highlight; }
+      }
+    }
+    &[data-slot="menu-item"],
+    &[data-slot="menu-checkbox-item"],
+    &[data-slot="menu-radio-item"],
+    [data-slot="menu-content"] &[data-slot="menu-trigger"] {
+      &, &:focus-visible { outline-offset: -2px; }
+      &:focus-visible { @media (forced-colors: active) { outline-color: HighlightText; } }
+      &[data-disabled]:focus-visible { @media (forced-colors: active) { outline-color: Highlight; } }
+    }
+    &[data-slot="popover-content"]:focus-visible { outline: 2px solid var(--bark-clean-lit); outline-offset: 2px; }
+  }
+}
+
+/* Less motion is a design of its own: nothing travels and nothing changes size, and what comes or goes does it in a short
+   fade. The first rule of this kind (bark-base, above) stops every clock with !important, which a later layer can't lift;
+   so this one stands in that layer, and outweighs it only on the parts of a clean page. */
+@layer bark-base {
+  @media (prefers-reduced-motion: reduce) {
+    @scope ([data-look="clean"]:not([data-profile="quiet"])) to ([data-look]:not([data-look="clean"]), [data-profile="quiet"]) {
+      [data-slot]:where(:scope, :scope *) {
+        &:active { scale: none !important; }
+        &:focus-visible { transition-property: outline-color !important; transition-duration: 120ms !important; }
+        &[data-slot="menu-content"][data-ending-style],
+        &[data-slot="popover-content"][data-ending-style] { transition-duration: 100ms !important; }
+      }
+    }
+  }
+}
