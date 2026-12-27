@@ -15,7 +15,7 @@ export const steps = [
       if (document.activeElement !== t) return `focus is on ${h.describe(document.activeElement)}`
       return t.matches(':focus-visible') || 'not :focus-visible'
     },
-    ax: { '#textarea-notes': { role: 'textbox', name: 'Notes' }, '#textarea-review': { role: 'textbox', name: 'Review', invalid: true } },
+    ax: { '#textarea-notes': { role: 'textbox', name: 'Notes' }, '#textarea-review': { role: 'textbox', name: 'Review', description: 'Write at least 20 characters.', invalid: true } },
   },
   {
     name: 'Typing two lines into Notes, Enter between them, writes both',

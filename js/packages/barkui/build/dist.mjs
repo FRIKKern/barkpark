@@ -8,9 +8,9 @@
 // on its copy, and manifest.json (version, load order, every file's size and sha256). The same sources and commit
 // give the same bytes, zip included. Every piece is read from its one source here; nothing is copied twice.
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
 import { inPartsLayer, lintPartCss } from './css-lint.mjs'
 import { discoverParts, partsDir } from './parts.mjs'
 import { toolsSheet } from './tools-sheet.mjs'
@@ -92,12 +92,14 @@ function glyphSheet(version) {
   ].join('\n')
 }
 
+const fontNames = (css) => [...css.matchAll(/url\("fonts\/([^"]+)"\)/g)].map((m) => m[1])
+
 /** Every file of the distributable, path to bytes, sorted by path, manifest.json last. */
 export function distFiles({ sha, dir = partsDir } = {}) {
   const version = distVersion(sha)
   const parts = discoverParts(dir)
   const fontsCss = readFileSync(join(fontsDir, 'fonts.css'), 'utf8').replace(/url\("([^"/]+)"\)/g, 'url("fonts/$1")')
-  const faces = [...fontsCss.matchAll(/url\("fonts\/([^"]+)"\)/g)].map((m) => m[1])
+  const faces = fontNames(fontsCss)
   const licences = [
     ...readdirSync(fontsDir).filter((f) => f.endsWith('-OFL.txt')).map((f) => [f, join(fontsDir, f)]),
     ['ui-sdk-LICENSE.txt', join(dirname(webCssPath()), '..', 'LICENSE')],
@@ -119,32 +121,115 @@ export function distFiles({ sha, dir = partsDir } = {}) {
     ['tokens.css', readFileSync(tokensPath)],
   ])
   const sorted = [...files].sort(([a], [b]) => (a < b ? -1 : 1))
-  const manifest = {
-    name: '@barkpark/barkui',
-    layout: LAYOUT,
-    version,
-    load: LOAD_ORDER,
-    files: Object.fromEntries(
-      sorted.map(([path, bytes]) => [path, { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }]),
-    ),
-  }
-  return { version, files: [...sorted, ['manifest.json', Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`)]] }
+  const manifest = manifestBytes(version, sorted.map(([name, data]) => [name, info(data)]))
+  return { version, files: [...sorted, ['manifest.json', manifest]] }
 }
 
-/** Writes the files under `out` (emptied first) and, with `zip`, barkui-<version>.zip beside it. */
+const info = (data) => ({ bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') })
+function manifestBytes(version, records, load = LOAD_ORDER) {
+  const manifest = { name: '@barkpark/barkui', layout: LAYOUT, version, load, files: Object.fromEntries(records) }
+  return Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`)
+}
+
+function refuse(path, why) {
+  throw new Error(`${path}: ${why}. Use --out with an empty folder in a new parent directory`)
+}
+
+const entry = (path) => lstatSync(path, { throwIfNoEntry: false })
+const regular = (stat) => stat?.isFile() && stat.nlink === 1
+
+// The first v1 lacked the tools sheet. Faces and their licences vary within v1.
+const variableAsset = (name) => /^(fonts\/[^/\\:]+|licences\/[^/\\:]*-OFL\.txt)$/.test(name) && !name.split('/').includes('..')
+const contents = (dir) => readdirSync(dir, { withFileTypes: true }).filter((e) => e.name !== '.DS_Store' || !e.isFile())
+
+// The manifest can identify entries, but only the directory walk supplies paths to read or remove.
+function formerFiles(out, files) {
+  const dir = entry(out)
+  if (!dir) return []
+  if (!dir.isDirectory()) refuse(out, 'expected a directory without links')
+  const top = contents(out)
+  if (!top.length) return []
+  const path = join(out, 'manifest.json')
+  const marker = entry(path)
+  if (!marker) refuse(path, 'no manifest.json')
+  if (!regular(marker)) refuse(path, 'expected a regular file without links')
+  const raw = readFileSync(path)
+  let old
+  try { old = JSON.parse(raw.toString('utf8')) } catch { refuse(path, 'invalid JSON') }
+  if (old?.name !== '@barkpark/barkui' || old.layout !== LAYOUT || typeof old.version !== 'string' ||
+      !old.files || typeof old.files !== 'object' || Array.isArray(old.files) || !Array.isArray(old.load) ||
+      !old.load.length || !old.load.every((name) => typeof name === 'string' && name.endsWith('.css') && Object.hasOwn(old.files, name)))
+    refuse(path, 'expected a BarkUI v1 manifest')
+
+  const pending = new Set(files.map(([name]) => name).filter((name) => !variableAsset(name)))
+  if (!Object.hasOwn(old.files, TOOLS_SHEET)) pending.delete(TOOLS_SHEET)
+  for (const name of Object.keys(old.files)) {
+    if (variableAsset(name)) pending.add(name)
+    else if (!pending.has(name) || name === 'manifest.json') refuse(path, `unexpected file ${name}`)
+  }
+  const folders = new Set(['fonts', 'licences', 'marks'])
+  const checked = new Map()
+  function visit(entries, prefix) {
+    for (const e of entries) {
+      const name = prefix + e.name
+      const file = join(out, name)
+      if (e.isDirectory() && folders.has(name)) {
+        visit(contents(file), name + '/')
+        continue
+      }
+      if (!pending.delete(name) || !regular(entry(file))) refuse(file, 'unexpected file, directory or link')
+      if (name === 'manifest.json') continue
+      const data = readFileSync(file)
+      const actual = info(data)
+      const listed = old.files[name]
+      if (listed?.bytes !== actual.bytes || listed.sha256 !== actual.sha256) refuse(file, 'missing from manifest or changed')
+      if (name === 'barkui.css' && !data.toString().startsWith(head(old.version, 'UI SDK, the base styles and every part')))
+        refuse(path, 'version does not match barkui.css')
+      checked.set(name, { data, actual })
+    }
+  }
+  visit(top, '')
+  if (pending.size) refuse(path, `missing from the former build: ${pending.values().next().value}`)
+  const faces = new Set(fontNames(checked.get('fonts.css').data.toString()).map((f) => 'fonts/' + f))
+  for (const name of checked.keys())
+    if (name.startsWith('fonts/') && !faces.delete(name)) refuse(name, 'not in the former fonts.css')
+  if (faces.size) refuse(path, `missing font ${faces.values().next().value}`)
+  const sorted = [...checked.keys()].sort()
+  const records = sorted.map((name) => [name, checked.get(name).actual])
+  if (!raw.equals(manifestBytes(old.version, records, old.load))) refuse(path, 'manifest changed')
+  return [...sorted, 'manifest.json']
+}
+
+/** Verify the folder and archive before replacing anything. A partial build has no valid completion marker. */
 export function buildDist({ out = defaultOut, sha, zip = false, dir } = {}) {
   const { version, files } = distFiles({ sha, dir })
-  // Empty only a folder this script wrote, or an empty one: a mistyped --out never wipes other work.
-  if (existsSync(out) && readdirSync(out).length && !existsSync(join(out, 'manifest.json'))) {
-    throw new Error(`${out} holds files and no manifest.json; give an empty folder or a former dist`)
+  const target = resolve(out)
+  const former = formerFiles(target, files)
+  if (zip && /[\\/]/.test(version)) refuse(version, 'use a commit without path separators')
+  const archive = zip && zipBytes(files)
+  const suffix = zip && version.endsWith('-dirty') ? `-${info(archive).sha256}` : ''
+  const zipPath = zip ? join(dirname(target), `barkui-${version}${suffix}.zip`) : null
+  if (zipPath === target) refuse(target, 'folder and archive have the same name')
+  const existing = zip && entry(zipPath)
+  if (existing) {
+    // An interrupted publish can leave a second hard link. An identical archive is only ever read.
+    if (!existing.isFile()) refuse(zipPath, 'expected a regular archive')
+    if (!readFileSync(zipPath).equals(archive)) refuse(zipPath, 'different archive')
+  } else if (zip) {
+    // Finish writing off the final path. Publish exclusively, even if a file appeared after inspection.
+    mkdirSync(dirname(target), { recursive: true })
+    const temp = join(dirname(target), `.barkui-${randomUUID()}.tmp`)
+    writeFileSync(temp, archive, { flag: 'wx' })
+    try { linkSync(temp, zipPath) } finally { unlinkSync(temp) }
   }
-  rmSync(out, { recursive: true, force: true })
+
+  // Remove the marker first and write it last. Never remove a directory or overwrite an unexpected file.
+  for (const name of former.reverse()) unlinkSync(join(target, name))
   for (const [path, bytes] of files) {
-    mkdirSync(dirname(join(out, path)), { recursive: true })
-    writeFileSync(join(out, path), bytes)
+    const file = join(target, path)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, bytes, { flag: 'wx' })
   }
-  const zipPath = zip ? join(dirname(out), `barkui-${version}.zip`) : null
-  if (zipPath) writeFileSync(zipPath, zipBytes(files))
   return { version, out, files, zipPath }
 }
 

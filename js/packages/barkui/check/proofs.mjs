@@ -186,7 +186,7 @@ async function ax(page, selector) {
     if (!nodeId) return null
     const { nodes } = await ask('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false })
     const n = nodes[0]
-    return { role: n.role?.value, name: n.name?.value ?? '', ...Object.fromEntries((n.properties ?? []).map((p) => [p.name, p.value.value])) }
+    return { role: n.role?.value, name: n.name?.value ?? '', description: n.description?.value ?? '', ...Object.fromEntries((n.properties ?? []).map((p) => [p.name, p.value.value])) }
   } finally {
     if (!pageDeadline(page)) await limit(() => cdp.detach(), STEP_MS, 'detaching the accessibility CDP session', page)
   }
