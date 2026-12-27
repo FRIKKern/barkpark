@@ -120,6 +120,9 @@ func newDestroyHarness(t *testing.T) *destroyHarness {
 		members: `{"members":[{"identity":"pelle@jarl.no","principal_type":"user","role":"owner"}]}`,
 	}
 	h.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		h.seen = append(h.seen, r.Method+" "+r.URL.Path)
 		emptyPost := r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/empty")
 		if r.Method == http.MethodDelete || emptyPost {

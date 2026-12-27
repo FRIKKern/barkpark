@@ -55,6 +55,9 @@ const minimalLeaseManifest = `{
 func leaseTestServer(t *testing.T, body string) {
 	t.Helper()
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "claim") {
 			_, _ = w.Write([]byte(body))
 			return

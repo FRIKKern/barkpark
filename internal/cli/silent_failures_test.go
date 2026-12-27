@@ -350,6 +350,9 @@ func TestUnusedStdinNoticeContract(t *testing.T) {
 func TestRunCommandWarnsOnUnusedStdinAndStillSends(t *testing.T) {
 	var hits int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		hits++
 		body, _ := io.ReadAll(r.Body)
 		if !strings.Contains(string(body), `"type":"paper"`) {

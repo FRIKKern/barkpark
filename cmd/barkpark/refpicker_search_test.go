@@ -50,7 +50,7 @@ func refServer(mutates *[][]byte) http.HandlerFunc {
 			b, _ := io.ReadAll(r.Body)
 			*mutates = append(*mutates, b)
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"transactionId":"t1","results":[]}`))
+			_, _ = w.Write([]byte(`{"transactionId":"t1","results":[{"id":"drafts.post-9","operation":"update"}]}`))
 		case strings.Contains(r.URL.Path, "/v1/data/query/production/post"):
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"result":{"documents":[` + postWithRefJSON + `]}}`))
