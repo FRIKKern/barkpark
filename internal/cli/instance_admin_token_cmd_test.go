@@ -70,7 +70,7 @@ func newAdminTokenFake(t *testing.T) *adminTokenFake {
 		case r.URL.Path == "/v1/capabilities":
 			_, _ = io.WriteString(w, `{"auth_tier":"admin","server":{"name":"acme-park","version":"1.0"}}`)
 		case r.URL.Path == "/v1/meta":
-			_, _ = io.WriteString(w, `{"serverTime":"2026-10-03T00:00:00Z","minApiVersion":"1","maxApiVersion":"1"}`)
+			_, _ = io.WriteString(w, `{"serverTime":"2026-10-03T00:00:00Z","minApiVersion":"1","maxApiVersion":"1","production":false}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

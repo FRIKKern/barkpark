@@ -177,7 +177,7 @@ func runTokenCreate(out *writer, g globals, ctx manifest.Context, tail []string)
 	if g.dryRun {
 		return dryRun(out, manifest.Command{Noun: "token", Verb: "create", HTTP: manifest.HTTP{Method: method}}, u, headers, body)
 	}
-	if needsProdConfirm(g, ctx, nil, g.yes) {
+	if needsProdConfirm(out, ctx, g.yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "token", Verb: "create"}, ctx) {
 			out.errf("aborted: prod write not confirmed")
 			return exitUsage

@@ -2,8 +2,10 @@
 set -euo pipefail
 
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/bp-paper-audit-test.XXXXXX")"
-trap 'trash "$tmp" >/dev/null 2>&1 || true' EXIT
+# shellcheck source=lib/harness.sh
+. "$repo/scripts/lib/harness.sh"
+harness_tmpdir bp-paper-audit-test || exit 1
+tmp="$TMP"
 
 cat >"$tmp/fake-bp" <<'FAKE_BP'
 #!/usr/bin/env bash

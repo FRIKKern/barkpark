@@ -34390,6 +34390,79 @@ function csOpen(fields) {
   return r;
 }
 
+// The modal body is reused, but each open mounts a fresh repository picker.
+// Extend the flat create-site DOM with one level of replaceable controls.
+function siteGithubDialog() {
+  const { h, doc, calls, answers, reply } = csRealm(CS_IDS);
+  const pending = [];
+  answers.push({ match: () => true, reply: () => new Promise(resolve => pending.push(resolve)) });
+  const query = doc.querySelector;
+  const picker = () => query("#github-connect-body");
+  doc.querySelector = sel => query(sel) || picker()?.querySelector(sel) || null;
+  function open(site) {
+    h.openSiteGithub(site, site.id + ".example");
+    const host = picker();
+    let controls = [];
+    let markup = host.innerHTML;
+    Object.defineProperty(host, "innerHTML", {
+      get: () => markup,
+      set(html) { markup = html; controls = csParse(html); },
+    });
+    host.querySelector = sel => controls.find(el => "#" + el.id === sel) || null;
+    return host;
+  }
+  async function respond(index, data, status = 200) {
+    pending[index](reply(status, data)());
+    await csFlush();
+  }
+  return { open, respond, calls, picker, close: h.closeModal, get: doc.querySelector };
+}
+
+async function checkSiteGithubAction(action) {
+  const disconnect = action === "disconnect";
+  const a = { id: "a", github_branch: "staging" };
+  const b = { id: "b", github_branch: "release", github_webhook_configured: true, github_repo: "eksempel/gammel" };
+  const repos = [{ full_name: b.github_repo }, { full_name: "eksempel/butikk" }];
+  for (const order of [[0, 1], [1, 0]]) {
+    const ui = siteGithubDialog();
+    const first = ui.open(a);
+    const loading = first.innerHTML;
+    ui.close();
+    const second = ui.open(b);
+    assert.notEqual(first, second);
+    assert.deepEqual(ui.calls.map(c => c.method + " " + c.path), ["GET /v1/github/repos", "GET /v1/github/repos"]);
+    for (const index of order) {
+      const before = ui.get("#github-connect-go");
+      await ui.respond(index, { repos });
+      if (index === 0) {
+        assert.equal(ui.get("#github-connect-go"), before, "A cannot add or replace B's buttons");
+        assert.equal(first.innerHTML, loading, "the detached picker stays untouched");
+      }
+    }
+    assert.equal(ui.get("#github-branch").value, "release");
+    assert.ok(ui.get("#github-disconnect-site"));
+    ui.get("#github-repo").value = "eksempel/butikk";
+    ui.get(disconnect ? "#github-disconnect-site" : "#github-connect-go").click();
+    assert.deepEqual(ui.calls.slice(2), [disconnect
+      ? { method: "DELETE", path: "/v1/sites/b/github", body: null }
+      : { method: "POST", path: "/v1/sites/b/github/connect", body: { repo_full_name: "eksempel/butikk", branch: "release" } }
+    ]);
+
+    // Even a new dialog for the same site must survive the previous write.
+    if (order[0] === 1) {
+      ui.close();
+      const reopened = ui.open(b);
+      await ui.respond(2, {});
+      assert.equal(ui.picker(), reopened);
+      await ui.respond(3, {}, 503);
+      assert.match(reopened.innerHTML, /GitHub isn't configured/);
+    } else {
+      await ui.respond(2, {});
+      assert.equal(ui.picker(), null, "a completed write closes its own dialog");
+    }
+  }
+}
+
 // ── c1(a) · keyboard and focus ─────────────────────────────────────────────
 
 test("stw2 c1a: opening the create-site modal moves focus INTO it", () => {
@@ -34489,16 +34562,18 @@ test("stw2 c1b: a 503 node_ports_exhausted detail is relayed, and the CLI re-run
   assert.ok(/workspace\/project\/dataset/.test(bound.text), "…and the console must point at the field instead");
 });
 
-test("stw2 c1b: a refusal leaves the modal OPEN and the form intact", async () => {
+test("stw2 c1b: a refused create preserves the form and a late GitHub disconnect leaves the next dialog open", async () => {
   const { r } = await csRefusal(422, { error: "invalid", details: { name: ["can't be blank"] } });
   assert.equal(r.doc._reg.get("modal-root").hidden, false,
     "a refused create must not close the modal — the person would lose everything they typed");
   assert.equal(r.doc._reg.get("site-nc-name").value, "search", "…and the typed values must survive");
+
+  await checkSiteGithubAction("disconnect");
 });
 
 // ── c1(c) · the in-flight guard ────────────────────────────────────────────
 
-test("stw2 c1c: a second click WHILE THE POST IS IN FLIGHT issues ZERO extra requests", async () => {
+test("stw2 c1c: repeated clicks during creation send no extra requests and GitHub connects only the active site once", async () => {
   const r = csOpen({ name: "search", triple: "acme/site/production" });
   // A create that never settles: the whole window this guard exists to cover.
   let settle;
@@ -34529,6 +34604,8 @@ test("stw2 c1c: a second click WHILE THE POST IS IN FLIGHT issues ZERO extra req
   submit.click();
   await csFlush();
   assert.equal(posts(), 2, "…and a click AFTER the flight must be allowed through");
+
+  await checkSiteGithubAction("connect");
 });
 
 // ── c1(d) · the list is refreshed FROM THE SERVER, never from the form ──────
@@ -34652,6 +34729,226 @@ test("stw2 c2: every key the console sends is one the SERVER actually reads", ()
     assert.ok(routeHead.includes('conn.body_params["' + k + '"]'),
       "the create route no longer reads `" + k + "` — the console still sends it");
   }
+});
+
+// ── A LATE ATTACH-DOMAIN ANSWER BELONGS TO THE DIALOG THAT SENT IT ──────────
+//
+// Escape stays live while POST /v1/barkparks/:id/domain is in flight, so the
+// answer can land after its dialog is gone and another one is open. The 202 arm
+// used to close whatever dialog was up and load the sender's instance into the
+// panel, whatever the address said; a refusal was written into a removed node
+// and reached nobody. Driven on the create-site rig above: real openModal, real
+// Escape handler, real submit listener.
+
+const LAD_A = { id: "bp-a", name: "Alfa" };
+const LAD_B = { id: "bp-b", name: "Bravo" };
+const LAD_PANEL = "<p>panel as painted</p>";
+
+function ladRealm() {
+  const r = csRealm(["modal-root", "modal-body", "app-shell", "inst-domain", "instance-body", "sites-body", "toast-stack"]);
+  const el = (id) => r.doc._reg.get(id) || null;
+  // The one browser fact the shared rig leaves out: replacing the body's markup
+  // DISCONNECTS the old controls. Added here, not in csDocument, so no other
+  // drive changes meaning.
+  const body = el("modal-body");
+  const raw = Object.getOwnPropertyDescriptor(body, "innerHTML");
+  Object.defineProperty(body, "innerHTML", {
+    configurable: true,
+    get() { return raw.get.call(this); },
+    set(html) {
+      for (const old of r.doc._bodyEls) old.isConnected = false;
+      raw.set.call(this, html);
+      for (const now of r.doc._bodyEls) now.isConnected = true;
+    },
+  });
+  r.h.wireModal();
+  el("modal-root").hidden = true;
+
+  // Every attach POST is HELD, in order, until the test releases it.
+  const held = [];
+  r.answers.push({
+    match: (p, m) => m === "POST" && /^\/v1\/barkparks\/[^/]+\/domain$/.test(p),
+    reply: () => new Promise((resolve) => held.push(resolve)),
+  });
+  // An EMPTY fleet: loadInstance then ends on its short "not found" paint, which
+  // is enough to see THAT the panel was reloaded without mounting five tabs.
+  r.answers.push({ match: (p, m) => m === "GET" && p === "/v1/barkparks", reply: r.reply(200, { barkparks: [] }) });
+  r.answers.push({ match: (p, m) => m === "GET" && p === "/v1/sites", reply: r.reply(200, { sites: [] }) });
+
+  return {
+    r, el, held,
+    go(hash) { r.box.location.hash = hash; el("instance-body").innerHTML = LAD_PANEL; },
+    open(bp) { el("inst-domain").focus(); r.h.openAttachDomainModal(bp); },
+    type(text) { const i = el("domain-input"); i.value = text; i.focus(); return i; },
+    submit() { el("domain-form").fire("submit", { preventDefault() {} }); },
+    escape() { r.doc._keydown.forEach((fn) => fn({ key: "Escape" })); },
+    async release(status, payload) {
+      assert.ok(held.length > 0, "rig: no attach request is waiting, so releasing one would prove nothing");
+      held.shift()(r.reply(status, payload)());
+      await csFlush();
+    },
+    posts: () => r.calls.filter((c) => c.method === "POST"),
+    fleetReads: () => r.calls.filter((c) => c.method === "GET" && c.path === "/v1/barkparks").length,
+    toasts: () => el("toast-stack").children.map((t) => t.innerHTML),
+  };
+}
+
+// Send A's domain, then dismiss the dialog with Escape before the answer.
+async function ladSendAndEscape(d) {
+  d.go("#instance/bp-a");
+  d.open(LAD_A);
+  d.type("alfa.example");
+  d.submit();
+  await csFlush();
+  assert.equal(d.posts().length, 1, "exactly one attach was sent");
+  assert.equal(d.posts()[0].path, "/v1/barkparks/bp-a/domain");
+  assert.equal(d.posts()[0].body.domain, "alfa.example");
+  assert.equal(d.el("domain-go").disabled, true, "the answer is still out");
+  d.escape();
+  assert.equal(d.el("modal-root").hidden, true, "Escape must work while the request is in flight");
+}
+
+// The dialog now open is `bp`'s, and nothing about it moved.
+function ladUntouched(d, bp, input, draft, when) {
+  assert.equal(d.el("modal-root").hidden, false, when + ": the open dialog must stay open");
+  assert.ok(d.el("modal-body").innerHTML.includes("<bdi>" + bp.name + "</bdi>"),
+    when + ": the dialog must still name its own instance, " + bp.name);
+  assert.equal(d.el("domain-input"), input, when + ": the field must be the same element, not a repaint");
+  assert.equal(input.value, draft, when + ": what the person typed must stand");
+  assert.equal(d.r.doc.activeElement, input, when + ": focus must stay in the field being typed in");
+  assert.equal(d.el("domain-error").hidden, true, when + ": another attach's outcome must not show here");
+  assert.equal(d.el("domain-error").textContent, "");
+  assert.equal(d.el("domain-go").disabled, false, when + ": this dialog has sent nothing, so its button stays live");
+}
+
+test("late attach: A's 202 leaves B's open dialog, draft, focus and panel alone", async () => {
+  const d = ladRealm();
+  // Put a fleet list in the cache first, so the last step can see it dropped.
+  d.r.h.loadSites();
+  await csFlush();
+  d.r.h.loadSites();
+  await csFlush();
+  assert.equal(d.fleetReads(), 1, "control: the second read is served from the cache");
+
+  await ladSendAndEscape(d);
+  d.go("#instance/bp-b");
+  d.open(LAD_B);
+  const input = d.type("butikk.example");
+
+  await d.release(202, { status: "attaching" });
+
+  ladUntouched(d, LAD_B, input, "butikk.example", "after A's 202");
+  assert.equal(d.r.box.location.hash, "#instance/bp-b");
+  assert.equal(d.el("instance-body").innerHTML, LAD_PANEL,
+    "the panel under #instance/bp-b must not be reloaded with instance A");
+  assert.equal(d.fleetReads(), 1, "nothing on B's screen asks for a reload");
+
+  // B's dialog still works, and still acts on B.
+  d.submit();
+  await csFlush();
+  assert.equal(d.posts().length, 2);
+  assert.equal(d.posts()[1].path, "/v1/barkparks/bp-b/domain");
+  assert.equal(d.posts()[1].body.domain, "butikk.example");
+
+  // A's save DID go through: the cached list from before it must not be reused.
+  d.r.h.loadSites();
+  await csFlush();
+  assert.equal(d.fleetReads(), 2, "the next view must read the fleet again, or A shows without its new domain");
+});
+
+test("late attach: the SAME instance opened twice — the first 202 reloads its page and leaves the second dialog alone", async () => {
+  const d = ladRealm();
+  await ladSendAndEscape(d);
+  d.open(LAD_A);
+  const input = d.type("butikk.example");
+
+  await d.release(202, { status: "attaching" });
+
+  // The id cannot tell these two dialogs apart; only the dialog itself can.
+  ladUntouched(d, LAD_A, input, "butikk.example", "after the first dialog's 202");
+  assert.equal(d.fleetReads(), 1, "A is on screen, so its page is read again exactly once");
+  assert.notEqual(d.el("instance-body").innerHTML, LAD_PANEL, "…and repainted, which is where the saved domain shows");
+
+  // The second dialog still owns its OWN answer.
+  d.submit();
+  await csFlush();
+  await d.release(409, { error: "already_attached", custom_host: "alfa.example" });
+  assert.equal(d.el("modal-root").hidden, false);
+  assert.equal(d.el("domain-error").hidden, false, "its own refusal shows inline");
+  assert.equal(d.el("domain-error").textContent, "This instance already answers on alfa.example.");
+  assert.equal(input.value, "butikk.example");
+  assert.equal(d.toasts().length, 0, "an inline refusal is not said twice");
+});
+
+test("late attach: a refusal never lands in the next dialog, and the person still hears it", async () => {
+  for (const [next, hash] of [[LAD_B, "#instance/bp-b"], [LAD_A, "#instance/bp-a"]]) {
+    for (const [status, payload, sentence] of [
+      [409, { error: "taken" }, "That domain is already in use."],
+      [422, { error: "invalid_domain" }, "That doesn&#39;t look like a valid domain name."],
+    ]) {
+      const when = next.name + " open, " + status;
+      const d = ladRealm();
+      await ladSendAndEscape(d);
+      d.go(hash);
+      d.open(next);
+      const input = d.type("butikk.example");
+
+      await d.release(status, payload);
+
+      ladUntouched(d, next, input, "butikk.example", when);
+      assert.equal(d.el("instance-body").innerHTML, LAD_PANEL, when + ": a refusal reloads nothing");
+      assert.equal(d.toasts().length, 1, when + ": the dismissed dialog cannot show it, so it must be a toast");
+      assert.ok(d.toasts()[0].includes(sentence), when + ": the reason; got " + d.toasts()[0]);
+      assert.ok(d.toasts()[0].includes("alfa.example") && d.toasts()[0].includes("Alfa"),
+        when + ": away from its dialog the refusal must name the domain and the instance; got " + d.toasts()[0]);
+    }
+  }
+});
+
+test("late attach: dismissed with nothing opened after — A's page reloads, any other page is left alone", async () => {
+  const on = ladRealm();
+  await ladSendAndEscape(on);
+  await on.release(202, { status: "attaching" });
+  assert.equal(on.el("modal-root").hidden, true);
+  assert.equal(on.r.doc.activeElement.id, "inst-domain", "Escape returned focus to the opener and the answer must not move it");
+  assert.equal(on.fleetReads(), 1, "still on A: the save shows there");
+
+  for (const hash of ["#fleet", "#instance/bp-b", "#site/bp-a"]) {
+    const off = ladRealm();
+    await ladSendAndEscape(off);
+    off.go(hash);
+    await off.release(202, { status: "attaching" });
+    assert.equal(off.el("instance-body").innerHTML, LAD_PANEL, hash + ": A must not be painted here");
+    assert.equal(off.fleetReads(), 0, hash + ": and no reload is asked for");
+  }
+});
+
+test("late attach, control: an answer whose dialog is STILL OPEN closes it, or is shown in it", async () => {
+  const ok = ladRealm();
+  ok.go("#instance/bp-a");
+  ok.open(LAD_A);
+  ok.type("alfa.example");
+  ok.submit();
+  await csFlush();
+  await ok.release(202, { status: "attaching" });
+  assert.equal(ok.el("modal-root").hidden, true, "a 202 closes its own dialog");
+  assert.equal(ok.r.doc.activeElement.id, "inst-domain", "…and gives focus back to the opener");
+  assert.equal(ok.fleetReads(), 1, "…and reloads the instance");
+
+  const no = ladRealm();
+  no.go("#instance/bp-a");
+  no.open(LAD_A);
+  const input = no.type("alfa.example");
+  no.submit();
+  await csFlush();
+  await no.release(409, { error: "taken" });
+  assert.equal(no.el("modal-root").hidden, false);
+  assert.equal(no.el("domain-error").hidden, false);
+  assert.equal(no.el("domain-error").textContent, "That domain is already in use.");
+  assert.equal(input.value, "alfa.example");
+  assert.equal(no.el("domain-go").disabled, false, "the button is live again for another try");
+  assert.equal(no.el("domain-go").textContent, "Attach domain");
+  assert.equal(no.toasts().length, 0);
 });
 
 // ── cch-w49-bl · THE FIVE PLAIN-MEMBER FENCES, SWEPT WITH THE MONEY FENCE'S
@@ -37139,4 +37436,419 @@ test("e4cd: only a 401 reauth_failed turn-off is told as a wrong password or cod
   assert.equal(hooks.twoFactorOffReauthCopy(500, null), null, "a server fault keeps the account-write seam");
   assert.equal(hooks.twoFactorOffReauthCopy(401, { error: "unauthorized" }), null,
     "an expired session is not a wrong password");
+});
+
+// ── THE OPEN BILLING PAGE FOLLOWS THE SHARED PLAN READ, WHOEVER STARTED IT ──
+//
+// GET /v1/subscription is single-flight, so Overview and Billing share one read.
+// Billing used to repaint only when it had STARTED that read itself. Coming from
+// an Overview still waiting for the plan, it joined the read and then sat on
+// "Loading your plan…" after the answer was in.
+//
+// Overview and Billing are mounted in ONE document here, each case in its own
+// realm, and every subscription answer is held until the test releases it.
+const SHARED_SUB_ERROR = /Couldn't load your plan/;
+const SHARED_SUB_LOADING = /Loading your plan/;
+
+async function sharedSubHarness(run) {
+  const { h, box } = w49s6Realm(APP_SRC);
+  box.localStorage.setItem("bp.active-team", "t1");
+  const billing = w49s6MountBilling(box);
+  const card = billing["#billing-recommended"];
+  const writes = [];
+  let html = "";
+  Object.defineProperty(card, "innerHTML", {
+    get: () => html,
+    set: (v) => { html = String(v); writes.push(html); },
+  });
+  const dom = overviewDom();
+  const overviewQuery = dom.document.querySelector;
+  dom.document.querySelector = (sel) => billing[sel] || overviewQuery(sel);
+  box.document = dom.document;
+
+  const paths = [];
+  const held = []; // one entry per GET /v1/subscription, in order
+  const reply = (status, body) => ({
+    ok: status >= 200 && status < 300, status,
+    headers: { get: () => "application/json" },
+    json: () => Promise.resolve(body),
+  });
+  const bodies = {
+    "/v1/me": W49S6_ME_OWNER,
+    "/v1/barkparks": { barkparks: OVERVIEW_FLEET },
+    "/v1/audit?limit=5": { events: [] },
+    "/v1/usage/summary": { usage: { team: { instances: { quota: 5 } }, instances: [] } },
+    "/v1/onboarding": { onboarding: overviewOnboarding(false) },
+  };
+  box.fetch = (path, opts) => {
+    const p = String(path);
+    paths.push(p);
+    if (p !== "/v1/subscription") return Promise.resolve(reply(200, bodies[p] || {}));
+    return new Promise((resolve) => held.push({
+      team: opts.headers["x-barkpark-team"],
+      plan: (plan) => resolve(reply(200, { subscription: { ...W49S6_SUB, plan } })),
+      fail: () => resolve(reply(500, { error: "server_error" })),
+    }));
+  };
+  const open = async (view) => {
+    box.location.hash = "#" + view;
+    h.applyRoute();
+    await settleOverview();
+  };
+  const count = (p) => paths.filter((x) => x === p).length;
+
+  // The account is known before any page opens, so loadMe's own Billing repaint
+  // cannot stand in for the one under test.
+  box.location.hash = "#overview";
+  h.loadMe();
+  await settleOverview();
+  await run({ h, box, dom, card, writes, held, open, count });
+}
+
+test("shared plan read: Billing opened while Overview waits shows the plan when the answer lands, after ONE read", async () => {
+  await sharedSubHarness(async ({ card, held, open, count }) => {
+    await open("overview");
+    assert.equal(held.length, 1, "Overview started the read, and it is still out");
+    await open("billing");
+    assert.match(card.innerHTML, SHARED_SUB_LOADING, "Billing waits for the same answer");
+    assert.equal(held.length, 1, "…without starting a second read");
+
+    held[0].plan("supporter");
+    await settleOverview();
+    assert.doesNotMatch(card.innerHTML, SHARED_SUB_LOADING, "the answer is in, so nothing is loading");
+    assert.match(card.innerHTML, />Supporter</, "the open page shows the plan with no further event");
+    assert.equal(count("/v1/subscription"), 1, "exactly one subscription read");
+  });
+});
+
+test("shared plan read: the same path with a 500 offers Retry, after ONE read", async () => {
+  await sharedSubHarness(async ({ card, held, open, count }) => {
+    await open("overview");
+    await open("billing");
+    held[0].fail();
+    await settleOverview();
+    assert.match(card.innerHTML, SHARED_SUB_ERROR);
+    assert.match(card.innerHTML, /id="sub-retry"[^>]*>Retry</, "the failure carries its way out");
+    assert.equal(count("/v1/subscription"), 1, "a failed read is not retried behind the person's back");
+  });
+});
+
+test("shared plan read: Overview and Billing both waiting — both paint, and Billing repaints nothing identical", async () => {
+  await sharedSubHarness(async ({ h, dom, card, writes, held, open, count }) => {
+    await open("overview");
+    const slots = () => dom.nodes.get("overview-slots");
+    const before = slots().innerHTML;
+    await open("billing");
+    await open("billing"); // a second entry while the read is still out
+    h.loadMe();            // and a third, through loadMe's own Billing seam
+    await settleOverview();
+    assert.equal(held.length, 1, "three entries, still one read");
+
+    held[0].plan("supporter");
+    await settleOverview();
+    assert.match(card.innerHTML, />Supporter</);
+    assert.notEqual(slots().innerHTML, before, "Overview got the same answer");
+    assert.equal(count("/v1/subscription"), 1);
+    writes.forEach((w, i) => {
+      if (i) assert.notEqual(w, writes[i - 1], "write " + i + " repainted the card byte for byte");
+    });
+  });
+});
+
+test("shared plan read: a team switch mid-read never shows the other team's plan — Billing re-reads for the new team", async () => {
+  for (const starter of ["overview", "billing"]) {
+    await sharedSubHarness(async ({ box, card, writes, held, open }) => {
+      await open(starter);
+      await open("billing");
+      assert.equal(held.length, 1, starter + ": one read is out");
+      assert.equal(held[0].team, "t1");
+
+      box.localStorage.setItem("bp.active-team", "t2");
+      held[0].plan("supporter"); // team t1's plan, arriving too late
+      await settleOverview();
+      assert.equal(held.length, 2, starter + ": the page asks again, once");
+      assert.equal(held[1].team, "t2", "…for the team that is active now");
+      assert.match(card.innerHTML, SHARED_SUB_LOADING);
+
+      held[1].plan("support_plus");
+      await settleOverview();
+      assert.ok(card.innerHTML.includes(">Support++<"), starter + ": the new team's plan is shown");
+      assert.ok(writes.every((w) => !/>Supporter</.test(w)), starter + ": team t1's plan never reached the card");
+    });
+  }
+});
+
+test("shared plan read: a read started for the old team is not shared with the new one, even when it answers last", async () => {
+  await sharedSubHarness(async ({ box, card, writes, held, open }) => {
+    await open("overview");
+    box.localStorage.setItem("bp.active-team", "t2");
+    await open("billing");
+    assert.deepEqual(held.map((x) => x.team), ["t1", "t2"], "Billing asks for its own team");
+
+    held[1].plan("support_plus");
+    await settleOverview();
+    held[0].plan("supporter");
+    await settleOverview();
+    assert.ok(card.innerHTML.includes(">Support++<"));
+    // Coming back paints from the cache, so this also proves the late answer
+    // did not overwrite it.
+    await open("billing");
+    assert.ok(card.innerHTML.includes(">Support++<"), "the late answer must not replace the cached plan");
+    assert.ok(writes.every((w) => !/>Supporter</.test(w)));
+    assert.equal(held.length, 2);
+  });
+});
+
+test("shared plan read: a Billing page that was left paints nothing, and shows the plan at once when reopened", async () => {
+  await sharedSubHarness(async ({ card, writes, held, open, count }) => {
+    await open("billing");
+    await open("overview");
+    const writesWhenLeft = writes.length;
+    const usageWhenLeft = count("/v1/usage/summary");
+    held[0].plan("supporter");
+    await settleOverview();
+    assert.equal(writes.length, writesWhenLeft, "nobody is looking at Billing, so it paints nothing");
+    assert.equal(count("/v1/usage/summary"), usageWhenLeft, "…and starts no read of its own");
+
+    await open("billing");
+    assert.match(card.innerHTML, />Supporter</);
+    assert.equal(count("/v1/subscription"), 1, "the answer was kept, not asked for again");
+  });
+});
+
+test("shared plan read: an older failure does not hide a new read that is already out", async () => {
+  await sharedSubHarness(async ({ card, held, open, count }) => {
+    await open("billing");
+    held[0].fail();
+    await settleOverview();
+    assert.match(card.innerHTML, SHARED_SUB_ERROR);
+
+    await open("overview"); // Overview asks again
+    await open("billing");
+    assert.match(card.innerHTML, SHARED_SUB_LOADING, "a new answer is on its way");
+    held[1].plan("supporter");
+    await settleOverview();
+    assert.match(card.innerHTML, />Supporter</);
+    assert.equal(count("/v1/subscription"), 2, "Billing joined Overview's read");
+  });
+});
+
+// ── row keys: a focused link or button inside a row keeps its own keys ──────
+//
+// The whole row is a keyboard target (role="button"), and it also holds links
+// and buttons. A keydown on one of those bubbles to the row, so the row must
+// act only on keys pressed on the row itself.
+//
+// These drive the shipped loaders in a fresh realm. The rig parses the painted
+// markup into a tree, bubbles events through it, and then does what a browser
+// does with a key nobody cancelled: Enter follows a link, Enter or Space
+// presses a button, Space on a link scrolls the page.
+
+function rowKeysElement(tag, attrs, parent) {
+  const el = {
+    tagName: tag.toUpperCase(), attrs, parentNode: parent, children: [], listeners: {}, raw: "",
+    get id() { return attrs.id || ""; },
+    getAttribute(k) { return attrs[k] === undefined ? null : attrs[k]; },
+    hasAttribute(k) { return attrs[k] !== undefined; },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    addEventListener(kind, fn) { (el.listeners[kind] = el.listeners[kind] || []).push(fn); },
+    matches(sel) {
+      return sel.split(",").some((part) => {
+        const s = part.trim();
+        const tagName = /^[a-z][a-z0-9]*/i.exec(s);
+        const classes = (attrs.class || "").split(/\s+/);
+        return (!tagName || tagName[0].toUpperCase() === el.tagName) &&
+          (s.match(/\.[\w-]+/g) || []).every((c) => classes.includes(c.slice(1))) &&
+          (s.match(/#[\w-]+/g) || []).every((i) => attrs.id === i.slice(1)) &&
+          (s.match(/\[[\w-]+\]/g) || []).every((a) => attrs[a.slice(1, -1)] !== undefined);
+      });
+    },
+    closest(sel) {
+      for (let n = el; n; n = n.parentNode) if (n.matches(sel)) return n;
+      return null;
+    },
+    contains(other) {
+      for (let n = other; n; n = n.parentNode) if (n === el) return true;
+      return false;
+    },
+    querySelectorAll(sel) {
+      return el.children.flatMap((c) => (c.matches(sel) ? [c] : []).concat(c.querySelectorAll(sel)));
+    },
+    querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+    get innerHTML() { return el.raw; },
+    set innerHTML(html) {
+      el.raw = String(html);
+      el.children = [];
+      const tagRe = /<(\/?)([a-z][a-z0-9]*)((?:\s+[^\s=>\/"]+(?:="[^"]*")?)*)\s*(\/?)>/gi;
+      let open = el;
+      for (const [, closing, name, rest, selfClosing] of el.raw.matchAll(tagRe)) {
+        if (closing) {
+          let n = open;
+          while (n !== el && n.tagName !== name.toUpperCase()) n = n.parentNode;
+          if (n !== el) open = n.parentNode;
+          continue;
+        }
+        const own = {};
+        for (const [, k, v] of rest.matchAll(/([^\s=>\/"]+)(?:="([^"]*)")?/g)) {
+          own[k] = (v || "").replace(/&amp;/g, "&");
+        }
+        const child = rowKeysElement(name, own, open);
+        open.children.push(child);
+        if (!selfClosing && !/^(br|hr|img|input)$/i.test(name)) open = child;
+      }
+    },
+  };
+  return el;
+}
+
+function rowKeysDispatch(target, type, init) {
+  let stopped = false;
+  const ev = {
+    ...init, type, target, defaultPrevented: false,
+    preventDefault() { ev.defaultPrevented = true; },
+    stopPropagation() { stopped = true; },
+  };
+  for (let n = target; n && !stopped; n = n.parentNode) {
+    ev.currentTarget = n;
+    (n.listeners[type] || []).forEach((fn) => fn(ev));
+  }
+  return ev;
+}
+
+// One key press on `target`. `followed` is the href the browser goes on to
+// open, `scrolled` says the page still scrolls.
+function rowKeysPress(target, key, modifiers) {
+  const out = { cancelled: false, followed: null, scrolled: false };
+  const ev = rowKeysDispatch(target, "keydown", { key, ...modifiers });
+  out.cancelled = ev.defaultPrevented;
+  if (ev.defaultPrevented) return out;
+  const control = target.closest("a[href], button");
+  if (control && (key === "Enter" || control.tagName === "BUTTON")) {
+    const click = rowKeysDispatch(target, "click", { ...modifiers });
+    if (control.tagName === "A" && !click.defaultPrevented) out.followed = control.getAttribute("href");
+  } else if (key === " ") out.scrolled = true;
+  return out;
+}
+
+const ROW_KEYS_BP = {
+  id: "bp-1", name: "Acme prod", slug: "acme", host: "acme.example", url: "https://acme.example",
+};
+const ROW_KEYS_SITE = {
+  id: "site-1", name: "Docs", slug: "docs", barkpark_id: "bp-1", domains: ["docs.example"],
+  framework: "astro", current_deployment_id: "dep-1",
+};
+const ROW_KEYS_VISIT = "https://acme.example/sites/docs/";
+const ROW_KEYS_LISTS = {
+  sites: { mount: "sites-body", row: ".site-row", detail: "#site/site-1", load: (h) => h.loadSites() },
+  instance: {
+    mount: "instance-sites", row: ".site-row", detail: "#site/site-1",
+    load: (h) => h.loadInstanceSites(ROW_KEYS_BP),
+  },
+  fleet: { mount: "fleet-body", row: ".fleet-row", detail: "#instance/bp-1", load: (h) => h.loadFleet() },
+};
+
+// Paint one list with its shipped loader and hand back its only row.
+async function rowKeysMount(name) {
+  const list = ROW_KEYS_LISTS[name];
+  const { hooks: h, sandbox: sb } = evalApp();
+  const mount = rowKeysElement("div", { id: list.mount }, null);
+  const byId = (id) => (id === list.mount ? mount : null);
+  const requests = [];
+  const opened = [];
+  sb.document = { ...sb.document, getElementById: byId, querySelector: (sel) => byId(sel.replace(/^#/, "")) };
+  sb.window.open = (url) => { const tab = { url, close() {} }; opened.push(tab); return tab; };
+  sb.fetch = (path, opts) => {
+    const method = (opts && opts.method) || "GET";
+    requests.push(method + " " + path);
+    const answers = {
+      "GET /v1/sites": { sites: [ROW_KEYS_SITE] },
+      "GET /v1/barkparks": { barkparks: [ROW_KEYS_BP] },
+      "POST /v1/barkparks/bp-1/studio-link": { url: "https://acme.example/studio-ticket" },
+    };
+    const payload = answers[method + " " + path];
+    return Promise.resolve({
+      ok: !!payload, status: payload ? 200 : 404,
+      headers: { get: () => "application/json" },
+      json: () => Promise.resolve(payload || { error: "not_found" }),
+    });
+  };
+  const settle = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+  list.load(h);
+  await settle();
+  const rows = mount.querySelectorAll(list.row + "[data-id]");
+  assert.equal(rows.length, 1, name + ": the loader must paint exactly one row; got: " + mount.innerHTML);
+  return {
+    row: rows[0], controls: rows[0].querySelectorAll("a[href], button"),
+    hash: () => sb.location.hash, requests, opened, settle,
+  };
+}
+
+// Every link in the two site lists, in tab order.
+const ROW_KEYS_LINKS = { sites: ["#instance/bp-1", ROW_KEYS_VISIT], instance: [ROW_KEYS_VISIT] };
+
+test("row keys: Enter on each link in a site row follows THAT link, also with Cmd or Ctrl held", async () => {
+  for (const [name, hrefs] of Object.entries(ROW_KEYS_LINKS)) {
+    for (const modifiers of [{}, { metaKey: true }, { ctrlKey: true }]) {
+      const r = await rowKeysMount(name);
+      assert.deepEqual(r.controls.map((c) => c.getAttribute("href")), hrefs, name + ": the row's links");
+      for (const link of r.controls) {
+        const at = name + " " + link.getAttribute("href") + " " + JSON.stringify(modifiers);
+        const out = rowKeysPress(link, "Enter", modifiers);
+        assert.equal(out.cancelled, false, at + ": the row must not cancel the link's Enter");
+        assert.equal(out.followed, link.getAttribute("href"), at + ": the link must be followed");
+        assert.equal(r.hash(), "", at + ": the row must not open its details");
+      }
+    }
+  }
+});
+
+test("row keys: Space on a link in a site row still scrolls the page", async () => {
+  for (const [name, hrefs] of Object.entries(ROW_KEYS_LINKS)) {
+    const r = await rowKeysMount(name);
+    assert.equal(r.controls.length, hrefs.length, name + ": the row's links");
+    for (const link of r.controls) {
+      const at = name + " " + link.getAttribute("href");
+      const out = rowKeysPress(link, " ");
+      assert.equal(out.scrolled, true, at + ": Space must be left to the browser");
+      assert.equal(r.hash(), "", at + ": the row must not open its details");
+    }
+  }
+});
+
+test("row keys: an Enter that starts in a child of the instance link belongs to the link", async () => {
+  const r = await rowKeysMount("sites");
+  const child = r.row.querySelector(".site-inst-link").querySelector("bdi");
+  assert.ok(child, "the instance link must wrap its name in an element");
+  const out = rowKeysPress(child, "Enter");
+  assert.equal(out.cancelled, false, "the row must not cancel it");
+  assert.equal(out.followed, "#instance/bp-1");
+  assert.equal(r.hash(), "", "the row must not open its details");
+});
+
+test("row keys: Enter and Space on Open Studio in a fleet row open Studio, not the details", async () => {
+  for (const key of ["Enter", " "]) {
+    const r = await rowKeysMount("fleet");
+    const at = JSON.stringify(key);
+    assert.equal(r.controls.length, 1, "a live fleet row holds exactly one control");
+    assert.ok(r.controls[0].matches("button.fleet-open-studio"), "and it is Open Studio");
+    const out = rowKeysPress(r.controls[0], key);
+    await r.settle();
+    assert.equal(out.cancelled, false, at + ": the row must not cancel the button's key");
+    assert.equal(r.opened.length, 1, at + ": Studio must open in one tab");
+    assert.equal(r.requests.filter((q) => q === "POST /v1/barkparks/bp-1/studio-link").length, 1, at);
+    assert.equal(r.hash(), "", at + ": the row must not open its details");
+  }
+});
+
+test("row keys: Enter and Space on the row itself still open its details, in all three lists", async () => {
+  for (const [name, list] of Object.entries(ROW_KEYS_LISTS)) {
+    for (const key of ["Enter", " "]) {
+      const r = await rowKeysMount(name);
+      const at = name + " " + JSON.stringify(key);
+      assert.equal(r.row.getAttribute("tabindex"), "0", at + ": the row must be focusable");
+      const out = rowKeysPress(r.row, key);
+      assert.equal(r.hash(), list.detail, at + ": the row must open its details");
+      assert.equal(out.cancelled, true, at + ": the page must not also scroll");
+    }
+  }
 });

@@ -16,7 +16,10 @@ defmodule Barkpark.Sync.Pusher do
     * `{:conflict, attrs}` → `PushConflict.record` + `PushCursor.put(id)` →
       `:cont` (write-then-advance: the remote rejected, the local loser is
       PRESERVED, we advance PAST it but NEVER overwrite the remote — invariant
-      #5);
+      #5). A remote that wants a person to review the publication (428
+      `publish_approval_required`) is such a rejection: no retry can succeed,
+      and confirming it from here would skip the review. Every conflict logs a
+      warning and emits `[:barkpark, :sync, :push, :conflict]`;
     * `{:error, :transient}` → `:halt`, cursor NOT advanced; the next tick
       replays `id > cursor` from this same event (invariant #3).
 
@@ -121,11 +124,8 @@ defmodule Barkpark.Sync.Pusher do
         else
           # A TRUE stale-base conflict: PRESERVE the local loser, never
           # overwrite the remote (invariant #5). write-then-advance.
-          PushConflict.record(ws_id(ctx), ctx.source, ctx.dataset, event.id, %{
-            doc_id: event.doc_id,
-            type: event.type,
+          record_conflict(ctx, event, %{
             kind: "rev_mismatch",
-            local_document: event.document,
             expected_remote_rev: expected,
             actual_remote_rev: actual,
             last_error: "remote rejected createOrReplace: stale CAS base"
@@ -133,6 +133,15 @@ defmodule Barkpark.Sync.Pusher do
 
           {:conflict, :rev_mismatch}
         end
+
+      {:error, :publish_approval_required} ->
+        # The remote rolled the whole batch back, so it holds none of this.
+        record_conflict(ctx, event, %{
+          kind: "publish_approval_required",
+          last_error: "remote wants the publication reviewed before it goes live"
+        })
+
+        {:conflict, :publish_approval_required}
 
       {:error, :transient} = err ->
         err
@@ -180,11 +189,8 @@ defmodule Barkpark.Sync.Pusher do
         {:ok, remote_rev}
 
       {:error, {kind, _meta}} when kind in [:fenced_off, :stale_claim, :resource_conflict] ->
-        PushConflict.record(ws_id(ctx), ctx.source, ctx.dataset, event.id, %{
-          doc_id: event.doc_id,
-          type: event.type,
+        record_conflict(ctx, event, %{
           kind: to_string(kind),
-          local_document: event.document,
           last_error: "remote rejected task #{event.mutation}: #{kind}"
         })
 
@@ -236,6 +242,35 @@ defmodule Barkpark.Sync.Pusher do
     }
   end
 
+  # A conflict does not stop the drain, so nothing else would tell an operator
+  # that this change never reached the remote.
+  defp record_conflict(ctx, event, attrs) do
+    attrs =
+      Map.merge(attrs, %{
+        doc_id: event.doc_id,
+        type: event.type,
+        local_document: event.document
+      })
+
+    :ok = PushConflict.record(ws_id(ctx), ctx.source, ctx.dataset, event.id, attrs)
+
+    Logger.warning(
+      "[Sync] push conflict at event #{inspect(event.id)}: #{inspect(event.type)} " <>
+        "#{inspect(event.doc_id)} did not reach #{inspect(ctx[:url])} " <>
+        "(#{attrs.kind}: #{attrs.last_error}). The change is kept in sync_push_conflicts."
+    )
+
+    :telemetry.execute([:barkpark, :sync, :push, :conflict], %{count: 1}, %{
+      source: ctx.source,
+      dataset: ctx.dataset,
+      url: ctx[:url],
+      event_id: event.id,
+      doc_id: event.doc_id,
+      type: event.type,
+      reason: attrs.kind
+    })
+  end
+
   defp advance(ctx, event),
     do: PushCursor.put(ws_id(ctx), ctx.source, ctx.dataset, event.id)
 
@@ -251,28 +286,40 @@ defmodule Barkpark.Sync.Pusher do
   never primed) — fail-CLOSED, so a doc that unexpectedly exists on the remote
   returns 409 → PushConflict instead of an unconditional overwrite (invariant
   #5); `createOrReplace`+`ifRevisionID` when the base is KNOWN. A conditional
-  `publish` is appended in-batch when `_draft == false`. Maps a remote 409/412
-  `rev_mismatch` to `{:error, {:rev_mismatch, %{expected, actual}}}`; any other
-  non-2xx / exception to `{:error, :transient}`.
+  `publish` is appended in-batch when `_draft == false`. `push_result/1` maps
+  the answer.
   """
-  @spec push(ctx(), map(), String.t() | nil) ::
-          {:ok, String.t()} | {:error, {:rev_mismatch, map()}} | {:error, :transient}
+  @spec push(ctx(), map(), String.t() | nil) :: push_result()
   def push(ctx, event, if_revision_id) do
     doc = event.document || %{}
     mutations = payload_mutations(doc, event.type, if_revision_id)
 
-    request(ctx, mutate_url(ctx, event), %{"mutations" => mutations})
-    |> case do
-      {:ok, %{status: status, body: body}} when status in 200..299 ->
-        {:ok, extract_remote_rev(body)}
-
-      {:ok, %{status: status, body: body}} when status in [409, 412] ->
-        map_rev_mismatch(body)
-
-      _ ->
-        {:error, :transient}
-    end
+    push_result(request(ctx, mutate_url(ctx, event), %{"mutations" => mutations}))
   end
+
+  @typedoc "What the remote made of one pushed document."
+  @type push_result ::
+          {:ok, String.t() | nil}
+          | {:error, {:rev_mismatch, map()} | :publish_approval_required | :transient}
+
+  @doc """
+  Reads the remote's answer to a document push. A 409/412 is a `rev_mismatch`,
+  and a 428 that names `publish_approval_required` is its own refusal. Any other
+  non-2xx (another 428 included) or exception is `:transient` and is retried.
+  """
+  @spec push_result(term()) :: push_result()
+  def push_result({:ok, %{status: status, body: body}}) when status in 200..299,
+    do: {:ok, extract_remote_rev(body)}
+
+  def push_result({:ok, %{status: status, body: body}}) when status in [409, 412],
+    do: map_rev_mismatch(body)
+
+  def push_result(
+        {:ok, %{status: 428, body: %{"error" => %{"code" => "publish_approval_required"}}}}
+      ),
+      do: {:error, :publish_approval_required}
+
+  def push_result(_), do: {:error, :transient}
 
   @doc "Default task-claim transport: POST `/v1/tasks/:doc_id/claim`."
   @spec claim(ctx(), map(), map()) ::

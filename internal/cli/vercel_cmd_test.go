@@ -315,6 +315,9 @@ func TestVercelQuickSetupJSONNoDeploy(t *testing.T) {
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == "POST" && r.URL.Path == "/api/workspaces":
 			w.WriteHeader(http.StatusOK)

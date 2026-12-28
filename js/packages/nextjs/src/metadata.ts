@@ -62,8 +62,7 @@ export function barkparkMetadata(
   const description =
     (
       overrides.description ??
-      (seo?.description?.trim() || doc?.excerpt) ??
-      doc?.description
+      (seo?.description?.trim() || doc?.excerpt?.trim() || doc?.description)
     )?.trim() || undefined
   const image = overrides.image
   const imageUrl = typeof image === 'string' ? image : image?.url

@@ -120,6 +120,9 @@ func (f *importFakeServer) seed(id, typ string, fields map[string]any) {
 }
 
 func (f *importFakeServer) handle(w http.ResponseWriter, r *http.Request) {
+	if serveDevelopmentMeta(w, r) {
+		return
+	}
 	switch {
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/w/ws/p/proj/v1/data/export/"):
 		f.export(w, r.URL.Query().Get("type"))

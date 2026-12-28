@@ -659,7 +659,7 @@
 
 /* The clean look, data-look="clean" on <html> or on any element: calm, exact, dense without being tight. Six parts have
    it so far: the button, the segmented control, the text field, the menu, the popover and the toolbar, with the triggers
-   of the two that open. The rest keep today's look inside it. data-look="retro" is the name of today's look: it gives a
+   of the two that open. The rest keep today's look inside it. data-look="retro" is the other look, further down: it gives a
    piece of a clean page back to it. With no data-look, no rule below this line matches anything.
      nearest   the nearest data-look wins, both ways and at any depth (@scope). A data-corner on the same element, or
                nearer to the part, keeps its corner and its focus ring; a data-skin, data-surface or data-depth there, or
@@ -1266,6 +1266,582 @@
         &:focus-visible { transition-property: outline-color !important; transition-duration: 120ms !important; }
         &[data-slot="menu-content"][data-ending-style],
         &[data-slot="popover-content"][data-ending-style] { transition-duration: 100ms !important; }
+      }
+    }
+  }
+}
+
+/* The retro look, data-look="retro" on <html> or on any element: the knit look, chosen on purpose. The same six parts as
+   the clean look, and the same markup. It began as the look a page has with no data-look, and is now one of its own: that
+   page is as it was, and this block is what the name adds.
+     corner    every box that is pressed, typed in, opened or holds such boxes is cut in the same stitches, and the edge
+               is whole all the way round, joins and all. A data-corner on the same element, or nearer to the part, keeps
+               its corner: another depth of stitch, or smooth and uncut.
+     on        what is on has a fill of its own in a dark frame. Black turned white is for the one main action alone.
+     off       a flat slab with no edge and pale words; what can be pressed is in full ink.
+     nearest   as in the clean look, and a data-skin, data-surface or data-depth keeps its colours in the same way.
+   A part says what it is in three names, --bark-retro-box-bg, -edge and -ink; one rule further down paints them, and one
+   draws the box with its stitches. Both weigh more than any state in a part's own sheet, since apps also load the parts one by
+   one, after this sheet. */
+
+/* A skin's or a surface's own colours under the look's names. Lines take the edge of a field, since the sheet's border is
+   1.07:1 in the dark. */
+[data-look="retro"],
+[data-look="retro"] :is([data-skin], [data-bp-theme], [data-surface], [data-depth]) {
+  --bark-retro-desk: var(--ui-background);
+  --bark-retro-window: var(--ui-background);
+  --bark-retro-menu: var(--ui-background);
+  --bark-retro-well: var(--ui-background);
+  --bark-retro-track: var(--ui-background);
+  --bark-retro-ink: var(--ui-foreground);
+  --bark-retro-soft: var(--ui-muted-foreground);
+  --bark-retro-off: var(--ui-muted-foreground);
+  --bark-retro-hair: var(--ui-input);
+  --bark-retro-divider: var(--bark-retro-hair);
+  --bark-retro-edge: var(--ui-input);
+  --bark-retro-frame: var(--ui-input);
+  --bark-retro-mark: var(--ui-foreground);
+  --bark-retro-hover: var(--ui-muted-hover);
+  --bark-retro-press: var(--ui-muted-pressed);
+  --bark-retro-chosen: var(--bark-highlight);
+  --bark-retro-slab: var(--ui-muted);
+  --bark-retro-solid: var(--ui-primary);
+  --bark-retro-solid-ink: var(--ui-primary-foreground);
+  --bark-retro-solid-hover: var(--ui-primary-hover);
+  --bark-retro-solid-press: var(--ui-primary-pressed);
+  --bark-retro-danger: var(--bark-danger-text);
+  --bark-retro-danger-hover: var(--bark-danger-soft-hover);
+  --bark-retro-danger-press: var(--bark-danger-soft-pressed);
+  --bark-retro-lit: var(--ui-ring-border);
+  /* What a box stands on. It is seen between the two lines of the keys, and inside them on a box with no fill, so a box on
+     another ground than the window (the desk, a card of the page's own) needs that ground said in this name round it. */
+  --bark-retro-ground: var(--bark-retro-window);
+}
+
+/* What a finger needs, and nothing for a pointer. The words stand closer to the edge there, so a bar still fits a phone. */
+[data-look="retro"] {
+  --bark-retro-touch: 0rem;
+  --bark-retro-pad: 0.875rem;
+
+  @media (pointer: coarse) {
+    --bark-retro-touch: 2.75rem;
+    --bark-retro-pad: 0.625rem;
+  }
+}
+
+/* The knit corner is the look's own, so it is there inside a smooth page too. */
+[data-look="retro"]:not([data-corner], [data-profile="quiet"]) {
+  --bark-corner: 4px;
+  --bark-corner-step: 2px;
+  --bark-retro-c: 4px;
+  --bark-retro-s: 2px;
+}
+
+/* On a square page only the boxes drawn below take the look's stitch. */
+@scope ([data-corner="square"]) to ([data-corner]) {
+  [data-look="retro"]:not([data-corner], [data-profile="quiet"]):where(:scope, :scope *) {
+    --bark-corner: 0px;
+    --bark-corner-step: 0px;
+  }
+}
+
+/* The look's own colours: ink on paper, and greys with no hue. Every fill is solid, so a line reads the same wherever it
+   stands. Not over a skin somebody chose, nor on a surface or a depth. tests/look.test.mjs holds the words at 4.5:1 and
+   the edges a person finds things by at 3:1. */
+[data-look="retro"]:not([data-skin], [data-bp-theme], [data-surface], [data-depth]):not(
+  [data-skin]:not([data-skin="neutral"]) *, [data-bp-theme]:not([data-bp-theme="neutral"]) *,
+  [data-surface] *, [data-depth] *
+) {
+  --bark-retro-desk: light-dark(#ebebeb, #000000);
+  --bark-retro-window: light-dark(#ffffff, #0a0a0a);
+  --bark-retro-menu: light-dark(#ffffff, #161616);
+  --bark-retro-well: light-dark(#ffffff, #000000);
+  --bark-retro-track: light-dark(#ededed, #1c1c1c);
+  --bark-retro-ink: light-dark(#0a0a0a, #f2f2f2);
+  --bark-retro-soft: light-dark(#5a5a5a, #aaaaaa);
+  --bark-retro-off: light-dark(#838383, #757575);
+  /* The hairline only says where a thing ends; it is still seen at a glance in the dark. */
+  --bark-retro-hair: light-dark(#bdbdbd, #4d4d4d);
+  --bark-retro-divider: light-dark(var(--bark-retro-hair), #424242);
+  --bark-retro-edge: light-dark(#838383, #707070);
+  /* What lies on the page has a frame one step stronger than the edge of a button or a field. */
+  --bark-retro-frame: light-dark(#6e6e6e, #929292);
+  --bark-retro-mark: light-dark(#3d3d3d, #cfcfcf);
+  --bark-retro-hover: light-dark(#dedede, #303030);
+  --bark-retro-press: light-dark(#cacaca, #444444);
+  --bark-retro-chosen: light-dark(#cfcfcf, #3d3d3d);
+  --bark-retro-slab: light-dark(#e6e6e6, #212121);
+  --bark-retro-solid: light-dark(#0a0a0a, #f2f2f2);
+  --bark-retro-solid-ink: light-dark(#ffffff, #0a0a0a);
+  --bark-retro-solid-hover: light-dark(#2e2e2e, #d6d6d6);
+  --bark-retro-solid-press: light-dark(#4a4a4a, #b8b8b8);
+  --bark-retro-danger: light-dark(#a81f1f, #ff8f8f);
+  --bark-retro-danger-hover: light-dark(#f7dede, #3a1c1c);
+  --bark-retro-danger-press: light-dark(#f0c9c9, #4d2424);
+  --bark-retro-lit: light-dark(#0a0a0a, #f2f2f2);
+}
+
+@scope ([data-look="retro"]:not([data-profile="quiet"])) to ([data-look]:not([data-look="retro"]), [data-profile="quiet"]) {
+  [data-corner]:where(:scope, :scope *) {
+    --bark-retro-c: var(--bark-corner);
+    --bark-retro-s: var(--bark-corner-step);
+  }
+
+  [data-slot]:where(:scope, :scope *) {
+    /* Everything that is pressed: full ink at rest, a fill under the pointer, a darker one when it goes down, at once. */
+    &[data-slot="button"],
+    &[data-slot="popover-trigger"],
+    &[data-slot="popover-close"],
+    &[data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+    [data-slot="menu-content"] &[data-slot="menu-trigger"],
+    &[data-slot="segmented-control-item"],
+    [data-slot="toolbar"] &[data-slot="toggle"],
+    [data-slot="toolbar"] &[data-slot="toolbar-button"],
+    [data-slot="toolbar"] &[data-slot="toolbar-link"],
+    &[data-slot="menu-item"],
+    &[data-slot="menu-checkbox-item"],
+    &[data-slot="menu-radio-item"] {
+      --bark-retro-clear-bg: transparent;
+      --bark-retro-box-bg: var(--bark-retro-clear-bg);
+      --bark-retro-box-edge: transparent;
+      --bark-retro-box-ink: var(--bark-retro-ink);
+      transition: none;
+
+      /* One with colours of its own stands on its own ground: its ink may be the page's. */
+      &:is([data-skin], [data-bp-theme], [data-surface], [data-depth]) { --bark-retro-clear-bg: var(--ui-background); }
+      &:hover:not([data-disabled], [data-readonly]) { --bark-retro-box-bg: var(--bark-retro-hover); }
+      &:active:not([data-disabled], [data-readonly], [data-pending]) { --bark-retro-box-bg: var(--bark-retro-press); }
+      &[data-disabled] { --bark-retro-box-ink: var(--bark-retro-off); opacity: 1; }
+    }
+
+    /* The button, and what opens a menu or a popover: one rank, one box, 36px. What opens keeps a pale fill while it is open,
+       between a button at rest and what is chosen: it is not an answer. It is dark only while it is pressed. */
+    &[data-slot="button"],
+    &[data-slot="popover-trigger"],
+    &[data-slot="popover-close"],
+    &[data-slot="menu-trigger"]:not([data-slot="menubar"] *, [data-slot="menu-content"] *) {
+      --bark-retro-box-bg: var(--bark-retro-window);
+      --bark-retro-box-edge: var(--bark-retro-edge);
+
+      &[data-open]:not([data-disabled], [data-variant="solid"]) { --bark-retro-box-bg: var(--bark-retro-slab); }
+      &[data-open]:active:not([data-disabled], [data-pending]) { --bark-retro-box-bg: var(--bark-retro-press); }
+      &[data-variant="ghost"] {
+        --bark-retro-box-bg: var(--bark-retro-clear-bg);
+        --bark-retro-box-edge: transparent;
+      }
+      /* Red words are enough: a red fill beside a red error reads as the way out of it. */
+      &[data-variant="destructive"] {
+        --bark-retro-box-ink: var(--bark-retro-danger);
+
+        &:hover:not([data-disabled]) { --bark-retro-box-bg: var(--bark-retro-danger-hover); }
+        &:active:not([data-disabled], [data-pending]) { --bark-retro-box-bg: var(--bark-retro-danger-press); }
+      }
+      &[data-variant="solid"] {
+        --bark-retro-box-bg: var(--bark-retro-solid);
+        --bark-retro-box-edge: var(--bark-retro-solid);
+        --bark-retro-box-ink: var(--bark-retro-solid-ink);
+
+        &:hover:not([data-disabled]) {
+          --bark-retro-box-bg: var(--bark-retro-solid-hover);
+          --bark-retro-box-edge: var(--bark-retro-solid-hover);
+        }
+        &:active:not([data-disabled], [data-pending]) {
+          --bark-retro-box-bg: var(--bark-retro-solid-press);
+          --bark-retro-box-edge: var(--bark-retro-solid-press);
+        }
+      }
+      &[data-disabled] {
+        --bark-retro-box-bg: var(--bark-retro-slab);
+        --bark-retro-box-edge: transparent;
+        --bark-retro-box-ink: var(--bark-retro-off);
+      }
+      &[data-variant="ghost"][data-disabled] { --bark-retro-box-bg: var(--bark-retro-clear-bg); }
+    }
+    &[data-slot="button"] {
+      --bark-button-height: max(2.25rem, var(--bark-retro-touch));
+      --bark-button-pad: var(--bark-retro-pad);
+
+      &[data-size="sm"] {
+        --bark-button-height: max(1.75rem, var(--bark-retro-touch));
+        --bark-button-pad: 0.625rem;
+      }
+      &[data-size="lg"] {
+        --bark-button-height: max(2.75rem, var(--bark-retro-touch));
+        --bark-button-pad: 1.25rem;
+      }
+    }
+    &[data-slot="popover-trigger"],
+    &[data-slot="popover-close"],
+    &[data-slot="menu-trigger"]:not([data-slot="menubar"] *, [data-slot="menu-content"] *) {
+      font-weight: var(--bark-button-weight);
+
+      &,
+      &:not(:has(> svg:only-child)) {
+        height: max(2.25rem, var(--bark-retro-touch));
+        padding-inline: var(--bark-retro-pad);
+        font-size: 0.875rem;
+        line-height: 1;
+      }
+      &[aria-label]:has(> svg:only-child) {
+        width: max(2.25rem, var(--bark-retro-touch));
+        padding: 0;
+      }
+    }
+    /* The cross is a quiet one, so the title has the word. Its middle is level with the title's first line, 1.75rem down. */
+    &[data-slot="popover-close"]:where([aria-label]:has(> svg:only-child)) {
+      --bark-retro-box-bg: var(--bark-retro-clear-bg);
+      --bark-retro-box-edge: transparent;
+
+      &:not(:hover, :active, [data-disabled]) { --bark-retro-box-ink: var(--bark-retro-soft); }
+    }
+    &[data-slot="popover-close"][data-popover-corner] {
+      inset-block-start: calc(1.75rem - max(2.25rem, var(--bark-retro-touch)) / 2);
+      inset-inline-end: calc(1.75rem - max(2.25rem, var(--bark-retro-touch)) / 2);
+    }
+
+    /* A choice and a row of tools: boxes 30px high in a box with a hairline, 36 in all, as high as the buttons beside them.
+       Under a finger 38 in 44: what is pressed reaches past what is drawn, to the edge of the box round it. What does not
+       fit goes on a new line, and the lines stand 44px apart, so no two of them share a press. */
+    &[data-slot="segmented-control"],
+    &[data-slot="toolbar"],
+    [data-slot="toolbar"] &[data-slot="toolbar-group"] {
+      flex-wrap: wrap;
+      row-gap: max(2px, calc(var(--bark-retro-touch) - 2.375rem));
+    }
+    &[data-slot="segmented-control"] {
+      --bark-retro-box-bg: var(--bark-retro-track);
+      --bark-retro-box-edge: var(--bark-retro-hair);
+      --bark-retro-box-ink: var(--bark-retro-ink);
+    }
+    &[data-slot="toolbar"] {
+      --bark-retro-box-bg: var(--bark-retro-window);
+      --bark-retro-box-edge: var(--bark-retro-hair);
+      --bark-retro-box-ink: var(--bark-retro-ink);
+    }
+    &[data-slot="toolbar-separator"] { background-color: var(--bark-retro-divider); }
+    &[data-slot="segmented-control-item"],
+    [data-slot="toolbar"] &[data-slot="toggle"],
+    [data-slot="toolbar"] &[data-slot="toolbar-button"],
+    [data-slot="toolbar"] &[data-slot="toolbar-link"] {
+      position: relative;
+      min-width: max(1.875rem, var(--bark-retro-touch));
+      height: max(1.875rem, calc(var(--bark-retro-touch) - 0.375rem));
+      font-size: 0.875rem;
+      font-weight: var(--bark-button-weight);
+      line-height: 1;
+
+      &:not([aria-label]:has(> svg:only-child)) { padding-inline: 0.625rem; }
+      &[aria-label]:has(> svg:only-child) { width: max(1.875rem, var(--bark-retro-touch)); }
+      @media (pointer: coarse) {
+        &::after { position: absolute; inset-block: calc((100% - var(--bark-retro-touch)) / 2); inset-inline: 0; content: ""; }
+      }
+    }
+    /* Each box is as wide as its own word asks, and what is left over is shared: with one width for all, the longest word
+       would be cut. */
+    &[data-slot="segmented-control-item"] { flex: 1 0 auto; }
+    /* What is on is drawn on the box itself, so it is there at once, and with no script too; UI SDK's sliding piece has
+       nothing left to say. */
+    &[data-slot="segmented-control-indicator"] { visibility: hidden; transition: none; }
+    &[data-slot="segmented-control-item"][data-checked],
+    [data-slot="toolbar"] &[data-slot="toggle"][data-pressed] {
+      &, &:hover, &:active {
+        --bark-retro-box-bg: var(--bark-retro-chosen);
+        --bark-retro-box-edge: var(--bark-retro-mark);
+      }
+      /* Off, it is still the answer, so its word can be read. */
+      &[data-disabled] {
+        --bark-retro-box-bg: var(--bark-retro-slab);
+        --bark-retro-box-edge: var(--bark-retro-edge);
+        --bark-retro-box-ink: var(--bark-retro-soft);
+      }
+    }
+    &[data-slot="segmented-control-item"][data-unchecked][data-readonly]:not([data-disabled]) { --bark-retro-box-ink: var(--bark-retro-soft); }
+
+    /* The text field. Open, it is a box with an edge; read-only, the same box, filled; off, a slab with no edge. */
+    &[data-slot="field-label"] { color: var(--bark-retro-ink); }
+    &[data-slot="field-description"] { color: var(--bark-retro-soft); }
+    &[data-slot="field-error"] { color: var(--bark-retro-danger); }
+    &[data-slot="input"] {
+      --bark-input-height: max(2.25rem, var(--bark-retro-touch));
+      --bark-retro-box-bg: var(--bark-retro-well);
+      --bark-retro-box-edge: var(--bark-retro-edge);
+      --bark-retro-box-ink: var(--bark-retro-ink);
+      caret-color: var(--bark-retro-ink);
+      transition: none;
+
+      /* 16px under a finger: a phone enlarges the page for anything smaller. */
+      @media (pointer: coarse) { --bark-input-text: 1rem; }
+
+      &::placeholder { color: var(--bark-retro-soft); }
+      &:hover:not([data-disabled], [data-readonly], [data-invalid]) { --bark-retro-box-edge: var(--bark-retro-ink); }
+      &[data-readonly] { --bark-retro-box-bg: var(--bark-retro-slab); }
+      &[data-invalid] {
+        --bark-retro-box-edge: var(--bark-retro-danger);
+        caret-color: var(--bark-retro-danger);
+      }
+      &[data-disabled] {
+        --bark-retro-box-bg: var(--bark-retro-slab);
+        --bark-retro-box-edge: transparent;
+        --bark-retro-box-ink: var(--bark-retro-soft);
+      }
+    }
+
+    /* The menu and the popover: the same stitched box, larger. They lie on the page and end at their line. */
+    &[data-slot="menu-content"],
+    &[data-slot="popover-content"] {
+      --bark-retro-box-bg: var(--bark-retro-menu);
+      --bark-retro-box-edge: var(--bark-retro-frame);
+      --bark-retro-box-ink: var(--bark-retro-ink);
+    }
+    /* What stands in one of these stands on its fill. */
+    &[data-slot="segmented-control"],
+    &[data-slot="toolbar"],
+    &[data-slot="menu-content"],
+    &[data-slot="popover-content"] { --bark-retro-ground: var(--bark-retro-box-bg); }
+    /* A row has no line at rest. Its border is there all the same, 2px and unseen: it is where the line of the keys is
+       drawn (below), so nothing moves when they come. From there it is 11px to the words. */
+    &[data-slot="menu-item"],
+    &[data-slot="menu-checkbox-item"],
+    &[data-slot="menu-radio-item"],
+    [data-slot="menu-content"] &[data-slot="menu-trigger"] {
+      min-height: max(2rem, var(--bark-retro-touch));
+      padding-inline: 0.6875rem;
+      border: 2px solid transparent;
+      font-size: 0.875rem;
+      line-height: 1.25;
+
+      &[data-destructive] { --bark-retro-box-ink: var(--bark-retro-danger); }
+      &[data-highlighted]:not([data-disabled]),
+      &[data-open]:not([data-disabled]) { --bark-retro-box-bg: var(--bark-retro-hover); }
+      &[data-destructive]:is([data-highlighted], :hover):not([data-disabled]) { --bark-retro-box-bg: var(--bark-retro-danger-hover); }
+      &:active:not([data-disabled], [data-pending]) { --bark-retro-box-bg: var(--bark-retro-press); }
+      &[data-destructive]:active:not([data-disabled], [data-pending]) { --bark-retro-box-bg: var(--bark-retro-danger-press); }
+      &[data-disabled] { --bark-retro-box-bg: var(--bark-retro-clear-bg); --bark-retro-box-ink: var(--bark-retro-off); }
+      /* Grey is the hand's, and says what is on. Where the keys are is told by their own line alone: what is inside it is
+         the menu's own ground, said as a colour, since the line's rectangles would be seen through a fill that is not there. */
+      &:focus-visible { --bark-retro-clear-bg: var(--bark-retro-ground); }
+      &:focus-visible:not(:active, [data-disabled]),
+      &[data-destructive]:focus-visible:not(:active, [data-disabled]) { --bark-retro-box-bg: var(--bark-retro-clear-bg); }
+    }
+    &[data-slot="menu-checkbox-item"],
+    &[data-slot="menu-radio-item"] { padding-inline-start: 2.1875rem; }
+    &[data-slot="menu-item-indicator"] { inset-inline-start: 0.6875rem; }
+    &[data-slot="menu-group-label"] { padding-inline: 0.8125rem; font-size: 0.8125rem; }
+    &[data-slot="menu-group-label"],
+    &[data-slot="menu-shortcut"],
+    &[data-slot="popover-description"] { color: var(--bark-retro-soft); }
+    [data-slot="menu-item"][data-highlighted] &[data-slot="menu-shortcut"],
+    [data-slot="menu-checkbox-item"][data-highlighted] &[data-slot="menu-shortcut"],
+    [data-slot="menu-radio-item"][data-highlighted] &[data-slot="menu-shortcut"] { color: var(--bark-retro-ink); }
+    &[data-slot="menu-separator"] { background-color: var(--bark-retro-divider); }
+    &[data-slot="popover-title"] { font-size: 1rem; line-height: 1.5rem; }
+    &[data-slot="popover-description"] { font-size: 0.875rem; }
+  }
+
+  /* The paint, from the three names above. */
+  [data-slot][data-slot][data-slot][data-slot][data-slot]:where(:scope, :scope *) {
+    &[data-slot="button"],
+    &[data-slot="input"],
+    &[data-slot="popover-trigger"],
+    &[data-slot="popover-close"],
+    &[data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+    [data-slot="menu-content"] &[data-slot="menu-trigger"],
+    &[data-slot="segmented-control"],
+    &[data-slot="segmented-control-item"],
+    &[data-slot="toolbar"],
+    [data-slot="toolbar"] &[data-slot="toggle"],
+    [data-slot="toolbar"] &[data-slot="toolbar-button"],
+    [data-slot="toolbar"] &[data-slot="toolbar-link"],
+    &[data-slot="menu-content"],
+    &[data-slot="popover-content"],
+    &[data-slot="menu-item"],
+    &[data-slot="menu-checkbox-item"],
+    &[data-slot="menu-radio-item"] {
+      border-color: var(--bark-retro-box-edge);
+      background-color: var(--bark-retro-box-bg);
+      color: var(--bark-retro-box-ink);
+
+      /* Keep the system ring inside the box and clear of the double line below. */
+      @media (forced-colors: active) {
+        &:focus-visible { outline-offset: -5px; }
+      }
+    }
+    @media (forced-colors: active) {
+      /* Balance the extra 2px below the words, or 1px on a row with a 2px edge. */
+      &[data-slot="input"][data-invalid],
+      &[data-slot="popover-trigger"][data-open],
+      &[data-slot="menu-trigger"][data-open]:not([data-slot="menubar"] *),
+      [data-slot="menu-content"] &[data-slot="menu-trigger"][data-open] {
+        border-block-end: 3px double currentColor;
+        padding-block: 2px 0;
+        [data-slot="menu-content"] &[data-slot="menu-trigger"] { padding-block: 1px 0; }
+      }
+    }
+  }
+
+  /* Forced colours draw every edge, seen or not, and no shade. So a row and a choice are filled, words beside a choice
+     lose their edge, and what is off is in the system's grey. */
+  @media (forced-colors: active) {
+    [data-slot]:where(:scope, :scope *) {
+      &[data-slot="segmented-control-item"],
+      [data-slot="toolbar"] &[data-slot="toggle"],
+      [data-slot="toolbar"] &[data-slot="toolbar-button"],
+      [data-slot="toolbar"] &[data-slot="toolbar-link"],
+      &[data-slot="menu-item"],
+      &[data-slot="menu-checkbox-item"],
+      &[data-slot="menu-radio-item"],
+      [data-slot="menu-content"] &[data-slot="menu-trigger"] { --bark-retro-box-edge: Canvas; }
+      &[data-slot="button"],
+      &[data-slot="input"],
+      &[data-slot="popover-trigger"],
+      &[data-slot="popover-close"],
+      &[data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+      [data-slot="menu-content"] &[data-slot="menu-trigger"],
+      &[data-slot="segmented-control-item"],
+      [data-slot="toolbar"] &[data-slot="toggle"],
+      [data-slot="toolbar"] &[data-slot="toolbar-button"],
+      &[data-slot="menu-item"],
+      &[data-slot="menu-checkbox-item"],
+      &[data-slot="menu-radio-item"] {
+        &[data-disabled] { --bark-retro-box-ink: GrayText; }
+      }
+      &[data-slot="input"][data-readonly] { border-style: dashed; }
+
+      /* Twice named, so no state above, a row that destroys or one that goes down, has the word over it. */
+      &[data-slot="segmented-control-item"][data-slot][data-slot][data-checked]:not([data-disabled]),
+      [data-slot="toolbar"] &[data-slot="toggle"][data-slot][data-slot][data-pressed]:not([data-disabled]),
+      [data-slot="menu-content"] &[data-slot="menu-trigger"][data-slot][data-highlighted]:not([data-disabled]),
+      &[data-slot="menu-item"][data-slot][data-slot][data-highlighted]:not([data-disabled]),
+      &[data-slot="menu-checkbox-item"][data-slot][data-slot][data-highlighted]:not([data-disabled]),
+      &[data-slot="menu-radio-item"][data-slot][data-slot][data-highlighted]:not([data-disabled]) {
+        --bark-retro-box-bg: Highlight;
+        --bark-retro-box-edge: Highlight;
+        --bark-retro-box-ink: HighlightText;
+        forced-color-adjust: none;
+
+        &:focus-visible { outline-color: HighlightText; }
+      }
+      [data-slot="menu-item"][data-highlighted]:not([data-disabled]) &[data-slot="menu-shortcut"],
+      [data-slot="menu-checkbox-item"][data-highlighted]:not([data-disabled]) &[data-slot="menu-shortcut"],
+      [data-slot="menu-radio-item"][data-highlighted]:not([data-disabled]) &[data-slot="menu-shortcut"] { color: HighlightText; }
+      &[data-slot="segmented-control-item"][data-slot][data-slot][data-checked][data-disabled] {
+        --bark-retro-box-bg: Canvas;
+        --bark-retro-box-edge: GrayText;
+        --bark-retro-box-ink: GrayText;
+        forced-color-adjust: none;
+      }
+      [data-slot="toolbar"] &[data-slot="toggle"][data-slot][data-slot][data-pressed][data-disabled] {
+        --bark-retro-box-bg: GrayText;
+        --bark-retro-box-edge: GrayText;
+        --bark-retro-box-ink: Canvas;
+        forced-color-adjust: none;
+
+        &:focus-visible { outline-color: Canvas; }
+      }
+    }
+  }
+}
+
+/* The box and its stitches, one rule for every box of the look, in a scope of its own, since a nearer smooth corner takes
+   both away. Nothing is cut: a clip-path or a mask lies in a grid of its own, so its steps are pale on a screen with 1.25
+   pixels to the px, and a mask also cuts off what reaches out of the box to be pressed.
+     shape     three rectangles over each other, wide and short, middle, tall and narrow, are the knit corner's own outline
+               (bark-corner, above). None of them enters a corner, so what lies behind the box is seen there.
+     line      the three in the edge's colour from the border's outside, and in the fill's from its inside. So the line is as
+               thick as the border at every step, whatever that comes to on the screen, and nothing here says how thick.
+     fill      the three once more under both, for a box with a fill and no edge. Rectangles that overlap must be solid, and
+               tests/look.test.mjs holds every fill of the look to that. */
+@scope ([data-look="retro"]:not([data-corner="smooth"], [data-profile="quiet"])) to ([data-corner="smooth"], [data-look]:not([data-look="retro"]), [data-profile="quiet"]) {
+  [data-slot][data-slot][data-slot][data-slot][data-slot]:where(:scope, :scope *) {
+    &[data-slot="button"],
+    &[data-slot="input"],
+    &[data-slot="popover-trigger"],
+    &[data-slot="popover-close"],
+    &[data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+    [data-slot="menu-content"] &[data-slot="menu-trigger"],
+    &[data-slot="segmented-control"],
+    &[data-slot="segmented-control-item"],
+    &[data-slot="toolbar"],
+    [data-slot="toolbar"] &[data-slot="toggle"],
+    [data-slot="toolbar"] &[data-slot="toolbar-button"],
+    [data-slot="toolbar"] &[data-slot="toolbar-link"],
+    &[data-slot="menu-content"],
+    &[data-slot="popover-content"],
+    &[data-slot="menu-item"],
+    &[data-slot="menu-checkbox-item"],
+    &[data-slot="menu-radio-item"] {
+      /* In forced colours this is all: the plain box, and the system's outline round it. */
+      border-radius: 0;
+      clip-path: none;
+      box-shadow: none;
+      background-image: none;
+
+      &:focus-visible { --bark-retro-box-edge: var(--bark-retro-lit); }
+      &[data-invalid]:focus-visible { --bark-retro-box-edge: var(--bark-retro-danger); }
+
+      @media (forced-colors: none) {
+        --bark-retro-fill: linear-gradient(var(--bark-retro-box-bg) 0 0);
+        --bark-retro-line: linear-gradient(var(--bark-retro-box-edge) 0 0);
+        --bark-retro-fills: var(--bark-retro-fill), var(--bark-retro-fill), var(--bark-retro-fill);
+        --bark-retro-lines: var(--bark-retro-line), var(--bark-retro-line), var(--bark-retro-line);
+        --bark-retro-at: 0 var(--bark-retro-c), var(--bark-retro-s) var(--bark-retro-s), var(--bark-retro-c) 0;
+        --bark-retro-size:
+          100% calc(100% - 2 * var(--bark-retro-c)),
+          calc(100% - 2 * var(--bark-retro-s)) calc(100% - 2 * var(--bark-retro-s)),
+          calc(100% - 2 * var(--bark-retro-c)) 100%;
+        /* Along a whole side it is repeated, so it reaches the last pixel however the size is rounded. */
+        --bark-retro-along: repeat-x, no-repeat, repeat-y;
+        --bark-retro-in: padding-box, padding-box, padding-box;
+        --bark-retro-out: border-box, border-box, border-box;
+
+        /* The border holds the line's place and is unseen, and so is the plain ground: either would fill the corners. The
+           sheet for tools colours the border of an answer that is chosen, later and stronger, so both have the last word.
+           The ground is written as a colour, since that sheet reads the word transparent as a part's own ground (GROUND,
+           build/tools-sheet.mjs). */
+        border-color: transparent !important;
+        background-color: #0000 !important;
+        background-image: var(--bark-retro-fills), var(--bark-retro-lines), var(--bark-retro-fills);
+        background-position: var(--bark-retro-at);
+        background-size: var(--bark-retro-size);
+        background-repeat: var(--bark-retro-along);
+        background-origin: var(--bark-retro-in), var(--bark-retro-out), var(--bark-retro-out);
+        background-clip: var(--bark-retro-in), var(--bark-retro-out), var(--bark-retro-out);
+
+        /* The mark of the keys: a double line, the box's own edge, 2px of the ground, and a line of 2px inside that. Nothing
+           else in the look is drawn twice, so it is never taken for what is on, which has one line and a fill, and it is
+           seen on a black box too. An invalid field stays red. The same shape again and again, each one further in; the
+           ground lies under the fill as well, since a box may have none. A row of a menu has no edge to double: there the
+           mark is the one line in its border, 2px, and no fill. */
+        &:not(
+          [data-slot="menu-item"], [data-slot="menu-checkbox-item"], [data-slot="menu-radio-item"],
+          [data-slot="menu-content"] [data-slot="menu-trigger"]
+        ):focus-visible {
+          --bark-retro-under: linear-gradient(var(--bark-retro-ground) 0 0);
+          --bark-retro-grounds: var(--bark-retro-under), var(--bark-retro-under), var(--bark-retro-under);
+          --bark-retro-once: no-repeat, no-repeat, no-repeat;
+          --bark-retro-at-2:
+            2px calc(var(--bark-retro-c) + 2px),
+            calc(var(--bark-retro-s) + 2px) calc(var(--bark-retro-s) + 2px),
+            calc(var(--bark-retro-c) + 2px) 2px;
+          --bark-retro-at-4:
+            4px calc(var(--bark-retro-c) + 4px),
+            calc(var(--bark-retro-s) + 4px) calc(var(--bark-retro-s) + 4px),
+            calc(var(--bark-retro-c) + 4px) 4px;
+          --bark-retro-size-2:
+            calc(100% - 4px) calc(100% - 2 * var(--bark-retro-c) - 4px),
+            calc(100% - 2 * var(--bark-retro-s) - 4px) calc(100% - 2 * var(--bark-retro-s) - 4px),
+            calc(100% - 2 * var(--bark-retro-c) - 4px) calc(100% - 4px);
+          --bark-retro-size-4:
+            calc(100% - 8px) calc(100% - 2 * var(--bark-retro-c) - 8px),
+            calc(100% - 2 * var(--bark-retro-s) - 8px) calc(100% - 2 * var(--bark-retro-s) - 8px),
+            calc(100% - 2 * var(--bark-retro-c) - 8px) calc(100% - 8px);
+          background-image: var(--bark-retro-fills), var(--bark-retro-grounds), var(--bark-retro-lines), var(--bark-retro-grounds), var(--bark-retro-lines);
+          background-position: var(--bark-retro-at-4), var(--bark-retro-at-4), var(--bark-retro-at-2), var(--bark-retro-at), var(--bark-retro-at);
+          background-size: var(--bark-retro-size-4), var(--bark-retro-size-4), var(--bark-retro-size-2), var(--bark-retro-size), var(--bark-retro-size);
+          background-repeat: var(--bark-retro-once), var(--bark-retro-once), var(--bark-retro-once), var(--bark-retro-along), var(--bark-retro-along);
+          background-origin: var(--bark-retro-in), var(--bark-retro-in), var(--bark-retro-in), var(--bark-retro-in), var(--bark-retro-out);
+          background-clip: var(--bark-retro-in), var(--bark-retro-in), var(--bark-retro-in), var(--bark-retro-in), var(--bark-retro-out);
+        }
       }
     }
   }
