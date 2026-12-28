@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/FRIKKern/barkpark/internal/manifest"
 )
 
 // At a terminal each command asks once, however many writes it makes, and the
@@ -50,5 +52,37 @@ func TestRemainingWritesAskOnceAtATerminal(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// With -o json a no at the terminal gives the one body on stdout. The question
+// is still on the terminal, and no second line says that it was aborted.
+func TestNoAtATerminalWithJSONGivesOneBody(t *testing.T) {
+	for _, command := range append([]string{"task next --frontier", "tinker mutate"}, remainingWrites...) {
+		t.Run(command, func(t *testing.T) {
+			c := builtinGuardedWrites(t)[command]
+			keys, exit := "n\n", exitUsage
+			if command == "tinker mutate" {
+				// A no goes back to the prompt, so tinker ends as it does without -o json.
+				c.run, keys, exit = runTinker, tinkerMutateLine+"n\nexit\n", exitOK
+			}
+			run := c.run
+			c.run = func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+				out.outputExplicit = true
+				return run(out, g, ctx, tail)
+			}
+			s := newNamedLocalServer(t, "production", `{"production":true}`, c.inner)
+			typeAtTerminal(t, keys)
+			code, stdout, said := runGuardedWriteAs(t, "json", c, s, false)
+			if code != exit || s.writes.Load() != 0 {
+				t.Errorf("exit %d, %d writes; want %d and none\n%s", code, s.writes.Load(), exit, said)
+			}
+			if kind, message := oneErrorBody(t, stdout); kind != "usage" || message != "prod write to "+s.url+" not confirmed" {
+				t.Errorf("the body says %q, %q; want a usage refusal", kind, message)
+			}
+			if strings.Count(said, "Continue?") != 1 || strings.Contains(stdout, "Continue?") || strings.Contains(said, "aborted:") {
+				t.Errorf("want one question, not on stdout, and no aborted line\n%s", said)
+			}
+		})
 	}
 }

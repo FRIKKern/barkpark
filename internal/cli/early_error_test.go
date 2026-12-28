@@ -271,3 +271,71 @@ func TestVercelGuardWithJSONGivesOneBody(t *testing.T) {
 		t.Errorf("want one usage refusal naming --yes, got %q", stdout)
 	}
 }
+
+// The other commands that ask before they write to production, run as they are
+// typed. With -o json the refusal is the one body on stdout. What else the
+// command says on stderr is the same with and without it: nothing, except for
+// the two that report as they go.
+func TestOtherWriteGuardsWithJSONGiveOneBody(t *testing.T) {
+	look, spawn, stdin := cmuxLookPath, cmuxSpawn, tinkerStdin
+	t.Cleanup(func() { cmuxLookPath, cmuxSpawn, tinkerStdin = look, spawn, stdin })
+	panes := 0
+	cmuxLookPath = func() (string, bool) { return "/fake/cmux", true }
+	cmuxSpawn = func(string, string, string) error { panes++; return nil }
+
+	for _, tc := range []struct {
+		args  []string
+		inner http.Handler
+		also  string // what the command says on stderr besides the refusal
+	}{
+		{args: []string{"chat", "unarchive", "shelved-1"}},
+		{args: []string{"cmux", "dispatch", "--claim"}, inner: twoTaskBoard(t)},
+		{args: []string{"instance", "admin-token", "inst-1", "--reveal"}},
+		{args: []string{"instance", "studio-token", "--workspace", "acme"}},
+		{args: []string{"task", "next", "worker-1", "--frontier"}, inner: frontierBoard(t)},
+		{args: []string{"token", "create", "site", "--permissions", "read"}},
+		{args: []string{"tinker"}, inner: http.HandlerFunc(tinkerAnswers), also: "tinker> "},
+		{args: []string{"doc", "delete", "post", "p1", "p2"}, also: "stopped: p2 not tried"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			inner := tc.inner
+			if inner == nil {
+				inner = http.HandlerFunc(mintAnswers)
+			}
+			s := newNamedLocalServer(t, "production", `{"production":true}`, inner)
+			earlyErrorHome(t)
+			t.Setenv(CloudTokenEnv, "")
+			// `instance admin-token` asks Cloud for the instance. Both are s.
+			if err := SaveConfig(&Config{CloudURL: s.url, CloudToken: "synthetic"}); err != nil {
+				t.Fatal(err)
+			}
+			run := func(more ...string) (stdout, stderr string, code int) {
+				tinkerStdin = strings.NewReader(tinkerMutateLine + tinkerMutateLine)
+				args := append(append([]string{}, tc.args...), "-s", s.url, "--token", "synthetic")
+				return captureExecuteArgv(t, append(args, more...)...)
+			}
+
+			question := "prod write to " + s.url + " needs confirmation — re-run with --yes"
+			plainOut, plainErr, code := run()
+			before, after, refused := strings.Cut(plainErr, "bp: "+question+"\naborted: prod write not confirmed\n")
+			rest := before + after
+			if code != exitUsage || plainOut != "" || !refused || (tc.also == "" && rest != "") || !strings.Contains(rest, tc.also) {
+				t.Errorf("without -o json: exit %d, stdout %q, stderr %q", code, plainOut, plainErr)
+			}
+
+			stdout, stderr, code := run("-o", "json")
+			if code != exitUsage {
+				t.Errorf("-o json: exit %d, want %d as without it", code, exitUsage)
+			}
+			if kind, message := oneErrorBody(t, stdout); kind != "usage" || message != question {
+				t.Errorf("the body says %q, %q; want usage and %q", kind, message, question)
+			}
+			if stderr != rest {
+				t.Errorf("-o json: stderr %q, want %q", stderr, rest)
+			}
+			if n := s.writes.Load(); n != 0 || panes != 0 {
+				t.Errorf("%d writes and %d panes without --yes", n, panes)
+			}
+		})
+	}
+}

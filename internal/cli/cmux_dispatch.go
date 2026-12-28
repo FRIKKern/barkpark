@@ -67,7 +67,7 @@ func runCmuxDispatch(out *writer, g globals, ctx manifest.Context, args []string
 	claim := claimFlag && !dryRun
 	if claim && needsProdConfirm(out, ctx, g.yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "cmux", Verb: "dispatch"}, ctx) {
-			out.errf("aborted: prod write not confirmed")
+			sayAborted(out, "prod write not confirmed")
 			return exitUsage
 		}
 	}

@@ -160,7 +160,7 @@ func runInstanceAdminToken(out *writer, g globals, args []string) int {
 	if needsProdConfirm(out, instance, g.yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "instance", Verb: "admin-token"}, instance) {
 			abandonSink()
-			out.errf("aborted: prod write not confirmed")
+			sayAborted(out, "prod write not confirmed")
 			return exitUsage
 		}
 	}

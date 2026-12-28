@@ -181,7 +181,7 @@ func runTinker(out *writer, g globals, ctx manifest.Context, args []string) int 
 				continue
 			}
 			if needsProdConfirm(out, ctx, g.yes) && !confirmProdWrite(out, manifest.Command{Noun: "tinker", Verb: "mutate"}, ctx) {
-				out.errf("aborted: prod write not confirmed")
+				sayAborted(out, "prod write not confirmed")
 				if destroyStdinIsTTY(tinkerStdin) {
 					continue // someone answered no: back to the prompt
 				}

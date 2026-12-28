@@ -67,7 +67,7 @@ func runInstanceStudioToken(out *writer, g globals, args []string) int {
 	_, err := parseInstanceStudioTokenArgs(args, ctx.Workspace)
 	if err == nil && ctx.Token != "" && needsProdConfirm(out, ctx, g.yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "instance", Verb: "studio-token"}, ctx) {
-			out.errf("aborted: prod write not confirmed")
+			sayAborted(out, "prod write not confirmed")
 			return exitUsage
 		}
 	}

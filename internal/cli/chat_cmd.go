@@ -242,7 +242,7 @@ func runChatUnarchive(out *writer, g globals, ctx manifest.Context, args []strin
 	}
 	if needsProdConfirm(out, ctx, g.yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "chat", Verb: "unarchive"}, ctx) {
-			out.errf("aborted: prod write not confirmed")
+			sayAborted(out, "prod write not confirmed")
 			return exitUsage
 		}
 	}
