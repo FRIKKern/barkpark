@@ -109,14 +109,17 @@ const relatedTo = (title) => ({
 let waiting = [];
 let folders = [];
 const reply = (status, result) => ({ ok: status < 400, status, json: async () => ({ result }) });
-window.fetch = (url) => {
+window.fetch = (url, opts) => {
   const path = String(url);
-  const m = path.match(/\/blob-([ab])(?:\/(relations|checkout|undo-checkout))?(?:\?|$)/);
+  const folder = path.match(/\/collections\/(col-[ab])\/share$/);
+  const m = folder || path.match(/\/blob-([ab])(?:\/(relations|checkout|undo-checkout))?(?:\?|$)/);
   if (m) {
     return new Promise((resolve, reject) =>
       waiting.push({
         file: m[1],
-        what: path.includes("/members/") ? "member" : m[2] || "detail",
+        what: folder
+          ? opts.method === "DELETE" ? "revoke" : "share"
+          : path.includes("/members/") ? "member" : m[2] || "detail",
         answer: (status, result) => resolve(reply(status, result)),
         fail: () => reject(new Error("offline")),
       }),
@@ -384,7 +387,153 @@ const lockedBy = (who) => ({ badge: `Checked out by ${who}`, checkOut: false, re
   assert.equal(lib.copy("original"), "/media/files/b-list-original.png");
 }
 
+// A folder's share link belongs to that folder. The answer to Generate link
+// used to be drawn on whatever was open when it came: folder B showed and
+// copied A's link, and a file's panel was replaced by the folder's.
+async function shareLibrary() {
+  folders = [
+    { id: "col-a", title: "Covers", kind: "folder" },
+    { id: "col-b", title: "Posters", kind: "folder" },
+  ];
+  const lib = await library();
+  const toast = lib.ex.querySelector(".bp-ae-toast");
+  return {
+    ...lib,
+    async open(id) {
+      lib.ex.querySelector(`.bp-ae-collection[data-id="${id}"]`).click();
+      await tick(10);
+      assert.equal(lib.part("inspector-title").textContent, folders.find((f) => f.id === id).title);
+    },
+    // The link on screen, what Copy gives, and whether Revoke is offered.
+    link() {
+      const before = copied.length;
+      lib.part("share-copy").click();
+      return {
+        shown: lib.part("share-row").hidden ? "" : lib.part("share-url").value,
+        copied: copied.slice(before).join(),
+        revoke: !lib.part("share-revoke").hidden,
+      };
+    },
+    // What the page has said since last asked.
+    said() {
+      const text = toast.textContent;
+      toast.textContent = "";
+      return text;
+    },
+  };
+}
+const NO_LINK = { shown: "", copied: "", revoke: false };
+const linkTo = (name) => ({
+  shown: `http://localhost/shared/${name}`,
+  copied: `http://localhost/shared/${name}`,
+  revoke: true,
+});
+const shared = (name) => ({ shareUrl: `/shared/${name}` });
+
+// 9. The link for A is ready after B was opened. B stays as it was, each
+// folder has its own link, and A's is there when the user comes back.
+{
+  const lib = await shareLibrary();
+  await lib.open("col-a");
+  lib.part("share-create").click();
+  await lib.open("col-b");
+  const shown = lib.body.innerHTML;
+  await give(take("col-a", "share"), 200, shared("a-1"));
+  assert.deepEqual(lib.link(), NO_LINK, "folder B neither shows nor copies A's link");
+  assert.equal(lib.body.innerHTML, shown, "A's link changes nothing in B's panel");
+  assert.equal(lib.said(), "", "nothing is said about A while B is shown");
+
+  lib.part("share-create").click();
+  await give(take("col-b", "share"), 200, shared("b-1"));
+  assert.equal(lib.said(), "Share link created");
+  assert.deepEqual(lib.link(), linkTo("b-1"));
+  await lib.open("col-a");
+  assert.deepEqual(lib.link(), linkTo("a-1"), "A still has the link that was made");
+  await lib.open("col-b");
+  assert.deepEqual(lib.link(), linkTo("b-1"));
+}
+
+// 10. A file in A is opened meanwhile, or the panel is closed: neither is
+// replaced by the folder's panel.
+{
+  const lib = await shareLibrary();
+  await lib.open("col-a");
+  lib.part("share-create").click();
+  lib.select("b");
+  const shown = lib.body.innerHTML;
+  await give(take("col-a", "share"), 200, shared("a-1"));
+  assert.equal(lib.body.innerHTML, shown, "the file's panel stays");
+  await lib.open("col-a");
+  assert.deepEqual(lib.link(), linkTo("a-1"));
+
+  lib.part("share-create").click();
+  lib.ex.querySelector('.bp-ae-filter[data-kind="all"]').click();
+  await tick(10);
+  await give(take("col-a", "share"), 200, shared("a-2"));
+  assert.equal(lib.body.hidden, true, "the panel stays closed");
+  await lib.open("col-a");
+  assert.deepEqual(lib.link(), linkTo("a-2"));
+}
+
+// 11. Answers that fail. A's failure is not told on B, and takes no link away.
+{
+  const lib = await shareLibrary();
+  await lib.open("col-a");
+  lib.part("share-create").click();
+  await lib.open("col-b");
+  const shown = lib.body.innerHTML;
+  await give(take("col-a", "share"), 500, null);
+  assert.equal(lib.body.innerHTML, shown);
+  assert.equal(lib.said(), "", "B does not say that its link failed");
+  await lib.open("col-a");
+  assert.deepEqual(lib.link(), NO_LINK);
+
+  lib.part("share-create").click();
+  await give(take("col-a", "share"), 200, shared("a-1"));
+  lib.said();
+  lib.part("share-create").click();
+  take("col-a", "share").fail();
+  await tick(10);
+  assert.equal(lib.said(), "Share link failed", "a failure is told while A is shown");
+  assert.deepEqual(lib.link(), linkTo("a-1"), "and the link A had stays");
+}
+
+// 12. Back on A before the answer comes: it is drawn there. Of two links asked
+// for, the newest stays, also when its answer comes first.
+{
+  const lib = await shareLibrary();
+  await lib.open("col-a");
+  lib.part("share-create").click();
+  await lib.open("col-b");
+  await lib.open("col-a");
+  assert.deepEqual(lib.link(), NO_LINK);
+  lib.part("share-create").click();
+  const first = take("col-a", "share");
+  await give(take("col-a", "share"), 200, shared("a-2"));
+  assert.deepEqual(lib.link(), linkTo("a-2"));
+  await give(first, 200, shared("a-1"));
+  assert.deepEqual(lib.link(), linkTo("a-2"), "the older answer does not bring back the replaced link");
+}
+
+// 13. Revoke on A ends after B was opened: only A loses its link.
+{
+  const lib = await shareLibrary();
+  for (const x of ["b", "a"]) {
+    await lib.open(`col-${x}`);
+    lib.part("share-create").click();
+    await give(take(`col-${x}`, "share"), 200, shared(`${x}-1`));
+  }
+  lib.part("share-revoke").click();
+  await lib.open("col-b");
+  lib.said();
+  await give(take("col-a", "revoke"), 200, {});
+  assert.equal(lib.said(), "", "nothing is said about A while B is shown");
+  assert.deepEqual(lib.link(), linkTo("b-1"), "B keeps its link");
+  await lib.open("col-a");
+  assert.deepEqual(lib.link(), NO_LINK, "A's link is gone");
+}
+
 console.log(
-  "ok asset explorer keyboard: Upload is a button, toggles carry aria-pressed, + is named, the inspector keeps to the shown file",
+  "ok asset explorer keyboard: Upload is a button, toggles carry aria-pressed, + is named, the inspector keeps to the shown file or folder",
 );
 window.close();
