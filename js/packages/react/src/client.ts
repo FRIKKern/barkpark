@@ -168,23 +168,8 @@ async function runMermaid(root: ParentNode, nodes: HTMLElement[]): Promise<numbe
   const mermaid = (await import('mermaid')).default as unknown as MermaidLike
   // The theme may have changed while the module was loading.
   mermaid.initialize({ startOnLoad: false, theme: activeMermaidTheme(ownerDocument(root)) })
-  try {
-    await mermaid.run({ nodes })
-  } catch (error) {
-    // Mermaid stamps each node it attempts. If a batch aborts early, give
-    // each untouched diagram its own run without repainting completed ones.
-    if (nodes.length > 1) {
-      for (const node of nodes) {
-        if (node.dataset.processed === 'true') continue
-        try {
-          await mermaid.run({ nodes: [node] })
-        } catch {
-          // Keep going and report the original batch error to the caller.
-        }
-      }
-    }
-    throw error
-  }
+  // A broken diagram does not stop the rest: mermaid draws them all, then throws.
+  await mermaid.run({ nodes })
   return nodes.length
 }
 

@@ -12,13 +12,17 @@ vi.mock('mermaid', () => ({
     initialize(config: { theme: string }) {
       theme = config.theme
     },
+    // Like mermaid 11: a broken diagram is noted, the rest are drawn, and the
+    // first error is thrown at the end.
     async run({ nodes }: { nodes: HTMLElement[] }) {
+      let failed: Error | undefined
       for (const node of nodes) {
         if (node.dataset.processed === 'true') continue
         node.dataset.processed = 'true'
-        if (node.textContent === 'broken') throw syntaxError
-        node.textContent = theme
+        if (node.textContent === 'broken') failed ??= syntaxError
+        else node.textContent = theme
       }
+      if (failed) throw failed
     },
   },
 }))
@@ -58,7 +62,7 @@ it('both tab strips switch synchronously, before either media import resolves', 
   expect(await pending).toMatchObject({ tabs: 1, codeTabs: 1, mermaid: 1, asciicast: 1 })
 })
 
-it('rejects with the diagram error but still renders and re-themes later diagrams', async () => {
+it('rejects with the diagram error but still connects tabs and re-themes later diagrams', async () => {
   document.documentElement.dataset.theme = 'light'
   document.body.innerHTML = tabs + '<pre class="mermaid">broken</pre><pre class="mermaid">graph TD</pre>'
   const good = document.querySelectorAll('pre')[1]!
