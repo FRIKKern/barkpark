@@ -129,8 +129,115 @@ test("a field that has lists and no plain text keeps the list whole", async () =
   assert.deepEqual(kinds(canvas), ["bulletList"]);
 });
 
-// ── a drag ───────────────────────────────────────────────────────────────────
+// ── move history ─────────────────────────────────────────────────────────────
 const FOUR = [["a", "Apple"], ["b", "Bread"], ["c", "Cheese"], ["d", "Date"]].map(([id, text]) => paragraph(id, text));
+
+const down = (canvas) => press(canvas, "ArrowDown", { ctrlKey: true, shiftKey: true, keyCode: 40 });
+function drop(canvas, boundary) {
+  const y = boundary * EACH - 1;
+  grab(canvas, 1, y);
+  assert.equal(line(canvas), "block");
+  mouse(grip(canvas), "pointerup", y);
+}
+for (const [way, move] of [
+  ["drag", (canvas) => drop(canvas, 3)],
+  ["shortcut", down],
+  ["menu", (canvas) => { open(canvas, 1); choose("down"); }],
+]) test(`${way}: undo the move before the typing, then redo both`, async () => {
+  const canvas = await mount({}, FOUR);
+  const start = doc(canvas).toJSON();
+  select(canvas, at(canvas, "Bread", 5));
+  type(canvas, " rolls");
+  const typed = doc(canvas).toJSON();
+  move(canvas);
+  assert.deepEqual(texts(canvas), ["Apple", "Cheese", "Bread rolls", "Date"]);
+  const moved = doc(canvas).toJSON();
+  canvas.undo();
+  assert.deepEqual(doc(canvas).toJSON(), typed);
+  assert.equal(caret(canvas).head, at(canvas, "Bread rolls", 11));
+  canvas.undo();
+  assert.deepEqual(doc(canvas).toJSON(), start);
+  assert.equal(canvas.can("undo"), false);
+  canvas.redo();
+  assert.deepEqual(doc(canvas).toJSON(), typed);
+  canvas.redo();
+  assert.deepEqual(doc(canvas).toJSON(), moved);
+});
+test("two quick shortcuts and the words typed right after take three undos", async () => {
+  const canvas = await mount({}, FOUR);
+  select(canvas, at(canvas, "Bread", 5));
+  down(canvas);
+  down(canvas);
+  type(canvas, " rolls");
+  assert.deepEqual(texts(canvas), ["Apple", "Cheese", "Date", "Bread rolls"]);
+  canvas.undo();
+  assert.deepEqual(texts(canvas), ["Apple", "Cheese", "Date", "Bread"]);
+  canvas.undo();
+  assert.deepEqual(ids(canvas), ["a", "c", "b", "d"]);
+  canvas.undo();
+  assert.deepEqual(ids(canvas), ["a", "b", "c", "d"]);
+  assert.equal(canvas.can("undo"), false);
+  canvas.redo();
+  assert.deepEqual(ids(canvas), ["a", "c", "b", "d"]);
+  canvas.redo();
+  assert.deepEqual(texts(canvas), ["Apple", "Cheese", "Date", "Bread"]);
+  canvas.redo();
+  assert.deepEqual(texts(canvas), ["Apple", "Cheese", "Date", "Bread rolls"]);
+});
+test("dropping back in place adds no undo", async () => {
+  const canvas = await mount({}, FOUR);
+  drop(canvas, 2);
+  assert.deepEqual(ids(canvas), ["a", "b", "c", "d"]);
+  assert.equal(canvas.can("undo"), false);
+});
+test("the answer to a pending save leaves the later move separately undoable", async () => {
+  const canvas = await mount({}, FOUR);
+  // Hold the first batch back from mount's automatic acknowledgement.
+  let pending;
+  canvas.addEventListener("bp-canvas-ops", (event) => {
+    event.stopImmediatePropagation();
+    pending = event.detail;
+  }, { capture: true, once: true });
+  select(canvas, at(canvas, "Bread", 5));
+  type(canvas, " rolls");
+  canvas.flushPendingChanges();
+  const echo = applyOps(structuredClone(FOUR), structuredClone(pending.ops));
+  down(canvas);
+  assert.equal(canvas.acknowledgeOps(pending.seq, true), true);
+  canvas.applyServerBlocks(echo, { mode: "own", requestId: "mine" });
+  assert.deepEqual(texts(canvas), ["Apple", "Cheese", "Bread rolls", "Date"]);
+  canvas.undo();
+  assert.deepEqual(texts(canvas), ["Apple", "Bread rolls", "Cheese", "Date"]);
+  canvas.undo();
+  assert.deepEqual(texts(canvas), ["Apple", "Bread", "Cheese", "Date"]);
+});
+test("undoing a move keeps the other writer's words", async () => {
+  const canvas = await mount({}, FOUR);
+  canvas.applyServerBlocks([paragraph("a", "Pear"), ...FOUR.slice(1)]);
+  select(canvas, at(canvas, "Bread", 5));
+  down(canvas);
+  assert.deepEqual(texts(canvas), ["Pear", "Cheese", "Bread", "Date"]);
+  canvas.undo();
+  assert.deepEqual(texts(canvas), ["Pear", "Bread", "Cheese", "Date"]);
+  assert.equal(canvas.can("undo"), false);
+});
+for (const block of [
+  LIST,
+  { id: "k", type: "table", head: [words("Name")], rows: [[words("Beta")]] },
+  { id: "k", type: "section", title: "Title", blocks: [paragraph("p", "Beta")] },
+]) test(`moving a ${block.type} from inside it keeps the nested edit on undo`, async () => {
+  const canvas = await mount({}, between(block));
+  inBeta(canvas);
+  type(canvas, "X");
+  const typed = doc(canvas).toJSON();
+  down(canvas);
+  assert.deepEqual(ids(canvas), ["a", "z", "k"]);
+  canvas.undo();
+  assert.deepEqual(doc(canvas).toJSON(), typed);
+  assert.equal(caret(canvas).head, at(canvas, "BeXta", 3));
+});
+
+// ── a drag ───────────────────────────────────────────────────────────────────
 const line = (canvas) => canvas.querySelector(".bp-block-drop").style.display;
 const CALLED_OFF = {
   "Escape in the page": (canvas) => canvas._editor.view.dom.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })),
