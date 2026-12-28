@@ -3709,11 +3709,6 @@ msgstr ""
 msgid "Updated"
 msgstr ""
 
-#: lib/barkpark_web/studio_locale.ex:318
-#, elixir-autogen, elixir-format
-msgid "Upload blocked — your session has ended. Sign in again."
-msgstr ""
-
 #: lib/barkpark_web/studio_locale.ex:319
 #, elixir-autogen, elixir-format
 msgid "Upload complete"
@@ -17390,7 +17385,7 @@ msgstr ""
 
 #: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
-msgid "Upload blocked — you are signed out, or no longer have access here. Sign in again."
+msgid "The image was not uploaded — add it under Media in the Studio if you have access there, or ask someone who has."
 msgstr ""
 
 #: lib/barkpark_web/studio_locale.ex

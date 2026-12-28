@@ -162,10 +162,9 @@ defmodule BarkparkWeb.StudioLocale do
         gettext(
           "The image is too large to upload. Choose a smaller one, or pick one from the library."
         ),
-      "upload_signed_out" => gettext("Upload blocked — your session has ended. Sign in again."),
-      "upload_no_access" =>
+      "upload_not_accepted" =>
         gettext(
-          "Upload blocked — you are signed out, or no longer have access here. Sign in again."
+          "The image was not uploaded — add it under Media in the Studio if you have access there, or ask someone who has."
         ),
       "upload_failed" =>
         gettext("Upload failed (%{status}) — try again or pick from the library.",
@@ -347,8 +346,6 @@ defmodule BarkparkWeb.StudioLocale do
       "Thumbnail" => gettext("Thumbnail"),
       "Updated" => gettext("Updated"),
       "Upload" => gettext("Upload"),
-      "Upload blocked — your session has ended. Sign in again." =>
-        gettext("Upload blocked — your session has ended. Sign in again."),
       "Upload complete" => gettext("Upload complete"),
       "Upload failed (%{status})" => gettext("Upload failed (%{status})", status: "%{status}"),
       "Upload failed — check that the API is running" =>

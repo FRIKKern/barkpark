@@ -1758,23 +1758,18 @@ class BpMediaPicker extends HTMLElement {
 
   // Why the server refused an upload, and what to do about it.
   // 413: the file is over the server's limit, so trying again cannot help.
-  // 401: the page's credential is dead, unless the upload went to the flat
-  // route with no token: that route refuses a live account session too, so
-  // "sign in again" could be wrong there. 403 "not_a_member": the scoped route's
-  // answer to an ended cookie session, and also to a member who lost their
-  // seat; the server does not tell the two apart, so neither do the words.
-  async _uploadRefusal(r, tok) {
+  // 401 and 403 "not_a_member": the server did not accept who is uploading. That
+  // can be someone signed out, but also a signed-in account on the flat route
+  // (it takes no account session), a guest with an edit link (the upload route
+  // does not read the link) or a member who lost their seat. The answer does not
+  // tell them apart, so the words hold for all of them and never say "sign in".
+  async _uploadRefusal(r) {
     if (r.status === 413) {
       return this._t("upload_too_large", "The image is too large to upload. Choose a smaller one, or pick one from the library.");
     }
-    if (r.status === 401 && (tok || this._scopePrefix())) {
-      return this._t("upload_signed_out", "Upload blocked — your session has ended. Sign in again.");
-    }
-    if (r.status === 403) {
-      const body = await r.json().catch(() => null);
-      if (body && body.error && body.error.reason === "not_a_member") {
-        return this._t("upload_no_access", "Upload blocked — you are signed out, or no longer have access here. Sign in again.");
-      }
+    const body = r.status === 403 ? await r.json().catch(() => null) : null;
+    if (r.status === 401 || (body && body.error && body.error.reason === "not_a_member")) {
+      return this._t("upload_not_accepted", "The image was not uploaded — add it under Media in the Studio if you have access there, or ask someone who has.");
     }
     return bpMediaPickerFill(this._t("upload_failed", "Upload failed (%{status}) — try again or pick from the library."), { status: r.status });
   }
@@ -1806,7 +1801,7 @@ class BpMediaPicker extends HTMLElement {
         credentials: "same-origin"
       });
       if (!r.ok) {
-        this._setError(await this._uploadRefusal(r, tok));
+        this._setError(await this._uploadRefusal(r));
         return;
       }
       const body = await r.json();

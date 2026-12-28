@@ -2091,11 +2091,9 @@
           });
           if (!r.ok) {
             failed++;
-            if (r.status === 401) {
-              this._toast(this._t("Upload blocked — your session has ended. Sign in again."));
-            } else {
-              this._toast(this._t("Upload failed (%{status})", { status: r.status }));
-            }
+            // A 401 is no proof of an ended session: without a workspace
+            // address the route refuses a signed-in account too.
+            this._toast(this._t("Upload failed (%{status})", { status: r.status }));
           }
         } catch (_e) {
           failed++;

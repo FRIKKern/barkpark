@@ -3709,11 +3709,6 @@ msgstr "Miniatyrbilde"
 msgid "Updated"
 msgstr "Oppdatert"
 
-#: lib/barkpark_web/studio_locale.ex:318
-#, elixir-autogen, elixir-format
-msgid "Upload blocked — your session has ended. Sign in again."
-msgstr "Opplastingen ble stoppet — økten er utløpt. Logg inn på nytt."
-
 #: lib/barkpark_web/studio_locale.ex:319
 #, elixir-autogen, elixir-format
 msgid "Upload complete"
@@ -17422,8 +17417,8 @@ msgstr "Bildet er for stort til å lastes opp. Velg et mindre bilde, eller hent 
 
 #: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
-msgid "Upload blocked — you are signed out, or no longer have access here. Sign in again."
-msgstr "Opplastingen ble stoppet — du er logget ut, eller har ikke lenger tilgang her. Logg inn på nytt."
+msgid "The image was not uploaded — add it under Media in the Studio if you have access there, or ask someone who has."
+msgstr "Bildet ble ikke lastet opp — legg det inn under Media i Studio hvis du har tilgang der, eller spør noen som har det."
 
 #: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
