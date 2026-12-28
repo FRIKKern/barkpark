@@ -393,6 +393,32 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
     end
   end
 
+  for door <- [:decline_invitation, :cancel_invitation] do
+    @door door
+
+    test "#{door} answers not found when a removal deletes the invitation first", %{
+      workspace: workspace,
+      user: user
+    } do
+      Unboxed.run(fn ->
+        invitation = seat_with_invitation!(workspace, user)
+
+        {removal, closed} =
+          race(
+            &deletes_invitations?/1,
+            fn -> remove_seat(:remove_member, workspace, user) end,
+            fn -> close_invitation(@door, workspace, user, invitation) end,
+            &check_waiting_query(&1, fn query -> deletes_invitations?(query) end)
+          )
+
+        assert {:ok, _} = removal
+        assert closed == {:error, :not_found}
+        refute Auth.membership(user, workspace.id)
+        refute Repo.get(Invitation, invitation.id)
+      end)
+    end
+  end
+
   test "bulk seat removal waits for restore before touching seats or invitations", %{
     workspace: workspace,
     user: user
@@ -1410,6 +1436,12 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
 
   defp remove_seat(:delete_user_memberships, _workspace, user),
     do: Members.delete_user_memberships(user.id, Membership)
+
+  defp close_invitation(:decline_invitation, _workspace, user, invitation),
+    do: Members.decline_invitation(user.id, invitation.id)
+
+  defp close_invitation(:cancel_invitation, workspace, _user, invitation),
+    do: Members.cancel_invitation(workspace.id, invitation.id)
 
   defp fk_pass_wait?(pid) do
     check_waiting_query(pid, fn query ->
