@@ -812,6 +812,19 @@ func fetchWorkspaceBlobs(out *writer, base, token, bundlePath, dir string, opts 
 // is the import half's input, so short bytes left under the final name come
 // back as an upload (PDS-D394).
 func fetchOneBlob(client *http.Client, pacer *mediaPacer, base, token, workspace string, ref mediaBlobRef, dest string) (int64, bool, error, int) {
+	body, err, code := fetchBlobBody(client, pacer, base, token, workspace, ref)
+	if err != nil {
+		return 0, false, err, code
+	}
+	defer body.Close()
+	f, cerr := os.Create(dest)
+	if cerr != nil {
+		return 0, false, cerr, exitGeneric
+	}
+	return writeBlob(body, ref, f)
+}
+
+func fetchBlobBody(client *http.Client, pacer *mediaPacer, base, token, workspace string, ref mediaBlobRef) (io.ReadCloser, error, int) {
 	target := blobFetchURL(base, workspace, ref)
 	resp, derr := pacer.do(client, func() (*http.Request, error) {
 		req, rerr := http.NewRequest(http.MethodGet, target, nil)
@@ -824,10 +837,10 @@ func fetchOneBlob(client *http.Client, pacer *mediaPacer, base, token, workspace
 		return req, nil
 	})
 	if derr != nil {
-		return 0, false, derr, exitGeneric
+		return nil, derr, exitGeneric
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		defer resp.Body.Close()
 		body, _ := readCapped(resp.Body, maxResponseBytes)
 		ae := classifyErrorWithHeader(resp.StatusCode, body, resp.Header)
 		exit := ae.exit
@@ -837,21 +850,22 @@ func fetchOneBlob(client *http.Client, pacer *mediaPacer, base, token, workspace
 		if resp.StatusCode == http.StatusNotFound {
 			exit = exitNotFound
 		}
-		return 0, false, fmt.Errorf("%s", ae.errorMessage()), exit
+		return nil, fmt.Errorf("%s", ae.errorMessage()), exit
 	}
-	f, cerr := os.Create(dest)
-	if cerr != nil {
-		return 0, false, cerr, exitGeneric
-	}
+	return resp.Body, nil, exitOK
+}
+
+// writeBlob closes the file it was given and removes it on failure.
+func writeBlob(body io.Reader, ref mediaBlobRef, f *os.File) (int64, bool, error, int) {
+	dest := f.Name()
 	// The declared size (else ref.maxBytes) bounds the read: a longer body
 	// stops one byte over and fails below.
-	var body io.Reader = resp.Body
 	limit, bounded := ref.maxBytes, ref.maxBytes > 0
 	if ref.sizeKnown {
 		limit, bounded = ref.size, true
 	}
 	if bounded {
-		body = io.LimitReader(resp.Body, limit+1)
+		body = io.LimitReader(body, limit+1)
 	}
 	n, copyErr := io.Copy(f, body)
 	if closeErr := f.Close(); closeErr != nil && copyErr == nil {

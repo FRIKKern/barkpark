@@ -4,7 +4,7 @@ package cli
 // file to a folder under its file name. --collection <id> adds every asset of
 // a media collection; --transform 'w=800&fm=webp' saves that rendition (the
 // docs/media/IMAGE-TRANSFORMS.md parameters, passed through). Each file is read
-// with fetchOneBlob, as `bp export --media` reads it, into a hidden file of its
+// as for `bp export --media`, but written straight into a hidden file of its
 // own and renamed once whole, so a failed read never leaves bytes under the
 // final name.
 
@@ -157,7 +157,14 @@ func (m *mediaDownloadNames) pick(dir, id, name string) string {
 	}
 	m.asked[name] = true
 	if got := m.given[id+"/"+name]; got != "" {
-		return got
+		// A failed fetch reserved a name but left no file. Another asset may
+		// now own it under a spelling that this disk treats as the same.
+		st, err := os.Lstat(filepath.Join(dir, got))
+		if err == nil && slices.ContainsFunc(m.saved, func(f os.FileInfo) bool {
+			return f.Name() == got && os.SameFile(f, st)
+		}) {
+			return got
+		}
 	}
 	got := name
 	for n := 1; len(got) > mediaDownloadMaxName || m.isTaken(dir, got); n++ {
@@ -243,9 +250,14 @@ func mediaDownloadSave(client *http.Client, pacer *mediaPacer, ctx manifest.Cont
 	if err != nil {
 		return err, exitGeneric
 	}
-	_ = f.Close()
 	defer os.Remove(part) // after the rename there is nothing left to remove
-	if _, _, err, code := fetchOneBlob(client, pacer, strings.TrimRight(ctx.Server, "/"), ctx.Token, ws, ref, part); err != nil {
+	body, err, code := fetchBlobBody(client, pacer, strings.TrimRight(ctx.Server, "/"), ctx.Token, ws, ref)
+	if err != nil {
+		_ = f.Close()
+		return err, code
+	}
+	defer body.Close()
+	if _, _, err, code := writeBlob(body, ref, f); err != nil {
 		return err, code
 	}
 	return os.Rename(part, dest), exitGeneric
