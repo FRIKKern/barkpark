@@ -36874,3 +36874,223 @@ test("e4cd: only a 401 reauth_failed turn-off is told as a wrong password or cod
   assert.equal(hooks.twoFactorOffReauthCopy(401, { error: "unauthorized" }), null,
     "an expired session is not a wrong password");
 });
+
+// ── row keys: a focused link or button inside a row keeps its own keys ──────
+//
+// The whole row is a keyboard target (role="button"), and it also holds links
+// and buttons. A keydown on one of those bubbles to the row, so the row must
+// act only on keys pressed on the row itself.
+//
+// These drive the shipped loaders in a fresh realm. The rig parses the painted
+// markup into a tree, bubbles events through it, and then does what a browser
+// does with a key nobody cancelled: Enter follows a link, Enter or Space
+// presses a button, Space on a link scrolls the page.
+
+function rowKeysElement(tag, attrs, parent) {
+  const el = {
+    tagName: tag.toUpperCase(), attrs, parentNode: parent, children: [], listeners: {}, raw: "",
+    get id() { return attrs.id || ""; },
+    getAttribute(k) { return attrs[k] === undefined ? null : attrs[k]; },
+    hasAttribute(k) { return attrs[k] !== undefined; },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    addEventListener(kind, fn) { (el.listeners[kind] = el.listeners[kind] || []).push(fn); },
+    matches(sel) {
+      return sel.split(",").some((part) => {
+        const s = part.trim();
+        const tagName = /^[a-z][a-z0-9]*/i.exec(s);
+        const classes = (attrs.class || "").split(/\s+/);
+        return (!tagName || tagName[0].toUpperCase() === el.tagName) &&
+          (s.match(/\.[\w-]+/g) || []).every((c) => classes.includes(c.slice(1))) &&
+          (s.match(/#[\w-]+/g) || []).every((i) => attrs.id === i.slice(1)) &&
+          (s.match(/\[[\w-]+\]/g) || []).every((a) => attrs[a.slice(1, -1)] !== undefined);
+      });
+    },
+    closest(sel) {
+      for (let n = el; n; n = n.parentNode) if (n.matches(sel)) return n;
+      return null;
+    },
+    contains(other) {
+      for (let n = other; n; n = n.parentNode) if (n === el) return true;
+      return false;
+    },
+    querySelectorAll(sel) {
+      return el.children.flatMap((c) => (c.matches(sel) ? [c] : []).concat(c.querySelectorAll(sel)));
+    },
+    querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+    get innerHTML() { return el.raw; },
+    set innerHTML(html) {
+      el.raw = String(html);
+      el.children = [];
+      const tagRe = /<(\/?)([a-z][a-z0-9]*)((?:\s+[^\s=>\/"]+(?:="[^"]*")?)*)\s*(\/?)>/gi;
+      let open = el;
+      for (const [, closing, name, rest, selfClosing] of el.raw.matchAll(tagRe)) {
+        if (closing) {
+          let n = open;
+          while (n !== el && n.tagName !== name.toUpperCase()) n = n.parentNode;
+          if (n !== el) open = n.parentNode;
+          continue;
+        }
+        const own = {};
+        for (const [, k, v] of rest.matchAll(/([^\s=>\/"]+)(?:="([^"]*)")?/g)) {
+          own[k] = (v || "").replace(/&amp;/g, "&");
+        }
+        const child = rowKeysElement(name, own, open);
+        open.children.push(child);
+        if (!selfClosing && !/^(br|hr|img|input)$/i.test(name)) open = child;
+      }
+    },
+  };
+  return el;
+}
+
+function rowKeysDispatch(target, type, init) {
+  let stopped = false;
+  const ev = {
+    ...init, type, target, defaultPrevented: false,
+    preventDefault() { ev.defaultPrevented = true; },
+    stopPropagation() { stopped = true; },
+  };
+  for (let n = target; n && !stopped; n = n.parentNode) {
+    ev.currentTarget = n;
+    (n.listeners[type] || []).forEach((fn) => fn(ev));
+  }
+  return ev;
+}
+
+// One key press on `target`. `followed` is the href the browser goes on to
+// open, `scrolled` says the page still scrolls.
+function rowKeysPress(target, key, modifiers) {
+  const out = { cancelled: false, followed: null, scrolled: false };
+  const ev = rowKeysDispatch(target, "keydown", { key, ...modifiers });
+  out.cancelled = ev.defaultPrevented;
+  if (ev.defaultPrevented) return out;
+  const control = target.closest("a[href], button");
+  if (control && (key === "Enter" || control.tagName === "BUTTON")) {
+    const click = rowKeysDispatch(target, "click", { ...modifiers });
+    if (control.tagName === "A" && !click.defaultPrevented) out.followed = control.getAttribute("href");
+  } else if (key === " ") out.scrolled = true;
+  return out;
+}
+
+const ROW_KEYS_BP = {
+  id: "bp-1", name: "Acme prod", slug: "acme", host: "acme.example", url: "https://acme.example",
+};
+const ROW_KEYS_SITE = {
+  id: "site-1", name: "Docs", slug: "docs", barkpark_id: "bp-1", domains: ["docs.example"],
+  framework: "astro", current_deployment_id: "dep-1",
+};
+const ROW_KEYS_VISIT = "https://acme.example/sites/docs/";
+const ROW_KEYS_LISTS = {
+  sites: { mount: "sites-body", row: ".site-row", detail: "#site/site-1", load: (h) => h.loadSites() },
+  instance: {
+    mount: "instance-sites", row: ".site-row", detail: "#site/site-1",
+    load: (h) => h.loadInstanceSites(ROW_KEYS_BP),
+  },
+  fleet: { mount: "fleet-body", row: ".fleet-row", detail: "#instance/bp-1", load: (h) => h.loadFleet() },
+};
+
+// Paint one list with its shipped loader and hand back its only row.
+async function rowKeysMount(name) {
+  const list = ROW_KEYS_LISTS[name];
+  const { hooks: h, sandbox: sb } = evalApp();
+  const mount = rowKeysElement("div", { id: list.mount }, null);
+  const byId = (id) => (id === list.mount ? mount : null);
+  const requests = [];
+  const opened = [];
+  sb.document = { ...sb.document, getElementById: byId, querySelector: (sel) => byId(sel.replace(/^#/, "")) };
+  sb.window.open = (url) => { const tab = { url, close() {} }; opened.push(tab); return tab; };
+  sb.fetch = (path, opts) => {
+    const method = (opts && opts.method) || "GET";
+    requests.push(method + " " + path);
+    const answers = {
+      "GET /v1/sites": { sites: [ROW_KEYS_SITE] },
+      "GET /v1/barkparks": { barkparks: [ROW_KEYS_BP] },
+      "POST /v1/barkparks/bp-1/studio-link": { url: "https://acme.example/studio-ticket" },
+    };
+    const payload = answers[method + " " + path];
+    return Promise.resolve({
+      ok: !!payload, status: payload ? 200 : 404,
+      headers: { get: () => "application/json" },
+      json: () => Promise.resolve(payload || { error: "not_found" }),
+    });
+  };
+  const settle = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+  list.load(h);
+  await settle();
+  const rows = mount.querySelectorAll(list.row + "[data-id]");
+  assert.equal(rows.length, 1, name + ": the loader must paint exactly one row; got: " + mount.innerHTML);
+  return {
+    row: rows[0], controls: rows[0].querySelectorAll("a[href], button"),
+    hash: () => sb.location.hash, requests, opened, settle,
+  };
+}
+
+// Every link in the two site lists, in tab order.
+const ROW_KEYS_LINKS = { sites: ["#instance/bp-1", ROW_KEYS_VISIT], instance: [ROW_KEYS_VISIT] };
+
+test("row keys: Enter on each link in a site row follows THAT link, also with Cmd or Ctrl held", async () => {
+  for (const [name, hrefs] of Object.entries(ROW_KEYS_LINKS)) {
+    for (const modifiers of [{}, { metaKey: true }, { ctrlKey: true }]) {
+      const r = await rowKeysMount(name);
+      assert.deepEqual(r.controls.map((c) => c.getAttribute("href")), hrefs, name + ": the row's links");
+      for (const link of r.controls) {
+        const at = name + " " + link.getAttribute("href") + " " + JSON.stringify(modifiers);
+        const out = rowKeysPress(link, "Enter", modifiers);
+        assert.equal(out.cancelled, false, at + ": the row must not cancel the link's Enter");
+        assert.equal(out.followed, link.getAttribute("href"), at + ": the link must be followed");
+        assert.equal(r.hash(), "", at + ": the row must not open its details");
+      }
+    }
+  }
+});
+
+test("row keys: Space on a link in a site row still scrolls the page", async () => {
+  for (const [name, hrefs] of Object.entries(ROW_KEYS_LINKS)) {
+    const r = await rowKeysMount(name);
+    assert.equal(r.controls.length, hrefs.length, name + ": the row's links");
+    for (const link of r.controls) {
+      const at = name + " " + link.getAttribute("href");
+      const out = rowKeysPress(link, " ");
+      assert.equal(out.scrolled, true, at + ": Space must be left to the browser");
+      assert.equal(r.hash(), "", at + ": the row must not open its details");
+    }
+  }
+});
+
+test("row keys: an Enter that starts in a child of the instance link belongs to the link", async () => {
+  const r = await rowKeysMount("sites");
+  const child = r.row.querySelector(".site-inst-link").querySelector("bdi");
+  assert.ok(child, "the instance link must wrap its name in an element");
+  const out = rowKeysPress(child, "Enter");
+  assert.equal(out.cancelled, false, "the row must not cancel it");
+  assert.equal(out.followed, "#instance/bp-1");
+  assert.equal(r.hash(), "", "the row must not open its details");
+});
+
+test("row keys: Enter and Space on Open Studio in a fleet row open Studio, not the details", async () => {
+  for (const key of ["Enter", " "]) {
+    const r = await rowKeysMount("fleet");
+    const at = JSON.stringify(key);
+    assert.equal(r.controls.length, 1, "a live fleet row holds exactly one control");
+    assert.ok(r.controls[0].matches("button.fleet-open-studio"), "and it is Open Studio");
+    const out = rowKeysPress(r.controls[0], key);
+    await r.settle();
+    assert.equal(out.cancelled, false, at + ": the row must not cancel the button's key");
+    assert.equal(r.opened.length, 1, at + ": Studio must open in one tab");
+    assert.equal(r.requests.filter((q) => q === "POST /v1/barkparks/bp-1/studio-link").length, 1, at);
+    assert.equal(r.hash(), "", at + ": the row must not open its details");
+  }
+});
+
+test("row keys: Enter and Space on the row itself still open its details, in all three lists", async () => {
+  for (const [name, list] of Object.entries(ROW_KEYS_LISTS)) {
+    for (const key of ["Enter", " "]) {
+      const r = await rowKeysMount(name);
+      const at = name + " " + JSON.stringify(key);
+      assert.equal(r.row.getAttribute("tabindex"), "0", at + ": the row must be focusable");
+      const out = rowKeysPress(r.row, key);
+      assert.equal(r.hash(), list.detail, at + ": the row must open its details");
+      assert.equal(out.cancelled, true, at + ": the page must not also scroll");
+    }
+  }
+});
