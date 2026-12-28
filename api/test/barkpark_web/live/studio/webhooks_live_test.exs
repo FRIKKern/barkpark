@@ -195,6 +195,22 @@ defmodule BarkparkWeb.Studio.WebhooksLiveTest do
     refute render(view) =~ "delivered (204)"
   end
 
+  test "a change in another tab shows the new address before sending to it", ctx do
+    hook = hook!(ctx.ws, ctx.proj, "original")
+    {:ok, view, _} = live(sign_in(ctx.conn, ctx.ws, "admin"), path(ctx.ws))
+    url = "https://example.com/changed"
+    {:ok, _} = Webhooks.update_webhook(hook, %{"url" => url})
+
+    view |> element("button", "Send test") |> render_click()
+    render_async(view)
+    assert has_element?(view, "#webhook-#{hook.id}", url)
+    refute_received {:webhook_post, _, _, _}
+
+    view |> element("button", "Send test") |> render_click()
+    render_async(view, 2_000)
+    assert_received {:webhook_post, ^url, _, _}
+  end
+
   test "closing the page after the POST lets that delivery finish exactly once", ctx do
     Application.put_env(:barkpark, :webhook_http_adapter, WaitingHTTP)
     hook = hook!(ctx.ws, ctx.proj, "leaving")

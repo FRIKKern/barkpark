@@ -119,7 +119,7 @@ defmodule BarkparkWeb.Studio.WebhooksLive do
 
   @impl true
   def handle_async({:test, id, ref}, result, socket) do
-    # Ignore a late reply after deletion, navigation or a newer test.
+    # Ignore a late reply after an address change, deletion, navigation or a newer test.
     case socket.assigns.tests[id] do
       ^ref -> {:noreply, update(socket, :tests, &Map.put(&1, id, test_result(result)))}
       _ -> {:noreply, socket}
@@ -254,14 +254,20 @@ defmodule BarkparkWeb.Studio.WebhooksLive do
 
   defp event("test", %{"id" => id}, socket) do
     with_hook(socket, id, fn wh ->
-      if is_reference(socket.assigns.tests[wh.id]) do
-        socket
-      else
-        ref = make_ref()
+      cond do
+        # Another tab may have changed the address. Show it before sending.
+        not Enum.any?(socket.assigns.hooks, &(&1.id == wh.id and &1.url == wh.url)) ->
+          load(socket)
 
-        socket
-        |> update(:tests, &Map.put(&1, wh.id, ref))
-        |> start_async({:test, wh.id, ref}, fn -> Console.send_test(wh) end)
+        is_reference(socket.assigns.tests[wh.id]) ->
+          socket
+
+        true ->
+          ref = make_ref()
+
+          socket
+          |> update(:tests, &Map.put(&1, wh.id, ref))
+          |> start_async({:test, wh.id, ref}, fn -> send_test(wh) end)
       end
     end)
   end
@@ -292,6 +298,14 @@ defmodule BarkparkWeb.Studio.WebhooksLive do
 
   # A known event with params of another shape: nothing to do.
   defp event(_event, _params, socket), do: socket
+
+  # Only the wait belongs to the page. The POST and its database update
+  # must finish together even if the user closes the page.
+  defp send_test(wh) do
+    Barkpark.WebhookDeliverySupervisor
+    |> Task.Supervisor.async_nolink(fn -> Console.send_test(wh) end)
+    |> Task.await(:infinity)
+  end
 
   defp save(:new, attrs, socket) do
     {attrs, secret} = Console.ensure_secret(Map.put(attrs, "dataset", socket.assigns.dataset))
@@ -356,7 +370,11 @@ defmodule BarkparkWeb.Studio.WebhooksLive do
       end)
 
     open = if Enum.any?(hooks, &(&1.id == socket.assigns.open)), do: socket.assigns.open
-    tests = Map.take(socket.assigns.tests, Enum.map(hooks, & &1.id))
+
+    # A test belongs to the address that received it, even when the id stays the same.
+    previous_urls = Map.new(socket.assigns.hooks, &{&1.id, &1.url})
+    unchanged = for hook <- hooks, previous_urls[hook.id] == hook.url, do: hook.id
+    tests = Map.take(socket.assigns.tests, unchanged)
     assign(socket, hooks: hooks, open: open, tests: tests)
   end
 
