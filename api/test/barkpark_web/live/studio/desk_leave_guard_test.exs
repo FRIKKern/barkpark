@@ -216,15 +216,17 @@ defmodule BarkparkWeb.Studio.DeskLeaveGuardTest do
                |> Enum.count() == 2
              end)
 
-      lit =
-        a
-        |> render()
-        |> LazyHTML.from_fragment()
-        |> LazyHTML.query("a[data-desk-hit]")
-        |> LazyHTML.attribute("href")
-        |> Enum.find_index(&String.ends_with?(&1, ";" <> c.id <> "-link"))
+      hit = ~s(a[data-desk-hit][href$=";#{c.id}-link"])
+      read = fn selector, name -> a |> element(selector) |> render() |> attr(name) end
 
-      render_submit(a |> element("#desk-search-form"), %{"value" => "T0", "lit" => "#{lit}"})
+      # What the browser sends for the lit hit (`bp-desk.js`, `_onSearchSent`).
+      render_submit(a |> element("#desk-search-form"), %{
+        "value" => "T0",
+        "shown" => read.("#desk-search-options", "data-query"),
+        "hit_type" => read.(hit, "data-hit-type"),
+        "hit_id" => read.(hit, "data-hit-doc")
+      })
+
       asks!(a)
     end
 

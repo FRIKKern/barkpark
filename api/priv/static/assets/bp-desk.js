@@ -610,7 +610,7 @@
 
   // The search box's lit hit (J19). The keys move it here, at once and with
   // nothing sent; the server draws the first hit lit with each new set of
-  // hits, and Enter sends the form's `lit` field (`DeskLive`).
+  // hits. The index stays local to this list.
   function searchParts(doc) {
     var list = doc.getElementById("desk-search-options");
     return {
@@ -1355,14 +1355,17 @@
         if (inBox && !e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter")) {
           var parts = searchParts(root.ownerDocument);
           if (!parts.options.length) return;
-          if (hitsKey(parts) !== hook._search.key) hook._search = { key: hitsKey(parts), at: 0 };
-          if (e.key !== "Enter") {
-            e.preventDefault();
-            var to = hook._search.at + (e.key === "ArrowDown" ? 1 : -1);
-            hook._search.at = Math.max(0, Math.min(parts.options.length - 1, to));
-            var lit = parts.options[hook._search.at];
-            if (lit.scrollIntoView) lit.scrollIntoView({ block: "nearest" });
+          if (e.key === "Enter") {
+            // Never move the highlight as a side effect of submitting.
+            if (parts.field) parts.field.value = String(hook._search.at);
+            return;
           }
+          if (hitsKey(parts) !== hook._search.key) hook._search = { key: hitsKey(parts), at: 0 };
+          e.preventDefault();
+          var to = hook._search.at + (e.key === "ArrowDown" ? 1 : -1);
+          hook._search.at = Math.max(0, Math.min(parts.options.length - 1, to));
+          var lit = parts.options[hook._search.at];
+          if (lit.scrollIntoView) lit.scrollIntoView({ block: "nearest" });
           light(parts, hook._search.at);
           return;
         }
@@ -1375,8 +1378,7 @@
         if (openSearch(root.ownerDocument)) e.preventDefault();
       };
 
-      // The navbar's search button opens the dialog; the search's own form,
-      // sent with Enter, puts it away (the server opens the hit).
+      // The navbar's search button opens the dialog.
       hook._onSearchOpen = function (e) {
         // A press on the dimmed page round the dialog puts it away, as
         // TanStack's: the press lands on the dialog itself, outside its box.
@@ -1390,8 +1392,16 @@
         if (!opener || !plainClick(e)) return;
         if (openSearch(root.ownerDocument)) e.preventDefault();
       };
+      // Capture the rendered selection before LiveView serializes the form.
+      // The input can already contain the next query during the debounce.
       hook._onSearchSent = function (e) {
-        if (e.target && e.target.id === "desk-search-form") closeSearch(e.target, true);
+        var form = e.target;
+        if (!form || form.id !== "desk-search-form" || !form.elements.shown) return;
+        var list = root.ownerDocument.getElementById("desk-search-options");
+        var hit = list && list.querySelector('[role="option"][aria-selected="true"]');
+        form.elements.shown.value = (list && list.dataset.query) || "";
+        form.elements.hit_type.value = (hit && hit.dataset.hitType) || "";
+        form.elements.hit_id.value = (hit && hit.dataset.hitDoc) || "";
       };
 
       // The draft in the editor was discarded elsewhere (`Desk.Discarded`):
@@ -1507,7 +1517,7 @@
       root.ownerDocument.addEventListener("click", hook._onClick);
       root.ownerDocument.addEventListener("keydown", hook._onSearchKey);
       root.ownerDocument.addEventListener("click", hook._onSearchOpen);
-      root.ownerDocument.addEventListener("submit", hook._onSearchSent);
+      root.ownerDocument.addEventListener("submit", hook._onSearchSent, true);
       root.ownerDocument.addEventListener("keydown", hook._onEnterList);
       root.addEventListener("keydown", hook._onKey);
       // `toggle` does not bubble: caught on the way down.
@@ -1590,6 +1600,7 @@
         var id = e.detail && e.detail.id;
         if (!id) return;
         var doc = root.ownerDocument;
+        if (e.detail.search) closeSearch(doc.getElementById("desk-search-input"), true);
         var stop = Date.now() + 4000;
         var interrupted = false;
         var interrupt = function () {
@@ -1956,7 +1967,7 @@
       root.ownerDocument.removeEventListener("click", this._onClick);
       root.ownerDocument.removeEventListener("keydown", this._onSearchKey);
       root.ownerDocument.removeEventListener("click", this._onSearchOpen);
-      root.ownerDocument.removeEventListener("submit", this._onSearchSent);
+      root.ownerDocument.removeEventListener("submit", this._onSearchSent, true);
       root.ownerDocument.removeEventListener("keydown", this._onEnterList);
       if (this._searchMarks) this._searchMarks.disconnect();
       window.removeEventListener("pointercancel", this._onPointerUp);

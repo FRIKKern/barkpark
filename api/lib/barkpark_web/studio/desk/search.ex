@@ -9,7 +9,7 @@ defmodule BarkparkWeb.Studio.Desk.Search do
   stays in the box, the hits are options in a listbox, one is lit
   (`aria-activedescendant`). Each new set of hits is drawn with the first
   lit; ArrowDown and ArrowUp move the light in the browser (`bp-desk.js`),
-  with nothing sent, and Enter sends the lit index (`lit`) to open that hit.
+  with nothing sent. Enter sends the query and the lit document's type and id.
 
   It sits in `DeskLive`'s search dialog, drawn as TanStack's (barkpark-studio
   `Search.tsx`, styles.css `.search-dialog`; LOOKS C2): the box on top with a
@@ -53,7 +53,10 @@ defmodule BarkparkWeb.Studio.Desk.Search do
             aria-controls="desk-search-options"
             aria-activedescendant={@hits != [] && option_id(0)}
           />
-          <input type="hidden" id="desk-search-lit" name="lit" value="0" />
+          <input type="hidden" id="desk-search-lit" name="lit" value="0" disabled />
+          <input type="hidden" name="shown" />
+          <input type="hidden" name="hit_type" />
+          <input type="hidden" name="hit_id" />
         </form>
         <%!-- The dialog's own close (`DeskLive` draws the dialog). --%>
         <form method="dialog">
@@ -76,6 +79,7 @@ defmodule BarkparkWeb.Studio.Desk.Search do
         <div
           :if={@hits != []}
           id="desk-search-options"
+          data-query={@query}
           role="listbox"
           aria-label={gettext("Search documents")}
           phx-viewport-bottom={length(@hits) > @drawn && "desk-search-more"}
@@ -88,6 +92,8 @@ defmodule BarkparkWeb.Studio.Desk.Search do
             role="option"
             aria-selected={to_string(i == 0)}
             data-desk-hit
+            data-hit-type={hit.type}
+            data-hit-doc={hit.id}
           >
             <span class="dk-media" aria-hidden="true">
               <BarkparkWeb.Icons.desk_icon name={hit[:type_icon] || "document"} size={21} />
