@@ -8,6 +8,9 @@ import (
 	"syscall"
 )
 
+// exportGOOS is the system whose rules the export follows. Only tests change it.
+var exportGOOS = runtime.GOOS
+
 // Windows API error numbers that package syscall does not name on every system.
 const (
 	winInvalidFunction  = syscall.Errno(1)
@@ -39,7 +42,7 @@ func syncStdout(w io.Writer) error {
 			return nil
 		}
 	}
-	if err := s.Sync(); !syncUnsupported(runtime.GOOS, err) {
+	if err := s.Sync(); !syncUnsupported(exportGOOS, err) {
 		return err
 	}
 	return nil

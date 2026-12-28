@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -80,16 +82,37 @@ func TestRunExportStopsWhenStdoutCannotBeWritten(t *testing.T) {
 }
 
 // brokenOut is a redirected stdout whose Write and Sync answer as a test says.
+// It is an ordinary file unless mode says otherwise.
 type brokenOut struct {
+	mode     fs.FileMode
 	writeErr error
+	writes   int
 	onSync   func() error
 }
 
 func (o *brokenOut) Write(p []byte) (int, error) {
+	o.writes++
 	if o.writeErr != nil {
 		return 0, &os.PathError{Op: "write", Path: "/dev/stdout", Err: o.writeErr}
 	}
 	return len(p), nil
+}
+
+func (o *brokenOut) Stat() (os.FileInfo, error) { return modeInfo{mode: o.mode}, nil }
+
+type modeInfo struct {
+	os.FileInfo
+	mode fs.FileMode
+}
+
+func (i modeInfo) Mode() fs.FileMode { return i.mode }
+
+// onSystem runs the rest of the test under another system's export rules.
+func onSystem(t *testing.T, goos string) {
+	t.Helper()
+	was := exportGOOS
+	exportGOOS = goos
+	t.Cleanup(func() { exportGOOS = was })
 }
 
 func (o *brokenOut) Sync() error {
@@ -106,14 +129,65 @@ func exportInto(t *testing.T, stdout io.Writer, srv *httptest.Server) (int, stri
 	return code, se.String()
 }
 
-// A drive that cannot sync has lost nothing: the copy is whole. macOS answers
-// ENOTTY on some drives, and Go falls back to a plain fsync only on ENOTSUP.
-func TestRunExportIsWholeOnADriveThatCannotSync(t *testing.T) {
-	for _, errno := range []syscall.Errno{syscall.ENOTTY, syscall.EINVAL, syscall.ENOTSUP, syscall.ENOSYS} {
+// A Windows drive without FlushFileBuffers has lost nothing: the copy is whole.
+func TestRunExportIsWholeOnAWindowsDriveThatCannotSync(t *testing.T) {
+	onSystem(t, "windows")
+	for _, errno := range []syscall.Errno{1, 87, syscall.ENOTSUP} {
 		out := &brokenOut{onSync: func() error { return &os.PathError{Op: "sync", Path: "/dev/stdout", Err: errno} }}
 		code, stderr := exportInto(t, out, exportServeDocs(t, "a", "b", "c"))
 		if code != exitOK || !strings.Contains(stderr, "exported 3 documents") || strings.Contains(stderr, "PARTIAL") {
-			t.Errorf("sync answers %v: exit = %d, stderr = %q, want a completed export", errno, code, stderr)
+			t.Errorf("sync answers %d: exit = %d, stderr = %q, want a completed export", int(errno), code, stderr)
+		}
+	}
+}
+
+// On macOS and Linux no error from the sync is waved through, whatever its
+// number. The bytes may all be there, so bp says "may be".
+func TestRunExportIsNeverDoneAfterAFailedSyncOnMacOSAndLinux(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux"} {
+		for _, errno := range []syscall.Errno{syscall.ENOTTY, syscall.EINVAL, syscall.ENOTSUP, syscall.ENOSYS, syscall.EIO, 1, 87, 109, 232, 233} {
+			t.Run(fmt.Sprintf("%s/%d", goos, int(errno)), func(t *testing.T) {
+				onSystem(t, goos)
+				out := &brokenOut{onSync: func() error { return &os.PathError{Op: "sync", Path: "/dev/stdout", Err: errno} }}
+				code, stderr := exportInto(t, out, exportServeDocs(t, "a", "b", "c"))
+				if code != exitGeneric || !strings.Contains(stderr, "may be PARTIAL, do not restore from it") || strings.Contains(stderr, "exported ") {
+					t.Errorf("exit = %d, stderr = %q, want a refusal to call the file whole", code, stderr)
+				}
+			})
+		}
+	}
+}
+
+// noFullSync is a real file on a Mac drive without F_FULLFSYNC, macFUSE for
+// one. Go tries a plain fsync itself only after ENOTSUP.
+type noFullSync struct {
+	*os.File
+	errno syscall.Errno
+}
+
+func (f noFullSync) Sync() error { return &os.PathError{Op: "sync", Path: f.Name(), Err: f.errno} }
+
+// A plain fsync that succeeds is a real answer: the export is done. One that
+// fails is a failure.
+func TestRunExportAsksAMacDriveForAPlainFsync(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no plain fsync")
+	}
+	onSystem(t, "darwin")
+	for _, errno := range []syscall.Errno{syscall.ENOTTY, syscall.EINVAL} {
+		f, err := os.Create(filepath.Join(t.TempDir(), "backup.ndjson"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, stderr := exportInto(t, noFullSync{f, errno}, exportServeDocs(t, "a", "b", "c"))
+		if code != exitOK || !strings.Contains(stderr, "exported 3 documents") {
+			t.Errorf("%v, then a good fsync: exit = %d, stderr = %q, want a completed export", errno, code, stderr)
+		}
+		f.Close()
+		// No documents, so no write fails first.
+		code, stderr = exportInto(t, noFullSync{f, errno}, exportServeDocs(t))
+		if code != exitGeneric || strings.Contains(stderr, "exported ") {
+			t.Errorf("%v, then a bad fsync: exit = %d, stderr = %q, want a failure", errno, code, stderr)
 		}
 	}
 }
@@ -127,6 +201,7 @@ func TestSyncUnsupportedKnowsTheWindowsNumbers(t *testing.T) {
 	}{
 		{"windows", 1, true}, {"windows", 87, true},
 		{"linux", 1, false}, {"darwin", 1, false}, {"linux", 87, false},
+		{"linux", syscall.ENOTSUP, false}, {"darwin", syscall.ENOTSUP, false},
 		{"windows", syscall.ENOSPC, false}, {"darwin", syscall.EIO, false}, {"linux", syscall.EIO, false},
 	} {
 		if got := syncUnsupported(c.goos, &os.PathError{Op: "sync", Path: "out", Err: c.errno}); got != c.want {
@@ -197,16 +272,41 @@ func TestRunExportNamesAMarkerItCouldNotWrite(t *testing.T) {
 
 // `bp export | head` on Windows: no signal ends bp there. The write fails with
 // one of these numbers, and bp reads on and ends as it does without a fault.
-// The numbers are the Windows API's, so this holds the rule on every system.
-func TestRunExportReadsOnWhenAWindowsReaderHasGone(t *testing.T) {
-	for name, errno := range map[string]syscall.Errno{
-		"ERROR_BROKEN_PIPE":        109,
-		"ERROR_NO_DATA":            232,
-		"ERROR_PIPE_NOT_CONNECTED": 233,
+// The same numbers from a file, or on macOS and Linux, are a failed write like
+// any other: the export stops at the first one and does not call the file whole.
+func TestRunExportReadsOnOnlyWhenAWindowsPipeHasNoReader(t *testing.T) {
+	const pipe, file = fs.ModeNamedPipe, fs.FileMode(0)
+	for _, c := range []struct {
+		goos    string
+		mode    fs.FileMode
+		readsOn bool
+	}{
+		{"windows", pipe, true},
+		{"windows", file, false},
+		{"linux", pipe, false},
+		{"linux", file, false},
+		{"darwin", pipe, false},
+		{"darwin", file, false},
 	} {
-		code, stderr := exportInto(t, &brokenOut{writeErr: errno}, exportServeDocs(t, "a", "b", "c"))
-		if code != exitOK || !strings.Contains(stderr, "exported 3 documents (36 bytes)") || strings.Contains(stderr, "PARTIAL") {
-			t.Errorf("%s: exit = %d, stderr = %q, want the export to end as before", name, code, stderr)
+		// ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED
+		for _, errno := range []syscall.Errno{109, 232, 233} {
+			t.Run(fmt.Sprintf("%s/%v/%d", c.goos, c.mode, int(errno)), func(t *testing.T) {
+				onSystem(t, c.goos)
+				out := &brokenOut{mode: c.mode, writeErr: errno}
+				code, stderr := exportInto(t, out, exportServeDocs(t, "a", "b", "c"))
+				if c.readsOn {
+					if code != exitOK || !strings.Contains(stderr, "exported 3 documents (36 bytes)") || strings.Contains(stderr, "PARTIAL") {
+						t.Errorf("exit = %d, stderr = %q, want the export to end as before", code, stderr)
+					}
+					return
+				}
+				if code != exitGeneric || !strings.Contains(stderr, "stopped after 0 documents") || !strings.Contains(stderr, "PARTIAL") || strings.Contains(stderr, "exported ") {
+					t.Errorf("exit = %d, stderr = %q, want a refusal to call the file whole", code, stderr)
+				}
+				if out.writes != 1 {
+					t.Errorf("%d writes, want the export to stop at the first one that fails", out.writes)
+				}
+			})
 		}
 	}
 }
@@ -215,7 +315,7 @@ func TestRunExportReadsOnWhenAWindowsReaderHasGone(t *testing.T) {
 // it says nothing.
 func TestExportIntoAClosedPipeIsQuiet(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no SIGPIPE; TestRunExportReadsOnWhenAWindowsReaderHasGone holds the rule there")
+		t.Skip("Windows has no SIGPIPE; TestRunExportReadsOnOnlyWhenAWindowsPipeHasNoReader holds the rule there")
 	}
 	srv := exportServeDocs(t, "a", "b", "c")
 	r, w, err := os.Pipe()
