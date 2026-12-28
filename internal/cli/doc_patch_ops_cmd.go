@@ -145,7 +145,9 @@ func runDocPatchOps(out *writer, g globals, ctx manifest.Context, tail []string)
 // addDocPatchOps adds the operations to the one patch in a doc.patch body. A
 // `--set field:=null` already sits in `unset`; --unset fields join it.
 func addDocPatchOps(raw []byte, ops map[string]any) ([]byte, error) {
-	var batch struct{ Mutations []map[string]map[string]any }
+	var batch struct {
+		Mutations []map[string]map[string]any `json:"mutations"`
+	}
 	if err := json.Unmarshal(raw, &batch); err != nil || len(batch.Mutations) != 1 || batch.Mutations[0]["patch"] == nil {
 		return nil, errors.New("the doc patch body is not one patch mutation")
 	}
