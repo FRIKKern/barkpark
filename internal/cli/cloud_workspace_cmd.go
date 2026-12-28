@@ -812,6 +812,11 @@ func fetchWorkspaceBlobs(out *writer, base, token, bundlePath, dir string, opts 
 // is the import half's input, so short bytes left under the final name come
 // back as an upload (PDS-D394).
 func fetchOneBlob(client *http.Client, pacer *mediaPacer, base, token, workspace string, ref mediaBlobRef, dest string) (int64, bool, error, int) {
+	return fetchOneBlobWithFlags(client, pacer, base, token, workspace, ref, dest, os.O_RDWR|os.O_TRUNC)
+}
+
+// Exports replace an existing file. Downloads must own a new temporary file.
+func fetchOneBlobWithFlags(client *http.Client, pacer *mediaPacer, base, token, workspace string, ref mediaBlobRef, dest string, flags int) (int64, bool, error, int) {
 	target := blobFetchURL(base, workspace, ref)
 	resp, derr := pacer.do(client, func() (*http.Request, error) {
 		req, rerr := http.NewRequest(http.MethodGet, target, nil)
@@ -839,7 +844,7 @@ func fetchOneBlob(client *http.Client, pacer *mediaPacer, base, token, workspace
 		}
 		return 0, false, fmt.Errorf("%s", ae.errorMessage()), exit
 	}
-	f, cerr := os.Create(dest)
+	f, cerr := os.OpenFile(dest, os.O_CREATE|flags, 0o666)
 	if cerr != nil {
 		return 0, false, cerr, exitGeneric
 	}

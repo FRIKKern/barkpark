@@ -3,11 +3,11 @@ package cli
 // media_download.go is `bp media download <id>[,<id>...]`: save each asset's
 // file to a folder under its file name. --collection <id> adds every asset of
 // a media collection; --transform 'w=800&fm=webp' saves that rendition (the
-// docs/media/IMAGE-TRANSFORMS.md parameters, passed through). Each file is read
-// with fetchOneBlob, as `bp export --media` reads it, into <name>.partial and
-// renamed once whole, so a failed read never leaves bytes under the final name.
+// docs/media/IMAGE-TRANSFORMS.md parameters, passed through). Each download gets
+// its own temporary file in the output directory until the transfer succeeds.
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,10 +53,12 @@ type mediaDownloadResult struct {
 func printMediaDownloadHelp(out *writer) {
 	out.outf("usage: bp media download <id>[,<id>...] [--collection <id>] [--out <dir>] [--transform 'w=800&fm=webp'] [--force]")
 	out.outf("")
-	out.outf("Saves each asset's file to --out (default: the working directory) under its file")
-	out.outf("name, one line per file; an existing file is kept unless --force. --collection adds")
-	out.outf("every asset of a media collection; --transform saves that image rendition instead")
-	out.outf("(docs/media/IMAGE-TRANSFORMS.md). At most %d assets a call; any failure exits non-zero.", mediaDownloadMaxAssets)
+	out.outf("Saves files to --out (default: the working directory) and prints one line per file.")
+	out.outf("For duplicate names, including names that differ only by case, the command puts")
+	out.outf("the asset ID before each later name. Use --force to overwrite existing files.")
+	out.outf("--collection adds every asset in a collection. --transform saves the requested")
+	out.outf("rendition (docs/media/IMAGE-TRANSFORMS.md). Each call accepts up to %d assets.", mediaDownloadMaxAssets)
+	out.outf("Any failure returns a non-zero exit code.")
 }
 
 func parseMediaDownloadArgs(tail []string) (mediaDownloadArgs, error) {
@@ -190,6 +192,25 @@ func mediaDownloadCollection(ctx manifest.Context, dataset, id string) ([]mediaD
 	}
 }
 
+func saveMediaDownload(tmp, dest string, force bool) error {
+	if !force {
+		// A hard link publishes the complete file only if the name is still free.
+		if err := os.Link(tmp, dest); err == nil {
+			_ = os.Remove(tmp)
+			return nil
+		} else if os.IsExist(err) {
+			return err
+		}
+		// Some file systems lack hard links. Check again after the transfer.
+		if _, err := os.Lstat(dest); err == nil {
+			return fmt.Errorf("%s already exists; --force overwrites it", dest)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return os.Rename(tmp, dest)
+}
+
 // runMediaDownload is `bp media download`.
 func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []string) int {
 	if g.help {
@@ -245,7 +266,7 @@ func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []strin
 		r := mediaDownloadResult{ID: as.ID, exit: exitGeneric}
 		base := mediaDownloadName(as.OriginalName, as.ID, q.Get("fm"))
 		name := base
-		// Neither the download nor its temporary file may replace an earlier asset.
+		// Keep the same names for batches that include a file named <name>.partial.
 		for n := 1; used[mediaDownloadKey(name)] || used[mediaDownloadKey(name+".partial")]; n++ {
 			name = as.ID + "-" + base
 			if n > 1 {
@@ -258,14 +279,15 @@ func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []strin
 		if as.Size != nil && a.query == "" {
 			ref.size, ref.sizeKnown = *as.Size, true
 		}
+		tmp := filepath.Join(a.out, ".bp-"+rand.Text()+".partial")
 		if _, statErr := os.Lstat(dest); !safeMediaDownloadID(as.ID) || !safeBlobPath(as.Path) {
 			r.Err = fmt.Sprintf("the server named an unsafe id or path %q", as.Path)
 		} else if statErr == nil && !a.force {
 			r.Err = dest + " already exists; --force overwrites it"
-		} else if _, _, err, code := fetchOneBlob(client, pacer, strings.TrimRight(ctx.Server, "/"), ctx.Token, ws, ref, dest+".partial"); err != nil {
+		} else if _, _, err, code := fetchOneBlobWithFlags(client, pacer, strings.TrimRight(ctx.Server, "/"), ctx.Token, ws, ref, tmp, os.O_WRONLY|os.O_EXCL); err != nil {
 			r.Err, r.exit = err.Error(), code
-		} else if err := os.Rename(dest+".partial", dest); err != nil {
-			_ = os.Remove(dest + ".partial")
+		} else if err := saveMediaDownload(tmp, dest, a.force); err != nil {
+			_ = os.Remove(tmp)
 			r.Err = err.Error()
 		} else {
 			r.File = dest
