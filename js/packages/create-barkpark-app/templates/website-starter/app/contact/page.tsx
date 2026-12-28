@@ -26,11 +26,15 @@ export default function ContactPage() {
             <input name="bp_hp" type="text" tabIndex={-1} autoComplete="off" defaultValue="" />
           </label>
         </div>
+        {/* React resets the form when the action returns, also with an error.
+            Each field then goes back to its defaultValue: what was typed when
+            the message was not sent, empty when it was. */}
         <label className="block">
           <span className="mb-1 block text-sm font-medium">Name</span>
           <input
             name="name"
             required
+            defaultValue={state.values?.name ?? ''}
             className="w-full rounded border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
           />
         </label>
@@ -40,6 +44,7 @@ export default function ContactPage() {
             name="email"
             type="email"
             required
+            defaultValue={state.values?.email ?? ''}
             className="w-full rounded border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
           />
         </label>
@@ -49,6 +54,7 @@ export default function ContactPage() {
             name="message"
             required
             rows={5}
+            defaultValue={state.values?.message ?? ''}
             className="w-full rounded border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
           />
         </label>

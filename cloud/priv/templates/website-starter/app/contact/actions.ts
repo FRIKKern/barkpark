@@ -11,6 +11,7 @@ import {
   contactFieldError,
   createContactRateLimiter,
   isHoneypotFilled,
+  type ContactFields,
 } from '../../lib/contact-guard'
 
 /**
@@ -38,24 +39,35 @@ const THANKS = 'Thanks \u2014 we\u2019ll be in touch.'
 export interface ContactFormState {
   ok: boolean
   message: string
+  /** What the visitor typed, handed back when it was not sent. */
+  values?: ContactFields
 }
 
 export async function submitContact(
   _prev: ContactFormState,
   formData: FormData,
 ): Promise<ContactFormState> {
-  const name = String(formData.get('name') ?? '').trim()
-  const email = String(formData.get('email') ?? '').trim()
-  const message = String(formData.get('message') ?? '').trim()
+  const values: ContactFields = {
+    name: String(formData.get('name') ?? ''),
+    email: String(formData.get('email') ?? ''),
+    message: String(formData.get('message') ?? ''),
+  }
+  const name = values.name.trim()
+  const email = values.email.trim()
+  const message = values.message.trim()
 
   const fieldError = contactFieldError({ name, email, message })
-  if (fieldError !== null) return { ok: false, message: fieldError }
+  if (fieldError !== null) return { ok: false, message: fieldError, values }
 
   // A filled honeypot gets the normal answer and no write.
   if (isHoneypotFilled(formData.get(HONEYPOT_FIELD))) return { ok: true, message: THANKS }
 
   if (!limiter.allow(clientKey(await headers()))) {
-    return { ok: false, message: 'Too many messages from here just now. Please try again later.' }
+    return {
+      ok: false,
+      message: 'Too many messages from here just now. Please try again later.',
+      values,
+    }
   }
 
   try {
@@ -73,6 +85,6 @@ export async function submitContact(
     // was rejected — so it goes to the SERVER log, and the visitor gets one
     // fixed sentence that is not derived from it. See lib/submission-error.ts.
     console.error('[contact] submission failed:', serverLogDetail(err))
-    return { ok: false, message: publicSubmissionMessage(err) }
+    return { ok: false, message: publicSubmissionMessage(err), values }
   }
 }
