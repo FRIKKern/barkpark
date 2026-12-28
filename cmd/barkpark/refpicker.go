@@ -39,6 +39,8 @@ type refPickerState struct {
 	// clears the filter second — the third esc closes the picker.
 	filter    string
 	filtering bool
+	home      int  // cursor when the search began; an erased search returns here
+	moved     bool // the arrows moved the cursor during this search
 }
 
 // filteredRefItems returns the items the picker currently shows — the fetch
@@ -161,7 +163,6 @@ func (m *model) openOptionPicker(field Field) {
 // enter flows without mode juggling.
 func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
-	shown := m.refPicker.filteredRefItems()
 
 	if m.refPicker.filtering {
 		switch key {
@@ -175,25 +176,19 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if f := m.refPicker.filter; f != "" {
 				// Trim one whole letter: ø, å or é is two bytes.
 				_, size := utf8.DecodeLastRuneInString(f)
-				m.refPicker.filter = f[:len(f)-size]
-				m.clampRefCursor()
+				m.setRefFilter(f[:len(f)-size])
 			}
 			return m, nil
 		case "down", "tab":
-			if m.refPicker.cursor < len(shown) {
-				m.refPicker.cursor++
-			}
+			m.moveRefCursor(1)
 			return m, nil
 		case "up", "shift+tab":
-			if m.refPicker.cursor > 0 && !m.refPicker.noMatches() {
-				m.refPicker.cursor--
-			}
+			m.moveRefCursor(-1)
 			return m, nil
 		default:
 			// The terminal sends a space as its own key type.
 			if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace {
-				m.refPicker.filter += string(msg.Runes)
-				m.clampRefCursor()
+				m.setRefFilter(m.refPicker.filter + string(msg.Runes))
 			}
 			return m, nil
 		}
@@ -203,8 +198,7 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		if m.refPicker.filter != "" {
 			// Layered esc: clear the filter first, close on the next.
-			m.refPicker.filter = ""
-			m.clampRefCursor()
+			m.setRefFilter("")
 			return m, nil
 		}
 		m.refPicker = refPickerState{}
@@ -213,19 +207,46 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.refPicker.filtering = true
 		return m, nil
 	case "down", "tab", "j":
-		if m.refPicker.cursor < len(shown) {
-			m.refPicker.cursor++
-		}
+		m.moveRefCursor(1)
 		return m, nil
 	case "up", "shift+tab", "k":
-		if m.refPicker.cursor > 0 && !m.refPicker.noMatches() {
-			m.refPicker.cursor--
-		}
+		m.moveRefCursor(-1)
 		return m, nil
 	case "enter":
 		return m.commitRefPick()
 	}
 	return m, nil
+}
+
+// moveRefCursor moves the cursor one row, inside the rows shown.
+func (m *model) moveRefCursor(delta int) {
+	to := m.refPicker.cursor + delta
+	if m.refPicker.noMatches() || to < 0 || to > len(m.refPicker.filteredRefItems()) {
+		return
+	}
+	m.refPicker.cursor = to
+	m.refPicker.moved = true
+}
+
+// setRefFilter changes the search. Until the arrows move it, the cursor is on
+// the first match while there is text, and back on the row it came from once
+// the text is gone: enter must not swap in a value nobody chose.
+func (m *model) setRefFilter(filter string) {
+	p := &m.refPicker
+	if p.filter == "" {
+		p.home, p.moved = p.cursor, false
+	}
+	p.filter = filter
+	if p.cursor > len(p.filteredRefItems()) || (p.cursor == 0 && filter != "") {
+		p.moved = false // the row the arrows chose is gone
+	}
+	if !p.moved {
+		p.cursor = 1
+		if filter == "" {
+			p.cursor = p.home
+		}
+	}
+	m.clampRefCursor()
 }
 
 // clampRefCursor keeps the cursor inside the filtered row span after the
