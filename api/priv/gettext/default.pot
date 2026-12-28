@@ -17379,3 +17379,33 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "The pictures were not added. They cannot be placed here."
 msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The image is too large to upload. Choose a smaller one, or pick one from the library."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Upload blocked — you are signed out, or no longer have access here. Sign in again."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Upload failed (%{status}) — try again or pick from the library."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Upload failed — check your connection and try again."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "%{file} is %{type} — choose an image file (JPEG, PNG, GIF, WebP or SVG)."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "That file"
+msgstr ""

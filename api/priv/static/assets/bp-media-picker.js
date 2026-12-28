@@ -104,6 +104,12 @@ function bpMediaPickerStrings(el) {
   }
 }
 
+// Fills the %{name} slots of a server string in one pass, so a file name that
+// itself holds "%{type}" or "$&" stays as written.
+function bpMediaPickerFill(text, values) {
+  return text.replace(/%\{(\w+)\}/g, (slot, name) => (name in values ? String(values[name]) : slot));
+}
+
 // chrome="bar" (`variant: "bar"`) is TanStack's "…" menu on a set image
 // (ImageInput.tsx): Upload, Select, Download, Copy URL, Remove.
 function bpMediaPickerMenuItems({ hasValue, canUpload, busy, strings, variant } = {}) {
@@ -1739,12 +1745,36 @@ class BpMediaPicker extends HTMLElement {
   _takeFile(file) {
     if (file.type && file.type.indexOf("image/") !== 0) {
       this._setError(
-        (file.name || "That file") + " is " + file.type + " — choose an image file (JPEG, PNG, GIF, WebP or SVG)."
+        bpMediaPickerFill(this._t("not_an_image", "%{file} is %{type} — choose an image file (JPEG, PNG, GIF, WebP or SVG)."), {
+          file: file.name || this._t("that_file", "That file"),
+          type: file.type
+        })
       );
       return false;
     }
     this._upload(file);
     return true;
+  }
+
+  // Why the server refused an upload, and what to do about it.
+  // 413: the file is over the server's limit, so trying again cannot help.
+  // 401: the page's credential is dead. 403 "not_a_member": the scoped route's
+  // answer to an ended cookie session, and also to a member who lost their
+  // seat; the server does not tell the two apart, so neither do the words.
+  async _uploadRefusal(r) {
+    if (r.status === 413) {
+      return this._t("upload_too_large", "The image is too large to upload. Choose a smaller one, or pick one from the library.");
+    }
+    if (r.status === 401) {
+      return this._t("upload_signed_out", "Upload blocked — your session has ended. Sign in again.");
+    }
+    if (r.status === 403) {
+      const body = await r.json().catch(() => null);
+      if (body && body.error && body.error.reason === "not_a_member") {
+        return this._t("upload_no_access", "Upload blocked — you are signed out, or no longer have access here. Sign in again.");
+      }
+    }
+    return bpMediaPickerFill(this._t("upload_failed", "Upload failed (%{status}) — try again or pick from the library."), { status: r.status });
   }
 
   async _upload(file) {
@@ -1774,7 +1804,7 @@ class BpMediaPicker extends HTMLElement {
         credentials: "same-origin"
       });
       if (!r.ok) {
-        this._setError("Upload failed (" + r.status + ") — try again or pick from the library.");
+        this._setError(await this._uploadRefusal(r));
         return;
       }
       const body = await r.json();
@@ -1793,7 +1823,7 @@ class BpMediaPicker extends HTMLElement {
         height: fi.height || data.height
       });
     } catch (_e) {
-      this._setError("Upload failed — check your connection and try again.");
+      this._setError(this._t("upload_offline", "Upload failed — check your connection and try again."));
     } finally {
       this._setBusy(false);
     }
