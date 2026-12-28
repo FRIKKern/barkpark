@@ -187,8 +187,10 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
 
       # Rows resolves built-ins and expressions before it tries a named sort.
       aliases =
-        for opt <- named, is_nil(Rows.order(opt.name)), into: %{"title" => "title:asc"},
-          do: {opt.name, expression(opt.order)}
+        for opt <- named,
+            is_nil(Rows.order(opt.name)),
+            into: %{"title" => "title:asc"},
+            do: {opt.name, expression(opt.order)}
 
       default = expression(PaneBuilder.desk_order(nil, schema))
       menu = %{orderings: orderings, sorts: Enum.uniq(sorts), default: default, aliases: aliases}
