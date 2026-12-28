@@ -402,7 +402,8 @@ defmodule Barkpark.Tenancy.Members do
   def cancel_invitation(workspace_id, invitation_id) do
     with %Invitation{} = i <- get_invitation(invitation_id),
          true <- i.workspace_id == workspace_id,
-         {:ok, i} <- Repo.delete(i) do
+         # A row deleted meanwhile deletes nothing here.
+         {1, _} <- Repo.delete_all(from x in Invitation, where: x.id == ^i.id) do
       {:ok, invitation_row(i, nil)}
     else
       _ -> {:error, :not_found}
@@ -498,13 +499,12 @@ defmodule Barkpark.Tenancy.Members do
   @doc "Decline (delete) an invitation addressed to `user_id`."
   @spec decline_invitation(binary(), binary()) :: :ok | {:error, :not_found}
   def decline_invitation(user_id, invitation_id) do
-    case get_invitation(invitation_id) do
-      %Invitation{user_id: ^user_id} = i ->
-        {:ok, _} = Repo.delete(i)
-        :ok
-
-      _ ->
-        {:error, :not_found}
+    with %Invitation{user_id: ^user_id} = i <- get_invitation(invitation_id),
+         # A row deleted meanwhile deletes nothing here.
+         {1, _} <- Repo.delete_all(from x in Invitation, where: x.id == ^i.id) do
+      :ok
+    else
+      _ -> {:error, :not_found}
     end
   end
 
