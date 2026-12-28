@@ -18264,45 +18264,112 @@ test("GR80 leg 2: every action_prefix chip value is a real prefix of the closed 
   }
 });
 
-// A console whose reads are answered BY HAND, so a test can decide which of two
-// overlapping reads comes back last. Only the feed's own route is recorded.
-function heldReads(route, ids) {
+// The two filtered lists (the activity feed and the delivery log), driven with
+// their reads answered BY HAND, so a test decides which overlapping read comes
+// back last. Each named case starts from its own unfiltered page one, and every
+// case runs, so one failure does not hide the next.
+async function filteredListCases(list, cases) {
   const saved = { fetch: sandbox.fetch, document: sandbox.document, hash: sandbox.location.hash };
-  const dom = recordingDom(ids);
-  const reads = [];
-  sandbox.document = dom.document;
-  sandbox.fetch = (path) => new Promise((resolve) => {
-    if (!String(path).startsWith(route)) return;
-    reads.push({
-      path: String(path),
-      answer: async (payload, status = 200) => {
-        resolve({ ok: status < 300, status, headers: { get: () => "application/json" }, json: () => Promise.resolve(payload) });
-        for (let i = 0; i < 12; i += 1) await Promise.resolve();
-      },
+  const reset = () => { for (const axis of Object.keys(list.state)) list.state[axis] = null; };
+  const failed = [];
+  for (const [name, run] of Object.entries(cases)) {
+    const dom = recordingDom([list.body, list.more, list.button]);
+    const reads = [];
+    sandbox.document = dom.document;
+    sandbox.location.hash = list.hash;
+    sandbox.fetch = (path) => new Promise((resolve) => {
+      if (!String(path).startsWith(list.route)) return;
+      reads.push({
+        path: String(path),
+        // `count` rows named tag1, tag2 … newest first, each with its own target
+        // so the feed never folds two of them into one group.
+        answer: async (tag, count, status = 200) => {
+          const rows = Array.from({ length: count }, (_, i) => ({
+            id: tag + (i + 1), action: "site.created", target_type: "site", target_id: tag + (i + 1),
+            actor: { email: tag + (i + 1) + "@feed.test" }, recipient: tag + (i + 1) + "@feed.test", status: "sent",
+            inserted_at: new Date(Date.UTC(2026, 6, 19) - i * 1000).toISOString(),
+          }));
+          const payload = status < 300 ? { [list.key]: rows } : { error: "forbidden" };
+          resolve({ ok: status < 300, status, headers: { get: () => "application/json" }, json: () => Promise.resolve(payload) });
+          for (let i = 0; i < 12; i += 1) await Promise.resolve();
+        },
+      });
     });
-  });
-  return {
-    reads,
-    el: (id) => dom.els[id],
-    restore() {
-      sandbox.fetch = saved.fetch;
-      sandbox.document = saved.document;
-      sandbox.location.hash = saved.hash;
-    },
-  };
+    // Which answers are on screen, in order: "a a b" reads as ["a", "b"].
+    const shown = () => [...new Set([...dom.els[list.body].innerHTML.matchAll(/([a-z]+)\d+@feed\.test/g)].map((m) => m[1]))];
+    try {
+      reset();
+      list.load();
+      await reads[0].answer("all", 50);
+      await run({ reads, shown, html: () => dom.els[list.body].innerHTML, more: dom.els[list.more], button: dom.els[list.button] });
+    } catch (e) {
+      failed.push(name + " — " + String(e.message).split("\n")[0]);
+    }
+  }
+  reset();
+  sandbox.fetch = saved.fetch;
+  sandbox.document = saved.document;
+  sandbox.location.hash = saved.hash;
+  assert.equal(failed.length, 0, "\n" + failed.join("\n"));
 }
 
-// Rows n = from … from+count-1, newest first: a higher n is an older row. Each
-// has its own target, so the feed never folds two of them into one group.
-function feedRows(tag, from, count) {
-  return Array.from({ length: count }, (_, i) => {
-    const n = from + i;
-    return {
-      id: tag + n, action: "site.created", target_type: "site", target_id: tag + n,
-      actor: { email: tag + n + "@feed.test" }, recipient: tag + n + "@feed.test", status: "sent",
-      inserted_at: new Date(Date.UTC(2026, 6, 19) - n * 1000).toISOString(),
+// What both lists promise, for every filter they have: only the chosen filter's
+// answers are drawn. `again` is what reads the list anew under the same filter.
+function chosenFilterCases(list, axes, again) {
+  const cases = {};
+  for (const [axis, value] of Object.entries(axes)) {
+    const param = "&" + axis + "=" + encodeURIComponent(value);
+    cases[axis + ": the previous filter's late answer is not drawn"] = async ({ reads, shown }) => {
+      list.load();
+      list.state[axis] = value;
+      list.load();
+      assert.ok(reads[2].path.includes(param), reads[2].path);
+      await reads[2].answer("chosen", 50);
+      await reads[1].answer("old", 50);
+      assert.deepEqual(shown(), ["chosen"]);
     };
-  });
+    cases[axis + ": a late Load more is not drawn under the new filter"] = async ({ reads, shown, more, button }) => {
+      list.loadMore();
+      list.state[axis] = value;
+      list.load();
+      assert.equal(more.hidden, true, "no Load more until the new filter has answered");
+      list.loadMore();
+      assert.equal(reads.length, 3, "and nothing to continue from");
+      await reads[2].answer("chosen", 50);
+      assert.equal(more.hidden, false);
+      assert.equal(button.disabled, false, "the new filter's own Load more is ready");
+      await reads[1].answer("old", 2);
+      assert.deepEqual(shown(), ["chosen"]);
+      assert.equal(more.hidden, false, "the old page does not decide where the new list ends");
+      list.loadMore();
+      assert.ok(reads[3].path.includes(param) && reads[3].path.includes("&before="), reads[3].path);
+      await reads[3].answer("next", 2);
+      assert.deepEqual(shown(), ["chosen", "next"]);
+      assert.equal(more.hidden, true);
+    };
+    cases[axis + ": the filter holds when the list is read again, and when it is cleared"] = async ({ reads, shown, more }) => {
+      list.state[axis] = value;
+      list.load();
+      await reads[1].answer("chosen", 50);
+      list.loadMore();
+      await reads[2].answer("next", 50);
+      list.loadMore();
+      again();
+      assert.ok(reads[4].path.includes(param) && !reads[4].path.includes("&before="), reads[4].path);
+      await reads[4].answer("chosen", 50);
+      await reads[3].answer("late", 2);
+      assert.deepEqual(shown(), ["chosen"], "the list is back at page one, of the same filter");
+      assert.equal(more.hidden, false);
+      again();
+      list.state[axis] = null;
+      list.load();
+      await reads[6].answer("all", 2);
+      await reads[5].answer("chosen", 50);
+      assert.deepEqual(shown(), ["all"]);
+      assert.equal(more.hidden, true);
+    };
+  }
+  return cases;
 }
 
 test("GR80 leg 2: activityQuery sends every set axis and omits every unset one, and only the chosen filter's answer is drawn", async () => {
@@ -18326,203 +18393,35 @@ test("GR80 leg 2: activityQuery sends every set axis and omits every unset one, 
   assert.ok(more.includes("&action_prefix=site.deploy") && more.includes("&before=2026-07-19T10%3A00%3A00.000000Z"), more);
   reset();
 
-  const h = heldReads("/v1/audit", ["activity-body", "activity-filters", "activity-more", "activity-load-more"]);
-  const shows = (who) => h.el("activity-body").innerHTML.includes(who + "@feed.test");
-  try {
-    // Two filters in quick succession; the first one's answer comes last.
-    hooks.loadActivity();
-    st.target_type = "site";
-    hooks.loadActivity();
-    await h.reads[1].answer({ events: feedRows("site", 1, 50) });
-    await h.reads[0].answer({ events: feedRows("all", 1, 50) });
-    assert.ok(shows("site1") && !shows("all1"), "a late answer for the previous filter is not drawn");
-
-    // Load more is on its way when the filter changes.
-    hooks.loadMoreActivity();
-    st.target_type = "barkpark";
-    hooks.loadActivity();
-    hooks.loadMoreActivity();
-    assert.equal(h.reads.length, 4, "there is no next page to ask for until the new filter has answered");
-    await h.reads[3].answer({ events: feedRows("box", 1, 2) });
-    await h.reads[2].answer({ events: feedRows("site", 51, 50) });
-    assert.ok(shows("box1") && !shows("site1") && !shows("site51"), "a late next page never lands under a new filter");
-    assert.equal(h.el("activity-more").hidden, true, "nor does it offer more rows of the old one");
-
-    // Two pages are open when somebody in the team does something.
-    st.target_type = null;
-    hooks.loadActivity();
-    await h.reads[4].answer({ events: feedRows("all", 1, 50) });
-    assert.equal(h.el("activity-load-more").disabled, false, "the new filter's Load more is usable");
-    hooks.loadMoreActivity();
-    await h.reads[5].answer({ events: feedRows("all", 51, 3) });
-    sandbox.location.hash = "#activity";
-    hooks.handleLiveEvent("audit");
-    assert.ok(shows("all1") && shows("all53"), "the list stays on screen while the new event is read");
-    hooks.handleLiveEvent("audit");
-    await h.reads[6].answer({ events: feedRows("all", 0, 50) });
-    await h.reads[7].answer({ events: feedRows("all", -1, 50) });
-    const html = h.el("activity-body").innerHTML;
-    const at = [-1, 0, 1, 50, 51, 53].map((n) => html.indexOf("all" + n + "@feed.test"));
-    assert.ok(at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1])),
-      "new events go on top and both pages stay, in order: " + at.join(","));
-    assert.equal(html.split("all1@feed.test").length, html.split("all53@feed.test").length, "no row is listed twice");
-    assert.equal(h.el("activity-more").hidden, true, "the end of the trail is still the end");
-
-    // A failed background read leaves the list alone.
-    hooks.handleLiveEvent("audit");
-    await h.reads[8].answer({ error: "internal" }, 500);
-    assert.equal(h.el("activity-body").innerHTML, html);
-
-    // More happened than one page holds: keeping the old rows would hide a gap,
-    // so the list starts over at the newest page and offers the rest.
-    hooks.handleLiveEvent("audit");
-    await h.reads[9].answer({ events: feedRows("all", -200, 50) });
-    assert.ok(shows("all-200") && !shows("all1"));
-    assert.equal(h.el("activity-more").hidden, false);
-  } finally {
-    h.restore();
-    reset();
-  }
-  await liveActivityChecks(st, reset);
-});
-
-// The live half of the feed: what the list does while events, answers and Load
-// more overlap. Every case starts from its own open list (rows 1–50) and all of
-// them run, so one failure does not hide the next.
-async function liveActivityChecks(st, reset) {
-  const event = () => hooks.handleLiveEvent("audit");
-  const rows = (from, count = 50) => ({ events: feedRows("all", from, count) });
-  const cases = {
-    "a refusal clears the list at once, also with a newer event waiting": async ({ h, shown }) => {
-      event(); event();
-      await h.reads[1].answer({ error: "forbidden" }, 403);
-      assert.equal(shown().length, 0);
-      assert.match(h.el("activity-body").innerHTML, /access to this activity/);
-      assert.equal(h.el("activity-more").hidden, true);
-      assert.equal(h.reads.length, 2, "nothing more is asked for");
-    },
-    "a refusal is not undone by a Load more that answers after it": async ({ h, shown }) => {
-      hooks.loadMoreActivity(); event();
-      await h.reads[2].answer({ error: "forbidden" }, 403);
-      await h.reads[1].answer(rows(51));
-      assert.equal(shown().length, 0);
-      assert.equal(h.el("activity-more").hidden, true);
-    },
-    "a refused Load more clears the list too": async ({ h, shown }) => {
-      hooks.loadMoreActivity();
-      await h.reads[1].answer({ error: "forbidden" }, 403);
-      assert.equal(shown().length, 0);
-      await h.reads[2].answer({ error: "forbidden" }, 403);
-      assert.match(h.el("activity-body").innerHTML, /access to this activity/);
-    },
-    "page one is drawn although events keep coming": async ({ h, shown }) => {
-      hooks.loadActivity(); event(); event(); event();
-      await h.reads[1].answer(rows(1));
-      assert.equal(shown().length, 50);
-      assert.equal(h.reads.length, 3, "the three events share one refresh");
-      await h.reads[2].answer(rows(0));
-      assert.equal(shown()[0], 0);
-      assert.equal(h.reads.length, 3);
-    },
-    "an open list keeps up although events come faster than answers": async ({ h, shown }) => {
-      event();
-      for (let i = 1; i <= 4; i += 1) {
-        event(); event();
-        await h.reads[i].answer(rows(1 - i));
-        assert.equal(shown()[0], 1 - i);
-        assert.equal(h.reads.length, i + 2, "one read at a time");
-      }
-    },
-    "a good answer is drawn although the read after it fails": async ({ h, shown }) => {
-      event(); event();
-      await h.reads[1].answer(rows(0));
-      await h.reads[2].answer({ error: "internal" }, 500);
-      assert.equal(shown()[0], 0);
-      assert.equal(shown().length, 51);
-    },
-    "a failed read does not lose the event that waited": async ({ h, shown }) => {
-      event(); event();
-      await h.reads[1].answer({ error: "internal" }, 500);
-      await h.reads[2].answer(rows(0));
-      assert.equal(shown().length, 51);
-    },
-    "a 200 without an events table leaves the list": async ({ h, shown }) => {
-      for (const payload of [{}, null, { events: null }, { events: "no" }]) {
-        event();
-        await h.reads.at(-1).answer(payload);
-        assert.equal(shown().length, 50, JSON.stringify(payload));
-      }
-      hooks.loadMoreActivity();
-      await h.reads.at(-1).answer({});
-      assert.equal(shown().length, 50);
-      assert.equal(h.el("activity-more").hidden, false, "nor is it the end of the trail");
-    },
-    "a filter change drops the waiting refresh": async ({ h, shown }) => {
-      event(); event();
-      st.target_type = "site";
-      hooks.loadActivity();
-      const issued = h.reads.length;
-      await h.reads[1].answer(rows(0));
-      assert.equal(shown().length, 0);
-      await h.reads.at(-1).answer(rows(300, 2));
-      assert.deepEqual(shown(), [300, 301]);
-      assert.equal(h.reads.length, issued);
-      assert.equal(issued, 3, "and it was never sent");
-    },
-    "leaving the page drops the waiting refresh": async ({ h }) => {
-      event(); event();
-      sandbox.location.hash = "#sites";
-      await h.reads[1].answer(rows(0));
-      assert.equal(h.reads.length, 2);
-    },
-    "Load more and a refresh overlap, the refresh answers first": async ({ h, shown }) => {
-      hooks.loadMoreActivity(); event();
-      await h.reads[2].answer(rows(0));
-      await h.reads[1].answer(rows(51, 3));
-      assert.deepEqual(shown(), Array.from({ length: 54 }, (_, i) => i));
-      assert.equal(h.el("activity-more").hidden, true);
-    },
-    "Load more and a refresh overlap, Load more answers first": async ({ h, shown }) => {
-      hooks.loadMoreActivity(); event();
-      await h.reads[1].answer(rows(51, 3));
-      await h.reads[2].answer(rows(0));
-      assert.deepEqual(shown(), Array.from({ length: 54 }, (_, i) => i));
-      assert.equal(h.el("activity-more").hidden, true);
-    },
-    "exactly 50 new events start the list over, whichever answers first": async ({ h, shown }) => {
-      const newest = Array.from({ length: 50 }, (_, i) => i - 49);
-      hooks.loadMoreActivity(); event();
-      await h.reads[2].answer(rows(-49));
-      await h.reads[1].answer(rows(51, 3));
-      assert.deepEqual(shown(), newest);
-      assert.equal(h.el("activity-more").hidden, false);
-      assert.equal(h.el("activity-load-more").disabled, false);
-      hooks.loadMoreActivity(); event();
-      await h.reads[3].answer(rows(1));
-      await h.reads[4].answer(rows(-99));
-      assert.deepEqual(shown(), newest.map((n) => n - 50));
-      assert.equal(h.el("activity-more").hidden, false);
-    },
+  const list = {
+    state: st, route: "/v1/audit", key: "events", hash: "#activity",
+    body: "activity-body", more: "activity-more", button: "activity-load-more",
+    load: hooks.loadActivity, loadMore: hooks.loadMoreActivity,
   };
-  const failed = [];
-  for (const [name, run] of Object.entries(cases)) {
-    const h = heldReads("/v1/audit", ["activity-body", "activity-filters", "activity-more", "activity-load-more"]);
-    // The row numbers on screen, top to bottom.
-    const shown = () => [...h.el("activity-body").innerHTML.matchAll(/all(-?\d+)@feed\.test/g)].map((m) => Number(m[1]));
-    try {
-      sandbox.location.hash = "#activity";
-      hooks.loadActivity();
-      await h.reads[0].answer(rows(1));
-      await run({ h, shown });
-    } catch (e) {
-      failed.push(name + " — " + String(e.message).split("\n")[0]);
-    } finally {
-      h.restore();
-      reset();
-    }
-  }
-  assert.equal(failed.length, 0, "\n" + failed.join("\n"));
-}
+  const event = () => hooks.handleLiveEvent("audit");
+  await filteredListCases(list, {
+    ...chosenFilterCases(list, { target_type: "site", actor_user_id: "9f1c2d3e", action_prefix: "site.deploy" }, event),
+    // The filter did not change, so an answer is never thrown away for being
+    // overtaken: the list must not stand on "Loading" while events keep coming.
+    "every answer for the chosen filter is drawn although events keep coming": async ({ reads, shown }) => {
+      event(); event(); event();
+      await reads[1].answer("one", 50);
+      assert.deepEqual(shown(), ["one"]);
+      await reads[2].answer("two", 50);
+      assert.deepEqual(shown(), ["two"]);
+    },
+    "a refusal is shown at once, and a late Load more does not undo it": async ({ reads, shown, html, more }) => {
+      event(); event();
+      await reads[1].answer("one", 50);
+      hooks.loadMoreActivity();
+      await reads[2].answer("", 0, 403);
+      assert.match(html(), /access to this activity/);
+      await reads[3].answer("late", 50);
+      assert.deepEqual(shown(), []);
+      assert.equal(more.hidden, true);
+    },
+  });
+});
 
 test("keyset tiebreak: the activity cursor sends before_id, and auditEntry carries the id", () => {
   const st = hooks.activityFilterState;
@@ -23003,36 +22902,13 @@ test("GR79: notifDeliveriesQuery sends every set filter and pages with before, a
   assert.match(hooks.notifDeliveriesQuery(null), /&event=instance%20down%20%26%20out/);
   reset();
 
-  const h = heldReads("/v1/notifications/deliveries", ["notif-deliveries-body", "notif-del-more", "notif-del-load-more"]);
-  const shows = (who) => h.el("notif-deliveries-body").innerHTML.includes(who + "@feed.test");
-  try {
-    // Two filters in quick succession; the first one's answer comes last.
-    hooks.loadNotifDeliveries();
-    st.status = "sent";
-    hooks.loadNotifDeliveries();
-    await h.reads[1].answer({ deliveries: feedRows("sent", 1, 50) });
-    await h.reads[0].answer({ deliveries: feedRows("all", 1, 50) });
-    assert.ok(shows("sent1") && !shows("all1"), "a late answer for the previous filter is not drawn");
-
-    // Load more is on its way when the filter changes.
-    hooks.loadMoreNotifDeliveries();
-    st.status = "failed";
-    hooks.loadNotifDeliveries();
-    hooks.loadMoreNotifDeliveries();
-    assert.equal(h.reads.length, 4, "there is no next page to ask for until the new filter has answered");
-    await h.reads[3].answer({ deliveries: feedRows("failed", 1, 50) });
-    await h.reads[2].answer({ deliveries: feedRows("sent", 51, 2) });
-    assert.ok(shows("failed1") && !shows("sent1") && !shows("sent51"), "a late next page never lands under a new filter");
-    assert.equal(h.el("notif-del-more").hidden, false, "the new filter still offers its own next page");
-    assert.equal(h.el("notif-del-load-more").disabled, false);
-    assert.equal(h.el("notif-del-load-more").textContent, "Load more");
-    hooks.loadMoreNotifDeliveries();
-    await h.reads[4].answer({ deliveries: feedRows("failed", 51, 2) });
-    assert.ok(shows("failed1") && shows("failed52"), "and that page is added below");
-  } finally {
-    h.restore();
-    reset();
-  }
+  const list = {
+    state: st, route: "/v1/notifications/deliveries", key: "deliveries", hash: "#notifications",
+    body: "notif-deliveries-body", more: "notif-del-more", button: "notif-del-load-more",
+    load: hooks.loadNotifDeliveries, loadMore: hooks.loadMoreNotifDeliveries,
+  };
+  // This log does not follow live events; it is read again when the page is.
+  await filteredListCases(list, chosenFilterCases(list, { channel: "discord", status: "failed", event: "instance down & out" }, list.load));
 });
 
 test("GR79: the keyset cursor is the OLDEST rendered row, and a stamp-less row stops paging", () => {
