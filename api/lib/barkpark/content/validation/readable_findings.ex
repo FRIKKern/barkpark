@@ -106,11 +106,9 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
   defp walk(_field, _value, rest, _reads?) when rest in [[], [:shape]], do: true
 
   defp walk(%{"type" => "richText"} = field, value, path, reads?) do
-    vocabulary = FieldVocabulary.from_field(field)
-    types = [vocabulary.objects, vocabulary.inline_objects, vocabulary.annotation_fields]
     # The value may wrap its blocks; a path counts the blocks either way.
     nodes = if is_map(value), do: value["blocks"], else: value
-    walk_node(field, Enum.concat(types), nodes, path, reads?)
+    walk_node(field, node_types(field), nodes, path, reads?)
   end
 
   defp walk(%{"fields" => [_ | _] = kids} = field, value, [key | rest], reads?) do
@@ -135,9 +133,13 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
     else
       # A field named without an index is that field of every item, so of every
       # member that has it, whatever the list holds.
-      case Enum.filter(members, fn m -> Enum.any?(fields(m), &(&1["name"] == key)) end) do
-        [] -> part_readable?(Enum.filter(members, &part?(&1, key)), path, reads?)
-        having -> Enum.all?(having, &walk_item(&1, nil, path, reads?))
+      case Enum.split_with(members, fn m -> Enum.any?(fields(m), &(&1["name"] == key)) end) do
+        {[], _} ->
+          part_readable?(Enum.filter(members, &part?(&1, key)), path, reads?)
+
+        {having, others} ->
+          Enum.all?(having, &walk_item(&1, nil, path, reads?)) and
+            not Enum.any?(others, &item_hides?(&1, path, reads?))
       end
     end
   end
@@ -180,6 +182,35 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
       member["type"] != "richText" and reads?.(Map.put(member, "name", "item")) and
         walk(member, nil, path, reads?)
     end)
+  end
+
+  # Whether an item type that does not declare the path's first field holds a
+  # field of that name further in, a list's items or a rich text's blocks, that
+  # the caller may not read. Inside an encrypted one, no field is readable.
+  defp item_hides?(member, path, reads?),
+    do: hides?(member, path, if(encrypted?(member), do: fn _field -> false end, else: reads?))
+
+  defp hides?(_field, rest, _reads?) when rest in [[], [:shape]], do: false
+
+  defp hides?(%{"type" => "richText"} = field, [_ | rest] = path, reads?) do
+    kids = for {_type, kids} <- node_types(field), kid <- kids, do: kid
+    any_hides?(kids, path, reads?) or hides?(field, rest, reads?)
+  end
+
+  defp hides?(%{"of" => of}, path, reads?) when is_map(of) or is_list(of),
+    do: of |> List.wrap() |> Enum.any?(&(is_map(&1) and item_hides?(&1, path, reads?)))
+
+  defp hides?(field, path, reads?), do: any_hides?(fields(field), path, reads?)
+
+  defp any_hides?(kids, [key | rest], reads?) do
+    Enum.any?(kids, &(&1["name"] == key and (not reads?.(&1) or hides?(&1, rest, reads?))))
+  end
+
+  # The blocks, inline objects and annotations a rich text declares, each a
+  # `{type, fields}`.
+  defp node_types(field) do
+    vocabulary = FieldVocabulary.from_field(field)
+    Enum.concat([vocabulary.objects, vocabulary.inline_objects, vocabulary.annotation_fields])
   end
 
   defp walk_node(_field, _types, _node, rest, _reads?) when rest in [[], [:shape]], do: true
