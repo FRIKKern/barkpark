@@ -48,7 +48,7 @@
    without one is how two irreconcilable numbers get cited as a pair: comments
    STRIPPED, then declarations counted — 9 `word-break` (4 break-word, 5
    break-all), 74 `min-width` (78 occurrences less the FOUR that are `@media
-   (min-width: …)` preludes, which are not declarations at all), and 38
+   (min-width: …)` preludes, which are not declarations at all), and 39
    `overflow-wrap`. The raw line greps are higher, and are deliberately NOT
    quoted here: this block and the per-site comments name the properties in
    prose, so any raw-grep figure counts its own paragraph and moves whenever a
