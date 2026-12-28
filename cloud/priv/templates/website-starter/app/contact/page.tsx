@@ -1,12 +1,39 @@
 'use client'
 
-import { useActionState } from 'react'
+import { useActionState, useSyncExternalStore } from 'react'
 import { submitContact, type ContactFormState } from './actions'
 
 const initial: ContactFormState = { ok: false, message: '' }
 
+const sendAlone = (_previous: ContactFormState, formData: FormData) =>
+  submitContact(initial, formData)
+const noStore = () => () => {}
+
+/**
+ * `useActionState`, but the next try does not carry the previous answer. That
+ * answer holds what the visitor typed, so a long text would count twice against
+ * `bodySizeLimit` in next.config.mjs, and deleted text would be sent once more.
+ *
+ * With JavaScript the answer stays in the browser. Without it React writes the
+ * answer into the form as a hidden field, so there the next try goes through
+ * the one of the two states that has no answer yet.
+ */
+function useContactForm() {
+  const hasScript = useSyncExternalStore(
+    noStore,
+    () => true,
+    () => false,
+  )
+  const send = hasScript ? sendAlone : submitContact
+  const first = useActionState(send, initial)
+  const second = useActionState(send, initial)
+  const [answered, empty] = second[0].message ? [second, first] : [first, second]
+  const [state, sendAgain, pending] = answered
+  return [state, hasScript ? sendAgain : empty[1], pending] as const
+}
+
 export default function ContactPage() {
-  const [state, formAction, pending] = useActionState(submitContact, initial)
+  const [state, formAction, pending] = useContactForm()
 
   return (
     <div className="mx-auto max-w-lg space-y-6">
