@@ -10,6 +10,7 @@
 // Same shape as FormatBubble: one fixed-position element appended to <body>, fully torn down by
 // destroy(). Nothing here writes to the document; the card only reads the DOM and the doc marks.
 
+import { getMarkRange } from "@tiptap/core";
 import { t } from "../i18n.js";
 import { EDIT, TRASH } from "./card-menu.js";
 
@@ -436,37 +437,8 @@ export class LinkPreview {
       return null;
     }
     const $pos = state.doc.resolve(pos);
-    const parent = $pos.parent;
-    if (!parent.isTextblock) return null;
-    const base = $pos.start();
-    const markName = info.kind === "link" ? "link" : "wikilink";
-    const same = (node) => node.isText && node.marks.some((m) => m.type.name === markName && (info.kind === "link" ? (m.attrs.href || "") === (info.href || "") : (m.attrs.target || "") === (info.target || "")));
-    let offset = 0;
-    let from = null;
-    let to = null;
-    parent.forEach((child) => {
-      const start = base + offset;
-      const end = start + child.nodeSize;
-      if (same(child)) {
-        if (from == null) from = start;
-        to = end;
-        if (start <= pos && pos <= end) {
-          // the run containing the pointer: keep extending
-        }
-      } else if (from != null && to != null && to <= pos) {
-        // a run that ended before the pointer belongs to another link: start over
-        from = null;
-        to = null;
-      }
-      offset += child.nodeSize;
-    });
-    if (from == null || to == null || pos < from || pos > to) {
-      // fall back to the single text node under the pointer
-      const node = state.doc.nodeAt(pos);
-      if (node && same(node)) return { from: pos, to: pos + node.nodeSize };
-      return null;
-    }
-    return { from, to };
+    if (!$pos.parent.isTextblock) return null;
+    return getMarkRange($pos, state.schema.marks[info.kind]) || null;
   }
 
   destroy() {

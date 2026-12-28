@@ -188,6 +188,35 @@ await check("Edit on the wikilink selects the whole wikilink text", async () => 
   canvas.remove();
 });
 
+for (const mark of [blocks[0].content[1], blocks[0].content[3]]) {
+  const canvas = document.createElement("bp-paper-canvas");
+  const text = (value) => ({ type: "text", value });
+  canvas.blocks = [{ id: "twice", type: "paragraph", content: [
+    { ...mark, children: [text("first"), { type: "strong", children: [text(" link")] }] },
+    text(" and "),
+    { ...mark, children: [text("second")] },
+  ] }];
+  document.body.appendChild(canvas);
+  await tick();
+  const preview = canvas._linkPreview;
+  const selector = mark.type === "link" ? "a[href]" : "span[data-wikilink]";
+  await check(`${mark.type}: Edit selects only the first occurrence across formatting`, () => {
+    preview.showFor(canvas.querySelector(selector));
+    preview.edit();
+    const { doc, selection } = canvas._editor.state;
+    const selected = doc.textBetween(selection.from, selection.to);
+    assert.equal(selected, "first link", `Edit selected "${selected}"`);
+  });
+  await check(`${mark.type}: Remove leaves the second occurrence linked`, () => {
+    preview.showFor(canvas.querySelector(selector));
+    preview.remove();
+    assert.equal(canvas._editor.state.doc.textContent, "first link and second");
+    const remaining = [...canvas.querySelectorAll(selector)].map((el) => el.textContent);
+    assert.deepEqual(remaining, ["second"], `Remove left ${remaining.length} links`);
+  });
+  canvas.remove();
+}
+
 await check("read-only: the card still shows the address but no Edit", async () => {
   const { canvas, a } = await mount(false);
   canvas._linkPreview.showFor(a);
