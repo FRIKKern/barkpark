@@ -44,6 +44,26 @@ defmodule BarkparkWeb.Studio.StudioBetaSelectOptionsTest do
     assert stored().content["category"] == "essay"
   end
 
+  test "an invalid choice is left out and a stored list is kept", %{conn: conn} do
+    invalid = [
+      %{"value" => "essay", "title" => %{"nb" => "Essay"}},
+      %{"value" => %{"nb" => "essay"}, "title" => "Essay"},
+      %{"value" => "essay", "title" => ["Essay"]},
+      %{"value" => ["essay"], "title" => "Essay"}
+    ]
+
+    create(%{"list" => invalid ++ ["News"]}, ["essay"])
+    {:ok, view, _} = live(conn, path())
+    assert has_element?(view, ~s([data-readonly-field="category"][data-structured-value]))
+
+    assert choices_in(open_beta(view), @select) == [{"", "Select…"}, {"News", "News"}]
+
+    title = Enum.find(stored().content["blocks"], &(&1["fieldName"] == "title"))
+    patch_value(view, title["id"], "Updated title")
+    assert stored().content["title"] == "Updated title"
+    assert stored().content["category"] == ["essay"]
+  end
+
   test "Add property uses options.list and saves the value behind the title", %{conn: conn} do
     create(%{"list" => @options})
 
@@ -71,7 +91,7 @@ defmodule BarkparkWeb.Studio.StudioBetaSelectOptionsTest do
 
     assert has_element?(view, @select <> ~s( option[value=""][selected]))
     block = category()
-    refute Enum.any?(block["options"] || [], &(&1["value"] == "option-1"))
+    refute Map.has_key?(block, "options")
 
     patch_value(view, block["id"], "essay")
     assert stored().content["category"] == "essay"
@@ -110,7 +130,7 @@ defmodule BarkparkWeb.Studio.StudioBetaSelectOptionsTest do
 
   defp category, do: Enum.find(stored().content["blocks"], &(&1["fieldName"] == "category"))
 
-  defp create(options) do
+  defp create(options, category \\ "essay") do
     schema(options)
 
     {:ok, _} =
@@ -119,7 +139,7 @@ defmodule BarkparkWeb.Studio.StudioBetaSelectOptionsTest do
         %{
           "doc_id" => @doc_id,
           "title" => "Reading",
-          "content" => %{"title" => "Reading", "category" => "essay"}
+          "content" => %{"title" => "Reading", "category" => category}
         },
         @dataset
       )
