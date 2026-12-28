@@ -587,6 +587,8 @@
         );
         if (!r.ok) return;
         const data = await r.json();
+        // Only the last words written get a list, and only while the field is in use.
+        if (prefix !== (this._search || "").trim() || document.activeElement !== this._searchEl) return;
         this._suggestions = (data && data.result) || {
           recent: [],
           popular: [],
