@@ -616,6 +616,7 @@
     return {
       box: doc.getElementById("desk-search-input"),
       field: doc.getElementById("desk-search-lit"),
+      query: (list && list.dataset.query) || "",
       options: list ? Array.prototype.slice.call(list.querySelectorAll('[role="option"]')) : []
     };
   }
@@ -1316,13 +1317,17 @@
         to.focus();
       };
 
-      // The search box's light: kept for the hits it was moved over.
-      hook._search = { key: "", at: 0 };
+      // The search box's light: kept for the hits it was moved over, and for
+      // more of them (`desk-search-more`). Other hits light the first at once:
+      // the patch leaves a row that did not change as the keys lit it.
+      hook._search = { key: "", query: "", at: 0 };
       hook._relight = function () {
         var parts = searchParts(root.ownerDocument);
         var key = hitsKey(parts);
-        if (key !== hook._search.key) hook._search = { key: key, at: 0 };
-        else if (parts.options.length) light(parts, hook._search.at);
+        var was = hook._search;
+        var same = key === was.key || (parts.query === was.query && key.indexOf(was.key + "\n") === 0);
+        hook._search = { key: key, query: parts.query, at: same ? was.at : 0 };
+        if (parts.options.length) light(parts, hook._search.at);
       };
       hook._relight();
       var searchArea = root.ownerDocument.querySelector(".dk-search");
@@ -1332,7 +1337,7 @@
           subtree: true,
           childList: true,
           attributes: true,
-          attributeFilter: ["aria-selected", "aria-activedescendant", "value"]
+          attributeFilter: ["aria-selected", "aria-activedescendant", "data-query", "value"]
         });
       }
 
@@ -1360,7 +1365,7 @@
             if (parts.field) parts.field.value = String(hook._search.at);
             return;
           }
-          if (hitsKey(parts) !== hook._search.key) hook._search = { key: hitsKey(parts), at: 0 };
+          hook._relight();
           e.preventDefault();
           var to = hook._search.at + (e.key === "ArrowDown" ? 1 : -1);
           hook._search.at = Math.max(0, Math.min(parts.options.length - 1, to));
