@@ -31788,7 +31788,7 @@
       // 422 arm was telling a TEAMLESS caller their domain syntax was wrong.
       // Impure (it fetches and paints its inline error), driven the same way
       // loadMembers is.
-      attachDomain: attachDomain,
+      attachDomain: attachDomain, openAttachDomainModal: openAttachDomainModal,
       // cch-w40-bl (D870): the domain-attach failure copy, pure now — the inline
       // 422 ternary answered every slug "Only <name>.barkpark.cloud …", discarding
       // the domain_not_pointed remedy the plane measured. Pinned per-slug below.
