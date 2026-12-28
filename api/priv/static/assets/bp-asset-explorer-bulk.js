@@ -33,6 +33,7 @@
     var busy = false; // a bulk request is running: one at a time
     var refused = []; // [{doc, count}] the last delete left behind
     var question = null; // answers the question on screen
+    var opened = ex._collectionId; // the folder all of this belongs to
     var _t = function (text, vars) {
       return ex._t(text, vars);
     };
@@ -154,8 +155,11 @@
     }
 
     // Another folder is opened: what was ticked, asked about or refused in the
-    // old one goes at once, so none of it is deleted from the new one.
+    // old one goes at once, so none of it is deleted from the new one. Called
+    // on every load; a new load of the same folder takes nothing away.
     function leave() {
+      if (opened === ex._collectionId) return;
+      opened = ex._collectionId;
       refused = [];
       renderPanel();
       clear();
