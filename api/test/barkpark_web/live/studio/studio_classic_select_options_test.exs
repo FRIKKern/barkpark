@@ -35,6 +35,36 @@ defmodule BarkparkWeb.Studio.StudioClassicSelectOptionsTest do
            )
   end
 
+  # An old bug stored one string for a checkbox list in an object. It is drawn
+  # as one tick, also when the list's only choice has such a title.
+  test "a list in an object that holds an old string opens and is kept", %{conn: conn} do
+    field = %{
+      "name" => "details",
+      "type" => "composite",
+      "fields" => [
+        %{
+          "name" => "topics",
+          "type" => "arrayOf",
+          "of" => %{
+            "type" => "select",
+            "options" => [%{"value" => "news", "title" => ["News"]}]
+          }
+        }
+      ]
+    }
+
+    view = open(conn, field, %{"topics" => "news"})
+
+    assert has_element?(
+             view,
+             ~s(#editor-form input[type="checkbox"][name^="doc[details"][value="news"][checked])
+           )
+
+    edit_title(view)
+    assert stored().title == "Updated title"
+    assert stored().content["details"] == %{"topics" => "news"}
+  end
+
   defp open(conn, field, value) do
     {:ok, _} =
       Content.upsert_schema(
