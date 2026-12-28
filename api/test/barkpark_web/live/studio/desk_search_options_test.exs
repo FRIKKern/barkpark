@@ -190,7 +190,9 @@ defmodule BarkparkWeb.Studio.DeskSearchOptionsTest do
   defp add_notes(titles) do
     for title <- titles do
       id = title |> String.downcase() |> String.replace(" ", "-")
-      {:ok, _} = Content.create_document(@type_name, %{"doc_id" => id, "title" => title}, @dataset)
+
+      {:ok, _} =
+        Content.create_document(@type_name, %{"doc_id" => id, "title" => title}, @dataset)
     end
   end
 
