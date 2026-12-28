@@ -553,6 +553,27 @@ const shared = (name) => ({ shareUrl: `/shared/${name}` });
   }
 }
 
+// 15. Rotate on A fails after folder B, or a file, was opened. The old link
+// still works, so the user is told; what is open stays as it was.
+{
+  const lib = await shareLibrary();
+  await lib.open("col-a");
+  lib.part("share-create").click();
+  await give(take("col-a", "share"), 200, shared("a-1"));
+  for (const leave of [() => lib.open("col-b"), () => lib.select("b")]) {
+    assert.equal(lib.part("share-create").textContent, "Rotate link");
+    lib.part("share-create").click();
+    await leave();
+    const shown = lib.body.innerHTML;
+    lib.said();
+    await give(take("col-a", "share"), 500, null);
+    assert.equal(lib.said(), "Share link failed", "the user is told that the link was not replaced");
+    assert.equal(lib.body.innerHTML, shown, "A's failure changes nothing in the open panel");
+    await lib.open("col-a");
+    assert.deepEqual(lib.link(), linkTo("a-1"), "A still has the old link");
+  }
+}
+
 console.log(
   "ok asset explorer keyboard: Upload is a button, toggles carry aria-pressed, + is named, the inspector keeps to the shown file or folder",
 );
