@@ -1314,6 +1314,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         writable?={is_nil(@desk_viewer)}
         admin?={@shares_admin?}
         sorts={menu(@desk, view).sorts}
+        sort_aliases={menu(@desk, view)[:aliases]}
         default={menu(@desk, view).default}
         focus={FocusMode.of(assigns, view)}
         bulk={if @shares_admin?, do: Bulk.of(assigns, view.id)}
