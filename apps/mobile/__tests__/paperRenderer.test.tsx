@@ -12,7 +12,8 @@
 // host, no react-test-renderer: block renderers are hook-free by design (the
 // one stateful leaf, MermaidIsland, is treated as a leaf and asserted by
 // element type + props).
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { walk as walkTree } from './support/walk'
 
 import { MermaidIsland, islandHtml, scriptStringLiteral } from '../src/papers/portabledoc/MermaidIsland'
 import {
@@ -49,52 +50,12 @@ const ctx: BlockCtx = { theme }
 
 /* ── element-tree walker ────────────────────────────────────────────────────── */
 
-interface Walk {
-  /** every string leaf, concatenated in tree order */
-  text: string
-  /** MermaidIsland elements found (leaves — never descended into) */
-  islands: Record<string, unknown>[]
-  /** count of elements of any kind (a text-free block still paints these) */
-  elements: number
-  /** onPress handlers seen on Text elements (the link tap gate) */
-  pressables: number
+function walk(node: ReactNode) {
+  const { text, elements, opaqueProps, presses } = walkTree(node, [MermaidIsland])
+  return { text, islands: opaqueProps, elements: elements.length, pressables: presses.length }
 }
 
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
-function walkNode(node: ReactNode, acc: Walk): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string') {
-    acc.text += node
-    return
-  }
-  if (typeof node === 'number') {
-    acc.text += String(node)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc)
-    return
-  }
-  if (isElement(node)) {
-    acc.elements += 1
-    const props = node.props as Record<string, unknown>
-    if (node.type === MermaidIsland) {
-      acc.islands.push(props)
-      return // stateful leaf — do not descend
-    }
-    if (typeof props.onPress === 'function') acc.pressables += 1
-    walkNode(props.children as ReactNode, acc)
-  }
-}
-
-function walk(node: ReactNode): Walk {
-  const acc: Walk = { text: '', islands: [], elements: 0, pressables: 0 }
-  walkNode(node, acc)
-  return acc
-}
+type Walk = ReturnType<typeof walk>
 
 function render(block: unknown): Walk {
   return walk(renderBlockNative(block, ctx, 0))

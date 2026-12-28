@@ -6,7 +6,8 @@
 // The emptiness test is a mirror of @barkpark/react's (blocks/core.ts
 // isBlankParagraphRun). The parity block below runs every case through the
 // built package too, so the two cannot drift apart unnoticed.
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { isElement, walk } from './support/walk'
 
 import { renderPortableDocument } from '@barkpark/react'
 
@@ -21,16 +22,8 @@ jest.mock('react-native-webview', () => ({ WebView: () => null }))
 const paper: BlockCtx = { theme: light }
 const chat: BlockCtx = { theme: light, register: 'chat' }
 
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
 function text(node: ReactNode): string {
-  if (node === null || node === undefined || typeof node === 'boolean') return ''
-  if (typeof node === 'string' || typeof node === 'number') return String(node)
-  if (Array.isArray(node)) return node.map((child) => text(child as ReactNode)).join('')
-  if (isElement(node)) return text((node.props as { children?: ReactNode }).children)
-  return ''
+  return walk(node).text
 }
 
 /** The reader screen's FlatList renders each top-level block as its own row,
