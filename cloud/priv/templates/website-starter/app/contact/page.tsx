@@ -1,39 +1,20 @@
 'use client'
 
-import { useActionState, useSyncExternalStore } from 'react'
+import { useActionState, useState } from 'react'
 import { submitContact, type ContactFormState } from './actions'
 
 const initial: ContactFormState = { ok: false, message: '' }
 
-const sendAlone = (_previous: ContactFormState, formData: FormData) =>
-  submitContact(initial, formData)
-const noStore = () => () => {}
-
-/**
- * `useActionState`, but the next try does not carry the previous answer. That
- * answer holds what the visitor typed, so a long text would count twice against
- * `bodySizeLimit` in next.config.mjs, and deleted text would be sent once more.
- *
- * With JavaScript the answer stays in the browser. Without it React writes the
- * answer into the form as a hidden field, so there the next try goes through
- * the one of the two states that has no answer yet.
- */
-function useContactForm() {
-  const hasScript = useSyncExternalStore(
-    noStore,
-    () => true,
-    () => false,
-  )
-  const send = hasScript ? sendAlone : submitContact
-  const first = useActionState(send, initial)
-  const second = useActionState(send, initial)
-  const [answered, empty] = second[0].message ? [second, first] : [first, second]
-  const [state, sendAgain, pending] = answered
-  return [state, hasScript ? sendAgain : empty[1], pending] as const
-}
-
 export default function ContactPage() {
-  const [state, formAction, pending] = useContactForm()
+  const [state, formAction, pending] = useActionState(submitContact, initial)
+  // React resets the form when the action returns, also with an error, and each
+  // field then goes back to its defaultValue. So the browser keeps what was sent
+  // until it is known to be sent. The server never hands the text back: that
+  // answer goes along with the next try, and the text would count twice against
+  // `bodySizeLimit` in next.config.mjs. Without JavaScript the fields are empty
+  // after an error.
+  const [tried, setTried] = useState<FormData | null>(null)
+  const kept = (field: string) => (state.ok ? '' : String(tried?.get(field) ?? ''))
 
   return (
     <div className="mx-auto max-w-lg space-y-6">
@@ -44,7 +25,11 @@ export default function ContactPage() {
         </p>
       </header>
 
-      <form action={formAction} className="space-y-4">
+      <form
+        action={formAction}
+        onSubmit={(event) => setTried(new FormData(event.currentTarget))}
+        className="space-y-4"
+      >
         {/* Honeypot: hidden from people and assistive tech, filled by bots
             (lib/contact-guard.ts). Leave it empty. */}
         <div aria-hidden="true" style={{ position: 'absolute', left: '-10000px' }}>
@@ -53,15 +38,12 @@ export default function ContactPage() {
             <input name="bp_hp" type="text" tabIndex={-1} autoComplete="off" defaultValue="" />
           </label>
         </div>
-        {/* React resets the form when the action returns, also with an error.
-            Each field then goes back to its defaultValue: what was typed when
-            the message was not sent, empty when it was. */}
         <label className="block">
           <span className="mb-1 block text-sm font-medium">Name</span>
           <input
             name="name"
             required
-            defaultValue={state.values?.name ?? ''}
+            defaultValue={kept('name')}
             className="w-full rounded border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
           />
         </label>
@@ -71,7 +53,7 @@ export default function ContactPage() {
             name="email"
             type="email"
             required
-            defaultValue={state.values?.email ?? ''}
+            defaultValue={kept('email')}
             className="w-full rounded border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
           />
         </label>
@@ -81,7 +63,7 @@ export default function ContactPage() {
             name="message"
             required
             rows={5}
-            defaultValue={state.values?.message ?? ''}
+            defaultValue={kept('message')}
             className="w-full rounded border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
           />
         </label>
