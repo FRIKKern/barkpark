@@ -198,6 +198,39 @@ defmodule BarkparkWeb.Components.Fields.ArrayFieldTest do
       assert Enum.map(switches, &LazyHTML.attribute(&1, "data-switch-row")) == [[""], [""], [""]]
     end
 
+    test "text rows preserve line breaks, including an empty first line, in Classic and Desk" do
+      item = %Field{name: "note", type: "text", raw: %{"rows" => 4}}
+      field = %Field{name: "notes", type: "arrayOf", of: item, ordered: true}
+      values = ["First\nSecond", "\nSecond"]
+
+      for base <- [nil, "notes"] do
+        rows =
+          render_component(&ArrayField.array_field/1, %{
+            field: field,
+            path: "doc[notes]",
+            id_base: base,
+            value: values
+          })
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.query("textarea.bp-input.bp-textarea[rows='4']")
+
+        assert Enum.map(rows, &LazyHTML.text/1) == values
+        assert LazyHTML.attribute(rows, "name") == ["doc[notes][0]", "doc[notes][1]"]
+        assert LazyHTML.attribute(rows, "aria-label") == ["Notes 1", "Notes 2"]
+      end
+    end
+
+    test "string rows stay single-line" do
+      field = %Field{name: "tags", type: "arrayOf", of: %Field{name: "tag", type: "string"}}
+
+      input =
+        render_component(&ArrayField.array_field/1, %{field: field, value: ["Oak"]})
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("input.bp-input[type=text]")
+
+      assert LazyHTML.attribute(input, "value") == ["Oak"]
+    end
+
     test "ordered:true renders up/down buttons with phx-click events" do
       field = %Field{
         name: "tags",
