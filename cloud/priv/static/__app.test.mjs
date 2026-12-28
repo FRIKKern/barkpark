@@ -34387,6 +34387,79 @@ function csOpen(fields) {
   return r;
 }
 
+// The modal body is reused, but each open mounts a fresh repository picker.
+// Extend the flat create-site DOM with one level of replaceable controls.
+function siteGithubDialog() {
+  const { h, doc, calls, answers, reply } = csRealm(CS_IDS);
+  const pending = [];
+  answers.push({ match: () => true, reply: () => new Promise(resolve => pending.push(resolve)) });
+  const query = doc.querySelector;
+  const picker = () => query("#github-connect-body");
+  doc.querySelector = sel => query(sel) || picker()?.querySelector(sel) || null;
+  function open(site) {
+    h.openSiteGithub(site, site.id + ".example");
+    const host = picker();
+    let controls = [];
+    let markup = host.innerHTML;
+    Object.defineProperty(host, "innerHTML", {
+      get: () => markup,
+      set(html) { markup = html; controls = csParse(html); },
+    });
+    host.querySelector = sel => controls.find(el => "#" + el.id === sel) || null;
+    return host;
+  }
+  async function respond(index, data, status = 200) {
+    pending[index](reply(status, data)());
+    await csFlush();
+  }
+  return { open, respond, calls, picker, close: h.closeModal, get: doc.querySelector };
+}
+
+async function checkSiteGithubAction(action) {
+  const disconnect = action === "disconnect";
+  const a = { id: "a", github_branch: "staging" };
+  const b = { id: "b", github_branch: "release", github_webhook_configured: true, github_repo: "eksempel/gammel" };
+  const repos = [{ full_name: b.github_repo }, { full_name: "eksempel/butikk" }];
+  for (const order of [[0, 1], [1, 0]]) {
+    const ui = siteGithubDialog();
+    const first = ui.open(a);
+    const loading = first.innerHTML;
+    ui.close();
+    const second = ui.open(b);
+    assert.notEqual(first, second);
+    assert.deepEqual(ui.calls.map(c => c.method + " " + c.path), ["GET /v1/github/repos", "GET /v1/github/repos"]);
+    for (const index of order) {
+      const before = ui.get("#github-connect-go");
+      await ui.respond(index, { repos });
+      if (index === 0) {
+        assert.equal(ui.get("#github-connect-go"), before, "A cannot add or replace B's buttons");
+        assert.equal(first.innerHTML, loading, "the detached picker stays untouched");
+      }
+    }
+    assert.equal(ui.get("#github-branch").value, "release");
+    assert.ok(ui.get("#github-disconnect-site"));
+    ui.get("#github-repo").value = "eksempel/butikk";
+    ui.get(disconnect ? "#github-disconnect-site" : "#github-connect-go").click();
+    assert.deepEqual(ui.calls.slice(2), [disconnect
+      ? { method: "DELETE", path: "/v1/sites/b/github", body: null }
+      : { method: "POST", path: "/v1/sites/b/github/connect", body: { repo_full_name: "eksempel/butikk", branch: "release" } }
+    ]);
+
+    // Even a new dialog for the same site must survive the previous write.
+    if (order[0] === 1) {
+      ui.close();
+      const reopened = ui.open(b);
+      await ui.respond(2, {});
+      assert.equal(ui.picker(), reopened);
+      await ui.respond(3, {}, 503);
+      assert.match(reopened.innerHTML, /GitHub isn't configured/);
+    } else {
+      await ui.respond(2, {});
+      assert.equal(ui.picker(), null, "a completed write closes its own dialog");
+    }
+  }
+}
+
 // ── c1(a) · keyboard and focus ─────────────────────────────────────────────
 
 test("stw2 c1a: opening the create-site modal moves focus INTO it", () => {
@@ -34486,16 +34559,18 @@ test("stw2 c1b: a 503 node_ports_exhausted detail is relayed, and the CLI re-run
   assert.ok(/workspace\/project\/dataset/.test(bound.text), "…and the console must point at the field instead");
 });
 
-test("stw2 c1b: a refusal leaves the modal OPEN and the form intact", async () => {
+test("stw2 c1b: a refused create preserves the form and a late GitHub disconnect leaves the next dialog open", async () => {
   const { r } = await csRefusal(422, { error: "invalid", details: { name: ["can't be blank"] } });
   assert.equal(r.doc._reg.get("modal-root").hidden, false,
     "a refused create must not close the modal — the person would lose everything they typed");
   assert.equal(r.doc._reg.get("site-nc-name").value, "search", "…and the typed values must survive");
+
+  await checkSiteGithubAction("disconnect");
 });
 
 // ── c1(c) · the in-flight guard ────────────────────────────────────────────
 
-test("stw2 c1c: a second click WHILE THE POST IS IN FLIGHT issues ZERO extra requests", async () => {
+test("stw2 c1c: repeated clicks during creation send no extra requests and GitHub connects only the active site once", async () => {
   const r = csOpen({ name: "search", triple: "acme/site/production" });
   // A create that never settles: the whole window this guard exists to cover.
   let settle;
@@ -34526,6 +34601,8 @@ test("stw2 c1c: a second click WHILE THE POST IS IN FLIGHT issues ZERO extra req
   submit.click();
   await csFlush();
   assert.equal(posts(), 2, "…and a click AFTER the flight must be allowed through");
+
+  await checkSiteGithubAction("connect");
 });
 
 // ── c1(d) · the list is refreshed FROM THE SERVER, never from the form ──────
