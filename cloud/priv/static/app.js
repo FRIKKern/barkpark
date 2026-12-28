@@ -23977,7 +23977,8 @@
   // per-entry / per-group open memory (a repaint must re-open what was read).
   var activityEntries = null; // null = no list for the current filter yet
   var activityLoadSeq = 0;    // bumped per new list; an older list's answers are dropped
-  var activityQuietSeq = 0;   // the same, among background refreshes of one list
+  var activityReading = false; // page one of the current list is being read
+  var activityPending = false; // something happened meanwhile: read once more after it
   var activityExpanded = {};
   var activityGroupOpen = {};
 
@@ -24103,7 +24104,10 @@
 
   // opts.quiet (a live event): the list stays on screen while the newest page is
   // read, and that page is then put on top of the older rows already fetched.
+  // One read at a time: every answer is drawn, and events that arrive during a
+  // read share ONE refresh after it.
   function loadActivity(opts) {
+    if (opts && opts.quiet && activityReading) { activityPending = true; return; }
     var body = $("#activity-body");
     var quiet = !!(opts && opts.quiet && activityEntries);
     if (!quiet) {
@@ -24116,12 +24120,17 @@
       ensureActivityActors();
     }
     var seq = activityLoadSeq;
-    var quietSeq = ++activityQuietSeq;
+    activityReading = true;
+    activityPending = false;
     api("GET", activityQuery(null)).then(function (r) {
-      if (seq !== activityLoadSeq || (quiet && quietSeq !== activityQuietSeq)) return;
-      if (quiet) {
-        if (r.ok) mergeNewestActivity((r.data && r.data.events) || []);
-        else if (r.status === 403) loadActivity(); // access was withdrawn: say so
+      if (seq !== activityLoadSeq) return;
+      activityReading = false;
+      // signed out or refused: asking again would only be refused again
+      if (r.status === 401 || r.status === 403) activityPending = false;
+      var list = r.data && r.data.events;
+      if (quiet && r.status !== 403) {
+        // a failed or unreadable answer says nothing about the list on screen
+        if (r.ok && Array.isArray(list)) mergeNewestActivity(list);
         return;
       }
       if (!r.ok) {
@@ -24141,13 +24150,14 @@
         body.innerHTML = '<div class="empty-state"><h2>Couldn\'t load activity</h2><p>' +
           esc(readFailureCopy(r, "You don't have access to this activity.",
             "The activity feed couldn't be loaded, and the answer didn't say why.")) + "</p></div>";
-        toggleActivityMore(false);
+        startActivityList(null, false); // a Load more still on its way is dropped too
         return;
       }
-      var list = (r.data && r.data.events) || [];
-      activityEntries = list.map(auditEntry);
+      activityEntries = (Array.isArray(list) ? list : []).map(auditEntry);
       paintActivity();
-      toggleActivityMore(list.length === ACTIVITY_PAGE);
+      toggleActivityMore(activityEntries.length === ACTIVITY_PAGE);
+    }).then(function () {
+      if (activityPending && !activityReading && currentView() === "activity") loadActivity({ quiet: true });
     });
   }
 
@@ -24182,11 +24192,12 @@
     api("GET", activityQuery(before, beforeId)).then(function (r) {
       if (seq !== activityLoadSeq) return; // another list has taken over
       btn.disabled = false;
-      if (!r.ok) {
+      if (r.status === 403) { loadActivity(); return; } // access was withdrawn: clear the list and say so
+      var more = r.data && r.data.events;
+      if (!r.ok || !Array.isArray(more)) {
         toast({ kind: "error", title: "Couldn't load more", body: friendly(r.data, "Please try again.") });
         return;
       }
-      var more = (r.data && r.data.events) || [];
       if (more.length) {
         // Re-coalesce the WHOLE accumulated list and repaint — a same-key run
         // spanning the page boundary must fold as one, which an append can't do.
