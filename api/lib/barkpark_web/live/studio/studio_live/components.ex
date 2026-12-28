@@ -26,9 +26,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
   # in this file stay literal — the icons tripwire owns those.
   alias BarkparkWeb.Icons
   alias BarkparkWeb.ScopeHelpers
-  alias BarkparkWeb.Components.FieldInputs
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.PaneBuilder
+  alias BarkparkWeb.Studio.StudioLive.Components.PropertyControls
   alias BarkparkWeb.Studio.StudioLive.{DocActions, PaperCanvas, Paths, RefusedSave}
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias Phoenix.LiveView.JS
@@ -2496,21 +2496,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
 
     blocks
     |> Content.all_expected_fields(Content.resolve_expectation(schema), schema)
-    |> Enum.map(fn descriptor ->
-      field = Map.get(fields, descriptor.name, %{})
-
-      case descriptor.type do
-        "field-select" ->
-          options = Content.SelectOptions.normalize(field["options"] || field[:options])
-          Map.put(descriptor, :select_options, options)
-
-        "field-image" ->
-          Map.put(descriptor, :picker, FieldInputs.image_picker_flags(field))
-
-        _ ->
-          descriptor
-      end
-    end)
+    |> Enum.map(&PropertyControls.describe(&1, Map.get(fields, &1.name)))
   end
 
   defp beta_all_descriptors(_schema, _blocks), do: []

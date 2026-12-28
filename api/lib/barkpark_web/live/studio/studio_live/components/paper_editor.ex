@@ -32,7 +32,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
   alias Barkpark.PortableDoc.Render.Components, as: RenderComponents
   alias BarkparkWeb.Components.FieldInputs
   alias BarkparkWeb.Studio.StudioLive.Blocks
-  alias BarkparkWeb.Studio.StudioLive.Components.TechnicalBlockEditor
+  alias BarkparkWeb.Studio.StudioLive.Components.{PropertyControls, TechnicalBlockEditor}
   alias BarkparkWeb.Studio.StudioLive.PaperCanvas
   alias Phoenix.LiveView.JS
 
@@ -1482,7 +1482,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
           >×</button>
         </div>
         <.paper_block_fields
-          block={with_field_controls(block, descriptor)}
+          block={PropertyControls.apply_to(block, descriptor)}
           dataset={@dataset}
           api_token_raw={@api_token_raw}
           scope_prefix={@scope_prefix}
@@ -5442,28 +5442,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
       _ -> nil
     end
   end
-
-  # Apply the current schema to the render copy only. A free block keeps its own options.
-  defp with_field_controls(%{"type" => "field-select"} = block, %{select_options: options}) do
-    value = beta_form_visible_string(block["value"])
-    choices = for o <- options, do: %{"value" => o.value, "label" => o.label}
-
-    # Without a matching option the browser silently displays the first choice.
-    choices =
-      if Enum.any?(options, &(&1.value == value)) do
-        choices
-      else
-        label = if value == "", do: gettext("Select…"), else: value
-        [%{"value" => value, "label" => label} | choices]
-      end
-
-    Map.merge(block, %{"value" => value, "options" => choices})
-  end
-
-  defp with_field_controls(block, %{picker: %{} = flags}) when is_map(block),
-    do: Map.put(block, :__picker, flags)
-
-  defp with_field_controls(block, _descriptor), do: block
 
   # A callout tone's name in the Studio language; the stored value stays the
   # English word, and English reads it unchanged.
