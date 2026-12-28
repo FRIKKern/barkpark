@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,6 +28,16 @@ func newMediaDownloadFake(t *testing.T) (manifest.Context, func() string) {
 		"long": {"id": "long", "originalName": "long.png", "path": "2026/long.png", "size": 3},
 	}
 	files := map[string]string{"2026/a1.png": "hello", "2026/a3.png": "hi", "2026/bad.png": "xx", "2026/long.png": "too long"}
+	for id, name := range map[string]string{
+		"a": "Logo.png", "b": "logo.png", "c": "LOGO.PNG",
+		"d": "B-Logo.png", "e": "2-B-LOGO.PNG",
+		"f": "Σ.png", "g": "ς.png",
+		"h": "B-logo.png.PARTIAL",
+	} {
+		path := "2026/" + id + ".png"
+		assets[id] = map[string]any{"id": id, "originalName": name, "path": path, "size": len(id)}
+		files[path] = id
+	}
 	var mu sync.Mutex
 	var lastQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -112,6 +123,46 @@ func TestMediaDownloadSavesAndRefusesOverwrite(t *testing.T) {
 	}
 	if code, _, stderr = runDocVerb(runMediaDownload, ctx, globals{}, "a1", "--out", dir, "--force"); code != exitOK || readDownloaded(t, dest) != "hello" {
 		t.Fatalf("--force: exit %d, file %q\n%s", code, readDownloaded(t, dest), stderr)
+	}
+}
+
+func TestMediaDownloadNamesDifferOnlyByCase(t *testing.T) {
+	ctx, _ := newMediaDownloadFake(t)
+	for _, tc := range []struct {
+		ids  string
+		want []string
+	}{
+		{"a,b", []string{"Logo.png", "b-logo.png"}},
+		{"b,a,c", []string{"logo.png", "a-Logo.png", "c-LOGO.PNG"}},
+		{"a,d,e,b", []string{"Logo.png", "B-Logo.png", "2-B-LOGO.PNG", "3-b-logo.png"}},
+		{"a,h,b", []string{"Logo.png", "B-logo.png.PARTIAL", "2-b-logo.png"}},
+		{"a,a,a", []string{"Logo.png", "a-Logo.png", "2-a-Logo.png"}},
+		{"f,g", []string{"Σ.png", "g-ς.png"}},
+	} {
+		for _, force := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/force=%t", tc.ids, force), func(t *testing.T) {
+				dir := t.TempDir()
+				args := []string{tc.ids, "--out", dir}
+				if force {
+					args = append(args, "--force")
+				}
+				code, stdout, stderr := runDocVerb(runMediaDownload, ctx, globals{}, args...)
+				summary := fmt.Sprintf("%d saved, 0 failed", len(tc.want))
+				if code != exitOK || !strings.Contains(stdout, summary) {
+					t.Fatalf("exit %d, want %q:\n%s%s", code, summary, stdout, stderr)
+				}
+				entries, err := os.ReadDir(dir)
+				if err != nil || len(entries) != len(tc.want) {
+					t.Fatalf("want %d files, got %v (error %v)", len(tc.want), entries, err)
+				}
+				for i, id := range strings.Split(tc.ids, ",") {
+					dest := filepath.Join(dir, tc.want[i])
+					if got := readDownloaded(t, dest); got != id || !strings.Contains(stdout, "saved   "+dest+"  "+id) {
+						t.Errorf("want %s in %s, got %q:\n%s", id, dest, got, stdout)
+					}
+				}
+			})
+		}
 	}
 }
 
