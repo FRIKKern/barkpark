@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
 )
@@ -117,6 +118,17 @@ func mediaDownloadName(original, id, fm string) string {
 		name = strings.TrimSuffix(name, filepath.Ext(name)) + "." + fm
 	}
 	return name
+}
+
+// mediaDownloadKey maps each letter to the largest rune in its SimpleFold
+// cycle so names that compare equal under strings.EqualFold share a key.
+func mediaDownloadKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		for next := unicode.SimpleFold(r); next > r; next = unicode.SimpleFold(r) {
+			r = next
+		}
+		return r
+	}, name)
 }
 
 func safeMediaDownloadID(id string) bool {
@@ -231,11 +243,16 @@ func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []strin
 	used := map[string]bool{}
 	for _, as := range assets {
 		r := mediaDownloadResult{ID: as.ID, exit: exitGeneric}
-		name := mediaDownloadName(as.OriginalName, as.ID, q.Get("fm"))
-		if used[name] {
-			name = as.ID + "-" + name // two assets of one name in one call
+		base := mediaDownloadName(as.OriginalName, as.ID, q.Get("fm"))
+		name := base
+		// Neither the download nor its temporary file may replace an earlier asset.
+		for n := 1; used[mediaDownloadKey(name)] || used[mediaDownloadKey(name+".partial")]; n++ {
+			name = as.ID + "-" + base
+			if n > 1 {
+				name = strconv.Itoa(n) + "-" + name
+			}
 		}
-		used[name] = true
+		used[mediaDownloadKey(name)] = true
 		dest := filepath.Join(a.out, name)
 		ref := mediaBlobRef{path: as.Path, project: project, query: a.query, maxBytes: mediaDownloadUnsizedCap}
 		if as.Size != nil && a.query == "" {
