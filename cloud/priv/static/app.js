@@ -9214,8 +9214,8 @@
     container.querySelectorAll(".fleet-row[data-id]").forEach(function (row) {
       var go = function () { location.hash = "#instance/" + encodeURIComponent(row.getAttribute("data-id")); };
       row.addEventListener("click", go);
-      row.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+      row.addEventListener("keydown", function (e) { // Open Studio inside the row keeps its own keys
+        if (e.target === row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); go(); }
       });
     });
     container.querySelectorAll(".fleet-open-studio").forEach(function (b) {
@@ -11625,22 +11625,22 @@
     var btn = $("#domain-go");
     if (btn) { btn.disabled = true; btn.textContent = "Attaching…"; }
     api("POST", "/v1/barkparks/" + encodeURIComponent(bp.id) + "/domain", { domain: value }).then(function (r) {
+      // Escape stays live in flight: ANOTHER dialog or page may be up by now.
+      var live = !!btn && btn.isConnected !== false, at = parseHash();
       if (r.status === 202) {
-        // S13: the fire-and-forget toast is replaced by the LIVE per-host
-        // checklist. loadInstance re-renders the overview (Domain rail slot),
-        // and loadInstanceDomains fetches + polls it — the operator watches
-        // DNS → points here → TLS → serving turn green in place.
-        closeModal();
+        // S13: no toast — loadInstance re-renders the overview's Domain slot and
+        // loadInstanceDomains polls the LIVE per-host checklist into it.
+        if (live) closeModal();
         fleetCache = null;
-        loadInstance(bp.id);
+        if (at.view === "instance" && String(at.id) === String(bp.id)) loadInstance(bp.id);
         return;
       }
       if (btn) { btn.disabled = false; btn.textContent = "Attach domain"; }
       var msg = attachDomainFailureCopy(r.status, r.data);
       // textContent, not innerHTML — server-derived strings (expected_ip, observed,
       // instance_no_origin's detail) and any echoed input render as text, never markup.
-      if (errEl) { errEl.hidden = false; errEl.textContent = msg; }
-      else toast({ kind: "error", title: "Couldn't attach the domain", body: msg });
+      if (live && errEl) { errEl.hidden = false; errEl.textContent = msg; }
+      else toast({ kind: "error", title: "Couldn't attach " + value + " to " + bp.name, body: msg });
     });
   }
 
@@ -14281,8 +14281,8 @@
     scope.querySelectorAll(".site-row[data-id]").forEach(function (row) {
       var go = function () { location.hash = "#site/" + encodeURIComponent(row.getAttribute("data-id")); };
       row.addEventListener("click", go);
-      row.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+      row.addEventListener("keydown", function (e) { // a link inside the row keeps its own keys
+        if (e.target === row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); go(); }
       });
     });
     // The "Visit ↗" link opens the LIVE site, and the "on <instance>" link
@@ -31788,7 +31788,7 @@
       // 422 arm was telling a TEAMLESS caller their domain syntax was wrong.
       // Impure (it fetches and paints its inline error), driven the same way
       // loadMembers is.
-      attachDomain: attachDomain,
+      attachDomain: attachDomain, openAttachDomainModal: openAttachDomainModal,
       // cch-w40-bl (D870): the domain-attach failure copy, pure now — the inline
       // 422 ternary answered every slug "Only <name>.barkpark.cloud …", discarding
       // the domain_not_pointed remedy the plane measured. Pinned per-slug below.
