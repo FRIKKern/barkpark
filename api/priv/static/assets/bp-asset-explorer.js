@@ -214,6 +214,7 @@
       this._density = 160;
       this._inspectorMode = "none";
       this._assetDetail = null;
+      this._assetPanel = null;
       this._shareInfo = null;
       this._toastTimer = null;
       this._total = 0;
@@ -1144,7 +1145,20 @@
       });
     }
 
+    // The asset inspector as last drawn: one object per drawing, null while no
+    // file is shown. An answer is used only while the panel it was asked for
+    // is still this one, so a slow answer never paints another file's lock,
+    // links or relations (nor an older drawing's, on A, B, A). Closing only
+    // hides the panel's nodes, so `isConnected` alone would not tell.
+    // `asked` and `shown` number the detail reads: the newest one wins.
+    _setAssetPanel(doc) {
+      this._assetDetail = null;
+      this._assetPanel = doc ? { blobId: doc._blobId, asked: 0, shown: 0 } : null;
+      return this._assetPanel;
+    }
+
     _showEmptyInspector() {
+      this._setAssetPanel(null);
       this._inspectorEmpty.hidden = false;
       this._inspectorBody.hidden = true;
     }
@@ -1536,6 +1550,7 @@
     }
 
     async _renderAssetInspector(doc) {
+      const panel = this._setAssetPanel(doc);
       this._inspectorEmpty.hidden = true;
       this._inspectorBody.hidden = false;
 
@@ -1679,6 +1694,7 @@
       }
 
       await this._fetchAssetDetail(doc);
+      if (this._assetPanel !== panel) return;
       this._loadRelations(doc);
       // "Used in": bp-asset-explorer-usage.js, loaded first.
       if (window.BpAssetExplorerUsage) window.BpAssetExplorerUsage.load(this, doc);
@@ -1709,7 +1725,11 @@
 
     async _fetchAssetDetail(doc) {
       const blobId = doc._blobId;
-      if (!blobId) return;
+      // A finished check out or release asks again; by then the panel may
+      // show another file, or none.
+      const panel = this._assetPanel;
+      if (!blobId || !panel || panel.blobId !== blobId) return;
+      const asked = ++panel.asked;
 
       const url =
         this._mediaBase() +
@@ -1724,6 +1744,8 @@
         });
         if (!r.ok) return;
         const data = await r.json();
+        if (this._assetPanel !== panel || asked < panel.shown) return;
+        panel.shown = asked;
         this._assetDetail = (data && data.result) || null;
         this._updateCheckoutUI(doc);
       } catch (_e) {
@@ -1819,6 +1841,7 @@
         return;
       }
 
+      this._setAssetPanel(null);
       this._inspectorEmpty.hidden = true;
       this._inspectorBody.hidden = false;
       this._inspectorMode = "collection";
@@ -2033,7 +2056,8 @@
 
     async _loadRelations(doc) {
       const el = this._inspectorBody && this._inspectorBody.querySelector(".bp-ae-relations");
-      if (!el || !doc._blobId) return;
+      const panel = this._assetPanel;
+      if (!el || !doc._blobId || !panel || panel.blobId !== doc._blobId) return;
 
       try {
         const r = await fetch(
@@ -2042,6 +2066,7 @@
         );
         if (!r.ok) return;
         const data = await r.json();
+        if (this._assetPanel !== panel) return;
         const outbound = (data && data.result && data.result.outbound) || [];
         const inbound = (data && data.result && data.result.inbound) || [];
         if (!outbound.length && !inbound.length) return;
