@@ -19,6 +19,8 @@ import (
 	"strings"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -53,9 +55,11 @@ func printMediaDownloadHelp(out *writer) {
 	out.outf("usage: bp media download <id>[,<id>...] [--collection <id>] [--out <dir>] [--transform 'w=800&fm=webp'] [--force]")
 	out.outf("")
 	out.outf("Saves each asset's file to --out (default: the working directory) under its file")
-	out.outf("name, one line per file; an existing file is kept unless --force. --collection adds")
-	out.outf("every asset of a media collection; --transform saves that image rendition instead")
-	out.outf("(docs/media/IMAGE-TRANSFORMS.md). At most %d assets a call; any failure exits non-zero.", mediaDownloadMaxAssets)
+	out.outf("name, one line per file; an existing file is kept unless --force. When two names")
+	out.outf("differ only in upper and lower case, or not at all, the later file gets its id in")
+	out.outf("front. --collection adds every asset of a media collection; --transform saves that")
+	out.outf("image rendition instead (docs/media/IMAGE-TRANSFORMS.md). At most %d assets a call;", mediaDownloadMaxAssets)
+	out.outf("any failure exits non-zero.")
 }
 
 func parseMediaDownloadArgs(tail []string) (mediaDownloadArgs, error) {
@@ -117,6 +121,12 @@ func mediaDownloadName(original, id, fm string) string {
 		name = strings.TrimSuffix(name, filepath.Ext(name)) + "." + fm
 	}
 	return name
+}
+
+// mediaDownloadNameKey is equal for two names that are one file on a Mac, which
+// ignores upper and lower case and how a letter such as å is encoded.
+func mediaDownloadNameKey(name string) string {
+	return norm.NFD.String(cases.Fold().String(norm.NFD.String(name)))
 }
 
 func safeMediaDownloadID(id string) bool {
@@ -228,14 +238,17 @@ func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []strin
 		project = "default"
 	}
 	client, pacer := newTransferClient(), newMediaPacer(defaultMediaRatePerMinute)
-	used := map[string]bool{}
+	used := map[string]string{} // name key -> the asset that has the name
 	for _, as := range assets {
 		r := mediaDownloadResult{ID: as.ID, exit: exitGeneric}
 		name := mediaDownloadName(as.OriginalName, as.ID, q.Get("fm"))
-		if used[name] {
+		if _, taken := used[mediaDownloadNameKey(name)]; taken {
 			name = as.ID + "-" + name // two assets of one name in one call
 		}
-		used[name] = true
+		for owner := used[mediaDownloadNameKey(name)]; owner != "" && owner != as.ID; owner = used[mediaDownloadNameKey(name)] {
+			name = as.ID + "-" + name // another asset has that name too
+		}
+		used[mediaDownloadNameKey(name)] = as.ID
 		dest := filepath.Join(a.out, name)
 		ref := mediaBlobRef{path: as.Path, project: project, query: a.query, maxBytes: mediaDownloadUnsizedCap}
 		if as.Size != nil && a.query == "" {
