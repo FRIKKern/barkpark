@@ -37600,7 +37600,7 @@ async function checkoutReturnBoot(answers) {
   const SEAM = "billingPortalFlag: billingPortalFlag,";
   assert.equal(APP_SRC.split(SEAM).length, 2, "the export this test hangs on must exist exactly once");
   const { hooks: h, sandbox: sb } = evalApp(
-    APP_SRC.replace(SEAM, SEAM + " handleCheckoutReturn: handleCheckoutReturn,"));
+    replaceUnique(APP_SRC, SEAM, SEAM + " handleCheckoutReturn: handleCheckoutReturn,", { what: "the export seam in app.js" }));
   const dom = oauthDom();
   let now = 0, lastTimer = 0, timers = [], reads = 0;
   sb.document = { ...sb.document, ...dom.document };
