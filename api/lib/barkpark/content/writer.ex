@@ -313,15 +313,7 @@ defmodule Barkpark.Content.Writer do
     # check already uses for the analogous "unknown block _type" case).
     # task-dc9b751450c2c2c4 — a deskStructure's presets that do not fit their
     # list's type (warn-only; the desk leaves them out).
-    presets =
-      if type == "deskStructure" and is_map(content),
-        do:
-          Barkpark.Content.Validation.desk_preset_findings(
-            Map.get(content, "items"),
-            dataset,
-            scope
-          ),
-        else: []
+    presets = Barkpark.Content.Validation.desk_preset_findings(type, content, dataset, scope)
 
     case Content.get_schema(type, dataset, scope) do
       {:ok, schema} ->
