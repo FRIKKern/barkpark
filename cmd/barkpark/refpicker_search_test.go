@@ -741,7 +741,8 @@ func TestRefPickerSearchLeavesTheClearRow(t *testing.T) {
 	}
 }
 
-// "(clear)" is still one arrow up from the first match.
+// "(clear)" is still one arrow up from the first match. This guards behaviour
+// the picker always had; it does not cover a fix.
 func TestRefPickerClearRowWorksInASearch(t *testing.T) {
 	m := typeInPicker(authorPicker(), "/kn")
 	next, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyUp})
@@ -806,16 +807,124 @@ func TestRefPickerErasedSearchReturnsToTheRowBefore(t *testing.T) {
 	}
 }
 
-// Arrows used in the search win: erasing it does not move the cursor back.
-func TestRefPickerErasedSearchKeepsAMovedCursor(t *testing.T) {
-	m := typeInPicker(authorPicker(), "/k")
-	for i := 0; i < 2; i++ {
-		next, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyUp})
+// arrowInPicker presses the given arrow keys in order.
+func arrowInPicker(m model, arrows ...tea.KeyType) model {
+	for _, arrow := range arrows {
+		next, _ := m.handleKey(tea.KeyMsg{Type: arrow})
 		m = next.(model)
 	}
-	m = eraseInPicker(m, 1)
+	return m
+}
+
+// Arrows used in the search win: erasing it does not move the cursor back. The
+// chosen author is row 1 in the search and row 2 in the whole list.
+func TestRefPickerErasedSearchKeepsAMovedCursor(t *testing.T) {
+	m := eraseInPicker(arrowInPicker(typeInPicker(authorPicker(), "/k"), tea.KeyUp, tea.KeyUp), 1)
 	if m.refPicker.cursor != 0 {
 		t.Errorf("cursor = %d, want 0 (the row the arrows chose)", m.refPicker.cursor)
+	}
+
+	m = eraseInPicker(arrowInPicker(typeInPicker(authorPicker(), "/ri"), tea.KeyDown, tea.KeyUp), 2)
+	if m.refPicker.cursor != 2 {
+		t.Errorf("cursor = %d, want 2 (Ibsen, the author the arrows chose)", m.refPicker.cursor)
+	}
+}
+
+// The arrows chose the author the field already holds, so enter after the
+// search is gone changes nothing.
+func TestRefPickerClearedSearchKeepsTheChosenAuthor(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		clear func(m model) model
+	}{
+		{"cleared with esc", func(m model) model { return press(t, press(t, m, "esc"), "esc") }},
+		{"erased", func(m model) model { return eraseInPicker(m, 2) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := arrowInPicker(typeInPicker(authorPicker(), "/ri"), tea.KeyDown)
+			if got := m.refPicker.filteredRefItems(); len(got) != 2 || m.refPicker.cursor != 2 || got[1].ID != "undset" {
+				t.Fatalf("setup: want the cursor on Undset, row 2 of 2, got row %d of %+v", m.refPicker.cursor, got)
+			}
+			m = tc.clear(m)
+			if !m.refPicker.active || m.refPicker.filter != "" {
+				t.Fatalf("setup: want an open picker with an empty search, got %+v", m.refPicker)
+			}
+			if m.refPicker.cursor != 3 {
+				t.Errorf("cursor = %d, want 3 (Undset)", m.refPicker.cursor)
+			}
+			m = press(t, m, "enter")
+			if m.dirty || m.getFieldValue("author") != "undset" {
+				t.Errorf("author = %q (dirty=%v), want undset untouched", m.getFieldValue("author"), m.dirty)
+			}
+		})
+	}
+}
+
+// Editing the search moves the chosen row up or down the list; the cursor goes
+// with it, also when that row is "(clear)".
+func TestRefPickerEditedSearchKeepsTheChosenRow(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		keys   func(m model) model
+		cursor int
+		author string
+	}{
+		{"more text", func(m model) model {
+			return typeInPicker(arrowInPicker(typeInPicker(m, "/s"), tea.KeyDown), "e")
+		}, 1, "ibsen"},
+		{"less text", func(m model) model {
+			return eraseInPicker(arrowInPicker(typeInPicker(m, "/se"), tea.KeyDown), 1)
+		}, 3, "undset"},
+		{"less text on the clear row", func(m model) model {
+			return eraseInPicker(arrowInPicker(typeInPicker(m, "/kn"), tea.KeyUp), 1)
+		}, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.keys(authorPicker())
+			if m.refPicker.cursor != tc.cursor {
+				t.Errorf("cursor = %d, want %d (the row the arrows chose)", m.refPicker.cursor, tc.cursor)
+			}
+			m = press(t, m, "enter")
+			if got := m.getFieldValue("author"); got != tc.author {
+				t.Errorf("author = %q, want %q", got, tc.author)
+			}
+		})
+	}
+}
+
+// When new text hides the chosen row, the cursor goes to the first match, and
+// back to the row before the search once the text is gone.
+func TestRefPickerHiddenChosenRowIsForgotten(t *testing.T) {
+	m := authorPicker()
+	items := m.refPicker.items
+	items[0], items[1] = items[1], items[0] // Ibsen, Hamsun, Undset
+
+	m = arrowInPicker(typeInPicker(m, "/s"), tea.KeyDown) // on Hamsun
+	m = typeInPicker(m, "e")                              // leaves Ibsen and Undset
+	if got := m.refPicker.filteredRefItems(); len(got) != 2 {
+		t.Fatalf("setup: se should match two authors, got %+v", got)
+	}
+	if m.refPicker.cursor != 1 {
+		t.Errorf("cursor = %d, want 1 (the first match)", m.refPicker.cursor)
+	}
+	m = eraseInPicker(m, 2)
+	if m.refPicker.cursor != 3 {
+		t.Errorf("cursor = %d, want 3 (the row before the search)", m.refPicker.cursor)
+	}
+}
+
+// Long option lists keep the chosen option the same way.
+func TestOptionPickerErasedSearchKeepsTheChosenOption(t *testing.T) {
+	stage := Field{Name: "stage", Title: "Stage", Type: FieldSelect,
+		Options: []string{"planning", "in progress", "review", "blocked", "completed", "archived"}}
+	m := typedModel([]Field{stage}, map[string]string{"stage": "review"})
+	m.openOptionPicker(stage)
+
+	// Every option but planning has an e: completed is row 4 there, 5 in all.
+	m = arrowInPicker(typeInPicker(m, "/e"), tea.KeyDown, tea.KeyDown, tea.KeyDown)
+	m = press(t, eraseInPicker(m, 1), "enter")
+	if m.dirtyValues["stage"] != "completed" {
+		t.Errorf("stage = %q, want completed", m.getFieldValue("stage"))
 	}
 }
 
