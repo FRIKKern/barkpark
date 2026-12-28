@@ -1,9 +1,14 @@
-// The website-starter's contact form hands a message that was not sent back to
-// the page (template-contact-keeps-words.test.ts). `useActionState` then sends
-// its previous answer along with the next try, so the text counted twice: a
-// visitor who pasted 1.2 MiB, was asked to shorten it and tried again with
-// 1.0 MiB went over the site's 2 MB request limit and got the error page, with
-// everything lost. Text the visitor had deleted was sent once more, too.
+// A visitor wrote a message in the website-starter's contact form, the send
+// failed, and name, email and message were all gone: React empties a form once
+// its action RETURNS, also when it returns an error, and puts each field back to
+// its `defaultValue`.
+//
+// With JavaScript the page now keeps the words in the browser. Without it the
+// error is shown and the fields are empty, as before. The page has ONE
+// `useActionState`, so the answer shown is always the answer to the last try: a
+// message that was sent is never shown as failed, and then sent once more. The
+// answer goes along with the next try, so it must not hold the words either: a
+// long text would count twice against the site's 2 MB request limit.
 //
 // This renders the REAL page and calls the REAL submitContact of a scaffolded
 // site, with the previous answer React really passes. Only the wire is a
@@ -21,7 +26,7 @@ import ts from 'typescript'
 import { scaffold } from '../src/scaffold'
 
 type Fields = { name: string; email: string; message: string }
-type State = { ok: boolean; message: string; values?: Fields }
+type State = { ok: boolean; message: string }
 type Submit = (prev: State, formData: FormData) => Promise<State>
 /** What React hands the renderer after a post without JavaScript. */
 type Postback = [state: State, key: string, id: string, boundArgs: number]
@@ -124,8 +129,31 @@ function openPage(html: string): { window: Window & typeof globalThis; form: HTM
   return { window, form: window.document.querySelector('form')! }
 }
 
+type React = {
+  act: (work: () => Promise<void>) => Promise<void>
+  createElement: (type: unknown, props?: object | null, ...children: unknown[]) => unknown
+  Fragment: unknown
+  useLayoutEffect: (run: () => void, deps: unknown[]) => void
+}
+
+/** Calls `run` as soon as React has taken over the page, before its effects. */
+function Arrival({ run }: { run?: () => void }) {
+  const { useLayoutEffect } = load('react') as React
+  useLayoutEffect(() => run?.(), [])
+  return null
+}
+// The same tree on the server and in the browser: React finds the answer by it.
+function view(onArrival?: () => void): unknown {
+  const { createElement, Fragment } = load('react') as React
+  return createElement(
+    Fragment,
+    null,
+    createElement(ContactPage),
+    createElement(Arrival, { run: onArrival }),
+  )
+}
+
 function renderPage(postback: Postback | null): Promise<string> {
-  const { createElement } = load('react') as { createElement: (type: unknown) => unknown }
   const { renderToPipeableStream } = load('react-dom/server') as {
     renderToPipeableStream: (
       node: unknown,
@@ -137,7 +165,7 @@ function renderPage(postback: Postback | null): Promise<string> {
     const chunks: Buffer[] = []
     out.on('data', (chunk: Buffer) => chunks.push(chunk))
     out.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
-    const { pipe } = renderToPipeableStream(createElement(ContactPage), {
+    const { pipe } = renderToPipeableStream(view(), {
       formState: postback,
       onAllReady: () => pipe(out),
       onError: reject,
@@ -188,28 +216,33 @@ async function withoutJavaScript() {
   }
 }
 
-/** A browser with JavaScript: the page wakes up on what the server rendered. */
-async function withJavaScript(postback: Postback | null = null) {
+/**
+ * A browser with JavaScript: the page wakes up on what the server rendered.
+ * `early` is written before that, and sent the moment the page is awake.
+ */
+async function withJavaScript(postback: Postback | null = null, early?: Fields) {
   const { window, form } = openPage(await renderPage(postback))
+  if (early) write(form, early)
   const before = new Map<string, PropertyDescriptor | undefined>()
   const globals = { window, document: window.document, FormData: window.FormData }
   for (const [name, value] of Object.entries({ ...globals, IS_REACT_ACT_ENVIRONMENT: true })) {
     before.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
     Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
   }
-  const { act, createElement } = load('react') as {
-    act: (work: () => Promise<void>) => Promise<void>
-    createElement: (type: unknown) => unknown
-  }
+  const { act } = load('react') as React
   const { hydrateRoot } = load('react-dom/client') as {
     hydrateRoot: (at: Element, node: unknown, options: object) => { unmount: () => void }
   }
   let root: { unmount: () => void } | undefined
   await act(async () => {
-    root = hydrateRoot(window.document.getElementById('root')!, createElement(ContactPage), {
-      formState: postback,
-    })
+    root = hydrateRoot(
+      window.document.getElementById('root')!,
+      view(early && (() => form.requestSubmit())),
+      { formState: postback },
+    )
   })
+  // Lets the answer to an early try arrive.
+  if (early) await act(() => new Promise<void>((done) => setTimeout(done, 20)))
   return {
     form: () => form,
     async send(fields: Fields): Promise<string> {
@@ -230,16 +263,15 @@ async function withJavaScript(postback: Postback | null = null) {
   }
 }
 
-describe.each([
-  ['with JavaScript', withJavaScript],
-  ['without JavaScript', withoutJavaScript],
-] as const)('the contact form %s', (_label, open) => {
-  async function visit(run: (page: Awaited<ReturnType<typeof open>>) => Promise<void>) {
-    const page = await open()
+const empty: Fields = { name: '', email: '', message: '' }
+
+describe('the contact form with JavaScript', () => {
+  async function visit(run: (page: Awaited<ReturnType<typeof withJavaScript>>) => Promise<void>) {
+    const page = await withJavaScript()
     try {
       await run(page)
     } finally {
-      if ('close' in page) await page.close()
+      await page.close()
     }
   }
 
@@ -255,9 +287,18 @@ describe.each([
       server.down = false
       await page.send(third)
       expect(status(page.form())).toContain('Thanks')
-      expect(shown(page.form())).toEqual({ name: '', email: '', message: '' })
+      expect(shown(page.form())).toEqual(empty)
       expect(server.written).toHaveLength(1)
       expect((server.written[0] as Fields).message).toBe('THIRD')
+    }))
+
+  it('keeps the words of a failed try after one that was sent', () =>
+    visit(async (page) => {
+      await page.send(first)
+      expect(shown(page.form())).toEqual(empty)
+      server.down = true
+      await page.send(second)
+      expect(shown(page.form())).toEqual(second)
     }))
 
   it('keeps the other fields when one is blank', () =>
@@ -289,24 +330,79 @@ describe.each([
     }))
 })
 
+describe('the contact form without JavaScript', () => {
+  it('shows the error with empty fields, and can be sent afterwards', async () => {
+    server.down = true
+    const page = await withoutJavaScript()
+    for (const fields of [first, second]) {
+      await page.send(fields)
+      expect(status(page.form())).toContain('try again')
+      expect(shown(page.form())).toEqual(empty)
+    }
+
+    server.down = false
+    const sent = await page.send(third)
+    expect(sent).not.toContain('FIRST')
+    expect(sent).not.toContain('SECOND')
+    expect(status(page.form())).toContain('Thanks')
+    expect(shown(page.form())).toEqual(empty)
+    expect(server.written).toHaveLength(1)
+  })
+})
+
 describe('the contact form when JavaScript arrives after a failed try', () => {
   it.each([1, 2])('shows the answer to the next try, after %s without', async (tries) => {
     server.down = true
-    const early = await withoutJavaScript()
-    for (const fields of [first, second].slice(0, tries)) await early.send(fields)
+    const before = await withoutJavaScript()
+    for (const fields of [first, second].slice(0, tries)) await before.send(fields)
 
-    const page = await withJavaScript(early.postback())
+    const page = await withJavaScript(before.postback())
     try {
-      const sent = await page.send(third)
-      expect(sent).not.toContain('FIRST')
-      expect(sent).not.toContain('SECOND')
+      expect(status(page.form())).toContain('try again')
+      await page.send(third)
       expect(shown(page.form())).toEqual(third)
 
       server.down = false
       await page.send(third)
       expect(status(page.form())).toContain('Thanks')
-      expect(shown(page.form())).toEqual({ name: '', email: '', message: '' })
+      expect(shown(page.form())).toEqual(empty)
       expect(server.written).toHaveLength(1)
+    } finally {
+      await page.close()
+    }
+  })
+
+  // The narrow moment where a sent message was shown as failed: the page is
+  // awake, but its effects have not run.
+  it.each([1, 2])('shows a message sent at once as sent, after %s without', async (tries) => {
+    server.down = true
+    const before = await withoutJavaScript()
+    for (const fields of [first, second].slice(0, tries)) await before.send(fields)
+
+    server.down = false
+    const page = await withJavaScript(before.postback(), third)
+    try {
+      expect(calls).toHaveLength(1)
+      expect(server.written).toHaveLength(1)
+      expect((server.written[0] as Fields).message).toBe('THIRD')
+      expect(status(page.form())).toContain('Thanks')
+      expect(shown(page.form())).toEqual(empty)
+    } finally {
+      await page.close()
+    }
+  })
+
+  it('keeps words written before it arrived when that try fails', async () => {
+    server.down = true
+    const before = await withoutJavaScript()
+    await before.send(first)
+
+    const page = await withJavaScript(before.postback(), second)
+    try {
+      expect(calls).toHaveLength(1)
+      expect(calls[0]!.form.get('message')).toBe(second.message)
+      expect(status(page.form())).toContain('try again')
+      expect(shown(page.form())).toEqual(second)
     } finally {
       await page.close()
     }
