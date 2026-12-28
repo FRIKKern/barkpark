@@ -1758,14 +1758,16 @@ class BpMediaPicker extends HTMLElement {
 
   // Why the server refused an upload, and what to do about it.
   // 413: the file is over the server's limit, so trying again cannot help.
-  // 401: the page's credential is dead. 403 "not_a_member": the scoped route's
+  // 401: the page's credential is dead, unless the upload went to the flat
+  // route with no token: that route refuses a live account session too, so
+  // "sign in again" could be wrong there. 403 "not_a_member": the scoped route's
   // answer to an ended cookie session, and also to a member who lost their
   // seat; the server does not tell the two apart, so neither do the words.
-  async _uploadRefusal(r) {
+  async _uploadRefusal(r, tok) {
     if (r.status === 413) {
       return this._t("upload_too_large", "The image is too large to upload. Choose a smaller one, or pick one from the library.");
     }
-    if (r.status === 401) {
+    if (r.status === 401 && (tok || this._scopePrefix())) {
       return this._t("upload_signed_out", "Upload blocked — your session has ended. Sign in again.");
     }
     if (r.status === 403) {
@@ -1804,7 +1806,7 @@ class BpMediaPicker extends HTMLElement {
         credentials: "same-origin"
       });
       if (!r.ok) {
-        this._setError(await this._uploadRefusal(r));
+        this._setError(await this._uploadRefusal(r, tok));
         return;
       }
       const body = await r.json();
