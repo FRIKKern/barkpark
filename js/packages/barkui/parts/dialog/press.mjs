@@ -50,9 +50,12 @@ export const steps = [
       words.selectNodeContents(root.querySelector('#dialog-rename-title'))
       const close = root.querySelector('#dialog-rename-close')
       const previous = box.getAttribute('dir')
+      // Reduced motion gives every property a 0.01ms transition, so a new direction is still moving when read at once.
+      const settle = () => box.getAnimations({ subtree: true }).forEach((a) => a.finish())
       try {
         for (const dir of ['ltr', 'rtl']) {
           box.dir = dir
+          settle()
           const title = words.getBoundingClientRect()
           const cross = close.getBoundingClientRect()
           if (getComputedStyle(close).direction !== dir || !title.width || !cross.width) return `cannot measure the cross in ${dir}`
@@ -61,6 +64,7 @@ export const steps = [
       } finally {
         if (previous === null) box.removeAttribute('dir')
         else box.setAttribute('dir', previous)
+        settle()
       }
       const first = root.querySelector('#dialog-rename-cancel')
       return document.activeElement === first || `focus is on ${h.describe(document.activeElement)}`
