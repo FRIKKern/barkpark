@@ -615,7 +615,6 @@
     var list = doc.getElementById("desk-search-options");
     return {
       box: doc.getElementById("desk-search-input"),
-      field: doc.getElementById("desk-search-lit"),
       query: (list && list.dataset.query) || "",
       options: list ? Array.prototype.slice.call(list.querySelectorAll('[role="option"]')) : []
     };
@@ -645,19 +644,6 @@
     if (onward && at && at !== dialog.ownerDocument.body && at.blur) at.blur();
   }
 
-  // The document a search hit opens: its href's last pane segment, the id
-  // after the last ";", without the pane's ",params".
-  function hitDoc(hit) {
-    var path = String(hit.getAttribute("href") || "").split("?")[0].split("#")[0];
-    var last = path.slice(path.lastIndexOf("/") + 1);
-    var id = last.slice(last.lastIndexOf(";") + 1).split(",")[0];
-    try {
-      return decodeURIComponent(id);
-    } catch (_) {
-      return id;
-    }
-  }
-
   // A key typed into something that takes text is that thing's.
   function typing(el) {
     if (!el || !el.tagName) return false;
@@ -682,7 +668,6 @@
     });
     var lit = parts.options[at];
     if (parts.box && lit && parts.box.getAttribute("aria-activedescendant") !== lit.id) parts.box.setAttribute("aria-activedescendant", lit.id);
-    if (parts.field && parts.field.value !== String(at)) parts.field.value = String(at);
   }
 
   // The patch landed (the server's panes are in), or it never did.
@@ -1075,7 +1060,7 @@
         // as Enter's open does (the server's `bp:focus-new-doc`).
         if (hit) {
           closeSearch(row, true);
-          var id = hitDoc(row);
+          var id = row.dataset.hitDoc;
           if (id && hook._focusNewDoc) hook._focusNewDoc({ detail: { id: id } });
         }
         hook._refocus = !hit && root.ownerDocument.activeElement === row ? row.getAttribute("href") : null;
@@ -1337,14 +1322,14 @@
           subtree: true,
           childList: true,
           attributes: true,
-          attributeFilter: ["aria-selected", "aria-activedescendant", "data-query", "value"]
+          attributeFilter: ["aria-selected", "aria-activedescendant", "data-query"]
         });
       }
 
       // Cmd+K / Ctrl+K, and "/" outside a text field: the search dialog,
       // unless something else took the key.
       // In the box, ArrowDown and ArrowUp move the lit hit, and Enter's form
-      // carries it.
+      // carries its document (`_onSearchSent`).
       hook._onSearchKey = function (e) {
         var inBox = e.target && e.target.id === "desk-search-input";
         // Escape in the box puts the dialog away, as TanStack's; the browser's
@@ -1357,14 +1342,9 @@
           }
           return;
         }
-        if (inBox && !e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter")) {
+        if (inBox && !e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
           var parts = searchParts(root.ownerDocument);
           if (!parts.options.length) return;
-          if (e.key === "Enter") {
-            // Never move the highlight as a side effect of submitting.
-            if (parts.field) parts.field.value = String(hook._search.at);
-            return;
-          }
           hook._relight();
           e.preventDefault();
           var to = hook._search.at + (e.key === "ArrowDown" ? 1 : -1);

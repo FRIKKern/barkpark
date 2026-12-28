@@ -88,13 +88,17 @@ defmodule BarkparkWeb.Studio.DeskSearchOptionsTest do
     assert lit(view) == first
   end
 
-  test "the keys stay in the browser: the box sends no key event, the form carries the light",
+  test "the keys stay in the browser: the box sends no key event, the form carries the document",
        %{conn: conn, base: base} do
     view = searched(conn, base, "optic")
 
     assert attr(view, @input, "phx-keydown") == nil
-    assert attr(view, "#desk-search-form #desk-search-lit", "name") == "lit"
-    assert attr(view, "#desk-search-form #desk-search-lit", "value") == "0"
+
+    for name <- ~w(shown hit_type hit_id) do
+      assert has_element?(view, ~s(#desk-search-form input[type="hidden"][name="#{name}"]))
+    end
+
+    refute has_element?(view, ~s(#desk-search-form [name="lit"]))
   end
 
   defp selection(view, option) do

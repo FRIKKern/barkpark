@@ -2,8 +2,8 @@
 // browser (task-b78cdd98252bb9fe, /papers/desk-vertical-slice).
 //
 // ArrowDown and ArrowUp move the light (aria-selected, aria-activedescendant)
-// at once, with nothing sent to the server; the form's `lit` field carries
-// the local index. Enter sends the highlighted document and its query.
+// at once, with nothing sent to the server. Enter sends the highlighted
+// document and its query.
 // A patch that re-draws the same hits keeps the light where the keys
 // left it. New hits start again at the first, as the server draws them.
 //
@@ -28,7 +28,7 @@ const options = (ids) =>
     .map((id, i) => `<a href="${BASE}/post;${id}" id="desk-search-hit-${i}" role="option" aria-selected="${i === 0}" data-desk-hit data-hit-type="post" data-hit-doc="${id}">${id}</a>`)
     .join("");
 const search = (ids) =>
-  `<form id="desk-search-form"><input id="desk-search-input" type="search" name="value" role="combobox" aria-activedescendant="desk-search-hit-0" /><input type="hidden" id="desk-search-lit" name="lit" value="0" disabled />` +
+  `<form id="desk-search-form"><input id="desk-search-input" type="search" name="value" role="combobox" aria-activedescendant="desk-search-hit-0" />` +
   `<input type="hidden" name="shown" /><input type="hidden" name="hit_type" /><input type="hidden" name="hit_id" /></form>` +
   `<div id="desk-search-hits"><div id="desk-search-options" role="listbox">${options(ids)}</div></div>`;
 
@@ -45,7 +45,6 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const lit = () => ({
   active: $("desk-search-input").getAttribute("aria-activedescendant"),
   selected: [...window.document.querySelectorAll('[role="option"]')].map((o) => o.getAttribute("aria-selected")),
-  field: $("desk-search-lit").value,
 });
 const key = (k) => {
   const e = new window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
@@ -57,32 +56,30 @@ $("desk-search-input").focus();
 // ── The arrows move the light at once, and send nothing ─────────────────────
 const down = key("ArrowDown");
 assert.ok(down.defaultPrevented, "ArrowDown is the box's, not the caret's");
-assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"], field: "1" });
+assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"] });
 key("ArrowDown");
 key("ArrowDown");
 assert.equal(lit().active, "desk-search-hit-2", "the light stops at the last hit");
 key("ArrowUp");
-assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"], field: "1" });
+assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"] });
 assert.deepEqual(pushed, [], "no key went to the server");
 
 // ── A patch that re-draws the same hits keeps the light ─────────────────────
 $("desk-search-options").innerHTML = options(["a", "b", "c"]);
 $("desk-search-input").setAttribute("aria-activedescendant", "desk-search-hit-0");
-$("desk-search-lit").setAttribute("value", "0");
 await tick();
-assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"], field: "1" });
+assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"] });
 
-// Enter keeps the local index in sync.
-$("desk-search-lit").value = "0";
+// Enter's form carries the lit hit's document.
 key("Enter");
-assert.equal($("desk-search-lit").value, "1", "Enter's form carries the lit hit");
+$("desk-search-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+assert.equal($("desk-search-form").elements.hit_id.value, "b", "Enter's form carries the lit hit");
 
 // ── New hits: the first is lit again ────────────────────────────────────────
 $("desk-search-options").innerHTML = options(["x", "y"]);
 $("desk-search-input").setAttribute("aria-activedescendant", "desk-search-hit-0");
-$("desk-search-lit").setAttribute("value", "0");
 await tick();
-assert.deepEqual(lit(), { active: "desk-search-hit-0", selected: ["true", "false"], field: "0" });
+assert.deepEqual(lit(), { active: "desk-search-hit-0", selected: ["true", "false"] });
 key("ArrowDown");
 assert.equal(lit().active, "desk-search-hit-1");
 

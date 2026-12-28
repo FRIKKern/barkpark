@@ -53,7 +53,6 @@ defmodule BarkparkWeb.Studio.Desk.Search do
             aria-controls="desk-search-options"
             aria-activedescendant={@hits != [] && option_id(0)}
           />
-          <input type="hidden" id="desk-search-lit" name="lit" value="0" disabled />
           <input type="hidden" name="shown" />
           <input type="hidden" name="hit_type" />
           <input type="hidden" name="hit_id" />
