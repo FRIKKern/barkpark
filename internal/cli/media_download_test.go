@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,6 +32,7 @@ func newMediaDownloadFake(t *testing.T) (manifest.Context, func() string) {
 	for id, name := range map[string]string{
 		"up": "Logo.png", "low": "logo.png", "same": "logo.png", "pre": "low-LOGO.png",
 		"nfc": "bl\u00e5b\u00e6r.png", "nfd": "bla\u030ab\u00e6r.png", "sz": "stra\u00dfe.png", "ss": "STRASSE.png",
+		"part": "logo.png.partial", "part2": "low-logo.png.partial",
 	} { // each of these files holds its own id
 		assets[id] = map[string]any{"id": id, "originalName": name, "path": "2026/" + id + ".png", "size": len(id)}
 		files["2026/"+id+".png"] = id
@@ -196,4 +198,42 @@ func TestMediaDownloadKeepsBothFilesOfOneName(t *testing.T) {
 	t.Run("one asset three times with --force", func(t *testing.T) {
 		run(t, "low,low,low", "logo.png,low-logo.png,low-logo.png", "--force")
 	})
+}
+
+// A file is written under another name until it is whole. That name is never
+// one another asset of the call has, or one that was in the folder before.
+func TestMediaDownloadLeavesPartialNamesAlone(t *testing.T) {
+	ctx, _ := newMediaDownloadFake(t)
+	for _, c := range []struct {
+		ids, before string // before is a file that was in the folder
+		want        map[string]string
+	}{
+		{"part,low", "", map[string]string{"logo.png.partial": "part", "logo.png": "low"}},
+		{"up,part2,low", "", map[string]string{"Logo.png": "up", "low-logo.png.partial": "part2", "low-logo.png": "low"}},
+		{"low", "logo.png.partial", map[string]string{"logo.png.partial": "mine", "logo.png": "low"}},
+		{"bad", "bad.png.partial", map[string]string{"bad.png.partial": "mine"}},
+	} {
+		for _, flags := range [][]string{nil, {"--force"}} {
+			t.Run(strings.Join(append([]string{c.ids}, flags...), " "), func(t *testing.T) {
+				dir := t.TempDir()
+				if c.before != "" {
+					if err := os.WriteFile(filepath.Join(dir, c.before), []byte("mine"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				code, stdout, stderr := runDocVerb(runMediaDownload, ctx, globals{}, append([]string{c.ids, "--out", dir}, flags...)...)
+				if (code == exitOK) != (c.ids != "bad") {
+					t.Errorf("exit %d\n%s%s", code, stdout, stderr)
+				}
+				got := map[string]string{}
+				entries, _ := os.ReadDir(dir)
+				for _, e := range entries {
+					got[e.Name()] = readDownloaded(t, filepath.Join(dir, e.Name()))
+				}
+				if !maps.Equal(got, c.want) {
+					t.Errorf("the folder holds %v, want %v\n%s%s", got, c.want, stdout, stderr)
+				}
+			})
+		}
+	}
 }
