@@ -288,3 +288,31 @@ func TestMediaDownloadNameOfASavedFileIsTaken(t *testing.T) {
 		}
 	}
 }
+
+// The second fetch of low failed. A disk that ignores a final dot can then
+// save another asset under the name chosen for that failed fetch. A hard link
+// makes two spellings refer to one file here too, even on Linux.
+func TestMediaDownloadChecksNameAgainAfterFailure(t *testing.T) {
+	dir := t.TempDir()
+	names := mediaDownloadNames{asked: map[string]bool{}, given: map[string]string{}, taken: map[string]bool{}}
+	names.pick(dir, "up", "Logo.png")
+	names.pick(dir, "low", "logo.png")
+	if got := names.pick(dir, "low", "logo.png"); got != "low-2.png" {
+		t.Fatalf("second fetch chose %q, want low-2.png", got)
+	}
+	other := filepath.Join(dir, names.pick(dir, "c", "other.png"))
+	if err := os.WriteFile(other, []byte("c"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(other, filepath.Join(dir, "low-2.png")); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Lstat(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names.saved = append(names.saved, st)
+	if got := names.pick(dir, "low", "logo.png"); got != "low-3.png" {
+		t.Fatalf("retry chose %q, want low-3.png to keep c with --force", got)
+	}
+}
