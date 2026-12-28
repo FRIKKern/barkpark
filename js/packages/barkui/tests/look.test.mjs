@@ -132,10 +132,12 @@ describe('with no data-look', () => {
       expect(['top', 'right'].map(read), shape).toEqual([undefined, undefined])
     }
   })
-  it('not one rule of either look reaches any part, on any screen', () => {
-    let read = 0
-    const reached = []
-    for (const screen of Object.keys(SCREENS)) {
+  // Every element of every part against every rule of the looks is slow work on a busy machine, so each screen is a test
+  // of its own.
+  for (const screen of Object.keys(SCREENS))
+    it(`not one rule of either look reaches any part, on ${screen}`, () => {
+      let read = 0
+      const reached = []
       const { rules, look } = own(screen)
       expect(rules.length, screen).toBeGreaterThan(60)
       for (const part of parts) for (const html of ['', 'data-profile="quiet"', 'data-corner="smooth" data-skin="ember"', 'data-surface="inverse"']) {
@@ -145,10 +147,9 @@ describe('with no data-look', () => {
           for (const { rule } of look.matching(el)) reached.push(`${screen}, ${html || 'no attribute'}, ${part.name}: ${rule.selector}`)
         }
       }
-    }
-    expect(read).toBeGreaterThan(5000)
-    expect(reached).toEqual([])
-  })
+      expect(read, screen).toBeGreaterThan(4000)
+      expect(reached).toEqual([])
+    })
   it('and with either every one of the six parts is reached, so the test above is not looking at nothing', () => {
     const { look } = own('a mouse')
     for (const which of ['clean', 'retro']) for (const name of LOOKED) {
