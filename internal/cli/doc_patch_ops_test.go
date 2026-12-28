@@ -34,9 +34,18 @@ func runDocPatch(t *testing.T, g globals, tail ...string) (code int, output stri
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		var batch struct{ Mutations []map[string]map[string]any }
-		_ = json.Unmarshal(body, &batch)
-		for _, m := range batch.Mutations {
+		// A struct would accept "Mutations", but the server requires "mutations".
+		var batch map[string][]map[string]map[string]any
+		if err := json.Unmarshal(body, &batch); err != nil {
+			t.Errorf("decode patch body: %v", err)
+		}
+		if len(batch) != 1 || len(batch["mutations"]) != 1 {
+			t.Errorf("want exactly one mutation under %q, got %s", "mutations", body)
+		}
+		for _, m := range batch["mutations"] {
+			if len(m) != 1 || m["patch"] == nil {
+				t.Errorf("want only a patch object, got %v", m)
+			}
 			patches = append(patches, m["patch"])
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -78,6 +87,26 @@ func TestDocPatchOpsUnsetAndIncTakeTheServerShape(t *testing.T) {
 	}
 	if !reflect.DeepEqual(ops, want) || !reflect.DeepEqual(rest, []string{"post", "p1", "--", "--inc"}) {
 		t.Errorf("ops = %#v\nrest = %v", ops, rest)
+	}
+}
+
+func TestDocPatchOpsSendExactKeys(t *testing.T) {
+	for _, tc := range []struct {
+		flag, arg, key string
+		value          any
+	}{
+		{"--inc", "views=1", "inc", map[string]any{"views": float64(1)}},
+		{"--dec", "stock:=2.5", "dec", map[string]any{"stock": 2.5}},
+		{"--unset", "subtitle", "unset", []any{"subtitle"}},
+		{"--set-if-missing", "tags:=[]", "setIfMissing", map[string]any{"tags": []any{}}},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			code, out, builtin, patches := runDocPatch(t, globals{}, "post", "p1", tc.flag, tc.arg)
+			want := map[string]any{"id": "p1", "type": "post", tc.key: tc.value}
+			if !builtin || code != exitOK || len(patches) != 1 || !reflect.DeepEqual(patches[0], want) {
+				t.Fatalf("builtin=%v exit=%d sent %#v\nwant one patch %#v\n%s", builtin, code, patches, want, out)
+			}
+		})
 	}
 }
 
