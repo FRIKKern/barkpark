@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +34,7 @@ func newMediaDownloadFake(t *testing.T) (manifest.Context, func() string) {
 		"d": "B-Logo.png", "e": "2-B-LOGO.PNG",
 		"f": "Σ.png", "g": "ς.png",
 		"h": "B-logo.png.PARTIAL",
+		"i": "BAD.PNG",
 	} {
 		path := "2026/" + id + ".png"
 		assets[id] = map[string]any{"id": id, "originalName": name, "path": path, "size": len(id)}
@@ -155,6 +157,11 @@ func TestMediaDownloadNamesDifferOnlyByCase(t *testing.T) {
 				if err != nil || len(entries) != len(tc.want) {
 					t.Fatalf("want %d files, got %v (error %v)", len(tc.want), entries, err)
 				}
+				for _, entry := range entries {
+					if !slices.Contains(tc.want, entry.Name()) {
+						t.Errorf("unexpected name %q, want one of %v", entry.Name(), tc.want)
+					}
+				}
 				for i, id := range strings.Split(tc.ids, ",") {
 					dest := filepath.Join(dir, tc.want[i])
 					if got := readDownloaded(t, dest); got != id || !strings.Contains(stdout, "saved   "+dest+"  "+id) {
@@ -163,6 +170,51 @@ func TestMediaDownloadNamesDifferOnlyByCase(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestMediaDownloadKeepsExistingPartial(t *testing.T) {
+	ctx, _ := newMediaDownloadFake(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "b-logo.png.partial"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runDocVerb(runMediaDownload, ctx, globals{}, "a,b", "--out", dir)
+	if code != exitOK || !strings.Contains(stdout, "2 saved, 0 failed") {
+		t.Fatalf("exit %d, want both downloads saved:\n%s%s", code, stdout, stderr)
+	}
+	want := map[string]string{"Logo.png": "a", "b-logo.png": "b", "b-logo.png.partial": "mine"}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != len(want) {
+		t.Fatalf("want both downloads and the original file, got %v (error %v)", entries, err)
+	}
+	for name, contents := range want {
+		if got := readDownloaded(t, filepath.Join(dir, name)); got != contents {
+			t.Errorf("%s contains %q, want %q", name, got, contents)
+		}
+	}
+}
+
+func TestMediaDownloadFailedTransferReservesName(t *testing.T) {
+	ctx, _ := newMediaDownloadFake(t)
+	dir := t.TempDir()
+	partial := filepath.Join(dir, "bad.png.partial")
+	if err := os.WriteFile(partial, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runDocVerb(runMediaDownload, ctx, globals{}, "bad,i", "--out", dir)
+	if code == exitOK || !strings.Contains(stderr, "1 file(s) failed: bad") || !strings.Contains(stdout, "1 saved, 1 failed") {
+		t.Fatalf("exit %d, want only bad to fail:\n%s%s", code, stdout, stderr)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 || entries[0].Name() != "bad.png.partial" || entries[1].Name() != "i-BAD.PNG" {
+		t.Fatalf("want the original file and i-BAD.PNG after the short read, got %v (error %v)", entries, err)
+	}
+	if got := readDownloaded(t, partial); got != "mine" {
+		t.Errorf("bad.png.partial contains %q, want mine", got)
+	}
+	if got := readDownloaded(t, filepath.Join(dir, "i-BAD.PNG")); got != "i" {
+		t.Errorf("i-BAD.PNG contains %q, want i", got)
 	}
 }
 
