@@ -5612,7 +5612,6 @@
   ];
   var notifDeliveryFilter = { channel: null, status: null, event: null };
   var notifDeliveryRows = null; // the accumulated FILTERED page list
-  var notifDeliveryLoadSeq = 0; // bumped per new list; an older list's answers are dropped
   // True while the signed-in user is a plain member: the server fences the log to
   // their own address, so the surface must say so and must not offer the channel
   // axis. Set once per render from the role, never guessed from the rows.
@@ -5903,44 +5902,33 @@
   }
 
   function toggleNotifDeliveryMore(show) {
-    var wrap = $("#notif-del-more");
+    var wrap = $("#notif-del-more"), btn = $("#notif-del-load-more");
     if (wrap) wrap.hidden = !show;
+    if (btn) { btn.disabled = false; btn.textContent = "Load more"; }
   }
 
-  // Page ONE of the (possibly filtered) log. A filter change re-enters here, so
-  // the accumulated list is dropped — a new filter is a new trail, and carrying
-  // the old rows over would mix two result sets under one heading.
+  // Page ONE of the (possibly filtered) log. Each call starts a new list, and an
+  // answer for an earlier one is dropped, so two filters never share a heading.
   function loadNotifDeliveries() {
     var box = $("#notif-deliveries-body");
     if (!box) return;
     box.innerHTML = '<div class="loading">Loading delivery log&hellip;</div>';
-    var filtered = notifDeliveryFiltered();
-    var seq = ++notifDeliveryLoadSeq;
-    // Load more has nothing to continue from until this page answers.
-    notifDeliveryRows = null;
+    var mine = notifDeliveryRows = [];
     toggleNotifDeliveryMore(false);
-    restoreNotifDeliveryMore();
     api("GET", notifDeliveriesQuery(null)).then(function (r) {
-      if (seq !== notifDeliveryLoadSeq) return; // a newer filter owns the log
+      if (notifDeliveryRows !== mine) return;
       if (!(r.ok && r.data && Array.isArray(r.data.deliveries))) {
-        notifDeliveryRows = null;
         // cch-w40-s1: the status and body were always here — the copy just never
         // asked for them, so a permanent 403 read as a momentary blip.
         box.innerHTML = notifDeliveriesErrorHtml(r.status, r.data);
-        toggleNotifDeliveryMore(false);
         return;
       }
       notifDeliveryRows = r.data.deliveries;
-      box.innerHTML = notifDeliveriesBodyHtml(notifDeliveryRows, filtered, notifDeliverySelfScoped);
+      box.innerHTML = notifDeliveriesBodyHtml(notifDeliveryRows, notifDeliveryFiltered(), notifDeliverySelfScoped);
       // A full page is the only honest reason to offer more: the server capped
       // us, so there may be older rows. A short page IS the end of the trail.
       toggleNotifDeliveryMore(notifDeliveryRows.length === NOTIF_DELIVERY_PAGE);
     });
-  }
-
-  function restoreNotifDeliveryMore() {
-    var btn = $("#notif-del-load-more");
-    if (btn) { btn.disabled = false; btn.textContent = "Load more"; }
   }
 
   // The next page of the SAME filtered trail, walked by the keyset cursor.
@@ -5951,13 +5939,11 @@
     var beforeId = notifDeliveriesCursorId(rows);
     var btn = $("#notif-del-load-more");
     if (btn) { btn.disabled = true; btn.textContent = "Loading…"; }
-    var seq = notifDeliveryLoadSeq;
     api("GET", notifDeliveriesQuery(before, beforeId)).then(function (r) {
-      if (seq !== notifDeliveryLoadSeq) return; // a newer filter owns the log
-      restoreNotifDeliveryMore();
+      if (notifDeliveryRows !== rows) return; // a newer list has taken over
       if (!(r.ok && r.data && Array.isArray(r.data.deliveries))) {
         toast({ kind: "error", title: "Couldn't load more", body: friendly(r.data, "Please try again.") });
-        return;
+        return toggleNotifDeliveryMore(true);
       }
       var more = r.data.deliveries;
       if (more.length) {
@@ -23975,10 +23961,7 @@
   }
   // The full accumulated normalised feed (grows with Load more), plus the
   // per-entry / per-group open memory (a repaint must re-open what was read).
-  var activityEntries = null; // null = no list for the current filter yet
-  var activityLoadSeq = 0;    // bumped per new list; an older list's answers are dropped
-  var activityReading = false; // page one of the current list is being read
-  var activityPending = false; // something happened meanwhile: read once more after it
+  var activityEntries = null;
   var activityExpanded = {};
   var activityGroupOpen = {};
 
@@ -24092,47 +24075,20 @@
     });
   }
 
-  // A new list for the current filter: Load more has nothing to continue from
-  // until page one answers, and one still on its way belongs to the old list.
-  function startActivityList(entries, more) {
-    activityEntries = entries;
-    activityLoadSeq++;
-    var btn = $("#activity-load-more");
-    if (btn) btn.disabled = false;
-    toggleActivityMore(more);
-  }
-
-  // opts.quiet (a live event): the list stays on screen while the newest page is
-  // read, and that page is then put on top of the older rows already fetched.
-  // One read at a time: every answer is drawn, and events that arrive during a
-  // read share ONE refresh after it.
-  function loadActivity(opts) {
-    if (opts && opts.quiet && activityReading) { activityPending = true; return; }
-    var body = $("#activity-body");
-    var quiet = !!(opts && opts.quiet && activityEntries);
-    if (!quiet) {
-      body.innerHTML = '<div class="loading">Loading activity&hellip;</div>';
-      startActivityList(null, false);
-      // a fresh read is not refused until it says so — a retry must be able to
-      // bring the filter row back
-      activityDenied = false;
-      paintActivityFilters();
-      ensureActivityActors();
-    }
-    var seq = activityLoadSeq;
-    activityReading = true;
-    activityPending = false;
+  function loadActivity() {
+    var body = $("#activity-body"), asked = activityQuery(null);
+    body.innerHTML = '<div class="loading">Loading activity&hellip;</div>';
+    activityEntries = null; // nothing to continue from yet, and a late Load more is dropped
+    toggleActivityMore(false);
+    // a fresh read is not refused until it says so — a retry must be able to
+    // bring the filter row back
+    activityDenied = false;
+    paintActivityFilters();
+    ensureActivityActors();
     api("GET", activityQuery(null)).then(function (r) {
-      if (seq !== activityLoadSeq) return;
-      activityReading = false;
-      // signed out or refused: asking again would only be refused again
-      if (r.status === 401 || r.status === 403) activityPending = false;
-      var list = r.data && r.data.events;
-      if (quiet && r.status !== 403) {
-        // a failed or unreadable answer says nothing about the list on screen
-        if (r.ok && Array.isArray(list)) mergeNewestActivity(list);
-        return;
-      }
+      if (asked !== activityQuery(null)) return; // another filter was chosen meanwhile
+      activityEntries = ((r.ok && r.data && r.data.events) || []).map(auditEntry);
+      toggleActivityMore(activityEntries.length === ACTIVITY_PAGE);
       if (!r.ok) {
         // cch-w36-bl — THE CHIPS GO WITH THE FEED THEY FILTER. paintActivityFilters
         // runs BEFORE this read is issued, so a refused reader was left holding a
@@ -24150,30 +24106,10 @@
         body.innerHTML = '<div class="empty-state"><h2>Couldn\'t load activity</h2><p>' +
           esc(readFailureCopy(r, "You don't have access to this activity.",
             "The activity feed couldn't be loaded, and the answer didn't say why.")) + "</p></div>";
-        startActivityList(null, false); // a Load more still on its way is dropped too
         return;
       }
-      activityEntries = (Array.isArray(list) ? list : []).map(auditEntry);
       paintActivity();
-      toggleActivityMore(activityEntries.length === ACTIVITY_PAGE);
-    }).then(function () {
-      if (activityPending && !activityReading && currentView() === "activity") loadActivity({ quiet: true });
     });
-  }
-
-  function mergeNewestActivity(list) {
-    var page = list.map(auditEntry);
-    var inPage = {};
-    page.forEach(function (e) { inPage[e.key] = true; });
-    var older = activityEntries.filter(function (e) { return !inPage[e.key]; });
-    if (older.length === activityEntries.length) {
-      // Nothing in common: the list was empty, or more happened than one page
-      // holds. Joining the two would hide the gap, so start over from the top.
-      startActivityList(page, page.length === ACTIVITY_PAGE);
-    } else {
-      activityEntries = page.concat(older);
-    }
-    paintActivity();
   }
 
   function loadMoreActivity() {
@@ -24187,22 +24123,18 @@
     var before = last.at;
     var beforeId = last.id || null;
     var btn = $("#activity-load-more");
-    var seq = activityLoadSeq;
     btn.disabled = true;
     api("GET", activityQuery(before, beforeId)).then(function (r) {
-      if (seq !== activityLoadSeq) return; // another list has taken over
-      btn.disabled = false;
-      if (r.status === 403) { loadActivity(); return; } // access was withdrawn: clear the list and say so
-      var more = r.data && r.data.events;
-      if (!r.ok || !Array.isArray(more)) {
+      if (activityEntries !== entries) return; // a newer list has taken over
+      if (!r.ok) {
         toast({ kind: "error", title: "Couldn't load more", body: friendly(r.data, "Please try again.") });
-        return;
+        return toggleActivityMore(true);
       }
+      var more = (r.data && r.data.events) || [];
       if (more.length) {
         // Re-coalesce the WHOLE accumulated list and repaint — a same-key run
         // spanning the page boundary must fold as one, which an append can't do.
-        // (activityEntries, not `entries`: a live event may have added rows on top.)
-        activityEntries = activityEntries.concat(more.map(auditEntry));
+        activityEntries = entries.concat(more.map(auditEntry));
         paintActivity();
       }
       toggleActivityMore(more.length === ACTIVITY_PAGE);
@@ -24210,8 +24142,9 @@
   }
 
   function toggleActivityMore(show) {
-    var wrap = $("#activity-more");
+    var wrap = $("#activity-more"), btn = $("#activity-load-more");
     if (wrap) wrap.hidden = !show;
+    if (btn) btn.disabled = false;
   }
 
   // ONE delegated listener each on the feed (tlv Details / group Show-all) and
@@ -24760,7 +24693,7 @@
       // An audited mutation (delete / go-live / site create / member / token /
       // subscription) just landed an event; refresh Activity if it's open, and
       // the instance Timeline tab (C8) — its feed is half audit entries.
-      if (v === "activity") loadActivity({ quiet: true });
+      if (v === "activity") loadActivity();
       else if (v === "instance") refreshInstanceTimeline();
     },
     github: function (v) {
@@ -31687,9 +31620,7 @@
       // of a humanized slug. Impure (fetch + paint), driven with the same
       // driveLoader/recordingDom rig as loadInstanceSites/loadTokens above.
       // (loadOverview is already exported below for the refetch-storm harness.)
-      loadFleet: loadFleet, loadSites: loadSites, loadActivity: loadActivity,
-      loadMoreActivity: loadMoreActivity,
-      loadNotifDeliveries: loadNotifDeliveries, loadMoreNotifDeliveries: loadMoreNotifDeliveries,
+      loadFleet: loadFleet, loadSites: loadSites, loadActivity: loadActivity, loadMoreActivity: loadMoreActivity,
       overviewScopes: { full: OVERVIEW_FULL, fleet: OVERVIEW_FLEET, onboarding: OVERVIEW_ONBOARDING },
       overviewData: overviewData, // stable object identity — the harness resets its fields
       // C2/D45: the /new timeline's step vocabulary — pinned against the Go
@@ -32692,10 +32623,10 @@
       // GR79 leg 4: the delivery-log filter panel — the request-URL builder, the
       // keyset cursor, the chip row and the filter-aware body (all pure).
       notifDeliveriesQuery: notifDeliveriesQuery, notifDeliveriesCursor: notifDeliveriesCursor,
-      notifDeliveriesCursorId: notifDeliveriesCursorId,
+      notifDeliveriesCursorId: notifDeliveriesCursorId, loadNotifDeliveries: loadNotifDeliveries,
       notifDeliveryFiltersHtml: notifDeliveryFiltersHtml, notifDeliveryChipHtml: notifDeliveryChipHtml,
       notifDeliveriesBodyHtml: notifDeliveriesBodyHtml, notifDeliveryFilterState: notifDeliveryFilter,
-      notifDeliveryPage: NOTIF_DELIVERY_PAGE,
+      notifDeliveryPage: NOTIF_DELIVERY_PAGE, loadMoreNotifDeliveries: loadMoreNotifDeliveries,
       // wave 32 S2: the status axis, exported so a test can pin it by EQUALITY
       // against the server's `Delivery.statuses/0`. An inclusion loop (what the
       // harness had) is green in both drift directions and pins nothing.
