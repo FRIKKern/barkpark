@@ -34651,6 +34651,226 @@ test("stw2 c2: every key the console sends is one the SERVER actually reads", ()
   }
 });
 
+// ── A LATE ATTACH-DOMAIN ANSWER BELONGS TO THE DIALOG THAT SENT IT ──────────
+//
+// Escape stays live while POST /v1/barkparks/:id/domain is in flight, so the
+// answer can land after its dialog is gone and another one is open. The 202 arm
+// used to close whatever dialog was up and load the sender's instance into the
+// panel, whatever the address said; a refusal was written into a removed node
+// and reached nobody. Driven on the create-site rig above: real openModal, real
+// Escape handler, real submit listener.
+
+const LAD_A = { id: "bp-a", name: "Alfa" };
+const LAD_B = { id: "bp-b", name: "Bravo" };
+const LAD_PANEL = "<p>panel as painted</p>";
+
+function ladRealm() {
+  const r = csRealm(["modal-root", "modal-body", "app-shell", "inst-domain", "instance-body", "sites-body", "toast-stack"]);
+  const el = (id) => r.doc._reg.get(id) || null;
+  // The one browser fact the shared rig leaves out: replacing the body's markup
+  // DISCONNECTS the old controls. Added here, not in csDocument, so no other
+  // drive changes meaning.
+  const body = el("modal-body");
+  const raw = Object.getOwnPropertyDescriptor(body, "innerHTML");
+  Object.defineProperty(body, "innerHTML", {
+    configurable: true,
+    get() { return raw.get.call(this); },
+    set(html) {
+      for (const old of r.doc._bodyEls) old.isConnected = false;
+      raw.set.call(this, html);
+      for (const now of r.doc._bodyEls) now.isConnected = true;
+    },
+  });
+  r.h.wireModal();
+  el("modal-root").hidden = true;
+
+  // Every attach POST is HELD, in order, until the test releases it.
+  const held = [];
+  r.answers.push({
+    match: (p, m) => m === "POST" && /^\/v1\/barkparks\/[^/]+\/domain$/.test(p),
+    reply: () => new Promise((resolve) => held.push(resolve)),
+  });
+  // An EMPTY fleet: loadInstance then ends on its short "not found" paint, which
+  // is enough to see THAT the panel was reloaded without mounting five tabs.
+  r.answers.push({ match: (p, m) => m === "GET" && p === "/v1/barkparks", reply: r.reply(200, { barkparks: [] }) });
+  r.answers.push({ match: (p, m) => m === "GET" && p === "/v1/sites", reply: r.reply(200, { sites: [] }) });
+
+  return {
+    r, el, held,
+    go(hash) { r.box.location.hash = hash; el("instance-body").innerHTML = LAD_PANEL; },
+    open(bp) { el("inst-domain").focus(); r.h.openAttachDomainModal(bp); },
+    type(text) { const i = el("domain-input"); i.value = text; i.focus(); return i; },
+    submit() { el("domain-form").fire("submit", { preventDefault() {} }); },
+    escape() { r.doc._keydown.forEach((fn) => fn({ key: "Escape" })); },
+    async release(status, payload) {
+      assert.ok(held.length > 0, "rig: no attach request is waiting, so releasing one would prove nothing");
+      held.shift()(r.reply(status, payload)());
+      await csFlush();
+    },
+    posts: () => r.calls.filter((c) => c.method === "POST"),
+    fleetReads: () => r.calls.filter((c) => c.method === "GET" && c.path === "/v1/barkparks").length,
+    toasts: () => el("toast-stack").children.map((t) => t.innerHTML),
+  };
+}
+
+// Send A's domain, then dismiss the dialog with Escape before the answer.
+async function ladSendAndEscape(d) {
+  d.go("#instance/bp-a");
+  d.open(LAD_A);
+  d.type("alfa.example");
+  d.submit();
+  await csFlush();
+  assert.equal(d.posts().length, 1, "exactly one attach was sent");
+  assert.equal(d.posts()[0].path, "/v1/barkparks/bp-a/domain");
+  assert.equal(d.posts()[0].body.domain, "alfa.example");
+  assert.equal(d.el("domain-go").disabled, true, "the answer is still out");
+  d.escape();
+  assert.equal(d.el("modal-root").hidden, true, "Escape must work while the request is in flight");
+}
+
+// The dialog now open is `bp`'s, and nothing about it moved.
+function ladUntouched(d, bp, input, draft, when) {
+  assert.equal(d.el("modal-root").hidden, false, when + ": the open dialog must stay open");
+  assert.ok(d.el("modal-body").innerHTML.includes("<bdi>" + bp.name + "</bdi>"),
+    when + ": the dialog must still name its own instance, " + bp.name);
+  assert.equal(d.el("domain-input"), input, when + ": the field must be the same element, not a repaint");
+  assert.equal(input.value, draft, when + ": what the person typed must stand");
+  assert.equal(d.r.doc.activeElement, input, when + ": focus must stay in the field being typed in");
+  assert.equal(d.el("domain-error").hidden, true, when + ": another attach's outcome must not show here");
+  assert.equal(d.el("domain-error").textContent, "");
+  assert.equal(d.el("domain-go").disabled, false, when + ": this dialog has sent nothing, so its button stays live");
+}
+
+test("late attach: A's 202 leaves B's open dialog, draft, focus and panel alone", async () => {
+  const d = ladRealm();
+  // Put a fleet list in the cache first, so the last step can see it dropped.
+  d.r.h.loadSites();
+  await csFlush();
+  d.r.h.loadSites();
+  await csFlush();
+  assert.equal(d.fleetReads(), 1, "control: the second read is served from the cache");
+
+  await ladSendAndEscape(d);
+  d.go("#instance/bp-b");
+  d.open(LAD_B);
+  const input = d.type("butikk.example");
+
+  await d.release(202, { status: "attaching" });
+
+  ladUntouched(d, LAD_B, input, "butikk.example", "after A's 202");
+  assert.equal(d.r.box.location.hash, "#instance/bp-b");
+  assert.equal(d.el("instance-body").innerHTML, LAD_PANEL,
+    "the panel under #instance/bp-b must not be reloaded with instance A");
+  assert.equal(d.fleetReads(), 1, "nothing on B's screen asks for a reload");
+
+  // B's dialog still works, and still acts on B.
+  d.submit();
+  await csFlush();
+  assert.equal(d.posts().length, 2);
+  assert.equal(d.posts()[1].path, "/v1/barkparks/bp-b/domain");
+  assert.equal(d.posts()[1].body.domain, "butikk.example");
+
+  // A's save DID go through: the cached list from before it must not be reused.
+  d.r.h.loadSites();
+  await csFlush();
+  assert.equal(d.fleetReads(), 2, "the next view must read the fleet again, or A shows without its new domain");
+});
+
+test("late attach: the SAME instance opened twice — the first 202 reloads its page and leaves the second dialog alone", async () => {
+  const d = ladRealm();
+  await ladSendAndEscape(d);
+  d.open(LAD_A);
+  const input = d.type("butikk.example");
+
+  await d.release(202, { status: "attaching" });
+
+  // The id cannot tell these two dialogs apart; only the dialog itself can.
+  ladUntouched(d, LAD_A, input, "butikk.example", "after the first dialog's 202");
+  assert.equal(d.fleetReads(), 1, "A is on screen, so its page is read again exactly once");
+  assert.notEqual(d.el("instance-body").innerHTML, LAD_PANEL, "…and repainted, which is where the saved domain shows");
+
+  // The second dialog still owns its OWN answer.
+  d.submit();
+  await csFlush();
+  await d.release(409, { error: "already_attached", custom_host: "alfa.example" });
+  assert.equal(d.el("modal-root").hidden, false);
+  assert.equal(d.el("domain-error").hidden, false, "its own refusal shows inline");
+  assert.equal(d.el("domain-error").textContent, "This instance already answers on alfa.example.");
+  assert.equal(input.value, "butikk.example");
+  assert.equal(d.toasts().length, 0, "an inline refusal is not said twice");
+});
+
+test("late attach: a refusal never lands in the next dialog, and the person still hears it", async () => {
+  for (const [next, hash] of [[LAD_B, "#instance/bp-b"], [LAD_A, "#instance/bp-a"]]) {
+    for (const [status, payload, sentence] of [
+      [409, { error: "taken" }, "That domain is already in use."],
+      [422, { error: "invalid_domain" }, "That doesn&#39;t look like a valid domain name."],
+    ]) {
+      const when = next.name + " open, " + status;
+      const d = ladRealm();
+      await ladSendAndEscape(d);
+      d.go(hash);
+      d.open(next);
+      const input = d.type("butikk.example");
+
+      await d.release(status, payload);
+
+      ladUntouched(d, next, input, "butikk.example", when);
+      assert.equal(d.el("instance-body").innerHTML, LAD_PANEL, when + ": a refusal reloads nothing");
+      assert.equal(d.toasts().length, 1, when + ": the dismissed dialog cannot show it, so it must be a toast");
+      assert.ok(d.toasts()[0].includes(sentence), when + ": the reason; got " + d.toasts()[0]);
+      assert.ok(d.toasts()[0].includes("alfa.example") && d.toasts()[0].includes("Alfa"),
+        when + ": away from its dialog the refusal must name the domain and the instance; got " + d.toasts()[0]);
+    }
+  }
+});
+
+test("late attach: dismissed with nothing opened after — A's page reloads, any other page is left alone", async () => {
+  const on = ladRealm();
+  await ladSendAndEscape(on);
+  await on.release(202, { status: "attaching" });
+  assert.equal(on.el("modal-root").hidden, true);
+  assert.equal(on.r.doc.activeElement.id, "inst-domain", "Escape returned focus to the opener and the answer must not move it");
+  assert.equal(on.fleetReads(), 1, "still on A: the save shows there");
+
+  for (const hash of ["#fleet", "#instance/bp-b", "#site/bp-a"]) {
+    const off = ladRealm();
+    await ladSendAndEscape(off);
+    off.go(hash);
+    await off.release(202, { status: "attaching" });
+    assert.equal(off.el("instance-body").innerHTML, LAD_PANEL, hash + ": A must not be painted here");
+    assert.equal(off.fleetReads(), 0, hash + ": and no reload is asked for");
+  }
+});
+
+test("late attach, control: an answer whose dialog is STILL OPEN closes it, or is shown in it", async () => {
+  const ok = ladRealm();
+  ok.go("#instance/bp-a");
+  ok.open(LAD_A);
+  ok.type("alfa.example");
+  ok.submit();
+  await csFlush();
+  await ok.release(202, { status: "attaching" });
+  assert.equal(ok.el("modal-root").hidden, true, "a 202 closes its own dialog");
+  assert.equal(ok.r.doc.activeElement.id, "inst-domain", "…and gives focus back to the opener");
+  assert.equal(ok.fleetReads(), 1, "…and reloads the instance");
+
+  const no = ladRealm();
+  no.go("#instance/bp-a");
+  no.open(LAD_A);
+  const input = no.type("alfa.example");
+  no.submit();
+  await csFlush();
+  await no.release(409, { error: "taken" });
+  assert.equal(no.el("modal-root").hidden, false);
+  assert.equal(no.el("domain-error").hidden, false);
+  assert.equal(no.el("domain-error").textContent, "That domain is already in use.");
+  assert.equal(input.value, "alfa.example");
+  assert.equal(no.el("domain-go").disabled, false, "the button is live again for another try");
+  assert.equal(no.el("domain-go").textContent, "Attach domain");
+  assert.equal(no.toasts().length, 0);
+});
+
 // ── cch-w49-bl · THE FIVE PLAIN-MEMBER FENCES, SWEPT WITH THE MONEY FENCE'S
 //    DOUBLE DISSOCIATION ─────────────────────────────────────────────────────
 //
