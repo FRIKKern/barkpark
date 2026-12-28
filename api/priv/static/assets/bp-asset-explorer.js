@@ -1695,9 +1695,11 @@
 
       await this._fetchAssetDetail(doc);
       if (this._assetPanel !== panel) return;
-      this._loadRelations(doc);
-      // "Used in": bp-asset-explorer-usage.js, loaded first.
-      if (window.BpAssetExplorerUsage) window.BpAssetExplorerUsage.load(this, doc);
+      // Relations and "Used in": bp-asset-explorer-usage.js, loaded first.
+      if (window.BpAssetExplorerUsage) {
+        window.BpAssetExplorerUsage.loadRelations(this, doc);
+        window.BpAssetExplorerUsage.load(this, doc);
+      }
     }
 
     _inspectorPreview(doc, kind, previewUrl) {
@@ -2051,45 +2053,6 @@
         this._renderCollectionInspector();
       } catch (_e) {
         this._toast(this._t("Could not create collection"));
-      }
-    }
-
-    async _loadRelations(doc) {
-      const el = this._inspectorBody && this._inspectorBody.querySelector(".bp-ae-relations");
-      const panel = this._assetPanel;
-      if (!el || !doc._blobId || !panel || panel.blobId !== doc._blobId) return;
-
-      try {
-        const r = await fetch(
-          this._mediaBase() + "/" + encodeURIComponent(doc._blobId) + "/relations",
-          { credentials: "same-origin", headers: this._headers() }
-        );
-        if (!r.ok) return;
-        const data = await r.json();
-        if (this._assetPanel !== panel) return;
-        const outbound = (data && data.result && data.result.outbound) || [];
-        const inbound = (data && data.result && data.result.inbound) || [];
-        if (!outbound.length && !inbound.length) return;
-        el.hidden = false;
-        const lines = [];
-        outbound.forEach((edge) => {
-          const title =
-            (edge.asset && edge.asset.asset && edge.asset.asset.title) ||
-            edge.assetDocId ||
-            "?";
-          lines.push("→ " + esc(edge.relation) + ": " + esc(title));
-        });
-        inbound.forEach((edge) => {
-          const title =
-            (edge.asset && edge.asset.asset && edge.asset.asset.title) ||
-            edge.assetDocId ||
-            "?";
-          lines.push("← " + esc(edge.relation) + ": " + esc(title));
-        });
-        el.innerHTML =
-          "<strong>" + this._e("Relations") + "</strong><div>" + lines.join("<br/>") + "</div>";
-      } catch (_e) {
-        /* optional */
       }
     }
 

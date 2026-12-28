@@ -16,7 +16,7 @@ window.fetch = async () => ({
   status: 200,
   json: async () => ({ result: { assets: [], collections: [{ id: "col-1", title: "Covers" }] } }),
 });
-for (const file of ["bp-search-intel.js", "bp-asset-explorer.js"]) {
+for (const file of ["bp-search-intel.js", "bp-asset-explorer-usage.js", "bp-asset-explorer.js"]) {
   window.eval(readFileSync(new URL(`../../priv/static/assets/${file}`, import.meta.url), "utf8"));
 }
 
