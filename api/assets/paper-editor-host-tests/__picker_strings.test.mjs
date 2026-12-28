@@ -64,7 +64,7 @@ check("data-strings from the server: the menu speaks the workspace's language", 
 
 check("the default chrome carries no English literal the workspace locale cannot reach", () => {
   const src = fs.readFileSync(SRC, "utf8");
-  for (const lit of [">Browse library<", ">Remove<", "<span>Upload</span>", ">Alt text<", 'placeholder="Describe the image']) {
+  for (const lit of [">Browse library<", ">Remove<", "<span>Upload</span>", ">Alt text<", 'placeholder="Describe the image', '_setError("Upload']) {
     assert.ok(!src.includes(lit), `chrome literal still hard-coded: ${lit}`);
   }
 });
@@ -87,6 +87,7 @@ check("a partial or malformed data-strings falls back per key, never throws", ()
 // ride the empty element as data-label-* in the viewer's language, and the
 // stylesheet shows them through attr().
 let PickerClass = null;
+let uploadSandbox = null;
 {
   const sb = {
     window: {},
@@ -96,6 +97,7 @@ let PickerClass = null;
     console,
   };
   sb.window.HTMLElement = HTMLElementStub;
+  uploadSandbox = sb;
   vm.createContext(sb);
   vm.runInContext(fs.readFileSync(SRC, "utf8"), sb, { filename: "bp-media-picker.js" });
 }
@@ -136,6 +138,84 @@ check("the paper-editor shell shows the stamped labels, not English literals", (
   for (const lit of ['content: "+ Add image"', 'content: "Add an image"', 'content: "Add a featured image"', 'content: "Drop a file']) {
     assert.ok(!shell.includes(lit), `English CSS content still hard-coded: ${lit}`);
   }
+});
+
+// A refused upload spoke fixed English, and "try again" was the advice for a
+// file that is too large. The refusals below are the ones the server answers:
+//   413 payload_too_large  endpoint.ex parse_body (the body limit) and
+//                          media.ex check_size (the operator's own limit)
+//   401 unauthorized       a dead or missing credential: OptionalSessionToken
+//                          (scoped route), RequireBearerOrSessionToken (flat)
+//   403 not_a_member       ResolveWorkspace: an ended cookie session on the
+//                          scoped route, and a member who lost their seat
+const UPLOAD_NB = {
+  upload_too_large: "Bildet er for stort.",
+  upload_signed_out: "Du er logget ut.",
+  upload_no_access: "Logget ut, eller uten tilgang.",
+  upload_failed: "Opplastingen mislyktes (%{status}).",
+  upload_offline: "Ingen forbindelse.",
+  not_an_image: "%{file} er %{type}, ikke et bilde.",
+  that_file: "Filen",
+};
+// The words the picker shows when the server answers `status` with `error`.
+async function refusedUpload(status, error, strings) {
+  const el = Object.create(PickerClass.prototype);
+  Object.assign(el, { _strings: strings, said: "" });
+  el._dataset = () => "production";
+  el._token = () => "";
+  el._scopePrefix = () => "/w/acme/p/site";
+  el._setBusy = () => {};
+  el._setError = (msg) => { el.said = msg; };
+  uploadSandbox.FormData = class { append() {} };
+  uploadSandbox.fetch = async () => {
+    if (status === 0) throw new TypeError("Failed to fetch");
+    return {
+      ok: false,
+      status,
+      json: async () => {
+        if (!error) throw new SyntaxError("not JSON");
+        return { error };
+      },
+    };
+  };
+  await el._upload({ name: "cover.jpg", type: "image/jpeg" });
+  return el.said;
+}
+const NOT_A_MEMBER = { code: "forbidden", reason: "not_a_member" };
+const REFUSALS = [
+  ["a file that is too large (413)", 413, { code: "payload_too_large" }, UPLOAD_NB.upload_too_large, /too large.*smaller/],
+  ["a proxy's 413 without JSON", 413, null, UPLOAD_NB.upload_too_large, /too large.*smaller/],
+  ["an ended session (401)", 401, { code: "unauthorized" }, UPLOAD_NB.upload_signed_out, /session has ended\. Sign in again/],
+  ["no session on the scoped route (403 not_a_member)", 403, NOT_A_MEMBER, UPLOAD_NB.upload_no_access, /signed out, or no longer have access.*Sign in again/],
+  ["a read-only member (403)", 403, { code: "forbidden" }, "Opplastingen mislyktes (403).", /^Upload failed \(403\) — try again or pick from the library\.$/],
+  ["a 403 without JSON", 403, null, "Opplastingen mislyktes (403).", /^Upload failed \(403\)/],
+  ["a server fault (500)", 500, { code: "internal_error" }, "Opplastingen mislyktes (500).", /^Upload failed \(500\) — try again or pick from the library\.$/],
+  ["no answer at all", 0, null, UPLOAD_NB.upload_offline, /^Upload failed — check your connection and try again\.$/],
+];
+for (const [what, status, error, nb, en] of REFUSALS) {
+  const saidNb = await refusedUpload(status, error, UPLOAD_NB);
+  const saidEn = await refusedUpload(status, error, undefined);
+  check(`a refused upload says why in the Studio's language: ${what}`, () => {
+    assert.equal(saidNb, nb);
+    assert.match(saidEn, en);
+  });
+}
+
+check("a file that is no image is refused in the Studio's language, its name kept as written", () => {
+  const refuse = (file, strings) => {
+    const el = Object.create(PickerClass.prototype);
+    el._strings = strings;
+    el._setError = (msg) => { el.said = msg; };
+    el._takeFile(file);
+    return el.said;
+  };
+  assert.equal(refuse({ name: "notes.txt", type: "text/plain" }, UPLOAD_NB), "notes.txt er text/plain, ikke et bilde.");
+  assert.equal(refuse({ name: "", type: "text/plain" }, UPLOAD_NB), "Filen er text/plain, ikke et bilde.");
+  assert.equal(refuse({ name: "$& %{type}.txt", type: "text/plain" }, UPLOAD_NB), "$& %{type}.txt er text/plain, ikke et bilde.");
+  assert.equal(
+    refuse({ name: "notes.txt", type: "text/plain" }),
+    "notes.txt is text/plain — choose an image file (JPEG, PNG, GIF, WebP or SVG)."
+  );
 });
 
 if (failures > 0) {
