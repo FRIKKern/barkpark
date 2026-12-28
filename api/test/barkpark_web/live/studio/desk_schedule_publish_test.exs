@@ -22,6 +22,7 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
   @item ~s([data-desk-doc-action="schedule-publish"])
   @dialog ~s([data-desk-dialog="schedule-publish"])
   @pending "[data-desk-schedule-pending]"
+  @needs_approval "The draft changed and must be approved again to be published."
 
   setup do
     ws_id = TenancyFixtures.default_workspace_id!()
@@ -104,6 +105,22 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
     view |> element("#{@dialog} form") |> render_submit(%{"at" => value})
   end
 
+  # Scheduled and approved, two days ahead: the one pending row.
+  defp plan(view, c) do
+    {value, _at, _local} = ahead(c.zone)
+    schedule(view, value)
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
+    assert [%{status: "scheduled"} = row] = rows(c.id)
+    row
+  end
+
+  # The title typed in the form: its autosave writes the draft.
+  defp type_title(view, title) do
+    view
+    |> element("[data-pane-editing] #editor-form")
+    |> render_change(%{"_target" => ["doc", "title"], "doc" => %{"title" => title}})
+  end
+
   test "the events pass the Studio's gate as Publish does; cancelling is a write" do
     assert Caps.classify("desk-schedule-open") == :publish
     assert Caps.classify("desk-schedule-publish") == :publish
@@ -154,6 +171,22 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
     assert [%{status: "cancelled"}] = rows(c.id)
     refute has_element?(view, @pending)
     assert "Schedule publish…" in items(view)
+  end
+
+  # The job publishes only the revision that was approved, so a saved change
+  # ends the promise: the line may not go on saying when it publishes.
+  test "a title saved after the approval replaces the promise at once", %{conn: conn} = c do
+    view = open(user_conn(conn, c.ws_id, "admin"), c)
+    plan(view, c)
+    assert has_element?(view, @pending, "Publishes")
+
+    type_title(view, "Sooner")
+
+    assert {:ok, %{title: "Sooner"}} =
+             Content.get_document("drafts." <> c.id, c.type, @dataset)
+
+    refute has_element?(view, @pending, "Publishes")
+    assert has_element?(view, @pending, @needs_approval)
   end
 
   test "a past time is refused with a message, and nothing is scheduled", %{conn: conn} = c do
