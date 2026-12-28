@@ -78,5 +78,267 @@ assert.deepEqual(pressed(".bp-ae-collection"), ["All assets=false", "Covers=true
 
 assert.equal(el.querySelector(".bp-ae-new-collection").getAttribute("aria-label"), "New folder");
 
-console.log("ok asset explorer keyboard: Upload is a button, toggles carry aria-pressed, + is named");
+// The inspector belongs to the file it shows. Each answer below is held back
+// and given by hand, so one for file A can land after file B was selected.
+// It used to be painted onto B: A's lock, A's address under Copy link, and a
+// Check out that locked A.
+const hits = ["a", "b"].map((x) => ({
+  id: `blob-${x}`,
+  assetDocId: `asset-${x}`,
+  originalName: `${x}.png`,
+  mimeType: "image/png",
+  originalUrl: `/media/files/${x}-list-original.png`,
+  previewUrl: `/media/files/${x}-list-preview.png`,
+  thumbnailUrl: `/media/files/${x}-list-thumb.png`,
+}));
+const detail = (x, asset = {}, extra = {}) => ({
+  id: `blob-${x}`,
+  originalUrl: `/media/files/${x}-original.png`,
+  previewUrl: `/media/files/${x}-preview.png`,
+  thumbnailUrl: `/media/files/${x}-thumb.png`,
+  visibility: "public",
+  asset: { title: `${x}.png`, ...asset },
+  ...extra,
+});
+const lockedDetail = (x, who) => detail(x, { checkedOutBy: "user:1" }, { checkoutLabel: who });
+const relatedTo = (title) => ({
+  outbound: [{ relation: "derivative", asset: { asset: { title } } }],
+  inbound: [],
+});
+
+let waiting = [];
+const reply = (status, result) => ({ ok: status < 400, status, json: async () => ({ result }) });
+window.fetch = (url) => {
+  const path = String(url);
+  const m = path.match(/\/blob-([ab])(?:\/(relations|checkout|undo-checkout))?(?:\?|$)/);
+  if (m) {
+    return new Promise((resolve, reject) =>
+      waiting.push({
+        file: m[1],
+        what: m[2] || "detail",
+        answer: (status, result) => resolve(reply(status, result)),
+        fail: () => reject(new Error("offline")),
+      }),
+    );
+  }
+  if (/\/collections\?/.test(path)) return Promise.resolve(reply(200, { collections: [] }));
+  return Promise.resolve(reply(200, { hits, total: hits.length, facets: {} }));
+};
+const copied = [];
+Object.defineProperty(window.navigator, "clipboard", {
+  configurable: true,
+  value: { writeText: async (text) => void copied.push(text) },
+});
+// jsdom has no layout: selecting scrolls the card into view.
+window.HTMLElement.prototype.scrollIntoView = () => {};
+
+const asked = (file, what) => waiting.filter((w) => w.file === file && w.what === what).length;
+// The oldest unanswered request of this kind.
+const take = (file, what) => {
+  const i = waiting.findIndex((w) => w.file === file && w.what === what);
+  assert.notEqual(i, -1, `a ${what} request for file ${file} is waiting`);
+  return waiting.splice(i, 1)[0];
+};
+const give = async (request, status, result) => {
+  request.answer(status, result);
+  await tick(10);
+};
+
+async function library() {
+  waiting = [];
+  const ex = window.document.createElement("bp-asset-explorer");
+  ex.setAttribute("scope-prefix", "/w/agency/p/default");
+  window.document.body.appendChild(ex);
+  await tick();
+  const body = ex.querySelector(".bp-ae-inspector-body");
+  const part = (name) => body.querySelector(`.bp-ae-${name}`);
+  return {
+    ex,
+    body,
+    part,
+    select(x) {
+      const card = ex.querySelector(`.bp-ae-grid [data-id="asset-${x}"]`);
+      assert.ok(card, `file ${x} is in the list`);
+      card.click();
+      assert.equal(part("inspector-title").textContent, `${x}.png`);
+    },
+    copy(kind) {
+      const before = copied.length;
+      part("copy-toggle").click();
+      body.querySelector(`.bp-ae-copy-dropdown [data-link="${kind}"]`).click();
+      assert.equal(copied.length, before + 1, `Copy link, ${kind}, copies one address`);
+      return copied[copied.length - 1];
+    },
+    // What the panel says about the lock: the badge, and which button is offered.
+    lock() {
+      return {
+        badge: part("checkout-row").hidden ? "" : part("checkout-row").textContent,
+        checkOut: !part("checkout").hidden,
+        release: !part("undo-checkout").hidden,
+      };
+    },
+  };
+}
+const UNKNOWN = { badge: "", checkOut: false, release: false };
+const FREE = { badge: "", checkOut: true, release: false };
+const lockedBy = (who) => ({ badge: `Checked out by ${who}`, checkOut: false, release: true });
+
+// 1. A's answer lands after B's: everything in the panel is still B's.
+{
+  const lib = await library();
+  lib.select("a");
+  lib.select("b");
+  const lateA = take("a", "detail");
+  await give(take("b", "detail"), 200, detail("b"));
+  assert.deepEqual(lib.lock(), FREE);
+  lib.part("checkout").focus();
+  const shown = lib.body.innerHTML;
+
+  await give(lateA, 200, lockedDetail("a", "Kari Eksempel"));
+  assert.equal(lib.copy("original"), "/media/files/b-original.png", "Copy link gives the shown file's address");
+  assert.equal(lib.copy("preview"), "/media/files/b-preview.png");
+  assert.equal(lib.copy("thumb"), "/media/files/b-thumb.png");
+  assert.deepEqual(lib.lock(), FREE, "A's lock is not shown on B");
+  assert.equal(lib.body.innerHTML, shown, "A's late answer changes nothing in B's panel");
+  assert.equal(window.document.activeElement, lib.part("checkout"), "focus stays on B's Check out");
+  assert.equal(asked("a", "relations"), 0, "A's relations are not read for B's panel");
+
+  lib.part("checkout").click();
+  assert.equal(asked("b", "checkout"), 1, "Check out locks the shown file");
+  assert.equal(asked("a", "checkout"), 0, "Check out never locks the file left behind");
+}
+
+// 2. A's answer lands while B's is still on the way: B offers no lock button
+// yet, a press does nothing, and Copy link already gives B's address.
+{
+  const lib = await library();
+  lib.select("a");
+  lib.select("b");
+  await give(take("a", "detail"), 200, detail("a"));
+  assert.deepEqual(lib.lock(), UNKNOWN, "B's lock is unknown until B's own answer");
+  lib.part("checkout").click();
+  lib.part("undo-checkout").click();
+  for (const x of ["a", "b"]) {
+    assert.equal(asked(x, "checkout") + asked(x, "undo-checkout"), 0, `no lock change is sent for ${x}`);
+  }
+  assert.equal(lib.copy("original"), "/media/files/b-list-original.png");
+  await give(take("b", "detail"), 200, lockedDetail("b", "Kari Eksempel"));
+  assert.deepEqual(lib.lock(), lockedBy("Kari Eksempel"), "B's own answer is used");
+  assert.equal(lib.copy("original"), "/media/files/b-original.png");
+}
+
+// 3. B has no relations of its own: A's never stand under it.
+{
+  const lib = await library();
+  lib.select("a");
+  lib.select("b");
+  const lateA = take("a", "detail");
+  await give(take("b", "detail"), 200, detail("b"));
+  await give(take("b", "relations"), 200, { outbound: [], inbound: [] });
+  await give(lateA, 200, detail("a"));
+  if (asked("a", "relations")) await give(take("a", "relations"), 200, relatedTo("a-crop.png"));
+  assert.equal(lib.part("relations").hidden, true, "B shows no relations");
+  assert.equal(lib.part("relations").textContent, "");
+
+  // The relations answer itself is the late one.
+  lib.select("a");
+  await give(take("a", "detail"), 200, detail("a"));
+  const lateRelations = take("a", "relations");
+  lib.select("b");
+  await give(take("b", "detail"), 200, detail("b"));
+  await give(lateRelations, 200, relatedTo("a-crop.png"));
+  assert.equal(lib.part("relations").hidden, true);
+  await give(take("b", "relations"), 200, relatedTo("b-crop.png"));
+  assert.equal(lib.part("relations").hidden, false, "B's own relations are shown");
+  assert.match(lib.part("relations").textContent, /b-crop\.png/);
+  assert.doesNotMatch(lib.part("relations").textContent, /a-crop\.png/);
+}
+
+// 4. A, B, then A again, and the first answer for A comes last: it is older
+// than the one on screen, so the lock it does not know about stays.
+{
+  const lib = await library();
+  lib.select("a");
+  const firstA = take("a", "detail");
+  lib.select("b");
+  lib.select("a");
+  await give(take("a", "detail"), 200, lockedDetail("a", "Kari Eksempel"));
+  await give(firstA, 200, detail("a"));
+  assert.deepEqual(lib.lock(), lockedBy("Kari Eksempel"), "the older answer does not undo the newer");
+  assert.equal(asked("a", "relations"), 1, "the shown panel reads its relations once");
+}
+
+// 5. Answers that fail. A's failure leaves B alone; B, deleted by someone
+// else, offers no lock button and takes nothing from A.
+{
+  const lib = await library();
+  lib.select("a");
+  lib.select("b");
+  const lateA = take("a", "detail");
+  await give(take("b", "detail"), 200, detail("b"));
+  const shown = lib.body.innerHTML;
+  lateA.fail();
+  await tick(10);
+  assert.equal(lib.body.innerHTML, shown, "a failed answer for A changes nothing in B's panel");
+  assert.equal(asked("a", "relations"), 0);
+
+  lib.select("a");
+  lib.select("b");
+  const laterA = take("a", "detail");
+  await give(take("b", "detail"), 404, null);
+  await give(laterA, 200, lockedDetail("a", "Kari Eksempel"));
+  assert.deepEqual(lib.lock(), UNKNOWN);
+  assert.equal(lib.copy("original"), "/media/files/b-list-original.png", "without an answer the address is still B's");
+}
+
+// 6. The panel is closed meanwhile: the answer opens and asks nothing.
+{
+  const lib = await library();
+  lib.select("a");
+  const lateA = take("a", "detail");
+  lib.ex.querySelector('.bp-ae-filter[data-kind="all"]').click();
+  await tick(10);
+  await give(lateA, 200, lockedDetail("a", "Kari Eksempel"));
+  assert.equal(lib.body.hidden, true, "the panel stays closed");
+  assert.equal(lib.ex.querySelector(".bp-ae-inspector-empty").hidden, false);
+  assert.equal(asked("a", "relations"), 0, "nothing more is read for a closed panel");
+  lib.select("b");
+  assert.deepEqual(lib.lock(), UNKNOWN);
+  assert.equal(lib.copy("original"), "/media/files/b-list-original.png");
+}
+
+// 7. Check out pressed on A, and the user moves on before it is done.
+{
+  const lib = await library();
+  lib.select("a");
+  await give(take("a", "detail"), 200, detail("a"));
+  lib.part("checkout").click();
+  const locking = take("a", "checkout");
+  lib.select("b");
+  await give(take("b", "detail"), 200, detail("b"));
+  const shown = lib.body.innerHTML;
+  await give(locking, 200, {});
+  if (asked("a", "detail")) await give(take("a", "detail"), 200, lockedDetail("a", "you"));
+  assert.equal(lib.body.innerHTML, shown, "A's new lock is not shown on B");
+  assert.equal(lib.copy("original"), "/media/files/b-original.png");
+
+  // Back on A before it is done: A's panel shows the lock, also when the
+  // answer from before the lock comes last.
+  lib.select("a");
+  await give(take("a", "detail"), 200, detail("a"));
+  lib.part("checkout").click();
+  const lockingAgain = take("a", "checkout");
+  lib.select("b");
+  lib.select("a");
+  const beforeLock = take("a", "detail");
+  await give(lockingAgain, 200, {});
+  await give(take("a", "detail"), 200, lockedDetail("a", "you"));
+  assert.deepEqual(lib.lock(), lockedBy("you"));
+  await give(beforeLock, 200, detail("a"));
+  assert.deepEqual(lib.lock(), lockedBy("you"), "the answer from before the lock does not hide it");
+}
+
+console.log(
+  "ok asset explorer keyboard: Upload is a button, toggles carry aria-pressed, + is named, the inspector keeps to the shown file",
+);
 window.close();
