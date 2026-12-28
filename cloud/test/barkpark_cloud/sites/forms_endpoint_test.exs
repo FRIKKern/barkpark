@@ -2,15 +2,34 @@ defmodule BarkparkCloud.Sites.FormsEndpointTest do
   @moduledoc """
   Turning a site's forms on and off against a box that keeps the publish rule
   (`FormsBox`): what is sent, what is live afterwards, and whose work survives.
-  No database.
-  """
-  use ExUnit.Case, async: true
 
-  alias BarkparkCloud.FormsBox
+  The box's row is stored and owns its url host: `Registry.reveal_admin_token/1`
+  gives the admin token to no other row.
+  """
+  use BarkparkCloud.DataCase, async: true
+
+  alias BarkparkCloud.{Accounts, FormsBox, Registry, UrlClaimFixtures}
   alias BarkparkCloud.Registry.{Barkpark, Site, Vault}
   alias BarkparkCloud.Sites.Forms
 
   @id "form-endpoint-blog"
+  @box_url "https://acme.barkpark.cloud"
+
+  setup do
+    n = System.unique_integer([:positive])
+    {:ok, team} = Accounts.create_team(%{name: "Team #{n}", slug: "team-#{n}"})
+    {:ok, bp} = Registry.register_barkpark(team, %{name: "BP #{n}", slug: "bp-#{n}"})
+
+    bp
+    |> Ecto.Changeset.change(
+      url: @box_url,
+      admin_token_encrypted: Vault.encrypt("instance-admin-token")
+    )
+    |> Repo.update!()
+    |> UrlClaimFixtures.claim_url_host!()
+
+    :ok
+  end
 
   defp site(attrs \\ %{}) do
     Map.merge(
@@ -25,12 +44,7 @@ defmodule BarkparkCloud.Sites.FormsEndpointTest do
     )
   end
 
-  defp bp do
-    %Barkpark{
-      url: "https://acme.barkpark.cloud",
-      admin_token_encrypted: Vault.encrypt("instance-admin-token")
-    }
-  end
+  defp bp, do: Repo.get_by!(Barkpark, url: @box_url)
 
   defp content(attrs \\ %{}) do
     Map.merge(
