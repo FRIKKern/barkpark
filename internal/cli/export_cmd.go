@@ -300,12 +300,12 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 	// writeLine puts one line in the output. It does not count documents:
 	// the server's incomplete marker goes through it too, and is no document.
 	// A failed write ends the export: `bp export > backup.ndjson` on a full
-	// disk must not go on and report a whole backup. A Windows reader that has
-	// gone is no such fault: the export reads on.
+	// disk must not go on and report a whole backup. A Windows pipe whose reader
+	// has gone is no such fault: the export reads on.
 	var writeErr error
 	writeLine := func(line string) error {
 		n, err := io.WriteString(out.stdout, line+"\n")
-		if windowsReaderGone(err) {
+		if windowsReaderGone(out.stdout, err) {
 			n, err = len(line)+1, nil
 		}
 		byteCount += int64(n)
@@ -455,7 +455,8 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 			return code
 		}
 	} else if err := flush(); err != nil {
-		out.errf("export: cannot flush the output: %v — %s is PARTIAL, do not restore from it", err, target)
+		// The bytes may all be there, but nothing says so.
+		out.errf("export: cannot flush the output: %v — %s may be PARTIAL, do not restore from it", err, target)
 		return exitGeneric
 	} else if sigCtx.Err() != nil {
 		// Ctrl-C during the sync, which can be long on a slow drive.

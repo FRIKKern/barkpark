@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"runtime"
 	"syscall"
@@ -21,40 +22,62 @@ const (
 )
 
 // windowsReaderGone reports a write into a pipe nobody reads any more, as in
-// `bp export | head`, on Windows. macOS and Linux end bp with SIGPIPE at that
-// write, so no error comes back there, and no write to a file, pipe or terminal
-// on those systems fails with these numbers.
-func windowsReaderGone(err error) bool {
+// `bp export | head`, on Windows. The numbers mean this only there, and only
+// from a pipe: from a file they are a failed write. macOS and Linux end bp with
+// SIGPIPE at that write, so no error comes back there.
+func windowsReaderGone(stdout io.Writer, err error) bool {
+	if exportGOOS != "windows" {
+		return false
+	}
+	if mode, ok := stdoutMode(stdout); !ok || mode&fs.ModeNamedPipe == 0 {
+		return false
+	}
 	return errors.Is(err, winBrokenPipe) || errors.Is(err, winNoData) || errors.Is(err, winPipeNotConnected)
 }
 
+// stdoutMode tells a file from a pipe or a terminal. ok is false when nothing
+// is known about stdout.
+func stdoutMode(w io.Writer) (mode fs.FileMode, ok bool) {
+	f, ok := w.(interface{ Stat() (os.FileInfo, error) })
+	if !ok {
+		return 0, false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return 0, false
+	}
+	return info.Mode(), true
+}
+
 // syncStdout asks the disk under a redirected stdout whether every byte landed:
-// a network drive can take the writes and report the loss only here. A
-// terminal, a pipe, and a drive that cannot sync have no answer to give. When
-// Stat fails nothing is known about stdout, so the sync decides.
+// a network drive can take the writes and report the loss only here. A terminal
+// or a pipe has no answer to give. When nothing is known about stdout, the sync
+// decides. On macOS and Linux an error here is never waved through.
 func syncStdout(w io.Writer) error {
 	s, ok := w.(interface{ Sync() error })
 	if !ok {
 		return nil
 	}
-	if f, ok := w.(*os.File); ok {
-		if info, err := f.Stat(); err == nil && !info.Mode().IsRegular() {
-			return nil
+	if mode, ok := stdoutMode(w); ok && !mode.IsRegular() {
+		return nil
+	}
+	err := s.Sync()
+	if syncUnsupported(exportGOOS, err) {
+		return nil
+	}
+	// A Mac drive without F_FULLFSYNC can answer ENOTTY or EINVAL. It may still
+	// know a plain fsync, which Go tries by itself only after ENOTSUP.
+	if exportGOOS == "darwin" && (errors.Is(err, syscall.ENOTTY) || errors.Is(err, syscall.EINVAL)) {
+		if f, ok := w.(interface{ Fd() uintptr }); ok {
+			return plainFsync(f.Fd())
 		}
 	}
-	if err := s.Sync(); !syncUnsupported(exportGOOS, err) {
-		return err
-	}
-	return nil
+	return err
 }
 
-// syncUnsupported tells a drive that cannot sync from one that lost data. macOS
-// answers ENOTTY where a drive has no F_FULLFSYNC. A Windows drive without
-// FlushFileBuffers answers with a number that means something else elsewhere: 1
-// is EPERM on macOS and Linux.
+// syncUnsupported tells a Windows drive without FlushFileBuffers from one that
+// lost data. Its numbers mean something else on macOS and Linux: 1 is EPERM.
 func syncUnsupported(goos string, err error) bool {
-	if goos == "windows" && (errors.Is(err, winInvalidFunction) || errors.Is(err, winInvalidParameter)) {
-		return true
-	}
-	return errors.Is(err, errors.ErrUnsupported) || errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTTY)
+	return goos == "windows" &&
+		(errors.Is(err, winInvalidFunction) || errors.Is(err, winInvalidParameter) || errors.Is(err, errors.ErrUnsupported))
 }
