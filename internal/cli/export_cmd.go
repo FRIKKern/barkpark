@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/FRIKKern/barkpark/internal/apiclient"
@@ -299,10 +300,14 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 	var byteCount int64
 	// writeLine puts one line in the output. It does not count documents:
 	// the server's incomplete marker goes through it too, and is no document.
+	// A failed write ends the export: `bp export > backup.ndjson` on a full
+	// disk must not go on and report a whole backup.
+	var writeErr error
 	writeLine := func(line string) error {
-		out.outf("%s", line)
-		byteCount += int64(len(line)) + 1 // +1 for the newline `outf` adds
-		return nil
+		n, err := io.WriteString(out.stdout, line+"\n")
+		byteCount += int64(n)
+		writeErr = err
+		return err
 	}
 	target := exportTarget()
 	hash := sha256.New()
@@ -310,7 +315,7 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 	// sidecar is written and its error is fatal: a sidecar that appeared while
 	// the last bytes were still in a buffer would attest a file that does not
 	// yet exist in the form it describes.
-	flush := func() error { return nil }
+	flush := func() error { return syncStdout(out.stdout) }
 	// closeArtifact releases the `--out` file handle before the rename, so the
 	// bytes are the OS's problem and not a buffer's. It is a no-op without --out.
 	closeArtifact := func() error { return nil }
@@ -411,7 +416,7 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		out.errf("export: INTERRUPTED after %d documents — %s is PARTIAL, do not restore from it",
 			docs, target)
 		return exitGeneric
-	case err != nil && docs > 0:
+	case err != nil && (docs > 0 || writeErr != nil):
 		out.errf("export: %v — stopped after %d documents; %s is PARTIAL, do not restore from it",
 			err, docs, target)
 		return exitGeneric
@@ -444,6 +449,9 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		if code := promoteExportOut(out, outPath, partialPath); code != exitOK {
 			return code
 		}
+	} else if err := flush(); err != nil {
+		out.errf("export: cannot flush the output: %v — %s is PARTIAL, do not restore from it", err, target)
+		return exitGeneric
 	}
 
 	if subset {
@@ -478,6 +486,25 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		return exportMedia(out, ctx, dataset, mediaDir, wanted)
 	}
 	return exitOK
+}
+
+// syncStdout asks the disk under a redirected stdout whether every byte landed:
+// a network drive can take the writes and report the loss only here. A
+// terminal, a pipe, and a drive that cannot sync have no answer to give.
+func syncStdout(w io.Writer) error {
+	s, ok := w.(interface{ Sync() error })
+	if !ok {
+		return nil
+	}
+	if f, ok := w.(*os.File); ok {
+		if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+	}
+	if err := s.Sync(); !errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, syscall.EINVAL) {
+		return err
+	}
+	return nil
 }
 
 // writeExportMeta writes the sidecar — called ONLY after a clean stream and a
