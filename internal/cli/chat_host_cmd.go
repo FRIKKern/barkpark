@@ -283,7 +283,7 @@ func runChatHostRevoke(out *writer, g globals, ctx manifest.Context, args []stri
 		return rc
 	}
 	if !confirmChatHostRevoke(out, g, ctx, host) {
-		out.errf("aborted: %s was not revoked", host.Name)
+		sayAborted(out, "%s was not revoked", host.Name)
 		return exitUsage
 	}
 	status, body, err := chatHostDelete(ctx, "/"+url.PathEscape(host.ID))
@@ -326,13 +326,17 @@ func confirmChatHostRevoke(out *writer, g globals, ctx manifest.Context, host ch
 		return true
 	}
 	if !destroyStdinIsTTY(destroyStdin) {
-		out.userErr("%s This needs confirmation — re-run with --yes.", what)
+		earlyError(out, "usage", exitUsage, "%s This needs confirmation — re-run with --yes.", what)
 		return false
 	}
 	fmt.Fprintf(out.stderr, "%s [y/N] ", what)
 	line, _ := bufio.NewReader(destroyStdin).ReadString('\n')
 	answer := strings.TrimSpace(strings.ToLower(line))
-	return answer == "y" || answer == "yes"
+	if answer == "y" || answer == "yes" {
+		return true
+	}
+	earlyErrorBody(out, "usage", host.Name+" was not revoked: not confirmed")
+	return false
 }
 
 // resolveChatHost finds a live host by exact name or id.

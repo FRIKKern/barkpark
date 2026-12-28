@@ -301,7 +301,7 @@ func confirmDestroy(out *writer, g globals, ctx manifest.Context, m *manifest.Ma
 	// reading an ambient one would put a credential inventory the operator never
 	// asked for on their screen.
 	if msg, refuse := requireStatedScope(ctx, cmd, target); refuse {
-		out.userErr("%s", msg)
+		earlyError(out, "usage", exitUsage, "%s", msg)
 		return false
 	}
 
@@ -324,7 +324,7 @@ func confirmDestroy(out *writer, g globals, ctx manifest.Context, m *manifest.Ma
 	}
 
 	if !destroyStdinIsTTY(destroyStdin) {
-		out.userErr("destroying this %s needs confirmation — re-run with --yes", target.kind)
+		earlyError(out, "usage", exitUsage, "destroying this %s needs confirmation — re-run with --yes", target.kind)
 		return false
 	}
 
@@ -335,7 +335,11 @@ func confirmDestroy(out *writer, g globals, ctx manifest.Context, m *manifest.Ma
 	fmt.Fprint(out.stderr, prompt)
 	line, _ := bufio.NewReader(destroyStdin).ReadString('\n')
 	answer := strings.TrimSpace(strings.ToLower(line))
-	return answer == "y" || answer == "yes"
+	if answer == "y" || answer == "yes" {
+		return true
+	}
+	earlyErrorBody(out, "usage", "destroying this "+target.kind+" was not confirmed")
+	return false
 }
 
 // destroyPreview resolves ref against the sibling list command and renders the

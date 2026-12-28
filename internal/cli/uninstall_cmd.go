@@ -99,8 +99,7 @@ func runUninstall(out *writer, g globals, args []string) int {
 	// Real-run gate: --yes, or a one-line y/N confirm on a genuine TTY.
 	if !g.yes {
 		if !(isatty.IsTerminal(os.Stdin.Fd()) && isatty.IsTerminal(os.Stdout.Fd())) {
-			out.userErr("bp uninstall removes local state — re-run with --yes, or run it on an interactive terminal")
-			return exitUsage
+			return earlyError(out, "usage", exitUsage, "bp uninstall removes local state — re-run with --yes, or run it on an interactive terminal")
 		}
 		out.outf("bp uninstall — about to remove:")
 		writeUninstallList(out, actions)

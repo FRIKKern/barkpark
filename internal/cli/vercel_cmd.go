@@ -147,6 +147,9 @@ func runVercelQuickSetup(out *writer, g globals, args []string) int {
 	// One question for the whole flow, before the first write. --static never gets
 	// here: it writes to Vercel only.
 	if needsProdConfirm(out, ctx, g.yes) && !confirmProdWrite(out, manifest.Command{Noun: "vercel", Verb: "quick-setup"}, ctx) {
+		if typedJSON(out) {
+			return exitUsage // confirmProdWrite already wrote the JSON refusal.
+		}
 		const aborted = "aborted: prod write not confirmed"
 		if machine {
 			return vercelFail(out, true, "usage", aborted, exitUsage)

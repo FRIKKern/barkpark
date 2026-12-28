@@ -20,6 +20,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 
 	"github.com/FRIKKern/barkpark/internal/apiclient"
@@ -69,6 +70,10 @@ func Execute(args []string) int {
 
 	g, rest, err := parseGlobals(args)
 	if err != nil {
+		readOutputFlag(out, args)
+		if earlyErrorBody(out, "usage", err.Error()) {
+			return exitUsage
+		}
 		out.userErr("%v", err)
 		var valErr *flagValueError
 		if !errors.As(err, &valErr) {
@@ -95,7 +100,9 @@ func Execute(args []string) int {
 	}
 	if len(rest) == 0 {
 		// No noun: a bare `barkpark -v` etc. Print top usage.
-		usageTop(out)
+		if !earlyErrorBody(out, "usage", "no command was given; `bp --help` lists them") {
+			usageTop(out)
+		}
 		return exitUsage
 	}
 
@@ -141,8 +148,7 @@ func Execute(args []string) int {
 	// committed into a repo, never something to skip over quietly. `bp --version`
 	// stays reachable (it returns above, before context resolution).
 	if _, err := loadRepoFile(); err != nil {
-		out.userErr("%v", err)
-		return exitUsage
+		return earlyError(out, "usage", exitUsage, "%v", err)
 	}
 
 	// A `-s` value that is neither a saved server nor a URL is a typo, not a
@@ -568,7 +574,7 @@ serverPage:
 		}
 	}
 	if err != nil {
-		out.userErr("%v", err)
+		earlyError(out, "failed", exitGeneric, "%v", err)
 		// A HELP REQUEST THAT DIES HERE NEEDS A DIFFERENT SENTENCE
 		// (task-23c76938811ff2db). `bp <noun> <verb> --help` renders the
 		// manifest's own argument and flag table (usageCommand, below), so the
@@ -647,6 +653,9 @@ serverPage:
 				out.errf("%s", line)
 				out.errf("")
 			}
+		}
+		if verb == "" && !g.help && earlyErrorBody(out, "usage", fmt.Sprintf("`bp %s` needs a verb; `bp %s --help` lists them", noun, noun)) {
+			return exitUsage
 		}
 		usageNoun(page, tree, noun)
 		if verb == "" && !g.help {

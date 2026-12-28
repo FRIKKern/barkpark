@@ -204,7 +204,7 @@ func runMediaUploadBatch(out *writer, g globals, ctx manifest.Context, tail []st
 	}
 	if len(send) > 0 && needsProdConfirm(out, ctx, g.yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "media", Verb: "upload"}, ctx) {
-			out.errf("aborted: prod write not confirmed")
+			sayAborted(out, "prod write not confirmed")
 			return exitUsage
 		}
 	}

@@ -392,12 +392,12 @@ func runSchemaPush(out *writer, g globals, ctx manifest.Context, tail []string) 
 	// the server as it was.
 	if needsProdConfirm(out, ctx, g.yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "schema", Verb: "push"}, ctx) {
-			out.errf("aborted: prod write not confirmed")
+			sayAborted(out, "prod write not confirmed")
 			return exitUsage
 		}
 	}
 	if len(toDelete) > 0 && !confirmSchemaPrune(out, g, ctx, toDelete) {
-		out.errf("aborted: nothing was written")
+		sayAborted(out, "nothing was written")
 		return exitUsage
 	}
 
@@ -439,14 +439,18 @@ func confirmSchemaPrune(out *writer, g globals, ctx manifest.Context, names []st
 		return true
 	}
 	if !destroyStdinIsTTY(destroyStdin) {
-		out.userErr("schema push --prune deletes %d schema(s) from %s (%s) and needs confirmation — re-run with --yes",
+		earlyError(out, "usage", exitUsage, "schema push --prune deletes %d schema(s) from %s (%s) and needs confirmation — re-run with --yes",
 			len(names), exportScope(ctx), strings.Join(names, ", "))
 		return false
 	}
 	fmt.Fprintf(out.stderr, "Delete %d schema(s) from %s (%s)? [y/N] ", len(names), exportScope(ctx), strings.Join(names, ", "))
 	line, _ := bufio.NewReader(destroyStdin).ReadString('\n')
 	answer := strings.TrimSpace(strings.ToLower(line))
-	return answer == "y" || answer == "yes"
+	if answer == "y" || answer == "yes" {
+		return true
+	}
+	earlyErrorBody(out, "usage", "schema push --prune was not confirmed; nothing was written")
+	return false
 }
 
 // deleteSchemaForPush deletes one schema, without force: the server refuses a
