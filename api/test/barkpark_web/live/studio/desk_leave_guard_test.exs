@@ -204,8 +204,8 @@ defmodule BarkparkWeb.Studio.DeskLeaveGuardTest do
       asks!(a)
     end
 
-    test "Enter on a search hit asks", c do
-      a = held(c)
+    # Enter in the search with the other document's hit lit; the hit's href.
+    defp enter_on_link(a, c) do
       render_change(a |> element("#desk-search-form"), %{"value" => "T0"})
 
       assert eventually(fn ->
@@ -218,6 +218,7 @@ defmodule BarkparkWeb.Studio.DeskLeaveGuardTest do
 
       hit = ~s(a[data-desk-hit][href$=";#{c.id}-link"])
       read = fn selector, name -> a |> element(selector) |> render() |> attr(name) end
+      href = read.(hit, "href")
 
       # What the browser sends for the lit hit (`bp-desk.js`, `_onSearchSent`).
       render_submit(a |> element("#desk-search-form"), %{
@@ -227,7 +228,47 @@ defmodule BarkparkWeb.Studio.DeskLeaveGuardTest do
         "hit_id" => read.(hit, "data-hit-doc")
       })
 
+      href
+    end
+
+    test "Enter on a search hit asks", c do
+      a = held(c)
+      enter_on_link(a, c)
       asks!(a)
+      # The search is a modal, still open over the question: the browser is
+      # told to close it (`bp-desk-leave.js`, `__desk_leave.test.mjs`).
+      assert_push_event(a, "bp:desk-leave-asked", %{})
+    end
+
+    test "Enter on a search hit, then Stay or Escape: the held text and the search are kept", c do
+      a = held(c)
+
+      for stay <- [
+            fn -> a |> element(~s(#{@dialog} button[data-modal-focus])) |> render_click() end,
+            fn -> a |> element(@dialog) |> render_keydown(%{"key" => "Escape"}) end
+          ] do
+        enter_on_link(a, c)
+        asks!(a)
+        stay.()
+
+        assert_push_event(a, "bp:desk-leave-stayed", %{})
+        refute has_element?(a, @dialog)
+        assert title(a) == "T0 FAIL"
+        assert has_element?(a, @held)
+        assert has_element?(a, ~s(#desk-search-input[value="T0"]))
+        assert has_element?(a, "a[data-desk-hit]")
+      end
+    end
+
+    test "Enter on a search hit, then Leave opens that hit", c do
+      a = held(c)
+      href = enter_on_link(a, c)
+      asks!(a)
+
+      a |> element(~s(#{@dialog} button[phx-click="desk-leave-go"])) |> render_click()
+      assert_patch(a, href)
+      refute has_element?(a, @dialog)
+      assert eventually(fn -> has_element?(a, "#editor-form") and title(a) == "T0" end)
     end
 
     test "Create new asks before anything is made", c do

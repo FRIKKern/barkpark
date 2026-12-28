@@ -769,8 +769,14 @@ defmodule BarkparkWeb.Studio.DeskLive do
           |> Search.href(socket.assigns.desk.root, hit)
           |> Panes.in_perspective(socket.assigns.chain)
 
+        # The search is still open, a modal over the question: the browser
+        # closes it when told (`bp-desk-leave.js`).
         if LeaveGuard.ask?(socket) and not LeaveGuard.keeps_path?(socket, to),
-          do: {:noreply, LeaveGuard.ask(socket, {:event, "desk-search-open", params})},
+          do:
+            {:noreply,
+             socket
+             |> LeaveGuard.ask({:event, "desk-search-open", params})
+             |> push_event("bp:desk-leave-asked", %{})},
           else:
             {:noreply,
              socket
