@@ -338,7 +338,7 @@ func runCloudSupportAdd(out *writer, g globals, args []string) int {
 
 	if g.dryRun {
 		out.progressf("DRY RUN — bp cloud support add %s would run, in order:", r.name)
-		out.progressf("  1. create        reuse the box labeled %s=%s if one exists, else create an x86 warm-image box on hetzner trusting ssh key %s; a placement failure writes NOTHING", cloud.FleetSupportLabelKey, r.name, supportOr(os.Getenv("BARKPARK_SSH_KEY"), "(the project's only key; set --ssh-key or BARKPARK_SSH_KEY)"))
+		out.progressf("  1. create        reuse the box labeled %s=%s if one exists, else ask the main whether it takes the roster row, then create an x86 warm-image box on hetzner trusting ssh key %s; a placement failure writes NOTHING", cloud.FleetSupportLabelKey, r.name, supportOr(os.Getenv("BARKPARK_SSH_KEY"), "(the project's only key; set --ssh-key or BARKPARK_SSH_KEY)"))
 		out.progressf("  2. wait-ready    poll sshd on the box (budget %s); a reused box then skips the steps its %s records as done", supportReadyTimeout, supportProgressFile)
 		out.progressf("  3. roster-row    publish listener-%s {status:provisioning, ttl_s:%d} on %s (dataset %s)", r.name, supportProvisioningTTL, r.base, r.dataset)
 		out.progressf("  4. configure     freshen → secrets → migrate → admin-token → LOCAL health probe")
@@ -616,6 +616,10 @@ func (r *supportAddRun) stepCreate() (int, bool) {
 		}
 	}
 
+	if code, stop := r.checkRosterWrite(); stop {
+		return code, true
+	}
+
 	// Name the key the box will trust BEFORE it bills. When it was picked only
 	// because it is the project's single key, say so: that key is often the
 	// control plane's, which this machine does not hold.
@@ -783,45 +787,6 @@ func (r *supportAddRun) loadProgress() {
 		return
 	}
 	r.state("wait-ready", "this box already finished: "+strings.Join(done, ", "))
-}
-
-// stepRosterRow — ONLY now that a box exists (PDF-D56): publish the
-// provisioning row on the MAIN via the dataset-in-path mutate route. The
-// self-declared status rides in content.status — NEVER top-level (the
-// top-level key is the server-owned draft/published column).
-func (r *supportAddRun) stepRosterRow() (int, bool) {
-	r.state("roster-row", fmt.Sprintf("publishing listener-%s {status:provisioning, ttl_s:%d} on %s (dataset %s)", r.name, supportProvisioningTTL, r.base, r.dataset))
-	doc := map[string]any{
-		"_id":    "listener-" + r.name,
-		"_type":  "listener",
-		"_draft": false,
-		"content": map[string]any{
-			"worker":    r.name,
-			"status":    "provisioning",
-			"last_seen": supportClock().Format(time.RFC3339),
-			"ttl_s":     supportProvisioningTTL,
-		},
-	}
-	body := map[string]any{"mutations": []any{
-		map[string]any{"createOrReplace": doc},
-		// _draft:false is expressed mechanically: publish in the SAME atomic batch.
-		map[string]any{"publish": map[string]any{"id": "listener-" + r.name, "type": "listener"}},
-	}}
-	status, resp, err := supportMainJSON(http.MethodPost, r.base+"/v1/data/mutate/"+url.PathEscape(r.dataset), r.token, body)
-	if err != nil {
-		return r.fail("roster-row", "cannot reach the main: "+err.Error(),
-			fmt.Sprintf("box %s up at %s; NO roster row written", r.host.Name, r.host.IP),
-			"check the active main (`bp use`) and its token, then re-run `bp cloud support add "+r.name+"`",
-			exitGeneric)
-	}
-	if status < 200 || status >= 300 {
-		return r.fail("roster-row", fmt.Sprintf("main answered %d: %s", status, supportTrim(resp)),
-			fmt.Sprintf("box %s up at %s; NO roster row written", r.host.Name, r.host.IP),
-			"fix the main's token/permissions (the mutate route needs write) and re-run `bp cloud support add "+r.name+"`",
-			exitGeneric)
-	}
-	r.done("roster-row", fmt.Sprintf("published listener-%s (provisioning, ttl_s=%d)", r.name, supportProvisioningTTL))
-	return exitOK, false
 }
 
 // stepConfigure — the REDUCED go-live subset (PDF-D59) + LOCAL health probe.

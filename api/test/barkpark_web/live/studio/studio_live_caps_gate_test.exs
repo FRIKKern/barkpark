@@ -566,8 +566,8 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
   # Include both direct and inherited gate hosts.
   defp caps_gate_hosts do
     Path.join([File.cwd!(), @studio_live_root, "**/*.ex"])
-    |> Path.wildcard()
-    |> Enum.filter(&String.contains?(File.read!(&1), "Caps.attach("))
+    |> Barkpark.RawPath.wildcard()
+    |> Enum.filter(&String.contains?(Barkpark.RawFile.read!(&1), "Caps.attach("))
     |> Enum.map(&Path.relative_to(&1, File.cwd!()))
     |> Enum.concat([@desk_live_file, "#{@studio_live_root}/desk/editor_host.ex"])
     |> Enum.uniq()
@@ -577,7 +577,7 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
   defp scan_handle_event_heads(rel) do
     clauses =
       Path.join(File.cwd!(), rel)
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
       |> Code.string_to_quoted!()
       |> handle_event_clauses()
       |> Enum.sort_by(&elem(&1, 0))
@@ -658,7 +658,7 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
   defp chrome_per_view_events do
     {_ast, names} =
       Path.join(File.cwd!(), @chrome_file)
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
       |> Code.string_to_quoted!()
       |> Macro.prewalk([], fn
         {:@, _, [{:per_view_events, _, [{:sigil_w, _, [{:<<>>, _, [raw]}, _]}]}]} = node, _acc

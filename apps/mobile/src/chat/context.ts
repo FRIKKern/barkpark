@@ -99,11 +99,6 @@ export function contextField(ci: ContextIdentity, name: string): ContextField | 
   return ci.fields.find((f) => f.name === name)
 }
 
-/** The fields whose truths disagree — what ⚠ is painted on. */
-export function contextMismatches(ci: ContextIdentity): ContextField[] {
-  return ci.fields.filter((f) => f.mismatch)
-}
-
 /** The STORED config's claim about the connection — the persisted literal, the
  * half that can be stale. It is never displayed on its own: it is only ever the
  * thing reported when it disagrees with what the client actually dials. */

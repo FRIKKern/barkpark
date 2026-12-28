@@ -2,8 +2,10 @@
 set -euo pipefail
 
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/bp-paper-audit-test.XXXXXX")"
-trap 'trash "$tmp" >/dev/null 2>&1 || true' EXIT
+# shellcheck source=lib/harness.sh
+. "$repo/scripts/lib/harness.sh"
+harness_tmpdir bp-paper-audit-test || exit 1
+tmp="$TMP"
 
 cat >"$tmp/fake-bp" <<'FAKE_BP'
 #!/usr/bin/env bash
@@ -23,6 +25,18 @@ if [[ " $* " == *" search query "* ]]; then
   if [[ "${BP_FIXTURE_INVENTORY_FLAKY:-}" == "1" && "$(bp_count inventory)" -le 2 ]]; then
     printf '%s\n' '{"error":{"code":"internal_error","message":"server error (fixture)"},"ok":false}' >&2
     exit 8
+  fi
+  # The same failures as an error body on STDOUT, which is where bp puts them
+  # when -o json is typed. The text comes from the fixture, and every call is
+  # counted; _ONCE heals on call 2.
+  if [[ -n "${BP_FIXTURE_INVENTORY_STDOUT_ONCE:-}" && "$(bp_count inventory_stdout)" -le 1 ]]; then
+    printf '%s\n' "$BP_FIXTURE_INVENTORY_STDOUT_ONCE"
+    exit 1
+  fi
+  if [[ -n "${BP_FIXTURE_INVENTORY_STDOUT:-}" ]]; then
+    bp_count inventory_stdout >/dev/null
+    printf '%s\n' "$BP_FIXTURE_INVENTORY_STDOUT"
+    exit 1
   fi
   if [[ "${BP_FIXTURE_INVENTORY_REFUSED:-}" == "1" ]]; then
     # The real 2026-09-11..24 shape: -o json puts the envelope on STDOUT,
@@ -693,5 +707,77 @@ jq -e '
     "$(jq -r '.failures[0].cli.attempts' "$tmp/cli-dns-result.json")" >&2
   exit 1
 }
+
+# ── The inventory read: the same failures, told on STDOUT ─────────────────────
+# The inventory is read with -o json, and there bp tells an error as a JSON body
+# on stdout. The retry rule is the one above; only the place it reads is new.
+
+# inventory_calls <label> — how many times the inventory stub ran.
+inventory_calls() { cat "$tmp/counts-$1/bp_inventory_stdout" 2>/dev/null || printf 0; }
+
+# 13. Each retried shape heals on the second call: the internal_error envelope,
+#     an HTTP 500 page, and a transport error.
+inventory_heals() {
+  local label="$1" body="$2"
+  mkdir "$tmp/counts-$label"
+  PATH="$tmp:$PATH" BP_FIXTURE_INVENTORY_STDOUT_ONCE="$body" \
+    BP_FIXTURE_COUNT_DIR="$tmp/counts-$label" \
+    BP_AUDIT_BIN="$tmp/fake-bp" BP_AUDIT_BASE_URL="https://fixture.invalid" \
+    "$repo/scripts/audit-paper-readers.sh" >"$tmp/$label-result.json" || {
+    printf '%s: the inventory error on stdout was not retried to green\n' "$label" >&2
+    exit 1
+  }
+  jq -e '.ok and .inventory == 2 and .failed == 0' "$tmp/$label-result.json" >/dev/null
+  if [[ "$(inventory_calls "$label")" != "2" ]]; then
+    printf '%s: the inventory was read %s times, not 2\n' "$label" "$(inventory_calls "$label")" >&2
+    exit 1
+  fi
+}
+inventory_heals inventory-stdout-envelope \
+  '{"error":{"code":"internal_error","message":"server error (fixture)","status":500},"ok":false}'
+inventory_heals inventory-stdout-html500 \
+  '{"error":{"code":"failed","message":"fetch manifest: unexpected status 500 — <!DOCTYPE html>"},"ok":false}'
+inventory_heals inventory-stdout-transport \
+  '{"error":{"code":"failed","message":"Get \"https://fixture.invalid/v1/capabilities\": dial tcp 10.0.0.1:443: connect: connection refused"},"ok":false}'
+
+# 14. What must be seen on the first call, and what must still fail in the end.
+#     <label> <calls> <stdout>
+inventory_fails() {
+  local label="$1" calls="$2" body="$3"
+  mkdir "$tmp/counts-$label"
+  if PATH="$tmp:$PATH" BP_FIXTURE_INVENTORY_STDOUT="$body" \
+    BP_FIXTURE_COUNT_DIR="$tmp/counts-$label" \
+    BP_AUDIT_BIN="$tmp/fake-bp" BP_AUDIT_BASE_URL="https://fixture.invalid" \
+    "$repo/scripts/audit-paper-readers.sh" >"$tmp/$label-result.json"; then
+    printf '%s: a failed inventory read unexpectedly passed\n' "$label" >&2
+    exit 1
+  fi
+  jq -e '.ok == false and .error == "paper inventory query failed"' \
+    "$tmp/$label-result.json" >/dev/null
+  if [[ "$(inventory_calls "$label")" != "$calls" ]]; then
+    printf '%s: the inventory was read %s times, not %s\n' \
+      "$label" "$(inventory_calls "$label")" "$calls" >&2
+    exit 1
+  fi
+}
+# An outage that does not end spends the four attempts and fails.
+inventory_fails inventory-stdout-persistent 4 \
+  '{"error":{"code":"internal_error","message":"server error (fixture)","status":500},"ok":false}'
+# An unresolvable host is a config fault, whatever its tail says.
+inventory_fails inventory-stdout-dns 1 \
+  '{"error":{"code":"failed","message":"Get \"https://fixture.invalid/v1/capabilities\": dial tcp: lookup fixture.invalid on 8.8.8.8:53: read udp 10.0.0.2:53: i/o timeout"},"ok":false}'
+# A 4xx is an answer, also when its text mentions a timeout.
+inventory_fails inventory-stdout-4xx 1 \
+  '{"error":{"code":"invalid_query","message":"the filter i/o timeout is not a field","status":422},"ok":false}'
+# A broken .barkpark.json is the caller's to repair.
+inventory_fails inventory-stdout-repo-file 1 \
+  '{"error":{"code":"usage","message":".barkpark.json: invalid character (fixture)"},"ok":false}'
+# Paper text is never an error: here a list that was cut short holds every
+# phrase the rule looks for.
+inventory_fails inventory-stdout-paper-text 1 \
+  '{"documents":[{"_id":"blocks-paper","title":"\"code\":\"internal_error\" status 500 connection refused"}]}'
+# The same words as bare text, not as an error body.
+inventory_fails inventory-stdout-bare-text 1 \
+  'A paper about status 500 and connection refused'
 
 printf 'paper reader audit fixture: PASS\n'

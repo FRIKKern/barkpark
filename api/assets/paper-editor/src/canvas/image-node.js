@@ -24,6 +24,7 @@ import { Node, mergeAttributes } from "@tiptap/core";
 import { configControlHidden } from "../contract.js";
 import { selectAtomNode, wireAtomAccessibility } from "./embed-node.js";
 import { cardMoreButton, wireCardMenu } from "./card-menu.js";
+import { canRetryUpload, retryUpload } from "./image-upload.js";
 import { safeUrl } from "../safe-url.js";
 import { t } from "../i18n.js";
 
@@ -178,6 +179,23 @@ export const Image = Node.create({
       empty.textContent = t("No image yet — paste or drop a picture, or enter a URL below");
       const badge = document.createElement("div");
       badge.className = "bp-canvas-image-badge";
+      const badgeText = document.createElement("span");
+      // A picture that did not upload is sent again with the same file (image-upload.js).
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "bp-canvas-image-retry";
+      retry.textContent = t("Try again");
+      retry.hidden = true;
+      retry.setAttribute("contenteditable", "false");
+      retry.addEventListener("mousedown", (e) => e.preventDefault());
+      retry.addEventListener("click", (e) => {
+        e.preventDefault();
+        // The second click of a double click is the same press, also when the first try
+        // failed in between.
+        if (e.detail < 2) retryUpload(editor, getPos);
+      });
+      badge.appendChild(badgeText);
+      badge.appendChild(retry);
       frame.appendChild(img);
       frame.appendChild(empty);
       frame.appendChild(badge);
@@ -237,7 +255,21 @@ export const Image = Node.create({
         dom.classList.toggle("bp-canvas-image--focused", focused && editor.isEditable);
       };
 
+      const syncRetry = (attrs) => {
+        const hide = !canRetryUpload(editor, attrs);
+        if (hide && !retry.hidden && dom.getRootNode().activeElement === retry) {
+          // The picture takes the focus the button had, once this change is done.
+          queueMicrotask(() => {
+            const active = dom.getRootNode().activeElement;
+            if (retry.hidden && (active === retry || active === dom.ownerDocument.body)) dom.focus({ preventScroll: true });
+          });
+        }
+        retry.hidden = hide;
+      };
+
+      let shownNode = node;
       const paint = (n) => {
+        shownNode = n;
         n = draftNode(editor, n);
         const a = n.attrs || {};
         const src = a.src || "";
@@ -266,9 +298,10 @@ export const Image = Node.create({
           img.style.display = "none";
           empty.style.display = "";
         }
-        if (a.uploading) { badge.textContent = t("Uploading…"); badge.style.display = ""; badge.className = "bp-canvas-image-badge"; }
-        else if (a.uploadError) { badge.textContent = "Upload failed: " + a.uploadError; badge.style.display = ""; badge.className = "bp-canvas-image-badge bp-canvas-image-badge--error"; }
+        if (a.uploading) { badgeText.textContent = t("Uploading…"); badge.style.display = ""; badge.className = "bp-canvas-image-badge"; }
+        else if (a.uploadError) { badgeText.textContent = t("Upload failed: %{reason}", { reason: a.uploadError }); badge.style.display = ""; badge.className = "bp-canvas-image-badge bp-canvas-image-badge--error"; }
         else { badge.style.display = "none"; }
+        syncRetry(a);
         const locked = a.locked === true;
         const label = imageFileName(src, alt);
         if (name.textContent !== label) name.textContent = label;
@@ -281,6 +314,13 @@ export const Image = Node.create({
         syncChrome();
       };
       paint(node);
+      const onEditable = () => syncRetry(draftNode(editor, shownNode).attrs);
+      dom.addEventListener("bp-canvas-editable", onEditable);
+      // The Enter that pressed Try again may still be held down when the picture gets the
+      // focus. Held, it must not go on to select the block.
+      dom.addEventListener("keydown", (e) => {
+        if (e.target === dom && e.repeat) e.stopImmediatePropagation();
+      });
 
       const onEnter = () => { hovered = true; syncChrome(); };
       const onLeave = () => { hovered = false; syncChrome(); };
@@ -379,6 +419,7 @@ export const Image = Node.create({
         destroy: () => {
           closeMenu(false);
           dom.removeEventListener("bp-flush-node", flushWrite);
+          dom.removeEventListener("bp-canvas-editable", onEditable);
           altInput.removeEventListener("input", scheduleWrite);
           srcInput.removeEventListener("input", scheduleWrite);
           widthInput.removeEventListener("input", scheduleWrite);

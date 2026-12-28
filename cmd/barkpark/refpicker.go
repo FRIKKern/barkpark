@@ -229,7 +229,7 @@ func (m *model) clampRefCursor() {
 	}
 }
 
-// commitRefPick writes the picked value into dirtyValues — the bare published
+// commitRefPick makes the picked value an unsaved edit — the bare published
 // id for a document row, "" for the "(clear)" row — exactly the content value
 // the server expects for a reference field (matches Studio's select-ref /
 // clear-ref). The save itself stays on ctrl+s like every other field edit.
@@ -237,16 +237,13 @@ func (m model) commitRefPick() (tea.Model, tea.Cmd) {
 	p := m.refPicker
 	m.refPicker = refPickerState{}
 
-	if m.dirtyValues == nil {
-		m.dirtyValues = make(map[string]string)
-	}
 	shown := p.filteredRefItems()
 	if p.cursor == 0 {
-		m.dirtyValues[p.fieldName] = ""
+		m.setEdit(p.fieldName, "")
 	} else if p.cursor-1 < len(shown) {
 		doc := shown[p.cursor-1]
 		id := publishedID(doc.ID)
-		m.dirtyValues[p.fieldName] = id
+		m.setEdit(p.fieldName, id)
 		if m.refTitles == nil {
 			m.refTitles = make(map[string]string)
 		}
@@ -254,8 +251,6 @@ func (m model) commitRefPick() (tea.Model, tea.Cmd) {
 	} else {
 		return m, nil
 	}
-	m.dirty = true
-	m.applyDirtyToDoc()
 	m.refreshViewport()
 	return m, nil
 }

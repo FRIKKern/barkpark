@@ -10,8 +10,8 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   the words that refuse a document with nothing in it. The document copied
   is the one the pane shows: the old revision while one is shown
   (`RevisionView`), the published version in the published perspective
-  (`PublishedView`), else the open document as the editor holds it (for a
-  viewer already redacted, as the form is). `bp-desk-doc-clip.js` writes the
+  (`PublishedView`), else the open document, read from the store at the press
+  (`Handlers.Doc.stored/1`; for a viewer redacted, as the form is). `bp-desk-doc-clip.js` writes the
   clipboard, since only the browser can.
 
   PASTE (`desk-doc-paste`). The browser reads the clipboard and sends its
@@ -48,8 +48,10 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   alias BarkparkWeb.Studio.Desk.FieldActions
   alias BarkparkWeb.Studio.Desk.FieldClip
   alias BarkparkWeb.Studio.Desk.LiveRefresh
+  alias BarkparkWeb.Studio.Desk.NewDoc
   alias BarkparkWeb.Studio.Desk.PublishedView
   alias BarkparkWeb.Studio.Desk.RevisionView
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Doc
   alias BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
@@ -104,13 +106,17 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   @doc "The document's clipboard events: `desk-doc-copy` and `desk-doc-paste`."
   def handle_event("desk-doc-copy", _params, %{assigns: %{editor_doc: %{}}} = socket) do
     case ViewerClamp.recheck_desk_viewer(socket, "desk doc copy") do
-      {:ok, viewer, checked} ->
+      {:ok, viewer, %{assigns: %{caps: %{read: true}}} = checked} ->
         socket = LiveRefresh.sync_viewer_with_refs(checked, viewer)
 
-        case copy(socket.assigns, viewer) do
-          nil -> {:noreply, socket}
-          answer -> {:noreply, push_event(socket, @copied, answer)}
+        case to_copy(socket) do
+          {:ok, assigns} -> {:noreply, push_event(socket, @copied, copy(assigns, viewer))}
+          {:error, words} -> {:noreply, push_event(socket, @copied, %{empty: words})}
         end
+
+      # No read seat any more: nothing is read, and the clipboard is left alone.
+      {:ok, _viewer, checked} ->
+        {:noreply, push_event(checked, @copied, %{empty: Doc.no_access()})}
 
       {:error, checked} ->
         {:noreply, checked}
@@ -131,6 +137,20 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
 
   # ── Copy ────────────────────────────────────────────────────────────────
 
+  @doc """
+  The page's assigns for a Copy, with the open document as the store has it
+  now, or `{:error, words}` when the viewer may not read or the document is
+  gone (`Doc.stored/1`). An old revision or the published version is copied as
+  it is shown, and a new document that is not stored yet as the form opened it.
+  """
+  def to_copy(%{assigns: assigns} = socket) do
+    if RevisionView.shown?(assigns) or PublishedView.shown?(assigns) or NewDoc.unborn?(assigns) do
+      {:ok, assigns}
+    else
+      with {:ok, doc} <- Doc.stored(socket), do: {:ok, %{assigns | editor_doc: doc}}
+    end
+  end
+
   defp copy(%{editor_doc: %{}} = assigns, viewer) do
     doc =
       assigns
@@ -147,11 +167,10 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
     end
   end
 
-  defp copy(_assigns, _viewer), do: nil
-
   @doc """
   The version the pane shows, which a Copy copies, as TanStack's copies what
-  is shown: an old revision, the published version, or the open document.
+  is shown: an old revision, the published version, or the open document
+  (`to_copy/1`).
   Clamped through `desk_viewer` whenever a restricted viewer is active.
   """
   def shown_doc(assigns) do

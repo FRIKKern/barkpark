@@ -41,6 +41,9 @@ const tinkerMaxLine = 16 << 20
 // you just `bp seed`-ed are visible, matching Studio/TUI), or `published` when
 // anonymous.
 //
+// On production each `mutate` asks before it is sent, unless --yes; reads never
+// ask. With no terminal to ask at, the first refused `mutate` ends the session.
+//
 // Each command builds a SCOPED url (the flat manifest.BuildURL is inert in v1)
 // and prints the JSON envelope or the classified error. The readline loop is a
 // thin shell; line parsing is factored into parseTinkerLine for tests.
@@ -176,6 +179,15 @@ func runTinker(out *writer, g globals, ctx manifest.Context, args []string) int 
 			if body == nil {
 				out.errf("usage: mutate <json>  (a {\"mutations\":[…]} body, or a bare document)")
 				continue
+			}
+			if needsProdConfirm(out, ctx, g.yes) && !confirmProdWrite(out, manifest.Command{Noun: "tinker", Verb: "mutate"}, ctx) {
+				out.errf("aborted: prod write not confirmed")
+				if destroyStdinIsTTY(tinkerStdin) {
+					continue // someone answered no: back to the prompt
+				}
+				// Nobody can answer. The lines after this one may count on the
+				// write, so they are not run.
+				return exitUsage
 			}
 			u := ctxScopedURL(ctx, "/v1/data/mutate/"+url.PathEscape(dataset))
 			h := ctxAuthHeaders(ctx)

@@ -282,8 +282,13 @@ func landWithResolvedCriterion(out *writer, g globals, ctx manifest.Context, m *
 	out.errf("note: criterion index %d (#%d as boards number them) is the ONE unmet merge-shaped criterion on %s — sending it with this landing so the label and the criteria stop disagreeing: %q", c.index, c.index+1, docID, truncateCell(c.text, 72))
 
 	withIndex := append(append([]string{}, tail...), "--criterion", strconv.Itoa(c.index))
-	rc, buffered := runLandingCaptured(out, g, ctx, m, cmd, withIndex)
+	confirm := localBatchConfirmation(out, g, ctx, cmd)
+	rc, buffered := runLandingCaptured(out, g, ctx, m, cmd, withIndex, confirm)
 
+	if g.dryRun {
+		buffered.replay(out)
+		return rc
+	}
 	if rc == exitOK {
 		buffered.replay(out)
 		out.errf("note: criterion index %d is now met=true with the landing note as its evidence.", c.index)
@@ -307,7 +312,7 @@ func landWithResolvedCriterion(out *writer, g globals, ctx manifest.Context, m *
 	out.errf("note: the server DECLINED the criterion flip — %s: %s. The criterion write and the landing share one transaction, so nothing was recorded; re-sending the landing WITHOUT the criterion. The criteria stay as they are.", nonEmpty(code, "refused"), why)
 	out.lastErrorCode = ""
 	out.lastErrorArm = ""
-	return runCommand(out, g, ctx, m, cmd, tail)
+	return runCommandStep(out, g, ctx, m, cmd, tail, confirm)
 }
 
 // landedCriterionGuard maps the server's refusal code to a readable sentence,
@@ -557,11 +562,11 @@ func (b *landedBuffers) replay(out *writer) {
 // runLandingCaptured dispatches with the criterion index while holding both
 // streams, and restores them before returning — every exit path goes through the
 // same restore, so a return that skipped it could not swallow the envelope.
-func runLandingCaptured(out *writer, g globals, ctx manifest.Context, m *manifest.Manifest, cmd manifest.Command, tail []string) (int, *landedBuffers) {
+func runLandingCaptured(out *writer, g globals, ctx manifest.Context, m *manifest.Manifest, cmd manifest.Command, tail []string, confirm func() bool) (int, *landedBuffers) {
 	b := &landedBuffers{}
 	b.orig.stdout, b.orig.stderr = out.stdout, out.stderr
 	out.stdout, out.stderr = &b.stdout, &b.stderr
-	rc := runCommand(out, g, ctx, m, cmd, tail)
+	rc := runCommandStep(out, g, ctx, m, cmd, tail, confirm)
 	out.stdout, out.stderr = b.orig.stdout, b.orig.stderr
 	return rc, b
 }

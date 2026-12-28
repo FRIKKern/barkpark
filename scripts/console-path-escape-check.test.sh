@@ -779,7 +779,8 @@ echo
 # These are the ones a reviewer's eye slides over and a required-check spec
 # cannot recover from. Asserted mechanically, against the real file.
 echo "case 8: console-harness.yml structural invariants"
-WF="$REAL_ROOT/.github/workflows/console-harness.yml"
+WF="$TMPROOT/console-harness.yml"  # the full round; draft-round-check.sh judges the draft rule
+bash "$REAL_ROOT/scripts/draft-round-check.sh" --without "$REAL_ROOT/.github/workflows/console-harness.yml" >"$WF" || exit 1
 if [ ! -f "$WF" ]; then
   bad "console-harness.yml not found at $WF"
 else

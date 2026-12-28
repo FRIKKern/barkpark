@@ -30,6 +30,7 @@ import (
 
 	"github.com/FRIKKern/barkpark/internal/apiclient"
 	"github.com/FRIKKern/barkpark/internal/cli/setup"
+	"github.com/FRIKKern/barkpark/internal/manifest"
 )
 
 const instanceAdminTokenUsage = "bp [-w <workspace>] [-p <project>] instance admin-token <instance-id> [--label <l>] [--expires-in <d> | --no-expiry] (--install | --out <path> | --reveal) [--team <t>]"
@@ -150,6 +151,18 @@ func runInstanceAdminToken(out *writer, g globals, args []string) int {
 	if server == "" {
 		abandonSink()
 		return useError(out, "failed", "the instance has no address yet (still provisioning?) — nothing was minted", exitGeneric)
+	}
+
+	// The mint goes to the instance Cloud names, not to the server bp points at,
+	// so the question is about the instance. It comes before Cloud's credential is
+	// sent there. The request to /v1/meta carries no credential.
+	instance := manifest.Context{Server: server}
+	if needsProdConfirm(out, instance, g.yes) {
+		if !confirmProdWrite(out, manifest.Command{Noun: "instance", Verb: "admin-token"}, instance) {
+			abandonSink()
+			out.errf("aborted: prod write not confirmed")
+			return exitUsage
+		}
 	}
 
 	// Where to mint: a stated -w/-p wins; else the workspace Cloud's credential

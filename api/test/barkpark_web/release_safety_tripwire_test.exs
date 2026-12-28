@@ -55,7 +55,9 @@ defmodule BarkparkWeb.ReleaseSafetyTripwireTest do
     4. **It covers this app only.** A dependency calling Mix at runtime is out
        of scope.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   # The ONE legitimate runtime Mix reference in `lib/`. `default_paths/0` adds
   # `Mix.Project.deps_path()` so a DEV/TEST checkout discovers plugins that live

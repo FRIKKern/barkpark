@@ -687,14 +687,14 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
       }
 
       doors =
-        Path.wildcard(Path.join(@lib, "**/*.ex"))
-        |> Enum.filter(&door?(File.read!(&1)))
+        Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.ex"))
+        |> Enum.filter(&door?(Barkpark.RawFile.read!(&1)))
         |> Enum.map(&Path.relative_to(&1, @lib))
 
       refute doors == [], "the door scan found nothing; it is vacuous"
 
       for door <- doors, not Map.has_key?(exempt, door) do
-        ast = Code.string_to_quoted!(File.read!(Path.join(@lib, door)))
+        ast = Code.string_to_quoted!(Barkpark.RawFile.read!(Path.join(@lib, door)))
 
         cond do
           Map.has_key?(clamped, door) ->
@@ -723,7 +723,7 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
       # The read-only exemption holds while the socket routes `search:*` only.
       assert Regex.scan(
                ~r/^\s*channel\(?\s*"([^"]+)"/m,
-               File.read!(Path.join(@lib, "barkpark_web/channels/user_socket.ex")),
+               Barkpark.RawFile.read!(Path.join(@lib, "barkpark_web/channels/user_socket.ex")),
                capture: :all_but_first
              ) == [["search:*"]],
              "UserSocket routes a new channel; check it writes nothing for a tasks token"

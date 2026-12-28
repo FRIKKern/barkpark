@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 #
-# doc-gates-paths-parity-check.sh — .github/workflows/doc-gates.yml carries TWO
-# hand-maintained trigger lists, `push.paths` and `pull_request.paths`, of ~70
-# globs each. This guard asserts they are SET-EQUAL — and, since
-# cgsiw-parity-paths-ignore-blind-spot, that their `paths-ignore` twins are too.
+# doc-gates-paths-parity-check.sh — by default, check that lane-gates.yml
+# uses the shared .github/ci-paths/doc.txt list and gates jobs.doc-gates
+# on the dispatcher's doc flag. For workflows with separate trigger lists,
+# compare push and pull_request sets for both paths and paths-ignore.
 #
 # WHY THIS EXISTS (CI gate-wiring + spec-generator wave, cgsiw-s3)
 # -----------------------------------------------------------------------------
 # The premise of the whole wave: a guard can be perfectly written and still
 # vacuous AS A GATE if the wiring never invokes it on the PR that breaks it.
-# doc-gates hosts roughly fourteen guards behind one hand-enumerated `paths:`
-# filter — and behind it TWICE, because push and pull_request each carry their
+# doc-gates originally hosted roughly fourteen guards behind a `paths:`
+# filter twice, because push and pull_request each carried their
 # own copy. Two hand-maintained copies of a 70-entry list is a drift machine.
 # The two failure directions are NOT symmetric and both are silent:
 #
@@ -159,9 +159,9 @@ DEFAULT_TARGET="$REPO_ROOT/.github/workflows/doc-gates.yml"  # fold-proof: absen
 # its two twin lists became ONE file, .github/ci-paths/doc.txt, which the host's
 # Dispatch job reads for push AND pull_request alike. The drift this guard was
 # built for is then impossible by construction; what can still go wrong is the
-# list reappearing as twin `on.*.paths` in the host, or the one list going
-# missing. The default run checks exactly that (fold_check below). The engine
-# and its selftest stay, for the second live target (shell-harnesses.yml).
+# list reappearing as twin `on.*.paths` in the host, the list going missing,
+# or doc-gates dropping the dispatch flag. The default run checks all three.
+# The parity check still runs on shell-harnesses.yml.
 FOLD_HOST="$REPO_ROOT/.github/workflows/lane-gates.yml"
 FOLD_LIST="$REPO_ROOT/.github/ci-paths/doc.txt"
 
@@ -169,9 +169,7 @@ FOLD_LIST="$REPO_ROOT/.github/ci-paths/doc.txt"
 # the selftest (fixtures), and the LIVE shell-harnesses.yml invocation in the
 # doc-gates-paths-parity job — added after the 2026-09-01 measurement found that
 # file's twin lists had drifted 94 vs 85 with nine one-way entries, the exact
-# hazard this guard was built for, on a file it did not watch. It cannot weaken
-# the default run — pointing it at the real doc-gates.yml gives the identical
-# verdict.
+# hazard this guard was built for, on a file it did not watch.
 TARGET="${DOC_GATES_PATHS_PARITY_TARGET:-$DEFAULT_TARGET}"
 
 # The pinned one-sided entries, one per line, as `<side-it-is-ON>:<glob>` for a
@@ -644,9 +642,55 @@ selftest() {
   run_case "a target that does not exist is HARNESS-UNAVAILABLE, not a pass" 2 \
     "$tmp/does-not-exist.yml" "" "the parity clause has nothing to scan"
 
+  # Both jobs normally read the flag. A match in doc-latest alone once
+  # masked its removal from doc-gates.
+  local FOLD_HOST="$tmp/lane-gates.yml" FOLD_LIST="$tmp/doc.txt" out rc=0
+  printf 'docs/%s/**\n' {1..30} > "$FOLD_LIST"
+  cat > "$FOLD_HOST" <<'YAML'
+on:
+  push:
+  pull_request:
+jobs:
+  doc-latest:
+    if: needs.dispatch.outputs.doc != 'false'
+  doc-gates:
+    if: "!cancelled()"
+YAML
+  out="$(fold_check 2>&1)" || rc=$?
+  if [ "$rc" -eq 1 ] && grep -qF 'jobs.doc-gates.if' <<<"$out"; then
+    st_ok "the doc flag in doc-latest alone fails (rc=$rc)"
+  else
+    st_no "expected jobs.doc-gates.if failure, got rc=$rc: $out"
+  fi
+  sed "s/!cancelled()/needs.dispatch.outputs.doc != 'false'/" "$FOLD_HOST" > "$tmp/restored.yml"
+  if FOLD_HOST="$tmp/restored.yml" fold_check >/dev/null; then
+    st_ok "restoring the doc flag in doc-gates passes"
+  else
+    st_no "restoring the doc flag in doc-gates should pass"
+  fi
+  local form comparison
+  for form in compact multiline; do
+    case "$form" in
+      compact) comparison="needs.dispatch.outputs.doc!='false'" ;;
+      multiline) comparison="needs.dispatch.outputs.doc !="$'\n'"      'false'" ;;
+    esac
+    printf 'jobs:\n  doc-gates:\n    if: |\n      %s\n' "$comparison" > "$FOLD_HOST"
+    if fold_check >/dev/null; then
+      st_ok "jobs.doc-gates.if accepts a $form comparison"
+    else
+      st_no "jobs.doc-gates.if rejected a $form comparison"
+    fi
+  done
+  sed 's/needs\.dispatch/xneeds.dispatch/g' "$tmp/restored.yml" > "$FOLD_HOST"
+  if fold_check >/dev/null; then
+    st_no "a suffix of another identifier passed as the dispatch flag"
+  else
+    st_ok "jobs.doc-gates.if requires a complete dispatch identifier"
+  fi
+
   # ── the terminal unknown-argument arm (#12558): --bogus must REFUSE, never
   # fall through into the full gate.
-  local out rc=0
+  rc=0
   out="$(bash "${BASH_SOURCE[0]}" --bogus 2>&1)" || rc=$?
   if [ "$rc" -eq 2 ] && grep -qF -- "unknown argument '--bogus'" <<<"$out"; then
     st_ok "an unknown argument refuses at exit 2 (rc=$rc)"
@@ -657,6 +701,32 @@ selftest() {
 
   echo "$SELF --selftest: $ST_PASS passed, $ST_FAIL failed"
   [ "$ST_FAIL" -eq 0 ]
+}
+
+fold_check() {
+  [ -f "$FOLD_HOST" ] || harness_unavailable "$FOLD_HOST is missing"
+  local n
+  n="$(sed -e 's/^[[:space:]]*//' "$FOLD_LIST" 2>/dev/null | grep -v -e '^#' -e '^$' | wc -l | tr -d ' ')"
+  [ "${n:-0}" -ge 30 ] || { echo "FAIL: $FOLD_LIST holds ${n:-0} glob(s) (< 30): the Doc list is gone or truncated"; return 1; }
+  if ! python3 - "$FOLD_HOST" "$FOLD_LIST" <<'PY'
+import re, sys, yaml
+with open(sys.argv[1]) as fh:
+    workflow = yaml.safe_load(fh)
+on = workflow.get(True) or workflow.get("on") or {}
+if any(isinstance(v, dict) and ("paths" in v or "paths-ignore" in v) for v in on.values()):
+    print(f"FAIL: lane-gates.yml grew on.*.paths: the Doc list must stay ONE file ({sys.argv[2]}), read for both events")
+    sys.exit(1)
+job = (workflow.get("jobs") or {}).get("doc-gates") or {}
+condition = job.get("if")
+doc_flag = r"(?<![\w.-])needs\.dispatch\.outputs\.doc\s*!=\s*'false'(?![\w.'-])"
+if not isinstance(condition, str) or not re.search(doc_flag, condition):
+    print("FAIL: jobs.doc-gates.if no longer reads the Dispatch job's doc flag")
+    sys.exit(1)
+PY
+  then
+    return 1
+  fi
+  echo "OK: doc-gates.yml is folded; its one list ($n globs, .github/ci-paths/doc.txt) serves push and pull_request — parity by construction."
 }
 
 case "${1:---check}" in
@@ -671,26 +741,6 @@ case "${1:---check}" in
     exit 2
     ;;
 esac
-
-fold_check() {
-  [ -f "$FOLD_HOST" ] || harness_unavailable "$FOLD_HOST is missing"
-  local n
-  n="$(sed -e 's/^[[:space:]]*//' "$FOLD_LIST" 2>/dev/null | grep -v -e '^#' -e '^$' | wc -l | tr -d ' ')"
-  [ "${n:-0}" -ge 30 ] || { echo "FAIL: $FOLD_LIST holds ${n:-0} glob(s) (< 30): the Doc list is gone or truncated"; return 1; }
-  if python3 - "$FOLD_HOST" <<'PY'
-import sys, yaml
-on = yaml.safe_load(open(sys.argv[1])).get(True) or {}
-sys.exit(1 if any(isinstance(v, dict) and ("paths" in v or "paths-ignore" in v) for v in on.values()) else 0)
-PY
-  then :; else
-    echo "FAIL: lane-gates.yml grew on.*.paths: the Doc list must stay ONE file ($FOLD_LIST), read for both events"
-    return 1
-  fi
-  if ! grep -qF 'needs.dispatch.outputs.doc != '"'"'false'"'"'' "$FOLD_HOST"; then
-    echo "FAIL: Doc budgets + anchors no longer reads the Dispatch job's doc flag"; return 1
-  fi
-  echo "OK: doc-gates.yml is folded; its one list ($n globs, .github/ci-paths/doc.txt) serves push and pull_request — parity by construction."
-}
 
 if [ "$TARGET" = "$DEFAULT_TARGET" ] && [ ! -f "$DEFAULT_TARGET" ]; then
   fold_check

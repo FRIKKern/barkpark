@@ -17,7 +17,8 @@
 //
 // THE IMAGE'S FIELDS. An input marked `data-desk-image-part` (the field's
 // `alt`, Desk.ImageParts) is not a form input of its own: what is typed goes
-// to its picker (`setPart`), which writes it on the image object.
+// to its picker (`setPart`), which writes it on the image object. An alt text
+// stored one per language has a box for each (`alt.nob`, with `data-lang`).
 //
 // A document-level listener, no phx-hook: bp-desk.js loads it when the desk
 // mounts (the address is on the desk's root, `data-desk-image`).
@@ -326,7 +327,90 @@
     var input = e.target && e.target.closest ? e.target.closest("[data-desk-image-part]") : null;
     if (!input) return;
     var picker = doc.getElementById(input.getAttribute("data-desk-image-for") || "");
-    if (picker && typeof picker.setPart === "function") picker.setPart(input.getAttribute("data-desk-image-part"), input.value);
+    if (!picker || typeof picker.setPart !== "function") return;
+    if (input.hasAttribute("data-lang")) note(picker, input);
+    picker.setPart(input.getAttribute("data-desk-image-part"), input.value);
+  });
+
+  // An alt text's language is written with the others of its image, so what
+  // another tab saved in one is to be in the image this tab posts next. That save
+  // draws the picker again. Does it come before what was typed here is posted (the
+  // hidden input's own delay), LiveView drops the post with the old picker: the
+  // words stood in their box, or not even there, and were never stored. They go on
+  // in the new picker, or are told on the page.
+  var unsent = []; // the languages typed in, and perhaps not posted yet
+  var MOMENT = 100; // for LiveView's own timer, after the delay
+
+  function docMark() {
+    var form = doc.getElementById("editor-form");
+    return form ? form.getAttribute("phx-value-_bp_doc") : null;
+  }
+  function pictureOf(picker) {
+    var m = picker.meta;
+    return m.assetRef || m.assetId || m.url || "";
+  }
+  function altIn(picker, lang) {
+    var alt = (picker.meta.source || {}).alt;
+    return alt && typeof alt[lang] === "string" ? alt[lang] : "";
+  }
+
+  function note(picker, box) {
+    var lang = box.getAttribute("data-lang");
+    var hidden = doc.getElementById(picker.getAttribute("data-bridge-target") || "");
+    var now = Date.now();
+    var until = now + (parseInt(hidden && hidden.getAttribute("phx-debounce"), 10) || 0) + MOMENT;
+    var was = altIn(picker, lang);
+    unsent = unsent.filter(function (n) {
+      if (now >= n.until) return false;
+      if (n.picker !== picker) return true;
+      // Each key starts the delay of the whole image again.
+      n.until = until;
+      if (n.lang !== lang) return true;
+      was = n.was;
+      return false;
+    });
+    unsent.push({ picker: picker, part: box.getAttribute("data-desk-image-part"), lang: lang, was: was, words: box.value, picture: pictureOf(picker), doc: docMark(), until: until });
+  }
+
+  function boxOf(id, part) {
+    var all = doc.querySelectorAll("[data-desk-image-part][data-lang]");
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].getAttribute("data-desk-image-for") === id && all[i].getAttribute("data-desk-image-part") === part) return all[i];
+    }
+    return null;
+  }
+
+  function handOver(n) {
+    if (docMark() !== n.doc) return;
+    var t = function (k, fallback) { return n.picker._t(k, fallback); };
+    var next = doc.getElementById(n.picker.id);
+    var box = boxOf(n.picker.id, n.part);
+    var ready = next && typeof next.setPart === "function";
+    // Words go with their own picture only, and in a box they can be seen in.
+    if (!ready || !box || box.readOnly || pictureOf(next) !== n.picture) {
+      if (!n.words || n.words === n.was || (ready && altIn(next, n.lang) === n.words)) return;
+      n.picker.tell(
+        t("alt_not_kept", "The alt text was not kept") + " (" + n.lang + ")",
+        fill(t("alt_not_kept_why", "Its image was changed or removed first, or none was chosen yet. You wrote: “%{text}”"), { text: n.words })
+      );
+      return;
+    }
+    var theirs = altIn(next, n.lang);
+    if (theirs === n.words) return;
+    if (theirs !== n.was)
+      n.picker.tell(t("alt_both", "Updated by another user — your unsaved edits are kept.") + " " + t("alt", "Alt text") + " (" + n.lang + "): “" + theirs + "”");
+    if (box.value !== n.words) box.value = n.words;
+    next.setPart(n.part, n.words);
+  }
+
+  // A microtask: the new picker's own hook is mounted after the patch ends.
+  window.addEventListener("bp:patch-end", function () {
+    if (unsent.length) queueMicrotask(function () {
+      var now = Date.now();
+      var late = unsent.filter(function (n) { return now < n.until; });
+      unsent = late.filter(function (n) { return n.picker.isConnected; });
+      late.forEach(function (n) { if (!n.picker.isConnected) handOver(n); });
+    });
   });
 
   window.BarkparkDeskImage = {

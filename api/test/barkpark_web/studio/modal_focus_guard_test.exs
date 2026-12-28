@@ -12,7 +12,9 @@ defmodule BarkparkWeb.Studio.ModalFocusGuardTest do
   the scan from passing by finding nothing, and the control proves the check
   can fail.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @lib Path.expand("../../../lib", __DIR__)
   @asset Path.expand("../../../priv/static/assets/bp-modal-focus.js", __DIR__)
@@ -27,8 +29,8 @@ defmodule BarkparkWeb.Studio.ModalFocusGuardTest do
   @floor 18
 
   defp sources do
-    Path.wildcard(Path.join(@lib, "**/*.{ex,heex}"))
-    |> Enum.map(&{Path.relative_to(&1, @lib), File.read!(&1)})
+    Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.{ex,heex}"))
+    |> Enum.map(&{Path.relative_to(&1, @lib), Barkpark.RawFile.read!(&1)})
   end
 
   # Every aria-modal dialog in `text` with no ModalFocus near its opening tag.
@@ -73,14 +75,14 @@ defmodule BarkparkWeb.Studio.ModalFocusGuardTest do
   end
 
   test "both layouts load the shared helper and register it as ModalFocus" do
-    assert File.read!(@asset) =~ "window.BarkparkModalFocus = {"
+    assert Barkpark.RawFile.read!(@asset) =~ "window.BarkparkModalFocus = {"
 
-    root = File.read!(Path.join(@layouts, "root.html.heex"))
+    root = Barkpark.RawFile.read!(Path.join(@layouts, "root.html.heex"))
     # Under a content hash since task-66122189b7af6ea2 (BarkparkWeb.StaticAssets).
     assert root =~ ~s|<script src={BarkparkWeb.StaticAssets.path("bp-modal-focus.js")}></script>|
     assert root =~ "Hooks.ModalFocus = window.BarkparkModalFocus;"
 
-    paper = File.read!(Path.join(@layouts, "bulldocs.html.heex"))
+    paper = Barkpark.RawFile.read!(Path.join(@layouts, "bulldocs.html.heex"))
     assert paper =~ ~s(<script src="/assets/bp-modal-focus.js"></script>)
     assert paper =~ "PaperHooks.ModalFocus = window.BarkparkModalFocus;"
   end

@@ -66,6 +66,7 @@ on:
       - "pnpm-workspace.yaml"
       - ".github/workflows/mobile.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "apps/mobile/**"
       - "internal/pdrender/testdata/**"
@@ -92,7 +93,7 @@ concurrency:
   # PUSHES collapse: a schedule or workflow_dispatch run gets its own group
   # (run_id), so a merge never evicts a nightly or a hand-started run. The long
   # form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE MARKER.
-  group: mobile-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: mobile-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   # Never cancel main (the 2026-06-10 elixir starvation lesson); collapse
   # superseded PR runs.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -100,6 +101,7 @@ concurrency:
 jobs:
   test:
     name: Typecheck + lint + jest
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

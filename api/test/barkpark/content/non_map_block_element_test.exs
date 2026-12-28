@@ -35,9 +35,12 @@ defmodule Barkpark.Content.NonMapBlockElementTest do
 
   @dataset "test"
 
-  setup do
+  setup %{conn: conn} do
+    # This test's own token: a shared one queues the async files (gh-36553).
+    token = "non-map-block-#{System.unique_integer([:positive])}"
+
     Barkpark.Auth.create_token(
-      "barkpark-dev-token",
+      token,
       "dev",
       "test",
       ["read", "write", "admin"],
@@ -61,18 +64,12 @@ defmodule Barkpark.Content.NonMapBlockElementTest do
         @dataset
       )
 
-    :ok
-  end
-
-  defp authed(conn) do
-    conn
-    |> put_req_header("authorization", "Bearer barkpark-dev-token")
-    |> put_req_header("content-type", "application/json")
+    {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> token)}
   end
 
   defp mutate(conn, mutations) do
     conn
-    |> authed()
+    |> put_req_header("content-type", "application/json")
     |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => mutations}))
   end
 

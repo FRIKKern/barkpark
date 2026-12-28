@@ -25,13 +25,15 @@
 //      not a tap-to-expand control; the full input is never lost (the store
 //      keeps it, a reopened session replays it whole).
 import type { ReactNode } from 'react'
-import { ScrollView, Text, View } from 'react-native'
+import { Text, View } from 'react-native'
 
 import type { Theme } from '../../ui/theme'
 import { roles, scale } from '../../ui/typography'
 // TYPE-ONLY, so the blocks.tsx ↔ chat.tsx edge is one-directional at RUNTIME:
-// blocks.tsx imports CHAT_RENDERERS, this side imports nothing but erased types.
+// blocks.tsx imports CHAT_RENDERERS, this side imports nothing but erased types
+// from it.
 import type { Render } from './blocks'
+import { renderDiff, type DiffLine } from './diff'
 import { asList, isMap, str, type Block } from './model'
 
 const MONO = 'monospace'
@@ -41,15 +43,6 @@ const MONO = 'monospace'
  * which tightens the lead by 1px and makes the transcript's rows agree with
  * the reader's captions instead of missing them by one. */
 const ROW = scale.sm
-
-/**
- * Lines drawn before a diff folds behind an honest overflow footnote. THE
- * SHARED CONSTANT: components.ex `@chat_diff_budget 20`,
- * chat_tool_renderer.ex `@collapsed_budget`, chat_blocks.go `chatDiffBudget`,
- * chat.ts `CHAT_DIFF_BUDGET`. Mobile is the fifth hand-synced copy — the
- * golden fixture test is the drift tripwire.
- */
-export const CHAT_DIFF_BUDGET = 20
 
 /* ── chat-tool-diff ─────────────────────────────────────────────────────────── */
 
@@ -67,11 +60,6 @@ export function chatDiffPath(b: Block): string {
     return fp !== '' ? fp : str(input.path)
   }
   return ''
-}
-
-interface DiffLine {
-  op: string
-  text: string
 }
 
 const MAX_DIFF_LINES = 2000
@@ -199,113 +187,18 @@ function diffLines(b: Block): DiffLine[] {
   return derivedDiffLines(b.input)
 }
 
-function countOp(lines: DiffLine[], op: string): number {
-  return lines.filter((l) => l.op === op).length
-}
-
-/** Drawable (non-gap) lines — the denominator the budget folds against
- * (chat_blocks.go diffOverflow). A `gap` is a hunk separator rule, not a line
- * of code, so it never spends budget. */
-function drawableCount(lines: DiffLine[]): number {
-  return lines.filter((l) => l.op !== 'gap').length
-}
-
-function diffLineStyle(op: string, theme: Theme): { prefix: string; color: string; bg?: string } {
-  switch (op) {
-    case '+':
-      return { prefix: '+ ', color: theme.success, bg: theme.successSoft }
-    case '-':
-      return { prefix: '- ', color: theme.danger, bg: theme.dangerSoft }
-    default:
-      // An unknown op degrades to the context rendering rather than vanishing.
-      return { prefix: '  ', color: theme.textMuted }
-  }
-}
-
-const chatToolDiff: Render = (b, ctx, key) => {
-  const theme = ctx.theme
-  const lines = diffLines(b)
-  const declaredAdded = intAttr(b.added)
-  const declaredRemoved = intAttr(b.removed)
-  const added = declaredAdded ?? countOp(lines, '+')
-  const removed = declaredRemoved ?? countOp(lines, '-')
-  const path = chatDiffPath(b)
-
-  // The budget is DRAWABLE-ONLY on every surface (charter D40): a gap hunk
-  // separator never spends budget, and never draws once the budget is spent —
-  // a rule introducing rows the fold already discarded would be chrome for
-  // nothing (the terminal twin skips it the same way).
-  const rows: ReactNode[] = []
-  let shown = 0
-  lines.forEach((ln, i) => {
-    if (shown >= CHAT_DIFF_BUDGET) return
-    if (ln.op === 'gap') {
-      rows.push(
-        <View
-          key={`g${i}`}
-          style={{ height: 1, backgroundColor: theme.border, marginVertical: 4, minWidth: 120 }}
-        />,
-      )
-      return
-    }
-    const s = diffLineStyle(ln.op, theme)
-    rows.push(
-      <Text
-        key={i}
-        style={{
-          ...roles.chatApparatus,
-          fontFamily: MONO,
-          color: s.color,
-          backgroundColor: s.bg,
-        }}
-      >
-        {s.prefix + ln.text}
-      </Text>,
-    )
-    shown++
-  })
-
-  const overflow = drawableCount(lines) - CHAT_DIFF_BUDGET
-
-  return (
-    <View
-      key={key}
-      style={{
-        backgroundColor: theme.codeBg,
-        borderRadius: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        marginVertical: 4,
-      }}
-    >
-      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginBottom: 4 }}>
-        {path !== '' && (
-          <Text
-            numberOfLines={1}
-            style={{ ...scale.xs, flexShrink: 1, fontFamily: MONO, fontWeight: '700', color: theme.text }}
-          >
-            {path}
-          </Text>
-        )}
-        <Text style={{ ...scale.xs, fontFamily: MONO, color: theme.success }}>
-          {'+' + added}
-          <Text style={{ color: theme.textMuted }}>{' '}</Text>
-          <Text style={{ color: theme.danger }}>{'−' + removed}</Text>
-        </Text>
-      </View>
-      {/* A code diff must never re-wrap — that breaks column alignment — so the
-          body scrolls sideways instead (the same posture as the code block). */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        <View>{rows}</View>
-      </ScrollView>
-      {overflow > 0 && (
-        <Text style={{ ...scale.micro, fontFamily: MONO, color: theme.textMuted, marginTop: 2 }}>
-          {`… +${overflow} more lines`}
-        </Text>
-      )}
-    </View>
+const chatToolDiff: Render = (b, ctx, key) =>
+  renderDiff(
+    {
+      lines: diffLines(b),
+      path: chatDiffPath(b),
+      added: intAttr(b.added),
+      removed: intAttr(b.removed),
+      marginVertical: 4,
+    },
+    ctx.theme,
+    key,
   )
-}
 
 /** An integer attr as written, or undefined — `added`/`removed` are honest
  * server tallies and 0 is a real value (num() in model.ts rejects 0). */

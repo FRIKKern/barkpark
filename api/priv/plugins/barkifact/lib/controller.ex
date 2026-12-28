@@ -211,6 +211,7 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
          :ok <- LiveWriteGate.check_seat(ScopeHelpers.scope_opts(conn)) do
       conn
     else
+      {:error, :publish_not_permitted} = refusal -> RequireToken.deny(conn, refusal)
       {:error, _} -> conn |> reply_error(:forbidden) |> halt()
     end
   end

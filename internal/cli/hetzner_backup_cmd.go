@@ -466,5 +466,5 @@ EXAMPLES
   bp cloud hetzner backup prune --bucket barkpark-backups --prefix prod --keep 14
   bp cloud hetzner backup restore --bucket barkpark-backups \
       --key prod/20260701T031500Z.sql.gz --database-url postgres://bp@db.internal/barkpark_restore`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("prune"))
 }

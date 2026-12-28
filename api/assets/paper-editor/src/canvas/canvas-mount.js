@@ -2,15 +2,16 @@
 // Reused verbatim from the shipped editor (imported, never copied).
 import { FormatBubble } from "../format-bubble.js";
 import { loadStringsFrom, t } from "../i18n.js";
-import { BlockHandle } from "./block-handle.js";
 import * as editorSchema from "./canvas-editor-schema.js";
 import { setCommentRanges as crSet } from "./comment-ranges.js";
-import { canEditObjectBlock, editObjectBlockAt } from "./inline-object.js";
+import { syncBlockHandle } from "./block-handle-switch.js";
 
 // The hover card on a link / wikilink: address, resolved title + first line, Open, Edit (plan #23).
 import { LinkPreview } from "./link-preview.js";
 import { setRemoteSelections as rsSet } from "./remote-selections.js";
+import { undoOwnSteps } from "./undo-own-steps.js";
 import { setWikilinkMissing, wikilinkInfo } from "./wikilink-titles.js";
+import { pasteStatus } from "./paste-says.js";
 
 
 // One-shot, id-guarded self-inject of the standalone stylesheet — IDENTICAL
@@ -119,6 +120,7 @@ function connectedCallback() {
   // A node view that throws while the run is first painted leaves no editor
   // (construction threw) or an empty one: show the read-only fallback instead.
   if (!this._editor || !this._verifyPainted("create")) return;
+  undoOwnSteps(this);
   if (this._remoteSelections.length) rsSet(this._editor, this._remoteSelections);
   if (this._commentRanges.length) crSet(this._editor, this._commentRanges);
 
@@ -128,21 +130,9 @@ function connectedCallback() {
   // mode; every consumer is `if (this._bubble)` guarded.
   if (this._editable) {
     // A host that draws its own toolbar turns the bubble off (format-bubble="off").
+    pasteStatus(this);
     if (this._wantsBubble()) this._bubble = new FormatBubble({ editor: this._editor });
-    // Notion-style block gutter: + to add below, ⋮⋮ to drag / open the block menu.
-    this._handle = new BlockHandle({
-      host: this,
-      editor: this._editor,
-      openSlash: () => this._openSlash(""),
-      // Paper masters: "Save as master" in the block menu, offered only where
-      // the editor carries the masters carrier (the pane may write) and the
-      // block is one the server already holds.
-      canSaveMaster: (node) => this._canSaveMaster(node),
-      saveMaster: (node) => this._saveMaster(node),
-      // A declared object block's Edit opens its field editor, as a double-click does.
-      canEdit: (node) => this._editable && canEditObjectBlock(this, node),
-      edit: (pos) => editObjectBlockAt(this, this._editor, pos),
-    });
+    syncBlockHandle(this);
   }
   // The link hover card works in both modes (a reader wants the address too); Edit shows only
   // when editable. Open is the host's call first (`bp-canvas-open-link`, cancelable) — a plain

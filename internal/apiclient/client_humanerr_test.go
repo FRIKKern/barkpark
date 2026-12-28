@@ -1,6 +1,8 @@
 package apiclient
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -92,5 +94,18 @@ func TestHumanAPIErrorValidationFailedUnchanged(t *testing.T) {
 	want := `task content failed validation — priority: must be an integer 0..4, got "3" · title: can't be blank`
 	if err.Error() != want {
 		t.Errorf("human error = %q, want %q", err.Error(), want)
+	}
+}
+
+// The status line of the terminal app names the command that can publish.
+func TestPublishNamesTheReviewCommand(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(428)
+		_, _ = w.Write([]byte(`{"error":{"code":"publish_approval_required","message":"Review the full document and confirm publication."}}`))
+	}))
+	defer srv.Close()
+	err := New(Config{BaseURL: srv.URL, Dataset: "production"}).Publish("event", "havlys")
+	if err == nil || !strings.HasSuffix(err.Error(), "read and confirmed first, outside this app: bp doc publish event havlys") {
+		t.Errorf("err = %v", err)
 	}
 }

@@ -30,9 +30,19 @@ defmodule Barkpark.Content.LegacyRichHtml do
       kept as `data-refused-href`, with its address: the anchor draws as its
       words, and an edit of the field posts the address back inert, never
       as a link.
+
+  A field that holds Portable Text reaches the editor as an HTML string too,
+  the one `PortableText.to_html/1` makes. The scrub takes off the attributes
+  that name a custom block, an inline object or a mark, and the editor then
+  posted each as plain words: one word typed in the text lost them all
+  (task-80969198796a51dd). `for_editor/3` does not let them through. It draws
+  such a field from its stored blocks, as a rich text in an object is drawn,
+  and uses the string only for the words in it.
   """
 
   alias Barkpark.Content.LinkHref
+  alias Barkpark.Content.PortableText
+  alias Barkpark.Content.PortableText.Html
   alias Barkpark.PortableDoc.HtmlSanitizer
 
   @doc "The HTML the editor draws for a stored string. Any other value is returned as it is."
@@ -41,6 +51,42 @@ defmodule Barkpark.Content.LegacyRichHtml do
     do: HtmlSanitizer.sanitize(html, editor: true, href_allowed?: &drawable?/1)
 
   def for_editor(other), do: other
+
+  @doc """
+  `for_editor/1` for a field whose stored value is `stored`. When that is
+  Portable Text and `html` holds more than plain markup, the HTML is made by
+  `PortableText.to_html/1`: from `stored` itself when `html` is its drawing,
+  else (words not saved yet) from `html` read against `stored`. An object is
+  taken from `stored` by its `_key`, never from `html`, every value is
+  escaped, and an address is judged by `LinkHref`. Nothing of `html` reaches
+  the page but its text and the markup `to_html/1` writes.
+  """
+  @spec for_editor(term(), term(), map() | nil) :: term()
+  def for_editor(html, stored, field) when is_binary(html) and is_list(stored) do
+    cond do
+      # Without a `data-…` attribute the scrub loses nothing.
+      not PortableText.value?(stored) or not data_tag?(html, stored) ->
+        for_editor(html)
+
+      html == PortableText.to_html(stored) ->
+        html
+
+      true ->
+        html |> PortableText.from_html(stored, field: field) |> PortableText.to_html()
+    end
+  end
+
+  def for_editor(html, _stored, _field), do: for_editor(html)
+
+  # A tag with a `data-…` attribute, also one after a value with a `<` or a `>` as
+  # it is, which a browser may post (`Html.canonical/2`).
+  defp data_tag?(html, stored) do
+    tag = ~r/<[^<>]*\sdata-/
+
+    Regex.match?(tag, html) or
+      (String.contains?(html, " data-") and
+         Regex.match?(tag, Html.canonical(html, stored)))
+  end
 
   # An empty address is drawn as before, as the Portable Text path draws it.
   defp drawable?(href), do: href == "" or LinkHref.allowed?(href)

@@ -76,6 +76,9 @@ defmodule BarkparkWeb.Studio.Desk.Discarded do
       |> assign(editor_dirty: false, doc_conflict: false, editor_unsaved_keys: MapSet.new())
       |> assign(:editor_refused_clears, nil)
       |> Shared.rebuild_panes()
+      # The frame of the dead draft is no longer the newest version seen: the
+      # footer and the title read that (task-587080a7cb3415ad).
+      |> Lifecycle.drop_frame()
       |> BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed.redrawn(socket)
       # The header, h1, big title and tab name what the store now holds, not
       # the dead draft's title (task-38498e7e9fd76ede).

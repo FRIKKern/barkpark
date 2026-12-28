@@ -23,6 +23,7 @@ import { Blockref, InlineOpaque, Tag, Valueref, Wikilink } from "../marks.js";
 import { OpaqueMark } from "../opaque-mark.js";
 import { ParagraphSource } from "../paragraph-source.js";
 import { portableTextBoundary } from "../portable-text-boundary.js";
+import { RedoKeys } from "../redo-keys.js";
 
 // editable-action: the CTA `action` block as a canvas CONTROL-ATOM node — a LEAF
 // (href/label/priority) edited by native controls in a stopEvent/ignoreMutation island,
@@ -31,6 +32,7 @@ import { portableTextBoundary } from "../portable-text-boundary.js";
 // StarterKit collision. See ./action-node.js.
 import { Action } from "./action-node.js";
 import { BlockBoundary } from "./block-boundary.js";
+import { TurnKeys } from "./block-handle.js";
 
 // The attr-preservation extension — the make-or-break of S1 (see ./bp-attrs.js).
 import { BpAttrs } from "./bp-attrs.js";
@@ -52,7 +54,6 @@ import { CardKeys } from "./card-menu.js";
 // precedent). See ./card-node.js.
 import { Card } from "./card-node.js";
 import { CaretBeforeKeys } from "./caret-before-keys.js";
-import { stripPastedImages } from "./clipboard-paste-policy.js";
 import { exactClipboardSerializer, sliceWithFreshIds } from "./clipboard-slice.js";
 
 // S3.3: the code block as a canvas ATTR-ATOM node — an atom (no PM-managed body,
@@ -119,6 +120,10 @@ import { Expandable } from "./expandable-node.js";
 import { Field } from "./field-node.js";
 import { Figure } from "./figure-node.js";
 import { findReplace } from "./find-replace.js";
+import { shortcutForHost } from "./host-switches.js";
+import { PasteSteps } from "./paste-says.js";
+import { plainHTML } from "./plain-paste.js";
+import { preparePastedHTML } from "./html-table-paste.js";
 
 // editable-image: the `image` block as a self-painting atom with alt + url inputs.
 import { Image } from "./image-node.js";
@@ -146,11 +151,11 @@ import { Note } from "./note-node.js";
 // section, or a composite/codelist/localizedText) as a read-only verbatim carry
 // instead of PM lifting it out of the section. See ./opaque-node.js.
 import { Opaque } from "./opaque-node.js";
-import { cleanPastedHTML } from "./paste-html.js";
 
 // Find in the paper + replace one/all: a decoration plugin driven by the host's bar.
 import { remoteSelections } from "./remote-selections.js";
 import { restingScaffolds } from "./resting-scaffolds.js";
+import { UnseenText } from "./unseen-text.js";
 import { RestingSelection } from "./resting-selection.js";
 
 // article-chrome roles: the eyebrow / byline / ingress / pullquote blocks as PLAIN
@@ -200,6 +205,7 @@ import { Diff, Filetree } from "./technical-node.js";
 // rides a read-only bpTerminalAtom. bpTerminal's node-view references `document` lazily
 // (imports DOM-free). No StarterKit collision. See ./terminal-node.js.
 import { Terminal, TerminalAtom } from "./terminal-node.js";
+import { withTypingRules } from "./typing-rules.js";
 import { parseVocabulary, transactionVetoesVocabulary } from "./vocabulary.js";
 
 // A typed or pasted [[Title]] that names a known document becomes a link; see ./wikilink-input.js.
@@ -245,10 +251,11 @@ function createCanvasEditor() {
     element: this._mount,
     pendingInput: this._pendingInput,
     editable: this._editable,
-    extensions: [
+    extensions: withTypingRules(this, [
     ListItemSource,
     HeadingSource,
     ParagraphSource,
+    RedoKeys,
       portableTextBoundary(this),
       // pdd-t2/t14: the doctrine template-lock veto as a REAL ProseMirror
       // plugin. `filterTransaction` is a PLUGIN-spec option — as an
@@ -408,6 +415,7 @@ function createCanvasEditor() {
       // ids survive the setContent->getJSON round-trip runToOps depends on.
       BpAttrs,
       restingScaffolds(this),
+      UnseenText,
       findReplace(),
       // Shared carets: the host's remote selections as decorations. See
       // ./remote-selections.js.
@@ -417,12 +425,14 @@ function createCanvasEditor() {
       commentRanges(this),
       wikilinkTitles(this),
       wikilinkInput(this),
+      PasteSteps,
       // A hydrated run rests on a caret, not on an AllSelection a first keystroke would
       // replace wholesale. See ./resting-selection.js.
       RestingSelection,
       // A key acts on the caret a click just put down, not the one before it. See
       // ./caret-before-keys.js.
       CaretBeforeKeys,
+      TurnKeys,
       // S3: the divider atom node — a non-prose leaf living INSIDE the canvas
       // document. Registers the `divider` node type (toDOM <hr>, bpId/bpType
       // attrs) so runToTiptap's { type:"divider" } node mounts as an atom and
@@ -632,7 +642,7 @@ function createCanvasEditor() {
       // See ./terminal-node.js.
       Terminal,
       TerminalAtom,
-    ],
+    ]),
     content: this._rt(this._blocks),
     editorProps: {
       // The editable root is ProseMirror's role=textbox: name it, or a screen
@@ -647,9 +657,10 @@ function createCanvasEditor() {
       handleKeyDown: (_view, event) => this._onKeyDown(event),
       // ProseMirror prevents the default of every Escape. Hand a bare Escape
       // to the host instead, unless one of the canvas's menus is open to use it.
-      // Mod+Enter goes to the host too, and edits nothing if the host leaves it.
+      // Mod+Enter goes to the host too, and edits nothing if the host leaves it. So does a
+      // shortcut the host turned off (host-switches.js).
       handleDOMEvents: {
-        keydown: (view, event) => this._modEnterForHost(view, event) || this._escapeForHost(view, event),
+        keydown: (view, event) => this._modEnterForHost(view, event) || this._escapeForHost(view, event) || shortcutForHost(this, event),
         beforeinput: (_view, event) => this._swallowModEnter(event),
         drop: (view, event) => this._noteDropMoves(view, event),
       },
@@ -664,8 +675,11 @@ function createCanvasEditor() {
       // Then images the schema cannot hold are left out (counted, and named in
       // a notice by _fitPastedSlice) instead of refusing the whole paste.
       transformPastedHTML: (html) => {
-        const { html: clean, count } = stripPastedImages(cleanPastedHTML(normalizeWordListHTML(html)));
-        this._pasteImagesLeftOut = count;
+        // Where the field holds no table, its cells become paragraphs (html-table-paste.js).
+        const vocab = parseVocabulary(this.getAttribute("data-vocabulary"));
+        const listed = normalizeWordListHTML(html);
+        const { html: clean, count } = preparePastedHTML(listed, vocab, this._editor.schema);
+        [this._pasteImagesLeftOut, this._pasteNotPlain] = [count, !plainHTML(listed)];
         return clean;
       },
       // A copy of a block this doc holds reads as new (clipboard-slice.js); then

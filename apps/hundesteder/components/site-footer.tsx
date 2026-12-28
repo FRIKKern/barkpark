@@ -6,7 +6,6 @@ export function SiteFooter() {
       <div className="container site-footer__inner">
         <div className="stack-sm">
           <div className="site-footer__brand">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/icons/pawtrails-mark.svg" alt="" aria-hidden />
             <span>Hundesteder</span>
           </div>

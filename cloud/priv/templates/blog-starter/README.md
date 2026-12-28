@@ -92,7 +92,7 @@ lib/
   queries.ts                   reusable query strings
 schemas/
   post.ts author.ts tag.ts
-seeds/seed.ts
+seeds/seed.ts                  sample content (seeds/write.ts sends it)
 barkpark.config.ts             createClient() wiring from env
 ```
 

@@ -1,0 +1,127 @@
+name: ci-postgres-image
+
+# Copies one official postgres:15 image, named by its digest, to a package of
+# its own: `ghcr.io/frikkern/ci-postgres:15`. CI service containers pull it.
+#
+# WHY. public.ecr.aws limits pulls without a login to 500 GB a month per source
+# IP. GitHub's hosted runners share addresses, so a job can meet "Data limit
+# exceeded" whatever this repository pulls. It turned main red on 2026-12-21.
+#
+# WHICH IMAGE. The digest in `.github/ci-postgres.digest`. The whole image index
+# is copied, so the copy has the same digest as the official image.
+#
+# WHEN. By hand, from main. No event of a pull request, a push or a schedule
+# starts it. ci-postgres-update.yml says when the file is behind the official
+# image; the Barkpark Core lead then updates it through a pull request.
+#
+# ACCESS. The workflow's own GITHUB_TOKEN. Only the copy job may write packages.
+# That right reaches every package linked to this repository, so the target is
+# fixed here, and the job fails if any tag of the server image has moved.
+#
+# UNDO. First switch the workflows that use the copy back to public.ecr.aws, then
+# delete the package `ci-postgres`. No other package is touched.
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: ci-postgres-image
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  SOURCE: public.ecr.aws/docker/library/postgres
+  TARGET: ghcr.io/frikkern/ci-postgres:15
+  SERVER_IMAGE: frikkern/barkpark
+
+jobs:
+  copy:
+    name: Copy postgres:15 to GHCR
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read the server image's tags
+        id: before
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/server-tags.sh" <<'EOF'
+          set -euo pipefail
+          token=$(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:$SERVER_IMAGE:pull" | jq -er .token)
+          get() { curl -fsS -H "Authorization: Bearer $token" "$@"; }
+          tags=$(get -D "$RUNNER_TEMP/headers.txt" "https://ghcr.io/v2/$SERVER_IMAGE/tags/list?n=1000" | jq -er '.tags | sort | .[]')
+          # GHCR names the next page in a Link header. This reads one page, so more is an error.
+          if grep -qi '^link:' "$RUNNER_TEMP/headers.txt"; then
+            echo "The server image has more tags than one page. Read them all before you copy." >&2
+            exit 1
+          fi
+          for tag in $tags; do
+            digest=$(get -o /dev/null -w '%header{docker-content-digest}' \
+              -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+              "https://ghcr.io/v2/$SERVER_IMAGE/manifests/$tag")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "$tag $digest"
+          done
+          EOF
+          bash "$RUNNER_TEMP/server-tags.sh" > "$RUNNER_TEMP/before.txt"
+          grep -q '^latest sha256:' "$RUNNER_TEMP/before.txt"
+          wc -l < "$RUNNER_TEMP/before.txt"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Copy the image and compare the digests
+        run: |
+          set -euo pipefail
+          digest=$(cat .github/ci-postgres.digest)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools create --tag "$TARGET" "$SOURCE@$digest"
+          copy=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$TARGET" | jq -er .digest)
+          echo "official $digest"
+          echo "copy     $copy"
+          [[ "$copy" == "$digest" ]]
+      - name: Check that the server image's tags have not moved
+        if: always() && steps.before.outcome == 'success'
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/server-tags.sh" > "$RUNNER_TEMP/after.txt"
+          diff "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt"
+
+  pull:
+    name: Pull the copy as CI does
+    needs: copy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: read
+    services:
+      postgres:
+        image: ghcr.io/frikkern/ci-postgres:15
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - name: Check that it runs Postgres 15
+        env:
+          CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          version=$(docker exec "$CONTAINER" postgres --version)
+          echo "$version"
+          [[ "$version" == *" 15."* ]]

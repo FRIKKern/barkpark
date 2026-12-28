@@ -9,6 +9,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FieldBlocks do
   that touches `content[field]` only — and an echo on `bp:field-canvas-update`
   so the canvas advances its baseline (the same mechanism the paper canvas
   uses; a `phx-update="ignore"` wrapper cannot be re-rendered into).
+
+  ## Which version a canvas may write from
+
+  A canvas knows the document's version from when it was opened or from its own
+  last save. Every save of another field gives the document a new one, also a
+  save by the same person on the same page. So the batch is fenced on its own
+  field (`fence: :fields`): the field unchanged since the canvas's version, the
+  ops apply to the current document; changed, by anybody, it is a conflict. The
+  server compares the contents, and the canvas never moves its version on because
+  a save it did not make was heard of.
   """
 
   use Gettext, backend: BarkparkWeb.Gettext
@@ -35,30 +45,33 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FieldBlocks do
         reply(Paper.refuse_outside_grant(socket), params, false)
 
       true ->
+        # The published id names both rows: the draft is written when there is one. A page
+        # that has not heard of a publish still holds the id of a draft that is gone.
         case Content.apply_field_block_ops(
-               doc.doc_id,
+               Content.published_id(doc.doc_id),
                type,
                field,
                ops,
                dataset,
-               Shared.hook_opts(socket) ++ [if_rev: if_rev]
+               Shared.hook_opts(socket) ++ [if_rev: if_rev, fence: :fields]
              ) do
-          {:ok, %{blocks: blocks}} ->
+          # The version told to the canvas is that of this save, the one `blocks` are from.
+          {:ok, %{blocks: blocks, rev: rev}} ->
             socket = Paper.sync_editor_blocks(socket)
-            fresh_rev = socket.assigns[:editor_doc].rev
 
             socket =
               Phoenix.LiveView.push_event(socket, "bp:field-canvas-update", %{
                 field: field,
                 doc_key: doc.doc_id,
                 blocks: blocks,
-                rev: fresh_rev,
+                rev: rev,
                 request_id: params["request_id"]
               })
 
-            reply(socket, params, true, fresh_rev)
+            reply(socket, params, true, rev)
 
-          {:error, {:rev_mismatch, current_rev}} ->
+          # The field was changed since `if_rev`, or no copy of `if_rev` is stored.
+          {:error, {kind, current_rev}} when kind in [:field_conflict, :rev_mismatch] ->
             socket = Paper.sync_editor_blocks(socket)
 
             {:reply,

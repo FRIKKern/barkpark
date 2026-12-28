@@ -54,6 +54,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   alias BarkparkWeb.Components.Fields.ArrayField
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Plugins.Adapter
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.{Path, PostIdentity, Shared}
 
   # The input-name prefix of the dialog's fields: `doc[__object].quote`,
@@ -497,8 +498,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
     end
   end
 
+  # The newest stored version this tab has seen, which its editor shows: a
+  # block another editor added is in it, and not yet in this tab's own row.
   defp stored_body_raw(socket, field) do
-    case socket.assigns[:editor_doc] do
+    case Lifecycle.base_doc(socket) do
       %{content: %{} = content} -> Map.get(content, field)
       _ -> nil
     end

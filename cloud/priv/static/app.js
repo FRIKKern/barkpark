@@ -7247,6 +7247,7 @@
   function applyRoute() {
     var r = parseHash();
     if (r.view !== "instance") stopInstanceTicker(); // C3: leave the timeline ticker with its view
+    if (r.view !== "billing") billingAwaits = null; // a page that was left paints no late plan
     // The "Not current" chip is OVERVIEW-scoped: only loadOverview sets it, and
     // only an Overview read clears it. Carrying it onto Fleet would make the
     // topbar disclaim data that view just fetched successfully — a fresh lie
@@ -9213,8 +9214,8 @@
     container.querySelectorAll(".fleet-row[data-id]").forEach(function (row) {
       var go = function () { location.hash = "#instance/" + encodeURIComponent(row.getAttribute("data-id")); };
       row.addEventListener("click", go);
-      row.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+      row.addEventListener("keydown", function (e) { // Open Studio inside the row keeps its own keys
+        if (e.target === row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); go(); }
       });
     });
     container.querySelectorAll(".fleet-open-studio").forEach(function (b) {
@@ -11624,22 +11625,22 @@
     var btn = $("#domain-go");
     if (btn) { btn.disabled = true; btn.textContent = "Attaching…"; }
     api("POST", "/v1/barkparks/" + encodeURIComponent(bp.id) + "/domain", { domain: value }).then(function (r) {
+      // Escape stays live in flight: ANOTHER dialog or page may be up by now.
+      var live = !!btn && btn.isConnected !== false, at = parseHash();
       if (r.status === 202) {
-        // S13: the fire-and-forget toast is replaced by the LIVE per-host
-        // checklist. loadInstance re-renders the overview (Domain rail slot),
-        // and loadInstanceDomains fetches + polls it — the operator watches
-        // DNS → points here → TLS → serving turn green in place.
-        closeModal();
+        // S13: no toast — loadInstance re-renders the overview's Domain slot and
+        // loadInstanceDomains polls the LIVE per-host checklist into it.
+        if (live) closeModal();
         fleetCache = null;
-        loadInstance(bp.id);
+        if (at.view === "instance" && String(at.id) === String(bp.id)) loadInstance(bp.id);
         return;
       }
       if (btn) { btn.disabled = false; btn.textContent = "Attach domain"; }
       var msg = attachDomainFailureCopy(r.status, r.data);
       // textContent, not innerHTML — server-derived strings (expected_ip, observed,
       // instance_no_origin's detail) and any echoed input render as text, never markup.
-      if (errEl) { errEl.hidden = false; errEl.textContent = msg; }
-      else toast({ kind: "error", title: "Couldn't attach the domain", body: msg });
+      if (live && errEl) { errEl.hidden = false; errEl.textContent = msg; }
+      else toast({ kind: "error", title: "Couldn't attach " + value + " to " + bp.name, body: msg });
     });
   }
 
@@ -14280,8 +14281,8 @@
     scope.querySelectorAll(".site-row[data-id]").forEach(function (row) {
       var go = function () { location.hash = "#site/" + encodeURIComponent(row.getAttribute("data-id")); };
       row.addEventListener("click", go);
-      row.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+      row.addEventListener("keydown", function (e) { // a link inside the row keeps its own keys
+        if (e.target === row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); go(); }
       });
     });
     // The "Visit ↗" link opens the LIVE site, and the "on <instance>" link
@@ -20208,9 +20209,11 @@
       '<div id="github-connect-body"><div class="loading">Loading&hellip;</div></div>'
     );
 
+    // Reopening the dialog creates a new picker, even for the same site.
+    var host = $("#github-connect-body");
+    if (!host) return;
     api("GET", "/v1/github/repos").then(function (r) {
-      var host = $("#github-connect-body");
-      if (!host) return;
+      if ($("#github-connect-body") !== host) return;
 
       if (r.status === 503) {
         host.innerHTML = '<div class="empty-state"><p>GitHub isn\'t configured on this deployment yet.</p></div>' +
@@ -20260,9 +20263,9 @@
           '<button class="btn btn-primary" type="button" id="github-connect-go">' +
             (site.github_webhook_configured ? "Update" : "Connect") + "</button></div>";
 
-      $("#github-connect-go").addEventListener("click", function () { submitSiteGithub(site, domain); });
+      $("#github-connect-go").addEventListener("click", function () { submitSiteGithub(site, host); });
       var dis = $("#github-disconnect-site");
-      if (dis) dis.addEventListener("click", function () { disconnectSiteGithub(site, domain); });
+      if (dis) dis.addEventListener("click", function () { disconnectSiteGithub(site, domain, host); });
     });
   }
 
@@ -20275,7 +20278,7 @@
     });
   }
 
-  function submitSiteGithub(site, domain) {
+  function submitSiteGithub(site, host) {
     var repo = $("#github-repo").value;
     var branch = ($("#github-branch").value || "main").trim() || "main";
     var btn = $("#github-connect-go");
@@ -20283,7 +20286,7 @@
     btn.textContent = "Connecting…";
     api("POST", "/v1/sites/" + encodeURIComponent(site.id) + "/github/connect",
       { repo_full_name: repo, branch: branch }).then(function (r) {
-      closeModal();
+      if ($("#github-connect-body") === host) closeModal();
       if (r.status === 200) {
         toast({ kind: "success", title: "Repository connected", body: repo + "@" + branch + " will auto-deploy." });
         if (String(currentSiteId) === String(site.id)) loadSite(site.id);
@@ -20293,12 +20296,12 @@
     });
   }
 
-  function disconnectSiteGithub(site, domain) {
+  function disconnectSiteGithub(site, domain, host) {
     var btn = $("#github-disconnect-site");
     btn.disabled = true;
     btn.textContent = "Disconnecting…";
     api("DELETE", "/v1/sites/" + encodeURIComponent(site.id) + "/github").then(function (r) {
-      closeModal();
+      if ($("#github-connect-body") === host) closeModal();
       if (r.status === 200) {
         toast({ kind: "success", title: "Repository disconnected", body: "Pushes to " + domain + " will no longer deploy." });
         if (String(currentSiteId) === String(site.id)) loadSite(site.id);
@@ -22112,20 +22115,18 @@
   function renderBilling() {
     var box = $("#billing-recommended");
     if (!box) return;
+    billingAwaits = null;
 
     // Always read the real subscription before deciding what to show — the plan
-    // state is the server's truth, never assumed.
-    if (!subLoaded && !subError) {
+    // state is the server's truth, never assumed. A read already out outranks an
+    // older failure.
+    if (!subLoaded && (!subError || subInflight)) {
       // cch-w49-bl-repaint — THE COLD ARM IS ENTERED MORE THAN ONCE PER BOOT,
       // and every entry used to buy a whole extra render chain. A #billing deep
       // link reaches renderBilling from applyRoute, and loadMe's billing seam
       // re-enters it the moment /v1/me lands — both while the subscription is
-      // still in flight. Each entry re-wrote this placeholder AND attached its
-      // own `.then(renderBilling)`, so the FINAL card was painted once per cold
-      // entry, and each of those paints started its own ceiling read, doubling
-      // again. Measured on the shipped bytes: 6 / 8 / 6 writes to
-      // #billing-recommended for billing-past-due / -portal-return /
-      // -cancelling.
+      // still in flight. Each entry re-wrote this placeholder AND painted the
+      // FINAL card once more, with its own ceiling read.
       //
       // Two guards, both about the SECOND caller doing nothing:
       //   • the placeholder is written only when it is not already on screen.
@@ -22133,16 +22134,14 @@
       //     no listener and no state, so skipping the write cannot strand a
       //     handler (the plan card below DOES carry handlers, which is why its
       //     paint is deduped by not RE-RENDERING, never by skipping a write).
-      //   • only the caller that STARTS the read subscribes the re-render. A
-      //     caller that merely joins an in-flight read is already covered by
-      //     the initiator's continuation.
+      //   • one re-render per answer, WHOEVER started the read (Overview may
+      //     have): the first repaint clears billingAwaits, the rest do nothing.
       var loadingHtml = '<div class="loading">Loading your plan&hellip;</div>';
       if (box.innerHTML !== loadingHtml) box.innerHTML = loadingHtml;
       showBillingSection("#billing-manage-section", false);
       showBillingSection("#billing-cancel-section", false);
-      var startsSubRead = !subInflight;
-      var subRead = loadSubscription();
-      if (startsSubRead) subRead.then(renderBilling);
+      var subRead = billingAwaits = loadSubscription();
+      subRead.then(function () { if (billingAwaits === subRead) renderBilling(); });
       return;
     }
 
@@ -23616,16 +23615,19 @@
   }
 
   // cch-w49-bl-repaint: SINGLE-FLIGHT, for the same reason as the ceiling and
-  // with wider reach — six call sites read this, and a #billing deep link had
-  // two of them open at once (applyRoute's cold render and loadMe's billing
-  // seam), so the console issued GET /v1/subscription twice per boot. Sharing
-  // one flight also makes "am I the caller that started this read?" answerable,
-  // which is what lets renderBilling subscribe exactly one re-render.
-  var subInflight = null;
+  // with wider reach — six call sites read this. A flight belongs to ONE team
+  // pin: a caller under another pin starts its own, and an answer that lands
+  // after the pin moved, or after sign-out dropped the ref, is thrown away.
+  var subInflight = null, subPin = null;
+  var billingAwaits = null; // the flight an open Billing page waits for
   function loadSubscription() {
-    if (subInflight) return subInflight;
+    var pin = localStorage.getItem("bp.active-team");
+    if (subInflight && subPin === pin) return subInflight;
+    subPin = pin;
     var flight = api("GET", "/v1/subscription").then(function (r) {
-      if (subInflight === flight) subInflight = null;
+      if (subInflight !== flight) return subCache;
+      subInflight = null;
+      if (localStorage.getItem("bp.active-team") !== pin) return subCache;
       if (r.ok) {
         subLoaded = true;
         subError = false;
@@ -30023,7 +30025,7 @@
       // one's promise and paint that team's plan. Dropping the ref cannot be
       // undone by the old flight settling later — each flight clears the ref
       // only while it still owns it.
-      subInflight = null;
+      subInflight = billingAwaits = null;
       ceilingInflight = null;
       // cch-w1-refetch-storm: the Overview's own snapshot is per-account. Left
       // standing, a scoped tick racing the next sign-in could repaint the new
@@ -31788,7 +31790,7 @@
       // 422 arm was telling a TEAMLESS caller their domain syntax was wrong.
       // Impure (it fetches and paints its inline error), driven the same way
       // loadMembers is.
-      attachDomain: attachDomain,
+      attachDomain: attachDomain, openAttachDomainModal: openAttachDomainModal,
       // cch-w40-bl (D870): the domain-attach failure copy, pure now — the inline
       // 422 ternary answered every slug "Only <name>.barkpark.cloud …", discarding
       // the domain_not_pointed remedy the plane measured. Pinned per-slug below.
@@ -32575,6 +32577,7 @@
       deployDuration: deployDuration,
       siteStatusChip: siteStatusChip,
       siteDetailHtml: siteDetailHtml,
+      openSiteGithub: openSiteGithub,
       // ssw8 (D82): the content-binding model + its two renderers, and siteRow —
       // the FIRST site row a stranger sees, which had zero hooks and zero
       // assertions until this slice. These are what the "no claim unbacked by a

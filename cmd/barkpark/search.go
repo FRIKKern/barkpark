@@ -100,6 +100,18 @@ func (m model) drillIntoHit() (tea.Model, tea.Cmd) {
 		m.setStatus("unknown type "+hit.Type, true)
 		return m, nil
 	}
+	if m.dirty {
+		key := docKey{typ: schema.Name, id: publishedID(hit.ID)}
+		if key == m.openDocKey() {
+			m.searchOpen = false
+			m.backIntoEditor()
+			return m, nil
+		}
+		if !m.mayOpen(key.typ + " " + key.id) {
+			return m, nil
+		}
+		m.dropEdits()
+	}
 	m.searchOpen = false
 	m.selectedDoc = hit
 	m.editorSchema = schema

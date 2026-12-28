@@ -42,9 +42,9 @@ without a usable coordinate (`geo` arrives as strings).
 
 ## Design
 
-Plain CSS, no Tailwind. The "Pawtrails" tokens and colour themes live in
-`styles/` and the icons in `public/icons/`; `lib/categories.ts` maps each
-category to an icon and a Norwegian label. The map in
+Plain CSS, no Tailwind. The "Pawtrails" design tokens live in
+`styles/pawtrails-tokens.css` and the icons in `public/icons/`;
+`lib/categories.ts` maps each category to an icon and a Norwegian label. The map in
 `components/places-map.tsx` is Canvas2D with no map library, adapted from
 `web/components/listings-map.tsx`.
 

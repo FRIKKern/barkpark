@@ -340,15 +340,15 @@ defmodule BarkparkWeb.Studio.StudioTenantScopeReadsTest do
 
     test "the real Studio tree is clean" do
       files =
-        Path.wildcard(Path.join(@studio_root, "**/*.ex")) ++
-          Path.wildcard(Path.join(@studio_root, "**/*.heex"))
+        Barkpark.RawPath.wildcard(Path.join(@studio_root, "**/*.ex")) ++
+          Barkpark.RawPath.wildcard(Path.join(@studio_root, "**/*.heex"))
 
       # The population must be non-empty, or "clean" means "unmeasured".
       assert length(files) > 10,
              "expected the Studio LiveView tree at #{@studio_root}, found #{length(files)} files"
 
       lines_by_file =
-        Map.new(files, fn f -> {f, f |> File.read!() |> String.split("\n")} end)
+        Map.new(files, fn f -> {f, f |> Barkpark.RawFile.read!() |> String.split("\n")} end)
 
       hits = short_arity_hits(lines_by_file)
 

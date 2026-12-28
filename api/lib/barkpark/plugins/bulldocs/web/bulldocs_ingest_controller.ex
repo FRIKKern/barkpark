@@ -119,8 +119,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
 
   alias Barkpark.Content
   alias Barkpark.Content.{CallerContext, Errors, Warnings}
-  alias Barkpark.Content.Papers.{BlockOps, MixedWriteGuard}
-  alias Barkpark.Plugins.Bulldocs.Web.{OpChange, PaperValidation, SyncFault, WriteGate}
+  alias Barkpark.Content.Papers.{BlockOps, BpmlView, MixedWriteGuard}
+  alias Barkpark.Plugins.Bulldocs.Web.{BpmlOps, OpChange, PaperValidation, SyncFault, WriteGate}
   alias Barkpark.PortableDoc.{Render, Validate}
   alias Barkpark.Tenancy
   alias BarkparkWeb.{ErrorResponse, StudioLocale}
@@ -761,7 +761,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
 
   # Give native blocks the same precedence as ingest when both shapes are sent.
   defp validate_normalize(_conn, %{"blocks" => blocks, "slug" => slug} = params)
-       when is_list(blocks) and is_binary(slug) and slug != "", do: {:ok, :json, params}
+       when is_list(blocks) and is_binary(slug) and slug != "",
+       do: {:ok, :json, params}
 
   # A BPML copy targets the command's slug, falling back to <paper slug> for older clients.
   defp validate_normalize(conn, %{"bpml" => bpml} = params) when is_binary(bpml) do
@@ -882,7 +883,13 @@ defmodule BarkparkWeb.BulldocsIngestController do
                 invalid_text(conn)
 
               true ->
-                ingest_blocks(conn, slug, merged["blocks"], merged)
+                dataset = blank_to_nil(params["dataset"]) || Content.paper_default_dataset()
+                scope = write_scope_opts(conn)
+
+                case BpmlView.check_ingest(slug, merged["blocks"], dataset, scope) do
+                  :ok -> ingest_blocks(conn, slug, merged["blocks"], merged)
+                  {:refused, body} -> ErrorResponse.emit_fields(conn, :unprocessable_entity, body)
+                end
             end
 
           {:error, errors} ->
@@ -1314,6 +1321,11 @@ defmodule BarkparkWeb.BulldocsIngestController do
   published row) is deliberately DEFERRED — `bp session publish` is the
   supported way to change a session's blocks, and it is what the session skill
   uses.
+
+  An op continues the draft the op before it wrote, and takes in events and
+  conversations added to the published session since, and the latest time of a
+  known conversation touched again. Any other change there is a 409 `conflict`
+  naming the draft, and nothing is written. A session with only a draft is a 404.
   """
   def apply_session_op(conn, %{"slug" => slug} = params) do
     op = Map.delete(params, "slug")
@@ -1335,7 +1347,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
                "session",
                op,
                dataset,
-               write_scope_opts(conn)
+               [continue_draft: true] ++ write_scope_opts(conn)
              ) do
           {:ok,
            %{
@@ -1365,6 +1377,24 @@ defmodule BarkparkWeb.BulldocsIngestController do
             |> ErrorResponse.emit_fields(:not_found, %{
               code: "not_found",
               message: "no session for slug #{slug}"
+            })
+
+          {:error, {:published_row_changed, draft_id}} ->
+            conn
+            |> ErrorResponse.emit_fields(:conflict, %{
+              code: "conflict",
+              message:
+                "the published session has changed since #{draft_id} was made; " <>
+                  "nothing was written and the draft is kept",
+              hint:
+                "to go on with the draft, send the op to " <>
+                  "/v1/plugins/bulldocs/sessions/#{draft_id}/ops. Ops sent there do not " <>
+                  "take in new events. Publishing the draft does, and is refused if the " <>
+                  "published session has another checkpoint, or the logs differ in more " <>
+                  "than added entries. To see what changed, " <>
+                  "GET /v1/plugins/bulldocs/sessions/#{slug} and " <>
+                  "/v1/plugins/bulldocs/sessions/#{draft_id}",
+              draft_id: draft_id
             })
 
           {:error, {:constraint, message, op_kind}} ->
@@ -1526,7 +1556,13 @@ defmodule BarkparkWeb.BulldocsIngestController do
   # is the prior behaviour). Threaded into Content.apply_paper_block_ops/2 as the
   # `:if_rev` opt so the check happens inside the atomic load, not racily here.
   def apply_op(conn, %{"slug" => slug, "ops" => ops} = params) when is_list(ops) do
-    case expand_bpml_ops(ops) do
+    dataset = params["dataset"] || Content.paper_default_dataset()
+    stored = fn -> BpmlView.stored_blocks(slug, dataset, write_scope_opts(conn)) end
+
+    case BpmlOps.expand(ops, stored) do
+      {:refused, body} ->
+        ErrorResponse.emit_fields(conn, :unprocessable_entity, body)
+
       {:error, errors} ->
         conn
         |> ErrorResponse.emit_fields(:unprocessable_entity, %{
@@ -1746,44 +1782,6 @@ defmodule BarkparkWeb.BulldocsIngestController do
               message: "an op could not be applied"
             })
         end
-    end
-  end
-
-  # An op MAY spell its payload as BPML: {"op":"replace-block","id":…,"bpml":"<callout …>"}.
-  # The fragment must parse to EXACTLY one block — one op, one block, so op
-  # receipts and counts stay truthful; multi-block edits are multiple ops.
-  defp expand_bpml_ops(ops) do
-    ops
-    |> Enum.with_index()
-    |> Enum.reduce_while({:ok, []}, fn
-      {%{"bpml" => bpml} = op, idx}, {:ok, acc} when is_binary(bpml) ->
-        case Barkpark.PortableDoc.Bpml.parse_blocks(bpml) do
-          {:ok, [block]} ->
-            {:cont, {:ok, [op |> Map.delete("bpml") |> Map.put("block", block) | acc]}}
-
-          {:ok, blocks} ->
-            {:halt,
-             {:error,
-              [
-                %{
-                  code: "bpml-fragment-arity",
-                  message:
-                    "op #{idx} bpml fragment parsed to #{length(blocks)} blocks — an op carries exactly one",
-                  line: 1,
-                  hint: "split into one op per block"
-                }
-              ]}}
-
-          {:error, errors} ->
-            {:halt, {:error, Enum.map(errors, &Map.put(&1, :op_index, idx))}}
-        end
-
-      {op, _idx}, {:ok, acc} ->
-        {:cont, {:ok, [op | acc]}}
-    end)
-    |> case do
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
-      error -> error
     end
   end
 

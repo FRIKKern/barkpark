@@ -5,7 +5,6 @@ export function SiteHeader() {
     <header className="site-header">
       <div className="container site-header__inner">
         <Link href="/" className="brand" aria-label="Hundesteder — til forsiden">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/icons/pawtrails-mark.svg"
             alt=""

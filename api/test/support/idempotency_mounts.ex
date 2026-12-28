@@ -36,7 +36,7 @@ defmodule Barkpark.Test.IdempotencyMounts do
   @doc "The names of the router's pipelines that mount the plug, read from its source."
   @spec pipelines(module()) :: MapSet.t(atom())
   def pipelines(router) do
-    ast = router |> router_source() |> File.read!() |> Code.string_to_quoted!()
+    ast = router |> router_source() |> Barkpark.RawFile.read!() |> Code.string_to_quoted!()
     aliases = aliases(ast)
 
     {_, acc} =
@@ -103,10 +103,11 @@ defmodule Barkpark.Test.IdempotencyMounts do
   def controller_mounts(lib_root, router) do
     router_path = router_source(router)
 
-    for path <- Path.wildcard(Path.join(lib_root, "**/*.ex")),
+    for path <- Barkpark.RawPath.wildcard(Path.join(lib_root, "**/*.ex")),
         path != router_path,
-        File.read!(path) =~ "Idempotency",
-        {:ok, ast} = path |> File.read!() |> Code.string_to_quoted(),
+        source = Barkpark.RawFile.read!(path),
+        source =~ "Idempotency",
+        {:ok, ast} = Code.string_to_quoted(source),
         actions = mounted_actions(ast),
         actions != [] do
       {module_name(ast), actions, ast}

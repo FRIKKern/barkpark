@@ -26,6 +26,19 @@ defmodule Barkpark.SsoJitRaceTest do
   alias Barkpark.Accounts.User
   alias Barkpark.Sso
 
+  # config/test.exs makes argon2 cheap. The storm below needs the slow hash: it
+  # is the window every sibling's SELECT lands in. These are the library defaults.
+  setup do
+    before = Application.get_all_env(:argon2_elixir)
+    Application.put_env(:argon2_elixir, :t_cost, 3)
+    Application.put_env(:argon2_elixir, :m_cost, 16)
+
+    on_exit(fn ->
+      Application.put_env(:argon2_elixir, :t_cost, before[:t_cost])
+      Application.put_env(:argon2_elixir, :m_cost, before[:m_cost])
+    end)
+  end
+
   defp unique_email, do: "jit-race-#{System.unique_integer([:positive])}@example.com"
 
   test "concurrent same-email JIT calls all return the SAME user, one row total (D5)" do

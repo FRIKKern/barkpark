@@ -2,13 +2,13 @@
 // over POST /v1/data/mutate/<dataset> and reports per-leg latency percentiles
 // and error classes (HTTP status + error.code, or the transport failure).
 //
-// One ROUND is exactly the pair of requests `bp task create --publish` sends
-// (internal/cli/tasks_create_cmd.go): a `create` mutation for `_type: task`
-// with the parser's defaults (kind=task, lifecycle_status=open), title,
-// description, one weighted tag (--tag) and the PortableDoc brief bp composes
-// (ensureTaskPortableBrief), then — on a 2xx that carried an id — a `publish` mutation for
-// the bare id. Each leg carries its own Idempotency-Key (`<base>-create`,
-// `<base>-publish`), as legKey does. The tag-registry pre-read bp makes before
+// One ROUND is exactly the request `bp task create --publish` sends
+// (internal/cli/tasks_create_cmd.go): one atomic batch of a `create` for
+// `_type: task` with the parser's defaults (kind=task, lifecycle_status=open),
+// title, description, one weighted tag (--tag) and the PortableDoc brief bp
+// composes (ensureTaskPortableBrief), and a `publish` of the same id. That pair
+// is the only publish the server takes without a review. The report calls it
+// the `create+publish` leg; --publish=false sends the `create` alone. The tag-registry pre-read bp makes before
 // a --publish is NOT mirrored: it is a GET, and this harness measures writes.
 //
 // SAFETY. The target must be loopback (localhost, 127.0.0.0/8, ::1) or the run
@@ -140,7 +140,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs.IntVar(&c.Rounds, "rounds", 50, "total create(+publish) rounds")
 	fs.IntVar(&c.Concurrency, "concurrency", 10, "rounds in flight at once")
 	fs.IntVar(&c.DescBytes, "desc-bytes", 200, "description size in bytes (3400 = the 2026-07-31 calibration datum)")
-	fs.BoolVar(&c.Publish, "publish", true, "send the publish leg after each create")
+	fs.BoolVar(&c.Publish, "publish", true, "publish each task in the same request")
 	fs.BoolVar(&c.DedupBypass, "dedup-bypass", false, "set dedup_bypass:true on the create (skips the publish dedup wall; use for seeding)")
 	fs.StringVar(&c.TitlePrefix, "title-prefix", "load", "title prefix; each title also carries a run id and round number")
 	fs.StringVar(&c.Tag, "tag", "loadtest", "weighted tag put on every row (the publish wall's label spine needs 1-12); empty = none")
@@ -236,8 +236,8 @@ func drive(ctx context.Context, cfg config, client *http.Client) report {
 	}
 }
 
-// oneRound sends create then (if asked, and the create returned an id)
-// publish. A round is OK only if every leg it was supposed to send is OK.
+// oneRound files one task, published in the same request when asked. A round is
+// OK only if the answer is a 2xx that carries an id.
 func oneRound(ctx context.Context, cfg config, client *http.Client, endpoint, runID string, i int) ([]legResult, bool) {
 	base := newRunID() + newRunID()
 	rnd := mrand.New(mrand.NewSource(int64(i) ^ seedOf(runID)))
@@ -261,40 +261,36 @@ func oneRound(ctx context.Context, cfg config, client *http.Client, endpoint, ru
 	if cfg.DedupBypass {
 		create["dedup_bypass"] = true
 	}
-	cr, body := send(ctx, client, cfg.Token, endpoint, base+"-create", "create",
-		[]map[string]any{{"create": create}})
-	out := []legResult{cr}
-	if cr.Class != "ok" {
-		return out, false
+	leg, mutations := "create", []map[string]any{{"create": create}}
+	if cfg.Publish {
+		id := "task-" + newRunID() + newRunID()
+		create["_id"] = id
+		leg = "create+publish"
+		mutations = append(mutations, map[string]any{"publish": map[string]any{"id": id, "type": "task"}})
 	}
-	id, ok := firstResultID(body)
-	if !ok {
-		out[0].Class = "no_id"
-		return out, false
+	r, body := send(ctx, client, cfg.Token, endpoint, base+"-"+leg, leg, mutations)
+	if r.Class == "ok" {
+		if _, ok := firstResultID(body); !ok {
+			r.Class = "no_id"
+		}
 	}
-	if !cfg.Publish {
-		return out, true
-	}
-	bare := strings.TrimPrefix(id, "drafts.")
-	pr, _ := send(ctx, client, cfg.Token, endpoint, base+"-publish", "publish",
-		[]map[string]any{{"publish": map[string]any{"id": bare, "type": "task"}}})
-	out = append(out, pr)
-	return out, pr.Class == "ok"
+	return []legResult{r}, r.Class == "ok"
 }
 
 // ensureTag registers --tag as a published type:tag doc (TagRegistry: a tag
 // is registered iff a published tag doc whose id equals the tag exists). An
-// existing tag makes the create 409; the publish of an already-published doc
-// is harmless. Neither leg is counted in the report.
+// existing tag refuses the pair, which is harmless. The leg is not counted.
 func ensureTag(ctx context.Context, cfg config, client *http.Client, stderr io.Writer) {
 	ep := endpointOf(cfg)
 	base := newRunID() + newRunID()
-	c, _ := send(ctx, client, cfg.Token, ep, base+"-tag-create", "tag", []map[string]any{{"create": map[string]any{
-		"_type": "tag", "_id": "drafts." + cfg.Tag, "title": cfg.Tag,
-		"description": "Tag carried by rows the local mutate-load harness writes.",
-	}}})
-	p, _ := send(ctx, client, cfg.Token, ep, base+"-tag-publish", "tag", []map[string]any{{"publish": map[string]any{"id": cfg.Tag, "type": "tag"}}})
-	fmt.Fprintf(stderr, "ensure-tag %s: create=%s publish=%s\n", cfg.Tag, c.Class, p.Class)
+	r, _ := send(ctx, client, cfg.Token, ep, base+"-tag", "tag", []map[string]any{
+		{"create": map[string]any{
+			"_type": "tag", "_id": cfg.Tag, "title": cfg.Tag,
+			"description": "Tag carried by rows the local mutate-load harness writes.",
+		}},
+		{"publish": map[string]any{"id": cfg.Tag, "type": "tag"}},
+	})
+	fmt.Fprintf(stderr, "ensure-tag %s: %s\n", cfg.Tag, r.Class)
 }
 
 func endpointOf(cfg config) string {

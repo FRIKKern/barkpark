@@ -87,7 +87,8 @@ cd "$ROOT"
 ALLOW_REL=".github/run-level-readers.allow"
 
 # PIN. Hand-maintained. See "WHY THE ROW COUNT IS A COMMITTED LITERAL" above.
-ALLOW_ROWS_EXPECTED=29
+# 31 on 2026-12-22: bp-merge.sh and its harness began to read the run feed.
+ALLOW_ROWS_EXPECTED=31
 
 SCAN_DIRS="scripts tooling .github/workflows"
 

@@ -28,6 +28,9 @@ defmodule Mix.Tasks.Barkpark.Migrate do
   lands on the runtime config), and the repo's app env is restored when the
   run returns, before anything after it in an alias (`mix test`) starts the
   repo.
+
+  A change that runs in a transaction waits at most 5 seconds for a table
+  another session is using, and is then tried again (`Barkpark.MigrationLocks`).
   """
 
   use Mix.Task
@@ -50,8 +53,10 @@ defmodule Mix.Tasks.Barkpark.Migrate do
     apply_configured_log_level(args)
     migrate_args = migrate_args(args, opts)
 
-    Barkpark.Release.with_statement_timeout_lifted(Mix.Ecto.parse_repo(args), fn ->
-      ecto_migrate.(migrate_args)
+    Barkpark.MigrationLocks.run(fn ->
+      Barkpark.Release.with_statement_timeout_lifted(Mix.Ecto.parse_repo(args), fn ->
+        ecto_migrate.(migrate_args)
+      end)
     end)
   end
 

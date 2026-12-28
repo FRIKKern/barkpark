@@ -31,7 +31,9 @@ defmodule BarkparkWeb.Plugs.RateLimitTestConnScopeTest do
   over a synthetic module that does the wrong thing and asserts it is caught by
   name.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @router_source Path.expand("../../../lib/barkpark_web/router.ex", __DIR__)
   @test_root Path.expand("../..", __DIR__)
@@ -113,7 +115,7 @@ defmodule BarkparkWeb.Plugs.RateLimitTestConnScopeTest do
   @credential_vocabulary ~r/plug\((?:BarkparkWeb\.Plugs\.)?:?(\w*(?:token|credential|host|auth|key)\w*)[\),]/i
 
   defp metered_pipelines do
-    src = File.read!(@router_source)
+    src = Barkpark.RawFile.read!(@router_source)
 
     Regex.scan(~r/\n  pipeline (:\w+) do\n(.*?)\n  end\n/s, src)
     |> Enum.map(fn [_, name, body] -> {name, body} end)
@@ -143,7 +145,7 @@ defmodule BarkparkWeb.Plugs.RateLimitTestConnScopeTest do
     pipelines = unidentified_metered_pipelines()
 
     @router_source
-    |> File.read!()
+    |> Barkpark.RawFile.read!()
     |> Code.string_to_quoted!()
     |> walk_routes("", [])
     |> Enum.filter(fn {_path, pipes} -> Enum.any?(pipes, &(&1 in pipelines)) end)
@@ -218,9 +220,9 @@ defmodule BarkparkWeb.Plugs.RateLimitTestConnScopeTest do
   end
 
   defp suite_sources do
-    Path.wildcard(Path.join(@test_root, "**/*.exs"))
+    Barkpark.RawPath.wildcard(Path.join(@test_root, "**/*.exs"))
     |> Enum.map(fn abs ->
-      {Path.relative_to(abs, Path.expand("..", @test_root)), File.read!(abs)}
+      {Path.relative_to(abs, Path.expand("..", @test_root)), Barkpark.RawFile.read!(abs)}
     end)
   end
 

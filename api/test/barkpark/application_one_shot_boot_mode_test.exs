@@ -32,7 +32,7 @@ defmodule Barkpark.ApplicationOneShotBootModeTest do
   use ExUnit.Case, async: false
 
   alias Barkpark.Application, as: App
-  alias Barkpark.BootModeSandbox
+  alias Barkpark.{BootModeSandbox, RawFile, RawPath}
 
   # The api/ project root, for the source-reading guards below.
   @test_root Path.expand(Path.join([__DIR__, "..", ".."]))
@@ -323,7 +323,7 @@ defmodule Barkpark.ApplicationOneShotBootModeTest do
       # writer — is persistent, so a restore that is not persistent cannot undo
       # what it does. Read off disk, so a future edit that drops the flag reds
       # here instead of in a nightly three weeks later.
-      source = File.read!(Path.join(@test_root, "test/support/boot_mode_sandbox.ex"))
+      source = RawFile.read!(Path.join(@test_root, "test/support/boot_mode_sandbox.ex"))
 
       writes =
         ~r/Application\.(?:put_env|delete_env)\(:barkpark, :boot_mode[^\n]*/
@@ -354,7 +354,7 @@ defmodule Barkpark.ApplicationOneShotBootModeTest do
     @write_re ~r/Application\.(put_env|delete_env)\(\s*:barkpark\s*,\s*:boot_mode/
 
     defp test_sources do
-      Path.wildcard(Path.join(@test_root, "test/**/*.{ex,exs}"))
+      RawPath.wildcard(Path.join(@test_root, "test/**/*.{ex,exs}"))
       |> Enum.map(&Path.relative_to(&1, @test_root))
       |> Enum.sort()
     end
@@ -369,7 +369,7 @@ defmodule Barkpark.ApplicationOneShotBootModeTest do
     defp writes_boot_mode?(rel) do
       @test_root
       |> Path.join(rel)
-      |> File.read!()
+      |> RawFile.read!()
       |> String.split("\n")
       |> Enum.reject(&String.starts_with?(String.trim_leading(&1), "#"))
       |> Enum.join("\n")
@@ -463,8 +463,8 @@ defmodule Barkpark.ApplicationOneShotBootModeTest do
         Path.join(@test_root, "lib/mix/tasks/**/*.ex"),
         Path.join(@test_root, "lib/barkpark/plugins/*/mix_tasks/**/*.ex")
       ]
-      |> Enum.flat_map(&Path.wildcard/1)
-      |> Enum.map(&{&1, strip_comments(File.read!(&1))})
+      |> Enum.flat_map(&RawPath.wildcard/1)
+      |> Enum.map(&{&1, strip_comments(RawFile.read!(&1))})
       |> Enum.filter(fn {_path, src} -> src =~ @one_shot_boot_re end)
       |> Enum.flat_map(fn {_path, src} ->
         case Regex.run(~r/^defmodule\s+(Mix\.Tasks\.[A-Za-z0-9_.]+)\s+do/m, src) do
@@ -745,7 +745,7 @@ defmodule Barkpark.ApplicationOneShotBootModeTest do
       # that reads ZERO files — a renamed directory, a changed wildcard, a
       # Path.relative_to/2 that stops matching. A guard against a silent gap must
       # prove it can see, or it is theatre.
-      scanned = Path.wildcard(Path.join(@test_root, "test/**/*.{ex,exs}"))
+      scanned = RawPath.wildcard(Path.join(@test_root, "test/**/*.{ex,exs}"))
 
       refute scanned == [],
              "the offender walk under #{@test_root}/test read ZERO files — every `offenders == []` below is vacuous"
@@ -766,7 +766,7 @@ defmodule Barkpark.ApplicationOneShotBootModeTest do
       # path (walk -> read -> predicate) rather than the predicate alone.
       source =
         Path.join(@test_root, "test/barkpark/plugins/onixedit/tasks/bokbasen_list_test.exs")
-        |> File.read!()
+        |> RawFile.read!()
         |> String.replace(@sandbox_marker, "SandboxRemovedForThisControl")
 
       modules = one_shot_task_modules()
@@ -780,10 +780,10 @@ defmodule Barkpark.ApplicationOneShotBootModeTest do
 
       offenders =
         Path.join(@test_root, "test/**/*.{ex,exs}")
-        |> Path.wildcard()
+        |> RawPath.wildcard()
         |> Enum.sort()
         |> Enum.flat_map(fn path ->
-          case unsandboxed_one_shot_invocations(File.read!(path), modules) do
+          case unsandboxed_one_shot_invocations(RawFile.read!(path), modules) do
             [] -> []
             mods -> [{Path.relative_to(path, @test_root), mods}]
           end
@@ -933,7 +933,7 @@ defmodule Barkpark.ApplicationOneShotBootModeTest do
     # on one directory would silently lose them. Keyed by basename, so a
     # basename that appears in two dirs is refused rather than shadowed.
     defp task_dirs do
-      [@tasks_dir | Path.wildcard(Path.join(@tasks_dir, "../../barkpark/plugins/*/mix_tasks"))]
+      [@tasks_dir | RawPath.wildcard(Path.join(@tasks_dir, "../../barkpark/plugins/*/mix_tasks"))]
       |> Enum.map(&Path.expand/1)
     end
 
@@ -959,7 +959,7 @@ defmodule Barkpark.ApplicationOneShotBootModeTest do
     defp task_path(file), do: Map.fetch!(task_paths(), file)
 
     defp calls_app_start?(file) do
-      file |> task_path() |> File.read!() |> String.contains?(@app_start)
+      file |> task_path() |> RawFile.read!() |> String.contains?(@app_start)
     end
 
     test "the guard is reading a real, non-empty task directory" do
@@ -1030,7 +1030,7 @@ defmodule Barkpark.ApplicationOneShotBootModeTest do
         Enum.filter(task_files(), fn file ->
           file
           |> task_path()
-          |> File.read!()
+          |> RawFile.read!()
           |> String.contains?("Barkpark.OneShot.boot!()")
         end)
 

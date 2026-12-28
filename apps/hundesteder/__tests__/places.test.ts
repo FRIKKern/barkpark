@@ -1,45 +1,11 @@
 /**
- * Tests for the places data layer's normalisation and tag handling.
- *
- * THESE TESTS NOW IMPORT THE SHIPPED CODE. They did not used to. `places.ts`
- * imports `server-only`, which is not resolvable under bare `node --test`, so
- * this file used to carry HAND-COPIED MIRRORS of `str()`, `coord()` and
- * `normalizePlace()` labelled "verbatim mirror … keep them in sync on any
- * future edit to that file". A mirror is not a link: it is a promise, and the
- * suite could not tell when the promise was broken.
- *
- * MEASURED, not assumed. Deleting the `(0,0)` guard from the REAL
- * `normalizePlace()` in `lib/places.ts` left all 24 tests green — including the
- * one named "normalizePlace returns null for a literal (0,0) coordinate". The
- * suite reported coverage it did not have.
- *
- * THE FIX, following the precedent this folder already set. `lib/paginate.ts`
- * exists for exactly this reason and says so: "This module deliberately imports
- * nothing, so the pagination behaviour ships and is tested as ONE artifact."
- * `lib/normalize.ts` now does the same for normalisation — it imports only the
- * dependency-free `paper-tags`, so it loads under `node --test`, and
- * `places.ts` consumes it rather than duplicating it. There is one
- * `normalizePlace` in this app and this file tests it.
- *
- * WHAT THE TAG TESTS COVER. `normalizePlace()` used to extract tags with a
- * FLAT-ONLY filter, which silently DROPPED authoring-excellence weighted-tag
- * objects `{tag, strength, rationale}` (charter D8–D10) — a place tagged with
- * the weighted shape lost every chip. That is the same bug `web/lib/listings.ts`
- * fixed via `web/lib/paper-tags.ts`; hundesteder is workspace-isolated
- * (pnpm-workspace.yaml `packages: []`) so the fix was PORTED, not imported, into
- * `lib/paper-tags.ts`. `oldFlatOnlyFilter` below is kept as the fail-before
- * baseline so the regression stays legible.
- *
- * Runs under Node's built-in test runner (`node --test`), which strips
- * TypeScript types at load time in Node v22+.
- *
- * Run: `npm test` (or `cd apps/hundesteder && node --test __tests__/places.test.ts`).
+ * Tests for `lib/normalize.ts`, the functions `lib/places.ts` calls.
+ * `places.ts` itself imports `server-only`, which `node --test` cannot resolve,
+ * so keep the logic in `normalize.ts` and test it there.
  */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { paperTags, type PaperTag } from "../lib/paper-tags.ts";
-// THE REAL FUNCTIONS — the ones `lib/places.ts` calls, not copies of them.
 import {
   coord,
   normalizePlace,
@@ -47,14 +13,6 @@ import {
   str,
   type Place,
 } from "../lib/normalize.ts";
-
-/** The FLAT-ONLY filter `normalizePlace()` used BEFORE this fix — kept here
- * verbatim as the fail-before baseline. */
-function oldFlatOnlyFilter(tagsRaw: unknown): string[] {
-  return Array.isArray(tagsRaw)
-    ? tagsRaw.filter((t): t is string => typeof t === "string")
-    : [];
-}
 
 /** A minimal raw upstream `place` doc with a usable, non-origin coordinate. */
 function rawPlace(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -67,15 +25,7 @@ function rawPlace(overrides: Record<string, unknown> = {}): Record<string, unkno
   };
 }
 
-/* ── weighted-tag survival (fails-before-fix) ───────────────────────────── */
-
-test("FAIL-BEFORE: the old flat-only filter drops weighted-tag objects", () => {
-  const weighted: PaperTag[] = [
-    { tag: "dog_friendly", strength: 90, rationale: "core amenity" },
-    { tag: "outdoor_seating", strength: 40, rationale: "amenity" },
-  ];
-  assert.deepEqual(oldFlatOnlyFilter(weighted), []);
-});
+/* ── tags: flat strings and weighted objects ────────────────────────────── */
 
 test("a weighted-tag object survives normalizePlace() (its tag names survive)", () => {
   const raw = rawPlace({
@@ -195,12 +145,9 @@ test("coord() rejects null, undefined, NaN, and Infinity", () => {
 });
 
 /* ── coord(): a PARTIAL parse is a refusal, not a value ───────────────────── */
-/* The old implementation was `parseFloat`, which stops at the first character
- * it cannot use and returns what it read so far. That makes a value it only
- * partly understood indistinguishable from one it fully understood — the
- * silent-wrongness shape, in a field whose whole job is to say where a place
- * physically is. These are the inputs where the two implementations DIFFER;
- * every one of them returned a plausible wrong number before. */
+/* `parseFloat` stops at the first character it cannot use and returns what it
+ * read so far, so a value it only partly understood looks like a good one.
+ * These are the inputs where `coord()` must differ from it. */
 
 test("coord() refuses a Norwegian decimal COMMA instead of reading 59 from it", () => {
   // The live hazard: nb-NO writes decimals with a comma, geo.latitude arrives
@@ -301,10 +248,9 @@ test("normalizePlace DROPS a comma-decimal coordinate rather than pinning it 101
 });
 
 /* ── str() ───────────────────────────────────────────────────────────────── */
-/* Newly reachable: `str()` decides ABSENT vs PRESENT for every optional field
- * on a Place, so its empty-string rule is what keeps an empty upstream value
- * from rendering as a blank chip, a blank address line or an empty link. It
- * was unreachable while it lived behind `server-only`. */
+/* `str()` decides absent or present for every optional field on a Place, so its
+ * empty-string rule keeps an empty upstream value from drawing a blank chip, a
+ * blank address line or an empty link. */
 
 test("str() treats an empty string as ABSENT, not as a present empty value", () => {
   assert.equal(str(""), undefined);
@@ -324,8 +270,8 @@ test("str() preserves whitespace-only strings — trimming is the caller's job",
 });
 
 /* ── sortPlaces() ────────────────────────────────────────────────────────── */
-/* Newly reachable: this comparator sets the order of the landing grid, the
- * /steder index and the map list. It was untestable behind `server-only`. */
+/* This comparator sets the order of the landing grid, the /steder index and the
+ * map list. */
 
 function placeAt(city: string | undefined, title: string): Place {
   return { id: title, slug: title, title, lat: 1, lng: 1, tags: [], city };

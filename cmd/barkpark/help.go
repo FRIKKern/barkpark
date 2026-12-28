@@ -38,7 +38,7 @@ var helpSections = []helpSection{
 		{"/", "search this scope"},
 		{"tab / S-tab", "cycle pane focus / editor"},
 		{"s", "workspace / project / dataset selector"},
-		{"q", "quit"},
+		{"q", "quit (asks first with unsaved edits)"},
 	}},
 	{"Documents (list pane)", [][2]string{
 		{"n", "new document (title prompt)"},

@@ -12,8 +12,8 @@
  *
  *   POST /v1/chat/sessions              {provider?,execution_target?,execution_host_id?,mode?,model?,effort?} -> 201 full session
  *   GET  /v1/chat/sessions/:id          [?since=<seq>]         -> 200 full session
- *   POST /v1/chat/sessions/:id/messages {content}              -> 202 {accepted:true}
- *   GET  /v1/chat/sessions/:id/events                          -> SSE
+ *   POST /v1/chat/sessions/:id/messages {content}              -> 202 {accepted:true,id?,seq?}
+ *   GET  /v1/chat/sessions/:id/events                         -> SSE
  *
  * Auth: `Authorization: Bearer <ApiToken>` carrying the `chat` permission. The
  * workspace is derived from the TOKEN, never from a request body. A `chat` token
@@ -72,9 +72,15 @@ export interface CreateSessionInput {
   effort?: string;
 }
 
-/** `POST /v1/chat/sessions/:id/messages` -> 202 `{accepted:true}`. */
+/**
+ * `POST /v1/chat/sessions/:id/messages` -> 202 `{accepted:true,id?,seq?}`.
+ * `id` and `seq` name the user row this send stored. Both are absent when the
+ * turn runs but its row could not be stored, and from an older server.
+ */
 export interface PostMessageResult {
   accepted: boolean;
+  id?: number;
+  seq?: number;
 }
 
 /* ── SSE frame union ────────────────────────────────────────────────────────

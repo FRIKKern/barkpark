@@ -72,7 +72,7 @@ run, and an absent required context blocks a PR forever. They narrow inside a
 | `create-quickstart-smoke.yml` | advisory | yes | yes | — | 1 | — |
 | `cron-overdue-probe.yml` | advisory | yes | yes | `schedule`, `workflow_dispatch` | 2 | — |
 | `crown-reconcile.yml` | advisory | yes | no | `schedule`, `workflow_dispatch` | 2 | — |
-| `dependabot-task-trailer.yml` | advisory | yes | no | `pull_request_target` | 2 | — |
+| `dependabot-task-trailer.yml` | advisory | yes | no | `schedule`, `workflow_dispatch` | 2 | — |
 | `gh-retry-selftest.yml` | advisory | yes | yes | — | 1 | — |
 | `go-format.yml` | advisory | yes | yes | — | 2 | — |
 | `grip-suite.yml` | advisory | yes | yes | `schedule`, `workflow_dispatch` | 1 | — |

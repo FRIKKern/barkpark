@@ -668,7 +668,12 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   defp block(%{"type" => type}, _d), do: raise(UnprintableError.new(:block, type))
   defp block(_other, _d), do: raise(UnprintableError.new(:block, nil))
 
-  # A list nested in an item is one level deeper (`ListItems`).
+  # A list nested in an item is one level deeper (`ListItems`). A `task` that is
+  # a number would read back as its text, and a map has no text at all.
+  defp list_block(%{"task" => task} = b, _d, _level)
+       when not (is_boolean(task) or is_binary(task) or is_nil(task)),
+       do: raise(Unwritable, block: "list", id: b["id"], reason: "its task is not true or false")
+
   defp list_block(b, d, level) do
     items =
       Map.get(b, "items", [])

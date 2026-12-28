@@ -10,6 +10,7 @@ bp -s <target> -w <ws> -d production import backup.ndjson --media media --schema
 bp -s <target> -w <ws> -d production import backup.ndjson --media media --schemas schemas.json
 ```
 
+- When the target is remote, or a local server named `prod` or `production`, the first and the last command ask before they write. In a script they stop with exit 2 instead, so add `--yes` to both there.
 - The target needs the workspace before the import. Skip the first command when it exists. Attach it to an organization and add members as for any new workspace.
 - `export --schemas <file>` writes every schema of the dataset to one file. `import --schemas <file>` applies them before any media or document. The first schema creates the dataset, so it needs no separate step. Each apply replaces the schema of that name, so a re-run is safe. A 429 waits for the server's `Retry-After`. Compare the two sides as [SELF-HOST-MOVE.md](SELF-HOST-MOVE.md#compare-schemas) says.
 

@@ -22,9 +22,12 @@ defmodule BarkparkWeb.TaskCreatePublishDuplicateLeavesNoRowTest do
   @incumbent_title "Reconcile the orphaned openModal scenario gaps in the console drive harness"
   @near_dup_title "Reconcile the orphaned openModal scenario gaps in the console drive harness again"
 
-  setup do
+  setup %{conn: conn} do
+    # This test's own token: a shared one queues the async files (gh-36553).
+    token = "create-publish-duplicate-#{System.unique_integer([:positive])}"
+
     Barkpark.Auth.create_token(
-      "barkpark-dev-token",
+      token,
       "dev",
       @dataset,
       ["read", "write", "admin"],
@@ -33,14 +36,15 @@ defmodule BarkparkWeb.TaskCreatePublishDuplicateLeavesNoRowTest do
 
     register_task_schemas!()
     LabelFixtures.register_tags!(@dataset)
-    :ok
+    {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> token)}
   end
 
-  test "a near-duplicate refused as duplicate_of leaves the task row count unchanged" do
-    incumbent = bp_create_publish!(@incumbent_title)
+  test "a near-duplicate refused as duplicate_of leaves the task row count unchanged",
+       %{conn: conn} do
+    incumbent = bp_create_publish!(conn, @incumbent_title)
     before = task_rows()
 
-    publish = bp_create_publish(@near_dup_title)
+    publish = bp_create_publish(conn, @near_dup_title)
     assert publish.status == 409
     body = Jason.decode!(publish.resp_body)
     assert body["error"]["code"] == "duplicate_of"
@@ -55,12 +59,13 @@ defmodule BarkparkWeb.TaskCreatePublishDuplicateLeavesNoRowTest do
     refute Enum.any?(after_refusal, fn {_id, title, _status} -> title == @near_dup_title end)
   end
 
-  test "positive control: a non-duplicate through the same path creates exactly one row" do
-    _incumbent = bp_create_publish!(@incumbent_title)
+  test "positive control: a non-duplicate through the same path creates exactly one row",
+       %{conn: conn} do
+    _incumbent = bp_create_publish!(conn, @incumbent_title)
     before = task_rows()
 
     title = "Rotate the Postfix DKIM relay sidecar keys before the quarterly audit window"
-    published = bp_create_publish!(title)
+    published = bp_create_publish!(conn, title)
 
     after_publish = task_rows()
     new_rows = after_publish -- before
@@ -71,8 +76,8 @@ defmodule BarkparkWeb.TaskCreatePublishDuplicateLeavesNoRowTest do
 
   # ── the bp call sequence ────────────────────────────────────────────────────
 
-  defp bp_create_publish!(title) do
-    response = bp_create_publish(title)
+  defp bp_create_publish!(conn, title) do
+    response = bp_create_publish(conn, title)
 
     assert %{
              "results" => [
@@ -90,13 +95,12 @@ defmodule BarkparkWeb.TaskCreatePublishDuplicateLeavesNoRowTest do
     id
   end
 
-  defp bp_create_publish(title) do
+  defp bp_create_publish(conn, title) do
     id = "task-" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
     create = put_in(create_op(title), ["create", "_id"], id)
     publish = %{"publish" => %{"id" => id, "type" => "task"}}
 
-    scoped_conn()
-    |> put_req_header("authorization", "Bearer barkpark-dev-token")
+    conn
     |> put_req_header("content-type", "application/json")
     |> put_req_header("idempotency-key", Ecto.UUID.generate())
     |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => [create, publish]}))

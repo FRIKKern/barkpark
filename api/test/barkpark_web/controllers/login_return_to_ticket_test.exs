@@ -177,8 +177,8 @@ defmodule BarkparkWeb.LoginReturnToTicketTest do
 
   test "every session mint forgets the stored path" do
     counts =
-      for path <- Path.wildcard("lib/**/*.ex"),
-          source = File.read!(path),
+      for path <- Barkpark.RawPath.wildcard("lib/**/*.ex"),
+          source = Barkpark.RawFile.read!(path),
           (mints = length(Regex.scan(@session_mint, source))) > 0,
           into: %{},
           do: {path, {mints, length(Regex.scan(@forget, source))}}

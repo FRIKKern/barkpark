@@ -55,6 +55,10 @@ assert.deepEqual(root.runToOps([blocks[0]], editedStage), [{
   patch: { kind: "release", title: "Shipped", detail: "Ready", files: "a", source: 1 },
 }], "stage edits preserve numeric truthy source through the public patch API");
 
+const namedQuote = { id: "quote", type: "pullquote", content: [{ type: "text", value: "Ord" }], cite: "Ibsen" };
+assert.deepEqual(root.docToBlocks(root.runToTiptap([namedQuote])), [namedQuote], "a pullquote keeps the name under it");
+assert.deepEqual(root.runToOps([namedQuote], root.runToTiptap([namedQuote])), [], "and an untouched one emits no edits");
+
 const blankNumber = { id: "legacy-blank", type: "field-number", value: null };
 const blankDoc = root.runToTiptap([blankNumber]);
 assert.deepEqual(root.runToOps([blankNumber], blankDoc), [],
@@ -129,28 +133,28 @@ scalar	stableStageKey	1072-1082	a8dc07a89908aeeb574883a53f60c2344778e82aedba04f3
 scalar	roleNodeText	1105-1107	1c3639b888e6e6159a37a40118b7c9877bfd813e538d6327de502aed2d9cf2ba
 scalar	splitBylineItems	1111-1116	3201ec482ea49d1de57d43582b62518e14ad3f60787555c67bb155224dbcd08d
 scalar	bylineDisplay	1120-1124	6be984f4753a4dba1a5dc304e6ff3e16bdd954b28598da4e7c874f2fda504cee
-scalar	roleBlockToNode	1132-1153	13b2054d2a48fcad95fe74e35e3de1d8f4d24bd07b33ec0c6cde4c278f3cd87e
-scalar	roleNodeToBlock	1160-1177	c618a67337640969f37ffdbe0f71cd36f8ca8ab55768486faed38cef29b0e24b
-scalar	roleNodeToPatch	1184-1194	1f378c9541b35eb0c5b2d99f5320b8e43f0a48a9c1dea35232eb55bf40fe9f86
-scalar	roleNodeChanged	1201-1203	aabc47bf24e2ccd35b2dd19dd73aee042475e2bd3a039e74df33faa88a3062c2
-scalar	stableRoleKey	1205-1215	b0d7199c8ad8babcc4be775c46fdc3df60e9f988231c9315a72e4d9495b93f64
-scalar	codeBlockToNode	1235-1246	dbf2b3b7116afd63f3d1683c8eb56cdab22a2e5903611936d5098f4ae613d6ff
-scalar	codeNodeToBlock	1254-1263	cd9c0df3d16134addbd5e428638de15b1af3614e6950ca10733a96c75d1f16ec
-scalar	codeNodeToPatch	1277-1285	bf23b95b009dbf6f1fdf45ebb0b42fe71a22c3462fb696bd2130970fc480e212
-scalar	codeNodeChanged	1292-1294	3a8fe0a25a5a7e2e84179990ee5ab1907af88910fc9900ce63ee67fbaedf3622
-scalar	stableCodeKey	1296-1302	f3ca1ebb12901aaf6505b10086e1219f1e818a392bc08f79937dc4c95944875d
-scalar	diagramBlockToNode	1330-1342	27d8a00b77c4fe1fe6e2fe5f407fca8d76f00293a5ec48c595e62bb158075285
-scalar	diagramNodeToBlock	1350-1360	490fe1fd83a22bdb4e5ae7778b4e8a29754c278854655247e15feb3f875c7ea9
-scalar	diagramNodeToPatch	1372-1378	e40bdb0e325ddcfef7a42d786a488eea6d6e3e3a61808ba67b5ec2583f977831
-scalar	diagramNodeChanged	1386-1388	8709461a34fd1544470ac31fed960aa0a0bf64ef3a7c574bc48270f927402971
-scalar	stableDiagramKey	1390-1396	599a5b9e0a0a155de5b7f66429ccfc0bc64237e6e106cc01302e5ca7dfdfd283
-scalar	isTechnicalAtomNode	1413-1415	fdb1852364c159daba12ae0ee85c9a09fbd21d6f7e4e2e6c24d0578c055b36bc
-scalar	technicalShapeForNode	1418-1421	4d75ab5c244fb76bcd5071a024f111171b8e903ed73c22e152dbfee6218d2b44
-scalar	technicalBlockToNode	1429-1439	ca1ef33f0ee5a88685db6bd8f504b401b18c53de6ff57b97561a864bfbdc32b6
-scalar	technicalNodeToBlock	1447-1457	c077e56fcdfb97a4c46be81bdef08be4481d6d2cc4fe5bded2cb99045cca5ee7
-scalar	technicalNodeToPatch	1473-1485	3f5a25679ab1b4c3bfd1b86ebff6337f08f18179f0f667357c66b617163dfb8e
-scalar	technicalNodeChanged	1492-1494	02e88cdf994f9cb454435265d046e9f400012e0229237bec38b976c1c7e19d03
-scalar	stableTechnicalKey	1496-1505	f0d30390a0c1ccc59c0855e9c4c7a678fc4a031cd938cf7b436f6f613b882656
+scalar	roleBlockToNode	1132-1155	9091edb845e74583edb53d025003473d48fe759323ddb6e04e52e514966b71ba
+scalar	roleNodeToBlock	1162-1179	1706aaacf72bc5eeb802677748b34294271e293053cf5bac014ac6f2801dd677
+scalar	roleNodeToPatch	1186-1196	abb20f0fb1e7e328beb794dc8ea3fc1410f0f33cc94937f7bd2be42d003e551d
+scalar	roleNodeChanged	1203-1205	aabc47bf24e2ccd35b2dd19dd73aee042475e2bd3a039e74df33faa88a3062c2
+scalar	stableRoleKey	1207-1217	43a7bf982c3f7df61317f2c27acfa75f2d66ecb27de3e0444435e9d092d82279
+scalar	codeBlockToNode	1234-1236	5402c90f5aac18b782dff186deb050e2ff84b949da0f44265995d547a7ea6f8b
+scalar	codeNodeToBlock	1239-1244	f301505559b52a524b5b9ea0480ec5de49cf1196e999e977679d8b9b1eaad0d5
+scalar	codeNodeToPatch	1249-1253	851132aa1c1fa9829ef77d4ce27602ee5f3f1163aa246d46e4e1d14279a06370
+scalar	codeNodeChanged	1256-1258	33bc2c640513aa9d7c5d9aedf5f2eba7d2a50208ba8b48ab9224b10a4864c7b0
+scalar	stableCodeKey	1260-1262	fd22dcc363d2140187876694528d962d565d89f5bce9af351fe61c790d02748c
+scalar	diagramBlockToNode	1290-1302	27d8a00b77c4fe1fe6e2fe5f407fca8d76f00293a5ec48c595e62bb158075285
+scalar	diagramNodeToBlock	1310-1320	490fe1fd83a22bdb4e5ae7778b4e8a29754c278854655247e15feb3f875c7ea9
+scalar	diagramNodeToPatch	1332-1338	e40bdb0e325ddcfef7a42d786a488eea6d6e3e3a61808ba67b5ec2583f977831
+scalar	diagramNodeChanged	1346-1348	8709461a34fd1544470ac31fed960aa0a0bf64ef3a7c574bc48270f927402971
+scalar	stableDiagramKey	1350-1356	599a5b9e0a0a155de5b7f66429ccfc0bc64237e6e106cc01302e5ca7dfdfd283
+scalar	isTechnicalAtomNode	1373-1375	fdb1852364c159daba12ae0ee85c9a09fbd21d6f7e4e2e6c24d0578c055b36bc
+scalar	technicalShapeForNode	1378-1381	4d75ab5c244fb76bcd5071a024f111171b8e903ed73c22e152dbfee6218d2b44
+scalar	technicalBlockToNode	1389-1399	ca1ef33f0ee5a88685db6bd8f504b401b18c53de6ff57b97561a864bfbdc32b6
+scalar	technicalNodeToBlock	1407-1417	c077e56fcdfb97a4c46be81bdef08be4481d6d2cc4fe5bded2cb99045cca5ee7
+scalar	technicalNodeToPatch	1433-1445	3f5a25679ab1b4c3bfd1b86ebff6337f08f18179f0f667357c66b617163dfb8e
+scalar	technicalNodeChanged	1452-1454	02e88cdf994f9cb454435265d046e9f400012e0229237bec38b976c1c7e19d03
+scalar	stableTechnicalKey	1456-1465	f0d30390a0c1ccc59c0855e9c4c7a678fc4a031cd938cf7b436f6f613b882656
 structured	normalizeFieldValue	1527-1535	135bba36e34c061766cf040d51fc6fc813fccb01647433a2977c45861d93c501
 structured	FIELD_NUMBER_CONFIG	1547-1547	86225970bf385c332e48f6648178a9cdbc5d30637c00474edf497da7cddf61dd
 structured	fieldBlockToNode	1549-1575	a8b71ddd4f539b7f7c1ebd2ef0c997df863867e1290902b15c7d2ccddabd523b
@@ -233,8 +237,8 @@ const regions = {
     hash: "760f9bdf19b33038e5ec448eb72a1c38bcbd631f50896697b8a74dda53ea25b5",
   },
   scalar: {
-    start: 967, lines: 539, marker: "// ── stage ⇄ canvas control-atom node (the pipeline-node twin) ────────────────",
-    hash: "69b6b2db95c0172176c4cdbb119c9f76dc84c3a55aa2996b7e87b1e630744cba",
+    start: 967, lines: 499, marker: "// ── stage ⇄ canvas control-atom node (the pipeline-node twin) ────────────────",
+    hash: "0a004532338d9725b035c0ef29c1b487d56933de5419c7b2e21d41494286f5e9",
   },
   structured: {
     start: 1507, lines: 705, marker: "// ── field ⇄ canvas control-atom node (S3.5) ─────────────────────────────────",
@@ -264,10 +268,10 @@ for (const [group, spec] of Object.entries(regions)) {
 const typedConsumers = {
   "./run-template-attrs.js": new Set(["run-project.js", "run-reverse-echo.js"]),
   "./run-scalar-codecs.js": new Set([
-    "run-project.js", "run-container-codecs.js", "run-reverse-echo.js", "run-ops.js",
+    "run-project.js", "run-reverse-echo.js", "run-ops.js",
   ]),
   "./run-structured-codecs.js": new Set([
-    "run-project.js", "run-container-codecs.js", "run-reverse-echo.js", "run-ops.js",
+    "run-project.js", "run-reverse-echo.js", "run-ops.js",
   ]),
 };
 for (const [specifier, consumers] of Object.entries(typedConsumers)) {

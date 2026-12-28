@@ -119,7 +119,7 @@ defmodule Barkpark.Content.PortableTextPairing do
         do: {j, elem(stored, j)}
   end
 
-  defp text_block?(%{"_type" => "block", "_key" => k}) when is_binary(k), do: true
+  defp text_block?(%{"_type" => "block"}), do: true
   defp text_block?(_block), do: false
 
   defp pair([], _left, budget, _words), do: {%{}, budget}

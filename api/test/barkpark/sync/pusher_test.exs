@@ -9,6 +9,8 @@ defmodule Barkpark.Sync.PusherTest do
   """
   use Barkpark.DataCase, async: false
 
+  import ExUnit.CaptureLog
+
   alias Barkpark.Content.MutationEvent
   alias Barkpark.Sync.{Pusher, PushConflict, PushCursor, PushDocRev}
 
@@ -266,10 +268,144 @@ defmodule Barkpark.Sync.PusherTest do
     assert PushConflict.list_open(source, @dataset) == []
   end
 
+  # The server's own answer (`Content.PublishApproval.error/1`).
+  @review_wanted %{
+    "error" => %{
+      "code" => "publish_approval_required",
+      "message" => "Review the full document and confirm publication."
+    }
+  }
+
+  test "a publication the remote wants reviewed is kept as a conflict and the queue goes on",
+       %{source: source} do
+    test_pid = self()
+    changed = %{"_id" => "b", "_type" => "post", "_rev" => "rb", "body" => "my words"}
+    events = [doc_event(1, "a", "ra"), doc_event(2, "b", "rb", document: changed)]
+    events = events ++ [doc_event(3, "c", "rc")]
+
+    push =
+      recording_push(test_pid, fn
+        %{id: 2} -> Pusher.push_result({:ok, %{status: 428, body: @review_wanted}})
+        ev -> {:ok, "remote-#{ev.doc_id}"}
+      end)
+
+    funs = %{push_fun: push, claim_fun: nil, close_fun: nil}
+
+    capture_log(fn ->
+      assert {[
+                {1, {:ok, "remote-a"}},
+                {2, {:conflict, :publish_approval_required}},
+                {3, {:ok, "remote-c"}}
+              ], 3} = Pusher.drain(events, ctx(source), funs)
+    end)
+
+    assert PushCursor.get(source, @dataset) == 3
+    assert_received {:pushed, 3, nil}
+
+    assert [row] = PushConflict.list_open(source, @dataset)
+    assert row.event_id == 2
+    assert row.kind == "publish_approval_required"
+    assert row.local_document == changed
+    # Nothing landed there, so there is no remote rev to build on.
+    assert PushDocRev.get(source, @dataset, "b") == nil
+  end
+
+  test "push_result/1: only a 428 that names the review leaves the queue; other refusals halt it" do
+    answer = fn status, body -> Pusher.push_result({:ok, %{status: status, body: body}}) end
+
+    assert answer.(428, @review_wanted) == {:error, :publish_approval_required}
+
+    for {status, body} <- [
+          {428, %{"error" => %{"code" => "precondition_required"}}},
+          {428, ""},
+          {428, %{}},
+          {403, %{"error" => %{"code" => "publish_approval_required"}}},
+          {403, %{"error" => %{"code" => "forbidden"}}},
+          {503, %{}}
+        ] do
+      assert answer.(status, body) == {:error, :transient}, "#{status} #{inspect(body)}"
+    end
+
+    assert Pusher.push_result({:error, :timeout}) == {:error, :transient}
+    assert {:error, {:rev_mismatch, _}} = answer.(409, %{"error" => %{"code" => "conflict"}})
+    details = %{"expected" => "r1", "actual" => "r2"}
+
+    assert answer.(412, %{"error" => %{"details" => details}}) ==
+             {:error, {:rev_mismatch, %{expected: "r1", actual: "r2"}}}
+
+    assert answer.(200, %{"results" => [%{"document" => %{"_rev" => "r9"}}]}) == {:ok, "r9"}
+  end
+
+  test "every conflict logs a warning and is counted, with the document and the reason",
+       %{source: source} do
+    event_name = [:barkpark, :sync, :push, :conflict]
+    ref = :telemetry_test.attach_event_handlers(self(), [event_name])
+    on_exit(fn -> :telemetry.detach(ref) end)
+
+    answers = %{
+      1 => {409, %{"error" => %{"code" => "conflict"}}, "rev_mismatch"},
+      2 =>
+        {412, %{"error" => %{"details" => %{"expected" => "r1", "actual" => "r2"}}},
+         "rev_mismatch"},
+      3 => {428, @review_wanted, "publish_approval_required"}
+    }
+
+    push = fn _ctx, event, _base ->
+      {status, body, _} = answers[event.id]
+      Pusher.push_result({:ok, %{status: status, body: body}})
+    end
+
+    claim = fn _ctx, _event, _body -> {:error, {:fenced_off, %{}}} end
+
+    task =
+      doc_event(4, "task-d", "rd",
+        type: "task",
+        mutation: "task.claimed",
+        document: %{"content" => %{"claim" => %{"worker" => "w"}}}
+      )
+
+    secret = %{"_id" => "doc-1", "_type" => "post", "body" => "not for the log"}
+
+    events = [
+      doc_event(1, "doc-1", "ra", document: secret),
+      doc_event(2, "doc-2", "rb"),
+      doc_event(3, "doc-3", "rc"),
+      task
+    ]
+
+    ctx = Map.put(ctx(source), :url, "https://remote.example")
+    funs = %{push_fun: push, claim_fun: claim, close_fun: nil}
+    log = capture_log(fn -> assert {_, 4} = Pusher.drain(events, ctx, funs) end)
+
+    for {id, doc_id, type, reason} <- [
+          {1, "doc-1", "post", "rev_mismatch"},
+          {2, "doc-2", "post", "rev_mismatch"},
+          {3, "doc-3", "post", "publish_approval_required"},
+          {4, "task-d", "task", "fenced_off"}
+        ] do
+      line = log |> String.split("\n") |> Enum.find(&(&1 =~ "push conflict at event #{id}:"))
+      assert line, "no warning for event #{id}"
+      assert line =~ "[warning]"
+      assert line =~ inspect(doc_id)
+      assert line =~ reason
+      assert line =~ "https://remote.example"
+
+      assert_received {^event_name, ^ref, %{count: 1},
+                       %{source: ^source, event_id: ^id, doc_id: ^doc_id} = metadata}
+
+      assert metadata.type == type
+      assert metadata.reason == reason
+    end
+
+    refute log =~ "not for the log"
+  end
+
   describe "payload_mutations/3 (F2 fail-closed seam)" do
     test "nil base → fail-closed create (no ifRevisionID, NOT createOrReplace)" do
       doc = %{"_id" => "d", "_type" => "post", "_rev" => "r1"}
-      assert Pusher.payload_mutations(doc, "post", nil) == [%{"create" => doc}]
+
+      assert Pusher.payload_mutations(doc, "post", nil) ==
+               [%{"create" => %{"_id" => "d", "_type" => "post", "content" => %{}}}]
     end
 
     test "known base → createOrReplace carrying ifRevisionID" do
@@ -279,6 +415,68 @@ defmodule Barkpark.Sync.PusherTest do
       assert create["ifRevisionID"] == "rev1"
       assert create["_id"] == "d"
       refute Map.has_key?(create, "create")
+    end
+
+    # Older servers store a guard that stands beside the fields. They read the
+    # outer key as the guard and `content` as the document, as this one does.
+    test "the fields go under content, with the guard outside" do
+      doc = %{
+        "_id" => "d",
+        "_type" => "post",
+        "_rev" => "r1",
+        "_draft" => true,
+        "title" => nil,
+        "body" => "hi",
+        "status" => "sold",
+        "ifRevisionID" => "mine",
+        "ifMatch" => "too"
+      }
+
+      fields = Map.take(doc, ~w(body status ifRevisionID ifMatch))
+      body = %{"_id" => "d", "_type" => "post", "title" => nil, "content" => fields}
+
+      assert Pusher.payload_mutations(doc, "post", nil) == [%{"create" => body}]
+
+      assert Pusher.payload_mutations(doc, "post", "rev1") ==
+               [%{"createOrReplace" => Map.put(body, "ifRevisionID", "rev1")}]
+    end
+
+    test "a field of the document's own named content stays a field" do
+      doc = %{"_id" => "d", "_type" => "post", "content" => %{"a" => 1}, "body" => "hi"}
+      assert [%{"create" => %{"content" => fields}}] = Pusher.payload_mutations(doc, "post", nil)
+      assert fields == %{"content" => %{"a" => 1}, "body" => "hi"}
+    end
+
+    test "also when the document's other fields are all named as columns" do
+      keys = %{"_id" => "d", "_type" => "post", "title" => "T"}
+      content = %{"content" => %{"a" => 1}}
+
+      for more <- [%{}, %{"status" => "review"}, %{"doc_id" => "INV-42", "type" => "x"}] do
+        fields = Map.merge(content, more)
+        doc = keys |> Map.merge(fields) |> Map.merge(%{"_rev" => "r1", "_draft" => true})
+        body = Map.put(keys, "content", fields)
+
+        assert Pusher.payload_mutations(doc, "post", nil) == [%{"create" => body}]
+
+        assert Pusher.payload_mutations(doc, "post", "rev1") ==
+                 [%{"createOrReplace" => Map.put(body, "ifRevisionID", "rev1")}]
+      end
+    end
+
+    test "an event document that has its fields under content is sent as it is" do
+      doc = %{
+        "doc_id" => "d",
+        "type" => "task",
+        "title" => "T",
+        "status" => "draft",
+        "rev" => "r1",
+        "content" => %{"kind" => "task"}
+      }
+
+      assert Pusher.payload_mutations(doc, "task", nil) == [%{"create" => doc}]
+
+      assert Pusher.payload_mutations(doc, "task", "rev1") ==
+               [%{"createOrReplace" => Map.put(doc, "ifRevisionID", "rev1")}]
     end
   end
 

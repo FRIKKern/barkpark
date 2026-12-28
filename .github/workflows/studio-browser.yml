@@ -2,6 +2,7 @@ name: studio-browser
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/studio-browser.yml"
       - ".tool-versions"
@@ -40,17 +41,18 @@ concurrency:
   # main run always completes. PR refs keep their own group, as before. The
   # long form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE
   # MARKER.
-  group: studio-browser-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}
+  group: studio-browser-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   browser:
     name: Studio browser regressions
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:15
+        image: ghcr.io/frikkern/ci-postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

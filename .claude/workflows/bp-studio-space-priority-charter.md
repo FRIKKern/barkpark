@@ -1285,7 +1285,7 @@ Paper: `spd-inspector-exemption-paid-wave-12-2026-07-20`.
   it; that permission is the recipe. **No flake rate is recorded here** — four runs is not a rate
   study, and D138's "observed 1 in 3" is a sibling observation, not a measurement. Note the failure
   is a DIFFERENT one from D178's rename case (the control is present and clicked; the desk simply
-  does not re-open), so `open-leg-repro.mjs` should not be assumed to reproduce it.
+  does not re-open).
 - **D185 — D171's bucket precondition DOES NOT EXIST IN CODE, and the RAW band is the only sound
   form.** `width_bucket_stamped` is stamped on every row and printed, but **no line anywhere compares
   it to an expected band** — the single warning that reads it (`:2677`) is about `inspector.position`,

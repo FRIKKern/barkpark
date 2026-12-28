@@ -422,7 +422,7 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		return exitConflict
 	}
 
-	if isProd(ctx, &manifest.Manifest{}) && !yes && !serverDeclaredNonProd(ctx.Server) {
+	if needsProdConfirm(out, ctx, yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "import", Verb: path}, ctx) {
 			out.errf("aborted: prod write not confirmed")
 			return exitUsage

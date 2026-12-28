@@ -34,7 +34,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   alias BarkparkWeb.Studio.StudioLive.PaperMastersSeam
   alias BarkparkWeb.Studio.StudioLive.PaperTaskSeam
   alias BarkparkWeb.Studio.StudioLive.Shared
-  alias __MODULE__.{LabelRegistration, LockedFields}
+  alias __MODULE__.{LabelRegistration, LockedFields, RefusedOps, StoredRow}
   alias BarkparkWeb.PaperCanvasLease
 
   @server_minted_block :__server_minted_block__
@@ -538,11 +538,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
                }
              )}
 
-          {:error, {:constraint, message, _op}} ->
-            {:error,
-             socket
-             |> put_flash(:error, constraint_flash(message))
-             |> assign(save_status: "Save failed", last_paper_save_ok?: false)}
+          {:error, {:constraint, message, _op} = reason} ->
+            {:error, RefusedOps.refuse(socket, constraint_flash(message), reason)}
 
           {:error, {:halted, reason}} ->
             socket = socket |> sync_paper_edit_doc() |> put_paper_halt(reason)
@@ -553,11 +550,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
           {:error, {:read_only_fields, [_ | _] = fields}} ->
             {:error, LockedFields.refuse(socket, fields)}
 
-          {:error, _reason} ->
-            {:error,
-             socket
-             |> put_flash(:error, gettext("Edit failed"))
-             |> assign(save_status: "Save failed", last_paper_save_ok?: false)}
+          {:error, reason} ->
+            {:error, RefusedOps.refuse(socket, gettext("Edit failed"), reason)}
         end
     end
   end
@@ -1104,7 +1098,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         socket
 
       true ->
-        fun.(socket, paper)
+        fun.(socket, StoredRow.of(socket, paper))
     end
   end
 
@@ -1225,7 +1219,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
       opts = BarkparkWeb.Studio.PublishReview.opts(socket, pid, Shared.hook_opts(socket))
 
-      case Content.publish_document(pid, type, socket.assigns.dataset, opts) do
+      case Shared.told(Content.publish_document(pid, type, socket.assigns.dataset, opts)) do
         {:ok, _published} ->
           # The draft row is gone; re-open the pane on the PUBLISHED identity
           # via the reserved ["open", type, id] path (the open_backlink route —
@@ -2299,6 +2293,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
           {:ok, _result} ->
             socket
             |> sync_editor_blocks(op["request_id"])
+            # No reply tells the page of this save, so it would write on from an old version.
+            |> then(&push_stored_doc(&1, &1.assigns[:editor_doc], type))
             |> assign(save_status: "Auto-saved")
             |> assign(last_paper_save_ok?: true)
             |> then(fn saved ->

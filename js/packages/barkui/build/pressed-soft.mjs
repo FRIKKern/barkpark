@@ -5,9 +5,16 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SURFACES } from './page.mjs'
-import { outDir, skinNames } from './showroom.mjs'
+import { fontsDir, outDir, skinNames } from './showroom.mjs'
 
 const schemes = ['light', 'dark']
+
+/** Geist's own @font-face with the file inside it: a page made from a string can't reach a file beside it. So the
+    picture has BarkUI's letters, whichever machine takes it. */
+export function geistInside() {
+  const face = readFileSync(join(fontsDir, 'fonts.css'), 'utf8').match(/@font-face\s*{[^}]*font-family: "Geist";[^}]*}/)[0]
+  return face.replace(/url\("([^"]+)"\)/, (_, file) => `url("data:font/woff2;base64,${readFileSync(join(fontsDir, file), 'base64')}")`)
+}
 
 export async function pressedSoftShot(browser, dir) {
   const tokens = readFileSync(join(outDir, 'tokens.css'), 'utf8')
@@ -25,8 +32,9 @@ export async function pressedSoftShot(browser, dir) {
     </section>`).join('')
   const page = await browser.newPage({ viewport: { width: 980, height: 1120 }, deviceScaleFactor: 1 })
   await page.setContent(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pressed soft fills</title><style>
+    ${geistInside()}
     ${tokens}
-    body { margin:0; padding:20px; display:inline-block; color:#202529; background:#e9eced; font:14px system-ui }
+    body { margin:0; padding:20px; display:inline-block; color:#202529; background:#e9eced; font:14px Geist }
     main { width:920px; display:grid; grid-template-columns:1fr 1fr; gap:12px }
     h1 { margin:0 0 12px; font-size:24px }
     h2, h3, .row { text-transform:capitalize }
@@ -36,6 +44,7 @@ export async function pressedSoftShot(browser, dir) {
     .row { display:grid; grid-template-columns:60px repeat(${tones.length}, 1fr); align-items:center; gap:5px; padding:4px 6px; border-radius:4px; font-size:12px }
     .swatch { padding:5px; text-align:center; border-radius:3px }
     </style></head><body><h1>Pressed soft fills</h1><main>${columns}</main></body></html>`)
+  if (!(await page.evaluate(() => document.fonts.ready.then(() => document.fonts.size === 1 && [...document.fonts].every((f) => f.status === 'loaded'))))) throw new Error('pressed-soft: Geist did not load, so the picture would have the machine\'s letters')
   await page.locator('body').screenshot({ path: join(dir, 'pressed-soft.png') })
   await page.close()
 }

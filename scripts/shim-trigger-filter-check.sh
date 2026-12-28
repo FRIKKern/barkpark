@@ -176,7 +176,7 @@ for path in files:
         jid
         for jid, cfg in jobs.items()
         if isinstance(cfg, dict)
-        and cfg.get("if") is None
+        and cfg.get("if") in (None, "github.event.pull_request.draft != true")  # draft-round-check.sh
         and not cfg.get("needs")
         and isinstance(cfg.get("outputs"), dict)
         and cfg.get("outputs")

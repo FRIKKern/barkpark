@@ -43,6 +43,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
 
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
+  alias BarkparkWeb.Components.FieldInputs
   alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText
@@ -336,11 +337,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
 
         socket
         |> taken(Enum.reject(Map.keys(oks), &Map.has_key?(held, &1)))
-        |> push_event(@event, %{oks: oks})
+        |> push_event(@event, %{oks: oks, wraps: wraps(socket, oks)})
     end
   end
 
   defp push_rich(socket, _form, _except), do: socket
+
+  # The wrapper each text is drawn in now: the page takes the digest once that
+  # wrapper stands on it (bp-array-focus.js `takeWaiting`).
+  defp wraps(%{assigns: %{editor_doc: %{doc_id: id}} = assigns}, oks) do
+    for key <- rich_keys(assigns[:editor_schema]),
+        name = RemoteValues.input_name(key),
+        is_map_key(oks, name),
+        into: %{},
+        do: {name, FieldInputs.doc_wrap_id("bp-rt-wrap", key, id, assigns[:editor_form_gen])}
+  end
+
+  defp wraps(_socket, _oks), do: %{}
 
   defp taken(socket, names),
     do:

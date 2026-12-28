@@ -350,6 +350,9 @@ try {
   assert.equal(host.run("table", { action: "addCol" }), true);
   assert.equal(table().node.firstChild.childCount, 3);
   assert.equal(host.run("table", { action: "removeCol" }), true);
+  // 1.28.0: they act where the caret is, and the header row is not one of the rows to remove.
+  assert.equal(host.can("table", { action: "removeRow" }), false);
+  select(prose, table().pos + table().node.firstChild.nodeSize + 3);
   assert.equal(host.run("table", { action: "removeRow" }), true);
   assert.equal(table().node.childCount, 2);
   assert.equal(table().node.firstChild.childCount, 2);

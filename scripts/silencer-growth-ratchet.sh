@@ -39,7 +39,7 @@
 # a BLOCKING job, in .github/workflows/go-format.yml. Guarding it twice would put
 # two gates on one number and make a legitimate prune red one of them.
 #
-# BLAST RADIUS, said plainly. This runs as a step in .github/workflows/doc-gates.yml,
+# BLAST RADIUS, said plainly. This runs as a step in .github/workflows/lane-gates.yml,
 # whose job publishes the "Doc budgets + anchors" context. That context carries an
 # explicit S4 exclusion row in .github/required-checks.json, so it is NOT in the
 # required set: a RED here is VISIBLE on the pull request and CANNOT stop a merge.

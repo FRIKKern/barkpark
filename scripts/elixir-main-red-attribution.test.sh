@@ -90,7 +90,7 @@ outsider=""
 while IFS= read -r t; do
   [ -n "$t" ] || continue
   grep -qxF -- "$t" "$TMP/sel" || { outsider="$t"; break; }
-done <<<"$(cd "$ROOT/api" && find test -name '*_test.exs' | LC_ALL=C sort)"
+done <<<"$(bash "$HERE/elixir-test-files.sh" | grep '^test/')"
 [ -n "$outsider" ] && ok "harness setup: $outsider is OUTSIDE the selection (the miss fixture)" \
   || bad "harness setup: a test outside the selection exists" "the selection covers the entire suite — §2 cannot run"
 
@@ -134,6 +134,11 @@ if [ -n "$outsider" ]; then
   run "$TMP/log.missed" "$TMP/diff.all"
   expect "the same failure on an ALL diff reports SELECTION_ALL, not a skip" 0 SELECTION_ALL
 fi
+
+# A plugin's test is a test: its locator must be read like a core one.
+mklog "$TMP/log.plugin" "priv/plugins/barkifact/test/frame_test.exs"
+run "$TMP/log.plugin" "$TMP/diff.narrow"
+expect "a failing PLUGIN test outside the selection reports SKIPPED (rc 3)" 3 SKIPPED
 
 echo
 echo "=== §3  REDS THAT ARE NOT THE SELECTOR'S FAULT"
@@ -182,6 +187,206 @@ expect "a MISSING diff is UNUSABLE (rc 1)" 1 UNUSABLE
 
 OUT="$(bash "$ATTR" --nope 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && ok "an unknown flag is refused with exit 2" || bad "an unknown flag is refused with exit 2" "got rc=$RC"
+
+echo
+echo "=== §5  THE LOG AS GITHUB WRITES IT"
+# Every log above is bare ExUnit output. The workflow never reads one: it reads
+# `gh run view --log-failed`, which puts the job, the step and a clock time in
+# front of every line, and setup-beam's problem matcher adds `##[error]` to the
+# very line that names the file. Seven reds in a row were answered "not a test
+# failure" while every case above was green. The shapes below are cut down from
+# the failed log of elixir run 52004808750, attempt 1; names and texts are
+# replaced, the prefixes and the markers are kept.
+tjob="Test (Elixir and OTP from .tool-versions) (1)"
+bom="$(printf '\357\273\277')"
+
+gh_step() { # gh_step <job> <step> — stdin becomes that step's lines in a gh log
+  # The first line of a step carries a byte-order mark before the clock time.
+  awk -v p="$1	$2	" -v bom="$bom" \
+    '{ printf "%s%s2026-12-26T20:48:04.%07dZ %s\n", p, (NR == 1 ? bom : ""), NR, $0 }'
+}
+
+suite_start() {
+  cat <<LOG
+##[group]Run mix test
+mix test
+##[endgroup]
+Running ExUnit with seed: 101109, max_cases: 8
+
+warning: variable "x" is unused
+     └─ ${1}:52:8: Barkpark.NoiseTest (module)
+
+...20:46:42.950 [error] GenServer terminating
+LOG
+}
+
+failure() { # failure <number> <test path>
+  cat <<LOG
+
+  $1) test the thing does the thing, slowly: a/b (Barkpark.SomeTest)
+##[error]     $2:492
+     ** (ExUnit.TimeoutError) test timed out after 60000ms. You can change the timeout:
+
+       1. per test by setting "@tag timeout: x" (accepts :infinity)
+
+     stacktrace:
+       ${libf}:380: Barkpark.Thing.go/1
+       $2:386: Barkpark.SomeTest.helper/2
+       $2:496: (test)
+
+....
+LOG
+}
+
+suite_end() { # suite_end <summary>
+  printf 'Finished in 1662.2 seconds (264.0s async, 1398.2s sync)\n%s\n##[error]Process completed with exit code 2.\n' "$1"
+}
+
+gate() { # gate <what the gate says about mix-test, as it prints it> [other red job]
+  {
+    echo '##[group]Run set -euo pipefail'
+    echo '  FAIL    mix-test: this line is script source, not a result'
+    echo '##[endgroup]'
+    echo "$1"
+    echo '  ok      mix-prod-compile: success'
+    echo '##[error]Elixir gate: at least one upstream job is not in the allow-set (see above). This is the required context; it is RED on purpose.'
+    echo '##[error]Process completed with exit code 1.'
+  } | gh_step "Elixir gate" "Decide (fail-closed over every upstream result)"
+}
+gate_red="  FAIL    mix-test: failure"
+gate_ok="  ok      mix-test: success"
+gate_cancelled="  FAIL    mix-test: CANCELLED — this job did not fail, it never finished."
+
+# One failing test the selection does not hold. `$lib_test` stands in a compiler
+# warning, which is not a failure and must not be read as one.
+{
+  { suite_start "$lib_test"; failure 1 "$outsider"; suite_end "11 doctests, 15969 tests, 1 failure, 44 excluded, 13 skipped"; } | gh_step "$tjob" Test
+  gate "$gate_red"
+} >"$TMP/gh.missed"
+run "$TMP/gh.missed" "$TMP/diff.narrow"
+expect "a real log: a failure outside the selection is SKIPPED (rc 3)" 3 SKIPPED
+grep -qxF "  $outsider" <<<"$OUT" && ok "a real log: the failing file is named" || bad "a real log: the failing file is named"
+grep -qF "$lib_test" <<<"$OUT" && bad "a real log: a compiler warning is not a failure" || ok "a real log: a compiler warning is not a failure"
+
+run "$TMP/gh.missed" "$TMP/diff.all"
+expect "a real log on an ALL diff is SELECTION_ALL" 0 SELECTION_ALL
+
+{
+  { suite_start "$outsider"; failure 1 "$lib_test"; suite_end "4 doctests, 12308 tests, 1 failure, 4 excluded"; } | gh_step "$tjob" Test
+  gate "$gate_red"
+} >"$TMP/gh.covered"
+run "$TMP/gh.covered" "$TMP/diff.narrow"
+expect "a real log: a failure inside the selection is COVERED" 0 COVERED
+
+# gh calls the step UNKNOWN STEP when it cannot split a job's log.
+{
+  { suite_start "$outsider"; failure 1 "$lib_test"; suite_end "12308 tests, 1 failure"; } | gh_step "$tjob" "UNKNOWN STEP"
+} >"$TMP/gh.unknownstep"
+run "$TMP/gh.unknownstep" "$TMP/diff.narrow"
+expect "a real log with UNKNOWN STEP is read the same way" 0 COVERED
+
+# Several failures: every file counts, not only the first.
+{
+  { suite_start "$lib_test"; failure 1 "$lib_test"; failure 2 "$outsider"; suite_end "4 doctests, 12307 tests, 2 failures, 4 excluded"; } | gh_step "$tjob" Test
+  gate "$gate_red"
+} >"$TMP/gh.two"
+run "$TMP/gh.two" "$TMP/diff.narrow"
+expect "two failures, the second outside the selection: SKIPPED" 3 SKIPPED
+grep -qxF "  $lib_test" <<<"$OUT" && grep -qxF "  $outsider" <<<"$OUT" \
+  && ok "two failures: both files are named" || bad "two failures: both files are named"
+
+# A failed setup_all has no locator line. The file is in its stack trace.
+{
+  {
+    suite_start "$lib_test"
+    printf '\n  1) Barkpark.SomeTest: failure on setup_all callback, all tests have been invalidated\n     ** (RuntimeError) oops\n     stacktrace:\n       %s:9: Barkpark.SomeTest.__ex_unit_setup_all_0/1\n\n' "$outsider"
+    suite_end "10 tests, 1 failure, 4 invalid"
+  } | gh_step "$tjob" Test
+  gate "$gate_red"
+} >"$TMP/gh.setupall"
+run "$TMP/gh.setupall" "$TMP/diff.narrow"
+expect "a setup_all failure outside the selection is SKIPPED" 3 SKIPPED
+
+echo
+echo "=== §6  A REAL LOG THAT IS NOT A TEST FAILURE"
+{
+  {
+    suite_start "$outsider"
+    echo "== Compilation error in file ${outsider} =="
+    echo "##[error]** (CompileError) ${outsider}:12: undefined function foo/0"
+    echo '##[error]Process completed with exit code 1.'
+  } | gh_step "$tjob" Test
+  gate "$gate_red"
+} >"$TMP/gh.compile"
+run "$TMP/gh.compile" "$TMP/diff.narrow"
+expect "a test file that does not compile is NOT_A_TEST_FAILURE" 0 NOT_A_TEST_FAILURE
+
+{
+  printf '%s\n' 'docs/openapi.json is STALE.' '##[error]Run mix barkpark.openapi and commit the file.' '##[error]Process completed with exit code 1.' \
+    | gh_step "$tjob" "OpenAPI drift check"
+  gate "$gate_red"
+} >"$TMP/gh.drift"
+run "$TMP/gh.drift" "$TMP/diff.narrow"
+expect "a drift step in the test job is NOT_A_TEST_FAILURE" 0 NOT_A_TEST_FAILURE
+
+{
+  printf '%s\n' '  FAIL 11a unregistered' '##[error]Process completed with exit code 1.' | gh_step "Elixir path-escape ratchet" "Harness"
+  gate "$gate_ok"
+} >"$TMP/gh.otherjob"
+run "$TMP/gh.otherjob" "$TMP/diff.narrow"
+expect "another job is red and the gate says the tests passed: NOT_A_TEST_FAILURE" 0 NOT_A_TEST_FAILURE
+
+echo
+echo "=== §7  A LOG IT CANNOT READ IS UNUSABLE, NEVER 'NOT A TEST FAILURE'"
+unusable() { # unusable <desc> — the log is on stdin
+  cat >"$TMP/gh.unusable"
+  run "$TMP/gh.unusable" "$TMP/diff.narrow"
+  expect "$1" 1 UNUSABLE
+}
+
+# `--log-failed` leaves a CANCELLED job out, so only the gate is left.
+unusable "a cancelled test job leaves only the gate" <<<"$(gate "$gate_cancelled")"
+
+unusable "tests cancelled beside a red format job" <<<"$(
+  printf '%s\n' '##[error]api/lib is not formatted.' '##[error]Process completed with exit code 1.' | gh_step "Format" "mix format"
+  gate "$gate_cancelled")"
+
+unusable "the test job was cut off in the middle" <<<"$(
+  { suite_start "$lib_test"; echo '##[error]The operation was canceled.'; } | gh_step "$tjob" Test
+  gate "$gate_red")"
+
+unusable "the suite stopped without a summary" <<<"$(
+  { suite_start "$lib_test"; echo '##[error]test watchdog: silent for 600 s.'; echo '##[error]Process completed with exit code 124.'; } | gh_step "$tjob" Test
+  gate "$gate_red")"
+
+unusable "a numbered failure with no file under it" <<<"$(
+  { suite_start "$lib_test"; printf '\n  1) test a thing (Barkpark.SomeTest)\n     a new layout\n\n....\n'; suite_end "10 tests, 1 failure"; } | gh_step "$tjob" Test
+  gate "$gate_red")"
+
+unusable "the summary counts a failure the log does not show" <<<"$(
+  { suite_start "$lib_test"; suite_end "10 tests, 1 failure"; } | gh_step "$tjob" Test
+  gate "$gate_red")"
+
+unusable "one of two failures can be read, and it is inside the selection" <<<"$(
+  { suite_start "$lib_test"; failure 1 "$lib_test"; suite_end "10 tests, 2 failures"; } | gh_step "$tjob" Test
+  gate "$gate_red")"
+
+unusable "a red step that gives no reason" <<<"$(
+  printf '%s\n' 'something nobody has seen before' '##[error]Process completed with exit code 1.' | gh_step "$tjob" "DB setup"
+  gate "$gate_red")"
+
+unusable "text that is not a log" <<<"hello"
+unusable "a log with only blank lines" <<<"
+
+"
+
+# A miss that CAN be read is still a miss, whatever else the log hides.
+{
+  { suite_start "$lib_test"; failure 1 "$outsider"; echo '##[error]The operation was canceled.'; } | gh_step "$tjob" Test
+  gate "$gate_red"
+} >"$TMP/gh.cutmiss"
+run "$TMP/gh.cutmiss" "$TMP/diff.narrow"
+expect "a cut-off log that shows a miss is still SKIPPED" 3 SKIPPED
 
 echo
 harness_finish "elixir-main-red-attribution.test.sh"

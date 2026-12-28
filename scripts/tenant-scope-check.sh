@@ -36,7 +36,7 @@
 # sigil on the line, per `comment_start` below) AND carries a reason with at
 # least 3 word characters. Nine planted shapes lock that in — see --selftest.
 #
-# BLAST RADIUS, STATED HONESTLY: this gate runs in doc-gates.yml, which
+# BLAST RADIUS, STATED HONESTLY: this gate runs in lane-gates.yml, which
 # publishes the ADVISORY "Doc budgets + anchors" context. That is NOT one of
 # main's required contexts, so a tenant-scope RED does not block a merge today.
 # This hardening makes an advisory security guard honest; it does not make it

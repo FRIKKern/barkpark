@@ -30,7 +30,9 @@ defmodule Barkpark.Receipts.SentinelOkReturnerLensTest do
   PAID (return the write result), DECLARED in code, or adjudicated on the
   ledger — never by silently editing the baseline.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @write_funs [
     :insert,
@@ -76,7 +78,7 @@ defmodule Barkpark.Receipts.SentinelOkReturnerLensTest do
 
   test "the sentinel-:ok-returner population across lib/ matches the adjudicated baseline" do
     population =
-      Path.wildcard("lib/**/*.ex")
+      Barkpark.RawPath.wildcard("lib/**/*.ex")
       |> Enum.flat_map(&sentinel_sites/1)
       |> Enum.sort()
 
@@ -133,7 +135,7 @@ defmodule Barkpark.Receipts.SentinelOkReturnerLensTest do
   # ── the lens itself ────────────────────────────────────────────────────────
 
   defp sentinel_sites(path) do
-    case Code.string_to_quoted(File.read!(path), columns: false) do
+    case Code.string_to_quoted(Barkpark.RawFile.read!(path), columns: false) do
       {:ok, ast} -> matches(ast) |> Enum.map(&"#{path}:#{&1}")
       {:error, _} -> []
     end

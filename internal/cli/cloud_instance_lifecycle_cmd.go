@@ -148,6 +148,9 @@ func runCloudInstanceLifecycle(out *writer, g globals, verb string, args []strin
 		// instead of a parity-gate lie (Decision 29). A genuinely unknown slug is a
 		// usage error naming the known providers.
 		if providerKnown(kind) {
+			if g.dryRun {
+				return useError(out, "no_dry_run", fmt.Sprintf("bp cloud instance %s has no dry run for %s. Nothing was sent or changed.", verb, kind), exitUsage)
+			}
 			return runNeutralFacet(out, kind, verb, rest)
 		}
 		return useError(out, "usage", fmt.Sprintf("unknown provider %q (known: %s)", kind, strings.Join(cloud.RegisteredProviders(), ", ")), exitUsage)
@@ -411,7 +414,7 @@ func runAzureInstanceDecommission(out *writer, g globals, args []string) int {
 	// banner rides errf (always visible, TTY or not) AND the confirm-prompt kind,
 	// and is echoed into the structured report so a scripted caller sees it too.
 	out.errf("%s", azureUnrecoverableWarning)
-	if a.bools["dry-run"] {
+	if g.dryRun || a.bools["dry-run"] { // as typed, the flag is the global one
 		p, code, ok := azureEscapeProviderFromFlags(out, a)
 		if !ok {
 			return code

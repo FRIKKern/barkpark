@@ -382,10 +382,11 @@ defmodule Barkpark.Content.Forms do
       portable_text_field?(field, stored) and is_binary(posted) and String.trim(posted) != "" ->
         PortableText.from_html(posted, stored, field: field)
 
-      # A legacy `body` holding Portable Text, cleared to `[]` (the
-      # gyldendal twin's shape, decision 0007): A's next words are blocks
-      # too (task-1dd8caaf8ce31309). A post with no words reads as `[]`.
-      stored == [] and portable_text_body?(field) and is_binary(posted) ->
+      # Portable Text cleared to `[]`, in a legacy `body` too (the gyldendal
+      # twin's shape, decision 0007): A's next words are blocks
+      # (task-1dd8caaf8ce31309). A post with no words reads as `[]`.
+      stored == [] and is_binary(posted) and
+          (plain_rich_text?(field) or portable_text_body?(field)) ->
         PortableText.from_html(posted, [], field: field)
 
       field["type"] == "composite" and is_map(coerced) and is_map(stored) ->
@@ -646,6 +647,16 @@ defmodule Barkpark.Content.Forms do
 
   defp absent_image?(%{"type" => "boolean"} = field, value) when is_boolean(value),
     do: value == boolean_default(field)
+
+  # A rich text's editor posts HTML without words for a text that is not there.
+  # Stored where nothing was, it put back a field another editor had taken away
+  # (task-e3b226e2f1f90700). A picture or a table has no words, and is no empty
+  # text: blocks hold none, but a text kept as HTML does.
+  defp absent_image?(%{"type" => "richText"} = field, value)
+       when is_binary(value) and value != "" do
+    plain_rich_text?(field) and PortableText.from_html(value, [], field: field) == [] and
+      not String.match?(value, ~r/<(img|picture|video|audio|iframe|embed|object|svg|table|hr)\b/i)
+  end
 
   defp absent_image?(_field, value), do: value in ["", nil, []] or value == %{}
 
@@ -1114,6 +1125,105 @@ defmodule Barkpark.Content.Forms do
   end
 
   def coerce_params(params, _schema), do: params
+
+  @doc """
+  `coerced` (from `coerce_params/2`, of `raw`) with each top-level rich text
+  read against the blocks in `seen`, the content the person last saw, as a
+  save reads it (task-80969198796a51dd).
+
+  `coerce_params/2` reads the HTML alone. It only names a custom block, an
+  inline object or a mark, so those were not in the result, and the form that
+  took it drew an editor without them: the next post stored the text so.
+  A legacy `body` stays HTML, as the form holds it.
+  A rich text inside an object or a row is read so where it was left as HTML.
+  """
+  @spec with_seen_blocks(map(), map(), map(), map() | nil) :: map()
+  def with_seen_blocks(coerced, raw, seen, %{fields: _} = schema)
+      when is_map(coerced) and is_map(raw) and is_map(seen) do
+    Enum.reduce(CanonicalShapes.for_type(schema, nil).fields || [], coerced, fn
+      %{"type" => "richText", "name" => name} = field, acc when is_map_key(acc, name) ->
+        {html, stored} = {raw[name], seen[name]}
+
+        if is_binary(html) and portable_text_field?(field, stored) do
+          blocks = PortableText.from_html(html, stored, field: field)
+          text = if is_list(acc[name]), do: blocks, else: PortableText.to_html(blocks)
+          Map.put(acc, name, text)
+        else
+          acc
+        end
+
+      %{"type" => type, "name" => name} = field, acc
+      when type in ["composite", "arrayOf"] and is_map_key(acc, name) and is_map_key(raw, name) ->
+        Map.put(acc, name, kept_texts(field, acc[name], seen[name]))
+
+      _field, acc ->
+        acc
+    end)
+  end
+
+  def with_seen_blocks(coerced, _raw, _seen, _schema), do: coerced
+
+  # The rich texts of an object or of a list's rows, where `coerce_params/2`
+  # left the posted HTML (`@keep_shape`, the shipped setting): over stored
+  # blocks, `[]` too, each is what the save makes of it. The form that took
+  # the HTML drew a plain box where the editor was (task-e3b226e2f1f90700).
+  # A text stored as HTML, or not stored, stays as posted, as the save has it.
+  defp kept_texts(%{"type" => "richText"} = field, html, stored)
+       when is_map_key(field, @keep_shape) and is_binary(html) and is_list(stored),
+       do: restore_untouched(field, html, stored)
+
+  defp kept_texts(%{"type" => "composite", "fields" => subs}, %{} = value, %{} = stored)
+       when is_list(subs) and not is_struct(value) do
+    Enum.reduce(subs, value, fn
+      %{"name" => name} = sub, acc when is_map_key(acc, name) and is_map_key(stored, name) ->
+        Map.put(acc, name, kept_texts(sub, acc[name], stored[name]))
+
+      _sub, acc ->
+        acc
+    end)
+  end
+
+  # Rows are matched as the save matches them (`restore_untouched/3`).
+  defp kept_texts(%{"type" => "arrayOf"} = field, rows, stored)
+       when is_list(rows) and is_list(stored) do
+    cond do
+      keyed_rows?(rows, stored) ->
+        by_key = Map.new(stored, &{&1["_key"], &1})
+        Enum.map(rows, &kept_texts(array_row_field(field, &1), &1, by_key[&1["_key"]]))
+
+      length(rows) == length(stored) ->
+        Enum.zip_with(rows, stored, &kept_texts(array_row_field(field, &1), &1, &2))
+
+      true ->
+        rows
+    end
+  end
+
+  defp kept_texts(_field, value, _stored), do: value
+
+  @doc """
+  The top-level rich texts of `form`, a form buffer, as blocks: `name =>
+  blocks`, each read against its value in `seen`. A text as `seen` draws it is
+  that value.
+  """
+  @spec seen_rich_texts(map(), map(), map() | nil) :: %{String.t() => [map()]}
+  def seen_rich_texts(form, seen, %{fields: _} = schema) when is_map(form) and is_map(seen) do
+    for %{"type" => "richText", "name" => name} = field <-
+          CanonicalShapes.for_type(schema, nil).fields || [],
+        stored = seen[name],
+        portable_text_field?(field, stored),
+        value = form[name],
+        is_list(value) or is_binary(value),
+        into: %{} do
+      cond do
+        is_list(value) -> {name, value}
+        value == PortableText.to_html(stored) -> {name, stored}
+        true -> {name, PortableText.from_html(value, stored, field: field)}
+      end
+    end
+  end
+
+  def seen_rich_texts(_form, _seen, _schema), do: %{}
 
   @doc """
   `coerced` (from `coerce_params/2`) with every richText value put back to the
@@ -1612,7 +1722,7 @@ defmodule Barkpark.Content.Forms do
     #
     # A live-edit type (gh-27014) publishes what this writes, in the same
     # transaction and under every publish gate (`Content.LiveEdit.write/4`).
-    Barkpark.Content.LiveEdit.write(type, dataset, opts, fn ->
+    Barkpark.Content.LiveEdit.write(type, dataset, [save_id: base_doc.doc_id] ++ opts, fn ->
       PatchLock.with_lock(base_doc.doc_id, dataset, opts, fn ->
         upsert_draft_attempt(base_doc, type, schema, params, dataset, opts, @max_attempts)
       end)

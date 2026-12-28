@@ -66,6 +66,7 @@ name: elixir
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -74,7 +75,7 @@ concurrency:
   # older head's run when it is created. A rerun (attempt 2+) gets its own
   # group and cannot evict the live head (#36347). supersede-sweep.yml stays
   # the fallback for older heads outside the group.
-  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
+  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   # Keep main runs active. On 2026-06-10, 19 consecutive main runs were cancelled and none completed.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -368,18 +369,20 @@ jobs:
       # main; a test it would have caught reds main, and
       # elixir-main-red-attribution.yml files that red against the merge.
       #
-      # It narrows ONLY when every changed path is one of: an api/test
-      # *_test.exs file; an api/lib .ex file that has a mirror test and is NOT
-      # a door (`elixir-impacted-tests.sh --is-door`: auth, tokens, tenancy,
-      # write scope — the modules the selector always widens to ALL); or a
+      # It narrows ONLY when every changed path is one of: a test file
+      # (`elixir-test-files.sh --is-test`: api/test, or a plugin's own
+      # api/priv/plugins/<plugin>/test); an api/lib .ex file that has a
+      # mirror test and is NOT a door (`elixir-impacted-tests.sh --is-door`:
+      # auth, tokens, tenancy, write scope — the modules the selector always widens to ALL); or a
       # path outside the Elixir TEST path set (`elixir-path-escape-check.sh
       # --match test`, the same classifier `sets` uses), which adds the tests
       # `--route` names for it (a workflow file adds the two tests that read
       # every workflow; gh-36553). When routed tests are the ONLY tests, the
       # cell runs just them (test_mode=routed), not the ALWAYS set: no Elixir
       # code changed for that set to catch. Anything else — a
-      # door, an unmirrored lib file, config, priv, test/support, mix.lock, a
-      # cross-tree read, an unreadable diff, a quoted path, the `full-ci`
+      # door, an unmirrored lib file, config, priv (a plugin's lib too, so
+      # its tests run with the rest), test/support, mix.lock, a cross-tree
+      # read, an unreadable diff, a quoted path, the `full-ci`
       # label (read when a run starts: push after labelling), or any event
       # that is not a pull request — keeps today's three cells and the
       # impacted selector.
@@ -412,12 +415,20 @@ jobs:
           git -c core.quotepath=false diff -z --name-only --no-renames "${BASE_SHA}...HEAD" >"$changed_z" \
             || full "the PR diff could not be read"
           [ -s "$changed_z" ] || full "the PR diff is empty"
-          # Both classifiers are read from the head, so a PR that edits one
-          # tests its own edit. A head whose merge base predates one gets the
-          # base's copy, rooted at this checkout; in neither, three cells.
+          # All three classifiers are read from the head, so a PR that edits
+          # one tests its own edit. A head whose merge base predates one gets
+          # the base's copy, rooted at this checkout; in neither, three cells.
+          # The door predicate calls its sibling elixir-test-files.sh, which is
+          # newer: a head without the first has not got the second either.
+          files_sh="scripts/elixir-test-files.sh"
           door_sh="scripts/elixir-impacted-tests.sh"
           match_sh="scripts/elixir-path-escape-check.sh"
           mkdir -p "$tmp/scope-base/scripts"
+          [ -f "$files_sh" ] || {
+            git show "${BASE_SHA}:scripts/elixir-test-files.sh" >"$tmp/scope-base/$files_sh" 2>/dev/null \
+              || full "$files_sh is in neither the head nor the base"
+            files_sh="$tmp/scope-base/$files_sh"
+          }
           [ -f "$door_sh" ] || {
             git show "${BASE_SHA}:scripts/elixir-impacted-tests.sh" >"$tmp/scope-base/$door_sh" 2>/dev/null \
               || full "$door_sh is in neither the head nor the base"
@@ -437,10 +448,12 @@ jobs:
             case "$f" in
               *[!A-Za-z0-9_./-]*) full "changed path '$f' holds a character this step does not pass through an output" ;;
             esac
-            case "$f" in
-              api/test/*_test.exs)
+            is_test=0; bash "$files_sh" --is-test "$f" </dev/null || is_test=$?
+            [ "$is_test" -le 1 ] || full "$files_sh could not classify $f (rc=$is_test)"
+            case "${is_test}:$f" in
+              0:*)
                 t="$f" ;;
-              api/lib/*.ex)
+              1:api/lib/*.ex)
                 [ -f "$f" ] || full "$f is deleted (the selector runs the whole suite for a removed module)"
                 rc=0; bash "$door_sh" --is-door "$f" </dev/null >/dev/null 2>&1 || rc=$?
                 case "$rc" in
@@ -470,7 +483,7 @@ jobs:
               || full "the TEST path-set classifier failed"
             case "$reach" in
               false) ;;
-              true) full "a changed path outside api/test and api/lib is in the Elixir TEST path set" ;;
+              true) full "a changed path that is no test file and not under api/lib is in the Elixir TEST path set" ;;
               *) full "the TEST path-set classifier answered '$reach'" ;;
             esac
             # gh-36553: a path the TEST set does not hold may still be READ by
@@ -478,15 +491,14 @@ jobs:
             routed="$(bash "$match_sh" --route --null <"$others_z")" \
               || full "the routing table could not be read"
             for t in $routed; do
-              case "$t" in
-                api/test/*_test.exs) direct="${direct}${t#api/}"$'\n' ;;
-                *) full "the routing table named '$t', which is not an api/test *_test.exs file" ;;
-              esac
+              bash "$files_sh" --is-test "$t" </dev/null \
+                || full "the routing table named '$t', which is not a test file"
+              direct="${direct}${t#api/}"$'\n'
             done
           fi
           direct="$(printf '%s' "$direct" | sed '/^$/d' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
           [ -n "$direct" ] || full "the diff names no Elixir test this step can run"
-          # No api/test or api/lib file changed: every test here is ROUTED, so
+          # No test file or api/lib file changed: every test here is ROUTED, so
           # the selector runs just these (TEST_MODE=routed), not the ALWAYS set.
           if [ -n "$own" ]; then
             mode=direct
@@ -1781,7 +1793,7 @@ jobs:
     # `!cancelled()`, so a RED ratchet never skips the shards: they still run
     # and `elixir-gate` reds on the ratchet by name. A cost to know: "Re-run
     # failed jobs" after a red ratchet re-runs the shards as well.
-    if: ${{ !cancelled() && needs.changes.outputs.test == 'true' }}
+    if: ${{ github.event.pull_request.draft != true && !cancelled() && needs.changes.outputs.test == 'true' }}
     outputs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last steps. Read by `elixir-gate` as V_TEST. This
@@ -1798,7 +1810,7 @@ jobs:
     services:
       postgres:
         # Colima starts Postgres in the runner image. An empty image skips this service.
-        image: ${{ !(vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 'public.ecr.aws/docker/library/postgres:15' || '' }}
+        image: ${{ !(vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 'ghcr.io/frikkern/ci-postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1843,7 +1855,7 @@ jobs:
     strategy:
       fail-fast: false
       # Keep all three main shards parallel and leave room for other PRs.
-      max-parallel: ${{ github.event_name == 'pull_request' && 2 || 3 }}
+      max-parallel: ${{ github.event_name == 'pull_request' && 3 || 3 }}
       matrix:
         # The toolchain is not a matrix axis: the Setup BEAM step reads the
         # repo-root `.tool-versions`, the file asdf resolves on the content
@@ -1976,6 +1988,14 @@ jobs:
         if: matrix.partition == 1
         working-directory: .
         run: bash scripts/ci-test-watchdog.test.sh
+
+      # The Test step runs its files through scripts/elixir-test-lanes.sh. The
+      # harness proves no file is lost or run twice, a red lane stays red, and
+      # no lane sees another's files, /tmp or Postgres port.
+      - name: The test lanes run every file once and stay apart
+        if: matrix.partition == 1
+        working-directory: .
+        run: TMPDIR="$RUNNER_TEMP" bash scripts/elixir-test-lanes.test.sh
 
       - name: No NEW unreachable assert messages (never-worse ratchet)
         # ONE-TIME: a repo-wide guard, not a test shard. Partition 1 only.
@@ -2354,9 +2374,34 @@ jobs:
 
       - name: DB setup
         id: db
+        env:
+          TEST_LANES: '1'
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           mix ecto.create
           mix ecto.migrate
+          # Every further lane of the Test step (scripts/elixir-test-lanes.sh)
+          # gets a Postgres SERVER of its own on the next port: pg_stat_activity,
+          # pg_locks and roles are per server, and tests read them. It starts
+          # from the image the service already runs, so nothing is pulled.
+          for lane in $(seq 2 "$TEST_LANES"); do
+            port=$((5432 + lane - 1))
+            image="$(docker inspect -f '{{.Image}}' "$PG_CONTAINER")"
+            docker run -d --name "test-lane$lane-postgres" -p "$port:5432" \
+              -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=barkpark_test "$image"
+            for attempt in $(seq 1 30); do
+              # over TCP: the image's first-boot server listens on its socket only
+              if docker exec "test-lane$lane-postgres" pg_isready -h 127.0.0.1 -q; then break; fi
+              if [ "$attempt" -eq 30 ]; then
+                echo "::error::the Postgres of test lane $lane did not become ready"
+                docker logs "test-lane$lane-postgres"
+                exit 1
+              fi
+              sleep 1
+            done
+            PGPORT="$port" DATABASE_URL="ecto://postgres:postgres@localhost:$port/barkpark_test" mix ecto.create
+            PGPORT="$port" DATABASE_URL="ecto://postgres:postgres@localhost:$port/barkpark_test" mix ecto.migrate
+          done
 
       # ── WHICH TESTS DOES THIS PULL REQUEST NEED? ────────────────────────
       # The suite is 1,458 files and 10-16 minutes, and every PR waits on it.
@@ -2427,7 +2472,7 @@ jobs:
               if [ -f "api/$t" ]; then printf '%s\n' "$t" >>"$sel"; fi
             done
             sort -u -o "$sel" "$sel"
-            echo "selection (direct): $(grep -c . "$sel") of $(find api/test -name '*_test.exs' | wc -l) test files — this PR's own tests and the ALWAYS set; main runs the full suite."
+            echo "selection (direct): $(grep -c . "$sel") of $(bash scripts/elixir-test-files.sh --count) test files — this PR's own tests and the ALWAYS set; main runs the full suite."
             cat "$sel"
             exit 0
           fi
@@ -2448,7 +2493,7 @@ jobs:
               exit 0
             fi
             sort -u -o "$sel" "$sel"
-            echo "selection (routed): $(grep -c . "$sel") of $(find api/test -name '*_test.exs' | wc -l) test files — the tests that read this PR's changed paths; main runs the full suite."
+            echo "selection (routed): $(grep -c . "$sel") of $(bash scripts/elixir-test-files.sh --count) test files — the tests that read this PR's changed paths; main runs the full suite."
             cat "$sel"
             exit 0
           fi
@@ -2484,7 +2529,7 @@ jobs:
           if grep -qxF 'ALL' "$sel"; then
             echo "selection: ALL — the full suite."
           else
-            echo "selection: $(grep -c . "$sel") of $(find api/test -name '*_test.exs' | wc -l) test files."
+            echo "selection: $(grep -c . "$sel") of $(bash scripts/elixir-test-files.sh --count) test files."
             cat "$sel"
           fi
 
@@ -2538,17 +2583,17 @@ jobs:
           sel="$GITHUB_WORKSPACE/elixir-impacted-selection.txt"
           echo "partition ${MIX_TEST_PARTITION} of ${TEST_PARTITIONS}"
           # THE CANDIDATES: every test file (the FULL suite) or the impacted
-          # selection. `find` mirrors mix's own discovery (test/**/*_test.exs,
-          # dot-paths excluded, as Path.wildcard does).
+          # selection. scripts/elixir-test-files.sh is the one list of them:
+          # api/test and every plugin's own test directory, as in mix.exs.
           cands="$RUNNER_TEMP/elixir-test-candidates.txt"
           if [ ! -s "$sel" ] || grep -qxF 'ALL' "$sel"; then
-            echo "running the FULL suite"
-            find test -name '*_test.exs' -not -path '*/.*' >"$cands"
+            echo "running the FULL suite: $(bash ../scripts/elixir-test-files.sh --count) test files, $(bash ../scripts/elixir-test-files.sh | grep -c '^priv/plugins/' || true) of them in plugins"
+            bash ../scripts/elixir-test-files.sh >"$cands"
           else
             sed '/^$/d' "$sel" >"$cands"
             if [ ! -s "$cands" ]; then
               echo "::warning::the selection file held no usable paths — running the FULL suite."
-              find test -name '*_test.exs' -not -path '*/.*' >"$cands"
+              bash ../scripts/elixir-test-files.sh >"$cands"
             else
               echo "the selection holds $(wc -l <"$cands" | tr -d ' ') test files"
             fi
@@ -2559,19 +2604,14 @@ jobs:
           # candidate exactly once. It is not piped: its exit code is the step's.
           mine="$RUNNER_TEMP/elixir-test-cell.txt"
           bash ../scripts/elixir-test-partition.sh --cell "$MIX_TEST_PARTITION" "$TEST_PARTITIONS" <"$cands" >"$mine"
-          files=()
-          while IFS= read -r f; do
-            [ -n "$f" ] || continue
-            files+=("$f")
-          done <"$mine"
-          if [ "${#files[@]}" -eq 0 ]; then
+          if [ ! -s "$mine" ]; then
             # Only a narrowed selection can leave a cell empty (the full suite
             # always fills every cell). A bare `mix test` here would run
             # EVERYTHING, so an empty cell runs nothing and says so.
             echo "this cell holds none of the $(wc -l <"$cands" | tr -d ' ') selected files — nothing to run here"
             exit 0
           fi
-          echo "running ${#files[@]} test files in this cell"
+          echo "running $(wc -l <"$mine" | tr -d ' ') test files in this cell"
           # THE WATCHDOG (task-6d4727b7cff1f2bd): partition 2 has died ~1 run in
           # 5 since 2026-11-12 ("The hosted runner lost communication with the
           # server", ~50 min, no dump). The watchdog prints one health line every
@@ -2579,9 +2619,22 @@ jobs:
           # silent for 600 s (green main max: 91 s) or memory/disk run out, it dumps
           # the BEAM, prints the top processes, and fails with 124. It never
           # changes the exit code of a run it did not stop.
-          bash ../scripts/ci-test-watchdog.sh --out "$RUNNER_TEMP/test-watchdog" -- \
-            mix test "${files[@]}"
+          #
+          # ONE LANE since 2026-12-22 (TEST_LANES here and in DB setup). With two,
+          # #37435 went red on time alone in three rounds: the lanes compile their
+          # files at once while async tests already run, and database connections
+          # waited too long. Two lanes come back after three green full rounds in a
+          # row under load like main's.
+          #
+          # LANES: scripts/elixir-test-lanes.sh can split this cell's files over
+          # TEST_LANES BEAMs on this one runner, each with its own Postgres
+          # server, working tree and /tmp, and one watchdog each. Files that read
+          # a clock run alone afterwards. Self-hosted runners keep one lane.
+          bash ../scripts/elixir-test-lanes.sh --files "$mine" --lanes "$TEST_LANES" \
+            --out "$RUNNER_TEMP/test-watchdog" -- mix test
         env:
+          # The same expression as in DB setup, which starts the lanes' servers.
+          TEST_LANES: '1'
           # Per-file times for the partitioner (gh-36528), one TSV per cell.
           BARKPARK_TEST_TIMINGS: ${{ runner.temp }}/elixir-test-timings/p${{ matrix.partition }}.tsv
 
@@ -2591,9 +2644,9 @@ jobs:
         with:
           name: test-watchdog-p${{ matrix.partition }}
           path: |
-            ${{ runner.temp }}/test-watchdog/watchdog.txt
-            ${{ runner.temp }}/test-watchdog/procs.tsv
-            ${{ runner.temp }}/test-watchdog/erl_crash.dump
+            ${{ runner.temp }}/test-watchdog/**/watchdog.txt
+            ${{ runner.temp }}/test-watchdog/**/procs.tsv
+            ${{ runner.temp }}/test-watchdog/**/erl_crash.dump
           if-no-files-found: ignore
           retention-days: 14
 
@@ -2904,7 +2957,7 @@ jobs:
     # compile output was literally 'false' — degrades from load-bearing to
     # belt-and-braces. It stays: the aggregator must not depend on the shape of
     # the `needs` graph to stay fail-closed.
-    if: needs.changes.outputs.compile == 'true'
+    if: github.event.pull_request.draft != true && needs.changes.outputs.compile == 'true'
     outputs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last step. Read by `elixir-gate` as V_PROD.
@@ -3172,7 +3225,7 @@ jobs:
     # Pure api/** compute (bench/validation_perf.exs against the rule
     # evaluator), so it rides the COMPILE set. NOTE for the aggregator: this job
     # does NOT carry continue-on-error, so it is a genuine blocking gate.
-    if: needs.changes.outputs.compile == 'true'
+    if: github.event.pull_request.draft != true && needs.changes.outputs.compile == 'true'
     # ubuntu-latest-4-core is a PAID larger-runner label — on this personal
     # account it never gets a runner, so every run containing this job sat
     # queued forever (no completed elixir run since 2026-04-26, masked by
@@ -3769,6 +3822,14 @@ jobs:
             echo "::notice title=Elixir gate: green — nothing ran::NOTHING ELIXIR RAN on this head.%0AElixir gate is green because this diff touched none of its declared path sets, NOT because anything was tested.%0ANot dispatched:${not_dispatched}%0AGreen here means NOT APPLICABLE to this diff. Read it as 'no Elixir job executed', never as 'the Elixir suite passed'."
           fi
           echo "Elixir gate: every upstream job either succeeded or was legitimately not dispatched."
+
+      # A draft gets the quick checks only, so this gate is red until the full round has run.
+      # Shared rule: scripts/draft-round-check.sh.
+      - name: A draft has not had its full round
+        if: always() && github.event.pull_request.draft == true
+        run: |
+          echo "::error title=Draft — the full round has not run::Take the PR out of draft and the full round starts by itself. For one full round on a PR that stays a draft: gh pr ready <number> && gh pr ready <number> --undo"
+          exit 1
 
   report-main-failure:
     # ── THE RED THAT REACHES A HUMAN ─────────────────────────────────────────

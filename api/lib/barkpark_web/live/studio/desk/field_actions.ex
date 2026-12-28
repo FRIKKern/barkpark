@@ -26,9 +26,8 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
   The value copied is the one the pane shows, as TanStack's copies what is
   shown (`DocClip.shown_doc/1`): an old revision (`RevisionView`), the
   published version (`PublishedView`), or else the open document (its draft
-  when it has one), read from the editor's own copy of it. Each is the
-  version its form was drawn from, so a field the form keeps from a viewer
-  is empty here too.
+  when it has one), read from the store at the press (`DocClip.to_copy/1`).
+  A field the form keeps from a viewer is empty here too.
   Only a top-level field of the open document's schema that the form shows
   is answered for (`shown/2`): a field hidden by its `visibleWhen` is not,
   whatever the page sent. A field locked by its rule is shown, read-only,
@@ -66,6 +65,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
   alias BarkparkWeb.Studio.Desk.FieldLock
   alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.Menu
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Doc
   alias BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
@@ -177,13 +177,19 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
   def handle_event("desk-field-copy", %{"field" => name}, %{assigns: %{editor_doc: %{}}} = socket)
       when is_binary(name) do
     case ViewerClamp.recheck_desk_viewer(socket, "desk field copy") do
-      {:ok, viewer, checked} ->
+      {:ok, viewer, %{assigns: %{caps: %{read: true}}} = checked} ->
         socket = LiveRefresh.sync_viewer_with_refs(checked, viewer)
 
-        case copy(socket.assigns, name, viewer) do
-          nil -> {:noreply, socket}
-          answer -> {:noreply, push_event(socket, @copied, answer)}
-        end
+        answer =
+          case DocClip.to_copy(socket) do
+            {:ok, assigns} -> copy(assigns, name, viewer)
+            {:error, words} -> %{field: name, empty: words}
+          end
+
+        if answer, do: {:noreply, push_event(socket, @copied, answer)}, else: {:noreply, socket}
+
+      {:ok, _viewer, checked} ->
+        {:noreply, push_event(checked, @copied, %{field: name, empty: Doc.no_access()})}
 
       {:error, checked} ->
         {:noreply, checked}
@@ -250,8 +256,8 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
   end
 
   # What the browser is told for a copy of field `name`: its three clipboard
-  # types, or `empty`, the words that refuse it. nil when no document is open
-  # or its schema has no such field.
+  # types, or `empty`, the words that refuse it. nil when its schema has no
+  # such field.
   defp copy(%{editor_doc: %{}} = assigns, name, viewer) do
     # The version shown, clamped for the live viewer, and its sanitized form
     # for the field's `visibleWhen`.
@@ -279,8 +285,6 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
         end
     end
   end
-
-  defp copy(_assigns, _name, _viewer), do: nil
 
   @doc """
   The field a paste may write: one of the open document's, shown by the

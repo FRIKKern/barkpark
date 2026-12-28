@@ -1,11 +1,7 @@
 /**
- * Category → icon + Norwegian label mapping. Icons live in `public/icons/`
- * as stroke SVGs that use `currentColor`, so we render them via <img> when the
- * monochrome stroke is acceptable, or inline (recolourable) where we want the
- * accent. The brief's mapping:
- *
- *   Café → cafe, Food hall → bowl, Restaurant → restaurant, Bar → bar,
- *   Park/Beach → trail, Sight → pin, default → paw.
+ * Category → icon and Norwegian label. Icons live in `public/icons/` and are
+ * shown with <img>, so their `currentColor` strokes draw black. A category
+ * without an entry gets the paw icon and its raw name.
  */
 
 export type IconName =

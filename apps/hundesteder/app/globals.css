@@ -1,10 +1,7 @@
-/* Pawtrails — global stylesheet for Hundesteder.no.
- * Pulls in the token set + the 12 palette themes, then layers the site's
- * layout + component styles on top. Everything reads the tokens, so a theme
- * swap (html[data-theme="…"]) reskins the whole site. */
+/* Pawtrails: global stylesheet for Hundesteder.no. Pulls in the design tokens,
+ * then adds the layout and component styles, which all read those tokens. */
 
 @import "../styles/pawtrails-tokens.css";
-@import "../styles/pawtrails-palettes.css";
 
 *,
 *::before,

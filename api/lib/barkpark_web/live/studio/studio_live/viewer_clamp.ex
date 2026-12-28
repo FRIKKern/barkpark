@@ -137,6 +137,53 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
 
   @doc "Resolve the current read authority and viewer for a live sheet frame."
   def live_sheet_viewer(assigns) do
+    with {:ok, socket, caps, memberships} <- read_authority(assigns),
+         do: {:ok, viewer(socket, caps, memberships)}
+  end
+
+  @doc """
+  Who the store is read for now: `{:ok, viewer, reader}`, the viewer of
+  `viewer/1` and the caller context a read is scoped to, both from one read of
+  the seats, or `:error` when this socket may not read.
+  """
+  def reader(assigns) do
+    with {:ok, socket, caps, memberships} <- read_authority(assigns) do
+      viewer = viewer(socket, caps, memberships)
+
+      reader =
+        personal_reader(socket.assigns, memberships) || viewer ||
+          %{current_context(socket, memberships) | is_admin: caps.admin}
+
+      {:ok, viewer, live_grants(reader)}
+    end
+  end
+
+  # A person's own token reads as that person, by the rule the page opens a
+  # document with (`CallerContext.from_token/2`): on an `owner_scoped` type an
+  # admin sees every owner's documents, which the token's own seat never says.
+  # Both are asked now: a token without a seat, or whose person is no longer an
+  # admin, gets nothing by it. What is read is still redacted for `viewer`.
+  defp personal_reader(%{caller_context: %Content.CallerContext{}}, _memberships), do: nil
+
+  defp personal_reader(%{current_workspace: %{id: ws_id}, api_token: %{id: id}}, memberships) do
+    Enum.find_value(memberships, fn
+      {%Barkpark.Auth.ApiToken{id: ^id, owner_user_id: uid} = token, %{}} when is_binary(uid) ->
+        Content.CallerContext.from_token(token, workspace_id: ws_id)
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp personal_reader(_assigns, _memberships), do: nil
+
+  # A grant-admitted socket holds the grants of its mount.
+  defp live_grants(%{user_id: uid, grants: [_ | _]} = reader) when is_binary(uid),
+    do: %{reader | grants: Barkpark.Access.list_active_grants_for_grantee(uid)}
+
+  defp live_grants(reader), do: reader
+
+  defp read_authority(assigns) do
     # Desk's admission checks the token first on a dual-principal socket.
     assigns =
       if assigns[:desk_seat_only?] == true and not is_nil(assigns[:api_token]),
@@ -147,7 +194,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     {caps, memberships} = Caps.derive_with_memberships(assigns)
 
     if caps.read or classic_docs_share?(assigns) or anonymous_demo?(assigns, caps),
-      do: {:ok, viewer(socket, caps, memberships)},
+      do: {:ok, socket, caps, memberships},
       else: :error
   end
 
@@ -362,11 +409,14 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   # a concurrent seat promotion/demotion between `Caps.derive/1` and
   # `CallerContext.from_conn/1` produced a mismatched `%CallerContext{}`
   # (e.g. `roles: ["admin"], is_admin: false`).
-  defp context_from_memberships(%{assigns: assigns} = socket, memberships) do
+  defp context_from_memberships(socket, memberships),
+    do: socket |> current_context(memberships) |> Content.CallerContext.without_admin()
+
+  defp current_context(%{assigns: assigns} = socket, memberships) do
     case {Map.get(assigns, :caller_context), Map.get(assigns, :api_token),
           Map.get(assigns, :current_user)} do
       {%Content.CallerContext{} = ctx, _, _} ->
-        Content.CallerContext.without_admin(ctx)
+        ctx
 
       {_, %{id: id, permissions: perms} = token, _} when is_list(perms) ->
         fresh =
@@ -375,16 +425,12 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
             _ -> nil
           end)
 
-        fresh
-        |> Content.CallerContext.from_token()
-        |> Content.CallerContext.without_admin()
+        Content.CallerContext.from_token(fresh)
 
       {_, _, %{id: uid}} when is_binary(uid) ->
         case user_roles_from_memberships(uid, assigns, memberships) do
           {:ok, roles} ->
-            uid
-            |> Content.CallerContext.from_user(roles: roles, load_grants: false)
-            |> Content.CallerContext.without_admin()
+            Content.CallerContext.from_user(uid, roles: roles, load_grants: false)
 
           :fallback ->
             context(socket)

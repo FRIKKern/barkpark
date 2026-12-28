@@ -2107,7 +2107,7 @@ WHAT 'bp sites' PRINTS
 
 FLAGS
   -o json   emit one machine-readable JSON object on stdout`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete"))
 }
 
 // runSitesGithub handles `bp sites github <verb> <site> ...`. Only `connect`

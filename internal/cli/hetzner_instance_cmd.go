@@ -1020,7 +1020,7 @@ func runInstanceDecommission(out *writer, g globals, args []string) int {
 	}
 
 	// --dry-run reads, lists and stops: no archive, no deletes, no prompt.
-	if a.bools["dry-run"] {
+	if g.dryRun || a.bools["dry-run"] { // as typed, the flag is the global one
 		plan := decommPlan{fqdn: fqdn, zone: fzone, label: label, archive: srv != nil && !a.bools["no-archive"]}
 		if srv != nil {
 			plan.server = fmt.Sprintf("%s (id %d, %s)", srv.Name, srv.ID, hzIPv4(srv))
@@ -1901,5 +1901,5 @@ EXAMPLE
   bp cloud hetzner instance export gyldendal.barkpark.cloud --out gyldendal.tar.gz
   bp cloud hetzner instance import gyldendal.tar.gz --target 203.0.113.7 --yes
   bp cloud hetzner instance audit --external @,www,api,mail,guerrilla -o json`
-	out.outf("%s", help)
+	out.outf("%s", help+hzTeardownHelp)
 }

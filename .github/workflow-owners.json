@@ -53,6 +53,10 @@
       "owner": "deploy",
       "why_off_pr": "publishes the public ghcr.io/barkpark/api image when a server release changes VERSION on main; a PR has no release to publish."
     },
+    "ci-postgres-update.yml": {
+      "owner": "deploy",
+      "why_off_pr": "compares the Postgres CI uses with the live official image each week, which can change without a commit here."
+    },
     "paper-readers.yml": {
       "owner": "api",
       "why_off_pr": "inventories the LIVE production Paper corpus, which production can change without touching this repository, so a PR green would say nothing about it."

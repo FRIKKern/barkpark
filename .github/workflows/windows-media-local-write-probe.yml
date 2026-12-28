@@ -11,6 +11,7 @@ on:
         options:
           - 9f172a38ad0c053674254738f64690913573e5ed
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - .github/workflows/windows-media-local-write-probe.yml
@@ -23,6 +24,7 @@ permissions:
 jobs:
   probe:
     name: Windows managed local writes (x64)
+    if: github.event.pull_request.draft != true
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:
