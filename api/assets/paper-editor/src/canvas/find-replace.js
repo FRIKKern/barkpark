@@ -12,6 +12,7 @@ import { Extension } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { markCarriesText } from "../inline-codec.js";
 
 export const findReplaceKey = new PluginKey("bpFindReplace");
 
@@ -29,7 +30,9 @@ function foldCase(text) {
   return out;
 }
 
-// Marks split text without taking up a position. Blocks and inline objects leave
+const isolated = (node) => node.marks.some((mark) => !markCarriesText(mark.type.name));
+
+// Formatting splits text without taking up a position. Blocks and inline objects leave
 // a gap, so each contiguous run maps directly back to document positions.
 export function findMatches(doc, query, caseSensitive) {
   if (!query || /[\r\n\u2028\u2029]/.test(query)) return [];
@@ -45,11 +48,13 @@ export function findMatches(doc, query, caseSensitive) {
   }
   doc.descendants((node, pos) => {
     if (!node.isText) return;
-    if (pos !== start + run.length) {
+    const separate = isolated(node);
+    if (separate || pos !== start + run.length) {
       flush();
       start = pos;
     }
     run += node.text;
+    if (separate) flush();
   });
   flush();
   return matches;
@@ -126,11 +131,13 @@ export function findClear(editor) {
   editor.view.dispatch(editor.state.tr.setMeta(findReplaceKey, { type: "clear" }));
 }
 
+const replacementCarets = new WeakSet();
+
 export function findStep(editor, delta) {
   const st = findReplaceKey.getState(editor.state);
   if (!st || !st.matches.length) return findState(editor);
   editor.view.dispatch(editor.state.tr.setMeta(findReplaceKey, { type: "active", index: st.active + delta }));
-  scrollToActive(editor);
+  if (!replacementCarets.has(editor.state.selection)) scrollToActive(editor);
   return findState(editor);
 }
 
@@ -147,17 +154,34 @@ function scrollToActive(editor) {
 
 // Use the first letter's marks, including a link that ends inside the match.
 function replaceHit(tr, { from, to }, text) {
-  if (!text) return tr.delete(from, to);
-  return tr.replaceWith(from, to, tr.doc.type.schema.text(text, tr.doc.nodeAt(from).marks));
+  const first = tr.doc.nodeAt(from);
+  // Inside a single label keep the original non-inclusive mark behavior.
+  if (!text || isolated(first)) return tr.insertText(text, from, to);
+  return tr.replaceWith(from, to, tr.doc.type.schema.text(text, first.marks));
 }
 
-// Replace the active match, then move to the next one. Returns the new state.
+// Map the last original end through all edits, including earlier hits that
+// changed length. The plugin highlights the next hit without selecting it.
+function finish(editor, tr, last) {
+  tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(last.to)));
+  editor.view.dispatch(tr);
+}
+
 export function replaceCurrent(editor, replacement) {
   const st = findReplaceKey.getState(editor.state);
   if (!st || st.active < 0 || !st.matches[st.active]) return findState(editor);
-  const tr = replaceHit(editor.state.tr, st.matches[st.active], String(replacement ?? ""));
-  editor.view.dispatch(tr);
-  return findStep(editor, 0);
+  const hit = st.matches[st.active];
+  const tr = replaceHit(editor.state.tr, hit, String(replacement ?? ""));
+  finish(editor, tr, hit);
+  const after = findState(editor);
+  if (after.count >= st.matches.length) {
+    // The bar immediately steps over matches introduced by the replacement.
+    // Move the highlight only. A later Next or Previous selects as usual.
+    const caret = editor.state.selection;
+    replacementCarets.add(caret);
+    queueMicrotask(() => replacementCarets.delete(caret));
+  }
+  return after;
 }
 
 // Replace every match in ONE transaction (reverse order keeps earlier positions valid).
@@ -167,7 +191,7 @@ export function replaceAll(editor, replacement) {
   const text = String(replacement ?? "");
   const tr = closeHistory(editor.state.tr);
   for (let i = st.matches.length - 1; i >= 0; i--) replaceHit(tr, st.matches[i], text);
-  editor.view.dispatch(tr);
+  finish(editor, tr, st.matches[st.matches.length - 1]);
   editor.view.dispatch(closeHistory(editor.state.tr));
   return { replaced: st.matches.length, ...findState(editor) };
 }
