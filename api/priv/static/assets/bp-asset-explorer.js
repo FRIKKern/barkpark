@@ -1170,6 +1170,7 @@
       const signal = this._loadAbort.signal;
       const place = this._collectionId;
       if (this._bulk && this._assetsOf !== place) this._bulk.leave();
+      if (this._assetsOf !== place) append = false; // no next page of another folder's list
 
       if (!append) {
         this._offset = 0;
