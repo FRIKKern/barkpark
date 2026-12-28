@@ -409,6 +409,33 @@ defmodule Barkpark.Content.Validation.ReadableFindingsTest do
     end
   end
 
+  test "a list among a list's item types is judged with the other item types" do
+    string = &%{"name" => &1, "type" => "string"}
+    object = &%{"name" => &1, "type" => "composite", "fields" => &2}
+    callout = %{"name" => "callout", "fields" => [Map.put(string.("text"), "private", true)]}
+    blocks = %{"type" => "richText", "editor" => "blocks", "blocks" => %{"of" => [callout]}}
+    # Beside the lists below: an item type whose own `body` a rule may name.
+    plain = object.("a", [%{"name" => "body", "type" => "arrayOf", "of" => %{"type" => "image"}}])
+    list = &%{"name" => "b", "type" => "arrayOf", "of" => &1}
+
+    hidden = [
+      {"list.body.text", list.(object.("c", [Map.put(blocks, "name", "body")]))},
+      {"list.body.text.current", list.(object.("c", [Map.put(blocks, "name", "body")]))},
+      {"list.body.text", Map.put(list.(object.("c", [string.("body")])), "encrypted", true)},
+      {"list.body.text", list.(Map.put(object.("c", [string.("body")]), "encrypted", true))}
+    ]
+
+    for {name, other} <- hidden,
+        of <- [[plain, other], [other, plain]],
+        items <- [nil, [], [%{}]] do
+      refute names_shown?(name, of, items), "#{name} in #{inspect(of)}"
+    end
+
+    for other <- [list.(object.("c", [string.("body")])), list.(object.("c", [string.("side")]))] do
+      assert names_shown?("list.body.text", [plain, other], [])
+    end
+  end
+
   # Whether a stranger sees a rule on `open` and `name`, a path into a list of `of`.
   defp names_shown?(name, of, items) do
     [list | _] = String.split(name, ".")
