@@ -17,6 +17,7 @@ const BASE = "/w/agency/p/default/v1/media/production";
 // The fake server: `hits` is the library, `answer` decides each delete-many.
 let hits = [];
 let calls = [];
+let memberStatus = 200;
 let answer = (ids) => ({ status: 200, body: { result: { deleted: ids, gone: [], refused: [] } } });
 const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
 window.fetch = async (url, init = {}) => {
@@ -29,6 +30,7 @@ window.fetch = async (url, init = {}) => {
     hits = hits.filter((row) => !gone.includes(row.id));
     return json(status, body);
   }
+  if (path.includes("/members")) return json(memberStatus, {});
   if (path.includes("/collections")) return json(200, { result: { collections: [{ id: "col-1", title: "Covers" }] } });
   return json(200, { result: { hits, total: hits.length, facets: {} } });
 };
@@ -47,12 +49,12 @@ const library = (n) =>
     thumbnailUrl: `/media/files/t-${i}.png`,
   }));
 
-async function mount(n) {
+async function mount(n, scope = "/w/agency/p/default") {
   window.document.body.innerHTML = "";
   hits = library(n);
   calls = [];
   const el = window.document.createElement("bp-asset-explorer");
-  el.setAttribute("scope-prefix", "/w/agency/p/default");
+  if (scope) el.setAttribute("scope-prefix", scope);
   el._pageSize = 500;
   window.document.body.appendChild(el);
   await tick(60);
@@ -184,6 +186,50 @@ confirmDelete.before = 0;
   assert.ok(uploads.every((c) => c.method === "POST" && c.headers["x-requested-with"] === "bp-asset-explorer"));
 }
 
+// 5. Structure -> Media opens the same library inside the desk. Its tag must
+//    hand over the workspace address, as the Media tab's does; without it an
+//    upload goes to the address that refuses a signed-in account.
+// 6. A 401 says what did not happen, not that the session has ended, and the
+//    first one still stops the run. Both run before either can fail the file.
+const problems = [];
+const check = (name, fn) => {
+  try { fn(); } catch (e) { problems.push(`${name}: ${e.message}`); }
+};
+for (const page of ["media_live.ex", "studio_live/components.ex"]) {
+  const source = readFileSync(new URL(`../../lib/barkpark_web/live/studio/${page}`, import.meta.url), "utf8");
+  const tags = source.match(/<bp-asset-explorer\s[\s\S]*?\/>/g) || [];
+  assert.equal(tags.length, 1, `${page} renders the library once`);
+  const el = await mount(1, /\sscope-prefix=\{[^}]*\bscope_prefix\b[^}]*\}/.test(tags[0]) ? "/w/agency/p/default" : "");
+  await el._uploadFiles([new window.File(["x"], "a.png", { type: "image/png" })]);
+  check(page, () => assert.deepEqual(calls.map((c) => c.path), [`${BASE}/upload`], "uploads to the workspace's address"));
+}
+{
+  const refusedWith = async (status, act) => {
+    const el = await mount(3);
+    const said = [];
+    el._toast = (m) => said.push(m);
+    memberStatus = status;
+    answer = () => ({ status, body: { error: { details: { deleted: [] } } } });
+    [0, 1, 2].forEach((i) => tickBox(el, i));
+    await act(el);
+    assert.equal(calls.length, 1, "the first refusal stops the run");
+    return said;
+  };
+  const addAll = async (el) => {
+    const folder = el.querySelector(".bp-ae-bulk-add");
+    folder.value = "col-1";
+    folder.dispatchEvent(new window.Event("change"));
+    await tick(80);
+  };
+  const deleted = await refusedWith(401, confirmDelete);
+  check("delete, 401", () => assert.deepEqual(deleted, ["Delete failed (401)"]));
+  const added = await refusedWith(401, addAll);
+  check("add to folder, 401", () => assert.deepEqual(added, ["3 of 3 could not be added"]));
+  const forbidden = await refusedWith(403, addAll);
+  check("add to folder, 403", () => assert.deepEqual(forbidden, ["You do not have permission to change these files."]));
+}
+assert.deepEqual(problems, []);
+
 dom.window.close();
-console.log("ok asset explorer bulk: one delete-many call, refusals kept and named, chunks of 100, drop uploads");
+console.log("ok asset explorer bulk: one delete-many call, refusals kept and named, chunks of 100, drop uploads, workspace address, true words on a 401");
 process.exit(0);
