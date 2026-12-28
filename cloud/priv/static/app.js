@@ -5612,6 +5612,7 @@
   ];
   var notifDeliveryFilter = { channel: null, status: null, event: null };
   var notifDeliveryRows = null; // the accumulated FILTERED page list
+  var notifDeliveryLoadSeq = 0; // bumped per new list; an older list's answers are dropped
   // True while the signed-in user is a plain member: the server fences the log to
   // their own address, so the surface must say so and must not offer the channel
   // axis. Set once per render from the role, never guessed from the rows.
@@ -5914,7 +5915,13 @@
     if (!box) return;
     box.innerHTML = '<div class="loading">Loading delivery log&hellip;</div>';
     var filtered = notifDeliveryFiltered();
+    var seq = ++notifDeliveryLoadSeq;
+    // Load more has nothing to continue from until this page answers.
+    notifDeliveryRows = null;
+    toggleNotifDeliveryMore(false);
+    restoreNotifDeliveryMore();
     api("GET", notifDeliveriesQuery(null)).then(function (r) {
+      if (seq !== notifDeliveryLoadSeq) return; // a newer filter owns the log
       if (!(r.ok && r.data && Array.isArray(r.data.deliveries))) {
         notifDeliveryRows = null;
         // cch-w40-s1: the status and body were always here — the copy just never
@@ -5931,6 +5938,11 @@
     });
   }
 
+  function restoreNotifDeliveryMore() {
+    var btn = $("#notif-del-load-more");
+    if (btn) { btn.disabled = false; btn.textContent = "Load more"; }
+  }
+
   // The next page of the SAME filtered trail, walked by the keyset cursor.
   function loadMoreNotifDeliveries() {
     var rows = notifDeliveryRows;
@@ -5939,9 +5951,10 @@
     var beforeId = notifDeliveriesCursorId(rows);
     var btn = $("#notif-del-load-more");
     if (btn) { btn.disabled = true; btn.textContent = "Loading…"; }
-    var restore = function () { if (btn) { btn.disabled = false; btn.textContent = "Load more"; } };
+    var seq = notifDeliveryLoadSeq;
     api("GET", notifDeliveriesQuery(before, beforeId)).then(function (r) {
-      restore();
+      if (seq !== notifDeliveryLoadSeq) return; // a newer filter owns the log
+      restoreNotifDeliveryMore();
       if (!(r.ok && r.data && Array.isArray(r.data.deliveries))) {
         toast({ kind: "error", title: "Couldn't load more", body: friendly(r.data, "Please try again.") });
         return;
@@ -23962,7 +23975,9 @@
   }
   // The full accumulated normalised feed (grows with Load more), plus the
   // per-entry / per-group open memory (a repaint must re-open what was read).
-  var activityEntries = null;
+  var activityEntries = null; // null = no list for the current filter yet
+  var activityLoadSeq = 0;    // bumped per new list; an older list's answers are dropped
+  var activityQuietSeq = 0;   // the same, among background refreshes of one list
   var activityExpanded = {};
   var activityGroupOpen = {};
 
@@ -24076,15 +24091,39 @@
     });
   }
 
-  function loadActivity() {
+  // A new list for the current filter: Load more has nothing to continue from
+  // until page one answers, and one still on its way belongs to the old list.
+  function startActivityList(entries, more) {
+    activityEntries = entries;
+    activityLoadSeq++;
+    var btn = $("#activity-load-more");
+    if (btn) btn.disabled = false;
+    toggleActivityMore(more);
+  }
+
+  // opts.quiet (a live event): the list stays on screen while the newest page is
+  // read, and that page is then put on top of the older rows already fetched.
+  function loadActivity(opts) {
     var body = $("#activity-body");
-    body.innerHTML = '<div class="loading">Loading activity&hellip;</div>';
-    // a fresh read is not refused until it says so — a retry must be able to
-    // bring the filter row back
-    activityDenied = false;
-    paintActivityFilters();
-    ensureActivityActors();
+    var quiet = !!(opts && opts.quiet && activityEntries);
+    if (!quiet) {
+      body.innerHTML = '<div class="loading">Loading activity&hellip;</div>';
+      startActivityList(null, false);
+      // a fresh read is not refused until it says so — a retry must be able to
+      // bring the filter row back
+      activityDenied = false;
+      paintActivityFilters();
+      ensureActivityActors();
+    }
+    var seq = activityLoadSeq;
+    var quietSeq = ++activityQuietSeq;
     api("GET", activityQuery(null)).then(function (r) {
+      if (seq !== activityLoadSeq || (quiet && quietSeq !== activityQuietSeq)) return;
+      if (quiet) {
+        if (r.ok) mergeNewestActivity((r.data && r.data.events) || []);
+        else if (r.status === 403) loadActivity(); // access was withdrawn: say so
+        return;
+      }
       if (!r.ok) {
         // cch-w36-bl — THE CHIPS GO WITH THE FEED THEY FILTER. paintActivityFilters
         // runs BEFORE this read is issued, so a refused reader was left holding a
@@ -24112,6 +24151,21 @@
     });
   }
 
+  function mergeNewestActivity(list) {
+    var page = list.map(auditEntry);
+    var inPage = {};
+    page.forEach(function (e) { inPage[e.key] = true; });
+    var older = activityEntries.filter(function (e) { return !inPage[e.key]; });
+    if (older.length === activityEntries.length) {
+      // Nothing in common: the list was empty, or more happened than one page
+      // holds. Joining the two would hide the gap, so start over from the top.
+      startActivityList(page, page.length === ACTIVITY_PAGE);
+    } else {
+      activityEntries = page.concat(older);
+    }
+    paintActivity();
+  }
+
   function loadMoreActivity() {
     var entries = activityEntries;
     if (!entries || !entries.length) return;
@@ -24123,8 +24177,10 @@
     var before = last.at;
     var beforeId = last.id || null;
     var btn = $("#activity-load-more");
+    var seq = activityLoadSeq;
     btn.disabled = true;
     api("GET", activityQuery(before, beforeId)).then(function (r) {
+      if (seq !== activityLoadSeq) return; // another list has taken over
       btn.disabled = false;
       if (!r.ok) {
         toast({ kind: "error", title: "Couldn't load more", body: friendly(r.data, "Please try again.") });
@@ -24134,7 +24190,8 @@
       if (more.length) {
         // Re-coalesce the WHOLE accumulated list and repaint — a same-key run
         // spanning the page boundary must fold as one, which an append can't do.
-        activityEntries = entries.concat(more.map(auditEntry));
+        // (activityEntries, not `entries`: a live event may have added rows on top.)
+        activityEntries = activityEntries.concat(more.map(auditEntry));
         paintActivity();
       }
       toggleActivityMore(more.length === ACTIVITY_PAGE);
@@ -24692,7 +24749,7 @@
       // An audited mutation (delete / go-live / site create / member / token /
       // subscription) just landed an event; refresh Activity if it's open, and
       // the instance Timeline tab (C8) — its feed is half audit entries.
-      if (v === "activity") loadActivity();
+      if (v === "activity") loadActivity({ quiet: true });
       else if (v === "instance") refreshInstanceTimeline();
     },
     github: function (v) {
