@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,13 @@ func newMediaDownloadFake(t *testing.T) (manifest.Context, func() string) {
 		"long": {"id": "long", "originalName": "long.png", "path": "2026/long.png", "size": 3},
 	}
 	files := map[string]string{"2026/a1.png": "hello", "2026/a3.png": "hi", "2026/bad.png": "xx", "2026/long.png": "too long"}
+	for id, name := range map[string]string{
+		"up": "Logo.png", "low": "logo.png", "same": "logo.png", "pre": "low-LOGO.png",
+		"nfc": "bl\u00e5b\u00e6r.png", "nfd": "bla\u030ab\u00e6r.png", "sz": "stra\u00dfe.png", "ss": "STRASSE.png",
+	} { // each of these files holds its own id
+		assets[id] = map[string]any{"id": id, "originalName": name, "path": "2026/" + id + ".png", "size": len(id)}
+		files["2026/"+id+".png"] = id
+	}
 	var mu sync.Mutex
 	var lastQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -149,4 +157,43 @@ func TestMediaDownloadCollectionAndTransform(t *testing.T) {
 	if code != exitOK || readDownloaded(t, filepath.Join(dir, "evil.webp")) != "WEBP" || lastQuery() != "w=200&fm=webp" {
 		t.Fatalf("--transform: exit %d, query %q\n%s%s", code, lastQuery(), stdout, stderr)
 	}
+}
+
+// Names that differ only in upper and lower case, or in how å is encoded, are
+// one file on a Mac. The later asset gets its id in front, as one of an equal
+// name does, on every system: the printed names are compared, so the test does
+// not depend on the disk it runs on.
+func TestMediaDownloadKeepsBothFilesOfOneName(t *testing.T) {
+	ctx, _ := newMediaDownloadFake(t)
+	run := func(t *testing.T, ids, want string, flags ...string) {
+		dir := t.TempDir()
+		code, stdout, stderr := runDocVerb(runMediaDownload, ctx, globals{}, append([]string{ids, "--out", dir}, flags...)...)
+		names, lines := strings.Split(want, ","), ""
+		for i, id := range strings.Split(ids, ",") {
+			lines += "saved   " + filepath.Join(dir, names[i]) + "  " + id + "\n"
+		}
+		if lines += strconv.Itoa(len(names)) + " saved, 0 failed\n"; code != exitOK || stdout != lines {
+			t.Errorf("exit %d, printed:\n%swant:\n%s%s", code, stdout, lines, stderr)
+		}
+		for i, id := range strings.Split(ids, ",") {
+			if got, err := os.ReadFile(filepath.Join(dir, names[i])); err != nil || string(got) != id {
+				t.Errorf("%s holds %q (%v), want the file of %s", names[i], got, err, id)
+			}
+		}
+	}
+	for _, c := range []struct{ name, ids, want string }{
+		{"equal names", "low,same", "logo.png,same-logo.png"},
+		{"upper and lower case", "up,low,same", "Logo.png,low-logo.png,same-logo.png"},
+		{"the name with the id is taken too", "up,pre,low", "Logo.png,low-LOGO.png,low-low-logo.png"},
+		{"å in two encodings", "nfc,nfd", "bl\u00e5b\u00e6r.png,nfd-bla\u030ab\u00e6r.png"},
+		{"ß and SS", "sz,ss", "stra\u00dfe.png,ss-STRASSE.png"},
+		{"other names", "up,nfc,sz", "Logo.png,bl\u00e5b\u00e6r.png,stra\u00dfe.png"},
+	} {
+		t.Run(c.name, func(t *testing.T) { run(t, c.ids, c.want) })
+		t.Run(c.name+" with --force", func(t *testing.T) { run(t, c.ids, c.want, "--force") })
+	}
+	// One asset listed many times is still saved under two names at most.
+	t.Run("one asset three times with --force", func(t *testing.T) {
+		run(t, "low,low,low", "logo.png,low-logo.png,low-logo.png", "--force")
+	})
 }
