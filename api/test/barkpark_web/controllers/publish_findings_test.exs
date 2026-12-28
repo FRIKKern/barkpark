@@ -512,6 +512,72 @@ defmodule BarkparkWeb.PublishFindingsTest do
       end
     end
 
+    test "lists an item of an unknown type or shape beside an encrypted item type", ctx do
+      ctx = %{ctx | type: "pubfind_typo_#{ctx.n}"}
+
+      member = fn name, field ->
+        %{
+          "name" => name,
+          "type" => "composite",
+          "fields" => [%{"name" => field, "type" => "string"}]
+        }
+      end
+
+      schema!(ctx, ctx.type, [
+        %{"name" => "title", "type" => "string"},
+        %{
+          "name" => "rows",
+          "type" => "arrayOf",
+          "of" => [member.("open", "side"), Map.put(member.("shut", "pin"), "encrypted", true)]
+        }
+      ])
+
+      content = %{"rows" => [%{"_type" => "typo", "_key" => "a"}, "not an object"]}
+      enforce(ctx, true)
+
+      for as_writer <- direct(ctx, ctx.writer, content) do
+        assert Enum.map(as_writer["findings"], &{&1["path"], &1["code"]}) ==
+                 [{"/rows/0", "unknown_type"}, {"/rows/1", "expected_object"}]
+      end
+    end
+
+    test "lists a cross-field rule on a part of a list's items that no field declares", ctx do
+      ctx = %{ctx | type: "pubfind_refs_#{ctx.n}"}
+      names = ["open", "authors._ref"]
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => ctx.type,
+            "title" => "Refs",
+            "visibility" => "public",
+            "fields" => [
+              %{"name" => "title", "type" => "string"},
+              %{"name" => "open", "type" => "string"},
+              %{"name" => "authors", "type" => "arrayOf", "of" => %{"type" => "reference"}}
+            ],
+            "cross_validations" => [
+              %{
+                "name" => "credited",
+                "level" => "error",
+                "fields" => names,
+                "rule" => %{
+                  "any" => Enum.map(names, &%{"field" => &1, "operator" => "non_empty"})
+                }
+              }
+            ]
+          },
+          ctx.dataset,
+          ctx.scope
+        )
+
+      enforce(ctx, true)
+
+      for content <- [%{}, %{"authors" => []}], as_writer <- direct(ctx, ctx.writer, content) do
+        assert Enum.map(as_writer["findings"], & &1["params"]["name"]) == ["credited"]
+      end
+    end
+
     test "lists an owner's own fields for the owner", ctx do
       ctx = %{ctx | type: "pubfind_owned_#{ctx.n}"}
 

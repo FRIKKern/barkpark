@@ -315,4 +315,101 @@ defmodule Barkpark.Content.Validation.ReadableFindingsTest do
     dropped = ["/nowhere", "/rows/0/side", "/cover/nowhere"]
     assert shown(fields, content, Enum.map(kept ++ dropped, &at/1), stranger()) == kept
   end
+
+  test "an item of the wrong shape or type is listed beside an encrypted item type" do
+    member = &%{"name" => &1, "type" => "composite", "fields" => [%{"name" => &2}]}
+
+    fields = [
+      %{
+        "name" => "rows",
+        "type" => "arrayOf",
+        "of" => [member.("open", "side"), Map.put(member.("shut", "code"), "encrypted", true)]
+      }
+    ]
+
+    items = [
+      {%{"_type" => "typo"}, :unknown_type, true},
+      {"not an object", :expected_object, true},
+      {nil, :expected_object, true},
+      # A sealed item is a map that names no type; one that does is still sealed.
+      {%{"_bpenc" => 2, "ct" => "x"}, :missing_type, false},
+      {%{"_bpenc" => 2, "ct" => "x", "_type" => "typo"}, :unknown_type, false},
+      {%{"_type" => "shut"}, :required, false},
+      # Another rule's finding at the item may speak of the encrypted type's fields.
+      {%{"_type" => "typo"}, :json_schema, false},
+      {%{"_type" => "typo"}, :cross_validation, false}
+    ]
+
+    content = %{"rows" => Enum.map(items, &elem(&1, 0))}
+
+    findings =
+      for {{_, code, _}, i} <- Enum.with_index(items), do: at("/rows/#{i}", %{code: code})
+
+    listed = for {{_, _, true}, i} <- Enum.with_index(items), do: "/rows/#{i}"
+
+    assert shown(fields, content, findings, stranger()) == listed
+    # Below such an item, and where the list holds none, nothing is known.
+    unknown = [at("/rows/0/code"), at("/rows/99", %{code: :unknown_type})]
+    assert shown(fields, content, unknown, stranger()) == []
+  end
+
+  test "a cross-field rule may name a part of a list's items that no field declares" do
+    alt = %{"name" => "alt", "type" => "string"}
+    rows = %{"type" => "composite", "fields" => [%{"name" => "side", "type" => "string"}]}
+
+    lists = [
+      {"authors._ref", %{"type" => "reference"}},
+      {"authors._ref", [%{"name" => "a", "type" => "reference"}, Map.put(rows, "name", "b")]},
+      {"labels.nob", %{"type" => "localizedText", "languages" => ["nob"]}},
+      {"slugs.current", %{"type" => "slug"}},
+      {"images.asset._ref", %{"type" => "image"}},
+      {"images.hotspot.x", %{"type" => "image", "fields" => [alt]}},
+      {"matrix.side", %{"type" => "arrayOf", "of" => rows}}
+    ]
+
+    for {name, of} <- lists, items <- [nil, [], [%{}]] do
+      assert names_shown?(name, of, items), "#{name} in #{inspect(of)}"
+    end
+  end
+
+  test "a part of a list's items is not named when the caller may not read it" do
+    private = %{"name" => "note", "type" => "string", "private" => true}
+    encrypted = %{"name" => "note", "type" => "string", "encrypted" => true}
+    callout = %{"name" => "callout", "fields" => [%{private | "name" => "text"}]}
+    text = %{"type" => "richText", "editor" => "blocks", "blocks" => %{"of" => [callout]}}
+    asset = %{private | "name" => "asset"}
+
+    lists =
+      [
+        {"list._ref", %{"type" => "reference", "encrypted" => true}},
+        {"list._ref", %{"type" => "reference", "private" => true}},
+        {"list._ref", %{"type" => "reference", "readable_by" => [@owner]}},
+        {"list._ref",
+         [
+           %{"name" => "a", "type" => "reference"},
+           %{"name" => "b", "type" => "reference", "encrypted" => true}
+         ]},
+        {"list.asset._ref", %{"type" => "image", "fields" => [asset]}},
+        {"list.text", text},
+        {"list.text", %{"type" => "arrayOf", "of" => text}},
+        {"list.note", %{"type" => "composite", "fields" => []}},
+        {"list.nowhere", %{"type" => "image", "fields" => [private]}}
+      ] ++
+        for hidden <- [private, encrypted], type <- ["composite", "image"] do
+          of = %{"type" => type, "fields" => [hidden]}
+          {"list.note", if(type == "image", do: of, else: %{"type" => "arrayOf", "of" => of})}
+        end
+
+    for {name, of} <- lists, items <- [nil, [], [%{}]] do
+      refute names_shown?(name, of, items), "#{name} in #{inspect(of)}"
+    end
+  end
+
+  # Whether a stranger sees a rule on `open` and `name`, a path into a list of `of`.
+  defp names_shown?(name, of, items) do
+    [list | _] = String.split(name, ".")
+    fields = [%{"name" => "open"}, %{"name" => list, "type" => "arrayOf", "of" => of}]
+    finding = at("/open", %{code: :cross_validation, params: %{fields: ["open", name]}})
+    shown(fields, %{list => items}, [finding], stranger()) == ["/open"]
+  end
 end
