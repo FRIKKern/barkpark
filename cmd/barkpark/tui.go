@@ -551,8 +551,32 @@ func (m *model) buildDocListPane(node *StructureNode) Pane {
 	return Pane{Node: node, Items: items, IsDocList: true, HasMore: hasMore, ReadFailed: outcome != apiclient.DocReadOK}
 }
 
+// restorePaneCursor follows the highlighted item independently of the open
+// editor. If it vanished, stay at the nearest available row.
+func (m *model) restorePaneCursor(pane *Pane, prev Pane) {
+	pane.Cursor = clampToItem(pane.Items, prev.Cursor, 1)
+	if prev.Cursor >= 0 && prev.Cursor < len(prev.Items) {
+		id := prev.Items[prev.Cursor].ID
+		for i, item := range pane.Items {
+			if item.IsDivider {
+				continue
+			}
+			if item.ID == id {
+				pane.Cursor = i
+				break
+			}
+			// A raw list can contain both versions. Keep looking for the exact ID.
+			if pane.IsDocList && publishedID(item.ID) == publishedID(id) {
+				pane.Cursor = i
+			}
+		}
+	}
+	pane.Scroll = prev.Scroll
+	m.syncPaneScroll(pane)
+}
+
 // loadMoreDocs grows the focused doc-list pane's page by one page (up to the
-// route cap) and rebuilds it in place, keeping the cursor on the same row.
+// route cap) and rebuilds it in place, keeping the same document highlighted.
 func (m *model) loadMoreDocs() {
 	if m.focus.Target != FocusPane || m.focus.PaneIndex >= len(m.panes) {
 		return
@@ -582,8 +606,7 @@ func (m *model) loadMoreDocs() {
 	}
 	m.listLimits[pane.Node.TypeName] = next
 	rebuilt := m.buildDocListPane(pane.Node)
-	rebuilt.Cursor = pane.Cursor
-	rebuilt.Scroll = pane.Scroll
+	m.restorePaneCursor(&rebuilt, pane)
 	m.panes[m.focus.PaneIndex] = rebuilt
 	m.setStatusInfo(fmt.Sprintf("%d documents listed", len(rebuilt.Items)))
 }

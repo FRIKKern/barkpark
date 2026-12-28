@@ -67,7 +67,13 @@ func (m *model) refreshDocViews() {
 	m.paperDocs.invalidate()
 	prevDoc, prevSchema, prevKey, prevFocus := m.selectedDoc, m.editorSchema, m.openDocKey(), m.focus
 	wasOpen := m.showEditor && prevDoc != nil
+	prevPanes := m.panes
 	m.rebuildPanes()
+	for i := range m.panes {
+		if i < len(prevPanes) && m.panes[i].Node == prevPanes[i].Node {
+			m.restorePaneCursor(&m.panes[i], prevPanes[i])
+		}
+	}
 	if wasOpen && (m.selectedDoc == nil || m.openDocKey() != prevKey) {
 		doc, gone := m.freshCopy(prevDoc)
 		if gone && (m.dirty || m.editing || m.refPicker.active) {

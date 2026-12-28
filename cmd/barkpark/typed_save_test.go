@@ -201,6 +201,39 @@ func TestRequiredMarkerAndAnnotation(t *testing.T) {
 	}
 }
 
+func TestMultilinePatternUsesOpenField(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		typ   FieldType
+		stale string
+		text  string
+		want  string
+	}{
+		{"valid text", FieldText, "search", "OK\nnext", "OK\nnext"},
+		{"invalid text", FieldText, "OK", "wrong\nnext", ""},
+		{"legacy rich text", FieldRichText, "search", "OK\nnext", "OK\nnext"},
+		{"array skips pattern", FieldArray, "search", "one\ntwo", `["one","two"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := Field{Name: "body", Type: tc.typ, Pattern: "^OK"}
+			m := typedModel([]Field{f}, map[string]string{})
+			m.textInput = textinput.New()
+			m.textInput.SetValue(tc.stale)
+			m.startFieldEdit()
+			m.textArea.SetValue(tc.text)
+			next, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlS})
+			got := next.(model)
+			if tc.want == "" {
+				if !got.editing || !got.statusErr || !strings.Contains(got.status, "pattern") || got.dirty {
+					t.Fatalf("expected pattern refusal, editing=%v status=%q edits=%v", got.editing, got.status, got.dirtyValues)
+				}
+			} else if got.editing || got.dirtyValues["body"] != tc.want {
+				t.Fatalf("want %q committed, got %q status=%q", tc.want, got.dirtyValues["body"], got.status)
+			}
+		})
+	}
+}
+
 func TestPatternCommitRefusesViolation(t *testing.T) {
 	f := Field{Name: "code", Title: "Code", Type: FieldString, Pattern: "^[A-Z]{3}-[0-9]+$"}
 	m := typedModel([]Field{f}, map[string]string{})
