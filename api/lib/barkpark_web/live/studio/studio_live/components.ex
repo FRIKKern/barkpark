@@ -2496,10 +2496,21 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
 
     blocks
     |> Content.all_expected_fields(Content.resolve_expectation(schema), schema)
-    # The image picker's controls (alt text, focal point) as the schema field
-    # declares them, so a Beta property row offers what Classic does
-    # (task-6f2b84a0e32688ad).
-    |> Enum.map(&Map.put(&1, :picker, FieldInputs.image_picker_flags(Map.get(fields, &1.name))))
+    |> Enum.map(fn descriptor ->
+      field = Map.get(fields, descriptor.name, %{})
+
+      case descriptor.type do
+        "field-select" ->
+          options = Content.SelectOptions.normalize(field["options"] || field[:options])
+          Map.put(descriptor, :select_options, options)
+
+        "field-image" ->
+          Map.put(descriptor, :picker, FieldInputs.image_picker_flags(field))
+
+        _ ->
+          descriptor
+      end
+    end)
   end
 
   defp beta_all_descriptors(_schema, _blocks), do: []

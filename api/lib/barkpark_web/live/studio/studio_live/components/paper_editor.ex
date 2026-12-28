@@ -1482,7 +1482,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
           >×</button>
         </div>
         <.paper_block_fields
-          block={with_picker_flags(block, descriptor)}
+          block={with_field_controls(block, descriptor)}
           dataset={@dataset}
           api_token_raw={@api_token_raw}
           scope_prefix={@scope_prefix}
@@ -5443,12 +5443,27 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
     end
   end
 
-  # The schema field's picker controls ride the RENDER copy of a property row's
-  # block under an atom key, never the stored block (task-6f2b84a0e32688ad).
-  defp with_picker_flags(block, %{picker: %{} = flags}) when is_map(block),
+  # Apply the current schema to the render copy only. A free block keeps its own options.
+  defp with_field_controls(%{"type" => "field-select"} = block, %{select_options: options}) do
+    value = beta_form_visible_string(block["value"])
+    choices = for o <- options, do: %{"value" => o.value, "label" => o.label}
+
+    # Without a matching option the browser silently displays the first choice.
+    choices =
+      if Enum.any?(options, &(&1.value == value)) do
+        choices
+      else
+        label = if value == "", do: gettext("Select…"), else: value
+        [%{"value" => value, "label" => label} | choices]
+      end
+
+    Map.merge(block, %{"value" => value, "options" => choices})
+  end
+
+  defp with_field_controls(block, %{picker: %{} = flags}) when is_map(block),
     do: Map.put(block, :__picker, flags)
 
-  defp with_picker_flags(block, _descriptor), do: block
+  defp with_field_controls(block, _descriptor), do: block
 
   # A callout tone's name in the Studio language; the stored value stays the
   # English word, and English reads it unchanged.
