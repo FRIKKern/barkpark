@@ -203,6 +203,7 @@ func TestMediaDownloadKeepsBothFilesOfOneName(t *testing.T) {
 		{"a long name with the id is taken too", "long1,long2," + uuidAsset, longNFC + "," + uuidAsset + "-" + longNFC + "," + uuidAsset + "-2.png"},
 		{"no room for the id", "cap1," + idOf200, strings.ToUpper(longLetter) + ".png," + idOf200 + "-2.png"},
 		{"no room for the ending", "cap2," + idOf199, "A." + strings.ToUpper(longLetter) + "," + idOf199 + "-2"},
+		{"one asset twice after a name like its own", "up,low,low", "Logo.png,low-logo.png,low-2.png"},
 		{"å in two encodings", "nfc,nfd", "bl\u00e5b\u00e6r.png,nfd-bla\u030ab\u00e6r.png"},
 		{"ß and SS", "sz,ss", "stra\u00dfe.png,ss-STRASSE.png"},
 		{"other names", "up,nfc,sz", "Logo.png,bl\u00e5b\u00e6r.png,stra\u00dfe.png"},
@@ -213,6 +214,15 @@ func TestMediaDownloadKeepsBothFilesOfOneName(t *testing.T) {
 	// One asset listed many times is still saved under two names at most.
 	t.Run("one asset three times with --force", func(t *testing.T) {
 		run(t, "low,low,low", "logo.png,low-logo.png,low-logo.png", "--force")
+		run(t, "same,low,low", "logo.png,low-logo.png,low-logo.png", "--force")
+	})
+	t.Run("one asset three times", func(t *testing.T) {
+		for _, ids := range []string{"low,low,low", "same,low,low", "up,low,low,low"} {
+			code, stdout, stderr := runDocVerb(runMediaDownload, ctx, globals{}, ids, "--out", t.TempDir())
+			if code != exitGeneric || !strings.Contains(stdout, " saved, 1 failed") || !strings.Contains(stdout, "already exists") {
+				t.Errorf("%s: exit %d, want only the last to fail:\n%s%s", ids, code, stdout, stderr)
+			}
+		}
 	})
 }
 
