@@ -207,6 +207,7 @@
       this._facetSelections = {};
       this._facets = {};
       this._collectionId = null;
+      this._assetsOf = null; // the folder the list on screen was read for
       this._collections = [];
       this._search = "";
       this._searchTimer = null;
@@ -1167,6 +1168,8 @@
       if (this._loadAbort) this._loadAbort.abort();
       this._loadAbort = new AbortController();
       const signal = this._loadAbort.signal;
+      const place = this._collectionId;
+      if (this._bulk && this._assetsOf !== place) this._bulk.leave();
 
       if (!append) {
         this._offset = 0;
@@ -1240,6 +1243,7 @@
         }
       } finally {
         if (signal.aborted) return;
+        this._assetsOf = place;
         this._loading = false;
         if (this._loadingEl) this._loadingEl.hidden = true;
         if (this._gridWrapEl) {
@@ -2051,6 +2055,7 @@
         if (!id) throw new Error("no id");
         this._toast(this._t("Collection created"));
         this._collectionId = id;
+        if (this._bulk) this._bulk.leave();
         this._inspectorMode = "collection";
         await this._loadCollections();
         await this._loadAssets();
