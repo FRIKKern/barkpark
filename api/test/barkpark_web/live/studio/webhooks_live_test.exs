@@ -38,6 +38,19 @@ defmodule BarkparkWeb.Studio.WebhooksLiveTest do
     end
   end
 
+  defmodule WaitingHTTP do
+    def post(url, body, _headers) do
+      test = Application.fetch_env!(:barkpark, :webhooks_live_test_pid)
+      send(test, {:posted, self(), url, body})
+
+      receive do
+        {:reply, code} -> {:ok, code}
+      after
+        5_000 -> {:error, :timeout}
+      end
+    end
+  end
+
   setup %{conn: conn} do
     prev = Application.get_env(:barkpark, :webhook_http_adapter)
     Application.put_env(:barkpark, :webhook_http_adapter, RecordingHTTP)
@@ -131,6 +144,7 @@ defmodule BarkparkWeb.Studio.WebhooksLiveTest do
         ],
         do: render_click(view, event, params)
 
+    render_async(view)
     refute_received {:webhook_post, _, _, _}
     assert {:ok, untouched} = Webhooks.get_webhook(theirs.id)
     assert untouched.active and untouched.secret == theirs.secret
@@ -155,6 +169,57 @@ defmodule BarkparkWeb.Studio.WebhooksLiveTest do
     assert render_async(view, 2_000) =~ "delivered (204)"
     refute_received {:waiting, _}
     refute has_element?(view, "button[phx-click=test][disabled]")
+  end
+
+  test "a new address can be tested immediately and ignores the old address's reply", ctx do
+    Application.put_env(:barkpark, :webhook_http_adapter, WaitingHTTP)
+    hook = hook!(ctx.ws, ctx.proj, "old")
+    {:ok, view, _} = live(sign_in(ctx.conn, ctx.ws, "admin"), path(ctx.ws))
+
+    view |> element("button", "Send test") |> render_click()
+    assert_receive {:posted, old, "https://example.com/old", _}, 2_000
+
+    url = "https://example.com/new"
+    view |> element("button", "Edit") |> render_click()
+    view |> form("#webhook-form", webhook: %{url: url}) |> render_submit()
+    assert has_element?(view, "#webhook-#{hook.id}", url)
+    refute has_element?(view, "[data-test-id=webhook-test-result]")
+    refute has_element?(view, "button[phx-click=test][disabled]")
+
+    view |> element("button", "Send test") |> render_click()
+    assert_receive {:posted, new, ^url, _}, 2_000
+    reply_and_wait(new, 202)
+    reply_and_wait(old, 204)
+    render_async(view, 2_000)
+    assert has_element?(view, "[data-test-id=webhook-test-result]", "delivered (202)")
+    refute render(view) =~ "delivered (204)"
+  end
+
+  test "closing the page after the POST lets that delivery finish exactly once", ctx do
+    Application.put_env(:barkpark, :webhook_http_adapter, WaitingHTTP)
+    hook = hook!(ctx.ws, ctx.proj, "leaving")
+    # The LiveView test client is linked to this process and exits with the page.
+    Process.flag(:trap_exit, true)
+    {:ok, view, _} = live(sign_in(ctx.conn, ctx.ws, "admin"), path(ctx.ws))
+
+    view |> element("button", "Send test") |> render_click()
+    assert_receive {:posted, worker, url, body}, 2_000
+    assert url == hook.url
+
+    delivery =
+      Repo.get_by!(Webhooks.Delivery,
+        source_kind: "test",
+        payload_snapshot: %{"url" => url, "body" => body}
+      )
+
+    assert delivery.status == "pending"
+    GenServer.stop(view.pid, {:shutdown, :closed}, 5_000)
+    reply_and_wait(worker, 204)
+
+    assert %{status: "ok", attempts: 1, last_status_code: 204} =
+             Repo.get!(Webhooks.Delivery, delivery.id)
+
+    refute_received {:posted, _, _, _}
   end
 
   @tag capture_log: true
@@ -235,6 +300,12 @@ defmodule BarkparkWeb.Studio.WebhooksLiveTest do
              view |> element("button", "Send test") |> render_click()
 
     refute_received {:webhook_post, _, _, _}
+  end
+
+  defp reply_and_wait(worker, code) do
+    ref = Process.monitor(worker)
+    send(worker, {:reply, code})
+    assert_receive {:DOWN, ^ref, :process, ^worker, :normal}, 2_000
   end
 
   # Touch: the confirm's buttons are 44 px on a coarse pointer, as every
