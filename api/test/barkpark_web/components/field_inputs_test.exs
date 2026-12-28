@@ -117,6 +117,21 @@ defmodule BarkparkWeb.Components.FieldInputsTest do
   end
 
   describe "text / richText clause" do
+    test "text keeps its leading blank lines when the browser drops the first newline" do
+      field = %{"type" => "text", "name" => "summary"}
+
+      for {form, rendered} <- [
+            {%{"summary" => "\nOne"}, "\n\nOne"},
+            {%{"summary" => "\n\nTwo"}, "\n\n\nTwo"},
+            {%{"summary" => "Plain"}, "Plain"},
+            {%{"summary" => ""}, ""},
+            {%{}, ""}
+          ] do
+        html = render_input(%{field: field, editor_form: form})
+        assert html =~ ">#{rendered}</textarea>"
+      end
+    end
+
     test "text defaults to rows=3, phx-debounce=500, form-input class" do
       html =
         render_input(%{
