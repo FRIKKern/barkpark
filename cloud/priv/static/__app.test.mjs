@@ -18359,8 +18359,8 @@ test("GR80 leg 2: activityQuery sends every set axis and omits every unset one, 
     hooks.handleLiveEvent("audit");
     assert.ok(shows("all1") && shows("all53"), "the list stays on screen while the new event is read");
     hooks.handleLiveEvent("audit");
-    await h.reads[7].answer({ events: feedRows("all", -1, 50) });
     await h.reads[6].answer({ events: feedRows("all", 0, 50) });
+    await h.reads[7].answer({ events: feedRows("all", -1, 50) });
     const html = h.el("activity-body").innerHTML;
     const at = [-1, 0, 1, 50, 51, 53].map((n) => html.indexOf("all" + n + "@feed.test"));
     assert.ok(at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1])),
@@ -18383,7 +18383,146 @@ test("GR80 leg 2: activityQuery sends every set axis and omits every unset one, 
     h.restore();
     reset();
   }
+  await liveActivityChecks(st, reset);
 });
+
+// The live half of the feed: what the list does while events, answers and Load
+// more overlap. Every case starts from its own open list (rows 1–50) and all of
+// them run, so one failure does not hide the next.
+async function liveActivityChecks(st, reset) {
+  const event = () => hooks.handleLiveEvent("audit");
+  const rows = (from, count = 50) => ({ events: feedRows("all", from, count) });
+  const cases = {
+    "a refusal clears the list at once, also with a newer event waiting": async ({ h, shown }) => {
+      event(); event();
+      await h.reads[1].answer({ error: "forbidden" }, 403);
+      assert.equal(shown().length, 0);
+      assert.match(h.el("activity-body").innerHTML, /access to this activity/);
+      assert.equal(h.el("activity-more").hidden, true);
+      assert.equal(h.reads.length, 2, "nothing more is asked for");
+    },
+    "a refusal is not undone by a Load more that answers after it": async ({ h, shown }) => {
+      hooks.loadMoreActivity(); event();
+      await h.reads[2].answer({ error: "forbidden" }, 403);
+      await h.reads[1].answer(rows(51));
+      assert.equal(shown().length, 0);
+      assert.equal(h.el("activity-more").hidden, true);
+    },
+    "a refused Load more clears the list too": async ({ h, shown }) => {
+      hooks.loadMoreActivity();
+      await h.reads[1].answer({ error: "forbidden" }, 403);
+      assert.equal(shown().length, 0);
+      await h.reads[2].answer({ error: "forbidden" }, 403);
+      assert.match(h.el("activity-body").innerHTML, /access to this activity/);
+    },
+    "page one is drawn although events keep coming": async ({ h, shown }) => {
+      hooks.loadActivity(); event(); event(); event();
+      await h.reads[1].answer(rows(1));
+      assert.equal(shown().length, 50);
+      assert.equal(h.reads.length, 3, "the three events share one refresh");
+      await h.reads[2].answer(rows(0));
+      assert.equal(shown()[0], 0);
+      assert.equal(h.reads.length, 3);
+    },
+    "an open list keeps up although events come faster than answers": async ({ h, shown }) => {
+      event();
+      for (let i = 1; i <= 4; i += 1) {
+        event(); event();
+        await h.reads[i].answer(rows(1 - i));
+        assert.equal(shown()[0], 1 - i);
+        assert.equal(h.reads.length, i + 2, "one read at a time");
+      }
+    },
+    "a good answer is drawn although the read after it fails": async ({ h, shown }) => {
+      event(); event();
+      await h.reads[1].answer(rows(0));
+      await h.reads[2].answer({ error: "internal" }, 500);
+      assert.equal(shown()[0], 0);
+      assert.equal(shown().length, 51);
+    },
+    "a failed read does not lose the event that waited": async ({ h, shown }) => {
+      event(); event();
+      await h.reads[1].answer({ error: "internal" }, 500);
+      await h.reads[2].answer(rows(0));
+      assert.equal(shown().length, 51);
+    },
+    "a 200 without an events table leaves the list": async ({ h, shown }) => {
+      for (const payload of [{}, null, { events: null }, { events: "no" }]) {
+        event();
+        await h.reads.at(-1).answer(payload);
+        assert.equal(shown().length, 50, JSON.stringify(payload));
+      }
+      hooks.loadMoreActivity();
+      await h.reads.at(-1).answer({});
+      assert.equal(shown().length, 50);
+      assert.equal(h.el("activity-more").hidden, false, "nor is it the end of the trail");
+    },
+    "a filter change drops the waiting refresh": async ({ h, shown }) => {
+      event(); event();
+      st.target_type = "site";
+      hooks.loadActivity();
+      const issued = h.reads.length;
+      await h.reads[1].answer(rows(0));
+      assert.equal(shown().length, 0);
+      await h.reads.at(-1).answer(rows(300, 2));
+      assert.deepEqual(shown(), [300, 301]);
+      assert.equal(h.reads.length, issued);
+      assert.equal(issued, 3, "and it was never sent");
+    },
+    "leaving the page drops the waiting refresh": async ({ h }) => {
+      event(); event();
+      sandbox.location.hash = "#sites";
+      await h.reads[1].answer(rows(0));
+      assert.equal(h.reads.length, 2);
+    },
+    "Load more and a refresh overlap, the refresh answers first": async ({ h, shown }) => {
+      hooks.loadMoreActivity(); event();
+      await h.reads[2].answer(rows(0));
+      await h.reads[1].answer(rows(51, 3));
+      assert.deepEqual(shown(), Array.from({ length: 54 }, (_, i) => i));
+      assert.equal(h.el("activity-more").hidden, true);
+    },
+    "Load more and a refresh overlap, Load more answers first": async ({ h, shown }) => {
+      hooks.loadMoreActivity(); event();
+      await h.reads[1].answer(rows(51, 3));
+      await h.reads[2].answer(rows(0));
+      assert.deepEqual(shown(), Array.from({ length: 54 }, (_, i) => i));
+      assert.equal(h.el("activity-more").hidden, true);
+    },
+    "exactly 50 new events start the list over, whichever answers first": async ({ h, shown }) => {
+      const newest = Array.from({ length: 50 }, (_, i) => i - 49);
+      hooks.loadMoreActivity(); event();
+      await h.reads[2].answer(rows(-49));
+      await h.reads[1].answer(rows(51, 3));
+      assert.deepEqual(shown(), newest);
+      assert.equal(h.el("activity-more").hidden, false);
+      assert.equal(h.el("activity-load-more").disabled, false);
+      hooks.loadMoreActivity(); event();
+      await h.reads[3].answer(rows(1));
+      await h.reads[4].answer(rows(-99));
+      assert.deepEqual(shown(), newest.map((n) => n - 50));
+      assert.equal(h.el("activity-more").hidden, false);
+    },
+  };
+  const failed = [];
+  for (const [name, run] of Object.entries(cases)) {
+    const h = heldReads("/v1/audit", ["activity-body", "activity-filters", "activity-more", "activity-load-more"]);
+    // The row numbers on screen, top to bottom.
+    const shown = () => [...h.el("activity-body").innerHTML.matchAll(/all(-?\d+)@feed\.test/g)].map((m) => Number(m[1]));
+    try {
+      sandbox.location.hash = "#activity";
+      hooks.loadActivity();
+      await h.reads[0].answer(rows(1));
+      await run({ h, shown });
+    } catch (e) {
+      failed.push(name + " — " + String(e.message).split("\n")[0]);
+    } finally {
+      h.restore();
+      reset();
+    }
+  }
+  assert.equal(failed.length, 0, "\n" + failed.join("\n"));
+}
 
 test("keyset tiebreak: the activity cursor sends before_id, and auditEntry carries the id", () => {
   const st = hooks.activityFilterState;
