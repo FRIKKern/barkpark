@@ -39,8 +39,9 @@ type refPickerState struct {
 	// clears the filter second — the third esc closes the picker.
 	filter    string
 	filtering bool
-	home      int  // cursor when the search began; an erased search returns here
-	moved     bool // the arrows moved the cursor during this search
+	home      int    // cursor when the search began; an erased search returns here
+	moved     bool   // the arrows moved the cursor during this search
+	chosen    string // id of the row they moved it to; "" is the "(clear)" row
 }
 
 // filteredRefItems returns the items the picker currently shows — the fetch
@@ -221,37 +222,60 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // moveRefCursor moves the cursor one row, inside the rows shown.
 func (m *model) moveRefCursor(delta int) {
 	to := m.refPicker.cursor + delta
-	if m.refPicker.noMatches() || to < 0 || to > len(m.refPicker.filteredRefItems()) {
+	shown := m.refPicker.filteredRefItems()
+	if m.refPicker.noMatches() || to < 0 || to > len(shown) {
 		return
 	}
 	m.refPicker.cursor = to
 	m.refPicker.moved = true
+	m.refPicker.chosen = ""
+	if to > 0 {
+		m.refPicker.chosen = shown[to-1].ID
+	}
 }
 
-// setRefFilter changes the search. Until the arrows move it, the cursor is on
-// the first match while there is text, and back on the row it came from once
-// the text is gone: enter must not swap in a value nobody chose.
+// chosenRow finds the row the arrows chose in the rows shown now, by id: its
+// number changes with the search. False when no row was chosen or it is hidden.
+func (p refPickerState) chosenRow() (int, bool) {
+	if !p.moved || p.noMatches() {
+		return 0, false
+	}
+	if p.chosen == "" {
+		return 0, true
+	}
+	for i, d := range p.filteredRefItems() {
+		if d.ID == p.chosen {
+			return i + 1, true
+		}
+	}
+	return 0, false
+}
+
+// setRefFilter changes the search. The cursor stays on the row the arrows
+// chose. Without one, or once new text hides it, the cursor is on the first
+// match while there is text, and back on the row it came from when the text is
+// gone: enter must not swap in a value nobody chose.
 func (m *model) setRefFilter(filter string) {
 	p := &m.refPicker
 	if p.filter == "" {
 		p.home, p.moved = p.cursor, false
 	}
 	p.filter = filter
-	if p.cursor > len(p.filteredRefItems()) || (p.cursor == 0 && filter != "") {
-		p.moved = false // the row the arrows chose is gone
+	if row, ok := p.chosenRow(); ok {
+		p.cursor = row
+		return
 	}
-	if !p.moved {
-		p.cursor = 1
-		if filter == "" {
-			p.cursor = p.home
-		}
+	p.moved = false
+	p.cursor = 1
+	if filter == "" {
+		p.cursor = p.home
 	}
 	m.clampRefCursor()
 }
 
 // clampRefCursor keeps the cursor inside the filtered row span after the
-// filter changes. A search never lands on row 0, the "(clear)" pin: with no
-// matches the cursor waits on row 1, where the first match will show up.
+// filter changes. Only the arrows put a search on row 0, the "(clear)" pin:
+// with no matches the cursor waits on row 1, where the first match will show up.
 func (m *model) clampRefCursor() {
 	if n := len(m.refPicker.filteredRefItems()); m.refPicker.cursor > n {
 		m.refPicker.cursor = n
