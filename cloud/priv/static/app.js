@@ -31620,6 +31620,8 @@
       // driveLoader/recordingDom rig as loadInstanceSites/loadTokens above.
       // (loadOverview is already exported below for the refetch-storm harness.)
       loadFleet: loadFleet, loadSites: loadSites, loadActivity: loadActivity,
+      loadMoreActivity: loadMoreActivity,
+      loadNotifDeliveries: loadNotifDeliveries, loadMoreNotifDeliveries: loadMoreNotifDeliveries,
       overviewScopes: { full: OVERVIEW_FULL, fleet: OVERVIEW_FLEET, onboarding: OVERVIEW_ONBOARDING },
       overviewData: overviewData, // stable object identity — the harness resets its fields
       // C2/D45: the /new timeline's step vocabulary — pinned against the Go

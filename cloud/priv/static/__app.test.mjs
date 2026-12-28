@@ -18264,7 +18264,48 @@ test("GR80 leg 2: every action_prefix chip value is a real prefix of the closed 
   }
 });
 
-test("GR80 leg 2: activityQuery sends every set axis and omits every unset one", () => {
+// A console whose reads are answered BY HAND, so a test can decide which of two
+// overlapping reads comes back last. Only the feed's own route is recorded.
+function heldReads(route, ids) {
+  const saved = { fetch: sandbox.fetch, document: sandbox.document, hash: sandbox.location.hash };
+  const dom = recordingDom(ids);
+  const reads = [];
+  sandbox.document = dom.document;
+  sandbox.fetch = (path) => new Promise((resolve) => {
+    if (!String(path).startsWith(route)) return;
+    reads.push({
+      path: String(path),
+      answer: async (payload, status = 200) => {
+        resolve({ ok: status < 300, status, headers: { get: () => "application/json" }, json: () => Promise.resolve(payload) });
+        for (let i = 0; i < 12; i += 1) await Promise.resolve();
+      },
+    });
+  });
+  return {
+    reads,
+    el: (id) => dom.els[id],
+    restore() {
+      sandbox.fetch = saved.fetch;
+      sandbox.document = saved.document;
+      sandbox.location.hash = saved.hash;
+    },
+  };
+}
+
+// Rows n = from … from+count-1, newest first: a higher n is an older row. Each
+// has its own target, so the feed never folds two of them into one group.
+function feedRows(tag, from, count) {
+  return Array.from({ length: count }, (_, i) => {
+    const n = from + i;
+    return {
+      id: tag + n, action: "site.created", target_type: "site", target_id: tag + n,
+      actor: { email: tag + n + "@feed.test" }, recipient: tag + n + "@feed.test", status: "sent",
+      inserted_at: new Date(Date.UTC(2026, 6, 19) - n * 1000).toISOString(),
+    };
+  });
+}
+
+test("GR80 leg 2: activityQuery sends every set axis and omits every unset one, and only the chosen filter's answer is drawn", async () => {
   const st = hooks.activityFilterState;
   const reset = () => { st.target_type = null; st.actor_user_id = null; st.action_prefix = null; };
   reset();
@@ -18284,6 +18325,64 @@ test("GR80 leg 2: activityQuery sends every set axis and omits every unset one",
   const more = hooks.activityQuery("2026-07-19T10:00:00.000000Z");
   assert.ok(more.includes("&action_prefix=site.deploy") && more.includes("&before=2026-07-19T10%3A00%3A00.000000Z"), more);
   reset();
+
+  const h = heldReads("/v1/audit", ["activity-body", "activity-filters", "activity-more", "activity-load-more"]);
+  const shows = (who) => h.el("activity-body").innerHTML.includes(who + "@feed.test");
+  try {
+    // Two filters in quick succession; the first one's answer comes last.
+    hooks.loadActivity();
+    st.target_type = "site";
+    hooks.loadActivity();
+    await h.reads[1].answer({ events: feedRows("site", 1, 50) });
+    await h.reads[0].answer({ events: feedRows("all", 1, 50) });
+    assert.ok(shows("site1") && !shows("all1"), "a late answer for the previous filter is not drawn");
+
+    // Load more is on its way when the filter changes.
+    hooks.loadMoreActivity();
+    st.target_type = "barkpark";
+    hooks.loadActivity();
+    hooks.loadMoreActivity();
+    assert.equal(h.reads.length, 4, "there is no next page to ask for until the new filter has answered");
+    await h.reads[3].answer({ events: feedRows("box", 1, 2) });
+    await h.reads[2].answer({ events: feedRows("site", 51, 50) });
+    assert.ok(shows("box1") && !shows("site1") && !shows("site51"), "a late next page never lands under a new filter");
+    assert.equal(h.el("activity-more").hidden, true, "nor does it offer more rows of the old one");
+
+    // Two pages are open when somebody in the team does something.
+    st.target_type = null;
+    hooks.loadActivity();
+    await h.reads[4].answer({ events: feedRows("all", 1, 50) });
+    assert.equal(h.el("activity-load-more").disabled, false, "the new filter's Load more is usable");
+    hooks.loadMoreActivity();
+    await h.reads[5].answer({ events: feedRows("all", 51, 3) });
+    sandbox.location.hash = "#activity";
+    hooks.handleLiveEvent("audit");
+    assert.ok(shows("all1") && shows("all53"), "the list stays on screen while the new event is read");
+    hooks.handleLiveEvent("audit");
+    await h.reads[7].answer({ events: feedRows("all", -1, 50) });
+    await h.reads[6].answer({ events: feedRows("all", 0, 50) });
+    const html = h.el("activity-body").innerHTML;
+    const at = [-1, 0, 1, 50, 51, 53].map((n) => html.indexOf("all" + n + "@feed.test"));
+    assert.ok(at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1])),
+      "new events go on top and both pages stay, in order: " + at.join(","));
+    assert.equal(html.split("all1@feed.test").length, html.split("all53@feed.test").length, "no row is listed twice");
+    assert.equal(h.el("activity-more").hidden, true, "the end of the trail is still the end");
+
+    // A failed background read leaves the list alone.
+    hooks.handleLiveEvent("audit");
+    await h.reads[8].answer({ error: "internal" }, 500);
+    assert.equal(h.el("activity-body").innerHTML, html);
+
+    // More happened than one page holds: keeping the old rows would hide a gap,
+    // so the list starts over at the newest page and offers the rest.
+    hooks.handleLiveEvent("audit");
+    await h.reads[9].answer({ events: feedRows("all", -200, 50) });
+    assert.ok(shows("all-200") && !shows("all1"));
+    assert.equal(h.el("activity-more").hidden, false);
+  } finally {
+    h.restore();
+    reset();
+  }
 });
 
 test("keyset tiebreak: the activity cursor sends before_id, and auditEntry carries the id", () => {
@@ -22742,7 +22841,7 @@ test("GR80 leg 3: the webhook action bar offers Send test, and the CLI chip for 
 
 // ── GR79 leg 4: the delivery log is a server round-trip with a keyset cursor ──
 
-test("GR79: notifDeliveriesQuery sends every set filter and pages with before", () => {
+test("GR79: notifDeliveriesQuery sends every set filter and pages with before, and only the chosen filter's answer is drawn", async () => {
   const st = hooks.notifDeliveryFilterState;
   const reset = () => { st.channel = null; st.status = null; st.event = null; };
   reset();
@@ -22764,6 +22863,37 @@ test("GR79: notifDeliveriesQuery sends every set filter and pages with before", 
   st.event = "instance down & out";
   assert.match(hooks.notifDeliveriesQuery(null), /&event=instance%20down%20%26%20out/);
   reset();
+
+  const h = heldReads("/v1/notifications/deliveries", ["notif-deliveries-body", "notif-del-more", "notif-del-load-more"]);
+  const shows = (who) => h.el("notif-deliveries-body").innerHTML.includes(who + "@feed.test");
+  try {
+    // Two filters in quick succession; the first one's answer comes last.
+    hooks.loadNotifDeliveries();
+    st.status = "sent";
+    hooks.loadNotifDeliveries();
+    await h.reads[1].answer({ deliveries: feedRows("sent", 1, 50) });
+    await h.reads[0].answer({ deliveries: feedRows("all", 1, 50) });
+    assert.ok(shows("sent1") && !shows("all1"), "a late answer for the previous filter is not drawn");
+
+    // Load more is on its way when the filter changes.
+    hooks.loadMoreNotifDeliveries();
+    st.status = "failed";
+    hooks.loadNotifDeliveries();
+    hooks.loadMoreNotifDeliveries();
+    assert.equal(h.reads.length, 4, "there is no next page to ask for until the new filter has answered");
+    await h.reads[3].answer({ deliveries: feedRows("failed", 1, 50) });
+    await h.reads[2].answer({ deliveries: feedRows("sent", 51, 2) });
+    assert.ok(shows("failed1") && !shows("sent1") && !shows("sent51"), "a late next page never lands under a new filter");
+    assert.equal(h.el("notif-del-more").hidden, false, "the new filter still offers its own next page");
+    assert.equal(h.el("notif-del-load-more").disabled, false);
+    assert.equal(h.el("notif-del-load-more").textContent, "Load more");
+    hooks.loadMoreNotifDeliveries();
+    await h.reads[4].answer({ deliveries: feedRows("failed", 51, 2) });
+    assert.ok(shows("failed1") && shows("failed52"), "and that page is added below");
+  } finally {
+    h.restore();
+    reset();
+  }
 });
 
 test("GR79: the keyset cursor is the OLDEST rendered row, and a stamp-less row stops paging", () => {
