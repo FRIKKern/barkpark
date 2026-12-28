@@ -67,6 +67,9 @@ func barkifactDirServer(t *testing.T, ambient bool) (*manifest.Manifest, manifes
 	var body map[string]any
 	var query string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if serveDevelopmentMeta(w, req) {
+			return
+		}
 		query = req.URL.RawQuery
 		if req.Method != "POST" || req.URL.Path != "/w/work/p/project/v1/barkifacts" {
 			t.Errorf("request = %s %s", req.Method, req.URL)

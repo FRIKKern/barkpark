@@ -180,7 +180,7 @@ func runTinker(out *writer, g globals, ctx manifest.Context, args []string) int 
 				out.errf("usage: mutate <json>  (a {\"mutations\":[…]} body, or a bare document)")
 				continue
 			}
-			if needsProdConfirm(g, ctx, nil, g.yes) && !confirmProdWrite(out, manifest.Command{Noun: "tinker", Verb: "mutate"}, ctx) {
+			if needsProdConfirm(out, ctx, g.yes) && !confirmProdWrite(out, manifest.Command{Noun: "tinker", Verb: "mutate"}, ctx) {
 				out.errf("aborted: prod write not confirmed")
 				if destroyStdinIsTTY(tinkerStdin) {
 					continue // someone answered no: back to the prompt

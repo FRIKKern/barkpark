@@ -47,6 +47,9 @@ func stampPinTestServer(t *testing.T, criteria []string, rotateAfterPost bool) (
 	wrote := map[int]string{}
 	lastPost := &url.Values{}
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stamp"):
 			atomic.AddInt32(&hits, 1)
@@ -254,6 +257,9 @@ func TestTaskStampExecute_PinMisalignmentCaughtByReadback(t *testing.T) {
 func TestTaskStampExecute_PinUnreadableStoreRefused(t *testing.T) {
 	var hits int32
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		if r.Method == http.MethodPost {
 			atomic.AddInt32(&hits, 1)
 			_, _ = w.Write([]byte(`{"ok":true}`))
