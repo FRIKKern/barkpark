@@ -149,7 +149,8 @@ export function moveTopLevel(editor, from, to, { caretStays = false } = {}) {
   const target = Math.max(0, Math.min(to, count - 1));
   if (target === from) return false;
   const src = topLevelAt(state, from);
-  let tr = state.tr.delete(src.from, src.to);
+  // Keep the move separate from typing both before and after it.
+  let tr = closeHistory(state.tr).delete(src.from, src.to);
   let insertAt = 0;
   for (let i = 0; i < target; i++) insertAt += tr.doc.child(i).nodeSize;
   tr = tr.insert(insertAt, src.node);
@@ -159,6 +160,7 @@ export function moveTopLevel(editor, from, to, { caretStays = false } = {}) {
     editor.view.dispatch(tr);
     editor.commands.focus();
   } else focusInto(editor, tr, insertAt + 1);
+  editor.view.dispatch(closeHistory(editor.state.tr));
   return true;
 }
 
