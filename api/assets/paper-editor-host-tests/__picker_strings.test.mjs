@@ -145,7 +145,9 @@ check("the paper-editor shell shows the stamped labels, not English literals", (
 //   413 payload_too_large  endpoint.ex parse_body (the body limit) and
 //                          media.ex check_size (the operator's own limit)
 //   401 unauthorized       a dead or missing credential: OptionalSessionToken
-//                          (scoped route), RequireBearerOrSessionToken (flat)
+//                          (scoped route), RequireBearerOrSessionToken (flat).
+//                          The flat route also answers it to a live account
+//                          session, which it does not take
 //   403 not_a_member       ResolveWorkspace: an ended cookie session on the
 //                          scoped route, and a member who lost their seat
 const UPLOAD_NB = {
@@ -158,12 +160,12 @@ const UPLOAD_NB = {
   that_file: "Filen",
 };
 // The words the picker shows when the server answers `status` with `error`.
-async function refusedUpload(status, error, strings) {
+async function refusedUpload(status, error, strings, { scope = "/w/acme/p/site", token = "" } = {}) {
   const el = Object.create(PickerClass.prototype);
   Object.assign(el, { _strings: strings, said: "" });
   el._dataset = () => "production";
-  el._token = () => "";
-  el._scopePrefix = () => "/w/acme/p/site";
+  el._token = () => token;
+  el._scopePrefix = () => scope;
   el._setBusy = () => {};
   el._setError = (msg) => { el.said = msg; };
   uploadSandbox.FormData = class { append() {} };
@@ -186,15 +188,19 @@ const REFUSALS = [
   ["a file that is too large (413)", 413, { code: "payload_too_large" }, UPLOAD_NB.upload_too_large, /too large.*smaller/],
   ["a proxy's 413 without JSON", 413, null, UPLOAD_NB.upload_too_large, /too large.*smaller/],
   ["an ended session (401)", 401, { code: "unauthorized" }, UPLOAD_NB.upload_signed_out, /session has ended\. Sign in again/],
+  ["a dead token on the flat route (401)", 401, { code: "unauthorized" }, UPLOAD_NB.upload_signed_out, /session has ended\. Sign in again/, { scope: "", token: "dead" }],
+  // /papers/:slug has no workspace in its address, and an account has no token:
+  // the author is signed in, so "sign in again" would send them in a circle.
+  ["a signed-in account on the flat route (401)", 401, { code: "unauthorized" }, "Opplastingen mislyktes (401).", /^Upload failed \(401\) — try again or pick from the library\.$/, { scope: "" }],
   ["no session on the scoped route (403 not_a_member)", 403, NOT_A_MEMBER, UPLOAD_NB.upload_no_access, /signed out, or no longer have access.*Sign in again/],
   ["a read-only member (403)", 403, { code: "forbidden" }, "Opplastingen mislyktes (403).", /^Upload failed \(403\) — try again or pick from the library\.$/],
   ["a 403 without JSON", 403, null, "Opplastingen mislyktes (403).", /^Upload failed \(403\)/],
   ["a server fault (500)", 500, { code: "internal_error" }, "Opplastingen mislyktes (500).", /^Upload failed \(500\) — try again or pick from the library\.$/],
   ["no answer at all", 0, null, UPLOAD_NB.upload_offline, /^Upload failed — check your connection and try again\.$/],
 ];
-for (const [what, status, error, nb, en] of REFUSALS) {
-  const saidNb = await refusedUpload(status, error, UPLOAD_NB);
-  const saidEn = await refusedUpload(status, error, undefined);
+for (const [what, status, error, nb, en, from] of REFUSALS) {
+  const saidNb = await refusedUpload(status, error, UPLOAD_NB, from);
+  const saidEn = await refusedUpload(status, error, undefined, from);
   check(`a refused upload says why in the Studio's language: ${what}`, () => {
     assert.equal(saidNb, nb);
     assert.match(saidEn, en);
