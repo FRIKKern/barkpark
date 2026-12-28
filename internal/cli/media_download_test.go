@@ -16,6 +16,16 @@ import (
 	"github.com/FRIKKern/barkpark/internal/manifest"
 )
 
+// Asset ids and file names of a length that leaves little room in 255 bytes.
+var (
+	uuidAsset  = "0b1c2d3e-4f50-4617-8283-94a5b6c7d8e9"
+	idOf200    = strings.Repeat("i", 200)
+	idOf199    = strings.Repeat("j", 199)
+	longNFC    = strings.Repeat("\u00e5", 65) + ".png"  // 134 bytes
+	longNFD    = strings.Repeat("a\u030a", 65) + ".png" // 199 bytes
+	longLetter = strings.Repeat("b", 100)
+)
+
 // newMediaDownloadFake serves asset metadata, a two-page collection and the
 // files. "bad" sends fewer bytes than it lists, "long" more; "gone" is a 404.
 func newMediaDownloadFake(t *testing.T) (manifest.Context, func() string) {
@@ -33,6 +43,9 @@ func newMediaDownloadFake(t *testing.T) (manifest.Context, func() string) {
 		"up": "Logo.png", "low": "logo.png", "same": "logo.png", "pre": "low-LOGO.png",
 		"nfc": "bl\u00e5b\u00e6r.png", "nfd": "bla\u030ab\u00e6r.png", "sz": "stra\u00dfe.png", "ss": "STRASSE.png",
 		"part": "logo.png.partial", "part2": "low-logo.png.partial",
+		"long1": longNFC, "long2": uuidAsset + "-" + longNFC, uuidAsset: longNFD,
+		"cap1": strings.ToUpper(longLetter) + ".png", idOf200: longLetter + ".png",
+		"cap2": "A." + strings.ToUpper(longLetter), idOf199: "a." + longLetter,
 	} { // each of these files holds its own id
 		assets[id] = map[string]any{"id": id, "originalName": name, "path": "2026/" + id + ".png", "size": len(id)}
 		files["2026/"+id+".png"] = id
@@ -186,7 +199,10 @@ func TestMediaDownloadKeepsBothFilesOfOneName(t *testing.T) {
 	for _, c := range []struct{ name, ids, want string }{
 		{"equal names", "low,same", "logo.png,same-logo.png"},
 		{"upper and lower case", "up,low,same", "Logo.png,low-logo.png,same-logo.png"},
-		{"the name with the id is taken too", "up,pre,low", "Logo.png,low-LOGO.png,low-low-logo.png"},
+		{"the name with the id is taken too", "up,pre,low", "Logo.png,low-LOGO.png,low-2.png"},
+		{"a long name with the id is taken too", "long1,long2," + uuidAsset, longNFC + "," + uuidAsset + "-" + longNFC + "," + uuidAsset + "-2.png"},
+		{"no room for the id", "cap1," + idOf200, strings.ToUpper(longLetter) + ".png," + idOf200 + "-2.png"},
+		{"no room for the ending", "cap2," + idOf199, "A." + strings.ToUpper(longLetter) + "," + idOf199 + "-2"},
 		{"å in two encodings", "nfc,nfd", "bl\u00e5b\u00e6r.png,nfd-bla\u030ab\u00e6r.png"},
 		{"ß and SS", "sz,ss", "stra\u00dfe.png,ss-STRASSE.png"},
 		{"other names", "up,nfc,sz", "Logo.png,bl\u00e5b\u00e6r.png,stra\u00dfe.png"},
