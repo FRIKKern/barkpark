@@ -322,6 +322,128 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
     end)
   end
 
+  test "roster removal waits for erasure before touching invitations", %{
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      invitation = seat_with_invitation!(workspace, user)
+
+      {erasure, removal} =
+        race(
+          &deletes_invitations?/1,
+          fn -> Privacy.erase_subject(user) end,
+          fn -> Members.remove_member(workspace.id, %{type: :user, id: user.id}) end,
+          &check_waiting_query(&1, fn query ->
+            String.contains?(query, "pg_advisory_xact_lock")
+          end)
+        )
+
+      assert {:ok, %{memberships_deleted: 1, invitations_deleted: 1}} = erasure
+      assert removal == {:error, :not_found}
+      refute Repo.get(Invitation, invitation.id)
+    end)
+  end
+
+  for path <- [:remove_member, :delete_user_memberships] do
+    @path path
+
+    test "accepting an invitation while #{path} deletes it answers not found", %{
+      workspace: workspace,
+      user: user
+    } do
+      Unboxed.run(fn ->
+        invitation = seat_with_invitation!(workspace, user)
+
+        {removal, accept} =
+          race(
+            &deletes_invitations?/1,
+            fn -> remove_seat(@path, workspace, user) end,
+            fn -> Members.accept_invitation(user.id, invitation.id) end,
+            &check_waiting_query(&1, fn query -> deletes_invitations?(query) end)
+          )
+
+        assert {:ok, _} = removal
+        assert accept == {:error, :not_found}
+        refute Auth.membership(user, workspace.id)
+        refute Repo.get(Invitation, invitation.id)
+      end)
+    end
+
+    test "#{path} waits for an acceptance that holds the invitation", %{
+      workspace: workspace,
+      user: user
+    } do
+      Unboxed.run(fn ->
+        invitation = seat_with_invitation!(workspace, user)
+
+        {accept, removal} =
+          race(
+            &deletes_invitations?/1,
+            fn -> Members.accept_invitation(user.id, invitation.id) end,
+            fn -> remove_seat(@path, workspace, user) end,
+            &check_waiting_query(&1, fn query -> deletes_invitations?(query) end)
+          )
+
+        assert {:ok, %{role: "member"}} = accept
+        assert {:ok, _} = removal
+        refute Auth.membership(user, workspace.id)
+        refute Repo.get(Invitation, invitation.id)
+      end)
+    end
+  end
+
+  for door <- [:decline_invitation, :cancel_invitation] do
+    @door door
+
+    test "#{door} answers not found when a removal deletes the invitation first", %{
+      workspace: workspace,
+      user: user
+    } do
+      Unboxed.run(fn ->
+        invitation = seat_with_invitation!(workspace, user)
+
+        {removal, closed} =
+          race(
+            &deletes_invitations?/1,
+            fn -> remove_seat(:remove_member, workspace, user) end,
+            fn -> close_invitation(@door, workspace, user, invitation) end,
+            &check_waiting_query(&1, fn query -> deletes_invitations?(query) end)
+          )
+
+        assert {:ok, _} = removal
+        assert closed == {:error, :not_found}
+        refute Auth.membership(user, workspace.id)
+        refute Repo.get(Invitation, invitation.id)
+      end)
+    end
+  end
+
+  test "bulk seat removal waits for restore before touching seats or invitations", %{
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      invitation = seat_with_invitation!(workspace, user)
+      bundle = partial_bundle(workspace, ["workspace_invitations", "workspace_memberships"])
+
+      {restore, removal} =
+        race(
+          &(&1 == "LOCK TABLE public.workspaces IN ACCESS EXCLUSIVE MODE"),
+          fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end,
+          fn -> remove_seat(:delete_user_memberships, workspace, user) end,
+          &check_waiting_query(&1, fn query ->
+            query == "LOCK TABLE public.workspaces IN ROW SHARE MODE"
+          end)
+        )
+
+      assert {:ok, %{attempts: 1}} = restore
+      assert {:ok, {1, _}} = removal
+      refute Auth.membership(user, workspace.id)
+      refute Repo.get(Invitation, invitation.id)
+    end)
+  end
+
   test "erasure rejects a replacement request from the stale confirmed user", %{
     workspace: workspace,
     user: user
@@ -1297,6 +1419,29 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
   defp backend_pid, do: Repo.query!("SELECT pg_backend_pid()").rows |> hd() |> hd()
 
   defp users_table_lock?(query), do: query == "LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE"
+
+  defp deletes_invitations?(query),
+    do: String.starts_with?(query, ~s(DELETE FROM "workspace_invitations"))
+
+  defp seat_with_invitation!(workspace, user) do
+    invitation =
+      Repo.insert!(%Invitation{workspace_id: workspace.id, user_id: user.id, role: "member"})
+
+    {:ok, _} = Auth.create_membership(workspace.id, user.id, "member", "user")
+    invitation
+  end
+
+  defp remove_seat(:remove_member, workspace, user),
+    do: Members.remove_member(workspace.id, %{type: :user, id: user.id})
+
+  defp remove_seat(:delete_user_memberships, _workspace, user),
+    do: Members.delete_user_memberships(user.id, Membership)
+
+  defp close_invitation(:decline_invitation, _workspace, user, invitation),
+    do: Members.decline_invitation(user.id, invitation.id)
+
+  defp close_invitation(:cancel_invitation, workspace, _user, invitation),
+    do: Members.cancel_invitation(workspace.id, invitation.id)
 
   defp fk_pass_wait?(pid) do
     check_waiting_query(pid, fn query ->
