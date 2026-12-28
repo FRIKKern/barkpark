@@ -4,10 +4,12 @@ package cli
 // file to a folder under its file name. --collection <id> adds every asset of
 // a media collection; --transform 'w=800&fm=webp' saves that rendition (the
 // docs/media/IMAGE-TRANSFORMS.md parameters, passed through). Each file is read
-// with fetchOneBlob, as `bp export --media` reads it, into <name>.partial and
-// renamed once whole, so a failed read never leaves bytes under the final name.
+// with fetchOneBlob, as `bp export --media` reads it, into a hidden file of its
+// own and renamed once whole, so a failed read never leaves bytes under the
+// final name.
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -188,6 +190,23 @@ func mediaDownloadCollection(ctx manifest.Context, dataset, id string) ([]mediaD
 	}
 }
 
+// mediaDownloadSave fetches one file into a new file beside dest and renames it
+// once whole. The new file is hidden, which mediaDownloadName never lets a name
+// be, and is only used if nothing has that name.
+func mediaDownloadSave(client *http.Client, pacer *mediaPacer, ctx manifest.Context, ws string, ref mediaBlobRef, dest string) (error, int) {
+	part := filepath.Join(filepath.Dir(dest), ".bp-download-"+rand.Text())
+	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	if err != nil {
+		return err, exitGeneric
+	}
+	_ = f.Close()
+	defer os.Remove(part) // after the rename there is nothing left to remove
+	if _, _, err, code := fetchOneBlob(client, pacer, strings.TrimRight(ctx.Server, "/"), ctx.Token, ws, ref, part); err != nil {
+		return err, code
+	}
+	return os.Rename(part, dest), exitGeneric
+}
+
 // runMediaDownload is `bp media download`.
 func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []string) int {
 	if g.help {
@@ -258,11 +277,8 @@ func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []strin
 			r.Err = fmt.Sprintf("the server named an unsafe id or path %q", as.Path)
 		} else if statErr == nil && !a.force {
 			r.Err = dest + " already exists; --force overwrites it"
-		} else if _, _, err, code := fetchOneBlob(client, pacer, strings.TrimRight(ctx.Server, "/"), ctx.Token, ws, ref, dest+".partial"); err != nil {
+		} else if err, code := mediaDownloadSave(client, pacer, ctx, ws, ref, dest); err != nil {
 			r.Err, r.exit = err.Error(), code
-		} else if err := os.Rename(dest+".partial", dest); err != nil {
-			_ = os.Remove(dest + ".partial")
-			r.Err = err.Error()
 		} else {
 			r.File = dest
 		}
