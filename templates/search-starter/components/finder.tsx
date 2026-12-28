@@ -567,16 +567,17 @@ export function Finder({
   // typed. Adopting that echo is what used to wipe characters typed mid-debounce
   // (type "headl" fast → the "head" echo lands → box snaps back to "head").
   const [input, setInput] = useState(q);
-  // `lastSent` = the last q WE pushed (debounce); `prevQ` = the q we last
+  // `lastSent` = the pending q WE pushed (debounce); `prevQ` = the q we last
   // reconciled. Both are STATE so the render-phase reconciliation is React's
   // sanctioned "adjust state during render" pattern (refs can't be read in
   // render). When the incoming q equals `lastSent` it is our own echo → leave
   // the box alone; anything else is an external change → adopt it.
-  const [lastSent, setLastSent] = useState(q);
+  const [lastSent, setLastSent] = useState<string | null>(null);
   const [prevQ, setPrevQ] = useState(q);
   if (q !== prevQ) {
     setPrevQ(q);
     if (q !== lastSent) setInput(q);
+    else setLastSent(null); // A later visit to the same query is not an echo.
   }
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
@@ -596,32 +597,28 @@ export function Finder({
   // Fetch whenever the committed query or engine changes. `loading` is derived
   // (the in-flight key differs from the resolved result's key) so the effect
   // never calls setState synchronously — only inside the async resolution.
-  // Identity of the current view: engine + query. No cache/bust dimension —
-  // every search goes straight to the engine, always fresh.
-  const reqKey = `${engine} ${q}`;
-  // Key the server-rendered seed corresponds to: the landing (empty query) on
-  // the page's engine. When it matches `reqKey` on mount we use the seed instead
-  // of refetching — the first paint already has the results.
-  const seedKey = initialData ? `${initialEngine} ` : null;
+  // A return to the same query is a new request, even if the previous result
+  // is still visible. Invalidate it as soon as the box changes, before debounce.
+  const reqKey = useMemo(
+    () => ({ engine, q, input, live: liveEnabled && liveReady }),
+    [engine, q, input, liveEnabled, liveReady],
+  );
+  const [seedKey] = useState(() =>
+    initialData && !q && engine === initialEngine ? reqKey : null,
+  );
   const [result, setResult] = useState<{
-    key: string;
+    key: typeof reqKey | null;
     data: FindResponse;
     roundTripMs: number | null;
     prerendered?: boolean;
   } | null>(
-    initialData && seedKey
+    initialData
       ? { key: seedKey, data: initialData, roundTripMs: null, prerendered: true }
       : null,
   );
   const loading = result?.key !== reqKey;
-  const consumedSeed = useRef(false);
   useEffect(() => {
-    // First mount: if the server already rendered exactly this view, keep the
-    // seed and skip the round-trip. Any later param change always fetches.
-    if (!consumedSeed.current) {
-      consumedSeed.current = true;
-      if (seedKey && reqKey === seedKey) return;
-    }
+    if (input !== q || reqKey === seedKey) return;
     const ctrl = new AbortController();
     const params = new URLSearchParams({ engine });
     if (q) params.set("q", q);
@@ -635,20 +632,21 @@ export function Finder({
     // as an AbortError, which the catch already ignores like a fetch abort.
     const resultP: Promise<FindResponse> =
       liveEnabled && liveReady
-        ? liveSearch({ q, engine, browse: !q })
+        ? liveSearch({ q, engine, browse: !q, signal: ctrl.signal })
         : fetch(apiPath(`/api/find?${params.toString()}`), { signal: ctrl.signal }).then(
             (r) => r.json() as Promise<FindResponse>,
           );
     resultP
-      .then((d: FindResponse) =>
+      .then((d: FindResponse) => {
+        if (ctrl.signal.aborted) return;
         setResult({
           key: reqKey,
           data: d,
           roundTripMs: Math.round(performance.now() - t0),
-        }),
-      )
+        });
+      })
       .catch((e) => {
-        if ((e as Error).name !== "AbortError") {
+        if (!ctrl.signal.aborted && (e as Error).name !== "AbortError") {
           setResult({
             key: reqKey,
             roundTripMs: Math.round(performance.now() - t0),
@@ -676,6 +674,7 @@ export function Finder({
     return () => ctrl.abort();
   }, [
     reqKey,
+    input,
     engine,
     q,
     seedKey,
