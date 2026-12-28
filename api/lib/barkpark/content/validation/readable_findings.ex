@@ -10,20 +10,24 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
   is walked along the field definitions, and each field on it is judged by a
   read's own rule (`Envelope.content_field_readable?/4`). A field marked
   `encrypted` is never read, set or not. No stored value is looked at, except the
-  type an array item or a block names. A field the schema does not declare, or one
-  inside an item of no known type, counts as not readable.
+  type an array item or a block names, and whether an item of no known type is
+  sealed. A field the schema does not declare, or one inside an item of no known
+  type, counts as not readable.
 
   A cross-field rule's finding names every field of the rule, so it is kept only
   when the caller may read them all.
   """
 
   alias Barkpark.Content.{CallerContext, Document, Envelope, Forms, RichTextFormat, Validation}
+  alias Barkpark.Crypto.FieldCipher
   alias Barkpark.PortableDoc.FieldVocabulary
 
   # What an image or file holds beside its declared fields, and a rich text
   # node beside its type's: parts of the field itself.
   @asset_parts ~w(asset crop hotspot)
   @node_parts ~w(children content items level listItem markDefs marks style text)
+  # What says only that a value is not the object, or not of a type, the list takes.
+  @shape_codes [:expected_object, :unknown_type]
 
   @doc "`findings`, in order, without those at a field `caller` may not read."
   @spec filter([Validation.finding()], Document.t(), map() | nil, term()) ::
@@ -87,6 +91,9 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
     Enum.map(fields, &(at ++ String.split(&1, ".", trim: true)))
   end
 
+  defp paths(%{path: path, code: code}) when code in @shape_codes,
+    do: [segments(path) ++ [:shape]]
+
   defp paths(%{path: path}), do: [segments(path)]
 
   defp segments(path), do: String.split(path, "/", trim: true)
@@ -96,7 +103,7 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
   defp fields(_schema), do: []
 
   # Whether the rest of `path`, below a field already judged, is readable.
-  defp walk(_field, _value, [], _reads?), do: true
+  defp walk(_field, _value, rest, _reads?) when rest in [[], [:shape]], do: true
 
   defp walk(%{"type" => "richText"} = field, value, path, reads?) do
     vocabulary = FieldVocabulary.from_field(field)
@@ -122,13 +129,16 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
       case {members, Forms.member_for(members, child(item, "_type"))} do
         {[member], _} -> walk_item(member, item, rest, reads?)
         {_, %{} = member} -> walk_item(member, item, rest, reads?)
+        _ when rest == [:shape] -> not Enum.any?(members, &encrypted?/1) or unsealed?(value, key)
         _ -> rest == [] and not Enum.any?(members, &encrypted?/1)
       end
     else
       # A field named without an index is that field of every item, so of every
       # member that has it, whatever the list holds.
-      having = Enum.filter(members, fn m -> Enum.any?(fields(m), &(&1["name"] == key)) end)
-      having != [] and Enum.all?(having, &walk_item(&1, nil, path, reads?))
+      case Enum.filter(members, fn m -> Enum.any?(fields(m), &(&1["name"] == key)) end) do
+        [] -> part_readable?(Enum.filter(members, &part?(&1, key)), path, reads?)
+        having -> Enum.all?(having, &walk_item(&1, nil, path, reads?))
+      end
     end
   end
 
@@ -139,15 +149,55 @@ defmodule Barkpark.Content.Validation.ReadableFindings do
   defp walk_item(member, item, path, reads?),
     do: not encrypted?(member) and walk(member, item, path, reads?)
 
-  defp walk_node(_field, _types, _node, [], _reads?), do: true
+  # Whether `list` holds an item at `key` that is plainly not a sealed one: a
+  # sealed item is a map and names no type.
+  defp unsealed?(list, key) when is_list(list) do
+    case Enum.fetch(list, index(key)) do
+      {:ok, %{"_type" => type} = item} when is_binary(type) -> not FieldCipher.encrypted?(item)
+      {:ok, item} -> not is_map(item)
+      :error -> false
+    end
+  end
+
+  defp unsealed?(_value, _key), do: false
+
+  # Whether an item of this type has `key` without declaring it: a reference's
+  # `_ref`, an image's `asset`, or a field of a list inside the list.
+  defp part?(%{"type" => type}, key) when type in ["image", "file"] and key in @asset_parts,
+    do: true
+
+  defp part?(%{"type" => "richText"}, _key), do: true
+  defp part?(%{"fields" => _}, _key), do: false
+  defp part?(%{"type" => type}, _key), do: type != "composite"
+  defp part?(_member, _key), do: false
+
+  # Such a part has no rule of its own, so the item type's own marks count too.
+  # In a rich text it may be any block's field, so it counts as not readable.
+  defp part_readable?([], _path, _reads?), do: false
+
+  defp part_readable?(members, path, reads?) do
+    Enum.all?(members, fn member ->
+      member["type"] != "richText" and reads?.(Map.put(member, "name", "item")) and
+        walk(member, nil, path, reads?)
+    end)
+  end
+
+  defp walk_node(_field, _types, _node, rest, _reads?) when rest in [[], [:shape]], do: true
 
   defp walk_node(field, types, node, [key | rest], reads?) do
     type = RichTextFormat.node_type(field, node)
     next = child(node, key)
+    named = for {type, kids} <- types, %{"name" => ^key} = kid <- kids, do: {type, kid}
 
-    case for({^type, kids} <- types, %{"name" => ^key} = kid <- kids, do: kid) do
-      [] -> (index(key) || key in @node_parts) && walk_node(field, types, next, rest, reads?)
-      declared -> Enum.all?(declared, &(reads?.(&1) and walk(&1, next, rest, reads?)))
+    case for({^type, kid} <- named, do: kid) do
+      [] ->
+        # A path that names no one node may mean any type's field.
+        (is_map(node) or Enum.all?(named, fn {_type, kid} -> reads?.(kid) end)) and
+          (index(key) != nil or key in @node_parts) and
+          walk_node(field, types, next, rest, reads?)
+
+      declared ->
+        Enum.all?(declared, &(reads?.(&1) and walk(&1, next, rest, reads?)))
     end
   end
 

@@ -377,6 +377,7 @@ defmodule Barkpark.Content.Validation.ReadableFindingsTest do
     encrypted = %{"name" => "note", "type" => "string", "encrypted" => true}
     callout = %{"name" => "callout", "fields" => [%{private | "name" => "text"}]}
     text = %{"type" => "richText", "editor" => "blocks", "blocks" => %{"of" => [callout]}}
+    with_body = %{"type" => "composite", "fields" => [Map.put(text, "name", "body")]}
     asset = %{private | "name" => "asset"}
 
     lists =
@@ -392,6 +393,9 @@ defmodule Barkpark.Content.Validation.ReadableFindingsTest do
         {"list.asset._ref", %{"type" => "image", "fields" => [asset]}},
         {"list.text", text},
         {"list.text", %{"type" => "arrayOf", "of" => text}},
+        {"list.text", [%{"name" => "a", "type" => "image"}, Map.put(text, "name", "b")]},
+        {"list.body.text", %{"type" => "arrayOf", "of" => with_body}},
+        {"list.body.text", with_body},
         {"list.note", %{"type" => "composite", "fields" => []}},
         {"list.nowhere", %{"type" => "image", "fields" => [private]}}
       ] ++
