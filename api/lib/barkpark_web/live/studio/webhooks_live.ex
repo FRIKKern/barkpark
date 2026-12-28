@@ -117,6 +117,18 @@ defmodule BarkparkWeb.Studio.WebhooksLive do
     {:noreply, socket}
   end
 
+  @impl true
+  def handle_async({:test, id, ref}, result, socket) do
+    # Ignore a late reply after deletion, navigation or a newer test.
+    case socket.assigns.tests[id] do
+      ^ref -> {:noreply, update(socket, :tests, &Map.put(&1, id, test_result(result)))}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  defp test_result({:ok, {:ok, delivery}}), do: View.delivery_row(delivery)
+  defp test_result(_), do: :failed
+
   # The reveal render has gone out; drop the secret from the assigns. The key
   # check keeps a late message from blanking a newer reveal.
   @impl true
@@ -242,8 +254,15 @@ defmodule BarkparkWeb.Studio.WebhooksLive do
 
   defp event("test", %{"id" => id}, socket) do
     with_hook(socket, id, fn wh ->
-      {:ok, delivery} = Console.send_test(wh)
-      assign(socket, tests: Map.put(socket.assigns.tests, wh.id, View.delivery_row(delivery)))
+      if is_reference(socket.assigns.tests[wh.id]) do
+        socket
+      else
+        ref = make_ref()
+
+        socket
+        |> update(:tests, &Map.put(&1, wh.id, ref))
+        |> start_async({:test, wh.id, ref}, fn -> Console.send_test(wh) end)
+      end
     end)
   end
 
@@ -337,7 +356,8 @@ defmodule BarkparkWeb.Studio.WebhooksLive do
       end)
 
     open = if Enum.any?(hooks, &(&1.id == socket.assigns.open)), do: socket.assigns.open
-    assign(socket, hooks: hooks, open: open)
+    tests = Map.take(socket.assigns.tests, Enum.map(hooks, & &1.id))
+    assign(socket, hooks: hooks, open: open, tests: tests)
   end
 
   defp load_deliveries(%{assigns: %{open: id}} = socket) when is_binary(id) do
