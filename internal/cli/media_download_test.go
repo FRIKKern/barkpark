@@ -263,3 +263,28 @@ func TestMediaDownloadLeavesPartialNamesAlone(t *testing.T) {
 		}
 	}
 }
+
+// A disk can hold one file for two names that the letter rules do not know, as
+// Windows does for "a.png." and "a.png". A link stands in for that here: a name
+// is taken when a file of the call is under it, not when an older file is.
+func TestMediaDownloadNameOfASavedFileIsTaken(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"saved.png", "older.png"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(filepath.Join(dir, "saved.png"), filepath.Join(dir, "other.png")); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Lstat(filepath.Join(dir, "saved.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := mediaDownloadNames{asked: map[string]bool{}, given: map[string]string{}, taken: map[string]bool{}, saved: []os.FileInfo{st}}
+	for name, want := range map[string]string{"other.png": "id1-other.png", "older.png": "older.png"} {
+		if got := names.pick(dir, "id1", name); got != want {
+			t.Errorf("%s is saved as %s, want %s", name, got, want)
+		}
+	}
+}

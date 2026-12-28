@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,6 +30,7 @@ const (
 	mediaDownloadMaxAssets  = 1000
 	mediaDownloadPageCap    = 10 << 20 // a metadata or listing answer past this is refused
 	mediaDownloadUnsizedCap = 1 << 30  // bounds a file with no listed size (a rendition)
+	mediaDownloadMaxName    = 255      // bytes in a file name, the limit of most disks
 )
 
 type mediaDownloadArgs struct {
@@ -57,11 +59,12 @@ func printMediaDownloadHelp(out *writer) {
 	out.outf("usage: bp media download <id>[,<id>...] [--collection <id>] [--out <dir>] [--transform 'w=800&fm=webp'] [--force]")
 	out.outf("")
 	out.outf("Saves each asset's file to --out (default: the working directory) under its file")
-	out.outf("name, one line per file; an existing file is kept unless --force. When two names")
-	out.outf("differ only in upper and lower case, or not at all, the later file gets its id in")
-	out.outf("front. --collection adds every asset of a media collection; --transform saves that")
-	out.outf("image rendition instead (docs/media/IMAGE-TRANSFORMS.md). At most %d assets a call;", mediaDownloadMaxAssets)
-	out.outf("any failure exits non-zero.")
+	out.outf("name, one line per file; an existing file is kept unless --force. Names that differ")
+	out.outf("only in upper and lower case, or in how Unicode writes a letter (é in two encodings,")
+	out.outf("ß and ss), count as the same. Of two such files the later gets its id in front, or a")
+	out.outf("short name made from its id. --collection adds every asset of a media collection;")
+	out.outf("--transform saves that image rendition instead (docs/media/IMAGE-TRANSFORMS.md).")
+	out.outf("At most %d assets a call; any failure exits non-zero.", mediaDownloadMaxAssets)
 }
 
 func parseMediaDownloadArgs(tail []string) (mediaDownloadArgs, error) {
@@ -125,10 +128,51 @@ func mediaDownloadName(original, id, fm string) string {
 	return name
 }
 
-// mediaDownloadNameKey is equal for two names that are one file on a Mac, which
-// ignores upper and lower case and how a letter such as å is encoded.
+// mediaDownloadNameKey is equal for two names bp counts as the same, on every
+// system: Unicode's rules for upper and lower case (so ß is ss and ﬁ is fi) and
+// for a letter encoded in two ways. A Mac disk often holds one file for both.
 func mediaDownloadNameKey(name string) string {
 	return norm.NFD.String(cases.Fold().String(norm.NFD.String(name)))
+}
+
+// mediaDownloadNames gives the files of one call their names. A name counts as
+// taken when its key is, or when this disk holds a file of the call under it.
+type mediaDownloadNames struct {
+	asked map[string]bool   // file names asked for, exactly as spelled
+	given map[string]string // asset id/name asked for -> the name it got
+	taken map[string]bool   // keys of the names given
+	saved []os.FileInfo
+}
+
+// pick keeps name if it can. A second asset of one name gets its id in front;
+// if that is taken or too long, the id and a number. An asset listed again asks
+// for its second name each time, so it is saved under two names at most.
+func (m *mediaDownloadNames) pick(dir, id, name string) string {
+	withID, ext := id+"-"+name, filepath.Ext(name)
+	if len(ext) > 20 {
+		ext = "" // not an extension, and the number must fit
+	}
+	if m.asked[name] {
+		name = withID
+	}
+	m.asked[name] = true
+	if got := m.given[id+"/"+name]; got != "" {
+		return got
+	}
+	got := name
+	for n := 1; len(got) > mediaDownloadMaxName || m.isTaken(dir, got); n++ {
+		if got = withID; n > 1 {
+			got = id + "-" + strconv.Itoa(n) + ext
+		}
+	}
+	m.given[id+"/"+name], m.taken[mediaDownloadNameKey(got)] = got, true
+	return got
+}
+
+func (m *mediaDownloadNames) isTaken(dir, name string) bool {
+	st, err := os.Lstat(filepath.Join(dir, name))
+	return m.taken[mediaDownloadNameKey(name)] ||
+		err == nil && slices.ContainsFunc(m.saved, func(f os.FileInfo) bool { return os.SameFile(f, st) })
 }
 
 func safeMediaDownloadID(id string) bool {
@@ -257,17 +301,13 @@ func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []strin
 		project = "default"
 	}
 	client, pacer := newTransferClient(), newMediaPacer(defaultMediaRatePerMinute)
-	used := map[string]string{} // name key -> the asset that has the name
+	names := mediaDownloadNames{asked: map[string]bool{}, given: map[string]string{}, taken: map[string]bool{}}
 	for _, as := range assets {
 		r := mediaDownloadResult{ID: as.ID, exit: exitGeneric}
 		name := mediaDownloadName(as.OriginalName, as.ID, q.Get("fm"))
-		if _, taken := used[mediaDownloadNameKey(name)]; taken {
-			name = as.ID + "-" + name // two assets of one name in one call
+		if safeMediaDownloadID(as.ID) { // else it fails below
+			name = names.pick(a.out, as.ID, name)
 		}
-		for owner := used[mediaDownloadNameKey(name)]; owner != "" && owner != as.ID; owner = used[mediaDownloadNameKey(name)] {
-			name = as.ID + "-" + name // another asset has that name too
-		}
-		used[mediaDownloadNameKey(name)] = as.ID
 		dest := filepath.Join(a.out, name)
 		ref := mediaBlobRef{path: as.Path, project: project, query: a.query, maxBytes: mediaDownloadUnsizedCap}
 		if as.Size != nil && a.query == "" {
@@ -281,6 +321,9 @@ func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []strin
 			r.Err, r.exit = err.Error(), code
 		} else {
 			r.File = dest
+			if st, err := os.Lstat(dest); err == nil {
+				names.saved = append(names.saved, st)
+			}
 		}
 		results = append(results, r)
 		printMediaDownloadLine(out, r)
