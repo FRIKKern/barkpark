@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,7 +15,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
 )
@@ -437,5 +442,93 @@ func TestExportMediaReportsSizeOnlyFiles(t *testing.T) {
 	}
 	if strings.Contains(se.String(), "size only") {
 		t.Errorf("stderr reports size-only files for a source with SHA-1: %s", se.String())
+	}
+}
+
+func TestImportMediaUploadBudget(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "files"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, mediaCopyManifest), []byte(`{"assets":[{"id":"sample"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checkImportUpload(t, filepath.Join(dir, "files", "sample"), func(u string) (string, error) {
+		m, err := readImportMedia(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.uploadOne(u, manifest.Context{}, m.assets[0])
+	})
+}
+
+// Both import formats send a buffered multipart POST. Only a confirmed throttle
+// permits a replay, even when the server has read the entire file.
+func checkImportUpload(t *testing.T, file string, upload func(string) (string, error)) {
+	t.Helper()
+	for _, tc := range []struct {
+		name      string
+		size      int
+		status    int
+		wantCalls int32
+		timeout   bool
+	}{
+		{"large file gets more time", 8192, 200, 1, false},
+		{"late receipt times out once", 32, 200, 1, true},
+		{"rate limited", 8192, 429, 2, false},
+		{"uncertain write", 8192, 500, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := bytes.Repeat([]byte("x"), tc.size)
+			if err := os.WriteFile(file, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.status == 200 {
+				// Compress the old fixed limit and the import floor equally.
+				shrinkImportTimeout(t, 150*time.Millisecond)
+				importUploadBytesPerSecond = 4096
+				old := retryingDispatchClient()
+				dispatchClient = dispatchClientWithTimeout(importTimeoutFloor)
+				t.Cleanup(func() { dispatchClient = old })
+			}
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := calls.Add(1)
+				body, err := io.ReadAll(r.Body)
+				if err != nil || r.Method != "POST" || !bytes.Contains(body, data) {
+					t.Errorf("attempt %d: missing file in %s: %v", n, r.Method, err)
+				}
+				switch {
+				case tc.status == 200:
+					time.Sleep(350 * time.Millisecond)
+				case tc.status == 429 && n == 1:
+					w.WriteHeader(429)
+					io.WriteString(w, throttled429)
+					return
+				case tc.status == 500:
+					w.WriteHeader(500)
+					io.WriteString(w, `{"error":{"code":"internal_error","message":"unknown outcome"}}`)
+					return
+				}
+				io.WriteString(w, `{"result":{"id":"sample","path":"sample","assetDocId":"drafts.sample"}}`)
+			}))
+			defer srv.Close()
+			got, err := upload(srv.URL)
+			if calls.Load() != tc.wantCalls {
+				t.Errorf("got %d POSTs, want %d", calls.Load(), tc.wantCalls)
+			}
+			switch {
+			case tc.timeout:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("want deadline exceeded, got %q, %v", got, err)
+				}
+			case tc.status == 500:
+				if err == nil || !strings.Contains(err.Error(), "500") {
+					t.Errorf("want server error 500, got %q, %v", got, err)
+				}
+			case err != nil || got != "sample":
+				t.Errorf("want sample, got %q, %v", got, err)
+			}
+		})
 	}
 }
