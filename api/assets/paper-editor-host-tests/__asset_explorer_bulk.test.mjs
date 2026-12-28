@@ -459,6 +459,32 @@ let failed = 0;
     assert.deepEqual(ticked(el), ["asset-b1"], "folder B can be worked in");
   });
 
+  // Back in folder A, but its list has not come again when the answer does.
+  for (const [seen, slow] of [["after folder B was read", false], ["before folder B was read", true]]) {
+    await check(`a refusal is told to a user who went back ${seen}, also while the list is slow`, async () => {
+      const el = await inFolderA("a1");
+      inUse = ["blob-a1"];
+      const answered = hold("delete");
+      el.querySelector(".bp-ae-bulk-delete").click();
+      await yes(el);
+      if (slow) hold("col-b");
+      openFolder(el, "col-b");
+      await tick();
+      const listed = hold("col-a");
+      openFolder(el, "col-a");
+      await tick();
+      await answered();
+      const told = () => !panel(el).hidden && /1 file was not deleted.*a1\.png/.test(panel(el).textContent);
+      assert.ok(told(), "the file that was kept is named before the list comes");
+      await listed();
+      assert.ok(told(), "and still named after");
+      assert.deepEqual(shown(el), ["asset-a1", "asset-a2"]);
+      el.querySelector(".bp-ae-bulk-force").click();
+      await yes(el);
+      assert.deepEqual(deletes()[1], { ids: ["blob-a1"], force: true }, "Delete anyway works in its own folder");
+    });
+  }
+
   // (d) Controls: these hold before and after.
   await check("control: Delete in the folder on screen works, also after a switch", async () => {
     const el = await inFolderA("a1");
