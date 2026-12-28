@@ -36874,3 +36874,198 @@ test("e4cd: only a 401 reauth_failed turn-off is told as a wrong password or cod
   assert.equal(hooks.twoFactorOffReauthCopy(401, { error: "unauthorized" }), null,
     "an expired session is not a wrong password");
 });
+
+// ── THE OPEN BILLING PAGE FOLLOWS THE SHARED PLAN READ, WHOEVER STARTED IT ──
+//
+// GET /v1/subscription is single-flight, so Overview and Billing share one read.
+// Billing used to repaint only when it had STARTED that read itself. Coming from
+// an Overview still waiting for the plan, it joined the read and then sat on
+// "Loading your plan…" after the answer was in.
+//
+// Overview and Billing are mounted in ONE document here, each case in its own
+// realm, and every subscription answer is held until the test releases it.
+const SHARED_SUB_ERROR = /Couldn't load your plan/;
+const SHARED_SUB_LOADING = /Loading your plan/;
+
+async function sharedSubHarness(run) {
+  const { h, box } = w49s6Realm(APP_SRC);
+  box.localStorage.setItem("bp.active-team", "t1");
+  const billing = w49s6MountBilling(box);
+  const card = billing["#billing-recommended"];
+  const writes = [];
+  let html = "";
+  Object.defineProperty(card, "innerHTML", {
+    get: () => html,
+    set: (v) => { html = String(v); writes.push(html); },
+  });
+  const dom = overviewDom();
+  const overviewQuery = dom.document.querySelector;
+  dom.document.querySelector = (sel) => billing[sel] || overviewQuery(sel);
+  box.document = dom.document;
+
+  const paths = [];
+  const held = []; // one entry per GET /v1/subscription, in order
+  const reply = (status, body) => ({
+    ok: status >= 200 && status < 300, status,
+    headers: { get: () => "application/json" },
+    json: () => Promise.resolve(body),
+  });
+  const bodies = {
+    "/v1/me": W49S6_ME_OWNER,
+    "/v1/barkparks": { barkparks: OVERVIEW_FLEET },
+    "/v1/audit?limit=5": { events: [] },
+    "/v1/usage/summary": { usage: { team: { instances: { quota: 5 } }, instances: [] } },
+    "/v1/onboarding": { onboarding: overviewOnboarding(false) },
+  };
+  box.fetch = (path, opts) => {
+    const p = String(path);
+    paths.push(p);
+    if (p !== "/v1/subscription") return Promise.resolve(reply(200, bodies[p] || {}));
+    return new Promise((resolve) => held.push({
+      team: opts.headers["x-barkpark-team"],
+      plan: (plan) => resolve(reply(200, { subscription: { ...W49S6_SUB, plan } })),
+      fail: () => resolve(reply(500, { error: "server_error" })),
+    }));
+  };
+  const open = async (view) => {
+    box.location.hash = "#" + view;
+    h.applyRoute();
+    await settleOverview();
+  };
+  const count = (p) => paths.filter((x) => x === p).length;
+
+  // The account is known before any page opens, so loadMe's own Billing repaint
+  // cannot stand in for the one under test.
+  box.location.hash = "#overview";
+  h.loadMe();
+  await settleOverview();
+  await run({ h, box, dom, card, writes, held, open, count });
+}
+
+test("shared plan read: Billing opened while Overview waits shows the plan when the answer lands, after ONE read", async () => {
+  await sharedSubHarness(async ({ card, held, open, count }) => {
+    await open("overview");
+    assert.equal(held.length, 1, "Overview started the read, and it is still out");
+    await open("billing");
+    assert.match(card.innerHTML, SHARED_SUB_LOADING, "Billing waits for the same answer");
+    assert.equal(held.length, 1, "…without starting a second read");
+
+    held[0].plan("supporter");
+    await settleOverview();
+    assert.doesNotMatch(card.innerHTML, SHARED_SUB_LOADING, "the answer is in, so nothing is loading");
+    assert.match(card.innerHTML, />Supporter</, "the open page shows the plan with no further event");
+    assert.equal(count("/v1/subscription"), 1, "exactly one subscription read");
+  });
+});
+
+test("shared plan read: the same path with a 500 offers Retry, after ONE read", async () => {
+  await sharedSubHarness(async ({ card, held, open, count }) => {
+    await open("overview");
+    await open("billing");
+    held[0].fail();
+    await settleOverview();
+    assert.match(card.innerHTML, SHARED_SUB_ERROR);
+    assert.match(card.innerHTML, /id="sub-retry"[^>]*>Retry</, "the failure carries its way out");
+    assert.equal(count("/v1/subscription"), 1, "a failed read is not retried behind the person's back");
+  });
+});
+
+test("shared plan read: Overview and Billing both waiting — both paint, and Billing repaints nothing identical", async () => {
+  await sharedSubHarness(async ({ h, dom, card, writes, held, open, count }) => {
+    await open("overview");
+    const slots = () => dom.nodes.get("overview-slots");
+    const before = slots().innerHTML;
+    await open("billing");
+    await open("billing"); // a second entry while the read is still out
+    h.loadMe();            // and a third, through loadMe's own Billing seam
+    await settleOverview();
+    assert.equal(held.length, 1, "three entries, still one read");
+
+    held[0].plan("supporter");
+    await settleOverview();
+    assert.match(card.innerHTML, />Supporter</);
+    assert.notEqual(slots().innerHTML, before, "Overview got the same answer");
+    assert.equal(count("/v1/subscription"), 1);
+    writes.forEach((w, i) => {
+      if (i) assert.notEqual(w, writes[i - 1], "write " + i + " repainted the card byte for byte");
+    });
+  });
+});
+
+test("shared plan read: a team switch mid-read never shows the other team's plan — Billing re-reads for the new team", async () => {
+  for (const starter of ["overview", "billing"]) {
+    await sharedSubHarness(async ({ box, card, writes, held, open }) => {
+      await open(starter);
+      await open("billing");
+      assert.equal(held.length, 1, starter + ": one read is out");
+      assert.equal(held[0].team, "t1");
+
+      box.localStorage.setItem("bp.active-team", "t2");
+      held[0].plan("supporter"); // team t1's plan, arriving too late
+      await settleOverview();
+      assert.equal(held.length, 2, starter + ": the page asks again, once");
+      assert.equal(held[1].team, "t2", "…for the team that is active now");
+      assert.match(card.innerHTML, SHARED_SUB_LOADING);
+
+      held[1].plan("support_plus");
+      await settleOverview();
+      assert.ok(card.innerHTML.includes(">Support++<"), starter + ": the new team's plan is shown");
+      assert.ok(writes.every((w) => !/>Supporter</.test(w)), starter + ": team t1's plan never reached the card");
+    });
+  }
+});
+
+test("shared plan read: a read started for the old team is not shared with the new one, even when it answers last", async () => {
+  await sharedSubHarness(async ({ box, card, writes, held, open }) => {
+    await open("overview");
+    box.localStorage.setItem("bp.active-team", "t2");
+    await open("billing");
+    assert.deepEqual(held.map((x) => x.team), ["t1", "t2"], "Billing asks for its own team");
+
+    held[1].plan("support_plus");
+    await settleOverview();
+    held[0].plan("supporter");
+    await settleOverview();
+    assert.ok(card.innerHTML.includes(">Support++<"));
+    // Coming back paints from the cache, so this also proves the late answer
+    // did not overwrite it.
+    await open("billing");
+    assert.ok(card.innerHTML.includes(">Support++<"), "the late answer must not replace the cached plan");
+    assert.ok(writes.every((w) => !/>Supporter</.test(w)));
+    assert.equal(held.length, 2);
+  });
+});
+
+test("shared plan read: a Billing page that was left paints nothing, and shows the plan at once when reopened", async () => {
+  await sharedSubHarness(async ({ card, writes, held, open, count }) => {
+    await open("billing");
+    await open("overview");
+    const writesWhenLeft = writes.length;
+    const usageWhenLeft = count("/v1/usage/summary");
+    held[0].plan("supporter");
+    await settleOverview();
+    assert.equal(writes.length, writesWhenLeft, "nobody is looking at Billing, so it paints nothing");
+    assert.equal(count("/v1/usage/summary"), usageWhenLeft, "…and starts no read of its own");
+
+    await open("billing");
+    assert.match(card.innerHTML, />Supporter</);
+    assert.equal(count("/v1/subscription"), 1, "the answer was kept, not asked for again");
+  });
+});
+
+test("shared plan read: an older failure does not hide a new read that is already out", async () => {
+  await sharedSubHarness(async ({ card, held, open, count }) => {
+    await open("billing");
+    held[0].fail();
+    await settleOverview();
+    assert.match(card.innerHTML, SHARED_SUB_ERROR);
+
+    await open("overview"); // Overview asks again
+    await open("billing");
+    assert.match(card.innerHTML, SHARED_SUB_LOADING, "a new answer is on its way");
+    held[1].plan("supporter");
+    await settleOverview();
+    assert.match(card.innerHTML, />Supporter</);
+    assert.equal(count("/v1/subscription"), 2, "Billing joined Overview's read");
+  });
+});
