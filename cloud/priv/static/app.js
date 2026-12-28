@@ -24729,9 +24729,8 @@
   // =========================================================== CHECKOUT RETURN
   // Stripe's hosted Checkout redirects to the SPA root with a ?checkout=
   // success|cancel flag (#282). Detect it on boot, show the right state, and
-  // clean the URL so a refresh doesn't replay it. On success we refetch the
-  // subscription (the webhook activates it server-side; an SSE "subscription"
-  // event also lands it) — retrying briefly to cover webhook lag.
+  // clean the URL so a refresh doesn't replay it. On success we refetch until the
+  // webhook has landed the paid plan, then give up (SSE still lands a late one).
   function checkoutFlag() {
     var m = (location.search || "").match(/[?&]checkout=(success|cancel)\b/);
     return m ? m[1] : null;
@@ -24751,17 +24750,18 @@
     return false;
   }
 
-  function pollSubscriptionActive(attempt) {
+  function pollSubscriptionActive(attempt, endWait) {
     loadSubscription().then(function (sub) {
-      if (sub && sub.status === "active") {
+      var paid = !!sub && sub.status === "active" && sub.plan !== "trial" && sub.plan !== "free"; // a trial is "active" too
+      if (endWait && (paid || attempt >= 6)) endWait();
+      if (paid) {
         toast({ kind: "success", title: "Subscription active", body: planName(sub.plan) + " is live — you can launch now." });
         if (currentView() === "billing") renderBilling();
       } else if (attempt < 6) {
-        // Webhook may lag a few seconds; retry, then give up gracefully (SSE
-        // will still flip it when the webhook lands).
-        setTimeout(function () { pollSubscriptionActive(attempt + 1); }, 1500);
+        endWait = endWait || toast({ kind: "info", title: "Waiting for your upgrade", body: "Your paid plan isn't active yet — still checking.", duration: 0 });
+        setTimeout(function () { pollSubscriptionActive(attempt + 1, endWait); }, 1500);
       } else {
-        toast({ kind: "info", title: "Finalizing your subscription", body: "This can take a moment — it'll update automatically." });
+        toast({ kind: "info", title: "Your paid plan isn't active yet", body: "This page updates if that changes. You can also reload it to check again." });
       }
     });
   }
