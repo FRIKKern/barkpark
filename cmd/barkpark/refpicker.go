@@ -58,6 +58,12 @@ func (p refPickerState) filteredRefItems() []Doc {
 	return out
 }
 
+// noMatches reports a search that hides every row. Nothing can be picked then,
+// not even "(clear)": enter after a typo must not empty the field.
+func (p refPickerState) noMatches() bool {
+	return p.filter != "" && len(p.filteredRefItems()) == 0
+}
+
 // publishedID strips the drafts. prefix — the Studio stores reference values
 // as Content.published_id(doc_id), so the TUI must write the same bare id.
 func publishedID(id string) string {
@@ -179,12 +185,13 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "up", "shift+tab":
-			if m.refPicker.cursor > 0 {
+			if m.refPicker.cursor > 0 && !m.refPicker.noMatches() {
 				m.refPicker.cursor--
 			}
 			return m, nil
 		default:
-			if msg.Type == tea.KeyRunes {
+			// The terminal sends a space as its own key type.
+			if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace {
 				m.refPicker.filter += string(msg.Runes)
 				m.clampRefCursor()
 			}
@@ -211,7 +218,7 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "up", "shift+tab", "k":
-		if m.refPicker.cursor > 0 {
+		if m.refPicker.cursor > 0 && !m.refPicker.noMatches() {
 			m.refPicker.cursor--
 		}
 		return m, nil
@@ -222,10 +229,14 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 // clampRefCursor keeps the cursor inside the filtered row span after the
-// filter narrows (row 0 is always the "(clear)" pin).
+// filter changes. A search never lands on row 0, the "(clear)" pin: with no
+// matches the cursor waits on row 1, where the first match will show up.
 func (m *model) clampRefCursor() {
 	if n := len(m.refPicker.filteredRefItems()); m.refPicker.cursor > n {
 		m.refPicker.cursor = n
+	}
+	if m.refPicker.cursor == 0 && m.refPicker.filter != "" {
+		m.refPicker.cursor = 1
 	}
 }
 
@@ -233,8 +244,12 @@ func (m *model) clampRefCursor() {
 // id for a document row, "" for the "(clear)" row — exactly the content value
 // the server expects for a reference field (matches Studio's select-ref /
 // clear-ref). The save itself stays on ctrl+s like every other field edit.
+// A search without matches picks nothing and stays open.
 func (m model) commitRefPick() (tea.Model, tea.Cmd) {
 	p := m.refPicker
+	if p.noMatches() {
+		return m, nil
+	}
 	m.refPicker = refPickerState{}
 
 	shown := p.filteredRefItems()
@@ -327,7 +342,7 @@ func (m model) renderRefPicker(width, height int) string {
 		start = m.refPicker.cursor - maxRows + 1
 	}
 	end := minInt(start+maxRows, total)
-	if start == 0 {
+	if start == 0 && !m.refPicker.noMatches() {
 		lines = append(lines, renderRefRow("∅", "(clear)", "", m.refPicker.cursor == 0))
 	}
 	for i, d := range shown {
