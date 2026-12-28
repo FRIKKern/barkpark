@@ -6,7 +6,7 @@ defmodule BarkparkCloud.ConsoleReaderCensus do
   ## SIDE A — what the plane MINTS
 
   The comment-stripped union of `error:`/`code:` string-KEY literals over
-  `cloud/lib/barkpark_cloud/web/router.ex` and `cloud/lib/barkpark_cloud/web/auth.ex`.
+  `cloud/lib/barkpark_cloud/web/router.ex`, `auth.ex` and `site_forms_change.ex`.
   Comment stripping matters in BOTH directions: the router's doc comments quote
   refusal shapes (`##   -> 401 {error: ...}`) that are documentation, not
   emitters. Only FULL-LINE comments are stripped; a code named solely in a
@@ -353,7 +353,7 @@ defmodule BarkparkCloud.ConsoleReaderCensusTest do
   ## The shape — both sides DERIVED, assertions SET-RELATIONSHIP only
 
   SIDE A (minted): the comment-stripped union of error:/code: string-key
-  literals over router.ex + auth.ex, re-derived every run.
+  literals over router.ex + auth.ex + site_forms_change.ex, re-derived every run.
 
   SIDE B (read): the D873 two-part rule — whole quoted slug literals on
   comment-stripped app.js lines UNION the bare identifier keyset of the
@@ -412,6 +412,7 @@ defmodule BarkparkCloud.ConsoleReaderCensusTest do
   # ../../ is cloud/ itself. No sibling tree outside cloud/ is read.
   @router Path.expand("../../lib/barkpark_cloud/web/router.ex", __DIR__)
   @auth Path.expand("../../lib/barkpark_cloud/web/auth.ex", __DIR__)
+  @site_forms Path.expand("../../lib/barkpark_cloud/web/site_forms_change.ex", __DIR__)
   @app_js Path.expand("../../priv/static/app.js", __DIR__)
 
   # ---------------------------------------------------------------------------
@@ -1757,7 +1758,12 @@ defmodule BarkparkCloud.ConsoleReaderCensusTest do
   defp emitted do
     router = Census.emitted_codes(Census.source!(@router, "router.ex"), "router.ex")
     auth = Census.emitted_codes(Census.source!(@auth, "auth.ex"), "auth.ex")
-    MapSet.union(router, auth)
+    router |> MapSet.union(auth) |> MapSet.union(site_forms_codes())
+  end
+
+  defp site_forms_codes do
+    name = "site_forms_change.ex"
+    Census.emitted_codes(Census.source!(@site_forms, name), name)
   end
 
   defp read do
@@ -1785,6 +1791,10 @@ defmodule BarkparkCloud.ConsoleReaderCensusTest do
     assert MapSet.member?(auth_codes, "unauthorized"),
            "auth.ex extraction no longer contains `unauthorized` — the extractor " <>
              "or the file has changed shape"
+
+    assert MapSet.member?(site_forms_codes(), "draft_left"),
+           "site_forms_change.ex extraction no longer contains `draft_left` — the " <>
+             "extractor or the file has changed shape"
 
     assert MapSet.member?(keyset, "forbidden"),
            "the ERRORS keyset no longer contains `forbidden` — the block parse " <>
