@@ -9213,8 +9213,8 @@
     container.querySelectorAll(".fleet-row[data-id]").forEach(function (row) {
       var go = function () { location.hash = "#instance/" + encodeURIComponent(row.getAttribute("data-id")); };
       row.addEventListener("click", go);
-      row.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+      row.addEventListener("keydown", function (e) { // Open Studio inside the row keeps its own keys
+        if (e.target === row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); go(); }
       });
     });
     container.querySelectorAll(".fleet-open-studio").forEach(function (b) {
@@ -14280,8 +14280,8 @@
     scope.querySelectorAll(".site-row[data-id]").forEach(function (row) {
       var go = function () { location.hash = "#site/" + encodeURIComponent(row.getAttribute("data-id")); };
       row.addEventListener("click", go);
-      row.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+      row.addEventListener("keydown", function (e) { // a link inside the row keeps its own keys
+        if (e.target === row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); go(); }
       });
     });
     // The "Visit ↗" link opens the LIVE site, and the "on <instance>" link
