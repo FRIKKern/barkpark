@@ -751,6 +751,96 @@ func TestRefPickerClearRowWorksInASearch(t *testing.T) {
 	}
 }
 
+// eraseInPicker presses backspace n times.
+func eraseInPicker(m model, n int) model {
+	for i := 0; i < n; i++ {
+		next, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		m = next.(model)
+	}
+	return m
+}
+
+// A search that is wiped again leaves the cursor where it was before, so enter
+// does not swap in another author.
+func TestRefPickerErasedSearchReturnsToTheValue(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		keys func(m model) model
+	}{
+		{"no matches", func(m model) model { return eraseInPicker(typeInPicker(m, "/zz"), 2) }},
+		{"one match", func(m model) model { return eraseInPicker(typeInPicker(m, "/kn"), 2) }},
+		{"two searches", func(m model) model {
+			m = eraseInPicker(typeInPicker(m, "/zz"), 2)
+			return eraseInPicker(typeInPicker(m, "kn"), 2)
+		}},
+		{"arrow down, then no matches", func(m model) model {
+			next, _ := typeInPicker(m, "/k").handleKey(tea.KeyMsg{Type: tea.KeyDown})
+			return eraseInPicker(typeInPicker(next.(model), "zz"), 3)
+		}},
+		{"cleared with esc", func(m model) model {
+			return press(t, press(t, typeInPicker(m, "/zz"), "esc"), "esc")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.keys(authorPicker())
+			if !m.refPicker.active || m.refPicker.filter != "" {
+				t.Fatalf("setup: want an open picker with an empty search, got %+v", m.refPicker)
+			}
+			if m.refPicker.cursor != 3 {
+				t.Errorf("cursor = %d, want 3 (the row of the current value)", m.refPicker.cursor)
+			}
+			m = press(t, m, "enter")
+			if m.dirty || m.getFieldValue("author") != "undset" {
+				t.Errorf("author = %q (dirty=%v), want undset untouched", m.getFieldValue("author"), m.dirty)
+			}
+		})
+	}
+}
+
+// A row picked with the arrows before the search is the one to return to.
+func TestRefPickerErasedSearchReturnsToTheRowBefore(t *testing.T) {
+	next, _ := authorPicker().handleKey(tea.KeyMsg{Type: tea.KeyUp})
+	m := eraseInPicker(typeInPicker(next.(model), "/zz"), 2)
+	if m.refPicker.cursor != 2 {
+		t.Errorf("cursor = %d, want 2 (the row chosen before the search)", m.refPicker.cursor)
+	}
+}
+
+// Arrows used in the search win: erasing it does not move the cursor back.
+func TestRefPickerErasedSearchKeepsAMovedCursor(t *testing.T) {
+	m := typeInPicker(authorPicker(), "/k")
+	for i := 0; i < 2; i++ {
+		next, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyUp})
+		m = next.(model)
+	}
+	m = eraseInPicker(m, 1)
+	if m.refPicker.cursor != 0 {
+		t.Errorf("cursor = %d, want 0 (the row the arrows chose)", m.refPicker.cursor)
+	}
+}
+
+func TestRefPickerSearchStartsOnTheFirstMatch(t *testing.T) {
+	m := typeInPicker(authorPicker(), "/s")
+	if got := m.refPicker.filteredRefItems(); len(got) != 3 {
+		t.Fatalf("setup: s should match all three, got %+v", got)
+	}
+	if m.refPicker.cursor != 1 {
+		t.Errorf("cursor = %d, want 1 (the first match)", m.refPicker.cursor)
+	}
+}
+
+func TestOptionPickerErasedSearchReturnsToTheValue(t *testing.T) {
+	stage := Field{Name: "stage", Title: "Stage", Type: FieldSelect,
+		Options: []string{"planning", "in progress", "review", "blocked", "completed", "archived"}}
+	m := typedModel([]Field{stage}, map[string]string{"stage": "review"})
+	m.openOptionPicker(stage)
+
+	m = press(t, eraseInPicker(typeInPicker(m, "/zz"), 2), "enter")
+	if m.dirty || m.getFieldValue("stage") != "review" {
+		t.Errorf("stage = %q (dirty=%v), want review untouched", m.getFieldValue("stage"), m.dirty)
+	}
+}
+
 // Long option lists use the same picker.
 func TestOptionPickerEnterWithoutMatchesKeepsTheValue(t *testing.T) {
 	stage := Field{Name: "stage", Title: "Stage", Type: FieldSelect,
