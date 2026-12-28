@@ -6,6 +6,10 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
   says "Publishes <date> <time>" while it is pending, and Cancel schedule
   cancels it. A past time is refused with a message. A seat that cannot
   publish, and a document with no draft, get no menu item.
+
+  The job publishes only the approved revision, so a saved change replaces
+  the line's promise with what is true, in every window, and the line opens
+  the same dialog and review to approve the draft again.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -13,7 +17,7 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
   import Phoenix.LiveViewTest
 
   alias Barkpark.{Accounts, Content, Repo, Tenancy, TenancyFixtures}
-  alias Barkpark.Content.ScheduledPublish
+  alias Barkpark.Content.{ScheduledPublish, ScheduledPublishes}
   alias Barkpark.Tenancy.{Role, RolePermission}
   alias BarkparkWeb.Studio.Caps
 
@@ -22,6 +26,7 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
   @item ~s([data-desk-doc-action="schedule-publish"])
   @dialog ~s([data-desk-dialog="schedule-publish"])
   @pending "[data-desk-schedule-pending]"
+  @again "[data-desk-schedule-pending] [data-desk-schedule-again]"
   @needs_approval "The draft changed and must be approved again to be published."
 
   setup do
@@ -187,6 +192,176 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
 
     refute has_element?(view, @pending, "Publishes")
     assert has_element?(view, @pending, @needs_approval)
+  end
+
+  test "an unchanged draft keeps the promise, also after a reload", %{conn: conn} = c do
+    conn = user_conn(conn, c.ws_id, "admin")
+    view = open(conn, c)
+    plan(view, c)
+    # The same title posted again saves nothing.
+    type_title(view, "Soon")
+
+    for v <- [view, open(conn, c)] do
+      assert has_element?(v, @pending, "Publishes")
+      refute has_element?(v, @pending, @needs_approval)
+      refute has_element?(v, @again)
+    end
+  end
+
+  test "someone else's save says so in an open window, and after a reload", %{conn: conn} = c do
+    mine = user_conn(conn, c.ws_id, "admin")
+    a = open(mine, c)
+    b = open(user_conn(conn, c.ws_id, "admin"), c)
+    plan(a, c)
+    # B hears of the schedule too.
+    assert eventually(fn -> has_element?(b, @pending, "Publishes") end)
+
+    type_title(b, "Theirs")
+
+    assert has_element?(b, @pending, @needs_approval)
+    assert eventually(fn -> has_element?(a, @pending, @needs_approval) end)
+    refute has_element?(a, @pending, "Publishes")
+
+    assert has_element?(open(mine, c), @pending, @needs_approval)
+  end
+
+  # The words are back, the approved revision is not: the job refuses it.
+  test "a change that is undone still needs a new approval", %{conn: conn} = c do
+    view = open(user_conn(conn, c.ws_id, "admin"), c)
+    row = plan(view, c)
+    type_title(view, "Sooner")
+    line = view |> element(@pending) |> render()
+
+    type_title(view, "Soon")
+
+    # The same line: a save after the first does not write it anew.
+    assert view |> element(@pending) |> render() == line
+    assert has_element?(view, @pending, @needs_approval)
+    assert {:ok, %{status: "failed"}} = ScheduledPublishes.run(row.id)
+    assert {:error, _} = Content.get_document(c.id, c.type, @dataset)
+    # The page hears that it ended.
+    assert eventually(fn -> not has_element?(view, @pending) end)
+  end
+
+  test "the line schedules and approves again; the new schedule takes the old one's place",
+       %{conn: conn} = c do
+    conn = user_conn(conn, c.ws_id, "admin")
+    view = open(conn, c)
+    other = open(conn, c)
+    old = plan(view, c)
+    type_title(view, "Sooner")
+
+    view |> element(@again) |> render_click()
+
+    # The dialog offers the time it had.
+    {:ok, local} = DateTime.shift_zone(old.publish_at, c.zone, Tz.TimeZoneDatabase)
+    value = Calendar.strftime(local, "%Y-%m-%dT%H:%M")
+    assert has_element?(view, ~s(#{@dialog} input[name="at"][value="#{value}"]))
+
+    view |> element("#{@dialog} form") |> render_submit(%{"at" => value})
+    assert has_element?(view, "#approve-publication", "Approve and schedule")
+    # Nothing is approved, or cancelled, before the review is confirmed.
+    assert [%{id: id, status: "scheduled"}] = rows(c.id)
+    assert id == old.id
+
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
+
+    {:ok, draft} = Content.get_document("drafts." <> c.id, c.type, @dataset)
+    assert [new] = Enum.filter(rows(c.id), &(&1.status == "scheduled"))
+    assert new.id != old.id
+    assert new.draft_rev == draft.rev
+    assert Repo.get(ScheduledPublish, old.id).status == "cancelled"
+
+    assert has_element?(view, @pending, "Publishes")
+    refute has_element?(view, @again)
+    assert eventually(fn -> has_element?(other, @pending, "Publishes") end)
+
+    assert {:ok, %{status: "published"}} = ScheduledPublishes.run(new.id)
+    assert {:ok, %{title: "Sooner"}} = Content.get_document(c.id, c.type, @dataset)
+  end
+
+  test "a draft changed during the new review is refused, and the old schedule stays",
+       %{conn: conn} = c do
+    view = open(user_conn(conn, c.ws_id, "admin"), c)
+    b = open(user_conn(conn, c.ws_id, "admin"), c)
+    old = plan(view, c)
+    type_title(view, "Sooner")
+
+    view |> element(@again) |> render_click()
+    {value, _at, _local} = ahead(c.zone)
+    view |> element("#{@dialog} form") |> render_submit(%{"at" => value})
+    type_title(b, "Theirs")
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
+
+    assert has_element?(view, "#{@dialog} [data-desk-schedule-error]", "The document changed.")
+    assert [%{id: id, status: "scheduled"}] = rows(c.id)
+    assert id == old.id
+    assert has_element?(view, @pending, @needs_approval)
+  end
+
+  test "Cancel schedule on a changed draft: the line goes and stays away", %{conn: conn} = c do
+    view = open(user_conn(conn, c.ws_id, "admin"), c)
+    plan(view, c)
+    type_title(view, "Sooner")
+
+    view |> element("#{@pending} [data-desk-schedule-cancel]") |> render_click()
+    assert [%{status: "cancelled"}] = rows(c.id)
+    refute has_element?(view, @pending)
+
+    type_title(view, "Later")
+    refute has_element?(view, @pending)
+  end
+
+  test "a seat that cannot publish reads it, with no way to approve", %{conn: conn} = c do
+    view = open(user_conn(conn, c.ws_id, "admin"), c)
+    old = plan(view, c)
+    type_title(view, "Sooner")
+
+    reader = open(user_conn(conn, c.ws_id, reader_role(c.ws_id)), c, @menu)
+    assert has_element?(reader, @pending, @needs_approval)
+    refute has_element?(reader, @again)
+
+    {value, _at, _local} = ahead(c.zone)
+    render_hook(reader, "desk-schedule-open", %{})
+    render_hook(reader, "desk-schedule-publish", %{"at" => value})
+    refute has_element?(reader, @dialog)
+    assert [%{id: id, status: "scheduled"}] = rows(c.id)
+    assert id == old.id
+  end
+
+  test "a schedule that ran leaves no line in an open window", %{conn: conn} = c do
+    view = open(user_conn(conn, c.ws_id, "admin"), c)
+    row = plan(view, c)
+    past = DateTime.add(DateTime.utc_now(), -5)
+    row |> Ecto.Changeset.change(publish_at: past) |> Repo.update!()
+
+    assert {:ok, %{status: "published"}} = ScheduledPublishes.run(row.id)
+
+    assert eventually(fn -> not has_element?(view, @pending) end)
+  end
+
+  test "a scheduled draft that was discarded has nothing to publish", %{conn: conn} = c do
+    {:ok, _} = Content.publish_document(c.id, c.type, @dataset)
+    view = open(user_conn(conn, c.ws_id, "admin"), c)
+    type_title(view, "Next")
+    plan(view, c)
+
+    {:ok, _} = Content.discard_draft(c.id, c.type, @dataset)
+
+    assert eventually(fn -> has_element?(view, @pending, "There is no draft to publish.") end)
+    refute has_element?(view, @pending, "Publishes")
+    refute has_element?(view, @again)
+  end
+
+  # Schedules from before approvals were kept fail closed at run time.
+  test "a schedule with no approval on it asks for one", %{conn: conn} = c do
+    conn = user_conn(conn, c.ws_id, "admin")
+    row = plan(open(conn, c), c)
+    row |> Ecto.Changeset.change(approval_digest: nil, draft_rev: nil) |> Repo.update!()
+
+    view = open(conn, c)
+    assert has_element?(view, @pending, @needs_approval)
+    assert has_element?(view, @again)
   end
 
   test "a past time is refused with a message, and nothing is scheduled", %{conn: conn} = c do
