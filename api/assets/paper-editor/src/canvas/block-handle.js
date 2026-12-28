@@ -160,6 +160,8 @@ export function moveTopLevel(editor, from, to, { caretStays = false } = {}) {
     editor.view.dispatch(tr);
     editor.commands.focus();
   } else focusInto(editor, tr, insertAt + 1);
+  // A veto drops the move and its opening history boundary together.
+  if (editor.state.doc === state.doc) return false;
   editor.view.dispatch(closeHistory(editor.state.tr));
   return true;
 }
