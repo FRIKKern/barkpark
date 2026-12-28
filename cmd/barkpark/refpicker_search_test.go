@@ -597,12 +597,15 @@ func TestRefPickerNoMatchesAndBackspace(t *testing.T) {
 		cursor: 1, filtering: true, filter: "zzz",
 	}}
 	m.clampRefCursor()
-	if m.refPicker.cursor != 0 {
-		t.Errorf("cursor should clamp to the (clear) row on no matches, got %d", m.refPicker.cursor)
+	if m.refPicker.cursor != 1 {
+		t.Errorf("cursor should wait on the first match, not on the (clear) row, got %d", m.refPicker.cursor)
 	}
 	out := m.renderRefPicker(100, 30)
 	if !strings.Contains(out, "no matches") {
 		t.Errorf("empty filter result should say so:\n%s", out)
+	}
+	if strings.Contains(out, "▸") || strings.Contains(out, "(clear)") {
+		t.Errorf("no row can be picked when nothing matches:\n%s", out)
 	}
 
 	next, _ := m.handleRefPickerKey(tea.KeyMsg{Type: tea.KeyBackspace})
@@ -635,6 +638,137 @@ func TestRefPickerBackspaceTrimsAWholeLetter(t *testing.T) {
 	}
 	if got := m.refPicker.filteredRefItems(); len(got) != 1 || got[0].ID != "bjornson" {
 		t.Errorf("filter Bj = %+v, want just the Bjørnson row", got)
+	}
+}
+
+// authorPicker is an open document whose author is undset, with the picker
+// open on that field and the cursor on the current value.
+func authorPicker() model {
+	m := typedModel([]Field{
+		{Name: "author", Title: "Author", Type: FieldReference, RefType: "author"},
+	}, map[string]string{"author": "undset"})
+	m.refPicker = refPickerState{
+		active: true, fieldName: "author", refType: "author",
+		items: []Doc{
+			{ID: "knut", Title: "Knut Hamsun"},
+			{ID: "drafts.ibsen", Title: "Henrik Ibsen"},
+			{ID: "undset", Title: "Sigrid Undset"},
+		},
+		cursor: 3,
+	}
+	return m
+}
+
+// typeInPicker sends text one key at a time, the way the terminal does: a
+// space arrives as KeySpace, every other letter as KeyRunes.
+func typeInPicker(m model, text string) model {
+	for _, r := range text {
+		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
+		if r == ' ' {
+			msg.Type = tea.KeySpace
+		}
+		next, _ := m.handleKey(msg)
+		m = next.(model)
+	}
+	return m
+}
+
+func TestRefPickerFilterTakesASpace(t *testing.T) {
+	m := typeInPicker(authorPicker(), "/Knut Ham")
+	if m.refPicker.filter != "Knut Ham" {
+		t.Fatalf("filter = %q, want %q", m.refPicker.filter, "Knut Ham")
+	}
+	m = press(t, m, "enter")
+	if m.refPicker.active || m.dirtyValues["author"] != "knut" {
+		t.Errorf("picked %q (open=%v), want knut", m.dirtyValues["author"], m.refPicker.active)
+	}
+}
+
+// Enter with nothing to pick keeps the value and the open picker, while typing
+// and after esc, and also after an arrow up.
+func TestRefPickerEnterWithoutMatchesKeepsTheValue(t *testing.T) {
+	up := tea.KeyMsg{Type: tea.KeyUp}
+	for _, tc := range []struct {
+		name string
+		keys func(m model) model
+	}{
+		{"typing", func(m model) model { return m }},
+		{"typing, arrow up", func(m model) model {
+			next, _ := m.handleKey(up)
+			return next.(model)
+		}},
+		{"after esc", func(m model) model { return press(t, m, "esc") }},
+		{"after esc, arrow up", func(m model) model {
+			next, _ := press(t, m, "esc").handleKey(up)
+			return next.(model)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := press(t, tc.keys(typeInPicker(authorPicker(), "/zzz")), "enter")
+			if m.dirty || m.getFieldValue("author") != "undset" {
+				t.Errorf("author = %q (dirty=%v), want undset untouched", m.getFieldValue("author"), m.dirty)
+			}
+			if !m.refPicker.active || m.refPicker.filter != "zzz" {
+				t.Errorf("the picker should stay open on the search, got %+v", m.refPicker)
+			}
+		})
+	}
+}
+
+func TestRefPickerCursorReturnsToTheFirstMatch(t *testing.T) {
+	m := typeInPicker(authorPicker(), "/knx")
+	if got := m.refPicker.filteredRefItems(); len(got) != 0 {
+		t.Fatalf("setup: knx should match nothing, got %+v", got)
+	}
+	next, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	m = next.(model)
+	if m.refPicker.cursor != 1 {
+		t.Fatalf("cursor = %d, want 1 (the first match)", m.refPicker.cursor)
+	}
+	m = press(t, m, "enter")
+	if m.dirtyValues["author"] != "knut" {
+		t.Errorf("author = %q, want knut", m.getFieldValue("author"))
+	}
+}
+
+// A search started from the "(clear)" row picks its match; it does not clear.
+func TestRefPickerSearchLeavesTheClearRow(t *testing.T) {
+	m := authorPicker()
+	m.refPicker.cursor = 0
+	m = press(t, typeInPicker(m, "/kn"), "enter")
+	if m.dirtyValues["author"] != "knut" {
+		t.Errorf("author = %q, want knut", m.getFieldValue("author"))
+	}
+}
+
+// "(clear)" is still one arrow up from the first match.
+func TestRefPickerClearRowWorksInASearch(t *testing.T) {
+	m := typeInPicker(authorPicker(), "/kn")
+	next, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyUp})
+	m = press(t, next.(model), "enter")
+	if val, ok := m.dirtyValues["author"]; !ok || val != "" {
+		t.Errorf("author = %q (edited=%v), want it cleared", val, ok)
+	}
+}
+
+// Long option lists use the same picker.
+func TestOptionPickerEnterWithoutMatchesKeepsTheValue(t *testing.T) {
+	stage := Field{Name: "stage", Title: "Stage", Type: FieldSelect,
+		Options: []string{"planning", "in progress", "review", "blocked", "completed", "archived"}}
+	open := func() model {
+		m := typedModel([]Field{stage}, map[string]string{"stage": "review"})
+		m.openOptionPicker(stage)
+		return m
+	}
+
+	m := press(t, typeInPicker(open(), "/zzz"), "enter")
+	if m.dirty || m.getFieldValue("stage") != "review" {
+		t.Errorf("stage = %q (dirty=%v), want review untouched", m.getFieldValue("stage"), m.dirty)
+	}
+
+	m = press(t, typeInPicker(open(), "/in p"), "enter")
+	if m.dirtyValues["stage"] != "in progress" {
+		t.Errorf("stage = %q, want in progress", m.getFieldValue("stage"))
 	}
 }
 
