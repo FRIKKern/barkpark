@@ -184,6 +184,38 @@ test("two quick shortcuts and the words typed right after take three undos", asy
   canvas.redo();
   assert.deepEqual(texts(canvas), ["Apple", "Cheese", "Date", "Bread rolls"]);
 });
+for (const [reason, blocks, word, key] of [
+  ["a locked title", [{ id: "t", type: "heading", level: 1, role: "title", locked: true, text: "Title" }, ...FOUR], "Apple", "ArrowUp"],
+  ["the top", FOUR, "Apple", "ArrowUp"],
+  ["the bottom", FOUR, "Date", "ArrowDown"],
+]) test(`a move blocked by ${reason} keeps both letters in one undo`, async () => {
+  const canvas = await mount({}, blocks);
+  const start = doc(canvas).toJSON();
+  select(canvas, at(canvas, word, word.length));
+  type(canvas, "a");
+  const typed = doc(canvas).toJSON();
+  assert.ok(press(canvas, key, { ctrlKey: true, shiftKey: true, keyCode: key === "ArrowUp" ? 38 : 40 }).prevented);
+  assert.deepEqual(doc(canvas).toJSON(), typed);
+  type(canvas, "b");
+  assert.ok(texts(canvas).includes(word + "ab"));
+  canvas.undo();
+  assert.deepEqual(doc(canvas).toJSON(), start);
+  assert.equal(canvas.can("undo"), false);
+  canvas.redo();
+  assert.ok(texts(canvas).includes(word + "ab"));
+});
+test("holding the move key gives one undo per move and none for repeats at the edge", async () => {
+  const canvas = await mount({}, FOUR);
+  select(canvas, at(canvas, "Bread", 5));
+  down(canvas);
+  for (let i = 0; i < 3; i++) press(canvas, "ArrowDown", { ctrlKey: true, shiftKey: true, keyCode: 40, repeat: true });
+  assert.deepEqual(ids(canvas), ["a", "c", "d", "b"]);
+  canvas.undo();
+  assert.deepEqual(ids(canvas), ["a", "c", "b", "d"]);
+  canvas.undo();
+  assert.deepEqual(ids(canvas), ["a", "b", "c", "d"]);
+  assert.equal(canvas.can("undo"), false);
+});
 test("dropping back in place adds no undo", async () => {
   const canvas = await mount({}, FOUR);
   drop(canvas, 2);
