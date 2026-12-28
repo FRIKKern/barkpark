@@ -118,6 +118,23 @@ func TestRunExportIsWholeOnADriveThatCannotSync(t *testing.T) {
 	}
 }
 
+// The Windows numbers count as "cannot sync" on Windows only.
+func TestSyncUnsupportedKnowsTheWindowsNumbers(t *testing.T) {
+	for _, c := range []struct {
+		goos  string
+		errno syscall.Errno
+		want  bool
+	}{
+		{"windows", 1, true}, {"windows", 87, true},
+		{"linux", 1, false}, {"darwin", 1, false}, {"linux", 87, false},
+		{"windows", syscall.ENOSPC, false}, {"darwin", syscall.EIO, false}, {"linux", syscall.EIO, false},
+	} {
+		if got := syncUnsupported(c.goos, &os.PathError{Op: "sync", Path: "out", Err: c.errno}); got != c.want {
+			t.Errorf("%s, error %d: unsupported = %v, want %v", c.goos, int(c.errno), got, c.want)
+		}
+	}
+}
+
 // When bp cannot tell what stdout is, it still asks for the sync. A file that
 // answers nothing at all is not a whole backup.
 func TestRunExportFailsWhenStdoutCannotBeExamined(t *testing.T) {

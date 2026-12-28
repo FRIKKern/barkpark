@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/FRIKKern/barkpark/internal/apiclient"
@@ -301,10 +300,14 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 	// writeLine puts one line in the output. It does not count documents:
 	// the server's incomplete marker goes through it too, and is no document.
 	// A failed write ends the export: `bp export > backup.ndjson` on a full
-	// disk must not go on and report a whole backup.
+	// disk must not go on and report a whole backup. A Windows reader that has
+	// gone is no such fault: the export reads on.
 	var writeErr error
 	writeLine := func(line string) error {
 		n, err := io.WriteString(out.stdout, line+"\n")
+		if windowsReaderGone(err) {
+			n, err = len(line)+1, nil
+		}
 		byteCount += int64(n)
 		writeErr = err
 		return err
@@ -403,7 +406,9 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 	// proof of truncation and `bp import` refuses it even with no sidecar.
 	var incomplete *apiclient.ExportIncompleteError
 	if errors.As(err, &incomplete) {
-		_ = writeLine(incomplete.Line)
+		if werr := writeLine(incomplete.Line); werr != nil {
+			err = fmt.Errorf("%w; and the line that marks the output as incomplete could not be written: %v", err, werr)
+		}
 	}
 
 	// The output is PARTIAL whenever the stream did not run to completion. An
@@ -452,6 +457,10 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 	} else if err := flush(); err != nil {
 		out.errf("export: cannot flush the output: %v — %s is PARTIAL, do not restore from it", err, target)
 		return exitGeneric
+	} else if sigCtx.Err() != nil {
+		// Ctrl-C during the sync, which can be long on a slow drive.
+		out.errf("export: INTERRUPTED after the last document — %s holds all %d documents, but the run did not finish", target, docs)
+		return exitGeneric
 	}
 
 	if subset {
@@ -486,25 +495,6 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		return exportMedia(out, ctx, dataset, mediaDir, wanted)
 	}
 	return exitOK
-}
-
-// syncStdout asks the disk under a redirected stdout whether every byte landed:
-// a network drive can take the writes and report the loss only here. A
-// terminal, a pipe, and a drive that cannot sync have no answer to give.
-func syncStdout(w io.Writer) error {
-	s, ok := w.(interface{ Sync() error })
-	if !ok {
-		return nil
-	}
-	if f, ok := w.(*os.File); ok {
-		if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
-			return nil
-		}
-	}
-	if err := s.Sync(); !errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, syscall.EINVAL) {
-		return err
-	}
-	return nil
 }
 
 // writeExportMeta writes the sidecar — called ONLY after a clean stream and a
