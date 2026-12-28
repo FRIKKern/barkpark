@@ -199,6 +199,14 @@ let failed = 0;
   let folders; // folder id -> the files in it
   let inUse; // files documents use: refused without force
   let held; // request name -> { wait, open }: the answer waits for open()
+  let broken; // the folder whose files cannot be read
+  // The grid's end comes into view: jsdom has no layout, so the test says when.
+  let atEnd;
+  window.IntersectionObserver = class {
+    constructor(seen) { atEnd = () => seen([{ isIntersecting: true }]); }
+    observe() {}
+    disconnect() {}
+  };
   const hold = (name) => {
     let open;
     const wait = new Promise((r) => (open = r));
@@ -233,8 +241,11 @@ let failed = 0;
       return json(200, { result: { id: "col-new" } });
     }
     if (name === "folders") return json(200, { result: { collections: Object.keys(folders).map((id) => ({ id, title: id, kind: "folder" })) } });
+    if (folder && folder === broken) return json(500, {});
     const list = folder ? folders[folder] : Object.values(folders).flat();
-    return json(200, { result: { hits: list, total: list.length, facets: {} } });
+    const { offset, limit } = Object.fromEntries(new URL(path, "http://localhost/").searchParams);
+    const page = list.slice(Number(offset), Number(offset) + Number(limit));
+    return json(200, { result: { hits: page, total: list.length, facets: {} } });
   };
 
   // The library with folder A open and `ticks` ticked in it.
@@ -242,6 +253,7 @@ let failed = 0;
     folders = { "col-a": ["a1", "a2"].map(file), "col-b": ["b1", "b2"].map(file) };
     inUse = [];
     held = {};
+    broken = null;
     const el = await mount(0);
     openFolder(el, "col-a");
     await tick();
@@ -382,6 +394,50 @@ let failed = 0;
     await tryToDelete(el, "a1");
     assert.deepEqual(deletes(), []);
   });
+
+  // The next page is asked for while a folder is being made: it is the new
+  // folder's, and must not make the old files on screen count as that folder's.
+  const nextPage = [
+    ["Load more", (el) => el.querySelector(".bp-ae-load-more").click()],
+    ["scrolling to the end", () => atEnd()],
+  ];
+  // Folder A with one of its two files read.
+  async function halfOfFolderA() {
+    const el = await inFolderA();
+    el._pageSize = 1;
+    el.querySelector(".bp-ae-sort").dispatchEvent(new window.Event("change"));
+    await tick();
+    assert.deepEqual(shown(el), ["asset-a1"], "there is more to read in folder A");
+    return el;
+  }
+  for (const [way, more] of nextPage) {
+    for (const [answer, fails] of [["is empty", false], ["cannot be read", true]]) {
+      await check(`${way} on the way to a new folder that ${answer} does not unlock the old files`, async () => {
+        const el = await halfOfFolderA();
+        const listed = hold("folders");
+        if (fails) broken = "col-new";
+        await newFolder(el);
+        more(el);
+        await tryToDelete(el, "a1");
+        await tick();
+        await tryToDelete(el, "a1");
+        assert.deepEqual(deletes(), [], "no file of folder A is deleted in the new folder");
+        assert.deepEqual(shown(el), [], "folder A's files are not shown as the new folder's");
+        broken = null;
+        await listed();
+        assert.deepEqual(shown(el), []);
+        assert.deepEqual(ticked(el), []);
+      });
+    }
+    await check(`control: ${way} in the folder on screen adds the next files and keeps the ticks`, async () => {
+      const el = await halfOfFolderA();
+      clickBox(el, "a1");
+      more(el);
+      await tick();
+      assert.deepEqual(shown(el), ["asset-a1", "asset-a2"]);
+      assert.deepEqual(ticked(el), ["asset-a1"]);
+    });
+  }
 
   // (c) The answer to a delete comes after its folder was left.
   await check("a late refusal does not offer Delete anyway in the next folder", async () => {
