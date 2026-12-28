@@ -17,7 +17,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PropertyControls do
   @spec describe(map(), map() | nil) :: map()
   def describe(%{type: "field-select"} = descriptor, field) do
     field = field || %{}
-    options = SelectOptions.normalize(field["options"] || field[:options])
+    declared = SelectOptions.list(field["options"] || field[:options])
+    options = declared |> Enum.filter(&usable?/1) |> SelectOptions.normalize()
     Map.put(descriptor, :select_options, options)
   end
 
@@ -48,6 +49,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PropertyControls do
     do: Map.put(block, :__picker, flags)
 
   def apply_to(block, _descriptor), do: block
+
+  # A choice whose value or shown title is an object or a list is left out, in
+  # Beta only: `SelectOptions` crashes on an object, and Classic, which shares it,
+  # still draws a list of text.
+  defp usable?(%{} = option) do
+    value = Map.get(option, "value", option[:value])
+    title = option["title"] || option[:title] || option["label"] || option[:label]
+    not Enum.any?([value, title], &(is_map(&1) or is_list(&1)))
+  end
+
+  defp usable?(_option), do: true
 
   defp text(value) when is_binary(value) or is_atom(value) or is_number(value),
     do: to_string(value)

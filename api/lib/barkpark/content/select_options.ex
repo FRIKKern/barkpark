@@ -24,15 +24,21 @@ defmodule Barkpark.Content.SelectOptions do
 
   @type option :: %{value: String.t(), label: String.t()}
 
-  defguardp is_scalar(v) when is_binary(v) or is_atom(v) or is_number(v)
-
   @spec normalize(term()) :: [option()]
   def normalize(opts) when is_list(opts) do
     opts
     |> Enum.map(fn
-      %{"value" => v} = o -> option(v, label_of(o, v))
-      %{value: v} = o -> option(v, label_of(o, v))
-      v -> option(v, v)
+      %{"value" => v} = o ->
+        %{value: to_string(v), label: to_string(label_of(o, v))}
+
+      %{value: v} = o ->
+        %{value: to_string(v), label: to_string(label_of(o, v))}
+
+      v when is_binary(v) or is_atom(v) or is_number(v) ->
+        %{value: to_string(v), label: to_string(v)}
+
+      _ ->
+        nil
     end)
     |> Enum.reject(&is_nil/1)
   end
@@ -61,13 +67,6 @@ defmodule Barkpark.Content.SelectOptions do
   def radio?(%{options: %{layout: "radio"}}), do: true
   def radio?(%{raw: %{} = raw}), do: radio?(raw)
   def radio?(_), do: false
-
-  # An option whose value or title is an object or a list is left out: it has no
-  # text to show or store, and one of them must not take the whole form down.
-  defp option(v, label) when is_scalar(v) and is_scalar(label),
-    do: %{value: to_string(v), label: to_string(label)}
-
-  defp option(_v, _label), do: nil
 
   defp label_of(o, v) do
     Map.get(o, "title") || Map.get(o, :title) || Map.get(o, "label") || Map.get(o, :label) || v
