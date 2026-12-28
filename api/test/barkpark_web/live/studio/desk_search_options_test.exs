@@ -4,8 +4,8 @@ defmodule BarkparkWeb.Studio.DeskSearchOptionsTest do
   (keyboard.spec.ts J19): the focus stays in the box, the hits are options in
   a listbox, the first is lit as they come (`aria-activedescendant`).
   ArrowDown and ArrowUp move the light in the browser with nothing sent
-  (`bp-desk.js`, `__desk_search_light.test.mjs`); Enter sends the lit index
-  in the form's `lit` field and opens that hit.
+  (`bp-desk.js`, `__desk_search_light.test.mjs`). Enter identifies the hit
+  by its type, document id and the query that produced the list.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -97,13 +97,28 @@ defmodule BarkparkWeb.Studio.DeskSearchOptionsTest do
     assert attr(view, "#desk-search-form #desk-search-lit", "value") == "0"
   end
 
+  defp selection(view, option) do
+    %{
+      "shown" => attr(view, "#desk-search-options", "data-query"),
+      "hit_type" => attr(view, "#" <> option, "data-hit-type"),
+      "hit_id" => attr(view, "#" <> option, "data-hit-doc")
+    }
+  end
+
+  defp stays_open(%{proxy: {ref, topic, _}} = view) do
+    refute_receive {^ref, {:patch, ^topic, _}}, 100
+    refute_push_event(view, "bp:focus-new-doc", %{})
+    assert has_element?(view, "#dk-search-dialog #desk-search-input")
+  end
+
   test "Enter opens the lit hit", %{conn: conn, base: base} do
     view = searched(conn, base, "optic")
     [_, {second, _}, _] = options(view)
     href = attr(view, "#" <> second, "href")
 
     # The browser moved the light down one: the form says so.
-    view |> form("#desk-search-form") |> render_submit(%{"value" => "optic", "lit" => "1"})
+    params = Map.merge(selection(view, second), %{"value" => "optic", "lit" => "1"})
+    view |> form("#desk-search-form") |> render_submit(params)
     assert_patch(view, href)
     # Its first field takes the focus once its editor is drawn (`bp-desk.js`).
     assert_push_event(view, "bp:focus-new-doc", %{id: "dso-" <> _})
@@ -119,11 +134,87 @@ defmodule BarkparkWeb.Studio.DeskSearchOptionsTest do
     assert lit(view) == nil
   end
 
-  test "a lit index that is no hit opens the first", %{conn: conn, base: base} do
+  test "an invalid index cannot override a valid selection of the first hit", %{
+    conn: conn,
+    base: base
+  } do
     view = searched(conn, base, "optic")
     first = attr(view, "#" <> lit(view), "href")
 
-    view |> form("#desk-search-form") |> render_submit(%{"value" => "optic", "lit" => "9"})
+    params = Map.merge(selection(view, lit(view)), %{"value" => "optic", "lit" => "9"})
+    view |> form("#desk-search-form") |> render_submit(params)
     assert_patch(view, first)
+  end
+
+  test "neither a legacy index nor a missing or mismatched identity opens a hit", %{
+    conn: conn,
+    base: base
+  } do
+    view = searched(conn, base, "optic")
+    selected = selection(view, lit(view))
+
+    for params <- [
+          %{"lit" => "1"},
+          %{"lit" => "9"},
+          %{selected | "hit_id" => "gone"},
+          %{selected | "hit_type" => "other"},
+          %{selected | "shown" => "old"}
+        ] do
+      render_submit(view, "desk-search-open", Map.put(params, "value", "optic"))
+      stays_open(view)
+    end
+  end
+
+  test "a reordered list opens the same document even when its row changes", %{
+    conn: conn,
+    base: base
+  } do
+    view = searched(conn, base, "optic")
+    [_, {second, _}, _] = options(view)
+    selected = selection(view, second)
+    href = attr(view, "#" <> second, "href")
+
+    add_notes(["Optic aaa"])
+
+    view |> form("#desk-search-form") |> render_change(%{"value" => "optic"})
+    refute selection(view, second) == selected
+    params = Map.merge(selected, %{"value" => "optic", "lit" => "1"})
+    render_submit(view, "desk-search-open", params)
+    assert_patch(view, href)
+  end
+
+  defp add_notes(titles) do
+    for title <- titles do
+      id = title |> String.downcase() |> String.replace(" ", "-")
+      {:ok, _} = Content.create_document(@type_name, %{"doc_id" => id, "title" => title}, @dataset)
+    end
+  end
+
+  for timing <- [:before_debounce, :before_patch] do
+    test "Enter on Solur #{timing} cannot open Solstol", %{conn: conn, base: base} do
+      add_notes(["Sol", "Solur"])
+
+      view = searched(conn, base, "sol")
+      selected = selection(view, "desk-search-hit-1")
+      assert selected == %{"shown" => "sol", "hit_type" => @type_name, "hit_id" => "solur"}
+
+      add_notes(["Solseng", "Solstol"])
+
+      if unquote(timing) == :before_patch do
+        view |> form("#desk-search-form") |> render_change(%{"value" => "sols"})
+      end
+
+      params = Map.merge(selected, %{"value" => "sols", "lit" => "1"})
+      render_submit(view, "desk-search-open", params)
+      stays_open(view)
+      assert has_element?(view, "#desk-search-hit-0", "Solseng")
+      assert has_element?(view, "#desk-search-hit-1", "Solstol")
+
+      current = selection(view, "desk-search-hit-1")
+      href = attr(view, "#desk-search-hit-1", "href")
+      render_submit(view, "desk-search-open", Map.put(current, "value", "sols"))
+      assert_patch(view, href)
+      assert_push_event(view, "bp:focus-new-doc", %{id: "solstol", search: true})
+    end
   end
 end

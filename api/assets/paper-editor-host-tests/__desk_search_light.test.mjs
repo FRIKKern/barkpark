@@ -3,9 +3,9 @@
 //
 // ArrowDown and ArrowUp move the light (aria-selected, aria-activedescendant)
 // at once, with nothing sent to the server; the form's `lit` field carries
-// the lit index for Enter. A patch that re-draws the same hits keeps the
-// light where the keys left it; new hits start again at the first, as the
-// server draws them.
+// the local index. Enter sends the highlighted document and its query.
+// A patch that re-draws the same hits keeps the light where the keys
+// left it. New hits start again at the first, as the server draws them.
 //
 // Runs the TRACKED static asset api/priv/static/assets/bp-desk.js under jsdom.
 //
@@ -25,10 +25,11 @@ await import("../../priv/static/assets/bp-desk.js");
 // The server's drawing: the first hit lit.
 const options = (ids) =>
   ids
-    .map((id, i) => `<a href="${BASE}/post;${id}" id="desk-search-hit-${i}" role="option" aria-selected="${i === 0}" data-desk-hit>${id}</a>`)
+    .map((id, i) => `<a href="${BASE}/post;${id}" id="desk-search-hit-${i}" role="option" aria-selected="${i === 0}" data-desk-hit data-hit-type="post" data-hit-doc="${id}">${id}</a>`)
     .join("");
 const search = (ids) =>
-  `<form id="desk-search-form"><input id="desk-search-input" type="search" name="value" role="combobox" aria-activedescendant="desk-search-hit-0" /><input type="hidden" id="desk-search-lit" name="lit" value="0" /></form>` +
+  `<form id="desk-search-form"><input id="desk-search-input" type="search" name="value" role="combobox" aria-activedescendant="desk-search-hit-0" /><input type="hidden" id="desk-search-lit" name="lit" value="0" disabled />` +
+  `<input type="hidden" name="shown" /><input type="hidden" name="hit_type" /><input type="hidden" name="hit_id" /></form>` +
   `<div id="desk-search-hits"><div id="desk-search-options" role="listbox">${options(ids)}</div></div>`;
 
 window.document.body.innerHTML =
@@ -71,7 +72,7 @@ $("desk-search-lit").setAttribute("value", "0");
 await tick();
 assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"], field: "1" });
 
-// Enter sends the lit index with the form.
+// Enter keeps the local index in sync.
 $("desk-search-lit").value = "0";
 key("Enter");
 assert.equal($("desk-search-lit").value, "1", "Enter's form carries the lit hit");
@@ -116,11 +117,51 @@ assert.ok(dialog.open, "the dialog is open");
 assert.equal(window.document.activeElement, $("desk-search-input"));
 // "/" typed in the box is a character.
 assert.ok(!key("/").defaultPrevented, '"/" in the box is the box\'s');
-// A submitted search (Enter) puts the dialog away, and the focus goes on
-// with what it opens, not back to where "/" was pressed.
-$("desk-search-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-assert.ok(!dialog.open, "Enter's form closes the dialog");
+// The form must be ready before LiveView serializes it, even when the
+// input is ahead of the rendered list by one debounce or one round trip.
+const form = $("desk-search-form");
+const list = $("desk-search-options");
+const box = $("desk-search-input");
+let sent;
+form.addEventListener("submit", () => { sent = Object.fromEntries(new window.FormData(form)); });
+const enter = () => {
+  key("Enter");
+  form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.ok(dialog.open, "submit waits for the server to open a document");
+  assert.equal(window.document.activeElement, box);
+};
+box.value = list.dataset.query = "sol";
+list.innerHTML = options(["Sol", "Solur"]);
+await tick();
+key("ArrowDown");
+box.value = "sols";
+box.dispatchEvent(new window.Event("input", { bubbles: true }));
+enter();
+assert.deepEqual(sent, { value: "sols", shown: "sol", hit_type: "post", hit_id: "Solur" });
+await new Promise((resolve) => setTimeout(resolve, 160));
+enter();
+assert.equal(sent.hit_id, "Solur", "a pending patch cannot turn Solur into Solstol");
+assert.equal(sent.shown, "sol");
+
+// With no options, submitting again cannot reuse the previous identity.
+list.replaceChildren();
+await tick();
+enter();
+assert.equal(sent.hit_id, "");
+assert.equal(sent.hit_type, "");
+
+list.dataset.query = "sols";
+list.innerHTML = options(["Solseng", "Solstol"]);
+await tick();
+assert.ok(dialog.open, "the new hits stay visible");
+key("ArrowDown");
+enter();
+assert.deepEqual(sent, { value: "sols", shown: "sols", hit_type: "post", hit_id: "Solstol" });
+window.dispatchEvent(new window.CustomEvent("phx:bp:focus-new-doc", { detail: { id: "Solstol", search: true } }));
+assert.ok(!dialog.open, "the confirmed open closes the dialog");
 assert.equal(window.document.activeElement, window.document.body);
+list.innerHTML = options(["x", "y"]);
+await tick();
 
 // The navbar's button opens it.
 opener.focus();
