@@ -615,6 +615,72 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
     refute "Kveite" in titles(view)
   end
 
+  test "a sort the schema names orders the hits; one by a hidden field does not" do
+    type = "desk_lsearch_named"
+
+    {:ok, _schema} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Named sorts",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{"name" => "grade", "title" => "Grade", "type" => "string", "private" => true}
+          ],
+          "desk" => %{
+            "sortOrderings" => [
+              %{
+                "name" => "byGrade",
+                "title" => "Grade",
+                "by" => [%{"field" => "grade", "direction" => "asc"}]
+              }
+            ]
+          }
+        },
+        @dataset
+      )
+
+    # Ranked, the hits stand newest edit first, which the grades contradict.
+    graded = [{"Kurs A", "2", 100}, {"Kurs B", "3", 300}, {"Kurs C", "1", 200}]
+
+    for {title, grade, edited} <- graded do
+      id = course(title, edited, 0, type)
+      drafts = from(d in Document, where: d.doc_id == ^Content.draft_id(id))
+      {1, _} = Repo.update_all(drafts, set: [content: %{"grade" => grade}])
+    end
+
+    read = fn sort, viewer ->
+      scope = if viewer, do: [caller_context: viewer], else: []
+
+      BarkparkWeb.Studio.Desk.ListSearch.read(
+        type,
+        "kurs",
+        nil,
+        @dataset,
+        scope,
+        "Named sorts",
+        :drafts,
+        viewer,
+        sort
+      )
+    end
+
+    by_grade = read.("byGrade", nil)
+    assert Enum.map(by_grade.entries, & &1.title) == ["Kurs C", "Kurs A", "Kurs B"]
+    assert by_grade.sorted == "byGrade"
+
+    ranked = read.(nil, nil)
+    assert Enum.map(ranked.entries, & &1.title) == ["Kurs B", "Kurs C", "Kurs A"]
+    assert ranked.sorted == nil
+
+    # A viewer who may not read the grade is not told its order; the menu is
+    # told so (`:sorted`). A sort by a field they may read is theirs.
+    viewer = Content.CallerContext.anonymous()
+    assert read.("byGrade", viewer).sorted == nil
+    assert read.("title", viewer).sorted == "title"
+  end
+
   test "an answer for the sort before the last one is dropped", %{conn: conn, base: base} do
     course("Kurs A", 200, 100)
     course("Kurs B", 100, 300)
