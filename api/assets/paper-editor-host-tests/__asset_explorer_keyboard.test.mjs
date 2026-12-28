@@ -107,6 +107,7 @@ const relatedTo = (title) => ({
 });
 
 let waiting = [];
+let folders = [];
 const reply = (status, result) => ({ ok: status < 400, status, json: async () => ({ result }) });
 window.fetch = (url) => {
   const path = String(url);
@@ -115,13 +116,13 @@ window.fetch = (url) => {
     return new Promise((resolve, reject) =>
       waiting.push({
         file: m[1],
-        what: m[2] || "detail",
+        what: path.includes("/members/") ? "member" : m[2] || "detail",
         answer: (status, result) => resolve(reply(status, result)),
         fail: () => reject(new Error("offline")),
       }),
     );
   }
-  if (/\/collections\?/.test(path)) return Promise.resolve(reply(200, { collections: [] }));
+  if (/\/collections\?/.test(path)) return Promise.resolve(reply(200, { collections: folders }));
   return Promise.resolve(reply(200, { hits, total: hits.length, facets: {} }));
 };
 const copied = [];
@@ -336,6 +337,51 @@ const lockedBy = (who) => ({ badge: `Checked out by ${who}`, checkOut: false, re
   assert.deepEqual(lib.lock(), lockedBy("you"));
   await give(beforeLock, 200, detail("a"));
   assert.deepEqual(lib.lock(), lockedBy("you"), "the answer from before the lock does not hide it");
+}
+
+// 8. Remove from collection draws the same file again. Copy link keeps the
+// address the file's own answer gave (the signed one) until a newer answer
+// lands, also when the new read fails. It never follows to another file.
+{
+  folders = [{ id: "col-1", title: "Covers", kind: "folder" }];
+  const lib = await library();
+  lib.ex.querySelector('.bp-ae-collection[data-id="col-1"]').click();
+  await tick(10);
+  const answered = () => {
+    for (const kind of ["original", "preview", "thumb"]) {
+      assert.equal(lib.copy(kind), `/media/files/a-${kind}.png`, `${kind} keeps the address A already had`);
+    }
+  };
+  lib.select("a");
+  await give(take("a", "detail"), 200, detail("a"));
+  answered();
+
+  lib.part("remove-member").click();
+  await give(take("a", "member"), 200, {});
+  assert.equal(asked("a", "detail"), 1, "A is drawn again and asks again");
+  assert.equal(lib.part("inspector-title").textContent, "a.png");
+  assert.deepEqual(lib.lock(), UNKNOWN, "the lock waits for the new answer");
+  answered();
+  take("a", "detail").fail();
+  await tick(10);
+  answered();
+
+  // A newer answer still replaces it.
+  lib.part("remove-member").click();
+  await give(take("a", "member"), 200, {});
+  await give(take("a", "detail"), 200, detail("a", {}, { originalUrl: "/media/files/a-newer.png" }));
+  assert.equal(lib.copy("original"), "/media/files/a-newer.png");
+
+  // The removal of A ends after B was selected: B is drawn again, with B's address.
+  lib.part("remove-member").click();
+  const removing = take("a", "member");
+  lib.select("b");
+  assert.equal(lib.copy("original"), "/media/files/b-list-original.png", "A's address does not follow to B");
+  await give(removing, 200, {});
+  assert.equal(lib.part("inspector-title").textContent, "b.png");
+  assert.equal(lib.copy("original"), "/media/files/b-list-original.png");
+  while (asked("b", "detail")) await give(take("b", "detail"), 404, null);
+  assert.equal(lib.copy("original"), "/media/files/b-list-original.png");
 }
 
 console.log(
