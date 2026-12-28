@@ -82,6 +82,8 @@ test("Replace keeps the first letter's link and leaves neighboring marks and com
   findSet(e, "bluebird");
   assert.equal(replaceCurrent(e, "OWL").count, 1);
   assert.ok(e.state.doc.eq(line(bold("A "), link("OWL"), bold(" B"), link(" C"), text(" bluebird"))));
+  assert.deepEqual([e.state.selection.from, e.state.selection.to], [6, 6]);
+  assert.equal(findStep(e, 0).index, 0);
   assert.equal(e.state.selection.from, 11);
   assert.deepEqual(commentRangesState(e).map((r) => [r.id, r.text]), [["note", "B C"]]);
 });
