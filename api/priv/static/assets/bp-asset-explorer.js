@@ -1924,7 +1924,8 @@
     }
 
     // The link is kept per folder, so it is there when the user comes back. An
-    // answer is told and drawn only while its own folder's panel is shown.
+    // answer is told and drawn only while its own folder's panel is shown, but
+    // a failed Revoke is always told: the link may still be public.
     // `asked` and `shown` number the requests: the newest answer wins.
     async _askShare(col, method, done, failed) {
       const share = this._shares.get(col.id) || { url: null, asked: 0, shown: 0 };
@@ -1946,7 +1947,7 @@
         await this._loadCollections();
         if (isShown()) this._renderCollectionInspector();
       } catch (_e) {
-        if (isShown()) this._toast(failed);
+        if (isShown() || method === "DELETE") this._toast(failed);
       }
     }
 
