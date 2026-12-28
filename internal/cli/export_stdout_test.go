@@ -2,11 +2,18 @@ package cli
 
 import (
 	"bytes"
+	"errors"
+	"io"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
 )
@@ -72,9 +79,127 @@ func TestRunExportStopsWhenStdoutCannotBeWritten(t *testing.T) {
 	}
 }
 
-// `bp export | head`: the reader has gone. That is no fault to explain, so bp
-// ends without a word, as it always has.
+// brokenOut is a redirected stdout whose Write and Sync answer as a test says.
+type brokenOut struct {
+	writeErr error
+	onSync   func() error
+}
+
+func (o *brokenOut) Write(p []byte) (int, error) {
+	if o.writeErr != nil {
+		return 0, &os.PathError{Op: "write", Path: "/dev/stdout", Err: o.writeErr}
+	}
+	return len(p), nil
+}
+
+func (o *brokenOut) Sync() error {
+	if o.onSync == nil {
+		return nil
+	}
+	return o.onSync()
+}
+
+func exportInto(t *testing.T, stdout io.Writer, srv *httptest.Server) (int, string) {
+	t.Helper()
+	var se bytes.Buffer
+	code := runExport(newWriter(stdout, &se), globals{}, manifest.Context{Server: srv.URL, Dataset: "production"}, nil)
+	return code, se.String()
+}
+
+// A drive that cannot sync has lost nothing: the copy is whole. macOS answers
+// ENOTTY on some drives, and Go falls back to a plain fsync only on ENOTSUP.
+func TestRunExportIsWholeOnADriveThatCannotSync(t *testing.T) {
+	for _, errno := range []syscall.Errno{syscall.ENOTTY, syscall.EINVAL, syscall.ENOTSUP, syscall.ENOSYS} {
+		out := &brokenOut{onSync: func() error { return &os.PathError{Op: "sync", Path: "/dev/stdout", Err: errno} }}
+		code, stderr := exportInto(t, out, exportServeDocs(t, "a", "b", "c"))
+		if code != exitOK || !strings.Contains(stderr, "exported 3 documents") || strings.Contains(stderr, "PARTIAL") {
+			t.Errorf("sync answers %v: exit = %d, stderr = %q, want a completed export", errno, code, stderr)
+		}
+	}
+}
+
+// When bp cannot tell what stdout is, it still asks for the sync. A file that
+// answers nothing at all is not a whole backup.
+func TestRunExportFailsWhenStdoutCannotBeExamined(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "backup.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	// No documents, so no write fails first.
+	code, stderr := exportInto(t, f, exportServeDocs(t))
+	if code != exitGeneric || !strings.Contains(stderr, "cannot flush") || strings.Contains(stderr, "exported ") {
+		t.Errorf("exit = %d, stderr = %q, want a refusal to call the file whole", code, stderr)
+	}
+}
+
+// Ctrl-C while the drive saves the last bytes stops the run there: no receipt,
+// and no media after it. The documents are all in the file, and bp says so.
+func TestRunExportStopsOnCtrlCDuringTheFinalSync(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Windows process cannot send itself Ctrl-C through os.Process.Signal")
+	}
+	out := &brokenOut{onSync: func() error {
+		got := make(chan os.Signal, 1)
+		signal.Notify(got, os.Interrupt)
+		defer signal.Stop(got)
+		self, err := os.FindProcess(os.Getpid())
+		if err != nil {
+			return err
+		}
+		if err := self.Signal(os.Interrupt); err != nil {
+			return err
+		}
+		<-got
+		time.Sleep(200 * time.Millisecond) // runExport hears it on a goroutine of its own
+		return nil
+	}}
+	code, stderr := exportInto(t, out, exportServeDocs(t, "a", "b", "c"))
+	if code != exitGeneric || !strings.Contains(stderr, "INTERRUPTED") || !strings.Contains(stderr, "holds all 3 documents") {
+		t.Errorf("exit = %d, stderr = %q, want an interrupted run with a whole file", code, stderr)
+	}
+	if strings.Contains(stderr, "exported ") || strings.Contains(stderr, "PARTIAL") {
+		t.Errorf("stderr = %q, want neither a receipt nor a claim that the file is cut", stderr)
+	}
+}
+
+// The disk fills up on the server's incomplete marker. The file then lacks the
+// line that makes `bp import` refuse it, so both faults are named.
+func TestRunExportNamesAMarkerItCouldNotWrite(t *testing.T) {
+	room := len(`{"_id":"a","_type":"post"}`+"\n") + len(`{"_id":"b","_type":"post"}`+"\n")
+	code, stderr := exportInto(t, &fullDisk{room: room}, exportServeMarked(t))
+	if code != exitGeneric {
+		t.Errorf("exit = %d, want %d", code, exitGeneric)
+	}
+	for _, want := range []string{"the server ended the export early", syscall.ENOSPC.Error(), "PARTIAL, do not restore from it"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want %q", stderr, want)
+		}
+	}
+}
+
+// `bp export | head` on Windows: no signal ends bp there. The write fails with
+// one of these numbers, and bp reads on and ends as it does without a fault.
+// The numbers are the Windows API's, so this holds the rule on every system.
+func TestRunExportReadsOnWhenAWindowsReaderHasGone(t *testing.T) {
+	for name, errno := range map[string]syscall.Errno{
+		"ERROR_BROKEN_PIPE":        109,
+		"ERROR_NO_DATA":            232,
+		"ERROR_PIPE_NOT_CONNECTED": 233,
+	} {
+		code, stderr := exportInto(t, &brokenOut{writeErr: errno}, exportServeDocs(t, "a", "b", "c"))
+		if code != exitOK || !strings.Contains(stderr, "exported 3 documents (36 bytes)") || strings.Contains(stderr, "PARTIAL") {
+			t.Errorf("%s: exit = %d, stderr = %q, want the export to end as before", name, code, stderr)
+		}
+	}
+}
+
+// `bp export | head` on macOS and Linux: the system ends bp with SIGPIPE, so
+// it says nothing.
 func TestExportIntoAClosedPipeIsQuiet(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no SIGPIPE; TestRunExportReadsOnWhenAWindowsReaderHasGone holds the rule there")
+	}
 	srv := exportServeDocs(t, "a", "b", "c")
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -90,10 +215,13 @@ func TestExportIntoAClosedPipeIsQuiet(t *testing.T) {
 	cmd.Env = []string{"BP_TEST_AS_BP=1", "HOME=" + home, "XDG_CONFIG_HOME=" + home, "PATH=" + os.Getenv("PATH")}
 	cmd.Stdout, cmd.Stderr = w, &se
 	err = cmd.Run()
-	if err == nil {
-		t.Error("exit = 0, want bp to end with the pipe")
+	var ended *exec.ExitError
+	if !errors.As(err, &ended) {
+		t.Fatalf("bp ended with %v, want it to start and be ended by the pipe", err)
 	}
-	t.Logf("bp ended with: %v", err)
+	if ws, ok := ended.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() || ws.Signal() != syscall.SIGPIPE {
+		t.Errorf("bp ended with %v, want SIGPIPE", err)
+	}
 	if se.Len() != 0 {
 		t.Errorf("stderr = %q, want nothing", se.String())
 	}
