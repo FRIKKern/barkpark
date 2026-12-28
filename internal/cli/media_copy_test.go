@@ -485,11 +485,13 @@ func checkImportUpload(t *testing.T, file string, upload func(string) (string, e
 			}
 			if tc.status == 200 {
 				// Compress the old fixed limit and the import floor equally.
-				shrinkImportTimeout(t, 150*time.Millisecond)
+				shrinkImportTimeout(t, 300*time.Millisecond)
 				importUploadBytesPerSecond = 4096
 				old := retryingDispatchClient()
 				dispatchClient = dispatchClientWithTimeout(importTimeoutFloor)
 				t.Cleanup(func() { dispatchClient = old })
+			} else if tc.status == 429 {
+				t.Setenv("BARKPARK_NO_RETRY", "0")
 			}
 			var calls atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -500,7 +502,7 @@ func checkImportUpload(t *testing.T, file string, upload func(string) (string, e
 				}
 				switch {
 				case tc.status == 200:
-					time.Sleep(350 * time.Millisecond)
+					time.Sleep(700 * time.Millisecond)
 				case tc.status == 429 && n == 1:
 					w.WriteHeader(429)
 					io.WriteString(w, throttled429)
