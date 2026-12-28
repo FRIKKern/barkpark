@@ -144,16 +144,12 @@ check("the paper-editor shell shows the stamped labels, not English literals", (
 // file that is too large. The refusals below are the ones the server answers:
 //   413 payload_too_large  endpoint.ex parse_body (the body limit) and
 //                          media.ex check_size (the operator's own limit)
-//   401 unauthorized       a dead or missing credential: OptionalSessionToken
-//                          (scoped route), RequireBearerOrSessionToken (flat).
-//                          The flat route also answers it to a live account
-//                          session, which it does not take
-//   403 not_a_member       ResolveWorkspace: an ended cookie session on the
-//                          scoped route, and a member who lost their seat
+//   401 unauthorized       OptionalSessionToken (scoped route, a dead token) and
+//                          RequireBearerOrSessionToken (flat route)
+//   403 not_a_member       ResolveWorkspace (scoped route)
+// Who gets the last two is below, at NOT_ACCEPTED.
 const UPLOAD_NB = {
   upload_too_large: "Bildet er for stort.",
-  upload_signed_out: "Du er logget ut.",
-  upload_no_access: "Logget ut, eller uten tilgang.",
   upload_failed: "Opplastingen mislyktes (%{status}).",
   upload_offline: "Ingen forbindelse.",
   not_an_image: "%{file} er %{type}, ikke et bilde.",
@@ -187,12 +183,6 @@ const NOT_A_MEMBER = { code: "forbidden", reason: "not_a_member" };
 const REFUSALS = [
   ["a file that is too large (413)", 413, { code: "payload_too_large" }, UPLOAD_NB.upload_too_large, /too large.*smaller/],
   ["a proxy's 413 without JSON", 413, null, UPLOAD_NB.upload_too_large, /too large.*smaller/],
-  ["an ended session (401)", 401, { code: "unauthorized" }, UPLOAD_NB.upload_signed_out, /session has ended\. Sign in again/],
-  ["a dead token on the flat route (401)", 401, { code: "unauthorized" }, UPLOAD_NB.upload_signed_out, /session has ended\. Sign in again/, { scope: "", token: "dead" }],
-  // /papers/:slug has no workspace in its address, and an account has no token:
-  // the author is signed in, so "sign in again" would send them in a circle.
-  ["a signed-in account on the flat route (401)", 401, { code: "unauthorized" }, "Opplastingen mislyktes (401).", /^Upload failed \(401\) — try again or pick from the library\.$/, { scope: "" }],
-  ["no session on the scoped route (403 not_a_member)", 403, NOT_A_MEMBER, UPLOAD_NB.upload_no_access, /signed out, or no longer have access.*Sign in again/],
   ["a read-only member (403)", 403, { code: "forbidden" }, "Opplastingen mislyktes (403).", /^Upload failed \(403\) — try again or pick from the library\.$/],
   ["a 403 without JSON", 403, null, "Opplastingen mislyktes (403).", /^Upload failed \(403\)/],
   ["a server fault (500)", 500, { code: "internal_error" }, "Opplastingen mislyktes (500).", /^Upload failed \(500\) — try again or pick from the library\.$/],
@@ -206,6 +196,61 @@ for (const [what, status, error, nb, en, from] of REFUSALS) {
     assert.match(saidEn, en);
   });
 }
+
+// The server did not accept who is uploading. The same answer reaches people in
+// different situations, and the page cannot tell them apart:
+//   - signed in with an account: /papers/:slug has no workspace in its address,
+//     so the upload goes to the flat route, which takes no account session;
+//   - a guest with an edit link, with or without an account: the link opens the
+//     page for editing, but the upload route does not read it;
+//   - signed out while the page was open.
+// So the words must be true for all of them. These are the real words, read from
+// studio_locale.ex and the Norwegian catalogue, not stand-ins.
+const API = path.join(__dirname, "../..");
+const localeSource = fs.readFileSync(path.join(API, "lib/barkpark_web/studio_locale.ex"), "utf8");
+const nbCatalogue = fs.readFileSync(path.join(API, "priv/gettext/nb_NO/LC_MESSAGES/default.po"), "utf8");
+const serverStrings = { en: {}, nb: {} };
+for (const [, key, msgid] of localeSource.matchAll(/"(upload_\w+)" =>\s*gettext\(\s*"([^"]+)"/g)) {
+  serverStrings.en[key] = msgid;
+  const at = nbCatalogue.indexOf(`\nmsgid "${msgid}"\nmsgstr "`);
+  if (at !== -1) serverStrings.nb[key] = nbCatalogue.slice(at).match(/\nmsgstr "([^"]*)"/)[1];
+}
+const NOT_ACCEPTED_EN = "The image was not uploaded — add it under Media in the Studio if you have access there, or ask someone who has.";
+const NOT_ACCEPTED_NB = "Bildet ble ikke lastet opp — legg det inn under Media i Studio hvis du har tilgang der, eller spør noen som har det.";
+const UNAUTHORIZED = { code: "unauthorized" };
+const NOT_ACCEPTED = [
+  ["signed in with an account, on /papers/:slug", [[401, UNAUTHORIZED, { scope: "" }]]],
+  ["a guest with an edit link", [[403, NOT_A_MEMBER, {}], [401, UNAUTHORIZED, { scope: "" }]]],
+  ["signed out", [[403, NOT_A_MEMBER, {}], [401, UNAUTHORIZED, { token: "dead" }], [401, UNAUTHORIZED, { scope: "", token: "dead" }]]],
+];
+for (const [who, answers] of NOT_ACCEPTED) {
+  const said = [];
+  for (const [status, error, from] of answers) {
+    said.push({
+      nb: await refusedUpload(status, error, serverStrings.nb, from),
+      en: await refusedUpload(status, error, serverStrings.en, from),
+      bare: await refusedUpload(status, error, undefined, from),
+    });
+  }
+  check(`an upload the server does not accept from this person says only what is true: ${who}`, () => {
+    for (const { nb, en, bare } of said) {
+      for (const words of [nb, en, bare]) {
+        assert.doesNotMatch(words, /signed out|session|sign in|logget ut|økten|logg inn/i);
+      }
+      assert.equal(nb, NOT_ACCEPTED_NB);
+      assert.equal(en, NOT_ACCEPTED_EN);
+      assert.equal(bare, NOT_ACCEPTED_EN);
+    }
+  });
+}
+
+check("no script that uploads tells the person their session has ended", () => {
+  for (const file of ["bp-media-picker.js", "bp-asset-explorer.js", "bp-paper-editor-hooks.js"]) {
+    const source = fs.readFileSync(path.join(API, "priv/static/assets", file), "utf8");
+    assert.ok(source.includes('"/media/upload"'), file + " no longer uploads: drop it from this list");
+    assert.ok(!source.includes("Upload blocked"), file + ' still says "Upload blocked"');
+  }
+});
 
 check("a file that is no image is refused in the Studio's language, its name kept as written", () => {
   const refuse = (file, strings) => {
