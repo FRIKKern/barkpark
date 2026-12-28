@@ -237,6 +237,9 @@ func TestTaskCloseExecute_FencedOffUnderAForeignHolderSaysSo(t *testing.T) {
 func fencedOffServer(t *testing.T, holder string, epoch int) {
 	t.Helper()
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/close"):
 			w.WriteHeader(http.StatusConflict)
@@ -363,6 +366,9 @@ func TestTaskCloseExecute_HolderlessClaimWithoutReapMarksSaysTheWeakerThing(t *t
 func sweptLeaseServer(t *testing.T, claim map[string]any, lifecycle string) {
 	t.Helper()
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/close"):
 			w.WriteHeader(http.StatusConflict)

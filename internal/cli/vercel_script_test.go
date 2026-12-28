@@ -29,6 +29,10 @@ func TestTheVercelScriptUsesTheTokenItIsGiven(t *testing.T) {
 	var mu sync.Mutex // seen: the requests come from another program
 	seen := map[string]int{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// bp asks what kind of server this is without a token. With one, it is counted.
+		if r.Header.Get("Authorization") == "" && serveDevelopmentMeta(w, r) {
+			return
+		}
 		mu.Lock()
 		seen[r.Header.Get("Authorization")]++
 		mu.Unlock()

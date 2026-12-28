@@ -1086,6 +1086,9 @@ func stampTestServerCriteria(t *testing.T, criteria []string) *int32 {
 	// confirms instead of reddening these tests for an unrelated reason.
 	wrote := map[int]string{}
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stamp"):
 			atomic.AddInt32(&hits, 1)
