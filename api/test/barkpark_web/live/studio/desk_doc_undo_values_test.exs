@@ -14,6 +14,7 @@ defmodule BarkparkWeb.Studio.DeskDocUndoValuesTest do
   alias Barkpark.Auth
   alias Barkpark.Content
   alias Barkpark.Tenancy
+  alias BarkparkWeb.Studio.Desk.DocUndoValues
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
 
   @dataset "production"
@@ -69,6 +70,15 @@ defmodule BarkparkWeb.Studio.DeskDocUndoValuesTest do
             },
             %{"name" => "site", "title" => "Site", "type" => "url"},
             %{
+              "name" => "box",
+              "title" => "Box",
+              "type" => "composite",
+              "fields" => [
+                %{"name" => "count", "title" => "Count", "type" => "number"},
+                %{"name" => "weight", "title" => "Weight", "type" => "number"}
+              ]
+            },
+            %{
               "name" => "cards",
               "title" => "Cards",
               "type" => "arrayOf",
@@ -102,6 +112,7 @@ defmodule BarkparkWeb.Studio.DeskDocUndoValuesTest do
           "title" => "Undo probe",
           "content" => %{
             "choice" => "b",
+            "box" => %{"count" => 7},
             "handle" => %{"_type" => "slug", "current" => "my-slug"},
             "cards" => [card("c1", "One"), card("c2", "Two")],
             "address" => %{
@@ -414,6 +425,40 @@ defmodule BarkparkWeb.Studio.DeskDocUndoValuesTest do
       value: "Main 1",
       was: "Main 12"
     })
+  end
+
+  test "undo and redo send the focused number the same text as the saved value", c do
+    view = open(c)
+    post_nested(view, c, "doc[box].count", "8")
+    assert stored(c)["box"]["count"] === 8
+
+    undo(view, c)
+    assert stored(c)["box"]["count"] === 7
+    assert_push_event(view, "desk:undone", %{field: "doc[box].count", value: "7", was: "8"})
+
+    undo(view, c, true)
+    assert stored(c)["box"]["count"] === 8
+    assert_push_event(view, "desk:undone", %{field: "doc[box].count", value: "8", was: "7"})
+  end
+
+  test "a negative decimal in an empty number field undoes to blank and redoes to text", c do
+    view = open(c)
+    post_nested(view, c, "doc[box].weight", "-0.25")
+    assert stored(c)["box"]["weight"] === -0.25
+
+    undo(view, c)
+    assert stored(c)["box"] == %{"count" => 7}
+    assert_push_event(view, "desk:undone", %{field: "doc[box].weight", value: "", was: "-0.25"})
+
+    undo(view, c, true)
+    assert stored(c)["box"]["weight"] === -0.25
+    assert_push_event(view, "desk:undone", %{field: "doc[box].weight", value: "-0.25", was: ""})
+  end
+
+  test "a top-level number pasted into the form uses the input's exact text" do
+    for n <- [0, 3.0, -1.25, 1.0e-30, 1.0e30, 123_456_789_012_345_678_901] do
+      assert DocUndoValues.told("doc[count]", "count", n, 8) == {to_string(n), "8"}
+    end
   end
 
   test "a list item's text: this editor's typing comes back out, the page is told the item", c do
