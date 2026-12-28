@@ -1151,8 +1151,11 @@
     // links or relations (nor an older drawing's, on A, B, A). Closing only
     // hides the panel's nodes, so `isConnected` alone would not tell.
     // `asked` and `shown` number the detail reads: the newest one wins.
+    // The same file drawn again (Remove from collection) keeps the answer it
+    // has, so Copy link still gives the signed address if the new read fails.
     _setAssetPanel(doc) {
-      this._assetDetail = null;
+      const last = this._assetPanel;
+      if (!doc || !last || last.blobId !== doc._blobId) this._assetDetail = null;
       this._assetPanel = doc ? { blobId: doc._blobId, asked: 0, shown: 0 } : null;
       return this._assetPanel;
     }
