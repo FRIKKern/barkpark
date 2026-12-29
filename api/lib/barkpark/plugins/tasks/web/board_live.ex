@@ -2794,7 +2794,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
         aria-pressed={to_string(facet_active?(@filters, @facet, value))}
         phx-click="toggle-filter"
         phx-value-facet={@facet}
-        phx-value-value={value}
+        value={value}
         data-role="chip"
         data-facet={@facet}
       >
