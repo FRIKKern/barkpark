@@ -79,8 +79,10 @@ func addDocPatchOp(ops map[string]any, flag, key, val string) error {
 	}
 	var value any = text
 	if key != "setIfMissing" {
+		// Unmarshalling null into a float64 silently leaves it at zero.
+		amount := strings.TrimSpace(text)
 		var n float64
-		if json.Unmarshal([]byte(strings.TrimSpace(text)), &n) != nil {
+		if amount == "null" || json.Unmarshal([]byte(amount), &n) != nil {
 			return fmt.Errorf("invalid %s %q: %q is not a number", flag, val, text)
 		}
 		value = n

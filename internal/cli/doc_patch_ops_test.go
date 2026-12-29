@@ -96,7 +96,9 @@ func TestDocPatchOpsSendExactKeys(t *testing.T) {
 		value          any
 	}{
 		{"--inc", "views=1", "inc", map[string]any{"views": float64(1)}},
+		{"--inc", "views=0", "inc", map[string]any{"views": float64(0)}},
 		{"--dec", "stock:=2.5", "dec", map[string]any{"stock": 2.5}},
+		{"--dec", "stock= -1.5 ", "dec", map[string]any{"stock": -1.5}},
 		{"--unset", "subtitle", "unset", []any{"subtitle"}},
 		{"--set-if-missing", "tags:=[]", "setIfMissing", map[string]any{"tags": []any{}}},
 	} {
@@ -119,6 +121,20 @@ func TestDocPatchOpsRefusesANonNumberInc(t *testing.T) {
 	code, out, builtin, patches := runDocPatch(t, globals{}, "post", "p1", "--inc", "views=lots")
 	if !builtin || code != exitUsage || len(patches) != 0 {
 		t.Errorf("builtin=%v exit=%d sent=%v; want a refusal that sends nothing\n%s", builtin, code, patches, out)
+	}
+}
+
+func TestDocPatchOpsInvalidNumberStopsWholePatch(t *testing.T) {
+	for _, flag := range []string{"--inc", "--dec"} {
+		for _, arg := range []string{"views=null", "views:= null ", "views=", "views=   ", "views=lots"} {
+			code, out, builtin, patches := runDocPatch(t, globals{}, "post", "p1",
+				"--set", "title=x", "--unset", "subtitle", flag, arg)
+			if !builtin || code != exitUsage || len(patches) != 0 ||
+				!strings.Contains(out, "invalid "+flag) || !strings.Contains(out, "is not a number") {
+				t.Errorf("%s %q: builtin=%v exit=%d sent=%v; want a number error and no patch\n%s",
+					flag, arg, builtin, code, patches, out)
+			}
+		}
 	}
 }
 
@@ -152,8 +168,9 @@ func TestDocPatchUnsetSendsOnePatchWithSetKept(t *testing.T) {
 
 func TestDocPatchOpsDryRunSendsNothing(t *testing.T) {
 	code, out, builtin, patches := runDocPatch(t, globals{dryRun: true}, "post", "p1", "--unset", "subtitle")
-	if !builtin || code != exitOK || len(patches) != 0 || !strings.Contains(out, `"subtitle"`) {
-		t.Errorf("builtin=%v exit=%d sent=%v; want a dry run showing the unset and sending nothing\n%s",
+	if !builtin || code != exitOK || len(patches) != 0 ||
+		!strings.Contains(out, `"mutations":`) || !strings.Contains(out, `"subtitle"`) {
+		t.Errorf("builtin=%v exit=%d sent=%v; want a dry run showing the unset under mutations and sending nothing\n%s",
 			builtin, code, patches, out)
 	}
 }
