@@ -2,11 +2,17 @@
 // draggable article. An expanded timeline already has its own controls.
 const cardSelector = 'article[data-role="task-card"]';
 const opener = 'button[data-card-open]';
+let peekOpener;
 
 document.addEventListener("click", event => {
   if (event.defaultPrevented || !(event.target instanceof Element)) return;
   const card = event.target.closest(cardSelector);
-  if (!card || card.classList.contains("is-expanded")) return;
+  if (!card) return;
+  if (event.target.matches('button[data-card-open][phx-click="peek"]')) {
+    peekOpener = { active: event.target, id: card.id, task: card.dataset.docId };
+    return;
+  }
+  if (card.classList.contains("is-expanded")) return;
   if (event.target.closest("button, a, input, select, textarea, summary, [phx-click]")) return;
   card.querySelector(opener)?.click();
 });
@@ -21,8 +27,18 @@ window.addEventListener("bp:patch-start", () => {
 });
 
 window.addEventListener("bp:patch-end", () => {
-  const previous = focused;
+  let previous = focused;
   focused = null;
+  if (peekOpener) {
+    const close = document.querySelector(".bp-page [data-role=peek-close]");
+    if (close && !peekOpener.open) {
+      peekOpener.open = true;
+      close.focus();
+    } else if (!close && peekOpener.open) {
+      previous = peekOpener;
+      peekOpener = null;
+    }
+  }
   if (!previous || document.activeElement !== document.body) return;
 
   const card = document.getElementById(previous.id) ||

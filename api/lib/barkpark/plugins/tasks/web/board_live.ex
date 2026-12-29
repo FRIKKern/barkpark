@@ -3356,7 +3356,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
             type="button"
             class="bp-x-details"
             data-card-open
-            aria-label={BoardCard.name(card)}
+            aria-label={"Details for #{BoardCard.name(card)}"}
             phx-click="peek"
             phx-value-task={card.doc_id}
             data-role="expand-details"
