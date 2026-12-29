@@ -745,6 +745,7 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
       # Hold the notification until the click has read the new status. This
       # puts the click ahead of the desk's timer without racing a 120 ms clock.
       await_step(browser, "change")
+
       {id, status} =
         if action == "complete", do: {a.doc_id, "done"}, else: {List.last(ids), "open"}
 
