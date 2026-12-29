@@ -21,11 +21,19 @@ design history is in `.claude/workflows/bp-connectors-charter.md`.
 | `w11-isolated-turn-proof.sh` | One real sandbox turn with a deliberately wrong API key; passes when the turn returns the expected 401 and no sandbox is left behind. | By hand only (needs a logged-in `vercel`); no workflow runs it. `--check` provisions nothing. |
 | `w35-live-turn-driver.sh` | The driver a person uses for a real turn with a real key: `bake`, `single`, `multiturn`, `teardown`. Runs the preflight first. | CI: `--self-test` (fake `vercel`, no credentials). Live modes by hand. |
 
-All proofs run against a generated fake `vercel`: no real sandbox, no real key,
-no network. CI runs them in the `shim-confinement` job of
-`.github/workflows/connectors.yml`, which names each script; it does not
-discover new files in this folder, so a new proof needs its own step there.
-That job is not a required check.
+The CI proofs (`w12`, `w14`, `w25`, `w29`, `w30`, plus `--self-test` on
+`preflight-vercel.sh` and `w35-live-turn-driver.sh`) run against a generated
+fake `vercel`: no real sandbox, no real key, no network. CI runs them in the
+`shim-confinement` job of `.github/workflows/connectors.yml`, which names each
+script; it does not discover new files in this folder, so a new proof needs its
+own step there. That job is not a required check.
+
+The remaining scripts are run by hand: `w19-claude-version-pin-proof.sh` also
+uses a fake `vercel` and provisions no live sandbox (it is only not in CI;
+`--check` just lints and prints the plan), while `w11-isolated-turn-proof.sh`
+starts a real sandbox turn unless `--check` is passed and
+`w35-live-turn-driver.sh` live modes (`bake`, `single`, `multiturn`,
+`teardown`) run against a real sandbox and key.
 
 ## Running a proof locally
 
@@ -37,7 +45,10 @@ bash scripts/connectors/preflight-vercel.sh --self-test
 bash scripts/connectors/w35-live-turn-driver.sh --self-test
 ```
 
-The other proofs run the same way: `bash scripts/connectors/<name>.sh`.
+The other fake-`vercel` proofs (`w14`, `w19`, `w25`, `w29`, `w30`) run the same
+way: `bash scripts/connectors/<name>.sh` (`w19` provisions no live sandbox; it
+is only not in CI). Only `w11-isolated-turn-proof.sh` needs `--check` to avoid
+provisioning a live sandbox.
 
 ## On a deployed host
 

@@ -221,11 +221,11 @@ defmodule BarkparkWeb.Studio.ChatTaskSeamTest do
     @known_outside_fence ["lib/barkpark/studio_chat/runtime_usage.ex"]
 
     test "no chat file names Barkpark.Tasks outside ChatTaskSeam (AST, with control)" do
-      web_files = Path.wildcard(Path.join(@web_root, "chat*.ex"))
+      web_files = Barkpark.RawPath.wildcard(Path.join(@web_root, "chat*.ex"))
 
       core_files = [
         Path.join(@core_root, "studio_chat.ex")
-        | Path.wildcard(Path.join(@core_root, "studio_chat/**/*.ex"))
+        | Barkpark.RawPath.wildcard(Path.join(@core_root, "studio_chat/**/*.ex"))
       ]
 
       # Control 1: the scan reaches the view and the seam, and it DETECTS the
@@ -235,7 +235,7 @@ defmodule BarkparkWeb.Studio.ChatTaskSeamTest do
       assert names_tasks?(@seam), "control: the AST scan cannot see the seam's Barkpark.Tasks"
 
       # Control 2: the view actually calls the seam.
-      src = File.read!(@chat_live)
+      src = Barkpark.RawFile.read!(@chat_live)
 
       for call <- ~w(ChatTaskSeam.resolve ChatTaskSeam.ready ChatTaskSeam.held_claims
                      ChatTaskSeam.epic_children ChatTaskSeam.epic_goal
@@ -256,7 +256,7 @@ defmodule BarkparkWeb.Studio.ChatTaskSeamTest do
     # `__aliases__` node `[:Barkpark, :Tasks | _]`, or a multi-alias
     # `alias Barkpark.{Tasks, ...}`. Comments and strings are not in the AST.
     defp names_tasks?(path) do
-      ast = path |> File.read!() |> Code.string_to_quoted!()
+      ast = path |> Barkpark.RawFile.read!() |> Code.string_to_quoted!()
 
       {_, found} =
         Macro.prewalk(ast, false, fn

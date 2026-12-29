@@ -8,13 +8,17 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
   import Barkpark.PortableDoc.LimitDocs
   import Phoenix.LiveViewTest, only: [render_component: 2]
 
-  @time_us 1_000_000
+  # What a render may cost, in reductions: the work units a process spends. One
+  # diff at the cell cap costs 9.3 million and takes 0.3 to 0.5 s. Wall time is not
+  # used, because it measures the runner too: "nested columns" takes 26 ms alone
+  # and once took 1054 ms in CI. `bounded/1` still stops a render after 30 s.
+  @max_reductions 10_000_000
 
   def text_cell(value), do: [%{"type" => "text", "value" => value}]
 
   defp article(block), do: Render.render_block(block, %{style: :article})
 
-  describe "a doc at a field's limit renders in under 1 s and 100 MB" do
+  describe "a doc at a field's limit renders within 10 million reductions and 100 MB" do
     for name <-
           ["toc", "sheet", "table", "heatmap", "route", "record table", "nested columns"] ++
             ["nested section", "big number", "nested strong", "many merges", "many spans"] ++
@@ -24,9 +28,9 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
       @style style
       test "#{name}, #{style}" do
         {_name, block} = List.keyfind(limit_docs(), @name, 0)
-        {us, html} = bounded(fn -> Render.render_block(block, %{style: @style}) end)
+        {_, {reds, html}} = bounded(fn -> work(fn -> render(block, @style) end) end)
         assert is_binary(html)
-        assert us < @time_us, "#{@name} took #{div(us, 1000)} ms"
+        assert reds < @max_reductions, "#{@name} cost #{reds} reductions"
       end
     end
   end

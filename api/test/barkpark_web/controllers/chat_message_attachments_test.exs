@@ -174,8 +174,9 @@ defmodule BarkparkWeb.ChatMessageAttachmentsTest do
          %{admin: admin, sid: sid} do
       id = upload!(admin, sid, @png)
 
-      assert send_message(admin, sid, %{content: "what is this?", attachments: [id]})
-             |> json_response(202) == %{"accepted" => true}
+      answer =
+        send_message(admin, sid, %{content: "what is this?", attachments: [id]})
+        |> json_response(202)
 
       assert_received {:sent_turn, content}
 
@@ -188,6 +189,7 @@ defmodule BarkparkWeb.ChatMessageAttachmentsTest do
       # composer persists `Attachments.pointer_json/1` of the `put/2` result).
       {:ok, studio_pointer} = Attachments.put(sid, @png)
       [row] = StudioChat.list_messages(sid, :global)
+      assert answer == %{"accepted" => true, "id" => row.id, "seq" => row.seq}
       assert row.role == "user"
       assert row.source_markdown == "what is this?"
 

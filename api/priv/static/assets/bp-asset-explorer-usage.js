@@ -2,12 +2,14 @@
 // library's asset inspector (bp-asset-explorer). It names each document that
 // uses the selected file, with its type and whether the draft or the
 // published version uses it, and links each one to the document in the
-// Studio. A file nothing uses says so.
+// Studio. A file nothing uses says so. It also fills the inspector's
+// "Relations" list: the other files this one is linked to or from.
 //
 // Loaded before bp-asset-explorer.js, whose asset inspector calls
-// load(explorer, asset) each time it shows an asset. It adds no server power:
-// the one request is GET …/:id/usage through the explorer's own _mediaBase()
-// and _headers(), and the server answers only with documents this caller may
+// loadRelations(explorer, asset) and load(explorer, asset) each time it shows
+// an asset. It adds no server power: the two requests are GET …/:id/relations
+// and GET …/:id/usage through the explorer's own _mediaBase() and _headers(),
+// and the server answers the usage one only with documents this caller may
 // read (Barkpark.Media.Usage).
 //
 // The links go under the explorer's data-studio-path (the dataset's Studio
@@ -21,6 +23,13 @@
     if (text != null) el.textContent = text;
     if (css) el.style.cssText = css;
     return el;
+  }
+
+  function esc(s) {
+    return String(s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/"/g, "&quot;");
   }
 
   function docLink(ex, doc) {
@@ -114,5 +123,44 @@
     }
   }
 
-  window.BpAssetExplorerUsage = { load: load };
+  async function loadRelations(ex, doc) {
+    const el = ex._inspectorBody && ex._inspectorBody.querySelector(".bp-ae-relations");
+    const panel = ex._assetPanel;
+    if (!el || !doc._blobId || !panel || panel.blobId !== doc._blobId) return;
+
+    try {
+      const r = await fetch(
+        ex._mediaBase() + "/" + encodeURIComponent(doc._blobId) + "/relations",
+        { credentials: "same-origin", headers: ex._headers() }
+      );
+      if (!r.ok) return;
+      const data = await r.json();
+      if (ex._assetPanel !== panel) return;
+      const outbound = (data && data.result && data.result.outbound) || [];
+      const inbound = (data && data.result && data.result.inbound) || [];
+      if (!outbound.length && !inbound.length) return;
+      el.hidden = false;
+      const lines = [];
+      outbound.forEach((edge) => {
+        const title =
+          (edge.asset && edge.asset.asset && edge.asset.asset.title) ||
+          edge.assetDocId ||
+          "?";
+        lines.push("→ " + esc(edge.relation) + ": " + esc(title));
+      });
+      inbound.forEach((edge) => {
+        const title =
+          (edge.asset && edge.asset.asset && edge.asset.asset.title) ||
+          edge.assetDocId ||
+          "?";
+        lines.push("← " + esc(edge.relation) + ": " + esc(title));
+      });
+      el.innerHTML =
+        "<strong>" + ex._e("Relations") + "</strong><div>" + lines.join("<br/>") + "</div>";
+    } catch (_e) {
+      /* optional */
+    }
+  }
+
+  window.BpAssetExplorerUsage = { load: load, loadRelations: loadRelations };
 })();

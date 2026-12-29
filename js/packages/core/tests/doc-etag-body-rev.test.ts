@@ -108,6 +108,13 @@ describe('DocResult.etag is the body rev, not the ETag header', () => {
     expect(res.etag).not.toBe(CACHE_VALIDATOR)
   })
 
+  it.each([null, 'passed'])('keeps a flat document with result = %j', async (result) => {
+    const doc = { ...DOC, result }
+    server.use(docHandler(doc))
+
+    expect(await getDoc(config, 'post', 'p1')).toEqual({ data: doc, etag: DOC_REV })
+  })
+
   it('the documented read-then-write round-trip survives the split header', async () => {
     // The exact snippet the DocResult.etag docstring promises. The fake mutate
     // endpoint enforces the server rule (`Content.Mutations.if_rev/1`): an

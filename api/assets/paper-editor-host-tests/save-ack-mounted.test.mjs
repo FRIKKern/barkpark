@@ -286,6 +286,335 @@ try {
   assert.equal(beforeUnloadPrevented(), true, "failed persistence keeps unload protection active");
   refusedNavigation.close();
 
+  // The server read the operations and said no: the same batch can never be
+  // saved, so it must not hold back what the author writes next.
+  const definiteNo = await mount({ revision: 7 });
+  const footer = document.createElement("span");
+  footer.dataset.testId = "bp-paper-footer-save";
+  footer.setAttribute("role", "status");
+  definiteNo.main.append(footer);
+  const notSaved = "This edit was not saved. Your text is still here.";
+  const refuse = request => request.resolve({ saved: false, request_id: request.payload.request_id,
+    rejected: "type_mismatch", reason: notSaved });
+  const sentText = request => JSON.stringify(request.payload.ops);
+  append(definiteNo.canvas, " one");
+  assert.equal(definiteNo.canvas.flushPendingChanges(), true);
+  append(definiteNo.canvas, " two");
+  await new Promise(resolve => setTimeout(resolve, DEBOUNCE_MS + 50));
+  assert.equal(definiteNo.requests.length, 1, "later typing waits behind the save in flight");
+  refuse(definiteNo.requests[0]);
+  await tick();
+  assert.equal(definiteNo.requests.length, 2, "later typing goes out when the refused batch is released");
+  assert.notEqual(definiteNo.requests[1].payload.request_id, definiteNo.requests[0].payload.request_id);
+  assert.equal(definiteNo.requests[1].payload.if_rev, 7, "a refusal does not move the revision");
+  assert.match(sentText(definiteNo.requests[1]), /Original one two/, "as a fresh diff from the saved text");
+  refuse(definiteNo.requests[1]);
+  await new Promise(resolve => setTimeout(resolve, DEBOUNCE_MS + 50));
+  assert.equal(definiteNo.requests.length, 2, "a second no is not answered with another try");
+  assert.match(textOf(definiteNo.canvas), /Original one two/, "the words stay on the page");
+  assert.equal(footer.textContent, notSaved, "the author is told the edit was not saved");
+  assert.equal(beforeUnloadPrevented(), true, "unsaved words keep unload protection active");
+  definiteNo.navigation.click();
+  assert.equal(definiteNo.requests.length, 3, "leaving asks once more with a fresh diff");
+  refuse(definiteNo.requests[2]);
+  await tick();
+  assert.equal(definiteNo.requests.length, 3);
+  assert.equal(definiteNo.navigations(), 0, "and a no keeps the author on the page");
+  append(definiteNo.canvas, " three");
+  assert.equal(definiteNo.canvas.flushPendingChanges(), true);
+  assert.match(sentText(definiteNo.requests[3]), /Original one two three/, "the next edit carries all of it");
+  definiteNo.requests[3].resolve({ saved: true, request_id: definiteNo.requests[3].payload.request_id, rev: 8 });
+  await tick();
+  assert.equal(beforeUnloadPrevented(), false, "an accepted save settles every word");
+  assert.equal(footer.textContent, "✓ Auto-saved");
+  append(definiteNo.canvas, " four");
+  assert.equal(definiteNo.canvas.flushPendingChanges(), true);
+  refuse(definiteNo.requests[4]);
+  await tick();
+  assert.equal(footer.textContent, notSaved);
+  definiteNo.canvas._editor.commands.undo();
+  definiteNo.canvas.flushPendingChanges();
+  assert.doesNotMatch(textOf(definiteNo.canvas), /four/);
+  assert.equal(definiteNo.requests.length, 5, "taking the refused words back sends nothing");
+  assert.equal(footer.textContent, "", "and the notice goes with them");
+  assert.equal(beforeUnloadPrevented(), false);
+  definiteNo.close();
+
+  // Two runs of one paper. The server refuses the words written in the first and
+  // takes the ones in the second. The footer it renders is about the save it just
+  // answered, so the page must not leave "Auto-saved" there over unsaved words.
+  for (const refusal of ["halted", "type_mismatch"]) {
+    const paper = await mount({ revision: 7, blocks: [paragraph("first", "First")] });
+    const saveText = document.createElement("span");
+    saveText.dataset.testId = "bp-paper-footer-save";
+    saveText.setAttribute("role", "status");
+    const secondRun = document.createElement("div");
+    secondRun.id = "paper-canvas-probe-run-1";
+    secondRun.setAttribute("phx-hook", "BarkparkPaperCanvas");
+    secondRun.dataset.canvasBlocks = JSON.stringify([paragraph("second", "Second")]);
+    secondRun.dataset.canvasDataset = "production";
+    secondRun.innerHTML = "<bp-paper-canvas></bp-paper-canvas>";
+    paper.main.append(secondRun, saveText);
+    const secondHook = {...hooks.BarkparkPaperCanvas, el: secondRun, handleEvent() {},
+      pushEvent: paper.hook.pushEvent};
+    secondHook.mounted();
+    const editorRoot = {...hooks.BarkparkPaperSortable, el: paper.main};
+    editorRoot.mounted();
+    await new Promise(resolve => setTimeout(resolve, 350));
+    const secondCanvas = secondRun.querySelector("bp-paper-canvas");
+
+    let revision = 7;
+    let answered = 0;
+    let shown = [];
+    const answerAll = async () => {
+      while (answered < paper.requests.length) {
+        const { payload, resolve } = paper.requests[answered++];
+        const refused = payload.ops.some(op => op.id === "first");
+        // LiveView patches the footer and calls updated() before the reply lands.
+        saveText.textContent = refused ? "Save failed" : "✓ Auto-saved";
+        editorRoot.updated();
+        shown.push(saveText.textContent);
+        resolve(refused
+          ? { saved: false, request_id: payload.request_id, rejected: refusal, reason: "Refused." }
+          : { saved: true, request_id: payload.request_id, rev: ++revision });
+        await tick();
+        shown.push(saveText.textContent);
+      }
+    };
+
+    append(secondCanvas, " one");
+    assert.equal(secondCanvas.flushPendingChanges(), true);
+    await answerAll();
+    assert.equal(saveText.textContent, "✓ Auto-saved", `${refusal}: control: every word is saved`);
+
+    shown = [];
+    append(paper.canvas, " refused");
+    assert.equal(paper.canvas.flushPendingChanges(), true);
+    await answerAll();
+    append(secondCanvas, " two");
+    assert.equal(secondCanvas.flushPendingChanges(), true);
+    await answerAll();
+    assert.match(textOf(paper.canvas), /First refused/, `${refusal}: the refused words stay on the page`);
+    assert.equal(beforeUnloadPrevented(), true, `${refusal}: and are still unsaved`);
+    // A halt releases the queue, so the second run is really saved after it.
+    if (refusal === "halted") assert.equal(revision, 9);
+    assert.deepEqual(shown.filter(text => text.includes("Auto-saved")), [],
+      `${refusal}: the footer never says saved while the first run is not`);
+    secondHook.destroyed();
+    editorRoot.destroyed();
+    paper.close();
+  }
+
+  // The notice about a refused edit stays until that edit is saved or taken back,
+  // whatever else is saved meanwhile. `paint` plays LiveView: it patches the footer
+  // for the save just answered and calls updated() before the reply lands.
+  const twoRuns = async () => {
+    const paper = await mount({ revision: 7, blocks: [paragraph("first", "First")] });
+    const status = document.createElement("span");
+    status.dataset.testId = "bp-paper-footer-save";
+    status.setAttribute("role", "status");
+    const run = document.createElement("div");
+    run.id = "paper-canvas-probe-run-1";
+    run.setAttribute("phx-hook", "BarkparkPaperCanvas");
+    run.dataset.canvasBlocks = JSON.stringify([paragraph("second", "Second")]);
+    run.dataset.canvasDataset = "production";
+    run.innerHTML = "<bp-paper-canvas></bp-paper-canvas>";
+    paper.main.append(run, status);
+    const runHook = {...hooks.BarkparkPaperCanvas, el: run, handleEvent() {},
+      pushEvent: paper.hook.pushEvent};
+    runHook.mounted();
+    const root = {...hooks.BarkparkPaperSortable, el: paper.main};
+    root.mounted();
+    await new Promise(resolve => setTimeout(resolve, 350));
+    let revision = 7;
+    const paint = text => { status.textContent = text; root.updated(); };
+    const answer = async (text, reply) => {
+      const { payload, resolve } = paper.requests.at(-1);
+      paint(text);
+      resolve({ request_id: payload.request_id, ...reply });
+      await tick();
+    };
+    return {
+      first: paper.canvas,
+      second: run.querySelector("bp-paper-canvas"),
+      requests: paper.requests,
+      footer: () => status.textContent,
+      patched: () => root.updated(),
+      write: (canvas, text) => {
+        const sent = paper.requests.length;
+        append(canvas, text);
+        assert.equal(canvas.flushPendingChanges(), true);
+        assert.equal(paper.requests.length, sent + 1, `"${text}" is sent at once`);
+      },
+      takeBack: canvas => {
+        canvas._editor.commands.undo();
+        canvas.flushPendingChanges();
+      },
+      save: () => answer("✓ Auto-saved", { saved: true, rev: ++revision }),
+      refuse: rejected => answer("Save failed", { saved: false, rejected,
+        reason: rejected === "halted" ? "A paper cannot be emptied." : notSaved }),
+      conflict: () => answer("Save failed", { saved: false, conflict: true, current_rev: revision + 1 }),
+      drop: async () => {
+        paper.requests.at(-1).reject(new Error("connection lost"));
+        await tick();
+      },
+      reconnect: () => runHook.reconnected(),
+      close: () => { runHook.destroyed(); root.destroyed(); paper.close(); },
+    };
+  };
+
+  for (const [refusal, notice] of [["type_mismatch", notSaved], ["halted", "Save failed"]]) {
+    const page = await twoRuns();
+    page.write(page.second, " one");
+    page.patched();
+    assert.equal(page.footer(), "Saving…", `${refusal}: control: a save under way says so`);
+    await page.save();
+    assert.equal(page.footer(), "✓ Auto-saved", `${refusal}: control: every word is saved`);
+
+    page.write(page.first, " refused");
+    await page.refuse(refusal);
+    assert.equal(page.footer(), notice, `${refusal}: control: the author is told`);
+    page.write(page.second, " two");
+    page.patched();
+    assert.equal(page.footer(), notice, `${refusal}: the notice stays while another run is saving`);
+    await page.save();
+    assert.equal(page.footer(), notice, `${refusal}: and after that run is saved`);
+    page.patched();
+    assert.equal(page.footer(), notice, `${refusal}: and after the next patch`);
+    assert.match(textOf(page.first), /First refused/, `${refusal}: the refused words stay on the page`);
+    assert.equal(beforeUnloadPrevented(), true, `${refusal}: and keep unload protection active`);
+
+    page.write(page.first, " mended");
+    assert.match(JSON.stringify(page.requests.at(-1).payload.ops), /First refused mended/);
+    await page.save();
+    assert.equal(page.footer(), "✓ Auto-saved", `${refusal}: the notice goes when the words are saved`);
+    assert.equal(beforeUnloadPrevented(), false);
+    page.write(page.second, " three");
+    page.patched();
+    assert.equal(page.footer(), "Saving…", `${refusal}: and later saves read as before`);
+    await page.save();
+    assert.equal(page.footer(), "✓ Auto-saved");
+    page.close();
+  }
+
+  // A pause is about every word on the page, so it shows over the notice about one
+  // refused edit. The notice is back when the pause is over.
+  for (const [refusal, notice] of [["type_mismatch", notSaved], ["halted", "Save failed"]]) {
+    const page = await twoRuns();
+    page.write(page.first, " refused");
+    await page.refuse(refusal);
+    assert.equal(page.footer(), notice, `${refusal}: control: the author is told`);
+
+    page.write(page.second, " offline");
+    const lost = page.requests.at(-1);
+    await page.drop();
+    assert.equal(page.footer(), "Save paused — retry required.", `${refusal}: a lost connection shows over the notice`);
+    page.patched();
+    assert.equal(page.footer(), "Save paused — retry required.", `${refusal}: and stays after a patch`);
+    page.reconnect();
+    assert.notEqual(page.requests.at(-1), lost, `${refusal}: control: the lost save is sent again`);
+    assert.equal(page.requests.at(-1).payload.request_id, lost.payload.request_id);
+    await page.save();
+    assert.equal(page.footer(), notice, `${refusal}: the notice is back when the retry is saved`);
+    assert.equal(beforeUnloadPrevented(), true, `${refusal}: the refused words are still unsaved`);
+
+    const form = document.createElement("form");
+    form.className = "bp-paper-edit-form";
+    form.setAttribute("phx-change", "paper-block-autosave");
+    form.innerHTML = '<input name="block_id" value="toc"><input name="title" required value="">';
+    page.first.closest("main").append(form);
+    const title = form.querySelector('[name="title"]');
+    title.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(page.footer(), "Unsaved changes — fix invalid fields.", `${refusal}: so does an invalid field`);
+    title.value = "Contents";
+    title.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(page.footer(), notice, `${refusal}: and the notice is back when the field is right`);
+    page.close();
+  }
+
+  const bothRefused = await twoRuns();
+  bothRefused.write(bothRefused.first, " no");
+  await bothRefused.refuse("type_mismatch");
+  bothRefused.write(bothRefused.second, " neither");
+  await bothRefused.refuse("type_mismatch");
+  assert.equal(bothRefused.footer(), notSaved);
+  bothRefused.takeBack(bothRefused.second);
+  assert.equal(textOf(bothRefused.second), "Second");
+  assert.equal(bothRefused.footer(), notSaved, "one refused edit is taken back, the other is still unsaved");
+  assert.equal(beforeUnloadPrevented(), true);
+  bothRefused.takeBack(bothRefused.first);
+  assert.equal(textOf(bothRefused.first), "First");
+  assert.equal(bothRefused.footer(), "", "the notice goes with the last of them");
+  assert.equal(beforeUnloadPrevented(), false);
+  assert.equal(bothRefused.requests.length, 2, "taking words back sends nothing");
+  bothRefused.close();
+
+  // The author takes everything back while the save is under way, and then the
+  // server says no. Nothing is unsaved, so no notice may stay in the footer.
+  const invalidField = "Unsaved changes — fix invalid fields.";
+  const afterTakenBack = {};
+  const overInvalidField = {};
+  for (const refusal of ["type_mismatch", "halted"]) {
+    const page = await twoRuns();
+    page.write(page.first, " refused");
+    page.takeBack(page.first);
+    assert.equal(page.requests.length, 1, `${refusal}: control: the save is still under way`);
+    await page.refuse(refusal);
+    afterTakenBack[refusal] = page.footer();
+    assert.equal(textOf(page.first), "First", `${refusal}: the page shows what the author left there`);
+    assert.equal(page.requests.length, 1, `${refusal}: nothing is left to send`);
+    assert.equal(beforeUnloadPrevented(), false, `${refusal}: nothing is unsaved`);
+    page.close();
+
+    const pageWithForm = await twoRuns();
+    const form = document.createElement("form");
+    form.className = "bp-paper-edit-form";
+    form.setAttribute("phx-change", "paper-block-autosave");
+    form.innerHTML = '<input name="block_id" value="toc"><input name="title" required value="">';
+    pageWithForm.first.closest("main").append(form);
+    form.querySelector('[name="title"]').dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(pageWithForm.footer(), invalidField, `${refusal}: control: the field is invalid`);
+    pageWithForm.write(pageWithForm.first, " refused");
+    pageWithForm.takeBack(pageWithForm.first);
+    await pageWithForm.refuse(refusal);
+    overInvalidField[refusal] = pageWithForm.footer();
+    assert.equal(beforeUnloadPrevented(), true, `${refusal}: the invalid field is still unsaved`);
+    pageWithForm.close();
+  }
+  assert.deepEqual(afterTakenBack, { type_mismatch: "", halted: "" },
+    "a refused edit that is already taken back leaves the footer empty");
+  assert.deepEqual(overInvalidField, { type_mismatch: invalidField, halted: invalidField },
+    "and an invalid field shows again");
+
+  // The other way round: the notice stays for words that are still refused, here
+  // or in another run, and a conflict shows over it.
+  for (const [refusal, notice] of [["type_mismatch", notSaved], ["halted", "Save failed"]]) {
+    const page = await twoRuns();
+    page.write(page.first, " refused");
+    page.takeBack(page.first);
+    await page.refuse(refusal);
+    page.write(page.first, " again");
+    await page.refuse(refusal);
+    page.patched();
+    assert.equal(page.footer(), notice, `${refusal}: words that are still refused keep their notice`);
+    assert.match(textOf(page.first), /First again/, `${refusal}: and stay on the page`);
+    assert.equal(beforeUnloadPrevented(), true, `${refusal}: and keep unload protection active`);
+
+    page.write(page.second, " neither");
+    page.takeBack(page.second);
+    await page.refuse(refusal);
+    assert.equal(textOf(page.second), "Second");
+    assert.equal(page.footer(), notice, `${refusal}: taking back one refused edit keeps the notice of the other`);
+    assert.equal(beforeUnloadPrevented(), true, `${refusal}: which is still unsaved`);
+
+    page.write(page.second, " changed elsewhere");
+    await page.conflict();
+    page.patched();
+    assert.equal(page.footer(), "Save paused — review required.", `${refusal}: a conflict shows over the notice`);
+    assert.match(textOf(page.first), /First again/, `${refusal}: and no words are lost`);
+    page.close();
+  }
+
   const structural = await mount();
   append(structural.canvas, " before delete");
   structural.deleteButton.click();
@@ -1865,6 +2194,33 @@ try {
   assert.equal(newerBoundaryDraft.canvas.hasPendingChanges(), false,
     "the newer boundary draft settles after its exact full-run acknowledgement");
   newerBoundaryDraft.close();
+
+  // The answer to a save is lost, and somebody else writes in my words before I send it again. The new
+  // answer carries their letters too: an undo takes my words and leaves theirs.
+  const lostAnswer = await mount({ revision: 7 });
+  append(lostAnswer.canvas, " MINE");
+  lostAnswer.canvas.flushPendingChanges();
+  const { request_id: lostRequest } = lostAnswer.requests[0].payload;
+  lostAnswer.hook.disconnected();
+  lostAnswer.requests[0].resolve(null);
+  await tick();
+  lostAnswer.hook.reconnected();
+  lostAnswer.echo([paragraph("original", "Original MINE")], { rev: 8 });
+  lostAnswer.echo([paragraph("original", "Original MIxxNE")], { rev: 9 });
+  await tick();
+  const again = lostAnswer.requests.at(-1);
+  assert.equal(again.payload.request_id, lostRequest, "the same save is sent once more");
+  assert.equal(lostAnswer.requests.length, 2);
+  lostAnswer.echo([paragraph("original", "Original MIxxNE")], { rev: 9, request_id: lostRequest });
+  again.resolve({ saved: true, rev: 8, request_id: lostRequest });
+  await tick();
+  lostAnswer.canvas._editor.view.dom.blur();
+  await tick();
+  assert.equal(textOf(lostAnswer.canvas), "Original MIxxNE");
+  lostAnswer.canvas.undo();
+  assert.equal(textOf(lostAnswer.canvas), "Originalxx", "their two letters stay");
+  lostAnswer.canvas.flushPendingChanges();
+  lostAnswer.close();
 
   const standalone = document.createElement("bp-paper-canvas");
   standalone.blocks = [paragraph("standalone", "Legacy host")];

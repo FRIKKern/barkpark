@@ -609,6 +609,11 @@ var completionGlobals = []string{
 	"--yes", "--all", "--full", "--no-cache", "--no-retry", "-h", "--help", "--version", "-V",
 }
 
+func printCompletionHelp(out *writer) {
+	out.outf("usage: bp completion <bash|zsh|fish>")
+	out.outf("  print a shell completion script — eval \"$(bp completion bash)\", or save it on your fpath")
+}
+
 // runCompletion emits a shell completion script for `bp` (`bash`, `zsh`, or
 // `fish`). Usage: `eval "$(bp completion bash)"`, `bp completion zsh` saved on
 // $fpath, or `bp completion fish | source`. The noun set AND the per-noun verbs
@@ -616,8 +621,7 @@ var completionGlobals = []string{
 // commands.
 func runCompletion(out *writer, g globals, ctx manifest.Context, args []string) int {
 	if g.help {
-		out.outf("usage: bp completion <bash|zsh|fish>")
-		out.outf("  print a shell completion script — eval \"$(bp completion bash)\", or save it on your fpath")
+		printCompletionHelp(out)
 		return exitOK
 	}
 	shell := "bash"

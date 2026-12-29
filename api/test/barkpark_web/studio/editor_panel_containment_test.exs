@@ -276,7 +276,8 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
 
   # Shipped studio JS that emits `position: fixed` from script. Each MUST portal
   # to document.body — that is what makes its floating surface immune to any
-  # containing block the panel might grow.
+  # containing block the panel might grow. bp-large-form.js: the "Not saved"
+  # message for a form too large to send, `document.body.append(notice)`.
   @portaling_js ~w(
     bp-paper-editor.bundle.js
     bp-overflow-menu.js
@@ -284,6 +285,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
     bp-desk.js
     bp-paper-find-bar.js
     bp-paper-export.js
+    bp-large-form.js
   )
 
   # A file that portals through its anchor's own document (`doc` is
@@ -351,7 +353,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
   # so it reads all three rather than losing fixed overlays when CSS is moved.
   defp root_css do
     [@root, @root_shell_css, @root_media_picker_css]
-    |> Enum.map_join("\n", &File.read!/1)
+    |> Enum.map_join("\n", &Barkpark.RawFile.read!/1)
   end
 
   # Strip CSS comments so prose about `position: fixed` is never censused.
@@ -486,7 +488,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
   # {path, selector, block, line} for every panel-subject rule the Studio loads.
   defp loaded_panel_rules do
     for {path, kind} <- panel_css_sources(),
-        {sel, block, line} <- path |> File.read!() |> css_text(kind) |> panel_rules(),
+        {sel, block, line} <- path |> Barkpark.RawFile.read!() |> css_text(kind) |> panel_rules(),
         do: {path, sel, block, line}
   end
 
@@ -596,7 +598,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
   # comments and HEEx comments removed so prose never counts.
   defp inline_fixed_count(path) do
     (@lib <> "/" <> path)
-    |> File.read!()
+    |> Barkpark.RawFile.read!()
     |> then(&Regex.replace(~r/<%!--.*?--%>/s, &1, ""))
     |> then(&Regex.replace(~r/<!--.*?-->/s, &1, ""))
     |> String.split("\n")
@@ -615,7 +617,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
         rel = Path.relative_to(path, @lib)
 
         path
-        |> File.read!()
+        |> Barkpark.RawFile.read!()
         |> backdrop_tokens()
         |> Enum.reduce(acc, fn token, acc ->
           Map.update(acc, token, [rel], &Enum.uniq([rel | &1]))
@@ -688,7 +690,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
   # also carries `class="<class>"`, across the Studio sources.
   defp inline_positions_for_class(class) do
     studio_sources()
-    |> Enum.map(&File.read!/1)
+    |> Enum.map(&Barkpark.RawFile.read!/1)
     |> Enum.reduce(MapSet.new(), &MapSet.union(inline_positions_in(&1, class), &2))
   end
 
@@ -708,7 +710,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
 
   defp studio_sources do
     for dir <- ~w(live/studio components), ext <- ~w(ex heex), reduce: [] do
-      acc -> acc ++ Path.wildcard(@lib <> "/" <> dir <> "/**/*." <> ext)
+      acc -> acc ++ Barkpark.RawPath.wildcard(@lib <> "/" <> dir <> "/**/*." <> ext)
     end
   end
 
@@ -856,7 +858,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
     test "the six .editor-panel roots are exactly the audited set" do
       rendered =
         for path <- studio_sources(),
-            {line, idx} <- Enum.with_index(File.read!(path) |> String.split("\n"), 1),
+            {line, idx} <- Enum.with_index(Barkpark.RawFile.read!(path) |> String.split("\n"), 1),
             Regex.match?(~r/class=(\{|")[^\n]*\beditor-panel\b(?!-)/, line),
             do: {Path.relative_to(path, @lib), idx, String.trim(line)}
 
@@ -963,7 +965,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
       known = MapSet.new(Map.keys(@paper_editor_fixed_inventory))
 
       # Guard 1 — a path typo or an emptied sheet must not read as "all clear".
-      # (File.read! already raises on a bad path; this catches a live-but-empty
+      # (read! already raises on a bad path; this catches a live-but-empty
       # extraction, which is the failure mode that looks green.)
       refute MapSet.size(fixed_position_selectors(css)) == 0,
              "the paper-editor census found zero `position: fixed` selectors in " <>
@@ -986,7 +988,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
 
     test "the BUILT paper-editor stylesheet censuses to the same fixed set as its source" do
       source = minified_safe_fixed_selectors(paper_editor_css())
-      built = minified_safe_fixed_selectors(File.read!(@paper_editor_built_css))
+      built = minified_safe_fixed_selectors(Barkpark.RawFile.read!(@paper_editor_built_css))
 
       built_only = MapSet.difference(built, source)
       source_only = MapSet.difference(source, built)
@@ -1028,7 +1030,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
 
     test "the built-sheet census is non-vacuous in both directions" do
       source_css = paper_editor_css()
-      built_css = File.read!(@paper_editor_built_css)
+      built_css = Barkpark.RawFile.read!(@paper_editor_built_css)
 
       # Guard 0 — the minified walker is not a second POLICY. On the authored
       # source it must agree exactly with the line-based census the rest of this
@@ -1126,8 +1128,8 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
     test "every studio JS that emits position:fixed portals to document.body" do
       emitting =
         (@static_js <> "/*.js")
-        |> Path.wildcard()
-        |> Enum.filter(&Regex.match?(~r/position:\s?fixed/, File.read!(&1)))
+        |> Barkpark.RawPath.wildcard()
+        |> Enum.filter(&Regex.match?(~r/position:\s?fixed/, Barkpark.RawFile.read!(&1)))
         |> Enum.map(&Path.basename/1)
         |> Enum.sort()
 
@@ -1142,7 +1144,7 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
              """
 
       for name <- @portaling_js do
-        src = File.read!(Path.join(@static_js, name))
+        src = Barkpark.RawFile.read!(Path.join(@static_js, name))
 
         call = @portal_calls[name]
 

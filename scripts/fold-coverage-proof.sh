@@ -122,20 +122,23 @@ prove() { # <root>
   return "$rc"
 }
 
+copy_tree() { # fresh mutable copy of the files the proof reads
+  rm -rf "$TMP/t"; mkdir -p "$TMP/t/.github/workflows" "$TMP/t/scripts"
+  cp -R "$ROOT/.github/ci-paths" "$TMP/t/.github/"
+  for f in deploy-harnesses.yml pipefail-sigpipe-scan.yml; do cp "$ROOT/.github/workflows/$f" "$TMP/t/.github/workflows/"; done
+  # The full round is what must not lose a step; draft-round-check.sh judges the draft rule.
+  for f in lane-gates.yml elixir.yml; do bash "$ROOT/scripts/draft-round-check.sh" --without "$ROOT/.github/workflows/$f" >"$TMP/t/.github/workflows/$f" || return 2; done
+  cp "$ROOT/scripts/ci-paths-match.sh" "$TMP/t/scripts/"
+}
+
 if [ "${1:-}" != "--selftest" ]; then
-  prove "$ROOT"; rc=$?
+  copy_tree && prove "$TMP/t"; rc=$?
   [ "$rc" -eq 0 ] && echo "fold-coverage-proof: GREEN" || echo "fold-coverage-proof: RED (rc=$rc)"
   exit "$rc"
 fi
 
 # ── --selftest ───────────────────────────────────────────────────────────────
 pass=0; fail=0
-copy_tree() { # fresh mutable copy of the files the proof reads
-  rm -rf "$TMP/t"; mkdir -p "$TMP/t/.github/workflows" "$TMP/t/scripts"
-  cp -R "$ROOT/.github/ci-paths" "$TMP/t/.github/"
-  for f in lane-gates.yml deploy-harnesses.yml pipefail-sigpipe-scan.yml elixir.yml; do cp "$ROOT/.github/workflows/$f" "$TMP/t/.github/workflows/"; done
-  cp "$ROOT/scripts/ci-paths-match.sh" "$TMP/t/scripts/"
-}
 mutant() { # <label> <python statements over s (file text); file in sys.argv[1]> <file rel>
   copy_tree
   python3 - "$TMP/t/$3" <<PYM || { echo "FAIL [$1]: the mutation did not apply"; fail=$((fail+1)); return; }

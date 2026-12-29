@@ -1,0 +1,169 @@
+/* The page of build/look-page.mjs: where things stand, and the few things on it that are no part. It never says which
+   look a part has. What differs between the looks is a name below, set where data-look is, so the nearest look decides. */
+:root {
+  --lp-page: var(--bark-sunken-background);
+  --lp-card: var(--ui-background);
+  --lp-ink: var(--ui-foreground);
+  --lp-soft: var(--ui-muted-foreground);
+  --lp-line: var(--ui-border);
+  --lp-chosen: var(--bark-selected);
+  --lp-hover: var(--ui-muted-hover);
+  --lp-depth: 0 0 0 1px var(--ui-border);
+  --lp-round: 0;
+  --lp-row-round: 0;
+  --lp-text: 0.875rem;
+  --lp-small: 0.8125rem;
+  --lp-high: 2.25rem;
+  --lp-read: 1rem;
+  --lp-read-line: 1.6;
+  --lp-title: 1.25rem;
+  --lp-title-weight: 600;
+}
+[data-look="retro"] {
+  --lp-page: var(--bark-retro-desk);
+  --lp-card: var(--bark-retro-window);
+  --lp-ink: var(--bark-retro-ink);
+  --lp-soft: var(--bark-retro-soft);
+  --lp-line: var(--bark-retro-divider);
+  /* Where one is in the list is quieter than what is chosen in a part: the heading is seen first. The first is the look's
+     own grey under the pointer; in the dark it has none so near the window. Another row under the pointer is paler still. */
+  --lp-chosen: light-dark(#dedede, #282828);
+  --lp-frame: var(--bark-retro-edge);
+  --lp-hover: var(--bark-retro-track);
+  --lp-depth: 0 0 0 1px var(--bark-retro-hair);
+  --lp-round: 0;
+  --lp-row-round: 0;
+  --lp-text: 0.875rem;
+  --lp-small: 0.8125rem;
+  --lp-high: 2.25rem;
+  --lp-read: 1rem;
+  --lp-read-line: 1.6;
+  --lp-title: 1.25rem;
+  --lp-title-weight: 600;
+}
+[data-look="clean"] {
+  --lp-page: var(--bark-clean-desk);
+  --lp-card: var(--bark-clean-window);
+  --lp-ink: var(--bark-clean-ink);
+  --lp-soft: var(--bark-clean-soft);
+  --lp-line: var(--bark-clean-hair);
+  --lp-chosen: var(--bark-clean-on);
+  --lp-hover: var(--bark-clean-hover);
+  --lp-depth: var(--bark-clean-depth-front);
+  --lp-round: 0.75rem;
+  --lp-row-round: 0.375rem;
+  --lp-text: 0.8125rem;
+  --lp-small: 0.75rem;
+  --lp-high: 1.75rem;
+  --lp-read: 1rem;
+  --lp-read-line: 1.6;
+  --lp-title: 1.25rem;
+  --lp-title-weight: 600;
+}
+@media (pointer: coarse) {
+  :root, [data-look] { --lp-high: 2.75rem; }
+}
+
+body { min-height: 100vh; padding: 2.5rem; background: var(--lp-page); }
+h1, h2 { margin: 0; color: var(--lp-ink); font-size: var(--lp-text); font-weight: 600; line-height: 1.4; }
+main ul, main ol { margin: 0; padding: 0; list-style: none; }
+code { font-family: var(--ui-font-mono); font-size: 0.92em; letter-spacing: 0; white-space: nowrap; }
+
+.lp {
+  display: grid;
+  grid-template: "bar bar bar" auto "side main form" 1fr / 13.5rem minmax(0, 1fr) 18.5rem;
+  max-width: 80rem;
+  margin: 0 auto;
+  border-radius: var(--lp-round);
+  background: var(--lp-card);
+  box-shadow: var(--lp-depth);
+  color: var(--lp-ink);
+  font-size: var(--lp-text);
+}
+.lp-bar { grid-area: bar; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.625rem 0.75rem 0.625rem 1.25rem; border-bottom: 1px solid var(--lp-line); }
+.lp-bar p { color: var(--lp-soft); font-size: var(--lp-small); }
+.lp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-inline-start: auto; }
+
+.lp-side { grid-area: side; padding: 1rem 0.75rem; border-inline-end: 1px solid var(--lp-line); }
+.lp-side h2 { padding: 0 0.5rem 0.375rem; color: var(--lp-soft); font-size: var(--lp-small); font-weight: 400; }
+.lp-side a { display: flex; align-items: center; height: var(--lp-high); padding-inline: 0.5rem; border-radius: var(--lp-row-round); color: var(--lp-ink); text-decoration: none; }
+.lp-side a:hover { background: var(--lp-hover); }
+.lp-side a[aria-current] { background: var(--lp-chosen); font-weight: 500; }
+
+/* Retro alone. The row that is chosen has the look's own box: the three rectangles of css/base.css at its own 4px, in the
+   fill's colour over the line's. */
+[data-look="retro"] .lp-side a[aria-current] {
+  --lp-fill: linear-gradient(var(--lp-chosen) 0 0);
+  --lp-stitch: linear-gradient(var(--lp-frame) 0 0);
+  padding-inline: calc(0.5rem - 1px);
+  border: 1px solid transparent;
+  box-shadow: none;
+  background-color: transparent;
+  background-image: var(--lp-fill), var(--lp-fill), var(--lp-fill), var(--lp-stitch), var(--lp-stitch), var(--lp-stitch);
+  background-position: 0 4px, 2px 2px, 4px 0;
+  background-size: 100% calc(100% - 8px), calc(100% - 4px) calc(100% - 4px), calc(100% - 8px) 100%;
+  background-repeat: repeat-x, no-repeat, repeat-y;
+  background-origin: padding-box, padding-box, padding-box, border-box, border-box, border-box;
+  background-clip: padding-box, padding-box, padding-box, border-box, border-box, border-box;
+}
+/* A word of code has an edge, since its ground is one step off the page's in the dark. */
+[data-look="retro"] .lp code { border: 1px solid var(--bark-retro-hair); border-radius: 0; background: var(--bark-retro-slab); }
+/* What throws away stands apart, and ends where the fields end. */
+[data-look="retro"] .lp-form .lp-actions > :has(> [data-variant="destructive"]),
+[data-look="retro"] .lp-form .lp-actions [data-variant="destructive"] { margin-inline-start: auto; }
+
+.lp-main { grid-area: main; min-width: 0; padding: 1rem 1.75rem 1.5rem; }
+/* airy: a text to be read */
+.lp-text { padding-bottom: 2.25rem; }
+.lp-text h2 { margin: 2.25rem 0 0.75rem; font-size: var(--lp-title); font-weight: var(--lp-title-weight); line-height: 1.5; letter-spacing: -0.012em; }
+.lp-lead, .lp-text li { max-width: 38rem; font-size: var(--lp-read); line-height: var(--lp-read-line); }
+.lp-text ol { display: grid; gap: 0.75rem; margin-top: 1.25rem; counter-reset: three; }
+.lp-text li { position: relative; padding-inline-start: 1.75rem; color: var(--lp-soft); counter-increment: three; }
+.lp-text li::before { content: counter(three); position: absolute; inset-inline-start: 0; color: var(--lp-soft); font-variant-numeric: tabular-nums; }
+.lp-text li strong { color: var(--lp-ink); font-weight: 500; }
+/* dense: rows to be looked through */
+.lp-list { border-top: 1px solid var(--lp-line); padding-top: 1rem; }
+.lp-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) minmax(0, 1fr); column-gap: 1.25rem; align-items: baseline; min-height: var(--lp-high); margin-inline: -0.5rem; padding: 0.25rem 0.5rem; border-radius: var(--lp-row-round); line-height: 1.385; }
+.lp-row > strong { font-weight: 500; }
+.lp-row > span:last-child, .lp-head { color: var(--lp-soft); }
+.lp-head { margin-top: 0.25rem; font-size: var(--lp-small); }
+.lp-list li:hover { background: var(--lp-hover); }
+.lp:has([data-slot="segmented-control-item"][value="airy"][data-checked]) .lp-list li { padding-block: 0.75rem; }
+
+.lp-form { grid-area: form; display: flex; flex-direction: column; gap: 1rem; padding: 1rem 1.25rem 1.25rem; border-inline-start: 1px solid var(--lp-line); }
+.lp-form [data-slot="field"] { width: 100%; }
+.lp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.lp-form [data-size="lg"] { width: 100%; }
+.lp-form .lp-actions:last-child > * { flex: 1; }
+
+.lp [data-slot="popover-content"] [data-slot="field"] { margin-top: 0.5rem; }
+.lp [data-slot="popover-content"] .lp-actions { justify-content: flex-end; margin-top: 0.5rem; }
+
+.lp-nested { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; align-items: start; max-width: 80rem; margin: 0 auto; }
+.lp-piece { display: flex; flex-direction: column; align-items: flex-start; gap: 0.875rem; padding: 1.25rem; border-radius: var(--lp-round); box-shadow: var(--lp-depth); }
+.lp-piece .lp-piece { align-self: stretch; margin-top: 0.5rem; }
+
+@media (max-width: 1100px) {
+  .lp { grid-template: "bar bar" auto "main form" auto "side side" auto / minmax(0, 1fr) 18.5rem; }
+  .lp-side { border-inline-end: 0; border-top: 1px solid var(--lp-line); }
+}
+@media (max-width: 760px) {
+  body { padding: 0; background: var(--lp-card); }
+  .lp { display: block; border-radius: 0; box-shadow: none; }
+  .lp-bar { padding-inline: 1rem; }
+  .lp-tools { gap: 0.25rem; margin-inline: 0 -0.375rem; width: calc(100% + 0.375rem); }
+  .lp [data-slot="popover-content"] { width: calc(100vw - 1rem); max-width: none; }
+  /* The family is one row to be pushed along, so the text is on the first screen. */
+  .lp-side { padding: 0.25rem 0.5rem; border-inline-end: 0; border-top: 0; border-bottom: 1px solid var(--lp-line); }
+  .lp-side h2 { display: none; }
+  .lp-side ul { display: flex; overflow-x: auto; scrollbar-width: none; padding-inline-end: 3rem; mask-image: linear-gradient(to right, #000 calc(100% - 3rem), transparent); }
+  .lp-side a { white-space: nowrap; }
+  .lp-main { padding: 1rem; }
+  .lp-text h2 { margin-top: 1.25rem; }
+  .lp-row { grid-template-columns: minmax(0, 1fr); padding-block: 0.625rem; }
+  .lp-head { display: none; }
+  .lp-form { border-inline-start: 0; border-top: 1px solid var(--lp-line); padding-inline: 1rem; }
+  .lp-nested { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding: 0.75rem; }
+  .lp-piece { padding: 1rem 0.75rem; }
+  .lp-piece .lp-piece { padding-inline: 0.5rem; }
+}

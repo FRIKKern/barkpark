@@ -254,8 +254,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.History do
   defp restore_open_doc(socket, rev_id, type, fence) do
     dataset = socket.assigns.dataset
     opts = Shared.hook_opts(socket) ++ fence
+    live = [save_id: socket.assigns.editor_doc.doc_id] ++ Shared.hook_opts(socket)
 
-    Barkpark.Content.LiveEdit.write(type, dataset, Shared.hook_opts(socket), fn ->
+    Barkpark.Content.LiveEdit.write(type, dataset, live, fn ->
       Content.restore_revision(rev_id, type, dataset, opts)
     end)
   end

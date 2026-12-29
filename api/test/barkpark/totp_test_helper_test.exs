@@ -120,7 +120,7 @@ defmodule Barkpark.TotpTestHelperTest do
       scanned =
         @test_root
         |> Path.join("**/*.{ex,exs}")
-        |> Path.wildcard()
+        |> Barkpark.RawPath.wildcard()
 
       # ANTI-VACUITY, mirroring the async-env-seam guard's own defence. Without
       # this, a wrong @test_root (a moved file, a renamed directory) makes
@@ -138,7 +138,7 @@ defmodule Barkpark.TotpTestHelperTest do
       offenders =
         scanned
         |> Enum.reject(&(&1 == @helper_source))
-        |> Enum.filter(&String.contains?(File.read!(&1), @banned))
+        |> Enum.filter(&String.contains?(Barkpark.RawFile.read!(&1), @banned))
         |> Enum.map(&Path.relative_to(&1, @test_root))
         |> Enum.sort()
 
@@ -178,9 +178,9 @@ defmodule Barkpark.TotpTestHelperTest do
         detected =
           @test_root
           |> Path.join("**/*.{ex,exs}")
-          |> Path.wildcard()
+          |> Barkpark.RawPath.wildcard()
           |> Enum.reject(&(&1 == @helper_source))
-          |> Enum.filter(&String.contains?(File.read!(&1), @banned))
+          |> Enum.filter(&String.contains?(Barkpark.RawFile.read!(&1), @banned))
 
         assert planted in detected,
                "the ratchet did not notice a planted raw generator call — it cannot fail"

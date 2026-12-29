@@ -49,7 +49,7 @@ defmodule BarkparkWeb.ScopedAdminTokenRouteCoverageTest do
       assert MapSet.disjoint?(refused, allowed), "#{pipe} overlaps the allowlist"
     end
 
-    router = File.read!(Path.join(@api, @router))
+    router = Barkpark.RawFile.read!(Path.join(@api, @router))
 
     assert seat_admissions(@api) == [@router]
 
@@ -75,9 +75,9 @@ defmodule BarkparkWeb.ScopedAdminTokenRouteCoverageTest do
 
   defp seat_admissions(api) do
     for glob <- ["lib/**/*.ex", "priv/plugins/**/lib/**/*.ex"],
-        file <- Path.wildcard(Path.join(api, glob)),
+        file <- Barkpark.RawPath.wildcard(Path.join(api, glob)),
         relative = Path.relative_to(file, api),
-        ast = Code.string_to_quoted!(File.read!(file), file: relative),
+        ast = Code.string_to_quoted!(Barkpark.RawFile.read!(file), file: relative),
         {:seat, :admit} <- Macro.prewalker(ast) do
       relative
     end

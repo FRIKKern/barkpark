@@ -1,16 +1,17 @@
 // A single-pass recursive tokenizer over the active Markdown inline set.
 // Adjacent text leaves are coalesced and equivalent emphasis delimiters are
 // normalized, so a parsed-then-serialized document is a stable fixed point.
-// `takes(type)`, when given, says which inline types to read; one it turns down stays as
-// it is written, markers and all.
+// `takes(type, href)`, when given, says which inline types, and links to where, to read; one it turns down stays as
+// it is written, markers and all, around whatever it holds that is read.
 export function tokenizeInline(src, takes) {
   const text = typeof src === "string" ? src : "";
   const nodes = parseInline(text, 0, text.length, takes);
   return coalesce(nodes);
 }
 
-// parseInline(s, start, end) → an inline node array for s[start, end).
-function parseInline(s, start, end, takes) {
+// parseInline(s, start, end) → an inline node array for s[start, end). `asWritten`: its text keeps
+// every backslash, as the text inside a mark that is turned down does.
+function parseInline(s, start, end, takes, asWritten = false) {
   const out = [];
   let i = start;
   let buf = "";
@@ -21,9 +22,22 @@ function parseInline(s, start, end, takes) {
       buf = "";
     }
   };
-  const take = (node, next) => {
-    if (takes && !takes(node.type)) {
-      buf += s.slice(i, next);
+  const take = (node, next, inner) => {
+    if (takes && !takes(node.type, node.href)) {
+      if (inner && node.children.some((child) => child.type !== "text")) {
+        buf += s.slice(i, inner.innerStart);
+        for (const child of node.children) {
+          if (child.type === "text") {
+            buf += child.value;
+          } else {
+            flush();
+            out.push(child);
+          }
+        }
+        buf += s.slice(inner.innerEnd, next);
+      } else {
+        buf += s.slice(i, next);
+      }
     } else {
       flush();
       out.push(node);
@@ -47,12 +61,13 @@ function parseInline(s, start, end, takes) {
         if (r >= 3) {
           const res = scanInlineCode(s, i + 1, end);
           if (res) {
+            if (asWritten && takes("code")) buf += ch;
             take({ type: "code", value: res.value }, res.next);
             continue;
           }
         }
       }
-      buf += s[i + 1];
+      buf += asWritten ? s.slice(i, i + 2) : s[i + 1];
       i += 2;
       continue;
     }
@@ -84,7 +99,7 @@ function parseInline(s, start, end, takes) {
     if (ch === "[") {
       const res = scanLink(s, i, end, takes);
       if (res) {
-        take(res.node, res.next);
+        take(res.node, res.next, res);
         continue;
       }
       buf += ch;
@@ -96,7 +111,7 @@ function parseInline(s, start, end, takes) {
     if (ch === "*" || ch === "_") {
       const res = scanEmphasis(s, i, end, ch, takes);
       if (res) {
-        take(res.node, res.next);
+        take(res.node, res.next, res);
         continue;
       }
       buf += ch;
@@ -108,7 +123,7 @@ function parseInline(s, start, end, takes) {
     if (ch === "=" && s[i + 1] === "=") {
       const res = scanDelimited(s, i, end, "==");
       if (res) {
-        take({ type: "highlight", children: coalesce(parseInline(s, res.innerStart, res.innerEnd, takes)) }, res.next);
+        take({ type: "highlight", children: parseInner(s, res.innerStart, res.innerEnd, takes, "highlight") }, res.next, res);
         continue;
       }
       buf += ch;
@@ -120,7 +135,7 @@ function parseInline(s, start, end, takes) {
     if (ch === "~" && s[i + 1] === "~") {
       const res = scanDelimited(s, i, end, "~~");
       if (res) {
-        take({ type: "strikethrough", children: coalesce(parseInline(s, res.innerStart, res.innerEnd, takes)) }, res.next);
+        take({ type: "strikethrough", children: parseInner(s, res.innerStart, res.innerEnd, takes, "strikethrough") }, res.next, res);
         continue;
       }
       buf += ch;
@@ -145,6 +160,11 @@ function parseInline(s, start, end, takes) {
   }
   flush();
   return out;
+}
+
+// What a mark of this type holds.
+function parseInner(s, start, end, takes, type, href) {
+  return coalesce(parseInline(s, start, end, takes, !!takes && !takes(type, href)));
 }
 
 // scanInlineCode(s, i, end) → { value, next } | null. Opens on a run of N
@@ -214,7 +234,7 @@ function scanWikilink(s, i, end) {
   return { node, next: close + 2 };
 }
 
-// scanLink(s, i, end) → { node, next } | null for [text](href).
+// scanLink(s, i, end) → { node, next, innerStart, innerEnd } | null for [text](href).
 function scanLink(s, i, end, takes) {
   // i points at "[". Find the matching "]" (no nested brackets in our output).
   let depth = 0;
@@ -241,14 +261,15 @@ function scanLink(s, i, end, takes) {
   if (hrefEnd === -1 || hrefEnd >= end) return null;
   const href = s.slice(textEnd + 2, hrefEnd);
   if (/\s/.test(href)) return null;
-  const inner = s.slice(i + 1, textEnd);
   return {
-    node: { type: "link", href, children: coalesce(parseInline(inner, 0, inner.length, takes)) },
+    node: { type: "link", href, children: parseInner(s, i + 1, textEnd, takes, "link", href) },
     next: hrefEnd + 1,
+    innerStart: i + 1,
+    innerEnd: textEnd,
   };
 }
 
-// scanEmphasis(s, i, end, marker) → { node, next } | null. Handles ** / __ (strong)
+// scanEmphasis(s, i, end, marker) → { node, next, innerStart, innerEnd } | null. Handles ** / __ (strong)
 // and * / _ (em). Closes on the matching run; the inner is parsed recursively.
 function scanEmphasis(s, i, end, marker, takes) {
   // double?
@@ -256,12 +277,9 @@ function scanEmphasis(s, i, end, marker, takes) {
   const delim = isDouble ? marker + marker : marker;
   const res = scanDelimited(s, i, end, delim);
   if (!res) return null;
-  const children = coalesce(parseInline(s, res.innerStart, res.innerEnd, takes));
+  const type = isDouble ? "strong" : "em";
   // An empty emphasis (** **) shouldn't occur from our serializer; guard anyway.
-  const node = isDouble
-    ? { type: "strong", children }
-    : { type: "em", children };
-  return { node, next: res.next };
+  return { ...res, node: { type, children: parseInner(s, res.innerStart, res.innerEnd, takes, type) } };
 }
 
 // scanDelimited(s, i, end, delim) → { innerStart, innerEnd, next } | null. Opens

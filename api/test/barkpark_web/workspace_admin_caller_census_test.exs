@@ -203,8 +203,8 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
   # ── the scan ──────────────────────────────────────────────────────────────
 
   defp scan_lib do
-    for path <- Path.wildcard(Path.join(@lib, "**/*.ex")),
-        call <- scan_source(Path.relative_to(path, @lib), File.read!(path)),
+    for path <- Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.ex")),
+        call <- scan_source(Path.relative_to(path, @lib), Barkpark.RawFile.read!(path)),
         do: call
   end
 

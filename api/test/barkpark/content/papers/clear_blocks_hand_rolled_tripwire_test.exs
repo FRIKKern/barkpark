@@ -42,7 +42,9 @@ defmodule Barkpark.Content.Papers.ClearBlocksHandRolledTripwireTest do
 
   @doc false
   def scan(files) do
-    Enum.flat_map(files, fn {rel, source} ->
+    files
+    |> naming_it()
+    |> Enum.flat_map(fn {rel, source} ->
       source
       |> code_lines()
       |> Enum.flat_map(fn {line, n} ->
@@ -66,8 +68,16 @@ defmodule Barkpark.Content.Papers.ClearBlocksHandRolledTripwireTest do
 
   @doc false
   def reads(files) do
-    for {rel, source} <- files, {line, n} <- code_lines(source), line =~ @reads, do: {rel, n}
+    for {rel, source} <- naming_it(files),
+        {line, n} <- code_lines(source),
+        line =~ @reads,
+        do: {rel, n}
   end
+
+  # Every pattern above needs the word "clear" on the line, so a file without it
+  # cannot match. Reading all of api/lib line by line took over a minute on a
+  # slow runner and timed out.
+  defp naming_it(files), do: Enum.filter(files, fn {_, src} -> String.contains?(src, "clear") end)
 
   # Source lines with comments and heredoc bodies blanked (messages and docs
   # quote the param freely); line numbers kept.
@@ -88,8 +98,8 @@ defmodule Barkpark.Content.Papers.ClearBlocksHandRolledTripwireTest do
   end
 
   defp lib_files do
-    Path.wildcard(Path.join(@lib, "**/*.ex"))
-    |> Enum.map(&{Path.relative_to(&1, @lib), File.read!(&1)})
+    Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.ex"))
+    |> Enum.map(&{Path.relative_to(&1, @lib), Barkpark.RawFile.read!(&1)})
   end
 
   test "no code in api/lib hand-rolls clear_blocks truthiness or reads the param unjudged" do

@@ -393,6 +393,28 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/shim-trigger-filter-check.sh
 
+      # ── draft-round-check ─────────────────────────────────────────────────────
+      # Leaving draft must start the full round, and no required gate may be
+      # green before it has run.
+      - name: Prove the draft-round check can fail (--selftest)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash scripts/draft-round-check.sh --selftest
+
+      - name: A draft waits for its full round, and leaving draft starts it
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash scripts/draft-round-check.sh
+
+      # ── skipped-group-check ───────────────────────────────────────────────────
+      # No check is green over a test group that was skipped, for example because
+      # a label was missing (#37579).
+      - name: Prove the skipped-group check can fail (--selftest)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash scripts/skipped-group-check.sh --selftest
+
+      - name: No check is green over a test group that did not run
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash scripts/skipped-group-check.sh
+
       # ── workflow-root-only-check ──────────────────────────────────────────────
       # THE THIRD MEMBER OF THE SAME FAMILY, and the bluntest. The two ratchets
       # above ask whether a workflow that GitHub reads renders its name on the

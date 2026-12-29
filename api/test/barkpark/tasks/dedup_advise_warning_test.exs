@@ -3,10 +3,10 @@ defmodule Barkpark.Tasks.DedupAdviseWarningTest do
   THE CREATE GATE'S ADVISE BAND REACHES THE AUTHOR (task-a0cd11dd35788460).
 
   `Tasks.Dedup.gate/4` used to return `:ok` on an allowed create and drop the
-  advise list — it fed only the optional LLM judge. spd-b37 re-filed spd-b27's
-  serif-stack finding in different words; the pair scores 0.2833, under both
-  the old 0.30 advise floor and the 0.55 refuse floor, so the second create came
-  back a clean 2xx with nothing said.
+  advise list — it fed only the optional LLM judge. One finding filed twice in
+  different words can score 0.2833, under both the old 0.30 advise floor and the
+  0.55 refuse floor, so the second create came back a clean 2xx with nothing
+  said.
 
   The advise band now rides the mutate SUCCESS envelope as a `possible_duplicate`
   warning — the key, severity and shape the publish wall (`Content.DedupWall`)
@@ -15,8 +15,8 @@ defmodule Barkpark.Tasks.DedupAdviseWarningTest do
   THIS FILE MEASURES THE WIRE: the creates go through `POST /v1/data/mutate` and
   the assertions read the decoded response body, so a controller that stopped
   draining the accumulator would red here even with the gate intact. The texts
-  are the two rows' STORED title + description (fixture below), not a
-  hand-written paraphrase tuned to land in the band.
+  are a made-up pair (fixture below): two reports of one invented finding, worded
+  separately and written to score 0.2833.
 
   Three directions: the paraphrased pair is WARNED and still CREATED; an
   unrelated create carries NO such warning; and the threshold is what makes the
@@ -34,7 +34,7 @@ defmodule Barkpark.Tasks.DedupAdviseWarningTest do
   @dataset "test"
   @code "possible_duplicate"
 
-  @fixture "test/support/fixtures/dedup/spd_b27_b37.json"
+  @fixture "test/support/fixtures/dedup/one_finding_filed_twice.json"
            |> File.read!()
            |> Jason.decode!()
 
@@ -57,13 +57,12 @@ defmodule Barkpark.Tasks.DedupAdviseWarningTest do
   describe "an allowed create in the advise band carries a possible_duplicate warning" do
     # Plugins-off: the tasks plugin owns the task-content fences, lifecycle/claim/stage rules and task resolvers
     @tag :requires_plugins
-    test "spd-b37's text against spd-b27's is WARNED, not refused, and the row lands",
+    test "a finding filed again in other words is WARNED, not refused, and the row lands",
          %{conn: conn} do
-      first = mutate(conn, [task_create(@earlier, "studio-space-priority-desk")])
+      first = mutate(conn, [task_create(@earlier, "ferry-screen-epic")])
       assert first.status == 200
 
-      second =
-        mutate(conn, [task_create(@later, "spd-b39-user-opened-inspector-shape-successor")])
+      second = mutate(conn, [task_create(@later, "ferry-timetable-epic")])
 
       # Not refused: the duplicate gate's refusal is a 409 with no results.
       assert second.status == 200, "the create was refused: #{second.resp_body}"
@@ -88,7 +87,7 @@ defmodule Barkpark.Tasks.DedupAdviseWarningTest do
 
   describe "the discrimination half" do
     test "a create with no near match carries no possible_duplicate warning", %{conn: conn} do
-      assert mutate(conn, [task_create(@earlier, "studio-space-priority-desk")]).status == 200
+      assert mutate(conn, [task_create(@earlier, "ferry-screen-epic")]).status == 200
 
       unrelated = %{
         "id" => "dedup-advise-unrelated",
@@ -105,8 +104,8 @@ defmodule Barkpark.Tasks.DedupAdviseWarningTest do
     end
 
     test "the pair sits between the new and the old advise floor — 0.28 catches it, 0.30 did not" do
-      new = scored(@later, "spd-b39-user-opened-inspector-shape-successor")
-      old = scored(@earlier, "studio-space-priority-desk")
+      new = scored(@later, "ferry-timetable-epic")
+      old = scored(@earlier, "ferry-screen-epic")
 
       assert Similarity.thresholds() == %{refuse: 0.55, advise: 0.28}
       assert_in_delta Similarity.similarity(new, old), 0.2833, 0.0001

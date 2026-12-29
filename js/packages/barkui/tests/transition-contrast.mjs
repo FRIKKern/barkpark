@@ -1,7 +1,14 @@
+import { readFileSync } from 'node:fs'
 import { contrastFromLuminance, relativeLuminance } from '../../../../design/derive.mjs'
 import { paint } from '../../../../design/emit/barkui-states.mjs'
 import { splitList } from '../check/selectors.mjs'
 import { textBlocks } from '../check/sheet-text.mjs'
+
+/** The motion names css/base.css sets on :root, so a transition that reads one is judged by its time and curve. */
+export const MOTION_NAMES = Object.fromEntries(
+  [...readFileSync(new URL('../css/base.css', import.meta.url), 'utf8').matchAll(/^    (--bark-motion-[a-z]+): ([^;]+);$/gm)].map((m) => [m[1], m[2]]),
+)
+const spellMotion = (value) => value.replace(/var\(\s*(--bark-motion-[a-z]+)\s*\)/g, (all, name) => MOTION_NAMES[name] ?? all)
 
 export function readRules(css) {
   function read(blocks) {
@@ -69,7 +76,7 @@ export function transitionsOf(declarations, vars = {}) {
   const settings = { property: ['all'], duration: ['0s'], delay: ['0s'], 'timing-function': ['ease'] }
   for (const [name, raw] of declarations) {
     if (!TRANSITION.test(name)) continue
-    const value = resolveVars(raw, vars).toLowerCase()
+    const value = resolveVars(spellMotion(raw), vars).toLowerCase()
     if (value.includes('var(')) throw new Error(`Cannot read transition value ${value}`)
     const property = name.replace(/^(?:-webkit-)?transition-?/, '')
     if (!property) {
@@ -96,7 +103,7 @@ export function transitionsOf(declarations, vars = {}) {
 // A declaration in one rule can join timings in another rule. Permit timings only when the same
 // rule explicitly limits its transition targets to unrelated properties, such as an input's border-color.
 export function transitionFindings({ declarations, path }) {
-  const entries = declarations.filter(([name]) => TRANSITION.test(name))
+  const entries = declarations.filter(([name]) => TRANSITION.test(name)).map(([name, value]) => [name, spellMotion(value)])
   const properties = ([name, value]) => {
     if (name === 'transition-property' || name === '-webkit-transition-property') return splitList(value.toLowerCase())
     if (name === 'transition' || name === '-webkit-transition') return shorthand(value).map(({ property }) => property)

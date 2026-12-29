@@ -24,7 +24,7 @@
 // vocabulary" — nothing is filtered, nothing is vetoed, the paper canvas is
 // byte-unchanged (the same D3 posture constraints.js keeps).
 
-import { CONVERTIBLE_KINDS, CONVERTIBLE_NODE_KIND } from "./run-kinds.js";
+import { CONVERTIBLE_NODE_KIND, isProseNow } from "./run-kinds.js";
 
 const HEADING_STYLES = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 const STYLE_TYPES = { normal: "paragraph", blockquote: "pullquote" };
@@ -173,7 +173,7 @@ export function pdTypeOf(node) {
   const a = node.attrs || {};
   const stamp = typeof a.bpType === "string" && a.bpType !== "" ? a.bpType : null;
   const prose = CONVERTIBLE_NODE_KIND[node.type];
-  return prose && (!stamp || CONVERTIBLE_KINDS.has(stamp)) ? prose : stamp;
+  return prose && isProseNow(stamp) ? prose : stamp;
 }
 
 function listOrdered(node) {

@@ -13,12 +13,12 @@ defmodule BarkparkWeb.Studio.WarnTextOnTintTest do
   @root Path.join(@lib, "barkpark_web/layouts/root.html.heex")
 
   defp sources do
-    Path.wildcard(Path.join(@lib, "**/*.{ex,heex}"))
+    Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.{ex,heex}"))
   end
 
   defp tinted_lines do
     for path <- sources(),
-        {line, n} <- path |> File.read!() |> String.split("\n") |> Enum.with_index(1),
+        {line, n} <- path |> Barkpark.RawFile.read!() |> String.split("\n") |> Enum.with_index(1),
         String.contains?(line, "warn-soft") and line =~ ~r/(^|[;\s"{])color:\s*var\(--warn/,
         do: {Path.relative_to(path, @lib), n, String.trim(line)}
   end
@@ -41,7 +41,7 @@ defmodule BarkparkWeb.Studio.WarnTextOnTintTest do
   # evergreen light lands at 29.5% (the old fixed step gave 30%), clearing AA on the tint over
   # both bg and muted-surface.
   test "the Studio root defines the text-on-tint voices in light and dark" do
-    css = File.read!(@root)
+    css = Barkpark.RawFile.read!(@root)
     assert css =~ "--warn-text: hsl(35 92% 29.5%);"
     assert css =~ "--warn-text: hsl(38 94% 56%);"
 

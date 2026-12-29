@@ -20,7 +20,7 @@
   height: 1.25rem;
   border: 1px solid var(--bark-switch-edge);
   background: var(--bark-switch-bg);
-  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+  transition: background-color var(--bark-motion-state), border-color var(--bark-motion-state);
 
   &[data-checked] {
     --bark-switch-bg: var(--ui-primary);
@@ -60,6 +60,6 @@
     border-radius: inherit;
     background: var(--bark-switch-thumb);
     content: "";
-    transition: background-color 120ms ease-out;
+    transition: background-color var(--bark-motion-state);
   }
 }

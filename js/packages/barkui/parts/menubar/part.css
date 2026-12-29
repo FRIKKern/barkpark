@@ -21,7 +21,7 @@
   color: var(--ui-foreground);
   font-size: var(--bark-menubar-text);
   line-height: 1.25;
-  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+  transition: background-color var(--bark-motion-state), border-color var(--bark-motion-state);
 
   &:hover:not([data-disabled]):not([data-open]) {
     background-color: var(--ui-muted-hover);

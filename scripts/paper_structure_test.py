@@ -222,6 +222,9 @@ class PaperStructureAuditTest(unittest.TestCase):
         self.assertEqual(manifest["papers_changed"], 1)
         self.assertEqual(manifest["post_repair_violations"], 0)
         self.assertEqual(manifest["post_repair_notes"], 0)
+        # A plan cannot publish: the server wants each change reviewed first.
+        self.assertEqual([list(m) for m in chunk["mutations"]], [["patch"]])
+        self.assertEqual(manifest["then_review_and_publish_in_studio"], ["spacer-1"])
         patch = chunk["mutations"][0]["patch"]
         self.assertEqual(patch["ifRevisionID"], "rev-9")
         self.assertEqual(patch["set"]["blocks"], [blocks[1]])
@@ -729,10 +732,7 @@ class PaperStructureAuditTest(unittest.TestCase):
             self.assertEqual(manifest["papers_changed"], 1)
             self.assertEqual(patch["ifRevisionID"], "rev-1")
             self.assertEqual(patch["set"]["blocks"][0]["content"], text("Visible"))
-            self.assertEqual(
-                payload["mutations"][1]["publish"],
-                {"id": "paper-1", "type": "paper"},
-            )
+            self.assertEqual(len(payload["mutations"]), 1)
             self.assertTrue((plan_dir / "backups" / "paper-1.json").exists())
 
     def test_repair_plan_does_not_mutate_audit_clean_documents(self):

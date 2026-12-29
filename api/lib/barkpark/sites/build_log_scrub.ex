@@ -81,6 +81,11 @@ defmodule Barkpark.Sites.BuildLogScrub do
   # a log scrubbed by the old set from one scrubbed by the new.
   @scrub_version 1
 
+  # Each write is a message to the file's own process and a wait for its answer.
+  # One write per line made a 20 000 line log wait 20 000 times, which took under
+  # a second on an idle machine and over a minute on a busy one.
+  @lines_per_write 1_000
+
   @doc """
   The scrub version stamped onto a terminal record whose log this module folded.
   """
@@ -196,7 +201,9 @@ defmodule Barkpark.Sites.BuildLogScrub do
           try do
             path
             |> File.stream!()
-            |> Enum.each(fn line -> IO.binwrite(out, fold_line(line)) end)
+            |> Stream.map(&fold_line/1)
+            |> Stream.chunk_every(@lines_per_write)
+            |> Enum.each(&IO.binwrite(out, &1))
           after
             File.close(out)
           end

@@ -1267,7 +1267,11 @@ gh() {
            view) printf '%s\n' "$SIG_FILES" ;;
            *)    printf 'sigpipe stub: unexpected `gh pr %s`\n' "${2:-}" >&2; return 1 ;;
          esac ;;
-    api) printf '%s' "$SIG_CHECKS" ;;
+    api) case "$SIG_CHECKS" in
+           # A payload in GitHub's own shape goes through the reader's real --jq.
+           '{'*) while [ "$1" != --jq ]; do shift; done; jq -r "$2" <<<"$SIG_CHECKS" ;;
+           *)    printf '%s' "$SIG_CHECKS" ;;
+         esac ;;
     *)   printf 'sigpipe stub: unexpected `gh %s`\n' "$1" >&2; return 1 ;;
   esac
 }
@@ -1321,9 +1325,9 @@ sig_row() { # label want_rc needle...
   fi
 }
 
-# A check-run row is completed_at \t status \t conclusion \t url, exactly the
-# shape read_sigpipe_check's --jq emits.
-sig_check() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-https://example/run/1}"; }
+# A check-run row is suite \t id \t name \t status \t conclusion \t url, exactly
+# the shape read_sigpipe_check's --jq emits. $1 is the id; all in suite 1.
+sig_check() { printf '1\t%s\tpipefail SIGPIPE scan\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-https://example/run/1}"; }
 # TWO rows under the SAME name, joined by a REAL newline. `$(a)$(b)` glues
 # them into one line, because $() strips the trailing newline — and a glued
 # fixture makes the ordering rows below pass while measuring nothing. That is
@@ -1374,11 +1378,11 @@ sig_row "89b .githubfoo/ is NOT .github/ (the dot is escaped)" 0 "NOT APPLICABLE
 
 # 90. GREEN — a touching PR whose scan succeeded merges. Without this row the
 # refusal rows below prove only that something always refuses.
-drive_sig "scripts/bp-merge.sh" "$(sig_check 2026-09-22T10:00:00Z completed success)"
+drive_sig "scripts/bp-merge.sh" "$(sig_check 10 completed success)"
 sig_row "90 a touching PR with a SUCCESS verdict passes" 0 "concluded success"
 
 # 91. RED — and it NAMES THE FILE AND THE LINE, and only the files of this PR.
-_red="$(sig_check 2026-09-22T10:00:00Z completed failure https://example/run/red)"
+_red="$(sig_check 10 completed failure https://example/run/red)"
 drive_sig "scripts/own.sh" "$_red"
 sig_row "91 a RED verdict refuses and names the site in this PR's own files" 9 \
   "SIGPIPE SCAN RED" "HIGH-confidence site(s)" "$REPO_ROOT/scripts/own.sh:2:" "https://example/run/red" "grep -m1"
@@ -1426,7 +1430,7 @@ sig_row "92 a RED with no site in the PR's own files says it may be INHERITED" 9
   "tier medium" "--only-shape variable-producer"
 
 # 93. THE DOOR OPENS ONLY WITH BOTH HALVES, and it prints them.
-SIG_FILES="scripts/bp-merge.sh"; SIG_CHECKS="$(sig_check 2026-09-22T10:00:00Z completed failure)"
+SIG_FILES="scripts/bp-merge.sh"; SIG_CHECKS="$(sig_check 10 completed failure)"
 SIG_RC=0
 SIG_OUT="$( BP_MERGE_SIGPIPE_OVERRIDE_WHO="lead-infra-r21o" BP_MERGE_SIGPIPE_OVERRIDE_WHY="inherited from main, see #1" \
             preflight_sigpipe 2>&1 )" || SIG_RC=$?
@@ -1450,26 +1454,26 @@ sig_row "93b a PARTIAL override refuses and names the missing half" 9 \
 # was the true one; the field beside it was the false one. So the row now pins
 # the field: the reader emits "-" for a value GitHub did not send, and a queued
 # row must still come back as the STATUS.
-drive_sig "scripts/bp-merge.sh" "$(sig_check - in_progress -)"
+drive_sig "scripts/bp-merge.sh" "$(sig_check 10 in_progress -)"
 sig_row "94 an UNCONCLUDED verdict refuses (an absence is not a pass)" 9 \
   "NOT CONCLUDED" "is 'in_progress'"
 
 # 94b. THE SAME ROW WITH THE QUEUED SHAPE, and a url that must NOT be read as a
 # status. This is the exact specimen that shifted.
-drive_sig "scripts/bp-merge.sh" "$(sig_check - queued - https://example/run/queued)"
+drive_sig "scripts/bp-merge.sh" "$(sig_check 10 queued - https://example/run/queued)"
 sig_row "94b a QUEUED row names the status, never the url" 9 \
   "is 'queued'" "RUN: https://example/run/queued"
 
 # 95. CANCELLED measured nothing — 10, not 9 and never 0. A superseded run is
 # neither a red nor a green, and folding it into either is a lie in one
 # direction or the other.
-drive_sig "scripts/bp-merge.sh" "$(sig_check 2026-09-22T10:00:00Z completed cancelled)"
+drive_sig "scripts/bp-merge.sh" "$(sig_check 10 completed cancelled)"
 sig_row "95 a CANCELLED verdict is CANNOT READ (10), not a pass and not a red" 10 "CANNOT READ" "MEASURED NOTHING"
 
 # 96. AN UNKNOWN CONCLUSION IS NEVER FOLDED INTO A PASS. This is the row the
 # whole file exists for, one class down: a parser that assumes green on a
 # string it does not know is the vacuous pass this epic abolishes.
-drive_sig "scripts/bp-merge.sh" "$(sig_check 2026-09-22T10:00:00Z completed some_future_conclusion)"
+drive_sig "scripts/bp-merge.sh" "$(sig_check 10 completed some_future_conclusion)"
 sig_row "96 an UNKNOWN conclusion refuses, never passes" 10 "not a conclusion this block classifies"
 
 # 97. ABSENT is not clean. The workflow carries no workflow-level `paths:`, so
@@ -1484,21 +1488,48 @@ sig_row "97 an ABSENT check run on a touching head is CANNOT READ, not clean" 10
 drive_sig "" ""
 sig_row "98 a ZERO-file PR is a failed read, never NOT APPLICABLE" 10 "ZERO changed files"
 
-# 99. LATEST-BY-completed_at, BOTH DIRECTIONS, over the SAME two rows. A re-run
+# 99. LATEST BY ID, BOTH DIRECTIONS, over the SAME two rows. A re-run
 # publishes a second row under the same name; a reader that takes the first row
 # it sees, or orders by started_at, gets this backwards. Only the pair proves
 # the ordering — one direction alone passes on a reader that always takes row 1
 # or always takes row 2.
-drive_sig "scripts/bp-merge.sh" "$(sig_pair 2026-09-22T09:00:00Z completed failure 2026-09-22T11:00:00Z completed success)"
+drive_sig "scripts/bp-merge.sh" "$(sig_pair 9 completed failure 11 completed success)"
 sig_row "99 old RED then new GREEN -> the GREEN wins" 0 "concluded success"
-drive_sig "scripts/bp-merge.sh" "$(sig_pair 2026-09-22T09:00:00Z completed success 2026-09-22T11:00:00Z completed failure)"
+drive_sig "scripts/bp-merge.sh" "$(sig_pair 9 completed success 11 completed failure)"
 sig_row "99b old GREEN then new RED -> the RED wins" 9 "SIGPIPE SCAN RED"
 
 # 99c. AND THE ORDER THE API HAPPENS TO RETURN THEM IN MUST NOT MATTER. Same
 # two rows as 99, emitted newest-first: a reader that trusted arrival order
 # would flip here and nowhere else.
-drive_sig "scripts/bp-merge.sh" "$(sig_pair 2026-09-22T11:00:00Z completed success 2026-09-22T09:00:00Z completed failure)"
-sig_row "99c arrival order does not decide it — completed_at does" 0 "concluded success"
+drive_sig "scripts/bp-merge.sh" "$(sig_pair 11 completed success 9 completed failure)"
+sig_row "99c arrival order does not decide it — the id does" 0 "concluded success"
+
+# 99d-99k. A DRAFT'S ROUND SKIPS THE SCAN, and its row stays on the head when the
+# PR leaves draft. The full round publishes its own scan only after the docs job,
+# minutes later. In GitHub's own payload shape: sig_json "suite id name status
+# conclusion" ... ("-" is null; the older round is finished last, on purpose).
+sig_json() {
+  local r; for r in "$@"; do printf '%s\n' "$r"; done | jq -Rn '{check_runs: [inputs | split(",") | {
+    check_suite: {id: (.[0] | tonumber)}, id: (.[1] | tonumber), name: .[2], status: .[3],
+    conclusion: (if .[4] == "-" then null else .[4] end), html_url: "https://example/run/\(.[1])",
+    completed_at: (if .[4] == "-" then null else "2026-12-22T10:0\(9 - (.[0] | tonumber)):00Z" end)}]}'
+}
+_scan='pipefail SIGPIPE scan'; _smoke='Compose smoke'
+drive_sig "scripts/x.sh" "$(sig_json "1,11,$_scan,completed,skipped" "1,10,$_smoke,completed,failure")"
+sig_row "99d a scan skipped in a draft's round is not a pass" 9 "NOT CONCLUDED" "was skipped"
+drive_sig "scripts/x.sh" "$(sig_json "1,11,$_scan,completed,skipped" "1,10,$_smoke,completed,failure" "2,20,$_smoke,completed,success")"
+sig_row "99e the full round has no scan row yet, so the draft's row does not count" 9 "not started in the newest round"
+drive_sig "scripts/x.sh" "$(sig_json "1,11,$_scan,completed,skipped" "1,10,$_smoke,completed,failure" "2,20,$_smoke,completed,success" "2,21,$_scan,in_progress,-")"
+sig_row "99f a running scan beats the draft's finished row" 9 "is 'in_progress'"
+drive_sig "scripts/x.sh" "$(sig_json "1,11,$_scan,completed,skipped" "1,10,$_smoke,completed,failure" "2,20,$_smoke,completed,success" "2,21,$_scan,completed,success")"
+sig_row "99g the full round's green scan passes" 0 "concluded success"
+drive_sig "scripts/x.sh" "$(sig_json "2,20,$_smoke,completed,success" "2,21,$_scan,completed,skipped")"
+sig_row "99h a scan the full round itself skipped passes, as before" 0 "concluded skipped"
+# A re-run of the old draft run gets the highest ids, but stays in its old suite.
+drive_sig "scripts/x.sh" "$(sig_json "2,20,$_smoke,completed,success" "2,21,$_scan,completed,failure" "1,30,$_smoke,completed,failure" "1,31,$_scan,completed,skipped")"
+sig_row "99i a re-run of the draft's round does not hide the full round's red scan" 9 "SIGPIPE SCAN RED"
+drive_sig "scripts/x.sh" "$(sig_json "2,20,$_smoke,in_progress,-" "2,21,$_scan,completed,skipped")"
+sig_row "99j a skipped scan beside an unfinished '$_smoke' refuses" 9 "was skipped"
 
 # 100. WIRED INTO main(), AFTER the two holds (which are free) and BEFORE the
 # pre-flight that spends API reads on the required set. A guard that runs only
@@ -1522,7 +1553,45 @@ else
   bad "100b --help does not document the sigpipe exit codes"
 fi
 
-unset -f sig_has sig_row drive_sig sig_check sig_pair
+unset -f sig_has sig_row drive_sig sig_check sig_pair sig_json
+
+# ── 101. A RED FROM A DRAFT'S ROUND IS NOT CLEARED BY A RERUN ────────────────
+# Driven through the real refuse(), with only gh stubbed. R_ROWS is "suite id
+# name conclusion run"; run 1 began as a draft; R_NEWEST is the workflow's newest run.
+echo
+echo "── 101. a draft's red gate ──"
+R_ROWS=""; R_NEWEST=""
+gh() {
+  local path="$2"
+  while [ "$1" != --jq ]; do shift; done
+  case "$path" in
+    */check-runs*) jq -Rn '{check_runs: [inputs | select(. != "") | split(",") | {check_suite: {id: (.[0] | tonumber)}, id: (.[1] | tonumber),
+                     name: .[2], conclusion: .[3], details_url: "https://github.com/o/r/actions/runs/\(.[4])/job/9"}]}' <<<"$R_ROWS" | jq -r "$2" ;;
+    */runs/1/jobs*) echo '{"jobs":[{"steps":[{"name":"A draft has not had its full round","conclusion":"failure"}]}]}' | jq -r "$2" ;;
+    */runs/*/jobs*) echo '{"jobs":[{"steps":[{"name":"A draft has not had its full round","conclusion":"skipped"},{"name":"Test","conclusion":"failure"}]}]}' | jq -r "$2" ;;
+    */actions/workflows/77/runs*) jq -n --argjson n "$R_NEWEST" '{workflow_runs: [{id: 1}, {id: $n}]}' | jq -r "$2" ;;
+    */actions/runs/*) echo '{"workflow_id":77}' | jq -r "$2" ;;
+    *) return 1 ;;
+  esac
+}
+PR_URL=https://example/pr/321; PR_STATE_READ=OPEN
+draft_row() { # label state newest rows needle absent
+  local out; R_NEWEST="$3"; R_ROWS="$4"
+  out="$( refuse "$2" "gh said no" 2>&1 )" || true
+  if [ "${out#*"$5"}" != "$out" ] && [ "${out#*"$6"}" = "$out" ]; then ok "$1"; else bad "$1"; printf '%s\n' "$out" | sed 's/^/       /' >&2; fi
+}
+_again='gh pr ready 321 --undo && gh pr ready 321'
+for _s in RED CLIENT_BLOCK PLURAL; do
+  draft_row "101 $_s: a draft's red gate names the command that starts a full round" $_s 1 "1,10,Elixir gate,failure,1" "$_again" "gh run rerun"
+  draft_row "101b $_s: while the full round runs, it says wait" $_s 2 "1,10,Elixir gate,failure,1" "gh pr checks 321 --watch" "gh run rerun"
+done
+draft_row "101c an ordinary red still says rerun, with its run id" RED 5 "1,10,Elixir gate,failure,5" "gh run rerun --failed 5" "$_again"
+draft_row "101d the full round's red counts, not the draft's older one" RED 5 "1,10,Elixir gate,failure,1
+2,20,Elixir gate,failure,5" "gh run rerun --failed 5" "$_again"
+draft_row "101e a gate the full round made green is not named" RED 5 "1,10,Elixir gate,failure,1
+2,20,Elixir gate,success,5
+2,21,Go gate,failure,6" "gh run rerun --failed 6" "$_again"
+unset -f draft_row; unset R_ROWS R_NEWEST
 unset SIG_FILES SIG_CHECKS SIG_RC SIG_OUT
 
 unset -f gh hold_has hold_row drive_hold drive_hold_ov

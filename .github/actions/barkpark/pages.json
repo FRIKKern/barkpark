@@ -1,0 +1,350 @@
+[
+  {
+    "_id": "home",
+    "_type": "page",
+    "title": "Home",
+    "sections": [
+      {
+        "type": "section",
+        "id": "section-intro",
+        "layout": {
+          "mode": "place",
+          "grid": {
+            "row": "token:row.m",
+            "gap": "token:gap.m"
+          },
+          "frames": {
+            "wide": {
+              "cols": 24,
+              "ref": true,
+              "places": {
+                "intro": {
+                  "area": [
+                    1,
+                    2,
+                    5,
+                    16
+                  ]
+                }
+              }
+            },
+            "compact": {
+              "cols": 8
+            }
+          },
+          "relations": []
+        },
+        "blocks": [
+          {
+            "type": "paragraph",
+            "id": "intro",
+            "tone": "lead",
+            "text": "Local",
+            "binding": {
+              "field": "ingress",
+              "mode": "rich",
+              "fallback": "Introduction"
+            }
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "id": "section-aside",
+        "layout": {
+          "mode": "place",
+          "grid": {
+            "row": "token:row.m",
+            "gap": "token:gap.m"
+          },
+          "frames": {
+            "wide": {
+              "cols": 24,
+              "ref": true,
+              "places": {
+                "aside": {
+                  "area": [
+                    2,
+                    14,
+                    6,
+                    25
+                  ]
+                }
+              }
+            },
+            "compact": {
+              "cols": 8
+            }
+          },
+          "relations": []
+        },
+        "blocks": [
+          {
+            "type": "paragraph",
+            "id": "aside",
+            "tone": "lead",
+            "text": "Opening hours: every day from 9 to 16."
+          }
+        ]
+      }
+    ],
+    "fields": [
+      {
+        "name": "ingress",
+        "title": "Ingress",
+        "type": "portableDoc"
+      }
+    ],
+    "values": {
+      "ingress": [
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "content": [
+            {
+              "type": "text",
+              "value": "Welcome to the made-up museum.",
+              "marks": [
+                {
+                  "type": "italic"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "_id": "about",
+    "_type": "page",
+    "title": "About",
+    "sections": [
+      {
+        "type": "section",
+        "id": "section-intro",
+        "layout": {
+          "mode": "place",
+          "grid": {
+            "row": "token:row.m",
+            "gap": "token:gap.m"
+          },
+          "frames": {
+            "wide": {
+              "cols": 24,
+              "ref": true,
+              "places": {
+                "intro": {
+                  "area": [
+                    1,
+                    2,
+                    5,
+                    16
+                  ]
+                }
+              }
+            },
+            "compact": {
+              "cols": 8
+            }
+          },
+          "relations": []
+        },
+        "blocks": [
+          {
+            "type": "paragraph",
+            "id": "intro",
+            "tone": "lead",
+            "text": "Local",
+            "binding": {
+              "field": "ingress",
+              "mode": "rich",
+              "fallback": "Introduction"
+            }
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "id": "section-aside",
+        "layout": {
+          "mode": "place",
+          "grid": {
+            "row": "token:row.m",
+            "gap": "token:gap.m"
+          },
+          "frames": {
+            "wide": {
+              "cols": 24,
+              "ref": true,
+              "places": {
+                "aside": {
+                  "area": [
+                    2,
+                    14,
+                    6,
+                    25
+                  ]
+                }
+              }
+            },
+            "compact": {
+              "cols": 8
+            }
+          },
+          "relations": []
+        },
+        "blocks": [
+          {
+            "type": "paragraph",
+            "id": "aside",
+            "tone": "lead",
+            "text": "Opening hours: every day from 9 to 16."
+          }
+        ]
+      }
+    ],
+    "fields": [
+      {
+        "name": "ingress",
+        "title": "Ingress",
+        "type": "portableDoc"
+      }
+    ],
+    "values": {
+      "ingress": [
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "content": [
+            {
+              "type": "text",
+              "value": "The museum does not exist.",
+              "marks": [
+                {
+                  "type": "italic"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "_id": "live-home",
+    "_type": "livePage",
+    "title": "Live home",
+    "sections": [
+      {
+        "type": "section",
+        "id": "section-intro",
+        "layout": {
+          "mode": "place",
+          "grid": {
+            "row": "token:row.m",
+            "gap": "token:gap.m"
+          },
+          "frames": {
+            "wide": {
+              "cols": 24,
+              "ref": true,
+              "places": {
+                "intro": {
+                  "area": [
+                    1,
+                    2,
+                    5,
+                    16
+                  ]
+                }
+              }
+            },
+            "compact": {
+              "cols": 8
+            }
+          },
+          "relations": []
+        },
+        "blocks": [
+          {
+            "type": "paragraph",
+            "id": "intro",
+            "tone": "lead",
+            "text": "Local",
+            "binding": {
+              "field": "ingress",
+              "mode": "rich",
+              "fallback": "Introduction"
+            }
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "id": "section-aside",
+        "layout": {
+          "mode": "place",
+          "grid": {
+            "row": "token:row.m",
+            "gap": "token:gap.m"
+          },
+          "frames": {
+            "wide": {
+              "cols": 24,
+              "ref": true,
+              "places": {
+                "aside": {
+                  "area": [
+                    2,
+                    14,
+                    6,
+                    25
+                  ]
+                }
+              }
+            },
+            "compact": {
+              "cols": 8
+            }
+          },
+          "relations": []
+        },
+        "blocks": [
+          {
+            "type": "paragraph",
+            "id": "aside",
+            "tone": "lead",
+            "text": "Opening hours: every day from 9 to 16."
+          }
+        ]
+      }
+    ],
+    "fields": [
+      {
+        "name": "ingress",
+        "title": "Ingress",
+        "type": "portableDoc"
+      }
+    ],
+    "values": {
+      "ingress": [
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "content": [
+            {
+              "type": "text",
+              "value": "This type has no drafts.",
+              "marks": [
+                {
+                  "type": "italic"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

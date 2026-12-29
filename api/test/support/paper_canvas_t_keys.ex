@@ -28,12 +28,12 @@ defmodule BarkparkWeb.PaperCanvasTKeys do
 
   def scan(dir \\ @src) do
     files =
-      for path <- Path.wildcard(Path.join(dir, "**/*.js")),
+      for path <- Barkpark.RawPath.wildcard(Path.join(dir, "**/*.js")),
           not String.starts_with?(Path.basename(path), "__"),
           not String.contains?(path, "/__"),
           Path.basename(path) != "i18n.js",
           into: %{} do
-        source = File.read!(path)
+        source = Barkpark.RawFile.read!(path)
 
         {Path.relative_to(path, dir),
          %{source: source, tree: source |> JsTokens.lex() |> JsTokens.tree()}}

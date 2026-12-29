@@ -150,7 +150,7 @@ check("S3.3 runToOps: changing the code LANG → a patch-block carrying the new 
   assert.equal(ops[0].op, "patch-block");
   assert.equal(ops[0].id, "k-1");
   assert.equal(ops[0].patch.lang, "ruby");
-  assert.equal(ops[0].patch.value, "x", "value carried alongside");
+  assert.equal("value" in ops[0].patch, false, "what the author did not write in is not sent");
 
   const folded = assertFolds(blocks, doc, ops, "S3.3-d lang change");
   assert.equal(folded[0].lang, "ruby");

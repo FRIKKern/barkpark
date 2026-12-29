@@ -87,7 +87,7 @@ try {
     const t = texts(r.blocks);
     for (const want of ["MD heading", "MD bullet one | MD bullet two", "MD quote", "MD last line"]) assert.ok(t.includes(want), `kept ${want}: ${JSON.stringify(t)}`);
     assert.equal(r.blocks.find((b) => plain(b.content) === "MD quote").type, "pullquote");
-    assert.equal(r.notice(), "", "nothing was left out, so no notice");
+    assert.match(r.notice(), /^Read as Markdown: some signs became formatting\./, "nothing was left out but signs");
     assert.equal(inVocab(r.ed), null);
     r.canvas.remove();
   });

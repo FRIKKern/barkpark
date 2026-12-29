@@ -215,7 +215,7 @@ function emitProjectedOps() {
   // round-trip kept one top-level node per live node (otherwise nothing is held).
   const aligned = (nextDoc.content || []).length === (stableDoc.content || []).length;
   const opsDoc = held.size && aligned ? { ...stableDoc, content: (stableDoc.content || []).filter((_, i) => !held.has(i)) } : stableDoc;
-  const ops = this._ro(diffBaseline, opsDoc, { preserveNewIds: true, unchangedIds });
+  const ops = this._ro(diffBaseline, this._pendingInput.withWrote(opsDoc), { preserveNewIds: true, unchangedIds });
   // Mid-composition with nothing committed to send: not "nothing to save" (bp-noop would
   // tell the page's exit guard all is saved, with the composing run still unsent).
   if (!ops) return this._pendingInput.fail();
@@ -343,6 +343,7 @@ function _dispatchOps(ops, nextBlocks = null, diffBaseline = this._blocks) {
     this._inflightOps = {
       seq,
       generations,
+      wrote: this._pendingInput.wrote,
       ops: structuredClone(ops),
       // A fresh array over this emit's own blocks: nextBlocks was built for this
       // call (its reused entries are shared, never edited in place), so a deep
@@ -419,7 +420,7 @@ function localEditsRebaseSafe(serverBlocks) {
     return false;
   }
   const draftBase = inflight ? inflight.afterBlocks : (this._debounceBaselineBlocks || this._pendingInput.baseline);
-  const draft = this._ro(draftBase, this._pendingInput.overlay(normalizeCanvasDoc(this._editor.getJSON(), draftBase)), { preserveNewIds: true }) || [];
+  const draft = this._ro(draftBase, this._pendingInput.withWrote(this._pendingInput.overlay(normalizeCanvasDoc(this._editor.getJSON(), draftBase))), { preserveNewIds: true }) || [];
   if (!draft.length) return true;
   // Behind an in-flight batch the run's shape was already checked above; the
   // draft only must not touch what the other writer changed.
@@ -444,6 +445,7 @@ function acknowledgeOps(seq, saved) {
     return false;
   }
   this._pendingInput.settle(current.generations);
+  for (const id of current.wrote.keys()) this._pendingInput.refused.delete(id);
   this._inlineSavePending = null;
 
   // Diff against the local snapshot the author still sees. A canonical reply
@@ -512,6 +514,7 @@ function discardInflightOps(seq, refusal) {
   if (!current || current.seq !== seq) return false;
   this._inflightOps = null;
   this._pendingInput.settle(current.generations);
+  this._pendingInput.refused = current.wrote;
   this._pendingInput.retained = operationIds(current.ops);
   this._reopenRefusedInlineObject(refusal);
   const dirty = this._dirtyWhileInflight;

@@ -1,7 +1,7 @@
 {
-  "contract": "1.27.0",
+  "contract": "1.29.0",
   "editor": "0.1.0-alpha.2",
-  "build": "2dd2e2a8648b",
+  "build": "4b7e0346e5f2",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -317,7 +317,8 @@
       "data-block-id",
       "data-bp-paper-conflict",
       "data-conflict-detail",
-      "data-conflict-message"
+      "data-conflict-message",
+      "data-paper-rev"
     ],
     "class": [
       "bp-mp-browse",
@@ -840,6 +841,7 @@
         "_pasteImageFiles",
         "_pasteImagesLeftOut",
         "_pasteMarkdown",
+        "_pasteNotPlain",
         "_pasteNoticeDismiss",
         "_pastePlainText",
         "_patchUploadNode",
@@ -868,6 +870,7 @@
         "_ro",
         "_rt",
         "_saveMaster",
+        "_sawServerBlocks",
         "_scheduleCommentRangesEmit",
         "_scheduleEmit",
         "_scheduleSelectionEmit",
@@ -1047,6 +1050,7 @@
       "bp-canvas-diagram-field",
       "bp-canvas-diagram-fields",
       "bp-canvas-diagram-figure",
+      "bp-canvas-editable",
       "bp-canvas-embed",
       "bp-canvas-equation__tex",
       "bp-canvas-expandable",
@@ -1099,6 +1103,7 @@
       "bp-canvas-image-more",
       "bp-canvas-image-name",
       "bp-canvas-image-pick",
+      "bp-canvas-image-retry",
       "bp-canvas-image-src",
       "bp-canvas-image-width",
       "bp-canvas-inline-depth-readonly",
@@ -1367,6 +1372,7 @@
       "data-bp-child",
       "data-bp-child-type",
       "data-bp-cite",
+      "data-bp-code",
       "data-bp-config",
       "data-bp-conformance-root",
       "data-bp-datum-field",
@@ -1386,6 +1392,7 @@
       "data-bp-opaque-leaf",
       "data-bp-opaque-mark",
       "data-bp-paste-notice",
+      "data-bp-paste-status",
       "data-bp-query",
       "data-bp-rest",
       "data-bp-src",
@@ -1426,6 +1433,7 @@
       "data-lead",
       "data-live",
       "data-locked",
+      "data-marker",
       "data-media",
       "data-node-view-failed",
       "data-note-body",
@@ -1459,6 +1467,7 @@
     ],
     "events": [
       "bp-activate-field-editor",
+      "bp-canvas-editable",
       "bp-canvas-image-pick"
     ]
   }

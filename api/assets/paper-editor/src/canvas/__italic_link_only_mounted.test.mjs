@@ -61,7 +61,8 @@ for (const each of PASTES) {
     assert.match(text, inOrder(each.words), "no two cells or lines run together");
     assert.ok(pasted.every((block) => block.type === "paragraph"), "only paragraphs");
     assert.equal(new Set(pasted.map((block) => block.id)).size, pasted.length, "each block has its own id");
-    assert.equal(notice !== "", each.html.includes("<img"), `a notice only when something was left out: "${notice}"`);
+    // This field has no lists, so the numbers of one are left out, and told.
+    assert.equal(notice !== "", /<img|<ol/.test(each.html), `a notice only when something was left out: "${notice}"`);
     for (const mark of each.marks) for (const leaf of look(all, mark.words)) {
       assert.deepEqual([!!leaf.italic, leaf.href, !!leaf.bold], [!!mark.italic, mark.href, false], mark.words);
     }

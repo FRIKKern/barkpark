@@ -29,8 +29,8 @@ defmodule BarkparkWeb.Studio.ModalFocusGuardTest do
   @floor 18
 
   defp sources do
-    Path.wildcard(Path.join(@lib, "**/*.{ex,heex}"))
-    |> Enum.map(&{Path.relative_to(&1, @lib), File.read!(&1)})
+    Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.{ex,heex}"))
+    |> Enum.map(&{Path.relative_to(&1, @lib), Barkpark.RawFile.read!(&1)})
   end
 
   # Every aria-modal dialog in `text` with no ModalFocus near its opening tag.
@@ -75,14 +75,14 @@ defmodule BarkparkWeb.Studio.ModalFocusGuardTest do
   end
 
   test "both layouts load the shared helper and register it as ModalFocus" do
-    assert File.read!(@asset) =~ "window.BarkparkModalFocus = {"
+    assert Barkpark.RawFile.read!(@asset) =~ "window.BarkparkModalFocus = {"
 
-    root = File.read!(Path.join(@layouts, "root.html.heex"))
+    root = Barkpark.RawFile.read!(Path.join(@layouts, "root.html.heex"))
     # Under a content hash since task-66122189b7af6ea2 (BarkparkWeb.StaticAssets).
     assert root =~ ~s|<script src={BarkparkWeb.StaticAssets.path("bp-modal-focus.js")}></script>|
     assert root =~ "Hooks.ModalFocus = window.BarkparkModalFocus;"
 
-    paper = File.read!(Path.join(@layouts, "bulldocs.html.heex"))
+    paper = Barkpark.RawFile.read!(Path.join(@layouts, "bulldocs.html.heex"))
     assert paper =~ ~s(<script src="/assets/bp-modal-focus.js"></script>)
     assert paper =~ "PaperHooks.ModalFocus = window.BarkparkModalFocus;"
   end

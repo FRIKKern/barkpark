@@ -52,6 +52,10 @@ function opaqueMarkToTiptap(mark, leafMarks) {
 // Walk one portable-doc inline node, accumulating active marks, and push the
 // resulting flat TipTap text nodes into `out`.
 function inlineToTiptapNodes(node, marks, out) {
+  // Words stored as they are, without a node around them, are text to the reader
+  // (inline.ex compose_inline). Left out here they are not shown, and a turn or the
+  // first letter typed writes the block without them.
+  if (typeof node === "string" || typeof node === "number") node = { type: "text", value: node };
   if (!node || typeof node !== "object") return;
 
   switch (node.type) {

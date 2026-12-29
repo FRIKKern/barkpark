@@ -102,6 +102,94 @@ try {
   await tick();
   assert.equal(picker.querySelector('[role="status"]').textContent, "No matches");
 
+  // Drive the real input and debounce, but choose the order the replies arrive.
+  picker._debounceMs = 0;
+  const pending = [];
+  globalThis.fetch = window.fetch = () => new Promise((resolve) => pending.push(resolve));
+  const nextRequest = async () => {
+    await tick(0);
+    const reply = pending.shift();
+    assert.ok(reply, "request started");
+    return async (body, status = 200) => {
+      reply({ ok: status === 200, status, json: async () => body });
+      await tick(0);
+    };
+  };
+  const type = (term) => {
+    input2.value = term;
+    input2.dispatchEvent(new window.Event("input", { bubbles: true }));
+    return nextRequest();
+  };
+  const list = picker.querySelector('[role="listbox"]');
+  const live = picker.querySelector('[role="status"]');
+  const ola = { documents: [{ _id: "a", title: "Ola Berg" }] };
+  const olav = { documents: [{ _id: "b", title: "Olav Ness" }] };
+  const firstReply = await type("ola");
+  const lastReply = await type("olav");
+  await lastReply(olav);
+  assert.equal(list.textContent, "Olav Ness");
+  await firstReply(ola);
+  const afterLateReply = list.textContent;
+
+  const starting = type("ola");
+  assert.equal(list.hidden, true, "previous options disappear before the debounce expires");
+  const running = await starting;
+  const clearing = type("");
+  await running(ola);
+  const cleared = await clearing;
+  const afterClear = list.hidden;
+  const fresh = await type("olav");
+  await fresh(olav);
+  await cleared({ result: { recent: [{ query: "ola" }] } });
+  const afterLateSuggestions = list.textContent;
+
+  const beforeBlur = await type("ola");
+  input2.blur();
+  input2.focus();
+  const refocused = await nextRequest();
+  await beforeBlur(ola);
+  const afterReturn = list.hidden;
+  await refocused(ola);
+
+  const failed = await type("error");
+  await failed({}, 500);
+  assert.deepEqual(
+    { afterLateReply, afterClear, afterLateSuggestions, afterReturn, failed: [list.hidden, live.textContent] },
+    {
+      afterLateReply: "Olav Ness", afterClear: true, afterLateSuggestions: "Olav Ness",
+      afterReturn: true, failed: [true, ""],
+    },
+  );
+
+  const empty = await type("empty");
+  await empty({ documents: [] });
+  assert.equal(list.textContent, "No matches");
+  assert.equal(live.textContent, "No matches");
+
+  const stale = await type("ola");
+  const latest = await type("olav");
+  await latest(olav);
+  await stale({}, 500);
+  assert.equal(list.textContent, "Olav Ness", "an old failure cannot close newer results");
+
+  // A neighbouring field shares the paper editor, but has its own focus.
+  document.body.setAttribute("contenteditable", "true");
+  const other = document.body.appendChild(document.createElement("input"));
+  const leaving = await type("ola");
+  other.focus();
+  await leaving(ola);
+  assert.equal(list.hidden, true, "a reply cannot follow focus to another field");
+  input2.focus();
+
+  picker._filter = "active == true";
+  const filtered = await type("ola");
+  await filtered(ola);
+  const filter = await nextRequest();
+  await filter({}, 500);
+  assert.equal(list.hidden, true, "failed filter closes the list");
+  assert.equal(live.textContent, "");
+
+  console.log("ok reference search: latest reply, clear, focus, failed and empty searches");
   console.log("ok reference picker keyboard: combobox, arrows, Enter/Space select, Escape, announced count");
 } finally {
   picker.remove();

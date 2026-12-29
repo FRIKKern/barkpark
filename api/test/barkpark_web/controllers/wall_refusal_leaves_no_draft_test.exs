@@ -37,9 +37,12 @@ defmodule BarkparkWeb.WallRefusalLeavesNoDraftTest do
   # tokens before it may refuse at all.
   @title "Backfill the denormalized main tag column onto every published document row"
 
-  setup do
+  setup %{conn: conn} do
+    # This test's own token: a shared one queues the async files (gh-36553).
+    token = "wall-leaves-no-draft-#{System.unique_integer([:positive])}"
+
     Barkpark.Auth.create_token(
-      "barkpark-dev-token",
+      token,
       "dev",
       @dataset,
       ["read", "write", "admin"],
@@ -48,14 +51,14 @@ defmodule BarkparkWeb.WallRefusalLeavesNoDraftTest do
 
     register_task_schemas!()
     LabelFixtures.register_tags!(@dataset)
-    :ok
+    {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> token)}
   end
 
   describe "duplicate_of — the ONE terminal refusal, which discards the draft" do
     test "a publish refused with duplicate_of answers 409 naming the incumbent AND leaves no drafts.<id>",
          %{conn: conn} do
-      publish_incumbent!("task-incumbent-dup", @title)
-      insert_draft!("task-near-dup", @title)
+      publish_incumbent!(conn, "task-incumbent-dup", @title)
+      insert_draft!(conn, "task-near-dup", @title)
 
       # Precondition, asserted rather than assumed: the draft this refusal is
       # about IS in the table before the publish. Without this the row-absence
@@ -90,10 +93,11 @@ defmodule BarkparkWeb.WallRefusalLeavesNoDraftTest do
     test "the compensating discard only fires for the id the batch asked to publish", %{
       conn: conn
     } do
-      publish_incumbent!("task-incumbent-bystander", @title)
-      insert_draft!("task-refused-one", @title)
+      publish_incumbent!(conn, "task-incumbent-bystander", @title)
+      insert_draft!(conn, "task-refused-one", @title)
 
       insert_draft!(
+        conn,
         "task-bystander",
         "A wholly unrelated draft about Postfix DKIM relay sidecars"
       )
@@ -117,7 +121,10 @@ defmodule BarkparkWeb.WallRefusalLeavesNoDraftTest do
     # transient (the bounded scan could not RUN) and its retry needs the draft
     # too. Only `duplicate_of` says "this content is already published, HERE".
     test "an unknown_tag refusal answers 422 and the draft SURVIVES", %{conn: conn} do
-      insert_draft!("task-unregistered-tag", "A task whose weighted tag was never registered",
+      insert_draft!(
+        conn,
+        "task-unregistered-tag",
+        "A task whose weighted tag was never registered",
         tags: [
           %{
             "tag" => "definitely-not-registered-anywhere",
@@ -143,7 +150,7 @@ defmodule BarkparkWeb.WallRefusalLeavesNoDraftTest do
 
     test "a label_spine refusal answers 422 and the draft SURVIVES", %{conn: conn} do
       # No description, no tags — the spine's first two checks.
-      insert_draft!("task-no-spine", "A task with no label spine at all",
+      insert_draft!(conn, "task-no-spine", "A task with no label spine at all",
         content: %{
           "kind" => "task",
           "brief" => Barkpark.TaskBriefFixtures.brief(),
@@ -165,7 +172,6 @@ defmodule BarkparkWeb.WallRefusalLeavesNoDraftTest do
 
   defp mutate(conn, mutations) do
     conn
-    |> put_req_header("authorization", "Bearer barkpark-dev-token")
     |> put_req_header("content-type", "application/json")
     |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
       "/v1/data/mutate/#{@dataset}",
@@ -190,9 +196,9 @@ defmodule BarkparkWeb.WallRefusalLeavesNoDraftTest do
   # so a raw `Repo.insert!` row (workspace_id NULL) is invisible to the publish
   # that is supposed to find it, and every assertion below would measure a 404
   # instead of the wall.
-  defp publish_incumbent!(id, title) do
-    create_draft!(id, title, [])
-    resp = mutate(scoped_conn_authed(), [%{"publish" => %{"id" => id, "type" => "task"}}])
+  defp publish_incumbent!(conn, id, title) do
+    create_draft!(conn, id, title, [])
+    resp = mutate(conn, [%{"publish" => %{"id" => id, "type" => "task"}}])
     assert resp.status == 200, "incumbent fixture failed to publish: #{resp.resp_body}"
     :ok
   end
@@ -201,9 +207,9 @@ defmodule BarkparkWeb.WallRefusalLeavesNoDraftTest do
   # purpose: the point is a draft that is already durable when the publish is
   # refused, which a single-batch create+publish (rolled back as one) can never
   # reproduce.
-  defp insert_draft!(id, title, opts \\ []), do: create_draft!(id, title, opts)
+  defp insert_draft!(conn, id, title, opts \\ []), do: create_draft!(conn, id, title, opts)
 
-  defp create_draft!(id, title, opts) do
+  defp create_draft!(conn, id, title, opts) do
     content =
       case Keyword.fetch(opts, :content) do
         {:ok, explicit} -> explicit
@@ -211,15 +217,13 @@ defmodule BarkparkWeb.WallRefusalLeavesNoDraftTest do
       end
 
     resp =
-      mutate(scoped_conn_authed(), [
+      mutate(conn, [
         %{"create" => %{"_id" => id, "_type" => "task", "title" => title, "content" => content}}
       ])
 
     assert resp.status == 200, "draft fixture #{id} failed to create: #{resp.resp_body}"
     :ok
   end
-
-  defp scoped_conn_authed, do: BarkparkWeb.ConnCase.scoped_conn()
 
   defp tags_override(opts) do
     case Keyword.fetch(opts, :tags) do

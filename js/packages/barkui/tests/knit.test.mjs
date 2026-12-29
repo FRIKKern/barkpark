@@ -1,5 +1,6 @@
 // The knit corner (docs/decisions/0009-knit-corner.md): base.css names the knit boxes in each rule that cuts them,
-// rings them or lifts the cut in forced colours. A box in one list and not another would be cut with no ring.
+// rings them, lifts the cut in forced colours or takes it off (the smooth corner). A box in one list and not another
+// would be cut with no ring, or stay knit on a smooth page.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -10,8 +11,8 @@ const lists = [...css.matchAll(/:(?:where|is)\(\s*((?:\[data-slot="[^"]+"\][^,)]
 )
 
 describe('the knit boxes in css/base.css', () => {
-  it('are one list in the cut, the forced-colours lift, the ring and its forced-colours rule', () => {
-    expect(lists.length).toBe(4)
+  it('are one list in the cut, the forced-colours lift, the ring, its forced-colours rule and the smooth corner', () => {
+    expect(lists.length).toBe(5)
     for (const list of lists) expect(list).toEqual(lists[0])
     expect(lists[0]).toContain('[data-slot="button"]')
   })
@@ -19,6 +20,11 @@ describe('the knit boxes in css/base.css', () => {
     expect(css).toMatch(/:root,\s*\[data-corner="soft"\] \{ --bark-corner: 4px; --bark-corner-step: 2px; \}/)
     for (const [name, reach] of [['stitch', '2px'], ['round', '6px'], ['square', '0px']])
       expect(css).toContain(`[data-corner="${name}"] { --bark-corner: ${reach};`)
+  })
+  it('has a fifth corner that is not knit: smooth, rounded and uncut, and no other', () => {
+    const names = new Set([...css.matchAll(/\[data-corner="(\w+)"\]/g)].map((m) => m[1]))
+    expect([...names].sort()).toEqual(['round', 'smooth', 'soft', 'square', 'stitch'])
+    expect(css).toMatch(/@scope \(\[data-corner="smooth"\], [^{]*\{\s*:scope \{\s*--bark-corner: 0px;\s*--bark-corner-step: 0px;\s*--bark-corner-radius: 0\.375rem;\s*\}/)
   })
 })
 
@@ -99,7 +105,7 @@ const draw = (W, H, c, s) => {
 }
 
 describe('the focus ring on a knit box', () => {
-  it('names all four corner modes the test draws', () => {
+  it('names all four knit corners the test draws', () => {
     expect(Object.keys(MODES).sort()).toEqual(['round', 'soft', 'square', 'stitch'])
   })
   for (const [mode, [c, s]] of Object.entries(MODES))

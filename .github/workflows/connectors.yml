@@ -48,6 +48,7 @@ on:
       - "scripts/connectors/**"
       - ".github/workflows/connectors.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "connectors/**"
       - "scripts/connectors/**"
@@ -63,7 +64,7 @@ concurrency:
   # PUSHES collapse: a schedule or workflow_dispatch run gets its own group
   # (run_id), so a merge never evicts a nightly or a hand-started run. The long
   # form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE MARKER.
-  group: connectors-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: connectors-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   # Never cancel main (the 2026-06-10 elixir starvation lesson); collapse
   # superseded PR runs.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -86,6 +87,7 @@ jobs:
   # of continue-on-error and the wording above now says exactly that.
   shim-confinement:
     name: Cloud shim confinement + session-sandbox proofs (black-box, no real Vercel)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -209,6 +211,7 @@ jobs:
 
   test:
     name: Typecheck + tests (real Postgres, zero skips)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     defaults:
       run:

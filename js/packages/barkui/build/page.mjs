@@ -133,7 +133,8 @@ export function renderPage({ parts, proof, skins, foundation, uiSdkVersion }) {
     ${radios('scheme', 'Scheme', ['light', 'dark', 'system'], 'system')}
     ${radios('surface', 'Surface', SURFACES, 'base')}
     ${radios('width', 'Width', ['desktop', 'phone'], 'desktop')}
-    ${radios('corner', 'Corner', ['soft', 'stitch', 'round', 'square'], 'soft')}
+    ${radios('corner', 'Corner', ['soft', 'stitch', 'round', 'square', 'smooth'], 'soft')}
+    ${radios('profile', 'Profile', ['standard', 'quiet'], 'standard')}
   </form>
 </header>
 <div class="sr-body">

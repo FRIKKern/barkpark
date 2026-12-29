@@ -1,17 +1,8 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2153,SC2154  # SPEC, TMP and the first half's names are set before this is sourced
-# required-checks-test-loss-2.sh — the rest of §14b, §14e–§14g of scripts/required-checks.test.sh:
-# the intersection in both directions, the argv shape, and the ACK_EX ratchet.
-#
-# A MODULE, the SECOND HALF of arm `loss`: sourced right after
-# required-checks-test-loss.sh in one shell or lane (one RC_CHAINS chain), it reads
-# what that half left behind. Read the suite's header and that file first.
-
-if [ -z "${BASH_VERSION:-}" ]; then
-  echo "required-checks-test-loss-2.sh: a module of scripts/required-checks.test.sh; run: bash scripts/required-checks.test.sh" >&2; exit 2
-fi
-case ":${SHELLOPTS:-}:" in *:posix:*) echo "required-checks-test-loss-2.sh: bash is in POSIX mode; run: bash scripts/required-checks.test.sh" >&2; exit 2 ;; esac
-[ -n "${RC_SUITE:-}" ] || { echo "required-checks-test-loss-2.sh: a module of scripts/required-checks.test.sh, sourced by it; run: bash scripts/required-checks.test.sh" >&2; exit 2; }
+# required-checks-test-loss-2.sh — the rest of §14b, §14e–§14g (the intersection in both directions, the argv shape, and the ACK_EX ratchet)
+if [ -z "${BASH_VERSION:-}" ] || [ -z "${RC_SUITE:-}" ]; then echo "required-checks-test-loss-2.sh: module of scripts/required-checks.test.sh; run: bash scripts/required-checks.test.sh" >&2; exit 2; fi
+case ":${SHELLOPTS:-}:" in *:posix:*) echo "required-checks-test-loss-2.sh: POSIX mode unsupported; run: bash scripts/required-checks.test.sh" >&2; exit 2 ;; esac
 rc_after_arm loss
 
 # ── THE INTERSECTION, IN BOTH DIRECTIONS (cgsiw-s4 c6) ──────────────────────

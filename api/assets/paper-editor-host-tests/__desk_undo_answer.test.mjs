@@ -10,6 +10,7 @@
 // Run: node ../paper-editor-host-tests/__desk_undo_answer.test.mjs
 import assert from "node:assert/strict";
 import { $, check, doc, done, key, MARK, pushes, toggled, undone, window } from "./__desk_undo_page.mjs";
+import { JSDOM } from "./jsdom.mjs";
 
 check("desk:undone sets the focused field that shows the old value; the caret goes to the change", () => {
   const title = $("title");
@@ -268,6 +269,71 @@ await check("Mod+Z from an item of the open Doc menu: the answer closes the menu
     assert.equal(doc.activeElement, $("title"));
   } finally {
     box.remove();
+  }
+});
+
+// Runs the TRACKED bp-desk-array-menu.js in a window of its own, so none of
+// its listeners reach the page the checks above share.
+await check("a cancelled array drag restores the rows; only a drop sends move_row", async () => {
+  const page = globalThis.window;
+  const { window: win } = new JSDOM("<!doctype html><ol></ol>", { pretendToBeVisual: true });
+  globalThis.window = win;
+  try {
+    await import("../../priv/static/assets/bp-desk-array-menu.js");
+
+    const list = win.document.querySelector("ol");
+    list.innerHTML = ["A", "B", "C"].map((key, i) =>
+      `<li data-row-index="${i}" data-row-key="${key}">
+        <button data-desk-item-handle data-move-key="${key}" aria-pressed="false">${key}</button>
+      </li>`
+    ).join("");
+    const rows = [...list.children];
+    const handle = rows[0].querySelector("button");
+    rows.forEach((row, i) => {
+      row.getBoundingClientRect = () => ({ top: i * 40, height: 40 });
+    });
+
+    const moves = [];
+    win.document.addEventListener("click", ({ target }) => {
+      if (target.getAttribute("phx-value-action") === "move_row") {
+        moves.push(["index", "to", "key", "to_key"].map((name) => target.getAttribute("phx-value-" + name)));
+      }
+    });
+
+    // A leftover window listener could act on the next drag.
+    const listeners = new Map();
+    for (const method of ["addEventListener", "removeEventListener"]) {
+      const original = win[method].bind(win);
+      win[method] = (type, fn, ...options) => {
+        if (type.startsWith("pointer")) {
+          if (method === "addEventListener") listeners.set(type, fn);
+          else if (listeners.get(type) === fn) listeners.delete(type);
+        }
+        original(type, fn, ...options);
+      };
+    }
+
+    const drag = (end) => {
+      handle.dispatchEvent(new win.MouseEvent("pointerdown", { bubbles: true, button: 0, clientY: 20 }));
+      assert.equal(handle.getAttribute("aria-pressed"), "true");
+      // B's middle is 60 and C's is 100.
+      win.dispatchEvent(new win.MouseEvent("pointermove", { clientY: 65 }));
+      assert.deepEqual(rows.map((row) => row.style.order), ["1", "0", "2"], "B, A, C while dragging");
+      win.dispatchEvent(new win.MouseEvent(end));
+      assert.equal(handle.getAttribute("aria-pressed"), "false");
+      assert.equal(list.querySelector("[data-moving]"), null);
+      assert.deepEqual(rows.map((row) => row.style.order), ["", "", ""]);
+      assert.deepEqual([...list.children].map((row) => row.dataset.rowKey), ["A", "B", "C"]);
+      assert.equal(listeners.size, 0, `${end} removes the drag listeners`);
+    };
+
+    drag("pointercancel");
+    assert.deepEqual(moves, [], "pointercancel must not save a move");
+    drag("pointerup");
+    assert.deepEqual(moves, [["0", "1", "A", "B"]], "the next drag saves exactly one move");
+  } finally {
+    globalThis.window = page;
+    win.close();
   }
 });
 

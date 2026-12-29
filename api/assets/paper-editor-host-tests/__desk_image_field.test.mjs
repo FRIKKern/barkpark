@@ -172,4 +172,130 @@ const g = desk.geometry;
 assert.deepEqual(g.fitHotspot({ x: 0.9, y: 0.5, width: 0.4, height: 0.4 }, { top: 0, bottom: 0, left: 0, right: 0.5 }), { x: 0.3, y: 0.5, width: 0.4, height: 0.4 });
 assert.deepEqual(g.moveCrop({ top: 0, bottom: 0, left: 0, right: 0.01 }, 0.05, 0), { top: 0, bottom: 0, left: 0.01, right: 0 }, "the crop stays on the image");
 
+// ── An alt text stored one per language ─────────────────────────────────────
+// `{nob: "…", eng: "…"}`: the desk draws a box for each (Desk.ImageParts), named
+// `alt.nob`. What is typed in one is written in that language alone.
+const LANGS = { nob: "Båt", eng: "Boat" };
+const refs = (ref, alt) => ({ _type: "image", asset: { _type: "reference", _ref: ref }, alt });
+const later = (ms) => new Promise((done) => setTimeout(done, ms));
+const told = () => [...document.querySelectorAll('body > [role="alert"]')].map((el) => el.textContent);
+const patched = async () => {
+  window.dispatchEvent(new window.CustomEvent("bp:patch-end"));
+  await later(0);
+};
+
+// The field as the server draws it for `value`: the picker with its hidden input,
+// and a box for each language. Drawn again, the boxes stay and the picker is new.
+function draws(value, was) {
+  if (was) was.wrap.remove();
+  const wrap = document.createElement("div");
+  wrap.innerHTML = `<input type="hidden" id="langs-hidden" phx-debounce="500"><bp-media-picker id="langs" chrome="bar" data-bridge-target="langs-hidden"></bp-media-picker>`;
+  const el = wrap.lastChild;
+  if (value.asset) el.setAttribute("value-shape", "asset-ref");
+  el.setAttribute("value", JSON.stringify(value));
+  document.body.appendChild(wrap);
+  const saved = [];
+  el.addEventListener("bp-change", (e) => saved.push(e.detail.value && JSON.parse(e.detail.value)));
+  const boxes = was ? was.boxes : {};
+  for (const lang of was ? [] : Object.keys(value.alt)) {
+    boxes[lang] = document.createElement("textarea");
+    boxes[lang].setAttribute("data-lang", lang);
+    boxes[lang].setAttribute("data-desk-image-part", "alt." + lang);
+    boxes[lang].setAttribute("data-desk-image-for", "langs");
+    boxes[lang].value = value.alt[lang];
+    document.body.appendChild(boxes[lang]);
+  }
+  return { wrap, el, boxes, last: () => saved[saved.length - 1] };
+}
+const types = (box, words) => {
+  box.value = words;
+  box.dispatchEvent(new window.Event("input", { bubbles: true }));
+};
+// Nothing typed in one field is left for the next one.
+const ends = async (f) => {
+  f.wrap.remove();
+  Object.values(f.boxes).forEach((box) => box.remove());
+  await patched();
+  document.querySelectorAll('body > [role="alert"]').forEach((el) => el.remove());
+};
+
+for (const [shape, image] of [["reference", refs(REF, LANGS)], ["legacy", { url: "/media/a.png", assetId: "a", alt: LANGS }]]) {
+  const f = draws(image);
+  types(f.boxes.eng, "S");
+  assert.deepEqual(f.last(), { ...image, alt: { nob: "Båt", eng: "S" } }, `${shape}: the first letter typed in one language leaves the other`);
+  types(f.boxes.eng, "");
+  assert.deepEqual(f.last().alt, { nob: "Båt", eng: "" }, `${shape}: an emptied language keeps its place, and the other its words`);
+  types(f.boxes.nob, "Skute");
+  assert.deepEqual(f.last().alt, { nob: "Skute", eng: "" }, `${shape}: each is written in turn`);
+  f.el._select({ url: "/media/b.png", assetId: "b", alt: "From the library", width: 1, height: 1 });
+  assert.deepEqual(f.last().alt, { nob: "Skute", eng: "" }, `${shape}: another picture has both languages`);
+  await ends(f);
+}
+
+// A value that is no text (another tool wrote it) is left as it is.
+{
+  const f = draws({ url: "/a.png", assetId: "a", alt: { nob: "Båt", eng: ["Boat"], _type: "localeString" } });
+  types(f.boxes.nob, "Skute");
+  assert.deepEqual(f.last().alt, { nob: "Skute", eng: ["Boat"], _type: "localeString" });
+  await ends(f);
+}
+
+// The picture is removed, and a language is written before the page is drawn
+// again: the words are on the picture chosen next.
+{
+  const f = draws(refs(REF, LANGS));
+  f.el._clearValue();
+  types(f.boxes.nob, "Skute");
+  f.el._select({ url: "/media/b.png", assetId: "b", alt: "From the library", width: 1, height: 1 });
+  assert.deepEqual(f.last().alt, { nob: "Skute" });
+  await ends(f);
+}
+
+// Two tabs. The other's save draws this one's picker again before what was typed
+// here is posted: LiveView drops that post with the old picker.
+{
+  const f = draws(refs(REF, LANGS));
+  types(f.boxes.nob, "Skute");
+  const next = draws(refs(REF, { nob: "Båt", eng: "Ship" }), f);
+  await patched();
+  assert.deepEqual(next.last(), refs(REF, { nob: "Skute", eng: "Ship" }), "this tab's words and the other's are both written");
+  assert.deepEqual(told(), [], "with nothing to tell");
+  await ends(next);
+}
+{
+  const f = draws(refs(REF, LANGS));
+  types(f.boxes.nob, "Skute");
+  // The box is not in focus: the patch draws the other's text in it.
+  f.boxes.nob.value = "Theirs";
+  const next = draws(refs(REF, { nob: "Theirs", eng: "Boat" }), f);
+  await patched();
+  assert.deepEqual(next.last().alt, { nob: "Skute", eng: "Boat" }, "both wrote in one language: this tab's is kept");
+  assert.equal(next.boxes.nob.value, "Skute", "and shown");
+  assert.equal(told().length, 1);
+  assert.match(told()[0], /Alt text \(nob\): “Theirs”/, "and the other's is told, by its language");
+  await ends(next);
+}
+{
+  const f = draws(refs(REF, LANGS));
+  types(f.boxes.nob, "Skute");
+  const next = draws(refs(REF.replace("a88a", "b88b"), LANGS), f);
+  await patched();
+  assert.equal(next.last(), undefined, "the other chose another picture: the words are not put on it");
+  assert.equal(told().length, 1);
+  assert.match(told()[0], /nob.*“Skute”/, "they are told");
+  await ends(next);
+}
+{
+  const f = draws(refs(REF, LANGS));
+  types(f.boxes.nob, "Skute");
+  await later(700);
+  const next = draws(refs(REF, { nob: "Theirs", eng: "Boat" }), f);
+  await patched();
+  assert.equal(next.last(), undefined, "words that were posted long ago are not written over a newer text");
+  assert.deepEqual(told(), []);
+  await ends(next);
+}
+
 console.log("desk image field: ok");
+// The notices would keep the run open for their ten seconds.
+process.exit(0);

@@ -70,9 +70,7 @@ defmodule Barkpark.OnExitRefScan do
   def files(roots) do
     roots
     |> List.wrap()
-    |> Enum.flat_map(fn root ->
-      Path.wildcard(Path.join(root, "**/*.ex")) ++ Path.wildcard(Path.join(root, "**/*.exs"))
-    end)
+    |> Enum.flat_map(&Barkpark.RawPath.wildcard(Path.join(&1, "**/*.{ex,exs}")))
     |> Enum.uniq()
     |> Enum.sort()
   end
@@ -80,7 +78,7 @@ defmodule Barkpark.OnExitRefScan do
   @doc "Scan the given roots. Returns `{files_scanned, [%Site{}]}`."
   def scan(roots) do
     fs = files(roots)
-    {length(fs), Enum.flat_map(fs, fn f -> scan_source(f, File.read!(f)) end)}
+    {length(fs), Enum.flat_map(fs, fn f -> scan_source(f, Barkpark.RawFile.read!(f)) end)}
   end
 
   @doc """

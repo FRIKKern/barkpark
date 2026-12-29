@@ -15,13 +15,16 @@ scripts/bp-vercel-quick-setup.sh \
   --schema templates/place-directory/schemas/place.json \
   --seed  templates/place-directory/seed-places.json \
   --publish-type place \
-  --token-ssh root@<your-box> \
   --vercel-team guerrilla
 ```
 
 → creates the workspace, applies the schema, seeds + publishes content, mints a
 read-only token, wires Vercel env, and deploys. The script prints the live URL.
-Run `scripts/bp-vercel-quick-setup.sh --help` for every flag.
+Run `bp vercel --help` for every flag.
+
+When the server is remote, or a local one named `prod` or `production`, it asks
+once before the first write. A script or an agent has no terminal to answer at
+and gets exit 2 with nothing written: add `--yes` there.
 
 ## Static sites (no Barkpark backend)
 
@@ -84,12 +87,12 @@ TOKEN=<admin token>
 
 3. **Seed + publish**:
    ```sh
-   curl -X POST "$SCOPED/v1/data/mutate/$DS" -H "Authorization: Bearer $TOKEN" \
-        -H 'Content-Type: application/json' --data-binary @seed.json
-   # seed lands as DRAFTS — publish each id (publish needs id AND type):
-   curl -X POST "$SCOPED/v1/data/mutate/$DS" -H "Authorization: Bearer $TOKEN" \
-        -H 'Content-Type: application/json' \
-        --data '{"mutations":[{"publish":{"id":"place-mocca-oslo","type":"place"}}]}'
+   # one request per document: create + publish of a NEW document needs no review
+   jq -c '.mutations[].createOrReplace | {mutations: [{create: .}, {publish: {id: ._id, type: ._type}}]}' seed.json |
+   while IFS= read -r PAIR; do
+     curl -X POST "$SCOPED/v1/data/mutate/$DS" -H "Authorization: Bearer $TOKEN" \
+          -H 'Content-Type: application/json' --data "$PAIR"
+   done
    ```
 
 4. **Read token** — mint a read-only token bound to this workspace (see gotcha #3):
@@ -147,7 +150,8 @@ Legacy names are still read as a fallback so existing deploys keep working:
 2. **`createOrReplace` writes drafts; publishing needs `{id, type}`.** A seed
    mutate leaves documents as `drafts.<id>` (`_draft:true`) — the published query
    returns 0 until you publish. The publish mutation requires **both** `id` and
-   `type`; `{"publish":{"id":…}}` alone is `400 malformed`.
+   `type`; `{"publish":{"id":…}}` alone is `400 malformed`. A stored draft also
+   needs its change read and confirmed: `docs/contracts/publish-approval.md`.
 
 3. **Non-Default workspaces 403 anonymous reads.** Barkpark's tenancy gate runs
    *before* a schema's `public` visibility applies, so even public content in a
@@ -192,7 +196,7 @@ internal/cli/cli.go            case "vercel": return runVercel(out, g, rest[1:])
 ```
 bp vercel quick-setup --site <slug> --app-dir <path> \
                       [--schema f --seed f --publish-type t] \
-                      [--vercel-team t] [--no-deploy]
+                      [--vercel-team t] [--no-deploy] [--yes]
 # static site (no Barkpark backend — skips workspace/schema/seed/token):
 bp vercel quick-setup --static <dir-or-.html> [--vercel-project p] [--vercel-team t]
 ```
@@ -206,5 +210,4 @@ What the Go implementation does:
 - **Vercel** is a shell-out to the `vercel` CLI (link → env → deploy), guarded by
   a `vercel` presence check.
 
-The bash script (`scripts/bp-vercel-quick-setup.sh`) remains as the legacy path
-and still supports `--token-ssh` for environments without a Go binary.
+The bash script (`scripts/bp-vercel-quick-setup.sh`) only calls this command.

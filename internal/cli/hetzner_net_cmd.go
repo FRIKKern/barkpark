@@ -1749,7 +1749,7 @@ NOTES
 
 EXAMPLE
   bp cloud hetzner volume create --name data-1 --size 10 --server web-1 --format ext4 --automount`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete"))
 }
 
 // printHetznerNetworkHelp writes `bp cloud hetzner network` usage.
@@ -1777,7 +1777,7 @@ NOTES
 EXAMPLE
   bp cloud hetzner network create --name backend --ip-range 10.0.0.0/16
   bp cloud hetzner network add-subnet backend --type cloud --network-zone eu-central --ip-range 10.0.1.0/24`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete"))
 }
 
 // printHetznerFirewallHelp writes `bp cloud hetzner firewall` usage.
@@ -1806,5 +1806,5 @@ NOTES
 EXAMPLE
   bp cloud hetzner firewall create --name web-fw --rules-file rules.json
   bp cloud hetzner firewall apply-to-resource web-fw --server web-1`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete"))
 }

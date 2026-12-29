@@ -153,6 +153,9 @@ func cpTestServer(t *testing.T, mode cpStoreMode) (*cpStore, *int32) {
 	staleClaims := mode == cp409StaleClaimLanded || mode == cp409StaleClaimAbsent
 
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/close"):
 			atomic.AddInt32(&hits, 1)

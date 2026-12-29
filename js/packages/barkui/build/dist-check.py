@@ -27,7 +27,7 @@ APP_TEXT = {".css", ".html", ".htm", ".js", ".mjs", ".py", ".svg", ".ts"}
 SETS_NAME = re.compile(r"(?<![\w-])--(?:bark|ui)-[\w-]+\s*:")
 OWN_FACE = re.compile(r"@font-face\s*\{[^}]*font-family\s*:\s*[\"']?(Geist|Geist Mono|Source Serif 4)[\"']?", re.I)
 FACE_FILE = re.compile(r"^(Geist|GeistMono|SourceSerif4).*\.(woff2?|ttf|otf)$", re.I)
-OWN_NAMES = {"tokens.css", "barkui.css", "glyphs.css", "glyphs.mjs"}
+OWN_NAMES = {"tokens.css", "barkui.css", "barkui-tools.css", "glyphs.css", "glyphs.mjs"}
 
 
 def digest(path):

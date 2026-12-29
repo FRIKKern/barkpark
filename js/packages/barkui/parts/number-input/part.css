@@ -46,7 +46,7 @@
   font-size: var(--bark-number-text);
   line-height: 1.25;
   text-align: center;
-  transition: border-color 120ms ease-out;
+  transition: border-color var(--bark-motion-state);
 
   &[data-readonly] {
     --bark-number-bg: var(--ui-muted);

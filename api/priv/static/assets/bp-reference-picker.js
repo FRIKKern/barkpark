@@ -65,6 +65,7 @@ class BpReferencePicker extends HTMLElement {
     this._loading = false;
     this._debounceMs = 350;
     this._debounceTimer = null;
+    this._searchVersion = 0;
     this._mounted = false;
     this._suggestions = { recent: [], popular: [], nohits: [] };
     this._suggestRecent = [];
@@ -152,7 +153,7 @@ class BpReferencePicker extends HTMLElement {
   // reset clears cached titles when the desk fails to resolve references.
   _followTargets(refs, reset = false) {
     const field = this.getAttribute("data-input-id");
-    const held = this._value || (this._prior && this._prior.value);
+    const held = this._held();
     if (!field || !held) return;
     const list = Array.isArray(refs) ? refs : [];
     const ref = list.find(
@@ -221,8 +222,7 @@ class BpReferencePicker extends HTMLElement {
     }
     if (this._onTargets) window.removeEventListener("phx:desk:ref-targets", this._onTargets);
     if (this._onEscape) window.removeEventListener("keydown", this._onEscape);
-    if (this._debounceTimer) clearTimeout(this._debounceTimer);
-    this._debounceTimer = null;
+    this._hideDropdown();
   }
 
   _render() {
@@ -597,7 +597,9 @@ class BpReferencePicker extends HTMLElement {
       this._onSearchInput(e.target.value);
     });
     input.addEventListener("change", (e) => e.stopPropagation());
-    input.addEventListener("focus", () => this._onSearchInput(input.value));
+    input.addEventListener("focus", (e) => {
+      if (!wrap.contains(e.relatedTarget)) this._onSearchInput(input.value);
+    });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         // The first Escape closes an open list; the next one, after Change,
@@ -647,8 +649,8 @@ class BpReferencePicker extends HTMLElement {
         (at > 0 ? options[at - 1] : input).focus();
       } else if (e.key === "Escape") {
         e.preventDefault();
-        this._hideDropdown();
         input.focus();
+        this._hideDropdown();
       }
     });
     wrap.appendChild(dropdown);
@@ -667,7 +669,6 @@ class BpReferencePicker extends HTMLElement {
     // floating over the fields below (task-99bc7de193ae9efe).
     wrap.addEventListener("focusout", (e) => {
       if (wrap.contains(e.relatedTarget) || this._inHostEditor(e.relatedTarget)) return;
-      if (this._debounceTimer) clearTimeout(this._debounceTimer);
       this._hideDropdown();
     });
 
@@ -760,7 +761,8 @@ class BpReferencePicker extends HTMLElement {
   }
 
   _onSearchInput(term) {
-    if (this._debounceTimer) clearTimeout(this._debounceTimer);
+    // Invalidate old replies and options now, before the debounce expires.
+    this._hideDropdown();
     this._debounceTimer = setTimeout(() => this._search(term), this._debounceMs);
   }
 
@@ -792,19 +794,20 @@ class BpReferencePicker extends HTMLElement {
 
   async _search(term) {
     const t = (term || "").trim();
-
-    if (!t) {
-      await this._fetchSuggestions("");
-      if (this._focusInField()) this._renderSuggestDropdown();
-      return;
-    }
-
+    const version = ++this._searchVersion;
     try {
-      const matches = await this._fetchSearchResults(t);
-      // An answer that lands after focus left the field must not reopen it.
-      if (this._focusInField()) this._renderResultDropdown(matches);
+      const result = t ? await this._fetchSearchResults(t) : await this._fetchSuggestions("");
+      if (version !== this._searchVersion || !this._focusInField()) return;
+      if (t) {
+        this._captureSearchEventId(result.body);
+        this._lastSearchMatches = result.matches;
+        this._renderResultDropdown(result.matches);
+      } else {
+        this._suggestions = result;
+        this._renderSuggestDropdown();
+      }
     } catch (_e) {
-      this._hideDropdown();
+      if (version === this._searchVersion) this._hideDropdown();
     }
   }
 
@@ -818,7 +821,8 @@ class BpReferencePicker extends HTMLElement {
 
   _inHostEditor(el) {
     const editor = this.closest('[contenteditable="true"]');
-    return !!(editor && el && editor.contains(el));
+    // The editor can reclaim focus, but another field inside it is a new target.
+    return !!editor && el === editor;
   }
 
   _searchUrl(query) {
@@ -852,10 +856,10 @@ class BpReferencePicker extends HTMLElement {
       credentials: "same-origin",
       headers: this._searchHeaders({ record: true })
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error(res.statusText);
     const body = await res.json();
-    this._captureSearchEventId(body);
-    let docs = body.documents || [];
+    let docs = body.documents;
+    if (!Array.isArray(docs)) throw new TypeError("Expected documents");
     if (this._filter) {
       const allowed = await this._filterIds(docs.map((d) => d._id || d.id || "").filter(Boolean));
       docs = docs.filter((d) => allowed.has(d._id || d.id || ""));
@@ -880,8 +884,7 @@ class BpReferencePicker extends HTMLElement {
         });
       }
     }
-    this._lastSearchMatches = this._rank(Array.from(byCanonical.values()), query);
-    return this._lastSearchMatches;
+    return { body, matches: this._rank(Array.from(byCanonical.values()), query) };
   }
 
   // The desk's order for a typed search, as TanStack's (lib/ref-rank.ts) and
@@ -933,14 +936,11 @@ class BpReferencePicker extends HTMLElement {
       encodeURIComponent(this._dataset) +
       "?" +
       params.toString();
-    try {
-      const res = await fetch(url, { credentials: "same-origin" });
-      if (!res.ok) return new Set();
-      const body = await res.json();
-      return new Set(Array.isArray(body.result) ? body.result : []);
-    } catch (_e) {
-      return new Set();
-    }
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (!res.ok) throw new Error(res.statusText);
+    const body = await res.json();
+    if (!Array.isArray(body.result)) throw new TypeError("Expected filtered ids");
+    return new Set(body.result);
   }
 
   async _fetchSuggestions(prefix) {
@@ -953,21 +953,13 @@ class BpReferencePicker extends HTMLElement {
       "/suggestions?" +
       params.toString();
 
-    try {
-      const res = await fetch(url, {
-        credentials: "same-origin",
-        headers: this._searchHeaders()
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      this._suggestions = (data && data.result) || {
-        recent: [],
-        popular: [],
-        nohits: []
-      };
-    } catch (_e) {
-      /* optional */
-    }
+    const res = await fetch(url, {
+      credentials: "same-origin",
+      headers: this._searchHeaders()
+    });
+    if (!res.ok) throw new Error(res.statusText);
+    const data = await res.json();
+    return data.result || {};
   }
 
   _renderSuggestDropdown() {
@@ -1037,7 +1029,9 @@ class BpReferencePicker extends HTMLElement {
           if (row) payload = { query: row.query, filters: {} };
         }
         if (payload && payload.query) {
-          if (this._searchInput) this._searchInput.value = payload.query;
+          this._searchInput.value = payload.query;
+          this._searchInput.focus();
+          this._hideDropdown();
           this._search(payload.query);
         }
       });
@@ -1180,15 +1174,40 @@ class BpReferencePicker extends HTMLElement {
   }
 
   _hideDropdown() {
+    this._searchVersion++;
+    clearTimeout(this._debounceTimer);
+    this._debounceTimer = null;
+    this._announce("");
     if (!this._dropdown) return;
     this._dropdown.hidden = true;
     this._dropdown.replaceChildren();
     if (this._searchInput) this._searchInput.setAttribute("aria-expanded", "false");
   }
 
+  // The document the field holds: during Change, the one Cancel brings back.
+  _held() {
+    return this._value || (this._prior && this._prior.value) || "";
+  }
+
+  // A name read for `id`. The field can hold another document, or none, by the
+  // time it arrives: then it is dropped, as it is once the desk has answered.
+  // During Change it waits for Cancel. No `type` keeps the one known.
+  _takeTitle(id, title, type) {
+    if (!title || id !== this._held() || this._served === id) return;
+    if (!this._value) {
+      this._prior.title = title;
+      if (type !== undefined) this._prior.type = type;
+      return;
+    }
+    this._selectedTitle = title;
+    if (type !== undefined) this._selectedType = type;
+    this._paintSelected();
+  }
+
   async _loadSelectedTitle() {
+    const held = this._value;
     if (!this._refType || this._refTypes.length > 1) {
-      await this._loadSelectedTitleViaSearch();
+      await this._loadSelectedTitleViaSearch(held);
       return;
     }
     try {
@@ -1199,30 +1218,26 @@ class BpReferencePicker extends HTMLElement {
         "/" +
         encodeURIComponent(this._refType) +
         "/" +
-        encodeURIComponent(this._value);
+        encodeURIComponent(held);
       const res = await fetch(url, { credentials: "same-origin" });
       if (!res.ok) {
         // A canonical id whose target only exists as a draft (the common
         // case for tasks) 404s on the published doc endpoint — resolve the
         // pill title through the raw-perspective search instead.
-        await this._loadSelectedTitleViaSearch();
+        await this._loadSelectedTitleViaSearch(held);
         return;
       }
       const body = await res.json();
       const doc = (body && body.result) || body || {};
-      const title = doc.title || doc._id || "";
-      if (title && this._value && this._served !== this._value) {
-        this._selectedTitle = title;
-        if (this._mounted && this._value) this._paintSelected();
-      }
+      this._takeTitle(held, doc.title || doc._id || "");
     } catch (_e) {
       /* pill keeps id */
     }
   }
 
-  async _loadSelectedTitleViaSearch() {
-    const id = (this._value || "").trim();
-    if (!id) return;
+  async _loadSelectedTitleViaSearch(held) {
+    const id = held.trim();
+    if (!id || held !== this._held()) return;
     try {
       const res = await fetch(this._searchUrl(id), {
         credentials: "same-origin",
@@ -1238,11 +1253,8 @@ class BpReferencePicker extends HTMLElement {
         v && v.startsWith("drafts.") ? v.slice("drafts.".length) : v || "";
       const match =
         docs.find((d) => canon(d._id || d.id) === canon(id)) || null;
-      const title = match && (match.title || match._id || match.id);
-      if (title && this._value && this._served !== this._value) {
-        this._selectedTitle = title;
-        this._selectedType = (match && (match._type || match.type)) || "";
-        if (this._mounted && this._value) this._paintSelected();
+      if (match) {
+        this._takeTitle(held, match.title || match._id || match.id, match._type || match.type || "");
       }
     } catch (_e) {
       /* pill keeps id */
@@ -1267,6 +1279,10 @@ class BpReferencePicker extends HTMLElement {
     if (v === this._value) return;
     this._prior = null;
     this._value = v || "";
+    // The name, the type and the desk's answer were the old document's.
+    this._selectedTitle = "";
+    this._selectedType = "";
+    this._served = null;
     // Before connectedCallback the element has no config (ref-type, dataset,
     // strings) to render with. Keep the value; connectedCallback renders it.
     if (!this._mounted) {

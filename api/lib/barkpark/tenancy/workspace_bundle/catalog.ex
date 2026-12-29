@@ -36,9 +36,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     * **E2** — the recursive `pg_constraint` FK descendants of `workspaces`
       that do NOT themselves carry `workspace_id`. Each table in `@pinned_e2` reaches
       its workspace through the parent join in `@e2_joins`. For example,
-      `proposal_rejections` inherits ownership from `document_proposals`.
-    * **E3** — tables keyed by a `dataset` slug outside E1, excluding the global
-      proof ledger. `authoring_exemptions` also keys on `doc_id`. The scope allowlist is
+      `role_permissions` inherits ownership from `roles`.
+    * **E3** — tables keyed by a `dataset` slug outside E1. `authoring_exemptions`
+      also keys on `doc_id`. The scope allowlist is
       now EMPTY: both former members (`search_surface_config`, `data_keys`)
       gained a `workspace_id` column and moved to E1, and the five `sync_*`
       bare-slug tables moved to E1 too (charter D55), so a shared-slug row —
@@ -95,7 +95,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     epic_benchmark_experiments github_sync_conflicts media_files mutation_events
     paper_access_log
     paper_events
-    projects proposal_changesets publish_approvals registered_chat_hosts revisions roles scheduled_publishes
+    projects proposal_changesets proposal_rejections publish_approvals registered_chat_hosts revisions roles scheduled_publishes
     schema_definitions search_intel_crystals search_intel_events
     search_intel_merge_patterns search_surface_config search_synonyms
     secrets secrets_audit preview_links share_links sync_cursors sync_dead_letters
@@ -124,7 +124,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     cycle_release_paper_candidates cycle_release_public_smokes datasets
     document_popularity document_view_days
     epic_assignment_results epic_assignment_runtime_attempts epic_assignment_tasks
-    epic_benchmark_attempts plugin_doc_state proposal_rejections role_permissions task_edges
+    epic_benchmark_attempts plugin_doc_state role_permissions task_edges
     token_sessions webhook_deliveries
   )
 
@@ -178,10 +178,6 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   #     so a shared-slug DEK is attributed to one workspace, not silently dropped.
   @allowlist %{}
 
-  # A spent proof ID stays spent across workspace restores and deletions.
-  # Its dataset records what was approved and conveys no workspace ownership.
-  @global_dataset_tables ~w(release_proof_uses)
-
   # Every base table that rolls ABOVE or OUTSIDE the workspace grain (charter
   # D5): global codelists, admin/host state, the org tier, job queue, metrics,
   # user/auth tier, and the residual *_backup tables. A base table that is
@@ -200,6 +196,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   # workspace moved to another instance joins that instance's log.
   # Save slots, like idempotency keys, belong to this instance. Copying
   # them would let a late request settle against a restored workspace.
+  # release_proof_uses: a spent proof ID stays spent across workspace restores
+  # and deletions. Its `dataset_slug` records what was approved and conveys no
+  # workspace ownership. A column named `dataset` would put the table in E3.
   @pinned_non_tenant ~w(
     app_pairings chat_messages chat_runtime_telemetry_events chat_sessions
     codelist_value_translations codelist_values
@@ -208,19 +207,17 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     media_delete_operations_v1 media_object_reservations_v1
     oban_jobs oban_peers oidc_connections operator_token_ids org_domains organizations
     paper_events_dataset_clear_backup paper_events_dataset_rescope_backup plugin_settings plugin_settings_audit
-    pulse_counters pulse_events pulse_meters saml_assertion_replays saml_connections schema_migrations
+    pulse_counters pulse_events pulse_meters release_proof_uses saml_assertion_replays saml_connections schema_migrations
     scim_groups search_refresh_pending scim_tokens social_identities
     social_providers sso_flows status_incidents user_email_tokens user_sessions users
     webauthn_challenge_replays webauthn_credentials
-  ) ++ @global_dataset_tables
+  )
 
   # E2 extraction specs: a parent-join from the child (`t`) to the nearest
   # ancestor that carries `workspace_id`. FK is many-to-one so a plain JOIN
   # never fans out (unlike E3).
   @e2_joins %{
     "datasets" => {"JOIN projects p ON p.id = t.project_id", "p.workspace_id"},
-    "proposal_rejections" =>
-      {"JOIN document_proposals p ON p.id = t.proposal_id", "p.workspace_id"},
     "role_permissions" => {"JOIN roles r ON r.id = t.role_id", "r.workspace_id"},
     # Document view counts (task-5feac4e826cff9a5): keyed by `dataset_id`,
     # NOT NULL. One join, because teardown turns it into `DELETE … USING`;
@@ -381,7 +378,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
         WHERE table_schema = 'public' AND column_name = 'workspace_id'
       )
     ORDER BY table_name
-    """) -- @global_dataset_tables
+    """)
   end
 
   @doc """
@@ -468,6 +465,15 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
       "NOT EXISTS (SELECT 1 FROM documents d WHERE d.workspace_id = t.workspace_id " <>
         "AND d.dataset = t.dataset AND d.doc_id = t.doc_id AND d.type = t.type " <>
         "AND NOT (#{document_visible_sql("d", ctx)}))"
+    ]
+  end
+
+  # A rejection is exported through its proposal, also now that it holds its own
+  # `workspace_id`: the same rows as when the table was joined to its parent.
+  def snapshot_predicates("proposal_rejections", _ctx) do
+    [
+      "EXISTS (SELECT 1 FROM document_proposals p " <>
+        "WHERE p.id = t.proposal_id AND p.workspace_id = t.workspace_id)"
     ]
   end
 

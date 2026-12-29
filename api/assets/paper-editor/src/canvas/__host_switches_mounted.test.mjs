@@ -3,9 +3,10 @@
 // with a value nobody knows, which does what it always did.
 // Run: node src/canvas/__host_switches_mounted.test.mjs
 import assert from "node:assert/strict";
+// First: the editor's libraries read which computer this is as they load, and Node's own answer on a Mac makes Mod the Cmd key.
+import { mount, paragraph, paste, press, run, select, tick, type, window } from "./__mounted_canvas.mjs";
 import Typography from "@tiptap/extension-typography";
 import { Plugin } from "@tiptap/pm/state";
-import { mount, paragraph, paste, press, run, select, tick, type, window } from "./__mounted_canvas.mjs";
 
 const cases = [];
 const test = (name, check) => cases.push([name, check]);
@@ -153,7 +154,8 @@ test('typing-rules="off": pasted formatting, the marks the author sets and the b
 test('block-handle="off": no gutter, and it can change after mount', async () => {
   const canvas = await mount({ "block-handle": "off" }, PAIR);
   const children = canvas.children.length;
-  assert.ok([...canvas.children].every((child) => child.childNodes.length > 0), "no empty element");
+  // The area that reads a paste's notice aloud stands there empty, or it would not be heard.
+  assert.ok([...canvas.children].every((child) => child.childNodes.length > 0 || child.matches("[data-bp-paste-status]")), "no empty element");
   canvas.dispatchEvent(new window.MouseEvent("mousemove", { bubbles: true, clientX: 5, clientY: 5 }));
   assert.equal(gutter(), 0);
   canvas.removeAttribute("block-handle");

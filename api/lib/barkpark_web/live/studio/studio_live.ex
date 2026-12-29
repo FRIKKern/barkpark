@@ -609,7 +609,7 @@ defmodule BarkparkWeb.Studio.StudioLive do
   end
 
   def handle_event("save", params, socket),
-    do: params |> Fields.save(socket) |> Scope.settle_group()
+    do: params |> LeftPost.params() |> Fields.save(socket) |> Scope.settle_group()
 
   def handle_event("reload-remote-doc", _params, socket), do: Fields.reload_remote_doc(socket)
   # The presses that write the open document without posting its form name
@@ -619,7 +619,7 @@ defmodule BarkparkWeb.Studio.StudioLive do
     do: PostIdentity.pressed(params, socket, &Fields.slug_generate/2)
 
   # A reading of the page before a patch took a row's rich text editor off
-  # it comes decoded (`LeftPost`).
+  # it, and a form too large for LiveView, come packed (`LeftPost`).
   def handle_event("autosave", params, socket),
     do: params |> LeftPost.params() |> Fields.autosave(socket) |> Scope.settle_group()
 

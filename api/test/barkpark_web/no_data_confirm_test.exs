@@ -25,12 +25,12 @@ defmodule BarkparkWeb.NoDataConfirmTest do
   """
 
   defp sources do
-    Path.wildcard(Path.join(@api, "lib/**/*.{ex,heex}"))
+    Barkpark.RawPath.wildcard(Path.join(@api, "lib/**/*.{ex,heex}"))
   end
 
   defp hits do
     for path <- sources(),
-        {line, n} <- path |> File.read!() |> String.split("\n") |> Enum.with_index(1),
+        {line, n} <- path |> Barkpark.RawFile.read!() |> String.split("\n") |> Enum.with_index(1),
         Regex.match?(@pattern, line),
         do: {Path.relative_to(path, @api), n, String.trim(line)}
   end
