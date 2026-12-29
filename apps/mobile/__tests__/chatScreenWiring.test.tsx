@@ -99,15 +99,28 @@ afterEach(() => {
 
 const live = (): ChatStreamOptions => streams[streams.length - 1]!
 
-async function mount(): Promise<ReactTestRenderer> {
+async function mount(onBack = () => {}): Promise<ReactTestRenderer> {
   let tree: ReactTestRenderer
   await act(async () => {
     tree = create(
-      <ChatSessionScreen connection={conn} sessionId="s1" onBack={() => {}} />,
+      <ChatSessionScreen connection={conn} sessionId="s1" onBack={onBack} />,
     )
   })
   return tree!
 }
+
+test('the chat back button tells screen readers where it goes', async () => {
+  mockGet.mockResolvedValue({ id: 's1', messages: [] })
+  const onBack = jest.fn()
+  const tree = await mount(onBack)
+  try {
+    const back = tree.root.findByProps({ accessibilityLabel: 'Back to sessions' })
+    expect(back.props.accessibilityRole).toBe('button')
+    expect(back.props.onPress).toBe(onBack)
+  } finally {
+    await act(async () => tree.unmount())
+  }
+})
 
 /** Push one SSE frame through the REAL store and let React settle. */
 async function frame(name: string, data: unknown): Promise<void> {
