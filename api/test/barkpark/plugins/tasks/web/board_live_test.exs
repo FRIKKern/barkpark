@@ -1500,6 +1500,48 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
   end
 
   describe "group/filter controls at /admin/projects (wave 4, live)" do
+    test "each filter button carries its value and toggles on and off", %{conn: conn} do
+      task("a", "Matching task",
+        lifecycle: "in_progress",
+        parent_id: "epic-9",
+        priority: 1,
+        labels: ["Design, Oslo"],
+        assignee: "Team, East"
+      )
+
+      task("b", "Other task", lifecycle: "in_progress", labels: ["Oslo"], assignee: "East")
+      {:ok, view, _} = live(conn, "/admin/projects")
+
+      filters = [goal: "epic-9", priority: "1", label: "Design, Oslo", worker: "Team, East"]
+
+      for {facet, value} <- filters do
+        assert_toggle(view, facet, value, "a")
+      end
+    end
+
+    test "labels that differ by a trailing space select different tasks", %{conn: conn} do
+      task("a", "Padded label", lifecycle: "in_progress", labels: ["blue "])
+      task("b", "Plain label", lifecycle: "in_progress", labels: ["blue"])
+      {:ok, view, _} = live(conn, "/admin/projects")
+
+      assert_toggle(view, :label, "blue ", "a")
+      assert_toggle(view, :label, "blue", "b")
+    end
+
+    defp assert_toggle(view, facet, value, task_id) do
+      # LiveView's browser client overwrites phx-value-value with the button's own value.
+      button = ~s(button[phx-value-facet="#{facet}"][value="#{value}"])
+      assert has_element?(view, button <> ~s([aria-pressed="false"]))
+
+      view |> element(button) |> render_click()
+      assert has_element?(view, button <> ~s([aria-pressed="true"]))
+      assert_filtered(view, [task_id], [value])
+
+      view |> element(button) |> render_click()
+      assert has_element?(view, button <> ~s([aria-pressed="false"]))
+      assert_filtered(view, ["a", "b"], [])
+    end
+
     test "a plain label followed by bracketed labels leaves the board unfiltered", %{conn: conn} do
       task("a", "A", lifecycle: "in_progress", labels: ["Old"])
       task("b", "B", lifecycle: "in_progress", labels: ["New"])
@@ -1608,7 +1650,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
 
       # A task can appear in both the grid and the phone deck.
       assert cards |> LazyHTML.attribute("data-doc-id") |> Enum.uniq() |> Enum.sort() == ids
-      assert active |> LazyHTML.attribute("phx-value-value") |> Enum.sort() == values
+      assert active |> LazyHTML.attribute("value") |> Enum.sort() == values
     end
 
     test "the controls render a group selector + facet chips from the REAL corpus", %{conn: conn} do
