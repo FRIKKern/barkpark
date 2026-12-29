@@ -1716,8 +1716,6 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           data-desk-revision-form={RevisionView.shown?(assigns)}
           data-desk-published-form={PublishedView.shown?(assigns)}
         >
-          <%!-- Only the narrow view moves focus off the row. Give it back to
-                the list when the focused History button leaves the page. --%>
           <button
             :if={RevisionView.shown?(assigns)}
             id={"#{@view.id}-revision-back"}
@@ -1725,12 +1723,6 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             class="btn-text"
             data-desk-revision-back
             aria-describedby={"#{@view.id}-revision-footer-stamp"}
-            phx-mounted={JS.focus()}
-            phx-remove={
-              JS.focus(
-                to: ~s|.dk-edit:has([data-desk-revision-back]:focus) .history [role="tab"][aria-selected="true"]|
-              )
-            }
             phx-click={
               JS.patch(
                 HistoryPanel.path(@chain, @view.index, @base, Panes.perspective(assigns[:desk_uri]), %{
