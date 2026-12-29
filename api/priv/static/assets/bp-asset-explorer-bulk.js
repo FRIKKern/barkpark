@@ -32,6 +32,8 @@
     var anchor = null; // the last asset ticked by hand; Shift+click ranges from it
     var busy = false; // a bulk request is running: one at a time
     var refused = []; // [{doc, count}] the last delete left behind
+    var question = null; // answers the question on screen
+    var opened = ex._collectionId; // the folder all of this belongs to
     var _t = function (text, vars) {
       return ex._t(text, vars);
     };
@@ -82,12 +84,18 @@
       });
     }
 
+    // Until another folder's list has come, the grid still shows the old one:
+    // those files can be seen, but not ticked.
+    function locked() {
+      return busy || ex._assetsOf !== ex._collectionId;
+    }
+
     // Tick boxes follow `ticked`; nothing else is rebuilt.
     function paint(progress) {
       ex._gridEl.querySelectorAll(".bp-ae-tick").forEach(function (box) {
         var on = ticked.has(box.dataset.tickId);
         box.checked = on;
-        box.disabled = busy;
+        box.disabled = locked();
         box.parentNode.classList.toggle("is-ticked", on);
       });
       syncBar(progress);
@@ -146,6 +154,21 @@
       paint();
     }
 
+    // Another folder is opened: what was ticked, asked about or refused in the
+    // old one goes at once, so none of it is deleted from the new one. Called
+    // on every load; a new load of the same folder takes nothing away.
+    function leave() {
+      if (opened === ex._collectionId) return;
+      opened = ex._collectionId;
+      refused = [];
+      renderPanel();
+      clear();
+      if (!question) return;
+      question(false);
+      // Only the New folder dialog can open a folder behind a question.
+      ex.querySelector(".bp-ae-new-collection").focus();
+    }
+
     // Capture phase: a Shift or Ctrl/Cmd click on a card ticks it and never
     // reaches the card's own handler. A plain click still opens the inspector.
     ex._gridEl.addEventListener(
@@ -161,13 +184,13 @@
         if (!card || !(e.shiftKey || e.metaKey || e.ctrlKey)) return;
         e.preventDefault();
         e.stopPropagation();
-        if (!busy) tick(card.dataset.id, e.shiftKey || !ticked.has(card.dataset.id), e.shiftKey);
+        if (!locked()) tick(card.dataset.id, e.shiftKey || !ticked.has(card.dataset.id), e.shiftKey);
       },
       true
     );
 
     document.addEventListener("keydown", function (e) {
-      if (!ex.isConnected || busy) return;
+      if (!ex.isConnected || locked()) return;
       var el = e.target;
       var typing = el && /input|textarea|select/i.test(el.tagName || "") && !el.classList.contains("bp-ae-tick");
       if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === "a") {
@@ -205,6 +228,7 @@
         var release = null;
         var done = function (answer) {
           if (!modal.isConnected) return;
+          question = null;
           modal.remove();
           if (release) release();
           resolve(answer);
@@ -217,6 +241,7 @@
         cancel.addEventListener("click", function () { done(false); });
         ok.addEventListener("click", function () { done(true); });
         ex.appendChild(modal);
+        question = done;
         cancel.focus();
       });
     }
@@ -228,17 +253,16 @@
       return "";
     }
 
+    function keptText(n) {
+      return n === 1 ? _t("1 file was not deleted") : _t("%{count} files were not deleted", { count: n });
+    }
+
     function renderPanel() {
       panel.textContent = "";
       panel.hidden = !refused.length;
       if (!refused.length) return;
       var used = refused.filter(function (r) { return r.count > 0; });
-      panel.appendChild(
-        h("strong", "bp-ae-bulk-refused-title",
-          refused.length === 1
-            ? _t("1 file was not deleted")
-            : _t("%{count} files were not deleted", { count: refused.length }))
-      );
+      panel.appendChild(h("strong", "bp-ae-bulk-refused-title", keptText(refused.length)));
       var list = h("ul", "bp-ae-bulk-refused-list");
       refused.forEach(function (r) {
         var why =
@@ -295,6 +319,8 @@
       busy = true;
       refused = [];
       renderPanel();
+      var place = ex._collectionId;
+      var kept = [];
       var byBlob = new Map(docs.map(function (d) { return [d._blobId, d]; }));
       var ids = Array.from(byBlob.keys());
       var gone = new Set();
@@ -332,7 +358,7 @@
           });
           (out.refused || []).forEach(function (row) {
             var doc = byBlob.get(row.id);
-            if (doc) refused.push({ doc: doc, count: Number(row.referencedByCount) || 0 });
+            if (doc) kept.push({ doc: doc, count: Number(row.referencedByCount) || 0 });
           });
         }
         progress(Math.min(i + CHUNK, ids.length));
@@ -341,7 +367,10 @@
       gone.forEach(function (id) { ticked.delete(id); });
       paint();
       dropInspected(gone);
+      // Left since: say it, but offer nothing about the old folder's files here.
+      if (ex._collectionId === place) refused = kept;
       if (failure) ex._toast(failure);
+      else if (kept.length && !refused.length) ex._toast(keptText(kept.length));
       else if (gone.size === 1) ex._toast(_t("1 file deleted"));
       else if (gone.size) ex._toast(_t("%{count} files deleted", { count: gone.size }));
       renderPanel();
@@ -450,7 +479,7 @@
       decorate();
     };
     syncBar();
-    return { clear: clear, ticked: ticked };
+    return { clear: clear, leave: leave, ticked: ticked };
   }
 
   window.BpAssetExplorerBulk = { attach: attach, CHUNK: CHUNK };
