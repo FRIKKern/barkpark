@@ -399,6 +399,61 @@ test('PROBE K2 — a DEGRADED stream keeps the badge (it is still retrying)', as
 
 /* ── Probe G: the shelf ──────────────────────────────────────────────────── */
 
+test.each(['pending', 'failed'])('can leave a %s archive request', async (result) => {
+  mockList.mockResolvedValue([summary('active')])
+  const tree = await mount()
+  try {
+    if (result === 'pending') mockList.mockReturnValueOnce(new Promise(() => {}))
+    else mockList.mockRejectedValueOnce(new Error('Archive unavailable'))
+    await press(byLabel(tree, 'Show archived sessions')!)
+    expect(mockList).toHaveBeenLastCalledWith(conn, true)
+    expect(allText(tree)).toContain(result === 'pending' ? 'Loading sessions' : 'Try again')
+
+    await press(byLabel(tree, 'Show active sessions')!)
+    expect(mockList).toHaveBeenLastCalledWith(conn, false)
+    expect(renderedOrder(tree)[0]).toContain('active')
+  } finally {
+    await act(async () => tree.unmount())
+  }
+})
+
+test('pulling either empty shelf reloads that shelf', async () => {
+  mockList.mockResolvedValue([])
+  const tree = await mount()
+  try {
+    for (const archived of [false, true]) {
+      if (archived) await press(byLabel(tree, 'Show archived sessions')!)
+      expect(allText(tree)).toContain(archived ? 'Nothing archived.' : 'No chat sessions yet.')
+      expect(allText(tree)).toContain('Refresh')
+      mockList.mockClear()
+      await act(async () => {
+        tree.root.findByProps({ refreshing: false }).props.onRefresh()
+      })
+      expect(mockList).toHaveBeenCalledTimes(1)
+      expect(mockList).toHaveBeenCalledWith(conn, archived)
+    }
+  } finally {
+    await act(async () => tree.unmount())
+  }
+})
+
+test('session rows use the singular only for one message', async () => {
+  mockList.mockResolvedValue([
+    summary('a', { message_count: 1 }),
+    summary('b', { message_count: 2 }),
+    summary('c', { message_count: 0 }),
+  ])
+  const tree = await mount()
+  try {
+    const rows = renderedOrder(tree)
+    expect(rows[0]).toMatch(/1 message$/)
+    expect(rows[1]).toContain('2 messages')
+    expect(rows[2]).not.toContain('message')
+  } finally {
+    await act(async () => tree.unmount())
+  }
+})
+
 test('PROBE G — the shelf toggle re-lists with archived=true and swaps the verb', async () => {
   mockList.mockResolvedValue([summary('a')])
   const tree = await mount()
