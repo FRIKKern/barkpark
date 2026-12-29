@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -221,6 +222,62 @@ async function rig({ binding = true, reply = 0, late = 0 } = {}) {
   return { page, run, world, at }
 }
 
+function waitHelpers(globals) {
+  const body = installHelpers.toString()
+  const helpers = body.slice(body.indexOf(globals.toRest ? 'const afterAct =' : 'const toRest ='), body.lastIndexOf('const raw ='))
+  return runInNewContext(`${helpers}\n;({ afterAct, still, settle, toRest })`, globals)
+}
+
+it('names the first inner frame wait in the layer and rest self-tests', async () => {
+  for (const [file, count] of [['layer', 1], ['rest', 9]]) {
+    // Run the actual single-line calls, including their callback signatures, through isolate.
+    const source = readFileSync(new URL(`../check/${file}-cases.mjs`, import.meta.url), 'utf8')
+    const calls = source.match(/(?:page\.barkCheck|page\.barkRef\.world|world|W)\(.*window\.__barkCheck\.(?:settle|still)\(.*$/gm)
+    expect(calls).toHaveLength(count)
+    for (const call of calls) {
+      const { page, run, world } = await rig()
+      const frame = vi.fn(() => new Promise(() => {}))
+      // The initial gate sees no motion. The next check needs a frame.
+      world.__barkCheck = waitHelpers({
+        frame, performance, lists: { restWaitMs: 2000 }, look: () => [], across: [], scroll: { count: 0 },
+        moving: vi.fn(() => ['motion']).mockReturnValueOnce([]), scrolling: () => [],
+      })
+      world.scrollTo = () => {}
+      world.document = { getElementById: () => ({ showPopover() {} }) }
+      page.barkRef = { world: run }
+      const result = runInNewContext(call, { page, W: run, world: run, most: 10, top: 5, v: { x: 0, y: 0 } }).catch((e) => e.message)
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(frame).toHaveBeenCalledTimes(1)
+      const wait = file === 'layer' ? 'waiting for rest, frames and colours' : 'waiting for rest'
+      expect.soft(await result, call).toContain(`→ ${wait}=0ms, since last signal=6000ms (finish missing)`)
+    }
+  }
+})
+
+it('reports a stall after a successful wait as function again', async () => {
+  for (const helper of ['still', 'afterAct', 'settle', 'settle to limit']) {
+    const { run, world } = await rig()
+    const next = vi.fn(() => new Promise(() => {}))
+    const read = vi.fn(() => ({ color: helper === 'settle' ? 'red' : performance.now() }))
+    world.__barkCheck = waitHelpers({
+      toRest: async () => {}, frame: async () => {}, atRest() {}, moving: () => [], scrolling: () => [],
+      intoView: () => null, changing() {}, setTimeout, document: { querySelectorAll: () => [{}] }, raw: { getComputedStyle: read },
+    })
+    world.next = next
+    const result = run(async (name, mark) => {
+      const h = window.__barkCheck
+      if (name === 'still') await h.still('reading', mark)
+      else if (name === 'afterAct') await h.afterAct(['click', 'pointer'], mark)
+      else await h.settle(mark)
+      return window.next()
+    }, helper).catch((e) => e.message)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(next).toHaveBeenCalledTimes(1)
+    if (helper.startsWith('settle')) expect(read).toHaveBeenCalledTimes(helper === 'settle' ? 2 : 41)
+    expect.soft(await result, helper).toMatch(/→ waiting for rest[^=]*=\d+ms, .*→ function=\d+ms, since last signal=\d+ms \(finish missing\)$/)
+  }
+})
+
 it.each([
   ['settle', settlePage],
   ['afterAct', (page) => press(page, 'Tab')],
@@ -229,11 +286,7 @@ it.each([
   const { page, world } = await rig()
   const rest = vi.fn().mockResolvedValueOnce(null).mockReturnValue(new Promise(() => {}))
   // The actual helpers, with frames ready and only the second rest gate held.
-  const body = installHelpers.toString()
-  const helpers = body.slice(body.indexOf('const afterAct ='), body.lastIndexOf('const raw ='))
-  world.__barkCheck = runInNewContext(`${helpers}\n;({ afterAct, still, settle, toRest })`, {
-    frame: async () => {}, focused: () => null, toRest: rest,
-  })
+  world.__barkCheck = waitHelpers({ frame: async () => {}, focused: () => null, toRest: rest })
   const result = call(page).catch((e) => e.message)
   await vi.advanceTimersByTimeAsync(8000)
   expect(rest).toHaveBeenCalledTimes(2)

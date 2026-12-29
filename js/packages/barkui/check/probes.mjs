@@ -663,12 +663,14 @@ export function installHelpers(lists) {
     changing(who)
     const at = unscrolled()
     if (at) throw new Error(`${FOCUS_UNSEEN}: after ${who}, ${describe(moved)} has focus outside the view of ${at}, and no scroll has brought it in`)
+    mark?.('function')
   }
   /** The door before a read: the page comes to rest inside the bound, or the read is red by name. */
   const still = async (who, mark) => {
     mark?.('waiting for rest')
     await toRest()
     atRest(who)
+    mark?.('function')
   }
   /** Waits until the page is at rest (inside the bound), then until every part's computed colours read the same on
       two frames 50ms apart (at most 2s). */
@@ -686,9 +688,10 @@ export function installHelpers(lists) {
       await new Promise((r) => setTimeout(r, 50))
       await frame()
       const now = read()
-      if (now === last) return
+      if (now === last) break
       last = now
     }
+    mark?.('function')
   }
 
   /** Every way the check learns a look in this world: each reads only a page at rest, or is red by name. The

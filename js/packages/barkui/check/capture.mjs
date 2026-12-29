@@ -275,7 +275,6 @@ async function inPieces(page, world, clip, at, first) {
       mark?.('waiting for a frame')
       await new Promise((r) => requestAnimationFrame(r))
       await h.still('a capture in pieces of the view', mark)
-      mark?.('function')
     }
     const now = async (mark) => {
       await settled(mark)
