@@ -16,9 +16,10 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageHoldTest do
 
   alias Barkpark.{Accounts, ChatHosts, LockWaiter, StudioChat, Tenancy, Unboxed}
   alias Barkpark.Access.Grant
+  alias Barkpark.Accounts.WebauthnCredential
   alias Barkpark.Auth.ApiToken
   alias Barkpark.ChatHosts.SenderAccess
-  alias Barkpark.Tenancy.{Membership, Role, RolePermission, Workspace}
+  alias Barkpark.Tenancy.{Membership, Organization, Role, RolePermission, Workspace}
 
   # The real answer, and then the test's own step.
   defmodule Gate do
@@ -52,7 +53,9 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageHoldTest do
     owner_seat: "the seat of the token's owner",
     default_seat: "the seat in the Default workspace",
     owner_default_seat: "the seat of the owner in the Default workspace",
-    grant: "the owner's grant for the Default workspace"
+    grant: "the owner's grant for the Default workspace",
+    firm: "whether the firm asks for a second factor",
+    passkey: "the person's second factor"
   ]
 
   for {way, name} <- @ways do
@@ -254,6 +257,32 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageHoldTest do
     {token, "api", fn -> put!(mine, revoked_at: DateTime.utc_now()) end}
   end
 
+  defp who!(:firm, ctx) do
+    firm = firm!(ctx.ws, false)
+    asks = fn -> put!(where(Organization, id: ^firm.id), require_mfa: true) end
+    {person!(ctx.ws, "admin"), "studio", asks}
+  end
+
+  defp who!(:passkey, ctx) do
+    firm!(ctx.ws, true)
+    person = person!(ctx.ws, "admin")
+
+    Barkpark.Repo.insert!(%WebauthnCredential{
+      user_id: person.id,
+      credential_id: :crypto.strong_rand_bytes(16),
+      cose_key: :erlang.term_to_binary(%{})
+    })
+
+    {person, "studio", fn -> drop!(where(WebauthnCredential, user_id: ^person.id)) end}
+  end
+
+  defp firm!(ws, asks?) do
+    firm = %Organization{slug: "waits-firm-#{unique()}", name: "Firm", require_mfa: asks?}
+    firm = Barkpark.Repo.insert!(firm)
+    put!(where(Workspace, id: ^ws.id), organization_id: firm.id)
+    firm
+  end
+
   defp rights(role, ws_id) do
     from p in RolePermission,
       join: r in Role,
@@ -291,6 +320,11 @@ defmodule Barkpark.ChatHosts.ChatWaitingMessageHoldTest do
   defp clear(:default_seat, ctx) do
     {:ok, _} = StudioChat.delete_session(ctx.sid, :global)
     drop!(where(ChatHosts.RegisteredHost, id: ^ctx.host.id))
+  end
+
+  defp clear(way, ctx) when way in [:firm, :passkey] do
+    {:ok, _} = Tenancy.delete_workspace(ctx.ws)
+    drop!(where(Organization, [o], like(o.slug, "waits-firm-%")))
   end
 
   defp clear(_way, ctx), do: {:ok, _} = Tenancy.delete_workspace(ctx.ws)

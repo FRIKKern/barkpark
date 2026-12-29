@@ -21,6 +21,8 @@ defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
   alias Barkpark.ChatHosts.ExecutionLease
   alias Barkpark.Tenancy.{Members, Role, RolePermission}
   alias Barkpark.Tenancy.Auth, as: Seats
+  alias BarkparkWeb.Plugs.TasksScope
+  alias BarkparkWeb.SessionIssuer
 
   setup do
     Barkpark.ChatSessionResidue.purge!()
@@ -60,7 +62,8 @@ defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
      [
        {"nothing", :nothing, true},
        {"the workspace is archived", :archive, false},
-       {"the owner is taken out", :owner_out, false}
+       {"the owner is taken out", :owner_out, false},
+       {"it may only chat and move tasks", :only_tasks, false}
      ]},
     {"the server's own operator, with a seat here", :operator,
      [
@@ -80,7 +83,13 @@ defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
        {"the workspace is archived", :archive, false},
        {"made an ordinary member", :demote, false},
        {"taken out", :out, false},
-       {"taken out, and the page is shared", :shared, false}
+       {"taken out, and the page is shared", :shared, false},
+       {"the firm asks for a second factor", :asks_factor, false}
+     ]},
+    {"an admin with a second factor", :factored,
+     [
+       {"nothing", :nothing, true},
+       {"the firm asks for a second factor", :asks_factor, true}
      ]},
     {"a role of the workspace's own", :own_role,
      [
@@ -92,7 +101,9 @@ defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
      [
        {"nothing", :nothing, true},
        {"the owner is taken out", :owner_out, false},
-       {"the workspace is archived", :archive, false}
+       {"the workspace is archived", :archive, false},
+       {"it may only read and move tasks", :only_tasks, false},
+       {"the firm asks its owner for a second factor", :asks_factor, true}
      ]},
     {"an owner's own token, with a seat", :own,
      [
@@ -105,7 +116,13 @@ defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
      [
        {"nothing", :nothing, true},
        {"made an ordinary member", :demote, false},
-       {"taken out", :out, false}
+       {"taken out", :out, false},
+       {"the firm asks for a second factor", :asks_factor, false}
+     ]},
+    {"an admin of the Default workspace with a second factor", :factored,
+     [
+       {"nothing", :nothing, true},
+       {"the firm asks for a second factor", :asks_factor, true}
      ]},
     {"a token of the chat's workspace", :token,
      [
@@ -130,7 +147,8 @@ defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
     @open open?
     test "#{door}, #{sender}: #{name}", %{default: default} do
       # A person on the page that names no workspace has the Default one's chats.
-      ctx = conversation(if @door == "studio_flat" and @who == :person, do: default)
+      person? = @who in [:person, :factored]
+      ctx = conversation(if @door == "studio_flat" and person?, do: default)
       person!(ctx.ws, "owner")
       {who, way_in} = who!(@door, @who, ctx, default)
       b = waits!(ctx, who, @door)
@@ -149,13 +167,58 @@ defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
     for door <- ["studio", "studio_flat"] do
       ctx = conversation(default)
       {person, way_in} = who!(door, :person, ctx, default)
-      {:ok, page, _html} = scoped_conn() |> init_test_session(way_in) |> live(address(door, ctx))
-      render_submit(element(page, "form[phx-submit=send]"), %{"message" => "The words"})
-      render(page)
-      assert [sent] = Repo.all(where(ExecutionLease, session_id: ^ctx.sid))
       sender = %{"kind" => "user", "id" => person.id, "door" => door}
+      assert sends!(door, way_in, ctx).turn_command["sender"] == sender
+    end
+  end
+
+  # The firm's own sign-in asked for the second factor, so the person has none here.
+  for door <- ["studio", "studio_flat"] do
+    @door door
+    test "#{door}, an admin by the firm's sign-in, with its second factor: the firm asks for one",
+         %{default: default} do
+      ctx = conversation(default)
+      {person, way_in} = who!(@door, :firm_factor, ctx, default)
+      sent = sends!(@door, way_in, ctx)
+      changes!(:asks_factor, person, ctx)
+      # It is asked of this person, or the case proves nothing.
+      assert SessionIssuer.org_mfa_enrolment_blocked?(person)
+
+      assert let_in?(@door, way_in, ctx), "the door itself"
+      assert sent.id in polled(ctx.host), "the message that waited"
+      assert notes(ctx.sid) == []
+
+      sender = %{"kind" => "user", "id" => person.id, "door" => @door, "idp_mfa" => true}
       assert sent.turn_command["sender"] == sender
     end
+
+    # Stored before the message kept how its sender signed in. That is not known, so
+    # it counts as a sign-in without: the words stay in the chat, to be sent again.
+    test "#{door}, a message from before that was kept: the firm asks for a second factor",
+         %{default: default} do
+      for {change, given?} <- [nothing: true, asks_factor: false] do
+        ctx = conversation(default)
+        {person, way_in} = who!(@door, :firm_factor, ctx, default)
+        b = waits!(ctx, person, @door)
+        refute is_map_key(lease(b).turn_command["sender"], "idp_mfa")
+        changes!(change, person, ctx)
+
+        assert let_in?(@door, way_in, ctx), "the door itself"
+        assert b in polled(ctx.host) == given?, "the message that waited"
+        assert length(notes(ctx.sid)) == if(given?, do: 0, else: 1)
+      end
+    end
+  end
+
+  # Sent on the page itself, a minute ago.
+  defp sends!(door, way_in, ctx) do
+    {:ok, page, _html} = scoped_conn() |> init_test_session(way_in) |> live(address(door, ctx))
+    render_submit(element(page, "form[phx-submit=send]"), %{"message" => "The words"})
+    render(page)
+    assert [sent] = Repo.all(where(ExecutionLease, session_id: ^ctx.sid))
+    ago = DateTime.add(DateTime.utc_now(), -60)
+    {1, _} = Repo.update_all(where(ExecutionLease, id: ^sent.id), set: [inserted_at: ago])
+    sent
   end
 
   # ── the real doors ──────────────────────────────────────────────────────────
@@ -191,6 +254,20 @@ defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
     role = if kind == :person, do: "admin", else: role!(ctx.ws, ~w(admin read))
     person = person!(ctx.ws, role)
     {:ok, session} = Accounts.create_user_session_token(person)
+    {person, %{"user_session" => session}}
+  end
+
+  defp who!(_page, :factored, ctx, _default) do
+    factor = %{totp_secret: Accounts.totp_secret(), totp_enabled: true}
+    person = ctx.ws |> person!("admin") |> Ecto.Changeset.change(factor) |> Repo.update!()
+    {:ok, session} = Accounts.create_user_session_token(person)
+    {person, %{"user_session" => session}}
+  end
+
+  defp who!(_page, :firm_factor, ctx, _default) do
+    person = person!(ctx.ws, "admin")
+    opts = [mfa_verified: true, idp_mfa: true]
+    {:ok, session} = Accounts.create_user_session_token(person, opts)
     {person, %{"user_session" => session}}
   end
 
@@ -246,6 +323,18 @@ defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
 
   defp changes!(:less, token, _ctx),
     do: Repo.update!(Ecto.Changeset.change(token, permissions: ~w(read write)))
+
+  # `tasks`, and neither `write` nor `admin`: `Plugs.TasksScope`.
+  defp changes!(:only_tasks, token, _ctx) do
+    may = if "chat" in token.permissions, do: ~w(chat tasks), else: ~w(read tasks)
+    assert TasksScope.scoped?(Repo.update!(Ecto.Changeset.change(token, permissions: may)))
+  end
+
+  defp changes!(:asks_factor, _who, ctx) do
+    {:ok, firm} = Tenancy.create_organization(%{slug: "waits-firm-#{unique()}", name: "Firm"})
+    {:ok, _} = Tenancy.assign_workspace_to_organization(ctx.ws, firm.id)
+    {:ok, _} = Tenancy.set_organization_require_mfa(firm.id, true)
+  end
 
   defp changes!(:moves, token, _ctx) do
     other = workspace!()
