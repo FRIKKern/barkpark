@@ -284,7 +284,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
       |> assign(:return_to, BarkparkWeb.Studio.ReturnTo.sanitize(params["return_to"]))
       |> assign(:list_path, ListLive.list_path(uri))
       |> assign(:group_by, parse_group(params["group"]))
-      |> assign(:filters, parse_filters(params))
+      |> assign(:filters, parse_filters(params, uri))
 
     # `handle_params` runs on the DISCARDED disconnected render too, and
     # `assign_peek/2` issues a FRESH per-task doc read (`load_peek`). Skip that
@@ -822,8 +822,17 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
 
   defp parse_group(_), do: :none
 
-  defp parse_filters(params) do
-    Map.new(@facet_keys, fn key -> {key, facet_values(params[Atom.to_string(key)])} end)
+  defp parse_filters(params, uri) do
+    # Plug keeps only the last shape. In mixed links the old board ignored
+    # a final list but used a final plain value. Check for the plain key too.
+    query = URI.decode_query(URI.parse(uri).query || "")
+
+    Map.new(@facet_keys, fn key ->
+      name = Atom.to_string(key)
+      raw = params[name]
+      values = if is_list(raw) and Map.has_key?(query, name), do: [], else: facet_values(raw)
+      {key, Enum.uniq(values)}
+    end)
   end
 
   # Plug separates label[]=... values for us. Split only the comma-separated form.
