@@ -654,6 +654,62 @@ func TestReadingStudioAddress(t *testing.T) {
 	}
 }
 
+func TestReadingStudioAddressOnScreen(t *testing.T) {
+	old := openURL
+	t.Cleanup(func() { openURL = old })
+	openURL = func(string) error { return errFakeLaunch }
+
+	for _, tc := range []struct {
+		w, h int
+		path string
+		hint string
+	}{
+		{30, 10, "", ""},
+		{46, 18, "/Über", ""},
+		{78, 18, "/" + strings.Repeat("🇳🇴", 8), ""},
+		{20, 9, "/" + strings.Repeat("a", 240), "Add rows"},
+		{46, 2, "/" + strings.Repeat("b", 84), "Copy link or add rows"},
+	} {
+		t.Run(fmt.Sprintf("%dx%d", tc.w, tc.h), func(t *testing.T) {
+			m := composeFixture()
+			m.cfg.BaseURL = "https://example.test" + tc.path
+			m, _ = step(t, m, tea.WindowSizeMsg{Width: tc.w, Height: tc.h})
+			m.ui.Cursor = visibleRowIndex(m, composeSubjectID)
+			m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+			m, _ = step(t, m, runes("j"))
+			m, _ = step(t, m, runes("o"))
+
+			// Bubble Tea keeps the bottom rows and clips before stripping ANSI.
+			rows := strings.Split(m.View(), "\n")
+			rows = rows[max(0, len(rows)-tc.h):]
+			for i, row := range rows {
+				rows[i] = strings.TrimPrefix(ansi.Strip(ansi.Truncate(row, tc.w, "")), " ")
+			}
+			first := len(rows) - 1
+			if tc.hint != "" {
+				if rows[first] != tc.hint {
+					t.Fatalf("got %q, want %q", rows[first], tc.hint)
+				}
+			} else {
+				url := StudioTaskURL(m.cfg.BaseURL, composeSubjectID)
+				for first > 0 && !strings.Contains(rows[first], "https://") {
+					first--
+				}
+				if got := strings.Join(rows[first:], ""); !strings.HasSuffix(got, url) {
+					t.Fatalf("screen ends in %q, want %q", got, url)
+				}
+			}
+			for y := first; y < len(rows); y++ {
+				before := m.topFrame()
+				after, _ := step(t, m, leftClick(y))
+				if after.topFrame() != before || m.ComposeHitMap()[y].Kind != LineChrome {
+					t.Errorf("row %d acted on hidden content: %+v", y+1, after.topFrame())
+				}
+			}
+		})
+	}
+}
+
 func TestReadingStudioAddressTallerThanWindow(t *testing.T) {
 	m := composeFixture()
 	m.width, m.height = 46, 8
