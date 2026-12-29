@@ -243,6 +243,18 @@ func usageCommand(out *writer, cmd manifest.Command) {
 		}
 	}
 
+	// bp handles these flags locally in splitDocPatchOps, so the server's
+	// doc.patch flag list only covers the usual body options.
+	if cmd.ID == docPatchCommandID {
+		out.errf("")
+		out.errf("field operations (require doc mutate on the server):")
+		out.errf("  --unset <field>                   remove the field")
+		out.errf("  --inc <field>=<number>            add to the field")
+		out.errf("  --dec <field>=<number>            subtract from the field")
+		out.errf("  --set-if-missing <field>=<value>  set the field only if absent")
+		out.errf("                                    use <field>:=<json> for a typed value")
+	}
+
 	// Manifest commands don't list the generic pagination/write globals in their
 	// per-command Flags, so surface the ones relevant to this command's kind.
 	if cmd.Paginated {
