@@ -1500,6 +1500,44 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
   end
 
   describe "group/filter controls at /admin/projects (wave 4, live)" do
+    test "a plain label followed by bracketed labels leaves the board unfiltered", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", labels: ["Old"])
+      task("b", "B", lifecycle: "in_progress", labels: ["New"])
+      task("c", "C", lifecycle: "in_progress", labels: ["Other"])
+
+      {:ok, view, _} = live(conn, "/admin/projects?label=Old&label[]=New")
+      assert_filtered(view, ["a", "b", "c"], [])
+    end
+
+    test "a plain label after a bracketed label still wins", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", labels: ["Old"])
+      task("b", "B", lifecycle: "in_progress", labels: ["New"])
+
+      {:ok, view, _} = live(conn, "/admin/projects?label[]=New&label=Old")
+      assert_filtered(view, ["a"], ["Old"])
+    end
+
+    for query <- ["label[]=New&label[]=New", "label=New,New"] do
+      test "one click removes the repeated choice in #{query}", %{conn: conn} do
+        task("a", "A", lifecycle: "in_progress", labels: ["New"])
+        task("b", "B", lifecycle: "in_progress", labels: ["Other"])
+
+        {:ok, view, _} = live(conn, "/admin/projects?" <> unquote(query))
+        assert_filtered(view, ["a"], ["New"])
+        assert click_chip(view, "#New") == "/admin/projects"
+        assert_filtered(view, ["a", "b"], [])
+      end
+    end
+
+    test "empty and malformed label values are ignored", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", labels: ["New"])
+
+      for query <- ["label=", "label[]=", "label[x]=New", "label[][x]=New"] do
+        {:ok, view, _} = live(conn, "/admin/projects?" <> query)
+        assert_filtered(view, ["a"], [])
+      end
+    end
+
     test "a comma in a label survives a chip click and a reload", %{conn: conn} do
       task("a", "A", lifecycle: "in_progress", labels: ["Design, Oslo"])
       task("b", "B", lifecycle: "in_progress", labels: ["Oslo"])
