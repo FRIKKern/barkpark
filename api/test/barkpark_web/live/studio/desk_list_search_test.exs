@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
   alias Barkpark.Content.Document
   alias Barkpark.Repo
   alias Barkpark.Tenancy
+  alias BarkparkWeb.Studio.Desk.PaneComponent
 
   @dataset "production"
   @type_name "desk_lsearch_note"
@@ -42,6 +43,7 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
             "fields" => [
               %{"name" => "title", "title" => "Title", "type" => "string"},
               %{"name" => "summary", "title" => "Summary", "type" => "text"},
+              %{"name" => "parent", "title" => "Parent", "type" => "reference", "to" => [name]},
               %{
                 "name" => "body",
                 "title" => "Body",
@@ -462,6 +464,163 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
     assert box_attr(view, "aria-activedescendant") == hd(row_ids(view))
     bottom(view)
     assert titles(view) == birch
+  end
+
+  defp tree_list do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "deskStructure",
+          "title" => "Desk",
+          "visibility" => "public",
+          "fields" => [%{"name" => "items", "title" => "Items", "type" => "array"}]
+        },
+        @dataset
+      )
+
+    tree = %{
+      "kind" => "tree",
+      "id" => "trees",
+      "title" => "Trees",
+      "type" => @big_type,
+      "parent" => "content.parent"
+    }
+
+    {:ok, _} =
+      Content.create_document(
+        "deskStructure",
+        %{"doc_id" => "deskStructure", "title" => "Desk", "content" => %{"items" => [tree]}},
+        @dataset
+      )
+
+    {:ok, _} = Content.publish_document("deskStructure", "deskStructure", @dataset)
+  end
+
+  test "tree match 101 opens its children and stays selected after refresh", c do
+    check_tree_row(c, "Oak")
+  end
+
+  test "ordinary tree row 101 opens its children and stays selected after refresh", c do
+    check_tree_row(c, nil)
+  end
+
+  defp check_tree_row(%{conn: conn, base: base}, search) do
+    tree_list()
+    expected = matching_docs(101, "Oak")
+    view = open(conn, base, "trees")
+
+    if search do
+      type_in(view, search)
+      assert wait_for(fn -> box_attr(view, "aria-activedescendant") != nil end)
+    end
+
+    assert titles(view) == Enum.take(expected, 100)
+    [pane_id] = view |> doc() |> LazyHTML.query(@list) |> LazyHTML.attribute("id")
+    bottom(view)
+    assert titles(view) == expected
+
+    row = ~s([data-pane-index="1"] [aria-posinset="101"] a[data-desk-opens="list"])
+    assert has_element?(view, row <> " .pane-item-chevron")
+    view |> element(row) |> render_click()
+    assert_patch(view, "#{base}/trees;dlb-oak-101")
+    render_async(view, 5_000)
+    assert has_element?(view, ~s([data-pane-index="2"].list a[data-desk-opens="doc"]), "Oak 101")
+    selected = row <> ~s([aria-current="true"])
+    assert has_element?(view, selected, "Oak 101")
+
+    # A changed title proves the refresh landed, even if all the links stay the same.
+    {1, _} =
+      Repo.update_all(
+        from(d in Document, where: d.type == ^@big_type and d.title == "Oak 101"),
+        set: [title: "Oak 102"]
+      )
+
+    Phoenix.LiveView.send_update(view.pid, PaneComponent, id: pane_id, refresh: true)
+    assert wait_for(fn -> has_element?(view, selected, "Oak 102") end)
+    assert has_element?(view, selected <> " .pane-item-chevron")
+  end
+
+  test "clearing a search restores the 2,000 loaded rows and the maximum notice", %{
+    conn: conn,
+    base: base
+  } do
+    {ws, proj} = Barkpark.TenancyFixtures.ensure_default_scope!()
+    now = DateTime.utc_now()
+
+    rows =
+      for i <- 1..2_000 do
+        at = DateTime.add(now, -i, :second)
+
+        %{
+          doc_id: "dlb-filler-#{i}",
+          type: @big_type,
+          dataset: @dataset,
+          workspace_id: ws.id,
+          project_id: proj.id,
+          title: "Filler #{i}",
+          status: "published",
+          content: %{},
+          rev: "rev-#{i}",
+          inserted_at: at,
+          updated_at: at
+        }
+      end
+
+    Repo.insert_all(Document, rows)
+    matching_docs(1, "Oak")
+    view = open(conn, base, @big_type)
+    bottom(view)
+    window = @list <> ~s( [data-row-window="2000"])
+    notice = "Displaying a maximum of 2000 documents"
+    assert has_element?(view, window)
+    assert has_element?(view, @list <> " .dk-list-max", notice)
+
+    type_in(view, "Oak")
+    assert rows_become(view, ["Oak 001"]) == ["Oak 001"]
+    refute has_element?(view, @list <> " .dk-list-max")
+    view |> element(@list <> ~s( button[aria-label="Clear search"])) |> render_click()
+    render_async(view, 5_000)
+
+    assert has_element?(view, window)
+    assert has_element?(view, @list <> " .dk-list-max", notice)
+    refute has_element?(view, @list <> " .dk-list-more")
+  end
+
+  @tag capture_log: true
+  test "a failed page keeps the matches and the next scroll retries it", %{
+    conn: conn,
+    base: base
+  } do
+    expected = matching_docs(101, "Oak")
+    view = open(conn, base, @big_type)
+    type_in(view, "Oak")
+    assert wait_for(fn -> box_attr(view, "aria-activedescendant") != nil end)
+    first = Enum.take(expected, 100)
+    assert titles(view) == first
+
+    previous = Application.get_env(:barkpark, PaneComponent, [])
+    on_exit(fn -> Application.put_env(:barkpark, PaneComponent, previous) end)
+    attempts = :atomics.new(1, [])
+
+    Application.put_env(:barkpark, PaneComponent,
+      reader: fn pane, node, dataset, scope, title ->
+        if match?(%{search: "Oak", query: %{offset: 100}}, pane) and
+             :atomics.add_get(attempts, 1, 1) == 1 do
+          raise DBConnection.ConnectionError, message: "page unavailable"
+        end
+
+        PaneComponent.read(pane, node, dataset, scope, title)
+      end
+    )
+
+    bottom(view)
+    assert titles(view) == first
+    assert has_element?(view, @list <> ~s( [role="alert"]), "This pane could not be read.")
+    assert has_element?(view, @list <> ~s( [role="alert"] button), "Retry")
+    bottom(view)
+    assert :atomics.get(attempts, 1) == 2
+    assert titles(view) == expected
+    refute has_element?(view, @list <> ~s( [role="alert"]))
   end
 
   test "a hyphenated query ranks the title holding both words first" do
