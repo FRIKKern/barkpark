@@ -40,9 +40,9 @@ export interface DocResult<T> {
 export interface GetDocOptions {
   perspective?: Perspective
   signal?: AbortSignal
-  /** Inline single references or reference arrays, e.g. `'author'` or
-   *  `['author', 'tags']`. If the target is missing, the original ID string
-   *  or `{_ref}` object stays unchanged. */
+  /** Inline reference fields — single or `arrayOf`-of-reference — depth 1. Each value
+   *  may be a plain id string or a `{_ref}` object. A field name or list, e.g.
+   *  `'author'` or `['author', 'tags']`. A missing ref stays a raw id string. */
   expand?: string | string[]
   /** Return only these content fields (projection); system fields (`_id`, …) always
    *  included. A field name or list, e.g. `'title'` or `['title', 'slug']`. */

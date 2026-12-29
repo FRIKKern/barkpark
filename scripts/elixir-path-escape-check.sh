@@ -362,10 +362,9 @@ scripts/prod-build-cache-guard.sh'
 #   caught by `--check` run out of band on a credentialed box, never here. The
 #   rider's @moduledoc states the same decision at the other end.
 #   THE PRE-COMMIT HOOK HARNESS (2026-09-24, task-eb42388a71b8d277):
-#   .githooks/pre-commit and scripts/pre-commit-hook.test.sh. The harness is a
-#   STEP of mix-test (beside the unreachable-assert ratchet it drives), so
-#   without these two entries a PR editing only the hook computes
-#   test == 'false' and skips the one job that proves the hook still refuses.
+#   .githooks/pre-commit and scripts/pre-commit-hook.test.sh. Without these
+#   entries, a hook-only change skips mix-test, the only job that checks
+#   whether the hook still rejects new unreachable assertion messages.
 ELIXIR_TEST_ONLY_PATHS='.codex/skills/epic-cycle/scripts/**
 CLAUDE.md
 js/CLAUDE.md
