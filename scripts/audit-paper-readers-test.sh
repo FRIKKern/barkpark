@@ -46,12 +46,18 @@ if [[ " $* " == *" search query "* ]]; then
   fi
   if [[ "${BP_FIXTURE_EMPTY:-}" == "1" ]]; then
     printf '%s\n' '{"documents":[]}'
+  elif [[ -n "${BP_FIXTURE_PAPERS:-}" ]]; then
+    jq -nc --argjson n "$BP_FIXTURE_PAPERS" '{documents:[range(1; $n + 1) | {_id:"paper-\(.)"}]}'
   else
     printf '%s\n' '{"documents":[{"_id":"blocks-paper"},{"id":"html-paper"}]}'
   fi
   exit 0
 fi
 if [[ " $* " == *" paper view "* && " $* " == *" --profile none "* ]]; then
+  # What a person watching the run sees at the moment this Paper is read.
+  if [[ -n "${BP_FIXTURE_WATCH_STDERR:-}" ]]; then
+    printf '%s\n' "$(tail -n 1 "$BP_FIXTURE_WATCH_STDERR")" >>"$BP_FIXTURE_WATCH_STDERR.seen"
+  fi
   if [[ "${BP_FIXTURE_CLI_FLAKY:-}" == "1" && "$(bp_count cli)" -le 2 ]]; then
     printf '%s\n' '{"error":{"code":"internal_error","message":"server error (fixture)"},"ok":false}' >&2
     exit 8
@@ -779,5 +785,52 @@ inventory_fails inventory-stdout-paper-text 1 \
 # The same words as bare text, not as an error body.
 inventory_fails inventory-stdout-bare-text 1 \
   'A paper about status 500 and connection refused'
+
+# ── Progress on stderr ────────────────────────────────────────────────────────
+# A run that is stopped has printed no report. Its log must still tell a slow
+# run from one hung call: a line when the first Paper is read, one for every
+# 50th, and one when the last is done. Counts and seconds only, never an id.
+# stdout is the JSON report and nothing else.
+
+# progress_run <label> <papers> <expected lines, seconds written as T>
+progress_run() {
+  local label="$1" papers="$2" expected="$3" got
+  : >"$tmp/$label.stderr"
+  PATH="$tmp:$PATH" BP_FIXTURE_PAPERS="$papers" \
+    BP_FIXTURE_WATCH_STDERR="$tmp/$label.stderr" \
+    BP_AUDIT_BIN="$tmp/fake-bp" BP_AUDIT_BASE_URL="https://fixture.invalid" \
+    "$repo/scripts/audit-paper-readers.sh" >"$tmp/$label.json" 2>>"$tmp/$label.stderr" || {
+    printf '%s: the audit failed\n' "$label" >&2
+    exit 1
+  }
+  # The whole of stderr is compared, so any other word in it reds too.
+  got="$(sed -E 's/, [0-9]+ s$/, T s/' "$tmp/$label.stderr")"
+  if [[ "$got" != "$expected" ]]; then
+    printf '%s: progress on stderr was\n%s\nand not\n%s\n' "$label" "$got" "$expected" >&2
+    exit 1
+  fi
+  jq -se --argjson n "$papers" 'length == 1 and .[0].ok and .[0].audited == $n' \
+    "$tmp/$label.json" >/dev/null || {
+    printf '%s: stdout is not the one JSON report\n' "$label" >&2
+    exit 1
+  }
+}
+
+# 15. 100 Papers. The last is also a 50th, and is told once.
+progress_run progress-100 100 'paper audit: 0 of 100 read, T s
+paper audit: 50 of 100 read, T s
+paper audit: 100 of 100 read, T s'
+# The lines come while the audit runs, not at the end: the first was there when
+# Paper 1 was read, and the 50th when Paper 51 was.
+for seen in '1:0 of 100' '50:0 of 100' '51:50 of 100' '100:50 of 100'; do
+  if [[ "$(sed -n "${seen%%:*}p" "$tmp/progress-100.stderr.seen")" != "paper audit: ${seen#*:} read, "* ]]; then
+    printf 'when Paper %s was read, the log did not yet say "%s"\n' "${seen%%:*}" "${seen#*:}" >&2
+    exit 1
+  fi
+done
+
+# 16. Fewer than 50: the first and the last are still told.
+progress_run progress-2 2 'paper audit: 0 of 2 read, T s
+paper audit: 2 of 2 read, T s'
 
 printf 'paper reader audit fixture: PASS\n'
