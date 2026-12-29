@@ -325,6 +325,31 @@ describe('table', () => {
     expect(w.text).toBe('10, 20, 30')
   })
 
+  it('keeps the first row intact when header is true and separates the next series', () => {
+    const block = {
+      type: 'table',
+      header: true,
+      cols: [{ type: 'spark' }],
+      rows: [[['20', '26']], [[10, 20]]],
+    }
+    const expected = ['2026', '10, 20'].join('')
+    expect(render(block).text).toBe(expected)
+    const rows = block.rows.map((cells) => ({ cells }))
+    expect(render({ ...block, head: [], rows }).text).toBe(expected)
+    expect(render({ ...block, rows: [{ ...rows[0], header: true }, rows[1]] }).text).toBe(expected)
+    expect(render({ ...block, head: ['Year'] }).text).toBe(['Year', '20, 26', '10, 20'].join(''))
+  })
+
+  it('keeps row headers intact beside spark measurements', () => {
+    const w = render({
+      type: 'table',
+      headCol: true,
+      cols: [{ type: 'spark' }, { type: 'spark' }],
+      rows: [[['20', '26'], [10, 20]]],
+    })
+    expect(w.text).toBe(['2026', '10, 20'].join(''))
+  })
+
   it('keeps headers and ordinary inline cells intact beside a spark series', () => {
     const w = render({
       type: 'table',
