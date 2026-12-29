@@ -29,6 +29,7 @@ import { render, waitFor, cleanup } from '@testing-library/react'
 // the create-barkpark-app template tree. NEVER modified by this package.
 import { PortableDocSurface } from '../../../packages/create-barkpark-app/templates/blog-starter/app/posts/[slug]/portable-doc-surface'
 import { showcaseContent } from '../../../packages/create-barkpark-app/templates/blog-starter/seeds/showcase-content'
+import cloudSeed from '../../../../internal/provisioner/catalog/templates/blog-starter/seed-posts.json'
 
 // The revert-red guard: a copy of the island with the hydratePortableDoc call
 // removed. Proves the positive assertions below are protective, not vacuous.
@@ -94,6 +95,29 @@ function liveMermaidSvg(root: ParentNode): SVGSVGElement | null {
   if (svg.querySelectorAll('*').length === 0) return null
   return svg
 }
+
+describe('blog starter post bodies', () => {
+  it('shows the plain text of each post seeded by the cloud catalog', () => {
+    expect(cloudSeed.mutations.length).toBeGreaterThan(0)
+    for (const { createOrReplace: post } of cloudSeed.mutations) {
+      expect(post.body).toBeTruthy()
+      const { container, unmount } = render(<PortableDocSurface {...post} />)
+      expect(container.textContent).toBe(post.body)
+      unmount()
+    }
+  })
+
+  it('shows markup as text when blocks are empty and prefers populated blocks', () => {
+    const body = '<em>Cloud</em>\nSecond line'
+    const { container, rerender } = render(<PortableDocSurface blocks={[]} body={body} />)
+    expect(container.textContent).toBe(body)
+    expect(container.querySelector('em')).toBeNull()
+
+    const blocks = [{ type: 'paragraph', content: [{ type: 'text', value: 'Local' }] }]
+    rerender(<PortableDocSurface blocks={blocks} body={body} />)
+    expect(container.textContent).toBe('Local')
+  })
+})
 
 describe('W6 blog-starter island hydration — real consuming-app surface', () => {
   it('the REAL island drives hydratePortableDoc: mermaid → live SVG AND asciicast → attached .ap-player', async () => {
