@@ -16,6 +16,8 @@ defmodule Barkpark.SelfUpdate.FailureReport do
   (`source: "deploy_status"`), else from the exit code the scripts document
   (`source: "exit_code"`): 1 build, 13 migrate, 15 restart (unverified),
   2 merge (fast-forward refused), 3 slot (deploy-rebuild refused a slot box),
+  16, 17, 20 and 25 version_refused (a chosen version was refused before
+  anything changed), 18 and 19 version_failed (it did not serve),
   -1 runner (port closed), -2 deadline, -3 interrupted, -4 `deploy_stuck`.
   Any other code is `fetch` when the log never reached the rebuild, else
   `unknown`.
@@ -32,7 +34,8 @@ defmodule Barkpark.SelfUpdate.FailureReport do
   `Barkpark.Sites.BuildLogScrub.raw/1` (the shared secret-pattern set) and then
   this module's own env redaction: the value of any `NAME=value` assignment
   with an upper-case name is replaced by `[redacted]`, except names on a short
-  allowlist that carry no secret (`TARGET_SHA`). Lines are capped at 400 bytes.
+  allowlist that carry no secret (`TARGET_SHA`, and the two switches a refusal
+  tells the operator to set). Lines are capped at 400 bytes.
   """
 
   alias Barkpark.Sites.BuildLogScrub
@@ -44,6 +47,12 @@ defmodule Barkpark.SelfUpdate.FailureReport do
     1 => "build",
     13 => "migrate",
     15 => "restart",
+    16 => "version_refused",
+    17 => "version_refused",
+    18 => "version_failed",
+    19 => "version_failed",
+    20 => "version_refused",
+    25 => "version_refused",
     2 => "merge",
     3 => "slot",
     -1 => "runner",
@@ -57,7 +66,7 @@ defmodule Barkpark.SelfUpdate.FailureReport do
   @failed_outcomes ["failed", "unverified"]
 
   # Env names whose values carry no secret and help the reader.
-  @env_allow ~w(TARGET_SHA MIX_ENV)
+  @env_allow ~w(TARGET_SHA MIX_ENV DEPLOY_VERSION_ALLOW_OLDER BARKPARK_ROLLBACK_ALLOW_V2_SEALS)
 
   # `NAME=value`, `export NAME=value`, `NAME="va lue"`. The name must start a
   # word so `phase=build` (lower case) and `--flag=x` are left alone.

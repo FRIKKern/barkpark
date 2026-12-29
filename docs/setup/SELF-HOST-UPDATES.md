@@ -1,7 +1,7 @@
 <!-- doc-tier: human | canonical-for: self-host-updates | budget: 2500tok -->
 # Update an instance and rotate its credentials
 
-This page comes after setup in [SELF-HOST.md](SELF-HOST.md), next to [SELF-HOST-OPERATIONS.md](SELF-HOST-OPERATIONS.md). The times below come from a drill on `Standard_D2als_v7` on 2026-10-27.
+Setup is in [SELF-HOST.md](SELF-HOST.md), backups in [SELF-HOST-OPERATIONS.md](SELF-HOST-OPERATIONS.md). Times are from a drill on `Standard_D2als_v7` on 2026-10-27.
 
 ## Update and roll back a single VM
 
@@ -15,20 +15,22 @@ echo BARKPARK_IMAGE=ghcr.io/frikkern/barkpark:<version> | sudo tee /etc/barkpark
 sudo systemctl restart barkpark
 ```
 
-On 2026-10-30, `/readyz` failed for 8 seconds in an update from 0.2.30 to 0.2.31 and for 14 seconds in the rollback.
+On 2026-10-30, `/readyz` failed for 8 seconds in an update to 0.2.31 and for 14 in the rollback.
 
-**Roll back.** Run the same three lines with the tag you noted. Migrations stay applied. When an update has a migration that changes or removes data, roll back the image and restore the backup taken before the update.
+**Roll back.** Run the same lines with the tag you noted. Migrations stay applied. If a migration in the update changed or removed data, also restore the backup taken before the update.
 
 **From source.** Run `deploy.sh` again with `BARKPARK_FROM_SOURCE=<git ref>`. It builds `barkpark:src-<commit>`, writes it to `image.env` and restarts. A failed build leaves the running container alone.
 
 **A VM from the source build.** A VM set up before 2026-10-30 runs a git checkout in `/opt/barkpark` and keeps working, with `git pull` as its update. One run of the current `deploy.sh` moves it to the image. It keeps `.env`, the database and the admin token, moves `api/uploads` to `/opt/barkpark/uploads` and replaces the service. Do not run `git pull` there after that.
+
+**A chosen version on a git checkout.** In `/opt/barkpark`, run `sudo DEPLOY_VERSION=<full sha or vX.Y.Z> bash scripts/self-update.sh`. See [the rules](../../deploy/README.md#a-chosen-version).
 
 ## Container Apps
 
 `deploy/azure/main.bicep` sets every non-key line of `barkpark.env` on the app and both jobs, and keeps the keys in Key Vault. Change a setting or a key by editing `barkpark.env` and running the same `az deployment group create` again. A change made with `az containerapp update` is lost at the next deployment.
 
 - **Update.** Set a new `image` in `main.bicepparam` and deploy. Pin a release or `sha-<12>` tag, not `latest`.
-- **Replicas.** The template runs exactly one replica. Listen streams, LiveView pages and task events get their updates through `Phoenix.PubSub`, which reaches other replicas only over an Erlang cluster, and Container Apps replicas form none. A second replica would miss events and keep its own caches.
+- **Replicas.** The template runs one replica. Listen streams, LiveView pages and task events get their updates through `Phoenix.PubSub`, which reaches other replicas only over an Erlang cluster, and Container Apps replicas form none.
 - **Health.** `/livez` answers 200 while the server serves HTTP. `/readyz` answers 200 when the database answers, migrations are done and the job queue runs, and 503 otherwise.
 - **Streams.** The ingress ends an SSE stream after 30 minutes. A LiveView socket lasted 44 minutes. In a revision swap, traffic moves 30 s before the old revision stops and sends `retire`. SSE clients resume with `Last-Event-ID` and LiveView rejoins, so none of 100 writes was lost.
 - **Jobs.** Set job arguments with `az containerapp job update -g <rg> -n barkpark-ops --args ...`, then run `az containerapp job start`. Arguments on `job start` replace the whole container. A deployment resets the arguments. If an execution has no replica after 2 minutes, stop it with `az containerapp job stop` and start it again.
@@ -48,12 +50,12 @@ On 2026-10-30, `/readyz` failed for 8 seconds in an update from 0.2.30 to 0.2.31
   ```
 
   Create the CNAME from your domain to the app's default address, with no proxy or CDN in between, and the TXT record `asuid.<domain>`. When the parent domain has a CAA record, add `0 issue digicert.com`.
-- **Bind.** Once both records resolve, set `param bindCustomDomain = true` in `main.bicepparam` and deploy again. That deployment adds the domain to the app and creates a free managed certificate, which Azure renews while the CNAME points at the app. Keep the setting at `true`. Without the TXT record the deployment stops with `InvalidCustomHostNameValidation`, which names the record, and the app keeps running unchanged.
+- **Bind.** Once both records resolve, set `param bindCustomDomain = true` in `main.bicepparam` and deploy again. That deployment adds the domain to the app and creates a free managed certificate, which Azure renews while the CNAME points at the app. Keep it at `true`. Without the TXT record the deployment stops with `InvalidCustomHostNameValidation`, which names the record, and the app keeps running unchanged.
 - **Entra.** `scripts/entra-app-register.sh --resource-group <rg> --org <org>` reads the deployment output `host`, which is `PHX_HOST`, and registers `https://<host>/v1/auth/oidc/<org>/callback`. `bp instance check --target containerapps` names the same command when `barkpark.env` has no `PHX_HOST`.
 
 ## Rotate an API token
 
-`bp token ls` lists the token ids. `bp token rotate <id> --grace 24h` prints the new token once and keeps the old one working for the grace period, at most `7d`. `--now` ends the old one at once. The new token keeps the old expiry unless you pass `--expires_in_days N`. Give the new token to each client during the grace period. In the drill, a client made 165 reads over a 90-second grace and switched tokens halfway, with no failed request. The old token got 401 after the grace.
+`bp token ls` lists the token ids. `bp token rotate <id> --grace 24h` prints the new token once and keeps the old one working for the grace period, at most `7d`. `--now` ends the old one at once. The new token keeps the old expiry unless you pass `--expires_in_days N`. Give the new token to each client during the grace period. In the drill, a client that switched tokens halfway through a 90-second grace had no failed request. After it, the old token got 401.
 
 An operator token loses operator access when it is rotated, because `BARKPARK_OPERATOR_TOKEN_IDS` names the old id. For the admin token from `deploy.sh`:
 

@@ -33,6 +33,12 @@
 #     then `reset --hard FETCH_HEAD`. This is the pre-merge proving path: try a
 #     branch or a PR (DEPLOY_REF=pull/<n>/head) BEFORE it rides the auto-deploy
 #     merge train.
+# A CHOSEN VERSION (either channel) — DEPLOY_VERSION=<full commit sha | vX.Y.Z>
+# installs exactly that version instead of the newest main, or refuses before
+# anything changes. $APP/scripts/lib/chosen-version.sh has the rules and the exit
+# codes (16, 17, 18, 25); scripts/deploy-rebuild.sh follows the same ones on a
+# box without slots. It is one install, not a hold: the next deploy without a
+# choice goes to main.
 # EVERY git path suppresses the repo's post-merge hook (core.hooksPath=.githooks
 # on the box): that hook nukes the live _build and restarts the legacy `barkpark`
 # unit — exactly the outage this script exists to prevent.
@@ -464,6 +470,23 @@ case "${1:-}" in
   "") ;;
   *) log "unknown flag '${1}' (supported: --rollback, --rollback-preflight, --site-deploy-preflight)"; exit 2 ;;
 esac
+
+# A chosen version: read the request before anything is queued.
+CHOSEN=""
+if [ "$MODE" = deploy ] && [ -n "${DEPLOY_VERSION+set}" ]; then
+  version_log() { log "$*"; }
+  if [ ! -r "$APP/scripts/lib/chosen-version.sh" ]; then
+    log "refusing DEPLOY_VERSION '$DEPLOY_VERSION': this checkout has no scripts/lib/chosen-version.sh, which holds the rules for it; update the checkout first. Nothing was changed."
+    exit 16
+  fi
+  # shellcheck disable=SC1091
+  . "$APP/scripts/lib/chosen-version.sh"
+  version_check_request
+  [ -d "$APP/.slots" ] || version_refuse "this box has no .slots; run scripts/self-update.sh, which installs it without changing the layout."
+  if [ "${DEPLOY_REF:-main}" != main ] || [ "${DEPLOY_REMOTE:-origin}" != origin ]; then
+    version_refuse "it cannot be combined with DEPLOY_REF or DEPLOY_REMOTE; a chosen version always comes from origin."
+  fi
+fi
 
 # Read-only and LOCK-FREE on purpose: this answers a question about the box, not
 # about a deploy, and an operator deciding whether to consent must not be told
@@ -1202,9 +1225,25 @@ fi
 # ---- Channel-gated git step (see header). Fail-closed on the $APP/.staging
 # marker: absent => production (strict ff-only main, non-main ref REFUSED);
 # present => staging (fetch + hard-reset ANY ref, incl. a PR pull/<n>/head).
+# A chosen version goes first and is judged here, under the lock, against what the
+# live slot serves after any deploy this run queued behind.
 DEPLOY_REF="${DEPLOY_REF:-main}"
 DEPLOY_REMOTE="${DEPLOY_REMOTE:-origin}"
-if [ -f "$APP/.staging" ]; then
+live_slot() { # the slot Caddy sends traffic to
+  case "$(grep -oE "localhost:(${BLUE_PORT}|${GREEN_PORT})" "$CADDYFILE" 2>/dev/null | head -1)" in
+    "localhost:$GREEN_PORT") echo green ;;
+    *) echo blue ;;
+  esac
+}
+confirm_chosen() { # asks the public address, so this is what visitors get
+  version_confirm "$(version_served "https://$HEALTH_HOST/status.json" --resolve "${HEALTH_HOST}:443:127.0.0.1")" "$APP/.slots/$(live_slot).version"
+}
+if [ -n "${DEPLOY_VERSION+set}" ]; then
+  version_resolve
+  version_check_older "$(cat "$APP/.slots/$(live_slot).sha" 2>/dev/null || cat "$STATE" 2>/dev/null || echo "$OLD")"
+  CHOSEN="$VERSION_SHA"
+  version_checkout || { log "reset --hard $CHOSEN failed"; exit 11; }
+elif [ -f "$APP/.staging" ]; then
   log "staging channel: deploying ref '$DEPLOY_REF' from '$DEPLOY_REMOTE' (post-merge hook suppressed)"
   git -c core.hooksPath=/dev/null fetch "$DEPLOY_REMOTE" "$DEPLOY_REF" || { log "fetch $DEPLOY_REMOTE $DEPLOY_REF failed"; exit 11; }
   # Hard reset to the fetched ref — also discards committed build artifacts,
@@ -1260,8 +1299,10 @@ log "target=$NEW"
 STATIC_SIBLINGS_ARMED=1
 
 # Coalesce: the run ahead of us already deployed this exact commit healthily.
-if [ "$NEW" = "$OLD" ] && [ "$(cat "$STATE" 2>/dev/null)" = "$NEW" ]; then
+if [ "$NEW" = "$OLD" ] && [ "$(cat "$STATE" 2>/dev/null)" = "$NEW" ] \
+   && { [ -z "$CHOSEN" ] || [ "$(cat "$APP/.slots/$(live_slot).sha" 2>/dev/null)" = "$CHOSEN" ]; }; then
   log "HEAD $NEW already deployed healthy — nothing to do"
+  if [ -n "$CHOSEN" ]; then confirm_chosen || exit 18; fi
   exit 0
 fi
 write_deploy_status build running "$NEW"
@@ -1960,7 +2001,7 @@ fi
 # target. Same discipline as $STATE, which is written only after health + flip.
 SLOT_SHA_FILE="$APP/.slots/$TARGET.sha"
 PREV_SLOT_SHA="$(cat "$SLOT_SHA_FILE" 2>/dev/null || true)"
-stamp_slot_sha() { echo "$NEW" > "$SLOT_SHA_FILE"; }
+stamp_slot_sha() { echo "$NEW" > "$SLOT_SHA_FILE"; rm -f "$APP/.slots/$TARGET.version"; }
 restore_slot_sha() { # any post-stamp failure path: the slot is being retired
   if [ -n "$PREV_SLOT_SHA" ]; then printf '%s\n' "$PREV_SLOT_SHA" > "$SLOT_SHA_FILE"
   else rm -f "$SLOT_SHA_FILE"; fi
@@ -2102,13 +2143,17 @@ cd "$APP" || { log "no $APP"; exit 10; }
 # failed build only degrades the reader's TUI view to its fallback, never aborts
 # a zero-downtime deploy. `make wasm` runs from the repo root ($APP) and pins its
 # own Go toolchain via GOTOOLCHAIN.
+# With a chosen version it waits until that version serves: a slow optional build
+# must not keep it from starting. The siblings are then built by the EXIT trap.
+build_wasm() {
 log "building pdrender wasm (non-fatal)"
 if command -v go >/dev/null 2>&1; then
   if $BP_NICE make wasm; then log "pdrender wasm built"; else log "WARN: pdrender wasm build failed — reader TUI view degrades to its fallback"; fi
 else
   log "go not found — skipping pdrender wasm build"
 fi
-sync_static_siblings
+}
+if [ -z "$CHOSEN" ]; then build_wasm; sync_static_siblings; else version_drop_stale_siblings "$STATIC_ASSETS_DIR"; fi
 
 log "boot barkpark-slot@$TARGET on :$TARGET_PORT"
 systemctl restart "barkpark-slot@$TARGET"
@@ -2124,6 +2169,13 @@ if [ "$ok" != "1" ]; then
   systemctl disable --now "barkpark-slot@$TARGET" 2>/dev/null || true
   git reset --hard "$OLD"   # keep sources in step with the still-serving old build
   exit 14
+fi
+# A chosen version must also be the one that answers here. A slot that reports
+# another commit, or none, never gets the traffic.
+if [ -n "$CHOSEN" ] && ! version_is_served "$(version_served "http://localhost:$TARGET_PORT/status.json")"; then
+  log "slot $TARGET does not answer as the chosen version $CHOSEN — stopping it; :$ACTIVE_PORT was never touched (no downtime)"
+  systemctl disable --now "barkpark-slot@$TARGET" 2>/dev/null || true
+  git reset --hard "$OLD"; exit 18
 fi
 # The slot booted and answered — only NOW may it claim this sha as a rollback
 # target (D291). Every earlier failure (exit 12/13) leaves the previous stamp,
@@ -2616,6 +2668,7 @@ else
   log "WARN: no $MCP_SMOKE in this checkout — /mcp reachability smoke skipped"
 fi
 
+if [ -n "$CHOSEN" ]; then build_wasm; confirm_chosen || exit 18; fi
 echo "$NEW" > "$STATE"
 log "HEALTHY — slot $TARGET live at $(git rev-parse --short HEAD)"
 exit 0

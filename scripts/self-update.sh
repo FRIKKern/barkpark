@@ -19,6 +19,9 @@
 # Runner, so the endpoint reports the TRUE outcome instead of "merge
 # succeeded".
 #
+# DEPLOY_VERSION=<full commit sha | vX.Y.Z> installs that version instead of the
+# newest one. The rules are in scripts/lib/chosen-version.sh.
+#
 # NOTE: this applies from the LOCAL `origin` remote. Keep origin pointed at
 # the same repo the Checker polls (BARKPARK_UPSTREAM_REPO) or the banner and
 # the applied update can disagree.
@@ -30,6 +33,23 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+# A chosen version: nothing is merged here. The deployer looks it up, judges it
+# and moves the checkout itself, under the build lock, so that a second update
+# cannot move the checkout away from under the first one's build.
+if [ -n "${DEPLOY_VERSION+set}" ]; then
+  export DEPLOY_VERSION
+  echo "[self-update] chosen version '$DEPLOY_VERSION' instead of the newest main"
+  if [ -d .slots ]; then exec bash deploy/instance-deploy.sh; fi
+  exec bash scripts/deploy-rebuild.sh
+fi
+
+# A run with a choice that was cut off is finished or undone before the checkout
+# moves. Without one there is nothing here to do.
+if [ -f api/_build/kept/state ]; then
+  echo "[self-update] an earlier run with a chosen version was cut off — finishing that first"
+  bash scripts/deploy-rebuild.sh --finish
+fi
 
 echo "[self-update] fetching..."
 # Branch refs are the update itself — a fetch failure here is fatal. Tags are
@@ -59,6 +79,16 @@ for f in go.mod go.sum; do
     git checkout -- "$f"
   fi
 done
+
+# A chosen version from a release branch is not an ancestor of main, so the merge
+# below would refuse it. scripts/lib/chosen-version.sh marks such a commit. HEAD
+# exactly on a marked commit, with no local edits, holds no local work, so the
+# checkout moves to the branch instead. Anything else still refuses below.
+if ! git merge-base --is-ancestor HEAD "origin/$BRANCH" &&
+  [ -n "$(git for-each-ref --points-at HEAD refs/barkpark/chosen/)" ] && git diff --quiet HEAD --; then
+  echo "[self-update] this checkout is on a chosen version ($(git rev-parse --short HEAD)) — moving it to origin/$BRANCH"
+  git -c core.hooksPath=/dev/null reset --hard "origin/$BRANCH"
+fi
 
 echo "[self-update] fast-forwarding to origin/$BRANCH..."
 git -c core.hooksPath=/dev/null merge --ff-only "origin/$BRANCH" || {
