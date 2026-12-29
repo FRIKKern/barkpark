@@ -320,6 +320,24 @@ describe('inline marks', () => {
 /* ── tables ─────────────────────────────────────────────────────────────────── */
 
 describe('table', () => {
+  it('separates measurements in a spark column', () => {
+    const w = render({ type: 'table', cols: [{ type: 'spark' }], rows: [[[10, 20, 30]]] })
+    expect(w.text).toBe('10, 20, 30')
+  })
+
+  it('keeps headers and ordinary inline cells intact beside a spark series', () => {
+    const w = render({
+      type: 'table',
+      cols: [{ type: 'text' }, { type: 'spark' }],
+      head: ['Year', ['20', '26']],
+      rows: [
+        { cells: [['20', '25'], [-1.5, 0, '2']] },
+        { cells: ['Next', [{ type: 'text', value: 'No ' }, 'data']] },
+      ],
+    })
+    expect(w.text).toBe(['Year', '2026', '2025', '-1.5, 0, 2', 'Next', 'No data'].join(''))
+  })
+
   it('renders head + rows, and honors the legacy header alias', () => {
     const block = {
       type: 'table',
