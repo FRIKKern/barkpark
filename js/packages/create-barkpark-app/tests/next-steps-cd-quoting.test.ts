@@ -35,6 +35,8 @@ describe('next steps: the cd line is one shell word', () => {
     ['-', './-'],
     ['-my site', "'./-my site'"],
     ['+1', './+1'],
+    ['../my site', shellArg(path.resolve('..', 'my site'))],
+    ['..apps/site', '..apps/site'],
   ])('prints a cd command for %s', (dir, arg) => {
     const lines: string[] = []
     vi.spyOn(console, 'log').mockImplementation((line?: unknown) => {
