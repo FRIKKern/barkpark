@@ -25,11 +25,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		ew := m.calcEditorWidth()
 		ph := m.paneHeight()
-		// Scroll from the row the resized overlay actually shows.
-		if m.helpOpen {
+		// Match View's size guard: a hidden overlay has no new scroll bounds.
+		frameFits := m.width >= minFrameWidth && m.height >= 5
+		if frameFits && m.helpOpen {
 			m.helpScroll = minInt(m.helpScroll, helpMaxScroll(m.width, ph))
 		}
-		if m.diffOpen {
+		if frameFits && m.diffOpen {
 			m.diffScroll = minInt(m.diffScroll, m.diffMaxScroll(ph))
 		}
 		if !m.vpReady {
