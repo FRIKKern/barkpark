@@ -124,36 +124,41 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
     assert Enum.count(LazyHTML.query(doc, ~s([id="fn-kilde"]))) == 1
   end
 
-  for view <- ~w(reader email tui) do
-    @tag :requires_node
-    @tag :tmp_dir
-    test "Chromium prints only the article in #{view}", %{conn: conn, tmp_dir: dir} do
-      page = open_paper(conn)
-      path = check_browser(page, dir, unquote(view))
-      {text, 0} = System.cmd("pdftotext", ["-raw", path <> ".pdf", "-"])
+  describe "Chromium print layout" do
+    @describetag :studio_browser
+    @describetag :tmp_dir
 
-      # PDF line breaks can fall in the middle of the long identifier.
-      compact = String.replace(text, ~r/\s+/, "")
+    unless System.get_env("BP_STUDIO_BROWSER_TEST") == "1" do
+      @describetag skip: "Set BP_STUDIO_BROWSER_TEST=1 and install Playwright to run print tests"
+    end
 
-      assert length(:binary.matches(compact, "Harbournotes")) == 1
+    for view <- ~w(reader email tui) do
+      test "prints only the article in #{view}", %{conn: conn, tmp_dir: dir} do
+        page = open_paper(conn)
+        path = check_browser(page, dir, unquote(view))
+        {text, 0} = System.cmd("pdftotext", ["-raw", path <> ".pdf", "-"])
 
-      for expected <- ["The tide turns at noon.", @plain, @tab, "Harbour log"] do
-        assert compact =~ String.replace(expected, " ", "")
-      end
+        # PDF line breaks can fall in the middle of the long identifier.
+        compact = String.replace(text, ~r/\s+/, "")
 
-      for unwanted <- ~w(MiraTestreader Defaultworkspaceadmin Addblock Undo Redo Createplan Grill
-                         Shell InactiveCode BarkparkMail pdrender) do
-        refute compact =~ unwanted
+        assert length(:binary.matches(compact, "Harbournotes")) == 1
+
+        for expected <- ["The tide turns at noon.", @plain, @tab, "Harbour log"] do
+          assert compact =~ String.replace(expected, " ", "")
+        end
+
+        for unwanted <- ~w(MiraTestreader Defaultworkspaceadmin Addblock Undo Redo Createplan Grill
+                           Shell InactiveCode BarkparkMail pdrender) do
+          refute compact =~ unwanted
+        end
       end
     end
-  end
 
-  @tag :requires_node
-  @tag :tmp_dir
-  test "Edit keeps its usual print layout", %{conn: conn, tmp_dir: dir} do
-    page = open_paper(conn)
-    page |> element("#paper-edit-toggle") |> render_click()
-    check_browser(page, dir, "edit")
+    test "Edit keeps its usual print layout", %{conn: conn, tmp_dir: dir} do
+      page = open_paper(conn)
+      page |> element("#paper-edit-toggle") |> render_click()
+      check_browser(page, dir, "edit")
+    end
   end
 
   defp check_browser(page, dir, view) do
