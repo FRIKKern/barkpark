@@ -1,12 +1,11 @@
 import type { Metadata } from 'next'
 import type { ReactNode } from 'react'
 import Link from 'next/link'
+import { SITE_URL } from '../lib/site-url'
 import './globals.css'
 
 export const metadata: Metadata = {
-  // Resolves the per-page OpenGraph/canonical URLs to absolute ones. Set
-  // NEXT_PUBLIC_SITE_URL in production; falls back to localhost in dev.
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000'),
+  metadataBase: new URL(SITE_URL),
   title: 'Barkpark blog starter',
   description: 'A Next.js 15 blog powered by Barkpark with draft-mode preview.',
 }

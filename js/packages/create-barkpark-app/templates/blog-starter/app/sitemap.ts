@@ -1,10 +1,7 @@
 import type { MetadataRoute } from 'next'
 import { getAllDocs } from '../lib/barkpark'
+import { SITE_URL } from '../lib/site-url'
 import { slugOf, type SlugValue } from '../lib/slug'
-
-// Public site URL — set NEXT_PUBLIC_SITE_URL in production so the emitted URLs
-// are absolute (search engines require it). Falls back to localhost in dev.
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000'
 
 interface Post {
   _updatedAt?: string

@@ -46,6 +46,7 @@ export default async function AuthorPage({
   const { id } = await params
   const author = await getDocById<Author>('author', id)
   if (!author) notFound()
+  const handle = author.twitter?.trim().replace(/^@+/, '')
 
   // Every post, not one page: getDocs reads the query route's default page
   // (100 rows), so filtering it here dropped every match past the first 100.
@@ -59,8 +60,8 @@ export default async function AuthorPage({
         {author.bio ? (
           <p className="text-slate-600 dark:text-slate-300">{author.bio}</p>
         ) : null}
-        {author.twitter ? (
-          <p className="text-sm text-slate-500">@{author.twitter}</p>
+        {handle ? (
+          <p className="text-sm text-slate-500">@{handle}</p>
         ) : null}
       </header>
 
