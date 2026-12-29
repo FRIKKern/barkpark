@@ -45,6 +45,9 @@ func nextFrontierServer(t *testing.T, replies map[string]claimReply, captured ma
 	]}`
 	prime := `{"counts":{"open":2},"recent_events":[],"ready":[{"doc_id":"task-a"},{"doc_id":"task-b"}]}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		p := r.URL.Path
 		switch {
 		case strings.HasSuffix(p, "/claim"):

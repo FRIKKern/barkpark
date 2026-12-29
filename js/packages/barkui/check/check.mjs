@@ -96,6 +96,7 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
   const written = []
   const pages = {}
   const styles = {}
+  const runs = {}
   const drop = () => written.forEach((f) => rmSync(f, { force: true }))
   try {
     await assertFormNames(browser, pathToFileURL(built.file).href)
@@ -104,7 +105,9 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
       written.push(pages[part.name])
       const base = writePartPage(bare.file, order, part.name)
       written.push(base)
-      styles[part.name] = await styleBaseline(browser, pathToFileURL(base).href)
+      const at = { part: part.name, skin: skins[0], scheme: 'light', surface: 'base', partPages: partPages() }
+      runs[part.name] = at
+      styles[part.name] = await styleBaseline(browser, pathToFileURL(base).href, at)
     }
   } catch (e) {
     await browser.close()
@@ -122,7 +125,7 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
   const checkPart = async (part) => {
     const lines = []
     const ctx = { browser, url: pathToFileURL(pages[part.name]).href, part: part.name, face: part.json.react ? 'react' : null, errors: [], log, colourNames: variableNames(), styles: styles[part.name], surfaces, motion, states, stateScope, entries: judged.find((j) => j.name === part.name).entries, judged: new Set(), pairs: [] }
-    ctx.partPages = partPages()
+    Object.assign(ctx, runs[part.name])
     lines.push(part.name)
     const finishedLights = {}
     let measures = {}
@@ -149,7 +152,7 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
         if (only.includes('phone')) finishedLights.phone = await phone(ctx, part, skins, viewPages)
         if (only.includes('noscript')) finishedLights.noscript = await noscript(ctx, part)
         if (checkOverlap || (wide && only.includes('phone'))) {
-          overlap = await stageOverlap({ browser, part: part.name, url: pathToFileURL(built.file).href, errors: ctx.errors, partPages: ctx.partPages }, order, skins)
+          overlap = await stageOverlap({ browser, ...runs[part.name], url: pathToFileURL(built.file).href, errors: ctx.errors }, order, skins)
         }
       }, PART_MS, `part ${part.name}`)
     } catch (e) {
@@ -177,6 +180,7 @@ export async function runCheck({ dir = partsDir, out = outDir, proofFile = proof
     if (viewsLine) lines.push(`  ${viewsLine}`)
     if (lights.phone?.views) lines.push(`  ${lights.phone.views}`)
     lines.push(`  ${timeLine(ms, PART_MS)}`)
+    lines.push(`  longest page-helper call: ${ctx.partPages.longest?.line ?? 'none'}`)
     for (const w of measures.waits ?? []) lines.push(`  ${waitLine(w, w.now)}`)
     for (const [k, m] of Object.entries(measures))
       if (k === 'waits') continue

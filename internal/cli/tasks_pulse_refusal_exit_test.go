@@ -50,6 +50,9 @@ func (s *pulseRefusalServer) start(t *testing.T) {
 	t.Helper()
 	s.nowStored.Store("")
 	be := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pulse"):
 			atomic.AddInt32(&s.posts, 1)

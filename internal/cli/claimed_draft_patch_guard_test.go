@@ -83,6 +83,9 @@ func newClaimedPatchHarness(t *testing.T) *claimedPatchHarness {
 	t.Helper()
 	h := &claimedPatchHarness{t: t}
 	h.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		h.seen = append(h.seen, r.Method+" "+r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		switch {

@@ -22,6 +22,7 @@ import {
   type SortId,
 } from "@/lib/find";
 import { readResultWindow } from "@/lib/result-window";
+import { handleResultListKey } from "@/lib/result-list-keys";
 import {
   readSuggestions,
   suggestionsNotice,
@@ -903,29 +904,13 @@ export function Finder({
       openActiveResult();
     }
   };
-  const onListKeyDown = (e: ReactKeyboardEvent) => {
-    const cur = indexOfActive(resultEls());
-    switch (e.key) {
-      case "ArrowDown":
-        e.preventDefault();
-        focusResult(cur + 1);
-        break;
-      case "ArrowUp":
-        e.preventDefault();
-        if (cur <= 0) focusSearch();
-        else focusResult(cur - 1);
-        break;
-      case "ArrowLeft":
-        e.preventDefault();
-        focusFacet(0);
-        break;
-      case "ArrowRight":
-      case "Enter":
-        e.preventDefault();
-        openActiveResult();
-        break;
-    }
-  };
+  const onListKeyDown = (e: ReactKeyboardEvent) =>
+    handleResultListKey(e, indexOfActive(resultEls()), {
+      focusResult,
+      focusSearch,
+      focusFacet,
+      openActiveResult,
+    });
   const onFacetsKeyDown = (e: ReactKeyboardEvent) => {
     const cur = indexOfActive(facetEls());
     switch (e.key) {

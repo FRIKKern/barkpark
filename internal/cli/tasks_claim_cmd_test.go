@@ -128,6 +128,9 @@ func claimTestServer(t *testing.T, docState map[string]any) *int32 {
 	t.Helper()
 	var hits int32
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim"):
 			atomic.AddInt32(&hits, 1)
@@ -240,6 +243,9 @@ func TestTaskClaimExecute_ReadBackFailureSaysSoAndNothingMore(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			var hits int32
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if serveDevelopmentMeta(w, r) {
+					return
+				}
 				switch {
 				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim"):
 					atomic.AddInt32(&hits, 1)
@@ -308,6 +314,9 @@ const unexplainedClaimBody = `{"ok":false,"reason":"not_ready"}`
 func gatedClaimServer(t *testing.T, refusal string, readBack map[string]any) {
 	t.Helper()
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim"):
 			w.WriteHeader(http.StatusConflict)

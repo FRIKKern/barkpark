@@ -31,6 +31,9 @@ type mediaBatchFake struct {
 func newMediaBatchFake(t *testing.T) *mediaBatchFake {
 	s := &mediaBatchFake{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		path := strings.TrimPrefix(r.URL.Path, "/w/ws/p/proj")
 		if r.Method == http.MethodGet && path == "/v1/media/production" {
 			s.mu.Lock()
