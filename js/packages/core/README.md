@@ -127,10 +127,10 @@ Resolve references inline with `.expand()` (depth 1) — one request instead of 
 
 ```ts
 const posts = await bp.docs('post').expand('author').find()
-posts[0].author.name // the author document, inlined (a missing ref stays a raw id string)
+posts[0].author.name // when the author exists
 ```
 
-`.expand()` resolves **reference fields** — single or `arrayOf`-of-reference — each value a plain id string or a `{_ref}` object (depth 1). Missing refs stay raw.
+`.expand()` inlines single references and items in reference arrays (`arrayOf`). If the target is missing, the original ID string or `{_ref}` object stays unchanged.
 
 > Filters match **schema fields** (e.g. `status`, `slug.current`) plus the system timestamps `_createdAt`/`_updatedAt` (compare with `gt`/`gte`/`lt`/`lte`/`eq`/`neq`), but not `_id`/`_type`. To fetch a specific document by id, use `bp.doc(type, id)` — `.eq('_id', …)` won't match.
 

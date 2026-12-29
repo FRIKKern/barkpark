@@ -1358,10 +1358,10 @@ export interface DocsBuilder<T = BarkparkDocument> {
   /** Skip N matches (paging). */
   offset(n: number): DocsBuilder<T>
   /**
-   * Inline reference fields — single or `arrayOf`-of-reference — with their full
-   * documents, depth 1. Each value may be a plain id string or a `{_ref}` object.
+   * Inline single references or reference arrays (`arrayOf`). If the target
+   * is missing, the original ID string or `{_ref}` object stays unchanged.
    * Pass one or more field names, e.g. `.expand('author')` or
-   * `.expand(['author', 'tags'])`. A missing ref stays a raw id string.
+   * `.expand(['author', 'tags'])`.
    */
   expand(fields: string | string[]): DocsBuilder<T>
   /**
