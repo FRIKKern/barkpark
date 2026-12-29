@@ -60,7 +60,7 @@ const drafts = await bp.getDocuments('post', ['p1', 'p2'], { perspective: 'draft
 
 // Opt-in server-side block resolution — fill query-shaped PortableDoc task blocks:
 const paper = await bp.doc('paper', 'plan', { resolve: 'tasks' }) // sends ?resolve=tasks
-const papers = await bp.docs('paper', { resolve: 'tasks' })
+const papers = await bp.docs('paper', { resolve: 'tasks' }).find() // first page of papers
 // Without it, every query-shaped task block arrives with its `query` and no `snapshot`, so a
 // renderer that reads `snapshot` (@barkpark/react's task-board among them) draws nothing. With
 // it, the API runs the same resolver Studio runs and swaps each query block for a live,
