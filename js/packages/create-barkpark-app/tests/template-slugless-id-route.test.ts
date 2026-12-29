@@ -14,8 +14,11 @@ import { scaffold } from '../src/scaffold'
 interface Doc {
   _id: string
   slug?: unknown
-  name?: string
-  twitter?: string
+  name?: unknown
+  bio?: unknown
+  twitter?: unknown
+  author?: { _ref: string }
+  title?: string
 }
 
 const store: Record<string, Doc> = {}
@@ -113,24 +116,77 @@ it.each(Object.keys(starters))('%s joins paths to a site URL ending in /', async
   if (template === 'website-starter') expect(urls).toContain(`${site}/about`)
 })
 
-it.each(['ada', '@ada', ' @@ada '])('shows one @ for the author handle "%s"', async (twitter) => {
-  store['a1'] = { _id: 'a1', name: 'Ada', twitter }
-  const { default: authorPage } = (await import(
+async function renderAuthor(author: Doc) {
+  store[author._id] = author
+  store['p2'] = { _id: 'p2', title: 'News', author: { _ref: author._id } }
+  type PageFn = (props: { params: Promise<{ id: string }> }) => Promise<unknown>
+  const { default: authorPage, generateMetadata } = (await import(
     path.join(tmpRoot, 'blog-starter', 'app', 'authors', '[id]', 'page.tsx')
-  )) as { default: (props: { params: Promise<{ id: string }> }) => Promise<unknown> }
+  )) as { default: PageFn; generateMetadata: PageFn }
+  const props = { params: Promise.resolve({ id: author._id }) }
   // Capture the text the page passes to JSX without mounting Next.js.
-  const paragraphs: string[] = []
+  const text: string[] = []
   vi.stubGlobal('React', {
     createElement(tag: string, _props: unknown, ...children: unknown[]) {
-      if (tag === 'p') paragraphs.push(children.join(''))
+      if (['h1', 'h2', 'p', 'a'].includes(tag)) text.push(children.join(''))
     },
   })
   try {
-    await authorPage({ params: Promise.resolve({ id: 'a1' }) })
-    expect(paragraphs).toContain('@ada')
+    await authorPage(props)
+    return { text, metadata: await generateMetadata(props) }
   } finally {
     vi.unstubAllGlobals()
   }
+}
+
+it.each(['ada', '@ada', ' @@ada '])('shows one @ for the author handle "%s"', async (twitter) => {
+  const { text, metadata } = await renderAuthor({ _id: 'a1', name: 'Ada', twitter, bio: 'Writer' })
+  expect(text).toEqual(['Ada', 'Writer', '@ada', 'Posts by Ada', 'News'])
+  expect(metadata).toMatchObject({ title: 'Ada', description: 'Writer' })
+})
+
+const invalidFields = [undefined, null, '', '   ', 0, 42, true, ['Ada'], { first: 'Ada' }]
+it.each(invalidFields.map((value) => ({ value })))(
+  'keeps posts visible when author fields are $value',
+  async ({ value }) => {
+    const { text, metadata } = await renderAuthor({
+      _id: 'a1',
+      name: value,
+      bio: value,
+      twitter: value,
+    })
+    expect(text).toEqual(['Author', 'Posts', 'News'])
+    expect(metadata).toMatchObject({
+      title: 'Author',
+      description: 'Posts',
+      openGraph: { title: 'Author', description: 'Posts', type: 'profile' },
+    })
+  },
+)
+
+it('keeps a valid bio and handle when the author name is an object', async () => {
+  const { text, metadata } = await renderAuthor({
+    _id: 'a1',
+    name: { first: 'Ada' },
+    bio: 'Writer',
+    twitter: '@ada',
+  })
+  expect(text).toEqual(['Author', 'Writer', '@ada', 'Posts', 'News'])
+  expect(metadata).toMatchObject({
+    title: 'Author',
+    description: 'Writer',
+    openGraph: { title: 'Author', description: 'Writer' },
+  })
+})
+
+it('uses the author name when the bio and handle are objects', async () => {
+  const { text, metadata } = await renderAuthor({ _id: 'a1', name: 'Ada', bio: {}, twitter: {} })
+  expect(text).toEqual(['Ada', 'Posts by Ada', 'News'])
+  expect(metadata).toMatchObject({
+    title: 'Ada',
+    description: 'Posts by Ada',
+    openGraph: { title: 'Ada', description: 'Posts by Ada' },
+  })
 })
 
 describe.each(Object.entries(starters))('%s getDocBySlug', (_name, load) => {
