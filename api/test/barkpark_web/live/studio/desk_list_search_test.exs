@@ -406,6 +406,64 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
     assert rows_become(view, ["Zephyr far"]) == ["Zephyr far"], "J24: search reads the whole list"
   end
 
+  defp matching_docs(count, word) do
+    now = DateTime.utc_now()
+
+    for i <- 1..count do
+      title = word <> " " <> String.pad_leading("#{i}", 3, "0")
+      id = "dlb-#{String.downcase(word)}-#{i}"
+
+      {:ok, doc} =
+        Content.create_document(@big_type, %{"doc_id" => id, "title" => title}, @dataset)
+
+      at = DateTime.add(now, -i, :second)
+      Repo.update_all(from(d in Document, where: d.id == ^doc.id), set: [updated_at: at])
+      title
+    end
+  end
+
+  defp bottom(view) do
+    view |> element(@list <> ~s( [phx-viewport-bottom="more"])) |> render_hook("more", %{})
+    render_async(view, 5_000)
+  end
+
+  for count <- [100, 101, 205] do
+    test "scrolling reaches all #{count} matches once, in order", %{conn: conn, base: base} do
+      expected = matching_docs(unquote(count), "Oak")
+      matching_docs(2, "Birch")
+      view = open(conn, base, @big_type)
+      type_in(view, "Oak")
+      assert wait_for(fn -> box_attr(view, "aria-activedescendant") != nil end)
+      assert titles(view) == Enum.take(expected, 100)
+      key(view, "ArrowDown")
+      lit = box_attr(view, "aria-activedescendant")
+
+      for _ <- 101..unquote(count)//100, do: bottom(view)
+      refute has_element?(view, @list <> " .dk-list-more")
+      bottom(view)
+      assert length(row_ids(view)) == unquote(count)
+      assert titles(view) == expected
+      assert box_attr(view, "aria-activedescendant") == lit
+    end
+  end
+
+  test "a new search starts on its own first page after scrolling", %{conn: conn, base: base} do
+    matching_docs(101, "Oak")
+    birch = matching_docs(101, "Birch")
+    view = open(conn, base, @big_type)
+    type_in(view, "Oak")
+    assert wait_for(fn -> box_attr(view, "aria-activedescendant") != nil end)
+    bottom(view)
+    assert length(titles(view)) == 101
+    key(view, "ArrowDown")
+    type_in(view, "Birch")
+    first = Enum.take(birch, 100)
+    assert rows_become(view, first) == first
+    assert box_attr(view, "aria-activedescendant") == hd(row_ids(view))
+    bottom(view)
+    assert titles(view) == birch
+  end
+
   test "a hyphenated query ranks the title holding both words first" do
     old = ~U[2026-01-01 00:00:00Z]
     new = ~U[2026-06-01 00:00:00Z]
