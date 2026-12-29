@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import { renderPortableDocument, type Block } from '@barkpark/react'
+import { renderPortableDocument } from '@barkpark/react'
 import { slugOf } from '../templates/_shared/lib/slug'
 
 /**
@@ -91,18 +91,22 @@ interface Golden {
 }
 const golden = JSON.parse(readFileSync(GOLDEN, 'utf8')) as Golden
 
-// Run the shipped server component without Next. Keep the text of native
-// elements and pass the surface's actual blocks to the real HTML renderer.
-async function homeText(home: unknown): Promise<string> {
-  const { outputText } = ts.transpileModule(read(join('app', 'page.tsx')), {
-    fileName: 'page.tsx',
+function transpile(fileName: string): string {
+  return ts.transpileModule(read(join('app', fileName)), {
+    fileName,
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.CommonJS,
       jsx: ts.JsxEmit.React,
       jsxFactory: 'element',
     },
-  })
+  }).outputText
+}
+
+// Run the shipped page and surface without Next. Preserve divs so even a
+// surface whose renderer emits no text is visible to the assertions.
+async function homeText(home: unknown): Promise<string> {
+  const surface = {}
   const modules: Record<string, unknown> = {
     'next/link': { default: 'a' },
     '../lib/barkpark': {
@@ -112,30 +116,58 @@ async function homeText(home: unknown): Promise<string> {
     },
     '../lib/slug': { slugOf },
     '@barkpark/react/paper-surface.css': {},
-    './portable-doc-surface': { PortableDocSurface: renderPortableDocument },
+    './portable-doc-surface': surface,
+    react: { useRef: () => ({ current: null }), useEffect: () => {} },
+    '@barkpark/react': { renderPortableDocument },
+    '@barkpark/react/client': {},
   }
-  const page = {} as { default: () => Promise<string> }
-  runInNewContext(outputText, {
-    exports: page,
+  const context = {
     require: (id: string) => modules[id],
-    element: (tag: unknown, props: { blocks?: Block[] } | null, ...children: unknown[]) =>
-      tag === renderPortableDocument && props?.blocks
-        ? renderPortableDocument(props.blocks)
-        : children.flat().join(''),
-  })
+    element: (
+      tag: string | ((props: unknown) => unknown),
+      props: { dangerouslySetInnerHTML?: { __html: string } } | null,
+      ...children: unknown[]
+    ) => {
+      if (typeof tag === 'function') return tag(props)
+      const content = props?.dangerouslySetInnerHTML?.__html ?? children.flat().join('')
+      return tag === 'div' ? `<div>${content}</div>` : content
+    },
+  }
+  runInNewContext(transpile('portable-doc-surface.tsx'), { ...context, exports: surface })
+  const page = {} as { default: () => Promise<string> }
+  runInNewContext(transpile('page.tsx'), { ...context, exports: page })
   return page.default()
 }
 
 describe('website-starter: richText pages render via canonical PortableDoc', () => {
-  it('shows the home body between the introduction and the latest posts', async () => {
-    const text = await homeText({ title: 'News', subtitle: 'Today', body: [golden.input] })
-    expect(text).toBe(`NewsToday${golden.expectedHtml}Latest postsFirst post`)
+  it.each(['page.tsx', 'portable-doc-surface.tsx'])('ships the same %s in Cloud', (file) => {
+    const cloud = join(HERE, '../../../../cloud/priv/templates/website-starter/app', file)
+    expect(readFileSync(cloud, 'utf8')).toBe(read(join('app', file)))
   })
 
-  it('keeps the latest posts when the home page or its body is missing', async () => {
-    for (const home of [null, { title: 'News' }, { title: 'News', body: [] }]) {
-      expect(await homeText(home)).toContain('Latest postsFirst post')
-    }
+  it.each([
+    { label: 'direct', body: [golden.input] },
+    { label: 'wrapped', body: { blocks: [golden.input] } },
+    { label: 'Studio', body: { blocks: [golden.input], html: '<p>Stored HTML</p>' } },
+  ])('shows $label blocks between the introduction and the latest posts', async ({ body }) => {
+    const text = await homeText({ title: 'News', subtitle: 'Today', body })
+    expect(text).toBe(`<div>NewsToday<div>${golden.expectedHtml}</div>Latest postsFirst post</div>`)
+  })
+
+  it.each([
+    { label: 'missing', body: undefined },
+    { label: 'null', body: null },
+    { label: 'empty list', body: [] },
+    { label: 'empty Studio body', body: { blocks: [], html: '<p>Stored HTML</p>' } },
+    { label: 'blank paragraph', body: [{ type: 'paragraph', content: [] }] },
+    { label: 'Classic HTML', body: '<p>Classic text</p>' },
+  ])('omits the home body container for $label', async ({ body }) => {
+    const text = await homeText({ title: 'News', subtitle: 'Today', body })
+    expect(text).toBe('<div>NewsTodayLatest postsFirst post</div>')
+  })
+
+  it('keeps the latest posts when the home page is missing', async () => {
+    expect(await homeText(null)).toContain('Latest postsFirst post')
   })
 
   it.each(PAGES)(
