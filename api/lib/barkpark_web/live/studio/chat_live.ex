@@ -3118,7 +3118,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
             class="text-xs text-dim"
             style="flex: none; padding: 7px 12px; border-top: 1px solid var(--border-muted);"
           >
-            <%= gettext("↑↓ move · Enter open · Esc close · ⌘/Ctrl+1–9 jump") %>
+            <%= gettext("↑↓ move · Enter open · Esc close") %>
           </div>
         </div>
       </div>
