@@ -24,6 +24,9 @@ permission check inside each action before writing.
 `createPost` accepts a form with a field named `title`. The editor sends
 the post's revision with each save so a stale edit can't overwrite a newer one.
 
+Use [Draft Mode](./draft-mode) to load the latest draft when you open
+`PostEditor`. The published post can lag behind your own last save.
+
 ```tsx twoslash
 // @filename: app/actions/posts.ts
 'use server'
@@ -62,7 +65,7 @@ export async function patchPostTitle(doc: Post): Promise<Post | null> {
     revalidateBarkpark({ dataset: client.config.dataset, document: result.document })
     return result.document as Post
   } catch (error) {
-    if (isBarkparkError(error, 'BarkparkConflictError')) {
+    if (isBarkparkError(error)) {
       const { status, serverCode } = error
       if (status === 412 && serverCode === 'precondition_failed') return null
       if (status === 409 && serverCode === 'rev_mismatch') return null
@@ -93,7 +96,11 @@ export function PostEditor({ post }: { post: Post }) {
       setFailed(true)
       return data
     }
-    if (saved === null) throw new BarkparkConflictError('Someone else saved first.')
+    if (saved === null) {
+      throw new BarkparkConflictError('Someone else saved first.', {
+        code: 'BarkparkConflictError',
+      })
+    }
     return saved
   }
 
@@ -119,13 +126,15 @@ export function PostEditor({ post }: { post: Post }) {
 }
 ```
 
-The action returns `null` only for a stale revision. This lets the browser
-recognize the conflict even when Next.js hides error details. The editor
-throws `BarkparkConflictError` locally so the hook restores the last saved
-title. The editor then shows “Someone else saved first.”
+The action checks the HTTP status and `serverCode` and returns `null` only
+for a stale revision. This lets the browser recognize the conflict even
+when Next.js hides error details. Production builds can shorten class names,
+so the editor sets the error code explicitly. The hook then restores the
+last saved title and the editor shows “Someone else saved first.”
 
-Before retrying, load the latest draft in [Draft Mode](./draft-mode).
-Reloading the published post can give you the same stale revision.
+Before retrying, reload the page in Draft Mode to reopen the editor with
+the latest draft. Changing the `post` prop alone leaves the hook's previous
+revision in memory.
 
 For other errors, including HTTP 409 `halted` when a plugin rejects the save,
 the editor shows “Could not save the title. Try again.”
