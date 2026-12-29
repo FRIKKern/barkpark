@@ -97,6 +97,37 @@ function liveMermaidSvg(root: ParentNode): SVGSVGElement | null {
 }
 
 describe('blog starter post bodies', () => {
+  it('shows only the body text after the first Studio block edit', () => {
+    const text = '<em>Cloud</em>\nSecond line'
+    // Studio keeps bound fields in blocks. Only free blocks go into body.
+    const post = {
+      slug: 'hello',
+      excerpt: 'Short preview',
+      body: { blocks: [], html: '' },
+      published_at: '2026-01-01',
+      blocks: [
+        { id: 'synth-f-slug-0', type: 'field-string', fieldName: 'slug', value: 'hello' },
+        { id: 'synth-f-excerpt-1', type: 'field-text', fieldName: 'excerpt', value: 'Short preview' },
+        { id: 'synth-f-body-2', type: 'field-text', fieldName: 'body', value: text },
+        {
+          id: 'synth-f-published_at-3',
+          type: 'field-string',
+          fieldName: 'published_at',
+          value: '2026-01-01',
+        },
+      ],
+    }
+    const { container, rerender } = render(
+      <PortableDocSurface body={post.body} fieldBlocks={post.blocks} />,
+    )
+    expect(container.textContent).toBe(text)
+    expect(container.querySelector('em')).toBeNull()
+
+    const blocks = [{ type: 'paragraph', content: [{ type: 'text', value: 'Local' }] }]
+    rerender(<PortableDocSurface blocks={blocks} body={post.body} fieldBlocks={post.blocks} />)
+    expect(container.textContent).toBe('Local')
+  })
+
   it('shows the plain text of each post seeded by the cloud catalog', () => {
     expect(cloudSeed.mutations.length).toBeGreaterThan(0)
     for (const { createOrReplace: post } of cloudSeed.mutations) {
