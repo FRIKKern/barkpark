@@ -301,7 +301,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     %{data: %AsyncResult{result: held}, limit: limit, in_flight: in_flight} = socket.assigns
     socket = assign(socket, :more_out, false)
 
-    if in_flight or pagination_seat(socket) != {:ok, seat} do
+    if in_flight or held[:searched] != ListSearch.term(socket.assigns.q) or
+         pagination_seat(socket) != {:ok, seat} do
       {:noreply, socket}
     else
       data = AsyncResult.ok(%{held | entries: held.entries ++ rows, more?: more?})
@@ -319,7 +320,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp more?(%{assigns: %{data: data} = assigns}) do
     data.ok? and !data.loading and !assigns.in_flight and !assigns.more_out and
-      is_nil(assigns[:reading]) and data.result[:more?] == true and
+      data.result[:searched] == ListSearch.term(assigns.q) and data.result[:more?] == true and
       assigns.limit < Rows.max_rows()
   end
 
@@ -351,8 +352,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   defp read_more(socket, seat) do
     %{pane: pane, node: node, dataset: dataset, scope: scope} = socket.assigns
     %{panes: panes, index: index, limit: held, sort: sort} = socket.assigns
-    step = Rows.max_rows() - held
+    q = socket.assigns.data.result[:searched]
+    remaining = Rows.max_rows() - held
+    step = if q, do: min(Rows.page(), remaining), else: remaining
     pane = Map.put(pane, :query, Rows.query(panes, index, step, sort, held))
+    pane = if q, do: Map.put(pane, :search, q), else: pane
     scope = with_viewer(scope, read_viewer(socket.assigns))
 
     request = make_ref()
@@ -410,7 +414,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :rw, RowWindow.drawn(assigns))
+    # A combobox's active descendant must stay in the DOM as the list scrolls.
+    rw = unless ListSearch.searching?(assigns), do: RowWindow.drawn(assigns)
+    assigns = assign(assigns, :rw, rw)
 
     ~H"""
     <section
@@ -494,7 +500,10 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         searching={ListSearch.searching?(assigns)}
         myself={@myself}
       />
+      <%!-- Replace the scroller only when a different search lands. The
+           box keeps focus, and adding pages keeps the scroll position. --%>
       <div
+        id={@data.ok? && @data.result[:searched] && "#{@id}-scroll-#{Base.url_encode64(@data.result.searched)}"}
         class={["pane-body", @pane.kind == :list && "list-rows"]}
         data-selecting={Bulk.active?(@bulk)}
         data-windowed={@rw != nil}
@@ -576,7 +585,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
           <%!-- As the TanStack Studio's list (and Sanity's): it holds 2,000;
                its search reaches the rest. --%>
           <p :if={capped?(assigns)} class="dk-note dk-list-max" role="status">
-            {gettext("Displaying a maximum of %{count} documents", count: Rows.max_rows())}
+            <%= if @data.result[:searched] do %>
+              {gettext("Showing %{count} matches. Narrow your search to find the rest.", count: Rows.max_rows())}
+            <% else %>
+              {gettext("Displaying a maximum of %{count} documents", count: Rows.max_rows())}
+            <% end %>
           </p>
           <%!-- The document as the TanStack Studio's form draws it, read-only:
                the type (none for a singleton), the title, then each field's
@@ -903,15 +916,16 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     %{pane: pane, node: node, dataset: dataset, scope: scope} = socket.assigns
     %{panes: panes, index: index, limit: limit, sort: sort} = socket.assigns
     scope = with_viewer(scope, read_viewer(socket.assigns))
+    q = if pane.kind == :list, do: ListSearch.term(socket.assigns.q)
+    limit = if q == socket.assigns.reading, do: limit, else: Rows.page()
     pane = with_query(pane, panes, index, limit, sort)
-    # A list being searched reads the search instead of its rows.
-    q = pane.kind == :list && ListSearch.term(socket.assigns.q)
     pane = if q, do: Map.put(pane, :search, q), else: pane
 
     # Replacing the async result lets any previous reader release its connection.
     socket
     |> assign(:more_out, false)
-    |> assign(:reading, q || nil)
+    |> assign(:reading, q)
+    |> assign(:limit, limit)
     |> assign(:in_flight, true)
     |> assign(:data, AsyncResult.loading(socket.assigns[:data] || AsyncResult.loading()))
     |> start_async(
@@ -1038,7 +1052,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
            scope,
            provisional,
            pane[:perspective] || :drafts,
-           viewer
+           viewer,
+           pane[:query] || %{}
          )
 
   defp read(%{kind: :list, type: type} = pane, node, dataset, scope, provisional, viewer) do

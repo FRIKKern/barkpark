@@ -297,9 +297,20 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
           keyword(),
           String.t(),
           :drafts | :published,
-          Barkpark.Content.CallerContext.t() | nil
+          Barkpark.Content.CallerContext.t() | nil,
+          map()
         ) :: map()
-  def read(type, q, node, dataset, scope, provisional, perspective \\ :drafts, viewer \\ nil) do
+  def read(
+        type,
+        q,
+        node,
+        dataset,
+        scope,
+        provisional,
+        perspective \\ :drafts,
+        viewer \\ nil,
+        query \\ %{}
+      ) do
     case ViewerClamp.list_schema(type, dataset, scope, viewer) do
       {:ok, schema} ->
         opts =
@@ -307,7 +318,6 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
             type: type,
             # The page's perspective: published versions only at `?perspective=published`.
             perspective: perspective,
-            limit: Rows.page(),
             engine: "postgres",
             suggest: true,
             omit_title: hidden_title?(schema, viewer),
@@ -315,17 +325,20 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
             filter_map: Structure.parse_filter(node && node.filter)
           ] ++ scope
 
-        {docs, _total, _meta} = Content.search_documents(q, dataset, opts)
-        # A hit is a list row: its tile and its status marks, as the list's.
-        entries =
-          docs
-          |> Enum.map(&entry(ViewerClamp.for_viewer(&1, schema, viewer), schema))
-          |> rank(q)
-          |> Rows.published(type, dataset, scope)
+        offset = Map.get(query, :offset, 0)
+        limit = Map.get(query, :limit, Rows.page())
+
+        # A refresh replays the same pages. Rank within each page so later
+        # hits never move a row the person has already seen.
+        {entries, more?} =
+          pages(q, dataset, opts, offset, limit, fn doc ->
+            entry(ViewerClamp.for_viewer(doc, schema, viewer), schema)
+          end)
 
         %{
           title: if(node, do: provisional, else: schema.title || type),
-          entries: entries,
+          entries: Rows.published(entries, type, dataset, scope),
+          more?: more?,
           searched: q,
           note: if(entries == [], do: gettext("No results found"))
         }
@@ -338,6 +351,21 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
     # A desk filter the query layer refuses is this pane's to state.
     e in Barkpark.Content.InvalidFilterError ->
       %{title: provisional, entries: [], note: Exception.message(e), searched: q}
+  end
+
+  defp pages(q, dataset, opts, offset, limit, to_entry) do
+    page = [offset: offset, limit: min(limit, Rows.page())]
+    {docs, total, _meta} = Content.search_documents(q, dataset, page ++ opts)
+    entries = docs |> Enum.map(to_entry) |> rank(q)
+    next = offset + length(docs)
+    more? = docs != [] and next < total
+
+    if more? and limit > Rows.page() do
+      {rest, more?} = pages(q, dataset, opts, next, limit - Rows.page(), to_entry)
+      {entries ++ rest, more?}
+    else
+      {entries, more?}
+    end
   end
 
   # A titleless type copies its preview field into the indexed title column.
