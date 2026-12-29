@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import dynamicParam from "next/dist/shared/lib/router/utils/get-dynamic-param.js";
 import routeMatcher from "next/dist/shared/lib/router/utils/route-matcher.js";
 import routeRegex from "next/dist/shared/lib/router/utils/route-regex.js";
 import ts from "typescript";
@@ -9,8 +10,8 @@ import * as find from "../lib/find.ts";
 // Run the components' JSX and event handlers in Node. Capture the props passed
 // to each element before any effects, timers or network requests can run.
 type Props = Record<string, unknown>;
-function component(file: string, imports: Record<string, unknown>) {
-  const path = new URL(`../components/${file}.tsx`, import.meta.url);
+function loadTsx<T>(file: string, imports: Record<string, unknown>) {
+  const path = new URL(file, import.meta.url);
   const source = readFileSync(path, "utf8");
   const { outputText } = ts.transpileModule(source, {
     fileName: path.pathname,
@@ -22,13 +23,22 @@ function component(file: string, imports: Record<string, unknown>) {
   });
   const elements: Props[] = [];
   const jsx = (_type: unknown, props: Props) => elements.push(props);
-  const exports: Record<string, (props: Props) => unknown> = {};
+  const exports = {};
   const load = (id: string) => {
     if (id === "react/jsx-runtime") return { jsx, jsxs: jsx };
     assert.ok(id in imports, `Unexpected import: ${id}`);
     return imports[id];
   };
   new Function("exports", "require", outputText)(exports, load);
+  return { exports: exports as T, elements };
+}
+
+function component(file: string, imports: Record<string, unknown>) {
+  type Components = Record<string, (props: Props) => unknown>;
+  const { exports, elements } = loadTsx<Components>(
+    `../components/${file}.tsx`,
+    imports,
+  );
   return (name: string, props: Props = {}) => {
     elements.length = 0;
     exports[name](props);
@@ -36,7 +46,35 @@ function component(file: string, imports: Record<string, unknown>) {
   };
 }
 
-test("the post list sends the full slug to the scoped detail route", () => {
+async function checkPost(param: string, slug: string, path: string) {
+  const lookups: string[][] = [];
+  const { exports: page } = loadTsx<
+    typeof import("../app/w/[workspace]/p/[project]/posts/[slug]/page")
+  >("../app/w/[workspace]/p/[project]/posts/[slug]/page.tsx", {
+    "next/navigation": { notFound: () => assert.fail("Unexpected 404") },
+    "@/components/post-article": { PostArticle: "article" },
+    "@/lib/get-post": {
+      getPost: async (...args: string[]) => {
+        lookups.push(args);
+        return { post: { title: "Example" }, error: null };
+      },
+    },
+  });
+  const params = Promise.resolve({
+    workspace: "acme",
+    project: "news",
+    slug: param,
+  });
+  const metadata = await page.generateMetadata({ params });
+  await page.default({ params });
+  assert.deepEqual(lookups, [
+    [slug, "acme", "news"],
+    [slug, "acme", "news"],
+  ]);
+  assert.equal(metadata.openGraph?.url, path);
+}
+
+test("the list, post page and metadata use the same slug", async () => {
   const render = component("posts-list", {
     "next/link": { default: "a" },
     "@/components/empty-state": {},
@@ -46,7 +84,7 @@ test("the post list sends the full slug to the scoped detail route", () => {
     routeRegex.getRouteRegex("/w/[workspace]/p/[project]/posts/[slug]"),
   );
   const basePath = "/w/acme/p/news/posts";
-  for (const slug of ["hello-world", "blå bær/#1?x=2", "literal%23"]) {
+  for (const slug of ["hello-world", "blå bær/#1?x=2", "100%", "literal%23"]) {
     const rows = render("PostsList", {
       basePath,
       error: null,
@@ -59,7 +97,21 @@ test("the post list sends the full slug to the scoped detail route", () => {
     const params = match(url.pathname);
     assert.ok(params);
     assert.equal(params.slug, slug);
+    // App Router encodes the matched value again before passing it to the page.
+    const { value } = dynamicParam.getDynamicParam(
+      params,
+      "slug",
+      "d",
+      null,
+      null,
+    );
+    assert.ok(typeof value === "string");
+    await checkPost(value, slug, url.pathname);
   }
+});
+
+test("the post page treats an incomplete percent escape as text", async () => {
+  await checkPost("bad%2", "bad%2", "/w/acme/p/news/posts/bad%252");
 });
 
 function switcher(loading = false) {
