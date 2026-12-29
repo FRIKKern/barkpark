@@ -42,6 +42,9 @@ func TestTinkerSuggest(t *testing.T) {
 func TestTinkerLongLines(t *testing.T) {
 	var posts, gotLen atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		if r.Method == http.MethodPost {
 			posts.Add(1)
 			b, _ := io.ReadAll(r.Body)
