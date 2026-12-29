@@ -1,3 +1,7 @@
+import { createRequire } from 'node:module'
+import { runInNewContext } from 'node:vm'
+import { chromium } from 'playwright'
+import ts from 'typescript'
 import { describe, it, expect } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -154,4 +158,65 @@ describe('the template derives totalPages from the corpus, not from the cursor',
     expect(fn).not.toMatch(/result\?\.count/)
     expect(fn).not.toMatch(/documents\.length/)
   })
+})
+
+it('keeps Newer and Older on screen at 390px with nine page numbers', async () => {
+  // The template has no installed Next app. Use the workspace React runtime
+  // and render next/link as the anchor a reader gets in the browser.
+  const require = createRequire(import.meta.url)
+  const fromReact = createRequire(require.resolve('@barkpark/react/package.json'))
+  const { renderToStaticMarkup } = fromReact('react-dom/server')
+  const fileName = path.join(BLOG, 'app', 'components', 'Pagination.tsx')
+  const { outputText } = ts.transpileModule(await fs.readFile(fileName, 'utf8'), {
+    fileName,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
+  })
+  const exports = {} as { Pagination: (props: Record<string, unknown>) => unknown }
+  runInNewContext(outputText, {
+    exports,
+    require(id: string) {
+      if (id === 'next/link') return { __esModule: true, default: 'a' }
+      if (id === '../../lib/page-param') return { pageWindow }
+      return fromReact(id)
+    },
+  })
+  const html = renderToStaticMarkup(
+    exports.Pagination({ currentPage: 50, totalPages: pageCount(500, POSTS_PER_PAGE), basePath: '/' }),
+  )
+
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    // Only the layout utilities used here and the starter's px-6 main padding.
+    await page.setContent(`
+      <style>
+        body { margin: 0; padding: 0 1.5rem; font-family: system-ui, sans-serif }
+        ul { margin: 0; padding: 0; list-style: none }
+        .text-sm { font-size: .875rem; line-height: 1.25rem }
+        .flex { display: flex }
+        .flex-wrap { flex-wrap: wrap }
+        .items-center { align-items: center }
+        .justify-between { justify-content: space-between }
+        .justify-center { justify-content: center }
+        .whitespace-nowrap { white-space: nowrap }
+        .gap-2 { gap: .5rem }
+        .px-2 { padding-inline: .5rem }
+      </style>
+      ${html}
+    `)
+    expect(await page.locator('nav li').count()).toBe(9)
+    for (const name of ['Previous page', 'Next page']) {
+      const box = await page.getByRole('link', { name }).boundingBox()
+      if (!box) throw new Error(`Missing link: ${name}`)
+      expect(box.width).toBeGreaterThan(0)
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(390)
+    }
+  } finally {
+    await browser.close()
+  }
 })
