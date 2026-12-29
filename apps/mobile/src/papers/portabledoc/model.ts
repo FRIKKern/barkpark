@@ -84,7 +84,7 @@ export function paragraphInline(b: Record<string, unknown>): Inline[] | string {
  * Only a run of UNMARKED whitespace text leaves is blank; a number, any other
  * inline type, any marked run, or a leaf with prose under `value` or legacy
  * `text` keeps the paragraph. */
-function textLeafValue(n: Record<string, unknown>): string {
+export function textLeafValue(n: Record<string, unknown>): string {
   return str(n.value) || str(n.text)
 }
 
