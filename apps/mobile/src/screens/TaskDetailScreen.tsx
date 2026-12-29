@@ -55,7 +55,7 @@ export function TaskDetailScreen({
   connection: InstanceConnection
   docId: string
   draft: TaskDraft
-  onDraftChange: (draft: TaskDraft) => void
+  onDraftChange: (update: (prev: TaskDraft) => TaskDraft) => void
   fallbackTitle?: string
   onBack: () => void
   /** Navigate to another task (parent / child) — the list screen owns the
@@ -68,7 +68,7 @@ export function TaskDetailScreen({
     docId,
   )
   const { evidence } = draft
-  const closeEvidence = () => onDraftChange({ pulse: draft.pulse })
+  const closeEvidence = () => onDraftChange((prev) => ({ pulse: prev.pulse }))
 
   const submitStamp = () => {
     if (evidence === undefined) return
@@ -80,7 +80,7 @@ export function TaskDetailScreen({
     const text = draft.pulse.trim()
     if (text === '') return
     pulse(text)
-    onDraftChange({ ...draft, pulse: '' })
+    onDraftChange((prev) => ({ ...prev, pulse: '' }))
   }
 
   const doc = state.detail?.doc
@@ -118,7 +118,7 @@ export function TaskDetailScreen({
           state={state}
           theme={theme}
           onStampRequested={(index, met) =>
-            onDraftChange({ ...draft, evidence: { index, met, text: '' } })
+            onDraftChange((prev) => ({ ...prev, evidence: { index, met, text: '' } }))
           }
         />
         <ChildrenBlock state={state} theme={theme} onOpenTask={onOpenTask} />
@@ -165,7 +165,7 @@ export function TaskDetailScreen({
 
       {state.phase === 'ready' && (
         <View style={[styles.actionBar, { borderTopColor: theme.border, backgroundColor: theme.surface }]}>
-          {evidence !== undefined ? (
+          {holdsIt && evidence !== undefined ? (
             <View style={styles.stampRow}>
               <TextInput
                 style={[styles.input, { color: theme.text, borderColor: theme.border }]}
@@ -176,7 +176,13 @@ export function TaskDetailScreen({
                 }
                 placeholderTextColor={theme.textMuted}
                 value={evidence.text}
-                onChangeText={(text) => onDraftChange({ ...draft, evidence: { ...evidence, text } })}
+                onChangeText={(text) =>
+                  onDraftChange((prev) =>
+                    prev.evidence?.index === evidence.index && prev.evidence.met === evidence.met
+                      ? { ...prev, evidence: { ...prev.evidence, text } }
+                      : prev,
+                  )
+                }
                 multiline
                 autoFocus
               />
@@ -196,7 +202,7 @@ export function TaskDetailScreen({
                 placeholder="Pulse: what are you doing right now?"
                 placeholderTextColor={theme.textMuted}
                 value={draft.pulse}
-                onChangeText={(text) => onDraftChange({ ...draft, pulse: text })}
+                onChangeText={(text) => onDraftChange((prev) => ({ ...prev, pulse: text }))}
                 multiline
               />
               <Pressable accessibilityRole="button" onPress={submitPulse} disabled={busy}>

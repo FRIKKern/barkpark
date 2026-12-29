@@ -140,18 +140,21 @@ export function TasksScreen({ connection }: { connection: InstanceConnection }) 
   // opening a parent/child REPLACES the open task rather than growing a stack
   // this screen would then have to unwind honestly.
   if (openTask !== undefined) {
+    // A list row can say drafts.a while the Parent link says a.
+    const draftKey = openTask.docId.replace(/^drafts\./, '')
     return (
       <TaskDetailScreen
         key={openTask.docId}
         connection={connection}
         docId={openTask.docId}
-        draft={drafts.byTask.get(openTask.docId) ?? { pulse: '' }}
-        onDraftChange={(draft) => {
+        draft={drafts.byTask.get(draftKey) ?? { pulse: '' }}
+        onDraftChange={(update) => {
           setDrafts((prev) => {
             if (prev.connection !== connection) return prev
+            const draft = update(prev.byTask.get(draftKey) ?? { pulse: '' })
             const byTask = new Map(prev.byTask)
-            if (draft.pulse === '' && draft.evidence === undefined) byTask.delete(openTask.docId)
-            else byTask.set(openTask.docId, draft)
+            if (draft.pulse === '' && draft.evidence === undefined) byTask.delete(draftKey)
+            else byTask.set(draftKey, draft)
             return { connection, byTask }
           })
         }}
