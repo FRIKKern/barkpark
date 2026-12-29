@@ -29,19 +29,25 @@ describe('next steps: the cd line is one shell word', () => {
     expect(shellArg("it's")).toBe(`'it'\\''s'`)
   })
 
-  it('printNextSteps prints the quoted cd line', () => {
+  it.each([
+    ['Bad Name!', "'Bad Name!'"],
+    ['-site', './-site'],
+    ['-', './-'],
+    ['-my site', "'./-my site'"],
+    ['+1', './+1'],
+  ])('prints a cd command for %s', (dir, arg) => {
     const lines: string[] = []
     vi.spyOn(console, 'log').mockImplementation((line?: unknown) => {
       lines.push(String(line ?? ''))
     })
     printNextSteps({
-      targetDir: path.resolve(process.cwd(), 'Bad Name!'),
+      targetDir: path.resolve(process.cwd(), dir),
       pm: { name: 'npm', installCommand: 'npm install', runCommand: 'npm run' } as never,
       hostedDemo: false,
       skipGit: true,
       didInstall: true,
     })
     const plain = lines.map((l) => l.replace(/\x1b\[[0-9;]*m/g, ''))
-    expect(plain).toContain(`  cd 'Bad Name!'`)
+    expect(plain).toContain(`  cd ${arg}`)
   })
 })

@@ -22,6 +22,21 @@ describe('create-barkpark-app [directory]', () => {
     await rm(cwd, { recursive: true, force: true })
   })
 
+  it.each([
+    { args: ['--yes', '--template='] },
+    { args: ['-t', ''] },
+  ])('rejects an empty template before creating a directory with $args', async ({ args }) => {
+    const result = await execa('node', [cli, 'my-site', '--skip-install', '--skip-git', ...args], {
+      cwd,
+      reject: false,
+      timeout: 10_000,
+    })
+
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain('Unknown template "". Available: website-starter, blog-starter')
+    expect(await readdir(cwd)).toEqual([])
+  }, 60_000)
+
   it('--yes creates the nested directory and uses only its last part as the name', async () => {
     const result = await execa('node', [cli, 'apps/my-site/', '--yes', ...flags], { cwd })
 
