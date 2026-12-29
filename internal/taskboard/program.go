@@ -937,6 +937,7 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if verb, ok := m.footerVerbAt(msg.X, msg.Y); ok {
 			return m.clickFooterVerb(verb)
 		}
+		return m.mouseLeftPress(msg.Y)
 	}
 	m.pendingClose = ""
 	m.ui.Strip = ActionStrip{}
@@ -946,8 +947,6 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m.mouseWheel(-1)
 	case msg.Button == tea.MouseButtonWheelDown:
 		return m.mouseWheel(1)
-	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
-		return m.mouseLeftPress(msg.Y)
 	}
 	return m, nil
 }
@@ -1015,6 +1014,7 @@ func (m Model) mouseWheel(delta int) (tea.Model, tea.Cmd) {
 // honest no-op.
 func (m Model) mouseLeftPress(y int) (tea.Model, tea.Cmd) {
 	hits := m.ComposeHitMap()
+	m.pendingClose, m.ui.Strip = "", ActionStrip{} // after mapping the visible strip
 	if y < 0 || y >= len(hits) {
 		return m, nil
 	}

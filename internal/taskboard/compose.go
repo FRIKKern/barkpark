@@ -127,14 +127,17 @@ func Compose(m Model) string {
 	}
 	body := composeAt(m, width-gl-gr, height-1)
 	lines := strings.Split(body, "\n")
-	// Overlay the reading footer and only as many body rows as the link needs.
-	// Budget for the outer gutter before composeAt's minimum size kicks in.
-	if !m.wide && m.topFrame().Kind != FrameBoard {
-		if link := readingLink(m.ui.Strip, width-gl-gr, height-1); link != nil {
-			lines = append(lines[:height-1-len(link)], link...)
-		}
-	}
 	pad := strings.Repeat(" ", gl)
+	if link := m.readingLink(); link != nil {
+		// Use the real screen, even below composeAt's minimum size.
+		if m.width == 1 {
+			pad = ""
+		}
+		if m.height == 1 {
+			return pad + link[0]
+		}
+		lines = append(lines[:m.height-1-len(link)], link...)
+	}
 	var sb strings.Builder
 	sb.Grow(len(body) + len(lines)*(gl+1) + 1)
 	sb.WriteByte('\n')
@@ -396,26 +399,41 @@ func openTaskRefs(stack []Frame) map[string]bool {
 	return nil
 }
 
-// readingLink keeps the URL readable even without terminal hyperlink support.
-// Give each wrapped row the full destination for "Copy link" on supporting terminals.
-func readingLink(strip ActionStrip, width, height int) []string {
+// readingLink supplies the same bottom rows to the renderer and the mouse map.
+func (m Model) readingLink() []string {
+	if m.wide || m.topFrame().Kind == FrameBoard || m.height < 1 {
+		return nil
+	}
+	strip := m.ui.Strip
 	verb, url, ok := strings.Cut(strip.Message, " ")
 	if !ok || (verb != "open" && verb != "opening") || strings.IndexFunc(url, unicode.IsControl) >= 0 {
 		return nil
 	}
-	if disp(strip.Message) <= width {
-		return []string{renderActionStrip(strip, width)}
+	gl, width, _ := m.wideGeom()
+	width = min(width, m.width-gl)
+	if width < 4 {
+		return []string{"↕"}
 	}
+	if ansi.StringWidth(strip.Message) <= width {
+		return []string{stripStyle(strip.Role).Render(strip.Message)}
+	}
+	// Bubble Tea counts part of a non-ASCII hyperlink target as visible text.
+	clickable := strings.IndexFunc(url, func(r rune) bool { return r > unicode.MaxASCII }) < 0
 	lines := strings.Split(ansi.Hardwrap(url, width, true), "\n")
-	if len(lines) > height {
-		hint := "Copy link or add rows"
-		if disp(hint) > width {
-			hint = "Copy link"
+	if len(lines) > max(1, m.height-1) { // reserve Compose's leading blank row
+		hint := "Add rows"
+		if clickable && ansi.StringWidth("Copy link or add rows") <= width {
+			hint = "Copy link or add rows"
+		} else if ansi.StringWidth(hint) > width {
+			hint = "Grow"
 		}
 		lines = []string{hint}
 	}
 	for i, line := range lines {
-		lines[i] = ansi.SetHyperlink(url) + stripStyle(strip.Role).Render(line) + ansi.ResetHyperlink()
+		lines[i] = stripStyle(strip.Role).Render(line)
+		if clickable {
+			lines[i] = ansi.SetHyperlink(url) + lines[i] + ansi.ResetHyperlink()
+		}
 	}
 	return lines
 }
