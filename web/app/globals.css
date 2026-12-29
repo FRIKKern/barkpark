@@ -319,19 +319,14 @@ body {
   background: color-mix(in oklab, var(--foreground) 16%, transparent);
 }
 
-/* Search highlight — the per-word match colour is computed in JS as a
-   continuous red→green gradient and handed in via the --hl (light) / --hl-d
-   (dark) custom properties on each <mark>. We swap them by scheme here, matching
-   the same prefers-color-scheme strategy the rest of the theme uses. The
-   foreground stays inherited; the translucent background never touches it. */
+/* Each match supplies a light and a dark background. Use the page theme
+   to pick one and keep the inherited text colour. */
 mark.bp-hl {
   background-color: var(--hl);
 }
 
-@media (prefers-color-scheme: dark) {
-  mark.bp-hl {
-    background-color: var(--hl-d);
-  }
+:root[data-theme="dark"] mark.bp-hl {
+  background-color: var(--hl-d);
 }
 
 /* Inferred letters inside a CORRECTED word — the letters we filled in or changed
