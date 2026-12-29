@@ -17414,3 +17414,8 @@ msgstr "Bildet ble ikke satt inn. Det kan ikke stå her."
 #, elixir-autogen, elixir-format
 msgid "The pictures were not added. They cannot be placed here."
 msgstr "Bildene ble ikke satt inn. De kan ikke stå her."
+
+#: lib/barkpark_web/live/studio/desk/pane_component.ex:589
+#, elixir-autogen, elixir-format
+msgid "Showing %{count} matches. Narrow your search to find the rest."
+msgstr "Viser %{count} treff. Gjør søket smalere for å finne resten."

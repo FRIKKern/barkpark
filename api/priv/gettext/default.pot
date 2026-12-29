@@ -17379,3 +17379,8 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "The pictures were not added. They cannot be placed here."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/pane_component.ex:589
+#, elixir-autogen, elixir-format
+msgid "Showing %{count} matches. Narrow your search to find the rest."
+msgstr ""
