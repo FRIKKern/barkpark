@@ -10,6 +10,7 @@ defmodule Barkpark.Search.SearchCollapseTest do
 
   alias Barkpark.Content
   alias Barkpark.Repo
+  alias Barkpark.Search.DocumentsRetriever
   alias Barkpark.Search.HitEnvelope
 
   @ds "search-collapse-test"
@@ -108,6 +109,22 @@ defmodule Barkpark.Search.SearchCollapseTest do
     assert length(hits) == 5
     assert meta.collapse.counts["b4"] == 1
     assert meta.collapse.counts["b6"] == 1
+  end
+
+  test "grouped pages follow the ranked order beyond a two-hit pool", %{scope: scope} do
+    parsed = %{terms: ["legemiddelhåndtering"], phrases: [], prefixes: [], excludes: []}
+    opts = [type: "book", ranking_pool_size: 2] ++ scope
+    {plain, 5, _} = DocumentsRetriever.search(@ds, parsed, %{}, opts)
+    expected = Enum.uniq_by(plain, & &1.content["Format"])
+
+    pages =
+      for offset <- 0..2 do
+        page = [collapse: "Format", limit: 1, offset: offset] ++ opts
+        {[hit], 3, _} = DocumentsRetriever.search(@ds, parsed, %{}, page)
+        hit
+      end
+
+    assert Enum.map(pages, & &1.doc_id) == Enum.map(expected, & &1.doc_id)
   end
 
   test "a grouped page never points back to itself", %{scope: scope} do

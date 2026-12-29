@@ -349,7 +349,7 @@ defmodule BarkparkWeb.Contract.SearchTest do
       assert body_last["hasMore"] == false
     end
 
-    test "build/5 defaults offset to 0 when the opt is absent, so an existing caller that never passes :offset keeps working" do
+    test "build/5 starts at offset zero and advances by one for a single hit" do
       envelope =
         HitEnvelope.build([], 5, "hasmoreitem", %{},
           caller_context: nil,
@@ -357,7 +357,9 @@ defmodule BarkparkWeb.Contract.SearchTest do
         )
 
       assert envelope.count == 5
+      assert envelope.offset == 0
       assert envelope.hasMore == true
+      assert envelope.nextOffset == 1
     end
   end
 end
