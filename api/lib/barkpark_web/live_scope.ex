@@ -399,7 +399,10 @@ defmodule BarkparkWeb.LiveScope do
   defp authorize_read(socket, ws, proj, dataset) do
     case socket.assigns[:api_token] do
       %Barkpark.Auth.ApiToken{} = token ->
-        if seated?(token, ws), do: {:ok, :member}, else: {:error, :forbidden}
+        case Tenancy.Auth.authorize(token, ws.id, :read) do
+          :ok -> {:ok, :member}
+          err -> err
+        end
 
       _ ->
         # Access-grant admission (airdrop-grants ag-enforcement) — the socket

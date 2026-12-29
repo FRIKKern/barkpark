@@ -135,21 +135,22 @@ defmodule Barkpark.ChatHosts.WaitingMessage do
 
   @doc """
   Notes on waiting messages what happened to them: `"kept_back"`, or
-  `"without_tools"` after a restart.
+  `"without_tools"` after a restart. Returns how many were still waiting.
   """
-  def note([], _what), do: :ok
+  def note([], _what), do: {:ok, 0}
 
   def note(ids, what) do
     noted = %{what => true}
 
-    from(l in ExecutionLease,
-      where: l.id in ^ids,
-      where: ^waiting(),
-      update: [set: [turn_command: fragment("? || ?", l.turn_command, type(^noted, :map))]]
-    )
-    |> Repo.update_all([])
+    {count, _} =
+      from(l in ExecutionLease,
+        where: l.id in ^ids,
+        where: ^waiting(),
+        update: [set: [turn_command: fragment("? || ?", l.turn_command, type(^noted, :map))]]
+      )
+      |> Repo.update_all([])
 
-    :ok
+    {:ok, count}
   end
 
   def noted?(%ExecutionLease{turn_command: turn}, what), do: is_map_key(turn || %{}, what)
