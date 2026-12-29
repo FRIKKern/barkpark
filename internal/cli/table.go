@@ -12,7 +12,6 @@ import (
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
 	"github.com/FRIKKern/barkpark/internal/semrole"
-	"github.com/mattn/go-runewidth"
 )
 
 // renderTable prints a human-readable table for the common API payload shapes:
@@ -223,14 +222,10 @@ func singleObjectEnvelope(m map[string]any) (map[string]any, bool) {
 // renderKV prints a single object as aligned key: value lines.
 func renderKV(out *writer, obj map[string]any) {
 	keys := sortedKeys(obj)
-	// Width is measured in terminal display cells, not bytes or runes: a CJK
-	// ideograph is one rune but occupies two columns, so a rune width would
-	// under-pad it and shear the alignment. runewidth.StringWidth accounts for
-	// wide (east-asian) and zero-width (combining) runes; FillRight pads to that
-	// same cell width. Matches renderRows below.
+	// Measure keys in the same terminal columns as the wrapped values.
 	width := 0
 	for _, k := range keys {
-		if n := runewidth.StringWidth(k); n > width {
+		if n := ansi.StringWidth(k); n > width {
 			width = n
 		}
 	}
@@ -247,7 +242,7 @@ func renderKV(out *writer, obj map[string]any) {
 			// The value is the last thing on the line (no padding), so bare ==
 			// painted input; paintCell is a no-op unless color is on AND v is a
 			// status token.
-			out.outf("%s  %s", runewidth.FillRight(k, width), out.paintCell(v, v))
+			out.outf("%s  %s", padCell(k, width), out.paintCell(v, v))
 			continue
 		}
 		// A value that needed WRAPPING is prose, never a status token — the
@@ -257,7 +252,7 @@ func renderKV(out *writer, obj map[string]any) {
 		// line of a paragraph for no reason. Wrapped values go out unpainted.
 		for i, seg := range segs {
 			if i == 0 {
-				out.outf("%s  %s", runewidth.FillRight(k, width), seg)
+				out.outf("%s  %s", padCell(k, width), seg)
 				continue
 			}
 			out.outf("%s%s", hang, seg)
@@ -354,14 +349,10 @@ func renderRows(out *writer, rows []any, meta map[string]any) {
 		rows = wrapped
 		cols = []string{"value"}
 	}
-	// Header. Widths are measured in terminal display cells (runewidth), not
-	// bytes or runes: a CJK ideograph is one rune but two columns, and a
-	// combining mark is one rune but zero columns — a rune width would shear the
-	// alignment for either. The separator repeats "-" (one cell each) to the same
-	// cell width, and joinCols pads with FillRight to match.
+	// Measure headings and values in the same terminal columns used for padding.
 	widths := make([]int, len(cols))
 	for i, c := range cols {
-		widths[i] = runewidth.StringWidth(c)
+		widths[i] = ansi.StringWidth(c)
 	}
 	cells := make([][]string, 0, len(rows))
 	for _, r := range rows {
@@ -373,7 +364,7 @@ func renderRows(out *writer, rows []any, meta map[string]any) {
 			// single-object key:value view) intentionally shows full values.
 			s := truncateCell(cellString(obj[c]), cellMaxRunes)
 			row[i] = s
-			if n := runewidth.StringWidth(s); n > widths[i] {
+			if n := ansi.StringWidth(s); n > widths[i] {
 				widths[i] = n
 			}
 		}
@@ -413,12 +404,14 @@ func renderCountMeta(out *writer, meta map[string]any) {
 	}
 }
 
+func padCell(s string, width int) string {
+	return s + strings.Repeat(" ", max(0, width-ansi.StringWidth(s)))
+}
+
 func joinCols(cells []string, widths []int) string {
 	parts := make([]string, len(cells))
 	for i, c := range cells {
-		// FillRight pads to display-cell width (see renderRows) rather than fmt's
-		// rune-counting %-*s, so wide/zero-width runes don't shear the columns.
-		parts[i] = runewidth.FillRight(c, widths[i])
+		parts[i] = padCell(c, widths[i])
 	}
 	return strings.TrimRight(strings.Join(parts, "  "), " ")
 }
@@ -434,7 +427,7 @@ func joinCols(cells []string, widths []int) string {
 func joinColsPainted(out *writer, cells []string, widths []int) string {
 	parts := make([]string, len(cells))
 	for i, c := range cells {
-		parts[i] = out.paintCell(runewidth.FillRight(c, widths[i]), c)
+		parts[i] = out.paintCell(padCell(c, widths[i]), c)
 	}
 	return strings.TrimRight(strings.Join(parts, "  "), " ")
 }
@@ -640,25 +633,30 @@ func sanitizeCell(s string) string {
 // data is always one `-o json` away.
 const cellMaxRunes = 60
 
-// truncateCell caps s at max terminal DISPLAY CELLS, appending "..." when it
-// overflows. Display-width-aware (runewidth), NOT rune-count: a CJK ideograph is
-// one rune but occupies two columns, so a 40-ideograph cell is 80 cells — a
-// rune-count cap would let it blow the very column-width budget the cap exists to
-// enforce (and shear the table renderRows/joinCols measure in the same cells).
-// runewidth.Truncate is rune-safe (never splits a multibyte rune) and reserves
-// room for the tail, so the result's display width is always <= max.
 func truncateCell(s string, max int) string {
-	if max < 0 {
-		max = 0
+	if max < 4 {
+		return truncateColumns(s, max, "")
 	}
-	if runewidth.StringWidth(s) <= max {
+	return truncateColumns(s, max, "...")
+}
+
+// Reserve the suffix only on overflow. Walk whole graphemes even when
+// the first rune is ASCII, as in a keycap emoji.
+func truncateColumns(s string, limit int, suffix string) string {
+	if ansi.StringWidth(s) <= limit {
 		return s
 	}
-	// No room for the 3-cell ellipsis: truncate bare (still rune-safe).
-	if max < 4 {
-		return runewidth.Truncate(s, max, "")
+	remaining := limit - ansi.StringWidth(suffix)
+	end := 0
+	for end < len(s) {
+		cluster, width := ansi.FirstGraphemeCluster(s[end:], ansi.GraphemeWidth)
+		if width > remaining {
+			break
+		}
+		remaining -= width
+		end += len(cluster)
 	}
-	return runewidth.Truncate(s, max, "...")
+	return s[:end] + suffix
 }
 
 // fieldsProjectionFlag is the manifest flag whose value is a comma-separated
