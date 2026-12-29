@@ -3,6 +3,7 @@ import path from 'node:path'
 import { AVAILABLE_TEMPLATES, DEFAULT_TEMPLATE, type TemplateName } from './constants.js'
 
 export interface PromptAnswers {
+  targetDir: string
   projectName: string
   template: TemplateName
   hostedDemo: boolean
@@ -21,6 +22,13 @@ export interface PromptInputs {
 
 export function normalizeProjectName(raw: string): string {
   return path.basename(String(raw).trim())
+}
+
+function projectTarget(directory: string) {
+  return {
+    targetDir: path.resolve(directory.trim()),
+    projectName: normalizeProjectName(directory),
+  }
 }
 
 // Validate a non-interactively-supplied project name (a positional dir arg or
@@ -79,28 +87,27 @@ export async function runPrompts(inputs: PromptInputs): Promise<PromptAnswers> {
     if (err) throw new Error(err)
   }
 
-  const defaults: PromptAnswers = {
-    projectName: normalizeProjectName(inputs.targetArg ?? 'my-barkpark-site'),
-    template: inputs.templateArg ?? DEFAULT_TEMPLATE,
-    hostedDemo: inputs.hostedDemoFlag,
-    install: !inputs.skipInstall,
-    git: !inputs.skipGit,
-  }
-
+  const defaultName = 'my-barkpark-site'
   if (inputs.yesFlag) {
-    return defaults
+    return {
+      ...projectTarget(inputs.targetArg ?? defaultName),
+      template: inputs.templateArg ?? DEFAULT_TEMPLATE,
+      hostedDemo: inputs.hostedDemoFlag,
+      install: !inputs.skipInstall,
+      git: !inputs.skipGit,
+    }
   }
 
-  const projectName = inputs.targetArg
-    ? normalizeProjectName(inputs.targetArg)
-    : await p.text({
-        message: 'Project name?',
-        placeholder: 'my-barkpark-site',
-        defaultValue: 'my-barkpark-site',
-        validate: promptNameValidator,
-      })
+  const directory =
+    inputs.targetArg ??
+    (await p.text({
+      message: 'Project name?',
+      placeholder: defaultName,
+      defaultValue: defaultName,
+      validate: promptNameValidator,
+    }))
 
-  if (p.isCancel(projectName)) {
+  if (p.isCancel(directory)) {
     p.cancel('Scaffold aborted.')
     process.exit(0)
   }
@@ -148,7 +155,7 @@ export async function runPrompts(inputs: PromptInputs): Promise<PromptAnswers> {
   }
 
   return {
-    projectName: normalizeProjectName(projectName),
+    ...projectTarget(directory),
     template,
     hostedDemo: inputs.hostedDemoFlag,
     install: Boolean(install),

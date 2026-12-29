@@ -7,7 +7,6 @@ import type { PmInfo } from './pm.js'
 
 export interface PostInstallOptions {
   targetDir: string
-  projectName: string
   pm: PmInfo
   hostedDemo: boolean
   skipGit: boolean
@@ -72,11 +71,11 @@ export function shellArg(dir: string): string {
 }
 
 export function printNextSteps(opts: PostInstallOptions): void {
-  const rel = path.relative(process.cwd(), opts.targetDir) || opts.projectName
+  const rel = path.relative(process.cwd(), opts.targetDir)
   const lines: string[] = []
   lines.push('')
   lines.push(pc.bold('Next steps:'))
-  lines.push(`  ${pc.cyan('cd')} ${shellArg(rel)}`)
+  if (rel) lines.push(`  ${pc.cyan('cd')} ${shellArg(rel)}`)
   if (!opts.didInstall) {
     lines.push(`  ${pc.cyan(opts.pm.installCommand)}`)
   }

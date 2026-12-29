@@ -36,7 +36,6 @@ describe('next steps: the cd line is one shell word', () => {
     })
     printNextSteps({
       targetDir: path.resolve(process.cwd(), 'Bad Name!'),
-      projectName: 'Bad Name!',
       pm: { name: 'npm', installCommand: 'npm install', runCommand: 'npm run' } as never,
       hostedDemo: false,
       skipGit: true,
