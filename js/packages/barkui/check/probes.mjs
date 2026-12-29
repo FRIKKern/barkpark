@@ -89,7 +89,10 @@ export function installHelpers(lists) {
     })
   }
   const describe = (el) => (el ? `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''} "${(el.textContent || '').trim().slice(0, 30)}"` : 'nothing')
-  const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+  const frame = (mark = undefined) => new Promise((r) => {
+    mark?.('waiting for a frame')
+    requestAnimationFrame(() => requestAnimationFrame((time) => { mark?.('function'); r(time) }))
+  })
   const hasText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
   const carries = (el) => hasText(el) || !!el.querySelector(':scope > svg')
   /** Every element in the stage with a box: the part's elements, all that is inside them, the demo frame. */
@@ -647,7 +650,8 @@ export function installHelpers(lists) {
       way, and after a key (`kind` 'key'), which the browser follows by scrolling the element with focus into view, a
       scroll into view of that element would move nothing (or nothing has focus). After the pointer, whose focus the
       browser never scrolls, only the first two. Motion with no end is left to the read, whose gate names it. */
-  const afterAct = async ([who, kind]) => {
+  const afterAct = async ([who, kind], mark) => {
+    mark?.('waiting for rest and frames')
     const moved = kind === 'key' ? focused() : null
     const unscrolled = () => intoView(moved)
     await frame()
@@ -661,13 +665,15 @@ export function installHelpers(lists) {
     if (at) throw new Error(`${FOCUS_UNSEEN}: after ${who}, ${describe(moved)} has focus outside the view of ${at}, and no scroll has brought it in`)
   }
   /** The door before a read: the page comes to rest inside the bound, or the read is red by name. */
-  const still = async (who) => {
+  const still = async (who, mark) => {
+    mark?.('waiting for rest')
     await toRest()
     atRest(who)
   }
   /** Waits until the page is at rest (inside the bound), then until every part's computed colours read the same on
       two frames 50ms apart (at most 2s). */
-  const settle = async () => {
+  const settle = async (mark) => {
+    mark?.('waiting for rest, frames and colours')
     const read = () => [...document.querySelectorAll('[data-slot]')].map((el) => {
       const s = raw.getComputedStyle(el)
       return `${s.color}|${s.backgroundColor}|${s.borderTopColor}|${s.boxShadow}`

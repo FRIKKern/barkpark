@@ -202,14 +202,16 @@ export function installDrawn() {
     })
   let sheet = null
   /** In the reference tab: lay out each thing alone on its own ground, at the top of the document; returns the box. */
-  const alone = async (list) => {
+  const alone = async (list, mark) => {
     // Laid out through restyle, so the cells' sizes, set after a first measure, start no transition.
     let at = null
     const layout = () => h.restyle('the reference page laid out', () => (at = layOut(list)))
     layout()
     // Layout requests the faces these labels use. If a face is loading, the first boxes may have fallback metrics.
     const loading = document.fonts.status === 'loading'
+    mark?.('waiting for reference fonts')
     const faces = await document.fonts.ready
+    mark?.('function')
     const failed = [...faces].find((face) => face.status === 'error')
     if (failed) throw new Error(`the reference page could not load ${failed.family} (${failed.style})`)
     if (loading) layout()

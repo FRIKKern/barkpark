@@ -38,8 +38,9 @@ export const NOT_IDLE = `the page was not idle once in ${IDLE_MS / 1000} s, when
 // Runs in the isolated world: the page's styling, read at once (ms 0) or once the page has been idle (null when it
 // has not been within ms). Rule text is read wherever the world may read it; a linked sheet it may not read counts by
 // its file name. A <style> is named by its id, if it has one, so a fail says which sheet changed.
-async function snapshot([own, ms]) {
+async function snapshot([own, ms], mark) {
   if (ms) {
+    mark?.('waiting for idle')
     const idle = await new Promise((done) => {
       const late = setTimeout(() => done(false), ms)
       requestIdleCallback(() => {
@@ -47,6 +48,7 @@ async function snapshot([own, ms]) {
         done(true)
       })
     })
+    mark?.('function')
     if (!idle) return null
   }
   const rules = (s) => { try { return [...s.cssRules].map((r) => r.cssText).join('\n') } catch { return null } }
@@ -77,30 +79,88 @@ const WORLD_TIMEOUT_MS = REST_WAIT_MS + 4000
 // settle() can wait another 2 s for rest and 2 s for colours. Leave 2 s for its frames and CDP.
 const SETTLE_TIMEOUT_MS = 2 * REST_WAIT_MS + 2000 + 2000
 
-export const settlePage = (page) => page.barkCheck(() => window.__barkCheck.settle(), null, SETTLE_TIMEOUT_MS, 'settling the page')
+export const settlePage = (page) => page.barkCheck((_, mark) => window.__barkCheck.settle(mark), null, SETTLE_TIMEOUT_MS, 'settling the page')
 
 /** Runs functions in an isolated world of the page's main frame: it shares the DOM with the page but
     none of its script, so nothing the page (a demo) does to its globals or prototypes reaches it.
-    `fn` is serialised; it gets one JSON argument and may return a promise. */
-export async function isolate(page, name) {
+    `fn` is serialised; it gets one JSON argument and may return a promise. A second parameter opts into wait signals. */
+export async function isolate(page, name, at = {}) {
   const cdp = await limit(() => page.context().newCDPSession(page), WORLD_TIMEOUT_MS, `opening the ${name} CDP session`, page)
-  const ask = (method, params, ms = WORLD_TIMEOUT_MS, what = name) => limit(() => cdp.send(method, params), ms, `${what} ${method}`, page)
+  const ask = (method, params, ms = WORLD_TIMEOUT_MS, what = name, detail) => limit(() => cdp.send(method, params), ms, `${what} ${method}`, page, detail)
   const { frameTree } = await ask('Page.getFrameTree')
   const { executionContextId } = await ask('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: name, grantUniveralAccess: true })
-  return async (fn, arg = null, ms = WORLD_TIMEOUT_MS, what = name) => {
-    // In a world with the check's helpers, every call first lets what moves and has an end come to rest, inside
-    // settle's bound (toRest, probes.mjs): a call reads on a page at rest, or the gate there is red by name.
-    const expression = `(async () => { await globalThis.__barkCheck?.toRest?.(); return (${source(fn)})(${JSON.stringify(arg)}) })()`
-    const { result, exceptionDetails } = await ask('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true, awaitPromise: true }, ms, what)
-    if (exceptionDetails) throw new Error(String(exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0])
-    return result.value
+  // Send in session order, without waiting for optional diagnostics to succeed.
+  const pending = new Map()
+  let next = 0, spare
+  const now = () => { try { return performance.now() } catch { return NaN } }
+  try {
+    cdp.on('Runtime.bindingCalled', ({ name, executionContextId: id, payload }) => {
+      if (id !== executionContextId || name !== '__barkTiming') return
+      const [key, index, phase] = payload.split(':')
+      pending.get(key)?.(Number(index), phase)
+    })
+    void cdp.send('Runtime.addBinding', { name: '__barkTiming', executionContextId }).catch(() => {})
+  } catch { /* Reading the page does not depend on a timing binding. */ }
+  return async (fn, arg = null, ms = WORLD_TIMEOUT_MS, what = name, target = null) => {
+    // Reuse the expression only after every signal arrived, so V8 can cache repeated reads.
+    const key = spare ?? String(++next)
+    spare = undefined
+    const origin = new Error()
+    const code = source(fn)
+    const { part, skin, scheme, surface, partPages } = at
+    if (target) for (const field of Object.keys(target)) at[field] = undefined
+    const expression = `(async () => {
+      let index = 0
+      const mark = phase => { try { if (index >= 0) globalThis.__barkTiming('${key}:' + index++ + ':' + phase) } catch {} }
+      mark('waiting for initial rest')
+      await globalThis.__barkCheck?.toRest?.()
+      mark('function')
+      try { return await (${code})(${JSON.stringify(arg)}${fn.length === 2 ? ', mark' : ''}) } finally { mark('finish'); index = -1 }
+    })()`
+    const sent = now()
+    const elapsed = () => Math.round(now() - sent)
+    const signals = []
+    pending.set(key, (index, phase) => signals.push(index === signals.length ? { phase, ms: elapsed() } : null))
+    // Only Node's clock. These are intervals between received signals, including transport.
+    const timeline = (total) => {
+      const site = origin.stack?.split('\n')[2]?.match(/[^/\\ ()]+\.mjs:\d+:\d+/)?.[0]
+      const label = fn.name || code.match(/__barkCheck\.(\w+)/)?.[1] || 'anonymous'
+      const call = [part, skin, scheme, surface, target && 'to ' + Object.values(target).join(' '), label, site].filter(Boolean).join(' ')
+      if (!Number.isFinite(total) || total < 0) return call + ' timing missing'
+      const line = `${call} total=${total}ms (includes waits, frames and timers)`
+      let last = 'sent', time = 0
+      const gaps = []
+      for (const signal of signals) {
+        if (!signal || !Number.isFinite(signal.ms) || signal.ms < time || signal.ms > total) return line + ' signal times missing'
+        gaps.push(`${last} → ${signal.phase}=${signal.ms - time}ms`)
+        last = signal.phase
+        time = signal.ms
+      }
+      if (!gaps.length) return line + ' waiting for first signal, page times missing'
+      gaps.push(`${last === 'finish' ? 'reply' : 'since last signal'}=${total - time}ms`)
+      return line + ' Node gaps: ' + gaps.join(', ') + (last === 'finish' ? '' : ' (finish missing)')
+    }
+    const describe = (total = elapsed()) => {
+      try { return timeline(total) } catch { return 'timing missing' }
+    }
+    try {
+      const { result, exceptionDetails } = await ask('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true, awaitPromise: true }, ms, what, describe)
+      if (exceptionDetails) throw new Error(String(exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0])
+      if (target) Object.assign(at, target)
+      return result.value
+    } finally {
+      pending.delete(key)
+      if (signals.at(-1)?.phase === 'finish' && signals.every(Boolean)) spare = key
+      const duration = elapsed()
+      if (partPages && (!partPages.longest || duration > partPages.longest.elapsed)) partPages.longest = { elapsed: Number.isFinite(duration) ? duration : -1, line: `${what} ${describe(duration)}` }
+    }
   }
 }
 
 /** A reader of the page's styling, in an isolated world of its own: at once, or with `idle` once the page has been
     idle (null when it has not been within IDLE_MS). */
-export async function styleReader(page) {
-  const run = await isolate(page, 'barkui-guard')
+export async function styleReader(page, at) {
+  const run = await isolate(page, 'barkui-guard', at)
   return (idle = false) => {
     const wait = idle ? IDLE_MS : 0
     // The idle retry adds its full 10 s wait to the ordinary evaluation budget.

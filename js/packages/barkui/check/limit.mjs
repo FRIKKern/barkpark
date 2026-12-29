@@ -20,11 +20,11 @@ export const pageDeadline = (page) => lifetimes.get(page)?.signal.reason
 export const checkPage = (page) => lifetimes.get(page)?.signal.throwIfAborted()
 
 /** Start a call on a live page. The first deadline also rejects its other pending calls. */
-export function limit(call, ms, what, page) {
-  return runWithDeadline(call, ms, what, page ? lifetime(page) : new AbortController())
+export function limit(call, ms, what, page, detail = undefined) {
+  return runWithDeadline(call, ms, what, page ? lifetime(page) : new AbortController(), detail)
 }
 
-async function runWithDeadline(call, ms, what, deadline) {
+async function runWithDeadline(call, ms, what, deadline, detail = undefined) {
   const { signal } = deadline
   signal.throwIfAborted()
   let abandon
@@ -32,7 +32,10 @@ async function runWithDeadline(call, ms, what, deadline) {
     abandon = () => reject(signal.reason)
     signal.addEventListener('abort', abandon, { once: true })
   })
-  const timer = setTimeout(() => deadline.abort(new DeadlineError(`${what} timed out after ${ms / 1000}s`)), ms)
+  const timer = setTimeout(() => {
+    const why = detail ? `: ${detail()}` : ''
+    deadline.abort(new DeadlineError(`${what} timed out after ${ms / 1000}s${why}`))
+  }, ms)
   try {
     const value = await Promise.race([call(), late])
     signal.throwIfAborted()
