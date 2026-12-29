@@ -194,3 +194,40 @@ func TestDiffScrollAfterResize(t *testing.T) {
 		t.Fatalf("k after resize: got row %d, want a visible move to %d", d.m.diffScroll, want)
 	}
 }
+
+func TestScrollThroughHiddenResize(t *testing.T) {
+	visible := tea.WindowSizeMsg{Width: 46, Height: 32}
+	for _, tc := range []struct {
+		name   string
+		hidden tea.WindowSizeMsg
+		diff   bool
+	}{
+		{"help too short", tea.WindowSizeMsg{Width: 100, Height: 4}, false},
+		{"help zero size", tea.WindowSizeMsg{}, false},
+		{"diff too narrow", tea.WindowSizeMsg{Width: 15, Height: 42}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDesk(t)
+			d.send("initial size", visible)
+			scroll := func() int { return d.m.helpScroll }
+			if tc.diff {
+				d.m.diffOpen = true
+				d.m.diffLines = strings.Fields(strings.Repeat("old new ", 30))
+				scroll = func() int { return d.m.diffScroll }
+			} else {
+				d.press("?")
+			}
+			d.press("G")
+			row, before := scroll(), d.m.View()
+			d.send("hide", tc.hidden)
+			d.send("restore", visible)
+			if scroll() != row || d.m.View() != before {
+				t.Fatalf("restored row %d, want the same view at row %d", scroll(), row)
+			}
+			d.press("k")
+			if scroll() != row-1 || d.m.View() == before {
+				t.Fatalf("first k after restore: got row %d, want a visible move to %d", scroll(), row-1)
+			}
+		})
+	}
+}
