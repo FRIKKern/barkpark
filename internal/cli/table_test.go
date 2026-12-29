@@ -6,6 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/FRIKKern/barkpark/internal/cloudclient"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 )
@@ -27,10 +28,9 @@ func TestTruncateCell(t *testing.T) {
 		{"keycap", "ab1️⃣cde", 6, "ab..."},
 		{"combining accent", "abe\u0301cdef", 6, "abe\u0301..."},
 		{"flag without ellipsis", "🇳🇴x", 1, ""},
-		// Rune-safe: the cap counts DISPLAY RUNES; the first 7 runes of a string
-		// that starts with 3 multibyte chars are æøå + 4 x's, then "...".
+		// The limit counts columns. Here æøå and four x's take seven columns.
 		{"multibyte rune-safe", "æøå" + strings.Repeat("x", 100), 10, "æøåxxxx..."},
-		// max < 4 has no room for "..."; return the first max runes bare, never
+		// max < 4 has no room for "..."; return the whole graphemes that fit, never
 		// a negative slice bound (which would panic).
 		{"max zero", "hello", 0, ""},
 		{"max one no ellipsis", "hello", 1, "h"},
@@ -197,6 +197,88 @@ func TestRenderKVFlagKey(t *testing.T) {
 	if got := buf.String(); got != "ab  south\n🇳🇴  north\n" {
 		t.Errorf("misaligned values: %q", got)
 	}
+}
+
+func TestCommandTableColumns(t *testing.T) {
+	const north, south = "🇳🇴 Norge", "🇳🇴 Sør"
+	var buf bytes.Buffer
+	out := &writer{stdout: &buf, output: "table"}
+	check := func(name, heading, marker string) {
+		t.Run(name, func(t *testing.T) {
+			want, count := -1, 0
+			for _, line := range strings.Split(buf.String(), "\n") {
+				if heading != "" && strings.Contains(line, heading) {
+					want = ansi.StringWidth(line[:strings.Index(line, heading)])
+				}
+				prefix, _, found := strings.Cut(line, marker)
+				if !found {
+					continue
+				}
+				count++
+				got := ansi.StringWidth(prefix)
+				if heading == "" && count == 1 {
+					want = got // The deploy summary has no column headings.
+				}
+				if got != want {
+					t.Errorf("%q at column %d, want %d in %q", marker, got, want, line)
+				}
+			}
+			if count != 2 {
+				t.Fatalf("expected two rows with %q:\n%s", marker, buf.String())
+			}
+		})
+		buf.Reset()
+	}
+
+	t.Run("groq", func(t *testing.T) {
+		docGroqTable(out, []byte(`[{"title":"🇳🇴 Norge","next":"one"},{"title":"🇳🇴 Sør","next":"two"}]`))
+		want := "title     next\n--------  ----\n🇳🇴 Norge  one\n🇳🇴 Sør    two\n"
+		if buf.String() != want {
+			t.Errorf("got %q, want %q", buf.String(), want)
+		}
+	})
+	buf.Reset()
+
+	renderMemberTable(out, []cloudclient.TeamMember{{Email: north, Role: "reader"}, {Email: south, Role: "reader"}})
+	check("members", "ROLE", "reader")
+	renderInvitationTable(out, []cloudclient.TeamInvitation{{Email: north, Role: "reader"}, {Email: south, Role: "reader"}})
+	check("invitations", "ROLE", "reader")
+
+	rows := []rankedBarkpark{
+		{Status: "up", BP: cloudclient.Barkpark{Name: north, HealthStatus: "healthy"}},
+		{Status: "up", BP: cloudclient.Barkpark{Name: south, HealthStatus: "healthy"}},
+	}
+	renderStatusRows(out, rows)
+	check("status", "HEALTH", "healthy")
+	rows[1].BP.Name = "Sør"
+	renderStatusDeploy(out, &statusDeployReading{}, rows)
+	check("deploy", "", "no deploy rows")
+	renderVerifyProbes(out, []cloudclient.VerifyProbe{{Name: north}, {Name: south}})
+	check("verify", "STATUS", "failed")
+
+	renderFleetTable(out, []cloudclient.UsageInstanceRow{{Name: north}, {Name: south}})
+	check("fleet", "DOCS", "—")
+	a, b := north, south
+	renderUsageMeters(out, map[string]cloudclient.UsageMeter{
+		"documents": {Value: 1.0, MeasuredAt: &a, Source: "sample"},
+		"datasets":  {Value: 2.0, MeasuredAt: &b, Source: "sample"},
+	}, nil)
+	check("meters", "SOURCE", "sample")
+
+	renderHzTable(out, []string{"NAME", "TYPE"}, [][]string{{north, "node"}, {south, "node"}})
+	check("hetzner", "TYPE", "node")
+
+	withTempConfigHome(t)
+	if err := SaveConfig(&Config{KnownServers: []ServerEntry{
+		{Name: north, Server: "https://north.example.test"},
+		{Name: south, Server: "https://south.example.test"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if code := runServers(out, nil); code != exitOK {
+		t.Fatalf("servers exited with %d", code)
+	}
+	check("servers", "SERVER", "https://")
 }
 
 func TestRenderRowsAlignsWideRunes(t *testing.T) {
