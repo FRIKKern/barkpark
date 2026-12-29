@@ -110,7 +110,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   # from the desk's scope goes back to the list.
   @impl true
   def update(%{refresh: true}, socket) do
-    socket = socket |> assign(back_to: nil) |> load()
+    socket = socket |> assign(back_to: nil) |> reload()
 
     case socket.assigns.task do
       nil ->
@@ -177,13 +177,24 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     {:noreply, socket |> assign(tab: tab, task: nil, back_to: nil) |> load()}
   end
 
+  def handle_event("more-done", _params, socket) do
+    lists = socket.assigns.lists
+    socket = load(socket, lists.done_pages + 1)
+
+    # Continue keyboard navigation at the first newly revealed title.
+    case Enum.at(socket.assigns.lists.done, length(lists.done)) do
+      nil -> {:noreply, socket}
+      task -> {:noreply, assign(socket, back_to: task.doc_id)}
+    end
+  end
+
   # "Change status", in a row or in the task's view (`TaskStatus`).
   def handle_event("status", %{"id" => id}, socket) when is_binary(id) do
     %{assigns: assigns} = socket
 
     case TaskStatus.toggle(id, assigns[:write_authz], read_opts(socket)) do
       :ok ->
-        socket = socket |> assign(refusal: nil) |> load()
+        socket = socket |> assign(refusal: nil) |> reload()
 
         case socket.assigns.task do
           %{doc_id: ^id} -> {:noreply, show(socket, id, socket.assigns.walk)}
@@ -216,7 +227,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   end
 
   def handle_event("discard", _params, socket) do
-    {:noreply, socket |> close_create() |> assign(back_to: :tab) |> load()}
+    {:noreply, socket |> close_create() |> assign(back_to: :tab) |> reload()}
   end
 
   def handle_event("create", %{"task" => params, "form_token" => token}, socket)
@@ -282,7 +293,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
 
   def handle_event("back", _params, socket) do
     back_to = if socket.assigns.task, do: socket.assigns.task.doc_id, else: :tab
-    {:noreply, socket |> assign(task: nil, back_to: back_to) |> load()}
+    {:noreply, socket |> assign(task: nil, back_to: back_to) |> reload()}
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
@@ -315,11 +326,16 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   defp keep_refusal(%{assigns: %{refusal: {id, _} = refusal}}, id), do: refusal
   defp keep_refusal(_socket, _id), do: nil
 
-  defp load(socket) do
+  defp reload(socket), do: load(socket, socket.assigns.lists.done_pages)
+
+  defp load(socket, done_pages \\ 1) do
     lists =
       case seated_read_opts(socket) do
-        {:ok, opts} -> TasksRead.list(socket.assigns.tab, opts)
-        :error -> %{todo: [], done: [], more: 0}
+        {:ok, opts} ->
+          TasksRead.list(socket.assigns.tab, Keyword.put(opts, :done_pages, done_pages))
+
+        :error ->
+          TasksRead.empty_list()
       end
 
     listed? = Enum.any?(lists.todo ++ lists.done, &(&1.doc_id == socket.assigns.back_to))
@@ -497,6 +513,12 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           <ul class="tasks-list" aria-label={gettext("Done")}>
             <.row :for={task <- @lists.done} task={task} back_to={@back_to} myself={@myself} writable?={@writable?} />
           </ul>
+          <p :if={@lists.done_more > 0} class="tasks-more">
+            {ngettext("1 more task is not shown", "%{count} more tasks are not shown", @lists.done_more)}
+            <button type="button" class="btn-text" phx-click="more-done" phx-target={@myself}>
+              {gettext("Show more")}
+            </button>
+          </p>
         </details>
       <% end %>
     </div>

@@ -50,19 +50,27 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
   def available?(%{id: ws_id}) when is_binary(ws_id), do: PaperTaskSeam.resolver(ws_id) != nil
   def available?(_), do: false
 
+  @doc false
+  def empty_list, do: %{todo: [], done: [], more: 0, done_more: 0, done_pages: 1}
+
   @doc """
-  One list: `%{todo: rows, done: rows, more: n}`, each group the newest
-  first and one page long (`ListQuery.page_size/0`); `more` counts the To Do
-  rows past that page. `tab` is `"all"` or `"document"`; the document tab
-  with no `:target` is empty.
+  Newest first, one page of To Do and up to `:done_pages` of Done (default one).
+  `more` and `done_more` count the remaining rows in each group.
+  `tab` is `"all"` or `"document"`; the document tab with no `:target` is empty.
 
   `opts`: `:dataset`, `:workspace_id` and `:project_id` (all required), `:target`.
   """
-  @spec list(String.t(), keyword()) :: %{todo: [map()], done: [map()], more: non_neg_integer()}
+  @spec list(String.t(), keyword()) :: %{
+          todo: [map()],
+          done: [map()],
+          more: non_neg_integer(),
+          done_more: non_neg_integer(),
+          done_pages: pos_integer()
+        }
   def list("document", opts) do
     case Keyword.get(opts, :target) do
       id when is_binary(id) -> read_list(opts, id)
-      _ -> %{todo: [], done: [], more: 0}
+      _ -> empty_list()
     end
   end
 
@@ -79,12 +87,26 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
       todo =
         ListQuery.page(filters(ListQuery.statuses() -- (@done ++ @hidden), target), page_opts)
 
-      done = ListQuery.page(filters(@done, target), page_opts)
-      %{todo: todo.rows, done: done.rows, more: max(0, todo.total - length(todo.rows))}
+      # A newly finished task shifts every page boundary. Read all visible
+      # pages again and keep one row per task even if it moves between reads.
+      filter = filters(@done, target)
+      first = ListQuery.page(filter, page_opts)
+      pages = min(first.pages, Keyword.get(opts, :done_pages, 1))
+      rest = Enum.flat_map(2..pages//1, &ListQuery.page(%{filter | page: &1}, page_opts).rows)
+      done = Enum.uniq_by(first.rows ++ rest, & &1.doc_id)
+      done_ids = MapSet.new(done, & &1.doc_id)
+
+      %{
+        todo: Enum.reject(todo.rows, &MapSet.member?(done_ids, &1.doc_id)),
+        more: max(0, todo.total - length(todo.rows)),
+        done: done,
+        done_more: max(0, first.total - length(done)),
+        done_pages: pages
+      }
     else
       page = ListQuery.page(filters([], target), page_opts)
       rows = Enum.map(page.rows, &%{&1 | status: nil})
-      %{todo: rows, done: [], more: max(0, page.total - length(rows))}
+      %{empty_list() | todo: rows, more: max(0, page.total - length(rows))}
     end
   end
 
