@@ -357,18 +357,15 @@ export function normalizeHit(raw: unknown): FindHit | null {
   const type = str(doc._type);
   if (!id || !type) return null;
   const slug = deriveSlug(doc);
-  // `Envelope.render` spreads `content` to the top level (no nested `content`
-  // key); `status` is a column it doesn't render, so derive it from `_draft`.
   const content = (doc.content as RawDoc | undefined) ?? {};
   const facets: Record<string, string> = { type };
+  // The API counts publication state. Authors can use `status` for other purposes.
   const status =
-    str(doc.status) ??
-    str(content.status) ??
-    (typeof doc._draft === "boolean"
+    typeof doc._draft === "boolean"
       ? doc._draft
         ? "draft"
         : "published"
-      : undefined);
+      : str(doc.status) ?? str(content.status);
   const author = str(doc.author) ?? str(content.author);
   const category = str(doc.category) ?? str(content.category);
   if (status) facets.status = status;
