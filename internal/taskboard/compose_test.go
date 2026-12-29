@@ -606,6 +606,71 @@ func TestReadingActTargetsSubject(t *testing.T) {
 	}
 }
 
+func TestReadingStudioAddress(t *testing.T) {
+	old := openURL
+	t.Cleanup(func() { openURL = old })
+	openURL = func(string) error { return errFakeLaunch }
+
+	for _, width := range []int{80, 46, 128} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			m := composeFixture()
+			m.wideBoardCols = 0 // use the default split
+			m.cfg.BaseURL = "https://example.test"
+			m, _ = step(t, m, tea.WindowSizeMsg{Width: width, Height: 18})
+			m.ui.Cursor = visibleRowIndex(m, composeSubjectID)
+			m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+			before := m.View()
+			m, _ = step(t, m, runes("o"))
+			view := m.View()
+			url := StudioTaskURL(m.cfg.BaseURL, composeSubjectID)
+			assertWidthSafe(t, view, width)
+			lines := strings.Split(ansi.Strip(view), "\n")
+			if len(lines) != m.height {
+				t.Fatalf("got %d rows, want %d", len(lines), m.height)
+			}
+			// Remove only the line breaks and Compose's one-column left gutter.
+			if !strings.Contains(strings.ReplaceAll(ansi.Strip(view), "\n ", ""), url) {
+				t.Fatalf("missing full Studio address %q", url)
+			}
+			rows := 1
+			if width == 46 {
+				rows = 2
+				if !strings.Contains(view, ansi.SetHyperlink(url)) {
+					t.Error("wrapped link has no single copyable destination")
+				}
+			}
+			if width == 128 && !strings.HasPrefix(lines[len(lines)-1], " open "+url) {
+				t.Error("wide board lost its original address strip")
+			}
+			keep := m.height - rows
+			if strings.Join(lines[:keep], "\n") != strings.Join(strings.Split(ansi.Strip(before), "\n")[:keep], "\n") {
+				t.Error("address displaced unrelated rows")
+			}
+			m, _ = step(t, m, runes("z")) // unbound key clears the strip without moving
+			if m.View() != before {
+				t.Error("the original view did not return")
+			}
+		})
+	}
+}
+
+func TestReadingStudioAddressTallerThanWindow(t *testing.T) {
+	m := composeFixture()
+	m.width, m.height = 46, 8
+	m = m.enterTask(composeSubjectID)
+	url := StudioTaskURL("https://example.test", strings.Repeat("a", 300))
+	m.ui.Strip = ActionStrip{Message: "open " + url, Role: RoleWarn}
+	view := m.View()
+	assertWidthSafe(t, view, m.width)
+	if strings.Count(view, "\n")+1 > m.height || !strings.Contains(view, ansi.SetHyperlink(url)) || !strings.Contains(ansi.Strip(view), "Copy link") {
+		t.Fatal("an oversized link must fit and keep its full copy target")
+	}
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: 46, Height: 16})
+	if !strings.Contains(strings.ReplaceAll(ansi.Strip(m.View()), "\n ", ""), url) {
+		t.Fatal("a taller window should reveal the whole address")
+	}
+}
+
 // ── Wide two-pane mouse routing (charter D12) ────────────────────────────────
 
 // lineContaining returns the 0-based index of the first line whose stripped text
