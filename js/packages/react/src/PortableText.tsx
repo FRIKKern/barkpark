@@ -211,6 +211,10 @@ function renderBlock(
   return createElement('p', { key }, children)
 }
 
+// React also walks the resulting tree recursively. Keep deeper items as
+// siblings at the last safe depth, in source order and with their own list type.
+const MAX_LIST_DEPTH = 64
+
 // Zero ends a list. Imported list levels may be missing, fractional or non-numeric.
 function listLevel(node: PortableTextNode | null | undefined): number {
   if (node?._type !== 'block' || !node.listItem) return 0
@@ -272,7 +276,7 @@ export function PortableText(props: PortableTextProps): ReactElement {
 
   // Consume one list at the cursor. A change of type among siblings starts a
   // new list, but a deeper item belongs to this item regardless of its type.
-  function renderList(parentLevel: number): ReactElement {
+  function renderList(parentLevel: number, depth = 1): ReactElement {
     const first = value[i] as PortableTextBlock
     const listType = first.listItem!
     // Nested lists share their parent with spans keyed by their numeric index.
@@ -284,7 +288,9 @@ export function PortableText(props: PortableTextProps): ReactElement {
       const level = listLevel(block)
       const liKey = block._key ?? `${key}-${items.length}`
       const children = renderChildren(block, components, miss)
-      while (listLevel(value[i]) > level) children.push(renderList(level))
+      while (depth < MAX_LIST_DEPTH && listLevel(value[i]) > level) {
+        children.push(renderList(level, depth + 1))
+      }
       items.push(
         ListItem
           ? createElement(ListItem, { value: block, key: liKey, children })

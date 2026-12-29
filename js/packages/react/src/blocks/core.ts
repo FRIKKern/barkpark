@@ -518,16 +518,23 @@ const list: Emit = (b, ctx) => {
   const task = b.task === true
   const items = asList(b.items)
     .map((item) => {
-      const body = `<span>${renderInlines(itemInlines(item))}</span>${renderBlocks(listChildren(item), ctx)}`
-      if (!task) return `<li>${body}</li>`
+      const words = `<span>${renderInlines(itemInlines(item))}</span>`
+      const children = renderBlocks(listChildren(item), ctx)
+      if (!task) return `<li>${words}${children}</li>`
 
       const checked = isMap(item) && item.checked === true
       const label = ctx.t(checked ? 'Done' : 'To do')
-      return (
-        `<li class="bp-checklist__item" data-checked="${checked}">` +
+      // A checked row strikes every checklist body below it. Keep sublists
+      // inside the li but outside that row, indented by the box plus its gap.
+      const split = checked && children !== ''
+      const tag = split ? 'div' : 'li'
+      const row =
+        `<${tag} class="bp-checklist__item" data-checked="${checked}">` +
         `<input type="checkbox" class="bp-checklist__box" disabled${checked ? ' checked' : ''} aria-label="${escapeAttr(label)}">` +
-        `<span class="bp-checklist__body">${body}</span></li>`
-      )
+        `<span class="bp-checklist__body">${words}${split ? '' : children}</span></${tag}>`
+      return split
+        ? `<li style="list-style:none">${row}<div style="margin-inline-start:1.55em">${children}</div></li>`
+        : row
     })
     .join('')
   if (task) return `<ul class="bp-checklist">${items}</ul>`
