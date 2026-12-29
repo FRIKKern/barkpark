@@ -26,7 +26,7 @@ import (
 	"time"
 
 	"github.com/FRIKKern/barkpark/internal/cloudclient"
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // --- the vitals fences (charter D67) -----------------------------------------
@@ -2163,11 +2163,11 @@ func renderStatusRowsWith(out *writer, rows []rankedBarkpark, withCommit bool) {
 	}
 	widths := make([]int, len(headers))
 	for i, h := range headers {
-		widths[i] = runewidth.StringWidth(h)
+		widths[i] = ansi.StringWidth(h)
 	}
 	for _, row := range cells {
 		for i, c := range row {
-			if n := runewidth.StringWidth(c); n > widths[i] {
+			if n := ansi.StringWidth(c); n > widths[i] {
 				widths[i] = n
 			}
 		}
@@ -2529,17 +2529,13 @@ func renderStatusDeploy(out *writer, rd *statusDeployReading, ranked []rankedBar
 
 	width := 0
 	for _, r := range ranked {
-		if n := runewidth.StringWidth(r.BP.Name); n > width {
+		if n := ansi.StringWidth(sanitizeCell(r.BP.Name)); n > width {
 			width = n
 		}
 	}
 	for _, r := range ranked {
 		name := sanitizeCell(r.BP.Name)
-		pad := width - runewidth.StringWidth(r.BP.Name)
-		if pad < 0 {
-			pad = 0
-		}
-		out.outf("  %s%s  %s", name, strings.Repeat(" ", pad), statusDeployLine(rd.Boxes[r.BP.ID], rd.MinSample))
+		out.outf("  %s  %s", padCell(name, width), statusDeployLine(rd.Boxes[r.BP.ID], rd.MinSample))
 	}
 	if rd.OrphanRows > 0 {
 		out.outf("  %d census site row(s) (%d attempted) belong to no box in this fleet listing and are in NO line above — run `bp cloud deployments` to see them.",

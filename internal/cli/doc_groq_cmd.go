@@ -23,7 +23,7 @@ import (
 
 	"github.com/FRIKKern/barkpark/internal/apiclient"
 	"github.com/FRIKKern/barkpark/internal/manifest"
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const (
@@ -370,7 +370,7 @@ func docGroqTable(out *writer, payload []byte) bool {
 
 	widths := make([]int, len(cols))
 	for i, c := range cols {
-		widths[i] = runewidth.StringWidth(c)
+		widths[i] = ansi.StringWidth(c)
 	}
 	cells := make([][]string, len(rows))
 	for n, r := range rows {
@@ -379,7 +379,7 @@ func docGroqTable(out *writer, payload []byte) bool {
 		for i, c := range cols {
 			s := truncateCell(cellString(obj[c]), cellMaxRunes)
 			cells[n][i] = s
-			if w := runewidth.StringWidth(s); w > widths[i] {
+			if w := ansi.StringWidth(s); w > widths[i] {
 				widths[i] = w
 			}
 		}

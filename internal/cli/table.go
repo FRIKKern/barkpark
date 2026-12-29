@@ -404,6 +404,7 @@ func renderCountMeta(out *writer, meta map[string]any) {
 	}
 }
 
+// padCell adds spaces up to width. Measure column widths with ansi.StringWidth.
 func padCell(s string, width int) string {
 	return s + strings.Repeat(" ", max(0, width-ansi.StringWidth(s)))
 }

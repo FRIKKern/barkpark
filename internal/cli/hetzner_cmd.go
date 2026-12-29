@@ -42,8 +42,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
-	"github.com/mattn/go-runewidth"
 
 	"github.com/FRIKKern/barkpark/internal/hetzner"
 )
@@ -449,18 +449,14 @@ func renderHzTable(out *writer, headers []string, rows [][]string) {
 			r[i] = truncateCell(r[i], cellMaxRunes)
 		}
 	}
-	// Widths are measured in terminal display cells (runewidth), not bytes or
-	// runes: a CJK ideograph is one rune but two columns, and a combining mark
-	// is one rune but zero columns — a rune width would shear the alignment for
-	// either. FillRight pads to that same cell width. Matches table.go.
 	widths := make([]int, len(headers))
 	for i, h := range headers {
-		widths[i] = runewidth.StringWidth(h)
+		widths[i] = ansi.StringWidth(h)
 	}
 	for _, r := range rows {
 		for i := range headers {
 			if i < len(r) {
-				if n := runewidth.StringWidth(r[i]); n > widths[i] {
+				if n := ansi.StringWidth(r[i]); n > widths[i] {
 					widths[i] = n
 				}
 			}
@@ -478,7 +474,7 @@ func renderHzTable(out *writer, headers []string, rows [][]string) {
 	line := func(cells []string, paint bool) string {
 		parts := make([]string, len(cells))
 		for i, c := range cells {
-			padded := runewidth.FillRight(c, widths[i])
+			padded := padCell(c, widths[i])
 			if paint && out.color && i < len(tinters) {
 				padded = paintChromeCell(tinters[i], padded, c)
 			}
