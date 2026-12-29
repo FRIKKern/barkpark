@@ -149,7 +149,7 @@ defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
     for door <- ["studio", "studio_flat"] do
       ctx = conversation(default)
       {person, way_in} = who!(door, :person, ctx, default)
-      {:ok, page, _html} = build_conn() |> init_test_session(way_in) |> live(address(door, ctx))
+      {:ok, page, _html} = scoped_conn() |> init_test_session(way_in) |> live(address(door, ctx))
       render_submit(element(page, "form[phx-submit=send]"), %{"message" => "The words"})
       render(page)
       assert [sent] = Repo.all(where(ExecutionLease, session_id: ^ctx.sid))
@@ -162,7 +162,7 @@ defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
 
   # Another chat on the same host, so the one that waits is left alone.
   defp let_in?("api", raw, ctx) do
-    build_conn()
+    scoped_conn()
     |> put_req_header("authorization", "Bearer " <> raw)
     |> put_req_header("content-type", "application/json")
     |> post("/v1/chat/sessions/#{chat!(ctx.host)}/messages", Jason.encode!(%{content: "Me?"}))
@@ -176,7 +176,7 @@ defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
 
   # The page opens, and on the chat itself.
   defp opens?(way_in, path, sid) do
-    case build_conn() |> init_test_session(way_in) |> live(path) do
+    case scoped_conn() |> init_test_session(way_in) |> live(path) do
       {:ok, page, _html} -> :sys.get_state(page.pid).socket.assigns.store_session_id == sid
       {:error, _redirect} -> false
     end

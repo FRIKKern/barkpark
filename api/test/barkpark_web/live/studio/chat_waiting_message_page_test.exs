@@ -527,7 +527,7 @@ defmodule BarkparkWeb.Studio.ChatWaitingMessagePageTest do
   end
 
   defp post!(raw, sid, words) do
-    build_conn()
+    scoped_conn()
     |> put_req_header("authorization", "Bearer " <> raw)
     |> put_req_header("content-type", "application/json")
     |> post("/v1/chat/sessions/#{sid}/messages", Jason.encode!(%{content: words}))
