@@ -148,6 +148,26 @@ await check("the History panel closed: where opening a document puts it, All fie
   assert.equal(active(), "bp-group-tab-all-fields", "not Classic, which the shell keeps hidden");
 });
 
+await check("widening a revision with History closed moves focus from History to the document", async () => {
+  const { window, document, patch, active, tick } = page({ history: false, tabs: false }, { script: false });
+  const narrow = new window.EventTarget();
+  window.matchMedia = () => narrow;
+  window.eval(read(ASSETS, SCRIPT));
+  patch({ revision: true });
+  const back = document.createElement("button");
+  back.setAttribute("data-desk-revision-back", "");
+  back.textContent = "History";
+  document.getElementById("p-form-holder").prepend(back);
+  back.focus();
+  assert.equal(document.activeElement, back);
+
+  back.hidden = true;
+  back.blur();
+  narrow.dispatchEvent(new window.Event("change"));
+  await tick();
+  assert.equal(active(), "revert");
+});
+
 await check("no field groups either: the footer's Revert to revision", async () => {
   const { excerpt, patch, active } = page({ history: false, tabs: false });
   excerpt().focus();

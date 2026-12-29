@@ -39,7 +39,7 @@ defmodule BarkparkWeb.Studio.DeskHistoryRevisionTest do
     history = path <> ",changesInspectorTab=history,inspect=sanity%2Fstructure%2Fhistory"
     revision = history <> ",rev=#{rev.id}"
     row = ~s([data-desk-revision="#{rev.id}"])
-    %{conn: conn, history: history, revision: revision, row: row}
+    %{conn: conn, history: history, revision: revision, row: row, type: type, id: id}
   end
 
   test "a revision has a way back to History, including after a reload", %{
@@ -78,6 +78,20 @@ defmodule BarkparkWeb.Studio.DeskHistoryRevisionTest do
       refute has_element?(page, back)
       refute has_element?(page, "[data-desk-revision-footer]")
     end
+  end
+
+  test "deleting the document elsewhere removes the revision's History button and footer", ctx do
+    {:ok, view, _} = live(ctx.conn, ctx.revision)
+    render_async(view, 5_000)
+    assert has_element?(view, "[data-desk-revision-back]", "History")
+    assert has_element?(view, "[data-desk-revision-footer]")
+
+    {:ok, _} = Content.delete_document(ctx.id, ctx.type, @dataset)
+    send(view.pid, {:document_changed, %{type: ctx.type, doc_id: ctx.id, mutation: "delete"}})
+
+    assert has_element?(view, "[data-desk-edit-gone]", "This document has been deleted.")
+    refute has_element?(view, "[data-desk-revision-footer]")
+    refute has_element?(view, "[data-desk-revision-back]")
   end
 
   unless System.get_env("BP_STUDIO_BROWSER_TEST") == "1" do
