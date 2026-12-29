@@ -181,11 +181,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     lists = socket.assigns.lists
     socket = load(socket, lists.done_pages + 1)
 
-    # Continue keyboard navigation at the first newly revealed title.
-    case Enum.at(socket.assigns.lists.done, length(lists.done)) do
-      nil -> {:noreply, socket}
-      task -> {:noreply, assign(socket, back_to: task.doc_id)}
-    end
+    seen = MapSet.new(lists.done, & &1.doc_id)
+    first = Enum.find(socket.assigns.lists.done, &(&1.doc_id not in seen))
+    {:noreply, assign(socket, back_to: if(first, do: first.doc_id, else: :done_end))}
   end
 
   # "Change status", in a row or in the task's view (`TaskStatus`).
@@ -521,6 +519,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           </p>
         </details>
       <% end %>
+      <p :if={@back_to == :done_end} id="dk-tasks-end" class="tasks-end" tabindex="-1" phx-mounted={JS.focus()}>
+        {gettext("No more completed tasks")}
+      </p>
     </div>
     """
   end
