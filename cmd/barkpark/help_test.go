@@ -202,6 +202,7 @@ func TestScrollThroughHiddenResize(t *testing.T) {
 		hidden tea.WindowSizeMsg
 		diff   bool
 	}{
+		{"help controls only", tea.WindowSizeMsg{Width: 100, Height: 5}, false},
 		{"help too short", tea.WindowSizeMsg{Width: 100, Height: 4}, false},
 		{"help zero size", tea.WindowSizeMsg{}, false},
 		{"diff too narrow", tea.WindowSizeMsg{Width: 15, Height: 42}, true},
@@ -229,5 +230,41 @@ func TestScrollThroughHiddenResize(t *testing.T) {
 				t.Fatalf("first k after restore: got row %d, want a visible move to %d", scroll(), row-1)
 			}
 		})
+	}
+}
+
+func TestHelpResizeVisibleRows(t *testing.T) {
+	for _, width := range []int{46, 100} {
+		seen, hidden := false, false
+		for height := 1; height <= 12; height++ {
+			d := newDesk(t)
+			d.send("initial size", tea.WindowSizeMsg{Width: 32, Height: 16})
+			d.press("?", "G")
+			saved := d.m.helpScroll
+			d.send("too short", tea.WindowSizeMsg{Width: 100, Height: 4})
+			d.send("too narrow", tea.WindowSizeMsg{Width: 15, Height: 32})
+			d.send("resize", tea.WindowSizeMsg{Width: width, Height: height})
+			last := helpMaxScroll(width, d.m.paneHeight())
+			if saved <= last {
+				t.Fatalf("need a resize that would move row %d, got limit %d", saved, last)
+			}
+			// Bubble Tea keeps the bottom of an oversized frame. On the last
+			// page the final description ends in "entry" at both widths.
+			lines := strings.Split(d.m.View(), "\n")
+			screen := strings.Join(lines[maxInt(0, len(lines)-height):], "\n")
+			want := saved
+			if strings.Contains(screen, "entry") {
+				seen = true
+				want = last
+			} else {
+				hidden = true
+			}
+			if d.m.helpScroll != want {
+				t.Errorf("%dx%d: got row %d, want %d with this screen:\n%s", width, height, d.m.helpScroll, want, screen)
+			}
+		}
+		if !seen || !hidden {
+			t.Fatalf("width %d: did not exercise both hidden and visible Help text", width)
+		}
 	}
 }
