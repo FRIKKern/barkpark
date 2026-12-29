@@ -360,7 +360,7 @@ func (w *writer) emitStructured(payload map[string]any) bool {
 		w.renderJSON(payload)
 		return true
 	case "yaml":
-		w.renderYAML(toGeneric(payload))
+		w.renderYAML(yamlGeneric(payload))
 		return true
 	}
 	return false
@@ -395,6 +395,17 @@ func (w *writer) renderYAML(v any) {
 	fmt.Fprint(w.stdout, sb.String())
 }
 
+// Keep JSON field names and exact number tokens. Decoding into float64
+// would round integers above 2^53 before the YAML writer sees them.
+func yamlGeneric(v any) any {
+	b, _ := json.Marshal(v)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var out any
+	_ = dec.Decode(&out)
+	return out
+}
+
 // Typed lists (including slices of structs) need their JSON field names
 // before the writer decides whether to put a value on the same line.
 func yamlValue(v any) any {
@@ -411,7 +422,7 @@ func yamlValue(v any) any {
 		if list.Len() == 0 {
 			return []any{}
 		}
-		return toGeneric(v)
+		return yamlGeneric(v)
 	}
 	return v
 }
@@ -514,9 +525,9 @@ func needsYAMLQuote(s string) bool {
 	return looksLikeYAMLScalar(s)
 }
 
-// yamlNumberRE matches the YAML 1.1/1.2 int and float forms ParseFloat refuses:
-// 0x1F, 0o17, 0b101, 1_000, .5, .inf, .nan (sign and case allowed).
-var yamlNumberRE = regexp.MustCompile(`(?i)^(?:[-+]?(?:0b[01_]+|0o[0-7_]+|0x[0-9a-f_]+|[0-9][0-9_]*(?:\.[0-9_]*)?(?:e[-+]?[0-9]+)?|\.[0-9][0-9_]*(?:e[-+]?[0-9]+)?|\.inf)|\.nan)$`)
+// Quote number-shaped strings conservatively. Some readers accept a sign
+// after a base prefix, so we need not validate the digits for each base.
+var yamlNumberRE = regexp.MustCompile(`(?i)^[-+]?(?:0[box][+-]?[0-9a-f]*|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|\.(?:inf|nan))$`)
 
 // yamlDateRE matches a YAML 1.1 date (2026-12-04, 2026-1-4), which PyYAML reads
 // back as a date. Timestamps with a time carry a colon and are quoted already.
@@ -537,36 +548,10 @@ func looksLikeYAMLScalar(s string) bool {
 	if _, err := strconv.ParseFloat(s, 64); err == nil {
 		return true
 	}
-	// A leading-zero all-digit run (0755) parses as decimal via ParseFloat above,
-	// but be explicit: a YAML 1.1 reader may treat it as octal, so quote it.
-	if len(s) > 1 && s[0] == '0' {
-		allDigit := true
-		for _, r := range s {
-			if r < '0' || r > '9' {
-				allDigit = false
-				break
-			}
-		}
-		if allDigit {
-			return true
-		}
-	}
-	// go-yaml strips underscores even in exponents and accepts a sign
-	// after a binary or octal prefix. Keep these strings as text too.
-	if len(s) > 0 && strings.ContainsRune("+-0123456789", rune(s[0])) {
-		plain := strings.ReplaceAll(s, "_", "")
-		if strings.HasPrefix(plain, "0b") || strings.HasPrefix(plain, "0o") {
-			base := 2
-			if plain[1] == 'o' {
-				base = 8
-			}
-			if _, err := strconv.ParseInt(plain[2:], base, 64); err == nil {
-				return true
-			}
-		}
-		if plain != s && strings.ContainsAny(plain, "0123456789") && yamlNumberRE.MatchString(plain) {
-			return true
-		}
+	// Go YAML drops underscores throughout a number, even in the base
+	// prefix or exponent. A leading underscore still starts a plain word.
+	if !strings.HasPrefix(s, "_") {
+		s = strings.ReplaceAll(s, "_", "")
 	}
 	return yamlNumberRE.MatchString(s) || yamlDateRE.MatchString(s)
 }
