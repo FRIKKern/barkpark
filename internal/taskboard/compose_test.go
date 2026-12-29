@@ -727,6 +727,99 @@ func TestReadingStudioAddressTallerThanWindow(t *testing.T) {
 	}
 }
 
+func readerWithChild(t *testing.T, w, h int, path string) Model {
+	t.Helper()
+	old := openURL
+	t.Cleanup(func() { openURL = old })
+	openURL = func(string) error { return errFakeLaunch }
+	m := composeFixture()
+	m.cfg.BaseURL = "https://example.test" + path
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: w, Height: h})
+	m.ui.Cursor = visibleRowIndex(m, composeSubjectID)
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = step(t, m, runes("j"))
+	if top := m.topFrame(); top.Ref != composeSubjectID || top.Cursor != 1 {
+		t.Fatalf("expected the second child selected, got %+v", top)
+	}
+	return m
+}
+
+func TestReadingAddressEnter(t *testing.T) {
+	for _, tc := range []struct {
+		w, h int
+		path string
+		want string
+	}{
+		{30, 10, "", "https://example.test"},
+		{46, 7, "/" + strings.Repeat("a", 300), "Copy link or add rows"},
+	} {
+		t.Run(fmt.Sprintf("%dx%d", tc.w, tc.h), func(t *testing.T) {
+			m := readerWithChild(t, tc.w, tc.h, tc.path)
+			before, selected := m.View(), m.topFrame()
+			m, _ = step(t, m, runes("o"))
+			if lineContaining(before, "Debounce") < 0 || lineContaining(m.View(), "Debounce") >= 0 || lineContaining(m.View(), tc.want) < 0 {
+				t.Fatalf("address or hint did not cover the child:\n%s", m.View())
+			}
+			m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+			if m.topFrame() != selected || m.View() != before {
+				t.Fatalf("first Enter should reveal the selection, got %+v", m.topFrame())
+			}
+			m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+			if got := m.topFrame().Ref; got != "sse-debounce" {
+				t.Fatalf("second Enter opened %q", got)
+			}
+		})
+	}
+}
+
+func TestReadingAddressResize(t *testing.T) {
+	m := readerWithChild(t, 4, 9, "")
+	m, _ = step(t, m, runes("o"))
+	url := StudioTaskURL(m.cfg.BaseURL, composeSubjectID)
+	for _, size := range []struct {
+		w, h int
+		fits bool
+	}{
+		{4, 9, false}, {4, 40, true}, {4, 20, false}, {4, 21, true},
+		{3, 21, false}, {3, 31, true}, {4, 9, false}, {4, 40, true},
+	} {
+		m, _ = step(t, m, tea.WindowSizeMsg{Width: size.w, Height: size.h})
+		rows := strings.Split(m.View(), "\n")
+		if len(rows) != size.h || len(m.ComposeHitMap()) != size.h {
+			t.Fatalf("%dx%d: screen and mouse map must fit", size.w, size.h)
+		}
+		for i, row := range rows {
+			rows[i] = strings.TrimPrefix(ansi.Strip(ansi.Truncate(row, size.w, "")), " ")
+		}
+		want := "↕"
+		if size.fits {
+			want = url
+		}
+		if !strings.HasSuffix(strings.Join(rows, ""), want) {
+			t.Errorf("%dx%d: want %q at the bottom, got %q", size.w, size.h, want, rows[len(rows)-1])
+		}
+	}
+}
+
+func TestReadingAddressInput(t *testing.T) {
+	for _, msg := range []tea.Msg{
+		runes("j"), runes("k"), runes("G"), runes("d"), runes("o"), runes("c"), runes("x"),
+		leftClick(7), tea.MouseMsg{Button: tea.MouseButtonWheelDown, Y: 7},
+	} {
+		m := readerWithChild(t, 30, 10, "")
+		before := m.topFrame()
+		m, _ = step(t, m, runes("o"))
+		m, _ = step(t, m, motionAt(2, 7))
+		if m.ui.HoverStop != -1 || m.ui.Strip.Message == "" {
+			t.Fatal("hover reached a covered stop or dismissed the link")
+		}
+		m, cmd := step(t, m, msg)
+		if m.topFrame() != before || m.ui.Strip.Message != "" || cmd != nil {
+			t.Errorf("%v should only dismiss the link, got %+v, strip %q", msg, m.topFrame(), m.ui.Strip.Message)
+		}
+	}
+}
+
 // ── Wide two-pane mouse routing (charter D12) ────────────────────────────────
 
 // lineContaining returns the 0-based index of the first line whose stripped text
