@@ -449,6 +449,120 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
     end
   end
 
+  defp search_oaks(conn, base) do
+    view = open(conn, base, @big_type)
+    type_in(view, "Oak")
+    assert wait_for(fn -> box_attr(view, "aria-activedescendant") != nil end)
+    [pane] = view |> doc() |> LazyHTML.query(@list) |> LazyHTML.attribute("id")
+    assert row_ids(view) == oak_ids(pane, 1..100)
+    {view, pane}
+  end
+
+  defp oak_ids(pane, numbers), do: for(i <- numbers, do: "#{pane}-item-dlb-oak-#{i}")
+
+  defp refresh_search(view, pane) do
+    Phoenix.LiveView.send_update(view.pid, PaneComponent, id: pane, refresh: true)
+    render_async(view, 5_000)
+  end
+
+  test "a save moves match 101 to the top before scrolling and the light follows its document",
+       %{conn: conn, base: base} do
+    matching_docs(101, "Oak")
+    {view, pane} = search_oaks(conn, base)
+    key(view, "ArrowDown")
+    lit = "#{pane}-item-dlb-oak-2"
+    assert box_attr(view, "aria-activedescendant") == lit
+
+    # Change the order without sending a refresh before the scroll.
+    later = DateTime.add(DateTime.utc_now(), 60, :second)
+
+    {1, _} =
+      Repo.update_all(
+        from(d in Document, where: d.type == ^@big_type and d.title == "Oak 101"),
+        set: [updated_at: later]
+      )
+
+    bottom(view)
+    assert row_ids(view) == oak_ids(pane, [101 | Enum.to_list(1..100)])
+    assert box_attr(view, "aria-activedescendant") == lit
+    refute has_element?(view, @list <> " .dk-list-more")
+
+    {1, _} =
+      Repo.update_all(
+        from(d in Document, where: d.type == ^@big_type and d.title == "Oak 002"),
+        set: [updated_at: DateTime.add(later, 1, :second)]
+      )
+
+    refresh_search(view, pane)
+    assert row_ids(view) == oak_ids(pane, [2, 101, 1 | Enum.to_list(3..100)])
+    assert box_attr(view, "aria-activedescendant") == lit
+    view |> element(@form) |> render_submit(%{"q" => "Oak"})
+    assert_patch(view, "#{base}/#{@big_type};dlb-oak-2")
+  end
+
+  test "scroll and refresh agree when an exact match won the last place on a short page",
+       %{conn: conn, base: base} do
+    matching_docs(101, "Oak")
+
+    {1, _} =
+      Repo.update_all(
+        from(d in Document, where: d.type == ^@big_type and d.title == "Oak 101"),
+        set: [title: "Oak", content: %{"title" => "Oak"}]
+      )
+
+    {view, pane} = search_oaks(conn, base)
+    bottom(view)
+    assert row_ids(view) == oak_ids(pane, 1..101)
+    for _ <- 1..100, do: key(view, "ArrowDown")
+    lit = "#{pane}-item-dlb-oak-101"
+    assert box_attr(view, "aria-activedescendant") == lit
+
+    {ws, proj} = Barkpark.TenancyFixtures.ensure_default_scope!()
+    scope = [workspace_id: ws.id, project_id: proj.id]
+
+    Repo.insert!(%Document{
+      type: @big_type,
+      dataset: @dataset,
+      dataset_id: Content.resolve_read_dataset_id(@dataset, scope),
+      workspace_id: ws.id,
+      project_id: proj.id,
+      doc_id: "dlb-oak-0",
+      title: "Oak 000",
+      content: %{"title" => "Oak 000"},
+      status: "published",
+      rev: "rev-oak-0",
+      updated_at: DateTime.add(DateTime.utc_now(), 60, :second)
+    })
+
+    refresh_search(view, pane)
+    assert row_ids(view) == oak_ids(pane, 0..99) ++ [lit]
+    assert has_element?(view, @list <> " .dk-list-more")
+    bottom(view)
+    assert row_ids(view) == oak_ids(pane, 0..101)
+    assert box_attr(view, "aria-activedescendant") == lit
+    refresh_search(view, pane)
+    assert row_ids(view) == oak_ids(pane, 0..101)
+    assert box_attr(view, "aria-activedescendant") == lit
+    view |> element(@form) |> render_submit(%{"q" => "Oak"})
+    assert_patch(view, "#{base}/#{@big_type};dlb-oak-101")
+  end
+
+  test "the space for more results disappears when the last match is gone", %{
+    conn: conn,
+    base: base
+  } do
+    matching_docs(101, "Oak")
+    {view, pane} = search_oaks(conn, base)
+    assert has_element?(view, @list <> " .dk-list-more")
+
+    {1, _} =
+      Repo.delete_all(from(d in Document, where: d.type == ^@big_type and d.title == "Oak 101"))
+
+    bottom(view)
+    assert row_ids(view) == oak_ids(pane, 1..100)
+    refute has_element?(view, @list <> " .dk-list-more")
+  end
+
   test "a new search starts on its own first page after scrolling", %{conn: conn, base: base} do
     matching_docs(101, "Oak")
     birch = matching_docs(101, "Birch")
@@ -587,7 +701,7 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
   end
 
   @tag capture_log: true
-  test "a failed page keeps the matches and the next scroll retries it", %{
+  test "a failed page keeps the matches and can be retried by scrolling or clicking Retry", %{
     conn: conn,
     base: base
   } do
@@ -604,8 +718,8 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
 
     Application.put_env(:barkpark, PaneComponent,
       reader: fn pane, node, dataset, scope, title ->
-        if match?(%{search: "Oak", query: %{offset: 100}}, pane) and
-             :atomics.add_get(attempts, 1, 1) == 1 do
+        if match?(%{search: "Oak", query: %{offset: 0, limit: 200}}, pane) and
+             :atomics.add_get(attempts, 1, 1) <= 2 do
           raise DBConnection.ConnectionError, message: "page unavailable"
         end
 
@@ -619,6 +733,10 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
     assert has_element?(view, @list <> ~s( [role="alert"] button), "Retry")
     bottom(view)
     assert :atomics.get(attempts, 1) == 2
+    assert titles(view) == first
+    view |> element(@list <> ~s( [role="alert"] button), "Retry") |> render_click()
+    render_async(view, 5_000)
+    assert :atomics.get(attempts, 1) == 3
     assert titles(view) == expected
     refute has_element?(view, @list <> ~s( [role="alert"]))
   end
