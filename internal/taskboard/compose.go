@@ -399,21 +399,27 @@ func openTaskRefs(stack []Frame) map[string]bool {
 	return nil
 }
 
+// The narrow reader covers part of the document with the address or its hint.
+func (m Model) readingAddress() string {
+	if m.wide || m.topFrame().Kind == FrameBoard || m.width < 1 || m.height < 1 {
+		return ""
+	}
+	verb, url, ok := strings.Cut(m.ui.Strip.Message, " ")
+	if !ok || (verb != "open" && verb != "opening") || strings.IndexFunc(url, unicode.IsControl) >= 0 {
+		return ""
+	}
+	return url
+}
+
 // readingLink supplies the same bottom rows to the renderer and the mouse map.
 func (m Model) readingLink() []string {
-	if m.wide || m.topFrame().Kind == FrameBoard || m.height < 1 {
+	url := m.readingAddress()
+	if url == "" {
 		return nil
 	}
 	strip := m.ui.Strip
-	verb, url, ok := strings.Cut(strip.Message, " ")
-	if !ok || (verb != "open" && verb != "opening") || strings.IndexFunc(url, unicode.IsControl) >= 0 {
-		return nil
-	}
 	gl, width, _ := m.wideGeom()
-	width = min(width, m.width-gl)
-	if width < 4 {
-		return []string{"↕"}
-	}
+	width = min(width, max(1, m.width-gl)) // Compose drops the gutter at one column.
 	if ansi.StringWidth(strip.Message) <= width {
 		return []string{stripStyle(strip.Role).Render(strip.Message)}
 	}
@@ -421,6 +427,9 @@ func (m Model) readingLink() []string {
 	clickable := strings.IndexFunc(url, func(r rune) bool { return r > unicode.MaxASCII }) < 0
 	lines := strings.Split(ansi.Hardwrap(url, width, true), "\n")
 	if len(lines) > max(1, m.height-1) { // reserve Compose's leading blank row
+		if width < 4 {
+			return []string{"↕"}
+		}
 		hint := "Add rows"
 		if clickable && ansi.StringWidth("Copy link or add rows") <= width {
 			hint = "Copy link or add rows"
@@ -430,6 +439,9 @@ func (m Model) readingLink() []string {
 		lines = []string{hint}
 	}
 	for i, line := range lines {
+		if width == 1 && ansi.StringWidth(line) > width {
+			return []string{"↕"} // A wide character cannot fit even on its own.
+		}
 		lines[i] = stripStyle(strip.Role).Render(line)
 		if clickable {
 			lines[i] = ansi.SetHyperlink(url) + lines[i] + ansi.ResetHyperlink()

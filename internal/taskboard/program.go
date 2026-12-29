@@ -687,7 +687,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.wideDragging = false
 	m.wideDividerHover = false
 	m.cancelHover(true)
-	if key != "x" {
+	linkOpen := m.readingAddress() != ""
+	if key != "x" || linkOpen {
 		m.pendingClose = ""
 	}
 	m.ui.Strip = ActionStrip{}
@@ -724,6 +725,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.manualRefresh()
 	}
 
+	// Reveal the reader before a key can move or act on a covered stop.
+	if linkOpen {
+		return m, nil
+	}
 	if m.wide && m.wideFocus == wideFocusBoard {
 		return m.handleBoardKey(key)
 	}
@@ -932,6 +937,10 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 	if msg.Action == tea.MouseActionRelease {
 		return m, nil // the press acted; the release is not an input of its own
+	}
+	if m.readingAddress() != "" {
+		m.pendingClose, m.ui.Strip = "", ActionStrip{}
+		return m, nil
 	}
 	if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
 		if verb, ok := m.footerVerbAt(msg.X, msg.Y); ok {
