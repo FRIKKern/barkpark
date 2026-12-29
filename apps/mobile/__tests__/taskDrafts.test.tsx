@@ -6,7 +6,7 @@ jest.mock('../src/api/instance', () => ({
   makeInstanceClient: () => ({ listen: () => Object.assign([], { unsubscribe: jest.fn() }) }),
   fetchPrimeBrief: async () => ({
     inProgress: [
-      { doc_id: 'a', title: 'First task' },
+      { doc_id: 'drafts.a', title: 'First task' },
       { doc_id: 'b', title: 'Second task' },
     ],
     ready: [],
@@ -22,14 +22,14 @@ jest.mock('../src/tasks/useTaskTriage', () => ({
       worker: 'tester',
       detail: {
         doc: {
-          docId,
+          docId: docId === 'a' ? 'drafts.a' : docId,
           parentId: docId === 'b' ? 'a' : undefined,
           labels: [],
           claim: { worker: 'tester', epoch: 1 },
           criteria: [{ criterion: 'Check the result', met: false, attempts: [] }],
         },
-        childCount: docId === 'a' ? 1 : 0,
-        children: docId === 'a' ? [{ doc_id: 'b', title: 'Second task' }] : [],
+        childCount: docId === 'b' ? 0 : 1,
+        children: docId === 'b' ? [] : [{ doc_id: 'b', title: 'Second task' }],
       },
     },
     pulse: jest.fn(),
@@ -68,10 +68,15 @@ test('each task keeps its own pulse and criterion draft across links and the lis
     press('Second task')
     expect(input().value).toBe('')
     type('Second pulse')
+    // The list opened drafts.a, but Parent opens a.
     press('Parent')
     expect(input().value).toBe('First pulse')
 
-    press('Mark met')
+    // The last keystroke and the tap can arrive before the next render.
+    act(() => {
+      input().onChangeText('First pulse!')
+      press('Mark met')
+    })
     type('First evidence')
     press('Second task')
     expect(input().value).toBe('Second pulse')
@@ -81,11 +86,23 @@ test('each task keeps its own pulse and criterion draft across links and the lis
     press('First task')
     expect(input().value).toBe('First evidence')
     press('Cancel')
-    expect(input().value).toBe('First pulse')
+    expect(input().value).toBe('First pulse!')
     press('Second task')
     expect(input().value).toBe('Second attempt')
     press('Cancel')
     expect(input().value).toBe('Second pulse')
+
+    // A send tap clears the field without waiting for confirmation.
+    press('Parent')
+    expect(input().value).toBe('First pulse!')
+    press('Mark met')
+    type('New evidence')
+    press('Stamp met')
+    expect(input().value).toBe('First pulse!')
+    press('Pulse')
+    press('‹ Tasks')
+    press('First task')
+    expect(input().value).toBe('')
   } finally {
     await act(async () => tree.unmount())
   }
