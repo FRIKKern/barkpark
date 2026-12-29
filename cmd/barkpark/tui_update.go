@@ -28,7 +28,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Match View's size guard: a hidden overlay has no new scroll bounds.
 		frameFits := m.width >= minFrameWidth && m.height >= 5
 		if frameFits && m.helpOpen {
-			m.helpScroll = minInt(m.helpScroll, helpMaxScroll(m.width, ph))
+			m.resizeHelp()
 		}
 		if frameFits && m.diffOpen {
 			m.diffScroll = minInt(m.diffScroll, m.diffMaxScroll(ph))
