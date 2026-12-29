@@ -664,20 +664,14 @@ func unmeteredMarker(b cloudclient.Barkpark) string {
 // load, cpu, mem — and an aggregate can say a box is being spent but never by
 // WHOM, which is the only thing an operator can act on.
 //
-// It is a DETAIL LINE and deliberately NOT a rung, exactly like unmeteredMarker
-// above. The decision-15 vocabulary is pinned across three surfaces by the
-// decision-32 fixture (attention_order.json) and the SPA mirrors it; a twelfth
-// status invented here alone would be the drift D32 exists to prevent. It rides
-// on top of whatever the status said, on ANY row — including a row that reads
-// `ok`, which is precisely the row the incident was sitting on for its first
-// two hours, before the load average caught up and made it `strained`.
-//
-// It never fabricates: an unmeasured box (nil list — an agent predating the
-// probe, or a box with no `ps`) and a measured-quiet box (an empty list) both
-// render "", because neither has a runaway to name. Those two ARE distinguished
-// on the wire and in `-o json`; what they are not is a sentence on a table row
-// claiming something happened.
+// The marker can appear even on an ok row. It leaves the shared decision-32
+// ranking intact. Both nil and empty lists omit the marker. The structured
+// process list still distinguishes unmeasured from measured and quiet.
 func runawayMarker(b cloudclient.Barkpark) string {
+	return runawayMarkerWithCut(b, truncateCell)
+}
+
+func runawayMarkerWithCut(b cloudclient.Barkpark, cut func(string, int) string) string {
 	p := b.Pressure
 	if p == nil || len(p.RunawayProcs) == 0 {
 		return ""
@@ -687,7 +681,7 @@ func runawayMarker(b cloudclient.Barkpark) string {
 	// much, and — the one that ends the investigation — what.
 	s := fmt.Sprintf("runaway: pid %d orphaned %s at %s%% CPU — %s",
 		int(worst.PID), humanElapsed(worst.ElapsedS),
-		trimFloat(round1(worst.CPUPercent)), truncateCell(worst.Command, runawayCommandCell))
+		trimFloat(round1(worst.CPUPercent)), cut(worst.Command, runawayCommandCell))
 	if n := len(p.RunawayProcs) - 1; n > 0 {
 		// The count is carried even though the commands are not: a box with FOUR
 		// abandoned journalctls is a different story from a box with one, and
@@ -697,10 +691,7 @@ func runawayMarker(b cloudclient.Barkpark) string {
 	return s
 }
 
-// runawayCommandCell caps the argv INSIDE the table cell. The agent already caps
-// what it sends (120 runes); this is the narrower cap the DETAIL column can
-// carry without pushing the URL off an 80-column terminal. The full command the
-// agent sent is always in `-o json`, so the table never becomes the only copy.
+// The detail summary is shorter than the full command in runaway_procs.
 const runawayCommandCell = 48
 
 // humanElapsed renders a process age the way an operator says it out loud —
@@ -1044,6 +1035,10 @@ func attentionBucket(status string) string {
 // The UNMETERED MARKER rides on top of whatever the status said, on ANY row: a
 // box we cannot read is a fact about the reading, not about the verdict.
 func attentionDetail(b cloudclient.Barkpark, status string) string {
+	return attentionDetailWithRunaway(b, status, runawayMarker(b))
+}
+
+func attentionDetailWithRunaway(b cloudclient.Barkpark, status, runaway string) string {
 	var reason string
 	switch status {
 	case "removal_failed":
@@ -1094,7 +1089,7 @@ func attentionDetail(b cloudclient.Barkpark, status string) string {
 	parts := make([]string, 0, 8)
 	// restartMarker rides on any row with a restart in the window, so a box
 	// under the restarting threshold still says it restarted, and why.
-	for _, s := range []string{darkMarker(b, status), reason, serverMarker(b, status), pausedMarker(b), queuedDeployAgeMarker(b), restartMarker(b), slotUnitMarker(b), runawayMarker(b), err5xxMarker(b), unmeteredMarker(b), boxDeployRateMarker(b)} {
+	for _, s := range []string{darkMarker(b, status), reason, serverMarker(b, status), pausedMarker(b), queuedDeployAgeMarker(b), restartMarker(b), slotUnitMarker(b), runaway, err5xxMarker(b), unmeteredMarker(b), boxDeployRateMarker(b)} {
 		if s != "" {
 			parts = append(parts, s)
 		}
@@ -1499,11 +1494,12 @@ type rankedBarkpark struct {
 	Detail string
 }
 
-// rankBarkparks classifies every Barkpark and returns them in decision-15 rank
-// order: by rank ascending (most urgent first), tiebroken by name ascending
-// case-insensitively. This is the pure ordering the attention_order.json fixture
-// pins and the SPA mirrors.
+// rankBarkparks uses the decision-15 order pinned by attention_order.json.
 func rankBarkparks(list []cloudclient.Barkpark) []rankedBarkpark {
+	return rankBarkparksWithDetail(list, attentionDetail)
+}
+
+func rankBarkparksWithDetail(list []cloudclient.Barkpark, detail func(cloudclient.Barkpark, string) string) []rankedBarkpark {
 	out := make([]rankedBarkpark, 0, len(list))
 	for _, b := range list {
 		st := attentionStatus(b)
@@ -1512,7 +1508,7 @@ func rankBarkparks(list []cloudclient.Barkpark) []rankedBarkpark {
 			Status: st,
 			Bucket: attentionBucket(st),
 			Rank:   attentionRank(st),
-			Detail: attentionDetail(b, st),
+			Detail: detail(b, st),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -1864,15 +1860,18 @@ func runCloudStatus(out *writer, g globals, args []string) int {
 	if lerr != nil {
 		return cloudFail(out, "fleet status", lerr)
 	}
-	ranked := rankBarkparks(list)
+	var ranked []rankedBarkpark
+	if out.machineOut() {
+		ranked = rankBarkparksWithDetail(list, func(b cloudclient.Barkpark, status string) string {
+			return attentionDetailWithRunaway(b, status, runawayMarkerWithCut(b, truncateReport))
+		})
+	} else {
+		ranked = rankBarkparks(list)
+	}
 	attention, inFlight, healthy := bucketCounts(ranked)
 
-	// The deploy census + site list, read ONCE (statusDeployRead) and shared by
-	// all three consumers below — the per-row marker, the table's DEPLOY
-	// section and `-o json`. Read here rather than inside each renderer so the
-	// window is computed exactly once: statusDeployNow() moves, and two fetches
-	// are two different windows. It never errors — a failure is a named state
-	// carrying the sentence that explains it.
+	// Read the deploy census and sites once so the markers, table and machine
+	// output share one time window and the same failure state.
 	//
 	// The MARKER is applied before ANY rendering, because the detail column is
 	// switched on by the rows themselves (renderStatusRowsWith): a healthy
@@ -1881,7 +1880,7 @@ func runCloudStatus(out *writer, g globals, args []string) int {
 	deploy := statusDeployRead(cfg)
 	applyDeployMarker(ranked, deploy)
 
-	if out.output == "json" || out.output == "yaml" {
+	if out.machineOut() {
 		// dr-w19-s7 followup: the deploy truth reaches the MACHINE reader too.
 		// The section costs the same two extra control-plane reads the table
 		// pays (census + sites); a script reading the fleet could otherwise

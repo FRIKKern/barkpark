@@ -208,7 +208,7 @@ func runChatLs(out *writer, g globals, ctx manifest.Context, args []string) int 
 		if age := chatLsAge(s.AgentStateAt, s.LastActiveAt, now); age != "" {
 			meta += " · " + age
 		}
-		out.outf("%s  %-8s %-40s %s", s.ID, state, truncateCell(title, 40), meta)
+		out.outf("%s  %-8s %s %s", s.ID, state, padCell(truncateCell(title, 40), 40), meta)
 	}
 	return exitOK
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/mattn/go-runewidth"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
 	"github.com/FRIKKern/barkpark/internal/semrole"
@@ -590,6 +591,10 @@ func sortedKeys(m map[string]any) []string {
 
 // cellString renders a scalar/compound value compactly for a table cell.
 func cellString(v any) string {
+	return cellStringWithCut(v, truncateCell)
+}
+
+func cellStringWithCut(v any, cut func(string, int) string) string {
 	switch t := v.(type) {
 	case nil:
 		return ""
@@ -607,7 +612,7 @@ func cellString(v any) string {
 		return "false"
 	case map[string]any, []any:
 		b, _ := json.Marshal(t)
-		return truncateCell(string(b), cellMaxRunes)
+		return cut(string(b), cellMaxRunes)
 	default:
 		return sanitizeCell(fmt.Sprintf("%v", t))
 	}
@@ -633,6 +638,15 @@ func sanitizeCell(s string) string {
 // url, or nested blob) can't blow the whole table past the terminal width. Full
 // data is always one `-o json` away.
 const cellMaxRunes = 60
+
+// truncateReport keeps the original cutoff for text embedded in JSON and YAML.
+// All report limits leave room for the three dots.
+func truncateReport(s string, limit int) string {
+	if runewidth.StringWidth(s) <= limit {
+		return s
+	}
+	return runewidth.Truncate(s, limit, "...")
+}
 
 func truncateCell(s string, max int) string {
 	if max < 4 {
