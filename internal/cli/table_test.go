@@ -6,6 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -19,6 +20,13 @@ func TestTruncateCell(t *testing.T) {
 		{"short unchanged", "short", 60, "short"},
 		{"exactly max unchanged", strings.Repeat("x", 60), 60, strings.Repeat("x", 60)},
 		{"over max capped", strings.Repeat("x", 61), 60, strings.Repeat("x", 57) + "..."},
+		{"flags at limit", strings.Repeat("🇳🇴", 30), 60, strings.Repeat("🇳🇴", 30)},
+		{"one column over", strings.Repeat("🇳🇴", 30) + "x", 60, strings.Repeat("🇳🇴", 28) + "..."},
+		{"32 flags", strings.Repeat("🇳🇴", 32), 60, strings.Repeat("🇳🇴", 28) + "..."},
+		{"joined emoji", "ab👩🏽‍💻cde", 6, "ab..."},
+		{"keycap", "ab1️⃣cde", 6, "ab..."},
+		{"combining accent", "abe\u0301cdef", 6, "abe\u0301..."},
+		{"flag without ellipsis", "🇳🇴x", 1, ""},
 		// Rune-safe: the cap counts DISPLAY RUNES; the first 7 runes of a string
 		// that starts with 3 multibyte chars are æøå + 4 x's, then "...".
 		{"multibyte rune-safe", "æøå" + strings.Repeat("x", 100), 10, "æøåxxxx..."},
@@ -39,6 +47,9 @@ func TestTruncateCell(t *testing.T) {
 			}
 			if !utf8.ValidString(got) {
 				t.Errorf("truncateCell produced invalid UTF-8: %q", got)
+			}
+			if width := ansi.StringWidth(got); width > c.max {
+				t.Errorf("got %d columns, limit %d", width, c.max)
 			}
 		})
 	}
@@ -157,6 +168,34 @@ func TestRenderRowsEmptyNilMetaSilent(t *testing.T) {
 	renderRows(w, []any{}, nil)
 	if got := stdout.String(); got != "(no rows)\n" {
 		t.Errorf("empty-page nil meta = %q, want %q", got, "(no rows)\n")
+	}
+}
+
+func TestRenderRowsGraphemeColumns(t *testing.T) {
+	titles := []string{"🇳🇴", "👩🏽‍💻", "界", "e\u0301", "1️⃣", "🇳🇴🇳🇴🇳🇴"}
+	var rows []any
+	for _, title := range titles {
+		rows = append(rows, map[string]any{"title": title, "next": "value"})
+	}
+	var buf bytes.Buffer
+	renderRows(&writer{stdout: &buf}, rows, nil)
+	lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+	if len(lines) != len(titles)+2 || lines[0] != "title   next" || lines[1] != "------  -----" {
+		t.Fatalf("unexpected table:\n%s", buf.String())
+	}
+	for i, title := range titles {
+		prefix, ok := strings.CutSuffix(lines[i+2], "value")
+		if !ok || strings.TrimRight(prefix, " ") != title || ansi.StringWidth(prefix) != 8 {
+			t.Errorf("expected %q then value at offset 8, got %q", title, lines[i+2])
+		}
+	}
+}
+
+func TestRenderKVFlagKey(t *testing.T) {
+	var buf bytes.Buffer
+	renderKV(&writer{stdout: &buf}, map[string]any{"🇳🇴": "north", "ab": "south"})
+	if got := buf.String(); got != "ab  south\n🇳🇴  north\n" {
+		t.Errorf("misaligned values: %q", got)
 	}
 }
 
