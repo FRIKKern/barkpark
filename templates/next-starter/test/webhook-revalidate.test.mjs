@@ -37,6 +37,11 @@ const fake = createServer((req, res) => {
     res.end(JSON.stringify({ documents: [{ _id: 'post-1', _type: TYPE, title: api.title }], total: 1 }))
     return
   }
+  if (req.method === 'GET' && path === `/v1/data/doc/${DATASET}/${TYPE}/older`) {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ result: { _id: 'older', _type: TYPE, title: 'Older post' } }))
+    return
+  }
   res.writeHead(404, { 'content-type': 'application/json' })
   res.end(JSON.stringify({ error: { code: 'not_found' } }))
 })
@@ -66,7 +71,7 @@ async function freePort(from) {
   return port
 }
 
-async function startSite({ apiPort, withSecret }) {
+async function startSite({ apiPort, withSecret, docId = '' }) {
   const port = await freePort(18000 + Math.floor(Math.random() * 2000) + 2000)
   const env = {
     PATH: process.env.PATH,
@@ -76,6 +81,7 @@ async function startSite({ apiPort, withSecret }) {
     BARKPARK_API_URL: `http://127.0.0.1:${apiPort}`,
     BARKPARK_DATASET: DATASET,
     BARKPARK_DOC_TYPE: TYPE,
+    BARKPARK_DOC_ID: docId,
     BUILD_ID: 'test-build',
     CONTENT_REV: 'test-rev',
     ...(withSecret ? { BARKPARK_WEBHOOK_SECRET: SECRET } : {}),
@@ -202,4 +208,25 @@ test('without a secret: webhook 503, every view reads the API', async () => {
   api.title = 'Second title'
   assert.equal(await pageTitle(site.base), 'Second title')
   assert.equal(api.reads, 2)
+})
+
+test('the homepage distinguishes a pin from the most recent update', async () => {
+  async function article(docId) {
+    const site = await startSite({ apiPort, withSecret: false, docId })
+    sites.push(site)
+    const res = await fetch(site.base)
+    assert.equal(res.status, 200, site.log())
+    const html = await res.text()
+    const match = html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/)
+    assert.ok(match, 'missing homepage article')
+    return match[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')
+  }
+
+  const pinned = await article('older')
+  assert.match(pinned, /pinned post/i)
+  assert.match(pinned, /Older post/)
+  const missing = await article('missing')
+  assert.match(missing, /Pinned document unavailable/)
+  assert.doesNotMatch(missing, /documents yet|no readable|publish one/i)
+  assert.match(await article(''), /most recently updated post/i)
 })
