@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { getRouteMatcher } from "next/dist/shared/lib/router/utils/route-matcher.js";
-import { getRouteRegex } from "next/dist/shared/lib/router/utils/route-regex.js";
+import routeMatcher from "next/dist/shared/lib/router/utils/route-matcher.js";
+import routeRegex from "next/dist/shared/lib/router/utils/route-regex.js";
 import ts from "typescript";
 import * as find from "../lib/find.ts";
 
@@ -42,8 +42,8 @@ test("the post list sends the full slug to the scoped detail route", () => {
     "@/components/empty-state": {},
     "@/lib/posts": { postSlug: (post: Props) => post.slug },
   });
-  const match = getRouteMatcher(
-    getRouteRegex("/w/[workspace]/p/[project]/posts/[slug]"),
+  const match = routeMatcher.getRouteMatcher(
+    routeRegex.getRouteRegex("/w/[workspace]/p/[project]/posts/[slug]"),
   );
   const basePath = "/w/acme/p/news/posts";
   for (const slug of ["hello-world", "blå bær/#1?x=2", "literal%23"]) {
