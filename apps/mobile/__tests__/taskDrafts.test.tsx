@@ -13,6 +13,14 @@ jest.mock('../src/api/instance', () => ({
   }),
 }))
 
+const mockStamp = jest.fn(() => true)
+let mockCriteria: string[]
+
+beforeEach(() => {
+  mockCriteria = ['Check the result']
+  mockStamp.mockClear()
+})
+
 // Use the real list, detail, navigation and inputs with two linked tasks.
 jest.mock('../src/tasks/useTaskTriage', () => ({
   useTaskTriage: (_connection: unknown, docId: string) => ({
@@ -26,14 +34,14 @@ jest.mock('../src/tasks/useTaskTriage', () => ({
           parentId: docId === 'b' ? 'a' : undefined,
           labels: [],
           claim: { worker: 'tester', epoch: 1 },
-          criteria: [{ criterion: 'Check the result', met: false, attempts: [] }],
+          criteria: mockCriteria.map((criterion) => ({ criterion, met: false, attempts: [] })),
         },
         childCount: docId === 'b' ? 0 : 1,
         children: docId === 'b' ? [] : [{ doc_id: 'b', title: 'Second task' }],
       },
     },
     pulse: jest.fn(),
-    stamp: jest.fn(),
+    stamp: mockStamp,
   }),
 }))
 
@@ -41,7 +49,7 @@ function textOf(node: ReactTestInstance | string): string {
   return typeof node === 'string' ? node : node.children.map(textOf).join('')
 }
 
-test('each task keeps its own pulse and criterion draft across links and the list', async () => {
+async function renderTasks() {
   const connection = { projectUrl: 'https://example.test', dataset: 'test', token: 'test' }
   let tree!: ReactTestRenderer
   await act(async () => {
@@ -53,15 +61,18 @@ test('each task keeps its own pulse and criterion draft across links and the lis
       input().onChangeText(text)
     })
   }
+  const button = (label: string) =>
+    tree.root.find((n) => n.props.accessibilityRole === 'button' && textOf(n).includes(label))
   const press = (label: string) => {
-    const button = tree.root.find(
-      (n) => n.props.accessibilityRole === 'button' && textOf(n).includes(label),
-    )
     act(() => {
-      button.props.onPress()
+      button(label).props.onPress()
     })
   }
+  return { tree, input, type, button, press }
+}
 
+test('each task keeps its own pulse and criterion draft across links and the list', async () => {
+  const { tree, input, type, press } = await renderTasks()
   try {
     press('First task')
     type('First pulse')
@@ -102,6 +113,37 @@ test('each task keeps its own pulse and criterion draft across links and the lis
     press('Pulse')
     press('‹ Tasks')
     press('First task')
+    expect(input().value).toBe('')
+  } finally {
+    await act(async () => tree.unmount())
+  }
+})
+
+test('evidence follows the original wording only when exactly one criterion matches', async () => {
+  const { tree, input, type, button, press } = await renderTasks()
+  try {
+    press('First task')
+    press('Mark met')
+    type('Checked on mobile')
+
+    for (const rows of [['New criterion'], ['Check the result', 'Check the result']]) {
+      press('‹ Tasks')
+      mockCriteria = rows
+      press('First task')
+      expect(textOf(tree.root)).toContain('Check the result')
+      expect(button('Stamp met').props.disabled).toBe(true)
+      // Even a direct call to the disabled button must leave the note intact.
+      press('Stamp met')
+      expect(mockStamp).not.toHaveBeenCalled()
+      expect(input().value).toBe('Checked on mobile')
+    }
+
+    press('‹ Tasks')
+    mockCriteria = ['New criterion', 'Check the result']
+    press('First task')
+    expect(button('Stamp met').props.disabled).toBe(false)
+    press('Stamp met')
+    expect(mockStamp).toHaveBeenCalledWith(1, true, 'Checked on mobile')
     expect(input().value).toBe('')
   } finally {
     await act(async () => tree.unmount())
