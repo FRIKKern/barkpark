@@ -28,6 +28,12 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
           %{"label" => "Shell", "language" => "sh", "value" => @tab},
           %{"label" => "Go", "language" => "go", "value" => "InactiveCode"}
         ]
+      },
+      %{"id" => "clip", "type" => "video", "src" => "/media/tide.mp4", "loop" => true},
+      %{
+        "id" => "notes",
+        "type" => "footnote",
+        "notes" => [%{"id" => "kilde", "text" => "Harbour log"}]
       }
     ]
 
@@ -73,48 +79,57 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
     css = print_css()
 
     for mode <- ["bp-email", "bp-tui"] do
-      selector = Regex.escape("body.#{mode} .bp-paper-shell.bp-paper-article")
+      selector = Regex.escape("body.#{mode} .bp-paper-article:has(> #paper-body)")
       assert css =~ ~r/#{selector}[^{]+\{[^}]+display:\s+block;/
     end
   end
 
-  test "print hides the editor, presence and every other sibling of the paper body" do
+  test "print hides the article's siblings only while reading" do
     css = print_css()
-    assert css =~ ~r/\.bp-paper-shell > :not\(#paper-body\)[^{]*\{[^}]*display: none !important/
-    assert css =~ ~r/\.bp-paper-shell > #paper-body\[hidden\]\s*\{[^}]*display: block/
+    selector = Regex.escape(".bp-paper-article:has(> #paper-body) > :not(#paper-body)")
+    assert css =~ ~r/#{selector}[^{]*\{[^}]*display: none !important/
   end
 
   test "printed code overrides the renderer's inline scrolling and preserves line breaks" do
-    code_rule = ~r/\.bp-paper-article \.bp-codeblock\s+\{([^}]+)\}/
+    code_rule = ~r/\.bp-paper-article > #paper-body \.bp-codeblock\s+\{([^}]+)\}/
     assert [_, rule] = Regex.run(code_rule, print_css())
     assert rule =~ "white-space: pre-wrap !important"
     assert rule =~ "overflow-x: visible !important"
     assert rule =~ "overflow-wrap: anywhere"
   end
 
-  test "editing keeps the saved article available for print", %{conn: conn} do
+  test "Edit replaces the reader and View restores a single footnote and video", %{conn: conn} do
     page = open_paper(conn)
+    assert has_element?(page, "#paper-body video[loop]")
+    assert has_element?(page, "#paper-body #fn-kilde", "Harbour log")
+
     page |> element("#paper-edit-toggle") |> render_click()
-    assert has_element?(page, ".bp-paper-editor")
-    assert has_element?(page, "#paper-body[hidden] h1", "Harbour notes")
+    assert has_element?(page, "#paper-edit-toggle[data-editing=true]", "View")
+    assert has_element?(page, "main > .bp-paper-editor #video-form-clip")
+    assert has_element?(page, ".bp-paper-contextual-preview #fn-kilde", "Harbour log")
+    refute has_element?(page, "#paper-body")
+    refute has_element?(page, "main video")
+    assert_single_footnote(page)
+
     page |> element("#paper-edit-toggle") |> render_click()
     assert has_element?(page, "#paper-body:not([hidden]) h1", "Harbour notes")
+    assert has_element?(page, "#paper-body #fn-kilde", "Harbour log")
+    assert has_element?(page, "#paper-body video[loop]")
     refute has_element?(page, ".bp-paper-editor")
+    assert_single_footnote(page)
   end
 
-  for view <- ~w(reader email tui), mode <- ~w(read edit) do
+  defp assert_single_footnote(page) do
+    doc = page |> render() |> LazyHTML.from_document()
+    assert Enum.count(LazyHTML.query(doc, ~s([id="fn-kilde"]))) == 1
+  end
+
+  for view <- ~w(reader email tui) do
     @tag :requires_node
     @tag :tmp_dir
-    test "Chromium prints only the article in #{view} (#{mode})", %{conn: conn, tmp_dir: dir} do
+    test "Chromium prints only the article in #{view}", %{conn: conn, tmp_dir: dir} do
       page = open_paper(conn)
-      if unquote(mode) == "edit", do: page |> element("#paper-edit-toggle") |> render_click()
-      path = Path.join(dir, "paper.html")
-      File.write!(path, page |> element("main") |> render() |> layout())
-
-      args = ["--input-type=module", "-e", browser(), path, unquote(view), unquote(mode)]
-      {output, status} = System.cmd("node", args, stderr_to_stdout: true)
-
-      assert status == 0, output
+      path = check_browser(page, dir, unquote(view))
       {text, 0} = System.cmd("pdftotext", ["-raw", path <> ".pdf", "-"])
 
       # PDF line breaks can fall in the middle of the long identifier.
@@ -122,7 +137,7 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
 
       assert length(:binary.matches(compact, "Harbournotes")) == 1
 
-      for expected <- ["The tide turns at noon.", @plain, @tab] do
+      for expected <- ["The tide turns at noon.", @plain, @tab, "Harbour log"] do
         assert compact =~ String.replace(expected, " ", "")
       end
 
@@ -133,13 +148,30 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
     end
   end
 
+  @tag :requires_node
+  @tag :tmp_dir
+  test "Edit keeps its usual print layout", %{conn: conn, tmp_dir: dir} do
+    page = open_paper(conn)
+    page |> element("#paper-edit-toggle") |> render_click()
+    check_browser(page, dir, "edit")
+  end
+
+  defp check_browser(page, dir, view) do
+    path = Path.join(dir, "paper.html")
+    File.write!(path, page |> element("main") |> render() |> layout())
+    args = ["--input-type=module", "-e", browser(), path, view]
+    {output, status} = System.cmd("node", args, stderr_to_stdout: true)
+    assert status == 0, output
+    path
+  end
+
   defp browser do
     ~S"""
     import assert from 'node:assert/strict';
     import { readFileSync } from 'node:fs';
     import { resolvePlaywright } from '../scripts/studio-desk-measure.mjs';
 
-    const [path, view, mode] = process.argv.slice(1);
+    const [path, view] = process.argv.slice(1);
     const { pw } = resolvePlaywright();
     const browser = await pw.chromium.launch();
     try {
@@ -147,34 +179,77 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
       // Only the layout's inline view controls need to run. Keep the test offline.
       await page.route(/^https?:/, route => route.abort());
       await page.setContent(readFileSync(path, 'utf8'));
-      // LiveView normally hides inactive panels when it mounts.
       const article = page.locator('#paper-body');
       const editor = page.locator('.bp-paper-editor');
-      assert.equal(await article.count(), 1);
       assert.match(await page.locator('#paper-presence').innerText(), /Mira Testreader/);
-      assert.equal(await editor.isVisible(), mode === 'edit');
-      assert.equal(await article.isVisible(), mode === 'read');
-      if (mode === 'edit') assert.ok(await editor.locator('.bp-paper-add-block').isVisible());
+      const email = page.locator('.bp-view-toggle--email');
+      const tui = page.locator('.bp-view-toggle:not(.bp-view-toggle--email):not(.bp-mode-toggle)');
+      if (view === 'edit') {
+        assert.equal(await article.count(), 0);
+        assert.equal(await editor.locator('#fn-kilde').count(), 1);
+        assert.ok(await editor.isVisible());
+        await page.emulateMedia({ media: 'print' });
+        assert.ok(await editor.isVisible());
+        assert.ok(await page.locator('#paper-presence').isVisible());
+        assert.equal(await page.locator('#paper-action-bar').isVisible(), false);
+        for (const toggle of [email, tui]) {
+          await page.emulateMedia({ media: 'screen' });
+          await toggle.click();
+          await page.emulateMedia({ media: 'print' });
+          assert.equal(await page.locator('main').isVisible(), false);
+          await page.emulateMedia({ media: 'screen' });
+          await toggle.click();
+        }
+      } else {
+        await checkReader(page, article, email, tui);
+      }
+    } finally {
+      await browser.close();
+    }
+
+    async function checkReader(page, article, email, tui) {
+      assert.ok(await article.isVisible());
+      // LiveView normally hides inactive panels when it mounts.
       await article.locator('.bp-code-tabs__panel').nth(1).evaluate(el => el.hidden = true);
       const code = article.locator('.bp-codeblock:visible');
-      if (mode === 'read') {
-        assert.equal(await code.count(), 2);
-        assert.ok(await code.evaluateAll(nodes => nodes.every(el => el.scrollWidth > el.clientWidth)));
+      assert.equal(await code.count(), 2);
+      assert.ok(await code.evaluateAll(nodes => nodes.every(el => el.scrollWidth > el.clientWidth)));
+
+      if (view !== 'reader') {
+        // Feed silent live audio to the paper's video and a native audio element.
+        const media = article.locator('video, audio');
+        await article.evaluate(async body => {
+          const context = new AudioContext();
+          await context.resume();
+          const stream = context.createMediaStreamDestination().stream;
+          const audio = body.appendChild(document.createElement('audio'));
+          for (const player of [body.querySelector('video'), audio]) {
+            player.srcObject = stream;
+            await player.play();
+          }
+        });
+        const paused = () => media.evaluateAll(players => players.map(p => p.paused));
+        assert.deepEqual(await paused(), [false, false]);
+        await (view === 'email' ? email : tui).click();
+        assert.deepEqual(await paused(), [true, true]);
+        // A late play event must not restart sound behind the alternate view.
+        await media.evaluateAll(players => Promise.all(players.map(async player => {
+          try { await player.play(); }
+          catch (error) { if (error.name !== 'AbortError') throw error; }
+        })));
+        assert.deepEqual(await paused(), [true, true]);
       }
 
-      if (view === 'email') await page.locator('.bp-view-toggle--email').click();
-      if (view === 'tui') {
-        await page.locator('.bp-view-toggle:not(.bp-view-toggle--email):not(.bp-mode-toggle)').click();
-      }
-
+      const ids = await page.locator('[id]').evaluateAll(nodes => nodes.map(n => n.id));
+      assert.ok(ids.includes('fn-kilde'));
+      assert.equal(new Set(ids).size, ids.length);
       const visible = () => page.locator('main:visible, #bp-mailapp:visible, #bp-terminal:visible')
         .evaluateAll(nodes => nodes.map(el => el.id || el.tagName));
       const selected = { reader: 'MAIN', email: 'bp-mailapp', tui: 'bp-terminal' }[view];
       assert.deepEqual(await visible(), [selected]);
       await page.pdf({ path: path + '.pdf', format: 'A4' });
       assert.deepEqual(await visible(), [selected]);
-      assert.equal(await editor.isVisible(), view === 'reader' && mode === 'edit');
-      assert.equal(await article.isVisible(), view === 'reader' && mode === 'read');
+      assert.equal(await article.isVisible(), view === 'reader');
 
       // PDF extractors can recover clipped text. Check the printed boxes too.
       await page.emulateMedia({ media: 'print' });
@@ -184,8 +259,6 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
       assert.equal(await page.locator('main :is(button, select, textarea, input):visible').count(), 0);
       assert.equal(await code.count(), 2);
       assert.ok(await code.evaluateAll(nodes => nodes.every(el => el.scrollWidth <= el.clientWidth)));
-    } finally {
-      await browser.close();
     }
     """
   end
