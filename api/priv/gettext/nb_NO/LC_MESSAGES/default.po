@@ -8821,8 +8821,8 @@ msgstr "«Gå gjennom Studio-LiveViewene og skisser hvordan en forespørsel flyt
 
 #: lib/barkpark_web/live/studio/chat_live.ex:3121
 #, elixir-autogen, elixir-format
-msgid "↑↓ move · Enter open · Esc close · ⌘/Ctrl+1–9 jump"
-msgstr "↑↓ flytt · Enter åpne · Esc lukk · ⌘/Ctrl+1–9 hopp"
+msgid "↑↓ move · Enter open · Esc close"
+msgstr "↑↓ flytt · Enter åpne · Esc lukk"
 
 #: lib/barkpark_web/live/studio/chat_live.ex:4088
 #, elixir-autogen, elixir-format

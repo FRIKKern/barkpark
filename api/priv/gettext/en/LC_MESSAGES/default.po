@@ -8821,7 +8821,7 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/chat_live.ex:3121
 #, elixir-autogen, elixir-format
-msgid "↑↓ move · Enter open · Esc close · ⌘/Ctrl+1–9 jump"
+msgid "↑↓ move · Enter open · Esc close"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/chat_live.ex:4088
