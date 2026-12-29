@@ -117,6 +117,19 @@ export function GraphView({
 }: GraphViewProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const ctlRef = useRef<GraphController | null>(null);
+  // A refresh can rename a node without changing any links. Compare the full
+  // normalized data so identical responses still leave the layout at rest.
+  const graph = useMemo(
+    () => ({ nodes, edges, rootId, signature: JSON.stringify([rootId, nodes, edges]) }),
+    [nodes, edges, rootId],
+  );
+  const graphRef = useRef(graph);
+  useEffect(() => {
+    if (graphRef.current.signature === graph.signature) return;
+    graphRef.current = graph;
+    ctlRef.current?.update(graph.nodes, graph.edges, { rootId: graph.rootId });
+  }, [graph]);
+
   // Latest match set in a ref so init (which may run after a script-load poll)
   // can stamp the current filter the moment the controller exists.
   const matchRef = useRef<GraphMatch[] | null>(matches);
@@ -147,6 +160,8 @@ export function GraphView({
       if (cancelled || ctlRef.current) return false;
       const factory = window.BarkparkGraphRenderer;
       if (!factory) return false;
+      // The data may have changed while the renderer script was loading.
+      const { nodes, edges, rootId } = graphRef.current;
       ctlRef.current = factory(
         host,
         { nodes, edges },
@@ -183,42 +198,7 @@ export function GraphView({
       ctlRef.current?.destroy();
       ctlRef.current = null;
     };
-    // Construct ONCE per mount. Data + root changes are handled by the update
-    // effect below (re-running this would tear down and re-layout the graph).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // A CONTENT signature of the graph topology. The server page re-renders on
-  // every search navigation (it doesn't read the query, but App Router re-runs it
-  // anyway), handing us fresh-but-identical `nodes`/`edges` arrays each time. The
-  // UPDATE effect below keys on this signature, NOT array identity — so a search
-  // that doesn't change the corpus never re-ingests + reheats the sim (which read
-  // as the whole layout re-animating between searches). Only a real topology
-  // change (navigating to a different corpus/root) fires update().
-  const topoSig = useMemo(
-    () =>
-      String(rootId) +
-      "|" +
-      nodes.map((n) => n.id).join(",") +
-      "|" +
-      edges.map((e) => e.from_id + ">" + e.to_id).join(","),
-    [nodes, edges, rootId],
-  );
-  // Seed the ref with the MOUNT signature so the first effect run is a no-op:
-  // init() already ingested this exact data, and re-calling update() would reheat.
-  const lastTopoSigRef = useRef<string>(topoSig);
-
-  // UPDATE — push genuinely-new nodes/edges/root into the live controller (no
-  // remount, so positions morph rather than re-seeding). Guarded by topoSig so
-  // identical-content re-renders are ignored. No-op until init has run.
-  useEffect(() => {
-    if (lastTopoSigRef.current === topoSig) return;
-    lastTopoSigRef.current = topoSig;
-    ctlRef.current?.update(nodes, edges, { rootId });
-    // nodes/edges/rootId are read inside but the guard is topoSig; they move in
-    // lockstep with it, so depending on topoSig alone is correct and intended.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topoSig]);
 
   // MATCHES — the finder's visible set drives which nodes stay lit and how
   // strongly. Keep the ref current (for the init-race stamp) and push into the
