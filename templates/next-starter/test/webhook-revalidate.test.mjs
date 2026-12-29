@@ -202,4 +202,7 @@ test('without a secret: webhook 503, every view reads the API', async () => {
   api.title = 'Second title'
   assert.equal(await pageTitle(site.base), 'Second title')
   assert.equal(api.reads, 2)
+
+  api.title = '   '
+  assert.equal(await pageTitle(site.base), 'post-1')
 })
