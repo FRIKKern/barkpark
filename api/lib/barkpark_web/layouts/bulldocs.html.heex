@@ -2143,6 +2143,9 @@
       }
       /* Reclaim the full printable measure and drop the screen gutter. */
       .bp-paper-shell { max-width: none; padding: 0; }
+      /* Show the article on paper while keeping the selected view on screen. */
+      body.bp-tui .bp-paper-shell.bp-paper-article,
+      body.bp-email .bp-paper-shell.bp-paper-article { display: block; }
       /* Screen-only chrome — the view-toggle pills, the TUI terminal window and
          the mail-client window (alternate VIEWS of the same article), the sticky
          doc-action / simplify bars, the fixed diff overlay, and the goal-path
@@ -2159,6 +2162,12 @@
          floats or clips in paged output. */
       .bp-paper-article .bp-paper-actions,
       .bp-paper-article .bp-goal-rail { position: static; float: none; }
+      /* Standalone and tabbed code both set scrolling and white-space inline. */
+      .bp-paper-article .bp-codeblock {
+        white-space: pre-wrap !important;
+        overflow-wrap: anywhere;
+        overflow-x: visible !important;
+      }
       /* Keep figures, data-viz cards, embeds, and code blocks whole across a
          page break rather than splitting mid-figure. */
       .bp-paper-article figure,
