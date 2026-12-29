@@ -11,7 +11,6 @@
 // here, before any request — the button is disabled and says who holds it.
 // When the SERVER refuses something we could not have foreseen, its own words
 // are what appears in the notice line, verbatim.
-import { useCallback, useState } from 'react'
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -39,15 +38,24 @@ import { useTaskTriage } from '../tasks/useTaskTriage'
 import { useTheme, type Theme } from '../ui/theme'
 import { scale } from '../ui/typography'
 
+export interface TaskDraft {
+  pulse: string
+  evidence?: { index: number; met: boolean; text: string }
+}
+
 export function TaskDetailScreen({
   connection,
   docId,
+  draft,
+  onDraftChange,
   fallbackTitle,
   onBack,
   onOpenTask,
 }: {
   connection: InstanceConnection
   docId: string
+  draft: TaskDraft
+  onDraftChange: (draft: TaskDraft) => void
   fallbackTitle?: string
   onBack: () => void
   /** Navigate to another task (parent / child) — the list screen owns the
@@ -59,25 +67,21 @@ export function TaskDetailScreen({
     connection,
     docId,
   )
-  const [pulseDraft, setPulseDraft] = useState('')
-  const [evidenceFor, setEvidenceFor] = useState<{ index: number; met: boolean } | undefined>(
-    undefined,
-  )
-  const [evidenceDraft, setEvidenceDraft] = useState('')
+  const { evidence } = draft
+  const closeEvidence = () => onDraftChange({ pulse: draft.pulse })
 
-  const submitStamp = useCallback(() => {
-    if (evidenceFor === undefined) return
-    stamp(evidenceFor.index, evidenceFor.met, evidenceDraft)
-    setEvidenceFor(undefined)
-    setEvidenceDraft('')
-  }, [evidenceFor, evidenceDraft, stamp])
+  const submitStamp = () => {
+    if (evidence === undefined) return
+    stamp(evidence.index, evidence.met, evidence.text)
+    closeEvidence()
+  }
 
-  const submitPulse = useCallback(() => {
-    const text = pulseDraft.trim()
+  const submitPulse = () => {
+    const text = draft.pulse.trim()
     if (text === '') return
     pulse(text)
-    setPulseDraft('')
-  }, [pulseDraft, pulse])
+    onDraftChange({ ...draft, pulse: '' })
+  }
 
   const doc = state.detail?.doc
   const title = doc?.title ?? fallbackTitle ?? docId
@@ -113,10 +117,9 @@ export function TaskDetailScreen({
         <CriteriaBlock
           state={state}
           theme={theme}
-          onStampRequested={(index, met) => {
-            setEvidenceFor({ index, met })
-            setEvidenceDraft('')
-          }}
+          onStampRequested={(index, met) =>
+            onDraftChange({ ...draft, evidence: { index, met, text: '' } })
+          }
         />
         <ChildrenBlock state={state} theme={theme} onOpenTask={onOpenTask} />
       </ScrollView>
@@ -162,27 +165,27 @@ export function TaskDetailScreen({
 
       {state.phase === 'ready' && (
         <View style={[styles.actionBar, { borderTopColor: theme.border, backgroundColor: theme.surface }]}>
-          {evidenceFor !== undefined ? (
+          {evidence !== undefined ? (
             <View style={styles.stampRow}>
               <TextInput
                 style={[styles.input, { color: theme.text, borderColor: theme.border }]}
                 placeholder={
-                  evidenceFor.met
+                  evidence.met
                     ? 'Evidence for the met flip (required)…'
                     : 'What was tried, honestly (required)…'
                 }
                 placeholderTextColor={theme.textMuted}
-                value={evidenceDraft}
-                onChangeText={setEvidenceDraft}
+                value={evidence.text}
+                onChangeText={(text) => onDraftChange({ ...draft, evidence: { ...evidence, text } })}
                 multiline
                 autoFocus
               />
               <Pressable accessibilityRole="button" onPress={submitStamp} disabled={busy}>
                 <Text style={[styles.action, { color: busy ? theme.textMuted : theme.accent }]}>
-                  {evidenceFor.met ? 'Stamp met' : 'Record miss'}
+                  {evidence.met ? 'Stamp met' : 'Record miss'}
                 </Text>
               </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => setEvidenceFor(undefined)}>
+              <Pressable accessibilityRole="button" onPress={closeEvidence}>
                 <Text style={[styles.action, { color: theme.textMuted }]}>Cancel</Text>
               </Pressable>
             </View>
@@ -192,8 +195,8 @@ export function TaskDetailScreen({
                 style={[styles.input, { color: theme.text, borderColor: theme.border }]}
                 placeholder="Pulse: what are you doing right now?"
                 placeholderTextColor={theme.textMuted}
-                value={pulseDraft}
-                onChangeText={setPulseDraft}
+                value={draft.pulse}
+                onChangeText={(text) => onDraftChange({ ...draft, pulse: text })}
                 multiline
               />
               <Pressable accessibilityRole="button" onPress={submitPulse} disabled={busy}>

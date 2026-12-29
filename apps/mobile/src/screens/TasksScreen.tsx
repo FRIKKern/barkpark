@@ -27,7 +27,7 @@ import {
 } from 'react-native'
 
 import { fetchPrimeBrief, makeInstanceClient, type BriefTaskCard, type InstanceConnection, type PrimeBrief } from '../api/instance'
-import { TaskDetailScreen } from './TaskDetailScreen'
+import { TaskDetailScreen, type TaskDraft } from './TaskDetailScreen'
 import { useTheme, type Theme } from '../ui/theme'
 import { scale } from '../ui/typography'
 
@@ -54,6 +54,8 @@ export function TasksScreen({ connection }: { connection: InstanceConnection }) 
   const [streamDown, setStreamDown] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [openTask, setOpenTask] = useState<{ docId: string; title?: string } | undefined>(undefined)
+  // Drafts survive a trip through the list, but only on this board.
+  const [drafts, setDrafts] = useState(() => ({ connection, byTask: new Map<string, TaskDraft>() }))
   const client = useMemo(() => makeInstanceClient(connection), [connection])
 
   // The fetch lives in the effect; every setState happens AFTER an await so
@@ -130,14 +132,29 @@ export function TasksScreen({ connection }: { connection: InstanceConnection }) 
     setAttempt((a) => a + 1)
   }, [])
 
+  if (drafts.connection !== connection) {
+    setDrafts({ connection, byTask: new Map() })
+  }
+
   // Detail is a one-level stack over the list: back always returns here, and
   // opening a parent/child REPLACES the open task rather than growing a stack
   // this screen would then have to unwind honestly.
   if (openTask !== undefined) {
     return (
       <TaskDetailScreen
+        key={openTask.docId}
         connection={connection}
         docId={openTask.docId}
+        draft={drafts.byTask.get(openTask.docId) ?? { pulse: '' }}
+        onDraftChange={(draft) => {
+          setDrafts((prev) => {
+            if (prev.connection !== connection) return prev
+            const byTask = new Map(prev.byTask)
+            if (draft.pulse === '' && draft.evidence === undefined) byTask.delete(openTask.docId)
+            else byTask.set(openTask.docId, draft)
+            return { connection, byTask }
+          })
+        }}
         {...(openTask.title !== undefined ? { fallbackTitle: openTask.title } : {})}
         onBack={() => setOpenTask(undefined)}
         onOpenTask={(docId, title) =>
