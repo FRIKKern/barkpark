@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -390,8 +391,29 @@ func (w *writer) renderRaw(b []byte) {
 // Map keys are sorted for stable output.
 func (w *writer) renderYAML(v any) {
 	var sb strings.Builder
-	emitYAML(&sb, v, 0, false)
+	emitYAML(&sb, yamlValue(v), 0, false)
 	fmt.Fprint(w.stdout, sb.String())
+}
+
+// Typed lists (including slices of structs) need their JSON field names
+// before the writer decides whether to put a value on the same line.
+func yamlValue(v any) any {
+	switch t := v.(type) {
+	case []any:
+		return t
+	case []string:
+		// Keep the existing flow style when it already represents one string.
+		if len(t) == 1 && scalarYAML(t[0]) == t[0] && !strings.Contains(t[0], ",") {
+			return t
+		}
+	}
+	if list := reflect.ValueOf(v); list.Kind() == reflect.Slice {
+		if list.Len() == 0 {
+			return []any{}
+		}
+		return toGeneric(v)
+	}
+	return v
 }
 
 func emitYAML(sb *strings.Builder, v any, indent int, inline bool) {
@@ -408,7 +430,7 @@ func emitYAML(sb *strings.Builder, v any, indent int, inline bool) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			child := t[k]
+			child := yamlValue(t[k])
 			key := keyYAML(k)
 			if indent == 0 && (strings.HasPrefix(key, "\ufeff") || strings.HasPrefix(key, "... ")) {
 				key = jsonQuote(key)
@@ -436,6 +458,7 @@ func emitYAML(sb *strings.Builder, v any, indent int, inline bool) {
 			return
 		}
 		for _, item := range t {
+			item = yamlValue(item)
 			if isScalar(item) {
 				fmt.Fprintf(sb, "%s- %s\n", pad, scalarYAML(item))
 			} else if flow := emptyContainerYAML(item); flow != "" {

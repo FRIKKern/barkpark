@@ -8,6 +8,54 @@ import (
 	"testing"
 )
 
+func TestYAMLWholeNumbers(t *testing.T) {
+	const n int64 = 9007199254740993
+	payload := map[string]any{
+		"outside": n,
+		"inside":  []int64{n, -n},
+		"rows":    []map[string]uint64{{"count": 18446744073709551615}},
+	}
+	want := `inside:
+  - 9007199254740993
+  - -9007199254740993
+outside: 9007199254740993
+rows:
+  -
+    count: 18446744073709551615
+`
+	var buf bytes.Buffer
+	w := &writer{stdout: &buf, output: "yaml"}
+	w.renderYAML(payload)
+	if buf.String() != want {
+		t.Errorf("renderYAML:\n%swant:\n%s", buf.String(), want)
+	}
+	buf.Reset()
+	if !w.emitStructured(payload) || buf.String() != want {
+		t.Errorf("emitStructured:\n%swant:\n%s", buf.String(), want)
+	}
+}
+
+func TestRenderYAMLTypedLists(t *testing.T) {
+	var buf bytes.Buffer
+	w := newWriter(&buf, &buf)
+	w.renderYAML(map[string]any{
+		"rows":  []map[string]any{{"gaps": []string{"title", "paper"}}},
+		"one":   []string{"title"},
+		"count": int64(9007199254740993),
+	})
+	want := `count: 9007199254740993
+one: [title]
+rows:
+  -
+    gaps:
+      - title
+      - paper
+`
+	if buf.String() != want {
+		t.Fatalf("got:\n%swant:\n%s", buf.String(), want)
+	}
+}
+
 // renderYAML must quote a map key that carries YAML indicator chars, or the
 // output is malformed. A key "a: b" mapped to 5 must render as the quoted
 // `"a: b": 5`, never the bare `a: b: 5` (which parses as nested mappings).
