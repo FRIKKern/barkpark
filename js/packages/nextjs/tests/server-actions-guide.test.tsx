@@ -82,11 +82,11 @@ it('patches the requested id and type and returns the saved document', async () 
   expect(commit).toHaveBeenCalledOnce()
 })
 
-function edit(patchPostTitle: Save) {
+function edit(patchPostTitle: Save, BarkparkConflictError = core.BarkparkConflictError) {
   const client = load('app/components/PostEditor.tsx', {
     react: React,
     'react/jsx-runtime': jsx,
-    '@barkpark/core': core,
+    '@barkpark/core': { ...core, BarkparkConflictError },
     '@barkpark/nextjs/actions': actions,
     '@/app/actions/posts': { patchPostTitle },
   })
@@ -132,12 +132,16 @@ it('restores the last saved title and explains a failed save', async () => {
   await waitFor(() => expect(screen.getByRole('textbox')).toHaveProperty('value', 'Saved'))
 })
 
-async function submitRejectedEdit(status: number, serverCode: string) {
-  const error = new core.BarkparkConflictError('Save rejected', { status, serverCode })
+async function submitRejectedEdit(
+  status: number,
+  serverCode: string,
+  ConflictError = core.BarkparkConflictError,
+) {
+  const error = new ConflictError('Save rejected', { status, serverCode })
   const commit = vi.fn().mockRejectedValue(error)
   const patch = () => ({ set: () => ({ commit }) })
   const { server, revalidateBarkpark } = loadServer({ patch })
-  edit(server.patchPostTitle as Save)('New words')
+  edit(server.patchPostTitle as Save, ConflictError)('New words')
   const alert = await screen.findByRole('alert')
   expect(commit).toHaveBeenCalledOnce()
   expect(screen.getByRole('textbox')).toHaveProperty('value', 'Old')
@@ -161,6 +165,13 @@ it.each([
 ])('shows the ordinary save error for $status $serverCode', async ({ status, serverCode }) => {
   expect(await submitRejectedEdit(status, serverCode)).toMatch(/could not save/i)
   expect(screen.queryByText(/someone else saved first/i)).toBeNull()
+})
+
+it('shows a revision conflict when both bundles shorten the error class name', async () => {
+  // The SDK uses new.target.name as the default error code.
+  class e extends core.BarkparkConflictError {}
+  const message = await submitRejectedEdit(412, 'precondition_failed', e)
+  expect(message).toMatch(/someone else saved first/i)
 })
 
 it('does not submit an empty title', () => {
