@@ -198,6 +198,8 @@ for (const [name, run] of wanted) {
     failed += 1;
     console.log(`not ok - ${name}\n${e.message}\nerrors on the page: ${JSON.stringify(broken)}`);
   }
+  // An answer still on its way must not end the run when its page is gone.
+  await context.unrouteAll({ behavior: 'ignoreErrors' });
   await context.close();
 }
 await browser.close();

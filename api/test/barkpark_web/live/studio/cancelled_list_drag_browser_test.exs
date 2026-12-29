@@ -64,6 +64,8 @@ defmodule BarkparkWeb.Studio.CancelledListDragBrowserTest do
     path = scoped_studio("/d/#{@dataset}/studio/_desk/#{type};#{id}")
     assert %{"rows" => ~w(a b c)} = act(browser, "open", %{path: path})
 
+    # A late update from the server would take the drag away in the middle.
+    BarkparkWeb.QuietPages.wait()
     cancelled = act(browser, "drag", %{how: "touchCancel"})
     assert cancelled["during"] == ~w(b c a)
 
@@ -76,6 +78,7 @@ defmodule BarkparkWeb.Studio.CancelledListDragBrowserTest do
 
     assert cancelled["pressed"] == "false"
 
+    BarkparkWeb.QuietPages.wait()
     finished = act(browser, "drag", %{how: "touchEnd"})
     assert finished["during"] == ~w(b c a)
     assert comes?(fn -> keys(type, id) == ~w(b c a) end)

@@ -24,6 +24,7 @@ await drive({
     // The first row is dragged under the last. `how` is how the drag ends:
     // touchEnd when the finger is lifted, touchCancel when the system takes it.
     async drag({ page, context, how }) {
+      await settled(page);
       const [first] = await drawn(page);
       const handle = page.locator(`${ROW}[data-row-key="${first}"] > [data-desk-item-handle]`);
       await handle.scrollIntoViewIfNeeded();
