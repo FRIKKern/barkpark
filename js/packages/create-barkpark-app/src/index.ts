@@ -77,7 +77,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const templateArg = flags.template
-  if (templateArg && !AVAILABLE_TEMPLATES.includes(templateArg as TemplateName)) {
+  if (templateArg !== undefined && !AVAILABLE_TEMPLATES.includes(templateArg as TemplateName)) {
     console.error(
       pc.red(`Unknown template "${templateArg}". Available: ${AVAILABLE_TEMPLATES.join(', ')}`),
     )

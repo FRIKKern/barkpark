@@ -76,6 +76,11 @@ export function promptNameValidator(value: string | undefined): string | undefin
   return interactiveNameError(value)
 }
 
+function abortScaffold(): never {
+  p.cancel('Scaffold aborted.')
+  process.exit(130)
+}
+
 export async function runPrompts(inputs: PromptInputs): Promise<PromptAnswers> {
   p.intro('Barkpark')
 
@@ -107,10 +112,7 @@ export async function runPrompts(inputs: PromptInputs): Promise<PromptAnswers> {
       validate: promptNameValidator,
     }))
 
-  if (p.isCancel(directory)) {
-    p.cancel('Scaffold aborted.')
-    process.exit(0)
-  }
+  if (p.isCancel(directory)) abortScaffold()
 
   const template = inputs.templateArg
     ? inputs.templateArg
@@ -127,10 +129,7 @@ export async function runPrompts(inputs: PromptInputs): Promise<PromptAnswers> {
         initialValue: DEFAULT_TEMPLATE,
       })) as TemplateName)
 
-  if (p.isCancel(template)) {
-    p.cancel('Scaffold aborted.')
-    process.exit(0)
-  }
+  if (p.isCancel(template)) abortScaffold()
 
   const install = inputs.skipInstall
     ? false
@@ -138,10 +137,7 @@ export async function runPrompts(inputs: PromptInputs): Promise<PromptAnswers> {
         message: 'Install dependencies now?',
         initialValue: true,
       })
-  if (p.isCancel(install)) {
-    p.cancel('Scaffold aborted.')
-    process.exit(0)
-  }
+  if (p.isCancel(install)) abortScaffold()
 
   const git = inputs.skipGit
     ? false
@@ -149,10 +145,7 @@ export async function runPrompts(inputs: PromptInputs): Promise<PromptAnswers> {
         message: 'Initialize a git repository?',
         initialValue: true,
       })
-  if (p.isCancel(git)) {
-    p.cancel('Scaffold aborted.')
-    process.exit(0)
-  }
+  if (p.isCancel(git)) abortScaffold()
 
   return {
     ...projectTarget(directory),

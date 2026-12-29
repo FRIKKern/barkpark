@@ -75,7 +75,11 @@ export function printNextSteps(opts: PostInstallOptions): void {
   const lines: string[] = []
   lines.push('')
   lines.push(pc.bold('Next steps:'))
-  if (rel) lines.push(`  ${pc.cyan('cd')} ${shellArg(rel)}`)
+  if (rel) {
+    // Even quoted, `-` means the previous directory and some shells treat `+1` as a stack entry.
+    const dir = /^[+-]/.test(rel) ? `./${rel}` : rel
+    lines.push(`  ${pc.cyan('cd')} ${shellArg(dir)}`)
+  }
   if (!opts.didInstall) {
     lines.push(`  ${pc.cyan(opts.pm.installCommand)}`)
   }
