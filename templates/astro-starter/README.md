@@ -18,7 +18,8 @@ At build time it:
 1. resolves the [env contract](#env-contract) (same names across every adapter),
 2. builds a **fresh** `@barkpark/core` client (not memoized; no `createPreloader`
    — that helper is Next.js-only and bleeds request state across module scope),
-3. fetches one document (newest published `BARKPARK_DOC_TYPE`, default `post`),
+3. fetches the document pinned by `BARKPARK_DOC_ID` or, if no ID is set,
+   the most recently updated published document of `BARKPARK_DOC_TYPE` (default `post`),
 4. bakes five `<meta>` deploy markers into `dist/index.html` so the deploy engine
    can assert **content-truth** before switching traffic:
 
