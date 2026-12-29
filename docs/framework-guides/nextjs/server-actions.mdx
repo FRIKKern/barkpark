@@ -62,7 +62,11 @@ export async function patchPostTitle(doc: Post): Promise<Post | null> {
     revalidateBarkpark({ dataset: client.config.dataset, document: result.document })
     return result.document as Post
   } catch (error) {
-    if (isBarkparkError(error, 'BarkparkConflictError')) return null
+    if (isBarkparkError(error, 'BarkparkConflictError')) {
+      const { status, serverCode } = error
+      if (status === 412 && serverCode === 'precondition_failed') return null
+      if (status === 409 && serverCode === 'rev_mismatch') return null
+    }
     throw error
   }
 }
@@ -115,10 +119,16 @@ export function PostEditor({ post }: { post: Post }) {
 }
 ```
 
-On a conflict, the action returns `null` so the browser can recognize it
-without relying on Next.js to forward error details. The editor throws
-`BarkparkConflictError` locally so the hook restores the last saved title and
-shows the conflict message. Reload the post before retrying.
+The action returns `null` only for a stale revision. This lets the browser
+recognize the conflict even when Next.js hides error details. The editor
+throws `BarkparkConflictError` locally so the hook restores the last saved
+title. The editor then shows “Someone else saved first.”
+
+Before retrying, load the latest draft in [Draft Mode](./draft-mode).
+Reloading the published post can give you the same stale revision.
+
+For other errors, including HTTP 409 `halted` when a plugin rejects the save,
+the editor shows “Could not save the title. Try again.”
 
 If your reads use a `workspace` and `project`, pass both to `createClient()`
 and `revalidateBarkpark()` so the [cache tags](./revalidation) match.
