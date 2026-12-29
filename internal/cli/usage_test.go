@@ -122,6 +122,28 @@ func TestTopUsageDistinguishesVersionFromVerbose(t *testing.T) {
 	}
 }
 
+func TestHelpShowsSupportedFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"--help"}, []string{"-w, --workspace", "-p, --project", "-q, --quiet"}},
+		{[]string{"version", "--help"}, []string{"-o minimal"}},
+		{[]string{"tinker", "--help"}, []string{"-d, --dataset", "-P, --perspective", "published|drafts|raw"}},
+		{[]string{"seed", "--help"}, []string{"-n, --count", "-d, --dataset"}},
+	} {
+		page, code := captureExecuteCode(t, tc.args)
+		if code != exitOK {
+			t.Fatalf("bp %s exited %d: %s", strings.Join(tc.args, " "), code, page)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(page, want) {
+				t.Errorf("bp %s is missing %q", strings.Join(tc.args, " "), want)
+			}
+		}
+	}
+}
+
 func TestUsageCommandShowsArgSummaries(t *testing.T) {
 	cmd := manifest.Command{
 		Noun:    "task",
