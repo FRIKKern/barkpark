@@ -192,18 +192,17 @@ const MAX_PACKAGE_NAME_LENGTH = 214
  * and never over npm's 214-character ceiling.
  */
 export function toPackageName(name: string): string {
-  const slug = String(name)
+  let slug = String(name)
     .toLowerCase()
     .replace(/[^a-z0-9-_.]+/g, '-')
-    .replace(/^[._]+/, '')
     .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/^[._-]+|-+$/g, '')
   if (!slug) return 'barkpark-site'
-  const safe = BLACKLISTED_PACKAGE_NAMES.has(slug) ? `${slug}-app` : slug
-  return safe.length <= MAX_PACKAGE_NAME_LENGTH
-    ? safe
-    : // re-trim: the cut can land on a '-' or '.', which npm dislikes trailing
-      safe.slice(0, MAX_PACKAGE_NAME_LENGTH).replace(/[-.]+$/, '')
+  if (slug.length > MAX_PACKAGE_NAME_LENGTH) {
+    // Trimming the cut end can leave a reserved name, so check it afterwards.
+    slug = slug.slice(0, MAX_PACKAGE_NAME_LENGTH).replace(/[-.]+$/, '')
+  }
+  return BLACKLISTED_PACKAGE_NAMES.has(slug) ? `${slug}-app` : slug
 }
 
 export function renderTemplate(input: string, vars: Record<string, string>): string {
