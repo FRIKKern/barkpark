@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.ChatHostGate do
   modes have no order across providers (a model switch has no direction).
   """
 
+  alias Barkpark.Accounts
   alias Barkpark.Accounts.User
   alias Barkpark.Auth.ApiToken
   alias Barkpark.ChatHosts.SenderAccess
@@ -114,14 +115,25 @@ defmodule BarkparkWeb.Studio.ChatHostGate do
 
   @doc """
   Sends the tab's message, as sent by the tab's principal through the page it is on:
-  a workspace's own, or the one that names no workspace.
+  a workspace's own, or the one that names no workspace. `:idp_mfa?` is `idp_mfa?/1`.
   """
   @spec send_turn(map(), term(), [map()]) :: :ok | {:error, term()}
   def send_turn(assigns, runtime, blocks) do
     door = if assigns[:scoped_mount?], do: "studio", else: "studio_flat"
-    sender = SenderAccess.sender(principal(assigns), door)
+    sender = SenderAccess.sender(principal(assigns), door, assigns[:idp_mfa?] == true)
     Runtime.send_turn(assigns.provider, runtime, blocks, sender: sender)
   end
+
+  @doc """
+  Whether the tab's person signed in by their identity provider's second factor, from
+  the browser session the page was opened with. `LiveAuth`'s `:require_org_mfa` lets
+  such a sign-in through, and a message that waits is asked about without the session.
+  """
+  @spec idp_mfa?(map()) :: boolean()
+  def idp_mfa?(%{"user_session" => raw}) when is_binary(raw),
+    do: match?({_user, %{idp_mfa: true}}, Accounts.verify_user_session(String.trim(raw)))
+
+  def idp_mfa?(_session), do: false
 
   @doc "Whose the tab is."
   @spec principal(map()) :: term()

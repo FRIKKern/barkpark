@@ -7,7 +7,11 @@ defmodule Barkpark.ChatHosts.SenderAccess do
   again when its turn comes, by the rules of the door it came through. The lease
   keeps who sent it, by id, and which door: the chat API (`"api"`), a workspace's
   chat page in Studio (`"studio"`) or the one that names no workspace
-  (`"studio_flat"`). The rules live in the web layer, in the module named by
+  (`"studio_flat"`). Of a person who signed in by their identity provider's second
+  factor it keeps that too (`"idp_mfa"`), as the pages ask such a person for no other.
+  A message without it, also one stored before it was kept, counts as a sign-in without:
+  nothing tells the two apart, and one that is not delivered stays in the chat, to be
+  sent again. The rules live in the web layer, in the module named by
   `config :barkpark, :chat_sender_access`.
 
   `may_still_send?/2` with `hold: true` runs in the transaction that hands the
@@ -21,15 +25,15 @@ defmodule Barkpark.ChatHosts.SenderAccess do
   import Ecto.Query
 
   alias Barkpark.Access.Grant
-  alias Barkpark.Accounts.User
+  alias Barkpark.Accounts.{User, WebauthnCredential}
   alias Barkpark.Auth.ApiToken
   alias Barkpark.ChatHosts.ExecutionLease
   alias Barkpark.Repo
   alias Barkpark.StudioChat
   alias Barkpark.StudioChat.Session
-  alias Barkpark.Tenancy.{Membership, Role, RolePermission, Workspace}
+  alias Barkpark.Tenancy.{Membership, Organization, Role, RolePermission, Workspace}
 
-  @type sender :: %{String.t() => String.t()}
+  @type sender :: %{String.t() => String.t() | true}
 
   @doc "Whether `sender` may send a message to `session` now."
   @callback may_send?(sender(), Session.t()) :: boolean()
@@ -45,11 +49,21 @@ defmodule Barkpark.ChatHosts.SenderAccess do
     :ok
   end
 
-  @doc "Who sends, as a lease stores it, or nil for nobody."
-  @spec sender(term(), String.t()) :: sender() | nil
-  def sender(%ApiToken{id: id}, door), do: %{"kind" => "token", "id" => id, "door" => door}
-  def sender(%User{id: id}, door), do: %{"kind" => "user", "id" => id, "door" => door}
-  def sender(_nobody, _door), do: nil
+  @doc """
+  Who sends, as a lease stores it, or nil for nobody. `idp_mfa?`: a person who signed
+  in by their identity provider's second factor.
+  """
+  @spec sender(term(), String.t(), boolean()) :: sender() | nil
+  def sender(who, door, idp_mfa? \\ false)
+
+  def sender(%ApiToken{id: id}, door, _), do: %{"kind" => "token", "id" => id, "door" => door}
+
+  def sender(%User{id: id}, door, idp_mfa?) do
+    sender = %{"kind" => "user", "id" => id, "door" => door}
+    if idp_mfa?, do: Map.put(sender, "idp_mfa", true), else: sender
+  end
+
+  def sender(_nobody, _door, _idp_mfa?), do: nil
 
   @doc """
   The sender in the options of a send: a page names it (`:sender`), and the chat API
@@ -111,7 +125,19 @@ defmodule Barkpark.ChatHosts.SenderAccess do
     if owner && is_nil(home),
       do: held(from(g in Grant, where: g.grantee_user_id == ^owner, select: g.id))
 
+    if sender["kind"] == "user" and sender["idp_mfa"] != true, do: hold_factor(sender["id"])
     :ok
+  end
+
+  # Whether a firm asks the person for a second factor, and they have one: by any
+  # workspace they have a seat in. (An app's code is on the person's own row.)
+  defp hold_factor(id) do
+    held(from(c in WebauthnCredential, where: c.user_id == ^id, select: c.id))
+    seats = from(m in Membership, where: m.principal_type == "user" and m.principal_id == ^id)
+    seats = held(select(seats, [m], m.workspace_id))
+    firms = held(from(w in Workspace, where: w.id in ^seats, select: w.organization_id))
+    firms = Enum.reject(firms, &is_nil/1)
+    held(from(o in Organization, where: o.id in ^firms, select: o.id))
   end
 
   # A token's rights rest on its owner's too, and on its own workspace.

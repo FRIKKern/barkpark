@@ -15,6 +15,10 @@ defmodule BarkparkWeb.ChatSenderAccess do
       `LiveScope.admits_seat?/2`.
     * `"studio_flat"`, the chat page that names no workspace: `LiveAuth.admin_page?/1`,
       `ChatHostGate.permits_owner?/2`.
+    * Studio's two, for a person: `SessionIssuer.org_mfa_enrolment_blocked?/1`, unless
+      they signed in by the identity provider's second factor. The page knows that from
+      the sign-in, and the message keeps it (`SenderAccess.sender/3`).
+    * All of them, for a token: `TasksScope.scoped?/1`.
     * All of them end with `HostExecutionGate.may_see_session?/2` and
       `authorize_turn/2`.
 
@@ -29,15 +33,16 @@ defmodule BarkparkWeb.ChatSenderAccess do
   alias Barkpark.Auth
   alias Barkpark.Auth.ApiToken
   alias Barkpark.{Repo, Tenancy}
-  alias BarkparkWeb.{ChatSessionDoor, HostExecutionGate, LiveAuth, LiveScope}
-  alias BarkparkWeb.Plugs.{DeriveWorkspaceFromToken, RequireChatAccess}
+  alias BarkparkWeb.{ChatSessionDoor, HostExecutionGate, LiveAuth, LiveScope, SessionIssuer}
+  alias BarkparkWeb.Plugs.{DeriveWorkspaceFromToken, RequireChatAccess, TasksScope}
   alias BarkparkWeb.Studio.ChatHostGate
 
   @impl true
-  def may_send?(%{"kind" => kind, "id" => id, "door" => door}, session) do
+  def may_send?(%{"kind" => kind, "id" => id, "door" => door} = sender, session) do
     principal = principal(kind, id)
 
-    not is_nil(principal) and through?(door, principal, session) and
+    not is_nil(principal) and not turned_away?(principal, sender) and
+      through?(door, principal, session) and
       HostExecutionGate.may_see_session?(principal, session) and
       HostExecutionGate.authorize_turn(principal, session) == :ok
   end
@@ -48,6 +53,11 @@ defmodule BarkparkWeb.ChatSenderAccess do
     token = Repo.get(ApiToken, id)
     if token && Auth.token_live?(token), do: token
   end
+
+  # Whoever it is, before any seat is asked about.
+  defp turned_away?(%ApiToken{} = token, _sender), do: TasksScope.scoped?(token)
+  defp turned_away?(%User{}, %{"idp_mfa" => true}), do: false
+  defp turned_away?(%User{} = user, _sender), do: SessionIssuer.org_mfa_enrolment_blocked?(user)
 
   defp through?("api", token, session) do
     with {:ok, _workspace} <- DeriveWorkspaceFromToken.workspace_for(token),

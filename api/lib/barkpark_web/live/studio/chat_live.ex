@@ -164,7 +164,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
   # reopen — reopening replays OUR persisted history instantly and resumes the
   # CLI's memory on the next send via `--resume`.
   @impl true
-  def mount(params, _session, socket) do
+  def mount(params, session, socket) do
     # With the Studio Chat capability off (`Barkpark.Capability`) the chat
     # runtime tier never started, so no provider counts as enabled and mount
     # takes the refusal branch below.
@@ -212,6 +212,8 @@ defmodule BarkparkWeb.Studio.ChatLive do
          # because the two mounts are authorized by DIFFERENT gates and the read
          # scope below turns on exactly that.
          scoped_mount?: is_binary(params["workspace_slug"]),
+         # Kept with a message that waits (`ChatHostGate.send_turn/3`).
+         idp_mfa?: ChatHostGate.idp_mfa?(session),
          session: nil,
          store_session_id: nil,
          session_id: nil,
