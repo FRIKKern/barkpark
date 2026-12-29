@@ -1717,7 +1717,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           data-desk-published-form={PublishedView.shown?(assigns)}
         >
           <button
-            :if={RevisionView.shown?(assigns)}
+            :if={RevisionView.shown?(assigns) and !@edit_failed and !gone?(assigns)}
             id={"#{@view.id}-revision-back"}
             type="button"
             class="btn-text"

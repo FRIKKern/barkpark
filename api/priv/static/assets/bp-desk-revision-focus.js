@@ -136,7 +136,8 @@
     } else if (was.hasAttribute("data-desk-revision-back") && !shown(was)) {
       // Widening keeps the revision. Going back removes the button.
       to = (was.isConnected && first(pane, '[data-desk-revision][aria-current="true"]')) ||
-        first(pane, '.history [role="tab"][aria-selected="true"]');
+        first(pane, '.history [role="tab"][aria-selected="true"]') ||
+        (was.isConnected && opening(pane));
     }
     if (!to) return;
     to.focus();
