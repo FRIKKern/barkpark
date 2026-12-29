@@ -40,7 +40,17 @@ import { scale } from '../ui/typography'
 
 export interface TaskDraft {
   pulse: string
-  evidence?: { index: number; met: boolean; text: string }
+  evidence?: { index: number; criterion: string; met: boolean; text: string }
+}
+
+function uniqueCriterionIndex(state: TriageState, wording: string): number | undefined {
+  let match: number | undefined
+  for (const [index, row] of (state.detail?.doc.criteria ?? []).entries()) {
+    if (row.criterion !== wording) continue
+    if (match !== undefined) return undefined
+    match = index
+  }
+  return match
 }
 
 export function TaskDetailScreen({
@@ -68,12 +78,12 @@ export function TaskDetailScreen({
     docId,
   )
   const { evidence } = draft
+  const stampIndex = evidence === undefined ? undefined : uniqueCriterionIndex(state, evidence.criterion)
   const closeEvidence = () => onDraftChange((prev) => ({ pulse: prev.pulse }))
 
   const submitStamp = () => {
-    if (evidence === undefined) return
-    stamp(evidence.index, evidence.met, evidence.text)
-    closeEvidence()
+    if (evidence === undefined || stampIndex === undefined) return
+    if (stamp(stampIndex, evidence.met, evidence.text)) closeEvidence()
   }
 
   const submitPulse = () => {
@@ -117,9 +127,12 @@ export function TaskDetailScreen({
         <CriteriaBlock
           state={state}
           theme={theme}
-          onStampRequested={(index, met) =>
-            onDraftChange((prev) => ({ ...prev, evidence: { index, met, text: '' } }))
-          }
+          noteOpen={evidence !== undefined}
+          onStampRequested={(index, met) => {
+            const criterion = doc?.criteria[index]?.criterion
+            if (criterion === undefined) return
+            onDraftChange((prev) => ({ ...prev, evidence: { index, criterion, met, text: '' } }))
+          }}
         />
         <ChildrenBlock state={state} theme={theme} onOpenTask={onOpenTask} />
       </ScrollView>
@@ -130,6 +143,7 @@ export function TaskDetailScreen({
   const claimFence = fenceCheck(doc, state.worker, 'claim')
   const holdsIt = stampFence.allowed
   const busy = state.pending !== undefined
+  const stampDisabled = busy || stampIndex === undefined
 
   return (
     <KeyboardAvoidingView
@@ -165,6 +179,18 @@ export function TaskDetailScreen({
 
       {state.phase === 'ready' && (
         <View style={[styles.actionBar, { borderTopColor: theme.border, backgroundColor: theme.surface }]}>
+          {holdsIt && evidence !== undefined && (
+            <View style={styles.noteLabel}>
+              <Text style={[styles.metaText, { color: theme.text }]} numberOfLines={2}>
+                {evidence.criterion}
+              </Text>
+              {stampIndex === undefined && (
+                <Text style={[styles.metaText, { color: theme.danger }]}>
+                  This wording must match exactly one criterion before you can send.
+                </Text>
+              )}
+            </View>
+          )}
           {holdsIt && evidence !== undefined ? (
             <View style={styles.stampRow}>
               <TextInput
@@ -178,7 +204,9 @@ export function TaskDetailScreen({
                 value={evidence.text}
                 onChangeText={(text) =>
                   onDraftChange((prev) =>
-                    prev.evidence?.index === evidence.index && prev.evidence.met === evidence.met
+                    prev.evidence?.index === evidence.index &&
+                    prev.evidence.criterion === evidence.criterion &&
+                    prev.evidence.met === evidence.met
                       ? { ...prev, evidence: { ...prev.evidence, text } }
                       : prev,
                   )
@@ -186,8 +214,8 @@ export function TaskDetailScreen({
                 multiline
                 autoFocus
               />
-              <Pressable accessibilityRole="button" onPress={submitStamp} disabled={busy}>
-                <Text style={[styles.action, { color: busy ? theme.textMuted : theme.accent }]}>
+              <Pressable accessibilityRole="button" onPress={submitStamp} disabled={stampDisabled}>
+                <Text style={[styles.action, { color: stampDisabled ? theme.textMuted : theme.accent }]}>
                   {evidence.met ? 'Stamp met' : 'Record miss'}
                 </Text>
               </Pressable>
@@ -324,16 +352,18 @@ function ClaimBlock({ state, theme }: { state: TriageState; theme: Theme }) {
 function CriteriaBlock({
   state,
   theme,
+  noteOpen,
   onStampRequested,
 }: {
   state: TriageState
   theme: Theme
+  noteOpen: boolean
   onStampRequested: (index: number, met: boolean) => void
 }) {
   const rows = criteriaView(state)
   if (rows.length === 0) return null
   const progress = progressView(state)
-  const canStamp = fenceCheck(state.detail?.doc, state.worker, 'stamp').allowed
+  const canStamp = !noteOpen && fenceCheck(state.detail?.doc, state.worker, 'stamp').allowed
   return (
     <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <Text style={[styles.cardTitle, { color: theme.textMuted }]}>
@@ -520,6 +550,7 @@ const styles = StyleSheet.create({
   criterionActions: { flexDirection: 'row', gap: 16, marginTop: 2 },
   metaText: { ...scale.xs },
   actionBar: { borderTopWidth: 1, padding: 10, paddingBottom: 26 },
+  noteLabel: { gap: 4, marginBottom: 6 },
   stampRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   input: {
     flex: 1,
