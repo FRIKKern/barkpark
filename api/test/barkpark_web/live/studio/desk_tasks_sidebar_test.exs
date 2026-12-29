@@ -541,6 +541,100 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
       |> LazyHTML.attribute("phx-value-id")
     end
 
+    # Ecto emits this after the SELECT returns. Write once, before the old
+    # page loop can read page two. The next refresh must see the write.
+    def after_done(_, _, %{query: sql, params: params, result: result}, {pid, ref, owner, write})
+        when pid == self() do
+      if ["done"] in params and sql =~ "LIMIT" do
+        :ok = :telemetry.detach(ref)
+        {:ok, %{num_rows: rows}} = result
+        send(owner, {ref, rows, write.()})
+      end
+    end
+
+    def after_done(_, _, _, _), do: :ok
+
+    defp change_status(id, status) do
+      Repo.update_all(from(d in Document, where: d.doc_id == ^id),
+        set: [content: %{"lifecycle_status" => status}, updated_at: DateTime.utc_now()]
+      )
+    end
+
+    defp refresh_done(view) do
+      Phoenix.LiveView.send_update(view.pid, BarkparkWeb.Studio.Desk.TasksPanel,
+        id: "dk-tasks",
+        refresh: true
+      )
+    end
+
+    defp expand_during(view, id, status) do
+      ref = make_ref()
+      write = fn -> change_status(id, status) end
+
+      :ok =
+        :telemetry.attach(
+          ref,
+          [:barkpark, :repo, :query],
+          &__MODULE__.after_done/4,
+          {view.pid, ref, self(), write}
+        )
+
+      try do
+        render_click(element(view, @more))
+        assert_received {^ref, rows, {1, nil}}
+        rows
+      after
+        :telemetry.detach(ref)
+      end
+    end
+
+    test "a completion after the first Done read cannot split the 101 rows", c do
+      id = "late-#{c.n}"
+      task(id, "Finish later", c.scope, %{"lifecycle_status" => "open"})
+      {view, ids} = open_done(c, 101)
+      render_click(element(view, @more))
+      assert done_ids(view) == Enum.take(ids, 100)
+      rows = expand_during(view, id, "done")
+      assert done_ids(view) == ids
+      refute has_element?(view, @count)
+      # Deduplication alone can give the old 101 IDs despite mixing snapshots.
+      assert rows >= 101
+
+      refresh_done(view)
+      assert done_ids(view) == [id | ids]
+      refute has_element?(view, @count)
+    end
+
+    test "reopening the first of 100 between pages cannot skip task 51", c do
+      {view, ids} = open_done(c, 100)
+      rows = expand_during(view, hd(ids), "open")
+      assert Enum.at(ids, 50) in done_ids(view)
+      assert done_ids(view) == ids
+      assert rows == 100
+      refute has_element?(view, @count)
+
+      refresh_done(view)
+      assert done_ids(view) == tl(ids)
+      refute has_element?(view, @count)
+    end
+
+    test "Show more focuses the first unseen title when earlier rows shift", c do
+      {view, ids} = open_done(c, 100)
+      {1, _} = change_status(hd(ids), "open")
+      render_click(element(view, @more))
+      assert done_ids(view) == tl(ids)
+      assert has_element?(view, "#dk-task-#{Enum.at(ids, 50)}[phx-mounted]")
+    end
+
+    test "when no new title remains focus stays where Show more was", c do
+      {view, ids} = open_done(c, 51)
+      {1, _} = change_status(List.last(ids), "open")
+      render_click(element(view, @more))
+      assert done_ids(view) == Enum.take(ids, 50)
+      refute has_element?(view, @more)
+      assert has_element?(view, "#dk-tasks-body .tasks-end[tabindex='-1'][phx-mounted]")
+    end
+
     test "51 completed tasks show the remaining count and let the reader open the oldest", c do
       {view, ids} = open_done(c, 51)
       assert has_element?(view, @count, "1 more task is not shown")
