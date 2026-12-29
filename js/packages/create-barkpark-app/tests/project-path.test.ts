@@ -60,6 +60,8 @@ describe('create-barkpark-app [directory]', () => {
 
     const manifest = await readFile(join(cwd, 'apps', ' _site', 'package.json'), 'utf8')
     expect(JSON.parse(manifest)).toMatchObject({ name: 'site' })
+    const config = await readFile(join(cwd, 'apps', ' _site', 'barkpark.config.ts'), 'utf8')
+    expect(config).toContain("name: '_site'")
   }, 60_000)
 
   it('checks the requested absolute directory even without --yes', async () => {

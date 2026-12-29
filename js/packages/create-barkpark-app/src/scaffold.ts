@@ -72,7 +72,8 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   await fs.mkdir(opts.targetDir, { recursive: true })
 
   const vars: Record<string, string> = {
-    projectName: opts.projectName,
+    // Keep whitespace in the path, but trim the title used in the README and config.
+    projectName: opts.projectName.trim(),
     packageName: toPackageName(opts.projectName),
     pmCommand: opts.pmCommand,
     barkparkVersion: BARKPARK_VERSION,
