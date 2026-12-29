@@ -4,6 +4,7 @@ import { useOptimisticDocument } from '@barkpark/nextjs/actions'
 import type { Block } from '@barkpark/react'
 import { PortableDocSurface } from './portable-doc-surface'
 import { formatDate } from '../../../lib/format-date'
+import { postText, type PostTextFields } from '../../../lib/post-text'
 import { type SlugValue } from '../../../lib/slug'
 
 interface Author {
@@ -17,15 +18,13 @@ interface Tag {
   slug?: SlugValue
 }
 
-interface Post {
+interface Post extends PostTextFields {
   _id: string
   _type: string
   title: string
-  excerpt?: string
   publishedAt?: string
   // Canonical, type-keyed PortableDocument blocks — rendered by `PortableDoc`.
   content?: Block[]
-  body?: string
 }
 
 /**
@@ -45,6 +44,7 @@ interface Props {
 
 export function DraftModePreview({ initialPost, author, tags }: Props) {
   const { data, pending, mutate } = useOptimisticDocument<Post>(initialPost, commitOptimistic)
+  const excerpt = postText(data, 'excerpt')
 
   return (
     <div className="space-y-6">
@@ -86,9 +86,9 @@ export function DraftModePreview({ initialPost, author, tags }: Props) {
             ))}
           </p>
         ) : null}
-        {data.excerpt ? <p className="text-lg">{data.excerpt}</p> : null}
+        {excerpt ? <p className="text-lg">{excerpt}</p> : null}
         {/* Same canonical surface; media re-hydrates on each optimistic edit (idempotent). */}
-        <PortableDocSurface blocks={data.content} body={data.body} />
+        <PortableDocSurface blocks={data.content} body={data.body} fieldBlocks={data.blocks} />
       </article>
     </div>
   )

@@ -9,6 +9,7 @@ import { barkparkMetadata } from '@barkpark/nextjs'
 import '@barkpark/react/paper-surface.css'
 import { getDocBySlug, getDocById } from '../../../lib/barkpark'
 import { formatDate } from '../../../lib/format-date'
+import { postText, type PostTextFields } from '../../../lib/post-text'
 import { DraftModePreview } from './draft-preview'
 import { PortableDocSurface } from './portable-doc-surface'
 import { slugOf, type SlugValue } from '../../../lib/slug'
@@ -26,18 +27,16 @@ interface Tag {
   slug?: SlugValue
 }
 
-interface Post {
+interface Post extends PostTextFields {
   _id: string
   _type: string
   title: string
-  excerpt?: string
   publishedAt?: string
   slug?: SlugValue
   // The canonical, type-keyed PortableDocument block array (Barkpark's own
   // block grammar) — rendered by `@barkpark/react`'s `PortableDoc`, NOT Sanity
   // PortableText.
   content?: Block[]
-  body?: string
   author?: RefValue
   tags?: RefValue[]
 }
@@ -54,7 +53,7 @@ export async function generateMetadata({
   if (!post) return {}
   // barkparkMetadata builds { title, description, openGraph } from the doc —
   // publishedAt makes it an OG `article` with `publishedTime`.
-  return barkparkMetadata(post)
+  return barkparkMetadata({ ...post, excerpt: postText(post, 'excerpt') })
 }
 
 export default async function PostPage({
@@ -83,6 +82,7 @@ export default async function PostPage({
     return <DraftModePreview initialPost={post} author={author} tags={tags} />
   }
 
+  const excerpt = postText(post, 'excerpt')
   return (
     <article>
       <h1 className="text-4xl font-bold">{post.title}</h1>
@@ -110,12 +110,12 @@ export default async function PostPage({
           ))}
         </p>
       ) : null}
-      {post.excerpt ? <p className="text-lg">{post.excerpt}</p> : null}
+      {excerpt ? <p className="text-lg">{excerpt}</p> : null}
       {/*
         renderPortableDocument runs inside PortableDocSurface (SSR-rendered); only
         the mermaid diagram + asciicast mount points hydrate on the client.
       */}
-      <PortableDocSurface blocks={post.content} body={post.body} />
+      <PortableDocSurface blocks={post.content} body={postText(post, 'body')} />
     </article>
   )
 }

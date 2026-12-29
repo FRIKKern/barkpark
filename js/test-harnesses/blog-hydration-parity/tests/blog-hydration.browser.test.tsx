@@ -28,6 +28,7 @@ import { render, waitFor, cleanup } from '@testing-library/react'
 // The REAL blog-starter island + its flagship seed — imported read-only from
 // the create-barkpark-app template tree. NEVER modified by this package.
 import { PortableDocSurface } from '../../../packages/create-barkpark-app/templates/blog-starter/app/posts/[slug]/portable-doc-surface'
+import { postText } from '../../../packages/create-barkpark-app/templates/blog-starter/lib/post-text'
 import { showcaseContent } from '../../../packages/create-barkpark-app/templates/blog-starter/seeds/showcase-content'
 import cloudSeed from '../../../../internal/provisioner/catalog/templates/blog-starter/seed-posts.json'
 
@@ -126,6 +127,17 @@ describe('blog starter post bodies', () => {
     const blocks = [{ type: 'paragraph', content: [{ type: 'text', value: 'Local' }] }]
     rerender(<PortableDocSurface blocks={blocks} body={post.body} fieldBlocks={post.blocks} />)
     expect(container.textContent).toBe('Local')
+  })
+
+  it('reads the excerpt independently and respects cleared or invalid text', () => {
+    const excerpt = { type: 'field-text', fieldName: 'excerpt', value: 'Preview' }
+    const body = { type: 'field-text', fieldName: 'body', value: 'Article' }
+    const blocks = [excerpt, body]
+    expect(postText({ blocks }, 'excerpt')).toBe('Preview')
+    expect(postText({ blocks, excerpt: '' }, 'excerpt')).toBe('')
+    expect(postText({ blocks, body: 'Plain' }, 'body')).toBe('Plain')
+    expect(postText({ blocks: [excerpt] }, 'body')).toBeUndefined()
+    expect(postText({ blocks: [body, { ...body, value: null }] }, 'body')).toBeUndefined()
   })
 
   it('shows the plain text of each post seeded by the cloud catalog', () => {

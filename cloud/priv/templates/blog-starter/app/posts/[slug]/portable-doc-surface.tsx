@@ -3,12 +3,14 @@
 import { useEffect, useRef } from 'react'
 import { renderPortableDocument, type Block } from '@barkpark/react'
 import { hydratePortableDoc } from '@barkpark/react/client'
+import { postText } from '../../../lib/post-text'
 
 interface Props {
   /** The canonical, type-keyed PortableDocument block array (Barkpark grammar). */
   blocks?: Block[]
-  /** Cloud starter posts use a plain text body instead of content blocks. */
-  body?: string
+  /** Cloud text can be stored directly or bound to a Studio field block. */
+  body?: unknown
+  fieldBlocks?: unknown
   /** Extra class(es) appended to the `bp-paper-surface` root. */
   className?: string
 }
@@ -30,7 +32,7 @@ interface Props {
  * is idempotent (it stamps `data-processed` / `data-asciicast-done`), so a
  * re-render or a draft-preview edit re-runs it safely.
  */
-export function PortableDocSurface({ blocks, body, className }: Props) {
+export function PortableDocSurface({ blocks, body, fieldBlocks, className }: Props) {
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -38,7 +40,8 @@ export function PortableDocSurface({ blocks, body, className }: Props) {
   }, [blocks])
 
   if (!Array.isArray(blocks) || blocks.length === 0) {
-    return typeof body === 'string' && body ? <p className="whitespace-pre-wrap">{body}</p> : null
+    const text = postText({ body, blocks: fieldBlocks }, 'body')
+    return text ? <p className="whitespace-pre-wrap">{text}</p> : null
   }
 
   const cls = className ? `bp-paper-surface ${className}` : 'bp-paper-surface'
