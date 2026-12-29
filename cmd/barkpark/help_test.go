@@ -148,3 +148,49 @@ func TestHelpScrollNeverOverclamps(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpScrollAfterResize(t *testing.T) {
+	small := tea.WindowSizeMsg{Width: 80, Height: 16}
+	large := tea.WindowSizeMsg{Width: 100, Height: 32}
+	narrow := tea.WindowSizeMsg{Width: 46, Height: 32}
+	for _, tc := range []struct {
+		name       string
+		from, to   tea.WindowSizeMsg
+		jump, step string
+		delta      int
+	}{
+		{"grow", small, large, "G", "k", -1},
+		{"widen", narrow, large, "G", "k", -1},
+		{"shrink", large, small, "G", "j", 1},
+		{"top", small, large, "g", "j", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDesk(t)
+			d.send("initial size", tc.from)
+			d.press("?", tc.jump)
+			old := d.m.helpScroll
+			d.send("resize", tc.to)
+			top := minInt(old, helpMaxScroll(d.m.width, d.m.paneHeight()))
+			before := d.m.View()
+			d.press(tc.step)
+			if d.m.helpScroll != top+tc.delta || d.m.View() == before {
+				t.Fatalf("%s from visible row %d: got row %d, want a visible move to %d",
+					tc.step, top, d.m.helpScroll, top+tc.delta)
+			}
+		})
+	}
+}
+
+func TestDiffScrollAfterResize(t *testing.T) {
+	d := newDesk(t)
+	d.send("initial size", tea.WindowSizeMsg{Width: 80, Height: 16})
+	d.m.diffOpen = true
+	d.m.diffLines = strings.Fields(strings.Repeat("old new ", 30))
+	d.press("G")
+	d.send("resize", tea.WindowSizeMsg{Width: 100, Height: 32})
+	before := d.m.View()
+	d.press("k")
+	if want := d.m.diffMaxScroll(d.m.paneHeight()) - 1; d.m.diffScroll != want || d.m.View() == before {
+		t.Fatalf("k after resize: got row %d, want a visible move to %d", d.m.diffScroll, want)
+	}
+}
