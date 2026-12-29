@@ -15,6 +15,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -126,6 +127,13 @@ func Compose(m Model) string {
 	}
 	body := composeAt(m, width-gl-gr, height-1)
 	lines := strings.Split(body, "\n")
+	// Overlay the reading footer and only as many body rows as the link needs.
+	// Budget for the outer gutter before composeAt's minimum size kicks in.
+	if !m.wide && m.topFrame().Kind != FrameBoard {
+		if link := readingLink(m.ui.Strip, width-gl-gr, height-1); link != nil {
+			lines = append(lines[:height-1-len(link)], link...)
+		}
+	}
 	pad := strings.Repeat(" ", gl)
 	var sb strings.Builder
 	sb.Grow(len(body) + len(lines)*(gl+1) + 1)
@@ -386,6 +394,30 @@ func openTaskRefs(stack []Frame) map[string]bool {
 		}
 	}
 	return nil
+}
+
+// readingLink keeps the URL readable even without terminal hyperlink support.
+// Give each wrapped row the full destination for "Copy link" on supporting terminals.
+func readingLink(strip ActionStrip, width, height int) []string {
+	verb, url, ok := strings.Cut(strip.Message, " ")
+	if !ok || (verb != "open" && verb != "opening") || strings.IndexFunc(url, unicode.IsControl) >= 0 {
+		return nil
+	}
+	if disp(strip.Message) <= width {
+		return []string{renderActionStrip(strip, width)}
+	}
+	lines := strings.Split(ansi.Hardwrap(url, width, true), "\n")
+	if len(lines) > height {
+		hint := "Copy link or add rows"
+		if disp(hint) > width {
+			hint = "Copy link"
+		}
+		lines = []string{hint}
+	}
+	for i, line := range lines {
+		lines[i] = ansi.SetHyperlink(url) + stripStyle(strip.Role).Render(line) + ansi.ResetHyperlink()
+	}
+	return lines
 }
 
 // readingFooter is the pushed frames' one hint line (charter D18: one line per
