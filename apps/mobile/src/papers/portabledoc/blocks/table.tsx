@@ -29,6 +29,7 @@ const table: Render = (b, ctx, key) => {
   if (recordCells(b) > TABLE_CELL_CAP) return sheetState(chromeWord(ctx.locale, 'Table too large to show'), ctx, key)
   let head = asList(b.head ?? b.header)
   let rows = asList(b.rows)
+  const cols = asList(b.cols)
   const columns = asList(b.columns)
   if (!head.length && columns.length && columns.every(isMap)) {
     const maps = columns as Array<Record<string, unknown>>
@@ -71,7 +72,7 @@ const table: Render = (b, ctx, key) => {
             {rowCells(row).map((cell, ci) => (
               <View key={ci} style={{ minWidth: cellMin, maxWidth: 220, padding: 8 }}>
                 <Text style={{ ...scale.sm, color: ctx.theme.text }}>
-                  {renderInlineNodes(asInlineCell(cell), ctx)}
+                  {renderInlineNodes(asInlineCell(cell, cols[ci]), ctx)}
                 </Text>
               </View>
             ))}
@@ -86,7 +87,15 @@ function rowCells(row: unknown): unknown[] {
   return isMap(row) && Array.isArray(row.cells) ? row.cells : asList(row)
 }
 
-function asInlineCell(cell: unknown): unknown[] {
+function isMeasurement(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isFinite(value)
+  return typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))
+}
+
+function asInlineCell(cell: unknown, column?: unknown): unknown[] {
+  if (isMap(column) && column.type === 'spark' && Array.isArray(cell) && cell.every(isMeasurement)) {
+    return [cell.join(', ')]
+  }
   if (isMap(cell) && typeof cell.text === 'string') return [cell.text]
   const content = Array.isArray(cell) ? cell : isMap(cell) && Array.isArray(cell.content) ? cell.content : [cell]
   return content.flatMap((node) =>
