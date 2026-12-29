@@ -1,11 +1,15 @@
 import Link from 'next/link'
+import type { Block } from '@barkpark/react'
+import '@barkpark/react/paper-surface.css'
 import { POST_ORDER, getDoc, getDocs } from '../lib/barkpark'
 import { slugOf, type SlugValue } from '../lib/slug'
+import { PortableDocSurface } from './portable-doc-surface'
 
 interface Page {
   _id: string
   title: string
   subtitle?: string
+  body?: Block[]
 }
 
 interface Post {
@@ -34,6 +38,8 @@ export default async function HomePage() {
           </p>
         )}
       </section>
+
+      {home?.body?.length ? <PortableDocSurface blocks={home.body} /> : null}
 
       <section className="space-y-4">
         <h2 className="text-2xl font-semibold">Latest posts</h2>
