@@ -1,15 +1,17 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import { renderPortableDocument } from '@barkpark/react'
+import { renderPortableDocument, type Block } from '@barkpark/react'
+import { slugOf } from '../templates/_shared/lib/slug'
 
 /**
  * WEBSITE-STARTER PORTABLEDOC ARM (row rpu-backlog-website-starter-migrate).
  *
- * website-starter is the DEFAULT `create-barkpark-app` template. Its three
- * `richText` pages — about, posts/[slug], pricing — were migrated off the
- * legacy Sanity PortableText render path onto the canonical PortableDoc
+ * website-starter is the DEFAULT `create-barkpark-app` template. Its home,
+ * about, posts/[slug] and pricing pages use the canonical PortableDoc
  * renderer (`@barkpark/react`'s `renderPortableDocument`, mounted through the
  * one shared `app/portable-doc-surface.tsx` island, which drives
  * `@barkpark/react/client`'s `hydratePortableDoc`). blog-starter's equivalent
@@ -46,8 +48,9 @@ const GOLDEN = join(
   'paragraph.golden.json',
 )
 
-/** The three migrated `richText` pages, keyed by the field each renders. */
+/** The rich text pages, keyed by the field each renders. */
 const PAGES: { label: string; file: string; field: string }[] = [
+  { label: 'home', file: join('app', 'page.tsx'), field: 'body' },
   { label: 'about', file: join('app', 'about', 'page.tsx'), field: 'body' },
   { label: 'pricing', file: join('app', 'pricing', 'page.tsx'), field: 'body' },
   {
@@ -88,7 +91,53 @@ interface Golden {
 }
 const golden = JSON.parse(readFileSync(GOLDEN, 'utf8')) as Golden
 
-describe('website-starter: the three richText pages render via canonical PortableDoc', () => {
+// Run the shipped server component without Next. Keep the text of native
+// elements and pass the surface's actual blocks to the real HTML renderer.
+async function homeText(home: unknown): Promise<string> {
+  const { outputText } = ts.transpileModule(read(join('app', 'page.tsx')), {
+    fileName: 'page.tsx',
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.React,
+      jsxFactory: 'element',
+    },
+  })
+  const modules: Record<string, unknown> = {
+    'next/link': { default: 'a' },
+    '../lib/barkpark': {
+      getDoc: (type: string, id: string) =>
+        Promise.resolve(type === 'page' && id === 'home' ? home : null),
+      getDocs: () => Promise.resolve([{ _id: 'post-1', title: 'First post' }]),
+    },
+    '../lib/slug': { slugOf },
+    '@barkpark/react/paper-surface.css': {},
+    './portable-doc-surface': { PortableDocSurface: renderPortableDocument },
+  }
+  const page = {} as { default: () => Promise<string> }
+  runInNewContext(outputText, {
+    exports: page,
+    require: (id: string) => modules[id],
+    element: (tag: unknown, props: { blocks?: Block[] } | null, ...children: unknown[]) =>
+      tag === renderPortableDocument && props?.blocks
+        ? renderPortableDocument(props.blocks)
+        : children.flat().join(''),
+  })
+  return page.default()
+}
+
+describe('website-starter: richText pages render via canonical PortableDoc', () => {
+  it('shows the home body between the introduction and the latest posts', async () => {
+    const text = await homeText({ title: 'News', subtitle: 'Today', body: [golden.input] })
+    expect(text).toBe(`NewsToday${golden.expectedHtml}Latest postsFirst post`)
+  })
+
+  it('keeps the latest posts when the home page or its body is missing', async () => {
+    for (const home of [null, { title: 'News' }, { title: 'News', body: [] }]) {
+      expect(await homeText(home)).toContain('Latest postsFirst post')
+    }
+  })
+
   it.each(PAGES)(
     '$label routes its $field through the shared PortableDocSurface island',
     ({ file, field }) => {
