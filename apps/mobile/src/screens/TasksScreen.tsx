@@ -173,18 +173,6 @@ export function TasksScreen({ connection }: { connection: InstanceConnection }) 
     { title: 'Ready', data: prime.ready },
   ].filter((s) => s.data.length > 0)
 
-  if (sections.length === 0) {
-    return (
-      <View style={[styles.center, { backgroundColor: theme.bg }]}>
-        <Text style={[styles.body, { color: theme.text }]}>No open work right now.</Text>
-        <Text style={[styles.muted, { color: theme.textMuted }]}>Tasks claimed or ready to claim show up here.</Text>
-        <Pressable accessibilityRole="button" onPress={retry}>
-          <Text style={[styles.link, { color: theme.accent }]}>Refresh</Text>
-        </Pressable>
-      </View>
-    )
-  }
-
   const notice = staleBoardNotice(state.phase, streamDown)
 
   return (
@@ -200,7 +188,7 @@ export function TasksScreen({ connection }: { connection: InstanceConnection }) 
       )}
       <SectionList
         style={{ backgroundColor: theme.bg }}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[styles.listContent, sections.length === 0 && styles.emptyList]}
         sections={sections}
         keyExtractor={(card) => card.doc_id}
         refreshControl={
@@ -209,6 +197,17 @@ export function TasksScreen({ connection }: { connection: InstanceConnection }) 
             onRefresh={refresh}
             tintColor={theme.accent}
           />
+        }
+        ListEmptyComponent={
+          <View style={styles.center}>
+            <Text style={[styles.body, { color: theme.text }]}>No open work right now.</Text>
+            <Text style={[styles.muted, { color: theme.textMuted }]}>
+              Tasks claimed or ready to claim show up here.
+            </Text>
+            <Pressable accessibilityRole="button" onPress={refresh}>
+              <Text style={[styles.link, { color: theme.accent }]}>Refresh</Text>
+            </Pressable>
+          </View>
         }
         renderSectionHeader={({ section }) => (
           <Text style={[styles.sectionHeader, { color: theme.textMuted }]}>{section.title}</Text>
@@ -283,6 +282,7 @@ const styles = StyleSheet.create({
   },
   staleText: { ...scale.xs, textAlign: 'center' },
   listContent: { padding: 16, gap: 10 },
+  emptyList: { flexGrow: 1 },
   sectionHeader: {
     ...scale.xs,
     fontWeight: '700',
