@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/FRIKKern/barkpark/internal/pdrender"
 	"github.com/FRIKKern/barkpark/internal/semrole"
@@ -408,15 +409,24 @@ func emitYAML(sb *strings.Builder, v any, indent int, inline bool) {
 		sort.Strings(keys)
 		for _, k := range keys {
 			child := t[k]
+			key := keyYAML(k)
+			if indent == 0 && (strings.HasPrefix(key, "\ufeff") || strings.HasPrefix(key, "... ")) {
+				key = jsonQuote(key)
+			}
+			// YAML limits implicit keys to 1024 characters, including quotes.
+			if len(key) > 1024 && utf8.RuneCountInString(key) > 1024 {
+				fmt.Fprintf(sb, "%s? %s\n", pad, key)
+				key = ""
+			}
 			if isScalar(child) {
-				fmt.Fprintf(sb, "%s%s: %s\n", pad, keyYAML(k), scalarYAML(child))
+				fmt.Fprintf(sb, "%s%s: %s\n", pad, key, scalarYAML(child))
 			} else if flow := emptyContainerYAML(child); flow != "" {
 				// An empty map/slice VALUE must render inline (`key: {}`), not as
 				// a `key:\n` header followed by a detached `{}` at column 0 — that
 				// parses as `key: null` plus a stray root node (data loss).
-				fmt.Fprintf(sb, "%s%s: %s\n", pad, keyYAML(k), flow)
+				fmt.Fprintf(sb, "%s%s: %s\n", pad, key, flow)
 			} else {
-				fmt.Fprintf(sb, "%s%s:\n", pad, keyYAML(k))
+				fmt.Fprintf(sb, "%s%s:\n", pad, key)
 				emitYAML(sb, child, indent+1, false)
 			}
 		}
@@ -436,17 +446,29 @@ func emitYAML(sb *strings.Builder, v any, indent int, inline bool) {
 			}
 		}
 	default:
-		fmt.Fprintf(sb, "%s%s\n", pad, scalarYAML(v))
+		text := scalarYAML(v)
+		// At the start of a document a BOM disappears and ... ends the document.
+		if indent == 0 && (strings.HasPrefix(text, "\ufeff") || text == "..." || strings.HasPrefix(text, "... ")) {
+			text = jsonQuote(text)
+		}
+		fmt.Fprintf(sb, "%s%s\n", pad, text)
 	}
 }
 
-// keyYAML quotes a map key that would otherwise produce malformed YAML. A key
-// carrying an indicator char (a colon, comment #, flow punctuation, etc.) or
-// leading/trailing whitespace is emitted as a JSON-marshalled (double-quoted)
-// string — the same escaping scalarYAML applies to values.
+// JSON escapes C0 and the line and paragraph separators. Also escape DEL,
+// C1 (including the folding line break NEL), U+FFFE and U+FFFF for YAML.
+var yamlSpecial = regexp.MustCompile(`[\x00-\x1f\x7f-\x{9f}\x{2028}\x{2029}\x{fffe}\x{ffff}]`)
+
+func yamlQuote(s string) string {
+	return yamlSpecial.ReplaceAllStringFunc(jsonQuote(s), func(char string) string {
+		r, _ := utf8.DecodeRuneInString(char)
+		return fmt.Sprintf("\\u%04x", r)
+	})
+}
+
 func keyYAML(k string) string {
 	if needsYAMLQuote(k) {
-		return jsonQuote(k)
+		return yamlQuote(k)
 	}
 	return k
 }
@@ -455,7 +477,7 @@ func keyYAML(k string) string {
 // a YAML string: empty, carrying an indicator char, padded, starting with a
 // block indicator ("- item", "-", "?x", ","), or re-typed by looksLikeYAMLScalar.
 func needsYAMLQuote(s string) bool {
-	if s == "" || strings.ContainsAny(s, ":#{}[]&*!|>'\"%@`\n") || strings.TrimSpace(s) != s {
+	if s == "" || s == "<<" || yamlSpecial.MatchString(s) || strings.ContainsAny(s, ":#{}[]&*!|>'\"%@`") || strings.TrimSpace(s) != s {
 		return true
 	}
 	switch s[0] {
@@ -506,6 +528,23 @@ func looksLikeYAMLScalar(s string) bool {
 			return true
 		}
 	}
+	// go-yaml strips underscores even in exponents and accepts a sign
+	// after a binary or octal prefix. Keep these strings as text too.
+	if len(s) > 0 && strings.ContainsRune("+-0123456789", rune(s[0])) {
+		plain := strings.ReplaceAll(s, "_", "")
+		if strings.HasPrefix(plain, "0b") || strings.HasPrefix(plain, "0o") {
+			base := 2
+			if plain[1] == 'o' {
+				base = 8
+			}
+			if _, err := strconv.ParseInt(plain[2:], base, 64); err == nil {
+				return true
+			}
+		}
+		if plain != s && strings.ContainsAny(plain, "0123456789") && yamlNumberRE.MatchString(plain) {
+			return true
+		}
+	}
 	return yamlNumberRE.MatchString(s) || yamlDateRE.MatchString(s)
 }
 
@@ -541,8 +580,8 @@ func scalarYAML(v any) string {
 	case nil:
 		return "null"
 	case string:
-		if needsYAMLQuote(t) {
-			return jsonQuote(t)
+		if t == "=" || needsYAMLQuote(t) { // "=" is a YAML 1.1 value tag.
+			return yamlQuote(t)
 		}
 		return t
 	case float64:
