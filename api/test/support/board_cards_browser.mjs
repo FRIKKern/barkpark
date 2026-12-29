@@ -42,6 +42,7 @@ try {
   const next = opener('next', 'Next task');
   const link = card('next').getByRole('link');
   const done = opener('done', 'Shipped task');
+  const close = page.getByRole('button', { name: 'Close task details', exact: true });
   await page.locator('[data-role=filters-toggle]').focus();
   await tab(first);
   await ring(first);
@@ -51,8 +52,10 @@ try {
   await ring(done);
   await page.keyboard.press('Space');
   await page.locator('.bp-ledger [data-role=peek-title]').filter({ hasText: 'Shipped task' }).waitFor();
-  await page.locator('[data-role=peek-close]').click();
+  await focused(close);
+  await close.click();
   await page.waitForURL(board);
+  await focused(done);
 
   const popup = context.waitForEvent('page');
   await link.click();
@@ -73,8 +76,10 @@ try {
   await page.keyboard.press('Enter');
   await card('next').locator('[data-role=gantt]').waitFor();
   await page.waitForURL(board + '?expand=next');
+  await focused(opener('next', 'Details for Updated task'));
   await card('next').locator('[data-role=expand-close]').click();
   await page.waitForURL(board + '?expand=none');
+  await focused(updated);
   await card('first').locator('[data-role=deck-state]').click();
   await card('first').locator('[data-role=gantt]').waitFor();
   await page.waitForURL(board + '?expand=first');
@@ -86,10 +91,25 @@ try {
   await ring(updated);
   await page.keyboard.press('Space');
   await page.waitForURL(board + '?group=goal&task=next');
-  await page.locator('[data-role=peek-close]').click();
+  await focused(close);
+  await close.click();
   await page.waitForURL(board + '?group=goal');
+  await focused(updated);
   await card('done').locator('[data-role=glyph]').click();
   await page.waitForURL(board + '?group=goal&task=done');
+
+  await page.goto(board + '?group=label');
+  await page.locator('[data-phx-main].phx-connected').waitFor();
+  const second = updated.nth(1);
+  await second.waitFor();
+  const ids = await card('next').evaluateAll(cards => cards.map(el => el.id));
+  assert.equal(ids.length, 2);
+  assert.notEqual(ids[0], ids[1]);
+  await second.press('Enter');
+  await focused(close);
+  await page.keyboard.press('Escape');
+  await page.waitForURL(board + '?group=label');
+  await focused(second);
 } finally {
   await browser.close();
 }

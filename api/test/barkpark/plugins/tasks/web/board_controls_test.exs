@@ -191,23 +191,27 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardControlsTest do
       assert has_element?(view, "[data-role=peek-title]", "Plan work")
     end
 
-    test "two lanes showing the same task keep distinct card ids", %{conn: conn} do
+    test "repeated labels give one card per distinct lane, each with its own id", %{conn: conn} do
+      task("repeat", "Review work", lifecycle: "done", labels: ["UI", "UI", "UX"])
       {:ok, _, html} = live(conn, "/admin/projects?group=label")
+      board = LazyHTML.from_fragment(html)
 
-      assert [first, second] =
-               html
-               |> LazyHTML.from_fragment()
-               |> LazyHTML.query(~s(article[data-doc-id="open"]))
-               |> LazyHTML.attribute("id")
+      for id <- ["open", "repeat"] do
+        cards = LazyHTML.query(board, ~s(article[data-doc-id="#{id}"]))
+        assert [first, second] = LazyHTML.attribute(cards, "id")
+        assert first != second
+      end
 
-      assert first != second
+      ids = board |> LazyHTML.query("article[data-role=task-card]") |> LazyHTML.attribute("id")
+      assert length(ids) == 5
+      assert ids == Enum.uniq(ids)
     end
 
     test "on expansion the details button takes over and the timeline keeps its own buttons",
          %{conn: conn} do
       task("child", "Write brief", lifecycle: "open", parent_id: "open")
       {:ok, view, html} = live(conn, "/admin/projects?expand=open")
-      assert_opener(html, ".bp-deck", "open", "Plan work", "peek")
+      assert_opener(html, ".bp-deck", "open", "Details for Plan work", "peek")
       assert has_element?(view, "button[data-card-open][data-role=expand-details]")
 
       view |> element(~s([data-doc-id="child"] button[data-role=gantt-label])) |> render_click()
@@ -218,12 +222,12 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardControlsTest do
     end
   end
 
-  defp assert_opener(html, layout, id, title, event) do
+  defp assert_opener(html, layout, id, name, event) do
     selector = ~s(#{layout} article[data-role="task-card"][data-doc-id="#{id}"])
     card = html |> LazyHTML.from_fragment() |> LazyHTML.query(selector)
     button = LazyHTML.query(card, "button[data-card-open]")
     assert LazyHTML.attribute(button, "type") == ["button"]
-    assert LazyHTML.attribute(button, "aria-label") == [title]
+    assert LazyHTML.attribute(button, "aria-label") == [name]
     assert LazyHTML.attribute(button, "phx-click") == [event]
     assert LazyHTML.attribute(button, "phx-value-task") == [id]
     assert LazyHTML.attribute(card, "phx-click") == []
@@ -243,6 +247,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardControlsTest do
       task("next", "Next task",
         lifecycle: "open",
         priority: 2,
+        labels: ["UI", "UI", "UX"],
         github: %{"repo" => "example/project", "issue" => 42, "state" => "synced"}
       )
 
