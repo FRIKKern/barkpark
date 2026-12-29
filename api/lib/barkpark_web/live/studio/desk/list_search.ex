@@ -233,6 +233,22 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
       else: socket
   end
 
+  @doc "Follow the lit document across a scroll or refresh of the same search."
+  @spec keep_lit(Phoenix.LiveView.Socket.t(), map()) :: Phoenix.LiveView.Socket.t()
+  def keep_lit(socket, %{searched: q, entries: entries}) when is_binary(q) do
+    # Compare the destinations after tree rows have become links to their children.
+    with ^q <- drawn(socket),
+         ^q <- term(socket.assigns.q),
+         %{next: next} <- Enum.at(rows(socket), socket.assigns.lit),
+         i when is_integer(i) <- Enum.find_index(entries, &(&1.next == next)) do
+      assign(socket, :lit, i)
+    else
+      _ -> socket
+    end
+  end
+
+  def keep_lit(socket, _data), do: socket
+
   @doc "A read landed: keep the light on a row, and open it if Enter asked for that."
   @spec landed(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
   def landed(socket) do
@@ -325,20 +341,20 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
             filter_map: Structure.parse_filter(node && node.filter)
           ] ++ scope
 
-        offset = Map.get(query, :offset, 0)
         limit = Map.get(query, :limit, Rows.page())
 
-        # A refresh replays the same pages. Rank within each page so later
-        # hits never move a row the person has already seen.
-        {entries, more?} =
-          pages(q, dataset, opts, offset, limit, fn doc ->
+        {entries, total} =
+          pages(q, dataset, opts, 0, limit, fn doc ->
             entry(ViewerClamp.for_viewer(doc, schema, viewer), schema)
           end)
+
+        # A save between database reads can put the same document in both.
+        entries = Enum.uniq_by(entries, & &1.next.id)
 
         %{
           title: if(node, do: provisional, else: schema.title || type),
           entries: Rows.published(entries, type, dataset, scope),
-          more?: more?,
+          more?: entries != [] and length(entries) < total,
           searched: q,
           note: if(entries == [], do: gettext("No results found"))
         }
@@ -353,18 +369,26 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
       %{title: provisional, entries: [], note: Exception.message(e), searched: q}
   end
 
+  # DocumentsRetriever returns at most 200 hits per call. Rank each group of
+  # 100 the same way on the first read, on scroll and on refresh.
+  @batch_size 200
   defp pages(q, dataset, opts, offset, limit, to_entry) do
-    page = [offset: offset, limit: min(limit, Rows.page())]
+    page = [offset: offset, limit: min(limit, @batch_size)]
     {docs, total, _meta} = Content.search_documents(q, dataset, page ++ opts)
-    entries = docs |> Enum.map(to_entry) |> rank(q)
-    next = offset + length(docs)
-    more? = docs != [] and next < total
 
-    if more? and limit > Rows.page() do
-      {rest, more?} = pages(q, dataset, opts, next, limit - Rows.page(), to_entry)
-      {entries ++ rest, more?}
+    entries =
+      docs
+      |> Enum.map(to_entry)
+      |> Enum.chunk_every(Rows.page())
+      |> Enum.flat_map(&rank(&1, q))
+
+    next = offset + length(docs)
+
+    if docs != [] and next < total and limit > @batch_size do
+      {rest, total} = pages(q, dataset, opts, next, limit - @batch_size, to_entry)
+      {entries ++ rest, total}
     else
-      {entries, more?}
+      {entries, total}
     end
   end
 
