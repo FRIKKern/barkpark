@@ -77,13 +77,13 @@ const orphans = await bp.getOrphans() // documents with zero edges
 const broken = await bp.getDangling() // references whose target is missing
 
 // Related documents — tag overlap fused with backlinks, each entry carries WHY:
-const { related, count } = await bp.getRelated('p1', { limit: 5 })
+const { related, count: relatedCount } = await bp.getRelated('p1', { limit: 5 })
 related[0].score // fused relatedness; .sources = ['tags'] | ['references'] | both; .shared_tags explains the tag leg
 
 // Weighted-tag registry — browse tags with per-type published counts, biggest first:
 const { tags } = await bp.listTags({ types: ['paper', 'task'] }) // [{ tag, counts: { paper, task }, total }]
 // …and the documents carrying one tag, ranked by that tag's strength (legacy flat carriers last):
-const { documents } = await bp.getTagDocs('search') // [{ doc_id, type, title, strength, rationale, main_tag_match }]
+const { documents: taggedDocs } = await bp.getTagDocs('search') // [{ doc_id, type, title, strength, rationale, main_tag_match }]
 
 // A document's `tags` field is dual-shape (weighted objects OR flat strings) —
 // normalizeTags() collapses either into { names, entries }:
