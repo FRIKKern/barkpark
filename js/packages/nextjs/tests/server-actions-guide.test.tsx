@@ -132,16 +132,35 @@ it('restores the last saved title and explains a failed save', async () => {
   await waitFor(() => expect(screen.getByRole('textbox')).toHaveProperty('value', 'Saved'))
 })
 
-it('keeps the conflict message distinct and dismissible', async () => {
-  const commit = vi.fn().mockRejectedValue({ code: 'BarkparkConflictError' })
+async function submitRejectedEdit(status: number, serverCode: string) {
+  const error = new core.BarkparkConflictError('Save rejected', { status, serverCode })
+  const commit = vi.fn().mockRejectedValue(error)
   const patch = () => ({ set: () => ({ commit }) })
   const { server, revalidateBarkpark } = loadServer({ patch })
   edit(server.patchPostTitle as Save)('New words')
-  expect((await screen.findByRole('alert')).textContent).toMatch(/someone else saved first/i)
+  const alert = await screen.findByRole('alert')
+  expect(commit).toHaveBeenCalledOnce()
   expect(screen.getByRole('textbox')).toHaveProperty('value', 'Old')
   expect(revalidateBarkpark).not.toHaveBeenCalled()
+  return alert.textContent
+}
+
+it.each([
+  { status: 412, serverCode: 'precondition_failed' },
+  { status: 409, serverCode: 'rev_mismatch' },
+])('shows a dismissible revision conflict for $status $serverCode', async ({ status, serverCode }) => {
+  expect(await submitRejectedEdit(status, serverCode)).toMatch(/someone else saved first/i)
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it.each([
+  { status: 409, serverCode: 'halted' },
+  { status: 409, serverCode: 'precondition_failed' },
+  { status: 412, serverCode: 'rev_mismatch' },
+])('shows the ordinary save error for $status $serverCode', async ({ status, serverCode }) => {
+  expect(await submitRejectedEdit(status, serverCode)).toMatch(/could not save/i)
+  expect(screen.queryByText(/someone else saved first/i)).toBeNull()
 })
 
 it('does not submit an empty title', () => {
