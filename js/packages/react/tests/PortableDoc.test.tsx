@@ -621,7 +621,10 @@ describe('PortableDoc — the type-keyed renderer', () => {
     )
     expect(html).toMatch(/^<ul class="bp-checklist">/)
     expect(html).toContain('disabled checked aria-label="Ferdig"')
-    expect(html).toContain('<span>A &amp; B</span><ol start="2"><li><span>detail</span></li></ol>')
+    expect(html).toContain(
+      '<span class="bp-checklist__body"><span>A &amp; B</span></span></div>' +
+        '<div style="margin-inline-start:1.55em"><ol start="2"><li><span>detail</span></li></ol></div></li>',
+    )
     expect(html.match(/disabled aria-label="Gjenstår &quot;nå&quot;"/g)).toHaveLength(2)
   })
 

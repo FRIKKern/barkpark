@@ -99,6 +99,17 @@ describe('PortableText', () => {
     expect(html).toContain('<li>c</li>')
   })
 
+  it.each([250, 10_000])('renders all %i progressively deeper items once in order', (count) => {
+    const value = Array.from({ length: count }, (_, i) =>
+      item(i % 2 ? 'bullet' : 'number', i + 1, `row${i}`),
+    )
+    value.push(item('number', 1, 'last'))
+    const html = renderToString(<PortableText value={value} />)
+    expect(html.match(/<li>/g)).toHaveLength(count + 1)
+    expect(html.match(/row\d+/g)).toEqual(value.slice(0, count).map((_, i) => `row${i}`))
+    expect(html.endsWith('</li><li>last</li></ol>')).toBe(true)
+  })
+
   it('continues numbering after a bullet inside the first item', () => {
     const value = [item('number', 1, 'a'), item('bullet', 2, 'b'), item('number', 1, 'c')]
     expect(renderToString(<PortableText value={value} />)).toBe(
