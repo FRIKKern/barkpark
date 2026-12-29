@@ -2119,20 +2119,9 @@
       #bp-mailapp .bp-mail-dot, #bp-mailapp .bp-mail-unread { transition: none; }
     }
 
-    /* ── Print: white paper, drop screen-only chrome, expand the reading column.
-       Modeled on the sibling sheets reader block (sheets.html.heex @media print).
-       A paper prints as the reading article on plain paper — the reader theme's
-       dark ground and every interactive/navigational affordance are screen-only.
-       Scoped like the rest of this sheet: article-only rules stay under
-       `.bp-paper-article` so non-article papers are untouched. */
+    /* Print the reader body on white paper, even from Edit, Email or TUI. */
     @media print {
-      /* Paged output is a LIGHT surface. The palette re-stamp lives in the
-         GENERATED block above (design/emit.mjs `printRestamp` — the light
-         `--paper-*` / `--bp-tone-*` values, single-sourced, never hand-copied);
-         this is its `color-scheme` half. Without it the UA still renders form
-         controls, scrollbar corners and the canvas backdrop for the DARK scheme
-         the screen was in, and `color-scheme: dark` is what makes a UA darken an
-         unstyled <input> or a `Highlight` colour on the printed sheet. */
+      /* Match browser controls to the generated light palette (printRestamp). */
       html { color-scheme: light; }
       /* The reader theme paints a tinted/dark ground on <body> and on the
          article shell; reset both to white so ink prints readably on any theme. */
@@ -2146,22 +2135,15 @@
       /* Show the article on paper while keeping the selected view on screen. */
       body.bp-tui .bp-paper-shell.bp-paper-article,
       body.bp-email .bp-paper-shell.bp-paper-article { display: block; }
-      /* Screen-only chrome — the view-toggle pills, the TUI terminal window and
-         the mail-client window (alternate VIEWS of the same article), the sticky
-         doc-action / simplify bars, the fixed diff overlay, and the goal-path
-         rail are all interactive or navigational; none belong on paper. */
-      .bp-view-toggle,
+      /* Reveal only the article itself. Inactive panels inside it stay hidden. */
+      .bp-paper-shell > #paper-body[hidden] { display: block !important; }
+      /* Presence, the editor, actions and related papers all sit beside the body. */
+      .bp-paper-shell > :not(#paper-body),
+      #paper-body :is(button, [role="tablist"], .ap-control-bar),
+      .bp-view-controls,
       #bp-terminal,
       #bp-mailapp,
-      .bp-paper-article .bp-paper-actions,
-      .bp-paper-article .bp-paper-simplify,
-      .bp-paper-article .bp-diff-overlay,
-      .bp-paper-article .bp-goal-rail { display: none !important; }
       .bp-image-lightbox { display: none !important; }
-      /* Any surviving sticky/fixed positioning collapses to static so nothing
-         floats or clips in paged output. */
-      .bp-paper-article .bp-paper-actions,
-      .bp-paper-article .bp-goal-rail { position: static; float: none; }
       /* Standalone and tabbed code both set scrolling and white-space inline. */
       .bp-paper-article .bp-codeblock {
         white-space: pre-wrap !important;
@@ -2338,7 +2320,7 @@
         var article = document.querySelector(".bp-paper-article");
         if (!article) return;
 
-        var headings = Array.from(article.querySelectorAll("#paper-body h2"));
+        var headings = Array.from(article.querySelectorAll("#paper-body:not([hidden]) h2"));
         var targets = new Map();
         headings.forEach(function (heading) {
           var number = chapterNumber(heading.textContent);
@@ -2799,7 +2781,7 @@
         var app = document.getElementById("bp-mailapp");
         if (!app || mailMounted) return;
         mailMounted = true;
-        var h1 = document.querySelector(".bp-paper-article h1");
+        var h1 = document.querySelector(".bp-paper-article h1:not(#paper-body[hidden] h1)");
         var subject = (h1 && h1.textContent.trim()) ||
           (document.title || "").replace(/\s*[·|–—].*$/, "").trim() || "Paper";
         var subjEl = document.getElementById("bp-mail-subject");
