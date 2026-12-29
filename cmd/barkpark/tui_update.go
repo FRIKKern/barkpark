@@ -25,6 +25,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		ew := m.calcEditorWidth()
 		ph := m.paneHeight()
+		// Scroll from the row the resized overlay actually shows.
+		if m.helpOpen {
+			m.helpScroll = minInt(m.helpScroll, helpMaxScroll(m.width, ph))
+		}
+		if m.diffOpen {
+			m.diffScroll = minInt(m.diffScroll, m.diffMaxScroll(ph))
+		}
 		if !m.vpReady {
 			m.viewport = viewport.New(ew, ph)
 			m.viewport.KeyMap = viewport.KeyMap{} // disable default bindings
