@@ -155,13 +155,19 @@ function mount(mode: "immediate" | "delayed" | "real" | "no-canvas" | "throws" =
     props.onReady?.();
     poll?.();
   }
-  function fallback() {
+  // The renderer appears on window, but Script never calls onLoad or onReady again.
+  function arrive() {
+    browser.BarkparkGraphRenderer = renderer;
+    poll?.();
+  }
+  // Behind the hint, keep looking for a missing script but never retry a broken one.
+  function fallback(looking: boolean) {
     assert.match(render("Alpha"), /graph is unavailable.*search on the left/i);
-    assert.equal(poll, undefined);
+    assert.equal(poll !== undefined, looking);
     assert.equal(timeout, undefined);
   }
   return {
-    render, titles, ready, fallback, host, opened, hovered,
+    render, titles, ready, arrive, fallback, host, opened, hovered,
     fail: () => props.onError?.(), missing: () => props.onReady?.(),
     expire: () => timeout?.(), announce: () => announce?.(),
   };
@@ -189,15 +195,27 @@ for (const event of ["fail", "missing", "expire"] as const) {
     const graph = mount("delayed");
     graph.render("Alpha");
     graph[event]();
-    graph.fallback();
+    graph.fallback(true);
   });
 }
+
+// On a third visit during one download, next/script calls onReady at once and
+// never calls onLoad.
+test("the graph replaces the hint when the script arrives without another load event", () => {
+  const graph = mount("delayed");
+  graph.render("Alpha");
+  graph.missing();
+  assert.match(graph.render("Alpha"), /graph is unavailable/i);
+  graph.arrive();
+  assert.equal(graph.render("Zulu"), "");
+  assert.deepEqual(graph.titles, ["Zulu"]);
+});
 
 for (const mode of ["no-canvas", "throws"] as const) {
   test(`graph startup failure shows a way forward (${mode})`, () => {
     const graph = mount(mode);
     graph.render("Alpha");
-    graph.fallback();
+    graph.fallback(false);
   });
 }
 
@@ -205,7 +223,7 @@ test("a slow script can still draw after the fallback appears", () => {
   const graph = mount("delayed");
   graph.render("Alpha");
   graph.expire();
-  graph.fallback();
+  graph.fallback(true);
   graph.ready();
   assert.equal(graph.render("Zulu"), "");
   assert.deepEqual(graph.titles, ["Zulu"]);
