@@ -135,10 +135,7 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
     for view <- ~w(reader email tui) do
       test "prints only the article in #{view}", %{conn: conn, tmp_dir: dir} do
         page = open_paper(conn)
-        path = check_browser(page, dir, unquote(view))
-        {text, 0} = System.cmd("pdftotext", ["-raw", path <> ".pdf", "-"])
-
-        # PDF line breaks can fall in the middle of the long identifier.
+        text = check_browser(page, dir, unquote(view))
         compact = String.replace(text, ~r/\s+/, "")
 
         assert length(:binary.matches(compact, "Harbournotes")) == 1
@@ -167,7 +164,7 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
     args = ["--input-type=module", "-e", browser(), path, view]
     {output, status} = System.cmd("node", args, stderr_to_stdout: true)
     assert status == 0, output
-    path
+    output
   end
 
   defp browser do
@@ -252,18 +249,26 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
         .evaluateAll(nodes => nodes.map(el => el.id || el.tagName));
       const selected = { reader: 'MAIN', email: 'bp-mailapp', tui: 'bp-terminal' }[view];
       assert.deepEqual(await visible(), [selected]);
-      await page.pdf({ path: path + '.pdf', format: 'A4' });
-      assert.deepEqual(await visible(), [selected]);
       assert.equal(await article.isVisible(), view === 'reader');
 
-      // PDF extractors can recover clipped text. Check the printed boxes too.
+      // A4 at 96 CSS pixels per inch. Even clipped text can appear in innerText.
+      await page.setViewportSize({ width: 794, height: 1123 });
       await page.emulateMedia({ media: 'print' });
       assert.deepEqual(await visible(), ['MAIN']);
       assert.ok(await article.isVisible());
+      assert.equal(await page.locator('.bp-view-controls').isVisible(), false);
       assert.equal(await page.locator('main > :not(#paper-body):visible').count(), 0);
       assert.equal(await page.locator('main :is(button, select, textarea, input):visible').count(), 0);
       assert.equal(await code.count(), 2);
-      assert.ok(await code.evaluateAll(nodes => nodes.every(el => el.scrollWidth <= el.clientWidth)));
+      assert.ok(await code.evaluateAll(nodes => nodes.every(el => {
+        const box = el.getBoundingClientRect();
+        return el.scrollWidth <= el.clientWidth && box.left >= 0 && box.right <= innerWidth;
+      })));
+      process.stdout.write(await page.locator('body').innerText());
+
+      await page.emulateMedia({ media: 'screen' });
+      assert.deepEqual(await visible(), [selected]);
+      assert.equal(await article.isVisible(), view === 'reader');
     }
     """
   end
