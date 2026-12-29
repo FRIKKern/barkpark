@@ -98,8 +98,10 @@ export interface GraphViewProps {
  * hop-cascade. We never touch the canvas; we only construct/destroy/update the
  * controller and forward node click/hover out as React callbacks.
  *
- * A cached script can start immediately. Keep Script mounted after the
- * timeout so a slow download can still replace the notice with the graph.
+ * A cached script can start immediately. A slow download can still replace the
+ * notice with the graph. On a third visit during one download, next/script calls
+ * onReady too early and never calls onLoad, so the notice also looks for the
+ * renderer itself. A renderer that failed to start is not retried.
  */
 export function GraphView({
   children,
@@ -114,7 +116,7 @@ export function GraphView({
 }: GraphViewProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const ctlRef = useRef<GraphController | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "unavailable">(() =>
+  const [status, setStatus] = useState<"loading" | "ready" | "unavailable" | "failed">(() =>
     typeof window !== "undefined" && window.BarkparkGraphRenderer ? "ready" : "loading",
   );
   function scriptLoaded() {
@@ -162,6 +164,12 @@ export function GraphView({
       const timeout = setTimeout(scriptLoaded, 10_000);
       return () => clearTimeout(timeout);
     }
+    if (status === "unavailable") {
+      const poll = setInterval(() => {
+        if (window.BarkparkGraphRenderer) setStatus("ready");
+      }, 250);
+      return () => clearInterval(poll);
+    }
     const host = hostRef.current;
     if (status !== "ready" || !host) return;
     try {
@@ -189,7 +197,7 @@ export function GraphView({
       }
       ctlRef.current = controller;
     } catch {
-      setStatus("unavailable");
+      setStatus("failed");
       return;
     }
 
