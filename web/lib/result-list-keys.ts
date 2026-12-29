@@ -26,6 +26,8 @@ export function handleResultListKey(
       break;
     case "ArrowRight":
     case "Enter":
+      // Show more also bubbles keys to the list. Let Enter click the button.
+      if (cur < 0) return;
       e.preventDefault();
       openActiveResult();
       break;
