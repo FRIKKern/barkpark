@@ -47,7 +47,7 @@ export default async function HomePage({ searchParams }: HomeProps) {
       <section className="space-y-3">
         <h1 className="text-4xl font-bold">Latest posts</h1>
         <p className="text-slate-600 dark:text-slate-300">
-          Page {pageNum}. Run <code className="rounded bg-slate-100 px-1 py-0.5 dark:bg-slate-800">pnpm seed</code> to populate sample content.
+          Page {pageNum}.
         </p>
       </section>
 

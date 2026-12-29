@@ -28,11 +28,7 @@ export default async function HomePage() {
         <h1 className="text-4xl font-bold">{home?.title ?? 'Welcome'}</h1>
         {home?.subtitle ? (
           <p className="text-lg text-slate-600 dark:text-slate-300">{home.subtitle}</p>
-        ) : (
-          <p className="text-lg text-slate-600 dark:text-slate-300">
-            Run <code className="rounded bg-slate-100 px-1 py-0.5 dark:bg-slate-800">pnpm seed</code> to populate this site.
-          </p>
-        )}
+        ) : null}
       </section>
 
       <section className="space-y-4">
