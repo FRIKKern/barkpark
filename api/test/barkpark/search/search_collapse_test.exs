@@ -9,6 +9,8 @@ defmodule Barkpark.Search.SearchCollapseTest do
   import Barkpark.TenancyFixtures
 
   alias Barkpark.Content
+  alias Barkpark.Repo
+  alias Barkpark.Search.HitEnvelope
 
   @ds "search-collapse-test"
 
@@ -53,6 +55,75 @@ defmodule Barkpark.Search.SearchCollapseTest do
 
   defp search(scope, opts) do
     Content.search_documents("legemiddelhåndtering", @ds, [type: "book"] ++ opts ++ scope)
+  end
+
+  test "the next group is reachable after 5,000 books in one format", %{scope: scope} do
+    {[book], _, _} = search(scope, limit: 1)
+    now = DateTime.utc_now()
+
+    template =
+      book
+      |> Map.take([:workspace_id, :project_id, :dataset_id, :dataset, :type, :status])
+      |> Map.merge(%{inserted_at: now, updated_at: now})
+
+    rows =
+      for i <- 1..5_001 do
+        {title, format} =
+          if i <= 5_000, do: {"Quillbound A", "Print"}, else: {"Quillbound Z", "Audio"}
+
+        Map.merge(template, %{
+          doc_id: "edition-#{i}",
+          rev: Content.Writer.generate_rev(),
+          title: title,
+          content: %{"displayName" => title, "Format" => format}
+        })
+      end
+
+    for batch <- Enum.chunk_every(rows, 1_000), do: Repo.insert_all(Content.Document, batch)
+
+    opts = [type: "book", order: {{:field, "title", :asc}, nil}, collapse: "Format", limit: 1]
+
+    page = fn offset ->
+      Content.search_documents("quillbound", @ds, [offset: offset] ++ opts ++ scope)
+    end
+
+    {[first], 2, meta} = page.(0)
+    assert first.content["Format"] == "Print"
+    assert meta.collapse.counts == %{first.doc_id => 5_000}
+    {[last], 2, meta} = page.(1)
+    assert last.content["Format"] == "Audio"
+    assert meta.collapse.counts == %{last.doc_id => 1}
+    assert {[], 2, _} = page.(2)
+  end
+
+  test "a missing value stays separate from a group named after the row id", %{scope: scope} do
+    {books, 5, _} = search(scope, [])
+    missing = Enum.find(books, &(&1.doc_id == "b4"))
+    content = %{"displayName" => "Legemiddelhåndtering", "familyId" => missing.id}
+    attrs = %{"doc_id" => "b6", "content" => content}
+    {:ok, _} = Content.create_document("book", attrs, @ds, scope)
+    {:ok, _} = Content.publish_document("b6", "book", @ds, scope)
+
+    {hits, 5, meta} = search(scope, collapse: "familyId")
+    assert length(hits) == 5
+    assert meta.collapse.counts["b4"] == 1
+    assert meta.collapse.counts["b6"] == 1
+  end
+
+  test "a grouped page never points back to itself", %{scope: scope} do
+    {hits, _, meta} = search(scope, collapse: "Format", limit: 1)
+
+    for {docs, offset} <- [{[], 1}, {hits, 100_000}] do
+      page =
+        HitEnvelope.build(docs, 100_002, "legemiddelhåndtering", meta,
+          offset: offset,
+          caller_context: nil,
+          schema_resolver: fn _ -> nil end
+        )
+
+      assert page.hasMore == false
+      assert page.nextOffset == nil
+    end
   end
 
   test "collapse on a field no two hits share leaves the hits and their order as they were",
