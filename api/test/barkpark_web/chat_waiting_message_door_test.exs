@@ -1,9 +1,10 @@
 defmodule BarkparkWeb.ChatWaitingMessageDoorTest do
   @moduledoc """
-  A message that waited is given exactly when the door it came through would let its
-  sender in now (`BarkparkWeb.ChatSenderAccess`, task-99aabf1cbf8c059d). Each case
-  asks the real door, a request or a page opened now, and then the host's poll, and
-  they must agree.
+  A message that waited is given when its stored sender passes the checks made at its
+  turn (`BarkparkWeb.ChatSenderAccess`, task-99aabf1cbf8c059d). Each case asks the
+  real door, a request or a page opened now, and then the host's poll. The two agree
+  in every case here but one: a message stored before it kept how its sender signed
+  in, which has its own case below.
   """
   use BarkparkWeb.ConnCase, async: false
 
