@@ -386,8 +386,7 @@ func (w *writer) renderRaw(b []byte) {
 	w.renderJSON(v)
 }
 
-// renderYAML emits v as YAML. Hand-rolled (no yaml dependency in go.mod): it
-// covers the JSON-shaped value space the API returns — maps, slices, scalars.
+// renderYAML emits the maps, slices and scalars the API returns as YAML.
 // Map keys are sorted for stable output.
 func (w *writer) renderYAML(v any) {
 	var sb strings.Builder
@@ -413,8 +412,8 @@ func yamlValue(v any) any {
 	case []any:
 		return t
 	case []string:
-		// Keep the existing flow style when it already represents one string.
-		if len(t) == 1 && scalarYAML(t[0]) == t[0] && !strings.Contains(t[0], ",") {
+		// In brackets, commas split items and some readers treat ? as a key indicator.
+		if len(t) == 1 && scalarYAML(t[0]) == t[0] && !strings.ContainsAny(t[0], ",?") {
 			return t
 		}
 	}
