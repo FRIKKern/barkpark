@@ -412,7 +412,7 @@ export function normalizeHit(raw: unknown): FindHit | null {
   const slug = deriveSlug(doc);
   const content = (doc.content as RawDoc | undefined) ?? {};
   const facets: Record<string, string> = { type };
-  // The API counts publication state. Authors can use `status` for other purposes.
+  // Prefer `_draft` because authors can use `status` for their own workflow.
   const status =
     typeof doc._draft === "boolean"
       ? doc._draft
