@@ -47,6 +47,21 @@ describe('create-barkpark-app [directory]', () => {
     expect(output).toMatch(/cd '?apps[/\\]my-site'?/)
   }, 60_000)
 
+  it('prints a relative cd path for a parent starting with a dash', async () => {
+    const result = await execa('node', [cli, './-apps/my-site', '--yes', ...flags], { cwd })
+
+    expect(await readdir(join(cwd, '-apps', 'my-site'))).toContain('package.json')
+    const output = result.stdout.replace(/\x1b\[[0-9;]*m/g, '')
+    expect(output).toMatch(/^  cd '?\.\/-apps[/\\]my-site'?$/m)
+  }, 60_000)
+
+  it('keeps the space in the directory but gives the package a valid name', async () => {
+    await execa('node', [cli, 'apps/ _site', ...flags], { cwd })
+
+    const manifest = await readFile(join(cwd, 'apps', ' _site', 'package.json'), 'utf8')
+    expect(JSON.parse(manifest)).toMatchObject({ name: 'site' })
+  }, 60_000)
+
   it('checks the requested absolute directory even without --yes', async () => {
     const target = join(cwd, 'apps', 'my-site')
     await mkdir(target, { recursive: true })
