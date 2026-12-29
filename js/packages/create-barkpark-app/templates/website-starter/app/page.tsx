@@ -9,7 +9,7 @@ interface Page {
   _id: string
   title: string
   subtitle?: string
-  body?: Block[]
+  body?: Block[] | { blocks: Block[]; html?: string } | string | null
 }
 
 interface Post {
@@ -25,6 +25,9 @@ export default async function HomePage() {
     getDoc<Page>('page', 'home'),
     getDocs<Post>('post', { order: POST_ORDER }),
   ])
+  // Use only PortableDoc blocks. The starter has no sanitizer for stored HTML.
+  const body = typeof home?.body === 'string' ? null : home?.body
+  const blocks = Array.isArray(body) ? body : body?.blocks
 
   return (
     <div className="space-y-12">
@@ -39,7 +42,7 @@ export default async function HomePage() {
         )}
       </section>
 
-      {home?.body?.length ? <PortableDocSurface blocks={home.body} /> : null}
+      {Array.isArray(blocks) && blocks.length > 0 ? <PortableDocSurface blocks={blocks} /> : null}
 
       <section className="space-y-4">
         <h2 className="text-2xl font-semibold">Latest posts</h2>

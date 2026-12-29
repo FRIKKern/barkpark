@@ -172,18 +172,16 @@ describe('website-starter: richText pages render via canonical PortableDoc', () 
 
   it.each(PAGES)(
     '$label routes its $field through the shared PortableDocSurface island',
-    ({ file, field }) => {
+    ({ label, file, field }) => {
       const src = read(file)
       const code = stripComments(src)
       // The island, imported from the ONE shared surface (not a per-page fork).
       expect(code).toMatch(
         /import\s*\{\s*PortableDocSurface\s*\}\s*from\s*['"][^'"]*portable-doc-surface['"]/,
       )
-      // It is actually MOUNTED with that page's richText field — present-in-file
-      // is not rendered-on-the-page.
-      expect(code).toMatch(
-        new RegExp(`<PortableDocSurface\\s+blocks=\\{[A-Za-z]+\\.${field}\\}`),
-      )
+      // The home page unwraps the field first. The render cases above check its value.
+      const source = label === 'home' ? 'blocks' : `[A-Za-z]+\\.${field}`
+      expect(code).toMatch(new RegExp(`<PortableDocSurface\\s+blocks=\\{${source}\\}`))
       // The field is typed as the canonical block array, not PortableText spans.
       expect(code).toMatch(new RegExp(`${field}\\?:\\s*Block\\[\\]`))
       expect(code).toMatch(/import\s+type\s*\{\s*Block\s*\}\s*from\s*['"]@barkpark\/react['"]/)

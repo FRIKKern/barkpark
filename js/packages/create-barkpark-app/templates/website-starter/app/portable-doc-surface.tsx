@@ -36,12 +36,9 @@ export function PortableDocSurface({ blocks, className }: Props) {
     if (ref.current) void hydratePortableDoc(ref.current)
   }, [blocks])
 
+  const html = renderPortableDocument(blocks)
+  if (!html) return null
+
   const cls = className ? `bp-paper-surface ${className}` : 'bp-paper-surface'
-  return (
-    <div
-      ref={ref}
-      className={cls}
-      dangerouslySetInnerHTML={{ __html: renderPortableDocument(blocks) }}
-    />
-  )
+  return <div ref={ref} className={cls} dangerouslySetInnerHTML={{ __html: html }} />
 }
