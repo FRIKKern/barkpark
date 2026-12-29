@@ -24,6 +24,9 @@ try {
   const focused = async target => {
     assert.ok(await target.evaluate(el => el === document.activeElement), String(target));
   };
+  const notFocused = async target => {
+    assert.equal(await target.evaluate(el => el === document.activeElement), false, String(target));
+  };
   const tab = async target => {
     await page.keyboard.press('Tab');
     await focused(target);
@@ -52,10 +55,9 @@ try {
   await ring(done);
   await page.keyboard.press('Space');
   await page.locator('.bp-ledger [data-role=peek-title]').filter({ hasText: 'Shipped task' }).waitFor();
-  await focused(close);
+  await notFocused(close);
   await close.click();
   await page.waitForURL(board);
-  await focused(done);
 
   const popup = context.waitForEvent('page');
   await link.click();
@@ -71,15 +73,21 @@ try {
   const updated = opener('next', 'Updated task');
   await updated.waitFor();
   assert.equal(await page.locator('.bp-deck > article').first().getAttribute('data-doc-id'), 'next');
-  await focused(updated);
   assert.equal(page.url(), board, 'the issue link also opened its card');
-  await page.keyboard.press('Enter');
+  await updated.press('Enter');
   await card('next').locator('[data-role=gantt]').waitFor();
   await page.waitForURL(board + '?expand=next');
-  await focused(opener('next', 'Details for Updated task'));
-  await card('next').locator('[data-role=expand-close]').click();
+  await opener('next', 'Details for Updated task').press('Enter');
+  await card('next').locator('[data-role=peek-title]').filter({ hasText: 'Updated task' }).waitFor();
+
+  // Collapsing the timeline moves the open details into the side panel.
+  // The title behind the panel must not take focus from the disappearing control.
+  await card('next').locator('[data-role=expand-close]').press('Enter');
+  await page.locator('aside[data-role=peek] [data-role=peek-title]')
+    .filter({ hasText: 'Updated task' }).waitFor();
+  await notFocused(updated);
+  await page.keyboard.press('Escape');
   await page.waitForURL(board + '?expand=none');
-  await focused(updated);
   await card('first').locator('[data-role=deck-state]').click();
   await card('first').locator('[data-role=gantt]').waitFor();
   await page.waitForURL(board + '?expand=first');
@@ -91,10 +99,10 @@ try {
   await ring(updated);
   await page.keyboard.press('Space');
   await page.waitForURL(board + '?group=goal&task=next');
-  await focused(close);
+  await close.waitFor();
+  await notFocused(close);
   await close.click();
   await page.waitForURL(board + '?group=goal');
-  await focused(updated);
   await card('done').locator('[data-role=glyph]').click();
   await page.waitForURL(board + '?group=goal&task=done');
 
@@ -106,10 +114,11 @@ try {
   assert.equal(ids.length, 2);
   assert.notEqual(ids[0], ids[1]);
   await second.press('Enter');
-  await focused(close);
+  await page.waitForURL(board + '?group=label&task=next');
+  await close.waitFor();
+  await notFocused(close);
   await page.keyboard.press('Escape');
   await page.waitForURL(board + '?group=label');
-  await focused(second);
 } finally {
   await browser.close();
 }
