@@ -25,6 +25,7 @@ interface Post {
   publishedAt?: string
   // Canonical, type-keyed PortableDocument blocks — rendered by `PortableDoc`.
   content?: Block[]
+  body?: string
 }
 
 /**
@@ -87,7 +88,7 @@ export function DraftModePreview({ initialPost, author, tags }: Props) {
         ) : null}
         {data.excerpt ? <p className="text-lg">{data.excerpt}</p> : null}
         {/* Same canonical surface; media re-hydrates on each optimistic edit (idempotent). */}
-        {data.content ? <PortableDocSurface blocks={data.content} /> : null}
+        <PortableDocSurface blocks={data.content} body={data.body} />
       </article>
     </div>
   )

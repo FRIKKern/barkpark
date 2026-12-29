@@ -37,6 +37,7 @@ interface Post {
   // block grammar) — rendered by `@barkpark/react`'s `PortableDoc`, NOT Sanity
   // PortableText.
   content?: Block[]
+  body?: string
   author?: RefValue
   tags?: RefValue[]
 }
@@ -114,7 +115,7 @@ export default async function PostPage({
         renderPortableDocument runs inside PortableDocSurface (SSR-rendered); only
         the mermaid diagram + asciicast mount points hydrate on the client.
       */}
-      {post.content ? <PortableDocSurface blocks={post.content} /> : null}
+      <PortableDocSurface blocks={post.content} body={post.body} />
     </article>
   )
 }

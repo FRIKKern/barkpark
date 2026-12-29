@@ -6,7 +6,9 @@ import { hydratePortableDoc } from '@barkpark/react/client'
 
 interface Props {
   /** The canonical, type-keyed PortableDocument block array (Barkpark grammar). */
-  blocks: Block[]
+  blocks?: Block[]
+  /** Cloud starter posts use a plain text body instead of content blocks. */
+  body?: string
   /** Extra class(es) appended to the `bp-paper-surface` root. */
   className?: string
 }
@@ -28,12 +30,16 @@ interface Props {
  * is idempotent (it stamps `data-processed` / `data-asciicast-done`), so a
  * re-render or a draft-preview edit re-runs it safely.
  */
-export function PortableDocSurface({ blocks, className }: Props) {
+export function PortableDocSurface({ blocks, body, className }: Props) {
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (ref.current) void hydratePortableDoc(ref.current).catch(() => {})
   }, [blocks])
+
+  if (!Array.isArray(blocks) || blocks.length === 0) {
+    return typeof body === 'string' && body ? <p className="whitespace-pre-wrap">{body}</p> : null
+  }
 
   const cls = className ? `bp-paper-surface ${className}` : 'bp-paper-surface'
   return (
