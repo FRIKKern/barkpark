@@ -26,6 +26,7 @@ type Outcome = 'shows' | 'missing' | 'head' | 'body' | 'kept' | 'dropped' | 'cra
 
 interface Case {
   name: string
+  rewrite: string
   check?: 'head' | 'items'
   sentinel: string
   raw: Record<'elixir' | 'react' | 'go' | 'mobile', Outcome>
@@ -64,11 +65,14 @@ function strings(node: ReactNode, bold = false): { text: string; bold: boolean }
 const has = (parts: { text: string }[], sentinel: string) =>
   parts.map((p) => p.text).join('').toLowerCase().includes(sentinel.toLowerCase())
 
+const rendered = (blocks: unknown[]) =>
+  blocks.flatMap((block, index) => strings(renderBlockNative(block, ctx, index)))
+
 /** What this reader does with a case, measured by its `check` (see the fixture's `contract`). */
 function outcome(c: Case, blocks: unknown[]): string {
   let parts: { text: string; bold: boolean }[]
   try {
-    parts = blocks.flatMap((block, index) => strings(renderBlockNative(block, ctx, index)))
+    parts = rendered(blocks)
   } catch (error) {
     if (c.check === 'items') return 'crash'
     throw error
@@ -91,12 +95,20 @@ const canonicalWant = (c: Case): Outcome =>
   c.check === 'head' ? 'head' : c.check === 'items' ? 'kept' : 'shows'
 
 describe('raw render shapes rewritten by normalize_render_shapes (shared fixture)', () => {
+  const leaves = fixture.cases.filter((c) => c.rewrite === 'leaf-dialect')
+
   it('carries every recorded case and every outcome kind (no skip-pass)', () => {
     expect(fixture.cases.length).toBeGreaterThanOrEqual(51)
+    expect(leaves.length).toBeGreaterThanOrEqual(8)
     expect(new Set(fixture.cases.filter((c) => !c.check).map((c) => c.raw.mobile))).toEqual(
       new Set(['shows', 'missing']),
     )
     expect(new Set(fixture.cases.map((c) => c.check).filter(Boolean))).toEqual(new Set(['head', 'items']))
+  })
+
+  it.each(leaves)('renders the same words and table headers for text and value in $name', (c) => {
+    expect(rendered(c.blocks)).toEqual(rendered(c.canonical))
+    expect(c.raw.mobile).toBe(canonicalWant(c))
   })
 
   for (const c of fixture.cases) {
