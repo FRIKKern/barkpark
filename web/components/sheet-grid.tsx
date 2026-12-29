@@ -218,6 +218,22 @@ function alignClass(al: string | undefined, numeric: boolean): string {
   }
 }
 
+/** Frozen rows and body rows link the same whole-cell HTTP(S) URLs. */
+function renderCellText(value: unknown, text: string) {
+  const href = isHttpUrl(value) ? safeHref(value) : undefined;
+  if (!href) return text;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer nofollow"
+      className="underline text-blue-600 dark:text-blue-400"
+    >
+      {text}
+    </a>
+  );
+}
+
 /**
  * The read-only spreadsheet surface shared by `SheetGrid` and `SheetSnapshot`.
  * Renders a sticky A/B/C column header, a sticky 1/2/3 row-number gutter, and
@@ -278,13 +294,7 @@ function GridTable({
     const isCheckbox =
       fmt === "checkbox" && (typeof value === "boolean" || value == null);
 
-    // A whole-string http(s) URL links at display time, through the same scheme
-    // allowlist the reader uses (safeHref) — mirrors Studio + the paper embed.
     const text = formatDisplay(value, fmt, curs?.[key]);
-    const href =
-      typeof value === "string" && isHttpUrl(value)
-        ? safeHref(value)
-        : undefined;
 
     const cls = [
       dataCellCls,
@@ -326,17 +336,8 @@ function GridTable({
           >
             {value === true ? "☑" : "☐"}
           </span>
-        ) : href ? (
-          <a
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer nofollow"
-            className="underline text-blue-600 dark:text-blue-400"
-          >
-            {text}
-          </a>
         ) : (
-          text
+          renderCellText(value, text)
         )}
       </td>
     );
@@ -370,7 +371,7 @@ function GridTable({
                     className={`${dataCellCls} bg-zinc-50 text-left font-semibold dark:bg-zinc-900/60`}
                     scope="col"
                   >
-                    {displayValue(value)}
+                    {renderCellText(value, displayValue(value))}
                   </th>
                 );
               })}
