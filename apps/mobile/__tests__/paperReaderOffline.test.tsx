@@ -185,6 +185,33 @@ afterEach(() => {
   jest.useRealTimers()
 })
 
+describe('PaperReaderScreen empty state', () => {
+  it('shows the empty message when every paragraph renders nothing', async () => {
+    mockFetchPaper.mockResolvedValue(
+      paper('p1', '', undefined, [{ type: 'paragraph', content: [{ type: 'text', value: ' \n' }] }]),
+    )
+    const tree = await mountReader()
+    try {
+      expect(textOf(tree)).toContain('This paper has no content yet.')
+    } finally {
+      await unmount(tree)
+    }
+  })
+
+  it('keeps words after a blank paragraph, including text in older papers', async () => {
+    mockFetchPaper.mockResolvedValue(
+      paper('p1', '', undefined, [{ type: 'paragraph', content: [{ type: 'text', text: 'Still here' }] }]),
+    )
+    const tree = await mountReader()
+    try {
+      expect(textOf(tree)).toContain('Still here')
+      expect(textOf(tree)).not.toContain('This paper has no content yet.')
+    } finally {
+      await unmount(tree)
+    }
+  })
+})
+
 describe('PaperReaderScreen offline truth', () => {
   it('cold-hit offline paints the CACHED body with the stale badge (mutant: delete-the-cache-read)', async () => {
     writeCachedPaper(conn, paper('p1', 'CACHED BODY SURVIVES OFFLINE', '2026-07-20T10:00:00Z'))
