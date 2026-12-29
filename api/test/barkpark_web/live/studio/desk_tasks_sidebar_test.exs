@@ -511,6 +511,90 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     refute has_element?(view, "#{@panel} .task-view-title")
   end
 
+  describe "paging through Done" do
+    @describetag :requires_plugins
+    @more "#dk-tasks .tasks-done button[phx-click=more-done]"
+    @count "#dk-tasks .tasks-done .tasks-more"
+
+    defp open_done(c, count) do
+      tasks =
+        for i <- 1..count do
+          task("done-#{c.n}-#{i}", "Finished #{i}", c.scope, %{"lifecycle_status" => "done"})
+        end
+
+      ids =
+        tasks
+        |> Enum.sort_by(&{DateTime.to_unix(&1.updated_at, :microsecond), &1.id}, :desc)
+        |> Enum.map(& &1.doc_id)
+
+      {:ok, view, _} = live(c.conn, c.base)
+      open_sidebar(view)
+      assert done_ids(view) == Enum.take(ids, 50)
+      {view, ids}
+    end
+
+    defp done_ids(view) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#dk-tasks .tasks-done button.task-title")
+      |> LazyHTML.attribute("phx-value-id")
+    end
+
+    test "51 completed tasks show the remaining count and let the reader open the oldest", c do
+      {view, ids} = open_done(c, 51)
+      assert has_element?(view, @count, "1 more task is not shown")
+      view |> element(@more, "Show more") |> render_click()
+      assert done_ids(view) == ids
+      refute has_element?(view, @more)
+      oldest = "#dk-task-#{List.last(ids)}"
+      assert has_element?(view, oldest <> "[phx-mounted]")
+      view |> element(oldest) |> render_click()
+      assert has_element?(view, "#dk-tasks .task-view-title")
+      view |> element("#dk-tasks button[phx-click=back]") |> render_click()
+      assert done_ids(view) == ids
+      assert has_element?(view, "details.tasks-done[open] " <> oldest <> "[phx-mounted]")
+    end
+
+    test "exactly 50 completed tasks need neither count nor button", c do
+      {view, _} = open_done(c, 50)
+      refute has_element?(view, @count)
+      refute has_element?(view, @more)
+    end
+
+    test "101 completed tasks appear in order exactly once", c do
+      {view, ids} = open_done(c, 101)
+      assert has_element?(view, @count, "51 more tasks are not shown")
+      view |> element(@more) |> render_click()
+      assert done_ids(view) == Enum.take(ids, 100)
+      assert has_element?(view, @count, "1 more task is not shown")
+      view |> element(@more) |> render_click()
+      assert done_ids(view) == ids
+      refute has_element?(view, @count)
+      refute has_element?(view, @more)
+    end
+
+    test "finishing a task while expanded shifts the page boundary without duplicates", c do
+      id = "finish-#{c.n}"
+
+      task(id, "Finish now", c.scope, %{
+        "kind" => "task",
+        "lifecycle_status" => "open",
+        "acceptance_criteria" => [
+          %{"criterion" => "Ready", "met" => true, "evidence" => "Checked"}
+        ]
+      })
+
+      {view, ids} = open_done(c, 100)
+      view |> element(@more) |> render_click()
+      assert done_ids(view) == ids
+      view |> element("#dk-tasks ul[aria-label='To Do'] button.task-status") |> render_click()
+      assert done_ids(view) == Enum.take([id | ids], 100)
+      view |> element(@more) |> render_click()
+      assert done_ids(view) == [id | ids]
+    end
+  end
+
   # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
   @tag :requires_plugins
   test "the bar and the drawer carry Tasks; it opens the sidebar on All, To Do and Done", c do
