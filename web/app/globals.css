@@ -261,8 +261,8 @@
 /* --background / --foreground are thin aliases onto the emitted tokens so the
    body + ::selection consumers keep their names but track design/tokens.json
    (and flip with the explicit data-theme toggle via --color-bg/--color-text —
-   no hand-authored light/dark hex here anymore). Scrollbar tints are not tokens
-   yet (rgba, no role); they stay OS-scheme-driven. */
+   no hand-authored light/dark hex here anymore). Scrollbar tints follow the
+   same page mode, even when it differs from the OS setting. */
 :root {
   --background: var(--color-bg);
   --foreground: var(--color-text);
@@ -270,11 +270,9 @@
   --scrollbar-thumb-hover: rgba(24, 24, 27, 0.4);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --scrollbar-thumb: rgba(250, 250, 250, 0.18);
-    --scrollbar-thumb-hover: rgba(250, 250, 250, 0.32);
-  }
+:root[data-theme="dark"] {
+  --scrollbar-thumb: rgba(250, 250, 250, 0.18);
+  --scrollbar-thumb-hover: rgba(250, 250, 250, 0.32);
 }
 
 /* Thin, theme-matched scrollbars — replaces the chunky default OS bars that
