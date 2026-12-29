@@ -1,8 +1,5 @@
 /**
- * Render tests for the web sheet grid (`components/sheet-grid.tsx`) — the two
- * snapshot features the web surface used to drop: `fmt:"checkbox"` cells
- * (raw TRUE/FALSE instead of a read-only checkbox glyph) and tab
- * `row_heights` (col_widths were applied, heights were not).
+ * Render tests for sheet links, checkbox cells and row heights.
  *
  * Node's test runner strips types but cannot parse JSX, so this file
  * transpiles the component with the repo's own TypeScript compiler, rewrites
@@ -55,14 +52,38 @@ after(() => {
 });
 
 const mod = await import(pathToFileURL(tmpPath).href);
-const { SheetGrid } = mod as {
-  SheetGrid: (props: { tabs: SheetTab[] }) => unknown;
-};
+const { SheetGrid, SheetSnapshot } =
+  mod as typeof import("../components/sheet-grid");
 
 function renderGrid(tabs: SheetTab[]): string {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return renderToStaticMarkup(createElement(SheetGrid as any, { tabs }));
+  return renderToStaticMarkup(createElement(SheetGrid, { tabs }));
 }
+
+test("frozen rows keep whole URLs clickable in sheets and snapshots", () => {
+  const url = "https://example.org/guide#start";
+  const label = "See https://example.org";
+  const body = "http://example.org/details";
+  const grid = renderGrid([
+    {
+      name: "Links",
+      frozen_rows: 1,
+      cells: { A1: { v: url }, B1: { v: label }, A2: { v: body } },
+    },
+  ]);
+  const snapshot = renderToStaticMarkup(
+    createElement(SheetSnapshot, {
+      snapshot: { head: [url, label], rows: [[body]] },
+    }),
+  );
+
+  for (const html of [grid, snapshot]) {
+    const [head, rows] = html.split("</thead>");
+    assert.ok(head.includes(`href="${url}"`));
+    assert.ok(head.includes(`>${url}</a>`));
+    assert.ok(head.includes(`>${label}</th>`));
+    assert.ok(rows.includes(`href="${body}"`));
+  }
+});
 
 /** Every `<span role="checkbox" …>…</span>` in document order. */
 function checkboxSpans(html: string): string[] {
