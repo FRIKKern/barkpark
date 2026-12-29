@@ -1500,6 +1500,79 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
   end
 
   describe "group/filter controls at /admin/projects (wave 4, live)" do
+    test "a comma in a label survives a chip click and a reload", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", labels: ["Design, Oslo"])
+      task("b", "B", lifecycle: "in_progress", labels: ["Oslo"])
+      {:ok, view, _} = live(conn, "/admin/projects")
+
+      path = click_chip(view, "#Design, Oslo")
+      assert_filtered(view, ["a"], ["Design, Oslo"])
+      {:ok, reloaded, _} = live(conn, path)
+      assert_filtered(reloaded, ["a"], ["Design, Oslo"])
+    end
+
+    test "labels still match either choice and can be removed separately", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", labels: ["Design, Oslo"])
+      task("b", "B", lifecycle: "in_progress", labels: ["Oslo"])
+      task("c", "C", lifecycle: "in_progress", labels: ["Review"])
+      {:ok, view, _} = live(conn, "/admin/projects")
+
+      click_chip(view, "#Review")
+      path = click_chip(view, "#Design, Oslo")
+      {:ok, reloaded, _} = live(conn, path)
+      assert_filtered(reloaded, ["a", "c"], ["Design, Oslo", "Review"])
+
+      assert click_chip(reloaded, "#Design, Oslo") == "/admin/projects?label=Review"
+      assert_filtered(reloaded, ["c"], ["Review"])
+    end
+
+    test "old comma-separated label links still select both labels", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", labels: ["Design, Oslo"])
+      task("b", "B", lifecycle: "in_progress", labels: ["Oslo"])
+      task("c", "C", lifecycle: "in_progress", labels: ["Design"])
+      {:ok, view, _} = live(conn, "/admin/projects?label=Design,Oslo")
+      assert_filtered(view, ["b", "c"], ["Design", "Oslo"])
+    end
+
+    test "label punctuation and surrounding spaces survive a reload", %{conn: conn} do
+      label = ~S(50% + \draft%2C)
+      task("a", "A", lifecycle: "in_progress", labels: [label])
+      task("b", "B", lifecycle: "in_progress", labels: [" Review "])
+      task("c", "C", lifecycle: "in_progress", labels: ["Review"])
+      {:ok, view, _} = live(conn, "/admin/projects")
+
+      path = click_chip(view, "#" <> label)
+      {:ok, reloaded, _} = live(conn, path)
+      assert_filtered(reloaded, ["a"], [label])
+      path = click_chip(reloaded, "# Review")
+      {:ok, both, _} = live(conn, path)
+      assert_filtered(both, ["a", "b"], [" Review ", label])
+    end
+
+    test "a worker name with a comma is also one choice", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", assignee: "Team, East")
+      task("b", "B", lifecycle: "in_progress", assignee: "East")
+      {:ok, view, _} = live(conn, "/admin/projects")
+      path = click_chip(view, "@Team, East")
+      {:ok, reloaded, _} = live(conn, path)
+      assert_filtered(reloaded, ["a"], ["Team, East"])
+    end
+
+    defp click_chip(view, text) do
+      view |> element(~s(button[data-role="chip"]), text) |> render_click()
+      assert_patch(view)
+    end
+
+    defp assert_filtered(view, ids, values) do
+      html = view |> render() |> LazyHTML.from_fragment()
+      cards = LazyHTML.query(html, ~s([data-role="task-card"]))
+      active = LazyHTML.query(html, ~s(button[data-role="chip"].is-active[aria-pressed="true"]))
+
+      # A task can appear in both the grid and the phone deck.
+      assert cards |> LazyHTML.attribute("data-doc-id") |> Enum.uniq() |> Enum.sort() == ids
+      assert active |> LazyHTML.attribute("phx-value-value") |> Enum.sort() == values
+    end
+
     test "the controls render a group selector + facet chips from the REAL corpus", %{conn: conn} do
       task("cf1", "Wire the mirror",
         lifecycle: "in_progress",
