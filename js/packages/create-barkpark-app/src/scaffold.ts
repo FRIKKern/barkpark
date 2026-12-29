@@ -153,7 +153,9 @@ async function copyTree(
 
     if (isTmpl || isTextFile(entry.name)) {
       const raw = await fs.readFile(srcPath, 'utf8')
-      const rendered = renderTemplate(raw, vars)
+      // The title in barkpark.config.ts sits inside a single-quoted string.
+      const encode = destName.endsWith('.ts') ? escapeSingleQuoted : undefined
+      const rendered = renderTemplate(raw, vars, encode)
       await fs.writeFile(destPath, rendered, 'utf8')
     } else {
       await fs.copyFile(srcPath, destPath)
@@ -206,8 +208,19 @@ export function toPackageName(name: string): string {
   return BLACKLISTED_PACKAGE_NAMES.has(slug) ? `${slug}-app` : slug
 }
 
-export function renderTemplate(input: string, vars: Record<string, string>): string {
+/** Escape the characters that would end or change a single-quoted TypeScript string. */
+function escapeSingleQuoted(value: string): string {
+  return value
+    .replace(/[\\']/g, '\\$&')
+    .replace(/[\n\r\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+export function renderTemplate(
+  input: string,
+  vars: Record<string, string>,
+  encode = (value: string) => value,
+): string {
   return input.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => {
-    return Object.prototype.hasOwnProperty.call(vars, key) ? vars[key]! : `{{${key}}}`
+    return Object.prototype.hasOwnProperty.call(vars, key) ? encode(vars[key]!) : `{{${key}}}`
   })
 }

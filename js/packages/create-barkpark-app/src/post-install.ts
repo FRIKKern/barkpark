@@ -76,8 +76,12 @@ export function printNextSteps(opts: PostInstallOptions): void {
   lines.push('')
   lines.push(pc.bold('Next steps:'))
   if (rel) {
+    let dir = rel
+    // process.cwd() resolves symlinks, but the shell remembers the link it entered through. `..`
+    // can mean another directory there, so print the full path when the target is outside cwd.
+    if (rel.split(path.sep)[0] === '..') dir = opts.targetDir
     // Even quoted, `-` means the previous directory and some shells treat `+1` as a stack entry.
-    const dir = /^[+-]/.test(rel) ? `./${rel}` : rel
+    else if (/^[+-]/.test(rel)) dir = `./${rel}`
     lines.push(`  ${pc.cyan('cd')} ${shellArg(dir)}`)
   }
   if (!opts.didInstall) {
