@@ -110,9 +110,14 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   # from the desk's scope goes back to the list.
   @impl true
   def update(%{refresh: true}, socket) do
+    at_end? = socket.assigns.back_to == :done_end
     socket = socket |> assign(back_to: nil) |> reload()
 
     case socket.assigns.task do
+      # Keep the same paragraph in the DOM without asking for focus again.
+      nil when at_end? and socket.assigns.lists.done_more == 0 ->
+        {:ok, assign(socket, back_to: :done_end)}
+
       nil ->
         {:ok, socket}
 
@@ -183,7 +188,14 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
 
     seen = MapSet.new(lists.done, & &1.doc_id)
     first = Enum.find(socket.assigns.lists.done, &(&1.doc_id not in seen))
-    {:noreply, assign(socket, back_to: if(first, do: first.doc_id, else: :done_end))}
+
+    # A title moved from To Do is already mounted. Focus it after the patch.
+    target = if first, do: "dk-task-" <> first.doc_id, else: "dk-tasks-end"
+
+    {:noreply,
+     socket
+     |> assign(back_to: if(first, do: nil, else: :done_end))
+     |> push_event("desk:focus-done", %{id: target})}
   end
 
   # "Change status", in a row or in the task's view (`TaskStatus`).
@@ -397,7 +409,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   @impl true
   def render(assigns) do
     ~H"""
-    <aside id={@id} class="tasks-panel" data-bp-theme={@skin} aria-label={gettext("Tasks")}>
+    <aside id={@id} class="tasks-panel" data-bp-theme={@skin} aria-label={gettext("Tasks")} phx-hook="DeskTasks">
       <%= cond do %>
         <% @create_form -> %>
           <BarkparkWeb.Studio.PublishReview.dialog :if={@task_review} review={@task_review.dialog} target={@myself} />
@@ -503,6 +515,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
         </details>
         <%!-- Folded, unless the task the view came back from is in it. --%>
         <details
+          id="dk-tasks-done"
           class="tasks-group tasks-done"
           open={Enum.any?(@lists.done, &(&1.doc_id == @back_to))}
           phx-mounted={JS.ignore_attributes(["open"])}
@@ -519,7 +532,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           </p>
         </details>
       <% end %>
-      <p :if={@back_to == :done_end} id="dk-tasks-end" class="tasks-end" tabindex="-1" phx-mounted={JS.focus()}>
+      <p :if={@back_to == :done_end} id="dk-tasks-end" class="tasks-end" tabindex="-1">
         {gettext("No more completed tasks")}
       </p>
     </div>

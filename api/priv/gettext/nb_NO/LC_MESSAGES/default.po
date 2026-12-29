@@ -16902,6 +16902,11 @@ msgstr "Ikke duplisert: dette feltet kan ikke peke på det dokumentet."
 msgid "Title hidden"
 msgstr "Tittel skjult"
 
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex:536
+#, elixir-autogen, elixir-format
+msgid "No more completed tasks"
+msgstr "Ingen flere fullførte oppgaver"
+
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex:440
 #, elixir-autogen, elixir-format
 msgid "1 more task is not shown"
