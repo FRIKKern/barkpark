@@ -38,6 +38,55 @@ func TestRenderYAMLLeavesPlainKeyUnquoted(t *testing.T) {
 	}
 }
 
+func TestRenderYAMLStringKeysAndValues(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{"New\twords", `"New\twords"`},
+		{"North\rSouth", `"North\rSouth"`},
+		{"one\r\ntwo", `"one\r\ntwo"`},
+		{"a\x00\x1fb", `"a\u0000\u001fb"`},
+		{"a\x7f\u0080\u009fb", `"a\u007f\u0080\u009fb"`},
+		{"a\u0085b", `"a\u0085b"`},
+		{"a\u0085:b", `"a\u0085:b"`},
+		{"a\u2028b\u2029c", `"a\u2028b\u2029c"`},
+		{"a\ufffe\uffffb", `"a\ufffe\uffffb"`},
+		{"", `""`}, {" true", `" true"`}, {"end ", `"end "`},
+		{"true", `"true"`}, {"null", `"null"`}, {"2026-12-04", `"2026-12-04"`},
+		{"0123", `"0123"`}, {"1e5", `"1e5"`}, {"<<", `"<<"`},
+		{"1e_2", `"1e_2"`}, {"0_xB", `"0_xB"`}, {"0b+1", `"0b+1"`}, {"0o-12", `"0o-12"`},
+		{"_1", "_1"}, {"word_here", "word_here"},
+		{"a: b", `"a: b"`}, {"a # b", `"a # b"`},
+		{"Blå  🌊", "Blå  🌊"}, {"a\ufeffb", "a\ufeffb"}, {`a\tb`, `a\tb`},
+		{"...word", "...word"}, {"-flag", "-flag"},
+	} {
+		var buf bytes.Buffer
+		newWriter(&buf, &buf).renderYAML(map[string]any{tc.text: tc.text})
+		if want := tc.want + ": " + tc.want + "\n"; buf.String() != want {
+			t.Errorf("%q: got %q, want %q", tc.text, buf.String(), want)
+		}
+	}
+}
+
+func TestRenderYAMLStringPosition(t *testing.T) {
+	long := strings.Repeat("a", 1025)
+	for _, tc := range []struct {
+		in   any
+		want string
+	}{
+		{"\ufeffTitle", "\"\ufeffTitle\"\n"},
+		{map[string]any{"\ufeffTitle": "\ufeffTitle"}, "\"\ufeffTitle\": \ufeffTitle\n"},
+		{"...", "\"...\"\n"},
+		{map[string]any{"... end": "... end"}, "\"... end\": ... end\n"},
+		{map[string]any{"=": "="}, "=: \"=\"\n"},
+		{map[string]any{long: "text"}, "? " + long + "\n: text\n"},
+	} {
+		var buf bytes.Buffer
+		newWriter(&buf, &buf).renderYAML(tc.in)
+		if buf.String() != tc.want {
+			t.Errorf("got %q, want %q", buf.String(), tc.want)
+		}
+	}
+}
+
 // Machine output must NOT HTML-escape <, >, and & — a headless CMS routinely
 // carries HTML/markdown, and jq/gh/stripe emit the raw bytes. renderJSON's
 // encoder sets SetEscapeHTML(false); the YAML quoter routes through jsonQuote,
