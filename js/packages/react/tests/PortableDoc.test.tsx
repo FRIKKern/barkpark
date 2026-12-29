@@ -576,6 +576,60 @@ const CASES: Array<{ type: string; block: Block; marker: string }> = [
 ]
 
 describe('PortableDoc — the type-keyed renderer', () => {
+  it('shows a disabled, labelled checkbox for each task, including the last unfinished one', () => {
+    const html = renderPortableDocument([
+      {
+        type: 'list',
+        task: true,
+        items: [
+          { text: 'Pack', checked: true },
+          { text: 'Ship', checked: false },
+        ],
+      },
+    ])
+    expect(html).toBe(
+      '<ul class="bp-checklist">' +
+        '<li class="bp-checklist__item" data-checked="true">' +
+        '<input type="checkbox" class="bp-checklist__box" disabled checked aria-label="Done">' +
+        '<span class="bp-checklist__body"><span>Pack</span></span></li>' +
+        '<li class="bp-checklist__item" data-checked="false">' +
+        '<input type="checkbox" class="bp-checklist__box" disabled aria-label="To do">' +
+        '<span class="bp-checklist__body"><span>Ship</span></span></li></ul>',
+    )
+  })
+
+  it('keeps child lists and escapes translated labels when a checklist also has numbering', () => {
+    const html = renderPortableDocument(
+      [
+        {
+          type: 'list',
+          task: true,
+          ordered: true,
+          start: 4,
+          items: [
+            {
+              checked: true,
+              content: [{ type: 'text', value: 'A & B' }],
+              children: [{ type: 'list', ordered: true, start: 2, items: ['detail'] }],
+            },
+            { text: 'Next', checked: 'false' },
+            'Last',
+          ],
+        },
+      ],
+      { strings: { Done: 'Ferdig', 'To do': 'Gjenstår "nå"' } },
+    )
+    expect(html).toMatch(/^<ul class="bp-checklist">/)
+    expect(html).toContain('disabled checked aria-label="Ferdig"')
+    expect(html).toContain('<span>A &amp; B</span><ol start="2"><li><span>detail</span></li></ol>')
+    expect(html.match(/disabled aria-label="Gjenstår &quot;nå&quot;"/g)).toHaveLength(2)
+  })
+
+  it('ignores checked on ordinary list items', () => {
+    const html = renderPortableDocument([{ type: 'list', items: [{ checked: true, text: 'A' }] }])
+    expect(html).toBe('<ul><li><span>A</span></li></ul>')
+  })
+
   it('wraps the document in the canonical .bp-paper-surface container', () => {
     const html = renderToStaticMarkup(
       <PortableDoc value={[{ type: 'paragraph', content: [{ type: 'text', value: 'hi' }] }]} />,
