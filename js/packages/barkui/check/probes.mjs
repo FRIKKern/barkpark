@@ -176,6 +176,35 @@ export function installHelpers(lists) {
     return props
   }
 
+  // Inside one own() per call, so the guard snapshots the sheets once before and once after.
+  // Keep the single empty span that page selectors see. Build its shadow children before any probe read.
+  const resolveAll = (names, within) => {
+    const style = getComputedStyle(within)
+    const holder = document.createElement('span')
+    holder.style.setProperty('transition', 'none', 'important')
+    const scheme = style.colorScheme
+    holder.style.colorScheme = scheme
+    const shadow = holder.attachShadow({ mode: 'closed' })
+    const probes = names.map((name) => {
+      const value = style.getPropertyValue(name).trim()
+      if (!value) return style.color
+      const probe = document.createElement('span')
+      probe.style.colorScheme = scheme
+      probe.style.color = value
+      // A rejected colour or currentColor takes the body-level span's colour.
+      if (!probe.style.color || probe.style.color === 'currentcolor') return holder
+      shadow.append(probe)
+      return probe
+    })
+    if (probes.every((p) => typeof p === 'string')) return probes
+    document.body.append(holder)
+    try {
+      return probes.map((p) => typeof p === 'string' ? p : getComputedStyle(p).color)
+    } finally {
+      holder.remove()
+    }
+  }
+
   /** Names that hold a colour (an invalid colour falls back to the parent's, whatever it is). */
   const colourVars = (names) => {
     const host = document.createElement('div')
@@ -183,22 +212,24 @@ export function installHelpers(lists) {
     host.style.setProperty('transition', 'none', 'important')
     return own(() => {
       document.body.append(host)
-      const keep = names.filter((n) => {
-        const seen = ['rgb(1, 2, 3)', 'rgb(4, 5, 6)'].map((c) => {
+      try {
+        const trials = ['rgb(1, 2, 3)', 'rgb(4, 5, 6)']
+        const seen = trials.map((c) => {
           host.style.color = c
-          return resolve(n, host)
+          return resolveAll(names, host)
         })
-        return seen[0] !== 'rgb(1, 2, 3)' || seen[1] !== 'rgb(4, 5, 6)'
-      })
-      host.remove()
-      return keep
+        return names.filter((_, i) => trials.some((c, j) => seen[j][i] !== c))
+      } finally {
+        host.remove()
+      }
     })
   }
 
   /** This view's value of every colour variable, and every colour each element in the stage and each of
       its pseudo-elements shows. A paint-free element is left out; its pseudo-elements are not. */
   const trace = (root, names) => {
-    const vars = Object.fromEntries(names.map((n) => [n, resolve(n, root)]))
+    const values = own(() => resolveAll(names, root))
+    const vars = Object.fromEntries(names.map((n, i) => [n, values[i]]))
     const els = []
     for (const el of shown(root)) {
       if (!el.hasAttribute('data-paint-free')) els.push({ at: describe(el), props: colours(el, getComputedStyle(el), carries(el)) })
