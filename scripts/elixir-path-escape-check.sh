@@ -381,6 +381,7 @@ docs/contracts/tenancy.md
 docs/contracts/task-claim-lifecycle.md
 docs/contracts/close-packet.md
 docs/contracts/cloud-object-authz.md
+docs/contracts/query-surface-limits.md
 docs/contracts/canonical-impl-markers.md
 docs/contracts/sheets-engine.md
 docs/contracts/document-graph-and-history.md
