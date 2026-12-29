@@ -1822,14 +1822,7 @@
     td.sheet-al-right { text-align: right; }
     td.sheet-al-center { text-align: center; }
 
-    /* ── View-toggle pills: switch between Reader, TUI, and Email
-       views of the same paper. Opt-in (body.bp-tui / body.bp-email), persisted
-       client-side. TUI view is NOT a CSS terminal imitation — it renders the
-       paper through the REAL Go pdrender compiled to WASM (the `#bp-terminal`
-       block ~50 lines below is the actual pdrender output, ANSI→HTML in the
-       wasm; the same renderer `bp paper view` runs). The rules HERE are only the
-       toggle-pill chrome — presentational + additive, and scoped to
-       `.bp-paper-article` so email/non-article papers are never affected. */
+    /* Article view controls. The TUI uses the same Go renderer as bp paper view. */
     .bp-view-controls {
       display: flex;
       flex-wrap: wrap;
@@ -2119,33 +2112,34 @@
       #bp-mailapp .bp-mail-dot, #bp-mailapp .bp-mail-unread { transition: none; }
     }
 
-    /* Print the reader body on white paper, even from Edit, Email or TUI. */
+    /* Print on white paper. */
     @media print {
       /* Match browser controls to the generated light palette (printRestamp). */
       html { color-scheme: light; }
-      /* The reader theme paints a tinted/dark ground on <body> and on the
-         article shell; reset both to white so ink prints readably on any theme. */
       body,
       body:has(.bp-paper-article),
       body:has(.bp-paper-article) .bp-paper-shell.bp-paper-article {
         background: #fff; /* lit-allow: print reset — white paper, not a theme color */
       }
-      /* Reclaim the full printable measure and drop the screen gutter. */
       .bp-paper-shell { max-width: none; padding: 0; }
-      /* Show the article on paper while keeping the selected view on screen. */
-      body.bp-tui .bp-paper-shell.bp-paper-article,
-      body.bp-email .bp-paper-shell.bp-paper-article { display: block; }
-      /* Reveal only the article itself. Inactive panels inside it stay hidden. */
-      .bp-paper-shell > #paper-body[hidden] { display: block !important; }
-      /* Presence, the editor, actions and related papers all sit beside the body. */
-      .bp-paper-shell > :not(#paper-body),
-      #paper-body :is(button, [role="tablist"], .ap-control-bar),
-      .bp-view-controls,
+      .bp-view-toggle,
       #bp-terminal,
       #bp-mailapp,
+      .bp-paper-article .bp-paper-actions,
+      .bp-paper-article .bp-paper-simplify,
+      .bp-paper-article .bp-diff-overlay,
+      .bp-paper-article .bp-goal-rail { display: none !important; }
       .bp-image-lightbox { display: none !important; }
+      .bp-paper-article .bp-paper-actions,
+      .bp-paper-article .bp-goal-rail { position: static; float: none; }
+      /* Only the reader has a paper body. Leave Edit's print layout alone. */
+      body.bp-tui .bp-paper-article:has(> #paper-body),
+      body.bp-email .bp-paper-article:has(> #paper-body) { display: block; }
+      .bp-paper-article:has(> #paper-body) > :not(#paper-body),
+      body:has(.bp-paper-article > #paper-body) .bp-view-controls,
+      .bp-paper-article > #paper-body :is(button, [role="tablist"], .ap-control-bar) { display: none !important; }
       /* Standalone and tabbed code both set scrolling and white-space inline. */
-      .bp-paper-article .bp-codeblock {
+      .bp-paper-article > #paper-body .bp-codeblock {
         white-space: pre-wrap !important;
         overflow-wrap: anywhere;
         overflow-x: visible !important;
@@ -2320,7 +2314,7 @@
         var article = document.querySelector(".bp-paper-article");
         if (!article) return;
 
-        var headings = Array.from(article.querySelectorAll("#paper-body:not([hidden]) h2"));
+        var headings = Array.from(article.querySelectorAll("#paper-body h2"));
         var targets = new Map();
         headings.forEach(function (heading) {
           var number = chapterNumber(heading.textContent);
@@ -2378,14 +2372,7 @@
     })();
   </script>
 
-  <%!-- Reader / TUI / Email view toggles (bottom-right, mutually exclusive).
-        TUI mode renders the paper through the REAL Go pdrender, compiled to
-        WASM (bp-pdrender.wasm.gz) — the exact renderer `bp paper view` runs,
-        converted ANSI→HTML in the wasm. The wasm is lazy-loaded on first
-        activation. Blocks come from the public query API (filtered to this
-        slug). Email mode shows the mail-client window below. The divs + script
-        live at the END of <body> (never a blocking <head> script — golden
-        rule). --%>
+  <%!-- The TUI loads bp-pdrender.wasm.gz and the paper's blocks on first use. --%>
   <div id="bp-terminal" aria-live="polite">
     <div class="bp-term-bar">
       <span class="bp-term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -2781,7 +2768,7 @@
         var app = document.getElementById("bp-mailapp");
         if (!app || mailMounted) return;
         mailMounted = true;
-        var h1 = document.querySelector(".bp-paper-article h1:not(#paper-body[hidden] h1)");
+        var h1 = document.querySelector(".bp-paper-article h1");
         var subject = (h1 && h1.textContent.trim()) ||
           (document.title || "").replace(/\s*[·|–—].*$/, "").trim() || "Paper";
         var subjEl = document.getElementById("bp-mail-subject");
@@ -2832,8 +2819,17 @@
         star.setAttribute("aria-pressed", star.getAttribute("aria-pressed") === "true" ? "false" : "true");
       });
 
+      // Pause the reader on exit and catch playback that starts after the switch.
+      var media = ".bp-paper-article > #paper-body :is(audio, video)";
+      document.addEventListener("play", function (event) {
+        if (document.body.matches(".bp-tui, .bp-email") && event.target.matches(media)) {
+          event.target.pause();
+        }
+      }, true);
+
       function apply(mode, doRender) {
         var tui = mode === "tui", email = mode === "email";
+        if (tui || email) document.querySelectorAll(media).forEach(function (el) { el.pause(); });
         document.body.classList.toggle("bp-tui", tui);
         document.body.classList.toggle("bp-email", email);
         setLabels(mode);

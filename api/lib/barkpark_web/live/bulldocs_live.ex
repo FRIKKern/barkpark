@@ -854,7 +854,7 @@ defmodule BarkparkWeb.BulldocsLive do
   def handle_event("paper-toggle-edit", _params, socket) do
     socket = Edit.toggle(socket)
 
-    # Refresh the saved article on return, even if its last broadcast is pending.
+    # Edit unmounts the article. Refill its consumed stream on return to View.
     {:noreply, if(socket.assigns.editing?, do: socket, else: refetch(socket))}
   end
 
@@ -1863,35 +1863,35 @@ defmodule BarkparkWeb.BulldocsLive do
         </span>
       </div>
 
-      <.paper_block_editor
-        :if={@editing?}
-        slug={@slug}
-        doc_type="paper"
-        blocks={@edit_blocks}
-        packs={@paper_doc.content["packs"]}
-        paper_rev={@paper_rev}
-        dataset={@dataset}
-        api_token_raw={@api_token_raw || ""}
-        scope_prefix={@scope_prefix}
-        picker_browse={@picker_browse?}
-        canvas_eligible={true}
-        canvas_retained={Map.get(assigns, :paper_canvas_retained)}
-        canvas_resume_halt={Map.get(assigns, :paper_canvas_resume_halt, false)}
-        canvas_resume_state={Map.get(assigns, :paper_canvas_resume_status, :none)}
-        task_previews={@task_previews}
-        paper_links={@paper_link_details}
-        save_status={@save_status}
-        paper_halt={@paper_halt}
-      />
-
-      <%!-- Keep the reader stream mounted for print while the editor is open. --%>
       <%= cond do %>
+        <% @editing? -> %>
+          <%!-- Mount only the Studio editor so the reader's footnotes and
+                media players leave the page during Edit. --%>
+          <.paper_block_editor
+            slug={@slug}
+            doc_type="paper"
+            blocks={@edit_blocks}
+            packs={@paper_doc.content["packs"]}
+            paper_rev={@paper_rev}
+            dataset={@dataset}
+            api_token_raw={@api_token_raw || ""}
+            scope_prefix={@scope_prefix}
+            picker_browse={@picker_browse?}
+            canvas_eligible={true}
+            canvas_retained={Map.get(assigns, :paper_canvas_retained)}
+            canvas_resume_halt={Map.get(assigns, :paper_canvas_resume_halt, false)}
+            canvas_resume_state={Map.get(assigns, :paper_canvas_resume_status, :none)}
+            task_previews={@task_previews}
+            paper_links={@paper_link_details}
+            save_status={@save_status}
+            paper_halt={@paper_halt}
+          />
         <% @source_error -> %>
-          <article id="paper-body" data-rev={@rev} data-source-error={@source_error} hidden={@editing?}>
+          <article id="paper-body" data-rev={@rev} data-source-error={@source_error}>
             <p id="paper-invalid">{gettext("This paper has no safe, unambiguous reader source.")}</p>
           </article>
         <% not @found -> %>
-          <article id="paper-body" data-rev={@rev} hidden={@editing?}>
+          <article id="paper-body" data-rev={@rev}>
             <p id="paper-empty">{gettext("No paper saved yet for")} <code>{@slug}</code>.</p>
           </article>
         <% @block_mode -> %>
@@ -1901,14 +1901,14 @@ defmodule BarkparkWeb.BulldocsLive do
                 `pre.mermaid` on mount AND on every stream delta — so a `diagram`
                 block streamed in after the initial parse still renders. The
                 hook re-renders harmlessly when no diagram blocks are present. --%>
-          <article id="paper-body" data-rev={@rev} phx-update="stream" phx-hook="PaperMermaid" hidden={@editing?}>
+          <article id="paper-body" data-rev={@rev} phx-update="stream" phx-hook="PaperMermaid">
             <div :for={{dom_id, block} <- @streams.blocks} id={dom_id} data-block-id={block.id}>
               {raw(block.html)}
             </div>
           </article>
         <% true -> %>
           <%!-- HTML-only (legacy): whole opaque body, re-assigned on update. --%>
-          <article id="paper-body" data-rev={@rev} hidden={@editing?} style={Barkpark.PortableDoc.HtmlSanitizer.contain()}>{raw(@html)}</article>
+          <article id="paper-body" data-rev={@rev} style={Barkpark.PortableDoc.HtmlSanitizer.contain()}>{raw(@html)}</article>
       <% end %>
 
       <%!-- Related Papers. Real graph-backed document cards rendered AFTER the
