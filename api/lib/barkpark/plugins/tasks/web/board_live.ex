@@ -182,6 +182,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   alias Barkpark.Content.Document
   alias Barkpark.Content.MutationEvent
   alias Barkpark.Content.Scope
+  alias Barkpark.Plugins.Tasks.Web.BoardQuery
   alias Barkpark.Plugins.Tasks.Web.ListLive
   alias Barkpark.Repo
   alias Barkpark.Tasks
@@ -210,8 +211,6 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   @seen_cap 256
 
   @dataset "production"
-
-  @facet_keys [:goal, :priority, :label, :worker]
 
   @impl true
   def mount(_params, session, socket) do
@@ -267,7 +266,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
      |> assign(:notice, nil)
      |> assign(:seen, seen_new())
      |> assign(:group_by, :none)
-     |> assign(:filters, empty_filters())
+     |> assign(:filters, BoardQuery.empty_filters())
      |> assign_view()}
   end
 
@@ -284,7 +283,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
       |> assign(:return_to, BarkparkWeb.Studio.ReturnTo.sanitize(params["return_to"]))
       |> assign(:list_path, ListLive.list_path(uri))
       |> assign(:group_by, parse_group(params["group"]))
-      |> assign(:filters, parse_filters(params, uri))
+      |> assign(:filters, BoardQuery.parse_filters(params, uri))
 
     # `handle_params` runs on the DISCARDED disconnected render too, and
     # `assign_peek/2` issues a FRESH per-task doc read (`load_peek`). Skip that
@@ -456,7 +455,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   # adds/removes its value; the group selector swaps the grouping; clear-all
   # push_patches to the bare path.
   def handle_event("toggle-filter", %{"facet" => facet, "value" => value}, socket) do
-    case facet_key(facet) do
+    case BoardQuery.facet_key(facet) do
       nil ->
         {:noreply, socket}
 
@@ -813,40 +812,12 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
     assign(socket, :view, view)
   end
 
-  defp empty_filters, do: Map.new(@facet_keys, fn key -> {key, []} end)
-
   # Whitelist the group param against Board.group_keys/0 (mirror parse_col/1 —
   # NEVER String.to_atom/1 on wire input), :none fallback.
   defp parse_group(raw) when is_binary(raw),
     do: Enum.find(Board.group_keys(), :none, fn g -> Atom.to_string(g) == raw end)
 
   defp parse_group(_), do: :none
-
-  defp parse_filters(params, uri) do
-    # Plug keeps only the last shape. In mixed links the old board ignored
-    # a final list but used a final plain value. Check for the plain key too.
-    query = URI.decode_query(URI.parse(uri).query || "")
-
-    Map.new(@facet_keys, fn key ->
-      name = Atom.to_string(key)
-      raw = params[name]
-      values = if is_list(raw) and Map.has_key?(query, name), do: [], else: facet_values(raw)
-      {key, Enum.uniq(values)}
-    end)
-  end
-
-  # Plug separates label[]=... values for us. Split only the comma-separated form.
-  defp facet_values(values) when is_list(values),
-    do: Enum.filter(values, &(is_binary(&1) and &1 != ""))
-
-  defp facet_values(raw) when is_binary(raw) do
-    raw |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
-  end
-
-  defp facet_values(_), do: []
-
-  # Whitelist a facet name to its atom key (never String.to_atom/1 on wire input).
-  defp facet_key(raw), do: Enum.find(@facet_keys, fn k -> Atom.to_string(k) == raw end)
 
   defp toggle_filter(filters, key, value) do
     current = Map.get(filters, key, [])
@@ -1487,34 +1458,8 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   end
 
   defp patch_to(socket, group_by, filters, task_id, expand_id) do
-    query = board_query(group_by, filters, task_id, expand_id)
+    query = BoardQuery.board_query(group_by, filters, task_id, expand_id)
     push_patch(socket, to: ListLive.board_path(socket.assigns.list_path, List.keysort(query, 0)))
-  end
-
-  defp board_query(group_by, filters, task_id, expand_id) do
-    group_params = if group_by == :none, do: [], else: [{"group", Atom.to_string(group_by)}]
-
-    facet_params =
-      Enum.flat_map(@facet_keys, fn key ->
-        facet_params(Atom.to_string(key), Map.get(filters, key, []))
-      end)
-
-    peek_params = if is_binary(task_id) and task_id != "", do: [{"task", task_id}], else: []
-
-    expand_params =
-      if is_binary(expand_id) and expand_id != "", do: [{"expand", expand_id}], else: []
-
-    group_params ++ facet_params ++ peek_params ++ expand_params
-  end
-
-  defp facet_params(_key, []), do: []
-
-  defp facet_params(key, values) do
-    if Enum.any?(values, &(String.contains?(&1, ",") or String.trim(&1) != &1)) do
-      Enum.map(values, &{key <> "[]", &1})
-    else
-      [{key, Enum.join(values, ",")}]
-    end
   end
 
   # The expanded phone's id — presence-validated only (it is compared against
