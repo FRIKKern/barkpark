@@ -334,28 +334,8 @@ defmodule Barkpark.StudioChat.Recorder do
 
     case RuntimeAdmission.acquire(id, Map.merge(opts, runtime_opts)) do
       {:ok, admission} ->
-        case Runtime.open(provider, runtime_opts) do
+        case open_runtime(provider, runtime_opts) do
           {:ok, session} ->
-            initialize_runtime(id, session, provider)
-            RuntimeTelemetry.observe_identity(id, Runtime.runtime_identity(session, admission))
-
-            {:ok,
-             new_state(
-               id,
-               session,
-               provider,
-               admission,
-               runtime_attempt,
-               runtime_ingress_token,
-               cloud_sandbox_id,
-               Map.get(opts, :workspace_id)
-             )}
-
-          {:error, {:already_started, session}} ->
-            # A Session survived its Recorder (recorder crash). Re-adopt it as
-            # our sink so its frames flow again instead of casting into a dead
-            # pid. The old Recorder-owned admission lease died with its owner.
-            Runtime.adopt_sink(provider, session, self())
             initialize_runtime(id, session, provider)
             RuntimeTelemetry.observe_identity(id, Runtime.runtime_identity(session, admission))
 
@@ -378,6 +358,19 @@ defmodule Barkpark.StudioChat.Recorder do
 
       {:error, reason} ->
         {:stop, {:shutdown, reason}}
+    end
+  end
+
+  # A Session that outlived its Recorder is adopted, so its frames flow again
+  # instead of into a dead pid. One that is ending holds its name until its CLI
+  # is gone; adopting that one would end this Recorder with it, and the turn
+  # would never run. So the answer is waited for, and a new Session is started.
+  defp open_runtime(provider, runtime_opts) do
+    with {:error, {:already_started, session}} <- Runtime.open(provider, runtime_opts) do
+      case Runtime.adopt_sink(provider, session, self()) do
+        :ok -> {:ok, session}
+        {:error, :closed} -> open_runtime(provider, runtime_opts)
+      end
     end
   end
 

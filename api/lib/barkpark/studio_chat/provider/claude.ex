@@ -1311,10 +1311,16 @@ defmodule Barkpark.StudioChat.Provider.Claude do
   show an honest "opened in another tab" banner and disable its composer. The
   old tab takes back the same way on its next send. Adopting into the SAME sink
   is a harmless no-op.
+
+  `{:error, :closed}` means the session ended instead of answering: start a new
+  one. A session that is only slow to answer still takes the new sink.
   """
-  @spec adopt_sink(pid(), pid()) :: :ok
+  @spec adopt_sink(pid(), pid()) :: :ok | {:error, :closed}
   def adopt_sink(session, new_sink) when is_pid(session) and is_pid(new_sink) do
-    GenServer.cast(session, {:adopt_sink, new_sink})
+    GenServer.call(session, {:adopt_sink, new_sink})
+  catch
+    :exit, {:timeout, _} -> :ok
+    :exit, _ -> {:error, :closed}
   end
 
   @doc "Terminate the session subprocess."
@@ -1582,6 +1588,24 @@ defmodule Barkpark.StudioChat.Provider.Claude do
       {:reply, safe_command(state.port, line), state}
     end
 
+    # Single-writer takeover (charter D20). A second tab that found this session
+    # already running adopts it as the sole sink: demonitor the outgoing sink
+    # (flush any in-flight DOWN so it can't stop us), monitor the newcomer, and
+    # tell the old sink it was detached so its tab shows the honest banner. The
+    # session lifetime now follows the NEW sink; the old tab takes back the same
+    # way on its next send.
+    def handle_call({:adopt_sink, new_sink}, _from, %{sink: old_sink} = state)
+        when is_pid(new_sink) do
+      if new_sink == old_sink do
+        {:reply, :ok, state}
+      else
+        if ref = state[:sink_ref], do: Process.demonitor(ref, [:flush])
+        new_ref = Process.monitor(new_sink)
+        send(old_sink, {:claude_chat_detached})
+        {:reply, :ok, %{state | sink: new_sink, sink_ref: new_ref}}
+      end
+    end
+
     # The queryable mint outcome (charter D2): what BARKPARK_API_TOKEN the
     # child actually got — a real minted token, the poison sentinel, or no
     # attempt at all. The onboarding-card slice renders no_task_hands off this.
@@ -1672,24 +1696,6 @@ defmodule Barkpark.StudioChat.Provider.Claude do
         end
 
       {:noreply, state}
-    end
-
-    # Single-writer takeover (charter D20). A second tab that found this session
-    # already running adopts it as the sole sink: demonitor the outgoing sink
-    # (flush any in-flight DOWN so it can't stop us), monitor the newcomer, and
-    # tell the old sink it was detached so its tab shows the honest banner. The
-    # session lifetime now follows the NEW sink; the old tab takes back the same
-    # way on its next send.
-    def handle_cast({:adopt_sink, new_sink}, %{sink: old_sink} = state)
-        when is_pid(new_sink) do
-      if new_sink == old_sink do
-        {:noreply, state}
-      else
-        if ref = state[:sink_ref], do: Process.demonitor(ref, [:flush])
-        new_ref = Process.monitor(new_sink)
-        send(old_sink, {:claude_chat_detached})
-        {:noreply, %{state | sink: new_sink, sink_ref: new_ref}}
-      end
     end
 
     def handle_cast(:close, state), do: {:stop, :normal, state}
@@ -1854,9 +1860,8 @@ defmodule Barkpark.StudioChat.Provider.Claude do
     # be writing the transcript: until the reap-wait says the child is gone.
     # It is dropped BEFORE the stderr rm and the token revoke (a Repo round
     # trip), because a new turn that finds this process under the session id
-    # adopts it (`Recorder.init/1`'s `{:already_started, _}` branch), gets its
-    # `:DOWN`, and stops without ever spawning: the user's turn silently never
-    # runs. Nothing below looks this process up by name.
+    # waits for it to end (`Recorder.open_runtime/2`) before it can spawn.
+    # Nothing below looks this process up by name.
     defp teardown(state) do
       await_child_exit(Map.get(state, :os_pid), 100)
       release_name(state)
