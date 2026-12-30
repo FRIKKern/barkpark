@@ -807,6 +807,18 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
       assert eval!(~s{SUMIFS(C1:C3,A1:A3,"x")}, cells) == 400
     end
+
+    test "an error in a MATCHED sum cell propagates; an unmatched one does not" do
+      cells = %{
+        "A1" => %{"v" => 1},
+        "A2" => %{"v" => 0},
+        "B1" => %{"f" => "1/0"},
+        "B2" => %{"v" => 5}
+      }
+
+      assert eval!("SUMIFS(B1:B2,A1:A2,1)", cells) == "#DIV/0!"
+      assert eval!("SUMIFS(B1:B2,A1:A2,0)", cells) == 5
+    end
   end
 
   describe "AVERAGEIFS" do

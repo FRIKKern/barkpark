@@ -151,4 +151,29 @@ defmodule Barkpark.CoupledArtifactsTest do
       assert c.job == "security-gate"
     end
   end
+
+  describe "PREDICATE 2 goes QUIET on a clean tree" do
+    # Runs the real guard script over the checkout: 10.6 s alone, 8.6-9.2 s serial in CI (gh-36528)
+    @tag timeout: 120_000
+    test "the real guard exits 0 on this checkout, so the pin arm reports nothing" do
+      c = bindings_pin()
+      [cmd] = c.guard
+      [exe | args] = String.split(cmd, ~r/\s+/, trim: true)
+
+      {out, status} =
+        System.cmd(exe, args, cd: @repo_root, stderr_to_stdout: true)
+
+      assert status == 0,
+             """
+             The pin guard reds on a tree with no pending change, which means either
+             the pin is genuinely stale (re-pin it, in THIS commit, with
+             #{Enum.join(c.producer, " ")} — then READ THE DIFF) or the guard is
+             measuring something else. Guard output:
+             #{out}
+             """
+
+      # The decision function, given that live result, must be silent.
+      assert [] == CoupledArtifacts.violations([c], fn _ -> [] end)
+    end
+  end
 end
