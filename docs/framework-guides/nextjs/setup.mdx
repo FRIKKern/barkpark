@@ -74,6 +74,9 @@ contract changes. Omitting it throws a `BarkparkValidationError`.
 
 ## First Server Component fetch
 
+A list query returns the posts in `result.documents`. This example looks
+for the requested slug on the first page of results.
+
 ```tsx twoslash
 // @filename: app/lib/barkpark.ts
 import 'server-only'
@@ -89,16 +92,17 @@ export const { barkparkFetch } = barkpark
 
 // @filename: app/posts/[slug]/page.tsx
 import { barkparkFetch } from '@/app/lib/barkpark'
-import type { BarkparkDocument } from '@barkpark/core'
+import type { BarkparkDocument, QueryEnvelope } from '@barkpark/core'
 
 interface Post extends BarkparkDocument {
   title: string
   slug: string
 }
 
-export default async function PostPage({ params }: { params: { slug: string } }) {
-  const posts = await barkparkFetch<Post[]>({ type: 'post' })
-  const post = posts.find((p) => p.slug === params.slug)
+export default async function PostPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params
+  const { result } = await barkparkFetch<{ result: QueryEnvelope<Post> }>({ type: 'post' })
+  const post = result.documents.find((p) => p.slug === slug)
   if (!post) return <div>Not found</div>
   return <h1>{post.title}</h1>
 }
@@ -124,7 +128,7 @@ app/
 │   └── barkpark/webhook/
 │       └── route.ts          # createWebhookHandler
 └── actions/
-    └── posts.ts              # 'use server' — defineActions
+    └── posts.ts              # 'use server' — write with core, then revalidate
 ```
 
 The rest of this guide walks each of those files.

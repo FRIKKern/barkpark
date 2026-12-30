@@ -26,6 +26,7 @@
 import { SlashMenu } from "../slash-menu.js";
 import { t as tr, te } from "../i18n.js";
 import { canTurn, topLevelIndexAtSelection, turnLinesToText, turnTopLevelInto } from "./block-handle.js";
+import { sayNotAdded } from "./canvas-methods-paste-media.js";
 import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection, NodeSelection } from "@tiptap/pm/state";
 import {
@@ -250,6 +251,11 @@ function insertNodesAtSelection(editor, nodes, caretTarget, opts) {
   view.dispatch(tr);
   editor.commands.focus();
   if (!caretTarget && newNodes.length === 1) focusInsertedIsland(editor);
+  if (!opts?.replaceText && newNodes.length === 1 && newNode.type.name === "bpImage" && editor.state.doc === state.doc) {
+    const canvas = view.dom.closest("bp-paper-canvas");
+    if (canvas) sayNotAdded(canvas, state, tr, 1);
+    return false;
+  }
   return true;
 }
 

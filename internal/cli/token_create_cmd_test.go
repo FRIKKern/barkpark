@@ -93,6 +93,9 @@ func TestManifestTokenCreateCannotAskForTheReadTier(t *testing.T) {
 func mintServer(t *testing.T, status int, resp string, gotPath *string, gotBody *[]byte) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		*gotPath = r.URL.Path
 		b, _ := io.ReadAll(r.Body)
 		*gotBody = b

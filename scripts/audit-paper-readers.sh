@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exact live-corpus smoke audit for every published Paper and every reader edge.
 # Emits one JSON summary and exits non-zero if any Paper fails.
+# Progress goes to stderr (see `progress`); stdout is the JSON and nothing else.
 #
 # ── RULING 2026-09-11: the CLI arm `empty_output` IS NOT RETRIED ──────────────
 # Asked (task-cf4c1d8aa8162d8a, opened off PR #15760 / task-3ef7bfabef8c9c73)
@@ -83,6 +84,7 @@
 # BP_FIXTURE_CLI_TRANSPORT(_ONCE) and BP_FIXTURE_CLI_DNS in
 # scripts/audit-paper-readers-test.sh.
 set -uo pipefail
+SECONDS=0 # bash counts up from here; `progress` prints it
 
 server="${BP_AUDIT_SERVER:-guerrilla}"
 base="${BP_AUDIT_BASE_URL:-https://guerrilla.barkpark.cloud}"
@@ -156,10 +158,27 @@ cli_retryable() {
   return 1
 }
 
+# stdout_error_text <stdout file> — the text of a bp error body, in the words
+# cli_retryable looks for. With -o json bp tells a failure as one JSON object on
+# stdout. Prints nothing unless the WHOLE file is that one object (`ok` false and
+# an `error` object), so a list of Papers, or Paper text, is never read as an
+# error. A 4xx prints nothing either: it is an answer and stays loud.
+stdout_error_text() {
+  jq -rs '
+    select(length == 1) | .[0]
+    | select(type == "object" and .ok == false and (.error | type) == "object")
+    | .error
+    | select(((.status | type) == "number" and .status >= 400 and .status < 500) | not)
+    | "\"code\":\"\(.code // "")\"", "status \(.status // "unknown")", "\(.message // "")"
+  ' "$1" 2>/dev/null
+}
+
 # The inventory read gets the same narrow transport retry as the reader edges
 # below (see fetch_route): one dropped DB connection here would abort the whole
 # audit before it audits anything. Retries ONLY on the shapes cli_retryable
-# names; every other failure aborts exactly as before.
+# names, on stderr or in the error body on stdout; every other failure aborts
+# exactly as before.
+inventory_error="$tmp/inventory.error"
 inventory_ok=false
 for inventory_delay in 0 0.25 1 4; do
   [[ "$inventory_delay" == 0 ]] || sleep "$inventory_delay"
@@ -168,7 +187,8 @@ for inventory_delay in 0 0.25 1 4; do
     inventory_ok=true
     break
   fi
-  cli_retryable "$inventory_stderr" || break
+  stdout_error_text "$inventory" >"$inventory_error"
+  cli_retryable "$inventory_stderr" || cli_retryable "$inventory_error" || break
 done
 # `detail` falls back to the command's STDOUT when stderr is empty. Under
 # `-o json` bp prints its error envelope on stdout, so for 14 nights
@@ -326,6 +346,15 @@ fetch_route() {
   fi
 }
 
+# progress <read> — one line on stderr, so the log of a stopped run tells a slow
+# run from one hung call. Counts and seconds since the start only: never a title,
+# an id, an address or a key.
+progress() {
+  printf 'paper audit: %d of %d read, %d s\n' "$1" "$inventory_count" "$SECONDS" >&2
+}
+
+papers_read=0
+progress 0
 jq -r '.documents[] | (._id // .id // .slug)' "$inventory" | while IFS= read -r id; do
   encoded="$(jq -rn --arg value "$id" '$value|@uri')"
   encoded_ws="$(jq -rn --arg value "$workspace" '$value|@uri')"
@@ -469,6 +498,11 @@ jq -r '.documents[] | (._id // .id // .slug)' "$inventory" | while IFS= read -r 
     --argjson ok "$ok" \
     '{id:$id,ok:$ok,gui:{status:$gui_code,exit:$gui_exit,first_exit:$gui_first_exit,arm:$gui_arm,attempts:$gui_attempts,content:$gui_content},email:{status:$email_code,exit:$email_exit,first_exit:$email_first_exit,arm:$email_arm,attempts:$email_attempts,bytes:$email_bytes,content:$email_content},source:{status:$source_code,exit:$source_exit,first_exit:$source_first_exit,arm:$source_arm,attempts:$source_attempts,kind:$source_kind,valid:$source_ok},cli:{ok:$cli_ok,exit:$cli_exit,arm:$cli_arm,attempts:$cli_attempts,stderr:$cli_stderr},tui:{max_display_width:$tui_max_display_width,overflow_lines:$tui_overflow_lines}}' \
     >>"$results"
+
+  papers_read=$((papers_read + 1))
+  if ((papers_read % 50 == 0 || papers_read == inventory_count)); then
+    progress "$papers_read"
+  fi
 done
 
 structure_input="$tmp/structures.json"

@@ -334,28 +334,8 @@ defmodule Barkpark.StudioChat.Recorder do
 
     case RuntimeAdmission.acquire(id, Map.merge(opts, runtime_opts)) do
       {:ok, admission} ->
-        case Runtime.open(provider, runtime_opts) do
+        case open_runtime(provider, runtime_opts) do
           {:ok, session} ->
-            initialize_runtime(id, session, provider)
-            RuntimeTelemetry.observe_identity(id, Runtime.runtime_identity(session, admission))
-
-            {:ok,
-             new_state(
-               id,
-               session,
-               provider,
-               admission,
-               runtime_attempt,
-               runtime_ingress_token,
-               cloud_sandbox_id,
-               Map.get(opts, :workspace_id)
-             )}
-
-          {:error, {:already_started, session}} ->
-            # A Session survived its Recorder (recorder crash). Re-adopt it as
-            # our sink so its frames flow again instead of casting into a dead
-            # pid. The old Recorder-owned admission lease died with its owner.
-            Runtime.adopt_sink(provider, session, self())
             initialize_runtime(id, session, provider)
             RuntimeTelemetry.observe_identity(id, Runtime.runtime_identity(session, admission))
 
@@ -381,6 +361,19 @@ defmodule Barkpark.StudioChat.Recorder do
     end
   end
 
+  # A Session that outlived its Recorder is adopted, so its frames flow again
+  # instead of into a dead pid. One that is ending holds its name until its CLI
+  # is gone; adopting that one would end this Recorder with it, and the turn
+  # would never run. So the answer is waited for, and a new Session is started.
+  defp open_runtime(provider, runtime_opts) do
+    with {:error, {:already_started, session}} <- Runtime.open(provider, runtime_opts) do
+      case Runtime.adopt_sink(provider, session, self()) do
+        :ok -> {:ok, session}
+        {:error, :closed} -> open_runtime(provider, runtime_opts)
+      end
+    end
+  end
+
   defp initialize_runtime(id, session, provider) do
     monitor_runtime(session)
     capture_provider_session_id(id, session)
@@ -402,16 +395,16 @@ defmodule Barkpark.StudioChat.Recorder do
   defp maybe_put_minter(opts, nil), do: opts
   defp maybe_put_minter(opts, minter), do: Map.put(opts, :minter, minter)
 
-  defp new_state(
-         id,
-         session,
-         provider,
-         admission,
-         runtime_attempt,
-         runtime_ingress_token,
-         cloud_sandbox_id,
-         owner_workspace_id
-       ) do
+  def new_state(
+        id,
+        session,
+        provider,
+        admission,
+        runtime_attempt,
+        runtime_ingress_token,
+        cloud_sandbox_id,
+        owner_workspace_id
+      ) do
     Barkpark.StudioChat.Recorder.RestoredAsks.restore(%{
       session_id: id,
       provider: provider,
@@ -976,10 +969,11 @@ defmodule Barkpark.StudioChat.Recorder do
   end
 
   # Frame-silence reaper: nothing arrived for @idle_after_ms. Close the
-  # subprocess (the persisted cursor makes the next send lazy-resume) and tell
-  # any idle viewers honestly. `:close` produces NO exit message (charter D18),
-  # so we broadcast the teardown ourselves and stop.
+  # subprocess (the persisted cursor makes the next send lazy-resume), store what an
+  # unended turn wrote, and tell any viewers: `:close` sends no exit (charter D18).
   def handle_info(:idle_reap, state) do
+    if state.runtime_text != "", do: persist_split(state, nil)
+    StudioChat.ChatNote.quiet(state.session_id)
     if pid = state.session, do: Runtime.close(state.provider, pid)
     session_exited(state)
     release_admission(state)

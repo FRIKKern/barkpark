@@ -30,6 +30,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
 
   alias BarkparkWeb.Studio.StudioLive.{
+    ImageWords,
     Mount,
     Path,
     Paths,
@@ -600,6 +601,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         ScopeHelpers.scope_opts(socket)
       )
 
+    # An image posts all its parts: only the ones the page changed count.
+    shown = params
+    params = if origin == :page, do: ImageWords.onto(params, socket, doc), else: params
+
     # A change inside an object posts only that subfield: its siblings are
     # what the page drew (`PostPath`, task-04e50efa8405b956).
     params = PostPath.only_changed(params, socket, doc)
@@ -631,6 +636,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         "params=#{map_size(params)} changed=#{changed?}"
     )
 
+    images = ImageWords.fields(socket)
+
     if doc && type && changed? do
       # The save converts posted rich text against the stored blocks, so it
       # gets the editor's HTML back (task-eba86f7ba252cb20).
@@ -640,7 +647,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              schema,
              Map.drop(posted, untouched),
              socket.assigns.dataset,
-             RemoteValues.write_opts(socket) ++ hook_opts(socket) ++ NewDoc.write_opts(socket)
+             (socket
+              |> RemoteValues.write_opts()
+              |> Keyword.update(:saved_over, images, &Enum.uniq(&1 ++ images))) ++
+               hook_opts(socket) ++ NewDoc.write_opts(socket)
            ) do
         {:ok, saved_doc, errs} ->
           ensure_sanity_image_assets(socket, schema, saved_doc)
@@ -687,6 +697,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           |> RemoteValues.push_rows(posted_form, form)
           # What the save kept of another editor's row, in a language's editor.
           |> RowMounts.languages(posted_form, form)
+          |> ImageWords.landed(
+            {shown, params},
+            doc,
+            saved_doc.saved_over || %{},
+            saved_doc.content
+          )
           |> maybe_refresh_content_preview()
           |> assign_page_title()
 
@@ -704,7 +720,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       # the one `Fields.do_save/2` reads to clear the dirty flag on an explicit
       # save of an untouched form. A socket with no doc/type still falls through
       # untouched, exactly as before.
-      if doc && type, do: PostedEdits.unchanged(socket, params, raw_params), else: socket
+      if doc && type do
+        # The newest version this tab has seen: `doc` is its own row, and the
+        # page can show another editor's later image.
+        newest = Map.get(Lifecycle.base_doc(socket), :content) || %{}
+
+        socket
+        |> PostedEdits.unchanged(params, raw_params)
+        |> ImageWords.landed({shown, params}, doc, newest, newest)
+      else
+        socket
+      end
     end
   end
 

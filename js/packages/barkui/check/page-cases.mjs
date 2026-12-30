@@ -34,7 +34,7 @@ export function lightLines(logs, proof, part = PART) {
   // The time the top layer took is no reading.
   const measures = e.measures?.layers ? { ...e.measures, layers: { ...e.measures.layers, seconds: '#' } } : e.measures
   const rest = Object.entries({ measures, paintFree: e.paintFree, textOnly: e.textOnly, unread: e.unread, failed: e.failed }).map(([k, v]) => `${k}: ${JSON.stringify(v ?? null)}`)
-  return [...logs, ...lights, ...rest].map((l) => l.replace(/\d+(\.\d+)? s\b/g, '# s'))
+  return [...logs.filter((l) => !l.startsWith('  longest page-helper call: ')), ...lights, ...rest].map((l) => l.replace(/\d+(\.\d+)? s\b/g, '# s'))
 }
 /** The lines in one list and not the other, either way, each as often as it is missing. */
 export function differ(a, b) {

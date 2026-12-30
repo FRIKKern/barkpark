@@ -100,7 +100,7 @@ const GATES_BLOCK = `Local gates available (every task must name at least one th
 - JS SDK: pnpm --filter <pkg> build/typecheck/test (+ js/.changeset/ entry for any public API change)`
 
 const TASKS_BLOCK = `THE BP TASK CONTRACT (the ledger is the spine — every phase reads and writes it):
-- Tasks are type:task documents in Barkpark, driven via the bp CLI. Try \`bp task create\` first; if this binary lacks the verb, the fallback is:
+- Tasks are type:task documents in Barkpark, driven via the bp CLI. Try \`bp task create … --yes\` first; if this binary lacks the verb, the fallback is:
     bp doc create task --yes --set _id=<slug> --set title="..." --set kind=task --set lifecycle_status=open --set 'priority:=1' --set parent_id=<epic-task-slug> --set description="..." --set 'tags:=[{"tag":"docs","strength":80,"rationale":"..."},{"tag":"search","strength":40,"rationale":"..."}]' --set 'acceptance_criteria:=[{"criterion":"...","met":false,"evidence":""}]'
     bp doc publish task <slug> --review -o json > review.json   # shows the whole change; read it
     bp doc publish task <slug> --confirm-review review.json --yes        # tasks MUST be published — gates and boards read the published ledger only. tags are weighted [{tag,strength 1–100,rationale}] with DISTINCT strengths (max = main tag); each tag MUST be a registered tag doc (bp doc ls tag) or publish 422s unknown_tag

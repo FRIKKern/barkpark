@@ -72,6 +72,10 @@ func newReviewServer(t *testing.T) *reviewServer {
 	t.Helper()
 	s := &reviewServer{t: t, review: reviewBody}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			_ = json.NewEncoder(w).Encode(map[string]bool{"production": s.m.Server.Name == "production"})
+			return
+		}
 		raw, _ := io.ReadAll(r.Body)
 		var body map[string]any
 		_ = json.Unmarshal(raw, &body)

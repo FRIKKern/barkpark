@@ -8,7 +8,7 @@ import {
   loadConfig,
   rememberAndSave,
   saveCloudSession,
-  saveActiveScope,
+  saveConfig,
 } from '../src/state/appConfig'
 import { getStorage, setStorageForTesting } from '../src/state/storage'
 
@@ -39,11 +39,12 @@ describe('appConfig', () => {
     expect(config.cloudToken).toBe('tok')
   })
 
-  it('saveActiveScope walks the tenancy cascade without touching credentials', () => {
+  it('saving a new tenancy scope round-trips without touching credentials', () => {
     rememberAndSave({ server: 'https://g.example', token: 't' })
-    saveActiveScope({ workspace: 'acme', project: 'main', dataset: 'staging' })
+    saveConfig({ ...loadConfig(), workspace: 'acme', project: 'main', dataset: 'staging' })
     const config = loadConfig()
     expect(config.workspace).toBe('acme')
+    expect(config.project).toBe('main')
     expect(config.dataset).toBe('staging')
     expect(config.token).toBe('t')
   })

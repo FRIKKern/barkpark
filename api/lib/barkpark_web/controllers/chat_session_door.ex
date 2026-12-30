@@ -26,9 +26,13 @@ defmodule BarkparkWeb.ChatSessionDoor do
 
   @doc "The session `id` names, or nil when it is missing or the caller may not see it."
   @spec fetch(Plug.Conn.t(), term()) :: StudioChat.Session.t() | nil
-  def fetch(conn, id) do
-    with %StudioChat.Session{} = session <- StudioChat.get_session(id, scope(conn)),
-         true <- HostExecutionGate.may_see_session?(conn.assigns[:api_token], session),
+  def fetch(conn, id), do: fetch(conn.assigns[:api_token], conn.assigns.chat_scope, id)
+
+  @doc "`fetch/2` for a token and its `chat_scope`, with no request at hand."
+  @spec fetch(term(), :global | {:workspace, binary()}, term()) :: StudioChat.Session.t() | nil
+  def fetch(token, chat_scope, id) do
+    with %StudioChat.Session{} = session <- StudioChat.get_session(id, store_scope(chat_scope)),
+         true <- HostExecutionGate.may_see_session?(token, session),
          do: session,
          else: (_ -> nil)
   end

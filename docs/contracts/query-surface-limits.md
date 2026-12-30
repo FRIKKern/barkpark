@@ -1,10 +1,9 @@
 <!-- doc-tier: agent | canonical-for: query-surface-limits | budget: 2400tok -->
 
-# Query surface — measured limits and the recommended architecture
+# Query surface — examples and limits
 
-Owner of one fact: **what the read plane can and cannot express**, and what a
-tool author should build instead when it cannot. Each statement is pinned by
-`api/test/barkpark_web/controllers/query_documented_limits_test.exs`.
+See `api/test/barkpark_web/controllers/query_documented_limits_test.exs`
+for query limits and `query_reference_hop_test.exs` for the example in §6.
 
 Endpoints in scope: `GET /v1/data/query/:dataset/:type` and its
 workspace-scoped twin `GET /w/:ws/p/:proj/v1/data/query/:dataset/:type`. The
@@ -103,12 +102,25 @@ Guidance: compare **canonically**, never textually.
 Array order **is** preserved and IS significant — canonicalisation must sort
 object keys only, never array elements.
 
-## 6. Recommended architecture: denormalise at write time
+## 6. Filter and sort posts by referenced fields
 
-Because of §2, a query that needs a value from a referenced document cannot ask
-for it. The supported answer is not a richer query language — it is a
-**catalogue row**: at write time, copy the fields you will filter, sort or
-display into the referring document, alongside the reference.
+When `author` and `series` are single reference fields, you can filter and
+sort without copying values into each post. Add this query to
+`GET /v1/data/query/:dataset/post` to list posts by Ada or Bo in series
+title order.
+
+```text
+?filter[author->name][in]=Ada,Bo&order=series->title:asc,_id:asc
+```
+
+Each `->` follows one reference (§2). Posts without a series sort last.
+`_id` breaks ties. To include the author and series documents in the response,
+add `&expand=author,series` (§4).
+
+### Optional catalogue row
+
+If you need a top-level projection of selected author fields, you can cache
+them alongside the reference.
 
 ```json
 {
@@ -119,23 +131,11 @@ display into the referring document, alongside the reference.
 }
 ```
 
-Then `?filter[catalogueRow.authorSlug]=ada` and `?order=catalogueRow.authorName:asc`
-are ordinary same-document JSONB paths, and `?fields=catalogueRow` is one
-top-level projection — no expansion, no second round trip, one query.
-
-Rules that keep this honest:
-
-- Keep the reference. `catalogueRow` is a **derived cache**, never the source
-  of truth; `author` stays the id you resolve when you need the full document.
-- Rebuild it on write of either side. Subscribe to the referenced type's
-  mutations (`GET /v1/data/listen/:dataset`) and re-stamp the referring
-  documents, or re-stamp on the next write of the referrer if staleness is
-  acceptable.
-- Copy only what a query needs. A catalogue row that mirrors the whole target
-  is a second copy of the document, with a second copy's drift.
-
-A read that needs a referenced value without a catalogue row can use GROQ's
-`->` instead.
+Use `?fields=catalogueRow` to return the cached fields together.
+`?filter[catalogueRow.authorSlug]=ada` and `?order=catalogueRow.authorName:asc`
+read the copy on the post. Keep the `author` reference and refresh the copy
+when either document changes. You can subscribe to author changes via
+`GET /v1/data/listen/:dataset`.
 
 ## 7. Graph routes are flat-only today
 

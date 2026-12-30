@@ -11,7 +11,7 @@
 // detail: SIX of the 18 drifted headings (1 h2 + all 5 h3s) carry NO `level`
 // field, so a naive `h3: heading` alias renders them at headingLevel's default
 // of 2. The TYPE is the level authority — that is what these tests pin.
-import type { ReactElement, ReactNode } from 'react'
+import { walk } from './support/walk'
 
 import { renderBlockNative, type BlockCtx } from '../src/papers/portabledoc/blocks'
 import { spec } from '../src/papers/portabledoc/register'
@@ -24,44 +24,6 @@ jest.mock('react-native-webview', () => ({ WebView: () => null }))
 const theme: Theme = light
 const paper: BlockCtx = { theme }
 const chat: BlockCtx = { theme, register: 'chat' }
-
-/* ── element walking (the house-local pattern; 8 sibling precedents) ─────────── */
-
-interface Walk {
-  text: string
-  styles: Record<string, unknown>[]
-}
-
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
-function walkNode(node: ReactNode, acc: Walk): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string' || typeof node === 'number') {
-    acc.text += String(node)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc)
-    return
-  }
-  if (isElement(node)) {
-    const props = node.props as Record<string, unknown>
-    const raw = props.style
-    if (raw !== undefined) {
-      const parts = Array.isArray(raw) ? raw : [raw]
-      acc.styles.push(Object.assign({}, ...parts.filter((p) => !!p)) as Record<string, unknown>)
-    }
-    walkNode(props.children as ReactNode, acc)
-  }
-}
-
-function walk(node: ReactNode): Walk {
-  const acc: Walk = { text: '', styles: [] }
-  walkNode(node, acc)
-  return acc
-}
 
 /* ── the real live blocks ───────────────────────────────────────────────────── */
 

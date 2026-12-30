@@ -171,7 +171,7 @@ func TestSaveSendsTypedArrayBody(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/v1/data/mutate/") {
 			captured, _ = io.ReadAll(r.Body)
-			_, _ = w.Write([]byte(`{"transactionId":"t1","results":[]}`))
+			_, _ = w.Write([]byte(`{"transactionId":"t1","results":[{"id":"drafts.p1","operation":"update"}]}`))
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)

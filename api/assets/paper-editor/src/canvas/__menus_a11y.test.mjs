@@ -165,6 +165,23 @@ try {
     assert.equal(host.getAttribute("aria-activedescendant"), null);
     assert.equal(host.getAttribute("aria-controls"), null);
   });
+
+  for (const name of ["Wikilink", "Tag", "Emoji"]) {
+    check(`${name}: results flip above the latest caret and an empty list fits below`, () => {
+      const bottom = window.innerHeight - 100;
+      canvas[`_open${name}`]({ left: 10, top: 20, bottom: 40 });
+      const popup = canvas["_" + name.toLowerCase()];
+      const el = popup._el;
+      el.getBoundingClientRect = () => ({ width: 200, height: el.querySelector("[role=option]") ? 180 : 40 });
+      popup.open({ left: 20, top: bottom - 20, bottom }, "a");
+      assert.equal(el.style.top, `${bottom + 6}px`);
+      popup.setResults([{ title: "Alpha", id: "a" }]);
+      assert.equal(el.style.top, `${bottom - 20 - 180 - 6}px`);
+      popup.setResults([]);
+      assert.equal(el.style.top, `${bottom + 6}px`);
+      popup.close();
+    });
+  }
 } finally {
   dom.window.close();
 }

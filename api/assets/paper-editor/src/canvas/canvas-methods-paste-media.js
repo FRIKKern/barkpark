@@ -1,12 +1,13 @@
 import { t } from "../i18n.js";
 import { ONE_LINE, cannotStore, isList, isListItem } from "../portable-text-boundary.js";
 import { paragraphAfterSelectedBlock } from "./block-boundary.js";
-import { clipboardPastePolicy } from "./clipboard-paste-policy.js";
+import { NO_IMAGES, clipboardPastePolicy } from "./clipboard-paste-policy.js";
 import { copyFromClipboard, exactSliceFromClipboard } from "./clipboard-slice.js";
 import { isFigureSingletonCanvas } from "./figure-context.js";
 import { typingRulesOff } from "./host-switches.js";
 import { prepareHTMLTablePaste, preparePastedHTML } from "./html-table-paste.js";
 import { dropLostUploads, outOfStep } from "./image-upload.js";
+import { lockedIndexMap, transactionVetoesLock } from "./locks.js";
 import { markdownForField, markdownForPaper } from "./paste-markdown.js";
 import { QUOTE_NAME, blocksNeedFitting, droppedNotice, fitBlocksToVocabulary, holdsMore, spreadList } from "./paste-vocabulary.js";
 import { docToBlocks } from "./run-convert.js";
@@ -15,7 +16,9 @@ import { NOTHING_HELD, beforeDrop, beforePaste, copiedLetters, leftOut, ownCopy,
 import { allowedBlockTypes, markAllowed, parseVocabulary } from "./vocabulary.js";
 import { markdownWikilinksAsBrackets, wikilinkInputKey } from "./wikilink-input.js";
 import { Fragment, DOMParser as PMDOMParser, Slice } from "@tiptap/pm/model";
-import { Selection } from "@tiptap/pm/state";
+import { Selection, TextSelection } from "@tiptap/pm/state";
+import { liftListItem } from "@tiptap/pm/schema-list";
+import { ReplaceAroundStep } from "@tiptap/pm/transform";
 
 // The key that makes a drag copy instead of move, as prosemirror-view reads it.
 const DRAG_COPY_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "altKey" : "ctrlKey";
@@ -238,15 +241,16 @@ export function _onPaste(view, _event, slice) {
         this._showHTMLPasteNotice(said === NOTHING_HELD ? t(NOTHING_HELD) : said);
         return true;
       }
+      // The canvas's own clipboard: rebuild exactly what was copied, fitted to
+      // this canvas's vocabulary like any paste (clipboard-slice.js).
+      const exact = !policy?.plain && !isFigureSingletonCanvas(this) && exactSliceFromClipboard(view.state.schema, _event, view.state.doc);
       // A paste over a selected non-text block lands in a new paragraph after it
-      // and never replaces the block (block-boundary.js).
-      const opened = paragraphAfterSelectedBlock(view.state);
+      // and never replaces the block (block-boundary.js). A picture file that is put in needs no paragraph: it is a block itself.
+      const pictures = !exact && !policy?.plain && !isFigureSingletonCanvas(this) && this.constructor._imageFiles(_event?.clipboardData?.files).length > 0;
+      const opened = pictures ? null : paragraphAfterSelectedBlock(view.state);
       if (opened) view.dispatch(opened);
       // Paste as plain text keeps Sanity's line rule too (see _pastePlainText).
       if (policy?.plain && !isFigureSingletonCanvas(this)) return this._pastePlainText(view, _event, true);
-      // The canvas's own clipboard: rebuild exactly what was copied, fitted to
-      // this canvas's vocabulary like any paste (clipboard-slice.js).
-      const exact = !isFigureSingletonCanvas(this) && exactSliceFromClipboard(view.state.schema, _event, view.state.doc);
       if (exact) {
         this._clearHTMLPasteNotice(); // of the copy as HTML, which may hold less
         const held = copyFromClipboard(view.state.schema, _event);
@@ -307,14 +311,134 @@ export function _onPaste(view, _event, slice) {
     return true;
   }
 
+// Lift the caret's item one level, by its own kind. An item in an item of the other kind
+// (a checklist in a bulleted list) has no list command that keeps the outer item whole.
+function liftItem(editor) {
+  const { $from } = editor.state.selection;
+  const item = $from.node(-1);
+  if (!isListItem(item)) return editor.commands.liftListItem("listItem");
+  const outer = $from.depth > 4 ? $from.node(-3) : null;
+  if (!outer || !isListItem(outer)) return editor.commands.liftListItem(item.type.name);
+  return (outer.type === item.type && editor.commands.liftListItem(item.type.name)) || splitOuterItem(editor);
+}
+
+// The caret's item becomes the outer item's next sibling and takes what stood below it along:
+//   A [b, □, c]  ─►  A [b] · □ [c]        A keeps its words and its tick
+function splitOuterItem(editor) {
+  const { state, view } = editor;
+  const { $from } = state.selection;
+  const list = $from.node(-2);
+  const outer = $from.node(-3);
+  const start = $from.before(-1);
+  const end = $from.after(-1);
+  const first = $from.index(-2) === 0;
+  const last = $from.index(-2) === list.childCount - 1;
+  const rest = Fragment.from(list.copy());
+  const slice = new Slice(Fragment.from([
+    outer.copy(first ? Fragment.empty : rest),
+    outer.type.create(null, last ? Fragment.empty : rest),
+  ]), first ? 1 : 2, last ? 1 : 2);
+  const tr = state.tr;
+  const step = new ReplaceAroundStep(start - (first ? 1 : 0), end + (last ? 1 : 0), start + 1, end - 1, slice, first ? 2 : 3);
+  if (tr.maybeStep(step).failed) return false;
+  view.dispatch(tr);
+  return true;
+}
+
+// Lift the caret's item out of every list it stands in. Only where that brings it to the top level.
+function liftOutOfLists(editor) {
+  for (let depth = editor.state.selection.$from.depth; depth > 1;) {
+    if (!liftItem(editor)) break;
+    const next = editor.state.selection.$from.depth;
+    if (next >= depth) break;
+    depth = next;
+  }
+}
+
+// `nodes` below the list item $pos stands in, in a single change:
+//   (A, B|, C)  ─►  (A, B|) · nodes · (C)
+// One transaction, so one undo; null where $pos is in no list of the page's own.
+function belowListItem(state, $pos, nodes) {
+  // Between two items: below the upper one.
+  if ($pos.nodeBefore && isListItem($pos.nodeBefore)) $pos = state.doc.resolve($pos.pos - 1);
+  let depth = $pos.depth;
+  while (depth > 1 && !isListItem($pos.node(depth))) depth -= 1;
+  if (depth < 2) return null;
+  const all = state.tr;
+  // The lifts run on a copy without the page's plugins: a lock judges the whole, not the way there.
+  const copy = {
+    state: state.reconfigure({ plugins: [] }),
+    view: { dispatch(tr) { tr.steps.forEach((step) => all.step(step)); copy.state = copy.state.apply(tr); } },
+    commands: { liftListItem: (name) => liftListItem(state.schema.nodes[name])(copy.state, copy.view.dispatch) },
+  };
+  const line = copy.state.tr.insert($pos.after(depth), $pos.node(depth).type.createAndFill());
+  copy.view.dispatch(line.setSelection(TextSelection.create(line.doc, $pos.after(depth) + 2)));
+  liftOutOfLists(copy);
+  const { $from } = copy.state.selection;
+  return $from.depth === 1 ? all.replaceWith($from.before(), $from.after(), nodes) : null;
+}
+
+const PICTURE_BELOW = "A cell holds only text, so the picture is below the table.";
+const PICTURES_BELOW = "A cell holds only text, so the pictures are below the table.";
+
+// Says where a picture meant for a table's cell went: below the table, which may be off the screen. Gives what is to be
+// called when one of them is through: the notice may cover the picture that says it failed, so it says that too.
+function sayBelowTable(canvas, several) {
+  const where = t(several ? PICTURES_BELOW : PICTURE_BELOW);
+  const show = (message) => {
+    canvas._showHTMLPasteNotice(message);
+    return canvas.querySelector("[data-bp-paste-notice]");
+  };
+  let notice = show(where);
+  if (canvas._paste) canvas._paste.where = where;
+  return (key) => {
+    const reason = canvas._findUploadNode(key)?.node.attrs.uploadError;
+    if (reason && notice.isConnected) notice = show(`${where} ${t("Upload failed: %{reason}", { reason })}`);
+  };
+}
+
+const LOCKED_BELOW = "The picture was not added. A block below is part of the document template and cannot move.";
+const LOCKED_BELOW_MORE = "The pictures were not added. A block below is part of the document template and cannot move.";
+const NOT_HERE = "The picture was not added. It cannot be placed here.";
+const NOT_HERE_MORE = "The pictures were not added. They cannot be placed here.";
+
+// Says why the page refused `count` pictures (`tr` would have put them in), and what else came with them: no words land
+// beside a picture file, and of what was left out only these pictures are told of already.
+// The list-item rule and the Figure's speak for themselves when they refuse: with older notices gone, the page is asked
+// again to hear whether one of them did, and theirs is then the one.
+export function sayNotAdded(canvas, state, tr, count) {
+  canvas._clearFigureConstraint();
+  canvas.querySelector("[data-bp-text-boundary]")?.remove();
+  state.filterTransaction(tr);
+  if (canvas.querySelector("[data-bp-text-boundary], [data-bp-figure-constraint]")) return;
+  // A template block that `tr` would take the place of is not one below it.
+  const after = lockedIndexMap(tr.doc);
+  const locked = transactionVetoesLock(tr, state, canvas.getAttribute("data-locked-tail") === "true")
+    && [...lockedIndexMap(state.doc).keys()].every((id) => after.has(id));
+  const why = !holdsImages(canvas) ? t(NO_IMAGES.blocked)
+    : locked ? t(count > 1 ? LOCKED_BELOW_MORE : LOCKED_BELOW) : t(count > 1 ? NOT_HERE_MORE : NOT_HERE);
+  const { came = "", names = [] } = canvas._paste ?? {};
+  const others = names.filter((name) => name !== "an image" || count-- <= 0);
+  canvas._showHTMLPasteNotice([why, came.trim() && t("Some of the text was left out."), droppedNotice(others, false)].filter(Boolean).join(" "));
+}
+
 export function _insertImageFiles(view, files, atPos, imageAlt = null) {
     const { state } = view;
     const imageType = state.schema.nodes.bpImage;
     if (!imageType) return;
-    const $pos = atPos != null ? state.doc.resolve(atPos) : state.selection.$from;
+    // A selected block stays: the picture goes after it.
+    const { $from, $to, node: selected } = state.selection;
+    const $pos = atPos != null ? state.doc.resolve(atPos) : selected ? $to : $from;
+    const inTable = Array.from({ length: $pos.depth }, (_, at) => $pos.node(at + 1).type.name).includes("bpTable");
     // Insert after the block the position sits in (top-level), never inside it.
-    let insertAt = $pos.depth >= 1 ? $pos.after(1) : $pos.pos;
-    const tr = state.tr;
+    const insertAt = $pos.depth >= 1 ? $pos.after(1) : $pos.pos;
+    // In a list: below the item, not below the whole list. A list that may not be split stays whole.
+    // Words marked over several items: below the last one, so that the picture is not marked with them.
+    const $item = atPos == null && $to.node(1) === $pos.node(1) ? $to : $pos;
+    const place = (images) => {
+      const inList = isList($pos.node(1) ?? state.doc) ? belowListItem(state, $item, images) : null;
+      return inList && state.filterTransaction(inList) ? inList : state.tr.insert(insertAt, images);
+    };
     const nodes = files.map((file) => {
       const key = "up-" + (++this._uploadSeq) + "-" + Date.now().toString(36);
       const alt = imageAlt ?? String(file.name || "image").replace(/\.[a-z0-9]+$/i, "");
@@ -322,9 +446,18 @@ export function _insertImageFiles(view, files, atPos, imageAlt = null) {
       try { previewUrl = URL.createObjectURL(file); } catch (_) {}
       return { key, file, node: imageType.create({ bpId: null, bpType: "image", src: null, alt, uploadFileAlt: imageAlt == null ? alt : null, uploading: true, previewUrl, uploadKey: key }) };
     });
-    for (const n of nodes) { tr.insert(insertAt, n.node); insertAt += n.node.nodeSize; }
-    view.dispatch(tr.scrollIntoView());
-    for (const n of nodes) this._uploadImage(n.key, n.file, n.node.attrs.previewUrl);
+    const tr = place(nodes.map((n) => n.node));
+    // Dropped in a cell, the page stays at that cell: the cursor may be far from it.
+    view.dispatch(inTable && atPos != null ? tr : tr.scrollIntoView());
+    if (view.state.doc === state.doc) { // refused: nothing is sent, and no preview is left behind
+      for (const { node: { attrs: { previewUrl } } } of nodes) if (previewUrl) URL.revokeObjectURL(previewUrl);
+      return sayNotAdded(this, state, tr, files.length);
+    }
+    const through = inTable ? sayBelowTable(this, nodes.length > 1) : null;
+    for (const n of nodes) {
+      const sent = this._uploadImage(n.key, n.file, n.node.attrs.previewUrl);
+      if (through) void sent.then(() => through(n.key));
+    }
   }
 
 export function _findUploadNode(key) {
@@ -380,6 +513,13 @@ export function setMediaUploader(fn) {
 export function getMediaPicker() {
     return this._mediaPicker;
   }
+
+export function pickSelectedImage(canvas) {
+  const editor = canvas._editor;
+  if (!canvas._mediaPicker || !editor) return;
+  const { from, node } = editor.state.selection;
+  if (node?.type.name === "bpImage" && !node.attrs.src && !node.attrs.uploadKey) void canvas._pickImageAt(from);
+}
 
   // After an Image insert: open the picker for the empty image the insert left at the caret.
   export function _pickInsertedImage() {

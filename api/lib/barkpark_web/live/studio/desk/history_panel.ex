@@ -501,13 +501,17 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
 
   # The TanStack Studio's `.inspector.history` (barkpark-studio `styles.css`);
   # the inspector's place beside the form is `IncomingRefs.sheet/1`'s. Under
-  # 600 px the inspector takes the pane, the form under it gone, as TanStack's.
+  # 600 px the timeline and the selected read-only form take turns in the pane.
   # The document's dialogs and the Inspect layer stay drawn, as under the
   # Validation panel's rule: a Delete from the menu opens over History.
   defp sheet(assigns) do
     ~H"""
     <style>
       @media (max-width: 599px) { .dk .dk-edit-body:has(> .dk-inspector.history:not([hidden])) > :not(.dk-inspector, .dk-inspect-layer, [data-desk-dialogs]) { display: none; } }
+      @media (max-width: 599px) {
+        .dk .dk-edit-body:has(> .dk-inspector.history:not([hidden])) > fieldset[data-desk-revision-form] { display: contents; }
+        .dk [data-desk-revision-form] ~ .dk-inspector.history { display: none; }
+      }
       .dk .dk-inspector.history .dk-inspector-head { padding-left: 0; }
       .dk .dk-inspector.history .view-tabs { display: flex; gap: 4px; }
       .dk .dk-inspector.history .view-tabs [role=tab] { padding: 5px 8px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; font: inherit; font-weight: 500; line-height: 19px; color: var(--bark-base-muted-foreground); cursor: pointer; }

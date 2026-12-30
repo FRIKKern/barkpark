@@ -960,7 +960,12 @@ export function ChatSessionScreen({
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <View style={[styles.header, { backgroundColor: theme.bg }]}>
-        <Pressable accessibilityRole="button" onPress={onBack} hitSlop={12}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back to sessions"
+          onPress={onBack}
+          hitSlop={12}
+        >
           <Text style={[styles.back, { color: theme.text }]}>‹</Text>
         </Pressable>
         <Text numberOfLines={1} style={[styles.headerTitle, { color: theme.text }]}>

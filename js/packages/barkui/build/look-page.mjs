@@ -12,7 +12,7 @@ import { discoverParts } from './parts.mjs'
 
 const root = join(import.meta.dirname, '..')
 export const lookDir = join(root, 'dist', 'look')
-/** The parts the clean look has so far; the page holds every one of them. */
+/** The parts the two looks have so far; the page holds every one of them. */
 export const LOOKED = ['button', 'segmented-control', 'text-field', 'menu', 'popover', 'toolbar']
 export const LOOKS = ['clean', 'retro']
 export const PAGES = [...LOOKS, 'nested']
@@ -143,12 +143,15 @@ const whole = () => `<main class="lp">
   </form>
 </main>`
 
-/** A piece with one of each, for the nested page; `id` starts every id in it. */
+/** A piece with one of each, for the nested page; `id` starts every id in it. The words of the retro choice are of uneven
+    length, so a box that does not follow its own word cuts it. */
 const piece = (id, look, inner = '') => `<section class="lp-piece" data-look="${look}" data-piece="${id}">
   <h2>${look === 'clean' ? 'Clean' : 'Retro'}</h2>
   ${toolbar(`${id}-format`)}
   ${field(`${id}-place`, { label: 'Meeting point', value: 'Meet at the pines' })}
-  <div class="lp-actions">${segmented(`${id}-on`, 'Where it is read', [['site', 'Site'], ['studio', 'Studio'], ['agent', 'Agent']])}</div>
+  <div class="lp-actions">${look === 'clean'
+    ? segmented(`${id}-on`, 'Where it is read', [['site', 'Site'], ['studio', 'Studio'], ['agent', 'Agent']])
+    : segmented(`${id}-on`, 'Which posts are shown', [['all', 'All'], ['drafts', 'Drafts'], ['review', 'Waiting for review']])}</div>
   <div class="lp-actions">${button('Publish', 'data-variant="solid"')}${button('Review')}${menu(`${id}-guides`, 'Guides')}</div>
   ${inner}
 </section>`

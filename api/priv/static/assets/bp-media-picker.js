@@ -104,6 +104,12 @@ function bpMediaPickerStrings(el) {
   }
 }
 
+// Fills the %{name} slots of a server string in one pass, so a file name that
+// itself holds "%{type}" or "$&" stays as written.
+function bpMediaPickerFill(text, values) {
+  return text.replace(/%\{(\w+)\}/g, (slot, name) => (name in values ? String(values[name]) : slot));
+}
+
 // chrome="bar" (`variant: "bar"`) is TanStack's "…" menu on a set image
 // (ImageInput.tsx): Upload, Select, Download, Copy URL, Remove.
 function bpMediaPickerMenuItems({ hasValue, canUpload, busy, strings, variant } = {}) {
@@ -177,7 +183,11 @@ function bpImagePart(v, keys) {
 function bpApplyImageParts(o, m, src) {
   const parts = (m && m.parts) || {};
   for (const k of Object.keys(parts)) {
-    if (typeof parts[k] === "string" && parts[k] !== "") o[k] = parts[k];
+    if (k.startsWith("alt.")) {
+      // An emptied language keeps its key, and so its box. With the picture removed
+      // the languages went too: the words written since are on the one chosen next.
+      if (bpAltLanguages(o) || (!o.alt && parts[k])) o.alt = Object.assign({}, o.alt, { [k.slice(4)]: bpText(parts[k]) });
+    } else if (typeof parts[k] === "string" && parts[k] !== "") o[k] = parts[k];
     else delete o[k];
   }
   const s = src && typeof src === "object" ? src : {};
@@ -204,6 +214,16 @@ function bpStoredImage(raw) {
   } catch (_e) {
     return null;
   }
+}
+
+// An alt text can be stored one per language, `{nob: "…", eng: "…"}`. Each is a text
+// of its own here, named `alt.nob`. The languages it has a text or a place for, or
+// null for a plain alt text.
+function bpAltLanguages(src) {
+  const alt = src && src.alt;
+  if (!alt || typeof alt !== "object" || Array.isArray(alt)) return null;
+  const keys = Object.keys(alt).filter((k) => /^[^_]/.test(k));
+  return keys.length ? keys.filter((k) => alt[k] === null || typeof alt[k] === "string") : null;
 }
 
 // The keys that describe the picture itself. They go when another picture is
@@ -676,6 +696,9 @@ class BpMediaPicker extends HTMLElement {
       const r = await fetch(url, { credentials: "same-origin", headers: headers });
       if (!r.ok) return;
       const body = await r.json();
+      // A replacement or clear can land while the preview is in flight.
+      const held = this._meta.assetRef || this._meta.assetId;
+      if (!held || bpCanonicalAssetId(held) !== bpCanonicalAssetId(id)) return;
       const doc = (body && body.result) || body || {};
       const fi = doc.fileInfo || (doc.content && doc.content.fileInfo) || {};
       this._meta.url = fi.url || "";
@@ -861,7 +884,13 @@ class BpMediaPicker extends HTMLElement {
   }
 
   // ── the desk's image parts (bp-desk-image.js) ─────────────────────────────
-  // A field of the image object (`alt`, a caption) as typed in its input.
+  // Says something of this image on the page itself, also when the picker is gone.
+  tell(title, description) {
+    bpMediaPickerTell(title, description);
+  }
+
+  // A field of the image object (`alt`, a caption) as typed in its input. `alt.nob`
+  // is the alt text in one language.
   setPart(name, value) {
     if (typeof name !== "string" || name === "") return;
     const v = typeof value === "string" ? value : "";
@@ -1612,7 +1641,9 @@ class BpMediaPicker extends HTMLElement {
     // text the author typed survives a swap, else the library's own alt seeds it.
     // An alt text the picker cannot show (one per language) stays as it is.
     const keptSource = bpWithoutPicture(this._meta.source);
-    const hiddenAlt = keptSource && keptSource.alt != null && typeof keptSource.alt !== "string";
+    // Nor does the library's go in the place of one written in a language since.
+    const written = Object.entries(this._meta.parts || {}).some(([k, text]) => k.startsWith("alt.") && text);
+    const hiddenAlt = written || (keptSource && keptSource.alt != null && typeof keptSource.alt !== "string");
     const keptAlt = this._meta.alt && this._meta.alt !== "" ? this._meta.alt : (!hiddenAlt && file.alt) || "";
     const blobId = bpCanonicalAssetId(file.assetId || "");
     // The reference shape points at the asset DOCUMENT (`asset-<blob id>`,
@@ -1717,12 +1748,33 @@ class BpMediaPicker extends HTMLElement {
   _takeFile(file) {
     if (file.type && file.type.indexOf("image/") !== 0) {
       this._setError(
-        (file.name || "That file") + " is " + file.type + " — choose an image file (JPEG, PNG, GIF, WebP or SVG)."
+        bpMediaPickerFill(this._t("not_an_image", "%{file} is %{type} — choose an image file (JPEG, PNG, GIF, WebP or SVG)."), {
+          file: file.name || this._t("that_file", "That file"),
+          type: file.type
+        })
       );
       return false;
     }
     this._upload(file);
     return true;
+  }
+
+  // Why the server refused an upload, and what to do about it.
+  // 413: the file is over the server's limit, so trying again cannot help.
+  // 401 and 403 "not_a_member": the server did not accept who is uploading. That
+  // can be someone signed out, but also a signed-in account on the flat route
+  // (it takes no account session), a guest with an edit link (the upload route
+  // does not read the link) or a member who lost their seat. The answer does not
+  // tell them apart, so the words hold for all of them and never say "sign in".
+  async _uploadRefusal(r) {
+    if (r.status === 413) {
+      return this._t("upload_too_large", "The image is too large to upload. Choose a smaller one, or pick one from the library.");
+    }
+    const body = r.status === 403 ? await r.json().catch(() => null) : null;
+    if (r.status === 401 || (body && body.error && body.error.reason === "not_a_member")) {
+      return this._t("upload_not_accepted", "The image was not uploaded — add it under Media in the Studio if you have access there, or ask someone who has.");
+    }
+    return bpMediaPickerFill(this._t("upload_failed", "Upload failed (%{status}) — try again or pick from the library."), { status: r.status });
   }
 
   async _upload(file) {
@@ -1752,7 +1804,7 @@ class BpMediaPicker extends HTMLElement {
         credentials: "same-origin"
       });
       if (!r.ok) {
-        this._setError("Upload failed (" + r.status + ") — try again or pick from the library.");
+        this._setError(await this._uploadRefusal(r));
         return;
       }
       const body = await r.json();
@@ -1771,7 +1823,7 @@ class BpMediaPicker extends HTMLElement {
         height: fi.height || data.height
       });
     } catch (_e) {
-      this._setError("Upload failed — check your connection and try again.");
+      this._setError(this._t("upload_offline", "Upload failed — check your connection and try again."));
     } finally {
       this._setBusy(false);
     }
