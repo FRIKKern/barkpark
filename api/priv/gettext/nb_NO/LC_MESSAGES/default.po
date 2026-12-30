@@ -3708,11 +3708,6 @@ msgstr "Miniatyrbilde"
 msgid "Updated"
 msgstr "Oppdatert"
 
-#: lib/barkpark_web/studio_locale.ex:318
-#, elixir-autogen, elixir-format
-msgid "Upload blocked — your session has ended. Sign in again."
-msgstr "Opplastingen ble stoppet — økten er utløpt. Logg inn på nytt."
-
 #: lib/barkpark_web/studio_locale.ex:319
 #, elixir-autogen, elixir-format
 msgid "Upload complete"
@@ -17414,6 +17409,36 @@ msgstr "Bildet ble ikke satt inn. Det kan ikke stå her."
 #, elixir-autogen, elixir-format
 msgid "The pictures were not added. They cannot be placed here."
 msgstr "Bildene ble ikke satt inn. De kan ikke stå her."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The image is too large to upload. Choose a smaller one, or pick one from the library."
+msgstr "Bildet er for stort til å lastes opp. Velg et mindre bilde, eller hent et fra biblioteket."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The image was not uploaded — add it under Media in the Studio if you have access there, or ask someone who has."
+msgstr "Bildet ble ikke lastet opp — legg det inn under Media i Studio hvis du har tilgang der, eller spør noen som har det."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Upload failed (%{status}) — try again or pick from the library."
+msgstr "Opplastingen mislyktes (%{status}) — prøv igjen, eller velg et bilde fra biblioteket."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Upload failed — check your connection and try again."
+msgstr "Opplastingen mislyktes — sjekk nettforbindelsen og prøv igjen."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "%{file} is %{type} — choose an image file (JPEG, PNG, GIF, WebP or SVG)."
+msgstr "%{file} er %{type} — velg en bildefil (JPEG, PNG, GIF, WebP eller SVG)."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "That file"
+msgstr "Filen"
 
 #: lib/barkpark_web/live/studio/desk/pane_component.ex:609
 #, elixir-autogen, elixir-format
