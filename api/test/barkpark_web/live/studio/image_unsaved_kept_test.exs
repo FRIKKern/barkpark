@@ -429,4 +429,46 @@ defmodule BarkparkWeb.Studio.ImageUnsavedKeptTest do
       Broadcast.flush_deferred_broadcasts()
     end
   end
+
+  for surface <- [:desk, :studio],
+      {what, theirs, both, told} <- [
+        {"alt text", {"image-old", "altB", "cap0"}, {"image-old", "altB", "capA"}, ""},
+        {"new picture", {"image-new", "altB", "capB"}, {"image-new", "altB", "capB"}, "capA"}
+      ] do
+    @surface surface
+    @theirs theirs
+    @both both
+    @told told
+
+    test "#{surface}: B's #{what}, and A's image posted again from the earlier drawing", c do
+      a = tab(c, @surface)
+      page = page(a)
+      did = image("image-old", "alt0", "capA")
+      {ref, alt, caption} = @theirs
+
+      Broadcast.claim_deferred_queue()
+      theirs = %{"cover" => image(ref, alt, caption)}
+      {:ok, _} = Barkpark.Repo.transaction(fn -> saves(c, theirs) end)
+
+      switch(a, page, did, "true")
+      assert kept(c) == @both
+      now = page(a)
+      assert now.at != page.at
+
+      # The image's own post, sent before the new drawing reached the page.
+      change(a, page, did)
+      assert kept(c) == @both
+      assert parts(page(a).cover) == @both
+      assert in_form(a) == @both
+      assert (assigns(a).flash["info"] || "") =~ @told
+
+      # The new drawing is on the page already: words begun there are kept.
+      assert page(a).at == now.at
+
+      # Put there by hand on the drawing the page shows now: A's choice.
+      change(a, now, did)
+      assert kept(c) == parts(did)
+      Broadcast.flush_deferred_broadcasts()
+    end
+  end
 end

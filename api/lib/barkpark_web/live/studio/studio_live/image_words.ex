@@ -26,6 +26,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
 
   alias Barkpark.Content.Forms
   alias Barkpark.Content.Forms.ImageMerge
+  alias BarkparkWeb.Components.FieldInputs
   alias BarkparkWeb.Studio.StudioLive.{DocTopic, PostIdentity, RefusedSave}
 
   @doc "Before a page's post is read: what the page showed in each image it posts."
@@ -45,15 +46,31 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
         end
       end
 
-    start(socket, bases, whole)
+    socket |> start(bases, whole) |> assign(:editor_image_redrawn, redrawn(socket, at))
   end
 
   def drawn(socket, _params), do: start(socket, %{}, [])
+
+  # The images this post sends from an earlier drawing than the page gets now,
+  # with the value the new drawing shows.
+  defp redrawn(socket, at) do
+    {form_gen, gens} = {socket.assigns[:editor_form_gen], socket.assigns[:editor_pick_gens]}
+    form = socket.assigns[:editor_form] || %{}
+
+    earlier =
+      for name <- images(socket),
+          at[name] not in [nil, FieldInputs.pick_drawing(form_gen, gens, name)],
+          into: %{},
+          do: {name, form[name]}
+
+    Forms.coerce_params(earlier, socket.assigns[:editor_schema])
+  end
 
   defp start(socket, bases, whole) do
     assign(socket,
       editor_image_bases: bases,
       editor_image_whole: whole,
+      editor_image_redrawn: %{},
       editor_image_landed: [],
       editor_image_told: false
     )
@@ -81,6 +98,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
     assign(socket,
       editor_image_bases: %{},
       editor_image_whole: [],
+      editor_image_redrawn: %{},
       editor_image_posts: {PostIdentity.of(socket), posts}
     )
   end
@@ -88,6 +106,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
   @doc "`params` with only the page's own changes of each image, on `doc`'s."
   def onto(params, socket, doc) do
     target = List.wrap(socket.assigns[:editor_post_target])
+    redrawn = socket.assigns[:editor_image_redrawn] || %{}
 
     Enum.reduce(bases(socket), params, fn {name, base}, acc ->
       stored = content(doc)[name]
@@ -98,8 +117,9 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
             not ImageMerge.same?(image, base) ->
               Map.put(acc, name, ImageMerge.merge(image, base, stored))
 
-            # Put there again by hand: this editor's choice, as posted.
-            name in target ->
+            # Put there again by hand: this editor's choice, as posted. From
+            # an earlier drawing it is the post they made there, sent again.
+            name in target and not is_map_key(redrawn, name) ->
               acc
 
             is_nil(stored) ->
@@ -192,15 +212,19 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
   # picker keeps the value it was drawn with: a new drawing shows theirs. The
   # form takes it too, also where the page shows it already: the next press in
   # a list posts the whole form, and would write an older image over theirs.
-  # One in `waiting` changes in the form alone.
+  # One in `waiting` changes in the form alone, and one the new drawing shows
+  # already is not drawn once more, over what is typed there by now.
   defp redraw(socket, images, waiting, stored) do
     form = socket.assigns[:editor_form] || %{}
     held = Map.take(form, for({name, _posted, _now} <- images, do: name))
     held = Forms.coerce_params(held, socket.assigns[:editor_schema])
 
+    redrawn = socket.assigns[:editor_image_redrawn] || %{}
+
     old =
       for {name, posted, now} <- images,
           name not in waiting and not ImageMerge.same?(posted, now),
+          not (is_map_key(redrawn, name) and ImageMerge.same?(redrawn[name], now)),
           do: name
 
     moved =
