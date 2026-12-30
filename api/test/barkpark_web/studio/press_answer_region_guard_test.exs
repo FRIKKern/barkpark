@@ -228,6 +228,18 @@ defmodule BarkparkWeb.Studio.PressAnswerRegionGuardTest do
       {:ok, conn: conn, token: @admin_token <> "-census"}
     end
 
+    # Counted, never asserted-by-existence. "There is exactly one" is a claim
+    # about the ABSENCE of a second one, and an absence is never caught by
+    # reading the first hit. Both the explicit attribute and the two IMPLICIT
+    # live roles are counted, because `role="alert"`/`role="status"` announce
+    # without carrying `aria-live` at all — counting only the attribute would
+    # report "one" on a page with three announcers.
+    defp live_region_count(html) do
+      explicit = Regex.scan(~r/\saria-live\s*=/, html) |> length()
+      implicit = Regex.scan(~r/\srole\s*=\s*"(?:alert|status|log)"/, html) |> length()
+      {explicit, implicit}
+    end
+
     # The narrowed predicate: live regions that ship EMPTY, i.e. the ones a
     # page load ARMS. A region carrying text in the initial document is inert —
     # nothing changed in it, so nothing is announced.
@@ -256,6 +268,21 @@ defmodule BarkparkWeb.Studio.PressAnswerRegionGuardTest do
              "the sign-in POST no longer redirects, so this body is not the post-login body: #{redirected.status}"
 
       redirected |> recycle() |> get(dest) |> html_response(200)
+    end
+
+    test "the post-login body serves TWO, and the second one is the flash banner",
+         %{conn: conn, token: token} do
+      html = post_login_body(conn, token)
+
+      assert {2, 2} == live_region_count(html),
+             "the post-login body no longer carries the two-region state this guard was narrowed for: #{inspect(live_region_count(html))} — re-read the reasoning above before changing the number"
+
+      # The second node, quoted in full, exactly as `Nav.studio_flash/1` emits
+      # it. Naming the source is the point: this markup predates the press
+      # answer region and is not its second region.
+      assert html =~
+               ~s(<div class="flash flash-info" role="status" aria-live="polite" style="margin: 8px 16px 0;">Signed in.</div>),
+             "the flash banner from BarkparkWeb.StudioComponents.Nav.studio_flash/1 is not in the post-login body in the shape this census was measured against"
     end
 
     test "EXACTLY ONE EMPTY live region — in BOTH states — and it is the press answer",
