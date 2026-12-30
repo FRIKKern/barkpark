@@ -31,7 +31,7 @@ Reads return `result`, `schemaHash`, `etag` (doc `_rev` for `ifMatch`), `ms` (in
 
 Read `syncTags` (metadata only, unlike webhook `sync_tags`) tag published IDs, list types and expanded refs, even unresolved IDs.
 
-Query `result` is `{count,offset,limit,perspective,hasMore,documents:[...]}` plus `nextOffset` when more.
+Query `result` has `{count,offset,limit,perspective,hasMore,documents:[...]}` plus `nextOffset` only when `hasMore` is true and `offset + limit ≤ 100,000`.
 
 Doc `result` or `documents[]` entries have `_id` (drafts use `drafts.`), `_type` (schema), `_rev` (32 hex per write), `_draft` (bool), `_publishedId` (no prefix), `_createdAt`/`_updatedAt` (ISO 8601 UTC `Z`), content and `title`. Writes drop reserved keys.
 
@@ -42,17 +42,17 @@ Private schemas return 404 (§2).
 | Param | Default | Notes |
 |---|---|---|
 | `perspective` | `published` | `published\|drafts\|raw`; unsupported → 400; tokenless pinned `published` |
-| `limit` | `100` | Int 1–1000, clamped; non-integer → 400 |
-| `offset` | `0` | Int, clamped; non-integer → 400 |
+| `limit` | `100` | Clamped to 1–1000. Non-integer → 400 |
+| `offset` | `0` | Clamped to 0–100,000. Non-integer → 400 |
 | `fields` | — | CSV content-field projection (`title,slug`); system fields kept |
 | `order` | `_updatedAt:desc` | `<field>:asc\|desc`, comma-join secondaries |
 | `count` | `false` | `true` adds `result.total` |
 | `filter[<field>]` | — | Exact match: `filter[title]=Alpha` |
 | `filter[<field>][<op>]` | — | `eq` `neq` `in` `nin` `nbetween` (`A,B`) `has` `nhas` `hasStrong` (`tag:min`) `contains` `notContains` `startsWith` `endsWith` `gt` `gte` `lt` `lte` `is` (`null`/`notnull`) `count{Eq,Neq,Gt,Gte,Lt,Lte}` `neqOrMissing`. `neq`/`nin`/`nbetween` drop NULL; `neqOrMissing` keeps it (`!=`). `filter[_references]=<id>`: refs `id` |
 | `filter[]` (repeated) | — | `filter[]=status=published&filter[]=price>10`. Clauses AND; for OR use `filter[$or][i][f][op]` (≤16 branches). Duplicate field+op or bad clause → 400 (many values: `in`). |
-| `expand` | — | `true` (all refs) \| `field1,field2` (named refs, §5a) |
+| `expand` | — | `true` (all) or `field1,field2` (§5a) |
 
-`count` is the page size; `hasMore` tells if more rows exist.
+`count` is the page size. `hasMore` signals more.
 
 REST `filter[status]=published` is lifecycle; all REST `status` operators, `neqOrMissing` included, read that column. For authored status use GROQ (§4a), e.g. `*[_type == "order" && status == "in_stock"]`.
 
@@ -70,7 +70,7 @@ Full member `paper` GETs with `bpmlView=true` (printable) or `bpmlView=blocks` (
 
 ### 5a. Reference Expansion
 
-`?expand=true` or `?expand=author,category` inlines docs one level deep for single and `arrayOf` refs (IDs or `{_ref: id}`). Expanded refs are maps, nested/missing refs stay as stored. Non-ref field → 400.
+`?expand=true` or `?expand=author,category` inlines single and `arrayOf` refs one level deep. Missing targets leave `"a2"` and `{"_ref":"a2"}` unchanged. Non-ref field → 400.
 
 ### 5b/5c. Graph reads + history [token]
 
