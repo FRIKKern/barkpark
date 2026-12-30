@@ -32,12 +32,16 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/FRIKKern/barkpark/internal/apiclient"
 	"github.com/FRIKKern/barkpark/internal/manifest"
@@ -191,7 +195,7 @@ func registerChatTools(srv *mcp.Server, ctx manifest.Context) {
 		Name:        "chat_read_tail",
 		Title:       "Read a chat session's transcript tail",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-		Description: "Read a chat session: its status/state, usage metrics, and the transcript messages. TRACK YOUR OWN CURSOR: each message row carries a seq — pass since = the highest seq you have already seen to receive only newer rows. There is no limit parameter, so a cold read (no since) returns the FULL history; on a long session that can exceed the 48KB result clamp — read once cold, then always pass since. A session id outside your workspace scope answers 404 (fail-closed tenancy). Read-only; safe to call repeatedly.",
+		Description: "Read a chat session's status, usage and messages. Long reads return transcript pages only. " + chatTailHint + " Read-only. Sessions outside your workspace return 404.",
 		InputSchema: json.RawMessage(`{
   "type": "object",
   "additionalProperties": false,
@@ -204,30 +208,35 @@ func registerChatTools(srv *mcp.Server, ctx manifest.Context) {
     "since": {
       "type": "integer",
       "minimum": 0,
-      "description": "Return only messages with seq greater than this — the highest seq you already hold. Omit (or 0) for the full history."
+      "description": "Highest seq read in full. Omit or use 0 to start."
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Byte offset from next. Copy with since and version."
+    },
+    "version": {
+      "type": "string",
+      "description": "Message version from next. Copy with since and offset."
     }
   }
 }`),
-	}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	}, func(call context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var in struct {
 			SessionID string `json:"session_id"`
-			Since     *int   `json:"since"`
+			chatTailCursor
 		}
 		if err := decodeMCPArgs(req, &in); err != nil {
-			return mcpArgError(err), nil
+			return chatTailError(err.Error()), nil
 		}
 		if strings.TrimSpace(in.SessionID) == "" {
-			return mcpArgError(fmt.Errorf("session_id is required")), nil
+			return chatTailError("session_id is required"), nil
 		}
-		since := 0
-		if in.Since != nil {
-			since = *in.Since
-		}
-		s, err := chatClientFor(ctx).GetChatSession(in.SessionID, since)
+		s, err := readChatTail(call, ctx, in.SessionID, in.Since)
 		if err != nil {
-			return mcpTextError(fmt.Sprintf("chat_read_tail: %v", err)), nil
+			return chatTailError(fmt.Sprintf("chat_read_tail: %v", err)), nil
 		}
-		return mcpChatResult(s), nil
+		return chatTailResult(s, in.chatTailCursor), nil
 	})
 
 	// chat_wait_for_state — hybrid resumable wait on the fleet SSE (D76h). A
@@ -389,12 +398,133 @@ func runChatWait(ctx context.Context, cli *apiclient.Client, sessionID, cursor s
 	})
 }
 
-// mcpChatResult marshals v as the tool result's one text content block, clamped
-// at the shared 48KB guard (the same last-resort byte cap mcpRun applies to
-// every manifest-backed tool), with a chat-honest escape hatch in the notice —
-// the only realistic overflow is a cold chat_read_tail, and its pager is
-// `since`, not limit/task_show. IsError stays false: these are valid outcomes;
-// failures go through mcpTextError at the call sites.
+const chatTailHint = "Keep session_id and copy the fields of next into chat_read_tail (since = the highest seq read in full). " +
+	"Join message_part strings until next.offset is absent, then decode the joined JSON as one message. Stop when next is absent."
+
+type chatTailCursor struct {
+	Since   int    `json:"since"`
+	Offset  int    `json:"offset,omitempty"`
+	Version string `json:"version,omitempty"`
+}
+
+func chatTailError(reason string) *mcp.CallToolResult {
+	b, _ := json.Marshal(map[string]string{"error": reason})
+	if len(b) > mcpToolResultMaxBytes {
+		return mcpTextError(`{"error":"chat_read_tail: oversized error response"}`)
+	}
+	return mcpTextError(string(b))
+}
+
+// GetChatSession cuts the HTTP body at 1 MiB, even for one legal message.
+// Retry only that incomplete read, with the CLI's normal GET transport.
+func readChatTail(call context.Context, ctx manifest.Context, id string, since int) (apiclient.ChatSession, error) {
+	s, err := chatClientFor(ctx).GetChatSession(id, since)
+	var syntax *json.SyntaxError
+	if !errors.As(err, &syntax) || syntax.Offset != 1<<20 {
+		return s, err
+	}
+	endpoint := strings.TrimRight(ctx.Server, "/") + "/v1/chat/sessions/" + url.PathEscape(id)
+	if since > 0 {
+		endpoint += fmt.Sprintf("?since=%d", since)
+	}
+	req, err := http.NewRequestWithContext(call, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return s, err
+	}
+	if ctx.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+ctx.Token)
+	}
+	resp, err := dispatchClientWithTimeout(apiclient.DefaultTimeout).Do(req)
+	if err != nil {
+		return s, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return s, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	err = json.NewDecoder(resp.Body).Decode(&s)
+	return s, err
+}
+
+func chatTailResult(s apiclient.ChatSession, cursor chatTailCursor) *mcp.CallToolResult {
+	rows := s.Messages
+	var page struct {
+		Messages []apiclient.ChatMessage `json:"messages,omitempty"`
+		Part     string                  `json:"message_part,omitempty"`
+		Next     *chatTailCursor         `json:"next,omitempty"`
+		Hint     string                  `json:"hint"`
+	}
+	// Measure the actual JSON, including escapes and continuation instructions.
+	encode := func(v any) *mcp.CallToolResult {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return chatTailError(err.Error())
+		}
+		if len(b) > mcpToolResultMaxBytes {
+			return nil
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
+	}
+	page.Hint = chatTailHint
+	if cursor.Offset == 0 && cursor.Version == "" {
+		if result := encode(s); result != nil {
+			return result
+		}
+		// A draft or rail snapshot alone can push a short transcript over the limit.
+		page.Messages = rows
+		page.Hint = "Session details omitted to fit the size limit."
+		if result := encode(page); result != nil {
+			return result
+		}
+		page.Hint = chatTailHint
+		// Find the longest prefix that fits with its continuation.
+		n := sort.Search(len(rows), func(i int) bool {
+			page.Messages = rows[:i+1]
+			page.Next = &chatTailCursor{Since: rows[i].Seq}
+			return encode(page) == nil
+		})
+		page.Messages = rows[:n]
+		if n > 0 {
+			page.Next = &chatTailCursor{Since: rows[n-1].Seq}
+			return encode(page)
+		}
+	}
+
+	// Split the whole encoded row: blocks or metadata alone can exceed the
+	// limit. Keep since fixed until the last part, even across sequence gaps.
+	if len(rows) == 0 {
+		return chatTailError("Message unavailable. Discard its parts and restart with since only.")
+	}
+	row, err := json.Marshal(rows[0])
+	if err != nil {
+		return chatTailError(err.Error())
+	}
+	version := fmt.Sprintf("%x", sha256.Sum256(row))
+	if cursor.Version != "" && cursor.Version != version {
+		return chatTailError("Message changed. Discard its parts and restart with since only.")
+	}
+	start := cursor.Offset
+	if start < 0 || start >= len(row) || !utf8.RuneStart(row[start]) || (start > 0) != (cursor.Version != "") {
+		return chatTailError("Invalid offset. Discard the parts and restart with since only.")
+	}
+	for end := min(len(row), start+mcpToolResultMaxBytes); ; end = start + (end-start)/2 {
+		for end < len(row) && !utf8.RuneStart(row[end]) {
+			end--
+		}
+		page.Part = string(row[start:end])
+		if end < len(row) {
+			page.Next = &chatTailCursor{Since: cursor.Since, Offset: end, Version: version}
+		} else if len(rows) > 1 {
+			page.Next = &chatTailCursor{Since: rows[0].Seq}
+		} else {
+			page.Next = nil
+		}
+		if result := encode(page); result != nil {
+			return result
+		}
+	}
+}
+
 func mcpChatResult(v any) *mcp.CallToolResult {
 	out, err := json.Marshal(v)
 	if err != nil {

@@ -2,9 +2,7 @@
 //
 // Its Go twin is internal/pdrender/chat_stable_frames_test.go, and the two read
 // the SAME recorded file: internal/pdrender/testdata/chat_stable_frames.json.
-// That directory is the one path bound by mobile.yml, go-tests.yml and the
-// Elixir dispatcher at once, so a regen re-fires every consumer instead of
-// leaving one surface quietly on an older contract.
+// mobile.yml watches that testdata directory for fixture changes.
 //
 // The point of this test is parallel construction: the server emitter
 // (mob-rt-s7) and the progressive consumer (mob-rt-s8) both build against these
@@ -12,9 +10,7 @@
 // DIFFERENT outcomes for the same sequence, one of the surfaces is wrong about
 // the wire — and this file is where that shows up.
 //
-// An ESM default import straight from the Go testdata mirror — NOT fs/path
-// (@types/node is absent, so the fs form does not typecheck) and strictly
-// test-side, so metro never bundles the fixture into the app.
+// This test-only import keeps the Go fixture out of the app bundle.
 import fixture from '../../../internal/pdrender/testdata/chat_stable_frames.json'
 
 import type {

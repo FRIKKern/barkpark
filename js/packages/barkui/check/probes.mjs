@@ -89,7 +89,10 @@ export function installHelpers(lists) {
     })
   }
   const describe = (el) => (el ? `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''} "${(el.textContent || '').trim().slice(0, 30)}"` : 'nothing')
-  const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+  const frame = (mark = undefined) => new Promise((r) => {
+    mark?.('waiting for a frame')
+    requestAnimationFrame(() => requestAnimationFrame((time) => { mark?.('function'); r(time) }))
+  })
   const hasText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
   const carries = (el) => hasText(el) || !!el.querySelector(':scope > svg')
   /** Every element in the stage with a box: the part's elements, all that is inside them, the demo frame. */
@@ -176,6 +179,35 @@ export function installHelpers(lists) {
     return props
   }
 
+  // Inside one own() per call, so the guard snapshots the sheets once before and once after.
+  // Keep the single empty span that page selectors see. Build its shadow children before any probe read.
+  const resolveAll = (names, within) => {
+    const style = getComputedStyle(within)
+    const holder = document.createElement('span')
+    holder.style.setProperty('transition', 'none', 'important')
+    const scheme = style.colorScheme
+    holder.style.colorScheme = scheme
+    const shadow = holder.attachShadow({ mode: 'closed' })
+    const probes = names.map((name) => {
+      const value = style.getPropertyValue(name).trim()
+      if (!value) return style.color
+      const probe = document.createElement('span')
+      probe.style.colorScheme = scheme
+      probe.style.color = value
+      // A rejected colour or currentColor takes the body-level span's colour.
+      if (!probe.style.color || probe.style.color === 'currentcolor') return holder
+      shadow.append(probe)
+      return probe
+    })
+    if (probes.every((p) => typeof p === 'string')) return probes
+    document.body.append(holder)
+    try {
+      return probes.map((p) => typeof p === 'string' ? p : getComputedStyle(p).color)
+    } finally {
+      holder.remove()
+    }
+  }
+
   /** Names that hold a colour (an invalid colour falls back to the parent's, whatever it is). */
   const colourVars = (names) => {
     const host = document.createElement('div')
@@ -183,22 +215,24 @@ export function installHelpers(lists) {
     host.style.setProperty('transition', 'none', 'important')
     return own(() => {
       document.body.append(host)
-      const keep = names.filter((n) => {
-        const seen = ['rgb(1, 2, 3)', 'rgb(4, 5, 6)'].map((c) => {
+      try {
+        const trials = ['rgb(1, 2, 3)', 'rgb(4, 5, 6)']
+        const seen = trials.map((c) => {
           host.style.color = c
-          return resolve(n, host)
+          return resolveAll(names, host)
         })
-        return seen[0] !== 'rgb(1, 2, 3)' || seen[1] !== 'rgb(4, 5, 6)'
-      })
-      host.remove()
-      return keep
+        return names.filter((_, i) => trials.some((c, j) => seen[j][i] !== c))
+      } finally {
+        host.remove()
+      }
     })
   }
 
   /** This view's value of every colour variable, and every colour each element in the stage and each of
       its pseudo-elements shows. A paint-free element is left out; its pseudo-elements are not. */
   const trace = (root, names) => {
-    const vars = Object.fromEntries(names.map((n) => [n, resolve(n, root)]))
+    const values = own(() => resolveAll(names, root))
+    const vars = Object.fromEntries(names.map((n, i) => [n, values[i]]))
     const els = []
     for (const el of shown(root)) {
       if (!el.hasAttribute('data-paint-free')) els.push({ at: describe(el), props: colours(el, getComputedStyle(el), carries(el)) })
@@ -647,7 +681,8 @@ export function installHelpers(lists) {
       way, and after a key (`kind` 'key'), which the browser follows by scrolling the element with focus into view, a
       scroll into view of that element would move nothing (or nothing has focus). After the pointer, whose focus the
       browser never scrolls, only the first two. Motion with no end is left to the read, whose gate names it. */
-  const afterAct = async ([who, kind]) => {
+  const afterAct = async ([who, kind], mark) => {
+    mark?.('waiting for rest and frames')
     const moved = kind === 'key' ? focused() : null
     const unscrolled = () => intoView(moved)
     await frame()
@@ -659,15 +694,19 @@ export function installHelpers(lists) {
     changing(who)
     const at = unscrolled()
     if (at) throw new Error(`${FOCUS_UNSEEN}: after ${who}, ${describe(moved)} has focus outside the view of ${at}, and no scroll has brought it in`)
+    mark?.('function')
   }
   /** The door before a read: the page comes to rest inside the bound, or the read is red by name. */
-  const still = async (who) => {
+  const still = async (who, mark) => {
+    mark?.('waiting for rest')
     await toRest()
     atRest(who)
+    mark?.('function')
   }
   /** Waits until the page is at rest (inside the bound), then until every part's computed colours read the same on
       two frames 50ms apart (at most 2s). */
-  const settle = async () => {
+  const settle = async (mark) => {
+    mark?.('waiting for rest, frames and colours')
     const read = () => [...document.querySelectorAll('[data-slot]')].map((el) => {
       const s = raw.getComputedStyle(el)
       return `${s.color}|${s.backgroundColor}|${s.borderTopColor}|${s.boxShadow}`
@@ -680,9 +719,10 @@ export function installHelpers(lists) {
       await new Promise((r) => setTimeout(r, 50))
       await frame()
       const now = read()
-      if (now === last) return
+      if (now === last) break
       last = now
     }
+    mark?.('function')
   }
 
   /** Every way the check learns a look in this world: each reads only a page at rest, or is red by name. The

@@ -138,11 +138,12 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign_new(:sorts, fn -> [] end)
       |> assign_new(:default, fn -> "updated" end)
       |> assign_new(:limit, fn -> Rows.page() end)
+      |> assign_new(:search_limit, fn -> Rows.page() end)
       # The sort this editor keeps for the type (`ListMenu`), at first.
       |> assign_new(:sort, fn -> assigns[:list_sort] end)
       |> assign_new(:in_flight, fn -> false end)
       |> assign_new(:again, fn -> false end)
-      |> assign_new(:more_out, fn -> false end)
+      |> assign_new(:more, fn -> :idle end)
       |> ListSearch.init()
       |> RowWindow.init()
 
@@ -182,7 +183,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
            data: AsyncResult.loading(),
            in_flight: false,
            again: false,
-           more_out: false
+           more: :idle
          )}
 
       true ->
@@ -234,8 +235,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   # A list's own controls. They are this pane's state, not the URL's.
   #
-  # The list scrolled to its last row (`phx-viewport-bottom`): the rest, read
-  # after the rows it holds and added below them, up to `Rows.max_rows/0`.
+  # The list scrolled to its last row (`phx-viewport-bottom`).
   def handle_event("more", _params, socket),
     do: {:noreply, if(more?(socket), do: read_more(socket), else: socket)}
 
@@ -292,48 +292,68 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     {:noreply, socket |> assign(:data, data) |> share() |> landed()}
   end
 
-  # The next page is back. A whole read started since then answers for it.
-  def handle_async(
-        :more,
-        {:ok, {request, seat, %{entries: [_ | _] = rows, more?: more?}}},
-        %{assigns: %{more_out: request}} = socket
-      ) do
-    %{data: %AsyncResult{result: held}, limit: limit, in_flight: in_flight} = socket.assigns
-    socket = assign(socket, :more_out, false)
+  # A whole read supersedes the page, even if the page task exits. Keep the
+  # request in the task name so a late failure cannot affect another search.
+  def handle_async({:more, request}, result, %{assigns: %{more: request}} = socket) do
+    socket = assign(socket, :more, :idle)
+    {:noreply, if(more?(socket), do: apply_page(socket, result), else: socket)}
+  end
 
-    if in_flight or pagination_seat(socket) != {:ok, seat} do
-      {:noreply, socket}
-    else
-      data = AsyncResult.ok(%{held | entries: held.entries ++ rows, more?: more?})
+  def handle_async({:more, _request}, _result, socket), do: {:noreply, socket}
 
-      {:noreply,
-       socket
-       |> assign(data: data, limit: limit + length(rows))
-       |> RowWindow.grown(length(held.entries))}
+  defp apply_page(socket, {:ok, {seat, %{entries: rows, more?: more?} = page}}) do
+    cond do
+      page[:refused] || pagination_seat(socket) != {:ok, seat} ->
+        assign(socket, :more, :failed)
+
+      page[:searched] ->
+        socket
+        |> assign(:search_limit, max(Rows.page(), length(rows)))
+        |> adopt(page)
+        |> ListSearch.landed()
+
+      rows == [] ->
+        socket
+
+      true ->
+        held = socket.assigns.data.result
+        {socket, page} = prepare_rows(socket, page)
+        data = AsyncResult.ok(%{held | entries: held.entries ++ page.entries, more?: more?})
+
+        socket
+        |> assign(:data, data)
+        |> assign(:limit, socket.assigns.limit + length(rows))
+        |> RowWindow.grown(length(held.entries))
     end
   end
 
-  # Nothing more after all, a failed page, or one a whole read cancelled: the
-  # rows on screen stay, and the next scroll to the bottom asks again.
-  def handle_async(:more, _result, socket), do: {:noreply, assign(socket, :more_out, false)}
+  # A task exit or a read that returned only an error note. Keep the rows
+  # and limit so Retry and another scroll both ask for the same page.
+  defp apply_page(socket, _failure), do: assign(socket, :more, :failed)
+
+  # The ordinary list and the current search grow independently.
+  defp limit_key(nil), do: :limit
+  defp limit_key(_term), do: :search_limit
 
   defp more?(%{assigns: %{data: data} = assigns}) do
-    data.ok? and !data.loading and !assigns.in_flight and !assigns.more_out and
-      is_nil(assigns[:reading]) and data.result[:more?] == true and
-      assigns.limit < Rows.max_rows()
+    data.ok? and !data.loading and !assigns.in_flight and !is_reference(assigns.more) and
+      data.result[:searched] == ListSearch.term(assigns.q) and data.result[:more?] == true and
+      !capped?(assigns)
   end
 
-  # The list holds all it ever will and there are more.
-  defp capped?(%{data: data, limit: limit}),
-    do: data.result[:more?] == true and limit >= Rows.max_rows()
+  # A refresh can return fewer distinct matches than the requested limit.
+  defp capped?(%{data: %{result: %{more?: true, searched: q, entries: rows}}})
+       when is_binary(q),
+       do: length(rows) >= Rows.max_rows()
 
-  # The rest up to the most in one read, as the TanStack Studio's list grows
-  # (`setLimit(LIST_MAX)`): a page a read was a round trip per 100 rows, and a
-  # fast scroll on guerrilla reached about 300 rows, never the end.
+  defp capped?(%{data: %{result: result}} = assigns),
+    do: result[:more?] == true and assigns.limit >= Rows.max_rows()
+
+  # Check the seat both before reading more and before showing the result.
   defp read_more(socket) do
     case pagination_seat(socket) do
       {:ok, seat} -> read_more(socket, seat)
-      :error -> socket
+      :error -> assign(socket, :more, :failed)
     end
   end
 
@@ -350,18 +370,27 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp read_more(socket, seat) do
     %{pane: pane, node: node, dataset: dataset, scope: scope} = socket.assigns
-    %{panes: panes, index: index, limit: held, sort: sort} = socket.assigns
-    step = Rows.max_rows() - held
-    pane = Map.put(pane, :query, Rows.query(panes, index, step, sort, held))
-    scope = with_viewer(scope, read_viewer(socket.assigns))
+    %{panes: panes, index: index, sort: sort} = socket.assigns
 
+    pane =
+      if q = socket.assigns.data.result[:searched] do
+        # A save can move an unseen match above the old page boundary.
+        limit = min(socket.assigns.search_limit + Rows.page(), Rows.max_rows())
+        pane |> with_query(panes, index, limit, sort) |> Map.put(:search, q)
+      else
+        # Ordinary lists still append the rest in one read.
+        held = socket.assigns.limit
+        Map.put(pane, :query, Rows.query(panes, index, Rows.max_rows() - held, sort, held))
+      end
+
+    scope = with_viewer(scope, read_viewer(socket.assigns))
     request = make_ref()
 
     socket
-    |> assign(:more_out, request)
+    |> assign(:more, request)
     |> start_async(
-      :more,
-      in_locale(fn -> {request, seat, read_pane(pane, node, dataset, scope)} end)
+      {:more, request},
+      in_locale(fn -> {seat, read_pane(pane, node, dataset, scope)} end)
     )
   end
 
@@ -371,16 +400,25 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp landed(socket), do: assign(socket, :in_flight, false)
 
+  # Tell the page the document titles before turning tree rows into links
+  # to their children, on the first page and every page added by scrolling.
+  defp prepare_rows(%{assigns: %{pane: pane, node: node}} = socket, data) do
+    socket = tell_titles(socket, doc_titles(pane, data))
+    {socket, Tree.tree_rows(data, pane, node)}
+  end
+
   defp adopt(socket, data) do
     # The tab title follows the last pane; only the page can set it.
     # Include the viewer this read was scoped to so a writer-era announcement
     # queued across demotion cannot overwrite the restricted title cache.
     send(self(), {:desk_pane_title, socket.assigns.id, data.title, read_viewer(socket.assigns)})
-    socket = tell_titles(socket, doc_titles(socket.assigns.pane, data))
-    data = Tree.tree_rows(data, socket.assigns.pane, socket.assigns.node)
+    {socket, data} = prepare_rows(socket, data)
+
     # Which key the result on screen was read for: while the pane reads for
     # another, the last result stays (`shown_key`).
     socket
+    |> ListSearch.keep_lit(data)
+    |> assign(:more, :idle)
     |> assign(:data, AsyncResult.ok(data))
     |> assign(:shown_key, socket.assigns.data_key)
     |> share()
@@ -410,7 +448,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :rw, RowWindow.drawn(assigns))
+    # A combobox's active descendant must stay in the DOM as the list scrolls.
+    rw = unless ListSearch.searching?(assigns), do: RowWindow.drawn(assigns)
+    assigns = assign(assigns, :rw, rw)
 
     ~H"""
     <section
@@ -494,7 +534,10 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         searching={ListSearch.searching?(assigns)}
         myself={@myself}
       />
+      <%!-- Replace the scroller only when a different search lands. The
+           box keeps focus, and adding pages keeps the scroll position. --%>
       <div
+        id={@data.ok? && @data.result[:searched] && "#{@id}-scroll-#{Base.url_encode64(@data.result.searched)}"}
         class={["pane-body", @pane.kind == :list && "list-rows"]}
         data-selecting={Bulk.active?(@bulk)}
         data-windowed={@rw != nil}
@@ -513,12 +556,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         >
           <div :for={_ <- 1..6} class="pane-item"><span class="dk-bone"></span></div>
         </div>
-        <div :if={@data.failed} class="dk-note" role="alert">
-          <p>{gettext("This pane could not be read.")}</p>
-          <button type="button" class="btn" phx-click="retry" phx-target={@myself}>
-            {gettext("Retry")}
-          </button>
-        </div>
+        <.read_error :if={@data.failed} event="retry" target={@myself} />
         <%= if @data.ok? do %>
           <%!-- Not over a document that was not found: it has no current one.
                Nor over the one before, still shown while this one is read. --%>
@@ -561,6 +599,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
             />
             <div :if={@rw} data-rw-after role="none" style={elem(RowWindow.spacers(@rw), 1)}></div>
           </div>
+          <.read_error :if={@more == :failed} event="more" target={@myself} />
           <%!-- Room below the last row while there are more. LiveView's scroll
                hook asks for more once the last row is wholly inside the pane,
                which it never is flush with the pane's bottom; and a pane
@@ -576,7 +615,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
           <%!-- As the TanStack Studio's list (and Sanity's): it holds 2,000;
                its search reaches the rest. --%>
           <p :if={capped?(assigns)} class="dk-note dk-list-max" role="status">
-            {gettext("Displaying a maximum of %{count} documents", count: Rows.max_rows())}
+            <%= if @data.result[:searched] do %>
+              {gettext("Showing %{count} matches. Narrow your search to find the rest.", count: Rows.max_rows())}
+            <% else %>
+              {gettext("Displaying a maximum of %{count} documents", count: Rows.max_rows())}
+            <% end %>
           </p>
           <%!-- The document as the TanStack Studio's form draws it, read-only:
                the type (none for a singleton), the title, then each field's
@@ -652,6 +695,17 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         </span>
       </div>
     </section>
+    """
+  end
+
+  defp read_error(assigns) do
+    ~H"""
+    <div class="dk-note" role="alert">
+      <p>{gettext("This pane could not be read.")}</p>
+      <button type="button" class="btn" phx-click={@event} phx-target={@target}>
+        {gettext("Retry")}
+      </button>
+    </div>
     """
   end
 
@@ -901,17 +955,20 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp read_async(socket) do
     %{pane: pane, node: node, dataset: dataset, scope: scope} = socket.assigns
-    %{panes: panes, index: index, limit: limit, sort: sort} = socket.assigns
+    %{panes: panes, index: index, sort: sort} = socket.assigns
     scope = with_viewer(scope, read_viewer(socket.assigns))
+    q = if pane.kind == :list, do: ListSearch.term(socket.assigns.q)
+    key = limit_key(q)
+    limit = if q && q != socket.assigns.reading, do: Rows.page(), else: socket.assigns[key]
+
     pane = with_query(pane, panes, index, limit, sort)
-    # A list being searched reads the search instead of its rows.
-    q = pane.kind == :list && ListSearch.term(socket.assigns.q)
     pane = if q, do: Map.put(pane, :search, q), else: pane
 
     # Replacing the async result lets any previous reader release its connection.
     socket
-    |> assign(:more_out, false)
-    |> assign(:reading, q || nil)
+    |> assign(:more, :idle)
+    |> assign(:reading, q)
+    |> assign(key, limit)
     |> assign(:in_flight, true)
     |> assign(:data, AsyncResult.loading(socket.assigns[:data] || AsyncResult.loading()))
     |> start_async(
@@ -1038,7 +1095,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
            scope,
            provisional,
            pane[:perspective] || :drafts,
-           viewer
+           viewer,
+           pane[:query] || %{}
          )
 
   defp read(%{kind: :list, type: type} = pane, node, dataset, scope, provisional, viewer) do

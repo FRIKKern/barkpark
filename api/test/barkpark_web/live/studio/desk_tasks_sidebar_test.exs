@@ -511,6 +511,273 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     refute has_element?(view, "#{@panel} .task-view-title")
   end
 
+  describe "paging through Done" do
+    @describetag :requires_plugins
+    @more "#dk-tasks .tasks-done button[phx-click=more-done]"
+    @count "#dk-tasks .tasks-done .tasks-more"
+
+    defp seed_done(c, count) do
+      tasks =
+        for i <- 1..count do
+          task("done-#{c.n}-#{i}", "Finished #{i}", c.scope, %{"lifecycle_status" => "done"})
+        end
+
+      tasks
+      |> Enum.sort_by(&{DateTime.to_unix(&1.updated_at, :microsecond), &1.id}, :desc)
+      |> Enum.map(& &1.doc_id)
+    end
+
+    defp open_done(c, count) do
+      ids = seed_done(c, count)
+      {:ok, view, _} = live(c.conn, c.base)
+      open_sidebar(view)
+      assert done_ids(view) == Enum.take(ids, 50)
+      {view, ids}
+    end
+
+    defp done_ids(view) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#dk-tasks .tasks-done button.task-title")
+      |> LazyHTML.attribute("phx-value-id")
+    end
+
+    # Ecto emits this after the SELECT returns. Write once, before the old
+    # page loop can read page two. The next refresh must see the write.
+    def after_done(_, _, %{query: sql, params: params, result: result}, {pid, ref, owner, write})
+        when pid == self() do
+      if ["done"] in params and sql =~ "LIMIT" do
+        :ok = :telemetry.detach(ref)
+        {:ok, %{num_rows: rows}} = result
+        send(owner, {ref, rows, write.()})
+      end
+    end
+
+    def after_done(_, _, _, _), do: :ok
+
+    defp change_status(id, status) do
+      Repo.update_all(from(d in Document, where: d.doc_id == ^id),
+        set: [content: %{"lifecycle_status" => status}, updated_at: DateTime.utc_now()]
+      )
+    end
+
+    defp refresh_done(view) do
+      Phoenix.LiveView.send_update(view.pid, BarkparkWeb.Studio.Desk.TasksPanel,
+        id: "dk-tasks",
+        refresh: true
+      )
+    end
+
+    defp expand_during(view, id, status) do
+      ref = make_ref()
+      write = fn -> change_status(id, status) end
+
+      :ok =
+        :telemetry.attach(
+          ref,
+          [:barkpark, :repo, :query],
+          &__MODULE__.after_done/4,
+          {view.pid, ref, self(), write}
+        )
+
+      try do
+        render_click(element(view, @more))
+        assert_received {^ref, rows, {1, nil}}
+        rows
+      after
+        :telemetry.detach(ref)
+      end
+    end
+
+    test "a completion after the first Done read cannot split the 101 rows", c do
+      id = "late-#{c.n}"
+      task(id, "Finish later", c.scope, %{"lifecycle_status" => "open"})
+      {view, ids} = open_done(c, 101)
+      render_click(element(view, @more))
+      assert done_ids(view) == Enum.take(ids, 100)
+      rows = expand_during(view, id, "done")
+      assert done_ids(view) == ids
+      refute has_element?(view, @count)
+      # Deduplication alone can give the old 101 IDs despite mixing snapshots.
+      assert rows >= 101
+
+      refresh_done(view)
+      assert done_ids(view) == [id | ids]
+      refute has_element?(view, @count)
+    end
+
+    test "reopening the first of 100 between pages cannot skip task 51", c do
+      {view, ids} = open_done(c, 100)
+      rows = expand_during(view, hd(ids), "open")
+      assert Enum.at(ids, 50) in done_ids(view)
+      assert done_ids(view) == ids
+      assert rows == 100
+      refute has_element?(view, @count)
+
+      refresh_done(view)
+      assert done_ids(view) == tl(ids)
+      refute has_element?(view, @count)
+    end
+
+    test "Show more focuses the first unseen title when earlier rows shift", c do
+      {view, ids} = open_done(c, 100)
+      {1, _} = change_status(hd(ids), "open")
+      render_click(element(view, @more))
+      assert done_ids(view) == tl(ids)
+      target = "dk-task-#{Enum.at(ids, 50)}"
+      assert_push_event(view, "desk:focus-done", %{id: ^target})
+    end
+
+    test "when no new title remains focus stays where Show more was", c do
+      {view, ids} = open_done(c, 51)
+      {1, _} = change_status(List.last(ids), "open")
+      render_click(element(view, @more))
+      assert done_ids(view) == Enum.take(ids, 50)
+      refute has_element?(view, @more)
+      assert_push_event(view, "desk:focus-done", %{id: "dk-tasks-end"})
+      refresh_done(view)
+      assert has_element?(view, "#dk-tasks-end[tabindex='-1']", "No more completed tasks")
+      refute_push_event(view, "desk:focus-done", _)
+    end
+
+    test "51 completed tasks show the remaining count and let the reader open the oldest", c do
+      {view, ids} = open_done(c, 51)
+      assert has_element?(view, @count, "1 more task is not shown")
+      view |> element(@more, "Show more") |> render_click()
+      assert done_ids(view) == ids
+      refute has_element?(view, @more)
+      target = "dk-task-#{List.last(ids)}"
+      assert_push_event(view, "desk:focus-done", %{id: ^target})
+      oldest = "#" <> target
+      view |> element(oldest) |> render_click()
+      assert has_element?(view, "#dk-tasks .task-view-title")
+      view |> element("#dk-tasks button[phx-click=back]") |> render_click()
+      assert done_ids(view) == ids
+      assert has_element?(view, "details.tasks-done[open] " <> oldest <> "[phx-mounted]")
+    end
+
+    test "exactly 50 completed tasks need neither count nor button", c do
+      {view, _} = open_done(c, 50)
+      refute has_element?(view, @count)
+      refute has_element?(view, @more)
+    end
+
+    test "101 completed tasks appear in order exactly once", c do
+      {view, ids} = open_done(c, 101)
+      assert has_element?(view, @count, "51 more tasks are not shown")
+      view |> element(@more) |> render_click()
+      assert done_ids(view) == Enum.take(ids, 100)
+      assert has_element?(view, @count, "1 more task is not shown")
+      view |> element(@more) |> render_click()
+      assert done_ids(view) == ids
+      refute has_element?(view, @count)
+      refute has_element?(view, @more)
+    end
+
+    test "finishing a task while expanded shifts the page boundary without duplicates", c do
+      id = "finish-#{c.n}"
+
+      task(id, "Finish now", c.scope, %{
+        "kind" => "task",
+        "lifecycle_status" => "open",
+        "acceptance_criteria" => [
+          %{"criterion" => "Ready", "met" => true, "evidence" => "Checked"}
+        ]
+      })
+
+      {view, ids} = open_done(c, 100)
+      view |> element(@more) |> render_click()
+      assert done_ids(view) == ids
+      view |> element("#dk-tasks ul[aria-label='To Do'] button.task-status") |> render_click()
+      assert done_ids(view) == Enum.take([id | ids], 100)
+      view |> element(@more) |> render_click()
+      assert done_ids(view) == [id | ids]
+    end
+  end
+
+  describe "keyboard focus after Show more in Chromium" do
+    # Plugins-off: the Tasks plugin supplies the sidebar.
+    @describetag :requires_plugins
+    @describetag timeout: 120_000, ownership_timeout: 120_000
+
+    unless System.get_env("BP_STUDIO_BROWSER_TEST") == "1" do
+      @describetag skip: "Set BP_STUDIO_BROWSER_TEST=1 and install Playwright"
+    end
+
+    @tag :studio_browser
+    test "a task moved from To Do to Done takes focus", c do
+      check_focus(c, "complete")
+    end
+
+    @tag :studio_browser
+    test "reopening the last task leaves focus on the end message through refresh", c do
+      check_focus(c, "reopen")
+    end
+
+    defp check_focus(c, action) do
+      ids = seed_done(c, 51)
+      b = task("b-#{c.n}", "Task B", c.scope, %{"lifecycle_status" => "open"})
+      a = task("a-#{c.n}", "Task A", c.scope, %{"lifecycle_status" => "open"})
+      signed_in = post(scoped_conn(), "/login", %{"token" => c.raw})
+      assert redirected_to(signed_in, 302)
+      server = start_supervised!({Bandit, plug: @endpoint, ip: {127, 0, 0, 1}, port: 0})
+      assert {:ok, {_, port}} = ThousandIsland.listener_info(server)
+
+      browser =
+        Port.open({:spawn_executable, System.find_executable("node")}, [
+          :binary,
+          :exit_status,
+          {:line, 4096},
+          args: [Path.expand("../../../support/desk_tasks_focus_browser.mjs", __DIR__)]
+        ])
+
+      page = %{
+        url: "http://localhost:#{port}#{c.base}",
+        cookies: fetch_cookies(recycle_scoped(signed_in)).req_cookies,
+        action: action,
+        done: ids,
+        a: a.doc_id,
+        b: b.doc_id
+      }
+
+      Port.command(browser, Jason.encode!(page) <> "\n")
+      # Hold the notification until the click has read the new status. This
+      # puts the click ahead of the desk's timer without racing a 120 ms clock.
+      await_step(browser, "change")
+
+      {id, status} =
+        if action == "complete", do: {a.doc_id, "done"}, else: {List.last(ids), "open"}
+
+      {1, _} = change_status(id, status)
+      Port.command(browser, "go\n")
+
+      for title <- ["First refresh", "Second refresh"] do
+        await_step(browser, title)
+        # The new title lets the browser see exactly when this patch lands.
+        {1, _} = Repo.update_all(from(d in Document, where: d.id == ^b.id), set: [title: title])
+        topic = Barkpark.Content.Broadcast.workspace_list_topic(@dataset, b.workspace_id)
+        frame = Map.take(b, [:type, :doc_id, :workspace_id, :project_id])
+        Phoenix.PubSub.broadcast(Barkpark.PubSub, topic, {:document_changed, frame})
+        Port.command(browser, "go\n")
+      end
+
+      await_step(browser, "close")
+      BarkparkWeb.QuietPages.wait()
+      Port.command(browser, "go\n")
+      assert_receive {^browser, {:exit_status, 0}}, 10_000
+    end
+
+    defp await_step(browser, step) do
+      receive do
+        {^browser, {:data, {:eol, ^step}}} -> :ok
+        {^browser, other} -> flunk("Waiting for #{step}, got #{inspect(other)}")
+      after
+        30_000 -> flunk("The browser did not reach #{step}")
+      end
+    end
+  end
+
   # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
   @tag :requires_plugins
   test "the bar and the drawer carry Tasks; it opens the sidebar on All, To Do and Done", c do
