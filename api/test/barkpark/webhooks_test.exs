@@ -273,6 +273,19 @@ defmodule Barkpark.WebhooksTest do
       assert Dispatcher.verify_signature(body, ts, new_sig, secrets)
       refute Dispatcher.verify_signature(body, ts, "v1=deadbeef", secrets)
     end
+
+    test "verify_signature rejects a stale (replayed) timestamp even with a valid HMAC" do
+      body = "payload"
+      old_ts = 1_000
+      sig = Dispatcher.sign_payload(body, old_ts, "sek")
+
+      # HMAC is valid, but the signed timestamp is ~1970 → far outside the
+      # ±300s window → rejected. This is the replay defense.
+      refute Dispatcher.verify_signature(body, old_ts, sig, ["sek"])
+      # Same signature, evaluated with `now` pinned next to the signed time,
+      # verifies — proving it's the freshness gate (not the HMAC) that rejects.
+      assert Dispatcher.verify_signature(body, old_ts, sig, ["sek"], old_ts)
+    end
   end
 
   describe "delivery dedup (P1-d)" do
