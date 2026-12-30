@@ -34,6 +34,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextUnderLock
   alias BarkparkWeb.Studio.StudioLive.Handlers.UnsavedBases
+  alias BarkparkWeb.Studio.StudioLive.ImageWords
   alias BarkparkWeb.Studio.StudioLive.KeyOnce
   alias BarkparkWeb.Studio.StudioLive.KeptCodes
   alias BarkparkWeb.Studio.StudioLive.KeptPicks
@@ -527,8 +528,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     end
   end
 
+  # Words this Save left out are named in the same place (`ImageWords`).
   defp saved_flash(socket) do
-    if RefusedSave.token(socket.assigns) == "Saved",
+    if RefusedSave.token(socket.assigns) == "Saved" and not ImageWords.told?(socket),
       do: put_flash(socket, :info, gettext("Saved")),
       else: socket
   end
