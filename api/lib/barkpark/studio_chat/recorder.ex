@@ -1382,7 +1382,7 @@ defmodule Barkpark.StudioChat.Recorder do
 
   defp capture_runtime_event(state, %Event{} = event, trusted_managed_ingress?, lease_id) do
     RuntimeTelemetry.observe(state.session_id, event)
-    state = AnsweringModel.note_event(state, event)
+    state = AnsweringModel.note_event(state, event, lease_id)
     trusted_source? = trusted_managed_ingress? and trusted_runtime_source?(state, event)
 
     state =

@@ -8,18 +8,21 @@ defmodule Barkpark.StudioChat.Recorder.AnsweringModel do
   event carries it as `model` (`Event.observed_model`); a host that sends none
   is recorded as unknown, never guessed.
 
-  Two keys on the Recorder's state: `:asked_model`, the choice the turn started
-  with, and `:answering_model`, the name read off the turn so far.
+  Two keys on the Recorder's state: `:asked_model`, the model the turn was sent
+  with, and `:answering_model`, the name read off the turn so far. On a
+  registered host a message can wait (`ChatHosts.WaitingMessage`), and the
+  choice can change before its turn starts, so there the lease says which model
+  it was sent with.
   """
 
-  alias Barkpark.ChatHosts.EventText
+  alias Barkpark.ChatHosts.{EventText, WaitingMessage}
   alias Barkpark.StudioChat.ModelChoice
   alias Barkpark.StudioChat.Runtime.Event
 
-  @doc "A turn starts: remember the choice it runs on."
-  @spec turn_started(map()) :: map()
-  def turn_started(state) do
-    asked = ModelChoice.chosen(state.session_id)
+  @doc "A turn starts: remember the model it runs on. `lease_id` is a registered host's."
+  @spec turn_started(map(), Ecto.UUID.t() | nil) :: map()
+  def turn_started(state, lease_id \\ nil) do
+    asked = WaitingMessage.model(lease_id) || ModelChoice.chosen(state.session_id)
     Map.merge(state, %{asked_model: asked, answering_model: nil})
   end
 
@@ -72,9 +75,9 @@ defmodule Barkpark.StudioChat.Recorder.AnsweringModel do
   def reported(_model), do: nil
 
   @doc "Read a runtime event: a registered host's, or Codex on this server."
-  @spec note_event(map(), Event.t()) :: map()
-  def note_event(state, %Event{} = event) do
-    state = if starts_turn?(state, event), do: turn_started(state), else: state
+  @spec note_event(map(), Event.t(), Ecto.UUID.t() | nil) :: map()
+  def note_event(state, %Event{} = event, lease_id) do
+    state = if starts_turn?(state, event), do: turn_started(state, lease_id), else: state
     ModelChoice.observe(state.session_id, event.observed_model, state[:asked_model])
     state
   end

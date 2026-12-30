@@ -258,7 +258,8 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
     assert has_element?(view, "form[phx-change=set-model] span", "claude-fable-5-2")
   end
 
-  test "a model picked in the tab is the one a registered host's next turn names", %{conn: conn} do
+  # A conversation on a registered host, open in a tab of its workspace.
+  defp host_chat(conn) do
     n = System.unique_integer([:positive])
     {:ok, ws} = Tenancy.create_workspace(%{slug: "cml-#{n}", name: "CML #{n}"})
     {:ok, proj} = Tenancy.create_project(ws, %{slug: "default", name: "P"})
@@ -277,7 +278,8 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
     {:ok, issued} = ChatHosts.issue_enrollment(ws.id, wish)
     {:ok, enrolled} = ChatHosts.enroll(issued.enrollment_token, %{capabilities: caps})
     {:ok, host} = ChatHosts.authenticate(enrolled.credential)
-    {:ok, _} = ChatHosts.heartbeat(host, %{"protocol_version" => 1, "capabilities" => caps})
+    beat = %{"protocol_version" => 1, "capabilities" => caps, "held_leases" => []}
+    {:ok, _} = ChatHosts.heartbeat(host, beat)
 
     sid = Ecto.UUID.generate()
     row = %{id: sid, mode: "plan", execution_target: "registered_host"}
@@ -287,15 +289,66 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
     path = "/w/#{ws.slug}/p/#{proj.slug}/studio/chat/#{sid}"
     {:ok, view, _html} = conn |> init_test_session(%{"api_token" => raw}) |> live(path)
 
+    %{view: view, host: host}
+  end
+
+  # What the host is handed when it asks: one message at a time.
+  defp handed(host) do
+    for %{lease_id: id, command: %{operation: :send_turn, payload: turn}} <-
+          ChatHosts.next_commands(host),
+        do: {id, turn.content, turn.model}
+  end
+
+  defp host_says(host, lease, cursor, event) do
+    event = %{lease_id: lease, epoch: 1, cursor: cursor, event: event}
+    event = Map.put(event, :idempotency_key, "#{lease}:1:#{cursor}")
+    assert {:ok, :accepted} = ChatHosts.accept_event(host, event)
+  end
+
+  defp pick(view, model),
+    do: render_change(element(view, "form[phx-change=set-model]"), %{"model" => model})
+
+  @turn_over %{"kind" => "turn_completed", "terminal_state" => "completed"}
+
+  test "a model picked in the tab is the one a registered host's next turn names", %{conn: conn} do
+    %{view: view, host: host} = host_chat(conn)
     submit(view, "first")
-    render_change(element(view, "form[phx-change=set-model]"), %{"model" => "haiku"})
+    pick(view, "haiku")
     submit(view, "second")
 
-    turns =
-      for %{command: %{operation: :send_turn, payload: turn}} <- ChatHosts.next_commands(host),
-          do: {turn.content, turn.model}
+    # The second waits until the first is answered (`ChatHosts.WaitingMessage`).
+    assert [{first, "first", "sonnet"}] = handed(host)
+    host_says(host, first, 1, %{"kind" => "turn_started"})
+    assert [{^first, "first", "sonnet"}] = handed(host)
+    host_says(host, first, 2, @turn_over)
+    assert [{_second, "second", "haiku"}] = handed(host)
+  end
 
-    assert Enum.sort(turns) == [{"first", "sonnet"}, {"second", "haiku"}]
+  test "a message that waited runs on the model it was sent with, and no line says otherwise",
+       %{conn: conn} do
+    %{view: view, host: host} = host_chat(conn)
+    submit(view, "first")
+    assert [{first, "first", "sonnet"}] = handed(host)
+    host_says(host, first, 1, %{"kind" => "turn_started"})
+    submit(view, "second")
+    pick(view, "haiku")
+    host_says(host, first, 2, @turn_over)
+
+    assert [{second, "second", "sonnet"}] = handed(host)
+    started = %{"kind" => "session_started", "model" => "claude-sonnet-5-6"}
+    host_says(host, second, 1, started)
+    html = render(view)
+    assert has_element?(view, "form[phx-change=set-model] span", "claude-sonnet-5-6")
+    refute html =~ "but the answer comes from"
+
+    # Another model than the one it was sent with is still told of, on the next turn.
+    host_says(host, second, 2, @turn_over)
+    submit(view, "third")
+    assert [{third, "third", "haiku"}] = handed(host)
+    host_says(host, third, 1, started)
+
+    assert render(view) =~
+             "This chat is set to Haiku, but the answer comes from claude-sonnet-5-6."
   end
 
   test "a full model name set up on the server is shown whole, and kept", %{conn: conn} do
