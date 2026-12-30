@@ -14,7 +14,6 @@ import {
   hasCloudSession,
   loadConfig,
   rememberAndSave,
-  saveActiveScope,
   saveCloudSession,
   saveConfig,
 } from '../src/state/appConfig'
@@ -88,7 +87,7 @@ describe('credentials never reach the plaintext MMKV blob', () => {
   it('the instance token stays out of MMKV — the active context AND the MRU entry', () => {
     saveCloudSession({ url: 'https://api.barkpark.cloud', token: CLOUD_TOK, teamId: 'team' })
     rememberAndSave({ server: 'https://g.example', token: SERVER_TOK, name: 'g', dataset: 'production' })
-    saveActiveScope({ workspace: 'acme', project: 'main', dataset: 'staging' })
+    saveConfig({ ...loadConfig(), workspace: 'acme', project: 'main', dataset: 'staging' })
     rememberAndSave({ server: 'https://h.example', token: OTHER_TOK, name: 'h' })
 
     const onDisk = everythingOnDisk()

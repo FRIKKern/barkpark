@@ -24,14 +24,14 @@ export default async function Page() {
 ```tsx
 // with preload — parallel
 export default function Layout({ children }) {
-  preloader.preloadDocument('p1', { type: 'post' })  // starts here
+  getPreloader().preloadDocument('p1', { type: 'post' })  // starts here
   return <>{children}</>
 }
 ```
 
-The preload fires at layout render, the page then awaits the same request,
-and React's `cache()` guarantees the call dedupes to the single in-flight
-fetch.
+The layout and page call the same `getPreloader()` function. React's
+`cache()` shares one preloader during that server render. The preloader
+reuses the same fetch for matching document IDs and options.
 
 ## Create a preloader
 
@@ -40,6 +40,7 @@ fetch.
 import 'server-only'
 import { createClient } from '@barkpark/core'
 import { createBarkparkServer } from '@barkpark/nextjs/server'
+import { cache } from 'react'
 import { createPreloader } from '@barkpark/nextjs/preload'
 
 const client = createClient({
@@ -49,7 +50,7 @@ const client = createClient({
 })
 
 export const barkpark = createBarkparkServer({ client, serverToken: 's' })
-export const preloader = createPreloader(barkpark)
+export const getPreloader = cache(() => createPreloader(barkpark))
 //           ^?
 ```
 
@@ -58,11 +59,15 @@ server bundle returned by `createBarkparkServer()` drops in directly.
 
 ## Preload from the layout
 
+Here the URL slug is the post's document ID. If your slugs differ from
+your IDs, use the document ID for both calls.
+
 ```tsx twoslash
 // @filename: app/lib/barkpark.ts
 import 'server-only'
 import { createClient } from '@barkpark/core'
 import { createBarkparkServer } from '@barkpark/nextjs/server'
+import { cache } from 'react'
 import { createPreloader } from '@barkpark/nextjs/preload'
 const client = createClient({
   projectUrl: 'https://cms.example.com',
@@ -70,15 +75,16 @@ const client = createClient({
   apiVersion: '2026-04-12',
 })
 export const barkpark  = createBarkparkServer({ client, serverToken: 's' })
-export const preloader = createPreloader(barkpark)
+export const getPreloader = cache(() => createPreloader(barkpark))
 
 // @filename: app/posts/[slug]/layout.tsx
-import { preloader } from '@/app/lib/barkpark'
+import { getPreloader } from '@/app/lib/barkpark'
 
-export default function PostLayout(
-  { children, params }: { children: React.ReactNode; params: { slug: string } },
+export default async function PostLayout(
+  { children, params }: { children: React.ReactNode; params: Promise<{ slug: string }> },
 ) {
-  preloader.preloadDocument(params.slug, { type: 'post' })
+  const { slug } = await params
+  getPreloader().preloadDocument(slug, { type: 'post' })
   return <>{children}</>
 }
 ```
@@ -93,6 +99,7 @@ layout. The second call does not fire a second fetch.
 import 'server-only'
 import { createClient } from '@barkpark/core'
 import { createBarkparkServer } from '@barkpark/nextjs/server'
+import { cache } from 'react'
 import { createPreloader } from '@barkpark/nextjs/preload'
 const client = createClient({
   projectUrl: 'https://cms.example.com',
@@ -100,18 +107,19 @@ const client = createClient({
   apiVersion: '2026-04-12',
 })
 export const barkpark  = createBarkparkServer({ client, serverToken: 's' })
-export const preloader = createPreloader(barkpark)
+export const getPreloader = cache(() => createPreloader(barkpark))
 
 // @filename: app/posts/[slug]/page.tsx
-import { preloader } from '@/app/lib/barkpark'
+import { getPreloader } from '@/app/lib/barkpark'
 import type { BarkparkDocument } from '@barkpark/core'
 
 interface Post extends BarkparkDocument { title: string }
 
 export default async function PostPage(
-  { params }: { params: { slug: string } },
+  { params }: { params: Promise<{ slug: string }> },
 ) {
-  const post = await preloader.loadDocument<Post>(params.slug, { type: 'post' })
+  const { slug } = await params
+  const { result: post } = await getPreloader().loadDocument<{ result: Post }>(slug, { type: 'post' })
   return <h1>{post.title}</h1>
 }
 ```
@@ -137,24 +145,20 @@ export const barkpark = createBarkparkServer({ client, serverToken: 's' })
 import { preloadDocument } from '@barkpark/nextjs/preload'
 import { barkpark } from '@/app/lib/barkpark'
 
-preloadDocument(barkpark, 'p1', { type: 'post' })
+export function warmPost() {
+  preloadDocument(barkpark, 'p1', { type: 'post' })
+}
 ```
 
-Prefer `createPreloader()` when you want dedup guarantees across multiple
-calls in the same request.
+Call `warmPost()` during a server render. Use `getPreloader()` instead when
+the page needs to await the same request.
 
 ## Caveats
 
-- Preloaders hold an internal in-flight Map that deduplicates concurrent
-  `(id, opts)` calls within a single preloader instance; React's `cache()`
-  provides an additional per-request deduplication layer so a layout's
-  `preloadDocument` and its page's `loadDocument` share a single in-flight
-  request. If you instantiate at module scope (the common pattern) the
-  in-flight Map also caches across requests — acceptable for `force-cache`
-  fetches (Next.js serves the same data from its own cache), but **not** for
-  draft mode, where each request needs a fresh `no-store` fetch. Create the
-  preloader inside the request handler if you need per-request isolation in
-  draft mode.
+- Keep the cached factory in the module. Call it inside the layout and page.
+  A preloader keeps both successful and failed requests for its lifetime.
+  Creating one when the module loads can replay a 404 on later visits.
+  With the factory above, the next server render can try again.
 - Don't preload inside client components; it only makes sense in Server
   Components, where React's `cache()` deduplicates across a layout and its
   child page within the same request. (The module is not enforced as

@@ -26,6 +26,8 @@
 //
 // TEARDOWN IS LOAD-BEARING (the sibling wiring suites' law): every mount
 // unmounts in a finally, under fake timers.
+import './support/mockExpoHaptics'
+import { treeText as textOf, textOfInstance } from './support/text'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 
 import App from '../App'
@@ -65,13 +67,6 @@ jest.mock('../src/cloud/api', () => ({
   createCloudClient: jest.fn(),
 }))
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-jest.mock('expo-haptics', () => ({
-  impactAsync: jest.fn(() => Promise.resolve()),
-  notificationAsync: jest.fn(() => Promise.resolve()),
-  selectionAsync: jest.fn(() => Promise.resolve()),
-  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
-  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
-}))
 
 const mockFetchPage = fetchPaperPage as jest.Mock
 const mockCloudClient = createCloudClient as jest.Mock
@@ -184,25 +179,6 @@ const barkpark = (id: string, url: string): CloudBarkpark => ({
 
 /* ── mounting ───────────────────────────────────────────────────────────────── */
 
-/** Every string leaf the mounted tree paints, in order. */
-function textOf(tree: ReactTestRenderer): string {
-  const out: string[] = []
-  const walk = (node: unknown): void => {
-    if (node === null || node === undefined || typeof node === 'boolean') return
-    if (typeof node === 'string' || typeof node === 'number') {
-      out.push(String(node))
-      return
-    }
-    if (Array.isArray(node)) {
-      for (const child of node) walk(child)
-      return
-    }
-    walk((node as { children?: unknown }).children ?? null)
-  }
-  walk(tree.toJSON())
-  return out.join(' ')
-}
-
 async function mountApp(): Promise<ReactTestRenderer> {
   let tree: ReactTestRenderer
   await act(async () => {
@@ -223,21 +199,6 @@ async function unmount(tree: ReactTestRenderer): Promise<void> {
   await act(async () => {
     tree.unmount()
   })
-}
-
-/** Text painted by one instance's subtree. `.children` descends only downward,
- * so unlike JSON.stringify on props it cannot meet a parent back-reference. */
-function textOfInstance(inst: ReactTestInstance): string {
-  const out: string[] = []
-  const walk = (n: ReactTestInstance | string): void => {
-    if (typeof n === 'string') {
-      out.push(n)
-      return
-    }
-    for (const child of n.children) walk(child)
-  }
-  walk(inst)
-  return out.join(' ')
 }
 
 /** The one Pressable whose own subtree paints `label` — the real affordance. */

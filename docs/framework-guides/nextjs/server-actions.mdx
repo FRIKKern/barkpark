@@ -102,28 +102,33 @@ If `.parse()` throws, `createDoc()` rejects before any network request.
 
 ## Optimistic updates with conflict handling
 
-The React-facing companion is `useOptimisticDocument()`. It wraps
-`useOptimistic` + `useTransition` and, crucially, unpacks
-`BarkparkConflictError` into a structured `conflict` value you can render a
-reconciliation UI from:
+Save sends the title you typed. The editor shows it while the request runs.
+If the save fails, the editor restores the last saved title and shows a message.
+
+The `@barkpark/nextjs/actions` entry is marked `use client`, so keep
+`useOptimisticDocument` in the client component. The Server Action uses
+`client.patch(id, type)` directly and revalidates the saved document.
+The equivalent bundle call is `actions.patchDoc(id, type, patch)`.
 
 ```tsx twoslash
 // @filename: app/actions/posts.ts
 'use server'
 import { createClient, type BarkparkDocument } from '@barkpark/core'
-import { defineActions } from '@barkpark/nextjs/actions'
-const client  = createClient({
+import { revalidateBarkpark } from '@barkpark/nextjs/revalidate'
+
+const client = createClient({
   projectUrl: 'https://cms.example.com',
   dataset: 'production',
   apiVersion: '2026-04-12',
   token: 'sk_live',
 })
-const actions = defineActions({ client })
 
 interface Post extends BarkparkDocument { title: string }
 
 export async function patchPostTitle(doc: Post): Promise<Post> {
-  const result = await actions.patchDoc(doc._id, { set: { title: doc.title } })
+  if (!doc.title) throw new Error('Enter a title.')
+  const result = await client.patch(doc._id, doc._type).set({ title: doc.title }).commit()
+  revalidateBarkpark({ dataset: client.config.dataset, document: result.document })
   return result.document as Post
 }
 
@@ -131,18 +136,37 @@ export async function patchPostTitle(doc: Post): Promise<Post> {
 'use client'
 import { useOptimisticDocument } from '@barkpark/nextjs/actions'
 import { patchPostTitle } from '@/app/actions/posts'
-import type { BarkparkDocument } from '@barkpark/core'
+import { useState } from 'react'
+import { isBarkparkError, type BarkparkDocument } from '@barkpark/core'
 
 interface Post extends BarkparkDocument { title: string }
 
 export function PostEditor({ post }: { post: Post }) {
+  const [failed, setFailed] = useState(false)
   const { data, pending, conflict, mutate, clearConflict } =
-    useOptimisticDocument<Post>(post, patchPostTitle)
+    useOptimisticDocument<Post>(post, save)
+
+  async function save(next: Post): Promise<Post> {
+    try {
+      return await patchPostTitle(next)
+    } catch (error) {
+      if (isBarkparkError(error, 'BarkparkConflictError')) throw error
+      setFailed(true)
+      return data
+    }
+  }
+
+  function submit(form: FormData) {
+    clearConflict()
+    setFailed(false)
+    mutate({ title: String(form.get('title') ?? '') })
+  }
 
   return (
-    <form action={() => mutate({ title: data.title + '!' })}>
-      <input defaultValue={data.title} name="title" />
+    <form action={submit}>
+      <input key={data.title} defaultValue={data.title} name="title" required disabled={pending} />
       <button type="submit" disabled={pending}>Save</button>
+      {failed && <p role="alert">Could not save the title. Try again.</p>}
       {conflict ? (
         <div role="alert">
           Someone else saved first.

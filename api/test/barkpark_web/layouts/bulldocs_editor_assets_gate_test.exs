@@ -28,6 +28,7 @@ defmodule BarkparkWeb.Layouts.BulldocsEditorAssetsGateTest do
     ~s(src="/assets/bp-reference-picker.js"),
     ~s(src="/assets/bp-rich-text-editor.js"),
     ~s(src="/assets/bp-paper-canvas-review.js"),
+    ~s(src="/assets/bp-paper-field-words.js"),
     ~s(src="/assets/bp-paper-editor-hooks.js")
   ]
 
@@ -72,6 +73,7 @@ defmodule BarkparkWeb.Layouts.BulldocsEditorAssetsGateTest do
           "/assets/bp-reference-picker.js",
           "/assets/bp-rich-text-editor.js",
           "/assets/bp-paper-canvas-review.js",
+          "/assets/bp-paper-field-words.js",
           "/assets/bp-paper-editor-hooks.js"
         ] do
       assert html =~ asset

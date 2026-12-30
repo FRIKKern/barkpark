@@ -40,6 +40,7 @@ defmodule Barkpark.Content.Writer do
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Content.{FixedDocuments, InsertOnly, PreWriteFences, PreWriteTransforms}
   alias Barkpark.Content.{LinkHrefFence, ReadOnlyFields}
+  alias Barkpark.Content.Validation.ReadableFindings
   alias Barkpark.Content.Writer.{CollectionShare, CopySource, CreateDestination}
 
   alias Barkpark.PortableDoc.{FieldVocabulary, HtmlSanitizer, Projection, Render, Synthesis}
@@ -312,15 +313,7 @@ defmodule Barkpark.Content.Writer do
     # check already uses for the analogous "unknown block _type" case).
     # task-dc9b751450c2c2c4 — a deskStructure's presets that do not fit their
     # list's type (warn-only; the desk leaves them out).
-    presets =
-      if type == "deskStructure" and is_map(content),
-        do:
-          Barkpark.Content.Validation.desk_preset_findings(
-            Map.get(content, "items"),
-            dataset,
-            scope
-          ),
-        else: []
+    presets = Barkpark.Content.Validation.desk_preset_findings(type, content, dataset, scope)
 
     case Content.get_schema(type, dataset, scope) do
       {:ok, schema} ->
@@ -329,6 +322,7 @@ defmodule Barkpark.Content.Writer do
           attrs,
           schema
           |> findings_for_schema(title, content)
+          |> ReadableFindings.on_direct_publish(schema, attrs, enforce?, write)
           |> add_warnings(presets)
           |> add_slugs_in_use(type, schema, content, attrs, dataset, scope, write),
           enforce?

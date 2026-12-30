@@ -74,29 +74,50 @@ defmodule BarkparkWeb.Plugs.DeriveWorkspaceFromToken do
   # GRANTEE whose active read grant covers Default (the flat routes then narrow
   # them via `AssignGrantScope`, as before).
   def call(
-        %Plug.Conn{assigns: %{api_token: %ApiToken{workspace_id: nil, owner_user_id: uid}}} = conn,
+        %Plug.Conn{assigns: %{api_token: %ApiToken{workspace_id: nil, owner_user_id: uid}}} =
+          conn,
         _opts
       )
       when is_binary(uid) do
-    cond do
-      conn.private[workspaceless_ok_key()] == true -> conn
-      owner_may_read_default?(uid) -> conn
-      true -> refuse_no_workspace(conn)
-    end
+    if conn.private[workspaceless_ok_key()] == true or
+         workspace_for(conn.assigns.api_token) == {:ok, nil},
+       do: conn,
+       else: refuse_no_workspace(conn)
   end
 
   def call(conn, _opts) do
-    with %ApiToken{workspace_id: ws_id} when is_binary(ws_id) <- conn.assigns[:api_token],
-         %Workspace{} = ws <- Tenancy.get_workspace_by_id(ws_id) do
-      if Workspace.archived?(ws) and not archived_workspace_exempt?(conn) do
-        refuse_archived(conn, ws)
-      else
+    case workspace_for(conn.assigns[:api_token]) do
+      {:ok, nil} ->
+        conn
+
+      {:ok, ws} ->
         assign(conn, :current_workspace, ws)
-      end
-    else
-      _ -> conn
+
+      {:error, {:workspace_archived, ws}} ->
+        if archived_workspace_exempt?(conn),
+          do: assign(conn, :current_workspace, ws),
+          else: refuse_archived(conn, ws)
     end
   end
+
+  @doc """
+  The workspace a request with `token` acts in, nil when the token names none, or
+  why it may not act: its workspace is archived, or it has an owner who may not
+  read the Default workspace it would fall through to. `call/2` asks this, and so
+  does `BarkparkWeb.ChatSenderAccess` for a message that waited.
+  """
+  @spec workspace_for(term()) ::
+          {:ok, Workspace.t() | nil}
+          | {:error, :no_workspace | {:workspace_archived, Workspace.t()}}
+  def workspace_for(%ApiToken{workspace_id: nil, owner_user_id: uid}) when is_binary(uid),
+    do: if(owner_may_read_default?(uid), do: {:ok, nil}, else: {:error, :no_workspace})
+
+  def workspace_for(%ApiToken{workspace_id: ws_id}) when is_binary(ws_id) do
+    ws = Tenancy.get_workspace_by_id(ws_id)
+    if ws && Workspace.archived?(ws), do: {:error, {:workspace_archived, ws}}, else: {:ok, ws}
+  end
+
+  def workspace_for(_token), do: {:ok, nil}
 
   @doc "The route-private key that exempts a workspace-management route from the archive halt."
   def archived_ok_key, do: :barkpark_archived_workspace_exempt
