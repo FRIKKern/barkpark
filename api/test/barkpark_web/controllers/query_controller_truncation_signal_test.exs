@@ -117,6 +117,22 @@ defmodule BarkparkWeb.QueryControllerTruncationSignalTest do
     assert truncated["hasMore"] == true
   end
 
+  test "the v1 guide bounds nextOffset by the query's actual offset ceiling", %{conn: conn} do
+    guide = Path.expand("../../../../docs/api-v1.md", __DIR__) |> File.read!()
+    rule = ~r/`nextOffset` only when `hasMore` is true and `offset \+ limit ≤ ([\d,]+)`/
+    assert [_, bound] = Regex.run(rule, guide)
+    ceiling = bound |> String.replace(",", "") |> String.to_integer()
+    assert ceiling == 100_000
+
+    seed!(2)
+    first = query(conn, %{"limit" => "1"})["result"]
+    assert first["hasMore"] and first["nextOffset"] == first["offset"] + first["limit"]
+
+    last = query(conn, %{"offset" => to_string(ceiling + 1)})["result"]
+    assert last["offset"] == ceiling
+    refute Map.has_key?(last, "nextOffset")
+  end
+
   test "hasMore is present on every list response, without ?count=true", %{conn: conn} do
     seed!(2)
     result = query(conn, %{})["result"]

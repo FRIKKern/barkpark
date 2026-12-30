@@ -18,7 +18,7 @@
 //   4. ONE HORIZONTAL SCROLLER PER ROW (D50). Nested horizontal scrollers are
 //      an Android removeClippedSubviews hazard, so the nesting DEPTH is
 //      measured over all five types in both registers.
-import type { ReactElement, ReactNode } from 'react'
+import { walk, type Walk } from './support/walk'
 import { ScrollView, Text } from 'react-native'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 
@@ -37,46 +37,6 @@ const paper: BlockCtx = { theme }
 const chat: BlockCtx = { theme, register: 'chat' }
 
 /* ── host-free element walking (the sibling suites' walker) ──────────────────── */
-
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
-interface Walk {
-  text: string
-  styles: Record<string, unknown>[]
-  /** The deepest nesting of `horizontal` scrollers seen on any path. */
-  scrollDepth: number
-}
-
-function walkNode(node: ReactNode, acc: Walk, depth: number): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string' || typeof node === 'number') {
-    acc.text += String(node)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc, depth)
-    return
-  }
-  if (isElement(node)) {
-    const props = node.props as Record<string, unknown>
-    const here = props.horizontal === true ? depth + 1 : depth
-    if (here > acc.scrollDepth) acc.scrollDepth = here
-    const raw = props.style
-    if (raw !== undefined) {
-      const parts = Array.isArray(raw) ? raw : [raw]
-      acc.styles.push(Object.assign({}, ...parts.filter((p) => !!p)) as Record<string, unknown>)
-    }
-    walkNode(props.children as ReactNode, acc, here)
-  }
-}
-
-function walk(node: ReactNode): Walk {
-  const acc: Walk = { text: '', styles: [], scrollDepth: 0 }
-  walkNode(node, acc, 0)
-  return acc
-}
 
 function render(block: unknown, ctx: BlockCtx = paper): Walk {
   return walk(renderBlockNative(block, ctx, 0))

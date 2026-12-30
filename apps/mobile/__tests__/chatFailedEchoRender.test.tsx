@@ -14,8 +14,7 @@
 // true; collapsing the two paints into one reds every line.
 import type { ReactNode } from 'react'
 import { isValidElement } from 'react'
-
-jest.mock('react-native-webview', () => ({ WebView: () => null }))
+import { walk as walkTree, type Walk } from './support/walk'
 
 import {
   TranscriptRow,
@@ -27,37 +26,9 @@ import {
 } from '../src/screens/ChatSessionScreen'
 import { light as theme } from '../src/ui/theme'
 
-interface Walk {
-  text: string
-  styles: Record<string, unknown>[]
-  labels: string[]
-}
+jest.mock('react-native-webview', () => ({ WebView: () => null }))
 
-function walkNode(node: ReactNode, acc: Walk): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string' || typeof node === 'number') {
-    acc.text += String(node)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc)
-    return
-  }
-  if (!isValidElement(node)) return
-  const p = node.props as Record<string, unknown>
-  if (typeof p.accessibilityLabel === 'string') acc.labels.push(p.accessibilityLabel)
-  if (p.style !== undefined) {
-    const parts = Array.isArray(p.style) ? p.style : [p.style]
-    acc.styles.push(Object.assign({}, ...parts.filter((x) => !!x)) as Record<string, unknown>)
-  }
-  walkNode(p.children as ReactNode, acc)
-}
-
-function walk(node: ReactNode): Walk {
-  const acc: Walk = { text: '', styles: [], labels: [] }
-  walkNode(node, acc)
-  return acc
-}
+const walk = (node: ReactNode) => walkTree(node, [], isValidElement)
 
 const ctx: RowCtx = {
   theme,

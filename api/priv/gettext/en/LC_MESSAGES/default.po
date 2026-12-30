@@ -3602,8 +3602,7 @@ msgstr ""
 
 #: lib/barkpark/plugins/onixedit/web/bokbasen_live.ex:342
 #: lib/barkpark/plugins/onixedit/web/bokbasen_live.ex:346
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1665
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:516
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1665 lib/barkpark_web/live/studio/desk/pane_component.ex:696
 #: lib/barkpark_web/studio_locale.ex:286
 #, elixir-autogen, elixir-format
 msgid "Retry"
@@ -8821,7 +8820,7 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/chat_live.ex:3121
 #, elixir-autogen, elixir-format
-msgid "↑↓ move · Enter open · Esc close · ⌘/Ctrl+1–9 jump"
+msgid "↑↓ move · Enter open · Esc close"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/chat_live.ex:4088
@@ -13527,8 +13526,7 @@ msgid "Using enterprise SSO? Enter your work email and continue without a passwo
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/editor_host.ex:1561
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1562
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:481
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1562 lib/barkpark_web/live/studio/desk/pane_component.ex:514
 #, elixir-autogen, elixir-format
 msgid "Close %{title}"
 msgstr ""
@@ -13548,13 +13546,12 @@ msgstr ""
 msgid "No document “%{id}” of type “%{type}” was found."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:1051
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:1120
+#: lib/barkpark_web/live/studio/desk/pane_component.ex:1102 lib/barkpark_web/live/studio/desk/pane_component.ex:1171
 #, elixir-autogen, elixir-format
 msgid "No documents here yet."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/list_search.ex:329
+#: lib/barkpark_web/live/studio/desk/list_search.ex:343
 #, elixir-autogen, elixir-format
 msgid "No results found"
 msgstr ""
@@ -13569,8 +13566,7 @@ msgstr ""
 msgid "Resize pane"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/list_search.ex:135
-#: lib/barkpark_web/live/studio/desk/list_search.ex:136
+#: lib/barkpark_web/live/studio/desk/list_search.ex:135 lib/barkpark_web/live/studio/desk/list_search.ex:136
 #, elixir-autogen, elixir-format
 msgid "Search list"
 msgstr ""
@@ -13587,8 +13583,7 @@ msgstr ""
 msgid "Showing the first %{shown} of %{total}."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/list_search.ex:333
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:1066
+#: lib/barkpark_web/live/studio/desk/list_search.ex:347 lib/barkpark_web/live/studio/desk/pane_component.ex:1117
 #, elixir-autogen, elixir-format
 msgid "There is no document type named “%{type}” here."
 msgstr ""
@@ -13639,7 +13634,7 @@ msgstr ""
 msgid "This list's filter could not be read."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:514
+#: lib/barkpark_web/live/studio/desk/pane_component.ex:694
 #, elixir-autogen, elixir-format
 msgid "This pane could not be read."
 msgstr ""
@@ -13675,7 +13670,7 @@ msgstr ""
 msgid "Sort by Created"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:576
+#: lib/barkpark_web/live/studio/desk/pane_component.ex:611
 #, elixir-autogen, elixir-format
 msgid "Displaying a maximum of %{count} documents"
 msgstr ""
@@ -17381,4 +17376,9 @@ msgstr ""
 #: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "The pictures were not added. They cannot be placed here."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/pane_component.ex:609
+#, elixir-autogen, elixir-format
+msgid "Showing %{count} matches. Narrow your search to find the rest."
 msgstr ""
