@@ -1588,12 +1588,8 @@ defmodule Barkpark.StudioChat.Provider.Claude do
       {:reply, safe_command(state.port, line), state}
     end
 
-    # Single-writer takeover (charter D20). A second tab that found this session
-    # already running adopts it as the sole sink: demonitor the outgoing sink
-    # (flush any in-flight DOWN so it can't stop us), monitor the newcomer, and
-    # tell the old sink it was detached so its tab shows the honest banner. The
-    # session lifetime now follows the NEW sink; the old tab takes back the same
-    # way on its next send.
+    # Single-writer takeover (charter D20): the session lifetime now follows the
+    # new sink. `:flush` drops the old sink's in-flight DOWN so it can't stop us.
     def handle_call({:adopt_sink, new_sink}, _from, %{sink: old_sink} = state)
         when is_pid(new_sink) do
       if new_sink == old_sink do
@@ -1860,8 +1856,7 @@ defmodule Barkpark.StudioChat.Provider.Claude do
     # be writing the transcript: until the reap-wait says the child is gone.
     # It is dropped BEFORE the stderr rm and the token revoke (a Repo round
     # trip), because a new turn that finds this process under the session id
-    # waits for it to end (`Recorder.open_runtime/2`) before it can spawn.
-    # Nothing below looks this process up by name.
+    # waits for it to end (`Recorder.open_runtime/2`). Nothing below uses the name.
     defp teardown(state) do
       await_child_exit(Map.get(state, :os_pid), 100)
       release_name(state)
