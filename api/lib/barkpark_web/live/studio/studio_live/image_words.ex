@@ -142,9 +142,14 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
     waiting = waiting(page, params, over)
     landed = for name <- images(socket), is_map_key(shown, name), do: name
 
-    steps =
-      Enum.reject(page, fn {[name], _, _, _} -> name in waiting end) ++
-        ImageMerge.each(schema(socket), params, seen, over)
+    # An image left out of the write has no other step to tell of what the
+    # write landed over: a picture another editor put there.
+    shown_steps =
+      for {[name] = at, posted, base, was} <- page,
+          name not in waiting,
+          do: {at, posted, base, if(is_map_key(params, name), do: was, else: over[name])}
+
+    steps = shown_steps ++ ImageMerge.each(schema(socket), params, seen, over)
 
     images =
       for {[name], posted, _base, was} <- page, is_map(stored[name]) do
