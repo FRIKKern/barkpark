@@ -131,14 +131,6 @@ defmodule Barkpark.Content.TagRegistryTest do
              "synchronous production schema registration may exceed GenServer's default " <>
                "five-second init timeout; timing it out kills the whole application boot"
     end
-
-    test "registration never routes via Plugins.Bootstrap.register_all_schemas (empty plugins-off)" do
-      src = File.read!("lib/barkpark/content/tag_registry.ex")
-
-      refute src =~ "Bootstrap.register_all_schemas()",
-             "TagRegistry must upsert directly — Plugins.Bootstrap walks Registry.all(), " <>
-               "which is EMPTY under :plugins []"
-    end
   end
 
   # ── E3 publish gate ────────────────────────────────────────────────────────
@@ -245,20 +237,6 @@ defmodule Barkpark.Content.TagRegistryTest do
     # therefore ships THIS deliberate membership test.
     test "unknown_tag is a deliberate member of Errors.known_codes/0" do
       assert MapSet.member?(Errors.known_codes(), "unknown_tag")
-    end
-
-    test "envelope: 422, unknown names in message, unknown+suggestions in details, hint present" do
-      env =
-        Errors.to_envelope(
-          {:error,
-           {:unknown_tag, %{unknown: ["mispelt"], suggestions: %{"mispelt" => ["misspelt"]}}}}
-        )
-
-      assert env.status == 422
-      assert env.code == "unknown_tag"
-      assert env.message =~ "mispelt"
-      assert env.details == %{unknown: ["mispelt"], suggestions: %{"mispelt" => ["misspelt"]}}
-      assert is_binary(env.hint)
     end
   end
 

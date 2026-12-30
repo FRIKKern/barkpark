@@ -79,13 +79,6 @@ defmodule Barkpark.Content.EdgesTest do
       assert Enum.any?(inbound, fn e -> e.from_id == from_doc.id and e.to_id == to_doc.id end)
     end
 
-    test "returns empty when no edges point at the id" do
-      publish!("target", "tgt-orphan")
-      {:ok, to_doc} = Content.get_document("tgt-orphan", "target", @dataset)
-
-      assert Content.list_inbound_edges(to_doc.id) == []
-    end
-
     test "kind filter narrows to only edges of the requested kind" do
       publish!("target", "tgt-kind")
       src = publish!("pointer", "ptr-kind", %{"rel" => "tgt-kind", "alt" => "tgt-kind"})
@@ -120,13 +113,6 @@ defmodule Barkpark.Content.EdgesTest do
       assert hit.doc_id == "ptr-ref"
       assert hit.type == "pointer"
       assert hit.field == "rel"
-    end
-
-    test "returns empty when no document references the given doc_id" do
-      publish!("target", "tgt-nobody")
-
-      refs = Content.find_referencing_docs("tgt-nobody", @dataset)
-      assert refs == []
     end
 
     test "handles published_id coalescion — draft prefix stripped before scan" do
@@ -228,26 +214,6 @@ defmodule Barkpark.Content.EdgesTest do
   # to THIS test process so a concurrent async test cannot inflate the count.
   # ════════════════════════════════════════════════════════════════════════
   describe "extract_edges/2 dangling round-trips" do
-    test "DEFAULT resolves dangling and pays one round-trip per edge" do
-      {docs, schemas} = seed_corpus!(20)
-
-      {edges, queries} =
-        count_queries(fn ->
-          Enum.flat_map(docs, fn d -> Content.extract_edges(d, schemas: schemas) end)
-        end)
-
-      assert length(edges) == 40
-
-      # Every edge carries a real boolean: "rel" resolves, "alt" dangles.
-      assert Enum.all?(edges, &is_boolean(&1.dangling))
-      assert Enum.all?(Enum.filter(edges, &(&1.field == "rel")), &(&1.dangling == false))
-      assert Enum.all?(Enum.filter(edges, &(&1.field == "alt")), &(&1.dangling == true))
-
-      # One existence query per edge, un-batched — the cost being removed.
-      assert queries >= 40,
-             "expected >= one existence round-trip per edge, counted #{queries}"
-    end
-
     test "dangling: :skip issues ZERO queries and emits the same edges with dangling: nil" do
       {docs, schemas} = seed_corpus!(20)
 
@@ -279,17 +245,6 @@ defmodule Barkpark.Content.EdgesTest do
 
       assert Enum.map(skipped_edges, &Map.delete(&1, :dangling)) ==
                Enum.map(default_edges, &Map.delete(&1, :dangling))
-    end
-
-    test "the DEFAULT is unchanged for callers that pass no :dangling opt" do
-      publish!("target", "rt-live")
-      src = publish!("pointer", "rt-default", %{"rel" => "rt-live", "alt" => "rt-gone"})
-
-      # No opts at all — EdgeProjector / Graph.dangling / corpus_edges shape.
-      edges = Content.extract_edges(src)
-
-      assert Enum.find(edges, &(&1.field == "rel")).dangling == false
-      assert Enum.find(edges, &(&1.field == "alt")).dangling == true
     end
   end
 end

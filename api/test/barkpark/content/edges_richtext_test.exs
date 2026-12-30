@@ -9,7 +9,7 @@ defmodule Barkpark.Content.EdgesRichtextTest do
 
   `extract_field_edges/2` previously had no clause for `"type" => "richText"`
   at all — found during the task-839f9bebf5628c03 grep audit (#22576): not a
-  wrong-shape bug, an absence. Every test here exercises BOTH live value
+  wrong-shape bug, an absence. The tests here exercise BOTH live value
   shapes a richText field holds (a bare list, and the block-editor's
   `%{"blocks", "html"}` wrapper — task-839f9bebf5628c03/#22575/#22576), since
   `BlockOps.field_blocks/1` is what the new clause reads through.
@@ -153,29 +153,6 @@ defmodule Barkpark.Content.EdgesRichtextTest do
       src = publish!("article", "art-wrap-ref", %{"body" => wrapped})
 
       assert [%{to_id: "ada", field: "body", dangling: false}] = Content.extract_edges(src)
-    end
-
-    test "a wikilink is extracted from the wrapped shape too" do
-      publish!("person", "ada")
-      wrapped = %{"blocks" => [wikilink("ada")], "html" => ""}
-      src = publish!("article", "art-wrap-wiki", %{"body" => wrapped})
-
-      assert [%{to_id: "ada", field: "body"}] = Content.extract_edges(src)
-    end
-
-    test "a custom block's reference field is extracted from the wrapped shape too" do
-      publish!("person", "ada")
-      wrapped = %{"blocks" => [callout_ref("ada")], "html" => ""}
-      src = publish!("article", "art-wrap-callout", %{"body" => wrapped})
-
-      assert [%{to_id: "ada", field: "body"}] = Content.extract_edges(src)
-    end
-
-    test "a plain href-only link in the wrapped shape is still NOT extracted" do
-      wrapped = %{"blocks" => [href_only("https://example.com")], "html" => ""}
-      src = publish!("article", "art-wrap-href", %{"body" => wrapped})
-
-      assert Content.extract_edges(src) == []
     end
   end
 

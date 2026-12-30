@@ -60,22 +60,23 @@ defmodule Barkpark.Content.ExpandTargetVocabularyTest do
       assert %{"_id" => "ada", "title" => "Ada"} = e1["author"]
       assert %{"_id" => "ada", "title" => "Ada"} = e2["author"]
     end
+  end
 
-    test "an arrayOf reference declared with #{label} expands every element" do
-      type = "arr_" <> Integer.to_string(:erlang.phash2(@decl))
-      of = Map.merge(%{"type" => "reference"}, @decl)
-      schema!(type, [%{"name" => "authors", "type" => "arrayOf", "of" => of}])
+  # The array walk reads its member's target through the same rule as a single
+  # reference, so one declaration form is enough here.
+  test "an arrayOf reference declared with refType expands every element" do
+    of = %{"type" => "reference", "refType" => "person"}
+    schema!("arr_ref", [%{"name" => "authors", "type" => "arrayOf", "of" => of}])
 
-      doc =
-        publish!(type, %{
-          "_id" => "#{type}-1",
-          "title" => "t",
-          "authors" => ["ada", %{"_ref" => "bob"}]
-        })
+    doc =
+      publish!("arr_ref", %{
+        "_id" => "arr-1",
+        "title" => "t",
+        "authors" => ["ada", %{"_ref" => "bob"}]
+      })
 
-      [e] = Expand.expand([Envelope.render(doc)], ["authors"], @ds)
-      assert [%{"_id" => "ada"}, %{"_id" => "bob"}] = e["authors"]
-    end
+    [e] = Expand.expand([Envelope.render(doc)], ["authors"], @ds)
+    assert [%{"_id" => "ada"}, %{"_id" => "bob"}] = e["authors"]
   end
 
   test "a multi-type `to` resolves each reference by the stored target's own type" do

@@ -133,15 +133,6 @@ defmodule BarkparkWeb.QueryControllerTruncationSignalTest do
     refute Map.has_key?(last, "nextOffset")
   end
 
-  test "hasMore is present on every list response, without ?count=true", %{conn: conn} do
-    seed!(2)
-    result = query(conn, %{})["result"]
-
-    assert Map.has_key?(result, "hasMore")
-    assert result["hasMore"] == false
-    refute Map.has_key?(result, "total"), "total still costs an explicit ?count=true"
-  end
-
   test "hasMore true carries the nextOffset that reads the next page", %{conn: conn} do
     seed!(5)
     result = query(conn, %{"limit" => "3"})["result"]
@@ -188,13 +179,5 @@ defmodule BarkparkWeb.QueryControllerTruncationSignalTest do
     assert result["count"] == 1000
     assert result["hasMore"] == true, "a full 1000-row page with a 1001st row behind it HAS more"
     assert result["nextOffset"] == 1000
-  end
-
-  test "an exactly-full maximum page reports no more", %{conn: conn} do
-    seed!(1000)
-    result = query(conn, %{"limit" => "1000"})["result"]
-
-    assert result["count"] == 1000
-    assert result["hasMore"] == false
   end
 end

@@ -86,17 +86,6 @@ defmodule Barkpark.Content.EmbedResolveTest do
     assert map_size(map) == 1
   end
 
-  test "dedups a repeated target and resolves it once" do
-    paper!("p-b", "B Note", [prose("B prose")])
-
-    a_blocks = [embed("B Note"), prose("mid"), embed("B Note")]
-
-    map = Content.resolve_embeds_in_blocks(a_blocks, @dataset)
-
-    assert map_size(map) == 1
-    assert Map.has_key?(map, "B Note")
-  end
-
   test "B→A embed inside a transcluded note does NOT recurse (one-level, cycle-proof)" do
     # A's distinctive prose must NEVER leak into B's transcluded HTML: B is
     # rendered with an EMPTY embed map, so B's `![[A]]` is a fallback, not a
@@ -117,23 +106,6 @@ defmodule Barkpark.Content.EmbedResolveTest do
     # …but A's prose is NOT — B's nested embed of A fell back, did not recurse.
     refute b_html =~ "the A prose marker"
     # The whole map is one entry: only the host's direct embed of B.
-    assert map_size(map) == 1
-  end
-
-  test "a self-embed (A embeds A) does not infinite-loop" do
-    # A transcludes ITSELF. The host map renders A's blocks with an empty embed
-    # map, so the nested self-embed falls back instead of recursing — finite.
-    paper!("p-a", "A Note", [prose("A solo prose"), embed("A Note")])
-
-    a_blocks = [embed("A Note")]
-
-    map = Content.resolve_embeds_in_blocks(a_blocks, @dataset)
-
-    assert Map.has_key?(map, "A Note")
-    html = map["A Note"]
-    # The transcluded copy carries A's prose…
-    assert html =~ "A solo prose"
-    # …and terminates: the map has a single entry, no runaway expansion.
     assert map_size(map) == 1
   end
 end

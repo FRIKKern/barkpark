@@ -48,7 +48,7 @@ defmodule Barkpark.Content.TagSearchTest do
   test "returns DISTINCT matching tag names across papers, name-ordered" do
     paper!("p-a", "Alpha", %{"tags" => ["design", "obsidian"]})
     paper!("p-b", "Beta", %{"tags" => ["design", "draft"]})
-    paper!("p-c", "Gamma", %{"tags" => ["other"]})
+    paper!("p-c", "Gamma", %{"tags" => ["Other"]})
 
     # "design" appears on two papers but is returned ONCE (DISTINCT).
     assert Content.search_tags("des", @dataset) == ["design"]
@@ -58,13 +58,9 @@ defmodule Barkpark.Content.TagSearchTest do
 
     # a substring that hits exactly two distinct names
     assert Content.search_tags("ra", @dataset) == ["draft"]
-  end
 
-  test "match is case-insensitive substring" do
-    paper!("p-x", "X", %{"tags" => ["Obsidian", "Design"]})
-
-    assert Content.search_tags("OBSIDIAN", @dataset) == ["Obsidian"]
-    assert Content.search_tags("sign", @dataset) == ["Design"]
+    # case differs both ways: the query is upper case, the stored name mixed
+    assert Content.search_tags("OTH", @dataset) == ["Other"]
   end
 
   test "no-match yields []; blank query yields the top distinct tags" do

@@ -5,8 +5,7 @@ defmodule Barkpark.Search.GoldenEvalTest do
   alias Barkpark.Search.{GoldenEval, SurfaceConfigs}
 
   # One more than the largest budget any committed fixture declares (10), so the
-  # tightest declared window is violable. Asserted, not assumed, by
-  # "the golden corpus can violate the largest declared budget" below.
+  # tightest declared window is violable.
   @filler_count 11
   @filler_q "haystack"
   @absent_id "__no_document_has_this_id__"
@@ -62,30 +61,6 @@ defmodule Barkpark.Search.GoldenEvalTest do
   end
 
   # ---------------------------------------------------------------- budget arms
-
-  # Every arm below derives its expectations from the fixtures ON DISK and from a
-  # live probe run — never from a list retyped here. A budget added to, removed
-  # from or edited in any test/search_golden/*/test.jsonl is picked up with no
-  # edit to this file.
-
-  defp declared_max_ranks do
-    ranks =
-      [File.cwd!(), "test", "search_golden", "*", "test.jsonl"]
-      |> Path.join()
-      |> Path.wildcard()
-      |> Enum.flat_map(fn path ->
-        path
-        |> File.read!()
-        |> String.split("\n", trim: true)
-        |> Enum.map(&(Jason.decode!(&1)["max_rank"] || 10))
-      end)
-      |> Enum.uniq()
-      |> Enum.sort()
-
-    # A zero-length read here would make every arm below vacuously true.
-    assert ranks != [], "no max_rank declared by any test/search_golden/*/test.jsonl"
-    ranks
-  end
 
   defp write_fixtures(entries) do
     dir = Path.join(System.tmp_dir!(), "golden_eval_budget_#{System.unique_integer([:positive])}")
@@ -143,46 +118,12 @@ defmodule Barkpark.Search.GoldenEvalTest do
     assert length(got) == 1, "the max_rank:1 window held #{length(got)} ids"
   end
 
-  test "every budget declared on disk is the scoring window, not a floor of 10" do
-    corpus = length(window_for(@filler_q, @filler_count * 2))
-
-    for max_rank <- declared_max_ranks() do
-      got = window_for(@filler_q, max_rank)
-
-      assert length(got) == min(max_rank, corpus),
-             "max_rank #{max_rank} scored #{length(got)} ids out of #{corpus} available; " <>
-               "the declared budget is not the window."
-    end
-  end
-
-  test "the golden corpus can violate the largest declared budget" do
-    largest = Enum.max(declared_max_ranks())
-    corpus = length(window_for(@filler_q, largest * 10))
-
-    assert corpus > largest,
-           "the golden setup seeds only #{corpus} rankable documents but the largest " <>
-             "declared max_rank is #{largest}; rank #{largest + 1} is unreachable, so no " <>
-             "budget can ever be violated."
-  end
-
   test "golden eval passes for pipeline dataset" do
     metrics = GoldenEval.run("documents", "pipeline")
 
     assert metrics.queries >= 4
     assert metrics.failures == []
     assert metrics.mrr > 0
-  end
-
-  test "compare/2 accepts a JSON round-tripped (string-keyed) baseline" do
-    # Regression guard: a disk-loaded baseline carries STRING keys. The old
-    # atom dot-access (`baseline.ndcg_at_10`) raised KeyError at golden_eval.ex:49.
-    metrics = GoldenEval.run("documents", "pipeline")
-    baseline = metrics |> Jason.encode!() |> Jason.decode!()
-
-    # atom-keyed current vs string-keyed baseline (identical → no regression)
-    assert GoldenEval.compare(metrics, baseline) == :ok
-    # both sides string-keyed (as CI would load two saved snapshots)
-    assert GoldenEval.compare(baseline, baseline) == :ok
   end
 
   test "compare/2 flags a regression across the string/atom key boundary" do

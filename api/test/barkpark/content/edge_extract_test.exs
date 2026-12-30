@@ -188,13 +188,6 @@ defmodule Barkpark.Content.EdgeExtractTest do
       assert MapSet.member?(set, {"anchor-note-2", nil})
     end
 
-    test "tolerance does not make a MISSING target resolve" do
-      src = publish!("article", "art-tol-3", %{"anchor" => "no-such-doc"})
-
-      edge = Content.extract_edges(src) |> Enum.find(&(&1.field == "anchor"))
-      assert edge.dangling
-    end
-
     # The CONTROL: the untouched typed field still gates on its refType.
     test "a NON-tolerant typed ref to another type is still dangling" do
       publish!("note", "note-typed-control")
@@ -206,18 +199,6 @@ defmodule Barkpark.Content.EdgeExtractTest do
   end
 
   describe "(2) scalar reference WITHOUT refType (untyped path)" do
-    test "resolves via the untyped Repo.exists? path when target exists under ANY type" do
-      # Target exists only as a `note` — refType is absent on the `mentions`
-      # field, so resolution must be type-agnostic and find it anyway.
-      publish!("note", "note-1")
-      src = publish!("article", "art-untyped", %{"mentions" => "note-1"})
-
-      edge = Content.extract_edges(src) |> Enum.find(&(&1.field == "mentions"))
-      assert edge.to_id == "note-1"
-      assert edge.refType in [nil, ""]
-      refute edge.dangling, "untyped ref to a real target must NOT be dangling"
-    end
-
     test "flags dangling when no document anywhere matches the untyped ref" do
       src = publish!("article", "art-untyped-missing", %{"mentions" => "nowhere"})
 

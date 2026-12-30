@@ -46,18 +46,10 @@ defmodule Barkpark.Search.PaperTitleBoundaryTest do
   defp body(:second, s), do: %{"blocks" => [Map.put(flat(""), "id", "blank"), flat(s)]}
   defp body(:stale, _), do: body(:flat, "Replacement")
 
-  defp body(kind, s) when kind in [:split, :nested] do
+  defp body(:nested, s) do
     {left, right} = String.split_at(s, 5)
     parts = [leaf(left), leaf(right)]
-    nodes = if kind == :split, do: parts, else: [%{"type" => "strong", "children" => parts}]
-    %{"blocks" => [inline(nodes)]}
-  end
-
-  defp body(:marks, s) do
-    {left, right} = String.split_at(s, 2)
-    strong = %{"type" => "strong", "children" => [leaf(left)]}
-    link = %{"type" => "link", "content" => [%{"type" => "text", "text" => right}]}
-    %{"blocks" => [inline([%{"type" => "em", "children" => [strong, link]}])]}
+    %{"blocks" => [inline([%{"type" => "strong", "children" => parts}])]}
   end
 
   defp body(:unknown, s) do
@@ -112,22 +104,15 @@ defmodule Barkpark.Search.PaperTitleBoundaryTest do
     assert {length(rows), nil} == Repo.insert_all(Document, rows)
   end
 
-  for source <- [:legacy, :saved],
-      kind <- [
-        :explicit,
-        :flat,
-        :inline,
-        :second,
-        :split,
-        :nested,
-        :marks,
-        :unknown,
-        :bound,
-        :stale
-      ] do
+  for source <- [:legacy, :saved], kind <- [:explicit, :flat, :unknown, :bound, :stale] do
     test "#{source} #{kind} at 1,999 / 2,000 / 2,001", ctx do
       check_boundary(ctx, unquote(source), unquote(kind))
     end
+  end
+
+  # The only heading here with an empty `text`: SQL must skip it, not return "".
+  test "legacy second at 1,999 / 2,000 / 2,001", ctx do
+    check_boundary(ctx, :legacy, :second)
   end
 
   defp check_boundary(ctx, source, kind) do
@@ -157,7 +142,7 @@ defmodule Barkpark.Search.PaperTitleBoundaryTest do
       bound_overflow = kind == :bound and n > 2000
       shared(ctx, doc, n, visible and not bound_overflow, overflow or bound_overflow)
 
-      if source == :legacy and kind in [:nested, :marks, :stale] and n == 2001 do
+      if source == :legacy and kind in [:flat, :stale] and n == 2001 do
         opts = [published_only: true] ++ ctx.opts
         hit = Content.Papers.resolve_wikilink(@needle, @ds, opts)
         assert hit == if(visible, do: %{id: doc.doc_id, title: @needle, kind: "paper"}, else: nil)

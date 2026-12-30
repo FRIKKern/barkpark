@@ -9,17 +9,15 @@ defmodule BarkparkWeb.QueryOrderInvalidTest do
   report S2 silent-failures class). The identical catch-all lived one layer
   down in `Barkpark.Content.Query.apply_order/2`.
 
-  This file proves both halves fail LOUD:
+  This file proves the HTTP door fails LOUD and does not over-tighten:
 
     - the HTTP door (`GET /v1/data/query/:dataset/:type?order=...`) now 422s
       a malformed spec through the existing Ecto.Changeset `validation_failed`
       envelope, naming the bad spec and the accepted grammar in `details`;
-    - an ABSENT `?order=`, `_updatedAt:asc`, and the nested dot-path form
-      (`price.amount:desc`, the exact case the old code comment named) are
-      UNCHANGED — this fix must not over-tighten;
-    - `Content.Query.apply_order/2`'s sibling catch-all (latent for any
-      caller that reaches it directly, bypassing the HTTP normalisation)
-      raises instead of silently defaulting.
+    - `_updatedAt:asc` is UNCHANGED — this fix must not over-tighten.
+
+  `query_order_collation_test.exs` proves that the catch-all in `Content.Query`
+  raises, and `contract/query_test.exs` that a dot-path sort works.
   """
 
   use BarkparkWeb.ConnCase, async: true
@@ -90,34 +88,9 @@ defmodule BarkparkWeb.QueryOrderInvalidTest do
   end
 
   describe "control: no over-tightening" do
-    test "an ABSENT ?order= still defaults to updated_at:desc with a 200", %{conn: conn} do
-      %{"result" => body} =
-        conn |> get("/v1/data/query/#{@ds}/post") |> json_response(200)
-
-      assert length(body["documents"]) == 3
-    end
-
     test "_updatedAt:asc still works", %{conn: conn} do
       resp = get(conn, "/v1/data/query/#{@ds}/post?order=_updatedAt:asc")
       assert resp.status == 200
-    end
-
-    test "the nested dot-path form price.amount:desc still sorts correctly", %{conn: conn} do
-      %{"result" => body} =
-        conn
-        |> get("/v1/data/query/#{@ds}/post?order=price.amount:desc")
-        |> json_response(200)
-
-      assert Enum.map(body["documents"], &get_in(&1, ["price", "amount"])) ==
-               ["30", "20", "10"]
-    end
-  end
-
-  describe "Content.Query.apply_order/2 — the latent catch-all" do
-    test "an unsupported order term raises instead of silently defaulting" do
-      assert_raise ArgumentError, ~r/unsupported order/, fn ->
-        Content.Query.list_documents_page("post", @ds, order: :sideways)
-      end
     end
   end
 end

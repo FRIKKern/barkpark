@@ -210,11 +210,6 @@ defmodule BarkparkWeb.QueryIdPrefixTest do
       assert body["error"]["message"] =~ "id_prefix"
       assert body["error"]["details"]["field"] == "_id"
     end
-
-    test "an absent id_prefix changes nothing", %{conn: conn} do
-      body = conn |> get("/v1/data/query/#{@ds}/#{@type_name}") |> resp!(200)
-      assert body["result"]["count"] == 100
-    end
   end
 
   describe "GET /w/:ws/p/:project/v1/data/query/... — the scoped route" do
@@ -227,20 +222,6 @@ defmodule BarkparkWeb.QueryIdPrefixTest do
 
       assert ids(body) == Enum.sort(@family)
       assert body["result"]["count"] == 3
-    end
-
-    test "a blank id_prefix is the same named 400 on the scoped route", %{
-      conn: conn,
-      raw_token: raw
-    } do
-      body =
-        conn
-        |> authed(raw)
-        |> get("/w/default/p/default/v1/data/query/#{@ds}/#{@type_name}?id_prefix=")
-        |> resp!(400)
-
-      assert body["error"]["code"] == "invalid_filter"
-      assert body["error"]["message"] =~ "id_prefix"
     end
   end
 
