@@ -97,7 +97,7 @@ jobs:
       test: ${{ steps.sets.outputs.test }}
       # The Test matrix and its scope (step `scope` below). test_cells and
       # test_partitions are two spellings of one number and are only ever
-      # written together, by emit_scope, in one of two pairs: [1,2,3]/3 or
+      # written together, by emit_scope, in one of two pairs: [1,2,3,4]/4 or
       # [1]/1. scripts/elixir-path-escape-check.test.sh pins both pairs.
       test_cells: ${{ steps.scope.outputs.test_cells }}
       test_partitions: ${{ steps.scope.outputs.test_partitions }}
@@ -357,7 +357,7 @@ jobs:
       # THE PR TEST SCOPE (owner rule 2026-12-02: a merge gate is the fast,
       # crucial checks; the slow suites run on main and are fixed forward).
       #
-      # On push to main nothing changes: three cells, the full suite at every
+      # On push to main nothing changes: four cells, the full suite at every
       # sha, plus elixir-nightly.yml. On a pull request this step may narrow
       # the Test matrix to ONE cell that runs the PR's own test files, the
       # test mirroring each changed api/lib file (api/lib/x/y.ex ->
@@ -365,7 +365,7 @@ jobs:
       # and the selector's whole ALWAYS set
       # (`--print-always`: the pinned runtime-edge tests AND every derived
       # source-scanning census — tenancy, token, authz, secrets). The compile-
-      # closure selection that used to run in three cells on every PR runs on
+      # closure selection that used to run in every cell on every PR runs on
       # main; a test it would have caught reds main, and
       # elixir-main-red-attribution.yml files that red against the merge.
       #
@@ -384,11 +384,11 @@ jobs:
       # its tests run with the rest), test/support, mix.lock, a cross-tree
       # read, an unreadable diff, a quoted path, the `full-ci`
       # label (read when a run starts: push after labelling), or any event
-      # that is not a pull request — keeps today's three cells and the
+      # that is not a pull request — keeps the four cells and the
       # impacted selector.
       #
       # The two outputs that size the matrix are written ONLY by emit_scope,
-      # ONLY as the pairs [1,2,3]/3 and [1]/1, and ONLY from this step;
+      # ONLY as the pairs [1,2,3,4]/4 and [1]/1, and ONLY from this step;
       # scripts/elixir-path-escape-check.test.sh pins all four facts.
       - id: scope
         name: Which Test cells run (a PR runs its own tests in one cell)
@@ -402,8 +402,8 @@ jobs:
             printf 'test_cells=%s\ntest_partitions=%s\ntest_mode=%s\ntest_direct=%s\n' "$1" "$2" "$3" "$4" >> "$GITHUB_OUTPUT"
           }
           full() {
-            echo "test scope: three cells, impacted selector — $1"
-            emit_scope '[1,2,3]' 3 impacted ''
+            echo "test scope: four cells, impacted selector — $1"
+            emit_scope '[1,2,3,4]' 4 impacted ''
             exit 0
           }
           [ "$EVENT_NAME" = "pull_request" ] || full "event '$EVENT_NAME' is not a pull_request"
@@ -417,7 +417,7 @@ jobs:
           [ -s "$changed_z" ] || full "the PR diff is empty"
           # All three classifiers are read from the head, so a PR that edits
           # one tests its own edit. A head whose merge base predates one gets
-          # the base's copy, rooted at this checkout; in neither, three cells.
+          # the base's copy, rooted at this checkout; in neither, four cells.
           # The door predicate calls its sibling elixir-test-files.sh, which is
           # newer: a head without the first has not got the second either.
           files_sh="scripts/elixir-test-files.sh"
@@ -533,7 +533,8 @@ jobs:
       # The Test shards (`mix-test`) need this job, so by default they start
       # only after the ratchet: +3.6 min plus one runner wait on a PR, +8.6
       # min (up to +13) on main; in return main + one PR peak at 10 hosted
-      # jobs instead of 13 (the account cap is 20, shared with agility, macOS).
+      # jobs instead of 13, counted with three shards (the account cap is 20,
+      # shared with agility, macOS).
       #
       # The repository variable ELIXIR_WAITS_FOR_RATCHET turns the wait off.
       # It is read HERE, ONCE, and nowhere else. Only the literal `false`
@@ -1842,11 +1843,11 @@ jobs:
       BARKPARK_CLOAK_KEY: ci-cloak-key-32-chars-padding-aaa
       PREVIEW_JWT_SECRET: ci-preview-jwt-secret-not-used-padding
       # The Test step hands MIX_TEST_PARTITION to scripts/elixir-test-partition.sh
-      # to pick this cell's files, and config/test.exs suffixes the test database with it (barkpark_test1 .. barkpark_test3).
+      # to pick this cell's files, and config/test.exs suffixes the test database with it (barkpark_test1 .. barkpark_test4).
       # Each cell has its own Postgres instance, so the suffix only has to be
       # consistent within one cell, which it is: DB setup and Test share it.
       MIX_TEST_PARTITION: ${{ matrix.partition }}
-      # From the dispatcher's `scope` step: 3 on main, 1 on a PR that runs its
+      # From the dispatcher's `scope` step: 4 on main, 1 on a PR that runs its
       # own tests (see there). Written in the same emit_scope call as the
       # matrix list below, so the two cannot disagree.
       TEST_PARTITIONS: ${{ needs.changes.outputs.test_partitions }}
@@ -1854,8 +1855,8 @@ jobs:
       TEST_DIRECT: ${{ needs.changes.outputs.test_direct }}
     strategy:
       fail-fast: false
-      # Keep all three main shards parallel and leave room for other PRs.
-      max-parallel: ${{ github.event_name == 'pull_request' && 3 || 3 }}
+      # Keep all four shards parallel: a lower number makes the last one wait.
+      max-parallel: 4
       matrix:
         # The toolchain is not a matrix axis: the Setup BEAM step reads the
         # repo-root `.tool-versions`, the file asdf resolves on the content
@@ -1886,7 +1887,12 @@ jobs:
         # Rebalancing two cells bought nothing; a third cell cuts each one's
         # share of the serial suite from 1/2 to 1/3.
         #
-        # [1, 2, 3] on main and on a PR the dispatcher could not scope; [1] on
+        # FOUR since 2026-12-30: the suite grew, and on five green main runs
+        # (52705234449, 52691799218, 52691784019, 52691770545, 52691757050) the
+        # slowest of three cells took 1645-2172 s. Each full run holds one more
+        # hosted runner for it.
+        #
+        # [1, 2, 3, 4] on main and on a PR the dispatcher could not scope; [1] on
         # a PR that runs only its own tests (the dispatcher's `scope` step).
         partition: ${{ fromJSON(needs.changes.outputs.test_cells) }}
     defaults:
@@ -2601,16 +2607,10 @@ jobs:
           # THIS CELL'S SHARE, by measured weight (task-bc3ef53758b916a8). Every
           # cell computes the same assignment from the same inputs; the script
           # REFUSES (exit 2, red) unless its cells are disjoint and cover every
-          # candidate exactly once. It is not piped: its exit code is the step's.
+          # candidate exactly once, and unless this cell holds at least one file.
+          # It is not piped: its exit code is the step's.
           mine="$RUNNER_TEMP/elixir-test-cell.txt"
           bash ../scripts/elixir-test-partition.sh --cell "$MIX_TEST_PARTITION" "$TEST_PARTITIONS" <"$cands" >"$mine"
-          if [ ! -s "$mine" ]; then
-            # Only a narrowed selection can leave a cell empty (the full suite
-            # always fills every cell). A bare `mix test` here would run
-            # EVERYTHING, so an empty cell runs nothing and says so.
-            echo "this cell holds none of the $(wc -l <"$cands" | tr -d ' ') selected files — nothing to run here"
-            exit 0
-          fi
           echo "running $(wc -l <"$mine" | tr -d ' ') test files in this cell"
           # THE WATCHDOG (task-6d4727b7cff1f2bd): partition 2 has died ~1 run in
           # 5 since 2026-11-12 ("The hosted runner lost communication with the

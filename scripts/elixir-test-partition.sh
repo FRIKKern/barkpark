@@ -21,7 +21,10 @@
 # per-cell records cannot see it (they prove every CELL reported, not every
 # FILE ran). So `--cell` refuses (exit 2) unless the cells it computed are
 # DISJOINT and their union is EXACTLY the candidate list — checked on every
-# call, in every cell, before a file is printed.
+# call, in every cell, before a file is printed. It also refuses when cell K
+# holds NO file: a Test cell that runs nothing is red, never a green check. Every
+# selection that is split holds the selector's ALWAYS set (hundreds of files),
+# so an empty cell means the split is wrong, not that the PR is small.
 #
 # usage:
 #   elixir-test-partition.sh --cell K N [WEIGHTS] < candidates
@@ -136,7 +139,9 @@ case "$mode" in
     bad="$(awk -F'\t' -v n="$n" '$1 < 1 || $1 > n { print $1 }' <<<"$plan")"
     bad="${bad%%$'\n'*}"
     [ -z "$bad" ] || die "a file was assigned to cell $bad, outside 1..$n — refusing"
-    printf '%s\n' "$plan" | awk -F'\t' -v k="$k" '$1 == k { print $3 }'
+    mine="$(printf '%s\n' "$plan" | awk -F'\t' -v k="$k" '$1 == k { print $3 }')"
+    [ -n "$mine" ] || die "cell $k of $n holds no test files — refusing to pass a cell that runs nothing"
+    printf '%s\n' "$mine"
     ;;
   --plan)
     n="${2:-}"; weights="${3:-$DEFAULT_WEIGHTS}"

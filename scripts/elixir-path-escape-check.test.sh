@@ -2096,7 +2096,7 @@ total = str((mt.get("env") or {}).get("TEST_PARTITIONS", ""))
 # Two legal shapes. LITERAL: a list 1..N beside TEST_PARTITIONS "N". FROM THE
 # DISPATCHER (the PR test scope): both read the `changes` outputs that one
 # emit_scope call writes together, and every emit_scope call in the dispatcher
-# writes one of the two agreeing pairs [1,2,3]/3 or [1]/1 — nothing else.
+# writes one of the two agreeing pairs [1,2,3,4]/4 or [1]/1 — nothing else.
 literal_ok = (isinstance(parts, list) and total.isdigit() and int(total) >= 1
               and parts == list(range(1, int(total) + 1)))
 dsteps = disp.get("steps") or []
@@ -2236,7 +2236,7 @@ PY
   # aggregator's ONE run step (every shape harness extracts it by that rule)
   # and folds them itself.
   assert_fact test_partitions_agree True
-  assert_fact test_scope_pairs "[1,2,3]/3,[1]/1"
+  assert_fact test_scope_pairs "[1,2,3,4]/4,[1]/1"
   assert_fact test_scope_shape "calls=2 pairs=2 body=True stray=False bound=True"
   assert_fact mix_test_outputs "verdict"
   assert_fact gate_run_steps 1
@@ -2576,6 +2576,12 @@ gate "a Test partition never reported (matrix [1] of 2)" 1 \
   O_COMPILE=true O_TEST=true MIX_TEST_CELLS="$CELLS_MISSING"
 gate_says "partition 2 of 2 reported 0 times" "…and says which partition is missing"
 gate_names "mix-test (partitions incomplete)" "validation-perf"
+CELLS_THREE="$TMPROOT/cells-three"
+cells "$CELLS_THREE" "1:4:MEASURED-CLEAN" "2:4:" "3:4:" || exit 1
+gate "the fourth Test partition never reported (matrix [1,2,3] of 4)" 1 \
+  R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success R_FORMAT=success \
+  O_COMPILE=true O_TEST=true MIX_TEST_CELLS="$CELLS_THREE"
+gate_says "partition 4 of 4 reported 0 times" "…and says which partition is missing"
 CELLS_NONE="$TMPROOT/cells-none"
 mkdir -p "$CELLS_NONE" || exit 1
 # A refusal is red on its OWN annotation ("an instrument REFUSED TO MEASURE"),
@@ -2964,8 +2970,8 @@ scope_run "a plugin's changed test file runs in ONE cell, as a core one does" \
 printf 'x\n' >"$DR/api/priv/plugins/p/lib/p.ex" || exit 1
 git -C "$DR" add -A >/dev/null 2>&1 || exit 1
 git -C "$DR" -c user.email=t@t -c user.name=t commit -qm plugin-lib >/dev/null 2>&1 || exit 1
-scope_run "a plugin's changed lib file keeps the three cells, which hold the plugin's tests" \
-  "$BASE_SHA" impacted "" "[1,2,3]" || exit 1
+scope_run "a plugin's changed lib file keeps the four cells, which hold the plugin's tests" \
+  "$BASE_SHA" impacted "" "[1,2,3,4]" || exit 1
 
 # ── THE FIVE FALSE-GREEN CLASSES the plain `--name-only` producer let through ─
 # Every probe above this line is ASCII and rename-free, which is exactly why the

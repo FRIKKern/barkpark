@@ -180,13 +180,13 @@ require — `Test (…)` is a job underneath it.
 `ELIXIR_WAITS_FOR_RATCHET` is exactly `false`; costs and the twin: elixir.yml's switch step.
 
 **What `mix-test` runs on a PR (since 2026-12-04).** Main runs the full suite in
-three cells at every sha. A PR runs ONE cell only when every changed path is an
+four cells at every sha. A PR runs ONE cell only when every changed path is an
 `api/test/**/*_test.exs` file or a plugin's own test, a non-door `api/lib/**.ex` with a mirror test, or
 outside the Elixir test path set; the cell runs those tests, the mirrors, and the
 selector's whole ALWAYS set (`--print-always`: pins plus the derived tenancy,
 token, authz and secret censuses). A door, an unmirrored lib file, config, priv,
 test/support, a cross-tree read, or the `full-ci` label (read when a run starts,
-so push after labelling) keeps the three-cell impacted selection. The
+so push after labelling) keeps the four-cell impacted selection. The
 dispatcher's `scope` step decides. A miss reds main and is fixed forward
 (`elixir-main-red-attribution.yml` files it against the merge).
 
