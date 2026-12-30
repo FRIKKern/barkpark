@@ -14,6 +14,8 @@
 //
 // TEARDOWN IS LOAD-BEARING (chatScreenWiring's law): every mount unmounts in
 // a finally; fake timers put FlatList's scheduled work under jest's teardown.
+import './support/mockExpoHaptics'
+import { treeText as textOf } from './support/text'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 
 import type { InstanceConnection } from '../src/api/instance'
@@ -57,13 +59,6 @@ jest.mock('react-native-webview', () => {
   const { View } = require('react-native')
   return { WebView: () => <View testID="mermaid-webview" /> }
 })
-jest.mock('expo-haptics', () => ({
-  impactAsync: jest.fn(() => Promise.resolve()),
-  notificationAsync: jest.fn(() => Promise.resolve()),
-  selectionAsync: jest.fn(() => Promise.resolve()),
-  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
-  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
-}))
 
 const mockFetchPaper = fetchPaper as jest.Mock
 const mockFetchPage = fetchPaperPage as jest.Mock
@@ -127,25 +122,6 @@ function listPage(titles: string[]): PaperPage {
     pageLen: titles.length,
     hasMore: false,
   }
-}
-
-/** Every string leaf the mounted tree paints, in order. */
-function textOf(tree: ReactTestRenderer): string {
-  const out: string[] = []
-  const walk = (node: unknown): void => {
-    if (node === null || node === undefined || typeof node === 'boolean') return
-    if (typeof node === 'string' || typeof node === 'number') {
-      out.push(String(node))
-      return
-    }
-    if (Array.isArray(node)) {
-      for (const child of node) walk(child)
-      return
-    }
-    walk((node as { children?: unknown }).children ?? null)
-  }
-  walk(tree.toJSON())
-  return out.join(' ')
 }
 
 async function mountReader(paperId = 'p1'): Promise<ReactTestRenderer> {

@@ -1,9 +1,13 @@
 defmodule BarkparkWeb.Integration.V1MediaSearchTest do
   use BarkparkWeb.ConnCase, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Barkpark.Auth
   alias Barkpark.Media
+  alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Plugins.Media.Assets
+  alias Barkpark.Repo
 
   # Each upload appends a unique trailer after IEND (still a valid PNG):
 
@@ -113,6 +117,29 @@ defmodule BarkparkWeb.Integration.V1MediaSearchTest do
     Media.Renditions.delete_for_file(id)
     Assets.delete_for_blob(id, "production")
   end
+
+  defp search_page(conn, query) do
+    conn
+    |> get("/v1/media/production/search?" <> query)
+    |> json_response(200)
+    |> Map.fetch!("result")
+  end
+
+  # Every page a client gets by following `nextCursor` until there is none.
+  defp walk(conn, query, cursor \\ nil, pages \\ []) do
+    assert length(pages) < 10, "the walk did not end"
+
+    page = search_page(conn, if(cursor, do: "#{query}&cursor=#{cursor}", else: query))
+    pages = pages ++ [page]
+
+    case page["nextCursor"] do
+      nil -> pages
+      next -> walk(conn, query, next, pages)
+    end
+  end
+
+  defp page_shape(page), do: {length(page["hits"]), page["hasMore"]}
+  defp hit_ids(page), do: Enum.map(page["hits"], & &1["id"])
 
   describe "GET /v1/media/:dataset/search" do
     # Plugins-off: the media plugin (its mediaAsset document and schema back the /v1/media doors)
@@ -315,6 +342,71 @@ defmodule BarkparkWeb.Integration.V1MediaSearchTest do
       # dupes across the cursor boundary.
       seen = MapSet.new(Enum.map(page1["hits"] ++ page2["hits"], & &1["id"]))
       assert seen == MapSet.new(Enum.map(uploaded, & &1["id"]))
+
+      for u <- uploaded, do: cleanup(u)
+    end
+
+    # Plugins-off: the media plugin (its mediaAsset document and schema back the /v1/media doors)
+    @tag :requires_plugins
+    test "a full last page reached by cursor ends the walk", %{conn: conn} do
+      # 4 matching assets, page size 2: page two is full and is also the last.
+      uploaded = for i <- 1..4, do: upload_tagged(conn, "even-#{i}.png", ["even"])
+
+      pages = walk(conn, "facet.tags=even&limit=2")
+
+      assert Enum.map(pages, &page_shape/1) == [{2, true}, {2, false}]
+      assert Enum.map(pages, & &1["total"]) == [4, 4]
+      assert List.last(pages)["nextCursor"] == nil
+
+      seen = Enum.flat_map(pages, &hit_ids/1)
+      assert Enum.sort(seen) == uploaded |> Enum.map(& &1["id"]) |> Enum.sort()
+
+      # Without a cursor the same rows answer as they always did.
+      assert page_shape(search_page(conn, "facet.tags=even&limit=2&offset=1")) == {2, true}
+      assert page_shape(search_page(conn, "facet.tags=even&limit=2&offset=2")) == {2, false}
+
+      for u <- uploaded, do: cleanup(u)
+    end
+
+    # Plugins-off: the media plugin (its mediaAsset document and schema back the /v1/media doors)
+    @tag :requires_plugins
+    test "rows with one shared timestamp, and a row the reader may not see, end the walk right",
+         %{conn: conn} do
+      uploaded = for i <- 1..5, do: upload_tagged(conn, "tied-#{i}.png", ["tied"])
+      ids = uploaded |> Enum.map(& &1["id"]) |> Enum.sort()
+
+      # One timestamp for all five, so only the id orders them.
+      rows = from(m in MediaFile, where: m.id in ^ids)
+      {5, _} = Repo.update_all(rows, set: [inserted_at: ~U[2026-01-01 00:00:00.000000Z]])
+
+      # The lowest id is the last row of created-desc. Hiding it puts it right
+      # after the last row an anonymous reader gets.
+      [hidden | visible] = ids
+
+      conn
+      |> authed()
+      |> patch(~p"/v1/media/production/#{hidden}", %{
+        "tags" => ["tied"],
+        "bp_visibility" => "private"
+      })
+      |> json_response(200)
+
+      for {sort, expected} <- [
+            {"created-desc", Enum.reverse(visible)},
+            {"created-asc", visible}
+          ] do
+        pages = walk(conn, "facet.tags=tied&limit=2&sort=#{sort}")
+
+        assert Enum.flat_map(pages, &hit_ids/1) == expected
+        # The hidden row is in neither the total nor the promise of a next page.
+        assert Enum.map(pages, &page_shape/1) == [{2, true}, {2, false}]
+        assert Enum.map(pages, & &1["total"]) == [4, 4]
+      end
+
+      # A reader who may see it is told about the page it is on.
+      pages = conn |> authed() |> walk("facet.tags=tied&limit=2")
+      assert Enum.flat_map(pages, &hit_ids/1) == Enum.reverse(ids)
+      assert Enum.map(pages, &page_shape/1) == [{2, true}, {2, true}, {1, false}]
 
       for u <- uploaded, do: cleanup(u)
     end

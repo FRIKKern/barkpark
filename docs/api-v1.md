@@ -70,7 +70,7 @@ Full member `paper` GETs with `bpmlView=true` (printable) or `bpmlView=blocks` (
 
 ### 5a. Reference Expansion
 
-`?expand=true` or `?expand=author,category` inlines docs one level deep for single and `arrayOf` refs (IDs or `{_ref: id}`). Expanded refs are maps, nested/missing refs stay strings. Non-ref field → 400.
+`?expand=true` or `?expand=author,category` inlines docs one level deep for single and `arrayOf` refs (IDs or `{_ref: id}`). Expanded refs are maps, nested/missing refs stay as stored. Non-ref field → 400.
 
 ### 5b/5c. Graph reads + history [token]
 

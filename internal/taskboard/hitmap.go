@@ -219,5 +219,11 @@ func (m Model) ComposeHitMap() []LineTarget {
 	out := make([]LineTarget, 0, len(body)+1)
 	out = append(out, noneTarget) // the leading blank row (compose.go)
 	out = append(out, body...)
+	if n := len(m.readingLink()); n > 0 {
+		out = out[:m.height]
+		for y := m.height - n; y < m.height; y++ {
+			out[y] = chromeTarget
+		}
+	}
 	return out
 }

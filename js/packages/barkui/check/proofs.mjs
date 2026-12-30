@@ -60,6 +60,7 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
     // A blank page in the same context, where things are drawn alone for reference (see drawn.mjs). It opens before the
     // census is set, which is given both pages (docs/PARTS.md "The top layer").
     const ref = await context.newPage()
+    const at = { part: ctx.part, skin: ctx.skin, scheme: 'light', surface: 'base', partPages: ctx.partPages }
     // The reference page links the same faces as the showroom. It loads them as labels are laid out (drawn.mjs).
     shareDeadline(page, ref)
     await limit(() => ref.goto(new URL('reference.html', ctx.url).href), 15000, 'opening the reference page', ref)
@@ -72,12 +73,12 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
     // With no script the page has no ready mark: its faces are loaded here before anything is read.
     else await limit(() => page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load()))), 15000, 'loading the showroom fonts', page)
     if (js && ctx.styles) {
-      page.barkStyles = await styleReader(page)
+      page.barkStyles = await styleReader(page, at)
       await assertStyles(page, ctx.styles, 'once the demo ran')
     }
     // Every reading the lights rest on runs in an isolated world: page script (a demo) cannot see or
     // patch what the check calls. press.mjs runs in a second one, so it cannot reach the check either.
-    page.barkCheck = await isolate(page, 'barkui-check')
+    page.barkCheck = await isolate(page, 'barkui-check', at)
     if (js && ctx.face) {
       const face = await page.barkCheck((name) => document.querySelector(`[data-part="${name}"]`)?.dataset.reactFace, ctx.part)
       if (face !== ctx.face) throw new Error(`${ctx.part}: expected the ${ctx.face} face, got ${face || 'no face'}`)
@@ -89,11 +90,11 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
     await page.barkCheck(installLayers)
     page.barkCdp = await limit(() => page.context().newCDPSession(page), STEP_MS, 'opening the shadow-root CDP session', page)
     page.barkScale = scale
-    page.barkRef = { page: ref, world: await isolate(ref, 'barkui-ref') }
+    page.barkRef = { page: ref, world: await isolate(ref, 'barkui-ref', at) }
     await page.barkRef.world(installHelpers, LISTS)
     for (const install of [installBoundary, installMatch, installDrawn]) await page.barkRef.world(install)
     installCover(page, ctx)
-    page.barkPress = await isolate(page, 'barkui-press')
+    page.barkPress = await isolate(page, 'barkui-press', at)
     await page.barkPress(installHelpers, PRESS_LISTS)
     // Motion may be declared only where the check reads it (motion.mjs): a sheet that declares it anywhere else is red
     // by name before any light reads.
@@ -123,8 +124,8 @@ async function readReadyPage(browser, url, label, read) {
 }
 
 /** The page's styling as the build alone leaves it: the same page, built with no demo. */
-export function styleBaseline(browser, url) {
-  return readReadyPage(browser, url, 'baseline', async (page) => (await styleReader(page))())
+export function styleBaseline(browser, url, at) {
+  return readReadyPage(browser, url, 'baseline', async (page) => (await styleReader(page, at))())
 }
 
 /** Read form ownership on the full showroom after the SDK and demos have run. */
@@ -169,12 +170,15 @@ const inWorld = (run, fn, name, what, ms = STEP_MS, data = null) =>
 const inPage = (page, fn, name, what, ink) => inWorld(page.barkPress, fn, name, what, STEP_MS, ink)
 /** The check's own code: the check's world. */
 const inCheck = (page, fn, name, what, ms) => inWorld(page.barkCheck, fn, name, what, ms)
+const setSurface = (page, name, surface) =>
+  page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [name, surface], undefined, undefined, { surface })
+
 export const view = (page, skin, scheme) =>
   page.barkCheck(([k, s]) =>
     window.__barkCheck.restyle('a skin and scheme set', () => {
       document.documentElement.setAttribute('data-skin', k)
       document.documentElement.setAttribute('data-color-scheme', s)
-    }), [skin, scheme])
+    }), [skin, scheme], undefined, undefined, { skin, scheme })
 
 /** What the browser hands a screen reader for one element (role, name, states). */
 async function ax(page, selector) {
@@ -355,7 +359,7 @@ async function rowMoves(ctx, part, page, width) {
   const fails = []
   await pointTo(page, 0, 0)
   for (const surface of surfacesOf(ctx)) {
-    await page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [part.name, surface])
+    await setSurface(page, part.name, surface)
     await settlePage(page)
     for (const f of await page.barkCheck((n) => window.__barkCheck.moves(document.querySelector(`[data-part="${n}"]`)), part.name)) fails.push(`at ${width}px on ${surface}: ${f}`)
   }
@@ -423,7 +427,7 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   /** One view read on `page`; `keep` takes what it adds to the light. */
   const readAView = async (page, names, { skin, scheme }, keep) => {
     const surfaceTo = async (x) => {
-      await page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [part.name, x])
+      await setSurface(page, part.name, x)
       await settlePage(page)
     }
     const at = `${skin} ${scheme}`
@@ -487,7 +491,7 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
     }, `part-${part.name}-title`)
     for (let i = 0; i < 60; i++) {
       await press(page, 'Tab')
-      await page.barkCheck(() => window.__barkCheck.frame(), null, STEP_MS, 'waiting for a frame')
+      await page.barkCheck((_, mark) => window.__barkCheck.frame(mark), null, STEP_MS, 'waiting for a frame')
       const r2 = await readStop(page, part.name)
       // Real keys can open a box in the top layer (a tooltip on focus) and close it before any reading.
       const unnamed = await unnamedNow(page, part)
@@ -620,11 +624,11 @@ async function motionFails(ctx, part, skin) {
       await pointTo(page, 0, 0)
       await view(page, skin, 'light')
       for (const surface of surfaces) {
-        await page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [part.name, surface])
+        await setSurface(page, part.name, surface)
         await settlePage(page)
         for (const when of ['finished', 'halfway']) {
           await hold(page, when)
-          await page.barkCheck(() => window.__barkCheck.frame(), null, STEP_MS, 'waiting for a frame')
+          await page.barkCheck((_, mark) => window.__barkCheck.frame(mark), null, STEP_MS, 'waiting for a frame')
           const waits = waitsFor(skin, 'light', surface)
           fails.push(...verdict(await readView(page, part, waits), `motion allowed, ${skin} light on ${surface} at ${width}px, animations ${when}: `, waits).fails)
         }
@@ -657,7 +661,7 @@ export async function phone(ctx, part, skins, pages = VIEW_PAGES) {
     const at = `${skin} ${scheme}`
     await view(page, skin, scheme)
     for (const surface of surfacesOf(ctx)) {
-      await page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [part.name, surface])
+      await setSurface(page, part.name, surface)
       await settlePage(page)
       const where = `${at} on ${surface}`
       const r = await sideways(page)
@@ -683,7 +687,7 @@ export async function phone(ctx, part, skins, pages = VIEW_PAGES) {
       const open = await eachLayer(page, part, async (layer) => (await readOne(`${where} with ${layer.box} open`), []))
       keep(() => fails.push(...open.map((f) => `${where}: ${f}`)))
     }
-    await page.barkCheck((n) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', 'base')), part.name)
+    await setSurface(page, part.name, 'base')
   }
   const { once, count } = await readOnPages({
     views: viewList(skins),
