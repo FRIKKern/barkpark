@@ -182,6 +182,8 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   alias Barkpark.Content.Document
   alias Barkpark.Content.MutationEvent
   alias Barkpark.Content.Scope
+  alias Barkpark.Plugins.Tasks.Web.BoardCard
+  alias Barkpark.Plugins.Tasks.Web.BoardQuery
   alias Barkpark.Plugins.Tasks.Web.ListLive
   alias Barkpark.Repo
   alias Barkpark.Tasks
@@ -210,8 +212,6 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   @seen_cap 256
 
   @dataset "production"
-
-  @facet_keys [:goal, :priority, :label, :worker]
 
   @impl true
   def mount(_params, session, socket) do
@@ -267,13 +267,13 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
      |> assign(:notice, nil)
      |> assign(:seen, seen_new())
      |> assign(:group_by, :none)
-     |> assign(:filters, empty_filters())
+     |> assign(:filters, BoardQuery.empty_filters())
      |> assign_view()}
   end
 
   # The board's grouping + filtering ride the URL (D14 — the ONLY mutation path,
   # so every view is shareable/bookmarkable). handle_params parses `?group=` +
-  # the comma-joined facet params, WHITELISTING the group against
+  # the facet params, WHITELISTING the group against
   # `Board.group_keys/0` (never `String.to_atom/1` on wire input — mirror
   # `parse_col/1`), then re-derives the pure view. It runs on the initial mount
   # and on every chip/selector push_patch.
@@ -284,7 +284,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
       |> assign(:return_to, BarkparkWeb.Studio.ReturnTo.sanitize(params["return_to"]))
       |> assign(:list_path, ListLive.list_path(uri))
       |> assign(:group_by, parse_group(params["group"]))
-      |> assign(:filters, parse_filters(params))
+      |> assign(:filters, BoardQuery.parse_filters(params, uri))
 
     # `handle_params` runs on the DISCARDED disconnected render too, and
     # `assign_peek/2` issues a FRESH per-task doc read (`load_peek`). Skip that
@@ -456,7 +456,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   # adds/removes its value; the group selector swaps the grouping; clear-all
   # push_patches to the bare path.
   def handle_event("toggle-filter", %{"facet" => facet, "value" => value}, socket) do
-    case facet_key(facet) do
+    case BoardQuery.facet_key(facet) do
       nil ->
         {:noreply, socket}
 
@@ -813,29 +813,12 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
     assign(socket, :view, view)
   end
 
-  defp empty_filters, do: Map.new(@facet_keys, fn key -> {key, []} end)
-
   # Whitelist the group param against Board.group_keys/0 (mirror parse_col/1 —
   # NEVER String.to_atom/1 on wire input), :none fallback.
   defp parse_group(raw) when is_binary(raw),
     do: Enum.find(Board.group_keys(), :none, fn g -> Atom.to_string(g) == raw end)
 
   defp parse_group(_), do: :none
-
-  # Each facet param is comma-joined; split, trim, drop blanks. Always returns a
-  # map with all four keys → a (possibly empty) string list.
-  defp parse_filters(params) do
-    Map.new(@facet_keys, fn key -> {key, split_csv(params[Atom.to_string(key)])} end)
-  end
-
-  defp split_csv(raw) when is_binary(raw) do
-    raw |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
-  end
-
-  defp split_csv(_), do: []
-
-  # Whitelist a facet name to its atom key (never String.to_atom/1 on wire input).
-  defp facet_key(raw), do: Enum.find(@facet_keys, fn k -> Atom.to_string(k) == raw end)
 
   defp toggle_filter(filters, key, value) do
     current = Map.get(filters, key, [])
@@ -1476,24 +1459,8 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   end
 
   defp patch_to(socket, group_by, filters, task_id, expand_id) do
-    query = board_query(group_by, filters, task_id, expand_id)
-    push_patch(socket, to: ListLive.board_path(socket.assigns.list_path, Enum.sort(query)))
-  end
-
-  defp board_query(group_by, filters, task_id, expand_id) do
-    group_params = if group_by == :none, do: [], else: [{"group", Atom.to_string(group_by)}]
-
-    facet_params =
-      for key <- @facet_keys, vals = Map.get(filters, key, []), vals != [] do
-        {Atom.to_string(key), Enum.join(vals, ",")}
-      end
-
-    peek_params = if is_binary(task_id) and task_id != "", do: [{"task", task_id}], else: []
-
-    expand_params =
-      if is_binary(expand_id) and expand_id != "", do: [{"expand", expand_id}], else: []
-
-    group_params ++ facet_params ++ peek_params ++ expand_params
+    query = BoardQuery.board_query(group_by, filters, task_id, expand_id)
+    push_patch(socket, to: ListLive.board_path(socket.assigns.list_path, List.keysort(query, 0)))
   end
 
   # The expanded phone's id — presence-validated only (it is compared against
@@ -1527,6 +1494,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
       @keyframes bp-loading-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
       @media (prefers-reduced-motion: reduce) { .bp-loading-dot { animation: none; opacity: 0.6; } }
     </style>
+    <BoardCard.script />
     <div class="bp-page bp-loading" data-test-id="board-loading">
       <div class="bp-loading-inner"><span class="bp-loading-dot"></span> Loading board…</div>
     </div>
@@ -1812,7 +1780,15 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
       }
 
       /* ── cards ──────────────────────────────────────────────────────────── */
+      .bp-open {
+        appearance: none; background: transparent; border: 0; padding: 0;
+        font: inherit; letter-spacing: inherit; color: inherit; text-align: inherit;
+        cursor: inherit; max-width: 100%;
+      }
+      .bp-card--done:focus-within { opacity: 1; }
+      button[data-card-open]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
       .bp-card {
+        cursor: pointer;
         background: var(--surface); border: 1px solid var(--border);
         border-radius: 10px; padding: 10px 12px;
         transition: border-color 120ms ease, box-shadow 120ms ease;
@@ -2571,6 +2547,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
       }
     </style>
 
+    <BoardCard.script />
     <main class="bp-page">
       <div class="bp-head">
         <div class="bp-head-l">
@@ -2638,7 +2615,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
                 <details
                   class="bp-lane bp-lane--settled"
                   data-role="lane-settled"
-                  data-lane={lane_dom_id(lane.key)}
+                  data-lane={BoardCard.lane_id(lane.key)}
                 >
                   <summary>
                     <span class="gi gi--done" aria-hidden="true">✓</span>
@@ -2650,17 +2627,17 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
                       last <%= age_label(newest_done_at(lane)) %>
                     </span>
                   </summary>
-                  <.done_ledger cards={lane.columns[:done]} last_change={@last_change} peek={nil} />
+                  <.done_ledger lane={lane} last_change={@last_change} peek={nil} />
                 </details>
               <% else %>
-                <section class="bp-lane" data-role="lane" data-lane={lane_dom_id(lane.key)}>
+                <section class="bp-lane" data-role="lane" data-lane={BoardCard.lane_id(lane.key)}>
                   <h2 class="bp-lane-h" data-role="lane-label"><%= lane.label %></h2>
                   <.board_grid
                     lane={lane}
                     last_change={@last_change}
                     done_overflow={0}
                     family={false}
-                    id={"bp-board-lane-" <> lane_dom_id(lane.key)}
+                    id={"bp-board-" <> BoardCard.lane_id(lane.key)}
                   />
                 </section>
               <% end %>
@@ -2677,11 +2654,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
                   in flight, or blocked. File the next one with <code>bp task create</code>.
                 </p>
               </div>
-              <.done_ledger
-                cards={hd(@view.lanes).columns[:done]}
-                last_change={@last_change}
-                peek={@peek}
-              />
+              <.done_ledger lane={hd(@view.lanes)} last_change={@last_change} peek={@peek} />
               <p :if={done_overflow(@view, @board) > 0} class="bp-more" data-role="done-overflow">
                 + <%= done_overflow(@view, @board) %> earlier — newest shown
               </p>
@@ -2829,6 +2802,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
         phx-click="toggle-filter"
         phx-value-facet={@facet}
         phx-value-value={value}
+        value={value}
         data-role="chip"
         data-facet={@facet}
       >
@@ -2867,8 +2841,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
           data-doc-id={card.doc_id}
           data-just-moved={just_moved?(@last_change, card) && "true"}
           draggable="true"
-          phx-click="peek"
-          phx-value-task={card.doc_id}
+          id={BoardCard.id(card, @lane.key)}
         >
           <div class="bp-card-top">
             <span
@@ -2879,7 +2852,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
             >
               <%= glyph_text(card) %>
             </span>
-            <span class="bp-title" data-role="card-title"><%= card.title %></span>
+            <BoardCard.title card={card} />
             <span
               :if={card[:draft]}
               class="bp-draft"
@@ -3011,15 +2984,14 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   defp done_ledger(assigns) do
     ~H"""
     <div class="bp-ledger" data-role="done-ledger">
-      <%= for card <- @cards do %>
+      <%= for card <- @lane.columns[:done] do %>
       <article
         class={["bp-card", "bp-card--done", just_moved?(@last_change, card) && "bp-flash"]}
         data-role="task-card"
         data-col="done"
         data-doc-id={card.doc_id}
         data-just-moved={just_moved?(@last_change, card) && "true"}
-        phx-click="peek"
-        phx-value-task={card.doc_id}
+        id={BoardCard.id(card, @lane.key)}
       >
         <div class="bp-card-top">
           <span
@@ -3030,7 +3002,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
           >
             <%= glyph_text(card) %>
           </span>
-          <span class="bp-title" data-role="card-title"><%= card.title %></span>
+          <BoardCard.title card={card} />
           <span :if={card.updated_at} class="bp-age" data-role="age">
             <%= age_label(card.updated_at) %>
           </span>
@@ -3359,8 +3331,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
         data-col={card.col}
         data-doc-id={card.doc_id}
         data-just-moved={just_moved?(@last_change, card) && "true"}
-        phx-click={!expanded?(@expanded, card) && "expand"}
-        phx-value-task={card.doc_id}
+        id={BoardCard.id(card)}
       >
         <header class="bp-phone-head">
           <span
@@ -3385,6 +3356,8 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
             :if={expanded?(@expanded, card)}
             type="button"
             class="bp-x-details"
+            data-card-open
+            aria-label={"Details for #{BoardCard.name(card)}"}
             phx-click="peek"
             phx-value-task={card.doc_id}
             data-role="expand-details"
@@ -3420,7 +3393,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
           >
             UNPUBLISHED PAIR
           </span>
-          <%= card.title %>
+          <BoardCard.title card={card} action="expand" expanded={expanded?(@expanded, card)} />
         </h3>
 
         <p :if={card[:description_excerpt]} class="bp-phone-desc" data-role="card-desc">
@@ -3667,7 +3640,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
         </header>
         <h3 class="bp-phone-title">Shipped</h3>
         <div class="bp-phone-body">
-          <.done_ledger cards={@lane.columns[:done]} last_change={@last_change} peek={@peek} />
+          <.done_ledger lane={@lane} last_change={@last_change} peek={@peek} />
           <p :if={@done_overflow > 0} class="bp-more" data-role="done-overflow">
             + <%= @done_overflow %> earlier — newest shown
           </p>
@@ -3846,15 +3819,6 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   defp group_label(:goal), do: "Goal"
   defp group_label(:priority), do: "Priority"
   defp group_label(:label), do: "Label"
-
-  # A DOM-safe id fragment for a lane's hook id / data-lane attr. The `:all`
-  # passthrough lane and the none-lane get stable slugs; a facet value is
-  # sanitized (non-alphanumerics → `-`) so a label like `proj:board` yields a
-  # valid element id.
-  defp lane_dom_id(:all), do: "all"
-  defp lane_dom_id(nil), do: "none"
-  defp lane_dom_id(key) when is_binary(key), do: String.replace(key, ~r/[^a-zA-Z0-9]+/, "-")
-  defp lane_dom_id(key), do: lane_dom_id(to_string(key))
 
   @doc """
   A column atom's header label. TOTAL — the last clause is a fail-open

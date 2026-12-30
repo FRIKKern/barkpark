@@ -23,12 +23,11 @@
 //
 // Like the sibling suites this walks the element trees the PURE renderers
 // return — no native host, no emulator.
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { walk as walkTree, type Walk } from './support/walk'
 
 // The generator-owned cross-surface fixture, consumed straight from the Go
-// testdata mirror. An ESM default import (NOT fs/path — @types/node is absent,
-// so the fs form does not typecheck) and strictly test-side, so metro never
-// bundles it into the app.
+// testdata mirror. This test-only import keeps it out of the app bundle.
 import goldenToolrows from '../../../internal/pdrender/testdata/chat_golden_toolrows.json'
 
 import { chatCases } from './cases/chat.cases'
@@ -82,46 +81,7 @@ const paper: BlockCtx = { theme }
 
 /* ── element walking ────────────────────────────────────────────────────────── */
 
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
-interface Walk {
-  text: string
-  styles: Record<string, unknown>[]
-  islands: number
-}
-
-function walkNode(node: ReactNode, acc: Walk): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string' || typeof node === 'number') {
-    acc.text += String(node)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc)
-    return
-  }
-  if (isElement(node)) {
-    const props = node.props as Record<string, unknown>
-    if (node.type === MermaidIsland) {
-      acc.islands++
-      return // stateful leaf
-    }
-    const raw = props.style
-    if (raw !== undefined) {
-      const parts = Array.isArray(raw) ? raw : [raw]
-      acc.styles.push(Object.assign({}, ...parts.filter((p) => !!p)) as Record<string, unknown>)
-    }
-    walkNode(props.children as ReactNode, acc)
-  }
-}
-
-function walk(node: ReactNode): Walk {
-  const acc: Walk = { text: '', styles: [], islands: 0 }
-  walkNode(node, acc)
-  return acc
-}
+const walk = (node: ReactNode) => walkTree(node, [MermaidIsland])
 
 function text(block: unknown, ctx: BlockCtx = chat): string {
   return walk(renderBlockNative(block, ctx, 0)).text

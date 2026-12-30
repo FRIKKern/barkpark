@@ -212,6 +212,10 @@ var singleObjectEnvelopeKeys = []string{"webhook", "schema", "revision", "ticket
 // singleObjectEnvelope returns the inner object of a single-object envelope, if
 // the payload carries one of the known keys with a JSON-object value.
 func singleObjectEnvelope(m map[string]any) (map[string]any, bool) {
+	// As in envelopeRows, a document can use any wrapper name as a field.
+	if _, isDoc := m["_id"]; isDoc {
+		return nil, false
+	}
 	for _, k := range singleObjectEnvelopeKeys {
 		if obj, ok := m[k].(map[string]any); ok {
 			return obj, true

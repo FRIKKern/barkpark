@@ -58,6 +58,19 @@ defmodule BarkparkWeb.QueryParamShapeTest do
       assert err["details"]["received"] == ["title:asc"]
     end
 
+    test "the order hint gives an example the same endpoint accepts", %{conn: conn} do
+      path = "/v1/data/query/#{@ds}/post"
+
+      for query <- ["?order[]=title:asc", "?order[title]=asc"] do
+        err = conn |> get(path <> query) |> error!()
+        assert err["details"]["parameter"] == "order"
+        assert [example] = Regex.run(~r/\?order=[\w:,]+/, err["hint"])
+
+        body = conn |> get(path <> example) |> json_response(200)
+        assert [%{"_id" => "p1"}] = body["result"]["documents"]
+      end
+    end
+
     test "a map-shaped fields is refused too", %{conn: conn} do
       err = conn |> get("/v1/data/query/#{@ds}/post?fields[a]=title") |> error!()
       assert err["details"]["parameter"] == "fields"

@@ -46,6 +46,11 @@
 #     that fails (exit 12/13) never stamps, a slot that already held a good
 #     stamp keeps it, and --rollback is therefore never offered a sha the slot
 #     never successfully built
+#   - a rollback moves api/deps with the checkout: with a different mix.lock per
+#     sha it ends with the old sha's packages, every refused or failed one ends
+#     as it began, also after a deploy that stopped half way, and the preflight
+#     says no when a package cannot be had. BOOT_NEEDS_DEPS=1 makes the fake slot
+#     answer only when api/deps matches api/mix.lock, which is mix's own demand
 # The fake git records every invocation to $GITLOG so the channel asserts can
 # see which git verb ran. Never touches a real server.
 # Run: bash deploy/instance-deploy_test.sh
@@ -149,6 +154,12 @@ if [ -z "${GITSTATE:-}" ]; then
   exit 0
 fi
 mkdir -p "$GITSTATE"
+# A case that plants $GITSTATE/lock.<sha> gives each sha its own mix.lock, and
+# the checkout then carries the one HEAD names.
+checkout_lock() {
+  local lock; lock="$GITSTATE/lock.$(cat "$GITSTATE/head.sha" 2>/dev/null)"
+  [ -f "$lock" ] && cp "$lock" "$BARKPARK_APP_DIR/api/mix.lock"
+}
 case "$sub" in
   fetch)
     printf '%s' "${REMOTE_SHA:-${FAKE_SHA:-deadbeef}}" > "$GITSTATE/fetch_head"
@@ -164,6 +175,19 @@ case "$sub" in
     elif [ -n "$ref" ]; then
       printf '%s' "$ref" > "$GITSTATE/head.sha"
     fi
+    checkout_lock
+    ;;
+  merge) # self-update.sh's `merge --ff-only origin/<branch>` moves HEAD
+    [ -f "$GITSTATE/fetch_head" ] && cp "$GITSTATE/fetch_head" "$GITSTATE/head.sha"
+    checkout_lock
+    ;;
+  show)
+    case "$*" in *:api/mix.lock) cat "$GITSTATE/lock.$(printf '%s' "${args[$((i + 1))]}" | cut -d: -f1)" 2>/dev/null ;; esac
+    ;;
+  archive)
+    d="$(mktemp -d)"; mkdir "$d/api"
+    cp "$GITSTATE/lock.${args[$((i + 1))]}" "$d/api/mix.lock" 2>/dev/null
+    tar -c -C "$d" -f - api; rm -rf "$d"
     ;;
   rev-parse)
     head="$(cat "$GITSTATE/head.sha" 2>/dev/null || true)"
@@ -178,10 +202,22 @@ exit 0
 EOF
   cat > "$dir/mix" <<'EOF'
 #!/usr/bin/env bash
-echo "mix $* [MIX_BUILD_ROOT=${MIX_BUILD_ROOT:-}] [BARKPARK_DB_STATEMENT_TIMEOUT=${BARKPARK_DB_STATEMENT_TIMEOUT-unset}] [NI=$(ps -o ni= -p $$ | tr -d ' ')]" >> "$MIXLOG"
+echo "mix $* [MIX_BUILD_ROOT=${MIX_BUILD_ROOT:-}] [BARKPARK_DB_STATEMENT_TIMEOUT=${BARKPARK_DB_STATEMENT_TIMEOUT-unset}] [NI=$(ps -o ni= -p $$ | tr -d ' ')] [MIX_DEPS_PATH=${MIX_DEPS_PATH:-}]" >> "$MIXLOG"
 # MIX_FAIL=<subcommand> fails exactly that step (e.g. compile -> exit 12,
 # ecto.migrate -> exit 13): the build-failure half of the slot-stamp ordering.
 [ -n "${MIX_FAIL:-}" ] && [ "$1" = "${MIX_FAIL}" ] && exit 1
+# MIX_TERM=<subcommand>: the deploy is ended from outside while that step runs.
+[ -n "${MIX_TERM:-}" ] && [ "$1" = "${MIX_TERM}" ] && { kill -TERM "$PPID"; exit 1; }
+# deps.get writes what ./mix.lock names. HEX_DOWN=1 is a network that dies part
+# way: the first package lands, then the command fails. HEX_CACHED=1 with it is
+# a box whose Hex cache holds everything, so the command succeeds anyway.
+if [ "$1" = "deps.get" ] && [ -f mix.lock ]; then
+  while read -r name sum; do
+    mkdir -p "${MIX_DEPS_PATH:-deps}/$name"
+    echo "$sum" > "${MIX_DEPS_PATH:-deps}/$name/.hex"
+    [ -n "${HEX_DOWN:-}" ] && [ -z "${HEX_CACHED:-}" ] && exit 1
+  done < <("$LOCKED" mix.lock)
+fi
 if [ "$1" = "compile" ]; then
   mkdir -p "${MIX_BUILD_ROOT:-_build}/prod"
   echo built > "${MIX_BUILD_ROOT:-_build}/prod/MARKER"
@@ -228,6 +264,10 @@ for a in "$@"; do
   case "$a" in */api/schemas*) printf '%s' "${SCHEMAS_CODE:-404}"; exit 0 ;; esac
 done
 for a in "$@"; do
+  case "$a" in */tarballs/*) [ -n "${HEX_DOWN:-}" ] && { printf 000; exit 6; }; printf 200; exit 0 ;; esac
+done
+if [ -n "${BOOT_NEEDS_DEPS:-}" ] && ! "$BOOTS" "$BARKPARK_APP_DIR"; then printf 000; exit 7; fi
+for a in "$@"; do
   case "$a" in --resolve) printf '%s' "${PUBLIC_HEALTH_CODE:-${HEALTH_CODE:-200}}"; exit 0 ;; esac
 done
 printf '%s' "${HEALTH_CODE:-200}"
@@ -253,7 +293,21 @@ EOF
 if [ "${1:-}" = "-i" ]; then shift; expr="$1"; shift; exec perl -pi -e "$expr" "$@"; fi
 exec /usr/bin/sed "$@"
 EOF
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/sleep"
+  # SLEEP_SIG=TERM|KILL: the run is ended from outside while it waits for the slot.
+  printf '#!/usr/bin/env bash\n[ -n "${SLEEP_SIG:-}" ] && kill -"$SLEEP_SIG" "$PPID"\nexit 0\n' > "$dir/sleep"
+  # "<name> <checksum>" per package in a mix.lock.
+  cat > "$dir/locked" <<'EOF'
+#!/usr/bin/env bash
+/usr/bin/sed -nE 's/^ *"([^"]+)": .*"([0-9a-f]+)"[}],$/\1 \2/p' "$1"
+EOF
+  # Can a slot start in this checkout? mix's own rule: every package mix.lock
+  # names is in api/deps with that checksum.
+  cat > "$dir/boots" <<'EOF'
+#!/usr/bin/env bash
+while read -r name sum; do
+  grep -qsF "$sum" "$1/api/deps/$name/.hex" || exit 1
+done < <("$LOCKED" "$1/api/mix.lock")
+EOF
   # FLOCK_FAIL=1 simulates a held deploy lock (rollback modes must exit 23).
   # FLOCK_BLOCK_N=<n> simulates a QUEUE instead of a refusal: `-n` fails (someone
   # holds it) and the first n `-w` waits time out before the lock is granted, so
@@ -323,7 +377,7 @@ fi
 exit 0
 EOF
   chmod +x "$NODEDIR"/*
-  APP="$TMP/app"; mkdir -p "$APP/api" "$APP/deploy/systemd" "$APP/connectors" "$APP/scripts/connectors" "$APP/scripts/lib"
+  APP="$TMP/app"; mkdir -p "$APP/api/deps" "$APP/deploy/systemd" "$APP/connectors" "$APP/scripts/connectors" "$APP/scripts/lib"
   # instance-deploy.sh's health probes AND the /mcp smoke it copies below both
   # source scripts/lib/bp-curl.sh (429 backoff, task-90059c5c680f6665) out of
   # $APP. The sandbox must carry it or both silently take their degrade path and
@@ -354,7 +408,7 @@ EOF
   # The fake git's HEAD/FETCH_HEAD store — per case, so cases never bleed.
   GITSTATE="$TMP/gitstate"; mkdir -p "$GITSTATE"
   export MIXLOG="$TMP/mix.log" SYSCTLLOG="$TMP/sysctl.log" GITLOG="$TMP/git.log" GITSTATE
-  export CURLLOG="$TMP/curl.log"
+  export CURLLOG="$TMP/curl.log" BOOTS="$FAKE/boots" LOCKED="$FAKE/locked"
   : > "$MIXLOG"; : > "$SYSCTLLOG"; : > "$GITLOG"; : > "$CURLLOG"
 }
 
@@ -731,6 +785,111 @@ check "rolled-back slot enabled (reboot-safe)" "grep -q 'enable barkpark-slot@gr
 check "rolled-away slot retired"          "grep -q 'disable --now barkpark-slot@blue' '$SYSCTLLOG'"
 check "no rebuild during rollback"        "[ \"\$(grep -c compile '$MIXLOG')\" = '0' ]"
 rm -rf "$TMP"
+
+# plant_lock <sha> <digit>: that sha's mix.lock names plug <digit>.0.0, whose
+# checksum is that digit 64 times. `same` is one version everywhere.
+plant_lock() {
+  local a d; a="$(printf 'a%.0s' $(seq 64))"; d="$(printf "$2%.0s" $(seq 64))"
+  printf '%%{\n  "same": {:hex, :same, "3.0.0", "%s", [:mix], [], "hexpm", "%s"},\n  "plug": {:hex, :plug, "%s.0.0", "%s", [:mix], [], "hexpm", "%s"},\n}\n' "$a" "$a" "$2" "$d" "$d" > "$GITSTATE/lock.$1"
+}
+# Two deploys: v1sha on green (idle), v2sha on blue (live). $1 = v1sha's plug.
+two_slots() {
+  plant_lock v1sha "$1"; plant_lock v2sha 2; plant_lock v3sha 9
+  run_deploy 200 v1sha >/dev/null
+  run_deploy 200 v2sha >/dev/null
+  cp "$CADDY" "$TMP/caddy.before"; cp -R "$APP/api/deps" "$TMP/deps.before"
+  : > "$MIXLOG"; : > "$SYSCTLLOG"; : > "$GITLOG"
+}
+# shellcheck disable=SC2329  # invoked indirectly via eval inside check()
+runs() { [ "$(cat "$GITSTATE/head.sha")" = "$1" ] && grep -q "^$2$2" "$APP/api/deps/plug/.hex" && "$BOOTS" "$APP"; } # $1=sha $2=plug
+# shellcheck disable=SC2329  # invoked indirectly via eval inside check()
+live_intact() { runs v2sha 2 && diff -r "$APP/api/deps" "$TMP/deps.before" >/dev/null; }
+# shellcheck disable=SC2329  # invoked indirectly via eval inside check()
+no_scratch() { ! ls -d "$APP"/.slots/deps.* >/dev/null 2>&1; }
+
+echo "== Case 9d: rollback across a changed mix.lock — the old slot runs with its OWN packages =="
+export BOOT_NEEDS_DEPS=1
+setup_case; two_slots 1
+check "control: the live slot has its packages"  "live_intact"
+rc="$(run_preflight v2sha)"
+check "preflight exit 0"                     "[ '$rc' = '0' ]"
+check "preflight leaves api/deps alone"      "live_intact && no_scratch"
+rc="$(run_rollback 200 v2sha)"
+check "rollback exit 0: the old slot booted" "[ '$rc' = '0' ]"
+check "checkout and api/deps are the old sha's" "runs v1sha 1"
+check "the fetch ran aside, never in the live api/deps" "grep -q '^mix deps.get .*MIX_DEPS_PATH=$APP/.slots/deps.next' '$MIXLOG'"
+check "the changed packages are compiled into the old slot's root" "grep -q '^mix compile .*MIX_BUILD_ROOT=_build_green' '$MIXLOG'"
+check "nothing left aside"                   "no_scratch"
+rc="$(run_rollback 200 v1sha)"
+check "a second rollback goes forward again" "[ '$rc' = '0' ] && runs v2sha 2 && [ \"\$(first_upstream)\" = 'localhost:4000' ]"
+rm -rf "$TMP"
+
+echo "== Case 9e: the packages cannot be fetched — refused before anything moves =="
+setup_case; two_slots 1
+rc="$(HEX_DOWN=1 run_preflight v2sha)"
+check "preflight without network: exit 26, not a yes" "[ '$rc' = '26' ]"
+check "preflight names the package, prints no TARGET_SHA" "grep -q 'needs plug 1.0.0' '$TMP/preflight.log' && ! grep -q '^TARGET_SHA=' '$TMP/preflight.log'"
+rc="$(HEX_DOWN=1 run_rollback 200 v2sha)"
+check "rollback exit 26 previous_packages_unavailable" "[ '$rc' = '26' ]"
+check "api/deps untouched, the live slot can restart" "live_intact"
+check "the checkout never moved"             "! grep -q 'reset --hard' '$GITLOG'"
+check "zero systemctl mutations"             "! grep -qE 'restart|enable|disable|reload' '$SYSCTLLOG'"
+check "Caddyfile byte-identical"             "cmp -s '$CADDY' '$TMP/caddy.before'"
+check "nothing left aside"                   "no_scratch"
+rc="$(HEX_DOWN=1 HEX_CACHED=1 run_preflight v2sha)"
+check "without network but in Hex's cache: preflight exit 0, nothing moved" "[ '$rc' = '0' ] && live_intact && no_scratch"
+rc="$(HEX_DOWN=1 HEX_CACHED=1 run_rollback 200 v2sha)"
+check "and the rollback it promised works"   "[ '$rc' = '0' ] && runs v1sha 1"
+rm -rf "$TMP"
+# Equal packages need no network at all, and it is the DISK that says so.
+setup_case; two_slots 2
+rc="$(HEX_DOWN=1 run_preflight v2sha)"
+check "equal packages, no network: preflight exit 0" "[ '$rc' = '0' ]"
+rc="$(HEX_DOWN=1 run_rollback 200 v2sha)"
+check "equal packages, no network: rollback exit 0, mix never called" "[ '$rc' = '0' ] && runs v1sha 2 && [ ! -s '$MIXLOG' ]"
+rm -rf "$TMP"
+setup_case; two_slots 2
+printf '9%.0s' $(seq 64) > "$APP/api/deps/plug/.hex"
+rc="$(HEX_DOWN=1 run_preflight v2sha)"
+check "equal locks but another package on disk, no network: preflight exit 26" "[ '$rc' = '26' ]"
+rc="$(run_rollback 200 v2sha)"
+check "equal locks but another package on disk: fetched, the old slot booted" "[ '$rc' = '0' ] && runs v1sha 2"
+rm -rf "$TMP"
+
+echo "== Case 9f: a rollback that fails AFTER the packages moved puts the live slot's back =="
+back_to_live() { # $1=what  $2=want rc  $3=rc
+  check "$1: exit $2"                                    "[ '$3' = '$2' ]"
+  check "$1: the old sha's packages had been fetched"    "grep -q '^mix deps.get .*deps.next' '$MIXLOG'"
+  check "$1: checkout and api/deps are the live slot's"  "live_intact"
+  check "$1: Caddyfile byte-identical, live slot not disabled" "cmp -s '$CADDY' '$TMP/caddy.before' && ! grep -q 'disable --now barkpark-slot@blue' '$SYSCTLLOG'"
+  check "$1: nothing left aside"                         "no_scratch"
+}
+setup_case; two_slots 1; rc="$(run_rollback 000 v2sha)"
+back_to_live "slot never healthy" 24 "$rc"; rm -rf "$TMP"
+setup_case; two_slots 1; rc="$(MIX_FAIL=compile run_rollback 200 v2sha)"
+back_to_live "compile fails" 24 "$rc"; rm -rf "$TMP"
+setup_case; two_slots 1
+sed -i.bak 's/reverse_proxy localhost:4000/reverse_proxy 127.0.0.1:4000/' "$CADDY" && rm -f "$CADDY.bak"; cp "$CADDY" "$TMP/caddy.before"
+rc="$(run_rollback 200 v2sha)"
+back_to_live "flip does not land" 24 "$rc"; rm -rf "$TMP"
+setup_case; two_slots 1; rc="$(SLEEP_SIG=TERM run_rollback 000 v2sha)"
+back_to_live "ended from outside" 143 "$rc"; rm -rf "$TMP"
+# KILL runs no trap: the live slot's packages stay aside, and the next run must
+# take them back before anything else, not clear them away.
+setup_case; two_slots 1; rc="$(SLEEP_SIG=KILL run_rollback 000 v2sha)"
+run_preflight v2sha >/dev/null
+check "killed: exit 137, the live slot's packages kept aside, also by a preflight" "[ '$rc' = '137' ] && diff -r '$APP/.slots/deps.live.v2sha' '$TMP/deps.before' >/dev/null"
+rc="$(run_rollback 000 v2sha)"
+back_to_live "killed, then a retry that fails" 24 "$rc"
+rc="$(run_rollback 200 v2sha)"
+check "killed, then a retry that works: exit 0, nothing left aside" "[ '$rc' = '0' ] && runs v1sha 1 && no_scratch"
+rm -rf "$TMP"
+setup_case; two_slots 1; SLEEP_SIG=KILL run_rollback 000 v2sha >/dev/null
+REMOTE_SHA=v3sha run_deploy 200 v2sha >/dev/null
+rc="$(run_rollback 200 v3sha)"
+check "killed, then a good deploy: the next rollback ignores the leftover" "[ '$rc' = '0' ] && runs v2sha 2 && no_scratch"
+rm -rf "$TMP"
+unset BOOT_NEEDS_DEPS
 
 echo "== Case 9c: rollback past bound field seals is refused while v2 seals exist =="
 # Ruling #18 bind half: a target sha without FieldCipher's @bound_version (the
@@ -1173,6 +1332,33 @@ else
 fi
 rm -rf "$TMP"
 unset RUN_ENTRY SU
+
+echo "== Case 16a2: --rollback works after a deploy that stopped half way =="
+# Both ways into a deploy, stopped right after deps.get: self-update.sh (it moves
+# the checkout BEFORE it starts instance-deploy.sh) and deploy.yml (the checkout
+# is still the live sha when the script starts). The live slot is v2sha on blue,
+# the rollback target v1sha on green.
+export BOOT_NEEDS_DEPS=1
+for how in "self-update MIX_FAIL 12 v3sha" "self-update MIX_TERM 143 v3sha" "deploy.yml MIX_FAIL 12 v2sha" "deploy.yml MIX_TERM 143 v3sha"; do
+  read -r entry stop want head <<< "$how"
+  name="$entry, $([ "$stop" = MIX_FAIL ] && echo 'step fails' || echo TERM)"
+  RUN_ENTRY=""; setup_case; two_slots 1
+  [ "$entry" = self-update ] && stage_self_update "$SELF_UPDATE"
+  rc="$(export "$stop=deps.compile"; REMOTE_SHA=v3sha RUN_ENTRY="$RUN_ENTRY" run_deploy 200 v2sha)"
+  check "$name: control: stopped after deps.get, exit $want, checkout at $head" "[ '$rc' = '$want' ] && grep -q '^mix deps.get' '$MIXLOG' && ! grep -q '^mix compile' '$MIXLOG' && [ \"\$(cat '$GITSTATE/head.sha')\" = '$head' ]"
+  check "$name: the live slot still serves"  "cmp -s '$CADDY' '$TMP/caddy.before' && ! grep -q 'disable --now barkpark-slot@blue' '$SYSCTLLOG'"
+  rc="$(run_preflight v2sha)"
+  check "$name: preflight offers v1sha"      "[ '$rc' = '0' ] && grep -q '^TARGET_SHA=v1sha\$' '$TMP/preflight.log'"
+  rc="$(run_rollback 200 v2sha)"
+  check "$name: rollback exit 0, v1sha runs with its own packages behind Caddy" "[ '$rc' = '0' ] && runs v1sha 1 && no_scratch && [ \"\$(first_upstream)\" = 'localhost:4001' ]"
+  rm -rf "$TMP"
+done
+RUN_ENTRY=""; setup_case; two_slots 1; stage_self_update "$SELF_UPDATE"
+MIX_FAIL=deps.compile REMOTE_SHA=v3sha RUN_ENTRY="$RUN_ENTRY" run_deploy 200 v2sha >/dev/null
+rc="$(run_rollback 000 v2sha)"
+check "self-update stopped, then a rollback that fails: checkout and api/deps as the rollback found them" "[ '$rc' = '24' ] && runs v3sha 9 && no_scratch"
+rm -rf "$TMP"
+unset BOOT_NEEDS_DEPS RUN_ENTRY SU
 
 echo "== Case 16b: the egress validator gives ONE verdict whichever awk the host ships =="
 # task-0d0f4563784fa12f. The validator used to be an awk regex, and its verdict

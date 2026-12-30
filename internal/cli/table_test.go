@@ -2,14 +2,70 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/FRIKKern/barkpark/internal/cloudclient"
+	"github.com/FRIKKern/barkpark/internal/manifest"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 )
+
+func TestDocGetWrapperFields(t *testing.T) {
+	for _, field := range []string{"ticket", "schema", "revision", "webhook", "quickstart"} {
+		for kind, value := range map[string]any{"object": map[string]any{"name": "Upper tier"}, "text": "Upper tier"} {
+			t.Run(field+"/"+kind, func(t *testing.T) {
+				doc := map[string]any{
+					"_id": "event-1", "_type": "event", "title": "Concert",
+					"price": 0, "sold": false, "note": "", field: value,
+				}
+				payload, err := json.Marshal(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body := []byte(`{"result":` + string(payload) + `}`)
+				var got, want, stderr bytes.Buffer
+				w := newWriter(&got, &stderr)
+				cmd := manifest.Command{ID: "doc.get"}
+				w.output = "table"
+				renderSuccess(w, cmd, body)
+				renderKV(newWriter(&want, &stderr), doc)
+				if got.String() != want.String() {
+					t.Errorf("table = %q, want %q", got.String(), want.String())
+				}
+				got.Reset()
+				w.output = "json"
+				renderSuccess(w, cmd, body)
+				if got.String() != string(payload)+"\n" {
+					t.Errorf("JSON = %q, want %s followed by newline", got.String(), payload)
+				}
+			})
+		}
+	}
+}
+
+func TestTableWrapperOutput(t *testing.T) {
+	for _, tc := range []struct{ id, body, want string }{
+		{"ticket.show", `{"ok":true,"ticket":{"id":"t1","title":"Question"}}`, "id     t1\ntitle  Question\n"},
+		{"schema.get", `{"_schemaVersion":1,"schema":{"name":"event"}}`, "name  event\n"},
+		{"doc.revision", `{"revision":{"id":"r1"}}`, "id  r1\n"},
+		{"webhook.get", `{"webhook":{"id":"w1"}}`, "id  w1\n"},
+		{"webhook.rotate", `{"webhook":{"id":"w1"},"secret":"example"}`, "id  w1\n"},
+		{"ticket-key.mint", `{"key":{"id":"k1"},"raw":"example","quickstart":"Welcome\nNext step\n"}`, "Welcome\nNext step\n"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			var got, stderr bytes.Buffer
+			w := newWriter(&got, &stderr)
+			w.output = "table"
+			renderSuccess(w, manifest.Command{ID: tc.id}, []byte(tc.body))
+			if got.String() != tc.want {
+				t.Errorf("table = %q, want %q", got.String(), tc.want)
+			}
+		})
+	}
+}
 
 func TestTruncateCell(t *testing.T) {
 	cases := []struct {

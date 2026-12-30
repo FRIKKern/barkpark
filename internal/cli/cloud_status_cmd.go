@@ -2550,59 +2550,59 @@ USAGE
   bp cloud status [-o table|json|yaml]
 
 WHAT IT SHOWS
-  every Barkpark in your team's fleet, ranked most-urgent first and bucketed:
+  Every Barkpark in your team's fleet, most urgent first.
 
-    ATTENTION   removal_failed · failed · suspended · degraded · strained ·
-                filling · unreported · behind
+    ATTENTION   removal_failed · failed · suspended · degraded · restarting ·
+                cannot_deploy · deploys_failing · diverged · strained ·
+                filling · unreported · deploy_stalled · behind
     IN-FLIGHT   removing · provisioning
     HEALTHY     ok
 
-  Two of those rungs read the box's own vitals off its latest health beat:
+    removal_failed   Removal failed.
+    failed           Provisioning failed and the box has no host.
+    suspended        The box is suspended.
+    degraded         Health is not up, the agent is not online, or the
+                     queued_deploy_age_seconds field is missing.
+    restarting       More than three automatic restarts in the reported window.
+    cannot_deploy    A box with sites reports that site deploys are disabled
+                     or the deploy runner is down.
+    deploys_failing  The measured deploy failure rate is at least 20%.
+    diverged         Neither the running commit nor main descends from the other.
+    strained         Load per core is at least 1.75 over 15 minutes, or 2 over
+                     one minute if the 15-minute average is unavailable.
+    filling          Disk usage is at least 90%.
+    unreported       The box has no last check-in time.
+    deploy_stalled   A deploy has waited in the queue for at least five minutes.
+    behind           The release is behind, or the commit is behind main and
+                     does not match the latest release.
+    removing         Removal is pending or claimed.
+    provisioning     The box has no host yet.
+    ok               No other status applies.
 
-    strained    sustained load per core over the fence (15m average; a box
-                whose agent predates load15 falls back to the 1m average
-                against a higher, less sensitive one). Says LOAD, not CPU —
-                load counts I/O wait, so a stalled box counts even at 0% CPU.
-    filling     disk at or past 90% used — the SAME ceiling 'bp cloud usage'
-                already calls over_limit, so the two views cannot disagree.
-
-  A box that reports nothing measurable is NEVER strained or filling: an
-  unmeasured vital reads "we did not measure", never "measured, and it is fine".
-  A box that is beating but whose agent predates the vitals beat says so on its
-  own row rather than passing silently as healthy.
-
-  Attention rows carry a DETAIL column with the control plane's own reason
-  (provision error, deprovision error, suspension reason, the measured load or
-  disk reading) when it has one.
+  DETAIL gives the reason or measurement when available.
   Status cells are colored by role (red = danger, yellow = warn, cyan = info,
   green = ok) on a tty; piped or --no-color output is plain text. Requires
   'bp login'. The states, ranks and colors are the cloud dashboard's own
   (charter decision 32) — one triage vocabulary, two surfaces.
 
-  When the control plane reports self-update truth, three more columns light up
-  (each only when a row uses it, so the table stays lean):
+  Update columns appear when a row has data for them.
+    UPDATE    the running release, target release or update in progress
+    CHANNEL   the release channel
+    POLICY    pin@<tag> · paused · off · auto
+  Manage updates with 'bp cloud autoupdate' and 'bp cloud rollout'.
 
-    UPDATE    the running → latest release (the arrow is the "behind" marker)
-    CHANNEL   the release channel the box rides (prod / staging)
-    POLICY    the autoupdate policy, compact: pin@<tag> · paused · off · auto
-
-  Manage the policy with 'bp cloud autoupdate' and the fleet rollout with
-  'bp cloud rollout'.
-
-  A DEPLOY section follows the tables: one line per box carrying its live rate
-  WITH its denominator (live 525/1914) over a pinned DAILY window of the team
-  deploy census — because a box can be perfectly 'ok' and still ship nothing.
-  It is a GAUGE, not a fence: no status, rank or bucket above reads it, and
-  below the census min_sample the line says UNMETERED and why, never a
-  percentage and never a green. The same four absences the census has are four
-  distinct sentences here (census unreadable, sites unattributable, no per-site
-  live from an older control plane, sample below the floor) and not one of them
-  renders as a zero. 'bp cloud deployments' is the full, machine-readable read
-  of the same census; the DEPLOY section is table-output only.
+  DEPLOY shows how many attempts went live per box in the last 24 hours.
+  This live rate does not affect status or rank. If a percentage is unavailable,
+  the table explains why. Run 'bp cloud deployments' for the full census.
 
 OUTPUT
   -o table   ranked, bucketed, colored (default on a tty), plus the DEPLOY lines
-  -o json    the ranked structure: {ok, count, buckets, barkparks[]}
+  -o json    {ok, count, buckets, deploy, barkparks[], duplicates}
+             duplicates groups rows by shared host, URL hostname or name.
+             deploy gives the fleet window and state, plus min_sample and
+             orphans on success or a reason on failure.
+             barkparks[].deploy gives each box's state, live, volume and pct.
+             When pct is null, reason explains why.
   -o yaml    the same, as YAML`
 	out.outf("%s", help)
 }

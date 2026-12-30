@@ -144,6 +144,20 @@ async function lateReset(rogue, rows) {
   if (missed.length) console.log(`    not held: ${missed.join('; ')}${out.threw ? `; open threw: ${out.threw}` : ''}`)
   return !missed.length
 }
+// The demo cannot see the binding, fake a mark or intercept the isolated world's marks.
+async function privateTiming(page) {
+  const hidden = await page.evaluate(() => {
+    const visible = '__barkTiming' in window
+    Object.defineProperty(window, '__barkTiming', { value: () => { throw new Error('intercepted') } })
+    return !visible
+  })
+  const ordinary = await page.barkCheck((n) => n + 1, 41)
+  const thrown = await page.barkCheck(() => { throw new Error('page error') }).catch((e) => e.message)
+  const late = await page.barkCheck(function stuck() { return new Promise(() => {}) }, null, 1000).catch((e) => e.message)
+  return hidden && ordinary === 42 && thrown === 'Error: page error' &&
+    /timed out after 1s: button .*stuck .*guard-cases\.mjs:\d+:\d+ .*total=\d+ms .*waiting for initial rest → function=\d+ms, since last signal=[1-9]\d*ms \(finish missing\)$/.test(late)
+}
+
 // The page passes its reads once UI SDK has written its reset late.
 const latePasses = async ({ page, base, ctx, threw, told }) => {
   if (!page) return { 'the first read passes, and a later one': told(new Error(threw)) }
@@ -151,6 +165,7 @@ const latePasses = async ({ page, base, ctx, threw, told }) => {
   return {
     'UI SDK had not written its reset when the page was ready, and has by the first read': seen.atReady === false && seen.now,
     'the first read passes, and a later one': await assertStyles(page, base, 'at the end').then(() => true, told),
+    'the page cannot fake or intercept the timing, values and errors survive': await privateTiming(page),
     'no page error': !ctx.errors.length || told(new Error(ctx.errors[0])),
   }
 }

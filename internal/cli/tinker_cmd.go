@@ -129,7 +129,7 @@ func runTinker(out *writer, g globals, ctx manifest.Context, args []string) int 
 		case "exit", "quit":
 			return exitOK
 		case "help", "?":
-			tinkerHelp(out)
+			tinkerCommandHelp(out)
 		case "schemas", "types":
 			if len(schemaNames) == 0 {
 				out.outf("(no schemas loaded — server unreachable or empty dataset)")
@@ -328,6 +328,15 @@ func tinkerSchemaNames(ctx manifest.Context, dataset string) []string {
 }
 
 func tinkerHelp(out *writer) {
+	out.outf("usage: bp tinker [--dataset <name>] [--perspective published|drafts|raw]")
+	out.outf("")
+	out.outf("  -d, --dataset <name>    choose the dataset for this session")
+	out.outf("  -P, --perspective <p>   set the initial read perspective")
+	out.outf("")
+	tinkerCommandHelp(out)
+}
+
+func tinkerCommandHelp(out *writer) {
 	out.outf("commands:")
 	out.outf("  schemas              list the dataset's content types")
 	out.outf("  query <type>         fetch the type's documents (in the active perspective)")

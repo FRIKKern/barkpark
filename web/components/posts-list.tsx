@@ -99,12 +99,13 @@ export function PostsList({
       ) : (
         <ul className="flex flex-col divide-y divide-zinc-200 dark:divide-zinc-800">
           {posts.map((post) => {
+            const slug = postSlug(post);
             const date =
               shortDate(post.publishedAt) ?? shortDate(post._updatedAt);
             return (
               <li key={post._id}>
                 <Link
-                  href={`${basePath}/${postSlug(post)}`}
+                  href={`${basePath}/${encodeURIComponent(slug)}`}
                   className="group -mx-3 flex flex-col gap-1.5 rounded-lg px-3 py-5 transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-900/60"
                 >
                   <span className="flex items-center gap-2 text-lg font-medium tracking-tight">
@@ -124,7 +125,7 @@ export function PostsList({
                   <span className="flex flex-wrap items-center gap-x-2 text-xs text-zinc-400">
                     {date ? <span>{date}</span> : null}
                     {date ? <span aria-hidden>·</span> : null}
-                    <span className="font-mono">/{postSlug(post)}</span>
+                    <span className="font-mono">/{slug}</span>
                   </span>
                 </Link>
               </li>

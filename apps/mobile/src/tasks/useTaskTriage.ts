@@ -12,7 +12,8 @@ import { getWorkerId } from './workerId'
 export interface TaskTriageHandle {
   state: TriageState
   refresh: () => void
-  stamp: (criterion: number, met: boolean, text: string) => void
+  /** False if the criteria refreshed after the screen chose the index. */
+  stamp: (criterion: number, met: boolean, text: string) => boolean
   pulse: (text: string) => void
   claim: () => void
   release: () => void
@@ -36,9 +37,14 @@ export function useTaskTriage(
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
 
   const refresh = useCallback(() => store.refresh(), [store])
+  const criteria = state.detail?.doc.criteria
   const stamp = useCallback(
-    (criterion: number, met: boolean, text: string) => store.stamp(criterion, met, text),
-    [store],
+    (criterion: number, met: boolean, text: string) => {
+      if (store.getSnapshot().detail?.doc.criteria !== criteria) return false
+      store.stamp(criterion, met, text)
+      return true
+    },
+    [store, criteria],
   )
   const pulse = useCallback((text: string) => store.pulse(text), [store])
   const claim = useCallback(() => store.claim(), [store])
