@@ -16,7 +16,7 @@ module.exports = {
   // COLD-cache run on a loaded host reproducibly reds the FIRST test of the
   // three heaviest suites (chatLifecycleWiring, chatScreenWiring, chatRichTail)
   // — the per-worker babel transform of the suite's import graph is billed to
-  // that first test. Measured: warm cache 49 suites / 866 tests green in ~10 s
+  // that first test. Measured: warm cache green in ~10 s
   // at load ~72; cold cache green in 11.5 s at load ~95 with the slowest single
   // test at 783 ms (10-core M-series, worktree at 60b08453f9) — yet the same
   // cold run at load ~27 has been observed to blow 5000 ms on exactly those

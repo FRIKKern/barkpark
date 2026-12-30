@@ -80,6 +80,7 @@ export interface LiveSearchArgs {
   q: string;
   engine: SearchEngine;
   browse: boolean;
+  signal?: AbortSignal;
 }
 
 export interface UseLiveSearch {
@@ -125,6 +126,7 @@ export function useLiveSearch(): UseLiveSearch {
       });
 
     return () => {
+      ++seqRef.current;
       channelRef.current = null;
       setReady(false);
       channel.leave();
@@ -133,11 +135,12 @@ export function useLiveSearch(): UseLiveSearch {
   }, []);
 
   const search = useCallback(
-    ({ q, engine, browse }: LiveSearchArgs): Promise<FindResponse> => {
+    ({ q, engine, browse, signal }: LiveSearchArgs): Promise<FindResponse> => {
       const channel = channelRef.current;
       if (!channel) return Promise.reject(abortError());
 
       const seq = ++seqRef.current;
+      const stale = () => signal?.aborted || seqRef.current !== seq;
       const t0 = performance.now();
 
       return new Promise<FindResponse>((resolve, reject) => {
@@ -152,7 +155,7 @@ export function useLiveSearch(): UseLiveSearch {
           })
           .receive("ok", (reply: UpstreamSearchJson & { seq?: number }) => {
             // Drop any reply that a newer keystroke has already superseded.
-            if (seqRef.current !== seq) return reject(abortError());
+            if (stale()) return reject(abortError());
             resolve(
               shapeFindResponse(reply, {
                 engine,
@@ -166,9 +169,11 @@ export function useLiveSearch(): UseLiveSearch {
             );
           })
           .receive("error", (err: unknown) =>
-            reject(new Error(`live search error: ${JSON.stringify(err)}`)),
+            reject(stale() ? abortError() : new Error(`live search error: ${JSON.stringify(err)}`)),
           )
-          .receive("timeout", () => reject(new Error("live search timed out")));
+          .receive("timeout", () =>
+            reject(stale() ? abortError() : new Error("live search timed out")),
+          );
       });
     },
     [],

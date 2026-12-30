@@ -328,17 +328,19 @@ describe('the smooth corner', () => {
     const el = doc.getElementById('it')
     return { clip: look.value(el, 'clip-path'), radius: look.value(el, 'border-radius'), image: look.value(el, 'background-image'), ring: look.value(el, 'box-shadow') }
   }
-  it('is on every knit box: 6px, no cut, no stitches, and the ring outside the box', () => {
-    expect(boxes.length).toBe(16)
-    for (const shape of Object.keys(SHAPES)) for (const slots of boxes) for (const html of ['data-corner="smooth"', 'data-profile="quiet"']) {
-      const s = at(html, nest(slots), shape)
-      const where = `${shape}, ${html}, ${slots.join(' ')}`
-      expect(s.clip, where).toBe('none')
-      expect(s.image, where).toBe('none')
-      expect(px(s.radius), where).toBe(6)
-      expect(s.ring.replace(/\s+/g, ' '), where).toMatch(/^0 0 0 2px .+, 0 0 0 4px /)
-    }
-  })
+  // Every box in both shapes, by the corner and by the profile, is slow work on a busy machine, so each pair is a test.
+  for (const shape of Object.keys(SHAPES)) for (const html of ['data-corner="smooth"', 'data-profile="quiet"'])
+    it(`is on every knit box: 6px, no cut, no stitches, and the ring outside the box, ${shape}, ${html}`, () => {
+      expect(boxes.length).toBe(16)
+      for (const slots of boxes) {
+        const s = at(html, nest(slots), shape)
+        const where = slots.join(' ')
+        expect(s.clip, where).toBe('none')
+        expect(s.image, where).toBe('none')
+        expect(px(s.radius), where).toBe(6)
+        expect(s.ring.replace(/\s+/g, ' '), where).toMatch(/^0 0 0 2px .+, 0 0 0 4px /)
+      }
+    })
   it('gives the nearest corner the last word, in both directions and on the box itself', () => {
     const button = '<button id="it" data-slot="button">Save</button>'
     expect(at('data-corner="smooth"', `<div data-corner="soft">${button}</div>`).clip).toMatch(/^polygon/)
