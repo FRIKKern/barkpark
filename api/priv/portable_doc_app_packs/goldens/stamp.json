@@ -47,10 +47,10 @@
     "limits/sheet-merges-sharing-an-origin.golden.json": "838480afc116173f3ca98ebcaac3642d1070c214a8aa245652458524a0c081b6",
     "locales/en.locale-golden.json": "501a762de22ab9d1badf4c50b165fdb4975d895e1e7fbc54cdb602a8c3d45b82",
     "locales/nb-NO.locale-golden.json": "46fb0bf33efdc75d292666f9ee55cfd452efbdd8f957a9f944e270aee6c499a0",
-    "pages/dark-en.html": "ad878dd125fbdb880fc75b0b4e9da11ca41851e4529f5c7a3080048b6324b65e",
-    "pages/dark-nb-NO.html": "68d9503d5e483d4a89529a7a03081daee826eae8c695ceb3b99e488a6f94cc1c",
-    "pages/light-en.html": "e272feac247d32a6d573097a043b4b2ba577fb76f00ccf5c506a01c460d5866a",
-    "pages/light-nb-NO.html": "7ffc70a2f499cccff6dca3bf535415d0b58f20f7c520bb746e20c542fc03d0ef"
+    "pages/dark-en.html": "0fa3453acd144b8bfe6a898b465de70da9ace43fa557190ab549d3814004ea00",
+    "pages/dark-nb-NO.html": "621be361ef72fd46b68ed707335a95408c5b3c19a85a20c374a305e972190590",
+    "pages/light-en.html": "3775410c77e3690e83811e028dc72c1241581f2ff552463ba300d3f318052421",
+    "pages/light-nb-NO.html": "b404866417c4cfbed23dd462b22c93db9563e6a7ffb9a8685189b642908e4407"
   },
   "gettext_sha256": "e4b36532b4890b0cbed2166c119cc105212a7f423a36de2bdc7544372a0cb6fe",
   "inputs": [

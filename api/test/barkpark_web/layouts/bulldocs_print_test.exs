@@ -26,7 +26,15 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
         "type" => "code-tabs",
         "tabs" => [
           %{"label" => "Shell", "language" => "sh", "value" => @tab},
-          %{"label" => "Go", "language" => "go", "value" => "InactiveCode"}
+          %{"label" => "Golang", "language" => "go", "value" => "InactiveCode"}
+        ]
+      },
+      %{
+        "id" => "systems",
+        "type" => "tabs",
+        "tabs" => [
+          %{"label" => "macOS", "blocks" => [tab_text("mac", "InactivePanel")]},
+          %{"label" => "Windows", "blocks" => [tab_text("win", "Moor with the winch.")]}
         ]
       },
       %{"id" => "clip", "type" => "video", "src" => "/media/tide.mp4", "loop" => true},
@@ -60,6 +68,10 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
     page
   end
 
+  defp tab_text(id, text) do
+    %{"id" => id, "type" => "paragraph", "content" => [%{"type" => "text", "value" => text}]}
+  end
+
   defp layout(content) do
     render_component(&BarkparkWeb.Layouts.bulldocs/1, %{
       inner_content: {:safe, content},
@@ -88,6 +100,31 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
     css = print_css()
     selector = Regex.escape(".bp-paper-article:has(> #paper-body) > :not(#paper-body)")
     assert css =~ ~r/#{selector}[^{]*\{[^}]*display: none !important/
+  end
+
+  test "print keeps the open tab's name and hides every other button", %{conn: conn} do
+    article = ".bp-paper-article > #paper-body"
+
+    hidden =
+      ~r/([^{}]+)\{[^{}]*display: none !important/
+      |> Regex.scan(print_css(), capture: :all_but_first)
+      |> Enum.join()
+
+    open_tab = ~s([role="tab"][aria-selected="true"])
+    assert hidden =~ "#{article} :is(button:not(#{open_tab}),"
+    refute hidden =~ "tablist"
+    refute hidden =~ "tabs__"
+
+    page = open_paper(conn)
+
+    for {block, open, closed} <- [
+          {"bp-code-tabs", "Shell", "Golang"},
+          {"bp-tabs", "macOS", "Windows"}
+        ] do
+      tab = "#paper-body .#{block}__strip > button.#{block}__tab"
+      assert has_element?(page, tab <> open_tab, open)
+      assert has_element?(page, tab <> ~s([role="tab"][aria-selected="false"]), closed)
+    end
   end
 
   test "printed code overrides the renderer's inline scrolling and preserves line breaks" do
@@ -140,13 +177,21 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
 
         assert length(:binary.matches(compact, "Harbournotes")) == 1
 
-        for expected <- ["The tide turns at noon.", @plain, @tab, "Harbour log"] do
+        for expected <- [
+              "The tide turns at noon.",
+              @plain,
+              "Shell",
+              @tab,
+              "Windows",
+              "Moor with the winch.",
+              "Harbour log"
+            ] do
           assert compact =~ String.replace(expected, " ", "")
         end
 
         for unwanted <-
               ~w(MiraTestreader Defaultworkspaceadmin Addblock Undo Redo Createplan Grill
-                           Shell InactiveCode BarkparkMail pdrender) do
+                           Golang InactiveCode macOS InactivePanel BarkparkMail pdrender) do
           refute compact =~ unwanted
         end
       end
@@ -212,8 +257,17 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
 
     async function checkReader(page, article, email, tui) {
       assert.ok(await article.isVisible());
-      // LiveView normally hides inactive panels when it mounts.
-      await article.locator('.bp-code-tabs__panel').nth(1).evaluate(el => el.hidden = true);
+      // LiveView normally marks the open tab and hides the other panels. Open the
+      // second plain tab so the printed name has to follow the reader's choice.
+      for (const [kind, open] of [['bp-code-tabs', 0], ['bp-tabs', 1]]) {
+        await article.locator(`.${kind}`).evaluate((block, [kind, open]) => {
+          block.querySelectorAll(`.${kind}__tab`).forEach((tab, i) => {
+            tab.setAttribute('aria-selected', String(i === open));
+            tab.classList.toggle(`${kind}__tab--active`, i === open);
+          });
+          block.querySelectorAll(`.${kind}__panel`).forEach((panel, i) => panel.hidden = i !== open);
+        }, [kind, open]);
+      }
       const code = article.locator('.bp-codeblock:visible');
       assert.equal(await code.count(), 2);
       assert.ok(await code.evaluateAll(nodes => nodes.every(el => el.scrollWidth > el.clientWidth)));
@@ -259,7 +313,11 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
       assert.ok(await article.isVisible());
       assert.equal(await page.locator('.bp-view-controls').isVisible(), false);
       assert.equal(await page.locator('main > :not(#paper-body):visible').count(), 0);
-      assert.equal(await page.locator('main :is(button, select, textarea, input):visible').count(), 0);
+      // The open tabs' names are the only controls left on paper.
+      assert.deepEqual(
+        await page.locator('main :is(button, select, textarea, input):visible').allInnerTexts(),
+        ['Shell', 'Windows']
+      );
       assert.equal(await code.count(), 2);
       assert.ok(await code.evaluateAll(nodes => nodes.every(el => {
         const box = el.getBoundingClientRect();

@@ -2135,9 +2135,10 @@
       /* Only the reader has a paper body. Leave Edit's print layout alone. */
       body.bp-tui .bp-paper-article:has(> #paper-body),
       body.bp-email .bp-paper-article:has(> #paper-body) { display: block; }
+      /* The open tab's button stays: its name says what the printed panel is. */
       .bp-paper-article:has(> #paper-body) > :not(#paper-body),
       body:has(.bp-paper-article > #paper-body) .bp-view-controls,
-      .bp-paper-article > #paper-body :is(button, [role="tablist"], .ap-control-bar) { display: none !important; }
+      .bp-paper-article > #paper-body :is(button:not([role="tab"][aria-selected="true"]), .ap-control-bar) { display: none !important; }
       /* Standalone and tabbed code both set scrolling and white-space inline. */
       .bp-paper-article > #paper-body .bp-codeblock {
         white-space: pre-wrap !important;
