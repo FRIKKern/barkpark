@@ -223,6 +223,20 @@ defmodule BarkparkWeb.QueryIdPrefixTest do
       assert ids(body) == Enum.sort(@family)
       assert body["result"]["count"] == 3
     end
+
+    test "a blank id_prefix is the same named 400 on the scoped route", %{
+      conn: conn,
+      raw_token: raw
+    } do
+      body =
+        conn
+        |> authed(raw)
+        |> get("/w/default/p/default/v1/data/query/#{@ds}/#{@type_name}?id_prefix=")
+        |> resp!(400)
+
+      assert body["error"]["code"] == "invalid_filter"
+      assert body["error"]["message"] =~ "id_prefix"
+    end
   end
 
   describe "GET /api/documents/:type — the legacy list door" do
