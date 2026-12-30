@@ -12,7 +12,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
 
   ## What it reads
 
-  The rows the plugin's own Tasks list reads (`ListQuery.page/2`): task
+  The rows the plugin's own Tasks list reads (`ListQuery.scoped_rows/2`): task
   documents in the desk's dataset, held to the desk's workspace and project
   as `/v1/tasks` holds them (`Scope.scope_to_workspace/3`, so a row with no
   project is not listed), draft twins collapsed. Every read needs a workspace
@@ -30,7 +30,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
   is a worker id, not a desk user, and a task has no subscriber list.
   """
 
-  import Ecto.Query, only: [from: 2]
+  import Ecto.Query, only: [from: 2, subquery: 1]
 
   alias Barkpark.Content.Document
   alias Barkpark.Content.DraftId
@@ -50,19 +50,27 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
   def available?(%{id: ws_id}) when is_binary(ws_id), do: PaperTaskSeam.resolver(ws_id) != nil
   def available?(_), do: false
 
+  @doc false
+  def empty_list, do: %{todo: [], done: [], more: 0, done_more: 0, done_pages: 1}
+
   @doc """
-  One list: `%{todo: rows, done: rows, more: n}`, each group the newest
-  first and one page long (`ListQuery.page_size/0`); `more` counts the To Do
-  rows past that page. `tab` is `"all"` or `"document"`; the document tab
-  with no `:target` is empty.
+  Newest first, one page of To Do and up to `:done_pages` of Done (default one).
+  `more` and `done_more` count the remaining rows in each group.
+  `tab` is `"all"` or `"document"`; the document tab with no `:target` is empty.
 
   `opts`: `:dataset`, `:workspace_id` and `:project_id` (all required), `:target`.
   """
-  @spec list(String.t(), keyword()) :: %{todo: [map()], done: [map()], more: non_neg_integer()}
+  @spec list(String.t(), keyword()) :: %{
+          todo: [map()],
+          done: [map()],
+          more: non_neg_integer(),
+          done_more: non_neg_integer(),
+          done_pages: pos_integer()
+        }
   def list("document", opts) do
     case Keyword.get(opts, :target) do
       id when is_binary(id) -> read_list(opts, id)
-      _ -> %{todo: [], done: [], more: 0}
+      _ -> empty_list()
     end
   end
 
@@ -76,16 +84,110 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
     page_opts = [dataset: dataset, readable?: readable?] ++ scope
 
     if readable?.("lifecycle_status") do
-      todo =
-        ListQuery.page(filters(ListQuery.statuses() -- (@done ++ @hidden), target), page_opts)
-
-      done = ListQuery.page(filters(@done, target), page_opts)
-      %{todo: todo.rows, done: done.rows, more: max(0, todo.total - length(todo.rows))}
+      grouped_list(page_opts, target, Keyword.get(opts, :done_pages, 1))
     else
       page = ListQuery.page(filters([], target), page_opts)
       rows = Enum.map(page.rows, &%{&1 | status: nil})
-      %{todo: rows, done: [], more: max(0, page.total - length(rows))}
+      %{empty_list() | todo: rows, more: max(0, page.total - length(rows))}
     end
+  end
+
+  # Both groups, all visible pages and their counts share one statement snapshot.
+  # Count before limiting, and fetch documents only for the IDs on screen.
+  defp grouped_list(opts, target, pages) do
+    size = ListQuery.page_size()
+    readable? = opts[:readable?]
+    base = ListQuery.scoped_rows(opts[:dataset], opts)
+    tasks = Query.collapse_twins(base, base)
+    linked = linked_to(tasks, target, readable?)
+    todo = visible_ids(linked, ListQuery.statuses() -- (@done ++ @hidden), size)
+    done = visible_ids(linked, @done, size * pages)
+    ids = from(t in subquery(todo), union_all: ^done)
+    parents? = readable?.("title") and readable?.("parent_id")
+
+    # Look up the two spellings by doc_id. A published parent wins, even
+    # when its title is nil. Both lookups use the same scoped rows.
+    rows =
+      from(d in Document,
+        join: i in subquery(ids),
+        on: i.id == d.id,
+        left_join: p in subquery(base),
+        on:
+          ^parents? and
+            p.doc_id == fragment("regexp_replace(?->>'parent_id', '^drafts\\.', '')", d.content),
+        left_join: draft in subquery(base),
+        on:
+          ^parents? and is_nil(p.id) and
+            draft.doc_id ==
+              fragment(
+                "'drafts.' || regexp_replace(?->>'parent_id', '^drafts\\.', '')",
+                d.content
+              ),
+        order_by: [desc: d.updated_at, desc: d.id],
+        select: {d, coalesce(p.title, draft.title), i.total}
+      )
+      |> Repo.all()
+
+    {done, todo} =
+      Enum.split_with(rows, fn {d, _, _} -> d.content["lifecycle_status"] in @done end)
+
+    total = group_total(done)
+
+    %{
+      todo: Enum.map(todo, &list_row(&1, readable?)),
+      more: group_total(todo) - length(todo),
+      done: Enum.map(done, &list_row(&1, readable?)),
+      done_more: total - length(done),
+      done_pages: min(pages, max(1, ceil(total / size)))
+    }
+  end
+
+  defp group_total([]), do: 0
+  defp group_total([{_, _, total} | _]), do: total
+
+  defp visible_ids(tasks, statuses, limit) do
+    from(d in tasks,
+      where: fragment("COALESCE(?->>'lifecycle_status', 'open')", d.content) in ^statuses,
+      order_by: [desc: d.updated_at, desc: d.id],
+      limit: ^limit,
+      select: %{id: d.id, total: over(count())}
+    )
+  end
+
+  defp linked_to(tasks, nil, _readable?), do: tasks
+
+  defp linked_to(tasks, id, readable?) do
+    from(d in tasks,
+      where:
+        (^readable?.("papers") and fragment("?->'papers' @> to_jsonb(?::text)", d.content, ^id)) or
+          (^readable?.("design_doc") and
+             fragment("regexp_replace(?->>'design_doc', '^drafts\\.', '')", d.content) == ^id) or
+          (^readable?.("parent_id") and
+             fragment("regexp_replace(?->>'parent_id', '^drafts\\.', '')", d.content) == ^id)
+    )
+  end
+
+  defp list_row({doc, parent_title, _}, readable?) do
+    row = view(doc, readable?)
+    parent = if is_binary(row.parent_id), do: DraftId.published_id(row.parent_id)
+
+    labels =
+      case readable?.("labels") && doc.content["labels"] do
+        values when is_list(values) -> Enum.filter(values, &is_binary/1)
+        _ -> []
+      end
+
+    # Keep ListQuery's row shape and its three-label preview.
+    row
+    |> Map.delete(:description)
+    |> Map.merge(%{
+      parent_id: parent,
+      parent_title: if(parent, do: parent_title),
+      labels: Enum.take(labels, 3),
+      more_labels: max(0, length(labels) - 3),
+      updated_at: doc.updated_at,
+      due_at: if(is_binary(row.due_at), do: row.due_at)
+    })
   end
 
   defp filters(statuses, target) do

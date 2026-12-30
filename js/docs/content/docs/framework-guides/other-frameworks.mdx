@@ -32,12 +32,23 @@ export const bp = createClient({
 
 Call it from whatever your framework calls a server-side data loader — a Remix or
 React Router `loader`, a SvelteKit `+page.server.ts` `load`, an Astro component's
-frontmatter, a Nuxt server route, an Express handler, a build script:
+frontmatter, a Nuxt server route, an Express handler, or a build script.
+
+For an index page, fetch the 20 newest posts.
 
 ```ts
 const posts = await bp.docs('post').order('_createdAt:desc').limit(20).find()
-const post = await bp.doc('post', slug, { expand: 'author' })
 ```
+
+For a post page, take `slug` from the route. This example assumes the post has
+a slug like `{ current: 'hello' }`.
+
+```ts
+const post = await bp.docs('post').eq('slug.current', slug).expand('author').findOne()
+```
+
+`findOne()` returns the first match or `null`. For plain string slugs, use
+`.eq('slug', slug)`. Use `bp.doc('post', id)` when you have the document ID.
 
 The client runs in Node, browsers, edge runtimes, and workers. Keep the token on
 the server: a client with a token can read drafts and write.

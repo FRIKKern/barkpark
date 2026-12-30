@@ -533,7 +533,9 @@ Shift+Arrow covers the whole selection) and returns `true` when it applied; unmo
 it returns `false` and does nothing. Each runs the transaction the canvas's own
 surfaces run (the format bubble, the block menu's Turn into, the palette's
 Insert), so a press is one undo step and the same ops on the wire. Commands
-less than 500 ms apart group into one undo step, as typing does. Such a host usually sets
+less than 500 ms apart can group into one undo step, as typing does. Each successful
+`moveBlock` gets its own step, and a refused move leaves undo history unchanged.
+Such a host usually sets
 `format-bubble="off"` (Inbound) and answers `bp-canvas-link-request` with its own link input.
 
 | Method | Effect |

@@ -1,7 +1,8 @@
 // An ordered list's first number (`start`), the native twin of walk.ex
 // list_start_attr/1: absent or 1 numbers from 1; any other integer numbers from
 // it; bullets and a string "5" ignore it; a nested list keeps its own start.
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { isElement } from './support/walk'
 
 import { renderBlockNative, type BlockCtx } from '../src/papers/portabledoc/blocks'
 import { light } from '../src/ui/theme'
@@ -11,10 +12,6 @@ import { light } from '../src/ui/theme'
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
 
 const paper: BlockCtx = { theme: light }
-
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
 
 function text(node: ReactNode): string {
   if (node === null || node === undefined || typeof node === 'boolean') return ''

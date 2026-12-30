@@ -15,6 +15,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -127,6 +128,16 @@ func Compose(m Model) string {
 	body := composeAt(m, width-gl-gr, height-1)
 	lines := strings.Split(body, "\n")
 	pad := strings.Repeat(" ", gl)
+	if link := m.readingLink(); link != nil {
+		// Use the real screen, even below composeAt's minimum size.
+		if m.width == 1 {
+			pad = ""
+		}
+		if m.height == 1 {
+			return pad + link[0]
+		}
+		lines = append(lines[:m.height-1-len(link)], link...)
+	}
 	var sb strings.Builder
 	sb.Grow(len(body) + len(lines)*(gl+1) + 1)
 	sb.WriteByte('\n')
@@ -386,6 +397,57 @@ func openTaskRefs(stack []Frame) map[string]bool {
 		}
 	}
 	return nil
+}
+
+// The narrow reader covers part of the document with the address or its hint.
+func (m Model) readingAddress() string {
+	if m.wide || m.topFrame().Kind == FrameBoard || m.width < 1 || m.height < 1 {
+		return ""
+	}
+	verb, url, ok := strings.Cut(m.ui.Strip.Message, " ")
+	if !ok || (verb != "open" && verb != "opening") || strings.IndexFunc(url, unicode.IsControl) >= 0 {
+		return ""
+	}
+	return url
+}
+
+// readingLink supplies the same bottom rows to the renderer and the mouse map.
+func (m Model) readingLink() []string {
+	url := m.readingAddress()
+	if url == "" {
+		return nil
+	}
+	strip := m.ui.Strip
+	gl, width, _ := m.wideGeom()
+	width = min(width, max(1, m.width-gl)) // Compose drops the gutter at one column.
+	if ansi.StringWidth(strip.Message) <= width {
+		return []string{stripStyle(strip.Role).Render(strip.Message)}
+	}
+	// Bubble Tea counts part of a non-ASCII hyperlink target as visible text.
+	clickable := strings.IndexFunc(url, func(r rune) bool { return r > unicode.MaxASCII }) < 0
+	lines := strings.Split(ansi.Hardwrap(url, width, true), "\n")
+	if len(lines) > max(1, m.height-1) { // reserve Compose's leading blank row
+		if width < 4 {
+			return []string{"↕"}
+		}
+		hint := "Add rows"
+		if clickable && ansi.StringWidth("Copy link or add rows") <= width {
+			hint = "Copy link or add rows"
+		} else if ansi.StringWidth(hint) > width {
+			hint = "Grow"
+		}
+		lines = []string{hint}
+	}
+	for i, line := range lines {
+		if width == 1 && ansi.StringWidth(line) > width {
+			return []string{"↕"} // A wide character cannot fit even on its own.
+		}
+		lines[i] = stripStyle(strip.Role).Render(line)
+		if clickable {
+			lines[i] = ansi.SetHyperlink(url) + lines[i] + ansi.ResetHyperlink()
+		}
+	}
+	return lines
 }
 
 // readingFooter is the pushed frames' one hint line (charter D18: one line per

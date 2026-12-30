@@ -26,6 +26,7 @@
 // mutating the arm that actually paints reddened nothing at all. §3–§5 therefore
 // mount ChatSessionScreen over the real store and read the real LegendList's
 // data, exactly as chatScreenWiring's probes do.
+import './support/mockExpoHaptics'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -74,13 +75,6 @@ jest.mock('../src/api/chat', () => ({
   fetchChatCapabilities: jest.fn(() => Promise.resolve(undefined)),
 }))
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-jest.mock('expo-haptics', () => ({
-  impactAsync: jest.fn(() => Promise.resolve()),
-  notificationAsync: jest.fn(() => Promise.resolve()),
-  selectionAsync: jest.fn(() => Promise.resolve()),
-  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
-  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
-}))
 
 /* ── the recorded contract ───────────────────────────────────────────────────── */
 

@@ -67,7 +67,8 @@ export default async function Page() {
           }}
         >
           <p style={{ margin: '0 0 .5rem', color: 'var(--muted)', fontSize: '.8rem' }}>
-            Fetched at request time · newest <code>{env.docType}</code>
+            Rendered at request time · {env.docId ? 'pinned' : 'most recently updated'}{' '}
+            <code>{env.docType}</code>
           </p>
           <h2 style={{ margin: '0 0 .5rem', fontSize: '1.35rem' }}>{doc.title}</h2>
           <p style={{ margin: 0, color: 'var(--muted)', fontSize: '.9rem' }}>
@@ -84,13 +85,17 @@ export default async function Page() {
           }}
         >
           <h2 style={{ margin: '0 0 .5rem', fontSize: '1.15rem', color: 'var(--fg)' }}>
-            No <code>{env.docType}</code> documents yet
+            {env.docId ? (
+              'Pinned document unavailable'
+            ) : (
+              <>No <code>{env.docType}</code> documents to show</>
+            )}
           </h2>
           <p style={{ margin: 0 }}>
-            The content link is live, but this dataset has no readable{' '}
-            <code>{env.docType}</code> documents (missing or private schema, or an
-            empty type). Publish one in Barkpark and reload — this page shows it
-            on the next request.
+            {env.docId
+              ? 'Check the document ID and make sure the document is published in Barkpark.'
+              : 'Check the document type and look for published documents in Barkpark.'}{' '}
+            Reload after making changes.
           </p>
         </article>
       )}
