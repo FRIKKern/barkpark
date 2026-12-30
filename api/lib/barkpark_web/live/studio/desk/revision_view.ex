@@ -337,7 +337,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   def footer(assigns) do
     ~H"""
     <footer id={@id} class="dk-edit-footer doc-footer revision-footer" data-desk-revision-footer>
-      <span class="save-state" role="status">
+      <span id={"#{@id}-stamp"} class="save-state" role="status">
         <BarkparkWeb.Icons.desk_icon name="restore" size={21} />
         {gettext("Revision from")} <strong>{stamp(@revision.at)}</strong>
       </span>
@@ -388,6 +388,10 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
         </div>
       </div>
       <style>
+        .dk [data-desk-revision-back] { display: none; }
+        @media (max-width: 599px) {
+          .dk [data-desk-revision-back] { display: inline-flex; align-items: center; align-self: flex-start; min-height: 44px; margin-left: 12px; padding: 4px; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 500; color: var(--bark-base-foreground); cursor: pointer; }
+        }
         .dk .revision-footer { margin: 4px; padding: 8px 8px 8px 12px; align-items: center; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-warning-soft); }
         .dk .revision-footer .save-state { display: inline-flex; align-items: center; gap: 8px; color: var(--bark-base-warning-text); }
         .dk .revision-footer .save-state strong { color: var(--bark-base-warning-text); }
