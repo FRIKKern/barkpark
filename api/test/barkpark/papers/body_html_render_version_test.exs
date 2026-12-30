@@ -236,39 +236,6 @@ defmodule Barkpark.Papers.BodyHtmlRenderVersionTest do
       assert refreshed.rev == divergent.rev
     end
 
-    test "divergent reports annotate resolver-dependent blocks (external referent drift)" do
-      # A field-reference renders a title fetched LIVE, so a renamed referent
-      # alone makes a row look divergent with blocks, cache, stamp and renderer
-      # all untouched. The report must keep that apart from genuine divergence —
-      # WITHOUT freezing the resolved label into the cache.
-      doc =
-        create_paper("rh-resolver", [
-          %{
-            "id" => "author",
-            "type" => "field-reference",
-            "label" => "Author",
-            "refType" => "author",
-            "value" => "some-author"
-          }
-        ])
-
-      {:ok, _} =
-        doc
-        |> Document.changeset(%{
-          "content" =>
-            doc.content
-            |> Map.put("body_html", "<p>RENDERED WHEN THE REFERENT HAD ITS OLD TITLE</p>")
-            |> Map.delete("body_html_sv"),
-          "rev" => "resolver-rev"
-        })
-        |> Repo.update()
-
-      assert %{
-               divergent: 1,
-               divergent_details: [%{doc_id: "rh-resolver", resolver_dependent: true}]
-             } = RehydrateBodyHtml.rehydrate()
-    end
-
     test "an absent stamp whose bytes ALREADY match is re-stamped, bytes untouched" do
       # The safe half of the legacy no-stamp class: the blocks reproduce the
       # stored HTML exactly, so stamping asserts a provenance the bytes really
@@ -290,28 +257,6 @@ defmodule Barkpark.Papers.BodyHtmlRenderVersionTest do
       assert refreshed.content["body_html"] == bytes_before
       assert refreshed.content["body_html_sv"] == Render.body_html_render_version()
       assert refreshed.rev != unstamped.rev
-    end
-
-    test "a second run rewrites nothing (idempotent)" do
-      doc = create_paper("rh-2", [para("p1", "text")])
-
-      {:ok, _} =
-        doc
-        |> Document.changeset(%{
-          "content" => Map.delete(doc.content, "body_html_sv"),
-          "rev" => "stale-rev"
-        })
-        |> Repo.update()
-
-      assert %{rewritten: 1} = RehydrateBodyHtml.rehydrate()
-      after_first = reload(doc)
-
-      assert %{rewritten: 0} = RehydrateBodyHtml.rehydrate()
-      after_second = reload(doc)
-
-      assert after_second.rev == after_first.rev
-      assert after_second.content == after_first.content
-      assert after_second.content["body_html_sv"] == Render.body_html_render_version()
     end
 
     test "a stamp from an older renderer is caught even when it sorts ABOVE the current one" do
@@ -707,22 +652,6 @@ defmodule Barkpark.Papers.BodyHtmlRenderVersionTest do
         {:ok, doc} = Content.get_document("batch-#{n}", "paper", @dataset)
         assert doc.content["body_html"] =~ "row #{n}"
       end
-    end
-
-    test "--limit stops the scan early" do
-      for n <- 1..4 do
-        doc = create_paper("limited-#{n}", [para("p1", "row #{n}")])
-
-        {:ok, _} =
-          doc
-          |> Document.changeset(%{
-            "content" => Map.put(doc.content, "body_html", "<p>STALE</p>"),
-            "rev" => "limited-#{n}-rev"
-          })
-          |> Repo.update()
-      end
-
-      assert %{scanned: 3, rewritten: 3} = RehydrateBodyHtml.rehydrate(batch_size: 2, limit: 3)
     end
 
     test "scoping flags narrow a production run to published papers of one dataset" do

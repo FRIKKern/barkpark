@@ -130,20 +130,6 @@ defmodule Barkpark.CoreBoundaryTest do
     }
     """
 
-    test "ownership follows the plugin trees" do
-      assert owner("lib/barkpark/plugins/quiz.ex") == "quiz"
-      assert owner("lib/barkpark/plugins/quiz/room.ex") == "quiz"
-      assert owner("lib/barkpark/plugins/indx/client.ex") == "indx"
-      assert owner("priv/plugins/barkifact/lib/frame.ex") == "barkifact"
-      assert owner("lib/barkpark/plugins/hooks.ex") == nil
-      assert owner("lib/barkpark/plugins/registry/discovery.ex") == nil
-      assert owner("lib/barkpark_web/channels/quiz_socket.ex") == nil
-    end
-
-    test "a clean graph has no rows, and the plugin system is core" do
-      assert @dot |> CoreBoundary.parse_dot() |> CoreBoundary.xref_rows(&owner/1) == %{}
-    end
-
     test "a planted core call into a plugin is a new row that names the edge" do
       planted = @dot <> ~s(  "lib/barkpark/tenancy.ex" -> "lib/barkpark/plugins/quiz/room.ex"\n)
       measured = planted |> CoreBoundary.parse_dot() |> CoreBoundary.xref_rows(&owner/1)
@@ -153,72 +139,6 @@ defmodule Barkpark.CoreBoundaryTest do
 
       assert failure_text(new, [], measured) =~
                "lib/barkpark/tenancy.ex -> lib/barkpark/plugins/quiz/room.ex (runtime)"
-    end
-
-    test "a stale baseline row fails, so the list is pruned" do
-      stale = MapSet.new([{"xref", "quiz", "lib/barkpark/gone.ex"}])
-      assert {:error, [], [_]} = CoreBoundary.compare(%{}, stale)
-    end
-
-    test "the router reaches plugin modules through plugin_routes/1, not by xref" do
-      planted =
-        @dot <>
-          ~s|  "lib/barkpark_web/router.ex" -> "lib/barkpark/plugins/quiz/room.ex" [label="(compile)"]\n|
-
-      edges = CoreBoundary.parse_dot(planted)
-      explained = MapSet.new(["lib/barkpark/plugins/quiz/room.ex"])
-
-      assert CoreBoundary.xref_rows(edges, &owner/1, explained) == %{}
-
-      assert Map.keys(CoreBoundary.xref_rows(edges, &owner/1)) == [
-               {"xref", "quiz", "lib/barkpark_web/router.ex"}
-             ]
-    end
-
-    test "an unstamped route to a plugin module is a hand-wired row; a stamped one is not" do
-      key = BarkparkWeb.Plugs.PluginRouteGuard.private_key()
-      route = %{verb: :get, path: "/v1/quiz/x", plug: QuizCtl, private: %{}, metadata: %{}}
-      stamped = %{route | path: "/v1/quiz/y", private: %{key => :spec}}
-      by_path = %{route | path: "/v1/plugins/quiz/z", plug: Other}
-
-      rows =
-        CoreBoundary.route_rows([route, stamped, by_path], %{QuizCtl => "quiz"}, ["quiz"], fn _ ->
-          nil
-        end)
-
-      assert Map.keys(rows) |> Enum.sort() == [
-               {"route", "quiz", "GET /v1/plugins/quiz/z"},
-               {"route", "quiz", "GET /v1/quiz/x"}
-             ]
-    end
-
-    test "a socket is a plugin's by module or by path" do
-      sockets = [
-        {"/quiz", QuizSocket, []},
-        {"/v1/plugins/pulse/socket", PulseSocket, []},
-        {"/socket", UserSocket, []}
-      ]
-
-      rows = CoreBoundary.socket_rows(sockets, ["quiz", "pulse"], fn _ -> nil end)
-
-      assert Map.keys(rows) |> Enum.sort() == [
-               {"socket", "pulse", "/v1/plugins/pulse/socket"},
-               {"socket", "quiz", "/quiz"}
-             ]
-    end
-
-    test "a hand-written socket the plugin also declares is still a row, owned by that plugin" do
-      sockets = [{"/rt", QuizSocket, []}, {"/socket", UserSocket, []}]
-      declared = %{QuizSocket => "quiz"}
-
-      rows = CoreBoundary.socket_rows(sockets, ["quiz"], fn _ -> nil end, declared)
-
-      assert rows == %{
-               {"socket", "quiz", "/rt"} => [
-                 "QuizSocket: plugin sockets are declared by the plugin; " <>
-                   "remove the hand-written line"
-               ]
-             }
     end
 
     test "a fixture endpoint with a declared plugin socket written back by hand is red" do

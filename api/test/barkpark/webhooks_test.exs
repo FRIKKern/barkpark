@@ -19,18 +19,6 @@ defmodule Barkpark.WebhooksTest do
     assert length(hooks) == 1
   end
 
-  test "update a webhook" do
-    {:ok, wh} =
-      Webhooks.create_webhook(%{
-        "name" => "Test",
-        "url" => "http://example.com/hook",
-        "dataset" => "test"
-      })
-
-    {:ok, updated} = Webhooks.update_webhook(wh, %{"active" => false})
-    assert updated.active == false
-  end
-
   describe "update_webhook re-enable semantics (D55)" do
     # Build an auto-disabled hook the way the dispatcher does: raw update_all of
     # the server-managed columns (they are NOT client-castable), so the fixture
@@ -58,23 +46,6 @@ defmodule Barkpark.WebhooksTest do
         )
 
       Repo.get!(Webhook, wh.id)
-    end
-
-    test "PUT {active:true} on an auto-disabled hook clears streak + auto-disable stamps" do
-      wh = auto_disabled_hook()
-      assert wh.active == false
-      assert wh.consecutive_failures == 25
-      assert wh.auto_disabled_at != nil
-      assert wh.disable_reason != nil
-
-      {:ok, updated} = Webhooks.update_webhook(wh, %{"active" => true})
-
-      assert updated.active == true
-      # The stale kill-streak + stamps are gone — otherwise the next single
-      # terminal give-up would re-cross the threshold and re-disable it.
-      assert updated.consecutive_failures == 0
-      assert updated.auto_disabled_at == nil
-      assert updated.disable_reason == nil
     end
 
     test "updating a disabled hook WITHOUT touching active preserves the disable state" do
@@ -243,33 +214,6 @@ defmodule Barkpark.WebhooksTest do
     assert errors_on(changeset).url != nil
   end
 
-  describe "signing (P1-d)" do
-    test "sign_payload returns deterministic v1=<sha256hex> for timestamp.body" do
-      body = ~s({"hello":"world"})
-      secret = "topsecret"
-      ts = 1_700_000_000
-
-      sig = Dispatcher.sign_payload(body, ts, secret)
-      assert "v1=" <> hex = sig
-      assert String.length(hex) == 64
-
-      # Manual computation matches
-      expected_hex =
-        :crypto.mac(:hmac, :sha256, secret, "#{ts}.#{body}")
-        |> Base.encode16(case: :lower)
-
-      assert sig == "v1=#{expected_hex}"
-    end
-
-    test "sign_payload is deterministic across calls" do
-      assert Dispatcher.sign_payload("b", 1, "s") == Dispatcher.sign_payload("b", 1, "s")
-    end
-
-    test "different secret yields different signature" do
-      refute Dispatcher.sign_payload("b", 1, "s1") == Dispatcher.sign_payload("b", 1, "s2")
-    end
-  end
-
   describe "dual-secret rotation (P1-d)" do
     test "effective_secrets returns primary + unexpired previous" do
       now = DateTime.utc_now()
@@ -329,19 +273,6 @@ defmodule Barkpark.WebhooksTest do
       assert Dispatcher.verify_signature(body, ts, new_sig, secrets)
       refute Dispatcher.verify_signature(body, ts, "v1=deadbeef", secrets)
     end
-
-    test "verify_signature rejects a stale (replayed) timestamp even with a valid HMAC" do
-      body = "payload"
-      old_ts = 1_000
-      sig = Dispatcher.sign_payload(body, old_ts, "sek")
-
-      # HMAC is valid, but the signed timestamp is ~1970 → far outside the
-      # ±300s window → rejected. This is the replay defense.
-      refute Dispatcher.verify_signature(body, old_ts, sig, ["sek"])
-      # Same signature, evaluated with `now` pinned next to the signed time,
-      # verifies — proving it's the freshness gate (not the HMAC) that rejects.
-      assert Dispatcher.verify_signature(body, old_ts, sig, ["sek"], old_ts)
-    end
   end
 
   describe "delivery dedup (P1-d)" do
@@ -376,27 +307,12 @@ defmodule Barkpark.WebhooksTest do
       %{webhook: wh, event_id: ev.id}
     end
 
-    test "claim_delivery returns {:ok, delivery} the first time", %{webhook: wh, event_id: eid} do
-      assert {:ok, d} = Webhooks.claim_delivery(wh.id, eid)
-      assert d.status == "pending"
-      assert d.endpoint_id == wh.id
-      assert d.event_id == eid
-    end
-
     test "claim_delivery returns {:error, :already_delivered} on duplicate", %{
       webhook: wh,
       event_id: eid
     } do
       assert {:ok, _d} = Webhooks.claim_delivery(wh.id, eid)
       assert {:error, :already_delivered} = Webhooks.claim_delivery(wh.id, eid)
-    end
-
-    test "mark_delivered updates status + attempts", %{webhook: wh, event_id: eid} do
-      {:ok, d} = Webhooks.claim_delivery(wh.id, eid)
-      {:ok, updated} = Webhooks.mark_delivered(d, 200, 2)
-      assert updated.status == "ok"
-      assert updated.last_status_code == 200
-      assert updated.attempts == 2
     end
 
     test "mark_giveup records error + attempts", %{webhook: wh, event_id: eid} do

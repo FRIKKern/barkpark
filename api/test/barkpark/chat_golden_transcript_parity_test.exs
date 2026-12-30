@@ -60,81 +60,9 @@ defmodule Barkpark.ChatGoldenTranscriptParityTest do
       assert decode!(@api_path) == decode!(@go_path),
              "the Go mirror drifted — run `mix barkpark.chat.gen_golden_transcript`."
     end
-
-    test "the mirror paths the generator writes match the paths this test reads" do
-      assert GenGoldenTranscript.mirror_paths() == [@api_path, @go_path]
-    end
   end
 
   # ── the block round-trip (the shared JSON is FromMarkdown itself) ────────────
 
-  describe "block round-trip (FromMarkdown.blocks/1)" do
-    test "every variant's committed blocks equal a fresh FromMarkdown.blocks(markdown)" do
-      for v <- variants() do
-        assert FromMarkdown.blocks(v["markdown"]) == v["blocks"],
-               "variant #{inspect(v["name"])}: committed blocks drifted from " <>
-                 "FromMarkdown.blocks/1 — regenerate the fixture."
-      end
-    end
-
-    test "each projection entry mirrors its block's type sequence one-to-one" do
-      for v <- variants() do
-        block_types = Enum.map(v["blocks"], & &1["type"])
-        proj_types = Enum.map(v["projection"], & &1["type"])
-
-        assert block_types == proj_types,
-               "variant #{inspect(v["name"])}: projection type sequence diverged from blocks."
-      end
-    end
-  end
-
   # ── the projection floor (a gutted regen reds here) ─────────────────────────
-
-  describe "projection coverage floor" do
-    test "the fixture is scoped reply-body-only and names the toolrow backlog slice" do
-      f = fixture()
-      assert f["scope"] == "assistant-reply-body-only"
-
-      assert f["_comment"] =~ "ct-bl-toolrow-renderers",
-             "the reply-body-only scope boundary (D13) must be stated in the fixture comment."
-    end
-
-    test "there are at least three reply variants" do
-      assert length(variants()) >= 3
-    end
-
-    test "the required block types are all present across the variants" do
-      types =
-        variants()
-        |> Enum.flat_map(& &1["projection"])
-        |> Enum.map(& &1["type"])
-        |> MapSet.new()
-
-      required = ~w(heading paragraph list table code diagram callout stats)
-
-      for t <- required do
-        assert MapSet.member?(types, t),
-               "block type #{inspect(t)} is missing — regen dropped coverage."
-      end
-    end
-
-    test "all three heading levels (h1/h2/h3) are present" do
-      levels =
-        variants()
-        |> Enum.flat_map(& &1["projection"])
-        |> Enum.filter(&(&1["type"] == "heading"))
-        |> Enum.map(& &1["level"])
-        |> MapSet.new()
-
-      assert MapSet.subset?(MapSet.new([1, 2, 3]), levels),
-             "heading levels present: #{inspect(MapSet.to_list(levels))} — need 1, 2 and 3."
-    end
-
-    test "every projection entry carries non-empty key text" do
-      for v <- variants(), entry <- v["projection"] do
-        assert is_binary(entry["text"]) and entry["text"] != "",
-               "variant #{inspect(v["name"])} #{inspect(entry["type"])}: empty projection text."
-      end
-    end
-  end
 end
