@@ -88,13 +88,30 @@ const FILLED: Record<string, { block: Record<string, unknown>; shows: string }> 
   'prose beside a blank leaf': { block: { type: 'paragraph', content: [leaf(' '), leaf('after')] }, shows: ' after' },
   // Authored, even with no visible glyph: a marked run keeps its paragraph.
   'a marked whitespace run': { block: { type: 'paragraph', content: [leaf(' ', { marks: ['strong'] })] }, shows: ' ' },
-  // A legacy text-keyed leaf is content to the emptiness test (React's
-  // textLeafValue dual-read), so the paragraph is kept.
   'a legacy text-keyed leaf': {
     block: { type: 'paragraph', content: [{ type: 'text', text: 'legacy' }] },
-    shows: '',
+    shows: 'legacy',
   },
 }
+
+describe('legacy text in the mobile reader', () => {
+  it('keeps marked words in a list and prefers a non-empty value, including zero', () => {
+    const content = [
+      { type: 'text', text: 'Open', marks: ['strong'] },
+      leaf('', { text: ' issues ' }),
+      leaf('today: ', { text: 'yesterday: ' }),
+      { type: 'text', value: 0, text: 'one' },
+    ]
+    const list = { type: 'list', items: [{ content }] }
+    expect(text(renderBlockNative(list, paper, 0))).toBe('•Open issues today: 0')
+  })
+
+  it('keeps the words when inline code flattens its children', () => {
+    const code = { type: 'code', children: [leaf('git '), { type: 'text', text: 'status' }] }
+    const block = { type: 'paragraph', content: [code] }
+    expect(text(renderBlockNative(block, paper, 0))).toBe('git status')
+  })
+})
 
 describe('an empty paragraph renders nothing (#36585)', () => {
   it.each(Object.entries(EMPTY))('%s → no element', (_name, block) => {
