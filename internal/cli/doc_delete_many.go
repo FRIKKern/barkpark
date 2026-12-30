@@ -4,9 +4,9 @@ package cli
 // documents in one command, as `sanity documents delete <id> <id>...` does.
 //
 // One id is the manifest verb doc.delete, untouched. With more than one id
-// this built-in runs that same manifest verb once per id through runCommand,
-// so the prod confirm, --dry-run and the claimed-draft guards apply to each
-// delete exactly as they do to a single one. It prints one line per id and
+// this built-in runs that same manifest verb once per id. A local target
+// is confirmed once for the batch. Each delete still has its own dry run
+// and claimed-draft guards. It prints one line per id and
 // exits non-zero when any delete failed.
 
 import (
@@ -68,11 +68,12 @@ func deleteDocsOneByOne(out *writer, g globals, ctx manifest.Context, m *manifes
 		return usageErrf(out, func() { usageCommand(out, cmd) }, "doc delete: name a type and at least one id")
 	}
 	typ, ids := pos[0], pos[1:]
+	confirm := localBatchConfirmation(out, g, ctx, cmd)
 	var failed []string
 	first := exitOK
 	for i, id := range ids {
 		args := append([]string{typ, id}, flags...)
-		code := runCommand(out, g, ctx, m, cmd, args)
+		code := runCommandStep(out, g, ctx, m, cmd, args, confirm)
 		if code == exitOK {
 			if g.dryRun {
 				out.errf("would delete  %s", id)

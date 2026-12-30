@@ -73,7 +73,16 @@ export function GraphLanding({
   );
 
   return (
-    <div className="relative h-full w-full bg-graph-canvas">{/* always-dark Obsidian graph canvas — --color-graph-canvas is the emitted theme-INVARIANT token (design/tokens.json color.graphCanvas): the panel deliberately stays dark in BOTH light + dark modes. */}
+    <GraphView
+      className="bg-graph-canvas"
+      nodes={nodes}
+      edges={edges}
+      rootId={rootId}
+      matches={matches}
+      hoveredId={hoveredId}
+      onNodeClick={onNodeClick}
+      onNodeHover={onNodeHover}
+    >
       {/* Caption — quiet top-left overlay in the dark Obsidian aesthetic. It sits
           above the canvas but lets pointer events through to the graph. */}
       <div className="pointer-events-none absolute left-5 top-5 z-20 max-w-xs select-none">
@@ -94,16 +103,6 @@ export function GraphLanding({
           </p>
         ) : null}
       </div>
-
-      <GraphView
-        nodes={nodes}
-        edges={edges}
-        rootId={rootId}
-        matches={matches}
-        hoveredId={hoveredId}
-        onNodeClick={onNodeClick}
-        onNodeHover={onNodeHover}
-      />
-    </div>
+    </GraphView>
   );
 }

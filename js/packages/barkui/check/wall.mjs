@@ -23,7 +23,7 @@ export const ALLOWED = {
   Request: [...EVERY, 'url'],
 }
 /** The protocol commands a CDP session may send: reads, isolated worlds and scripts. No command of the Input domain. */
-export const CDP_ALLOWED = ['Accessibility.getPartialAXTree', 'DOM.describeNode', 'DOM.getDocument', 'DOM.querySelector', 'Page.addScriptToEvaluateOnNewDocument', 'Page.createIsolatedWorld', 'Page.enable', 'Page.getFrameTree', 'Runtime.enable', 'Runtime.evaluate', 'Runtime.getProperties', 'Runtime.releaseObjectGroup']
+export const CDP_ALLOWED = ['Accessibility.getPartialAXTree', 'DOM.describeNode', 'DOM.getDocument', 'DOM.querySelector', 'Page.addScriptToEvaluateOnNewDocument', 'Page.createIsolatedWorld', 'Page.enable', 'Page.getFrameTree', 'Runtime.addBinding', 'Runtime.enable', 'Runtime.evaluate', 'Runtime.getProperties', 'Runtime.releaseObjectGroup']
 /** The kinds of plain data a library call may hand back as they are: every other value it hands back (an object of
     any class, a function) is a wall object, whatever its kind. Primitives pass; arrays and plain objects pass with
     each value in them walled by the same rule. */
