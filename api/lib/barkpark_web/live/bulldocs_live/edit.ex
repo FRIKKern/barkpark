@@ -1085,18 +1085,8 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
     })
   end
 
-  defp handle_result({:error, {:constraint, message, _op}}, socket, request_id) do
-    socket
-    |> put_flash(:error, constraint_flash(message))
-    |> assign(:save_status, "Save failed")
-    |> assign(:last_save_ok?, false)
-    |> assign(:last_save_result, %{
-      saved: false,
-      request_id: request_id,
-      changed: false,
-      history_step: nil
-    })
-  end
+  defp handle_result({:error, {:constraint, message, _op} = reason}, socket, request_id),
+    do: refuse_ops(socket, constraint_flash(message), request_id, reason)
 
   # Owner ruling #21: a private field bound into the body is refused with the
   # same banner as a lifecycle halt, carrying the guard's message.
@@ -1130,17 +1120,19 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
     )
   end
 
-  defp handle_result({:error, _reason}, socket, request_id) do
+  defp handle_result({:error, reason}, socket, request_id),
+    do: refuse_ops(socket, "Edit failed", request_id, reason)
+
+  # A refusal of the operations themselves names its rule, so the canvas host
+  # drops the batch (see `SharedPaper.RefusedOps`).
+  defp refuse_ops(socket, flash, request_id, reason) do
+    result = %{saved: false, request_id: request_id, changed: false, history_step: nil}
+
     socket
-    |> put_flash(:error, "Edit failed")
+    |> put_flash(:error, flash)
     |> assign(:save_status, "Save failed")
     |> assign(:last_save_ok?, false)
-    |> assign(:last_save_result, %{
-      saved: false,
-      request_id: request_id,
-      changed: false,
-      history_step: nil
-    })
+    |> assign(:last_save_result, Map.merge(result, SharedPaper.RefusedOps.rejection(reason)))
   end
 
   defp revision(n) when is_integer(n) and n >= 0, do: {:ok, n}

@@ -11,10 +11,10 @@ Editing (D12): v1 scalar/ref/array inline; v2 read-only→docs/contracts/schema-
 - **Go:** `go.mod` pins 1.26; bump WASM_GO_VERSION too
 
 ## `bp tasks` — live portrait task board
-Pane `internal/taskboard`. REFRESH `events.go`: SSE→keyset poll `/v1/tasks/events`, re-list on delta only; 2s→30s adaptive, 5s heavy floor; `r` forces. NAV (D11): `enter` descends board→task→paper→children…; `esc` up. **Mouse**: wheel; click selects+activates; hover previews; `M` toggles; `↑N`/`↓N` markers scroll, never enter (D119/D121). Divider drags; `DetailsPaneRatio` in `taskboard-preferences.json`. Tasks read at a centered 80-col measure. ACTS `c`/`x`/`o`/`r`. `spine.go spineRows`=sole paint+cursor producer; `compose.go Compose`=`View()`. `bp tasks`≠`bp task …`. Hermetic gate: `taskboard-drive/drive.sh DRIVE_MODE=hermetic`, `hermetic-proof.sh`.
+Pane `internal/taskboard`. REFRESH `events.go`: SSE→keyset poll `/v1/tasks/events`, re-list on delta only; 2s→30s adaptive, 5s heavy floor; `r` forces. NAV (D11): `enter` descends board→task→paper→children…; `esc` up. **Mouse**: wheel; click selects+activates; hover previews; `M` toggles; `↑N`/`↓N` markers scroll, never enter (D119/D121). Divider drags; `DetailsPaneRatio` in `taskboard-preferences.json`. Tasks read at a centered 80 cols. ACTS `c`/`x`/`o`/`r`. `spine.go spineRows`=sole paint+cursor producer; `compose.go Compose`=`View()`. `bp tasks`≠`bp task …`. Hermetic gate: `taskboard-drive/drive.sh DRIVE_MODE=hermetic`, `hermetic-proof.sh`.
 
 ## `bp chat` — native terminal chat client
-Pane `internal/chat`. Launch=picker. `reduce.go` `Reduce` settles at `result`, live-tails, handles interrupt (`aborted_streaming` non-error, 8s wedge) + ⧗ queued. `render.go` `renderAssistantDoc`=one `pdrender` RenderDoc/message. PATCH state on leave, re-GET on resume. Keys→cheatsheets/tui.md. Shelf: `a` archives, `s` opens, `enter`/`u` restores; `bp chat unarchive <id>`, `ls --archived`.
+Pane `internal/chat`. Launch=picker. `reduce.go` `Reduce` settles at `result`, live-tails, handles interrupt (`aborted_streaming` non-error, 8s wedge) + ⧗ queued. `render.go` `renderAssistantDoc`=one `pdrender` RenderDoc/message. PATCH state on leave, re-GET on resume. Keys→cheatsheets/tui.md. Shelf: `a` archives, `s` opens, `enter`/`u` restores; `bp chat unarchive <id> --yes`, `ls --archived`.
 
 ## Code anchors
 - cmd/barkpark/paper.go — func buildPaperContent, func isPaper

@@ -6,7 +6,7 @@ defmodule Barkpark.PortReaperTest do
   """
   use ExUnit.Case, async: true
 
-  alias Barkpark.PortReaper
+  alias Barkpark.{PortReaper, RawFile, RawPath}
   alias Barkpark.Test.OsProcess
 
   defp spawn_eof_ignorer do
@@ -42,13 +42,13 @@ defmodule Barkpark.PortReaperTest do
 
   test "Port.close/1 is called in api/lib ONLY by the reaper" do
     lib = Path.expand("../../lib", __DIR__)
-    files = Path.wildcard(Path.join(lib, "**/*.ex"))
+    files = RawPath.wildcard(Path.join(lib, "**/*.ex"))
     # Positive control: the scan reaches the file that MUST contain a call.
     assert Path.join(lib, "barkpark/port_reaper.ex") in files
 
     callers =
       for file <- files,
-          {line, n} <- file |> File.read!() |> String.split("\n") |> Enum.with_index(1),
+          {line, n} <- file |> RawFile.read!() |> String.split("\n") |> Enum.with_index(1),
           not String.starts_with?(String.trim_leading(line), "#"),
           String.contains?(line, "Port.close("),
           do: "#{Path.relative_to(file, lib)}:#{n}"
@@ -76,8 +76,9 @@ defmodule Barkpark.PortReaperTest do
     assert_receive {^port, {:data, "closed\n"}}, 5_000
     Process.flag(:trap_exit, true)
     Port.command(port, "write into the closed pipe\n")
-    assert_receive {:EXIT, ^port, :epipe}, 5_000
+    await_epipe(port, System.monotonic_time(:millisecond) + 5_000)
     assert PortReaper.os_pid(port) == nil
+    assert OsProcess.alive?(os_pid)
 
     assert PortReaper.reap(port, os_pid) == :ok
 
@@ -90,5 +91,19 @@ defmodule Barkpark.PortReaperTest do
     PortReaper.reap(port)
     assert PortReaper.reap(port) == :ok
     assert PortReaper.reap(nil) == :ok
+  end
+
+  # A write can succeed while another copy of the read end is still open.
+  defp await_epipe(port, deadline) do
+    remaining = max(0, deadline - System.monotonic_time(:millisecond))
+
+    receive do
+      {:EXIT, ^port, reason} -> assert reason == :epipe
+    after
+      min(25, remaining) ->
+        assert System.monotonic_time(:millisecond) < deadline, "no :epipe within 5000 ms"
+        send(port, {self(), {:command, "x"}})
+        await_epipe(port, deadline)
+    end
   end
 end

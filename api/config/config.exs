@@ -60,6 +60,9 @@ config :barkpark, BarkparkWeb.Endpoint,
 # :endpoint_port) and `Barkpark.StudioChat.Endpoints` still answers.
 config :barkpark, :studio_chat, endpoint: BarkparkWeb.Endpoint
 
+# Who may still send a chat message that waited (`Barkpark.ChatHosts.SenderAccess`).
+config :barkpark, :chat_sender_access, BarkparkWeb.ChatSenderAccess
+
 # Configure Elixir's Logger
 # Tenant scope keys (workspace_id/workspace_slug/project_id/dataset) are stamped
 # by BarkparkWeb.Plugs.TenantLogMetadata (API pipelines) + StudioLive (LiveView)
@@ -72,12 +75,24 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
-# Request params a debug-level log line shows as [FILTERED]. Phoenix's default
-# is only "password"; a pairing also carries its poll `secret` (the app's
-# start and collect) and the typed `code` (Studio's lookup). Keys match by
-# substring, so `client_secret` and the like are covered too. `html` keeps a
-# whole uploaded page (the ecosystem panel snapshot) out of the log.
-config :phoenix, :filter_parameters, ["password", "secret", "code", "html"]
+# Params that a log line shows as [FILTERED]: request, LiveView and socket
+# params. This list replaces Phoenix's default (`password` and `token`), so
+# both stay listed. A pairing also carries its poll `secret` (the app's start
+# and collect) and the typed `code` (Studio's lookup). `private_key`,
+# `credential` and `settings_json` are the plugin and connector forms. Keys
+# match by substring, so `client_secret` and `github.private_key` are covered
+# too. `html` keeps a whole uploaded page (the ecosystem panel snapshot) out of
+# the log.
+config :phoenix, :filter_parameters, [
+  "password",
+  "token",
+  "secret",
+  "code",
+  "private_key",
+  "credential",
+  "settings_json",
+  "html"
+]
 
 # Register the JS SDK's vendor Accept header so it resolves to the JSON error
 # format above instead of falling through to ErrorHTML. Mapping it under the

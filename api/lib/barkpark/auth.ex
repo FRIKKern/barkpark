@@ -1292,7 +1292,7 @@ defmodule Barkpark.Auth do
 
     * every live user session is revoked (Studio signs them out now);
     * every workspace seat the account holds is dropped together with its
-      pending access requests;
+      pending access requests and invitation;
     * every live api token it OWNS (`owner_user_id`) is revoked — the tokens
       it minted for itself in Studio, admin-grade ones included, which is the
       escalation the ruling closes;

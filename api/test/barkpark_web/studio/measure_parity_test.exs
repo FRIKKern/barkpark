@@ -104,6 +104,8 @@ defmodule BarkparkWeb.Studio.MeasureParityTest do
   """
   use ExUnit.Case, async: true
 
+  alias Barkpark.{RawFile, RawPath}
+
   @moduletag :studio_measure_parity
 
   @root Path.expand("../../../lib/barkpark_web/layouts/root.html.heex", __DIR__)
@@ -147,7 +149,7 @@ defmodule BarkparkWeb.Studio.MeasureParityTest do
   # this file cares about is that each rendered root carries `data-role`.
   @expected_root_count 6
 
-  defp css, do: File.read!(@root)
+  defp css, do: RawFile.read!(@root)
 
   # Strip CSS comments so the long design prose in this sheet (which quotes
   # nearly every selector below) can never be mistaken for a live rule.
@@ -382,7 +384,7 @@ defmodule BarkparkWeb.Studio.MeasureParityTest do
   # on a different line than `class` in both.
   defp panel_roots do
     for path <- studio_sources(),
-        lines = String.split(File.read!(path), "\n"),
+        lines = String.split(RawFile.read!(path), "\n"),
         {line, idx} <- Enum.with_index(lines, 1),
         Regex.match?(~r/class=(\{|")[^\n]*\beditor-panel\b(?!-)/, line),
         do: {Path.relative_to(path, @lib), idx, whole_tag(lines, idx)}
@@ -408,7 +410,7 @@ defmodule BarkparkWeb.Studio.MeasureParityTest do
 
   defp studio_sources do
     for dir <- ~w(live/studio components), ext <- ~w(ex heex), reduce: [] do
-      acc -> acc ++ Path.wildcard(@lib <> "/" <> dir <> "/**/*." <> ext)
+      acc -> acc ++ RawPath.wildcard(@lib <> "/" <> dir <> "/**/*." <> ext)
     end
   end
 
@@ -877,7 +879,9 @@ defmodule BarkparkWeb.Studio.MeasureParityTest do
 
     test "the reader shell and the Studio surface declare the SAME ladder" do
       studio = gutter_ladder!(css(), @reader_selector, "root.html.heex")
-      reader = gutter_ladder!(File.read!(@bulldocs), @reader_shell_selector, "bulldocs.html.heex")
+
+      reader =
+        gutter_ladder!(RawFile.read!(@bulldocs), @reader_shell_selector, "bulldocs.html.heex")
 
       assert studio == reader,
              """
@@ -903,7 +907,8 @@ defmodule BarkparkWeb.Studio.MeasureParityTest do
       # while walking the ladder somewhere else still has to come back here and
       # say so. 390 - 2*16 = 358px of column = 41.8 characters per line, measured
       # by Range rects on /papers/heggemsnes-act (35.4 at the old 20px gutter).
-      ladder = gutter_ladder!(File.read!(@bulldocs), @reader_shell_selector, "bulldocs.html.heex")
+      ladder =
+        gutter_ladder!(RawFile.read!(@bulldocs), @reader_shell_selector, "bulldocs.html.heex")
 
       assert {:base, 40} == hd(ladder),
              "the base gutter moved to #{inspect(hd(ladder))}; the 580px reading " <>
@@ -942,7 +947,7 @@ defmodule BarkparkWeb.Studio.MeasureParityTest do
     end
 
     defp reader_shell_padding! do
-      src = File.read!(@bulldocs)
+      src = RawFile.read!(@bulldocs)
 
       block =
         case Enum.filter(
@@ -978,7 +983,7 @@ defmodule BarkparkWeb.Studio.MeasureParityTest do
       # at all — while the evidence-band literals two lines above it (`calc(100vw
       # - 32px)`, i.e. 2 x 16) were written for a DIFFERENT gutter again. Three
       # numbers, one edge. A literal here is how that comes back.
-      bodies = media_bodies(File.read!(@bulldocs), @reader_shell_selector)
+      bodies = media_bodies(RawFile.read!(@bulldocs), @reader_shell_selector)
 
       assert bodies != [],
              "no `@media` block restyles `#{@reader_shell_selector}` any more — " <>
@@ -1004,7 +1009,7 @@ defmodule BarkparkWeb.Studio.MeasureParityTest do
       # The mirror of the Studio-side desync guard above, on the other sheet.
       # Redeclare without consuming and the token is dead decoration; the padding
       # that renders is then whatever an earlier block left behind.
-      for {header, body} <- media_bodies(File.read!(@bulldocs), @reader_shell_selector),
+      for {header, body} <- media_bodies(RawFile.read!(@bulldocs), @reader_shell_selector),
           body =~ ~r/--paper-gutter\s*:/ do
         assert body =~ ~r/padding\s*:[^;}]*var\(\s*--paper-gutter\s*\)/,
                """
@@ -1019,7 +1024,7 @@ defmodule BarkparkWeb.Studio.MeasureParityTest do
       # The band's width used to be `calc(100vw - 32px)` — correct for a 16px
       # gutter, in a block whose padding rendered 20. The band edge and the prose
       # edge were 4px apart by construction, at every narrow width.
-      bodies = media_bodies(File.read!(@bulldocs), @reader_shell_selector)
+      bodies = media_bodies(RawFile.read!(@bulldocs), @reader_shell_selector)
 
       widths =
         for {_h, body} <- bodies,
@@ -1056,7 +1061,7 @@ defmodule BarkparkWeb.Studio.MeasureParityTest do
 
     defp reader_ground! do
       value!(
-        blocks!(File.read!(@bulldocs), @reader_ground_selector),
+        blocks!(RawFile.read!(@bulldocs), @reader_ground_selector),
         "background",
         @reader_ground_selector
       )
@@ -1091,7 +1096,7 @@ defmodule BarkparkWeb.Studio.MeasureParityTest do
     test "the reader ground selector matches EXACTLY one rule (guard non-vacuity)" do
       # blocks!/2 already refuses zero; this pins ONE, so a second `body:has(...)`
       # rule cannot introduce a source-order-dependent winner the pins above miss.
-      assert length(blocks!(File.read!(@bulldocs), @reader_ground_selector)) == 1
+      assert length(blocks!(RawFile.read!(@bulldocs), @reader_ground_selector)) == 1
     end
   end
 end

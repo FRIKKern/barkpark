@@ -342,7 +342,7 @@ export function readAsMarkdown(canvas, text, vocab) {
   Object.assign(canvas._paste, { came: markdownText(text, numbered), unnumbered: markdownText(text, true, true), bullets: !numbered });
 }
 
-function say(canvas, doc, maps, { before, came, unnumbered, bullets, links, body, hrefs = [], items = [], own, over, plain, written, names }) {
+function say(canvas, doc, maps, { before, came, unnumbered, bullets, links, body, hrefs = [], items = [], own, over, plain, written, names, where }) {
   const places = placesOf(maps);
   // Markdown is read without the numbers that its lists show (markdownText).
   const put = textIn(doc, places, links, links && unnumbered === undefined);
@@ -379,8 +379,9 @@ function say(canvas, doc, maps, { before, came, unnumbered, bullets, links, body
     return page && within(solid(came), solid(plain)) && lost(plain, textIn(page.doc, placesOf(page.maps))) === null
       && (what || !labels.length || standsBefore(plain, labels));
   };
-  canvas._showHTMLPasteNotice([renumbered ? (signs ? t(BOTH) : t(NUMBER)) : signs ? t(SIGNS) : what && !without ? t(SOME) : unlinked && t(ADDRESS), labelled && t(LABEL), also, (what || labelled) && instead() && t(PLAIN, { keys: plainPasteKeys() })].filter(Boolean).join(" "));
-  if (signs && !renumbered && !labelled && !also) goesAway(canvas);
+  // `where` its picture went is told together with what was left out: one notice, and it holds both.
+  canvas._showHTMLPasteNotice([where, renumbered ? (signs ? t(BOTH) : t(NUMBER)) : signs ? t(SIGNS) : what && !without ? t(SOME) : unlinked && t(ADDRESS), labelled && t(LABEL), also, (what || labelled) && instead() && t(PLAIN, { keys: plainPasteKeys() })].filter(Boolean).join(" "));
+  if (signs && !renumbered && !labelled && !also && !where) goesAway(canvas);
 }
 
 // By itself after so long, unless somebody is at it. (Any notice goes when the person writes on: _clearFigureConstraint.)

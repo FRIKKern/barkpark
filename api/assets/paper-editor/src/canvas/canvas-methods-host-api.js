@@ -4,6 +4,7 @@ import { tableAction } from "./table-node.js";
 import { resolveInput } from "./pending-resolution.js";
 import { markdownToBlocks } from "../markdown.js";
 import { CANVAS_SLASH_ITEMS, insertFilterFor } from "./canvas-menu-catalog.js";
+import { pickSelectedImage } from "./canvas-methods-paste-media.js";
 import { insertSlashTypeAtSelection } from "./command-palette.js";
 import {
   commentRangesState,
@@ -316,7 +317,7 @@ export function _toolbarVocabulary() {
     if (serverBuildsInsert(type, this._hostBuildsInserts())) return this._insertViaServer(type, { replaceSlashLine: false });
     const level = attrs && Number.isInteger(attrs.level) ? attrs.level : item.level;
     const done = insertSlashTypeAtSelection(this._editor, type, undefined, level ? { level } : undefined);
-    if (done && type === "image") this._pickInsertedImage();
+    if (done && type === "image") pickSelectedImage(this);
     return done;
   }
 

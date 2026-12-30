@@ -43,6 +43,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.PostedRows
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.RefusedSave
+  alias BarkparkWeb.Studio.StudioLive.RejoinWords
   alias BarkparkWeb.Studio.StudioLive.Shared
 
   # [untitled-is-a-fallback-not-a-seed] A new document is born WITHOUT a
@@ -773,13 +774,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   def autosave(%{"_target" => ["undefined"]}, socket), do: {:noreply, socket}
 
   def autosave(params, socket) when is_map(params) do
-    if PostIdentity.ours?(params, socket),
-      do: KeptPicks.through(params, socket, &autosave_open(&1, &2, :page)),
-      else: {:noreply, socket}
+    cond do
+      not PostIdentity.ours?(params, socket) -> {:noreply, socket}
+      RejoinWords.told?(params) -> {:noreply, RejoinWords.tell(params, socket)}
+      true -> KeptPicks.through(params, socket, &autosave_page/2)
+    end
   end
 
   def autosave(_params, socket) do
     {:noreply, socket}
+  end
+
+  # Words written while the connection was down come one field in a post.
+  defp autosave_page(params, socket) do
+    save = fn -> autosave_open(params, socket, :page) end
+
+    if RejoinWords.only?(params),
+      do: RejoinWords.around(socket, target_key(params, socket.assigns[:editor_schema]), save),
+      else: save.()
   end
 
   @doc """
@@ -836,6 +848,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
     case params
          |> fold_dot_paths(socket)
+         |> RejoinWords.only(params, socket)
          |> KeptRows.only_stored(base_form(socket), params, socket.assigns[:editor_schema])
          |> KeyOnce.only_once(base_form(socket))
          |> KeptCodes.only_touched(base_form(socket), socket.assigns[:editor_schema]) do
@@ -918,7 +931,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         saved =
           written
           |> assign(editor_text_held: text_held)
-          |> RemoteValues.settle(socket, keys -- RefusedSave.keys(written), doc, path)
+          |> RemoteValues.settle(socket, keys -- RefusedSave.not_written(written), doc, path)
 
         bases = based.assigns[:editor_field_bases] || %{}
 
@@ -936,8 +949,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
           |> TextUnderLock.hold(text_held, doc)
           |> TextRejoin.hold(typed)
           |> TextConfirmed.confirm(targets, posted)
-          |> RowConfirmed.confirm(rows, sent, params["_bp_seen"])
-          |> PlainRowText.confirm(plain, sent, params["_bp_seen"])
+          |> RowConfirmed.confirm(RejoinWords.own(rows, params), sent, params["_bp_seen"])
+          |> PlainRowText.confirm(RejoinWords.own(plain, params), sent, params["_bp_seen"])
 
         {saved, held} = RichTextRemote.UnderLock.acts(saved, held, rich, {doc, posted})
 
@@ -1062,7 +1075,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     {dotted, rest} =
       Enum.split_with(params, fn {k, v} ->
         doc_key?(k) and foldable?(k, v, touched) and
-          not kept_value?(k, v, targets, {row_keys, base_form})
+          not kept_value?(k, v, targets, {row_keys, base_form, socket})
       end)
 
     if dotted == [] do
@@ -1226,7 +1239,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # set. A top-level field is unset by writing "" (the save takes the key
   # off). Inside an array row nothing is unset outward, as TanStack's: the
   # language only loses its key, and an object left empty stays `{}`.
-  defp unset_language(doc, parent, lang) do
+  # Also one emptied while the connection was down (`RejoinWords.only/3`).
+  @doc false
+  def unset_language(doc, parent, lang) do
     case value_at(doc, parent) do
       %{} = map when not is_struct(map) ->
         left = Map.delete(map, lang)
@@ -1346,17 +1361,36 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # The stored value is read at the row the post is for: by its posted `_key`,
   # where the row is now (`row_path/4`), never at the posted index, which
   # after another editor moved the rows holds another row (task-9dc943bf59b530fa).
-  defp kept_value?(key, "", targets, {row_keys, form}) do
-    key not in targets and
+  #
+  # A codelist over a stored number posts the number's text ("7" for 7,
+  # `CodelistField`). That is kept as the number by the same rule
+  # (task-06f9fe167ea290dc).
+  defp kept_value?(key, value, targets, {row_keys, form, socket}) do
+    (value == "" or number_text?(value)) and key not in targets and
       with [_ | _] = path <- StudioLive.parse_path(key),
            {:ok, path} <- row_path(path, row_keys, form, nil) do
-        stored_at(form, path) |> then(&(not is_nil(&1) and not is_binary(&1)))
+        case stored_at(form, path) do
+          stored when value == "" ->
+            not is_nil(stored) and not is_binary(stored)
+
+          stored when is_number(stored) ->
+            to_string(stored) == value and
+              match?(%{"type" => "codelist"}, Shared.find_field_by_path(socket, path))
+
+          _ ->
+            false
+        end
       else
         _ -> false
       end
   end
 
-  defp kept_value?(_key, _value, _targets, _form), do: false
+  # What `to_string/1` can make of a number, told by its start and length, so
+  # a long text's path is not walked for it.
+  defp number_text?(<<c, _::binary>> = value) when c in ?0..?9 or c == ?-,
+    do: byte_size(value) <= 32
+
+  defp number_text?(_value), do: false
 
   defp doc_key?(key), do: is_binary(key) and String.starts_with?(key, "doc[")
 

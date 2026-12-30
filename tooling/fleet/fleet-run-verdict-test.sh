@@ -246,6 +246,9 @@ else
   fi
 fi
 
+hr "bp-read.sh and its callers, against replayed refusals"
+if BR_OUT=$(python3 "$HERE/../../scripts/lib/bp_read_test.py" 2>&1); then ok "bp_read_test.py: $(grep '^Ran ' <<<"$BR_OUT")"; else bad "bp_read_test.py: $BR_OUT"; fi
+
 hr "beat — fleet_beat passes --yes (bp refuses a non-tty prod write without it) and says a refusal"
 : >"$BP_LOG"
 fleet_beat idle 1 >/dev/null 2>&1

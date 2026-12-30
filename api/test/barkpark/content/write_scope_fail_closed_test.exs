@@ -33,21 +33,23 @@ defmodule Barkpark.Content.WriteScopeFailClosedTest do
 
   @invalid_dataset "Not-Valid"
 
-  setup do
+  setup %{conn: conn} do
+    # This test's own token: a shared one queues the async files (gh-36553).
+    token = "write-scope-#{System.unique_integer([:positive])}"
+
     Barkpark.Auth.create_token(
-      "barkpark-dev-token",
+      token,
       "dev",
       "test",
       ["read", "write", "admin"],
       Barkpark.TenancyFixtures.default_workspace_id!()
     )
 
-    :ok
+    {:ok, conn: put_req_header(conn, "authorization", "Bearer " <> token)}
   end
 
   defp do_mutate(conn, dataset, body) do
     conn
-    |> put_req_header("authorization", "Bearer barkpark-dev-token")
     |> put_req_header("content-type", "application/json")
     |> post("/v1/data/mutate/#{dataset}", Jason.encode!(body))
   end

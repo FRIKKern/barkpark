@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -174,35 +173,6 @@ func TestRunVercelUnknownSubcommand(t *testing.T) {
 	}
 }
 
-func TestVercelSeedIDs(t *testing.T) {
-	seed := []byte(`{"mutations":[
-		{"createOrReplace":{"_id":"place-a","_type":"place"}},
-		{"create":{"_id":"place-b","_type":"place"}},
-		{"createOrReplace":{"title":"no id here"}}
-	]}`)
-	ids, err := vercelSeedIDs(seed)
-	if err != nil {
-		t.Fatalf("vercelSeedIDs error: %v", err)
-	}
-	want := []string{"place-a", "place-b"}
-	if !reflect.DeepEqual(ids, want) {
-		t.Errorf("vercelSeedIDs = %v, want %v", ids, want)
-	}
-}
-
-// The publish payload must carry BOTH id AND type per mutation (id-only 400s).
-func TestVercelPublishPayload(t *testing.T) {
-	pub := vercelPublishPayload([]string{"place-a", "place-b"}, "place")
-	muts, ok := pub["mutations"].([]map[string]any)
-	if !ok || len(muts) != 2 {
-		t.Fatalf("publish payload mutations = %v", pub["mutations"])
-	}
-	first := muts[0]["publish"].(map[string]string)
-	if first["id"] != "place-a" || first["type"] != "place" {
-		t.Errorf("publish mutation = %v, want id+type", first)
-	}
-}
-
 func TestLastNonEmptyLine(t *testing.T) {
 	in := "Building…\nUploading…\nhttps://acme.vercel.app\n\n"
 	if got := lastNonEmptyLine(in); got != "https://acme.vercel.app" {
@@ -223,6 +193,80 @@ func TestParseVercelArgsStatic(t *testing.T) {
 	}
 	if opt.vercelTeam != "guerrilla" {
 		t.Errorf("--vercel-team not parsed alongside --static: %q", opt.vercelTeam)
+	}
+}
+
+// Keep the real Vercel CLI off PATH. An empty expectation forbids even a link.
+func expectVercelCalls(t *testing.T, want string) {
+	t.Helper()
+	bin := t.TempDir()
+	log := filepath.Join(bin, "calls")
+	const stub = `#!/bin/sh
+echo "$@" >> "$VERCEL_CALLS" || exit 1
+if [ "$1" = deploy ]; then echo https://static-test.vercel.app; fi
+`
+	if err := os.WriteFile(filepath.Join(bin, "vercel"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("VERCEL_CALLS", log)
+	t.Cleanup(func() {
+		got, err := os.ReadFile(log)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("vercel calls = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestVercelStaticRejectsNoDeploy(t *testing.T) {
+	const msg = "--static and --no-deploy cannot be used together. Nothing was deployed."
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"static first", []string{"--static", dir, "--no-deploy"}},
+		{"no-deploy first", []string{"--no-deploy", "--static", dir}},
+		{"before staging", []string{"--static=" + filepath.Join(dir, "missing"), "--no-deploy"}},
+		{"empty path", []string{"--static=", "--no-deploy"}},
+	} {
+		for _, format := range []string{"table", "json", "yaml"} {
+			t.Run(tc.name+"/"+format, func(t *testing.T) {
+				expectVercelCalls(t, "")
+				var stdout, stderr bytes.Buffer
+				w := newWriter(&stdout, &stderr)
+				w.output = format
+				if code := runVercelQuickSetup(w, globals{}, tc.args); code != exitUsage {
+					t.Errorf("exit = %d, want %d", code, exitUsage)
+				}
+				if format == "table" {
+					if stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), "bp: "+msg+"\nusage: bp vercel quick-setup") {
+						t.Errorf("want usage error on stderr, got stdout=%q stderr=%q", stdout.String(), stderr.String())
+					}
+					return
+				}
+				want := `{"error":{"code":"usage","message":"` + msg + `"},"ok":false}` + "\n"
+				if format == "yaml" {
+					want = "error:\n  code: usage\n  message: " + msg + "\nok: false\n"
+				}
+				if stdout.String() != want || stderr.Len() != 0 {
+					t.Errorf("want %q on stdout, got stdout=%q stderr=%q", want, stdout.String(), stderr.String())
+				}
+			})
+		}
+	}
+}
+
+func TestVercelStaticDeploysToProduction(t *testing.T) {
+	dir := t.TempDir()
+	expectVercelCalls(t, "link --yes --project "+filepath.Base(dir)+"\ndeploy --prod --yes\n")
+	var stdout, stderr bytes.Buffer
+	w := newWriter(&stdout, &stderr)
+	if code := runVercelQuickSetup(w, globals{}, []string{"--static", dir}); code != exitOK {
+		t.Fatalf("static exit = %d, stderr=%q", code, stderr.String())
 	}
 }
 
@@ -337,6 +381,8 @@ func jsonMachineWriter(stdout, stderr *bytes.Buffer) *writer {
 // all human progress chatter (▸ / ✓) is diverted to stderr so a scripted caller
 // can `jq` stdout. Driven against an httptest fake so no network is touched.
 func TestVercelQuickSetupJSONNoDeploy(t *testing.T) {
+	expectVercelCalls(t, "")
+
 	// Neutralise ambient BARKPARK_* so only the flag layer (g.server/g.token)
 	// resolves the context.
 	// axi-b4: derived from the shared dialect lists rather than typed.
@@ -345,6 +391,9 @@ func TestVercelQuickSetupJSONNoDeploy(t *testing.T) {
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == "POST" && r.URL.Path == "/api/workspaces":
 			w.WriteHeader(http.StatusOK)

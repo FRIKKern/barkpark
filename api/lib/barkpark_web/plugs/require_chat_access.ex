@@ -76,12 +76,14 @@ defmodule BarkparkWeb.Plugs.RequireChatAccess do
     |> halt()
   end
 
-  # `:global` for the instance operator's admin token (D21 authority
-  # preserved); a tenant scope for any other workspace-bound admin token and
-  # for a workspace-bound `chat` token; otherwise deny.
-  defp chat_scope(nil), do: nil
+  @doc """
+  `:global` for the instance operator's admin token (D21 authority
+  preserved); a tenant scope for any other workspace-bound admin token and
+  for a workspace-bound `chat` token; otherwise nil, which denies.
+  """
+  def chat_scope(nil), do: nil
 
-  defp chat_scope(token) do
+  def chat_scope(token) do
     cond do
       not Auth.has_permission?(token, "admin") ->
         chat_seat(token)

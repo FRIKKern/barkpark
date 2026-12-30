@@ -612,6 +612,15 @@ defmodule Barkpark.Api.OpenApi do
     )
   end
 
+  defp responses_for(%{"id" => "chat.send_message"} = cmd, template) do
+    cmd
+    |> default_responses(template, "202")
+    |> put_in(
+      ["202", "description"],
+      "Accepted: the turn was sent. id and seq name the user row this request stored."
+    )
+  end
+
   defp responses_for(%{"id" => "schema.hook-runs"} = cmd, template) do
     cmd
     |> default_responses(template)
@@ -670,6 +679,23 @@ defmodule Barkpark.Api.OpenApi do
   # field the manifest never declared. Keyed by command id; add a row when a
   # verb answers a receipt shape, never widen the default.
   @receipt_schemas %{
+    "chat.send_message" => %{
+      "type" => "object",
+      "required" => ["accepted"],
+      "properties" => %{
+        "accepted" => %{"type" => "boolean", "enum" => [true]},
+        "id" => %{
+          "type" => "integer",
+          "description" =>
+            "Id of the stored user row. Absent, with seq, when the turn runs but its row could not be stored."
+        },
+        "seq" => %{
+          "type" => "integer",
+          "minimum" => 1,
+          "description" => "The row's seq in the session, as in the session's messages."
+        }
+      }
+    },
     "doc.changes" => %{
       "type" => "object",
       "required" => ["changes", "count", "limit", "since", "cursor", "has_more"],
@@ -932,10 +958,13 @@ defmodule Barkpark.Api.OpenApi do
                 "description" =>
                   "Structured form of `details`, on content-schema `validation_failed` " <>
                     "responses, for a refused save and a refused publish: one entry per " <>
-                    "finding, `message` byte-identical to the string under `details`, plus " <>
-                    "a stable `code` and a `params` map (task-1dac662bed153203). A refused " <>
-                    "publish leaves out a finding at a field the caller may not read. " <>
-                    "Additive — a client reading only `details` is unaffected.",
+                    "finding, with the text under `details` as its `message`, plus a " <>
+                    "stable `code` and a `params` map (task-1dac662bed153203). For a " <>
+                    "cross-field rule, a slug in use and a refused link address, " <>
+                    "`details` may put the path and a colon in front of that text. A " <>
+                    "refused publish, a direct publish included, leaves out a finding at " <>
+                    "a field the caller may not read. Additive — a client reading only " <>
+                    "`details` is unaffected.",
                 "items" => %{
                   "type" => "object",
                   "required" => ["path", "message", "code"],

@@ -116,14 +116,14 @@ defmodule Barkpark.Tasks.AdvisoryLockKeyConvergenceTest do
   defp lock_sites do
     root = Path.expand("../../..", __DIR__)
 
-    Path.wildcard(Path.join(root, "lib/barkpark/tasks/**/*.ex"))
-    |> Kernel.++(Path.wildcard(Path.join(root, "lib/barkpark/tasks.ex")))
+    Barkpark.RawPath.wildcard(Path.join(root, "lib/barkpark/tasks/**/*.ex"))
+    |> Kernel.++(Barkpark.RawPath.wildcard(Path.join(root, "lib/barkpark/tasks.ex")))
     |> Enum.sort()
     |> Enum.flat_map(fn path ->
       rel = Path.relative_to(path, root)
 
       path
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
       |> String.split("\n")
       |> Enum.with_index(1)
       |> Enum.filter(fn {line, _n} ->
@@ -142,7 +142,7 @@ defmodule Barkpark.Tasks.AdvisoryLockKeyConvergenceTest do
 
     next_line =
       path
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
       |> String.split("\n")
       |> Enum.at(n)
       |> Kernel.||("")
@@ -244,7 +244,7 @@ defmodule Barkpark.Tasks.AdvisoryLockKeyConvergenceTest do
 
     test "the queue-claim path takes no per-task advisory lock — flagged, not tolerated silently" do
       root = Path.expand("../../..", __DIR__)
-      claim = File.read!(Path.join(root, "lib/barkpark/tasks/claim.ex"))
+      claim = Barkpark.RawFile.read!(Path.join(root, "lib/barkpark/tasks/claim.ex"))
 
       # `Claim.claim/2` (the ready-QUEUE path) selects with FOR UPDATE SKIP
       # LOCKED and calls do_claim with NO per-task advisory lock at all. That is

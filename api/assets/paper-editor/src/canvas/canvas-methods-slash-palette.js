@@ -2,6 +2,7 @@ import { SlashMenu, readExpectedItems, readMasterItems } from "../slash-menu.js"
 import { normalizeTone } from "../tone.js";
 import { topLevelIndexAtSelection } from "./block-handle.js";
 import { CANVAS_SLASH_CHORDS, CANVAS_SLASH_ITEMS, insertFilterFor } from "./canvas-menu-catalog.js";
+import { pickSelectedImage } from "./canvas-methods-paste-media.js";
 import {
   CommandPalette,
   buildCommandRegistry,
@@ -592,7 +593,7 @@ export function _insertViaServer(type, replaceSlashLine = false) {
       declaredObjects: this._objectOverrides(),
       onObjectInsert: (type) => this._insertDeclaredObject(type),
       // Insert Image opens the host's picker for the new block (mediaPicker).
-      onImageInserted: () => this._pickInsertedImage(),
+      onImageInserted: () => pickSelectedImage(this),
     };
     if (!this._palette) {
       this._palette = new CommandPalette({

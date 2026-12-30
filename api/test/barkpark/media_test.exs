@@ -126,10 +126,10 @@ defmodule Barkpark.MediaTest do
   defp blob_written?(marker) do
     @upload_dir
     |> Path.join("**/*")
-    |> Path.wildcard()
-    |> Enum.filter(&File.regular?/1)
+    |> Barkpark.RawPath.wildcard()
+    |> Enum.filter(&File.regular?(&1, [:raw]))
     |> Enum.any?(fn p ->
-      case File.read(p) do
+      case Barkpark.RawFile.read(p) do
         {:ok, bytes} -> String.contains?(bytes, marker)
         _ -> false
       end
@@ -546,7 +546,7 @@ defmodule Barkpark.MediaTest do
 
       assert {:error, :not_found} = Media.delete_file(file.id, where_used: :cascade)
       assert File.exists?(full)
-      assert File.read!(full) == "keep-me"
+      assert Barkpark.RawFile.read!(full) == "keep-me"
     end
 
     test "the stale-guarded DB delete delete_file performs never raises Ecto.StaleEntryError" do

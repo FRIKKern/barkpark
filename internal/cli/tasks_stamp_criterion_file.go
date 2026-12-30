@@ -109,6 +109,11 @@ func resolveCriterionTextFile(tail []string) ([]string, error) {
 		if text == "" {
 			return nil, fmt.Errorf("%s %s is empty — the criterion wording is the off-by-one guard, and an empty guard is no guard", criterionTextFileFlag, path)
 		}
+		// `bp task get … -o json | jq -r '…criterion' > crit.txt` leaves this when
+		// the read was refused or the index is past the end: jq prints null.
+		if strings.TrimSpace(text) == "null" {
+			return nil, fmt.Errorf("%s %s holds only `null` — jq prints that when the field is not there, so the read before it was refused or the index is wrong; it is not the criterion wording", criterionTextFileFlag, path)
+		}
 		out = append(out, criterionTextFlag+"="+text)
 	}
 	if seenFile && seenInline {

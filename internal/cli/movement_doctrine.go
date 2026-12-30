@@ -11,9 +11,11 @@ package cli
 // what to check before trusting a write, each verified
 // against this repo rather than recalled:
 //
-//   - the prod-write confirmation: a write to a remote server with no --yes
+//   - the prod-write confirmation (needsProdConfirm): a write to a remote server,
+//     or to a local one named prod or production, with no --yes and no terminal
 //     aborts with "prod write to <server> needs confirmation — re-run with
-//     --yes" / "aborted: prod write not confirmed", exit 2.
+//     --yes" / "aborted: prod write not confirmed", exit 2. `bp task create`
+//     prints only the first line, at a terminal too, and exits 1.
 //   - the unread stdin: since #14994 a write that does not take its body from
 //     stdin does not abort on a pipe; it proceeds without it. run.go
 //     unusedStdinNotice prints "piped stdin is unused …" on stderr only for a
@@ -42,7 +44,7 @@ import "github.com/FRIKKern/barkpark/internal/manifest"
 const movementLedgerDoctrine = "**Register the movement.** Every unit of work — build, research, plan, audit, spike — runs under a claimed task: if no row names it, create one and claim it FIRST, then work. Unregistered work is unrecoverable — a lost session is rebuilt only from the ledger, and \"what has been going on lately\" is answerable only from task events.\n" +
 	"\n" +
 	"Before you trust a write:\n" +
-	"- A write to a remote server without `--yes` aborts (exit 2, `prod write not confirmed`).\n" +
+	"- A write to a remote server, or a local one named `prod` or `production`, aborts without `--yes` when there is no terminal to ask at (exit 2, `prod write not confirmed`). `bp task create` never asks: exit 1.\n" +
 	"- A write never reads a piped stdin unless you pass `--file -`. `bp` ignores the pipe and proceeds (with a `piped stdin is unused` warning where the verb takes `--file`), so pass data as arguments.\n" +
 	"- A printed receipt is not persistence. Read the row back and match a string you wrote."
 

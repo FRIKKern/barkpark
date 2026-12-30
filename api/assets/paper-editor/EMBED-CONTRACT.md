@@ -1,4 +1,4 @@
-# `<bp-paper-editor>` and `<bp-paper-canvas>` — Embed Contract (v1.27.0)
+# `<bp-paper-editor>` and `<bp-paper-canvas>` — Embed Contract (v1.29.0)
 
 The normative spec of the editor's host seam. `<bp-paper-editor>` and
 `<bp-paper-canvas>` are framework-neutral custom elements: any host (the LiveView
@@ -6,7 +6,7 @@ hook, a React `useEffect`, plain JS) drives them through exactly the surfaces
 below. This documents what `src/index.js` and `src/canvas/index.js` implement;
 `src/contract.js` pins the version.
 
-`BpPaperEditor.CONTRACT_VERSION === "1.27.0"` (also exported as `CONTRACT_VERSION`).
+`BpPaperEditor.CONTRACT_VERSION === "1.29.0"` (also exported as `CONTRACT_VERSION`).
 Build identity, the Surface index of every name below, a dated census of what each
 host uses, and the reach-ins hosts still make are at the end.
 
@@ -19,6 +19,8 @@ unchanged from 1.0.0. 1.2.0 adds the canvas's toolbar commands, `state()` and
 1.25.0 adds seed-bound recovery and scoped conflict resolution on the canvas.
 1.26.0 adds host slash menus and block move and table commands.
 1.27.0 adds the attributes a host turns the canvas's typing helpers, block handle and shortcuts off with: `typing-rules`, `block-handle`, `palette-key`, `markdown-key`, `duplicate-key`, `move-key`, and `helpers` for them all. In a field without tables or lists, a pasted table or nested list keeps every word.
+1.28.0 makes the `table` command, and the canvas's own table buttons, act on the row and column the caret is in. Before, they took the last one and added at the end.
+1.29.0 adds "Try again" to an image whose upload failed: `mediaUploader` can be called again with the same `File`.
 
 ## The element
 
@@ -221,7 +223,7 @@ Optional properties. Each may return its value or a Promise of it; unset (or
 | `tagSource` | `(query) => [name, ...]` (strings) | the `#` menu never opens |
 | `linkPreviewSource` | `({ kind, href, target, docId, alias }) => { title?, excerpt?, href?, subtitle?, badge?, missing? } \| null` | the hover card shows the address only |
 | `wikilinkResolve` | `(docId) => { title?, missing? } \| null` (1.17.0) | a document link shows its stored words |
-| `mediaUploader` | `(file) => url \| { src?, url?, alt? }` | a pasted or dropped image shows `no media uploader is connected`. A failed file upload with only a generated filename shows an error but has no draft to save. Active uploads and authored image fields still guard exit. |
+| `mediaUploader` | `(file) => url \| { src?, url?, alt? }` | a pasted or dropped image shows `no media uploader is connected`. An image that failed has "Try again", which calls `mediaUploader` once more with the same `File` (1.29.0): the file and its preview are kept until it lands, the canvas closes or changes paper, or the block is gone for good. A failed file upload with only a generated filename shows an error but has no draft to save. Active uploads and authored image fields still guard exit. |
 | `mediaPicker` | `({ kind: "insert" \| "replace", current: { src, alt } \| null }) => { src, alt?, width? } \| null` | an Image insert is the empty image block, and images offer no Select |
 | `editBlockObject` | `({ type, title, inline, fields, value, error }) => value \| null` | declared objects are edited in the canvas's own popover |
 
@@ -531,7 +533,9 @@ Shift+Arrow covers the whole selection) and returns `true` when it applied; unmo
 it returns `false` and does nothing. Each runs the transaction the canvas's own
 surfaces run (the format bubble, the block menu's Turn into, the palette's
 Insert), so a press is one undo step and the same ops on the wire. Commands
-less than 500 ms apart group into one undo step, as typing does. Such a host usually sets
+less than 500 ms apart can group into one undo step, as typing does. Each successful
+`moveBlock` gets its own step, and a refused move leaves undo history unchanged.
+Such a host usually sets
 `format-bubble="off"` (Inbound) and answers `bp-canvas-link-request` with its own link input.
 
 | Method | Effect |
@@ -543,7 +547,7 @@ less than 500 ms apart group into one undo step, as typing does. Such a host usu
 | `undo()` / `redo()` | one step of the canvas's own history, as Mod+Z / Shift+Mod+Z in it (1.10.0). For a host that keeps one undo across its form and this canvas, with `bp-canvas-history`. A step takes back only what was done in this canvas: text, blocks, marks and settings that `applyServerBlocks` brought from somebody else stay as they are. When nothing of the step can go without them, nothing changes, the canvas says so, and the next `undo()` takes the step before it |
 | `insertInline(type)` | a declared inline object (the field's `blocks.inline`), at the caret, as the slash pick does: its field editor opens first (the popover, or the host's `editBlockObject`) and its answer puts the object in; a cancel inserts nothing. `true` when the editor opened. Only inside text the field writes in (not a code block) |
 | `run("moveBlock", { from, to })` | Move a top-level block between zero-based indices. The destination is its final index. |
-| `run("table", { action })` | In a single cell, append or remove the last row or column with `addRow`, `removeRow`, `addCol` or `removeCol`. Keeps at least one body row and column. |
+| `run("table", { action })` | In a single cell: `removeRow` and `removeCol` take the row or column the caret is in, `addRow` and `addCol` put an empty one right after it (1.28.0). In the header row, `addRow` adds a new first body row. `false`, and `can()` is `false`: `removeRow` in the header row, removing a row or column from a cell merged across several of them, removing a column when a row would be left with only merged cells, and removing the only body row or the only column. On a canvas nobody has focused yet, the command uses the resting caret, while the canvas's own buttons work at the end. |
 | `run(command, args?)` | the same, by name: `toggleMark` `{ mark, href? }`, `setBlockStyle` `{ style }`, `toggleList` `{ kind }`, `insertBlock` `{ type, attrs? }`, `insertInline` `{ type }`, `undo`, `redo`. An unknown command is `false` |
 | `can(command, args?)` | whether `run(command, args)` would apply now, without applying it. `false` for what the field's vocabulary forbids (its veto would drop the edit) |
 | `state()` | the active state, below |
@@ -1064,7 +1068,7 @@ Both element classes carry three statics:
 
 | Static | Value |
 |---|---|
-| `CONTRACT_VERSION` | this document's version, `"1.27.0"`. `<bp-paper-editor>` had it before 1.21.0 |
+| `CONTRACT_VERSION` | this document's version, `"1.29.0"`. `<bp-paper-editor>` had it before 1.21.0 |
 | `EDITOR_VERSION` | since 1.21.0: the npm package version, `package.json`'s `version` (today `"0.1.0-alpha.2"`). It is not bumped per contract release |
 | `BUILD_SHA` | since 1.21.0: 12 hex of the sha-256 over esbuild's version and every input file of the bundle. The same source builds the same bytes and sha; a change to a test leaves it alone. Build options are not hashed: `npm run build` and `npm run build:dev` give the same sha and different bytes. `null` where `src/contract.js` runs unbuilt (plain Node, `dist/contract.js`) |
 

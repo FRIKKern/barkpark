@@ -18,7 +18,7 @@
 #
 # WHAT THIS HARNESS DOES
 #
-# It EXTRACTS the step body out of the live go-tests.yml and EXECUTES it — so it
+# It EXTRACTS the step body out of the live lane-gates.yml and EXECUTES it — so it
 # cannot paraphrase what CI runs — against two heads:
 #
 #   * a head WITHOUT the script: the step must exit 0, the absence must be NAMED

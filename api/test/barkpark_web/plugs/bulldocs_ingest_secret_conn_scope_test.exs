@@ -59,8 +59,8 @@ defmodule BarkparkWeb.Plugs.BulldocsIngestSecretConnScopeTest do
   end
 
   defp suite_sources do
-    Path.wildcard(Path.join(@test_root, "**/*.{ex,exs}"))
-    |> Enum.map(&{Path.relative_to(&1, @api_root), File.read!(&1)})
+    Barkpark.RawPath.wildcard(Path.join(@test_root, "**/*.{ex,exs}"))
+    |> Enum.map(&{Path.relative_to(&1, @api_root), Barkpark.RawFile.read!(&1)})
   end
 
   defp offender(secret) do

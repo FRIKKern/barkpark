@@ -91,8 +91,8 @@ defmodule BarkparkWeb.IdempotentRoutesHaveNoStreamingActionTest do
       source ->
         path = to_string(source)
 
-        with true <- File.exists?(path),
-             {:ok, ast} <- path |> File.read!() |> Code.string_to_quoted() do
+        with true <- File.exists?(path, [:raw]),
+             {:ok, ast} <- path |> Barkpark.RawFile.read!() |> Code.string_to_quoted() do
           module_streams?(ast)
         else
           _ -> false
@@ -243,7 +243,7 @@ defmodule BarkparkWeb.IdempotentRoutesHaveNoStreamingActionTest do
          source when not is_nil(source) <- module.module_info(:compile)[:source],
          path = to_string(source),
          true <- project_source?(path),
-         {:ok, ast} <- path |> File.read!() |> Code.string_to_quoted() do
+         {:ok, ast} <- path |> Barkpark.RawFile.read!() |> Code.string_to_quoted() do
       ast
     else
       _ -> nil
@@ -253,7 +253,7 @@ defmodule BarkparkWeb.IdempotentRoutesHaveNoStreamingActionTest do
   defp project_source?(path) do
     relative = Path.relative_to(path, @api_root)
 
-    relative != path and File.exists?(path) and
+    relative != path and File.exists?(path, [:raw]) and
       not String.starts_with?(relative, ["deps/", "_build/"])
   end
 
@@ -551,7 +551,7 @@ defmodule BarkparkWeb.IdempotentRoutesHaveNoStreamingActionTest do
     {:ok, ast} =
       dir
       |> Path.join("mutant_inner_alias_controller.ex")
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
       |> Code.string_to_quoted()
 
     refute action_streams?(ast, :create)
@@ -575,7 +575,7 @@ defmodule BarkparkWeb.IdempotentRoutesHaveNoStreamingActionTest do
     Code.compile_file(path)
     refute streaming_module?(Barkpark.Test.MutantDelegateController)
 
-    {:ok, ast} = path |> File.read!() |> Code.string_to_quoted()
+    {:ok, ast} = path |> Barkpark.RawFile.read!() |> Code.string_to_quoted()
     refute action_streams?(ast, :create)
   end
 

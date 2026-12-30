@@ -272,6 +272,13 @@ js/packages/create-barkpark-app/templates/blog-starter/barkpark.template.json
 js/packages/create-barkpark-app/templates/website-starter/barkpark.template.json
 # A change to the ratchet itself must run the suite it guards.
 scripts/go-path-escape-check.sh
+# scripts/bp-vercel-quick-setup.sh: internal/cli/vercel_script_test.go and
+# internal/firstpublish/vercel_script_test.go run it.
+scripts/bp-vercel-quick-setup.sh
+# file-order.sh: internal/firstpublish/file_order_test.go runs it, and it
+# sources bp-curl.sh.
+.claude/skills/fleet-orchestrator/helpers/file-order.sh
+scripts/lib/bp-curl.sh
 # Keep changes to the Doc path filter covered by the Go gate.
 .github/ci-paths/doc.txt
 # `bp make workflow` (internal/cli/make_workflow.go) emits the GitHub

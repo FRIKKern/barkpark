@@ -33,10 +33,8 @@
 #   scripts/merge-gates-elixir-anchor-check.sh --selftest  # prove it reds
 # Exit codes: 0 pass · 1 an anchor failed · 2 bad usage.
 #
-# NOT YET WIRED INTO CI. doc-gates.yml already triggers on `**/*.md` AND on
-# `.github/workflows/**`, which is exactly this guard's trigger pair, so the
-# wiring is one step in its `Doc budgets + anchors` job. That edit belongs to
-# the gates lane; this file is written to be dropped in unchanged.
+# Run by scripts/docs-anchors-check.sh in the `Doc budgets + anchors` job of
+# lane-gates.yml, whose paths include `**/*.md` and `.github/workflows/**`.
 #
 # bash 3.2 compatible (stock macOS): no associative arrays, no mapfile.
 

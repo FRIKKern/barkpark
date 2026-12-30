@@ -22,6 +22,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
  *   app/robots.ts                          docker-compose.yml
  *   lib/format-date.ts                     docker-compose.override.yml.example
  *   lib/slug.ts                            lib/resolve-server-token.ts
+ *   seeds/write.ts
  *
  * Everything else stays in the starter dir because it is INTENTIONALLY VARIANT
  * — it differs today (app/layout.tsx, app/page.tsx, lib/csp.ts, middleware.ts,
@@ -71,7 +72,8 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   await fs.mkdir(opts.targetDir, { recursive: true })
 
   const vars: Record<string, string> = {
-    projectName: opts.projectName,
+    // Keep whitespace in the path, but trim the title used in the README and config.
+    projectName: opts.projectName.trim(),
     packageName: toPackageName(opts.projectName),
     pmCommand: opts.pmCommand,
     barkparkVersion: BARKPARK_VERSION,
@@ -151,7 +153,9 @@ async function copyTree(
 
     if (isTmpl || isTextFile(entry.name)) {
       const raw = await fs.readFile(srcPath, 'utf8')
-      const rendered = renderTemplate(raw, vars)
+      // The title in barkpark.config.ts sits inside a single-quoted string.
+      const encode = destName.endsWith('.ts') ? escapeSingleQuoted : undefined
+      const rendered = renderTemplate(raw, vars, encode)
       await fs.writeFile(destPath, rendered, 'utf8')
     } else {
       await fs.copyFile(srcPath, destPath)
@@ -191,22 +195,32 @@ const MAX_PACKAGE_NAME_LENGTH = 214
  * and never over npm's 214-character ceiling.
  */
 export function toPackageName(name: string): string {
-  const slug = String(name)
+  let slug = String(name)
     .toLowerCase()
     .replace(/[^a-z0-9-_.]+/g, '-')
-    .replace(/^[._]+/, '')
     .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/^[._-]+|-+$/g, '')
   if (!slug) return 'barkpark-site'
-  const safe = BLACKLISTED_PACKAGE_NAMES.has(slug) ? `${slug}-app` : slug
-  return safe.length <= MAX_PACKAGE_NAME_LENGTH
-    ? safe
-    : // re-trim: the cut can land on a '-' or '.', which npm dislikes trailing
-      safe.slice(0, MAX_PACKAGE_NAME_LENGTH).replace(/[-.]+$/, '')
+  if (slug.length > MAX_PACKAGE_NAME_LENGTH) {
+    // Trimming the cut end can leave a reserved name, so check it afterwards.
+    slug = slug.slice(0, MAX_PACKAGE_NAME_LENGTH).replace(/[-.]+$/, '')
+  }
+  return BLACKLISTED_PACKAGE_NAMES.has(slug) ? `${slug}-app` : slug
 }
 
-export function renderTemplate(input: string, vars: Record<string, string>): string {
+/** Escape the characters that would end or change a single-quoted TypeScript string. */
+function escapeSingleQuoted(value: string): string {
+  return value
+    .replace(/[\\']/g, '\\$&')
+    .replace(/[\n\r\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+export function renderTemplate(
+  input: string,
+  vars: Record<string, string>,
+  encode = (value: string) => value,
+): string {
   return input.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => {
-    return Object.prototype.hasOwnProperty.call(vars, key) ? vars[key]! : `{{${key}}}`
+    return Object.prototype.hasOwnProperty.call(vars, key) ? encode(vars[key]!) : `{{${key}}}`
   })
 }

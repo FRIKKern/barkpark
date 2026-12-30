@@ -144,6 +144,7 @@ defmodule BarkparkWeb.StudioLocale do
       "remove_short" => gettext("Remove"),
       "alt" => gettext("Alt text"),
       "alt_placeholder" => gettext("Describe the image for people who cannot see it"),
+      "alt_both" => gettext("Updated by another user — your unsaved edits are kept."),
       "remove" => gettext("Remove image"),
       "empty" => gettext("No image selected — drop a file, or click to upload"),
       "replace" => gettext("Replace image"),
@@ -157,6 +158,17 @@ defmodule BarkparkWeb.StudioLocale do
       "broken" => gettext("Image unavailable — drop a file, or click to replace"),
       "uploading" => gettext("Uploading…"),
       "options" => gettext("Right-click for image options"),
+      "not_added" => gettext("The image was not added"),
+      "not_added_why" =>
+        gettext(
+          "Its field was removed or changed first. The image is in the library: choose it again where you want it."
+        ),
+      "alt_not_kept" => gettext("The alt text was not kept"),
+      "alt_not_kept_why" =>
+        gettext(
+          "Its image was changed or removed first, or none was chosen yet. You wrote: “%{text}”",
+          text: "%{text}"
+        ),
       "library" => gettext("Media library"),
       "search" => gettext("Search assets…"),
       "close" => gettext("Close"),
@@ -889,6 +901,26 @@ defmodule BarkparkWeb.StudioLocale do
         gettext(
           "Nothing was pasted. This clipboard content cannot be represented here. Copy text or an image file to paste."
         ),
+      # A picture pasted or dropped in a table's cell (canvas-methods-paste-media.js).
+      "A cell holds only text, so the picture is below the table." =>
+        gettext("A cell holds only text, so the picture is below the table."),
+      "A cell holds only text, so the pictures are below the table." =>
+        gettext("A cell holds only text, so the pictures are below the table."),
+      # A picture the page refuses (canvas-methods-paste-media.js).
+      "Pictures cannot be placed in this field." =>
+        gettext("Pictures cannot be placed in this field."),
+      "The picture was not added. A block below is part of the document template and cannot move." =>
+        gettext(
+          "The picture was not added. A block below is part of the document template and cannot move."
+        ),
+      "The pictures were not added. A block below is part of the document template and cannot move." =>
+        gettext(
+          "The pictures were not added. A block below is part of the document template and cannot move."
+        ),
+      "The picture was not added. It cannot be placed here." =>
+        gettext("The picture was not added. It cannot be placed here."),
+      "The pictures were not added. They cannot be placed here." =>
+        gettext("The pictures were not added. They cannot be placed here."),
       "A number or label in a list was changed or left out." =>
         gettext("A number or label in a list was changed or left out."),
       "The address of a link was left out." => gettext("The address of a link was left out."),
@@ -910,6 +942,22 @@ defmodule BarkparkWeb.StudioLocale do
       "Table" => gettext("Table"),
       "Table columns" => gettext("Table columns"),
       "Table rows" => gettext("Table rows"),
+      "This is the header row. To remove it, first press \"header\" to make it a normal row." =>
+        gettext(
+          "This is the header row. To remove it, first press \"header\" to make it a normal row."
+        ),
+      "This cell spans several rows. Press \"split\" first, then remove the row." =>
+        gettext("This cell spans several rows. Press \"split\" first, then remove the row."),
+      "This cell spans several columns. Press \"split\" first, then remove the column." =>
+        gettext("This cell spans several columns. Press \"split\" first, then remove the column."),
+      "More than one row is selected. Put the cursor in the row to remove." =>
+        gettext("More than one row is selected. Put the cursor in the row to remove."),
+      "More than one column is selected. Put the cursor in the column to remove." =>
+        gettext("More than one column is selected. Put the cursor in the column to remove."),
+      "Without this column, one row would only have merged cells. Split them first, then remove the column." =>
+        gettext(
+          "Without this column, one row would only have merged cells. Split them first, then remove the column."
+        ),
       "Tabs" => gettext("Tabs"),
       "Task list" => gettext("Task list"),
       "task list query filter" => gettext("task list query filter"),
@@ -928,6 +976,7 @@ defmodule BarkparkWeb.StudioLocale do
       "Toggle Markdown source" => gettext("Toggle Markdown source"),
       "toggle summary" => gettext("toggle summary"),
       "true / false toggle" => gettext("true / false toggle"),
+      "Try again" => gettext("Try again"),
       "Turn into" => gettext("Turn into"),
       "Turn into %{block}" => gettext("Turn into %{block}", block: "%{block}"),
       "Unbind property" => gettext("Unbind property"),
@@ -935,6 +984,9 @@ defmodule BarkparkWeb.StudioLocale do
       "Underline" => gettext("Underline"),
       "Unit" => gettext("Unit"),
       "upload or url" => gettext("upload or url"),
+      "Upload failed: %{reason}" => gettext("Upload failed: %{reason}", reason: "%{reason}"),
+      "no media uploader is connected" => gettext("no media uploader is connected"),
+      "the uploader returned no url" => gettext("the uploader returned no url"),
       "Uploading…" => gettext("Uploading…"),
       "url-safe key" => gettext("url-safe key"),
       "value" => gettext("value"),

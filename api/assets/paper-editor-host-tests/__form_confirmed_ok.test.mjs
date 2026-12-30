@@ -76,3 +76,104 @@ for (const bad of [7, "x", "000000000000001", "00000000000000011", "000000000000
 }
 
 console.log("form confirmed ok: all checks passed");
+
+// The digest of a top-level rich text drawn anew names the wrapper its text is
+// drawn in (`wraps`). LiveView keeps a patch of the form back while a post is on
+// its way, but not the events beside it: the page still shows the old text when
+// the digest of the new one comes. Taken at once, the next post names a text the
+// person never saw, and another's words, missing from it, read as deleted.
+const [OLD, NEW, NEWER] = ["000000000000000a", "000000000000000b", "000000000000000c"];
+const DOC = JSON.stringify(["production", "post", "p1"]);
+const wrapId = (gen) => `bp-rt-wrap-body-p1-g${gen}`;
+const wrapper = (gen) =>
+  `<div id="bp-pt-host-${wrapId(gen)}"><div id="${wrapId(gen)}">` +
+  `<input type="hidden" name="doc[body]" value="<p>text ${gen}</p>"></div></div>`;
+const editorForm = () => document.getElementById("editor-form");
+
+function mountText(html) {
+  document.body.innerHTML =
+    `<form id="editor-form"><input type="hidden" name="_bp_seen"><div id="fields">${html}</div>` +
+    `<input type="text" name="doc[title]" value="a"></form>`;
+  editorForm().setAttribute("phx-value-_bp_doc", DOC);
+  // `v` is written already, as after the first key on the page.
+  document.querySelector('[name="_bp_seen"]').value = JSON.stringify({ v: 2, ok: { "doc[body]": OLD } });
+}
+
+const draw = (gen) => (document.getElementById("fields").innerHTML = wrapper(gen));
+const confirmText = (ok, gen) =>
+  fire("bp:form-confirmed", { oks: { "doc[body]": ok }, ...(gen ? { wraps: { "doc[body]": wrapId(gen) } } : {}) });
+const textOk = () => seen().ok["doc[body]"];
+const type = () => document.querySelector('[name="doc[title]"]').dispatchEvent(new window.Event("input", { bubbles: true }));
+const save = () => editorForm().dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+let failures = 0;
+function check(name, fn) {
+  try {
+    fn();
+    console.log(`PASS ${name}`);
+  } catch (e) {
+    failures += 1;
+    console.log(`FAIL ${name}\n     ${String(e.message).split("\n").join("\n     ")}`);
+  }
+}
+
+check("a text not drawn yet: a key posts the digest of the text the page shows", () => {
+  mountText(wrapper(3));
+  confirmText(NEW, 4);
+  type();
+  assert.equal(textOk(), OLD);
+});
+
+for (const [how, send] of [["a key", type], ["Save", save]]) {
+  check(`a text drawn after its digest came: ${how} posts the new digest, not before`, () => {
+    mountText(wrapper(3));
+    confirmText(NEW, 4);
+    send();
+    assert.equal(textOk(), OLD, "taken before the text was drawn");
+    draw(4);
+    send();
+    assert.equal(textOk(), NEW, "not taken once the text was drawn");
+  });
+}
+
+check("another document opened while a digest waits: it is dropped", () => {
+  mountText(wrapper(3));
+  confirmText(NEW, 4);
+  editorForm().setAttribute("phx-value-_bp_doc", JSON.stringify(["production", "page", "p1"]));
+  draw(4);
+  type();
+  assert.equal(textOk(), OLD);
+});
+
+check("control: a text already drawn: its digest is taken at once", () => {
+  mountText(wrapper(4));
+  confirmText(NEW, 4);
+  assert.equal(textOk(), NEW);
+});
+
+check("control: a digest that names no wrapper is taken at once", () => {
+  mountText(wrapper(3));
+  confirmText(NEW);
+  assert.equal(textOk(), NEW);
+});
+
+check("control: a text on another tab: its digest is taken at once", () => {
+  mountText("");
+  confirmText(NEW, 4);
+  assert.equal(textOk(), NEW);
+});
+
+check("control: a post confirmed after the text was drawn: its digest is the last one", () => {
+  mountText(wrapper(3));
+  confirmText(NEW, 4);
+  draw(4);
+  confirmText(NEWER);
+  type();
+  assert.equal(textOk(), NEWER);
+});
+
+if (failures) {
+  console.log(`\n${failures} failing`);
+  process.exit(1);
+}
+console.log("form confirmed ok: a digest waits for its text");

@@ -115,7 +115,7 @@ defmodule BarkparkWeb.HeexBareEnglishRatchetTest do
 
   defp scan_tree do
     ["lib/barkpark_web", "lib/barkpark/plugins"]
-    |> Enum.flat_map(fn dir -> Path.wildcard(Path.join([@api, dir, "**", "*.{ex,heex}"])) end)
+    |> Enum.flat_map(&Barkpark.RawPath.wildcard(Path.join([@api, &1, "**", "*.{ex,heex}"])))
     |> Enum.map(fn path ->
       {Path.relative_to(path, @api), path |> blocks() |> Enum.flat_map(&scan/1)}
     end)
@@ -123,7 +123,7 @@ defmodule BarkparkWeb.HeexBareEnglishRatchetTest do
   end
 
   defp blocks(path) do
-    src = File.read!(path)
+    src = Barkpark.RawFile.read!(path)
 
     if String.ends_with?(path, ".heex"),
       do: [src],

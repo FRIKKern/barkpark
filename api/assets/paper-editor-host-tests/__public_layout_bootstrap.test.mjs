@@ -20,6 +20,7 @@ const editorScripts = [
   "/assets/bp-reference-picker.js",
   "/assets/bp-rich-text-editor.js",
   "/assets/bp-paper-canvas-review.js",
+  "/assets/bp-paper-field-words.js",
   "/assets/bp-paper-editor-hooks.js",
 ];
 const editorStyles = [
@@ -249,6 +250,43 @@ async function tick() {
     window.BarkparkPaperEditorHooks.BarkparkPaperCanvas,
     "editor hooks must be registered when the LiveSocket is constructed",
   );
+  dom.window.close();
+}
+
+// The file of the paper's field words only sets one name on the page.
+{
+  const { window } = new JSDOM("<!doctype html><body></body>", { runScripts: "outside-only" });
+  const listening = [];
+  for (const target of [window, window.document]) target.addEventListener = (type) => listening.push(type);
+  const before = new Set(Object.getOwnPropertyNames(window));
+  window.eval(readFileSync(new URL("../../priv/static/assets/bp-paper-field-words.js", import.meta.url), "utf8"));
+  assert.deepEqual(Object.getOwnPropertyNames(window).filter((name) => !before.has(name)), ["BarkparkPaperFieldWords"]);
+  assert.equal(typeof window.BarkparkPaperFieldWords, "function");
+  assert.deepEqual(listening, [], "loading it listens for nothing");
+  assert.equal(window.document.body.innerHTML, "", "and draws nothing");
+  window.close();
+}
+
+// A page can meet a server that does not have that file: one rolled back to
+// before it. The hooks there do not need it, so the editor still opens.
+{
+  const { dom, window, requested, connections, errors } = setup({ editable: true });
+  for (const asset of editorScripts) {
+    await tick();
+    const script = requested.find((node) => pathOf(node) === asset);
+    assert.ok(script, `the loader goes on to ${asset}`);
+    if (asset === editorScripts.at(-1)) installDefinitions(window);
+    script.dispatchEvent(new window.Event(asset === "/assets/bp-paper-field-words.js" ? "error" : "load"));
+  }
+  for (const style of editorStyles) {
+    requested.find((node) => pathOf(node) === style).dispatchEvent(new window.Event("load"));
+  }
+  await tick();
+  assert.equal(window.BarkparkPaperFieldWords, undefined, "CONTROL: the page has no field words");
+  assert.equal(connections.length, 1, "a page without the field words still connects");
+  assert.equal(window.document.querySelector('[role="alert"]'), null, "and does not say the editor failed");
+  assert.equal(window.document.querySelector("button").disabled, false);
+  assert.equal(errors.length, 0);
   dom.window.close();
 }
 

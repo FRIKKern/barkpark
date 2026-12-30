@@ -60,7 +60,7 @@ LIB="$ROOT/api/lib"
 # caught HERE rather than in prose. Cases 4 and 5 are this gate's own scar: an
 # HTML numeric character reference must pass, and it must NOT mask a genuine
 # colour literal sharing its line (which is exactly what a whole-line lit-allow
-# would have done). CI wires this right after the main check (doc-gates.yml).
+# would have done). CI wires this right after the main check (lane-gates.yml).
 #
 # Refuse an argument this gate does not understand first. A swallowed flag — a
 # `--selftest` typo, a future rename — would silently run the ordinary check

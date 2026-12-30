@@ -728,17 +728,13 @@ OUTPUT
 Every mutating verb waits for the Hetzner action to complete and reports the
 outcome — nothing is fire-and-forget.
 
-Destructive verbs (delete/rm · rebuild · decommission · prune) prompt on a
-terminal: type the exact resource name to proceed. Pass --yes/-y to skip the
-prompt; piped stdin (scripts, CI) never prompts.
-
 EXAMPLES
   bp cloud hetzner server create --name web-1 --type cx22 --image ubuntu-24.04 \
       --location nbg1 --ssh-key deploy-key
   bp cloud hetzner server poweroff web-1
   bp cloud hetzner server ip web-1
   bp cloud hetzner images --type snapshot -o json`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete, rm, rebuild, prune")+hzTeardownHelp)
 }
 
 // printHetznerServerHelp writes `bp cloud hetzner server` usage.
@@ -774,7 +770,7 @@ NOTES
                    takes effect on the next reboot
   ip               prints the bare IPv4 — ssh root@$(bp cloud hetzner server ip web-1)
   -o json|yaml     structured output for every verb`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete, rebuild"))
 }
 
 // printHetznerSSHKeyHelp writes `bp cloud hetzner ssh-key` usage.
@@ -794,5 +790,5 @@ FLAGS (create)
 
 EXAMPLE
   bp cloud hetzner ssh-key create --name deploy-key --public-key-file ~/.ssh/id_ed25519.pub`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete"))
 }

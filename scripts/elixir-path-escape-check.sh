@@ -187,8 +187,7 @@ scripts/prod-build-cache-guard.sh'
 #     :real_binary tag is excluded in api/test/test_helper.exs. See EXEMPT below.
 # Over-inclusion costs the shim exactly what it exists to save, so both stay out.
 #
-# NOTE the two docs/ entries are EXACT FILES, never docs/**: docs-only PRs
-# skipping the Elixir suite is half the point of this shim.
+# List exact docs paths so unrelated edits skip the Elixir suite.
 #
 # THE FOUR `deploy/` + workflow ENTRIES BELOW ARE THE ROOT-ANCHOR DOOR'S FIRST
 # HARVEST. They were read by the default `mix test` lane for weeks while this
@@ -393,6 +392,7 @@ docs/auth.md
 docs/auth-user-sessions.md
 docs/setup/QUICKSTART.md
 docs/setup/TASK-SYSTEM.md
+docs/studio/user-guide.md
 docs/cheatsheets/bp.md
 docs/cheatsheets/tui.md
 docs/cheatsheets/tasks.md

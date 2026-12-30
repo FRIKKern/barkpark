@@ -3,9 +3,10 @@
 // with a value nobody knows, which does what it always did.
 // Run: node src/canvas/__host_switches_mounted.test.mjs
 import assert from "node:assert/strict";
+// First: the editor's libraries read which computer this is as they load, and Node's own answer on a Mac makes Mod the Cmd key.
+import { mount, paragraph, paste, press, run, select, tick, type, window } from "./__mounted_canvas.mjs";
 import Typography from "@tiptap/extension-typography";
 import { Plugin } from "@tiptap/pm/state";
-import { mount, paragraph, paste, press, run, select, tick, type, window } from "./__mounted_canvas.mjs";
 
 const cases = [];
 const test = (name, check) => cases.push([name, check]);
