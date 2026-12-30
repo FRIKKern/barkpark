@@ -1716,6 +1716,25 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           data-desk-revision-form={RevisionView.shown?(assigns)}
           data-desk-published-form={PublishedView.shown?(assigns)}
         >
+          <button
+            :if={RevisionView.shown?(assigns) and !@edit_failed and !gone?(assigns)}
+            id={"#{@view.id}-revision-back"}
+            type="button"
+            class="btn-text"
+            data-desk-revision-back
+            aria-describedby={"#{@view.id}-revision-footer-stamp"}
+            phx-click={
+              JS.patch(
+                HistoryPanel.path(@chain, @view.index, @base, Panes.perspective(assigns[:desk_uri]), %{
+                  inspect: "history",
+                  rev: nil
+                })
+              )
+            }
+          >
+            <BarkparkWeb.Icons.desk_icon name="chevron-left" size={21} />
+            {gettext("History")}
+          </button>
           <div id={"#{@view.id}-form-box#{form_key(assigns)}"} class="dk-form-box" data-desk-form-box>
           <%= cond do %>
             <% @edit_failed or gone?(assigns) -> %>

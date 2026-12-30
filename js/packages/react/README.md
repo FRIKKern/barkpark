@@ -91,6 +91,20 @@ import { BarkparkReference } from '@barkpark/react'
 
 PortableText and BarkparkImage are server-component friendly (exported under the `react-server` condition). BarkparkReference uses client-only React APIs (`createContext`, `useContext`) and must be imported from a `'use client'` component — pair with `@barkpark/nextjs` for App Router integration.
 
+## PortableDoc tables
+
+Pass this array to the `value` prop of `<PortableDoc>`. Put the column headings in `head` and list each row's cells in the same order.
+
+```json
+[
+  {
+    "type": "table",
+    "head": ["Item", "Price"],
+    "rows": [["Apple", "4"]]
+  }
+]
+```
+
 ## Hydrating media & tabs (`@barkpark/react/client`)
 
 `PortableDoc`/`renderPortableDocument` (see below) emit two block families as **inert, server-rendered mount points** — a Mermaid `<pre>` with the raw diagram source, an asciicast `<div>` with a poster-frame attribute, and tab strips with every panel visible — so the page is complete and readable with zero client JS. `hydratePortableDoc(root)` from `@barkpark/react/client` is the one framework-free, lazy, idempotent hook that turns those into live diagrams/players/tab strips. It has no React dependency — call it from a Next `useEffect`, an Astro `<script>`, or anywhere else the mount points are live.

@@ -40,8 +40,9 @@ export interface BarkparkCodegenConfig {
 
 /**
  * A single field definition inside a schema. Only the keys the mapper reads are
- * typed precisely; everything incidental (description, title, group, validation,
- * onix, …) is permitted but ignored via the index signature.
+ * typed precisely; everything incidental (description, title, group, onix, …) is
+ * permitted but ignored via the index signature. `validation` also passes through
+ * the index signature, but the generator reads its required rule.
  */
 export interface FieldDef {
   name: string

@@ -53,6 +53,7 @@ export function QuickSwitcher() {
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
+  const seqRef = useRef(0);
   // Element focused right before opening — restored on close so the shortcut is
   // non-destructive to where the user was working.
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -67,9 +68,11 @@ export function QuickSwitcher() {
   /* ── open / close ─────────────────────────────────────────────────────── */
 
   const close = useCallback(() => {
+    ++seqRef.current;
     setOpen(false);
     setQuery("");
     setHits([]);
+    setLoading(false);
     setActive(0);
     // Restore focus to wherever we came from (kept out of effect deps on
     // purpose — only ever read here).
@@ -128,36 +131,25 @@ export function QuickSwitcher() {
 
   /* ── search (debounced, race-guarded) ─────────────────────────────────── */
 
-  // Out-of-order guard: every fetch carries a monotonically increasing seq;
-  // a resolved response only lands if it is still the latest issued — a stale
-  // reply for an older query can never overwrite a newer one. Pairs with an
-  // AbortController so superseded requests are also cancelled on the wire.
-  const seqRef = useRef(0);
+  // Invalidate the previous reply and selection on the keystroke, before
+  // the effect runs or the debounce starts. Keep old rows visible but inert.
+  function changeQuery(value: string) {
+    if (value === query) return;
+    const pending = Boolean(value.trim());
+    ++seqRef.current;
+    setQuery(value);
+    setLoading(pending);
+    if (!pending) setHits([]);
+    setActive(0);
+  }
 
   useEffect(() => {
-    if (!open) return;
     const q = query.trim();
-    // Bump the seq SYNCHRONOUSLY (it's a ref, not state) so any reply for a now-
-    // superseded query is dropped immediately — the race guard doesn't wait for
-    // the debounce. All actual setState happens inside the deferred work below,
-    // never synchronously in the effect body (avoids cascading-render churn).
-    const seq = ++seqRef.current;
+    if (!open || !q) return;
+    const seq = seqRef.current;
     const ctrl = new AbortController();
 
-    if (!q) {
-      // Empty query → clear rows (deferred so it's not a sync setState).
-      const t = setTimeout(() => {
-        if (seq !== seqRef.current) return;
-        setHits([]);
-        setLoading(false);
-        setActive(0);
-      }, 0);
-      return () => clearTimeout(t);
-    }
-
-    // Mark loading + fire the debounced fetch together, off the effect body.
     const timer = setTimeout(() => {
-      setLoading(true);
       fetch(`/api/find?q=${encodeURIComponent(q)}`, { signal: ctrl.signal })
         .then((r) => r.json() as Promise<FindResponse>)
         .then((data) => {
@@ -182,25 +174,27 @@ export function QuickSwitcher() {
 
   /* ── navigation ───────────────────────────────────────────────────────── */
 
+  const trimmed = query.trim();
+  const canSelect = !!trimmed && !loading && hits.length > 0;
   const navigate = useCallback(
     (hit: FindHit) => {
       // A slug-less hit would push /d/<type>/ (trailing slash) → 404; skip it,
       // matching the finder's `!hit.href` guard.
-      if (!hit.slug) return;
+      if (!canSelect || !hit.slug) return;
       close();
       router.push(readerHref(hit.type, hit.slug));
     },
-    [close, router],
+    [canSelect, close, router],
   );
 
   // Keep the active row scrolled into view as ↑/↓ move it.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !canSelect) return;
     const el = listRef.current?.querySelector<HTMLElement>(
       `#${CSS.escape(optionId(active))}`,
     );
     el?.scrollIntoView({ block: "nearest" });
-  }, [active, open, optionId]);
+  }, [active, canSelect, open, optionId]);
 
   const onInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     switch (e.key) {
@@ -210,11 +204,11 @@ export function QuickSwitcher() {
         break;
       case "ArrowDown":
         e.preventDefault();
-        if (hits.length) setActive((i) => (i + 1) % hits.length);
+        if (canSelect) setActive((i) => (i + 1) % hits.length);
         break;
       case "ArrowUp":
         e.preventDefault();
-        if (hits.length) setActive((i) => (i - 1 + hits.length) % hits.length);
+        if (canSelect) setActive((i) => (i - 1 + hits.length) % hits.length);
         break;
       case "Enter": {
         e.preventDefault();
@@ -224,8 +218,6 @@ export function QuickSwitcher() {
       }
     }
   };
-
-  const trimmed = query.trim();
 
   // Full-panel status only when there's nothing to display yet — otherwise we
   // keep the prior <ul> mounted and dim it (below), so refining a query never
@@ -290,7 +282,7 @@ export function QuickSwitcher() {
             ref={inputRef}
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => changeQuery(e.target.value)}
             onKeyDown={onInputKeyDown}
             placeholder="Search documents…"
             autoComplete="off"
@@ -304,7 +296,7 @@ export function QuickSwitcher() {
             aria-controls={listboxId}
             aria-autocomplete="list"
             aria-activedescendant={
-              hits.length ? optionId(active) : undefined
+              canSelect ? optionId(active) : undefined
             }
             className="w-full bg-transparent py-3.5 text-base text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
           />
@@ -324,28 +316,32 @@ export function QuickSwitcher() {
             id={listboxId}
             role="listbox"
             aria-label="Search results"
+            aria-busy={loading}
             className={`flex min-h-0 flex-col overflow-y-auto py-1 ${
               loading ? "opacity-60" : ""
             }`}
           >
             {hits.map((hit, i) => {
-              const isActive = i === active;
+              const isActive = canSelect && i === active;
               return (
                 <li
                   key={`${hit.type}:${hit.id}`}
                   id={optionId(i)}
                   role="option"
                   aria-selected={isActive}
-                  onMouseMove={() => setActive(i)}
+                  aria-disabled={!canSelect}
+                  onMouseMove={canSelect ? () => setActive(i) : undefined}
                   onMouseDown={(e) => {
                     // Prevent the input losing focus before we navigate.
                     e.preventDefault();
                   }}
                   onClick={() => navigate(hit)}
-                  className={`flex cursor-pointer items-baseline gap-2 px-4 py-2.5 ${
-                    isActive
-                      ? "bg-zinc-100 dark:bg-zinc-800"
-                      : "hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
+                  className={`flex items-baseline gap-2 px-4 py-2.5 ${
+                    !canSelect
+                      ? "cursor-wait"
+                      : isActive
+                        ? "cursor-pointer bg-zinc-100 dark:bg-zinc-800"
+                        : "cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
                   }`}
                 >
                   <span className="min-w-0 flex-1 truncate font-medium text-zinc-900 dark:text-zinc-100">
