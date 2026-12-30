@@ -14,9 +14,10 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
   so what the page showed was never stored (`unsaved/1`).
 
   `landed/5` draws the picker again where the store now shows another image
-  than the page posted. It tells this editor of their words for a picture
-  another editor replaced, and the document's other tabs of words this save
-  wrote over; the tab that saved those words says so (`written_over/2`).
+  than the page posted, but not where the page's change was left out and is
+  still to be posted (`waiting/3`). It tells this editor of their words for a
+  picture another editor replaced, and the document's other tabs of words this
+  save wrote over; the tab that saved those words says so (`written_over/2`).
   """
   use Gettext, backend: BarkparkWeb.Gettext
 
@@ -138,7 +139,12 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
     page =
       for {name, base} <- bases, is_map(shown[name]), do: {[name], shown[name], base, seen[name]}
 
-    steps = page ++ ImageMerge.each(schema(socket), params, seen, over)
+    waiting = waiting(page, params, over)
+    landed = for name <- images(socket), is_map_key(shown, name), do: name
+
+    steps =
+      Enum.reject(page, fn {[name], _, _, _} -> name in waiting end) ++
+        ImageMerge.each(schema(socket), params, seen, over)
 
     images =
       for {[name], posted, _base, was} <- page, is_map(stored[name]) do
@@ -146,11 +152,24 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
       end
 
     socket
-    |> assign(:editor_image_landed, Enum.filter(images(socket), &is_map_key(shown, &1)))
-    |> redraw(images, stored)
+    |> assign(:editor_image_landed, landed -- waiting)
+    |> redraw(images, waiting, stored)
     |> own(words(steps, fn {mine, base, _theirs} -> ImageMerge.changed(mine, base) end))
     |> tell_mine(words(steps, fn {m, b, t} -> ImageMerge.dropped(m, b, t) end))
     |> tell_theirs(words(steps, fn {m, b, t} -> ImageMerge.lost(m, b, t) end))
+  end
+
+  # The images the page changed and this save left out: put back to a value
+  # saved before, in a save of another field (`PostBases`). The page still
+  # shows the change and posts it next, so it is not saved yet, and a new
+  # drawing would drop it unsent. Not where another editor replaced the
+  # picture its words were for: that is told now, and theirs is drawn.
+  defp waiting(page, params, over) do
+    for {[name], posted, base, _was} <- page,
+        not is_map_key(params, name),
+        not ImageMerge.same?(posted, base),
+        ImageMerge.dropped(posted, base, over[name]) == [],
+        do: name
   end
 
   defp words(steps, fun) do
@@ -168,12 +187,16 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
   # picker keeps the value it was drawn with: a new drawing shows theirs. The
   # form takes it too, also where the page shows it already: the next press in
   # a list posts the whole form, and would write an older image over theirs.
-  defp redraw(socket, images, stored) do
+  # One in `waiting` changes in the form alone.
+  defp redraw(socket, images, waiting, stored) do
     form = socket.assigns[:editor_form] || %{}
     held = Map.take(form, for({name, _posted, _now} <- images, do: name))
     held = Forms.coerce_params(held, socket.assigns[:editor_schema])
 
-    old = for {name, posted, now} <- images, not ImageMerge.same?(posted, now), do: name
+    old =
+      for {name, posted, now} <- images,
+          name not in waiting and not ImageMerge.same?(posted, now),
+          do: name
 
     moved =
       for {name, _posted, now} <- images,
