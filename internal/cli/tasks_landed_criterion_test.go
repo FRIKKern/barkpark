@@ -69,6 +69,9 @@ func landedCriterionServer(t *testing.T, crits []landedCrit) *landedCriterionCap
 	cap := &landedCriterionCapture{}
 
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/landed"):
 			cap.mu.Lock()

@@ -38,18 +38,25 @@
 # unit — exactly the outage this script exists to prevent.
 #
 # ROLLBACK MODES (W6) — the same script owns the reverse flip:
-#   --rollback-preflight  read-only: is a rollback possible right now? Typed
+#   --rollback-preflight  is a rollback possible right now? Changes nothing the
+#                         slots use (it may try a fetch in .slots/). Typed
 #                         exits (21 no_previous_slot, 22 not_supported, 23 lock
 #                         held, 25 v2_seals_unreadable: the target predates
-#                         bound field seals and this box holds some); exit 0
-#                         prints TARGET_SLOT=/TARGET_SHA= lines
-#                         (machine-parsed by the instance controller).
+#                         bound field seals and this box holds some, 26
+#                         previous_packages_unavailable: a package in the
+#                         target's mix.lock is neither on this box nor served
+#                         by Hex); exit 0 prints TARGET_SLOT=/TARGET_SHA=
+#                         lines (machine-parsed by the instance controller).
 #   --rollback            flip+reset to the IDLE slot at its RECORDED sha
-#                         (.slots/<slot>.sha): git reset --hard <stamp>, reboot
-#                         the slot, health-gate it on its OWN port, flip Caddy
-#                         only on green, rewrite deploy STATE. Unhealthy = fail
-#                         closed (slot re-disabled, Caddy untouched, checkout
-#                         reset back, exit 24).
+#                         (.slots/<slot>.sha): fetch the packages its mix.lock
+#                         names into a directory aside, unless api/deps holds
+#                         them already (a failure here exits 26 with nothing
+#                         changed), git reset --hard <stamp>, swap the packages
+#                         in and recompile what they changed, reboot the slot,
+#                         health-gate it on its OWN port, flip Caddy only on
+#                         green, rewrite deploy STATE. Unhealthy = fail closed
+#                         (slot re-disabled, Caddy untouched, checkout and
+#                         packages put back, exit 24).
 #
 # SITE-DEPLOY PREFLIGHT (D593) — read-only, lock-free, typed:
 #   --site-deploy-preflight  can this box HONOUR a site-deploy consent? Prints
@@ -1049,7 +1056,90 @@ log "current=$OLD"
 # code does NOT undo the schema; write a compensating migration (PROD_OPS law).
 # The health gate proves boot + a shallow endpoint, NOT schema compatibility.
 if [ "$MODE" != "deploy" ]; then
-  # Preflight checks (shared by both modes; --rollback-preflight is read-only).
+  # ---- The packages belong to a sha, like the sources. Both slots share ONE
+  # api/deps, and `mix phx.server` refuses to boot when a package there is not
+  # the one api/mix.lock names ("Unchecked dependencies for environment prod").
+  # So a rollback moves api/deps together with the checkout, and moves both back
+  # when it fails. The directories aside live in .slots/: it is git-ignored, on
+  # the same filesystem (a swap is two renames) and inside the checkout, so asdf
+  # finds the same .tool-versions.
+  DEPS_DIR="$APP/api/deps"
+  DEPS_NEXT="$APP/.slots/deps.next"
+  DEPS_SRC="$APP/.slots/deps.src"
+  DEPS_LIVE=""   # set from the moment the checkout moves until Caddy has: where
+                 # the packages of $OLD are, .slots/deps.live.$OLD
+
+  # "<name> <hex name> <version> <checksum>" for each entry in $1's mix.lock. An
+  # entry that is not a Hex package gets words no lookup below can match.
+  locked_packages() { # $1=sha
+    git show "$1:api/mix.lock" 2>/dev/null | sed -nE \
+      -e 's/^ *"([^"]+)": [{]:hex, :([a-z0-9_]+), "([^"]+)", .*"([0-9a-f]{64})"[}],?$/\1 \2 \3 \4/p;t' \
+      -e 's/^ *"([^"]+)": .*/\1 not-hex not-hex not-hex/p'
+  }
+  # Mix compares the lock's checksum with the one Hex wrote into the package's
+  # .hex file when it unpacked it. Read the same file: what is on the disk
+  # decides, not which sha the box last built.
+  package_present() { grep -qsaF "$2" "$DEPS_DIR/$1/.hex"; } # $1=name $2=checksum
+  packages_present() { # $1=sha
+    local list name pkg ver sum
+    list="$(locked_packages "$1")" || return 1
+    while read -r name pkg ver sum; do
+      [ -z "$name" ] || package_present "$name" "$sum" || return 1
+    done <<< "$list"
+  }
+
+  # Fetch what $1's mix.lock names into $DEPS_NEXT, starting from a copy of the
+  # packages already here, so only the ones that differ are fetched (from Hex's
+  # own cache when it still has them). It runs in an export of that sha: neither
+  # the checkout nor api/deps is touched, whatever happens in here.
+  fetch_deps_aside() { # $1=sha
+    rm -rf "$DEPS_NEXT" "$DEPS_SRC"
+    mkdir -p "$DEPS_SRC" "$DEPS_NEXT" || return 1
+    git archive "$1" api | tar -x -C "$DEPS_SRC" || return 1
+    if [ -d "$DEPS_DIR" ]; then cp -a "$DEPS_DIR/." "$DEPS_NEXT/" || return 1; fi
+    ( cd "$DEPS_SRC/api" && MIX_ENV=prod MIX_DEPS_PATH="$DEPS_NEXT" MIX_BUILD_ROOT="$DEPS_SRC/_build" nice -n 19 mix deps.get ) || return 1
+    rm -rf "$DEPS_SRC"
+  }
+
+  # The same question for --rollback-preflight, which the controller answers
+  # inside one HTTP request: print a package in $1's mix.lock that a fetch could
+  # not get, or nothing. Every package is either in api/deps or served by Hex
+  # right now (a few HEAD requests). When Hex does not answer, only a real fetch
+  # without network can tell whether its cache holds what is missing, so try
+  # that aside, and throw the result away.
+  first_unobtainable_dep() { # $1=sha
+    local list name pkg ver sum code missing=""
+    list="$(locked_packages "$1")" || { echo "api/mix.lock (not readable at $1)"; return 0; }
+    while read -r name pkg ver sum; do
+      [ -n "$name" ] || continue
+      package_present "$name" "$sum" && continue
+      code="$(curl -s -I -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 5 "${HEX_MIRROR:-https://repo.hex.pm}/tarballs/$pkg-$ver.tar" || true)"
+      [ "$code" = 200 ] || { missing="$name $ver"; break; }
+    done <<< "$list"
+    [ -n "$missing" ] || return 0
+    HEX_OFFLINE=1 fetch_deps_aside "$1" >/dev/null 2>&1 || echo "$missing"
+    rm -rf "$DEPS_NEXT" "$DEPS_SRC"
+  }
+
+  # Put the checkout and the packages back as this rollback found them. Runs from
+  # the EXIT trap, so no failure path can forget it and a SIGTERM is covered.
+  restore_live_deps() {
+    local from="$DEPS_LIVE"
+    [ -n "$from" ] || return 0
+    DEPS_LIVE=""
+    git -C "$APP" reset --hard "$OLD" || { log "ERROR: could not reset the checkout to $OLD; api/deps left as it is"; return 1; }
+    rm -rf "$DEPS_NEXT"
+    [ -d "$from" ] || return 0   # the packages had not moved
+    if { [ ! -e "$DEPS_DIR" ] || mv "$DEPS_DIR" "$DEPS_NEXT"; } && mv "$from" "$DEPS_DIR"; then
+      rm -rf "$DEPS_NEXT"
+      log "checkout and api/deps put back to $OLD"
+    else
+      log "ERROR: could not put the packages of $OLD back. They are in $from; move that directory to $DEPS_DIR before the live slot restarts"
+      return 1
+    fi
+  }
+
+  # Preflight checks (shared by both modes; neither changes anything the slots use).
   if [ ! -d "$APP/.slots" ]; then
     log "no $APP/.slots — this box predates per-slot stamps (not_supported)"
     exit 22
@@ -1097,6 +1187,11 @@ if [ "$MODE" != "deploy" ]; then
     fi
   fi
   if [ "$MODE" = "preflight" ]; then
+    MISSING_DEP="$(first_unobtainable_dep "$TARGET_SHA")"
+    if [ -n "$MISSING_DEP" ]; then
+      log "target $TARGET_SHA needs $MISSING_DEP, which is not on this box and is not served by Hex right now (previous_packages_unavailable)"
+      exit 26
+    fi
     log "rollback possible: would flip :$ACTIVE_PORT ($LIVE) -> :$TARGET_PORT ($TARGET_SLOT) at $TARGET_SHA"
     echo "TARGET_SLOT=$TARGET_SLOT"
     echo "TARGET_SHA=$TARGET_SHA"
@@ -1106,11 +1201,55 @@ if [ "$MODE" != "deploy" ]; then
   # --rollback: mutate. $OLD (the live checkout's HEAD) is what every failure
   # path resets back to, keeping sources in step with the still-serving slot.
   log "ROLLBACK: flip :$ACTIVE_PORT ($LIVE) -> :$TARGET_PORT ($TARGET_SLOT) at $TARGET_SHA"
+  # A rollback to this same sha that was KILLED (or lost power) after the checkout
+  # moved ran no trap: its deps.live.<sha> is what it found, and the only good
+  # copy. Finish its undo first. Anywhere else HEAD has moved on, and it is scrap.
+  for leftover in "$APP/.slots"/deps.live.*; do
+    [ -d "$leftover" ] || continue
+    if [ "$OLD" = "$TARGET_SHA" ]; then
+      log "an earlier rollback was cut off; undoing it first"
+      OLD="${leftover##*.}"; DEPS_LIVE="$leftover"
+      restore_live_deps || exit 24
+    else
+      rm -rf "$leftover"
+    fi
+  done
+  # Packages first, while nothing has moved: this is the step that needs the
+  # network, and here it can still fail for free. Skipped when api/deps holds
+  # everything already, so a rollback between equal packages needs no network.
+  SWAP_DEPS=1
+  if packages_present "$TARGET_SHA"; then
+    SWAP_DEPS=0
+    log "api/deps already holds the packages $TARGET_SHA names"
+  else
+    log "fetching the packages $TARGET_SHA names, aside from the live api/deps"
+    if ! fetch_deps_aside "$TARGET_SHA"; then
+      rm -rf "$DEPS_NEXT" "$DEPS_SRC"
+      log "could not fetch the packages for $TARGET_SHA: checkout, api/deps and Caddy unchanged, no flip (previous_packages_unavailable)"
+      exit 26
+    fi
+  fi
+  # From here every exit until Caddy has moved puts both back.
+  DEPS_LIVE="$APP/.slots/deps.live.$OLD"
+  trap 'restore_live_deps; [ "$STATIC_SIBLINGS_ARMED" = 1 ] && sync_static_siblings; rm -f "$LOCK_HOLDER_RECORD" 2>/dev/null || true' EXIT
   if ! git reset --hard "$TARGET_SHA"; then
     log "git reset --hard $TARGET_SHA failed — checkout unchanged, Caddy untouched, no flip"
     exit 24
   fi
   STATIC_SIBLINGS_ARMED=1
+  if [ "$SWAP_DEPS" = 1 ]; then
+    if { [ -d "$DEPS_DIR" ] && ! mv "$DEPS_DIR" "$DEPS_LIVE"; } || ! mv "$DEPS_NEXT" "$DEPS_DIR"; then
+      log "could not swap the packages into place — no flip, fail closed"
+      exit 24
+    fi
+    # Mix rebuilds a freshly fetched package, and what depends on it. Do it here
+    # and not inside the unit's boot, where it would eat the health gate's time.
+    log "compiling the changed packages into _build_$TARGET_SLOT"
+    if ! ( cd "$APP/api" && MIX_ENV=prod MIX_BUILD_ROOT="_build_$TARGET_SLOT" nice -n 19 mix compile ); then
+      log "compile at $TARGET_SHA failed — no flip, fail closed"
+      exit 24
+    fi
+  fi
 
   # Rebuild the pdrender wasm at the OLD sha (same non-fatal contract as the
   # forward path: a failed build only degrades the reader's TUI view to its
@@ -1178,6 +1317,8 @@ if [ "$MODE" != "deploy" ]; then
     systemctl disable --now "barkpark-slot@$TARGET_SLOT" 2>/dev/null || true
     git reset --hard "$OLD"; exit 24
   fi
+  DEPS_LIVE=""   # Caddy serves the rolled-back slot: its packages stay
+  rm -rf "$APP/.slots/deps.live.$OLD"
   exec 8>&-   # leaf lock: released the moment the file is written + reloaded
   code="$(bp_curl_code -sk -o /dev/null --max-time 10 --resolve "${HEALTH_HOST}:443:127.0.0.1" "https://${HEALTH_HOST}${HEALTH_PATH}" || echo 000)"
   log "Caddy now -> :$TARGET_PORT (https://${HEALTH_HOST}${HEALTH_PATH} = $code)"

@@ -1,7 +1,6 @@
 /* The page of build/look-page.mjs: where things stand, and the few things on it that are no part. It never says which
    look a part has. What differs between the looks is a name below, set where data-look is, so the nearest look decides. */
-:root,
-[data-look="retro"] {
+:root {
   --lp-page: var(--bark-sunken-background);
   --lp-card: var(--ui-background);
   --lp-ink: var(--ui-foreground);
@@ -10,6 +9,28 @@
   --lp-chosen: var(--bark-selected);
   --lp-hover: var(--ui-muted-hover);
   --lp-depth: 0 0 0 1px var(--ui-border);
+  --lp-round: 0;
+  --lp-row-round: 0;
+  --lp-text: 0.875rem;
+  --lp-small: 0.8125rem;
+  --lp-high: 2.25rem;
+  --lp-read: 1rem;
+  --lp-read-line: 1.6;
+  --lp-title: 1.25rem;
+  --lp-title-weight: 600;
+}
+[data-look="retro"] {
+  --lp-page: var(--bark-retro-desk);
+  --lp-card: var(--bark-retro-window);
+  --lp-ink: var(--bark-retro-ink);
+  --lp-soft: var(--bark-retro-soft);
+  --lp-line: var(--bark-retro-divider);
+  /* Where one is in the list is quieter than what is chosen in a part: the heading is seen first. The first is the look's
+     own grey under the pointer; in the dark it has none so near the window. Another row under the pointer is paler still. */
+  --lp-chosen: light-dark(#dedede, #282828);
+  --lp-frame: var(--bark-retro-edge);
+  --lp-hover: var(--bark-retro-track);
+  --lp-depth: 0 0 0 1px var(--bark-retro-hair);
   --lp-round: 0;
   --lp-row-round: 0;
   --lp-text: 0.875rem;
@@ -68,6 +89,28 @@ code { font-family: var(--ui-font-mono); font-size: 0.92em; letter-spacing: 0; w
 .lp-side a { display: flex; align-items: center; height: var(--lp-high); padding-inline: 0.5rem; border-radius: var(--lp-row-round); color: var(--lp-ink); text-decoration: none; }
 .lp-side a:hover { background: var(--lp-hover); }
 .lp-side a[aria-current] { background: var(--lp-chosen); font-weight: 500; }
+
+/* Retro alone. The row that is chosen has the look's own box: the three rectangles of css/base.css at its own 4px, in the
+   fill's colour over the line's. */
+[data-look="retro"] .lp-side a[aria-current] {
+  --lp-fill: linear-gradient(var(--lp-chosen) 0 0);
+  --lp-stitch: linear-gradient(var(--lp-frame) 0 0);
+  padding-inline: calc(0.5rem - 1px);
+  border: 1px solid transparent;
+  box-shadow: none;
+  background-color: transparent;
+  background-image: var(--lp-fill), var(--lp-fill), var(--lp-fill), var(--lp-stitch), var(--lp-stitch), var(--lp-stitch);
+  background-position: 0 4px, 2px 2px, 4px 0;
+  background-size: 100% calc(100% - 8px), calc(100% - 4px) calc(100% - 4px), calc(100% - 8px) 100%;
+  background-repeat: repeat-x, no-repeat, repeat-y;
+  background-origin: padding-box, padding-box, padding-box, border-box, border-box, border-box;
+  background-clip: padding-box, padding-box, padding-box, border-box, border-box, border-box;
+}
+/* A word of code has an edge, since its ground is one step off the page's in the dark. */
+[data-look="retro"] .lp code { border: 1px solid var(--bark-retro-hair); border-radius: 0; background: var(--bark-retro-slab); }
+/* What throws away stands apart, and ends where the fields end. */
+[data-look="retro"] .lp-form .lp-actions > :has(> [data-variant="destructive"]),
+[data-look="retro"] .lp-form .lp-actions [data-variant="destructive"] { margin-inline-start: auto; }
 
 .lp-main { grid-area: main; min-width: 0; padding: 1rem 1.75rem 1.5rem; }
 /* airy: a text to be read */

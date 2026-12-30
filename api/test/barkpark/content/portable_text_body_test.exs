@@ -7,8 +7,8 @@ defmodule Barkpark.Content.PortableTextBodyTest do
   The gyldendal.no twin keeps its Sanity bodies as Portable Text (twin decision
   0007). Studio read a `body` list as a PortableDoc block list, so every block
   rendered as "invalid block", and a Classic save kept the stored list and
-  dropped the edit. The fixture holds two real article bodies from the twin
-  workspace: headings, bullet lists, italic text, internal and DAM links, and
+  dropped the edit. The fixture holds two made-up article bodies in the shape
+  of real ones: headings, bullet lists, italic text, internal and DAM links, and
   the custom blocks mediaModule, quote, inlineFeaturedProducts, featureModule
   and anchorPoint.
   """
@@ -19,8 +19,8 @@ defmodule Barkpark.Content.PortableTextBodyTest do
 
   @ds "pt-body"
   @fixture "test/fixtures/portable_text/twin_article_bodies.json"
-  @selvfolelse "8091b74f-d97c-44b3-8806-69b931b280ed"
-  @genser "5e7a1c02-0000-4000-8000-000000000003"
+  @balkong "b0a1c0d1-0000-4000-8000-000000000001"
+  @krakk "b0a1c0d1-0000-4000-8000-000000000002"
 
   @schema %{
     fields: [
@@ -84,28 +84,28 @@ defmodule Barkpark.Content.PortableTextBodyTest do
     end
 
     test "headings, lists, marks and links show as editor HTML", %{bodies: bodies} do
-      html = Forms.doc_to_form(doc!("marks", bodies[@selvfolelse]), @schema)["body"]
+      html = Forms.doc_to_form(doc!("marks", bodies[@balkong]), @schema)["body"]
 
-      assert html =~ "<h2>Er det forskjell på selvtillit og selvfølelse?</h2>"
-      assert html =~ "<ul><li>det som er inni barnet – følelser og behov</li>"
+      assert html =~ "<h2>Hva trenger en kjøkkenhage som ikke har hage?</h2>"
+      assert html =~ "<ul><li>nederst i kassa – røtter, sand og meitemark</li>"
       assert html =~ "<em>"
 
       assert html =~
-               ~s(<a href="#internal:onix.product-66d89e9b7e29df089e915b60" data-pt-def="3fd8bd9984a5" data-new-tab="true">)
+               ~s(<a href="#internal:onix.product-0a1b2c3d4e5f6a7b8c9d0e02" data-pt-def="0bd5af7395a6" data-new-tab="true">)
 
-      genser = Forms.doc_to_form(doc!("genser", bodies[@genser]), @schema)["body"]
-      assert genser =~ "<h3>"
-      assert genser =~ "<h4>"
+      krakk = Forms.doc_to_form(doc!("krakk", bodies[@krakk]), @schema)["body"]
+      assert krakk =~ "<h3>"
+      assert krakk =~ "<h4>"
 
-      assert genser =~
-               ~s(href="https://cdn.sanity.io/files/zl2pw2j0/production/eaa81e8c98f24ac4209c671ac33991dfd3ca6c38.pdf" data-pt-def="k29b7ffa8")
+      assert krakk =~
+               ~s(href="https://example.com/files/ab1cd2e3/production/ffc90d2d28e31fa7801b599ab74298fbf7cb0d23.pdf" data-pt-def="p26f3baf6")
     end
 
     test "a custom block shows its type and a readable summary", %{bodies: bodies} do
-      html = PortableText.to_html(bodies[@genser])
+      html = PortableText.to_html(bodies[@krakk])
 
-      assert html =~ ~s(<strong>anchorPoint</strong> Plaggets mål</div>)
-      assert html =~ ~s(<strong>mediaModule</strong> Høstbladgenseren</div>)
+      assert html =~ ~s(<strong>anchorPoint</strong> Alle målene</div>)
+      assert html =~ ~s(<strong>mediaModule</strong> Trekløverkrakken</div>)
       assert html =~ ~s(contenteditable="false")
     end
   end
@@ -119,7 +119,7 @@ defmodule Barkpark.Content.PortableTextBodyTest do
 
     test "the HTML a browser posts back for an untouched body converts to the stored body",
          %{bodies: bodies} do
-      assert PortableText.to_html(bodies[@selvfolelse]) =~ "\u00A0"
+      assert PortableText.to_html(bodies[@balkong]) =~ "\u00A0"
 
       for {_id, body} <- bodies do
         # innerHTML writes a no-break space as &nbsp; and a quote as is.
@@ -133,23 +133,23 @@ defmodule Barkpark.Content.PortableTextBodyTest do
     end
 
     test "an untouched body is kept as stored when another field is saved", %{bodies: bodies} do
-      doc = doc!("untouched", bodies[@selvfolelse])
+      doc = doc!("untouched", bodies[@balkong])
       form = Forms.doc_to_form(doc, @schema)
 
       assert save!(doc, Map.put(form, "title", "Ny tittel")).content["body"] ==
-               bodies[@selvfolelse]
+               bodies[@balkong]
     end
 
     test "editing one span saves Portable Text in the same shape", %{bodies: bodies} do
-      body = bodies[@selvfolelse]
+      body = bodies[@balkong]
       doc = doc!("edit-span", body)
       form = Forms.doc_to_form(doc, @schema)
 
       edited =
         String.replace(
           form["body"],
-          "Hva er bevisst foreldreskap?",
-          "Hva er et bevisst foreldreskap?"
+          "Hva er god balkongkompost?",
+          "Hva er en god balkongkompost?"
         )
 
       assert edited != form["body"]
@@ -166,108 +166,108 @@ defmodule Barkpark.Content.PortableTextBodyTest do
       assert heading["_key"] == stored_heading["_key"]
       assert heading["style"] == "h2"
       assert heading["markDefs"] == []
-      assert text(heading) == "Hva er et bevisst foreldreskap?"
+      assert text(heading) == "Hva er en god balkongkompost?"
       assert [%{"_type" => "span", "_key" => _, "marks" => []}] = heading["children"]
       assert length(same) == length(body) - 1
     end
 
     test "editing a block with internal links keeps its link annotations", %{bodies: bodies} do
-      body = bodies[@selvfolelse]
+      body = bodies[@balkong]
       doc = doc!("edit-links", body)
       form = Forms.doc_to_form(doc, @schema)
-      edited = String.replace(form["body"], "Utdrag fra boken", "Et utdrag fra boken")
+      edited = String.replace(form["body"], "Kapittel fra heftet", "Et kapittel fra heftet")
       saved = save!(doc, Map.put(form, "body", edited)).content["body"]
 
-      stored = Enum.find(body, &(&1["_key"] == "abc5cbd028ea"))
-      block = Enum.find(saved, &(&1["_key"] == "abc5cbd028ea"))
+      stored = Enum.find(body, &(&1["_key"] == "bfe8eea440eb"))
+      block = Enum.find(saved, &(&1["_key"] == "bfe8eea440eb"))
 
       assert block["markDefs"] == stored["markDefs"]
-      assert text(block) =~ "Et utdrag fra boken"
+      assert text(block) =~ "Et kapittel fra heftet"
 
       linked = for %{"marks" => marks} <- block["children"], m <- marks, do: m
-      assert "3fd8bd9984a5" in linked
-      assert "05f7a0756b7d" in linked
+      assert "0bd5af7395a6" in linked
+      assert "63e8d0976a3c" in linked
       assert "em" in linked
     end
 
     test "a changed link address becomes an external link annotation", %{bodies: bodies} do
-      body = bodies[@selvfolelse]
+      body = bodies[@balkong]
       doc = doc!("edit-href", body)
       form = Forms.doc_to_form(doc, @schema)
 
       edited =
         String.replace(
           form["body"],
-          ~s(href="#internal:onix.contributor-33544"),
-          ~s(href="https://www.gyldendal.no/forfattere/guro-oiestad")
+          ~s(href="#internal:onix.contributor-10001"),
+          ~s(href="https://example.com/forfattere/ada-eksempel")
         )
 
       saved = save!(doc, Map.put(form, "body", edited)).content["body"]
-      block = Enum.find(saved, &(&1["_key"] == "abc5cbd028ea"))
-      def = Enum.find(block["markDefs"], &(&1["_key"] == "05f7a0756b7d"))
+      block = Enum.find(saved, &(&1["_key"] == "bfe8eea440eb"))
+      def = Enum.find(block["markDefs"], &(&1["_key"] == "63e8d0976a3c"))
 
       assert def == %{
-               "_key" => "05f7a0756b7d",
+               "_key" => "63e8d0976a3c",
                "_type" => "linkAnnotation",
                "linkType" => "external",
-               "url" => "https://www.gyldendal.no/forfattere/guro-oiestad",
+               "url" => "https://example.com/forfattere/ada-eksempel",
                "openInNewTab" => true
              }
     end
 
     test "a new link in a twin body is a linkAnnotation", %{bodies: bodies} do
-      body = bodies[@selvfolelse]
+      body = bodies[@balkong]
       doc = doc!("new-link", body)
       form = Forms.doc_to_form(doc, @schema)
 
       edited =
         String.replace(
           form["body"],
-          "<h2>Følelser og behov hos barnet</h2>",
-          ~s(<h2>Følelser og <a href="https://example.test/behov">behov</a> hos barnet</h2>)
+          "<h2>Vann og skygge på balkongen</h2>",
+          ~s(<h2>Vann og <a href="https://example.test/skygge">skygge</a> på balkongen</h2>)
         )
 
       saved = save!(doc, Map.put(form, "body", edited)).content["body"]
-      block = Enum.find(saved, &(&1["_key"] == "f915050d5c69"))
+      block = Enum.find(saved, &(&1["_key"] == "d904701c8e30"))
 
       assert [%{"_type" => "linkAnnotation", "_key" => k, "linkType" => "external"} = def] =
                block["markDefs"]
 
-      assert def["url"] == "https://example.test/behov"
-      assert Enum.any?(block["children"], &(&1["marks"] == [k] and &1["text"] == "behov"))
+      assert def["url"] == "https://example.test/skygge"
+      assert Enum.any?(block["children"], &(&1["marks"] == [k] and &1["text"] == "skygge"))
     end
 
     test "a paragraph turned into a heading keeps its key", %{bodies: bodies} do
-      body = bodies[@selvfolelse]
+      body = bodies[@balkong]
       doc = doc!("restyle", body)
       form = Forms.doc_to_form(doc, @schema)
-      stored = Enum.find(body, &(&1["_key"] == "e7412dc2d2a7"))
+      stored = Enum.find(body, &(&1["_key"] == "b8926ac9b2d9"))
       para = "<p>" <> text(stored) <> "</p>"
       assert form["body"] =~ para
 
       edited = String.replace(form["body"], para, "<h3>" <> text(stored) <> "</h3>")
       saved = save!(doc, Map.put(form, "body", edited)).content["body"]
 
-      assert %{"style" => "h3"} = Enum.find(saved, &(&1["_key"] == "e7412dc2d2a7"))
+      assert %{"style" => "h3"} = Enum.find(saved, &(&1["_key"] == "b8926ac9b2d9"))
       assert length(saved) == length(body)
     end
 
     test "a removed custom block is gone and its neighbours stay", %{bodies: bodies} do
-      body = bodies[@selvfolelse]
+      body = bodies[@balkong]
       doc = doc!("remove-block", body)
       form = Forms.doc_to_form(doc, @schema)
 
-      [_, rest] = String.split(form["body"], ~s(<div data-pt-block="a11bc9226269"), parts: 2)
+      [_, rest] = String.split(form["body"], ~s(<div data-pt-block="d30fe0304051"), parts: 2)
       [_, after_quote] = String.split(rest, "</div>", parts: 2)
-      [before, _] = String.split(form["body"], ~s(<div data-pt-block="a11bc9226269"), parts: 2)
+      [before, _] = String.split(form["body"], ~s(<div data-pt-block="d30fe0304051"), parts: 2)
 
       saved = save!(doc, Map.put(form, "body", before <> after_quote)).content["body"]
 
-      assert saved == Enum.reject(body, &(&1["_key"] == "a11bc9226269"))
+      assert saved == Enum.reject(body, &(&1["_key"] == "d30fe0304051"))
     end
 
     test "a forged custom block key adds nothing", %{bodies: bodies} do
-      body = bodies[@genser]
+      body = bodies[@krakk]
 
       forged =
         PortableText.to_html(body) <>

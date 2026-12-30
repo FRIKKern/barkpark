@@ -187,8 +187,7 @@ scripts/prod-build-cache-guard.sh'
 #     :real_binary tag is excluded in api/test/test_helper.exs. See EXEMPT below.
 # Over-inclusion costs the shim exactly what it exists to save, so both stay out.
 #
-# NOTE the two docs/ entries are EXACT FILES, never docs/**: docs-only PRs
-# skipping the Elixir suite is half the point of this shim.
+# List exact docs paths so unrelated edits skip the Elixir suite.
 #
 # THE FOUR `deploy/` + workflow ENTRIES BELOW ARE THE ROOT-ANCHOR DOOR'S FIRST
 # HARVEST. They were read by the default `mix test` lane for weeks while this
@@ -362,10 +361,9 @@ scripts/prod-build-cache-guard.sh'
 #   caught by `--check` run out of band on a credentialed box, never here. The
 #   rider's @moduledoc states the same decision at the other end.
 #   THE PRE-COMMIT HOOK HARNESS (2026-09-24, task-eb42388a71b8d277):
-#   .githooks/pre-commit and scripts/pre-commit-hook.test.sh. The harness is a
-#   STEP of mix-test (beside the unreachable-assert ratchet it drives), so
-#   without these two entries a PR editing only the hook computes
-#   test == 'false' and skips the one job that proves the hook still refuses.
+#   .githooks/pre-commit and scripts/pre-commit-hook.test.sh. Without these
+#   entries, a hook-only change skips mix-test, the only job that checks
+#   whether the hook still rejects new unreachable assertion messages.
 ELIXIR_TEST_ONLY_PATHS='.codex/skills/epic-cycle/scripts/**
 CLAUDE.md
 js/CLAUDE.md
@@ -381,6 +379,7 @@ docs/contracts/tenancy.md
 docs/contracts/task-claim-lifecycle.md
 docs/contracts/close-packet.md
 docs/contracts/cloud-object-authz.md
+docs/contracts/query-surface-limits.md
 docs/contracts/canonical-impl-markers.md
 docs/contracts/sheets-engine.md
 docs/contracts/document-graph-and-history.md
@@ -393,6 +392,7 @@ docs/auth.md
 docs/auth-user-sessions.md
 docs/setup/QUICKSTART.md
 docs/setup/TASK-SYSTEM.md
+docs/studio/user-guide.md
 docs/cheatsheets/bp.md
 docs/cheatsheets/tui.md
 docs/cheatsheets/tasks.md

@@ -7,6 +7,20 @@ import type { BarkparkSchemaJson, FieldDef, SchemaDef } from './types'
 /** Past this composite recursion depth the mapper bails to `unknown`. */
 const MAX_DEPTH = 5
 
+// Declared by the prelude or the document map and union. Even a legal
+// interface merge would give the document fields it does not own.
+const GENERATED_TYPES = new Set([
+  'BarkparkSystemFields',
+  'BarkparkSlug',
+  'BarkparkImage',
+  'BarkparkReference',
+  'BarkparkPortableTextBlock',
+  'BarkparkTypeMap',
+  'BarkparkAnyDocument',
+])
+
+type Builtin = (name: 'Array' | 'Record' | 'Partial') => string
+
 /**
  * The server's reserved system keys — content/envelope.ex `@reserved`, the
  * exact set BarkparkSystemFields re-declares in the PRELUDE. A user field with
@@ -39,19 +53,29 @@ const RESERVED_SYSTEM_KEYS: ReadonlySet<string> = new Set([
 const NAME_COLLATOR = new Intl.Collator('en-US')
 
 /** Read the optionality flag, tolerating both `required` and `required?` keys. */
-function isRequired(field: FieldDef): boolean {
-  const q = (field as Record<string, unknown>)['required?']
+function isRequired(field: FieldDef, nested = false): boolean {
+  const q = field['required?']
   if (typeof q === 'boolean') return q
-  return field.required === true
+  if (!nested || typeof field.required === 'boolean') return field.required === true
+
+  // Only top-level fields get required? from the SDK. For nested fields
+  // mirror Validation.rules_at/2: the last error rule with this key wins.
+  const rules: unknown[] = Array.isArray(field.validation) ? field.validation : [field.validation]
+  let required = false
+  for (const rule of rules) {
+    if (!rule || typeof rule !== 'object' || !('required' in rule)) continue
+    const level = 'level' in rule ? rule.level : undefined
+    if (level === 'warning' || level === 'warn' || level === 'info') continue
+    required = rule.required === true
+  }
+  return required
 }
 
 /**
  * Schema name → a valid TS `interface` identifier. Unlike a property name, an
  * interface name can't be quoted, so non-identifier characters (`blog-post`) are
  * replaced with `_` and a leading digit gets an `_` prefix, then the first char
- * is upper-cased. Plain identifiers are unchanged. (A collision between two names
- * that sanitize identically would surface as a loud "duplicate interface" compile
- * error — never silent — and never occurs for conventional type names.)
+ * is upper-cased. Check for collisions after this conversion.
  */
 function pascalCase(name: string): string {
   let s = name.replace(/[^A-Za-z0-9_$]/g, '_')
@@ -111,7 +135,7 @@ function docComment(node: Record<string, unknown>, indent: string): string {
  * Recursive for `composite`, `array`, and `arrayOf`. `depth` counts composite
  * nesting; past {@link MAX_DEPTH} a composite degrades to `unknown`.
  */
-function mapField(field: FieldDef, depth: number): string {
+function mapField(field: FieldDef, depth: number, builtin: Builtin): string {
   switch (field.type) {
     // PRIMITIVES
     case 'string':
@@ -150,23 +174,23 @@ function mapField(field: FieldDef, depth: number): string {
     case 'array': {
       // schema v1 — `of` is an ARRAY; element descriptor is of[0].
       const of = field.of
-      if (Array.isArray(of) && of[0]) return `Array<${mapArrayMember(of[0], depth)}>`
-      return 'Array<unknown>'
+      const item = Array.isArray(of) && of[0] ? mapArrayMember(of[0], depth, builtin) : 'unknown'
+      return `${builtin('Array')}<${item}>`
     }
     case 'arrayOf': {
       // schema v2 — `of` is a SINGLE descriptor object.
       const of = field.of
-      if (of && !Array.isArray(of)) return `Array<${mapArrayMember(of, depth)}>`
-      return 'Array<unknown>'
+      const item = of && !Array.isArray(of) ? mapArrayMember(of, depth, builtin) : 'unknown'
+      return `${builtin('Array')}<${item}>`
     }
     case 'composite':
-      return mapComposite(field, depth)
+      return mapComposite(field, depth, builtin)
     case 'object':
-      return 'Record<string, unknown>'
+      return `${builtin('Record')}<string, unknown>`
 
     // SPECIAL
     case 'richText':
-      return 'Array<BarkparkPortableTextBlock>'
+      return `${builtin('Array')}<BarkparkPortableTextBlock>`
     case 'localizedText': {
       // `languages` feeds `literal()` (which calls `.replace`), so a non-string
       // entry — reachable because zod doesn't validate nested field bodies —
@@ -175,11 +199,8 @@ function mapField(field: FieldDef, depth: number): string {
       const langs = Array.isArray(field.languages)
         ? field.languages.filter((l): l is string => typeof l === 'string')
         : []
-      if (langs.length > 0) {
-        const keys = [...new Set(langs)].sort().map(literal).join(' | ')
-        return `Partial<Record<${keys}, string>>`
-      }
-      return 'Partial<Record<string, string>>'
+      const keys = langs.length ? [...new Set(langs)].sort().map(literal).join(' | ') : 'string'
+      return `${builtin('Partial')}<${builtin('Record')}<${keys}, string>>`
     }
 
     // UNKNOWN — never silently dropped; surfaced as `unknown`.
@@ -197,10 +218,10 @@ const KEYED_RECORD = '{ _key?: string; [k: string]: unknown }'
  * render `key={item._key}`. Optional: a list stored without keys keeps the
  * by-position rule there, so a row may have none. Scalar elements are unchanged.
  */
-function mapArrayMember(of: FieldDef, depth: number): string {
+function mapArrayMember(of: FieldDef, depth: number, builtin: Builtin): string {
   switch (of.type) {
     case 'composite':
-      return mapComposite(of, depth, true)
+      return mapComposite(of, depth, builtin, true)
     case 'object':
       return KEYED_RECORD
     case 'image':
@@ -208,7 +229,7 @@ function mapArrayMember(of: FieldDef, depth: number): string {
     case 'reference':
       return 'BarkparkReference & { _key?: string }'
     default:
-      return mapField(of, depth)
+      return mapField(of, depth, builtin)
   }
 }
 
@@ -216,10 +237,10 @@ function mapArrayMember(of: FieldDef, depth: number): string {
  * Render a `composite` field as an inline anonymous object, recursing on its
  * sub-fields. `keyed` (an array row) adds `_key?: string`, sorted with the rest.
  */
-function mapComposite(field: FieldDef, depth: number, keyed = false): string {
+function mapComposite(field: FieldDef, depth: number, builtin: Builtin, keyed = false): string {
   if (depth >= MAX_DEPTH) return 'unknown'
   const subs = field.fields ?? []
-  if (subs.length === 0) return keyed ? KEYED_RECORD : 'Record<string, unknown>'
+  if (subs.length === 0) return keyed ? KEYED_RECORD : `${builtin('Record')}<string, unknown>`
   // A composite sub-field becomes a named object member, so it MUST carry a
   // `name`. zod's envelope check only asserts name/type on the top-level field
   // of each schema (its lazy body doesn't recurse into `fields`/`of`), so a
@@ -244,8 +265,11 @@ function mapComposite(field: FieldDef, depth: number, keyed = false): string {
     }
   }
   const entries = subs.map((sub) => {
-    const opt = isRequired(sub) ? '' : '?'
-    return { name: sub.name, member: `${propName(sub.name)}${opt}: ${mapField(sub, depth + 1)}` }
+    const opt = isRequired(sub, true) ? '' : '?'
+    return {
+      name: sub.name,
+      member: `${propName(sub.name)}${opt}: ${mapField(sub, depth + 1, builtin)}`,
+    }
   })
   // A sub-field the schema itself names `_key` wins; never declare it twice.
   if (keyed && !subs.some((sub) => sub.name === '_key')) {
@@ -258,7 +282,7 @@ function mapComposite(field: FieldDef, depth: number, keyed = false): string {
 }
 
 /** Emit one `interface` for a schema, extending BarkparkSystemFields. */
-function emitInterface(schema: SchemaDef): string {
+function emitInterface(schema: SchemaDef, builtin: Builtin): string {
   const typeName = pascalCase(schema.name)
   const fields = [...(schema.fields ?? [])].sort((a, b) => NAME_COLLATOR.compare(a.name, b.name))
   // Narrow `_type` from the inherited `string` to the schema-name literal — this
@@ -268,7 +292,7 @@ function emitInterface(schema: SchemaDef): string {
     `  _type: ${literal(schema.name)}`,
     ...fields.map((f) => {
       const opt = isRequired(f) ? '' : '?'
-      return `${docComment(f, '  ')}  ${propName(f.name)}${opt}: ${mapField(f, 0)}`
+      return `${docComment(f, '  ')}  ${propName(f.name)}${opt}: ${mapField(f, 0, builtin)}`
     }),
   ]
   const body = `\n${lines.join('\n')}\n`
@@ -382,6 +406,11 @@ export async function generateTypes(
   const byInterface = new Map<string, { index: number; name: string }>()
   envelope.schemas.forEach((schema, i) => {
     const typeName = pascalCase(schema.name)
+    if (GENERATED_TYPES.has(typeName)) {
+      throw new Error(
+        `codegen: schema #${i} ("${schema.name}") would redeclare "${typeName}"; rename the schema`,
+      )
+    }
     const prev = byInterface.get(typeName)
     if (prev !== undefined) {
       throw new Error(
@@ -404,7 +433,9 @@ export async function generateTypes(
 
   const banner = `// Generated by @barkpark/codegen from dataset "${dataset}" at schema hash ${envelope.datasetSchemaHash}. DO NOT EDIT — run barkpark generate.`
 
-  const interfaces = schemas.map(emitInterface).join('\n\n')
+  // Qualify only shadowed globals, leaving existing valid output byte-identical.
+  const builtin: Builtin = (name) => (byInterface.has(name) ? `globalThis.${name}` : name)
+  const interfaces = schemas.map((schema) => emitInterface(schema, builtin)).join('\n\n')
 
   // Emitted as a `type` (not an `interface`) so it satisfies the
   // `TMap extends Record<string, object>` constraint on

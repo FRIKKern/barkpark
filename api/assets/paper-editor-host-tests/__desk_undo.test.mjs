@@ -218,4 +218,44 @@ await check("the browser's own undo of a field (Edit menu) is the document's", (
   );
 });
 
+await import("../../priv/static/assets/bp-datetime-field.js");
+
+const datetime = doc.createElement("div");
+datetime.className = "bp-datetime-field";
+datetime.innerHTML =
+  '<input type="hidden" name="doc[at]" data-datetime-value value="2026-09-06T09:00:00Z">' +
+  '<input type="text" data-datetime-text>';
+$("editor-form").append(datetime);
+const box = datetime.querySelector("[data-datetime-text]");
+const hook = Object.create(window.BarkparkDatetimeFieldHook);
+hook.el = datetime;
+hook.mounted();
+const shown = box.value;
+
+for (const action of ["Cmd+Z", "Ctrl+Z", "historyUndo"]) {
+  await check(`a half-typed date keeps the browser's ${action}`, () => {
+    const title = $("title").value;
+    box.focus();
+    box.value = "2026-0";
+    box.dispatchEvent(new window.Event("input", { bubbles: true }));
+    const e = action === "historyUndo"
+      ? new window.InputEvent("beforeinput", { inputType: action, bubbles: true, cancelable: true })
+      : key(box, { key: "z", metaKey: action === "Cmd+Z", ctrlKey: action === "Ctrl+Z" });
+    if (action === "historyUndo") box.dispatchEvent(e);
+    assert.equal(e.defaultPrevented, false);
+    assert.deepEqual(pushes, []);
+    assert.deepEqual(order, []);
+    assert.equal($("title").value, title);
+  });
+}
+
+await check("back at the displayed date, undo belongs to the document again", () => {
+  box.value = shown;
+  box.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(key(box, { key: "z", ctrlKey: true }).defaultPrevented, true);
+  assert.deepEqual(pushes, [{ event: "desk-undo", payload: { redo: false, _bp_doc: MARK } }]);
+});
+hook.destroyed();
+datetime.remove();
+
 done("desk undo keys");

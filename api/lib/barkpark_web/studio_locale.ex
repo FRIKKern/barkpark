@@ -157,6 +157,26 @@ defmodule BarkparkWeb.StudioLocale do
       "asset" => gettext("Asset"),
       "broken" => gettext("Image unavailable — drop a file, or click to replace"),
       "uploading" => gettext("Uploading…"),
+      # Why an upload was refused; %{…} slots are filled client-side.
+      "upload_too_large" =>
+        gettext(
+          "The image is too large to upload. Choose a smaller one, or pick one from the library."
+        ),
+      "upload_not_accepted" =>
+        gettext(
+          "The image was not uploaded — add it under Media in the Studio if you have access there, or ask someone who has."
+        ),
+      "upload_failed" =>
+        gettext("Upload failed (%{status}) — try again or pick from the library.",
+          status: "%{status}"
+        ),
+      "upload_offline" => gettext("Upload failed — check your connection and try again."),
+      "not_an_image" =>
+        gettext("%{file} is %{type} — choose an image file (JPEG, PNG, GIF, WebP or SVG).",
+          file: "%{file}",
+          type: "%{type}"
+        ),
+      "that_file" => gettext("That file"),
       "options" => gettext("Right-click for image options"),
       "not_added" => gettext("The image was not added"),
       "not_added_why" =>
@@ -326,8 +346,6 @@ defmodule BarkparkWeb.StudioLocale do
       "Thumbnail" => gettext("Thumbnail"),
       "Updated" => gettext("Updated"),
       "Upload" => gettext("Upload"),
-      "Upload blocked — your session has ended. Sign in again." =>
-        gettext("Upload blocked — your session has ended. Sign in again."),
       "Upload complete" => gettext("Upload complete"),
       "Upload failed (%{status})" => gettext("Upload failed (%{status})", status: "%{status}"),
       "Upload failed — check that the API is running" =>
