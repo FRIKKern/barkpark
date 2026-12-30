@@ -84,6 +84,15 @@ defmodule Barkpark.CoupledArtifactsTest do
 
       assert "Elixir gate" in c.gates
     end
+
+    test "every derived coupling names a producer — an unnamed producer is not actionable" do
+      for c <- couplings() do
+        assert c.producer != [],
+               "coupling at #{c.workflow}:#{c.line} (#{c.step}) derived artifacts " <>
+                 "#{inspect(c.artifacts)} with NO producer. A lane told 'this must move' " <>
+                 "and not told what writes it will hand-edit it, which is the defect."
+      end
+    end
   end
 
   describe "the check reds when the coupling is violated, and only then" do

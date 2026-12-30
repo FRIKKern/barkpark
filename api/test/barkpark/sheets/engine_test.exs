@@ -257,6 +257,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert out["B1"]["v"] == 2
       assert out["C1"]["v"] == 3
     end
+
+    test "a ref to a text or boolean cell is #VALUE! in arithmetic" do
+      assert eval!("A1+1", %{"A1" => %{"v" => "abc"}}) == "#VALUE!"
+      assert eval!("A1+1", %{"A1" => %{"v" => true}}) == "#VALUE!"
+    end
   end
 
   # ── ranges ──────────────────────────────────────────────────────────────────
@@ -271,6 +276,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "rectangular range" do
       assert eval!("SUM(A1:B2)", @grid) == 10
+    end
+
+    test "single-cell range" do
+      assert eval!("SUM(A1:A1)", @grid) == 1
     end
 
     test "reversed corners normalize" do
@@ -322,6 +331,21 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("SUM(A:A)", extended) == 10
     end
 
+    test "=COUNT(B:B) counts only column B's numbers" do
+      cells = %{
+        "B1" => %{"v" => 10},
+        "B2" => %{"v" => "text"},
+        "B3" => %{"v" => 20},
+        "A1" => %{"v" => 99}
+      }
+
+      assert eval!("COUNT(B:B)", cells) == 2
+    end
+
+    test "=AVERAGE(A:A) averages the used cells" do
+      assert eval!("AVERAGE(A:A)", @col) == 2
+    end
+
     test "$A:$A is identical to A:A" do
       assert eval!("SUM($A:$A)", @col) == 6
     end
@@ -350,6 +374,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       cells = Map.put(@col, "C1", %{"f" => "SUM(A:A)"})
       assert run(cells)["C1"]["v"] == 6
     end
+
+    test "a bare =A:A outside an aggregate is #VALUE!" do
+      assert eval!("A:A", @col) == "#VALUE!"
+    end
   end
 
   describe "full-row ranges (3:3)" do
@@ -373,6 +401,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       }
 
       assert eval!("SUM(2:5)", cells) == 30
+    end
+
+    test "a bare =3:3 outside an aggregate is #VALUE!" do
+      assert eval!("3:3", @row) == "#VALUE!"
     end
 
     test "a fractional row range is out of grammar → #REF!" do
@@ -497,6 +529,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("SPARKLINE(42)") == "▄"
     end
 
+    test "a single-ref arg is a 1-cell series" do
+      assert eval!("SPARKLINE(A1)", %{"A1" => %{"v" => 7}}) == "▄"
+    end
+
     test "a non-numeric scalar arg is #VALUE!" do
       assert eval!(~s|SPARKLINE("hi")|) == "#VALUE!"
     end
@@ -507,6 +543,22 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       cells = %{"A1" => %{"v" => 9}, "A2" => %{"v" => 1}, "A3" => %{"v" => 5}}
       # SORT ascends to [1, 5, 9]; the ramp is the ascending 1..9 series.
       assert eval!("SPARKLINE(SORT(A1:A3))", cells) == "▁▅█"
+    end
+
+    test "accepts a UNIQUE array" do
+      cells = %{
+        "A1" => %{"v" => 1},
+        "A2" => %{"v" => 1},
+        "A3" => %{"v" => 9}
+      }
+
+      # UNIQUE -> [1, 9] in encounter order.
+      assert eval!("SPARKLINE(UNIQUE(A1:A3))", cells) == "▁█"
+    end
+
+    test "an inner error in the array propagates" do
+      cells = %{"A1" => %{"v" => 1}, "A2" => %{"f" => "1/0"}, "A3" => %{"v" => 9}}
+      assert eval!("SPARKLINE(SORT(A1:A3))", cells) == "#DIV/0!"
     end
 
     test "a self-referencing array is still #CYCLE!, not #VALUE!" do
@@ -547,6 +599,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("AVG(2,4)") == 3
     end
 
+    test "inexact average is a float" do
+      assert eval!("AVG(1,2)") == 1.5
+    end
+
     test "AVERAGE is an alias" do
       assert eval!("AVERAGE(2,4)") == eval!("AVG(2,4)")
     end
@@ -581,6 +637,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "COUNT counts numbers only" do
       assert eval!("COUNT(A1:A6)", @mixed) == 2
+    end
+
+    test "COUNT skips non-numeric direct args without erroring" do
+      assert eval!(~s{COUNT(1,"a",TRUE,2)}) == 2
     end
 
     test "COUNTA counts every non-empty value" do
@@ -672,6 +732,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s{COUNTIF(A1:A2,">=0")}, cells) == 1
     end
 
+    test "wrong arity is #VALUE!" do
+      assert eval!("COUNTIF(A1:A2,5,3)") == "#VALUE!"
+    end
+
     test "a range criteria arg is #VALUE!" do
       cells = %{"A1" => %{"v" => 5}, "B1" => %{"v" => 1}, "B2" => %{"v" => 2}}
       assert eval!("COUNTIF(A1:A1,B1:B2)", cells) == "#VALUE!"
@@ -697,6 +761,17 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s{SUMIF(A1:A3,"x",B1:B3)}, cells) == 40
     end
 
+    test "text and bool in the sum range are ignored" do
+      cells = %{
+        "A1" => %{"v" => 1},
+        "A2" => %{"v" => 1},
+        "B1" => %{"v" => 10},
+        "B2" => %{"v" => "txt"}
+      }
+
+      assert eval!("SUMIF(A1:A2,1,B1:B2)", cells) == 10
+    end
+
     test "an error in a MATCHED sum cell propagates; an unmatched one does not" do
       cells = %{
         "A1" => %{"v" => 1},
@@ -718,6 +793,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("SUMIF(A1:A2,1,B1:B3)") == "#VALUE!"
     end
 
+    test "single-ref criteria and sum pair" do
+      cells = %{"A1" => %{"v" => "x"}, "B1" => %{"v" => 7}}
+      assert eval!(~s{SUMIF(A1,"x",B1)}, cells) == 7
+    end
+
     test "a sum range containing a formula that references the SUMIF cell is #CYCLE!" do
       out =
         run(%{
@@ -734,6 +814,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "integer-preserving average" do
       cells = %{"A1" => %{"v" => 2}, "A2" => %{"v" => 4}, "A3" => %{"v" => 1}}
       assert eval!(~s{AVERAGEIF(A1:A3,">=2")}, cells) == 3
+    end
+
+    test "inexact average is a float" do
+      cells = %{"A1" => %{"v" => 2}, "A2" => %{"v" => 4}, "A3" => %{"v" => 1}}
+      assert eval!(~s{AVERAGEIF(A1:A3,"<=2")}, cells) == 1.5
     end
 
     test "no match is #DIV/0!" do
@@ -765,6 +850,22 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "an odd argument count is #VALUE!" do
       assert eval!(~s{COUNTIFS(A1:A3,"x",B1:B3)}) == "#VALUE!"
+    end
+
+    test "wildcard and numeric criteria mixed" do
+      cells = %{
+        "A1" => %{"v" => "apple"},
+        "A2" => %{"v" => "apricot"},
+        "A3" => %{"v" => "banana"},
+        "A4" => %{"v" => "avocado"},
+        "B1" => %{"v" => 10},
+        "B2" => %{"v" => 3},
+        "B3" => %{"v" => 20},
+        "B4" => %{"v" => 8}
+      }
+
+      # a* AND >=5 → apple(10) and avocado(8); apricot(3) fails, banana fails a*.
+      assert eval!(~s{COUNTIFS(A1:A4,"a*",B1:B4,">=5")}, cells) == 2
     end
 
     test ~s{"" over DISJOINT occupancy unions the shifted offsets} do
@@ -812,6 +913,23 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s{SUMIFS(C1:C3,A1:A3,"x")}, cells) == 400
     end
 
+    test "two-pair AND sum" do
+      cells = %{
+        "A1" => %{"v" => "north"},
+        "A2" => %{"v" => "north"},
+        "A3" => %{"v" => "south"},
+        "B1" => %{"v" => 1},
+        "B2" => %{"v" => 0},
+        "B3" => %{"v" => 1},
+        "C1" => %{"v" => 10},
+        "C2" => %{"v" => 20},
+        "C3" => %{"v" => 30}
+      }
+
+      # north AND B=1 → only row 1 → 10.
+      assert eval!(~s{SUMIFS(C1:C3,A1:A3,"north",B1:B3,1)}, cells) == 10
+    end
+
     test "an error in a MATCHED sum cell propagates; an unmatched one does not" do
       cells = %{
         "A1" => %{"v" => 1},
@@ -826,6 +944,17 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "a sum range of a different shape is #VALUE!" do
       assert eval!(~s{SUMIFS(B1:B3,A1:A2,1)}) == "#VALUE!"
+    end
+
+    test "a large sparse rect sums via the MapSet path" do
+      cells = %{
+        "A1" => %{"v" => "x"},
+        "A500" => %{"v" => "x"},
+        "B1" => %{"v" => 5},
+        "B500" => %{"v" => 50}
+      }
+
+      assert eval!(~s{SUMIFS(B1:B1000,A1:A1000,"x")}, cells) == 55
     end
   end
 
@@ -842,6 +971,17 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
       assert eval!(~s{AVERAGEIFS(B1:B3,A1:A3,"x")}, cells) == 20
     end
+
+    test "zero matches is #DIV/0!" do
+      cells = %{
+        "A1" => %{"v" => 1},
+        "A2" => %{"v" => 2},
+        "B1" => %{"v" => 10},
+        "B2" => %{"v" => 20}
+      }
+
+      assert eval!(~s{AVERAGEIFS(B1:B2,A1:A2,">100")}, cells) == "#DIV/0!"
+    end
   end
 
   describe "IF" do
@@ -853,6 +993,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "two-arg form defaults the else branch to FALSE" do
       assert eval!("IF(FALSE,1)") == false
       assert eval!("IF(TRUE,1)") == 1
+    end
+
+    test "numeric condition coerces (0 falsy)" do
+      assert eval!("IF(0,1,2)") == 2
+      assert eval!("IF(3,1,2)") == 1
     end
 
     test "blank condition is falsy" do
@@ -881,6 +1026,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ROUND(125,-1)") == 130
     end
 
+    test "integers pass through exactly" do
+      assert eval!("ROUND(5)") == 5
+      assert eval!("ROUND(5,2)") == 5
+    end
+
     test "zero digits yields an integer" do
       assert eval!("ROUND(2.5,0)") === 3
     end
@@ -891,6 +1041,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ROUND(1.255,2)") == 1.26
       # Already-exact scaling stays exact (2.675*100 lands on 267.5 here).
       assert eval!("ROUND(2.675,2)") == 2.68
+    end
+
+    test "guard: 0-digit half-away semantics untouched by the correction" do
+      assert eval!("ROUND(2.5,0)") == 3
+      assert eval!("ROUND(-2.5,0)") == -3
     end
 
     test "0 digits round the 15-digit decimal view, not the binary noise" do
@@ -938,6 +1093,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       # a range of only text yields nothing coercible
       assert eval!("AND(A1:A2)", %{"A1" => %{"v" => "a"}, "A2" => %{"v" => "b"}}) == "#VALUE!"
     end
+
+    test "no args falls through to #VALUE!" do
+      assert eval!("AND()") == "#VALUE!"
+      assert eval!("OR()") == "#VALUE!"
+    end
   end
 
   describe "NOT" do
@@ -966,6 +1126,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s{IFERROR(1/0,"n/a")}) == "n/a"
       assert eval!("IFERROR(A1,-1)", %{"A1" => %{"v" => "#REF!", "t" => "e"}}) == -1
     end
+
+    test "wrong arity is #VALUE!" do
+      assert eval!("IFERROR(1)") == "#VALUE!"
+      assert eval!("IFERROR(1,2,3)") == "#VALUE!"
+    end
   end
 
   describe "ROUNDUP / ROUNDDOWN" do
@@ -993,6 +1158,13 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ROUNDDOWN(-129,-1)") == -120
     end
 
+    test "integers pass through, errors propagate, wrong arity is #VALUE!" do
+      assert eval!("ROUNDUP(5,2)") == 5
+      assert eval!("ROUNDDOWN(5,2)") == 5
+      assert eval!("ROUNDUP(1/0,2)") == "#DIV/0!"
+      assert eval!("ROUNDUP(1,2,3)") == "#VALUE!"
+    end
+
     test "15-digit decimal correction: scaling noise never leaks a step up/down" do
       # 1.1*100 = 110.00000000000001 — a naive ceil steps to 1.11.
       assert eval!("ROUNDUP(1.1,2)") == 1.1
@@ -1017,6 +1189,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("INT(-1.5)") == -2
       assert eval!("INT(5)") == 5
     end
+
+    test "error propagates, wrong arity is #VALUE!" do
+      assert eval!("INT(1/0)") == "#DIV/0!"
+      assert eval!("INT()") == "#VALUE!"
+    end
   end
 
   describe "text — LEN / TRIM / UPPER / LOWER" do
@@ -1040,6 +1217,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "UPPER / LOWER" do
       assert eval!(~s{UPPER("aBc")}) == "ABC"
       assert eval!(~s{LOWER("aBc")}) == "abc"
+    end
+
+    test "error propagates, wrong arity is #VALUE!" do
+      assert eval!("LEN(1/0)") == "#DIV/0!"
+      assert eval!("UPPER()") == "#VALUE!"
     end
   end
 
@@ -1079,6 +1261,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("MID(A1,0,3)", @word) == "#VALUE!"
       assert eval!("MID(A1,1,-1)", @word) == "#VALUE!"
     end
+
+    test "a range argument is #VALUE!" do
+      assert eval!("LEFT(A1:A2,1)", @word) == "#VALUE!"
+    end
   end
 
   describe "text — CONCATENATE / TEXTJOIN" do
@@ -1090,6 +1276,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "CONCATENATE joins scalars with type coercion" do
       assert eval!(~s{CONCATENATE("x",1,TRUE)}) == "x1TRUE"
+    end
+
+    test "CONCATENATE rejects a range" do
+      assert eval!("CONCATENATE(A1:A3)", @parts) == "#VALUE!"
     end
 
     test "TEXTJOIN flattens ranges; blank range cells are dropped by flattening" do
@@ -1122,6 +1312,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s{EXACT("Bark","bark")}) == false
       assert eval!(~s{EXACT("a","a ")}) == false
     end
+
+    test "error propagates, wrong arity is #VALUE!" do
+      assert eval!(~s{EXACT("a",1/0)}) == "#DIV/0!"
+      assert eval!(~s{EXACT("a")}) == "#VALUE!"
+    end
   end
 
   describe "text — FIND (case-sensitive, no wildcards)" do
@@ -1146,6 +1341,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s{FIND("z","abc")}) == "#VALUE!"
       assert eval!(~s{FIND("a","abc",5)}) == "#VALUE!"
       assert eval!(~s{FIND("a","abc",0)}) == "#VALUE!"
+    end
+
+    test "error propagates" do
+      assert eval!(~s{FIND("a",1/0)}) == "#DIV/0!"
     end
   end
 
@@ -1187,6 +1386,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s{SUBSTITUTE("a-b","-","+",0)}) == "#VALUE!"
       assert eval!(~s{SUBSTITUTE("abc","","x")}) == "abc"
       assert eval!(~s{SUBSTITUTE("abc","","x",1)}) == "abc"
+    end
+
+    test "error propagates" do
+      assert eval!(~s{SUBSTITUTE("a","-",1/0)}) == "#DIV/0!"
     end
   end
 
@@ -1232,6 +1435,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "parses numeric text" do
       assert eval!(~s{VALUE("42")}) == 42
       assert eval!(~s{VALUE(" 1.5 ")}) == 1.5
+    end
+
+    test "a trailing percent scales by 1/100" do
+      assert eval!(~s{VALUE("50%")}) == 0.5
     end
 
     test "unparseable text is #VALUE!" do
@@ -1302,6 +1509,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ISNA(NA())") == true
       assert eval!("ISNA(1/0)") == false
     end
+
+    test "the result is a boolean cell, wrong arity is #VALUE!" do
+      assert cell!("ISNUMBER(1)")["t"] == "b"
+      assert eval!("ISNUMBER(1,2)") == "#VALUE!"
+    end
   end
 
   # ── branching (CHOOSE / SWITCH / IFS) ───────────────────────────────────────
@@ -1337,12 +1549,21 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("SWITCH(1,1,5,2,1/0)") == 5
       assert eval!(~s{SWITCH(1,"1","text",5)}) == 5
     end
+
+    test "an error in the switched expression propagates" do
+      assert eval!("SWITCH(1/0,1,2)") == "#DIV/0!"
+    end
   end
 
   describe "branching — IFS" do
     test "returns the first true condition's result" do
       assert eval!(~s{IFS(FALSE,"a",TRUE,"b")}) == "b"
       assert eval!("IFS(1>2,10,3>2,20)") == 20
+    end
+
+    test "conditions and results evaluate lazily" do
+      # cond1 false → its result 1/0 is never evaluated; cond2 true → 5.
+      assert eval!("IFS(FALSE,1/0,TRUE,5)") == 5
     end
 
     test "odd arity is #VALUE!; none true is #N/A" do
@@ -1400,6 +1621,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       cell = cell!("NOW()")
       assert cell["t"] == "datetime"
       assert {:ok, _, _} = DateTime.from_iso8601(cell["v"])
+    end
+
+    test "an argument falls through to #VALUE!" do
+      assert eval!("TODAY(1)") == "#VALUE!"
+      assert eval!("NOW(1)") == "#VALUE!"
     end
   end
 
@@ -1548,6 +1774,17 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert out["B1"]["v"] == "#CYCLE!"
     end
 
+    test "long cycle marks every cell on it" do
+      out =
+        run(%{
+          "A1" => %{"f" => "C1+1"},
+          "B1" => %{"f" => "A1+1"},
+          "C1" => %{"f" => "B1+1"}
+        })
+
+      for addr <- ["A1", "B1", "C1"], do: assert(out[addr]["v"] == "#CYCLE!")
+    end
+
     test "a formula depending on a cycle gets #CYCLE! too (propagation)" do
       out =
         run(%{
@@ -1581,6 +1818,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("=") == "#REF!"
     end
 
+    test "cross-tab syntax is out of scope" do
+      assert eval!("Tab2!A1") == "#REF!"
+    end
+
     test "refs beyond the grid bounds" do
       # XFE = column 16_385 (one past XFD); row max is 1_048_576.
       assert eval!("XFE1") == "#REF!"
@@ -1596,6 +1837,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "string in arithmetic, literal and via ref" do
       assert eval!(~s("abc"+1)) == "#VALUE!"
       assert eval!("A1*2", %{"A1" => %{"v" => "abc"}}) == "#VALUE!"
+    end
+
+    test "unary minus on a non-number" do
+      assert eval!(~s(-"abc")) == "#VALUE!"
     end
   end
 
@@ -1623,11 +1868,19 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("A1+1", %{"A1" => %{"v" => "#N/A"}}) == "#N/A"
     end
 
+    test "IFERROR catches #N/A" do
+      assert eval!("IFERROR(NA(),0)") == 0
+    end
+
     test "SUM propagates #N/A while COUNT skips it and COUNTA counts it" do
       cells = %{"A1" => %{"v" => 1}, "A2" => %{"f" => "NA()"}, "A3" => %{"v" => 2}}
       assert eval!("SUM(A1:A3)", cells) == "#N/A"
       assert eval!("COUNT(A1:A3)", cells) == 2
       assert eval!("COUNTA(A1:A3)", cells) == 3
+    end
+
+    test "NA with an argument is #VALUE!" do
+      assert eval!("NA(1)") == "#VALUE!"
     end
   end
 
@@ -1636,9 +1889,26 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert cell!("(-8)^0.5") == %{"f" => "(-8)^0.5", "v" => "#NUM!", "t" => "e"}
     end
 
+    test "#NUM! propagates through a dependent formula" do
+      out = run(%{"A1" => %{"f" => "(-8)^0.5"}, "B1" => %{"f" => "A1+1"}})
+      assert out["A1"]["v"] == "#NUM!"
+      assert out["B1"]["v"] == "#NUM!"
+    end
+
+    test "IFERROR catches a #NUM! (SMALL with k=0)" do
+      cells = %{"A1" => %{"v" => 1}, "A2" => %{"v" => 2}}
+      assert eval!(~s{IFERROR(SMALL(A1:A2,0),"x")}, cells) == "x"
+    end
+
     test "a literal #NUM! cell propagates (t:e and bare)" do
       assert eval!("A1+1", %{"A1" => %{"v" => "#NUM!", "t" => "e"}}) == "#NUM!"
       assert eval!("A1+1", %{"A1" => %{"v" => "#NUM!"}}) == "#NUM!"
+    end
+
+    test "SUM propagates #NUM! while COUNT skips it" do
+      cells = %{"A1" => %{"v" => 1}, "A2" => %{"f" => "(-8)^0.5"}, "A3" => %{"v" => 2}}
+      assert eval!("SUM(A1:A3)", cells) == "#NUM!"
+      assert eval!("COUNT(A1:A3)", cells) == 2
     end
   end
 
@@ -1719,6 +1989,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("QUARTILE(A1:A5,2)", @five) == 3
       assert eval!("QUARTILE(A1:A5,4)", @five) == 5
     end
+
+    test "q outside 0..4 is #NUM!" do
+      assert eval!("QUARTILE(A1:A5,5)", @five) == "#NUM!"
+      assert eval!("QUARTILE(A1:A5,-1)", @five) == "#NUM!"
+    end
   end
 
   describe "MODE" do
@@ -1785,6 +2060,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("VARP(5)") == 0.0
       assert eval!("STDEVP(5)") == 0.0
     end
+
+    test "population over no numbers is #DIV/0!" do
+      assert eval!("VARP(B1:B2)") == "#DIV/0!"
+    end
   end
 
   describe "Engine.function_names/0" do
@@ -1811,6 +2090,38 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       # One spec per name — no duplicate spec entries.
       assert length(Engine.function_specs()) == MapSet.size(names)
     end
+
+    test "every doc is a nonempty one-liner (<= 90 chars)" do
+      for %{name: name, doc: doc} <- Engine.function_specs() do
+        assert is_binary(doc) and doc != "", "#{name} has an empty doc"
+        assert String.length(doc) <= 90, "#{name} doc is too long (#{String.length(doc)})"
+      end
+    end
+
+    test "every arg name is a nonempty string with boolean flags" do
+      for %{name: name, args: args} <- Engine.function_specs(),
+          arg <- args do
+        assert is_binary(arg.name) and arg.name != "", "#{name} has a blank arg name"
+        assert is_boolean(arg.optional)
+        assert is_boolean(arg.variadic)
+      end
+    end
+
+    test "SUM's shape: a required value1 plus a variadic-optional value2" do
+      sum = Enum.find(Engine.function_specs(), &(&1.name == "SUM"))
+
+      assert sum.args == [
+               %{name: "value1", optional: false, variadic: false},
+               %{name: "value2", optional: true, variadic: true}
+             ]
+    end
+  end
+
+  describe "adding a stat function flips a previously-stale import to live" do
+    test "a stale MEDIAN import recomputes and drops the stale flag" do
+      out = run(%{"A1" => %{"f" => "MEDIAN(1,3)", "v" => 99, "t" => "n", "stale" => true}})
+      assert out["A1"] == %{"f" => "MEDIAN(1,3)", "v" => 2, "t" => "n"}
+    end
   end
 
   describe "error propagation" do
@@ -1824,6 +2135,15 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
       assert out["C1"]["v"] == "#DIV/0!"
       assert out["D1"]["v"] == "#DIV/0!"
+    end
+
+    test "a literal error cell propagates" do
+      assert eval!("A1+1", %{"A1" => %{"v" => "#REF!", "t" => "e"}}) == "#REF!"
+    end
+
+    test "computed errors carry t e" do
+      assert cell!("1/0")["t"] == "e"
+      assert cell!("1+")["t"] == "e"
     end
   end
 
@@ -1848,10 +2168,31 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
              }
     end
 
+    test "unknown function nested inside a known one is still stale" do
+      out = run(%{"A1" => %{"f" => "SUM(FOO(1),2)", "v" => 9}})
+      assert out["A1"]["v"] == 9
+      assert out["A1"]["stale"] == true
+    end
+
     test "a function name that looks like a ref (LOG10) goes stale, not #REF!" do
       out = run(%{"A1" => %{"f" => "LOG10(100)", "v" => 2}})
       assert out["A1"]["v"] == 2
       assert out["A1"]["stale"] == true
+    end
+
+    test "a known-good recompute clears an existing stale flag" do
+      out = run(%{"A1" => %{"f" => "1+1", "v" => 99, "stale" => true}})
+      assert out["A1"] == %{"f" => "1+1", "v" => 2, "t" => "n"}
+    end
+
+    test "dependents read the stale cell's cached value" do
+      out =
+        run(%{
+          "A1" => %{"f" => "NOTAFUNC(0.1,5)", "v" => 42},
+          "B1" => %{"f" => "A1*2"}
+        })
+
+      assert out["B1"]["v"] == 84
     end
 
     # INVERTED by the unsupported-function ruling (2026-09-02). This used to
@@ -1891,6 +2232,12 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert out["A1"] == %{"f" => "FOO(1)", "v" => "#NAME?", "t" => "e"}
     end
 
+    test "an unknown name nested inside a known one is #NAME? too" do
+      out = run(%{"A1" => %{"f" => "SUM(FOO(1),2)"}})
+      assert out["A1"]["v"] == "#NAME?"
+      assert out["A1"]["t"] == "e"
+    end
+
     test "a formula edited from a known name to an unknown one drops its value" do
       out = run(%{"A1" => %{"f" => "FOO(1)", "v" => "", "t" => "s"}})
       assert out["A1"]["v"] == "#NAME?"
@@ -1900,6 +2247,18 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "#NAME? is in the engine's error vocabulary" do
       assert "#NAME?" in Engine.error_values()
+    end
+
+    test "dependents propagate #NAME? like any other error" do
+      out =
+        run(%{
+          "A1" => %{"f" => "FOO(1)"},
+          "B1" => %{"f" => "A1+1"},
+          "C1" => %{"f" => "SUM(A1:B1)"}
+        })
+
+      assert out["B1"] == %{"f" => "A1+1", "v" => "#NAME?", "t" => "e"}
+      assert out["C1"]["v"] == "#NAME?"
     end
 
     test "a known-good recompute clears BOTH the stale flag and the fn name" do
@@ -1938,6 +2297,14 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "the named function is the FIRST unsupported one, in formula order" do
       out = run(%{"A1" => %{"f" => "FOO(BAR(1))", "v" => 7}})
       assert out["A1"]["stale_fn"] == "FOO"
+    end
+
+    test "a nested unknown under a known name is still named" do
+      # `NOTAFUNC`, not `NPV`: this stood in for an unknown name until the
+      # financial batch made NPV a REAL function, at which point the assertion
+      # was testing nothing about staleness at all.
+      out = run(%{"A1" => %{"f" => "SUM(NOTAFUNC(0.1,5),2)", "v" => 9}})
+      assert out["A1"]["stale_fn"] == "NOTAFUNC"
     end
 
     test "dependents of a loud-stale cell still read the cached value" do
@@ -2038,6 +2405,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s(A9="")) == true
       assert eval!("A9=FALSE") == true
     end
+
+    test "an empty-string cell reads as blank" do
+      assert eval!("A1+1", %{"A1" => %{"v" => ""}}) == 1
+    end
   end
 
   # ── tabs ────────────────────────────────────────────────────────────────────
@@ -2092,12 +2463,20 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s{VLOOKUP("BANANA",A1:B3,2,FALSE)}, fruit_table()) == 20
     end
 
+    test "a miss is #N/A" do
+      assert eval!(~s{VLOOKUP("kiwi",A1:B3,2,FALSE)}, fruit_table()) == "#N/A"
+    end
+
     test "column index 0 is #VALUE!" do
       assert eval!(~s{VLOOKUP("apple",A1:B3,0,FALSE)}, fruit_table()) == "#VALUE!"
     end
 
     test "column index past the table width is #REF!" do
       assert eval!(~s{VLOOKUP("apple",A1:B3,3,FALSE)}, fruit_table()) == "#REF!"
+    end
+
+    test "a scalar 2nd arg is #VALUE!" do
+      assert eval!(~s{VLOOKUP("apple",5,2,FALSE)}, fruit_table()) == "#VALUE!"
     end
 
     test "approximate (omitted 4th arg) on sorted numbers returns the lower neighbour" do
@@ -2127,6 +2506,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       }
 
       assert eval!("VLOOKUP(25,A1:B2,2,FALSE)", cells) == "#N/A"
+    end
+
+    test "an error in the lookup value propagates" do
+      assert eval!("VLOOKUP(1/0,A1:B3,2,FALSE)", fruit_table()) == "#DIV/0!"
     end
 
     test "a blank result cell mirrors a plain ref (0)" do
@@ -2164,6 +2547,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s{MATCH("y",A1:A3,0)}, cells) == 2
     end
 
+    test "type 0 wildcard hit" do
+      cells = %{"A1" => %{"v" => "banana"}, "A2" => %{"v" => "apple"}, "A3" => %{"v" => "cherry"}}
+      assert eval!(~s{MATCH("ap*",A1:A3,0)}, cells) == 2
+    end
+
     test "type 1 sorted-ascending returns the between-values lower position" do
       cells = %{"A1" => %{"v" => 10}, "A2" => %{"v" => 20}, "A3" => %{"v" => 30}}
       assert eval!("MATCH(25,A1:A3,1)", cells) == 2
@@ -2190,6 +2578,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "position counts blank gaps (values at A1 and A3)" do
       cells = %{"A1" => %{"v" => "p"}, "A3" => %{"v" => "q"}}
       assert eval!(~s{MATCH("q",A1:A3,0)}, cells) == 3
+    end
+
+    test "a horizontal (single-row) range works too" do
+      cells = %{"A1" => %{"v" => 1}, "B1" => %{"v" => 2}, "C1" => %{"v" => 3}}
+      assert eval!("MATCH(3,A1:C1,0)", cells) == 3
     end
 
     test "no match is #N/A" do
@@ -2304,6 +2697,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("SUM(UNIQUE(A1:A4))", cells) == 7
     end
 
+    test "composes inside COUNTA (count of distinct)", %{cells: cells} do
+      assert eval!("COUNTA(UNIQUE(A1:A4))", cells) == 2
+    end
+
     test "top-level implicit intersection takes the top-left", %{cells: cells} do
       assert eval!("UNIQUE(A1:A4)", cells) == 2
     end
@@ -2317,6 +2714,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       }
 
       assert eval!(~s{TEXTJOIN(",",1,UNIQUE(A1:A4))}, cells) == "c,a,b"
+    end
+
+    test "an error in the source propagates through the aggregate" do
+      cells = %{"A1" => %{"v" => 4}, "A2" => %{"f" => "1/0"}, "A3" => %{"v" => 6}}
+      assert eval!("SUM(UNIQUE(A1:A3))", cells) == "#DIV/0!"
     end
 
     test "text in another case is the same value; the first occurrence stays" do
@@ -2338,6 +2740,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "ascending by default", %{cells: cells} do
       assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3))}, cells) == "1,2,3"
+    end
+
+    test "descending with order -1", %{cells: cells} do
+      assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3,-1))}, cells) == "3,2,1"
     end
 
     test "numbers sort before text" do
@@ -2415,6 +2821,21 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("CONCAT(SORT(A1:C2,3))", cells) == "3x1z"
       assert eval!("CONCAT(SORT(A1:C2,3,-1))", cells) == "3x1z"
       assert eval!("SORT(A1:C2,4)", cells) == "#VALUE!"
+    end
+
+    test "by_col counts sort_index from the range's first row" do
+      cells = %{
+        "A2" => %{"v" => "a"},
+        "B2" => %{"v" => "b"},
+        "C2" => %{"v" => "c"},
+        "A3" => %{"v" => 3},
+        "B3" => %{"v" => 1},
+        "C3" => %{"v" => 2}
+      }
+
+      assert eval!("CONCAT(SORT(A1:C3,3,1,TRUE))", cells) == "bca123"
+      assert eval!("CONCAT(SORT(A1:C4,4,1,TRUE))", cells) == "abc312"
+      assert eval!("SORT(A1:C4,5,1,TRUE)", cells) == "#VALUE!"
     end
   end
 
@@ -2518,6 +2939,15 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s{FILTER(A1:A3,B1:B3,"none")}, cells) == "none"
       assert eval!("COUNTA(FILTER(A1:A3,B1:B3))", cells) == 0
     end
+
+    test "an include that is neither one column nor one row is #VALUE!" do
+      cells =
+        for c <- ~w(A B C D), r <- 1..3, into: %{} do
+          {"#{c}#{r}", %{"v" => if(c in ~w(C D), do: true, else: r)}}
+        end
+
+      assert eval!("SUM(FILTER(A1:B3,C1:D3))", cells) == "#VALUE!"
+    end
   end
 
   describe "dynamic arrays: SEQUENCE" do
@@ -2528,6 +2958,18 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "start and step" do
       # 2, 4, 6 → 12
       assert eval!("SUM(SEQUENCE(3,1,2,2))") == 12
+    end
+
+    test "rows*cols fills row-major" do
+      assert eval!("SUM(SEQUENCE(2,3))") == 21
+    end
+
+    test "non-positive dimension is #VALUE!" do
+      assert eval!("SEQUENCE(0)") == "#VALUE!"
+    end
+
+    test "top-level intersection yields the first element" do
+      assert eval!("SEQUENCE(3,1,5,10)") == 5
     end
   end
 
@@ -2574,6 +3016,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert [out["A1"]["v"], out["A2"]["v"], out["A3"]["v"]] == [1, 2, 3]
     end
 
+    test "={1,2,3} is a row (, = column separator)" do
+      out = run(%{"A1" => %{"f" => "={1,2,3}"}})
+      assert [out["A1"]["v"], out["B1"]["v"], out["C1"]["v"]] == [1, 2, 3]
+    end
+
     test "={1,2;3,4} is a grid" do
       out = run(%{"A1" => %{"f" => "={1,2;3,4}"}})
       assert [out["A1"]["v"], out["B1"]["v"], out["A2"]["v"], out["B2"]["v"]] == [1, 2, 3, 4]
@@ -2581,6 +3028,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "a ragged literal is #VALUE!" do
       assert eval!("={1,2;3}") == "#VALUE!"
+    end
+
+    test "composes inside SUM as a column and a row" do
+      assert eval!("=SUM({1;2;3;4})") == 10
+      assert eval!("=SUM({1,2,3})") == 6
     end
 
     test "elements may be expressions (unary minus, refs)" do
@@ -2595,6 +3047,18 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
   end
 
   describe "spill distribution" do
+    test "=SORT(range) spills in sorted order" do
+      cells = %{
+        "C1" => %{"v" => 3},
+        "C2" => %{"v" => 1},
+        "C3" => %{"v" => 2},
+        "A1" => %{"f" => "=SORT(C1:C3)"}
+      }
+
+      out = run(cells)
+      assert [out["A1"]["v"], out["A2"]["v"], out["A3"]["v"]] == [1, 2, 3]
+    end
+
     test "a 2x3 SEQUENCE spills into a rectangle with matching dims" do
       out = run(%{"A1" => %{"f" => "=SEQUENCE(2,3)"}})
 
@@ -2655,6 +3119,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert out["XFD1"]["v"] == "#SPILL!"
     end
 
+    test "#SPILL! is in the engine error vocabulary" do
+      assert "#SPILL!" in Engine.error_values()
+    end
+
     test "two anchors racing for one empty cell resolve row-major first-wins" do
       # B1 spills DOWN into B1:B2; A2 spills RIGHT into A2:C2. The regions cross
       # at the (empty) B2. Anchors distribute in a stable {row, col} order, so
@@ -2691,6 +3159,14 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert cleared == %{}
     end
 
+    test "editing the anchor to a scalar clears the region and drops the markers" do
+      once = run(%{"A1" => %{"f" => "={1;2;3}"}})
+      scalar = run(Map.put(once, "A1", %{"f" => "=42"}))
+      assert scalar["A1"] == %{"f" => "=42", "v" => 42, "t" => "n"}
+      refute Map.has_key?(scalar, "A2")
+      refute Map.has_key?(scalar, "A3")
+    end
+
     test "typing into a spilled cell blocks on the next recompute and vacates the region" do
       once = run(%{"A1" => %{"f" => "={1;2;3}"}})
       # The user types 99 into the spilled A2 (session strips the marker).
@@ -2718,6 +3194,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert out["B1"]["v"] == "#SPILL!"
     end
 
+    test "a zero-array document is untouched by the spill machinery" do
+      cells = %{"A1" => %{"v" => 2}, "A2" => %{"v" => 3}, "A3" => %{"f" => "=SUM(A1:A2)"}}
+      assert run(cells)["A3"] == %{"f" => "=SUM(A1:A2)", "t" => "n", "v" => 5}
+    end
+
     test "depth-2 chained spill converges — a spill whose SOURCE is itself spilled" do
       # E1 reads C1:C3, C1 reads A1:A3, A1 is a literal array. Spill visibility
       # propagates one level per recompute phase, so a single extra phase (the
@@ -2735,6 +3216,24 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert [out["A1"]["v"], out["A2"]["v"], out["A3"]["v"]] == [2, 3, 1]
       assert [out["C1"]["v"], out["C2"]["v"], out["C3"]["v"]] == [1, 2, 3]
       assert [out["E1"]["v"], out["E2"]["v"], out["E3"]["v"]] == [3, 2, 1]
+    end
+
+    test "depth-3 chained spill still converges within the phase cap" do
+      # A → C → E → G, three spill hops. Each SORT preserves order for an already
+      # ascending source, so the whole chain settles on [1,2,3]. Proves the
+      # fixpoint drives more than the single depth-2 hop and terminates well
+      # inside the hard cap.
+      out =
+        run(%{
+          "A1" => %{"f" => "={1;2;3}"},
+          "C1" => %{"f" => "=SORT(A1:A3)"},
+          "E1" => %{"f" => "=SORT(C1:C3)"},
+          "G1" => %{"f" => "=SORT(E1:E3)"}
+        })
+
+      assert [out["C1"]["v"], out["C2"]["v"], out["C3"]["v"]] == [1, 2, 3]
+      assert [out["E1"]["v"], out["E2"]["v"], out["E3"]["v"]] == [1, 2, 3]
+      assert [out["G1"]["v"], out["G2"]["v"], out["G3"]["v"]] == [1, 2, 3]
     end
 
     test "REGRESSION LOCK — a scalar/bounded doc recomputes byte-identically, no spill markers" do
@@ -2771,6 +3270,31 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
   end
 
   describe "spill in a cross-tab document" do
+    test "a spill inside a cross-tab document still distributes" do
+      content = %{
+        "tabs" => [
+          %{
+            "name" => "Sheet1",
+            "cells" => %{
+              "A1" => %{"f" => "={1;2;3}"},
+              "B1" => %{"f" => "=Sheet2!A1"}
+            }
+          },
+          %{"name" => "Sheet2", "cells" => %{"A1" => %{"v" => 100}}}
+        ]
+      }
+
+      s1 =
+        content
+        |> Engine.recompute()
+        |> get_in(["tabs", Access.at(0), "cells"])
+
+      assert [s1["A1"]["v"], s1["A2"]["v"], s1["A3"]["v"]] == [1, 2, 3]
+      assert s1["A2"]["spill"] == "A1"
+      # the cross-tab read still resolves (unified path taken).
+      assert s1["B1"]["v"] == 100
+    end
+
     test "a cross-tab reader sees a spilled value in the other tab" do
       content = %{
         "tabs" => [
@@ -2834,6 +3358,17 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       end
     end
 
+    test "RANDBETWEEN with a single-point range is that integer" do
+      assert eval!("=RANDBETWEEN(7, 7)") == 7
+    end
+
+    test "RANDBETWEEN spans a negative range inclusively" do
+      for _ <- 1..50 do
+        v = eval!("=RANDBETWEEN(-2, 2)")
+        assert is_integer(v) and v >= -2 and v <= 2
+      end
+    end
+
     test "RANDBETWEEN with lo > hi is #NUM!" do
       assert eval!("=RANDBETWEEN(9, 1)") == "#NUM!"
     end
@@ -2844,6 +3379,21 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
         v = eval!("=RANDBETWEEN(1.9, 3.9)")
         assert v in [1, 2, 3]
       end
+    end
+
+    test "RANDBETWEEN with a non-numeric bound is #VALUE!" do
+      assert eval!("=RANDBETWEEN(\"x\", 5)") == "#VALUE!"
+      assert eval!("=RANDBETWEEN(1, \"y\")") == "#VALUE!"
+    end
+
+    test "RANDBETWEEN propagates an error bound (e.g. #DIV/0!) through" do
+      assert eval!("=RANDBETWEEN(1/0, 5)") == "#DIV/0!"
+    end
+
+    test "wrong arity is #VALUE! (fallthrough), for both RAND and RANDBETWEEN" do
+      assert eval!("=RAND(1)") == "#VALUE!"
+      assert eval!("=RANDBETWEEN(1)") == "#VALUE!"
+      assert eval!("=RANDBETWEEN(1, 2, 3)") == "#VALUE!"
     end
 
     test "within a save, a spill-present doc persists RAND consistently with what dependents consumed" do
@@ -2976,6 +3526,12 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("MOD(5,0.0)") == "#DIV/0!"
     end
 
+    test "text is #VALUE!, an error propagates, wrong arity is #VALUE!" do
+      assert eval!(~s|MOD("a",2)|) == "#VALUE!"
+      assert eval!("MOD(1/0,2)") == "#DIV/0!"
+      assert eval!("MOD(5)") == "#VALUE!"
+    end
+
     test "bignum: integer pair stays exact; a float divisor degrades to #NUM!" do
       big = %{"A1" => %{"v" => Integer.pow(10, 400)}}
       assert eval!("MOD(A1,7)", big) === rem(Integer.pow(10, 400), 7)
@@ -2990,9 +3546,19 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("POWER(9,0.5)") == 3.0
     end
 
+    test "domain errors mirror ^" do
+      assert eval!("POWER(0,-1)") == "#DIV/0!"
+      assert eval!("POWER(-8,0.5)") == "#NUM!"
+    end
+
     test "overflow control: 2^1023 computes, 10^400 is #NUM! (no raise)" do
       assert eval!("POWER(2,1023)") === Integer.pow(2, 1023)
       assert eval!("POWER(10,400)") == "#NUM!"
+    end
+
+    test "errors and text propagate" do
+      assert eval!("POWER(1/0,2)") == "#DIV/0!"
+      assert eval!(~s|POWER("a",2)|) == "#VALUE!"
     end
   end
 
@@ -3044,6 +3610,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("SIGN(3.2)") === 1
       assert eval!("SIGN(A9)") === 0
     end
+
+    test "text is #VALUE!" do
+      assert eval!(~s|SIGN("a")|) == "#VALUE!"
+    end
   end
 
   describe "CEILING / FLOOR" do
@@ -3094,6 +3664,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("TRUNC(3.14159,2)") == 3.14
       assert eval!("TRUNC(555,-2)") === 500
     end
+
+    test "text is #VALUE!" do
+      assert eval!(~s|TRUNC("a")|) == "#VALUE!"
+    end
   end
 
   describe "LN / LOG / EXP" do
@@ -3142,6 +3716,15 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("MINUTE(A1)", @dt) == 0
       assert eval!("SECOND(A1)", @dt) == 0
     end
+
+    test "NOW() feeds them; non-dates are #VALUE!; errors propagate" do
+      assert eval!("HOUR(NOW())") in 0..23
+      # Batch 2 (TIME): a NUMBER now reads as an Excel time serial — the
+      # integer part is whole days, so HOUR(5) is 0, no longer #VALUE!.
+      assert eval!("HOUR(5)") == 0
+      assert eval!(~s|MINUTE("x")|) == "#VALUE!"
+      assert eval!("SECOND(1/0)") == "#DIV/0!"
+    end
   end
 
   describe "WEEKDAY" do
@@ -3183,6 +3766,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("WEEKDAY(A1,18)", @wd) == "#NUM!"
       assert eval!("WEEKDAY(5)") == "#VALUE!"
     end
+
+    test "a datetime works too" do
+      cells = %{"B1" => %{"v" => "2026-06-12T10:00:00Z", "t" => "datetime"}}
+      assert eval!("WEEKDAY(B1)", cells) == 6
+    end
   end
 
   describe "EDATE / EOMONTH" do
@@ -3219,6 +3807,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       big = Map.put(@ed, "C1", %{"v" => Integer.pow(10, 400)})
       assert eval!("EDATE(A1,C1)", big) == "#NUM!"
     end
+
+    test "non-dates are #VALUE!; errors propagate" do
+      assert eval!("EDATE(5,1)") == "#VALUE!"
+      assert eval!("EOMONTH(A1,1/0)", @ed) == "#DIV/0!"
+    end
   end
 
   describe "XOR" do
@@ -3227,6 +3820,16 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("XOR(TRUE,TRUE)") == false
       assert eval!("XOR(1,1,1)") == true
       assert eval!("XOR(0,0)") == false
+    end
+
+    test "ranges flatten with the AND/OR coercion rules" do
+      cells = %{"A1" => %{"v" => 1}, "A2" => %{"v" => 0}, "A3" => %{"v" => "txt"}}
+      assert eval!("XOR(A1:A3)", cells) == true
+    end
+
+    test "no coercible values is #VALUE!; errors propagate" do
+      assert eval!(~s|XOR("a")|) == "#VALUE!"
+      assert eval!("XOR(1/0,TRUE)") == "#DIV/0!"
     end
   end
 
@@ -3251,6 +3854,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "errors and falsy values are NOT blank" do
       cells = %{"A1" => %{"f" => "1/0"}, "A2" => %{"v" => 0}, "A3" => %{"v" => false}}
       assert eval!("COUNTBLANK(A1:A3)", cells) == 0
+    end
+
+    test "a non-range argument is #VALUE!" do
+      assert eval!("COUNTBLANK(5)") == "#VALUE!"
     end
   end
 
@@ -3296,6 +3903,30 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ROW()") == 99
       assert eval!("COLUMN()") == 26
     end
+
+    test "a non-ref argument is #VALUE!" do
+      assert eval!("ROWS(5)") == "#VALUE!"
+      assert eval!(~s|COLUMN("B7")|) == "#VALUE!"
+    end
+
+    test "compose: dimensions feed arithmetic" do
+      assert eval!("ROWS(A1:A5)*COLUMNS(A1:C5)") == 15
+    end
+  end
+
+  describe "coverage batch 1 is in function_names/0" do
+    test "every new name is surfaced, sorted, unique" do
+      names = Engine.function_names()
+
+      for n <- ~w(MOD POWER SQRT PRODUCT SIGN CEILING FLOOR TRUNC LN LOG EXP
+                  HOUR MINUTE SECOND WEEKDAY EDATE EOMONTH
+                  XOR IFNA COUNTBLANK ISEVEN ISODD ROW COLUMN ROWS COLUMNS) do
+        assert n in names, "#{n} missing from function_names/0"
+      end
+
+      assert names == Enum.sort(names)
+      assert Enum.uniq(names) == names
+    end
   end
 
   # ── coverage batch 2 ────────────────────────────────────────────────────────
@@ -3315,6 +3946,12 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|TEXT(-1234.5,"$#,##0.00")|) == "-$1,234.50"
     end
 
+    test "the result is a plain string cell" do
+      cell = cell!(~s|TEXT(1234.5,"0.00")|)
+      assert cell["v"] == "1234.50"
+      assert cell["t"] == "s"
+    end
+
     test "date patterns render the class's canonical ISO form" do
       assert eval!(~s|TEXT(A1,"yyyy-mm-dd")|, @text_dates) == "2026-06-12"
       # A non-ISO layout still classifies as `date` — canonical ISO out.
@@ -3329,6 +3966,15 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       # A non-number under a number pattern renders verbatim/general.
       assert eval!(~s|TEXT("abc","0.00")|) == "abc"
       assert eval!(~s|TEXT(TRUE,"0.00")|) == "TRUE"
+    end
+
+    test "blank coerces to 0 under a number pattern" do
+      assert eval!(~s|TEXT(Z98,"0.00")|) == "0.00"
+    end
+
+    test "errors propagate; wrong arity is #VALUE!" do
+      assert eval!(~s|TEXT(1/0,"0.00")|) == "#DIV/0!"
+      assert eval!(~s|TEXT(5)|) == "#VALUE!"
     end
 
     test "bignum/overflow safety: giant int formats, float overflow is #NUM!" do
@@ -3396,6 +4042,13 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("FIXED(1234.567,1,FALSE)") == "1,234.6"
     end
 
+    test "text is #VALUE!; errors propagate" do
+      assert eval!(~s|DOLLAR("a")|) == "#VALUE!"
+      assert eval!(~s|FIXED("a")|) == "#VALUE!"
+      assert eval!("DOLLAR(1/0)") == "#DIV/0!"
+      assert eval!("FIXED(1/0)") == "#DIV/0!"
+    end
+
     test "bignum int formats to a giant string; float overflow is #NUM!" do
       big = %{"A1" => %{"v" => Integer.pow(10, 400)}}
       assert is_binary(eval!("DOLLAR(A1)", big))
@@ -3428,6 +4081,30 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|HLOOKUP("cherry",A1:C2,1,FALSE)|, @hl) == "cherry"
     end
 
+    test "text matching is case-insensitive" do
+      assert eval!(~s|HLOOKUP("BANANA",A1:C2,2,FALSE)|, @hl) == 2
+    end
+
+    test "exact miss is #N/A" do
+      assert eval!(~s|HLOOKUP("zzz",A1:C2,2,FALSE)|, @hl) == "#N/A"
+    end
+
+    test "exact mode honours * ? ~ wildcards; approximate stays literal" do
+      cells = %{
+        "A1" => %{"v" => "Ann"},
+        "B1" => %{"v" => "Bob"},
+        "C1" => %{"v" => "b?b"},
+        "A2" => %{"v" => 1},
+        "B2" => %{"v" => 2},
+        "C2" => %{"v" => 3}
+      }
+
+      assert eval!(~s|HLOOKUP("?ob",A1:C2,2,FALSE)|, cells) == 2
+      assert eval!(~s|HLOOKUP("b~?b",A1:C2,2,FALSE)|, cells) == 3
+      # "ann" <= "b*" < "bob": approximate keeps Ann's column.
+      assert eval!(~s|HLOOKUP("b*",A1:B2,2)|, cells) == 1
+    end
+
     test "approximate (default) keeps the last value <= key" do
       assert eval!("HLOOKUP(25,A1:C2,2)", @hl_num) == "b"
       assert eval!("HLOOKUP(30,A1:C2,2)", @hl_num) == "c"
@@ -3437,6 +4114,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "row_index out of the range is #REF!; below 1 is #VALUE!" do
       assert eval!(~s|HLOOKUP("apple",A1:C2,3,FALSE)|, @hl) == "#REF!"
       assert eval!(~s|HLOOKUP("apple",A1:C2,0,FALSE)|, @hl) == "#VALUE!"
+    end
+
+    test "errors in the key propagate; a non-range table is #VALUE!" do
+      assert eval!("HLOOKUP(1/0,A1:C2,2)", @hl) == "#DIV/0!"
+      assert eval!(~s|HLOOKUP("x",5,2)|) == "#VALUE!"
     end
   end
 
@@ -3470,6 +4152,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "shape mismatch and missing criteria are #VALUE!" do
       assert eval!(~s|MAXIFS(B1:B3,A1:A4,"a")|, @mx) == "#VALUE!"
       assert eval!("MAXIFS(B1:B4,A1:A4)", @mx) == "#VALUE!"
+    end
+
+    test "an error in a matched target cell propagates" do
+      cells = Map.put(@mx, "B3", %{"f" => "1/0"})
+      assert eval!(~s|MAXIFS(B1:B4,A1:A4,"a")|, cells) == "#DIV/0!"
     end
   end
 
@@ -3509,6 +4196,13 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|COUNTIF(A1:A3,"<>2024-06-15")|, @dates) == 2
     end
 
+    test "COUNTIFS: a two-sided date window" do
+      assert eval!(
+               ~s|COUNTIFS(A1:A3,">=2024-06-01",A1:A3,"<2024-07-01")|,
+               @dates
+             ) == 1
+    end
+
     test "datetime cells compare against a date criterion (serial alignment)" do
       cells = %{"A1" => %{"v" => "2024-06-01T12:00:00", "t" => "datetime"}}
       assert eval!(~s|COUNTIF(A1:A1,">2024-06-01")|, cells) == 1
@@ -3537,6 +4231,13 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|AVERAGEIF(A1:A3,"x",B1:B3)|, @flagged) == expected / 2
     end
 
+    test "SUMIFS over a date sum-range sums day serials" do
+      expected =
+        Date.diff(~D[2024-05-01], @serial_epoch) + Date.diff(~D[2024-07-01], @serial_epoch)
+
+      assert eval!(~s|SUMIFS(B1:B3,A1:A3,"x")|, @flagged) == expected
+    end
+
     test "guards: numeric strictness, text wildcards and blank rules unchanged" do
       nums = %{"A1" => %{"v" => 3}, "A2" => %{"v" => 7}, "A3" => %{"v" => "seven"}}
       assert eval!(~s|COUNTIF(A1:A3,">5")|, nums) == 1
@@ -3561,6 +4262,12 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("SUMSQ(3,4)") == 25
       cells = %{"A1" => %{"v" => 2}, "A2" => %{"v" => "x"}, "A3" => %{"v" => 3}}
       assert eval!("SUMSQ(A1:A3)", cells) == 13
+    end
+
+    test "empty input is 0; direct text is #VALUE!; errors propagate" do
+      assert eval!("SUMSQ(B7:B8)") == 0
+      assert eval!(~s|SUMSQ("a")|) == "#VALUE!"
+      assert eval!("SUMSQ(1/0)") == "#DIV/0!"
     end
 
     test "bignum squares degrade to #NUM!, never a raise" do
@@ -3592,6 +4299,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("LCM(4,-6)") == "#NUM!"
     end
 
+    test "text is #VALUE!; errors propagate" do
+      assert eval!(~s|GCD("a",2)|) == "#VALUE!"
+      assert eval!("LCM(1/0,2)") == "#DIV/0!"
+    end
+
     test "bignum-safe: exact gcd on a bignum, lcm overflow is #NUM!" do
       big = %{"A1" => %{"v" => Integer.pow(10, 400)}}
       assert eval!("GCD(A1,7)", big) == 1
@@ -3616,6 +4328,12 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|DATEDIF(A1,A2,"YD")|, @dd) == 58
     end
 
+    test "whole years" do
+      assert eval!(~s|DATEDIF(B1,B2,"Y")|, @dd) == 2
+      assert eval!(~s|DATEDIF(B1,B2,"M")|, @dd) == 24
+      assert eval!(~s|DATEDIF(B1,B2,"D")|, @dd) == 730
+    end
+
     test "month-end clamp: Jan 31 to Feb 28 is 0 full months" do
       cells = %{
         "A1" => %{"v" => "2026-01-31", "t" => "date"},
@@ -3634,6 +4352,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "an invalid unit is #NUM!; start after end is #NUM!" do
       assert eval!(~s|DATEDIF(A1,A2,"X")|, @dd) == "#NUM!"
       assert eval!(~s|DATEDIF(A2,A1,"D")|, @dd) == "#NUM!"
+    end
+
+    test "non-dates are #VALUE!; errors propagate" do
+      assert eval!(~s|DATEDIF(5,A2,"D")|, @dd) == "#VALUE!"
+      assert eval!(~s|DATEDIF(A1,1/0,"D")|, @dd) == "#DIV/0!"
     end
   end
 
@@ -3696,6 +4419,12 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ISOWEEKNUM(DATE(2026,12,4))") == 49
       assert eval!("ISOWEEKNUM(7)") == "#VALUE!"
     end
+
+    test "is in function_names/0 and function_specs/0" do
+      assert "ISOWEEKNUM" in Engine.function_names()
+      spec = Enum.find(Engine.function_specs(), &(&1.name == "ISOWEEKNUM"))
+      assert [%{name: "date", optional: false}] = spec.args
+    end
   end
 
   describe "TIME + time-serial HOUR/MINUTE/SECOND" do
@@ -3708,6 +4437,13 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("TIME(24,0,0)") == 0
     end
 
+    test "HOUR/MINUTE/SECOND read the serial back" do
+      assert eval!("HOUR(TIME(10,30,45))") == 10
+      assert eval!("MINUTE(TIME(10,30,45))") == 30
+      assert eval!("SECOND(TIME(10,30,45))") == 45
+      assert eval!("HOUR(0.75)") == 18
+    end
+
     test "a negative total or serial is #NUM!" do
       assert eval!("TIME(-1,0,0)") == "#NUM!"
       assert eval!("HOUR(-0.5)") == "#NUM!"
@@ -3716,6 +4452,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "bignum: the fractional part of a huge int is 0, no crash" do
       big = %{"A1" => %{"v" => Integer.pow(10, 400)}}
       assert eval!("HOUR(A1)", big) == 0
+    end
+
+    test "text is #VALUE!; errors propagate" do
+      assert eval!(~s|TIME("a",0,0)|) == "#VALUE!"
+      assert eval!("TIME(1/0,0,0)") == "#DIV/0!"
     end
   end
 
@@ -3729,6 +4470,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("DAYS(A2,A1)", @dy) == 3
       assert eval!("DAYS(A1,A2)", @dy) == -3
       assert eval!("DAYS(A1,A1)", @dy) == 0
+    end
+
+    test "non-dates are #VALUE!; errors propagate" do
+      assert eval!("DAYS(5,A1)", @dy) == "#VALUE!"
+      assert eval!("DAYS(A2,1/0)", @dy) == "#DIV/0!"
     end
   end
 
@@ -3755,6 +4501,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("NETWORKDAYS(A2,A1)", @nw) == -5
     end
 
+    test "a full year, closed-form (2026 has 261 weekdays)" do
+      assert eval!("NETWORKDAYS(DATE(2026,1,1),DATE(2026,12,31))") == 261
+    end
+
     test "holidays subtract once, weekday-only, deduped" do
       cells =
         Map.merge(@nw, %{
@@ -3770,6 +4520,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("NETWORKDAYS(A1,A2,5)", @nw) == "#VALUE!"
       cells = Map.put(@nw, "H1", %{"f" => "1/0"})
       assert eval!("NETWORKDAYS(A1,A2,H1)", cells) == "#DIV/0!"
+    end
+
+    test "non-dates are #VALUE!" do
+      assert eval!("NETWORKDAYS(5,A2)", @nw) == "#VALUE!"
     end
   end
 
@@ -3802,6 +4556,32 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       cells = Map.put(@wk, "C1", %{"v" => Integer.pow(10, 400)})
       assert eval!("WORKDAY(A1,C1)", cells) == "#NUM!"
     end
+
+    test "non-dates are #VALUE!; errors propagate" do
+      assert eval!("WORKDAY(5,1)") == "#VALUE!"
+      assert eval!("WORKDAY(A1,1/0)", @wk) == "#DIV/0!"
+    end
+  end
+
+  describe "coverage batch 2 is in function_names/0" do
+    test "every new name is surfaced; the list stays sorted and unique" do
+      names = Engine.function_names()
+
+      for n <- ~w(TEXT CHAR CODE DOLLAR FIXED HLOOKUP MAXIFS MINIFS
+                  SUMSQ GCD LCM DATEDIF WEEKNUM TIME DAYS WORKDAY NETWORKDAYS) do
+        assert n in names, "#{n} missing from function_names/0"
+      end
+
+      assert names == Enum.sort(names)
+      assert Enum.uniq(names) == names
+    end
+
+    test "a stale TEXT import flips to live" do
+      out =
+        run(%{"A1" => %{"f" => ~s|TEXT(1234.5,"0.00")|, "v" => 99, "t" => "n", "stale" => true}})
+
+      assert out["A1"] == %{"f" => ~s|TEXT(1234.5,"0.00")|, "v" => "1234.50", "t" => "s"}
+    end
   end
 
   # ── coverage batch 3 (reference/array tier) ─────────────────────────────────
@@ -3827,6 +4607,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|XLOOKUP("banana",A1:A3,B1:B3)|, @xl) == 20
       assert eval!(~s|XLOOKUP("BANANA",A1:A3,B1:B3)|, @xl) == 20
       assert eval!("XLOOKUP(25,N1:N3,P1:P3)", @xl) == "twentyfive"
+    end
+
+    test "the answer is a scalar — arithmetic consumes it directly" do
+      assert eval!(~s|XLOOKUP("banana",A1:A3,B1:B3)*2|, @xl) == 40
     end
 
     test "a miss is #N/A; if_not_found answers instead, lazily" do
@@ -3890,6 +4674,19 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|XLOOKUP("apple",A1:A3,5)|, @xl) == "#VALUE!"
     end
 
+    test "a bad match mode is #VALUE!; wrong arity is #VALUE!" do
+      assert eval!(~s|XLOOKUP("apple",A1:A3,B1:B3,"x",3)|, @xl) == "#VALUE!"
+      assert eval!(~s|XLOOKUP("apple",A1:A3,B1:B3,"x","m")|, @xl) == "#VALUE!"
+      assert eval!(~s|XLOOKUP("apple",A1:A3)|, @xl) == "#VALUE!"
+    end
+
+    test "errors propagate: the key, the mode, an error in the return cell" do
+      assert eval!("XLOOKUP(1/0,A1:A3,B1:B3)", @xl) == "#DIV/0!"
+      assert eval!(~s|XLOOKUP("apple",A1:A3,B1:B3,"x",1/0)|, @xl) == "#DIV/0!"
+      cells = Map.put(@xl, "B1", %{"f" => "1/0"})
+      assert eval!(~s|XLOOKUP("apple",A1:A3,B1:B3)|, cells) == "#DIV/0!"
+    end
+
     test "bignum: a huge returned int canonicalises to #NUM!, no crash" do
       cells = %{"A1" => %{"v" => "k"}, "B1" => %{"v" => Integer.pow(10, 400)}}
       assert eval!(~s|XLOOKUP("k",A1:A1,B1:B1)|, cells) == "#NUM!"
@@ -3929,6 +4726,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|XLOOKUP("x*",A1:A5,B1:B5,"n",2,-1)|, @xs) == 30
       assert eval!(~s|XLOOKUP(6,N1:N3,P1:P3,"n",-1)|, @xs) == "first"
       assert eval!(~s|XLOOKUP(6,N1:N3,P1:P3,"n",-1,-1)|, @xs) == "last"
+    end
+
+    test "an omitted if_not_found still answers #N/A on a miss" do
+      assert eval!(~s|XLOOKUP("q",A1:A5,B1:B5,,0,-1)|, @xs) == "#N/A"
     end
 
     test "an empty argument is still out of grammar for any other function" do
@@ -3982,6 +4783,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("SUMPRODUCT(A1:A3,B1:B3,C1:C3)", @sp) == 40
     end
 
+    test "a single range sums its numbers" do
+      assert eval!("SUMPRODUCT(A1:A3)", @sp) == 6
+    end
+
     test "2D ranges of identical shape align cell-by-cell" do
       # (1,4;2,5) · (2,1;0,3) → 2 + 4 + 0 + 15 = 21
       cells = %{
@@ -4018,6 +4823,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "mismatched dimensions are #VALUE!" do
       assert eval!("SUMPRODUCT(A1:A3,B1:B2)", @sp) == "#VALUE!"
       assert eval!("SUMPRODUCT(A1:B2,A1:A3)", @sp) == "#VALUE!"
+    end
+
+    test "a non-range argument is #VALUE!" do
+      assert eval!("SUMPRODUCT(A1:A3,2)", @sp) == "#VALUE!"
+      assert eval!("SUMPRODUCT(5)") == "#VALUE!"
     end
 
     test "an error anywhere propagates, even aligned with a blank or zero" do
@@ -4081,6 +4891,36 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ADDRESS(A1,1)", cells) == "#VALUE!"
       assert eval!("ADDRESS(1,A1)", cells) == "#VALUE!"
     end
+
+    test "errors propagate" do
+      assert eval!("ADDRESS(1/0,1)") == "#DIV/0!"
+      assert eval!("ADDRESS(1,1,1/0)") == "#DIV/0!"
+    end
+  end
+
+  describe "coverage batch 3 is in function_names/0" do
+    test "every new name is surfaced; the list stays sorted and unique" do
+      names = Engine.function_names()
+
+      for n <- ~w(XLOOKUP SUMPRODUCT ADDRESS) do
+        assert n in names, "#{n} missing from function_names/0"
+      end
+
+      # The authoritative length assertion lives in the batch-4 block below.
+      assert names == Enum.sort(names)
+      assert Enum.uniq(names) == names
+    end
+
+    test "a stale XLOOKUP import flips to live" do
+      out =
+        run(%{
+          "A1" => %{"v" => "k"},
+          "B1" => %{"v" => 5},
+          "C1" => %{"f" => ~s|XLOOKUP("k",A1:A1,B1:B1)|, "v" => 99, "t" => "n", "stale" => true}
+        })
+
+      assert out["C1"] == %{"f" => ~s|XLOOKUP("k",A1:A1,B1:B1)|, "v" => 5, "t" => "n"}
+    end
   end
 
   # ── coverage batch 4 (remaining common scalar tier) ─────────────────────────
@@ -4105,6 +4945,12 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("MAX(A1:A3)", cells) == -5
       # MINA's floor here is the text's 0, not the numeric -5's absence.
       assert eval!("MINA(A2:A3)", cells) == 0
+    end
+
+    test "direct scalar arguments coerce the same way" do
+      assert eval!("MAXA(-5,TRUE)") == 1
+      assert eval!(~s|MINA(5,"x")|) == 0
+      assert_in_delta eval!("AVERAGEA(1,TRUE,FALSE)", %{}), 2 / 3, 1.0e-12
     end
 
     test "a date coerces to its Excel serial (days since 1899-12-30)" do
@@ -4144,6 +4990,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("GEOMEAN(B1:B2)") == "#NUM!"
       cells = %{"A1" => %{"v" => 2}, "A2" => %{"v" => "skip"}, "A3" => %{"v" => 8}}
       assert eval!("GEOMEAN(A1:A3)", cells) == 4.0
+    end
+
+    test "an error argument propagates" do
+      assert eval!("GEOMEAN(1/0,2)") == "#DIV/0!"
+      assert eval!("HARMEAN(2,1/0)") == "#DIV/0!"
     end
   end
 
@@ -4196,6 +5047,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|JOIN("-",A1:A4)|, cells) == "a-b-c"
       assert eval!(~s|JOIN(", ",1,2)|) == "1, 2"
     end
+
+    test "an error propagates" do
+      assert eval!(~s|JOIN("-",1/0,2)|) == "#DIV/0!"
+    end
   end
 
   describe "NUMBERVALUE" do
@@ -4222,6 +5077,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|NUMBERVALUE("1",".",".")|) == "#VALUE!"
       assert eval!(~s|NUMBERVALUE("3.1,4")|) == "#VALUE!"
       assert eval!(~s|NUMBERVALUE("1.2.3")|) == "#VALUE!"
+    end
+
+    test "an error argument propagates" do
+      assert eval!("NUMBERVALUE(1/0)") == "#DIV/0!"
     end
   end
 
@@ -4270,6 +5129,12 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ISFORMULA(B1)", cells) == false
       assert eval!("ISFORMULA(C9)", cells) == false
     end
+
+    test "a range reads its top-left; a non-reference is #VALUE!" do
+      cells = %{"A1" => %{"f" => "1+1"}}
+      assert eval!("ISFORMULA(A1:B2)", cells) == true
+      assert eval!("ISFORMULA(5)") == "#VALUE!"
+    end
   end
 
   describe "DATEVALUE / TIMEVALUE" do
@@ -4299,6 +5164,12 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|HOUR(TIMEVALUE("13:45"))|) == 13
       # datetime text keeps only the time part
       assert eval!(~s|TIMEVALUE("2026-06-12T18:00:00Z")|) == 0.75
+    end
+
+    test "TIMEVALUE of unparseable text or a non-text is #VALUE!" do
+      assert eval!(~s|TIMEVALUE("nope")|) == "#VALUE!"
+      assert eval!("TIMEVALUE(5)") == "#VALUE!"
+      assert eval!("TIMEVALUE(1/0)") == "#DIV/0!"
     end
   end
 
@@ -4340,6 +5211,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("YEARFRAC(DATE(2024,1,1),DATE(2024,7,1),7)") == "#NUM!"
       assert eval!("YEARFRAC(DATE(2024,1,1),DATE(2024,7,1),-1)") == "#NUM!"
     end
+
+    test "a non-date argument is #VALUE!; errors propagate" do
+      assert eval!("YEARFRAC(1,DATE(2024,1,1))") == "#VALUE!"
+      assert eval!("YEARFRAC(DATE(2024,1,1),1/0)") == "#DIV/0!"
+    end
   end
 
   describe "batch-4 bignum positive controls (no raise, ever)" do
@@ -4367,6 +5243,32 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       cells = %{"A1" => %{"v" => @big4}}
       assert eval!("N(A1)", cells) == "#NUM!"
       assert eval!("AVERAGEA(A1:A1)", cells) == "#NUM!"
+    end
+  end
+
+  describe "coverage batch 4 is in function_names/0" do
+    test "every new name is surfaced; the count, sort and uniqueness hold" do
+      names = Engine.function_names()
+
+      for n <- ~w(AVERAGEA MAXA MINA GEOMEAN HARMEAN MROUND QUOTIENT JOIN
+                  NUMBERVALUE CLEAN T N ISFORMULA TYPE DATEVALUE TIMEVALUE YEARFRAC) do
+        assert n in names, "#{n} missing from function_names/0"
+      end
+
+      # 123 after batch 3 + 17 batch-4 names + RAND/RANDBETWEEN = 142, then
+      # + TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK (the everyday batch) = 147,
+      # then + PMT FV PV NPV IRR RATE NPER (the financial batch) = 154,
+      # then + TEXTBEFORE TEXTAFTER TEXTSPLIT = 157, then + XMATCH = 158,
+      # then + ISOWEEKNUM = 159. THE authoritative count.
+      assert "RAND" in names and "RANDBETWEEN" in names and "XMATCH" in names
+      assert length(names) == 159
+      assert names == Enum.sort(names)
+      assert Enum.uniq(names) == names
+    end
+
+    test "a stale MROUND import flips to live" do
+      out = run(%{"A1" => %{"f" => "MROUND(10,3)", "v" => 99, "t" => "n", "stale" => true}})
+      assert out["A1"] == %{"f" => "MROUND(10,3)", "v" => 9, "t" => "n"}
     end
   end
 
@@ -4432,6 +5334,18 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert vt(tab_cells(out, "Sheet1")["B1"]) == %{"v" => "#REF!", "t" => "e"}
     end
 
+    test "an unknown tab is #REF! even in an otherwise cross-tab document" do
+      out =
+        run_tabs([
+          {"Sheet1", %{"A1" => %{"f" => "Sheet2!A1"}, "B1" => %{"f" => "Nope!A1"}}},
+          {"Sheet2", %{"A1" => %{"v" => 7, "t" => "n"}}}
+        ])
+
+      s1 = tab_cells(out, "Sheet1")
+      assert s1["A1"]["v"] == 7
+      assert vt(s1["B1"]) == %{"v" => "#REF!", "t" => "e"}
+    end
+
     test "a self-tab name resolves same-tab (routes through the unified path)" do
       content = %{
         "tabs" => [
@@ -4448,6 +5362,12 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert get_in(out, ["tabs", Access.at(0), "cells", "B1", "v"]) == 10
     end
 
+    test "=Sheet1!A1 in A1 (a self-name loop) is #CYCLE!" do
+      content = %{"tabs" => [%{"name" => "Sheet1", "cells" => %{"A1" => %{"f" => "Sheet1!A1"}}}]}
+      out = Engine.recompute(content)
+      assert get_in(out, ["tabs", Access.at(0), "cells", "A1", "v"]) == "#CYCLE!"
+    end
+
     test "editing the referenced cell recomputes the dependent cell" do
       doc = fn v ->
         [
@@ -4458,6 +5378,16 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
       assert tab_cells(run_tabs(doc.(5)), "Sheet1")["B1"]["v"] == 5
       assert tab_cells(run_tabs(doc.(9)), "Sheet1")["B1"]["v"] == 9
+    end
+
+    test "a cross-tab ref composes inside arithmetic" do
+      out =
+        run_tabs([
+          {"Sheet1", %{"B1" => %{"f" => "Sheet2!A1 * 2 + 1"}}},
+          {"Sheet2", %{"A1" => %{"v" => 4, "t" => "n"}}}
+        ])
+
+      assert tab_cells(out, "Sheet1")["B1"]["v"] == 9
     end
 
     test "a quoted tab name with a space resolves" do
@@ -4600,6 +5530,38 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
       assert tab_cells(out, "Sheet1")["B1"]["v"] == 13
     end
+
+    test "an error in the referenced cell propagates across the tab boundary" do
+      # The dependent must evaluate AFTER the erroring precedent (unified topo
+      # order) and pass the error code through unchanged.
+      out =
+        run_tabs([
+          {"Sheet1", %{"B1" => %{"f" => "Sheet2!A1"}}},
+          {"Sheet2", %{"A1" => %{"f" => "1/0"}}}
+        ])
+
+      assert vt(tab_cells(out, "Sheet1")["B1"]) == %{"v" => "#DIV/0!", "t" => "e"}
+    end
+
+    test "a cross-tab ref preserves the source cell's type (text)" do
+      out =
+        run_tabs([
+          {"Sheet1", %{"B1" => %{"f" => "Sheet2!A1"}}},
+          {"Sheet2", %{"A1" => %{"v" => "hello", "t" => "s"}}}
+        ])
+
+      assert vt(tab_cells(out, "Sheet1")["B1"]) == %{"v" => "hello", "t" => "s"}
+    end
+
+    test "a cross-tab ref to a blank cell reads as an empty (zero in arithmetic)" do
+      out =
+        run_tabs([
+          {"Sheet1", %{"B1" => %{"f" => "Sheet2!Z9+5"}}},
+          {"Sheet2", %{"A1" => %{"v" => 1, "t" => "n"}}}
+        ])
+
+      assert tab_cells(out, "Sheet1")["B1"]["v"] == 5
+    end
   end
 
   describe "cross-tab routing discriminator (CT-D4)" do
@@ -4664,6 +5626,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
       assert Engine.uses_cross_tab?(content)
     end
+
+    test "a non-tabs content passes uses_cross_tab? without raising" do
+      refute Engine.uses_cross_tab?(%{"locale" => "nb-NO"})
+      refute Engine.uses_cross_tab?(nil)
+    end
   end
 
   # ── everyday-function batch (TRANSPOSE / CONCAT / SUBTOTAL / HSTACK / VSTACK)
@@ -4686,6 +5653,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
   defp trio, do: %{"A1" => %{"v" => 2}, "A2" => %{"v" => 4}, "A3" => %{"v" => 6}}
 
   describe "TRANSPOSE" do
+    test "the name reaches function_names/0 (it was absent, so every formula was :stale)" do
+      assert "TRANSPOSE" in Engine.function_names()
+      refute cell!("TRANSPOSE(A1:B2)", quad())["stale"]
+    end
+
     test "in a scalar position it intersects to the transposed top-left" do
       # Top-left of the TRANSPOSED grid is still A1's value here (1), but the
       # SECOND element proves the flip: SUM is order-insensitive, so use INDEX-
@@ -4720,6 +5692,21 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert Enum.map(~w(A3 A4 A5), &cells[&1]["v"]) == [1, 2, 3]
     end
 
+    test "an obstructed spill blocks WHOLE with #SPILL!" do
+      cells =
+        quad()
+        |> Map.put("A4", %{"f" => "TRANSPOSE(A1:B2)"})
+        |> Map.put("B5", %{"v" => "in the way"})
+        |> run()
+
+      assert cells["A4"]["v"] == "#SPILL!"
+      assert cells["A4"]["t"] == "e"
+      refute Map.has_key?(cells["A4"], "spill_dims")
+      # nothing else was written — the obstruction keeps its own value
+      assert cells["B5"]["v"] == "in the way"
+      refute Map.has_key?(cells, "B4")
+    end
+
     test "an element error rides through IN PLACE, it does not collapse the array" do
       cells =
         quad()
@@ -4734,9 +5721,23 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert cells["A5"]["t"] == "e"
       assert cells["B5"]["v"] == 4
     end
+
+    test "an empty source is #VALUE!" do
+      assert eval!("TRANSPOSE(M50:N51)", quad()) == "#VALUE!"
+    end
+
+    test "wrong arity is #VALUE!" do
+      assert eval!("TRANSPOSE(A1:B2, 2)", quad()) == "#VALUE!"
+      assert eval!("TRANSPOSE()", quad()) == "#VALUE!"
+    end
   end
 
   describe "CONCAT" do
+    test "the name reaches function_names/0" do
+      assert "CONCAT" in Engine.function_names()
+      refute cell!("CONCAT(\"a\")")["stale"]
+    end
+
     test "scalars concatenate exactly like CONCATENATE" do
       assert eval!("CONCAT(\"a\", 1, TRUE)") == "a1TRUE"
       assert eval!("CONCAT(\"a\", 1, TRUE)") == eval!("CONCATENATE(\"a\", 1, TRUE)")
@@ -4754,13 +5755,34 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("CONCAT(A1:B2)", cells) == "xyz"
     end
 
+    test "an intermediate array argument flattens too" do
+      # SORT keeps the table's rows: [[3, 4], [1, 2]], ordered by column A
+      assert eval!("CONCAT(SORT(A1:B2, -1))", quad()) == "3412"
+      assert eval!("CONCAT(SEQUENCE(2, 2))", quad()) == "1234"
+    end
+
+    test "an error in the source propagates" do
+      cells = Map.put(quad(), "B2", %{"f" => "1/0"})
+      assert eval!("CONCAT(A1:B2)", cells) == "#DIV/0!"
+      assert eval!("CONCAT(\"a\", 1/0)") == "#DIV/0!"
+    end
+
     test "a result past Excel's 32,767-char cell limit is #VALUE!" do
       assert eval!("LEN(CONCAT(REPT(\"x\", 20000), REPT(\"y\", 12767)))") == 32_767
       assert eval!("CONCAT(REPT(\"x\", 20000), REPT(\"y\", 12768))") == "#VALUE!"
     end
+
+    test "zero arguments is #VALUE!" do
+      assert eval!("CONCAT()") == "#VALUE!"
+    end
   end
 
   describe "SUBTOTAL" do
+    test "the name reaches function_names/0" do
+      assert "SUBTOTAL" in Engine.function_names()
+      refute cell!("SUBTOTAL(9, A1:A3)", trio())["stale"]
+    end
+
     test "each of the eleven codes selects its aggregate" do
       c = Map.merge(trio(), %{"A4" => %{"v" => "text"}, "A5" => %{"v" => 8}})
 
@@ -4783,6 +5805,33 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("SUBTOTAL(3, A1:A5)", c) == 5
     end
 
+    test "DOCUMENTED GAP: 101-111 evaluate identically to 1-11 (no row-visibility input)" do
+      for {lo, hi} <- Enum.zip(1..11, 101..111) do
+        assert eval!("SUBTOTAL(#{lo}, A1:A3)", trio()) ==
+                 eval!("SUBTOTAL(#{hi}, A1:A3)", trio()),
+               "code #{hi} diverged from #{lo} — the hidden-row gap was closed " <>
+                 "without updating the moduledoc"
+      end
+    end
+
+    test "DOCUMENTED GAP: a nested SUBTOTAL inside the range IS double-counted" do
+      # Excel skips a nested SUBTOTAL so stacked totals don't compound.
+      # ctx.formulas carries coordinates, never formula TEXT, so this engine
+      # cannot see one. Pinned so a future fix reds here first.
+      cells = Map.put(trio(), "A4", %{"f" => "SUBTOTAL(9, A1:A3)"})
+      assert eval!("SUBTOTAL(9, A1:A4)", cells) == 24
+    end
+
+    test "several refs AND-combine like a plain aggregate" do
+      cells = Map.merge(trio(), %{"C1" => %{"v" => 10}, "C2" => %{"v" => 20}})
+      assert eval!("SUBTOTAL(9, A1:A3, C1:C2)", cells) == 42
+    end
+
+    test "an intermediate array is a legal ref" do
+      cells = %{"A1" => %{"v" => 5}, "A2" => %{"v" => 5}, "A3" => %{"v" => 7}}
+      assert eval!("SUBTOTAL(9, UNIQUE(A1:A3))", cells) == 12
+    end
+
     test "a code outside 1-11 / 101-111 is #VALUE!" do
       for code <- [0, 12, 100, 112, -1] do
         assert eval!("SUBTOTAL(#{code}, A1:A3)", trio()) == "#VALUE!",
@@ -4791,9 +5840,26 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
       assert eval!("SUBTOTAL(\"nine\", A1:A3)", trio()) == "#VALUE!"
     end
+
+    test "a code cell holding an error propagates; a missing ref is #VALUE!" do
+      cells = Map.put(trio(), "B1", %{"f" => "1/0"})
+      assert eval!("SUBTOTAL(B1, A1:A3)", cells) == "#DIV/0!"
+      assert eval!("SUBTOTAL(9)", trio()) == "#VALUE!"
+    end
+
+    test "a fractional code truncates, as Excel does" do
+      assert eval!("SUBTOTAL(9.7, A1:A3)", trio()) == 12
+    end
   end
 
   describe "VSTACK / HSTACK" do
+    test "the names reach function_names/0" do
+      assert "VSTACK" in Engine.function_names()
+      assert "HSTACK" in Engine.function_names()
+      refute cell!("VSTACK(A1:B1, A2:B2)", quad())["stale"]
+      refute cell!("HSTACK(A1:A2, B1:B2)", quad())["stale"]
+    end
+
     test "VSTACK appends grids downward and spills" do
       cells = run(Map.put(quad(), "A4", %{"f" => "VSTACK(A1:B1, A2:B2)"}))
 
@@ -4814,6 +5880,19 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       wide = run(Map.put(quad(), "A4", %{"f" => "HSTACK(A1:B1, A2:B2)"}))
       assert wide["A4"]["spill_dims"] == [1, 4]
       assert Enum.map(~w(A4 B4 C4 D4), &wide[&1]["v"]) == [1, 2, 3, 4]
+    end
+
+    test "three arguments stack in order" do
+      cells =
+        run(%{
+          "A1" => %{"v" => 1},
+          "A2" => %{"v" => 2},
+          "A3" => %{"v" => 3},
+          "C1" => %{"f" => "VSTACK(A1, A2, A3)"}
+        })
+
+      assert cells["C1"]["spill_dims"] == [3, 1]
+      assert Enum.map(~w(C1 C2 C3), &cells[&1]["v"]) == [1, 2, 3]
     end
 
     test "VSTACK pads a short row with #N/A (Excel)" do
@@ -4871,6 +5950,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       # just under the cap still evaluates
       assert eval!("SUM(VSTACK(SEQUENCE(50000), SEQUENCE(50000)))") == 2_500_050_000
     end
+
+    test "stacks compose with TRANSPOSE" do
+      assert eval!("TEXTJOIN(\",\", 0, TRANSPOSE(VSTACK(A1:B1, A2:B2)))", quad()) == "1,3,2,4"
+    end
   end
 
   describe "SEQUENCE(rows, cols) — regression lock (this arity already shipped)" do
@@ -4881,10 +5964,30 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert Enum.map(~w(A1 B1 C1 A2 B2 C2), &cells[&1]["v"]) == [1, 2, 3, 4, 5, 6]
     end
 
+    test "start and step apply across the whole rectangle" do
+      cells = run(%{"A1" => %{"f" => "SEQUENCE(2, 3, 10, 5)"}})
+
+      assert Enum.map(~w(A1 B1 C1 A2 B2 C2), &cells[&1]["v"]) == [10, 15, 20, 25, 30, 35]
+    end
+
     test "a non-positive dimension is #VALUE!, past the cap is #NUM!" do
       assert eval!("SEQUENCE(2, 0)") == "#VALUE!"
       assert eval!("SEQUENCE(0, 2)") == "#VALUE!"
       assert eval!("SEQUENCE(1000, 1000)") == "#NUM!"
+    end
+  end
+
+  describe "the everyday batch is in function_names/0 and function_specs/0" do
+    test "all five new names carry a name, args and a doc" do
+      names = Engine.function_names()
+      specs = Map.new(Engine.function_specs(), &{&1.name, &1})
+
+      for n <- ~w(TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK) do
+        assert n in names, "#{n} missing from function_names/0"
+        assert %{args: args, doc: doc} = specs[n]
+        assert args != []
+        assert String.ends_with?(doc, ".")
+      end
     end
   end
 
@@ -4943,6 +6046,18 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ROUND(FV(0.06/12, 10, -200, -500, 1) * 100, 0)") == 258_140
     end
 
+    # Doc: Rate 0.12, Nper 12, Pmt -1000. `=FV(A2/12, A3, A4)` -> $12,682.50
+    test "the three-argument example is the doc's $12,682.50" do
+      assert_rel(eval!("FV(0.12/12, 12, -1000)"), 12_682.503013196976)
+      assert eval!("ROUND(FV(0.12/12, 12, -1000) * 100, 0)") == 1_268_250
+    end
+
+    # Doc: Rate 0.11, Nper 35, Pmt -2000, Type 1 -> $82,846.25
+    test "35 beginning-of-period payments at 11%/yr is the doc's $82,846.25" do
+      assert_rel(eval!("FV(0.11/12, 35, -2000, 0, 1)"), 82_846.24637190059)
+      assert eval!("ROUND(FV(0.11/12, 35, -2000, 0, 1) * 100, 0)") == 8_284_625
+    end
+
     test "a zero rate just accumulates the payments" do
       assert eval!("FV(0, 10, -200, -500)") == 2500
     end
@@ -4973,6 +6088,18 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "the five-argument example is the doc's 59.6738657" do
       assert_rel(eval!("NPER(0.12/12, -100, -1000, 10000, 1)"), 59.67386567429457)
       assert eval!("ROUND(NPER(0.12/12, -100, -1000, 10000, 1) * 10000000, 0)") == 596_738_657
+    end
+
+    # Doc: `=NPER(A2/12, A3, A4, A5)` -> 60.0821229
+    test "the same terms at type 0 are the doc's 60.0821229" do
+      assert_rel(eval!("NPER(0.12/12, -100, -1000, 10000)"), 60.08212285376166)
+      assert eval!("ROUND(NPER(0.12/12, -100, -1000, 10000) * 10000000, 0)") == 600_821_229
+    end
+
+    # Doc: `=NPER(A2/12, A3, A4)` -> -9.57859404
+    test "with no future value the term is the doc's -9.57859404" do
+      assert_rel(eval!("NPER(0.12/12, -100, -1000)"), -9.578594039813161)
+      assert eval!("ROUND(NPER(0.12/12, -100, -1000) * 100000000, 0)") == -957_859_404
     end
 
     test "a zero rate divides straight through; a zero payment there is #NUM!" do
@@ -5009,9 +6136,23 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ROUND(NPV(0.08, A1:A5) * 100, 0) - 4000000", @npv_flows) == 192_206
     end
 
+    # Doc: `=NPV(A2, A4:A8, -9000)+A3` -> ($3,749.47)
+    test "a sixth-year loss appended after the range is the doc's ($3,749.47)" do
+      assert_rel(eval!("NPV(0.08, A1:A5, -9000) - 40000", @npv_flows), -3_749.4650870155747)
+      assert eval!("ROUND(NPV(0.08, A1:A5, -9000) * 100, 0) - 4000000", @npv_flows) == -374_947
+    end
+
     test "the off-by-one is real: the FIRST value is discounted one period" do
       # A single flow of 110 at 10% is worth exactly 100 — not 110.
       assert_rel(eval!("NPV(0.1, 110)"), 100.0)
+    end
+
+    test "position is the semantics — reordering the flows changes the answer" do
+      refute eval!("NPV(0.1, 100, 200)") == eval!("NPV(0.1, 200, 100)")
+    end
+
+    test "a rate of exactly -1 is #DIV/0!" do
+      assert eval!("NPV(-1, 100, 200)") == "#DIV/0!"
     end
   end
 
@@ -5032,10 +6173,22 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ROUND(IRR(A1:A5) * 10000, 0)", @irr_flows) == -212
     end
 
+    # Doc: `=IRR(A2:A7)` -> 8.66% (five years in)
+    test "after five years the return is the doc's 8.66%" do
+      assert_rel(eval!("IRR(A1:A6)", @irr_flows), 0.0866309480365316)
+      assert eval!("ROUND(IRR(A1:A6) * 10000, 0)", @irr_flows) == 866
+    end
+
     # Doc: `=IRR(A2:A4, -10%)` -> -44.35% (two years in, with a guess)
     test "after two years, with the doc's -10% guess, the return is -44.35%" do
       assert_rel(eval!("IRR(A1:A3, -0.1)", @irr_flows), -0.44350694133474045)
       assert eval!("ROUND(IRR(A1:A3, -0.1) * 10000, 0)", @irr_flows) == -4435
+    end
+
+    test "the guess matters: the same two-year flows blow the domain by default" do
+      # Without the doc's -10% guess the Newton iterate leaves 1+r > 0 — #NUM!,
+      # which is exactly why Microsoft's example passes a guess.
+      assert eval!("IRR(A1:A3)", @irr_flows) == "#NUM!"
     end
 
     test "flows that never change sign have no root — #NUM! before any iteration" do
@@ -5093,6 +6246,18 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|RATE(10, -100, "x")|) == "#VALUE!"
     end
 
+    test "a range in a scalar slot is #VALUE!" do
+      cells = %{"A1" => %{"v" => 1}, "A2" => %{"v" => 2}}
+      assert eval!("PMT(0.01, 10, A1:A2)", cells) == "#VALUE!"
+      assert eval!("RATE(10, -100, A1:A2)", cells) == "#VALUE!"
+    end
+
+    test "an error argument propagates" do
+      assert eval!("PMT(1/0, 10, 1000)") == "#DIV/0!"
+      assert eval!("NPV(0.1, SQRT(-1))") == "#NUM!"
+      assert eval!("FV(0.01, 10, NA())") == "#N/A"
+    end
+
     test "a type that is neither 0 nor 1 is #NUM!" do
       assert eval!("PMT(0.01, 10, 1000, 0, 2)") == "#NUM!"
       assert eval!("FV(0.01, 10, -100, 0, 2)") == "#NUM!"
@@ -5100,9 +6265,28 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("NPER(0.01, -100, 1000, 0, 5)") == "#NUM!"
       assert eval!("RATE(10, -100, 1000, 0, 3)") == "#NUM!"
     end
+
+    test "the wrong arity is #VALUE!, as it is for every known function" do
+      assert eval!("PMT(0.01, 10)") == "#VALUE!"
+      assert eval!("NPV(0.1)") == "#VALUE!"
+      assert eval!("IRR()") == "#VALUE!"
+      assert eval!("RATE(10, -100, 1000, 0, 0, 0.1, 9)") == "#VALUE!"
+    end
   end
 
   describe "the financial batch is in function_names/0 and function_specs/0" do
+    test "all seven names carry a name, args and a doc" do
+      names = Engine.function_names()
+      specs = Map.new(Engine.function_specs(), &{&1.name, &1})
+
+      for n <- ~w(PMT FV PV NPV IRR RATE NPER) do
+        assert n in names, "#{n} missing from function_names/0"
+        assert %{args: args, doc: doc} = specs[n]
+        assert args != []
+        assert String.ends_with?(doc, ".")
+      end
+    end
+
     test "a stale financial import flips live once the engine knows the name" do
       # The xlsx-import path: an imported PMT cell kept its cached value and a
       # `stale` flag while the name was unknown. Now it recomputes decisively.
