@@ -342,3 +342,22 @@ func TestMediaDownloadKeepsFileCreatedDuringFetch(t *testing.T) {
 		t.Errorf("want only the original file, got %v (%v)", entries, err)
 	}
 }
+
+// A failed rename must release its claim, but not a competing download's file.
+func TestMediaDownloadRenameFailure(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "logo.png")
+	missing := filepath.Join(dir, "missing")
+	if err := mediaDownloadRename(missing, dest); err == nil {
+		t.Fatal("rename of a missing file succeeded")
+	}
+	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+		t.Fatalf("reservation left behind: %v", err)
+	}
+	if err := os.WriteFile(dest, []byte("first"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := mediaDownloadRename(missing, dest); !os.IsExist(err) || readDownloaded(t, dest) != "first" {
+		t.Fatalf("expected the competing file to be kept: %v", err)
+	}
+}

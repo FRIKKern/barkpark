@@ -243,7 +243,7 @@ func mediaDownloadCollection(ctx manifest.Context, dataset, id string) ([]mediaD
 // mediaDownloadSave fetches one file into a new file beside dest and saves it
 // once whole. The new file is hidden, which mediaDownloadName never lets a name
 // be, and is only used if nothing has that name.
-func mediaDownloadSave(client *http.Client, pacer *mediaPacer, ctx manifest.Context, ws string, ref mediaBlobRef, dest string, force bool) (error, int) {
+func mediaDownloadSave(client *http.Client, pacer *mediaPacer, ctx manifest.Context, ws string, ref mediaBlobRef, dest string, force bool, link func(string, string) error) (error, int) {
 	part := filepath.Join(filepath.Dir(dest), ".bp-download-"+rand.Text())
 	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
@@ -264,25 +264,42 @@ func mediaDownloadSave(client *http.Client, pacer *mediaPacer, ctx manifest.Cont
 	}
 	// Another download may have finished during the fetch. Link publishes
 	// the whole file without replacing a destination that now exists.
-	err = os.Link(part, dest)
+	err = link(part, dest)
 	if err != nil && !errors.Is(err, os.ErrExist) {
-		// Disks without hard links (such as exFAT) need an exclusive copy.
-		src, openErr := os.Open(part)
-		if openErr != nil {
-			return openErr, exitGeneric
-		}
-		defer src.Close()
-		var dst *os.File
-		dst, err = os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
-		if err == nil {
-			_, _, err, code = writeBlob(src, ref, dst)
-			return err, code
-		}
+		err = mediaDownloadRename(part, dest)
 	}
 	if errors.Is(err, os.ErrExist) {
 		err = fmt.Errorf("%s already exists; --force overwrites it", dest)
 	}
 	return err, exitGeneric
+}
+
+// A disk without hard links still needs an exclusive claim on dest.
+// An interruption can leave an empty reservation, never a partial copy.
+func mediaDownloadRename(part, dest string) error {
+	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	reserved, statErr := f.Stat()
+	err = f.Close()
+	if statErr != nil {
+		return statErr
+	}
+	ours := func() bool {
+		st, err := os.Lstat(dest)
+		return err == nil && st.Size() == 0 && os.SameFile(reserved, st)
+	}
+	if err == nil {
+		if !ours() {
+			return os.ErrExist
+		}
+		err = os.Rename(part, dest)
+	}
+	if err != nil && ours() {
+		_ = os.Remove(dest)
+	}
+	return err
 }
 
 // runMediaDownload is `bp media download`.
@@ -351,7 +368,7 @@ func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []strin
 			r.Err = fmt.Sprintf("the server named an unsafe id or path %q", as.Path)
 		} else if statErr == nil && !a.force {
 			r.Err = dest + " already exists; --force overwrites it"
-		} else if err, code := mediaDownloadSave(client, pacer, ctx, ws, ref, dest, a.force); err != nil {
+		} else if err, code := mediaDownloadSave(client, pacer, ctx, ws, ref, dest, a.force, os.Link); err != nil {
 			r.Err, r.exit = err.Error(), code
 		} else {
 			r.File = dest
