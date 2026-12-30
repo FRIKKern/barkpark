@@ -338,8 +338,9 @@ defmodule Barkpark.Search.QueryPipeline do
     # Carry the PRIMARY retriever's engine meta (Indx facets + truncation)
     # regardless of zero-hit recovery — facets describe the whole dataset, so
     # they stay meaningful even when the text matched nothing. `match` names
-    # the rule of the pass that SERVED the hits.
-    engine_meta = Map.merge(engine_meta, Map.take(final_meta, [:match, :paper_titles_partial]))
+    # the rule of the pass that served the hits. Group sizes belong to those hits.
+    engine_meta =
+      Map.merge(engine_meta, Map.take(final_meta, [:match, :paper_titles_partial, :collapse]))
 
     {final_hits, final_total, recovery, engine_meta, engine_used}
   end

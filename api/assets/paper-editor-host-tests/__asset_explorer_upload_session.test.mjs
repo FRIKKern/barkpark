@@ -19,7 +19,7 @@ const Explorer = window.customElements.get("bp-asset-explorer");
 assert.ok(Explorer, "bp-asset-explorer registers its element");
 const upload = Explorer.prototype._uploadFiles;
 
-async function run(token, status = 200) {
+async function run(token, status = 200, scope = "/w/agency/p/default") {
   const calls = [];
   const toasts = [];
   window.fetch = async (url, init) => {
@@ -28,7 +28,7 @@ async function run(token, status = 200) {
   };
   const host = {
     _token: () => token,
-    _scopePrefix: () => "/w/agency/p/default",
+    _scopePrefix: () => scope,
     _dataset: () => "production",
     _toast: (m) => toasts.push(m),
     // The toasts read through the explorer's strings hook (task-2bc7975ad3bdb737);
@@ -54,8 +54,12 @@ const bearer = await run("tok-1");
 assert.equal(bearer.calls[0].headers.Authorization, "Bearer tok-1");
 assert.equal(bearer.calls[0].headers["x-requested-with"], undefined, "a bearer caller is unchanged");
 
-const expired = await run("", 401);
-assert.ok(expired.toasts.some((t) => /sign in again/i.test(t)));
-assert.ok(!expired.toasts.some((t) => /barkpark-dev-token/.test(t)), "no dev-token advice in production copy");
+// The desk's media library has no workspace address, so a signed-in account is
+// answered 401 there too: the words must not say that the session has ended.
+for (const refused of [await run("", 401, ""), await run("tok-1", 401)]) {
+  assert.ok(refused.toasts.includes("Upload failed (401)"));
+  assert.ok(!refused.toasts.some((t) => /session|sign in/i.test(t)), "no claim that the person is signed out");
+  assert.ok(!refused.toasts.some((t) => /barkpark-dev-token/.test(t)), "no dev-token advice in production copy");
+}
 
 console.log("ok asset explorer upload: session header, bearer unchanged, honest 401 copy");

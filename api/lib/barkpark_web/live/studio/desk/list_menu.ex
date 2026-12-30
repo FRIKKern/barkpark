@@ -3,7 +3,9 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
   A desk list's "…" menu (J25, J55), the TanStack Studio's `ListMenu`
   (`app/src/components/Structure.tsx`): "List options" opens the sorts, the
   type's own orderings first (or its title field), then Last Edited,
-  Created and Default sort. A pick reads the list again in that order.
+  Created and Default sort. A pick reads the list again in that order, and a
+  search of it too; with no pick a search is ranked (`ListSearch`), an order
+  no sort here names, so none is checked.
 
   The pick sticks per type and per editor in the same place the TanStack
   Studio keeps it, `Barkpark.UserPrefs` key `"studio.lists"`
@@ -37,6 +39,11 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
     doc: "the sort the list reads in with no pick (`default/2`)"
   )
 
+  attr(:drawn, :any,
+    default: :list,
+    doc: "the order of the rows on screen (`ListSearch.sorted/1`)"
+  )
+
   attr(:orderings, :list, default: [])
   attr(:aliases, :map, default: %{})
   attr(:named, :list, default: [], doc: "the type's `desk.sortOrderings` (`%{name, title}`)")
@@ -48,15 +55,24 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
   )
 
   def menu(assigns) do
-    # Keep the check on the picked item, even when its name means the full default.
-    order = Map.get(assigns.aliases, assigns.sort, assigns.sort)
+    # A search defaults to relevance. Only a list compares the full default
+    # order, while keeping the check on the name the editor picked.
+    {current, at_default?} =
+      case assigns.drawn do
+        {:search, sorted} ->
+          {sorted, is_nil(assigns.sort)}
+
+        :list ->
+          order = Map.get(assigns.aliases, assigns.sort, assigns.sort)
+          {assigns.sort || assigns.default, is_nil(order) or order == assigns.default}
+      end
 
     assigns =
       assign(assigns,
         menu_id: assigns.id <> "-menu",
         choices: choices(assigns.orderings, assigns.named),
-        current: assigns.sort || assigns.default,
-        at_default?: is_nil(order) or order == assigns.default
+        current: current,
+        at_default?: at_default?
       )
 
     ~H"""
@@ -94,7 +110,7 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
       <.item
         label={gettext("Default sort")}
         sort=""
-        checked={@at_default? and not Enum.any?(@choices, &(&1.sort == @current))}
+        checked={@drawn == :list and @at_default? and not Enum.any?(@choices, &(&1.sort == @current))}
         disabled={@at_default? && gettext("Already using the default sort order")}
         menu_id={@menu_id}
         myself={@myself}

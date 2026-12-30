@@ -91,8 +91,21 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true })
 })
 
-const run = () => runCheck({ out: scratch, proofFile: join(scratch, 'proof.json'), only: ['pressed'], log() {} })
+const run = (log = () => {}) => runCheck({ out: scratch, proofFile: join(scratch, 'proof.json'), only: ['pressed'], log })
 const passed = () => ({ light: { pass: true, detail: 'passed' }, steps: [] })
+
+it('names the longest page-helper call for each part', async () => {
+  browserWith(() => true)
+  vi.mocked(pressed).mockImplementation(async (ctx) => {
+    const page = await open(ctx)
+    await closePage(page)
+    return passed()
+  })
+  const logs = []
+  await run((line) => logs.push(line))
+  expect(logs.filter((line) => line.startsWith('  longest'))).toEqual(['first', 'second'].map((part) =>
+    expect.stringMatching(new RegExp(`^  longest page-helper call: .* ${part} .*total=[0-9]+ms`))))
+})
 
 it('abandons both showroom and reference reads and closes every context before the next part', async () => {
   const startReading = Promise.withResolvers()
@@ -181,7 +194,8 @@ it.each([false, true])('reports the first page deadline despite a late console e
   if (partTimesOut) await vi.advanceTimersByTimeAsync(PART_MS - 1000)
   finishClosing.resolve()
   const { proof } = await result
-  const deadline = 'reading the part Runtime.evaluate timed out after 1s'
+  const deadline = proof.parts.first.failed
+  expect(deadline).toMatch(/^reading the part Runtime\.evaluate timed out after 1s: first .*total=\d+ms .*waiting for first signal, page times missing$/)
   expect(contexts[0].close).toHaveBeenCalledTimes(1)
   expect({ failed: proof.parts.first.failed, errors: proof.errors }).toEqual({
     failed: deadline, errors: [deadline],

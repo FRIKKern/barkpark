@@ -179,21 +179,19 @@ defmodule Barkpark.Media.SearchPaginationArmsTest do
   # Walk pages by following `nextCursor` exactly the way
   # `BarkparkWeb.V1.MediaController.search/2` does.
   defp cursor_walk(ds, sort) do
-    Enum.reduce_while(1..40, {[], nil, 0, 0}, fn _i, {acc, cursor, seen, pages} ->
+    Enum.reduce_while(1..40, {[], nil, 0}, fn _i, {acc, cursor, pages} ->
       opts = [sort: sort, limit: @page]
       opts = if cursor, do: Keyword.put(opts, :cursor, cursor), else: opts
-      {files, total, _facets, _meta} = search(ds, opts)
+      {files, _total, _facets, meta} = search(ds, opts)
       ids = Enum.map(files, & &1.id)
-      seen = seen + length(ids)
-      has_more = length(files) >= @page and seen < total
-      next = if has_more, do: Search.next_cursor(files), else: nil
+      next = if meta.has_more, do: Search.next_cursor(files), else: nil
 
       case next do
-        nil -> {:halt, {acc ++ ids, nil, seen, pages + 1}}
-        c -> {:cont, {acc ++ ids, c, seen, pages + 1}}
+        nil -> {:halt, {acc ++ ids, nil, pages + 1}}
+        c -> {:cont, {acc ++ ids, c, pages + 1}}
       end
     end)
-    |> then(fn {acc, _c, _seen, pages} -> {acc, pages} end)
+    |> then(fn {acc, _c, pages} -> {acc, pages} end)
   end
 
   defp offset_walk(ds, sort) do
@@ -255,6 +253,10 @@ defmodule Barkpark.Media.SearchPaginationArmsTest do
       {ref, _total} = reference(ds, sort)
       {walked, pages} = cursor_walk(ds, sort)
       assert_walk(sort, ref, walked, pages)
+
+      # The corpus fills its last page exactly, and no empty page follows it.
+      assert rem(length(ref), @page) == 0
+      assert pages == div(length(ref), @page)
     end
   end
 

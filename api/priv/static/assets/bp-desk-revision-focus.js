@@ -124,12 +124,33 @@
     return el && pane.contains(el) && live(el) ? el : null;
   }
 
+  // Follow a control hidden by a revision reply or a resize. An answer
+  // must leave focus wherever the person moved it while waiting.
+  function followHistory() {
+    var was = last, pane = lastPane, active = document.activeElement;
+    if (!was || !pane || !pane.isConnected || pane.getAttribute("data-pane") !== lastAt.key) return;
+    if (active !== was && active !== document.body) return;
+    var to;
+    if (was.closest(".dk-inspector.history") && !shown(was)) {
+      to = first(pane, "[data-desk-revision-back]");
+    } else if (was.hasAttribute("data-desk-revision-back") && !shown(was)) {
+      // Widening keeps the revision. Going back removes the button.
+      to = (was.isConnected && first(pane, '[data-desk-revision][aria-current="true"]')) ||
+        first(pane, '.history [role="tab"][aria-selected="true"]') ||
+        (was.isConnected && opening(pane));
+    }
+    if (!to) return;
+    to.focus();
+    return true;
+  }
+
   function rescue() {
     var was = last;
     if (!was) return;
     var active = document.activeElement;
     var free = !active || active === document.body;
     var pane, el;
+    if (followHistory()) return;
     if (locked(was)) {
       if (!free && active !== was) return;
       pane = was.closest(PANE);
@@ -165,11 +186,14 @@
     blurred = el;
     blurredFrom = el.parentNode;
     setTimeout(function () {
+      // A resize may blur the hidden control before the media query fires.
+      if (last === el && el.isConnected) followHistory();
       if (blurred === el) blurred = blurredFrom = null;
       if (last === el && el.isConnected && !el.matches(":disabled") && document.activeElement !== el) last = null;
     }, 0);
   });
   document.addEventListener("phx:update", rescue);
+  if (window.matchMedia) window.matchMedia("(max-width: 599px)").addEventListener("change", followHistory);
 
   window.BarkparkDeskRevisionFocus = { rescue: rescue, target: target };
 })();

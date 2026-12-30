@@ -402,7 +402,8 @@ defmodule Barkpark.Tenancy.Members do
   def cancel_invitation(workspace_id, invitation_id) do
     with %Invitation{} = i <- get_invitation(invitation_id),
          true <- i.workspace_id == workspace_id,
-         {:ok, i} <- Repo.delete(i) do
+         # A row deleted meanwhile deletes nothing here.
+         {1, _} <- Repo.delete_all(from x in Invitation, where: x.id == ^i.id) do
       {:ok, invitation_row(i, nil)}
     else
       _ -> {:error, :not_found}
@@ -447,7 +448,9 @@ defmodule Barkpark.Tenancy.Members do
            true <- Accounts.lock_user_for_reference(uid),
            %Invitation{user_id: ^uid} = i <- get_invitation(invitation_id),
            {:ok, membership} <- accept_seat(i),
-           {:ok, _} <- Repo.delete(i) do
+           # Seat before invitation, as in every other path that takes both. A
+           # row withdrawn meanwhile deletes nothing, and the seat rolls back.
+           {1, _} <- Repo.delete_all(from x in Invitation, where: x.id == ^i.id) do
         membership
       else
         {:error, reason} -> Repo.rollback(reason)
@@ -496,13 +499,12 @@ defmodule Barkpark.Tenancy.Members do
   @doc "Decline (delete) an invitation addressed to `user_id`."
   @spec decline_invitation(binary(), binary()) :: :ok | {:error, :not_found}
   def decline_invitation(user_id, invitation_id) do
-    case get_invitation(invitation_id) do
-      %Invitation{user_id: ^user_id} = i ->
-        {:ok, _} = Repo.delete(i)
-        :ok
-
-      _ ->
-        {:error, :not_found}
+    with %Invitation{user_id: ^user_id} = i <- get_invitation(invitation_id),
+         # A row deleted meanwhile deletes nothing here.
+         {1, _} <- Repo.delete_all(from x in Invitation, where: x.id == ^i.id) do
+      :ok
+    else
+      _ -> {:error, :not_found}
     end
   end
 
@@ -628,7 +630,8 @@ defmodule Barkpark.Tenancy.Members do
   defp role_audit_actor(_, _), do: {"system", nil}
 
   @doc """
-  Remove a seat and close any pending access requests from that user in the workspace.
+  Remove a seat and delete that user's pending access requests and invitation
+  in the workspace, in one transaction.
 
   Refuses to remove the last owner (`{:error, :last_owner}`). Removing a token
   seat revokes nothing — the token keeps existing and simply loses its
@@ -660,7 +663,7 @@ defmodule Barkpark.Tenancy.Members do
              with %Membership{} = seat <- lock_role_seat(ws, type, id),
                   :ok <- role_ceiling(opts[:actor], ws, seat.role, nil),
                   false <- demotes_last_owner?(seat, nil) do
-               delete_with_pending_requests(seat)
+               delete_with_pending(seat)
              else
                nil -> {:error, :not_found}
                true -> {:error, :last_owner}
@@ -697,9 +700,10 @@ defmodule Barkpark.Tenancy.Members do
   end
 
   @doc """
-  Delete a user's seats matched by `scope`, and close their pending requests
-  in the workspaces they lost in the same transaction. The caller supplies the
-  removal policy through the query. Returns the count and workspace/role pairs.
+  Delete a user's seats matched by `scope`, and their pending requests and
+  invitations in the workspaces they lost, in the same transaction. The caller
+  supplies the removal policy through the query. Returns the count and
+  workspace/role pairs.
   """
   @spec delete_user_memberships(binary(), Ecto.Queryable.t()) ::
           {:ok, {non_neg_integer(), [{binary(), String.t()}]}}
@@ -708,16 +712,29 @@ defmodule Barkpark.Tenancy.Members do
       from m in scope, where: m.principal_type == "user" and m.principal_id == ^user_id
 
     Repo.transaction(fn ->
+      # Restore locks workspaces before the member tables. Callers that lock
+      # audit chains already hold this.
+      lock_workspace_table_for_seats!()
       AccessRequests.lock_pending_for_removal(user_id, memberships)
 
       {count, removed} =
         Repo.delete_all(from m in memberships, select: {m.workspace_id, m.role})
 
-      {:ok, _closed_count} =
-        AccessRequests.close_pending(user_id, Enum.map(removed, &elem(&1, 0)))
+      delete_pending(user_id, Enum.map(removed, &elem(&1, 0)))
 
       {count, removed}
     end)
+  end
+
+  # What is still pending for a user in the workspaces they just lost. Runs
+  # after the seat delete: approval, acceptance and erasure also take the seat
+  # before the invitation.
+  defp delete_pending(user_id, workspace_ids) do
+    {:ok, _} = AccessRequests.close_pending(user_id, workspace_ids)
+
+    Repo.delete_all(
+      from i in Invitation, where: i.user_id == ^user_id and i.workspace_id in ^workspace_ids
+    )
   end
 
   # ── The role ceiling (OWNER RULING 2026-10-03 #5) ─────────────────────────
@@ -920,13 +937,11 @@ defmodule Barkpark.Tenancy.Members do
 
   # ── internals ──────────────────────────────────────────────────────────────
 
-  defp delete_with_pending_requests(membership) do
+  defp delete_with_pending(membership) do
     case Repo.delete(membership) do
       {:ok, deleted} ->
-        if membership.principal_type == "user" do
-          {:ok, _} =
-            AccessRequests.close_pending(membership.principal_id, [membership.workspace_id])
-        end
+        if membership.principal_type == "user",
+          do: delete_pending(membership.principal_id, [membership.workspace_id])
 
         {:ok, deleted}
 

@@ -4347,8 +4347,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
       string items are the designed shape and pass through byte-identical.
     * text-keyed leaves (`%{"type" => "text", "text" => …}`, or `value: nil`
       beside `text`) become value-keyed, in paragraphs, headings, list items,
-      table cells and heads (as head), sections and marks: Elixir, React and
-      Go show them; mobile misses them. A STRING `value` leaf is left byte-identical.
+      table cells and heads (as head), sections and marks. All four show
+      the words. A STRING `value` leaf is left byte-identical.
   """
   @spec normalize_render_shapes(list()) :: list()
   def normalize_render_shapes(blocks) when is_list(blocks) do

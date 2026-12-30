@@ -12,12 +12,22 @@ export const revalidate = 60;
 
 type Params = Promise<{ workspace: string; project: string; slug: string }>;
 
+// App Router re-encodes the matched slug before passing it to the page.
+function decodeSlug(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export async function generateMetadata({
   params,
 }: {
   params: Params;
 }): Promise<Metadata> {
-  const { workspace, project, slug } = await params;
+  const { workspace, project, slug: rawSlug } = await params;
+  const slug = decodeSlug(rawSlug);
   const { post, error } = await getPost(slug, workspace, project);
   // Trigger 404 here (metadata resolves before the response status is committed)
   // so a missing post yields a real HTTP 404 — not a 200 from the page throwing
@@ -51,7 +61,8 @@ export default async function ScopedPostDetail({
 }: {
   params: Params;
 }) {
-  const { workspace, project, slug } = await params;
+  const { workspace, project, slug: rawSlug } = await params;
+  const slug = decodeSlug(rawSlug);
   const { post, error } = await getPost(slug, workspace, project);
 
   if (!error && !post) notFound();
