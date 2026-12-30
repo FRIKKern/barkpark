@@ -721,11 +721,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       # save of an untouched form. A socket with no doc/type still falls through
       # untouched, exactly as before.
       if doc && type do
-        stored = Map.get(doc, :content) || %{}
+        # The newest version this tab has seen: `doc` is its own row, and the
+        # page can show another editor's later image.
+        newest = Map.get(Lifecycle.base_doc(socket), :content) || %{}
 
         socket
         |> PostedEdits.unchanged(params, raw_params)
-        |> ImageWords.landed({shown, params}, doc, stored, stored)
+        |> ImageWords.landed({shown, params}, doc, newest, newest)
       else
         socket
       end

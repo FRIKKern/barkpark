@@ -178,12 +178,26 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
           rich
           |> Enum.reduce(row, &row_text(&1, &2, b, t, {seen, at ++ [i, &1]}))
           |> untouched_theirs(rich, b, t)
-          |> then(&rebase(subs, &1, b, t, {seen, at ++ [i]}))
+          |> then(&rebase(own_images(subs, row), &1, b, t, {seen, at ++ [i]}))
         end
       else
         _ -> row
       end
     end)
+  end
+
+  # The fields of a row to rebase. A keyless row goes by its index, where the
+  # store may hold another row now: its images are never merged with that
+  # row's (`ImageMerge`), nor are those in its objects.
+  defp own_images(subs, %{"_key" => k}) when is_binary(k) and k != "", do: subs
+  defp own_images(subs, _row), do: without_images(subs)
+
+  defp without_images(subs) do
+    for %{"type" => type} = sub <- subs, type != "image" do
+      if type == "composite" and is_list(sub["fields"]),
+        do: Map.update!(sub, "fields", &without_images/1),
+        else: sub
+    end
   end
 
   # A keyed row's other subfields, read as an object's are (`object/5`): one

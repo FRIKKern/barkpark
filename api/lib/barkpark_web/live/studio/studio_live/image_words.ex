@@ -38,10 +38,11 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
         end
       end
 
-    assign(socket, :editor_image_bases, bases)
+    assign(socket, editor_image_bases: bases, editor_image_told: false)
   end
 
-  def drawn(socket, _params), do: assign(socket, :editor_image_bases, %{})
+  def drawn(socket, _params),
+    do: assign(socket, editor_image_bases: %{}, editor_image_told: false)
 
   @doc "After it: each image the post saved is what the page shows, on that drawing."
   def posted(socket, params, at) do
@@ -108,6 +109,8 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
   After a write that landed or changed nothing. `shown` is the post as the
   page sent it, `params` as `onto/3` gave it, `doc` the row it was read
   against, `over` what the write landed over and `stored` what is stored now.
+  Where nothing was written, both are the newest version this tab has seen:
+  `doc` is this tab's own row, which can hold an older image than the page.
   """
   def landed(socket, {shown, params}, doc, over, stored) do
     seen = content(doc)
@@ -118,15 +121,13 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
 
     steps = page ++ ImageMerge.each(schema(socket), params, seen, over)
 
+    images =
+      for {[name], posted, _base, was} <- page, is_map(stored[name]) do
+        {name, posted, left(Map.get(params, name, was), was, over[name])}
+      end
+
     socket
-    |> redraw(
-      for {[name], posted, _base, _seen} <- page,
-          is_map(stored[name]),
-          now = ImageMerge.merge(params[name] || seen[name], seen[name], over[name]),
-          not ImageMerge.same?(posted, now),
-          into: %{},
-          do: {name, stored[name]}
-    )
+    |> redraw(images, stored)
     |> own(words(steps, fn {mine, base, _theirs} -> ImageMerge.changed(mine, base) end))
     |> tell_mine(words(steps, fn {m, b, t} -> ImageMerge.dropped(m, b, t) end))
     |> tell_theirs(words(steps, fn {m, b, t} -> ImageMerge.lost(m, b, t) end))
@@ -139,19 +140,35 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
         do: {path ++ part, text}
   end
 
-  # The picker keeps the value it was drawn with: a new drawing shows theirs.
-  defp redraw(socket, moved) when moved == %{}, do: socket
+  # The image a post leaves in the field: theirs, where it changed nothing.
+  defp left(was, was, over), do: over
+  defp left(mine, was, over), do: ImageMerge.merge(mine, was, over)
 
-  defp redraw(socket, moved) do
+  # `images`: `{name, what the page posted, what the field holds now}`. The
+  # picker keeps the value it was drawn with: a new drawing shows theirs. The
+  # form takes it too, also where the page shows it already: the next press in
+  # a list posts the whole form, and would write an older image over theirs.
+  defp redraw(socket, images, stored) do
+    form = socket.assigns[:editor_form] || %{}
+    held = Map.take(form, for({name, _posted, _now} <- images, do: name))
+    held = Forms.coerce_params(held, socket.assigns[:editor_schema])
+
+    old = for {name, posted, now} <- images, not ImageMerge.same?(posted, now), do: name
+
+    moved =
+      for {name, _posted, now} <- images,
+          name in old or not ImageMerge.same?(held[name], now),
+          into: %{},
+          do: {name, stored[name]}
+
     gens =
-      Enum.reduce(Map.keys(moved), socket.assigns[:editor_pick_gens] || %{}, fn name, gens ->
+      Enum.reduce(old, socket.assigns[:editor_pick_gens] || %{}, fn name, gens ->
         Map.update(gens, name, 1, &(&1 + 1))
       end)
 
-    assign(socket,
-      editor_form: Map.merge(socket.assigns[:editor_form] || %{}, moved),
-      editor_pick_gens: gens
-    )
+    if moved == %{},
+      do: socket,
+      else: assign(socket, editor_form: Map.merge(form, moved), editor_pick_gens: gens)
   end
 
   # The words this tab saved, by their place: only their own tab is told.
@@ -162,11 +179,15 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
     assign(socket, :editor_image_own, {PostIdentity.of(socket), kept})
   end
 
+  @doc "Whether this post left out words of its editor's: \"Saved\" is not said over that."
+  def told?(socket), do: socket.assigns[:editor_image_told] == true
+
   defp tell_mine(socket, []), do: socket
 
   defp tell_mine(socket, words) do
-    put_flash(
-      socket,
+    socket
+    |> assign(:editor_image_told, true)
+    |> put_flash(
       :info,
       gettext(
         "Another editor chose a new picture for %{field}. Your words were for the old one and are not saved: %{words}",
