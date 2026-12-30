@@ -32,12 +32,13 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
-**Sunday 27 December.** Six BarkUI parts got two new looks: a calm, clean one and a retro one with stepped boxes. A page gets a look only when it asks for it, and no real page wears one yet. Both are on main. [The full day](../../../docs/news/2026-12-27.md)
-- **Two looks:** Put data-look on a page, or on a piece of it, with the value clean or retro, for the button, segmented control, text field, menu, popover and toolbar. ([#37762](https://github.com/FRIKKern/barkpark/pull/37762), [#37798](https://github.com/FRIKKern/barkpark/pull/37798))
-- **Tests and news:** Slow tests in two files no longer fail only for being slow, and Saturday’s recap reached the BarkUI README. ([#37794](https://github.com/FRIKKern/barkpark/pull/37794), [#37800](https://github.com/FRIKKern/barkpark/pull/37800), [#37793](https://github.com/FRIKKern/barkpark/pull/37793))
+**Tuesday 29 December.** BarkUI’s dialog now fits a very short window and right-to-left pages. The slash menu in its Paper editor says “No blocks match” when nothing fits. The check that looks at the parts in a browser tells more about a call that ran out of time. All of it is on main. [The full day](../../../docs/news/2026-12-29.md)
+- **Dialog and slash menu:** The dialog has 110px for its words in a window 180px high, up from 2px, and the slash menu cleans up after itself. ([#37843](https://github.com/FRIKKern/barkpark/pull/37843), [#38005](https://github.com/FRIKKern/barkpark/pull/38005))
+- **The check:** It names the browser call that timed out and reads colours in batches. ([#38043](https://github.com/FRIKKern/barkpark/pull/38043), [#38069](https://github.com/FRIKKern/barkpark/pull/38069))
+- **News:** Monday’s recap reached the BarkUI README. ([#38115](https://github.com/FRIKKern/barkpark/pull/38115))
 
-**Saturday 26 December.** One merge touched BarkUI: Friday’s news. [The full day](../../../docs/news/2026-12-26.md)
-- **News:** Friday’s recap reached the BarkUI README. ([#37688](https://github.com/FRIKKern/barkpark/pull/37688))
+**Monday 28 December.** One merge touched BarkUI: Sunday’s news. [The full day](../../../docs/news/2026-12-28.md)
+- **News:** Sunday’s recap reached the BarkUI README. ([#37893](https://github.com/FRIKKern/barkpark/pull/37893))
 <!-- news:end -->
 
 ## Where things stand

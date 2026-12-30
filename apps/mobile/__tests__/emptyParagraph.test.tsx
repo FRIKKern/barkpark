@@ -6,7 +6,8 @@
 // The emptiness test is a mirror of @barkpark/react's (blocks/core.ts
 // isBlankParagraphRun). The parity block below runs every case through the
 // built package too, so the two cannot drift apart unnoticed.
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { isElement, walk } from './support/walk'
 
 import { renderPortableDocument } from '@barkpark/react'
 
@@ -21,16 +22,8 @@ jest.mock('react-native-webview', () => ({ WebView: () => null }))
 const paper: BlockCtx = { theme: light }
 const chat: BlockCtx = { theme: light, register: 'chat' }
 
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
 function text(node: ReactNode): string {
-  if (node === null || node === undefined || typeof node === 'boolean') return ''
-  if (typeof node === 'string' || typeof node === 'number') return String(node)
-  if (Array.isArray(node)) return node.map((child) => text(child as ReactNode)).join('')
-  if (isElement(node)) return text((node.props as { children?: ReactNode }).children)
-  return ''
+  return walk(node).text
 }
 
 /** The reader screen's FlatList renders each top-level block as its own row,
@@ -88,13 +81,30 @@ const FILLED: Record<string, { block: Record<string, unknown>; shows: string }> 
   'prose beside a blank leaf': { block: { type: 'paragraph', content: [leaf(' '), leaf('after')] }, shows: ' after' },
   // Authored, even with no visible glyph: a marked run keeps its paragraph.
   'a marked whitespace run': { block: { type: 'paragraph', content: [leaf(' ', { marks: ['strong'] })] }, shows: ' ' },
-  // A legacy text-keyed leaf is content to the emptiness test (React's
-  // textLeafValue dual-read), so the paragraph is kept.
   'a legacy text-keyed leaf': {
     block: { type: 'paragraph', content: [{ type: 'text', text: 'legacy' }] },
-    shows: '',
+    shows: 'legacy',
   },
 }
+
+describe('legacy text in the mobile reader', () => {
+  it('keeps marked words in a list and prefers a non-empty value, including zero', () => {
+    const content = [
+      { type: 'text', text: 'Open', marks: ['strong'] },
+      leaf('', { text: ' issues ' }),
+      leaf('today: ', { text: 'yesterday: ' }),
+      { type: 'text', value: 0, text: 'one' },
+    ]
+    const list = { type: 'list', items: [{ content }] }
+    expect(text(renderBlockNative(list, paper, 0))).toBe('•Open issues today: 0')
+  })
+
+  it('keeps the words when inline code flattens its children', () => {
+    const code = { type: 'code', children: [leaf('git '), { type: 'text', text: 'status' }] }
+    const block = { type: 'paragraph', content: [code] }
+    expect(text(renderBlockNative(block, paper, 0))).toBe('git status')
+  })
+})
 
 describe('an empty paragraph renders nothing (#36585)', () => {
   it.each(Object.entries(EMPTY))('%s → no element', (_name, block) => {
