@@ -32,8 +32,7 @@
 // swallowed. That makes the REAL `openInspectorByRealClick` control flow the
 // thing under test — which budget a click spends, when the loop stops, what the
 // skip text then says. It proves nothing about CSS or about a real LiveView
-// socket; the real-DOM half is the browser-coupled forcing repro
-// `scripts/measurements/__open-leg-wide-bucket-repro.mjs`.
+// socket.
 //
 //   node --test scripts/studio-desk-open-leg-swallowed-click.test.mjs
 

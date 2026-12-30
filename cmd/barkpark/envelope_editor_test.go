@@ -65,7 +65,7 @@ func TestSaveDocumentPatchesEnvelopeID(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		captured, _ = io.ReadAll(r.Body)
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{}`))
+		_, _ = w.Write([]byte(`{"transactionId":"t1","results":[{"id":"drafts.playground-unpublish-1","operation":"update"}]}`))
 	}))
 	defer srv.Close()
 
@@ -76,6 +76,7 @@ func TestSaveDocumentPatchesEnvelopeID(t *testing.T) {
 		dirty:        true,
 		dirtyValues:  map[string]string{"category": "Updated"},
 	}
+	m.editOwner = m.openDocKey()
 	m.saveDocument()
 
 	if m.statusErr {

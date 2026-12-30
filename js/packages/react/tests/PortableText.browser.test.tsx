@@ -4,7 +4,11 @@
 import { renderToString } from 'react-dom/server'
 import { describe, it, expect, vi } from 'vitest'
 import { PortableText } from '../src/PortableText'
-import type { PortableTextNode } from '../src/PortableText'
+import type { PortableTextBlock, PortableTextNode } from '../src/PortableText'
+
+function item(listItem: 'number' | 'bullet', level: number, text: string): PortableTextBlock {
+  return { _type: 'block', listItem, level, children: [{ _type: 'span', text }] }
+}
 
 describe('PortableText', () => {
   it('renders empty array as empty string', () => {
@@ -95,11 +99,70 @@ describe('PortableText', () => {
     expect(html).toContain('<li>c</li>')
   })
 
+  it.each([250, 10_000])('renders all %i progressively deeper items once in order', (count) => {
+    const value = Array.from({ length: count }, (_, i) =>
+      item(i % 2 ? 'bullet' : 'number', i + 1, `row${i}`),
+    )
+    value.push(item('number', 1, 'last'))
+    const html = renderToString(<PortableText value={value} />)
+    expect(html.match(/<li>/g)).toHaveLength(count + 1)
+    expect(html.match(/row\d+/g)).toEqual(value.slice(0, count).map((_, i) => `row${i}`))
+    expect(html.endsWith('</li><li>last</li></ol>')).toBe(true)
+  })
+
+  it('continues numbering after a bullet inside the first item', () => {
+    const value = [item('number', 1, 'a'), item('bullet', 2, 'b'), item('number', 1, 'c')]
+    expect(renderToString(<PortableText value={value} />)).toBe(
+      '<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>',
+    )
+  })
+
+  it('keeps adjacent lists separate at both the child and root levels', () => {
+    const value = [
+      item('bullet', 1, 'a'),
+      item('number', 2, 'b'),
+      item('bullet', 3, 'c'),
+      item('number', 4, 'd'),
+      item('number', 2, 'e'),
+      item('bullet', 2, 'f'),
+      item('number', 2, 'g'),
+      item('bullet', 1, 'h'),
+      item('number', 1, 'i'),
+    ]
+    expect(renderToString(<PortableText value={value} />)).toBe(
+      '<ul><li>a<ol><li>b<ul><li>c<ol><li>d</li></ol></li></ul></li><li>e</li></ol>' +
+        '<ul><li>f</li></ul><ol><li>g</li></ol></li><li>h</li></ul><ol><li>i</li></ol>',
+    )
+  })
+
+  it('starts at the first available level and applies overrides to the final nested list', () => {
+    const value = [item('number', 3, 'a'), item('number', 3, 'b'), item('bullet', 4, 'c')]
+    const html = renderToString(
+      <PortableText
+        value={value}
+        components={{
+          list: { bullet: ({ children }) => <ul className="notes">{children}</ul> },
+          listItem: { bullet: ({ children }) => <li className="note">{children}</li> },
+        }}
+      />,
+    )
+    expect(html).toBe(
+      '<ol><li>a</li><li>b<ul class="notes"><li class="note">c</li></ul></li></ol>',
+    )
+  })
+
+  it('keeps an unfinished final item inside its parent even when children are missing', () => {
+    const value: PortableTextNode[] = [
+      item('number', 1, 'a'),
+      { _type: 'block', listItem: 'bullet', level: 2 },
+    ]
+    expect(renderToString(<PortableText value={value} />)).toBe(
+      '<ol><li>a<ul><li></li></ul></li></ol>',
+    )
+  })
+
   it('does not crash on a fractional or non-numeric list level (RangeError guard)', () => {
-    // Loosely-typed/imported list data — a `level` that isn't a non-negative
-    // integer. `lvl` is used as `stack.length`, so a fractional (1.5) or
-    // non-numeric ("abc" → NaN) level threw `RangeError: Invalid array length`
-    // and crashed the whole render. It must degrade (floor to an integer ≥ 1).
+    // Imported levels used to throw when assigned directly to the stack length.
     const fractional = [
       { _type: 'block', listItem: 'bullet', level: 1, children: [{ _type: 'span', text: 'a' }] },
       { _type: 'block', listItem: 'bullet', level: 1.5, children: [{ _type: 'span', text: 'b' }] },

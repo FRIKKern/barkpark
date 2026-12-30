@@ -2248,7 +2248,7 @@ EXAMPLE
   bp cloud hetzner load-balancer create --name web-lb --type lb11 --location nbg1
   bp cloud hetzner load-balancer add-service web-lb --protocol http --listen-port 80
   bp cloud hetzner load-balancer add-target web-lb --server web-1`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete"))
 }
 
 // printHetznerFloatingIPHelp writes `bp cloud hetzner floating-ip` usage.
@@ -2273,7 +2273,7 @@ NOTES
 EXAMPLE
   bp cloud hetzner floating-ip create --type ipv4 --server web-1 --name web-vip
   bp cloud hetzner floating-ip assign web-vip --server web-2`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete"))
 }
 
 // printHetznerPrimaryIPHelp writes `bp cloud hetzner primary-ip` usage.
@@ -2299,7 +2299,7 @@ NOTES
 EXAMPLE
   bp cloud hetzner primary-ip create --type ipv4 --location nbg1 --name web-ip
   bp cloud hetzner primary-ip assign web-ip --server web-1`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete"))
 }
 
 // printHetznerPlacementGroupHelp writes `bp cloud hetzner placement-group` usage.
@@ -2320,7 +2320,7 @@ NOTES
 
 EXAMPLE
   bp cloud hetzner placement-group create --name web-spread --type spread`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete"))
 }
 
 // printHetznerCertificateHelp writes `bp cloud hetzner certificate` usage.
@@ -2343,5 +2343,5 @@ NOTES
 
 EXAMPLE
   bp cloud hetzner certificate create-managed --name web-tls --domain example.com,www.example.com`
-	out.outf("%s", help)
+	out.outf("%s", help+hzDestroyHelp("delete"))
 }

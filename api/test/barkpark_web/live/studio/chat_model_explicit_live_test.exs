@@ -12,11 +12,13 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
   @moduletag :requires_plugins
 
   alias Barkpark.Auth
+  alias Barkpark.ChatHosts
   alias Barkpark.Repo
   alias Barkpark.StudioChat
   alias Barkpark.StudioChat.Recorder
   alias Barkpark.StudioChat.Runtime.Claude
   alias Barkpark.StudioChat.Runtime.Event
+  alias Barkpark.Tenancy
 
   @admin_token "chat-model-explicit-admin"
 
@@ -254,6 +256,46 @@ defmodule BarkparkWeb.Studio.ChatModelExplicitLiveTest do
              "This chat is set to Sonnet, but the answer comes from claude-fable-5-2."
 
     assert has_element?(view, "form[phx-change=set-model] span", "claude-fable-5-2")
+  end
+
+  test "a model picked in the tab is the one a registered host's next turn names", %{conn: conn} do
+    n = System.unique_integer([:positive])
+    {:ok, ws} = Tenancy.create_workspace(%{slug: "cml-#{n}", name: "CML #{n}"})
+    {:ok, proj} = Tenancy.create_project(ws, %{slug: "default", name: "P"})
+    raw = "chat-model-host-#{n}"
+    {:ok, _} = Auth.create_token(raw, "host", "production", ["read", "write", "admin"], ws.id)
+
+    claude = %{
+      "installed" => true,
+      "auth_ready" => true,
+      "operations" => ~w(send_turn steer interrupt answer_approval close),
+      "task_hands" => true
+    }
+
+    caps = %{"protocol_version" => 1, "providers" => %{"claude" => claude}}
+    wish = %{name: "host-#{n}", approved_roots: [System.tmp_dir!()], capabilities: caps}
+    {:ok, issued} = ChatHosts.issue_enrollment(ws.id, wish)
+    {:ok, enrolled} = ChatHosts.enroll(issued.enrollment_token, %{capabilities: caps})
+    {:ok, host} = ChatHosts.authenticate(enrolled.credential)
+    {:ok, _} = ChatHosts.heartbeat(host, %{"protocol_version" => 1, "capabilities" => caps})
+
+    sid = Ecto.UUID.generate()
+    row = %{id: sid, mode: "plan", execution_target: "registered_host"}
+    row = Map.put(row, :execution_host_id, host.id)
+    {:ok, _} = StudioChat.create_session(row, {:workspace, ws.id})
+
+    path = "/w/#{ws.slug}/p/#{proj.slug}/studio/chat/#{sid}"
+    {:ok, view, _html} = conn |> init_test_session(%{"api_token" => raw}) |> live(path)
+
+    submit(view, "first")
+    render_change(element(view, "form[phx-change=set-model]"), %{"model" => "haiku"})
+    submit(view, "second")
+
+    turns =
+      for %{command: %{operation: :send_turn, payload: turn}} <- ChatHosts.next_commands(host),
+          do: {turn.content, turn.model}
+
+    assert Enum.sort(turns) == [{"first", "sonnet"}, {"second", "haiku"}]
   end
 
   test "a full model name set up on the server is shown whole, and kept", %{conn: conn} do

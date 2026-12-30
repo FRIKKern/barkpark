@@ -71,24 +71,32 @@ defmodule BarkparkWeb.Studio.PublishReview do
 
       {:noreply, assign(socket, :publish_review, review)}
     else
-      {:error, :not_found} ->
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           gettext(
-             "That document is no longer there — it may have been discarded, or already published in another tab."
-           )
-         )}
-
-      {:error, _} ->
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           gettext("Could not review the whole document. Check your access and try again.")
-         )}
+      error -> refused(socket, error)
     end
+  end
+
+  @doc "Say why there is no review to show."
+  def refused(socket, {:error, :not_found}) do
+    {:noreply,
+     put_flash(
+       socket,
+       :error,
+       gettext(
+         "That document is no longer there — it may have been discarded, or already published in another tab."
+       )
+     )}
+  end
+
+  def refused(socket, {:error, {:session_conflict, conflict}}),
+    do: {:noreply, put_flash(socket, :error, Content.SessionPublish.text(conflict))}
+
+  def refused(socket, {:error, _}) do
+    {:noreply,
+     put_flash(
+       socket,
+       :error,
+       gettext("Could not review the whole document. Check your access and try again.")
+     )}
   end
 
   defp collect(ids, type, dataset, opts, event) do

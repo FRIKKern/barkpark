@@ -362,11 +362,12 @@ defmodule BarkparkWeb.ChatController do
   # ── POST /v1/chat/sessions/:id/messages ────────────────────────────────────
 
   @doc """
-  Send a user turn. `{content, attachments?}` → 202 `{accepted:true}`, where
-  `attachments` names up to four images or files stored for THIS session (after
-  the tenant oracle, `ChatUserTurn`). Brings the runtime up (`Recorder.ensure/1`)
-  and dispatches through the single Session process; the server does not
-  distinguish queued (the client badges from local turn state, D12).
+  Send a user turn. `{content, attachments?}` → 202 `{accepted:true, id, seq}`,
+  the stored user row's id and seq (both absent when the turn runs but its row
+  could not be stored). `attachments` names up to four images or files stored for
+  THIS session (after the tenant oracle, `ChatUserTurn`). Brings the runtime up
+  (`Recorder.ensure/1`) and dispatches through the single Session process; the
+  server does not distinguish queued (the client badges from local turn state, D12).
   """
   def create_message(conn, %{"id" => id} = params) do
     body = Map.drop(params, ["id"])
@@ -384,11 +385,19 @@ defmodule BarkparkWeb.ChatController do
       # Persist the user's OWN turn (D140) AFTER dispatch: ensure_and_send
       # derived `resume?` from the pre-turn message_count, so the append cannot
       # false-flip turn 1 into a resume.
-      with :ok <- ensure_and_send(id, session, turn.content, command_key, conn),
-           :ok <- ChatUserTurn.persist_sent_once(session, content, turn.metadata, command_key) do
-        conn |> put_status(:accepted) |> json(%{accepted: true})
+      with :ok <- ChatUserTurn.check_key(session, content, turn.metadata, command_key),
+           :ok <- ensure_and_send(id, session, turn.content, command_key, conn),
+           {:ok, row} <-
+             ChatUserTurn.persist_sent_once(session, content, turn.metadata, command_key) do
+        conn |> put_status(:accepted) |> json(Map.merge(%{accepted: true}, row || %{}))
       else
-        {:error, reason} -> send_failure_response(conn, reason)
+        {:error, :idempotency_key_reused = reason} ->
+          # Not remembered: the key stays the first send's.
+          conn = BarkparkWeb.Plugs.Idempotency.release_on_send(conn)
+          ErrorResponse.emit(conn, {:error, reason})
+
+        {:error, reason} ->
+          send_failure_response(conn, reason)
       end
     else
       nil -> not_found(conn)
@@ -1455,7 +1464,7 @@ defmodule BarkparkWeb.ChatController do
     do: with({:ok, m} <- req_mode(value, provider), do: {:ok, {:mode, m}})
 
   defp patch_op("model_choice", value, provider),
-    do: with({:ok, m} <- req_model(value, provider), do: {:ok, {:model_choice, m}})
+    do: with({:ok, m} <- ModelChoice.accept(provider, value), do: {:ok, {:model_choice, m}})
 
   defp patch_op("effort_choice", value, provider),
     do: with({:ok, e} <- req_effort(value, provider), do: {:ok, {:effort_choice, e}})
@@ -1591,15 +1600,7 @@ defmodule BarkparkWeb.ChatController do
 
   # A create may leave the model out; one it names is held to the PATCH's rule.
   defp opt_model(nil, _provider), do: {:ok, nil}
-  defp opt_model(value, provider), do: req_model(value, provider)
-
-  defp req_model(value, provider) do
-    cond do
-      not is_binary(value) -> {:error, "model must be a string"}
-      ModelChoice.known?(provider, value) -> {:ok, value}
-      true -> {:error, ModelChoice.unknown_text(provider)}
-    end
-  end
+  defp opt_model(value, provider), do: ModelChoice.accept(provider, value)
 
   defp req_effort(value, provider) do
     cond do

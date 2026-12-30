@@ -57,6 +57,20 @@ defmodule Barkpark.StudioChat.Recorder.AnsweringModel do
     end
   end
 
+  @doc """
+  The model that answers, as a host's program names it. A host that sends no
+  `model` (every one before task-d0fa3f8e9d43fce5) leaves it unknown.
+  """
+  @spec reported(term()) :: String.t() | nil
+  def reported(model) when is_binary(model) do
+    case model |> String.trim() |> String.slice(0, 200) do
+      "" -> nil
+      name -> name
+    end
+  end
+
+  def reported(_model), do: nil
+
   @doc "Read a runtime event: a registered host's, or Codex on this server."
   @spec note_event(map(), Event.t()) :: map()
   def note_event(state, %Event{} = event) do

@@ -256,7 +256,7 @@ defmodule Barkpark.PdsWriteVerbSeamTest do
   # %{path: <repo-relative>, line: n, opt: "…", verb: "…"}.
   defp write_verb_seams(dir) do
     for path <- ex_files(dir, ".ex"),
-        {line, idx} <- Enum.with_index(File.read!(path) |> String.split("\n"), 1),
+        {line, idx} <- Enum.with_index(Barkpark.RawFile.read!(path) |> String.split("\n"), 1),
         [_, opt, verb] <- Regex.scan(@seam_re, line),
         verb in @write_verbs do
       %{path: repo_relative(path), line: idx, opt: opt, verb: verb}
@@ -272,7 +272,7 @@ defmodule Barkpark.PdsWriteVerbSeamTest do
     probes = Enum.map(opts, fn o -> ~r/(?<![\w:])#{Regex.escape(o)}:\s/ end)
 
     for path <- ex_files(dir, ".exs"),
-        text = File.read!(path),
+        text = Barkpark.RawFile.read!(path),
         Enum.any?(probes, &Regex.match?(&1, text)),
         do: repo_relative(path)
   end
@@ -281,7 +281,7 @@ defmodule Barkpark.PdsWriteVerbSeamTest do
   # transcribed: a copy here would drift the day the census widens the list,
   # which is the exact event this case exists to catch.
   defp stub_citation_allowlist(census_path) do
-    text = File.read!(census_path)
+    text = Barkpark.RawFile.read!(census_path)
 
     case Regex.run(~r/@stub_citation_allowlist\s*\[([^\]]*)\]/s, text) do
       [_, inner] -> Regex.scan(~r/"([^"]*)"/, inner) |> Enum.map(fn [_, p] -> p end)
@@ -301,10 +301,10 @@ defmodule Barkpark.PdsWriteVerbSeamTest do
 
   defp walk(path) do
     cond do
-      File.dir?(path) ->
-        path |> File.ls!() |> Enum.flat_map(&walk(Path.join(path, &1)))
+      File.dir?(path, [:raw]) ->
+        path |> Barkpark.RawFile.ls!() |> Enum.flat_map(&walk(Path.join(path, &1)))
 
-      File.regular?(path) ->
+      File.regular?(path, [:raw]) ->
         [path]
 
       true ->

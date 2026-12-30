@@ -31,7 +31,7 @@ defmodule Barkpark.Plugins.Github.ReadDoctrineTest do
   defp plugin_sources do
     @plugin_dir
     |> Path.join("**/*.ex")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
   end
 
   # The live set: {basename, number of raw-read call sites}, files with none
@@ -41,7 +41,7 @@ defmodule Barkpark.Plugins.Github.ReadDoctrineTest do
 
     plugin_sources()
     |> Enum.map(fn path ->
-      {Path.basename(path), length(Regex.scan(re, File.read!(path)))}
+      {Path.basename(path), length(Regex.scan(re, Barkpark.RawFile.read!(path)))}
     end)
     |> Enum.reject(fn {_name, count} -> count == 0 end)
     |> Map.new()
@@ -52,7 +52,7 @@ defmodule Barkpark.Plugins.Github.ReadDoctrineTest do
   # anywhere in the prose rather than assuming one file per line.
   defp doctrine_sites do
     ~r/`([a-z_]+\.ex)`\s+\((\d+)\)/
-    |> Regex.scan(File.read!(@link_ex))
+    |> Regex.scan(Barkpark.RawFile.read!(@link_ex))
     |> Map.new(fn [_all, name, count] -> {name, String.to_integer(count)} end)
   end
 
@@ -87,7 +87,7 @@ defmodule Barkpark.Plugins.Github.ReadDoctrineTest do
   end
 
   test "the doctrine no longer claims reads go through Content.* only" do
-    src = File.read!(@link_ex)
+    src = Barkpark.RawFile.read!(@link_ex)
 
     # The retracted wording, quoted so this probes for the CLAIM and not for a
     # sentence that happens to contain the word "reads".

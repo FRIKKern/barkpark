@@ -321,9 +321,11 @@ defmodule Barkpark.StudioChat.Runtime do
   lease's `command_key`, so the caller can find and end that lease if it cannot
   stand behind the send (`ChatHosts.withdraw_turn/2`). Without it the key is
   minted here. `opts[:api_token_id]` is recorded on that lease: the token whose
-  request started the turn. `opts[:model]` is the conversation's model now: a host
-  starts its program for every turn, so it need not be the one the handle was
-  opened with. A managed runtime takes no lease and ignores all three.
+  request started the turn. `opts[:sender]` is who sent it, when that is not a
+  token of the chat API: they are asked about again if the message has to wait
+  (`ChatHosts.SenderAccess`). `opts[:model]` is the conversation's model now: a
+  host starts its program for every turn, so it need not be the one the handle
+  was opened with. A managed runtime takes no lease and ignores all four.
   """
   def send_turn(provider, runtime_ref, content, opts \\ [])
 
@@ -333,7 +335,8 @@ defmodule Barkpark.StudioChat.Runtime do
       :send_turn,
       %{content: content},
       idempotency_key: opts[:idempotency_key],
-      api_token_id: opts[:api_token_id]
+      api_token_id: opts[:api_token_id],
+      sender: opts[:sender]
     )
   end
 
@@ -603,7 +606,8 @@ defmodule Barkpark.StudioChat.Runtime do
       execution_host_id: ref.execution_host_id,
       host_directory: ref.host_directory,
       remote_dispatch: ref.remote_dispatch,
-      api_token_id: command_opts[:api_token_id]
+      api_token_id: command_opts[:api_token_id],
+      sender: command_opts[:sender]
     ]
 
     case dispatch("registered_host", ref.provider, command, opts) do
@@ -717,6 +721,13 @@ defmodule Barkpark.StudioChat.Runtime do
       _ -> no_task_hands_env(ref)
     end
   end
+
+  @doc """
+  A stored turn (`Barkpark.ChatHosts.WaitingMessage`), to be run without the bot's
+  Barkpark tools, as a turn that was given none.
+  """
+  def without_tools(%Command{payload: payload} = turn),
+    do: %{turn | payload: maybe_put_task_env(payload, no_task_hands_env(turn))}
 
   defp no_task_hands_env(ref) do
     %{

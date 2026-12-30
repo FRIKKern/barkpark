@@ -1,0 +1,67 @@
+name: Barkpark in CI
+description: Starts a throwaway Barkpark from a chosen commit, with made-up pages and two keys. For tests only, never for running Barkpark for real.
+inputs:
+  commit:
+    description: A FRIKKern/barkpark commit, the full SHA. Empty means the newest commit with a ready-made build.
+    default: ""
+  port:
+    description: The port on 127.0.0.1 Barkpark answers on.
+    default: "4000"
+outputs:
+  url:
+    description: The server, for example http://localhost:4000
+    value: ${{ steps.start.outputs.url }}
+  api-url:
+    description: The project's API, <url>/w/ci/p/site/v1
+    value: ${{ steps.start.outputs.api-url }}
+  workspace:
+    description: The workspace slug.
+    value: ci
+  project:
+    description: The project slug.
+    value: site
+  dataset:
+    description: The dataset name.
+    value: production
+  editor-key:
+    description: A key that may read and save drafts, and gets 403 on publish. On older versions it may publish too.
+    value: ${{ steps.start.outputs.editor-key }}
+  publisher-key:
+    description: A key that may also publish.
+    value: ${{ steps.start.outputs.publisher-key }}
+  commit:
+    description: The full commit Barkpark runs.
+    value: ${{ steps.find.outputs.sha }}
+  seconds:
+    description: Seconds from the start of this step until the pages could be read.
+    value: ${{ steps.start.outputs.seconds }}
+runs:
+  using: composite
+  steps:
+    - id: find
+      shell: bash
+      env:
+        RUNNER_KIND: ${{ runner.environment }}
+        BARKPARK_PORT: ${{ inputs.port }}
+        COMMIT: ${{ inputs.commit }}
+        GH_TOKEN: ${{ github.token }}
+      run: bash "$GITHUB_ACTION_PATH/barkpark.sh" find
+    # A commit's build stays here after barkpark has removed the ready-made one.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ runner.temp }}/barkpark-src
+        key: barkpark-in-ci-1-${{ steps.find.outputs.image }}-${{ steps.find.outputs.sha }}
+    - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+      with:
+        # The chosen commit's own file.
+        version-file: ${{ runner.temp }}/barkpark-run/.tool-versions
+        version-type: strict
+    - id: start
+      shell: bash
+      env:
+        RUNNER_KIND: ${{ runner.environment }}
+        SHA: ${{ steps.find.outputs.sha }}
+        READY_MADE: ${{ steps.find.outputs.ready-made }}
+        STARTED: ${{ steps.find.outputs.started }}
+        BARKPARK_PORT: ${{ inputs.port }}
+      run: bash "$GITHUB_ACTION_PATH/barkpark.sh" start

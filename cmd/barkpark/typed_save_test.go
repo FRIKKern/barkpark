@@ -50,6 +50,7 @@ func TestSaveSendsTypedNumberAndBoolean(t *testing.T) {
 	}, map[string]string{})
 	m.ds = apiclient.New(apiclient.Config{BaseURL: srv.URL, Token: "t"})
 	m.dirty = true
+	m.editOwner = m.openDocKey()
 	m.dirtyValues = map[string]string{"priority": "3", "featured": "true", "note": "42"}
 
 	m.saveDocument()

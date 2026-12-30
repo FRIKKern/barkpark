@@ -7,10 +7,12 @@ import (
 	"io"
 	"math"
 	"os"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/FRIKKern/barkpark/internal/pdrender"
 	"github.com/FRIKKern/barkpark/internal/semrole"
@@ -66,6 +68,10 @@ type writer struct {
 	// apart: no credential (go get one) versus a credential the server
 	// rejected (getting another one changes nothing).
 	credentialSent bool
+
+	// publishing is the publish or schedule just dispatched, so a refusal can
+	// name the caller's own command (publish_review.go). Nil for the rest.
+	publishing *publishTarget
 
 	// requestedColumns are the column names the caller NAMED with `--fields`,
 	// in the order given; empty when the table's columns are
@@ -267,6 +273,14 @@ func (w *writer) outf(format string, a ...any) {
 	fmt.Fprintf(w.stdout, format+"\n", a...)
 }
 
+// asked is w for a page somebody asked for: what the page writes as usage, on
+// stderr, goes to stdout.
+func (w *writer) asked() *writer {
+	page := *w
+	page.stderr = w.stdout
+	return &page
+}
+
 // errf writes a line to stderr.
 func (w *writer) errf(format string, a ...any) {
 	fmt.Fprintf(w.stderr, format+"\n", a...)
@@ -346,7 +360,7 @@ func (w *writer) emitStructured(payload map[string]any) bool {
 		w.renderJSON(payload)
 		return true
 	case "yaml":
-		w.renderYAML(toGeneric(payload))
+		w.renderYAML(yamlGeneric(payload))
 		return true
 	}
 	return false
@@ -377,8 +391,40 @@ func (w *writer) renderRaw(b []byte) {
 // Map keys are sorted for stable output.
 func (w *writer) renderYAML(v any) {
 	var sb strings.Builder
-	emitYAML(&sb, v, 0, false)
+	emitYAML(&sb, yamlValue(v), 0, false)
 	fmt.Fprint(w.stdout, sb.String())
+}
+
+// Keep JSON field names and exact number tokens. Decoding into float64
+// would round integers above 2^53 before the YAML writer sees them.
+func yamlGeneric(v any) any {
+	b, _ := json.Marshal(v)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var out any
+	_ = dec.Decode(&out)
+	return out
+}
+
+// Typed lists (including slices of structs) need their JSON field names
+// before the writer decides whether to put a value on the same line.
+func yamlValue(v any) any {
+	switch t := v.(type) {
+	case []any:
+		return t
+	case []string:
+		// Keep the existing flow style when it already represents one string.
+		if len(t) == 1 && scalarYAML(t[0]) == t[0] && !strings.Contains(t[0], ",") {
+			return t
+		}
+	}
+	if list := reflect.ValueOf(v); list.Kind() == reflect.Slice {
+		if list.Len() == 0 {
+			return []any{}
+		}
+		return yamlGeneric(v)
+	}
+	return v
 }
 
 func emitYAML(sb *strings.Builder, v any, indent int, inline bool) {
@@ -395,16 +441,25 @@ func emitYAML(sb *strings.Builder, v any, indent int, inline bool) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			child := t[k]
+			child := yamlValue(t[k])
+			key := keyYAML(k)
+			if indent == 0 && (strings.HasPrefix(key, "\ufeff") || strings.HasPrefix(key, "... ")) {
+				key = jsonQuote(key)
+			}
+			// YAML limits implicit keys to 1024 characters, including quotes.
+			if len(key) > 1024 && utf8.RuneCountInString(key) > 1024 {
+				fmt.Fprintf(sb, "%s? %s\n", pad, key)
+				key = ""
+			}
 			if isScalar(child) {
-				fmt.Fprintf(sb, "%s%s: %s\n", pad, keyYAML(k), scalarYAML(child))
+				fmt.Fprintf(sb, "%s%s: %s\n", pad, key, scalarYAML(child))
 			} else if flow := emptyContainerYAML(child); flow != "" {
 				// An empty map/slice VALUE must render inline (`key: {}`), not as
 				// a `key:\n` header followed by a detached `{}` at column 0 — that
 				// parses as `key: null` plus a stray root node (data loss).
-				fmt.Fprintf(sb, "%s%s: %s\n", pad, keyYAML(k), flow)
+				fmt.Fprintf(sb, "%s%s: %s\n", pad, key, flow)
 			} else {
-				fmt.Fprintf(sb, "%s%s:\n", pad, keyYAML(k))
+				fmt.Fprintf(sb, "%s%s:\n", pad, key)
 				emitYAML(sb, child, indent+1, false)
 			}
 		}
@@ -414,6 +469,7 @@ func emitYAML(sb *strings.Builder, v any, indent int, inline bool) {
 			return
 		}
 		for _, item := range t {
+			item = yamlValue(item)
 			if isScalar(item) {
 				fmt.Fprintf(sb, "%s- %s\n", pad, scalarYAML(item))
 			} else if flow := emptyContainerYAML(item); flow != "" {
@@ -424,17 +480,29 @@ func emitYAML(sb *strings.Builder, v any, indent int, inline bool) {
 			}
 		}
 	default:
-		fmt.Fprintf(sb, "%s%s\n", pad, scalarYAML(v))
+		text := scalarYAML(v)
+		// At the start of a document a BOM disappears and ... ends the document.
+		if indent == 0 && (strings.HasPrefix(text, "\ufeff") || text == "..." || strings.HasPrefix(text, "... ")) {
+			text = jsonQuote(text)
+		}
+		fmt.Fprintf(sb, "%s%s\n", pad, text)
 	}
 }
 
-// keyYAML quotes a map key that would otherwise produce malformed YAML. A key
-// carrying an indicator char (a colon, comment #, flow punctuation, etc.) or
-// leading/trailing whitespace is emitted as a JSON-marshalled (double-quoted)
-// string — the same escaping scalarYAML applies to values.
+// JSON escapes C0 and the line and paragraph separators. Also escape DEL,
+// C1 (including the folding line break NEL), U+FFFE and U+FFFF for YAML.
+var yamlSpecial = regexp.MustCompile(`[\x00-\x1f\x7f-\x{9f}\x{2028}\x{2029}\x{fffe}\x{ffff}]`)
+
+func yamlQuote(s string) string {
+	return yamlSpecial.ReplaceAllStringFunc(jsonQuote(s), func(char string) string {
+		r, _ := utf8.DecodeRuneInString(char)
+		return fmt.Sprintf("\\u%04x", r)
+	})
+}
+
 func keyYAML(k string) string {
 	if needsYAMLQuote(k) {
-		return jsonQuote(k)
+		return yamlQuote(k)
 	}
 	return k
 }
@@ -443,7 +511,7 @@ func keyYAML(k string) string {
 // a YAML string: empty, carrying an indicator char, padded, starting with a
 // block indicator ("- item", "-", "?x", ","), or re-typed by looksLikeYAMLScalar.
 func needsYAMLQuote(s string) bool {
-	if s == "" || strings.ContainsAny(s, ":#{}[]&*!|>'\"%@`\n") || strings.TrimSpace(s) != s {
+	if s == "" || s == "<<" || yamlSpecial.MatchString(s) || strings.ContainsAny(s, ":#{}[]&*!|>'\"%@`") || strings.TrimSpace(s) != s {
 		return true
 	}
 	switch s[0] {
@@ -457,9 +525,9 @@ func needsYAMLQuote(s string) bool {
 	return looksLikeYAMLScalar(s)
 }
 
-// yamlNumberRE matches the YAML 1.1/1.2 int and float forms ParseFloat refuses:
-// 0x1F, 0o17, 0b101, 1_000, .5, .inf, .nan (sign and case allowed).
-var yamlNumberRE = regexp.MustCompile(`(?i)^(?:[-+]?(?:0b[01_]+|0o[0-7_]+|0x[0-9a-f_]+|[0-9][0-9_]*(?:\.[0-9_]*)?(?:e[-+]?[0-9]+)?|\.[0-9][0-9_]*(?:e[-+]?[0-9]+)?|\.inf)|\.nan)$`)
+// Quote number-shaped strings conservatively. Some readers accept a sign
+// after a base prefix, so we need not validate the digits for each base.
+var yamlNumberRE = regexp.MustCompile(`(?i)^[-+]?(?:0[box][+-]?[0-9a-f]*|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|\.(?:inf|nan))$`)
 
 // yamlDateRE matches a YAML 1.1 date (2026-12-04, 2026-1-4), which PyYAML reads
 // back as a date. Timestamps with a time carry a colon and are quoted already.
@@ -480,19 +548,10 @@ func looksLikeYAMLScalar(s string) bool {
 	if _, err := strconv.ParseFloat(s, 64); err == nil {
 		return true
 	}
-	// A leading-zero all-digit run (0755) parses as decimal via ParseFloat above,
-	// but be explicit: a YAML 1.1 reader may treat it as octal, so quote it.
-	if len(s) > 1 && s[0] == '0' {
-		allDigit := true
-		for _, r := range s {
-			if r < '0' || r > '9' {
-				allDigit = false
-				break
-			}
-		}
-		if allDigit {
-			return true
-		}
+	// Go YAML drops underscores throughout a number, even in the base
+	// prefix or exponent. A leading underscore still starts a plain word.
+	if !strings.HasPrefix(s, "_") {
+		s = strings.ReplaceAll(s, "_", "")
 	}
 	return yamlNumberRE.MatchString(s) || yamlDateRE.MatchString(s)
 }
@@ -529,8 +588,8 @@ func scalarYAML(v any) string {
 	case nil:
 		return "null"
 	case string:
-		if needsYAMLQuote(t) {
-			return jsonQuote(t)
+		if t == "=" || needsYAMLQuote(t) { // "=" is a YAML 1.1 value tag.
+			return yamlQuote(t)
 		}
 		return t
 	case float64:

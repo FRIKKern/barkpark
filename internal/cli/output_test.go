@@ -8,6 +8,54 @@ import (
 	"testing"
 )
 
+func TestYAMLWholeNumbers(t *testing.T) {
+	const n int64 = 9007199254740993
+	payload := map[string]any{
+		"outside": n,
+		"inside":  []int64{n, -n},
+		"rows":    []map[string]uint64{{"count": 18446744073709551615}},
+	}
+	want := `inside:
+  - 9007199254740993
+  - -9007199254740993
+outside: 9007199254740993
+rows:
+  -
+    count: 18446744073709551615
+`
+	var buf bytes.Buffer
+	w := &writer{stdout: &buf, output: "yaml"}
+	w.renderYAML(payload)
+	if buf.String() != want {
+		t.Errorf("renderYAML:\n%swant:\n%s", buf.String(), want)
+	}
+	buf.Reset()
+	if !w.emitStructured(payload) || buf.String() != want {
+		t.Errorf("emitStructured:\n%swant:\n%s", buf.String(), want)
+	}
+}
+
+func TestRenderYAMLTypedLists(t *testing.T) {
+	var buf bytes.Buffer
+	w := newWriter(&buf, &buf)
+	w.renderYAML(map[string]any{
+		"rows":  []map[string]any{{"gaps": []string{"title", "paper"}}},
+		"one":   []string{"title"},
+		"count": int64(9007199254740993),
+	})
+	want := `count: 9007199254740993
+one: [title]
+rows:
+  -
+    gaps:
+      - title
+      - paper
+`
+	if buf.String() != want {
+		t.Fatalf("got:\n%swant:\n%s", buf.String(), want)
+	}
+}
+
 // renderYAML must quote a map key that carries YAML indicator chars, or the
 // output is malformed. A key "a: b" mapped to 5 must render as the quoted
 // `"a: b": 5`, never the bare `a: b: 5` (which parses as nested mappings).
@@ -35,6 +83,55 @@ func TestRenderYAMLLeavesPlainKeyUnquoted(t *testing.T) {
 
 	if got := strings.TrimSpace(buf.String()); got != "count: 3" {
 		t.Fatalf("expected %q, got %q", "count: 3", got)
+	}
+}
+
+func TestRenderYAMLStringKeysAndValues(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{"New\twords", `"New\twords"`},
+		{"North\rSouth", `"North\rSouth"`},
+		{"one\r\ntwo", `"one\r\ntwo"`},
+		{"a\x00\x1fb", `"a\u0000\u001fb"`},
+		{"a\x7f\u0080\u009fb", `"a\u007f\u0080\u009fb"`},
+		{"a\u0085b", `"a\u0085b"`},
+		{"a\u0085:b", `"a\u0085:b"`},
+		{"a\u2028b\u2029c", `"a\u2028b\u2029c"`},
+		{"a\ufffe\uffffb", `"a\ufffe\uffffb"`},
+		{"", `""`}, {" true", `" true"`}, {"end ", `"end "`},
+		{"true", `"true"`}, {"null", `"null"`}, {"2026-12-04", `"2026-12-04"`},
+		{"0123", `"0123"`}, {"1e5", `"1e5"`}, {"<<", `"<<"`},
+		{"1e_2", `"1e_2"`}, {"0_xB", `"0_xB"`}, {"0b+1", `"0b+1"`}, {"0o-12", `"0o-12"`},
+		{"_1", "_1"}, {"word_here", "word_here"},
+		{"a: b", `"a: b"`}, {"a # b", `"a # b"`},
+		{"Blå  🌊", "Blå  🌊"}, {"a\ufeffb", "a\ufeffb"}, {`a\tb`, `a\tb`},
+		{"...word", "...word"}, {"-flag", "-flag"},
+	} {
+		var buf bytes.Buffer
+		newWriter(&buf, &buf).renderYAML(map[string]any{tc.text: tc.text})
+		if want := tc.want + ": " + tc.want + "\n"; buf.String() != want {
+			t.Errorf("%q: got %q, want %q", tc.text, buf.String(), want)
+		}
+	}
+}
+
+func TestRenderYAMLStringPosition(t *testing.T) {
+	long := strings.Repeat("a", 1025)
+	for _, tc := range []struct {
+		in   any
+		want string
+	}{
+		{"\ufeffTitle", "\"\ufeffTitle\"\n"},
+		{map[string]any{"\ufeffTitle": "\ufeffTitle"}, "\"\ufeffTitle\": \ufeffTitle\n"},
+		{"...", "\"...\"\n"},
+		{map[string]any{"... end": "... end"}, "\"... end\": ... end\n"},
+		{map[string]any{"=": "="}, "=: \"=\"\n"},
+		{map[string]any{long: "text"}, "? " + long + "\n: text\n"},
+	} {
+		var buf bytes.Buffer
+		newWriter(&buf, &buf).renderYAML(tc.in)
+		if buf.String() != tc.want {
+			t.Errorf("got %q, want %q", buf.String(), tc.want)
+		}
 	}
 }
 

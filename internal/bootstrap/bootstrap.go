@@ -55,6 +55,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -63,6 +64,7 @@ import (
 	"strings"
 
 	"github.com/FRIKKern/barkpark/internal/apierr"
+	"github.com/FRIKKern/barkpark/internal/firstpublish"
 	"github.com/FRIKKern/barkpark/internal/template"
 	"github.com/FRIKKern/barkpark/internal/textcut"
 )
@@ -343,52 +345,71 @@ func (c Client) applySchema(ctx context.Context, scopedBase, dataset string, sch
 	return nil
 }
 
-// seedAndPublish POSTs the seed mutations, then publishes every seeded doc id
-// when the manifest asks for it (createOrReplace lands drafts; publish needs
-// BOTH id and type).
+// seedAndPublish writes the template's sample content. Without publish the seed
+// lands as drafts in one request. With it, each NEW document is created and
+// published in one request of its own, the only form a server with publish
+// review takes without a person confirming it. A document an earlier run (or an
+// editor) already put there is left as it is, so a re-run converges.
 func (c Client) seedAndPublish(ctx context.Context, scopedBase, dataset string, seed []byte, s *template.Seed, allowedTypes map[string]bool) error {
-	// Type validation runs BEFORE the mutate POST, not between the two passes:
-	// a seed whose types are wrong would otherwise land as drafts and then fail
-	// to publish, leaving content the owner never asked for behind.
-	var docs []seedDoc
-	if s.Publish {
-		parsed, perr := seedDocs(seed)
-		if perr != nil {
-			return perr
-		}
-		if len(parsed) == 0 {
-			return fmt.Errorf("publish: the seed carries no document ids to publish")
-		}
-		if verr := validateSeedTypes(parsed, allowedTypes, s.PublishType); verr != nil {
-			return fmt.Errorf("publish: %w", verr)
-		}
-		docs = parsed
-	}
-
-	c.caption("Adding your sample content…")
-	u := scopedBase + "/v1/data/mutate/" + url.PathEscape(dataset)
-	status, respBody, err := c.doJSON(ctx, http.MethodPost, u, seed)
-	if err != nil {
-		return err
-	}
-	if status < 200 || status >= 300 {
-		return fmt.Errorf("mutate: status %d: %s", status, snippet(respBody))
-	}
-	c.logf("bootstrap: seeded (drafts)")
-
 	if !s.Publish {
+		c.caption("Adding your sample content…")
+		u := scopedBase + "/v1/data/mutate/" + url.PathEscape(dataset)
+		status, respBody, err := c.doJSON(ctx, http.MethodPost, u, seed)
+		if err != nil {
+			return err
+		}
+		if status < 200 || status >= 300 {
+			return fmt.Errorf("mutate: status %d: %s", status, snippet(respBody))
+		}
+		c.logf("bootstrap: seeded (drafts)")
 		return nil
 	}
-	c.caption("Publishing %d sample %s…", len(docs), plural(len(docs), "document", "documents"))
-	pubBody, _ := json.Marshal(publishPayload(docs, s.PublishType))
-	status, respBody, err = c.doJSON(ctx, http.MethodPost, u, pubBody)
+
+	// The whole seed is checked BEFORE the first write: a wrong type found
+	// halfway would leave content the owner never asked for behind.
+	parsed, err := seedDocs(seed)
 	if err != nil {
 		return err
 	}
-	if status < 200 || status >= 300 {
-		return fmt.Errorf("publish: status %d: %s", status, snippet(respBody))
+	if len(parsed) == 0 {
+		return fmt.Errorf("publish: the seed carries no document ids to publish")
 	}
-	c.logf("bootstrap: published %d document(s) of type(s) %q", len(docs), publishTypeSummary(docs, s.PublishType))
+	if err := validateSeedTypes(parsed, allowedTypes, s.PublishType); err != nil {
+		return fmt.Errorf("publish: %w", err)
+	}
+	docs, err := firstpublish.Docs(seed, s.PublishType)
+	if err != nil {
+		return fmt.Errorf("publish: %w", err)
+	}
+
+	c.caption("Publishing %d sample %s…", len(docs), plural(len(docs), "document", "documents"))
+	target := firstpublish.Target{Base: scopedBase, Dataset: dataset, Do: c.doJSON}
+	published, same := 0, 0
+	var drafts []string
+	for _, doc := range docs {
+		outcome, err := target.Publish(ctx, doc)
+		var refused *firstpublish.StatusError
+		if errors.As(err, &refused) {
+			return fmt.Errorf("publish: %s: status %d: %s", firstpublish.ID(doc), refused.Status, snippet(refused.Body))
+		}
+		if err != nil {
+			return fmt.Errorf("publish: %s: %w", firstpublish.ID(doc), err)
+		}
+		switch outcome {
+		case firstpublish.Published:
+			published++
+		case firstpublish.Same:
+			same++
+		case firstpublish.Kept:
+			c.logf("bootstrap: %v %s is already there with other content; left as it is", doc["_type"], firstpublish.ID(doc))
+		case firstpublish.Draft:
+			drafts = append(drafts, target.PublishCommand(doc))
+		}
+	}
+	if len(drafts) > 0 {
+		return fmt.Errorf("publish: %d document(s) are already there as drafts that are not published, so readers do not see them. Read and publish each one, then run this again: %s", len(drafts), strings.Join(drafts, "; "))
+	}
+	c.logf("bootstrap: published %d of %d document(s) of type(s) %q (%d already there and equal)", published, len(docs), publishTypeSummary(parsed, s.PublishType), same)
 	return nil
 }
 
@@ -562,13 +583,13 @@ type seedDoc struct {
 }
 
 // seedDocs extracts (id, _type) pairs from a {"mutations":[…]} seed payload —
-// createOrReplace first, then create (the same extraction the CLI quick-setup
-// performs).
+// from the three operations firstpublish.Docs takes a document from.
 func seedDocs(seed []byte) ([]seedDoc, error) {
 	var env struct {
 		Mutations []struct {
 			CreateOrReplace map[string]json.RawMessage `json:"createOrReplace"`
 			Create          map[string]json.RawMessage `json:"create"`
+			IfNotExists     map[string]json.RawMessage `json:"createIfNotExists"`
 		} `json:"mutations"`
 	}
 	if err := json.Unmarshal(seed, &env); err != nil {
@@ -576,7 +597,7 @@ func seedDocs(seed []byte) ([]seedDoc, error) {
 	}
 	var docs []seedDoc
 	for _, m := range env.Mutations {
-		for _, doc := range []map[string]json.RawMessage{m.CreateOrReplace, m.Create} {
+		for _, doc := range []map[string]json.RawMessage{m.CreateOrReplace, m.Create, m.IfNotExists} {
 			if id := rawString(doc, "_id"); id != "" {
 				docs = append(docs, seedDoc{ID: id, Type: rawString(doc, "_type")})
 				break
@@ -659,26 +680,6 @@ func sortedKeys(set map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// publishPayload builds {"mutations":[{"publish":{"id","type"}}]} — publish
-// needs BOTH id and type, else the instance 400s. Each document publishes under
-// its OWN _type; fallbackType (the manifest's seed.publishType) covers a
-// document that omits one. validateSeedTypes has already proven every resolved
-// type is non-empty and legal.
-func publishPayload(docs []seedDoc, fallbackType string) map[string]any {
-	fallbackType = strings.TrimSpace(fallbackType)
-	muts := make([]map[string]any, 0, len(docs))
-	for _, d := range docs {
-		t := strings.TrimSpace(d.Type)
-		if t == "" {
-			t = fallbackType
-		}
-		muts = append(muts, map[string]any{
-			"publish": map[string]string{"id": d.ID, "type": t},
-		})
-	}
-	return map[string]any{"mutations": muts}
 }
 
 // publishTypeSummary renders the DISTINCT types a publish pass covered, for the

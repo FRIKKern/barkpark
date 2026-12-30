@@ -739,13 +739,28 @@ defmodule BarkparkWeb.Studio.DeskLive do
     {:noreply, assign(socket, :desk_search_drawn, min(drawn, Search.limit()))}
   end
 
-  # Enter opens the lit hit, or searches what was
-  # typed if its hits are not in yet. The arrows move the light in the
-  # browser (`bp-desk.js`), which sends its index with the form as `lit`.
-  def handle_event("desk-search-open", %{"value" => value} = params, socket) do
-    %{desk_search: typed, desk_search_hits: hits} = socket.assigns
+  # A submit can arrive before the debounced search or before its patch
+  # reaches the browser. Never interpret a position in a different list.
+  def handle_event("desk-search-open", params, socket) do
+    %{desk_search: query, desk_search_hits: hits} = socket.assigns
+    value = params["value"]
+    shown = params["shown"]
+    current = value == query and shown == query
 
-    case value == typed && Enum.at(hits, lit(params["lit"], hits)) do
+    # Run pending input or recheck the viewer's scope before opening. A late
+    # submit of an older, unchanged query must not replace the newer results.
+    {:noreply, socket} =
+      if current or (value != query and value != shown),
+        do: handle_event("desk-search", params, socket),
+        else: {:noreply, socket}
+
+    selected = &(&1.type == params["hit_type"] and &1.id == params["hit_id"])
+
+    hit =
+      if current and Enum.any?(hits, selected),
+        do: Enum.find(socket.assigns.desk_search_hits, selected)
+
+    case hit do
       # Opened from the keys: its first field takes the focus, as the
       # TanStack Studio's (`bp-desk.js` waits for the editor).
       %{} = hit ->
@@ -754,14 +769,22 @@ defmodule BarkparkWeb.Studio.DeskLive do
           |> Search.href(socket.assigns.desk.root, hit)
           |> Panes.in_perspective(socket.assigns.chain)
 
+        # The search is still open, a modal over the question: the browser
+        # closes it when told (`bp-desk-leave.js`).
         if LeaveGuard.ask?(socket) and not LeaveGuard.keeps_path?(socket, to),
-          do: {:noreply, LeaveGuard.ask(socket, {:event, "desk-search-open", params})},
+          do:
+            {:noreply,
+             socket
+             |> LeaveGuard.ask({:event, "desk-search-open", params})
+             |> push_event("bp:desk-leave-asked", %{})},
           else:
             {:noreply,
-             socket |> push_patch(to: to) |> push_event("bp:focus-new-doc", %{id: hit.id})}
+             socket
+             |> push_patch(to: to)
+             |> push_event("bp:focus-new-doc", %{id: hit.id, search: true})}
 
       _ ->
-        handle_event("desk-search", params, socket)
+        {:noreply, socket}
     end
   end
 
@@ -791,7 +814,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # A typed edit of the form: the editor's, and a step of the document's
   # undo when it landed (`DocUndo`).
   # A reading of the page before a patch took a row's rich text editor off
-  # it comes decoded (`LeftPost`).
+  # it, and a form too large for LiveView, come packed (`LeftPost`).
   def handle_event("autosave" = event, params, socket) do
     params = LeftPost.params(params)
 
@@ -881,6 +904,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
   def handle_event("vision-saved-" <> _ = event, params, socket),
     do: VisionSaved.handle_event(event, params, socket)
 
+  # The whole form, sent by its submit: packed as an autosave can be.
+  def handle_event("save", %{"_bp_left" => query} = params, socket) when is_binary(query),
+    do: handle_event("save", LeftPost.params(params), socket)
+
   # The rest is the editor's; a list's buttons (`array_op`) are a step of the
   # document's undo when they landed (`DocUndo`).
   # A publish that landed says so as a toast (`Toasts.told/3`).
@@ -889,14 +916,6 @@ defmodule BarkparkWeb.Studio.DeskLive do
       DocUndo.around(event, params, socket, fn socket ->
         Toasts.told(event, socket, EditorHost.handle_event(event, params, socket))
       end)
-
-  # The lit hit's index from the form: one of the hits, else the first.
-  defp lit(index, hits) do
-    case Integer.parse(to_string(index)) do
-      {i, ""} when i >= 0 and i < length(hits) -> i
-      _ -> 0
-    end
-  end
 
   defp fresh_scope(socket) do
     ScopeHelpers.scope_opts(socket)

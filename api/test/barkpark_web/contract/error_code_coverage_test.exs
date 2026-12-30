@@ -122,10 +122,10 @@ defmodule BarkparkWeb.Contract.ErrorCodeCoverageTest do
 
   defp emitted_codes do
     @emitter_globs
-    |> Enum.flat_map(&Path.wildcard/1)
+    |> Enum.flat_map(&Barkpark.RawPath.wildcard/1)
     |> Enum.uniq()
     |> Enum.flat_map(fn path ->
-      body = File.read!(path)
+      body = Barkpark.RawFile.read!(path)
 
       Regex.scan(~r/(?:code:\s*"|"code"\s*=>\s*")([a-z_]+)"/, body)
       |> Enum.map(fn [_, code] -> code end)
@@ -135,7 +135,7 @@ defmodule BarkparkWeb.Contract.ErrorCodeCoverageTest do
   end
 
   test "emitter dirs exist (guard is actually scanning something)" do
-    files = @emitter_globs |> Enum.flat_map(&Path.wildcard/1)
+    files = @emitter_globs |> Enum.flat_map(&Barkpark.RawPath.wildcard/1)
     assert length(files) > 5, "emitter globs matched too few files — did a path move?"
   end
 

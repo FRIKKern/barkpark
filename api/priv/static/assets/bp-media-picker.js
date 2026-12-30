@@ -177,7 +177,11 @@ function bpImagePart(v, keys) {
 function bpApplyImageParts(o, m, src) {
   const parts = (m && m.parts) || {};
   for (const k of Object.keys(parts)) {
-    if (typeof parts[k] === "string" && parts[k] !== "") o[k] = parts[k];
+    if (k.startsWith("alt.")) {
+      // An emptied language keeps its key, and so its box. With the picture removed
+      // the languages went too: the words written since are on the one chosen next.
+      if (bpAltLanguages(o) || (!o.alt && parts[k])) o.alt = Object.assign({}, o.alt, { [k.slice(4)]: bpText(parts[k]) });
+    } else if (typeof parts[k] === "string" && parts[k] !== "") o[k] = parts[k];
     else delete o[k];
   }
   const s = src && typeof src === "object" ? src : {};
@@ -204,6 +208,16 @@ function bpStoredImage(raw) {
   } catch (_e) {
     return null;
   }
+}
+
+// An alt text can be stored one per language, `{nob: "…", eng: "…"}`. Each is a text
+// of its own here, named `alt.nob`. The languages it has a text or a place for, or
+// null for a plain alt text.
+function bpAltLanguages(src) {
+  const alt = src && src.alt;
+  if (!alt || typeof alt !== "object" || Array.isArray(alt)) return null;
+  const keys = Object.keys(alt).filter((k) => /^[^_]/.test(k));
+  return keys.length ? keys.filter((k) => alt[k] === null || typeof alt[k] === "string") : null;
 }
 
 // The keys that describe the picture itself. They go when another picture is
@@ -441,6 +455,117 @@ function bpSerializeNoPicture(meta, refShape) {
   return empty ? "" : JSON.stringify(o);
 }
 
+// Says something on the page itself, for a field that is no longer there to say
+// it: the desk's toast, else a notice under <body>, outside what LiveView draws.
+const BP_MP_TELL_MS = 10000;
+function bpMediaPickerTell(title, description) {
+  const desk = window.BarkparkDeskToast;
+  if (desk && desk.toast({ tone: "caution", title: title, description: description, ms: BP_MP_TELL_MS }) != null) return;
+  const notice = document.createElement("div");
+  notice.setAttribute("role", "alert");
+  notice.className = "flash flash-error";
+  notice.style.cssText =
+    "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:1000;margin:0;" +
+    "width:max-content;max-width:min(560px,calc(100vw - 32px));";
+  notice.textContent = description ? title + ". " + description : title;
+  document.body.appendChild(notice);
+  setTimeout(() => notice.remove(), BP_MP_TELL_MS);
+}
+
+// The document the editor form holds, or null on a page with no such form.
+function bpMediaPickerDoc() {
+  const form = document.getElementById("editor-form");
+  return form ? form.getAttribute("phx-value-_bp_doc") : null;
+}
+
+// The revision of that document: a save that lands moves it, a refused one does not.
+function bpMediaPickerRev() {
+  const form = document.getElementById("editor-form");
+  return form ? form.getAttribute("data-bp-rev") : null;
+}
+
+// ── the focus, when a save draws the field again ────────────────────────────
+// A row's picker is named by the value it holds, so the save of a new picture or
+// alt text puts another picker in its place, and the focus went to the page with
+// the old one: from the button the library had just given it back to, or from the
+// middle of an alt text. The new picker takes it, with the caret and the words
+// typed since the save was sent. `bp:patch-start` and `bp:patch-end` are the
+// page's own word round each redraw (root.html.heex).
+const BP_MP_KEEPS = [".bp-mp-browse", ".bp-mp-alt"];
+
+function bpMediaPickerHeld() {
+  const at = document.activeElement;
+  const control = at && at.matches ? BP_MP_KEEPS.find((sel) => at.matches(sel)) : null;
+  const picker = control ? at.closest("bp-media-picker") : null;
+  if (!picker || !picker._inForm) return null;
+  return {
+    control: control,
+    picker: picker,
+    place: picker.parentElement.parentElement,
+    doc: bpMediaPickerDoc(),
+    from: at.selectionStart,
+    to: at.selectionEnd,
+    // As the page knows it before the redraw (`_altPosted`).
+    stored: picker._storedAlt(),
+    sent: picker._altPosts.map((one) => one.alt)
+  };
+}
+
+function bpMediaPickerHandOver(held) {
+  const at = document.activeElement;
+  if ((at && at !== document.body) || held.doc !== bpMediaPickerDoc()) return;
+  const same = held.picker.isConnected;
+  const next = same
+    ? held.picker
+    : held.place && held.place.isConnected
+      ? held.place.querySelector(':scope > [phx-hook="BarkparkFieldBridge"] > bp-media-picker')
+      : null;
+  const to = next && next.querySelector(held.control);
+  if (!to) return;
+  // The person may have scrolled on since the save was sent.
+  const still = { preventScroll: true };
+  if (held.control !== ".bp-mp-alt") return to.focus(still);
+  // Words go with their own picture only: a row with no key can have given its
+  // place to another.
+  const picture = (m) => m.assetRef || m.assetId || m.url;
+  const was = held.picker.meta;
+  if (!same && (!picture(was) || picture(was) !== picture(next.meta))) return;
+  // Only words the store does not hold: a text that is saved gives way to a newer one.
+  const theirs = next.meta.alt;
+  if (!same && was.alt !== held.stored && was.alt !== theirs) {
+    if (theirs !== held.stored && !held.sent.includes(theirs)) next._tellTheirAlt(theirs);
+    to.value = was.alt;
+    next.setPart("alt", was.alt);
+  }
+  to.focus(still);
+  to.setSelectionRange(held.from, held.to);
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  let held = null;
+  window.addEventListener("bp:patch-start", () => {
+    held = bpMediaPickerHeld();
+  });
+  // A microtask: after a redraw that follows this one at once, and before a key.
+  window.addEventListener("bp:patch-end", () => {
+    const was = held;
+    held = null;
+    if (was) queueMicrotask(() => bpMediaPickerHandOver(was));
+  });
+  // LiveView posts the whole form, each image's alt text with it, and says when the
+  // server has answered. Not a search box in it, which posts an event of its own, nor
+  // `_bp_only`, a post of one other field (bp-rejoin-words.js).
+  window.addEventListener("phx:push", (e) => {
+    const form = e.target;
+    const { ref, event, eventType } = e.detail || {};
+    if (form.id !== "editor-form" || form.hasAttribute("phx-value-_bp_only")) return;
+    if (eventType !== "submit" && (eventType !== "change" || event !== form.getAttribute("phx-change"))) return;
+    const post = { rev: bpMediaPickerRev(), answered: false };
+    for (const picker of form.querySelectorAll("bp-media-picker")) picker._altPosted(post);
+    form.addEventListener("phx:undo-lock:" + ref, () => (post.answered = true), { once: true });
+  });
+}
+
 class BpMediaPicker extends HTMLElement {
   constructor() {
     super();
@@ -451,12 +576,17 @@ class BpMediaPicker extends HTMLElement {
     // Set once the field holds (or is declared to hold) the reference shape,
     // so a Remove then a new pick keeps writing it.
     this._assetRefShape = false;
+    // The alt text the store holds, and those posted that it is not known to hold.
+    this._altStored = "";
+    this._altPosts = [];
   }
 
   connectedCallback() {
     this._strings = bpMediaPickerStrings(this);
     if (this._mounted) return;
     this._mounted = true;
+    // A field of a form, not a picker a paper's canvas holds.
+    this._inForm = typeof this.closest === "function" && !!this.closest('[phx-update="ignore"][phx-hook="BarkparkFieldBridge"]');
 
     const raw = this.getAttribute("value") || "";
     // A move in the page (a patch that re-inserts the field) connects it
@@ -465,6 +595,8 @@ class BpMediaPicker extends HTMLElement {
     if (this._seenValue === raw) return this._render();
     this._seenValue = raw;
     const parsed = bpParseMediaValue(raw);
+    this._altStored = parsed.alt;
+    this._altPosts = [];
 
     if (this._isReferenceMode()) {
       this._value = raw;
@@ -558,6 +690,9 @@ class BpMediaPicker extends HTMLElement {
       const r = await fetch(url, { credentials: "same-origin", headers: headers });
       if (!r.ok) return;
       const body = await r.json();
+      // A replacement or clear can land while the preview is in flight.
+      const held = this._meta.assetRef || this._meta.assetId;
+      if (!held || bpCanonicalAssetId(held) !== bpCanonicalAssetId(id)) return;
       const doc = (body && body.result) || body || {};
       const fi = doc.fileInfo || (doc.content && doc.content.fileInfo) || {};
       this._meta.url = fi.url || "";
@@ -591,8 +726,81 @@ class BpMediaPicker extends HTMLElement {
     return typeof strings[key] === "string" ? strings[key] : fallback;
   }
 
+  // ── an image chosen for a field that is gone ──────────────────────────────
+  // The library or an upload can be open when somebody else's save takes the
+  // row away. There is no field to put the image in, and it goes in no other
+  // row: the page says that it was not added. It is in the library.
+  _isGone() {
+    return !!this._inForm && this.isConnected === false;
+  }
+
+  _tellNotAdded() {
+    bpMediaPickerTell(
+      this._t("not_added", "The image was not added"),
+      this._t("not_added_why", "Its field was removed or changed first. The image is in the library: choose it again where you want it.")
+    );
+  }
+
+  // ── the alt text the store holds ──────────────────────────────────────────
+  // An image outside a row is not drawn again by the page's own save, so its
+  // `value` says what was stored before it. `post` is one of the whole form.
+  _altPosted(post) {
+    const alt = this._meta.alt;
+    if (this._storedAlt() !== alt || this._altPosts.length) this._altPosts.push({ alt: alt, post: post });
+  }
+
+  // A post is stored when it is answered and the document has another revision.
+  _storedAlt() {
+    const rev = bpMediaPickerRev();
+    while (this._altPosts.some((one) => one.post.answered && one.post.rev !== rev)) this._altStored = this._altPosts.shift().alt;
+    return this._altStored;
+  }
+
+  _tellTheirAlt(theirs) {
+    bpMediaPickerTell(
+      this._t("alt_both", "Updated by another user — your unsaved edits are kept.") +
+        " " + this._t("alt", "Alt text") + ": “" + theirs + "”"
+    );
+  }
+
+  // The row can also go in the moment before the choice is posted (the hidden
+  // input's own delay); LiveView then drops the post. Not when the picker only
+  // moved, was drawn anew, or another document was opened.
+  //
+  // So can a refused upload's: LiveView holds a redraw back until the page's own
+  // post is answered, so the field can show the words and go a moment later.
+  // They are then said on the page. A patch runs to its end in one go: the
+  // microtask comes after all of it.
+  _tellWhatWasLeft() {
+    for (const kind of ["_lastPick", "_lastError"]) {
+      const left = this[kind];
+      this[kind] = null;
+      if (!left || Date.now() >= left.until) continue;
+      queueMicrotask(() => {
+        if (this.isConnected) this[kind] = this[kind] || left;
+        else if (bpMediaPickerDoc() === left.doc && !document.getElementById(left.input)) left.tell();
+      });
+    }
+  }
+
+  _noted(input, ms, tell) {
+    const doc = bpMediaPickerDoc();
+    return input && doc !== null && ms > 0 ? { input: input.id, doc: doc, until: Date.now() + ms, tell: tell } : null;
+  }
+
+  _hiddenInput() {
+    return document.getElementById(this.dataset.bridgeTarget || "");
+  }
+
+  _notePick() {
+    const input = this._hiddenInput();
+    const delay = input ? parseInt(input.getAttribute("phx-debounce"), 10) : NaN;
+    this._lastPick = this._noted(input, delay, () => this._tellNotAdded());
+  }
+
   disconnectedCallback() {
     this._mounted = false;
+    this._tellWhatWasLeft();
     const hadFocus = this._menuHasFocus();
     this._closeContextMenu();
     // A remote save re-mounts the field (its wrapper's id changes), so the
@@ -670,7 +878,13 @@ class BpMediaPicker extends HTMLElement {
   }
 
   // ── the desk's image parts (bp-desk-image.js) ─────────────────────────────
-  // A field of the image object (`alt`, a caption) as typed in its input.
+  // Says something of this image on the page itself, also when the picker is gone.
+  tell(title, description) {
+    bpMediaPickerTell(title, description);
+  }
+
+  // A field of the image object (`alt`, a caption) as typed in its input. `alt.nob`
+  // is the alt text in one language.
   setPart(name, value) {
     if (typeof name !== "string" || name === "") return;
     const v = typeof value === "string" ? value : "";
@@ -843,7 +1057,12 @@ class BpMediaPicker extends HTMLElement {
       this._clearBtn.addEventListener("click", () => this._removeAndFocusEmpty());
     }
     if (this._browseBtn) {
-      this._browseBtn.addEventListener("click", () => this._openBrowser());
+      // Safari gives a pressed button no focus, and the library gives the focus
+      // back to where it was.
+      this._browseBtn.addEventListener("click", () => {
+        this._browseBtn.focus();
+        this._openBrowser();
+      });
     }
 
     // Ghost mode's actions are right-click-only — a hover tooltip is the
@@ -863,7 +1082,9 @@ class BpMediaPicker extends HTMLElement {
       }
       // Select is the library; with none wired, the file dialog (as the
       // ghost menu's Browse falls back).
-      if (e.target.closest(".bp-mp-bar-select")) {
+      const select = e.target.closest(".bp-mp-bar-select");
+      if (select) {
+        select.focus();
         if (!this._openBrowser()) this._fileInput.click();
         return;
       }
@@ -974,9 +1195,18 @@ class BpMediaPicker extends HTMLElement {
       scopePrefix: this._scopePrefix(),
       accept: "image/*",
       strings: this._strings,
+      opener: () => this._libraryButton(),
       onSelect: (detail) => this._selectAsset(detail)
     });
     return true;
+  }
+
+  // The button that opens the library, as the field is drawn now. In the bar
+  // "Select" is gone once a picture is chosen: its menu has it.
+  _libraryButton() {
+    if (!this.isConnected) return null;
+    const bar = this._bar && (this.querySelector(".bp-mp-bar-select") || this.querySelector(".bp-mp-options"));
+    return bar || this._browseBtn;
   }
 
   _clearValue() {
@@ -1256,6 +1486,9 @@ class BpMediaPicker extends HTMLElement {
   }
 
   _setError(msg) {
+    const gone = this._isGone();
+    if (msg && gone) bpMediaPickerTell(msg);
+    if (this._inForm) this._lastError = msg && !gone ? this._noted(this._hiddenInput(), BP_MP_TELL_MS, () => bpMediaPickerTell(msg)) : null;
     if (!this._errorEl) return;
     this._errorEl.textContent = msg || "";
     this._errorEl.style.display = msg ? "" : "none";
@@ -1402,7 +1635,9 @@ class BpMediaPicker extends HTMLElement {
     // text the author typed survives a swap, else the library's own alt seeds it.
     // An alt text the picker cannot show (one per language) stays as it is.
     const keptSource = bpWithoutPicture(this._meta.source);
-    const hiddenAlt = keptSource && keptSource.alt != null && typeof keptSource.alt !== "string";
+    // Nor does the library's go in the place of one written in a language since.
+    const written = Object.entries(this._meta.parts || {}).some(([k, text]) => k.startsWith("alt.") && text);
+    const hiddenAlt = written || (keptSource && keptSource.alt != null && typeof keptSource.alt !== "string");
     const keptAlt = this._meta.alt && this._meta.alt !== "" ? this._meta.alt : (!hiddenAlt && file.alt) || "";
     const blobId = bpCanonicalAssetId(file.assetId || "");
     // The reference shape points at the asset DOCUMENT (`asset-<blob id>`,
@@ -1440,6 +1675,8 @@ class BpMediaPicker extends HTMLElement {
     this._setError("");
     this._renderPreview();
     if (this._altInput) this._altInput.value = this._meta.alt || "";
+    if (this._isGone()) return this._tellNotAdded();
+    if (this._inForm) this._notePick();
     this._emit();
     if (this._meta.assetId && (this._meta.width == null || this._meta.height == null)) {
       this._resolveDimensions(this._meta.assetId);

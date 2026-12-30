@@ -23,9 +23,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
     # pins the full-schema E1 count, so it needs the plugin/fleet tables present
     # (`mix test.core_without_owned_tables` excludes it; task-d3ecc509d4ea227d).
     @tag :owned_tables
-    test "E1 = the 52 workspace_id tables including correction and release authority" do
+    test "E1 = the 53 workspace_id tables including correction and release authority" do
       e1 = Catalog.live_e1(Repo)
-      assert length(e1) == 52
+      assert length(e1) == 53
       assert "publish_approvals" in e1
       # workspace_access_requests (task-1b99ba8512bb758e): a request names its
       # workspace (NULL for a slug no workspace has) — E1, denied from dev.
@@ -68,7 +68,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
       assert "epic_benchmark_experiments" in e1
 
       for table <-
-            ~w(document_proposals proposal_changesets cycle_correction_admissions cycle_correction_promotion_events
+            ~w(document_proposals proposal_changesets proposal_rejections cycle_correction_admissions cycle_correction_promotion_events
                cycle_correction_quarantines cycle_correction_roots cycle_correction_targets
                cycle_release_gate_admissions cycle_release_gate_challenges) do
         assert table in e1, "#{table} must be exported by direct workspace ownership"
@@ -108,7 +108,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
                   cycle_release_gate_captures cycle_release_gate_consumptions
                   cycle_release_paper_candidates cycle_release_public_smokes datasets
                   document_popularity document_view_days epic_assignment_results epic_assignment_runtime_attempts epic_assignment_tasks
-                  epic_benchmark_attempts plugin_doc_state proposal_rejections role_permissions task_edges
+                  epic_benchmark_attempts plugin_doc_state role_permissions task_edges
                   token_sessions webhook_deliveries)
     end
 
@@ -2091,7 +2091,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
         "name" => table,
         "partition" => "E3",
         "import_strategy" => "copy",
-        "columns" => ~w(proof_id project_id dataset release_id receipt inserted_at),
+        "columns" => ~w(proof_id project_id dataset_slug release_id receipt inserted_at),
         "order_columns" => ["proof_id"],
         "row_count" => 0,
         "md5" => "d41d8cd98f00b204e9800998ecf8427e"

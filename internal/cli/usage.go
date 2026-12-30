@@ -69,18 +69,19 @@ func usageTop(out *writer) {
 	out.errf("global flags:")
 	out.errf("  -s, --server <name|url> API base URL or a saved server name (see 'bp servers')")
 	out.errf("      --token <tok>      bearer token (overrides a named server's saved token)")
-	out.errf("  -w <slug>              workspace")
-	out.errf("  -p <slug>              project")
+	out.errf("  -w, --workspace <slug> workspace")
+	out.errf("  -p, --project <slug>   project")
 	out.errf("  -d, --dataset <name>   dataset (default production)")
 	out.errf("  -o, --output <fmt>     table | json | yaml | minimal")
 	out.errf("      --json             shorthand for -o json")
-	out.errf("  -q                     minimal receipt (writes: rev + ids)")
-	out.errf("  -v                     verbose (diagnostics on stderr)")
+	out.errf("  -q, --quiet            minimal receipt (writes: rev + ids)")
+	out.errf("  -v, --verbose          show diagnostics on stderr")
+	out.errf("  -V, --version          print the bp version and exit")
 	out.errf("      --no-color         disable colour")
 	out.errf("      --no-retry         send each request once: no 429/5xx retry (or BARKPARK_NO_RETRY=1)")
 	out.errf("      --set <k=v>        write body field (repeatable); --file <path>|- for JSON")
 	out.errf("  -f <path>              alias for --file (JSON body from a file or '-' for stdin)")
-	out.errf("      --dry-run          print the request, do not send")
+	out.errf("      --dry-run          show what would be done, send nothing; a command that cannot refuses")
 	out.errf("      --yes              skip the prod write confirmation")
 	out.errf("      --limit/--offset/--all   pagination")
 	out.errf("      --session <slug>   session doc a task close / paper publish logs to (or BARKPARK_SESSION)")
@@ -124,7 +125,7 @@ func usageTop(out *writer) {
 	out.errf("schema authoring + local dev:")
 	out.errf("  bp make schema <name>  print a fill-the-blanks schema v2 JSON skeleton")
 	out.errf("  bp seed <type> [--count N]   fabricate sample documents as drafts")
-	out.errf("  bp tinker [--dataset <d>]    interactive REPL (query/doc/mutate) on a dataset")
+	out.errf("  bp tinker [--dataset <d>] [--perspective <p>]   interactive REPL (query/doc/mutate)")
 	out.errf("")
 	out.errf("Barkpark Cloud (requires bp login):")
 	out.errf("  bp barkparks           list every Barkpark in your fleet")
@@ -347,6 +348,12 @@ func usageCommand(out *writer, cmd manifest.Command) {
 	if cmd.ID == taskGetCommandID {
 		out.errf("")
 		for _, line := range taskGetEnvelopeHelpLines() {
+			out.errf("%s", line)
+		}
+	}
+	if needsPublishReview(cmd) {
+		out.errf("")
+		for _, line := range publishReviewHelpLines(cmd) {
 			out.errf("%s", line)
 		}
 	}

@@ -240,12 +240,12 @@ defmodule BarkparkWeb.IconsTripwireTest do
   defp schema_icon_sites do
     @priv_plugins_root
     |> Path.join("*/schemas/*.json")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.flat_map(fn path ->
       rel = Path.relative_to(path, @priv_plugins_root)
 
       path
-      |> File.read!()
+      |> Barkpark.RawFile.read!()
       |> Jason.decode!()
       |> icon_values()
       |> Enum.map(&{rel, &1})
@@ -279,12 +279,12 @@ defmodule BarkparkWeb.IconsTripwireTest do
   defp source_files(root) do
     root
     |> Path.join("**/*.{ex,exs,heex}")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
     |> Enum.reject(&String.ends_with?(&1, @definition_module))
   end
 
   defp sites_in_file(path) do
-    source = File.read!(path)
+    source = Barkpark.RawFile.read!(path)
     rel = Path.relative_to(path, Path.expand("..", @lib_root))
 
     source
@@ -378,7 +378,7 @@ defmodule BarkparkWeb.IconsTripwireTest do
     @lib_root
     |> source_files()
     |> Enum.flat_map(fn path ->
-      source = File.read!(path)
+      source = Barkpark.RawFile.read!(path)
       rel = Path.relative_to(path, Path.expand("..", @lib_root))
 
       ~r/"icon"\s*=>\s*"([^"]*)"/

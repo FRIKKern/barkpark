@@ -59,13 +59,12 @@ The graph reads `:published` docs only — publish every seeded id (publish need
 
 ```sh
 SCOPED="$BASE/w/default/p/default"
-# mutate: seed the interlinked docs (drafts)
-curl -X POST "$SCOPED/v1/data/mutate/$DS" -H "Authorization: Bearer $TOKEN" \
-     -H 'Content-Type: application/json' --data-binary @seed.json
-# publish each id
-curl -X POST "$SCOPED/v1/data/mutate/$DS" -H "Authorization: Bearer $TOKEN" \
-     -H 'Content-Type: application/json' \
-     --data '{"mutations":[{"publish":{"id":"doc-alpha","type":"note"}}]}'
+# seed the interlinked docs: create + publish of a NEW document in one request
+jq -c '.mutations[].createOrReplace | {mutations: [{create: .}, {publish: {id: ._id, type: ._type}}]}' seed.json |
+while IFS= read -r PAIR; do
+  curl -X POST "$SCOPED/v1/data/mutate/$DS" -H "Authorization: Bearer $TOKEN" \
+       -H 'Content-Type: application/json' --data "$PAIR"
+done
 ```
 
 ## Mint the read tokens

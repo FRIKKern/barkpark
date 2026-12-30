@@ -112,8 +112,9 @@ export async function getDoc<T = BarkparkDocument>(
     const reqOpts: { kind: 'read'; signal?: AbortSignal } = { kind: 'read' }
     if (opts?.signal !== undefined) reqOpts.signal = opts.signal
     const { data } = await request<T | { result: T }>(config, path, reqOpts)
+    // Flat documents always carry _id and may have a user field named result.
     const envelope =
-      data !== null && typeof data === 'object' && 'result' in data
+      data !== null && typeof data === 'object' && !('_id' in data) && 'result' in data
         ? (data as { result: T; etag?: unknown })
         : null
     const doc = envelope !== null ? envelope.result : (data as T)

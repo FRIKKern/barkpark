@@ -49,7 +49,7 @@ defmodule Barkpark.Plugins.PluginOrderSetterGuardTest do
   @exempt %{}
 
   test "no test writes the :plugins load order except through Barkpark.PluginEnv" do
-    files = Path.wildcard("test/**/*.{ex,exs}")
+    files = Barkpark.RawPath.wildcard("test/**/*.{ex,exs}")
 
     assert length(files) > 100,
            "scanned only #{length(files)} files — the guard is not pointed at api/test (cwd: #{File.cwd!()})"
@@ -122,7 +122,7 @@ defmodule Barkpark.Plugins.PluginOrderSetterGuardTest do
 
   # ─── scanner ──────────────────────────────────────────────────────────────
 
-  defp scan_file(path), do: scan_source(path, File.read!(path))
+  defp scan_file(path), do: scan_source(path, Barkpark.RawFile.read!(path))
 
   defp scan_source(path, source) do
     case Code.string_to_quoted(source, file: path) do

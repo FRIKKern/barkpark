@@ -66,6 +66,9 @@ type amendServer struct {
 func (s *amendServer) start(t *testing.T) {
 	t.Helper()
 	be := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		switch {

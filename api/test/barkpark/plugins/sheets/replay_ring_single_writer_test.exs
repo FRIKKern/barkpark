@@ -422,7 +422,7 @@ defmodule Barkpark.Plugins.Sheets.Session.ReplayRingSingleWriterTest do
   # ── the AST detectors ────────────────────────────────────────────────────
 
   defp lib_files do
-    files = Path.wildcard("lib/**/*.ex")
+    files = Barkpark.RawPath.wildcard("lib/**/*.ex")
 
     # Non-vacuity: a wrong cwd would make every scan below trivially pass.
     assert length(files) > 100,
@@ -439,7 +439,7 @@ defmodule Barkpark.Plugins.Sheets.Session.ReplayRingSingleWriterTest do
   end
 
   defp parse!(path) do
-    {:ok, ast} = Code.string_to_quoted(File.read!(path), columns: true)
+    {:ok, ast} = Code.string_to_quoted(Barkpark.RawFile.read!(path), columns: true)
     ast
   end
 

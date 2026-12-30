@@ -134,7 +134,7 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
        "Caps.admin? and the foreign-scope arm need the global admin permission"},
     {"barkpark_web/live_auth.ex", :scoped_admin_grant?} =>
       {:seat_denied, "LiveAuth refuses a seat session, and so does the predicate"},
-    {"barkpark_web/live_auth.ex", :scoped_admin_authorize_user} => {:user, "the account"},
+    {"barkpark_web/live_auth.ex", :admin_page?} => {:user, "the account"},
     {"barkpark_web/plugs/require_workspace_role.ex", :call} =>
       {:seat_denied, "the scoped admin gate; seats pass only with seat: :admit"}
   }
@@ -203,8 +203,8 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
   # ── the scan ──────────────────────────────────────────────────────────────
 
   defp scan_lib do
-    for path <- Path.wildcard(Path.join(@lib, "**/*.ex")),
-        call <- scan_source(Path.relative_to(path, @lib), File.read!(path)),
+    for path <- Barkpark.RawPath.wildcard(Path.join(@lib, "**/*.ex")),
+        call <- scan_source(Path.relative_to(path, @lib), Barkpark.RawFile.read!(path)),
         do: call
   end
 

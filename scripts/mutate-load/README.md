@@ -2,8 +2,8 @@
 # mutate-load
 
 Drives N concurrent task create+publish rounds over
-`POST /w/<ws>/p/<proj>/v1/data/mutate/<dataset>` — the two requests
-`bp task create --publish` sends — and prints per-leg p50/p95/p99/max and
+`POST /w/<ws>/p/<proj>/v1/data/mutate/<dataset>` — the one atomic
+request `bp task create --publish` sends — and prints per-leg p50/p95/p99/max and
 error classes: `ok`, `http_<status>:<error.code>` (`-` when the body is not
 the error envelope), `transport:<timeout|refused|eof|reset|other>`, `no_id`.
 `transport_resends` counts silent resends by Go's transport (it resends a

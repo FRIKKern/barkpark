@@ -134,7 +134,7 @@ defmodule Barkpark.PubSubSingletonCensusTest do
   describe "the classification's own claims" do
     test "every @no_repo member is free of a direct Repo reference" do
       for module <- PubSubSingletons.no_repo() do
-        source = module |> source_path!() |> File.read!()
+        source = module |> source_path!() |> Barkpark.RawFile.read!()
 
         refute source =~ ~r/\bRepo\./,
                """
@@ -155,7 +155,7 @@ defmodule Barkpark.PubSubSingletonCensusTest do
       # silent no-op that READS as coverage. Derived from source, so it loses
       # on the next such member rather than on this one.
       for module <- PubSubSingletons.drained() do
-        source = module |> source_path!() |> File.read!()
+        source = module |> source_path!() |> Barkpark.RawFile.read!()
         module_named? = source =~ ~r/name:\s*__MODULE__/
         registry = PubSubSingletons.registry_of(module)
 
@@ -190,7 +190,7 @@ defmodule Barkpark.PubSubSingletonCensusTest do
     # level — crude, but it can lose: delete the call or reorder the three steps
     # and this reds.
     test "data_case.ex drains tasks, then singletons, then stops the owner — in that order" do
-      source = File.read!(Path.join(@lib_root, "../test/support/data_case.ex"))
+      source = Barkpark.RawFile.read!(Path.join(@lib_root, "../test/support/data_case.ex"))
 
       drain_tasks = index_of!(source, "drain_owned_tasks(test_pid, tags)", "the task drain")
 
@@ -217,7 +217,7 @@ defmodule Barkpark.PubSubSingletonCensusTest do
 
   defp derived_class do
     for path <- elixir_sources(),
-        source = File.read!(path),
+        source = Barkpark.RawFile.read!(path),
         String.contains?(source, @genserver_mark),
         Enum.any?(@subscribe_marks, &String.contains?(source, &1)),
         module = defmodule_of(source),
@@ -228,7 +228,7 @@ defmodule Barkpark.PubSubSingletonCensusTest do
   defp elixir_sources do
     @lib_root
     |> Path.join("**/*.ex")
-    |> Path.wildcard()
+    |> Barkpark.RawPath.wildcard()
   end
 
   defp defmodule_of(source) do
@@ -241,7 +241,7 @@ defmodule Barkpark.PubSubSingletonCensusTest do
   defp source_path!(module) do
     found =
       Enum.find(elixir_sources(), fn path ->
-        defmodule_of(File.read!(path)) == module
+        defmodule_of(Barkpark.RawFile.read!(path)) == module
       end)
 
     found ||

@@ -148,7 +148,8 @@ defmodule BarkparkWeb.Studio.PaperTaskPreviewSeamTest do
     root = Path.expand("../../../../lib/barkpark_web/live/studio", __DIR__)
 
     files = [
-      Path.join(root, "studio_live.ex") | Path.wildcard(Path.join(root, "studio_live/**/*.ex"))
+      Path.join(root, "studio_live.ex")
+      | Barkpark.RawPath.wildcard(Path.join(root, "studio_live/**/*.ex"))
     ]
 
     files = Enum.filter(files, &File.exists?/1)
@@ -157,11 +158,11 @@ defmodule BarkparkWeb.Studio.PaperTaskPreviewSeamTest do
     # calls the seam — so an empty offender list is not an empty scan.
     paper = Path.join(root, "studio_live/shared/paper.ex")
     assert paper in files
-    assert File.read!(paper) =~ "PaperTaskSeam.resolver("
+    assert Barkpark.RawFile.read!(paper) =~ "PaperTaskSeam.resolver("
 
     offenders =
       for f <- files,
-          {line, n} <- f |> File.read!() |> String.split("\n") |> Enum.with_index(1),
+          {line, n} <- f |> Barkpark.RawFile.read!() |> String.split("\n") |> Enum.with_index(1),
           line =~ ~r/Barkpark\.Tasks\b/,
           do: "#{Path.relative_to(f, root)}:#{n}: #{String.trim(line)}"
 

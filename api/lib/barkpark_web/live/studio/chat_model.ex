@@ -130,18 +130,19 @@ defmodule BarkparkWeb.Studio.ChatModel do
   end
 
   @doc """
-  The model a registered host's next turn names. The host starts its program
-  for every turn, so a choice changed since the last one is read from the row.
+  The tab's `runtime` as its next turn goes out. A registered host starts its
+  program for every turn, so a choice changed since the last one is read from the
+  row. Any other runtime is as it was.
   """
-  @spec send_opts(map()) :: keyword()
-  def send_opts(%{session: %Runtime.RemoteRef{}, store_session_id: sid, provider: provider}) do
+  @spec for_turn(term(), map()) :: term()
+  def for_turn(%Runtime.RemoteRef{} = runtime, %{store_session_id: sid, provider: provider}) do
     case ModelChoice.resolve(provider, ModelChoice.chosen(sid)) do
-      {:ok, model} -> [model: model]
-      _ -> []
+      {:ok, model} when is_binary(model) -> %{runtime | model: model}
+      _ -> runtime
     end
   end
 
-  def send_opts(_assigns), do: []
+  def for_turn(runtime, _assigns), do: runtime
 
   @doc "The assigns after a `{:chat_model_notice, _, notice}` broadcast."
   @spec noticed(map(), map()) :: keyword()

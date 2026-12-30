@@ -39,6 +39,9 @@ type refPickerState struct {
 	// clears the filter second — the third esc closes the picker.
 	filter    string
 	filtering bool
+	home      int    // cursor when the search began; an erased search returns here
+	moved     bool   // the arrows moved the cursor during this search
+	chosen    string // id of the row they moved it to; "" is the "(clear)" row
 }
 
 // filteredRefItems returns the items the picker currently shows — the fetch
@@ -56,6 +59,12 @@ func (p refPickerState) filteredRefItems() []Doc {
 		}
 	}
 	return out
+}
+
+// noMatches reports a search that hides every row. Nothing can be picked then,
+// not even "(clear)": enter after a typo must not empty the field.
+func (p refPickerState) noMatches() bool {
+	return p.filter != "" && len(p.filteredRefItems()) == 0
 }
 
 // publishedID strips the drafts. prefix — the Studio stores reference values
@@ -155,7 +164,6 @@ func (m *model) openOptionPicker(field Field) {
 // enter flows without mode juggling.
 func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
-	shown := m.refPicker.filteredRefItems()
 
 	if m.refPicker.filtering {
 		switch key {
@@ -169,24 +177,19 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if f := m.refPicker.filter; f != "" {
 				// Trim one whole letter: ø, å or é is two bytes.
 				_, size := utf8.DecodeLastRuneInString(f)
-				m.refPicker.filter = f[:len(f)-size]
-				m.clampRefCursor()
+				m.setRefFilter(f[:len(f)-size])
 			}
 			return m, nil
 		case "down", "tab":
-			if m.refPicker.cursor < len(shown) {
-				m.refPicker.cursor++
-			}
+			m.moveRefCursor(1)
 			return m, nil
 		case "up", "shift+tab":
-			if m.refPicker.cursor > 0 {
-				m.refPicker.cursor--
-			}
+			m.moveRefCursor(-1)
 			return m, nil
 		default:
-			if msg.Type == tea.KeyRunes {
-				m.refPicker.filter += string(msg.Runes)
-				m.clampRefCursor()
+			// The terminal sends a space as its own key type.
+			if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace {
+				m.setRefFilter(m.refPicker.filter + string(msg.Runes))
 			}
 			return m, nil
 		}
@@ -196,8 +199,7 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		if m.refPicker.filter != "" {
 			// Layered esc: clear the filter first, close on the next.
-			m.refPicker.filter = ""
-			m.clampRefCursor()
+			m.setRefFilter("")
 			return m, nil
 		}
 		m.refPicker = refPickerState{}
@@ -206,14 +208,10 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.refPicker.filtering = true
 		return m, nil
 	case "down", "tab", "j":
-		if m.refPicker.cursor < len(shown) {
-			m.refPicker.cursor++
-		}
+		m.moveRefCursor(1)
 		return m, nil
 	case "up", "shift+tab", "k":
-		if m.refPicker.cursor > 0 {
-			m.refPicker.cursor--
-		}
+		m.moveRefCursor(-1)
 		return m, nil
 	case "enter":
 		return m.commitRefPick()
@@ -221,32 +219,91 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// moveRefCursor moves the cursor one row, inside the rows shown.
+func (m *model) moveRefCursor(delta int) {
+	to := m.refPicker.cursor + delta
+	shown := m.refPicker.filteredRefItems()
+	if m.refPicker.noMatches() || to < 0 || to > len(shown) {
+		return
+	}
+	m.refPicker.cursor = to
+	m.refPicker.moved = true
+	m.refPicker.chosen = ""
+	if to > 0 {
+		m.refPicker.chosen = shown[to-1].ID
+	}
+}
+
+// chosenRow finds the row the arrows chose in the rows shown now, by id: its
+// number changes with the search. False when no row was chosen or it is hidden.
+func (p refPickerState) chosenRow() (int, bool) {
+	if !p.moved || p.noMatches() {
+		return 0, false
+	}
+	if p.chosen == "" {
+		return 0, true
+	}
+	for i, d := range p.filteredRefItems() {
+		if d.ID == p.chosen {
+			return i + 1, true
+		}
+	}
+	return 0, false
+}
+
+// setRefFilter changes the search. The cursor stays on the row the arrows
+// chose. Without one, or once new text hides it, the cursor is on the first
+// match while there is text, and back on the row it came from when the text is
+// gone: enter must not swap in a value nobody chose.
+func (m *model) setRefFilter(filter string) {
+	p := &m.refPicker
+	if p.filter == "" {
+		p.home, p.moved = p.cursor, false
+	}
+	p.filter = filter
+	if row, ok := p.chosenRow(); ok {
+		p.cursor = row
+		return
+	}
+	p.moved = false
+	p.cursor = 1
+	if filter == "" {
+		p.cursor = p.home
+	}
+	m.clampRefCursor()
+}
+
 // clampRefCursor keeps the cursor inside the filtered row span after the
-// filter narrows (row 0 is always the "(clear)" pin).
+// filter changes. Only the arrows put a search on row 0, the "(clear)" pin:
+// with no matches the cursor waits on row 1, where the first match will show up.
 func (m *model) clampRefCursor() {
 	if n := len(m.refPicker.filteredRefItems()); m.refPicker.cursor > n {
 		m.refPicker.cursor = n
 	}
+	if m.refPicker.cursor == 0 && m.refPicker.filter != "" {
+		m.refPicker.cursor = 1
+	}
 }
 
-// commitRefPick writes the picked value into dirtyValues — the bare published
+// commitRefPick makes the picked value an unsaved edit — the bare published
 // id for a document row, "" for the "(clear)" row — exactly the content value
 // the server expects for a reference field (matches Studio's select-ref /
 // clear-ref). The save itself stays on ctrl+s like every other field edit.
+// A search without matches picks nothing and stays open.
 func (m model) commitRefPick() (tea.Model, tea.Cmd) {
 	p := m.refPicker
+	if p.noMatches() {
+		return m, nil
+	}
 	m.refPicker = refPickerState{}
 
-	if m.dirtyValues == nil {
-		m.dirtyValues = make(map[string]string)
-	}
 	shown := p.filteredRefItems()
 	if p.cursor == 0 {
-		m.dirtyValues[p.fieldName] = ""
+		m.setEdit(p.fieldName, "")
 	} else if p.cursor-1 < len(shown) {
 		doc := shown[p.cursor-1]
 		id := publishedID(doc.ID)
-		m.dirtyValues[p.fieldName] = id
+		m.setEdit(p.fieldName, id)
 		if m.refTitles == nil {
 			m.refTitles = make(map[string]string)
 		}
@@ -254,8 +311,6 @@ func (m model) commitRefPick() (tea.Model, tea.Cmd) {
 	} else {
 		return m, nil
 	}
-	m.dirty = true
-	m.applyDirtyToDoc()
 	m.refreshViewport()
 	return m, nil
 }
@@ -332,7 +387,7 @@ func (m model) renderRefPicker(width, height int) string {
 		start = m.refPicker.cursor - maxRows + 1
 	}
 	end := minInt(start+maxRows, total)
-	if start == 0 {
+	if start == 0 && !m.refPicker.noMatches() {
 		lines = append(lines, renderRefRow("∅", "(clear)", "", m.refPicker.cursor == 0))
 	}
 	for i, d := range shown {

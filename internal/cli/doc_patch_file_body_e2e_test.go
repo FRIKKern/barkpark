@@ -119,6 +119,9 @@ func newFilePatchHarness(t *testing.T, withFile bool) *filePatchHarness {
 	t.Helper()
 	h := &filePatchHarness{t: t}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/v1/data/doc/") {
 			_, _ = w.Write([]byte(theUnclaimedSmokeDoc))

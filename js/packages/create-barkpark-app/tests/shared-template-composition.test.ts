@@ -107,6 +107,7 @@ describe('shared template composition', () => {
         'next.config.mjs',
         'package.json.tmpl',
         'postcss.config.js',
+        'seeds/write.ts',
         'tsconfig.json',
       ].sort(),
     )
@@ -114,7 +115,7 @@ describe('shared template composition', () => {
 
   it('every shared file is byte-identical between the two generated apps', async () => {
     const sharedRels = (await listFiles(SHARED_DIR)).map(destRel)
-    expect(sharedRels.length).toBe(17)
+    expect(sharedRels.length).toBe(18)
 
     const differing: string[] = []
     for (const rel of sharedRels) {

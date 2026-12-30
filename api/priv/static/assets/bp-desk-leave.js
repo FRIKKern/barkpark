@@ -18,9 +18,13 @@
 // A link in an open modal dialog (a search hit) closes that dialog first,
 // else the question would open under it, out of the mouse's reach.
 //
+// ENTER IN THE SEARCH. No link is clicked: the server decides, and says
+// `bp:desk-leave-asked` once the question is drawn. The search, still open
+// over it, is closed and the question takes the focus.
+//
 // STAY. The server says `bp:desk-leave-stayed` (LiveView sends a pushed
-// event to window too). What the click left is put back: the search dialog
-// it closed, with what was typed, or else the caret where it was in the
+// event to window too). What was left is put back: the search dialog
+// that was closed, with what was typed, or else the caret where it was in the
 // form (a field's offsets, or a rich text's character offset: its nodes
 // may be redrawn), and the pane's scroll.
 //
@@ -33,7 +37,7 @@
 
   var ROOT = "#desk-panes";
   var PANE = "[data-pane-editing]";
-  // What a held-back click left: the dialog it closed, the pane's scroll.
+  // What a held-back click or Enter left: the dialog closed, the pane's scroll.
   var left = null;
   // Where the caret was in the form.
   var field = null;
@@ -61,6 +65,8 @@
   }
 
   function onClick(e) {
+    // Leave: a later question's Stay must not open this one's search again.
+    if (e.target && e.target.closest && e.target.closest("[data-desk-leave-go]")) left = null;
     var link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
     if (!link || !plainClick(e) || link.target === "_blank") return;
     var root = deskRoot(link.ownerDocument);
@@ -83,6 +89,19 @@
     left = { dialog: dialog, scroll: scrolls(pane) };
     if (dialog && dialog.close) dialog.close();
     root.bpPush("desk-leave", { href: to.pathname + to.search + to.hash, kind: link.getAttribute("data-phx-link") || "" });
+  }
+
+  // The question over Enter is drawn (LiveView sends the event after the
+  // patch). A modal search makes everything outside it inert, so the
+  // question could not take the focus when it was drawn: it takes it now.
+  function asked() {
+    var search = document.getElementById("dk-search-dialog");
+    if (!search || !search.open || !search.close) return;
+    var root = deskRoot(document);
+    left = { dialog: search, scroll: scrolls(root && root.querySelector(PANE)) };
+    search.close();
+    var stay = document.querySelector("#dk-leave-host [data-modal-focus]");
+    if (stay) stay.focus();
   }
 
   function noteField(e) {
@@ -139,7 +158,8 @@
   document.addEventListener("click", onClick, true);
   document.addEventListener("focusout", noteField, true);
   document.addEventListener("selectionchange", noteField);
+  window.addEventListener("phx:bp:desk-leave-asked", asked);
   window.addEventListener("phx:bp:desk-leave-stayed", stayed);
 
-  window.BarkparkDeskLeave = { onClick: onClick, stayed: stayed };
+  window.BarkparkDeskLeave = { onClick: onClick, asked: asked, stayed: stayed };
 })();

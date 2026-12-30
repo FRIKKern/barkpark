@@ -181,7 +181,9 @@ func runCmuxHook(out *writer, g globals, ctx manifest.Context, args []string) (c
 		if debug {
 			out.errf("cmux hook %s: %s", event, msg)
 		}
-		writeHookBreadcrumb(event, worker, task, msg)
+		if !dryRun {
+			writeHookBreadcrumb(event, worker, task, msg)
+		}
 	}
 
 	// Drain stdin best-effort (Claude writes the hook JSON there). We key on env,

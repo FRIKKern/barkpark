@@ -115,6 +115,8 @@
   const PAPER_OP_RETRY_TTL_MS = 60 * 60 * 1000;
   // How many times one batch may be resent on a newer revision without asking.
   const PAPER_AUTO_REBASE_LIMIT = 3;
+  // The server's names for operations it refuses every time (shared/paper/refused_ops.ex).
+  const PAPER_REFUSED_OPS = new Set(["block_not_found", "type_mismatch", "duplicate_id", "locked_block", "constraint"]);
   const PAPER_CONTEXTUAL_HISTORY_LIMIT = 100;
   const PAPER_CANVAS_LEASES = Symbol("bpPaperCanvasLeases");
   const PAPER_CANVAS_LEASE_PENDING = Symbol("bpPaperCanvasLeasePending");
@@ -819,6 +821,33 @@
     });
   }
 
+  // A block bridge keeps each save until it is answered. A flush sends the oldest
+  // unanswered one again, and waits for all of them.
+  function bpPaperTrackSave(hook, { entry, promise }) {
+    if (entry) hook._mutationEntries.push(entry);
+    const pending = promise.finally(() => hook._pendingSaves.delete(pending));
+    hook._pendingSaves.add(pending);
+    return pending;
+  }
+
+  function bpPaperRetrySave(hook) {
+    if (hook._pendingSaves.size || !hook._mutationEntries.length) return;
+    const promise = hook._exitCoordinator?.retryMutation(hook._mutationEntries[0]);
+    if (promise) bpPaperTrackSave(hook, { promise });
+  }
+
+  function bpPaperFlushSaves(hook, event) {
+    bpPaperRetrySave(hook);
+    if (hook._pendingSaves.size) event.detail.waitUntil(
+      Promise.all([...hook._pendingSaves]).then((results) => results.every(Boolean)));
+  }
+
+  function bpPaperReportError(el, code, error) {
+    el?.dispatchEvent?.(new CustomEvent("bp-error", {
+      detail: { code, error: error || "" }, bubbles: true, composed: true,
+    }));
+  }
+
   function bpPaperContextualHistoryStep(value, requestId, expectedAction) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     if (Object.keys(value).sort().join("\n") !== "action\nref\nversion") return null;
@@ -1116,31 +1145,35 @@
         return true;
       };
 
+      const saveStatus = () => main.querySelector('[data-test-id="bp-paper-footer-save"][role="status"]');
       const setSaveStatus = (text, force = false) => {
-        const status = main.querySelector(
-          '[data-test-id="bp-paper-footer-save"][role="status"]',
-        );
+        const status = saveStatus();
         if (status && (force || bpPaperTransientSaveStatus(main, status.textContent.trim()))) {
           status.textContent = bpPaperT(main, text);
         }
       };
 
+      let shownRefusal = ""; // stays while any refused edit is unsaved; only a pause shows over it
       const renderSaveStatus = (acknowledged = false) => {
+        const refusal = [...sources.values()].findLast((record) => record.refused)?.refused || "";
+        const force = Boolean(refusal || shownRefusal);
+        shownRefusal = refusal;
         const invalidFallback = [...sources].some(([source, record]) =>
           record.dirty && source.isConnected &&
           source.matches?.(".bp-paper-edit-form[phx-change]") &&
           source.checkValidity?.() === false);
         if (conflict || detachedReferenceDrafts.length) {
-          return setSaveStatus("Save paused — review required.");
+          return setSaveStatus("Save paused — review required.", force);
         }
         if (invalidFallback) {
-          return setSaveStatus("Unsaved changes — fix invalid fields.");
+          return setSaveStatus("Unsaved changes — fix invalid fields.", force);
         }
-        if (mutationPaused) return setSaveStatus("Save paused — retry required.");
+        if (mutationPaused) return setSaveStatus("Save paused — retry required.", force);
+        if (refusal) return setSaveStatus(refusal, true);
         if (coordinator.hasUnsaved() || mutationActive || mutationQueue.length) {
-          return setSaveStatus("Saving…");
+          return setSaveStatus("Saving…", force);
         }
-        setSaveStatus(acknowledged ? "✓ Auto-saved" : "", acknowledged);
+        setSaveStatus(acknowledged ? "✓ Auto-saved" : "", acknowledged || force);
       };
 
       const identityFor = (source) => {
@@ -1334,6 +1367,7 @@
           const record = sources.get(token.source);
           if (!record) return;
           record.active = Math.max(0, record.active - 1);
+          if (saved === true) record.refused = null;
           if (saved === true && record.active === 0 && record.version === token.version) {
             record.dirty = false;
           }
@@ -1547,11 +1581,22 @@
               expiresAt: Date.now() + PAPER_OP_RETRY_TTL_MS,
               waiters: [],
             };
+            // A field's save covers what was written when it joined the queue.
+            // Words written after that stay unsaved until their own save.
+            if (record && source.matches?.("form[data-paper-field-flush]")) {
+              if (!record.dirty) {
+                record.version += 1;
+                record.dirty = true;
+              }
+              entry.formVersion = record.version;
+            }
             mutationById.set(requestId, entry);
             mutationQueue.push(entry);
           }
           const promise = new Promise((resolve) => entry.waiters.push(resolve));
           mutationPaused = false;
+          // Queued, and kept: Keep mine sends it. But nobody waits for that.
+          if (conflict) coordinator._answerNo();
           coordinator._pumpMutations();
           renderHistoryControls();
           return { requestId: entry.requestId, promise, entry };
@@ -1669,6 +1714,12 @@
         const waiters = entry.waiters.splice(0);
         waiters.forEach((resolve) => resolve(saved));
       };
+      // The page is stopped: whoever waits for a queued save hears no, and the
+      // save stays in the queue. A save under way gets its own answer.
+      coordinator._answerNo = () => {
+        mutationQueue.slice(mutationActive ? 1 : 0)
+          .forEach((entry) => coordinator._resolveWaiters(entry, false));
+      };
       coordinator._recordForwardHistory = (entry, reply) => {
         if (entry.kind === "history") return;
         if (reply?.changed !== false) contextualHistory.redo.length = 0;
@@ -1696,6 +1747,17 @@
         renderHistoryControls();
         return true;
       };
+      // End the head of the queue without a save, and release what waits behind it.
+      const settleRefused = (entry, reply) => {
+        mutationQueue.shift();
+        mutationById.delete(entry.requestId);
+        mutationPaused = false;
+        coordinator._notifyResult(entry, false, reply);
+        coordinator._resolveWaiters(entry, false);
+        renderHistoryControls();
+        coordinator._pumpMutations();
+        return true;
+      };
       coordinator._terminalHistoryFailure = (entry, reply) => {
         if (entry.kind !== "history" || reply?.request_id !== entry.requestId) return false;
         const reason = reply?.rejected || reply?.error || reply?.code ||
@@ -1703,17 +1765,10 @@
         if (!["history_expired", "history_ref_expired", "idempotency_receipt_expired",
               "history_ref_consumed", "history_conflict", "history_unavailable",
               "invalid_history_request"].includes(reason)) return false;
-        mutationQueue.shift();
-        mutationById.delete(entry.requestId);
         if (historyTop(entry.historyDirection) === entry.historyStep) {
           entry.historyStep.disabledReason = reason;
         }
-        mutationPaused = false;
-        coordinator._notifyResult(entry, false, reply);
-        coordinator._resolveWaiters(entry, false);
-        renderHistoryControls();
-        coordinator._pumpMutations();
-        return true;
+        return settleRefused(entry, reply);
       };
       // Paper masters (task-3b6e562e916c8ce4): a master insert the server
       // REFUSED (the master is gone or outside this paper's scope) will never
@@ -1722,14 +1777,7 @@
       coordinator._terminalMasterFailure = (entry, reply) => {
         if (entry.kind !== "master" || reply?.request_id !== entry.requestId) return false;
         if (!["master_not_found", "masters_unavailable", "invalid_master_request"].includes(reply?.rejected)) return false;
-        mutationQueue.shift();
-        mutationById.delete(entry.requestId);
-        mutationPaused = false;
-        coordinator._notifyResult(entry, false, reply);
-        coordinator._resolveWaiters(entry, false);
-        renderHistoryControls();
-        coordinator._pumpMutations();
-        return true;
+        return settleRefused(entry, reply);
       };
       // A canvas Terminal / Stage pick the server REFUSED (task-f3c8acd1e09a0eda).
       // The block was never inserted locally, so there is nothing to retry or
@@ -1738,32 +1786,18 @@
       // conflict keeps the ordinary retry / conflict path.
       coordinator._terminalSlashFailure = (entry, reply) => {
         if (entry.kind !== "slash" || reply == null || reply?.conflict === true) return false;
-        mutationQueue.shift();
-        mutationById.delete(entry.requestId);
-        mutationPaused = false;
-        coordinator._notifyResult(entry, false, reply);
-        coordinator._resolveWaiters(entry, false);
-        renderHistoryControls();
-        coordinator._pumpMutations();
-        return true;
+        return settleRefused(entry, reply);
       };
-      // A canvas batch the server REFUSED with a lifecycle halt (the hollow
-      // ratchet: "a published paper cannot be hollowed out"). Resending the
-      // same batch is refused again, so pausing the queue behind it only
-      // stranded the author on a view storage never held. Settle it like the
-      // master refusal above; the canvas adapter (terminalOnHalt) resyncs its
-      // run to the stored blocks the reply carries.
+      // A canvas batch the server REFUSED (a halt or PAPER_REFUSED_OPS) is refused again if resent:
+      // settle it like the master refusal above. The footer's notice stays on the unsaved draft and
+      // goes with it, also when _notifyResult finds the edit already taken back.
       coordinator._terminalHaltFailure = (entry, reply) => {
         if (!entry.terminalOnHalt || reply?.request_id !== entry.requestId) return false;
-        if (reply?.rejected !== "halted") return false;
-        mutationQueue.shift();
-        mutationById.delete(entry.requestId);
-        mutationPaused = false;
-        coordinator._notifyResult(entry, false, reply);
-        coordinator._resolveWaiters(entry, false);
-        renderHistoryControls();
-        coordinator._pumpMutations();
-        return true;
+        if (reply?.rejected !== "halted" && !PAPER_REFUSED_OPS.has(reply?.rejected)) return false;
+        const record = sources.get(entry.source), painted = saveStatus()?.textContent.trim() || "";
+        if (record) shownRefusal = record.refused = (reply.rejected !== "halted" && reply.reason) ||
+          (bpPaperTransientSaveStatus(main, painted) ? shownRefusal || "Save failed" : painted);
+        return settleRefused(entry, reply);
       };
       coordinator._requestHistory = (direction, source) => {
         const pending = historyPendingEntry();
@@ -1820,11 +1854,7 @@
             console.error(message, error);
           } catch (_) {}
           try {
-            entry.source?.dispatchEvent?.(new CustomEvent("bp-error", {
-              detail: { code: "paper_mutation_result_callback_failed", error: message },
-              bubbles: true,
-              composed: true,
-            }));
+            bpPaperReportError(entry.source, "paper_mutation_result_callback_failed", message);
           } catch (_) {}
         }
       };
@@ -2043,33 +2073,21 @@
       };
       coordinator._expireMutation = (entry) => {
         if (entry.kind === "history") {
-          mutationQueue.shift();
-          mutationById.delete(entry.requestId);
-          if (historyTop(entry.historyDirection) === entry.historyStep) {
-            entry.historyStep.disabledReason = "history_ref_expired";
-          }
-          mutationPaused = false;
-          coordinator._notifyResult(entry, false, {
+          coordinator._terminalHistoryFailure(entry, {
             saved: false,
             request_id: entry.requestId,
             rejected: "history_ref_expired",
           });
-          coordinator._resolveWaiters(entry, false);
-          renderHistoryControls();
-          coordinator._pumpMutations();
           return;
         }
         mutationPaused = true;
+        coordinator._answerNo();
         const message = "Save paused after one hour of retries. Unsaved work remains here; copy it before reloading.";
         const status = main.querySelector('[data-test-id="bp-paper-footer-save"][role="status"]');
         if (status) status.textContent = bpPaperT(main, message);
         if (entry.expiryReported) return;
         entry.expiryReported = true;
-        entry.source?.dispatchEvent?.(new CustomEvent("bp-error", {
-          detail: { code: "paper_mutation_retry_expired", error: message },
-          bubbles: true,
-          composed: true,
-        }));
+        bpPaperReportError(entry.source, "paper_mutation_retry_expired", message);
       };
       coordinator._detachedReferenceDraftIsLocalOnly = (draft) => {
         const record = draft && sources.get(draft.source);
@@ -2300,6 +2318,7 @@
           reloadOnLatest: reply?.reload_on_latest === true,
         };
         mutationPaused = true;
+        coordinator._answerNo();
         coordinator._renderConflict();
         renderSaveStatus();
       };
@@ -2624,8 +2643,8 @@
         const token = entry.trackDraft === false ? null : coordinator.beginSave(entry.source);
         if (token && entry.source.matches?.(".bp-paper-edit-form[phx-change]")) {
           entry.formVersion ??= token.version;
-          token.version = entry.formVersion;
         }
+        if (token && entry.formVersion != null) token.version = entry.formVersion;
         mutationActive = true;
         let sent;
         try {
@@ -3537,14 +3556,8 @@
                 tableProjectionApplied = observed === true && applied;
                 if (!tableProjectionApplied) {
                   this._exitCoordinator?.markDirty(this.el);
-                  editor?.dispatchEvent?.(new CustomEvent("bp-error", {
-                    detail: {
-                      code: "table_projection_receipt_invalid",
-                      error: "The saved Table result could not be verified. Your draft is retained.",
-                    },
-                    bubbles: true,
-                    composed: true,
-                  }));
+                  bpPaperReportError(editor, "table_projection_receipt_invalid",
+                    "The saved Table result could not be verified. Your draft is retained.");
                 }
               }
               editor?.tableMutationResult?.(op, saved && tableProjectionApplied, result);
@@ -3554,11 +3567,7 @@
             },
           });
           editor?.trackTableMutation?.(op, mutation.requestId);
-          if (mutation.entry) this._mutationEntries.push(mutation.entry);
-          const pending = mutation.promise
-            .finally(() => this._pendingSaves.delete(pending));
-          this._pendingSaves.add(pending);
-          return pending;
+          return bpPaperTrackSave(this, mutation);
         };
         this._onOp = (e) => {
           if (!e.target?.matches?.(
@@ -3585,13 +3594,7 @@
           const editor = this.el.querySelector("bp-paper-editor");
           editor?.flushPendingChanges?.();
           const tableSettlement = editor?.waitForTableSettlement?.();
-          if (!this._pendingSaves.size && this._mutationEntries.length) {
-            const retry = this._exitCoordinator?.retryMutation(this._mutationEntries[0]);
-            if (retry) {
-              const pending = retry.finally(() => this._pendingSaves.delete(pending));
-              this._pendingSaves.add(pending);
-            }
-          }
+          bpPaperRetrySave(this);
           if (this._pendingSaves.size || tableSettlement) {
             event.detail.waitUntil((async () => {
               while (this._pendingSaves.size) {
@@ -3884,11 +3887,7 @@
           if (status) status.textContent = bpPaperT(this.el, message);
           if (entry.errorReported) return;
           entry.errorReported = true;
-          this.el.dispatchEvent(new CustomEvent("bp-error", {
-            detail: { code, error: message },
-            bubbles: true,
-            composed: true,
-          }));
+          bpPaperReportError(this.el, code, message);
         };
         const sendNextOps = () => {
           if (
@@ -3949,16 +3948,9 @@
                   this._opsReconnectRetryRequested = false;
                   if (terminal) {
                     const label = entry.payload.type === "stage" ? "Stage" : "Terminal";
-                    this.el.dispatchEvent(new CustomEvent("bp-error", {
-                      detail: {
-                        code: "paper_slash_insert_refused",
-                        error: typeof result?.error === "string" && result.error !== ""
-                          ? result.error
-                          : `The ${label} was not added. Try + Add block.`,
-                      },
-                      bubbles: true,
-                      composed: true,
-                    }));
+                    bpPaperReportError(this.el, "paper_slash_insert_refused",
+                      typeof result.error === "string" && result.error !== ""
+                        ? result.error : `The ${label} was not added. Try + Add block.`);
                   }
                   sendNextOps();
                 } else {
@@ -3989,14 +3981,8 @@
                   this._opsFailed = false;
                   this._opsReconnectRetryRequested = false;
                   if (terminal) {
-                    this.el.dispatchEvent(new CustomEvent("bp-error", {
-                      detail: {
-                        code: "paper_master_insert_refused",
-                        error: "That master is not available in this paper.",
-                      },
-                      bubbles: true,
-                      composed: true,
-                    }));
+                    bpPaperReportError(this.el, "paper_master_insert_refused",
+                      "That master is not available in this paper.");
                   }
                   sendNextOps();
                 } else {
@@ -4038,9 +4024,11 @@
                   return;
                 }
                 const requestId = entry.mutationEntry?.requestId || entry.requestId;
-                // A halt ends transport only. Retained input still protects the run.
-                if (!saved && result?.rejected === "halted" &&
+                // A final no ends transport only. Retained input still protects the run.
+                const opsRefused = PAPER_REFUSED_OPS.has(result?.rejected);
+                if (!saved && (opsRefused || result?.rejected === "halted") &&
                     result?.request_id === requestId) {
+                  this._opsRefused ||= opsRefused;
                   this._sendingOps = false;
                   this._opsFailed = false;
                   this._opsReconnectRetryRequested = false;
@@ -4053,11 +4041,8 @@
                   if (storedRun && Array.isArray(storedRun.blocks)) {
                     haltedCanvas?.applyServerBlocks?.(storedRun.blocks);
                   }
-                  this.el.dispatchEvent(new CustomEvent("bp-error", {
-                    detail: { code: "paper_ops_halted", error: result.reason || "" },
-                    bubbles: true,
-                    composed: true,
-                  }));
+                  bpPaperReportError(this.el,
+                    opsRefused ? "paper_ops_refused" : "paper_ops_halted", result.reason);
                   sendNextOps();
                   return;
                 }
@@ -4125,7 +4110,7 @@
                 if (saved) {
                   entry.transportRetryable = false;
                   this._opsReconnectRetryRequested = false;
-                  this._opsFailed = false;
+                  this._opsFailed = this._opsRefused = false;
                   sendNextOps();
                 } else {
                   this._opsFailed = true;
@@ -4294,6 +4279,8 @@
         this._onFlushPending = (event) => {
           const wc = this.el.querySelector("bp-paper-canvas");
           wc?.flushPendingChanges?.();
+          // Leaving asks once more, with a fresh diff, for an edit the server refused.
+          if (this._opsRefused && !this._opsQueue.length) wc?.resendPendingOps?.();
           if (this._opsFailed && !this._sendingOps) {
             this._opsFailed = false;
             sendNextOps();
@@ -4640,11 +4627,7 @@
               );
             },
           });
-          if (mutation.entry) this._mutationEntries.push(mutation.entry);
-          const pending = mutation.promise
-            .finally(() => this._pendingSaves.delete(pending));
-          this._pendingSaves.add(pending);
-          return pending;
+          return bpPaperTrackSave(this, mutation);
         };
         const push = (value) => pushOp({
           op: "patch-block",
@@ -4664,18 +4647,7 @@
             this._t = null;
             this._sendPending?.();
           }
-          if (!this._pendingSaves.size && this._mutationEntries.length) {
-            const retry = this._exitCoordinator?.retryMutation(this._mutationEntries[0]);
-            if (retry) {
-              const pending = retry.finally(() => this._pendingSaves.delete(pending));
-              this._pendingSaves.add(pending);
-            }
-          }
-          if (this._pendingSaves.size) {
-            event.detail.waitUntil(
-              Promise.all([...this._pendingSaves]).then((results) => results.every(Boolean))
-            );
-          }
+          bpPaperFlushSaves(this, event);
         };
         this.el.addEventListener("bp-flush-pending", this._onFlushPending);
 
@@ -4846,10 +4818,7 @@
               }
             },
           });
-          if (mutation.entry) this._mutationEntries.push(mutation.entry);
-          const pending = mutation.promise.finally(() => this._pendingSaves.delete(pending));
-          this._pendingSaves.add(pending);
-          return pending;
+          return bpPaperTrackSave(this, mutation);
         };
 
         this._onClick = (event) => {
@@ -4883,20 +4852,7 @@
           this._exitCoordinator?.markDirty(this.el);
           pushSource(src);
         };
-        this._onFlushPending = (event) => {
-          if (!this._pendingSaves.size && this._mutationEntries.length) {
-            const retry = this._exitCoordinator?.retryMutation(this._mutationEntries[0]);
-            if (retry) {
-              const pending = retry.finally(() => this._pendingSaves.delete(pending));
-              this._pendingSaves.add(pending);
-            }
-          }
-          if (this._pendingSaves.size) {
-            event.detail.waitUntil(
-              Promise.all([...this._pendingSaves]).then((results) => results.every(Boolean)),
-            );
-          }
-        };
+        this._onFlushPending = (event) => bpPaperFlushSaves(this, event);
 
         this.el.addEventListener("click", this._onClick);
         this.el.addEventListener("keydown", this._onKeydown);
@@ -5353,32 +5309,25 @@
         this._ownsPaperForm = this._paperForm === this.el;
         this._pendingRequests = new Map();
 
-        const trackFormChange = () => {
-          this._formVersion += 1;
-          this._dirty = true;
-          this._exitCoordinator?.markDirty(this.el);
-        };
-        // The PaperFieldBlock form owns its autosave. LiveView's window-level
-        // phx-change binding would send an UNCORRELATED `inner-change` per
-        // keystroke: the server persists it, the canvas echo then carries a
-        // revision no queued mutation owns, and the coordinator — seeing this
-        // form dirty — reads the author's own save as "changed elsewhere",
-        // pausing every later save (task-e9205d55fc79976e). Stop that binding and
-        // send one debounced, correlated `inner-flush` through the mutation
-        // queue instead, so each field save advances the confirmed revision.
+        // Stop LiveView's per-key inner-change. The queue needs a single
+        // debounced inner-flush with a request id to recognize our own saves
+        // and advance the revision (task-e9205d55fc79976e).
         this._autosaveTimer = null;
+        // Words no save carries yet. `_dirty` alone is also true for words whose
+        // save waits in the queue; saving those again would store them twice.
+        this._hasUnsentWords = () => this._dirty && this._sentVersion !== this._formVersion;
         this._scheduleAutosave = () => {
           clearTimeout(this._autosaveTimer);
           const rawDelay = this.el.getAttribute("phx-debounce");
           const delay = /^\d+$/.test(rawDelay || "") ? Number(rawDelay) : 400;
           this._autosaveTimer = setTimeout(() => {
             this._autosaveTimer = null;
-            if (!this._dirty || !this.el.isConnected) return;
+            if (!this._hasUnsentWords() || !this.el.isConnected) return;
             if (this._pendingSaves.size) {
               // One save at a time from this form: the next one carries the
               // whole form, so wait for the one in flight and send after it.
               Promise.allSettled([...this._pendingSaves]).then(() => {
-                if (this._dirty && !this._autosaveTimer) this._scheduleAutosave();
+                if (this._hasUnsentWords() && !this._autosaveTimer) this._scheduleAutosave();
               });
               return;
             }
@@ -5394,7 +5343,32 @@
           }
         };
         this._lastFormSnapshot = this._paperForm ? formSnapshot() : null;
-        const ownFormChange = (event) => {
+        // The words no answer has said are saved, by input name. The server draws
+        // the whole form in its answer to a save, over words written since in any
+        // input without the focus; they are put back (`_keepWords`). Not in a
+        // list: its inputs are named by place (`[0]`, `tags[1].name`), and after
+        // Undo or another person's change a place can hold another row.
+        this._unsavedWords = new Map();
+        // LiveView calls `updated` only for a form whose HTML differs from the
+        // drawing, and an input's words are not in the HTML. This is.
+        this._markWords = () =>
+          this.el.toggleAttribute("data-paper-field-words", this._unsavedWords.size > 0);
+        this._keepWords = () => {
+          this._unsavedWords.forEach(({ values }, name) => {
+            const left = [...values];
+            for (const control of this._paperForm.elements) {
+              if (control.name !== name) continue;
+              if (control.type === "checkbox" || control.type === "radio") {
+                control.checked = values.includes(control.value);
+              } else {
+                const value = left.shift() ?? "";
+                if (control.value !== value) control.value = value;
+              }
+            }
+          });
+          this._markWords();
+        };
+        this._onFormChange = (event) => {
           event.stopPropagation();
           // A text field's blur `change` repeats the value its `input` events
           // already carried; a second save of the same value would only mint a
@@ -5403,14 +5377,35 @@
           if (event.type === "change" && snapshot != null &&
               snapshot === this._lastFormSnapshot) return;
           this._lastFormSnapshot = snapshot;
-          trackFormChange();
+          this._formVersion += 1;
+          this._dirty = true;
+          this._exitCoordinator?.markDirty(this.el);
+          const { name } = event.target;
+          if (name && !name.includes("[")) this._unsavedWords.set(name, {
+            version: this._formVersion,
+            values: new FormData(this._paperForm).getAll(name),
+          });
+          this._markWords();
           this._scheduleAutosave();
         };
         if (this._ownsPaperForm) {
-          this._onFormInput = ownFormChange;
-          this._onFormChange = ownFormChange;
-          this.el.addEventListener("input", this._onFormInput);
+          this.el.addEventListener("input", this._onFormChange);
           this.el.addEventListener("change", this._onFormChange);
+          // Enter would reload the page. Save new words now or retry the last request.
+          this._onFormSubmit = (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (this._pendingSaves.size) return;
+            if (this._autosaveTimer || this._hasUnsentWords()) {
+              clearTimeout(this._autosaveTimer);
+              this._autosaveTimer = null;
+              this._dirty = false;
+              this._pushForm();
+            } else if (this._fieldMutationEntries.length) {
+              this._trackSave(this._exitCoordinator.retryMutation(this._fieldMutationEntries[0]), this._formVersion);
+            }
+          };
+          this.el.addEventListener("submit", this._onFormSubmit);
           this._onPaperFieldSaveResult = (payload) => {
             const request = payload && this._pendingRequests.get(payload.request_id);
             if (request) request.finish(payload);
@@ -5427,7 +5422,7 @@
             // its parent write participates in the same correlated barrier.
             event.preventDefault();
             event.stopImmediatePropagation();
-            const params = { action: button.getAttribute("phx-value-action") };
+            const params = { action: button.getAttribute("phx-value-action"), op_id: bpPaperRequestId() };
             const index = button.getAttribute("phx-value-index");
             if (index != null) params.index = index;
             bpRunPaperAction(this._exitCoordinator, () => {
@@ -5454,6 +5449,7 @@
         this._pushCorrelated = (event, params, version) => {
           const requestId = this._exitCoordinator?.requestId() || bpPaperRequestId();
           if (!requestId) return this._trackSave(Promise.resolve(false), version);
+          this._sentVersion = version;
           const target = this.el.getAttribute("phx-target") || this.el;
           const send = (wire) => new Promise((resolve) => {
             let finished = false;
@@ -5483,6 +5479,12 @@
                 (entry) => entry !== mutation.entry,
               );
               if ((saved || result?.discarded) && this._formVersion === version) this._dirty = false;
+              if (saved || result?.discarded) {
+                this._unsavedWords.forEach((words, name) => {
+                  if (words.version <= version) this._unsavedWords.delete(name);
+                });
+                this._markWords();
+              }
             },
           });
           if (mutation.entry) this._fieldMutationEntries.push(mutation.entry);
@@ -5544,20 +5546,25 @@
           if (this._paperForm && !this._ownsPaperForm) return;
           clearTimeout(this._autosaveTimer);
           this._autosaveTimer = null;
-          if (!this._pendingSaves.size && this._fieldMutationEntries.length) {
+          // The wait of new words ends here, so they join the queue now, behind a
+          // save that failed. That one is sent again first.
+          if (this._hasUnsentWords()) {
+            this._dirty = false;
+            this._pushForm();
+          } else if (!this._pendingSaves.size && this._fieldMutationEntries.length) {
             this._trackSave(
               this._exitCoordinator.retryMutation(this._fieldMutationEntries[0]),
               this._formVersion,
             );
-          } else if (this._dirty) {
-            this._dirty = false;
-            this._pushForm();
           }
           if (this._pendingSaves.size) {
             event.detail.waitUntil(Promise.all([...this._pendingSaves]).then((results) => results.every(Boolean)));
           }
         };
         this.el.addEventListener("bp-flush-pending", this._onFlushPending);
+      },
+      updated() {
+        this._keepWords();
       },
       destroyed() {
         clearTimeout(this._autosaveTimer);
@@ -5566,8 +5573,9 @@
         this.el.removeEventListener("bp-change", this._on);
         this.el.removeEventListener("focusout", this._onFocusOut);
         this.el.removeEventListener("bp-flush-pending", this._onFlushPending);
-        if (this._onFormInput) this.el.removeEventListener("input", this._onFormInput);
-        if (this._onFormChange) this.el.removeEventListener("change", this._onFormChange);
+        this.el.removeEventListener("input", this._onFormChange);
+        this.el.removeEventListener("change", this._onFormChange);
+        if (this._onFormSubmit) this.el.removeEventListener("submit", this._onFormSubmit);
         if (this._onArrayOpClick) this.el.removeEventListener("click", this._onArrayOpClick, true);
         if (this._paperSaveResultRef != null && typeof this.removeHandleEvent === "function") {
           this.removeHandleEvent(this._paperSaveResultRef);

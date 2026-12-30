@@ -35,6 +35,7 @@
 # consumers.
 
 # The content server's runtime: asdf on the box resolves the repo-root file.
+.tool-versions  .github/actions/barkpark/action.yml
 .tool-versions  .github/workflows/architecture.yml
 .tool-versions  .github/workflows/barkdown-parity.yml
 .tool-versions  .github/workflows/codebase-intel.yml

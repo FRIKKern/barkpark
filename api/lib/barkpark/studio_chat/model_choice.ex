@@ -243,9 +243,17 @@ defmodule Barkpark.StudioChat.ModelChoice do
       else: short
   end
 
-  @doc "The refusal of a name `provider` does not take."
-  @spec unknown_text(String.t()) :: String.t()
-  def unknown_text(provider) do
+  @doc "A model a request names for `provider`, or why it is refused."
+  @spec accept(String.t(), term()) :: {:ok, String.t()} | {:error, String.t()}
+  def accept(provider, value) do
+    cond do
+      not is_binary(value) -> {:error, "model must be a string"}
+      known?(provider, value) -> {:ok, value}
+      true -> {:error, unknown_text(provider)}
+    end
+  end
+
+  defp unknown_text(provider) do
     if offered(provider) == [],
       do: "#{provider} offers no choice of model",
       else: "unknown model. Use #{offered_phrase(provider)}"

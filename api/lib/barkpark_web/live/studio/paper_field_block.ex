@@ -63,6 +63,7 @@ defmodule BarkparkWeb.Studio.PaperFieldBlock do
     TreeCodelistField
   }
 
+  alias BarkparkWeb.Studio.StudioLive.Path, as: FieldPath
   alias Barkpark.Content.SchemaDefinition.Field
 
   # Client-controlled bracket indices (`[N]` / `[0].tags[N]`) drive the arrayOf
@@ -340,12 +341,19 @@ defmodule BarkparkWeb.Studio.PaperFieldBlock do
   # arrayOf structural op (add / remove / move_up / move_down) on THIS block's
   # own list value, replicating the parent `array_op` list helpers. We operate
   # on the component's own value, then send the same patch-block op.
+  #
+  # The value keeps the change when the parent refuses it, and the browser then
+  # sends the same press again: that press is stored as it stands, not made a
+  # second time. `op_id` names the press; Keep mine changes its `request_id`.
   def handle_event("inner-array-op", %{"action" => action} = params, socket) do
+    op_id = params["op_id"] || params["request_id"]
+    last_op_id = socket.assigns[:last_op_id]
     list = List.wrap(socket.assigns.value)
     idx = parse_idx(params["index"])
 
     new_list =
       case action do
+        _ when is_binary(op_id) and op_id == last_op_id -> list
         "add_row" -> ArrayField.add_row(list, empty_element(socket.assigns.field))
         "remove_row" -> ArrayField.remove_row(list, idx)
         "move_up" -> ArrayField.move_up(list, idx)
@@ -353,7 +361,10 @@ defmodule BarkparkWeb.Studio.PaperFieldBlock do
         _ -> list
       end
 
-    {:noreply, persist(socket, new_list, params["request_id"], params["if_rev"])}
+    {:noreply,
+     socket
+     |> assign(:last_op_id, op_id)
+     |> persist(new_list, params["request_id"], params["if_rev"])}
   end
 
   # Fall-through: a stale/forged phx event must not FunctionClauseError-crash
@@ -454,12 +465,12 @@ defmodule BarkparkWeb.Studio.PaperFieldBlock do
   # so params arrive as a flat `%{sub_name => value}` map. Merge over the
   # current map so untouched sub-fields survive a single-field change.
   defp merge_change("composite", current, params) when is_map(params) do
-    Map.merge(current || %{}, params)
+    Map.merge(current || %{}, drop_unused(params))
   end
 
   # localizedText: same flat shape — `%{lang => text}`.
   defp merge_change("localizedText", current, params) when is_map(params) do
-    Map.merge(current || %{}, params)
+    Map.merge(current || %{}, drop_unused(params))
   end
 
   # arrayOf: with `path=""` the row inputs name themselves by their position in
@@ -483,6 +494,7 @@ defmodule BarkparkWeb.Studio.PaperFieldBlock do
     # all derive from `parsed`, so this one guard bounds the entire alloc.
     parsed =
       params
+      |> drop_unused()
       |> Enum.map(fn {k, v} -> {parse_key_path(k), v} end)
       |> Enum.reject(fn {path, _v} ->
         path == [] or Enum.any?(path, &(is_integer(&1) and &1 > @max_array_index))
@@ -513,6 +525,16 @@ defmodule BarkparkWeb.Studio.PaperFieldBlock do
   end
 
   defp merge_change(_type, current, _params), do: current
+
+  # The names LiveView adds for inputs nobody has typed in are not fields, at any
+  # depth `Plug.Conn.Query` nested them to.
+  defp drop_unused(%{} = params) do
+    for {name, value} <- params, not FieldPath.unused_name?(name), into: %{} do
+      {name, drop_unused(value)}
+    end
+  end
+
+  defp drop_unused(value), do: value
 
   # ── Field descriptor construction from inline block config ──────────────────
 

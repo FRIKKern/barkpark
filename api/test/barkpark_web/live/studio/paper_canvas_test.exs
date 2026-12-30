@@ -349,7 +349,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PaperCanvasTest do
         block =
           "../../../../priv/portable_doc_app_packs/goldens/blocks/#{type}.golden.json"
           |> Path.expand(__DIR__)
-          |> File.read!()
+          |> Barkpark.RawFile.read!()
           |> Jason.decode!()
           |> Map.fetch!("input")
           |> Map.put("id", "chat")
@@ -1529,7 +1529,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PaperCanvasTest do
 
     defp studio_live_sources do
       ["lib/barkpark_web/live/studio/studio_live.ex"] ++
-        Path.wildcard("lib/barkpark_web/live/studio/studio_live/**/*.ex")
+        Barkpark.RawPath.wildcard("lib/barkpark_web/live/studio/studio_live/**/*.ex")
     end
 
     # event name => the concatenated bodies of every `handle_event` clause for it.
@@ -1537,7 +1537,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PaperCanvasTest do
       for path <- studio_live_sources(), reduce: %{} do
         acc ->
           path
-          |> File.read!()
+          |> Barkpark.RawFile.read!()
           |> String.split("def handle_event(")
           |> Enum.drop(1)
           |> Enum.reduce(acc, fn chunk, acc ->
@@ -2226,7 +2226,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PaperCanvasTest do
               )
 
     test ".bp-button + .bp-button--primary match the reader in BOTH editor sinks" do
-      reader = File.read!(@reader_css)
+      reader = Barkpark.RawFile.read!(@reader_css)
       reader_btn = button_decls(reader, ".bp-paper-surface .bp-button")
       reader_primary = button_decls(reader, ".bp-paper-surface .bp-button--primary")
 
@@ -2240,7 +2240,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PaperCanvasTest do
 
       for {sink, css} <- [
             {"styles.css", Barkpark.Test.PaperEditorCSS.authored_css!()},
-            {"bp-paper-editor-shell.css", File.read!(@heex_css)}
+            {"bp-paper-editor-shell.css", Barkpark.RawFile.read!(@heex_css)}
           ] do
         assert button_decls(css, ".bp-canvas-action .bp-button") == reader_btn,
                "#{sink}: .bp-canvas-action .bp-button diverged from the reader .bp-button"
@@ -2283,15 +2283,15 @@ defmodule BarkparkWeb.Studio.StudioLive.PaperCanvasTest do
           do: String.trim(line)
     end
 
-    defp this_file, do: File.read!(__ENV__.file)
+    defp this_file, do: Barkpark.RawFile.read!(__ENV__.file)
 
     defp asserted_lines(src) do
       src |> String.split("\n") |> Enum.filter(&String.contains?(&1, "assert"))
     end
 
     defp lib_sources do
-      (Path.wildcard("lib/**/*.ex") ++ Path.wildcard("lib/**/*.heex"))
-      |> Enum.map(&File.read!/1)
+      (Barkpark.RawPath.wildcard("lib/**/*.ex") ++ Barkpark.RawPath.wildcard("lib/**/*.heex"))
+      |> Enum.map(&Barkpark.RawFile.read!/1)
     end
 
     test "every refuted attribute needle names bytes some render can produce" do

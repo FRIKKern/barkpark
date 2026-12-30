@@ -36,7 +36,7 @@ defmodule BarkparkWeb.ChatUserTurn do
 
   require Logger
 
-  import Ecto.Query, only: [where: 3]
+  import Ecto.Query, only: [where: 3, order_by: 3, limit: 2]
 
   alias Barkpark.ChatHosts
   alias Barkpark.Repo
@@ -56,6 +56,9 @@ defmodule BarkparkWeb.ChatUserTurn do
 
   @typedoc "One `attachments` entry after the shape check."
   @type entry :: %{id: String.t(), name: String.t() | nil}
+
+  @typedoc "What a send's answer says about the user row it stored."
+  @type stored_row :: %{id: pos_integer(), seq: pos_integer()}
 
   @doc "The most attachments one message may name."
   @spec max_attachments() :: pos_integer()
@@ -193,6 +196,34 @@ defmodule BarkparkWeb.ChatUserTurn do
   end
 
   @doc """
+  Whether a send may use its Idempotency-Key. Call it before the turn is
+  dispatched.
+
+  The key store forgets a key after 24 hours, but the row stored under it
+  keeps it, and so does a registered host's lease: a turn sent under it again
+  is taken as the first one. So the same key with other words or attachments
+  is `{:error, :idempotency_key_reused}`, the refusal `Plugs.Idempotency`
+  gives within the 24 hours. The same send is `:ok`, a resend. When the row
+  cannot be read, nothing has been sent and the client may retry:
+  `{:error, :turn_not_stored}`.
+
+  An unkeyed send, and the first in a session with no messages, reads nothing.
+  """
+  @spec check_key(StudioChat.Session.t(), String.t(), map(), String.t()) ::
+          :ok | {:error, :idempotency_key_reused | :turn_not_stored}
+  def check_key(%StudioChat.Session{} = session, text, metadata, command_key) do
+    if (session.message_count || 0) > 0 and command_key == Barkpark.Idempotency.held_key() do
+      case stored_row(session.id, user_row(text, metadata, command_key)) do
+        {:ok, nil} -> {:error, :idempotency_key_reused}
+        :unknown -> {:error, :turn_not_stored}
+        _ -> :ok
+      end
+    else
+      :ok
+    end
+  end
+
+  @doc """
   Store the user's row for a turn that was just dispatched, and say what the
   send's answer is (task-583b6031c13b28ac).
 
@@ -202,23 +233,26 @@ defmodule BarkparkWeb.ChatUserTurn do
   attachment pointers) and the turn's `command_key`, the key a registered
   host's lease is made under (task-f2b66baab8a251f2).
 
-  `:ok` (202) when the row is stored. A failed store is tried once more, so a
-  passing fault does not lose the row for good. When it still fails, the
+  `{:ok, %{id, seq}}` (202) when the row is stored, naming that row and no
+  other: it is the insert's own result, or the row found under this turn's
+  `command_key` when it holds the same words and attachments
+  (task-24937c842104d1a4). A failed store is tried once more, so
+  a passing fault does not lose the row for good. When it still fails, the
   answer follows the turn: a registered-host lease the server ends
   (`ChatHosts.withdraw_turn/2`, under the `command_key` the turn was leased
   with) is never run, so it is `{:error, :turn_not_stored}`, the retryable
   `runtime_unavailable`, and the client may send again. A turn the server
   cannot take back runs: a managed turn is already in the provider process,
   a host may already have started the lease, and a lease the server could not
-  end is still handed to the host. That answer stays `:ok`, because a 5xx
-  would invite a second send of a turn that went.
+  end is still handed to the host. That answer is `{:ok, nil}`, a 202 that
+  names no row, because a 5xx would invite a second send of a turn that went.
 
   A store never raises: a refused insert and a database fault are logged and
   count as failed. `append` is `StudioChat.append_message/2`; a test passes
   its own to play a fault.
   """
   @spec persist_sent(StudioChat.Session.t(), String.t(), map(), String.t(), function()) ::
-          :ok | {:error, :turn_not_stored}
+          {:ok, stored_row() | nil} | {:error, :turn_not_stored}
   def persist_sent(
         %StudioChat.Session{} = session,
         text,
@@ -226,56 +260,86 @@ defmodule BarkparkWeb.ChatUserTurn do
         command_key,
         append \\ &StudioChat.append_message/2
       ) do
-    row = %{
-      role: "user",
-      source_markdown: text,
-      metadata: Map.put(metadata, "command_key", command_key)
-    }
+    row = user_row(text, metadata, command_key)
 
     # An insert can commit and still raise (the reply to COMMIT is lost), so
     # a failed store looks for the turn's row before it stores again and
     # before it withdraws the lease. Found, or not knowable: the turn stays
     # sent, never stored twice, never answered "not sent" (task-f2b66baab8a251f2).
     with {:error, _reason} <- persist(session.id, row, append),
-         false <- stored?(session.id, command_key),
+         nil <- stored_row(session.id, row),
          {:error, _reason} <- persist(session.id, row, append),
-         false <- stored?(session.id, command_key),
+         nil <- stored_row(session.id, row),
          "registered_host" <- session.execution_target,
          :ok <- ChatHosts.withdraw_turn(session.id, command_key) do
       {:error, :turn_not_stored}
     else
-      _ -> :ok
+      {:ok, %{id: _, seq: _}} = stored -> stored
+      _ -> {:ok, nil}
     end
   end
 
   @doc """
   `persist_sent/4` for a send that may be a resend: when `command_key` is the
   request's Idempotency hash (`Barkpark.Idempotency.held_key/0`), a turn
-  already stored under it is not stored again (task-3c949e2977c56597). Any
-  other send stores as `persist_sent/4` does, with no extra read.
+  already stored under it is not stored again (task-3c949e2977c56597) and is
+  the row the answer names. Any other send stores as `persist_sent/4` does,
+  with no extra read.
   """
+  @spec persist_sent_once(StudioChat.Session.t(), String.t(), map(), String.t()) ::
+          {:ok, stored_row() | nil} | {:error, :turn_not_stored}
   def persist_sent_once(%StudioChat.Session{} = session, text, metadata, command_key) do
-    if command_key == Barkpark.Idempotency.held_key() and stored?(session.id, command_key) == true,
-      do: :ok,
-      else: persist_sent(session, text, metadata, command_key)
+    with true <- command_key == Barkpark.Idempotency.held_key(),
+         {:ok, _row} = stored <-
+           stored_row(session.id, user_row(text, metadata, command_key)) do
+      stored
+    else
+      _ -> persist_sent(session, text, metadata, command_key)
+    end
   end
 
-  # One query: on the failure path, and before a keyed send stores (above).
-  # `:unknown` when the read fails too.
-  defp stored?(session_id, command_key) do
+  defp user_row(text, metadata, command_key) do
+    %{
+      role: "user",
+      source_markdown: text,
+      metadata: Map.put(metadata, "command_key", command_key)
+    }
+  end
+
+  # The row stored under `row`'s key: one query, on the failure path and
+  # before a keyed send is dispatched and stores (above). `{:ok, nil}` when its
+  # words or attachments are not `row`'s. `nil` when there is none, `:unknown`
+  # when the read fails too.
+  defp stored_row(session_id, %{metadata: %{"command_key" => command_key}} = row) do
     Message
     |> where([m], m.session_id == ^session_id and m.role == "user")
     |> where([m], fragment("?->>'command_key' = ?", m.metadata, ^command_key))
-    |> Repo.exists?()
+    |> order_by([m], m.seq)
+    |> limit(1)
+    |> Repo.one()
+    |> case do
+      nil -> nil
+      stored -> {:ok, if(same_send?(stored, row), do: Map.take(stored, [:id, :seq]))}
+    end
   rescue
     _ -> :unknown
   catch
     :exit, _ -> :unknown
   end
 
+  # The key holds the sender (`Barkpark.Idempotency.hash_key/4`), so the same
+  # key, words and attachments are the same send. The words are read through
+  # the changeset that stored them: it keeps blank text as nil.
+  defp same_send?(stored, row) do
+    sent = Message.changeset(%Message{}, row)
+
+    stored.source_markdown == Ecto.Changeset.get_field(sent, :source_markdown) and
+      stored.metadata == row.metadata
+  end
+
   defp persist(session_id, row, append) do
     case append.(session_id, row) do
-      {:ok, _message} -> :ok
+      {:ok, message} -> {:ok, Map.take(message, [:id, :seq])}
       {:error, reason} -> persist_failed(reason)
     end
   rescue

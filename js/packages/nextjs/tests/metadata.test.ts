@@ -34,6 +34,13 @@ describe('barkparkMetadata', () => {
     expect(barkparkMetadata({ excerpt: 'e', description: 'd' }).description).toBe('e')
   })
 
+  it('uses the document description for the page and share cards when the excerpt is blank', () => {
+    const md = barkparkMetadata({ title: 'About', excerpt: '   ', description: '  Our story  ' })
+    expect(md.description).toBe('Our story')
+    expect(md.openGraph).toMatchObject({ description: 'Our story' })
+    expect(md.twitter).toMatchObject({ description: 'Our story' })
+  })
+
   it('overrides win over doc fields', () => {
     const md = barkparkMetadata(
       { title: 'Doc title', excerpt: 'Doc desc' },

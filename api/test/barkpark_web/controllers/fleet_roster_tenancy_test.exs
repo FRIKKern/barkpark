@@ -51,7 +51,7 @@ defmodule BarkparkWeb.FleetRosterTenancyTest do
 
   use BarkparkWeb.ConnCase, async: true
 
-  alias Barkpark.{Auth, Content, Tasks, TenancyFixtures}
+  alias Barkpark.{Auth, Content, RawFile, RawPath, Tasks, TenancyFixtures}
   alias Barkpark.Tasks.Fleet
 
   @dataset "production"
@@ -177,14 +177,13 @@ defmodule BarkparkWeb.FleetRosterTenancyTest do
     # inside a test, and `__info__(:compile)[:source]` is how it locates one —
     # cwd-independent, so this holds under `mix test` from anywhere.
     test "the global arm is reachable from no HTTP route — the :ops Studio tile is its only caller" do
-      sources = Path.wildcard(Path.join(lib_root(), "**/*.ex"))
+      sources = RawPath.wildcard(Path.join(lib_root(), "**/*.ex"))
 
       refute sources == [],
              "the api/lib source sweep found NOTHING, so every assertion below would pass on " <>
                "an empty list and guard nothing. Fix the sweep — do NOT delete the assertion."
 
-      roster_callers =
-        Enum.filter(sources, fn path -> String.contains?(File.read!(path), "Fleet.roster(") end)
+      roster_callers = Enum.filter(sources, &(RawFile.read!(&1) =~ "Fleet.roster("))
 
       tile = source_of(Barkpark.Plugins.Tasks.Web.FleetLive)
       controller = source_of(BarkparkWeb.TasksController)
@@ -201,7 +200,7 @@ defmodule BarkparkWeb.FleetRosterTenancyTest do
 
       opt_in_callers =
         Enum.filter(roster_callers, fn path ->
-          Regex.match?(@global_opt_in_call, File.read!(path))
+          Regex.match?(@global_opt_in_call, RawFile.read!(path))
         end)
 
       assert opt_in_callers == [tile],
@@ -228,7 +227,7 @@ defmodule BarkparkWeb.FleetRosterTenancyTest do
       web_calls =
         for path <- roster_callers,
             String.starts_with?(path, web_root),
-            line <- String.split(File.read!(path), "\n"),
+            line <- String.split(RawFile.read!(path), "\n"),
             String.contains?(line, "Fleet.roster("),
             do: {Path.relative_to(path, lib_root()), String.trim(line)}
 
