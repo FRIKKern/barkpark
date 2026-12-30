@@ -145,4 +145,27 @@ defmodule Barkpark.Content.Forms.ImageMergeTest do
              row.("b", %{"alt" => "new words"}, "image-new")
            ]
   end
+
+  test "rows with no _key, another put in above them: none takes its neighbour's image" do
+    row = fn alt, ref -> %{"cover" => image(%{"alt" => alt}, ref)} end
+    base = [row.("a0", "image-a"), row.("b0", "image-b")]
+    theirs = [row.("new words", "image-new") | base]
+
+    # The first is untouched, the second has new words.
+    mine = [row.("a0", "image-a"), row.("bA", "image-b")]
+    assert save("cards", mine, base, theirs) == mine
+  end
+
+  test "new words for an image in an object in such a row stay with that image" do
+    page = %{"name" => "page", "type" => "composite", "fields" => [@card]}
+    schema = %{fields: [%{"name" => "rows", "type" => "arrayOf", "of" => page}]}
+    row = fn alt, ref -> %{"card" => %{"cover" => image(%{"alt" => alt}, ref)}} end
+
+    base = [row.("a0", "image-a")]
+    theirs = [row.("new words", "image-new") | base]
+    mine = [row.("aA", "image-a")]
+
+    assert ObjectRebase.onto(%{"rows" => mine}, %{"rows" => base}, %{"rows" => theirs}, schema) ==
+             %{"rows" => mine}
+  end
 end
