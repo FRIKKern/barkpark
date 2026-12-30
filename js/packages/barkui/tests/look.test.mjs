@@ -49,7 +49,10 @@ const SCHEMES = ['light', 'dark']
 function spell(sheet) {
   for (const rule of sheet.rules)
     rule.decls = rule.decls.flatMap((d) => {
-      if (d.prop === 'background' && splitTop(d.value, ',').length === 1) return [d, { ...d, prop: 'background-color' }, { ...d, prop: 'background-image', value: 'none' }]
+      if (d.prop === 'background' && splitTop(d.value, ',').length === 1) {
+        const background = ['position', 'size', 'repeat', 'origin'].map((name) => ({ ...d, prop: `background-${name}`, value: 'initial' }))
+        return [d, { ...d, prop: 'background-color' }, { ...d, prop: 'background-image', value: 'none' }, ...background]
+      }
       // Horizontal, left to right. Keep all four edges, including a later reset of just one.
       const sides = ['block-start', 'inline-end', 'block-end', 'inline-start']
       const spread = (value) => {
@@ -569,6 +572,40 @@ describe('sizes, states and movement', () => {
       expect(off('scale'), name).toBeUndefined()
     }
     expect(get(button('data-pending')(PIN.press))('scale')).toBeUndefined()
+  })
+  it('Share has the same shape, motion and focus in File as in a menu on its own', () => {
+    const states = [...Object.values(PIN), 'data-open', 'data-highlighted', 'data-disabled', 'data-open data-highlighted',
+      'data-disabled data-highlighted', 'data-disabled data-open', ...[PIN.hover, PIN.press, PIN.focus].map((pin) => `data-highlighted ${pin}`)]
+    const corners = [['', ''], ['data-corner="square"', ''], ['', 'data-corner="square"']]
+    const modes = [...Object.keys(SHAPES), 'tools']
+    const toolsCss = pinStates(toolsFile('0.0.0-test', parts))
+    const rows = states.map((s) => `<ui-menu-sub><ui-menu-sub-trigger data-slot="menu-trigger" ${s}>Share</ui-menu-sub-trigger></ui-menu-sub>`).join('')
+    const menu = (state) => `<ui-menu role="none">
+      <ui-menu-trigger role="none"><button data-slot="menu-trigger" data-${state}>File</button></ui-menu-trigger>
+      <ui-menu-content data-slot="menu-content" data-${state}>${state === 'open' ? rows : ''}</ui-menu-content></ui-menu>`
+    const bar = `<ui-menubar data-slot="menubar">${menu('open')}${menu('closed')}</ui-menubar>`
+    expect(modes.length).toBe(3)
+    for (const list of [Object.values(PIN), states, corners, SCHEMES, Object.keys(SCREENS)]) expect(list.length).toBeGreaterThan(0)
+    for (const mode of modes) for (const [screen, media] of Object.entries(SCREENS)) {
+      const look = mode === 'tools' ? cascade(spell(readSheet(toolsCss, media))) : lookOf(mode, screen)
+      for (const scheme of SCHEMES) for (const [outer, inner] of corners) {
+        const doc = page(`<div data-look="clean" ${inner}>${bar}${menu('open')}</div><div ${inner}>${bar}</div>`, `data-barkui ${outer} data-color-scheme="${scheme}"`)
+        const [clean, plain] = doc.body.children
+        const same = (a, b, state) => {
+          const at = `${mode}, ${screen}, ${scheme}, ${outer} / ${inner}, ${state}`
+          const props = [...new Set([...look.properties(a), ...look.properties(b)])]
+          expect(props.length, at).toBeGreaterThan(10)
+          const read = (el) => Object.fromEntries(props.map((p) => [p, look.colour(el, p)?.replace(/\s+/g, ' ') ?? (p === 'clip-path' ? 'none' : undefined)]))
+          expect(read(a), at).toEqual(read(b))
+        }
+        const share = clean.querySelectorAll('ui-menu-sub-trigger')
+        expect(share.length).toBe(2 * states.length)
+        for (const [i, state] of states.entries()) same(share[i], share[states.length + i], state || 'rest')
+        const file = (root, state) => root.querySelector(`ui-menubar button[data-${state}]`)
+        same(file(clean, 'open'), file(plain, 'open'), 'File open')
+        same(file(clean, 'closed'), file(plain, 'closed'), 'File closed')
+      }
+    }
   })
   it('a menu and a popover are there at once and close in 100 ms', () => {
     for (const shape of Object.keys(SHAPES)) for (const slot of ['menu-content', 'popover-content']) {
