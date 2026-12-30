@@ -9,6 +9,8 @@
 //     SecretStore" reds (the blob must hold no bpapp_ token)
 //   • Cancel that leaves the loop running → "cancel" reds on the collect count
 //   • the 410 / 429 endings rendered as a spinner → their copy probes red
+import './support/mockExpoHaptics'
+import { treeText as textOf, textOfInstance } from './support/text'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 
 import App from '../App'
@@ -46,13 +48,6 @@ jest.mock('expo-crypto', () => ({
   getRandomBytes: (n: number) => Uint8Array.from({ length: n }, (_, i) => (i * 29 + 7) % 256),
 }))
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-jest.mock('expo-haptics', () => ({
-  impactAsync: jest.fn(() => Promise.resolve()),
-  notificationAsync: jest.fn(() => Promise.resolve()),
-  selectionAsync: jest.fn(() => Promise.resolve()),
-  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
-  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
-}))
 
 const mockCloudClient = createCloudClient as jest.Mock
 const mockPairingClient = createPairingClient as jest.Mock
@@ -116,37 +111,6 @@ function seedConnected(): void {
     dataset: 'production',
     knownServers: [{ server: A, name: 'Alpha', instanceId: 'inst-a', team: 'Team', dataset: 'production' }],
   })
-}
-
-function textOf(tree: ReactTestRenderer): string {
-  const out: string[] = []
-  const walk = (node: unknown): void => {
-    if (node === null || node === undefined || typeof node === 'boolean') return
-    if (typeof node === 'string' || typeof node === 'number') {
-      out.push(String(node))
-      return
-    }
-    if (Array.isArray(node)) {
-      for (const child of node) walk(child)
-      return
-    }
-    walk((node as { children?: unknown }).children ?? null)
-  }
-  walk(tree.toJSON())
-  return out.join(' ')
-}
-
-function textOfInstance(inst: ReactTestInstance): string {
-  const out: string[] = []
-  const walk = (n: ReactTestInstance | string): void => {
-    if (typeof n === 'string') {
-      out.push(n)
-      return
-    }
-    for (const child of n.children) walk(child)
-  }
-  walk(inst)
-  return out.join(' ')
 }
 
 function pressableWithText(tree: ReactTestRenderer, label: string): ReactTestInstance {

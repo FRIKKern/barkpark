@@ -33,7 +33,10 @@
 //      no pin at all on the arm that paints.
 //   7. EVERY ROW KIND HAS ITS OWN SIZE BUCKET (D65). Without getItemType the
 //      list averages a log handle and a forty-line tool row together.
-import type { ReactElement, ReactNode } from 'react'
+// Mock the native haptics dependency pulled in by ChatSessionScreen.
+import './support/mockExpoHaptics'
+import type { ReactElement } from 'react'
+import { walk, type Walk } from './support/walk'
 import { Text, View } from 'react-native'
 
 import { getChatSession, streamChatEvents, type ChatStreamOptions } from '../src/api/chat'
@@ -104,15 +107,6 @@ jest.mock('../src/api/chat', () => ({
 // TurboModule with no jest mock of its own (the same null stub the sibling
 // suites use — nothing here renders a diagram).
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-// Haptics are garnish; this suite asserts WHICH registry event fires, never
-// the engine.
-jest.mock('expo-haptics', () => ({
-  impactAsync: jest.fn(() => Promise.resolve()),
-  notificationAsync: jest.fn(() => Promise.resolve()),
-  selectionAsync: jest.fn(() => Promise.resolve()),
-  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
-  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
-}))
 
 const theme: Theme = light
 
@@ -754,51 +748,6 @@ describe('memo(TranscriptRow) is not decoration', () => {
 })
 
 /* ── 5. row rendering: the bubble law at ROW level, and the log handle ──────── */
-
-interface Walk {
-  text: string
-  styles: Record<string, unknown>[]
-  presses: (() => void)[]
-  labels: string[]
-  /** Every element TYPE in the subtree, by identity (RN's Text/View objects) —
-   * what a row is BUILT from, which is the only way to say "no document
-   * container here" without guessing at a style shape. */
-  types: unknown[]
-}
-
-function isElement(node: unknown): node is ReactElement {
-  return (
-    !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-  )
-}
-
-function walkNode(node: ReactNode, acc: Walk): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string' || typeof node === 'number') {
-    acc.text += String(node)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc)
-    return
-  }
-  if (!isElement(node)) return
-  acc.types.push(node.type)
-  const p = node.props as Record<string, unknown>
-  if (typeof p.onPress === 'function') acc.presses.push(p.onPress as () => void)
-  if (typeof p.accessibilityLabel === 'string') acc.labels.push(p.accessibilityLabel)
-  if (p.style !== undefined) {
-    const parts = Array.isArray(p.style) ? p.style : [p.style]
-    acc.styles.push(Object.assign({}, ...parts.filter((x) => !!x)) as Record<string, unknown>)
-  }
-  walkNode(p.children as ReactNode, acc)
-}
-
-function walk(node: ReactNode): Walk {
-  const acc: Walk = { text: '', styles: [], presses: [], labels: [], types: [] }
-  walkNode(node, acc)
-  return acc
-}
 
 const toolBlock = [{ type: 'chat-tool-diff', lines: [{ op: '+', text: 'LEAKED_BLOCK' }], added: 1 }]
 

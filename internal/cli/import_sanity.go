@@ -474,7 +474,8 @@ func (s *sanityImport) uploadOne(u string, ctx manifest.Context, id, file string
 	}
 	headers := ctxAuthHeaders(ctx)
 	headers["Content-Type"] = mw.FormDataContentType()
-	status, body, err := doRequest("POST", u, headers, buf.Bytes())
+	client := dispatchClientWithTimeout(importBatchTimeout(buf.Len()))
+	status, body, _, _, err := doRequestUsing(client, "POST", u, headers, buf.Bytes())
 	if err != nil {
 		return "", err
 	}

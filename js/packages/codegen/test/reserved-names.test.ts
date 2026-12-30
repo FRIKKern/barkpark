@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barkpark contributors
 
+import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { generateTypes } from '../src/generate'
 
@@ -23,6 +24,54 @@ const env = (schemas: object[]) => ({
 })
 
 describe('generateTypes — reserved names and duplicates fail loud, never emit invalid TS', () => {
+  it('compiles when document names shadow the generic types used by another schema', async () => {
+    const source = await generateTypes(
+      env([
+        { name: 'array', fields: [] },
+        { name: 'record', fields: [] },
+        { name: 'partial', fields: [] },
+        {
+          name: 'book',
+          fields: [
+            { name: 'tags', type: 'arrayOf', of: { type: 'string' } },
+            { name: 'metadata', type: 'object' },
+            { name: 'title', type: 'localizedText' },
+          ],
+        },
+      ]),
+    )
+    const options = {
+      strict: true,
+      noEmit: true,
+      types: [],
+      lib: ['lib.es2022.d.ts'],
+      target: ts.ScriptTarget.ES2022,
+    }
+    const host = ts.createCompilerHost(options)
+    const read = host.getSourceFile
+    host.getSourceFile = (file, ...args) =>
+      file === 'generated.ts'
+        ? ts.createSourceFile(file, source, options.target)
+        : read(file, ...args)
+    const program = ts.createProgram(['generated.ts'], options, host)
+    expect(ts.getPreEmitDiagnostics(program).map((d) => d.messageText)).toEqual([])
+  })
+
+  it.each([
+    'BarkparkSystemFields',
+    'BarkparkSlug',
+    'BarkparkImage',
+    'BarkparkReference',
+    'BarkparkPortableTextBlock',
+    'BarkparkTypeMap',
+    'BarkparkAnyDocument',
+  ])('refuses a schema that would redeclare %s', async (type) => {
+    const name = type.charAt(0).toLowerCase() + type.slice(1)
+    await expect(generateTypes(env([{ name, fields: [] }]))).rejects.toThrow(
+      `schema #0 ("${name}") would redeclare "${type}"; rename the schema`,
+    )
+  })
+
   it('duplicate schema names name BOTH positions and the colliding interface', async () => {
     await expect(
       generateTypes(env([{ name: 'post', fields: [] }, { name: 'post', fields: [] }])),

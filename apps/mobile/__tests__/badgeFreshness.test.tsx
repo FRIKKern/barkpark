@@ -32,6 +32,8 @@
 //   • collapse TabBar's badge back to a bare number, or App back to an int →
 //     the mounted-shell probe reds: the staleness never reaches the screen
 //   • drop `pushNotice(...)` at the App call site → the push-line probe reds
+import './support/mockExpoHaptics'
+import { treeText as textOf } from './support/text'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 
 import App from '../App'
@@ -61,13 +63,6 @@ jest.mock('../src/api/instance', () => ({
   fetchPrimeBrief: jest.fn(() => Promise.resolve({ inProgress: [], ready: [], counts: {}, help: [] })),
 }))
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-jest.mock('expo-haptics', () => ({
-  impactAsync: jest.fn(() => Promise.resolve()),
-  notificationAsync: jest.fn(() => Promise.resolve()),
-  selectionAsync: jest.fn(() => Promise.resolve()),
-  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
-  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
-}))
 
 const mockRollup = fetchChatRollup as jest.Mock
 
@@ -384,25 +379,6 @@ describe('the mounted App shell carries both signals to the screen', () => {
       dataset: 'production',
       knownServers: [{ server: conn.projectUrl, name: 'bp', dataset: 'production' }],
     })
-  }
-
-  /** Every string leaf the mounted tree paints. */
-  function textOf(tree: ReactTestRenderer): string {
-    const out: string[] = []
-    const walk = (node: unknown): void => {
-      if (node === null || node === undefined || typeof node === 'boolean') return
-      if (typeof node === 'string' || typeof node === 'number') {
-        out.push(String(node))
-        return
-      }
-      if (Array.isArray(node)) {
-        for (const child of node) walk(child)
-        return
-      }
-      walk((node as { children?: unknown }).children ?? null)
-    }
-    walk(tree.toJSON())
-    return out.join(' ')
   }
 
   /** The badge labels the shell is currently announcing. */

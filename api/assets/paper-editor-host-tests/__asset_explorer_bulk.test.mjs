@@ -17,8 +17,9 @@ const BASE = "/w/agency/p/default/v1/media/production";
 // The fake server: `hits` is the library, `answer` decides each delete-many.
 let hits = [];
 let calls = [];
-let memberStatus = 200;
-let answer = (ids) => ({ status: 200, body: { result: { deleted: ids, gone: [], refused: [] } } });
+let memberStatus;
+let answer;
+const deleteAll = (ids) => ({ status: 200, body: { result: { deleted: ids, gone: [], refused: [] } } });
 const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
 window.fetch = async (url, init = {}) => {
   const path = String(url);
@@ -53,6 +54,8 @@ async function mount(n, scope = "/w/agency/p/default") {
   window.document.body.innerHTML = "";
   hits = library(n);
   calls = [];
+  memberStatus = 200;
+  answer = deleteAll;
   const el = window.document.createElement("bp-asset-explorer");
   if (scope) el.setAttribute("scope-prefix", scope);
   el._pageSize = 500;
@@ -186,23 +189,35 @@ confirmDelete.before = 0;
   assert.ok(uploads.every((c) => c.method === "POST" && c.headers["x-requested-with"] === "bp-asset-explorer"));
 }
 
+let failed = 0;
+let passed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`PASS  ${name}`);
+  } catch (e) {
+    failed += 1;
+    console.log(`FAIL  ${name}\n      ${e.message.split("\n").slice(0, 12).join("\n      ")}`);
+  }
+}
+
 // 5. Structure -> Media opens the same library inside the desk. Its tag must
 //    hand over the workspace address, as the Media tab's does; without it an
 //    upload goes to the address that refuses a signed-in account.
-// 6. A 401 says what did not happen, not that the session has ended, and the
-//    first one still stops the run. Both run before either can fail the file.
-const problems = [];
-const check = (name, fn) => {
-  try { fn(); } catch (e) { problems.push(`${name}: ${e.message}`); }
-};
 for (const page of ["media_live.ex", "studio_live/components.ex"]) {
-  const source = readFileSync(new URL(`../../lib/barkpark_web/live/studio/${page}`, import.meta.url), "utf8");
-  const tags = source.match(/<bp-asset-explorer\s[\s\S]*?\/>/g) || [];
-  assert.equal(tags.length, 1, `${page} renders the library once`);
-  const el = await mount(1, /\sscope-prefix=\{[^}]*\bscope_prefix\b[^}]*\}/.test(tags[0]) ? "/w/agency/p/default" : "");
-  await el._uploadFiles([new window.File(["x"], "a.png", { type: "image/png" })]);
-  check(page, () => assert.deepEqual(calls.map((c) => c.path), [`${BASE}/upload`], "uploads to the workspace's address"));
+  await check(page, async () => {
+    const source = readFileSync(new URL(`../../lib/barkpark_web/live/studio/${page}`, import.meta.url), "utf8");
+    const tags = source.match(/<bp-asset-explorer\s[\s\S]*?\/>/g) || [];
+    assert.equal(tags.length, 1, `${page} renders the library once`);
+    const el = await mount(1, /\sscope-prefix=\{[^}]*\bscope_prefix\b[^}]*\}/.test(tags[0]) ? "/w/agency/p/default" : "");
+    await el._uploadFiles([new window.File(["x"], "a.png", { type: "image/png" })]);
+    assert.deepEqual(calls.map((c) => c.path), [`${BASE}/upload`], "uploads to the workspace's address");
+  });
 }
+
+// 6. A 401 says what did not happen, not that the session has ended, and the
+//    first one still stops the run.
 {
   const refusedWith = async (status, act) => {
     const el = await mount(3);
@@ -221,15 +236,355 @@ for (const page of ["media_live.ex", "studio_live/components.ex"]) {
     folder.dispatchEvent(new window.Event("change"));
     await tick(80);
   };
-  const deleted = await refusedWith(401, confirmDelete);
-  check("delete, 401", () => assert.deepEqual(deleted, ["Delete failed (401)"]));
-  const added = await refusedWith(401, addAll);
-  check("add to folder, 401", () => assert.deepEqual(added, ["3 of 3 could not be added"]));
-  const forbidden = await refusedWith(403, addAll);
-  check("add to folder, 403", () => assert.deepEqual(forbidden, ["You do not have permission to change these files."]));
+  await check("delete, 401", async () => {
+    assert.deepEqual(await refusedWith(401, confirmDelete), ["Delete failed (401)"]);
+  });
+  await check("add to folder, 401", async () => {
+    assert.deepEqual(await refusedWith(401, addAll), ["3 of 3 could not be added"]);
+  });
+  await check("add to folder, 403", async () => {
+    assert.deepEqual(await refusedWith(403, addAll), ["You do not have permission to change these files."]);
+  });
 }
-assert.deepEqual(problems, []);
+
+// 7. Another folder is opened: the ticks, the Delete question and the "Delete
+//    anyway" list of the folder that was left go at once. Before, they stayed,
+//    and could delete that folder's files while the new one was open.
+{
+  const file = (id) => ({
+    id: `blob-${id}`,
+    assetDocId: `asset-${id}`,
+    originalName: `${id}.png`,
+    mimeType: "image/png",
+    thumbnailUrl: `/media/files/${id}.png`,
+  });
+  let folders; // folder id -> the files in it
+  let inUse; // files documents use: refused without force
+  let held; // request name -> { wait, open }: the answer waits for open()
+  let broken; // the folder whose files cannot be read
+  // The grid's end comes into view: jsdom has no layout, so the test says when.
+  let atEnd;
+  window.IntersectionObserver = class {
+    constructor(seen) { atEnd = () => seen([{ isIntersecting: true }]); }
+    observe() {}
+    disconnect() {}
+  };
+  const hold = (name) => {
+    let open;
+    const wait = new Promise((r) => (open = r));
+    held[name] = { wait };
+    return async () => {
+      delete held[name];
+      open();
+      await tick();
+    };
+  };
+  window.fetch = async (url, init = {}) => {
+    const path = String(url);
+    const method = init.method || "GET";
+    if (method !== "GET") calls.push({ path, method, headers: init.headers, body: init.body });
+    const folder = (path.match(/\/collections\/([^/?]+)\/assets/) || [])[1];
+    const name = path.endsWith("/delete-many") ? "delete" : folder || (path.includes("/collections") ? (method === "POST" ? "create" : "folders") : "all");
+    const aborted = new Promise((_, no) => {
+      if (init.signal) init.signal.addEventListener("abort", () => no(new window.DOMException("left", "AbortError")));
+    });
+    aborted.catch(() => {});
+    if (held[name]) await Promise.race([held[name].wait, aborted]);
+    if (name === "delete") {
+      const { ids, force } = JSON.parse(init.body);
+      const kept = force ? [] : ids.filter((id) => inUse.includes(id));
+      const deleted = ids.filter((id) => !kept.includes(id));
+      for (const id of Object.keys(folders)) folders[id] = folders[id].filter((f) => !deleted.includes(f.id));
+      const lists = { deleted, gone: [], refused: kept.map((id) => ({ id, referencedByCount: 1 })) };
+      return kept.length ? json(409, { error: { code: "conflict", details: lists } }) : json(200, { result: lists });
+    }
+    if (name === "create") {
+      folders["col-new"] = [];
+      return json(200, { result: { id: "col-new" } });
+    }
+    if (name === "folders") return json(200, { result: { collections: Object.keys(folders).map((id) => ({ id, title: id, kind: "folder" })) } });
+    if (folder && folder === broken) return json(500, {});
+    const list = folder ? folders[folder] : Object.values(folders).flat();
+    const { offset, limit } = Object.fromEntries(new URL(path, "http://localhost/").searchParams);
+    const page = list.slice(Number(offset), Number(offset) + Number(limit));
+    return json(200, { result: { hits: page, total: list.length, facets: {} } });
+  };
+
+  // The library with folder A open and `ticks` ticked in it.
+  async function inFolderA(...ticks) {
+    folders = { "col-a": ["a1", "a2"].map(file), "col-b": ["b1", "b2"].map(file) };
+    inUse = [];
+    held = {};
+    broken = null;
+    const el = await mount(0);
+    openFolder(el, "col-a");
+    await tick();
+    ticks.forEach((id) => clickBox(el, id));
+    return el;
+  }
+  const openFolder = (el, id) => Array.from(el.querySelectorAll(".bp-ae-collection")).find((b) => b.dataset.id === id).click();
+  const clickBox = (el, id) => el.querySelector(`.bp-ae-tick[data-tick-id="asset-${id}"]`)?.click();
+  const newFolder = async (el) => {
+    el.querySelector(".bp-ae-new-collection").focus();
+    el.querySelector(".bp-ae-new-collection").click();
+    el.querySelector(".bp-ae-modal-submit").click();
+    await tick();
+  };
+  const question = (el) => el.querySelector(".bp-ae-bulk-confirm");
+  const yes = async (el) => {
+    question(el)?.querySelector(".bp-ae-bulk-confirm-ok").click();
+    await tick();
+  };
+  // Everything a quick user can try on what is still on screen.
+  async function tryToDelete(el, id) {
+    clickBox(el, id);
+    const card = el.querySelector(`[data-id="asset-${id}"]`);
+    card?.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+    el.querySelector(".bp-ae-tick")?.focus();
+    if (window.document.activeElement === window.document.body) el.querySelector(".bp-ae-card")?.focus();
+    window.document.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true, cancelable: true }));
+    el.querySelector(".bp-ae-bulk-delete").click();
+    await yes(el);
+    el.querySelector(".bp-ae-bulk-force")?.click();
+    await yes(el);
+  }
+  const panel = (el) => el.querySelector(".bp-ae-bulk-refused");
+  // jsdom gives focus to a hidden button too; a browser does not.
+  const focusSeen = (el) => {
+    const at = window.document.activeElement;
+    return at !== el && el.contains(at) && !at.closest("[hidden]");
+  };
+  const toast = (el) => el.querySelector(".bp-ae-toast").textContent;
+  const shown = (el) => Array.from(el.querySelectorAll(".bp-ae-card")).map((c) => c.dataset.id);
+
+  // (a) A question left open while a new folder is on its way.
+  await check("a Delete question does not outlive its folder", async () => {
+    const el = await inFolderA("a1");
+    const created = hold("create");
+    await newFolder(el);
+    el.querySelector(".bp-ae-bulk-delete").click();
+    assert.ok(question(el), "the question is asked in folder A");
+    await created();
+    assert.equal(el._collectionId, "col-new", "the new folder is open");
+    const stayed = !!question(el);
+    await yes(el);
+    assert.deepEqual(deletes(), [], "nothing from folder A is deleted in the new folder");
+    assert.equal(stayed, false, "the question is gone");
+    assert.ok(focusSeen(el), "focus is on something that can be seen");
+  });
+
+  await check("a Delete anyway question does not outlive its folder", async () => {
+    const el = await inFolderA("a1");
+    inUse = ["blob-a1"];
+    el.querySelector(".bp-ae-bulk-delete").click();
+    await yes(el);
+    assert.equal(panel(el).hidden, false, "the file in use is kept and named");
+    const created = hold("create");
+    await newFolder(el);
+    el.querySelector(".bp-ae-bulk-force").click();
+    assert.ok(question(el), "the question is asked in folder A");
+    await created();
+    const stayed = !!question(el);
+    await yes(el);
+    assert.deepEqual(deletes().filter((d) => d.force), [], "nothing is force-deleted in the new folder");
+    assert.equal(stayed, false, "the question is gone");
+    assert.equal(panel(el).hidden, true, "so is the list it came from");
+    assert.ok(focusSeen(el), "focus is on something that can be seen");
+  });
+
+  await check("the Delete anyway list goes when another folder is opened", async () => {
+    const el = await inFolderA("a1");
+    inUse = ["blob-a1"];
+    el.querySelector(".bp-ae-bulk-delete").click();
+    await yes(el);
+    assert.equal(panel(el).hidden, false, "the file in use is kept and named");
+    openFolder(el, "col-b");
+    const stayed = !panel(el).hidden;
+    await tick();
+    el.querySelector(".bp-ae-bulk-force")?.click();
+    await yes(el);
+    assert.deepEqual(deletes().filter((d) => d.force), [], "folder A's file is not force-deleted from folder B");
+    assert.equal(stayed, false, "the list is gone at once");
+  });
+
+  // (b) The old list is still on screen: each way out of folder A.
+  const pill = (el) => el.querySelector('.bp-ae-pill[data-field="collection"]').click();
+  const ways = [
+    ["another folder", "col-b", (el) => openFolder(el, "col-b")],
+    ["All assets", "all", (el) => openFolder(el, "")],
+    ["a file type", "all", (el) => el.querySelector('.bp-ae-filter[data-kind="image"]').click()],
+    ["the folder's pill", "all", pill],
+    ["a new folder, before the folders are read", "folders", newFolder],
+    ["a new folder, before its files are read", "col-new", newFolder],
+  ];
+  for (const [way, name, leave] of ways) {
+    await check(`old ticks and Delete do nothing on the way to ${way}`, async () => {
+      const el = await inFolderA("a1");
+      const arrive = hold(name);
+      await leave(el);
+      const left = ticked(el);
+      assert.deepEqual(shown(el), ["asset-a1", "asset-a2"], "the old list is still on screen");
+      await tryToDelete(el, "a2");
+      assert.deepEqual(deletes(), [], "no file of folder A is deleted");
+      assert.deepEqual(left, [], "the ticks went at once");
+      assert.equal(el.querySelector(".bp-ae-bulk").hidden, true, "so did the bar");
+      await arrive();
+      assert.deepEqual(ticked(el), [], "and none come back with the new list");
+    });
+  }
+
+  await check("a late list of the old folder cannot be deleted from in the new one", async () => {
+    const el = await inFolderA();
+    const listed = hold("col-a");
+    el.querySelector(".bp-ae-sort").dispatchEvent(new window.Event("change"));
+    hold("folders");
+    await newFolder(el);
+    await listed();
+    assert.equal(el._collectionId, "col-new", "the new folder is open");
+    await tryToDelete(el, "a1");
+    assert.deepEqual(deletes(), []);
+  });
+
+  // The next page is asked for while a folder is being made: it is the new
+  // folder's, and must not make the old files on screen count as that folder's.
+  const nextPage = [
+    ["Load more", (el) => el.querySelector(".bp-ae-load-more").click()],
+    ["scrolling to the end", () => atEnd()],
+  ];
+  // Folder A with one of its two files read.
+  async function halfOfFolderA() {
+    const el = await inFolderA();
+    el._pageSize = 1;
+    el.querySelector(".bp-ae-sort").dispatchEvent(new window.Event("change"));
+    await tick();
+    assert.deepEqual(shown(el), ["asset-a1"], "there is more to read in folder A");
+    return el;
+  }
+  for (const [way, more] of nextPage) {
+    for (const [answer, fails] of [["is empty", false], ["cannot be read", true]]) {
+      await check(`${way} on the way to a new folder that ${answer} does not unlock the old files`, async () => {
+        const el = await halfOfFolderA();
+        const listed = hold("folders");
+        if (fails) broken = "col-new";
+        await newFolder(el);
+        more(el);
+        await tryToDelete(el, "a1");
+        await tick();
+        await tryToDelete(el, "a1");
+        assert.deepEqual(deletes(), [], "no file of folder A is deleted in the new folder");
+        assert.deepEqual(shown(el), [], "folder A's files are not shown as the new folder's");
+        broken = null;
+        await listed();
+        assert.deepEqual(shown(el), []);
+        assert.deepEqual(ticked(el), []);
+      });
+    }
+    await check(`control: ${way} in the folder on screen adds the next files and keeps the ticks`, async () => {
+      const el = await halfOfFolderA();
+      clickBox(el, "a1");
+      more(el);
+      await tick();
+      assert.deepEqual(shown(el), ["asset-a1", "asset-a2"]);
+      assert.deepEqual(ticked(el), ["asset-a1"]);
+    });
+  }
+
+  // (c) The answer to a delete comes after its folder was left.
+  await check("a late refusal does not offer Delete anyway in the next folder", async () => {
+    const el = await inFolderA("a1");
+    inUse = ["blob-a1"];
+    const answered = hold("delete");
+    el.querySelector(".bp-ae-bulk-delete").click();
+    await yes(el);
+    openFolder(el, "col-b");
+    await tick();
+    await answered();
+    const offered = !panel(el).hidden;
+    el.querySelector(".bp-ae-bulk-force")?.click();
+    await yes(el);
+    assert.deepEqual(deletes().filter((d) => d.force), [], "folder A's file is not force-deleted from folder B");
+    assert.equal(offered, false, "folder B shows no list from folder A");
+    assert.equal(toast(el), "1 file was not deleted", "it is still said that the file was kept");
+    clickBox(el, "b1");
+    assert.deepEqual(ticked(el), ["asset-b1"], "folder B can be worked in");
+  });
+
+  // Back in folder A, but its list has not come again when the answer does.
+  for (const [seen, slow] of [["after folder B was read", false], ["before folder B was read", true]]) {
+    await check(`a refusal is told to a user who went back ${seen}, also while the list is slow`, async () => {
+      const el = await inFolderA("a1");
+      inUse = ["blob-a1"];
+      const answered = hold("delete");
+      el.querySelector(".bp-ae-bulk-delete").click();
+      await yes(el);
+      if (slow) hold("col-b");
+      openFolder(el, "col-b");
+      await tick();
+      const listed = hold("col-a");
+      openFolder(el, "col-a");
+      await tick();
+      await answered();
+      const told = () => !panel(el).hidden && /1 file was not deleted.*a1\.png/.test(panel(el).textContent);
+      assert.ok(told(), "the file that was kept is named before the list comes");
+      await listed();
+      assert.ok(told(), "and still named after");
+      assert.deepEqual(shown(el), ["asset-a1", "asset-a2"]);
+      el.querySelector(".bp-ae-bulk-force").click();
+      await yes(el);
+      assert.deepEqual(deletes()[1], { ids: ["blob-a1"], force: true }, "Delete anyway works in its own folder");
+    });
+  }
+
+  // (d) Controls: these hold before and after.
+  await check("control: Delete in the folder on screen works, also after a switch", async () => {
+    const el = await inFolderA("a1");
+    openFolder(el, "col-b");
+    await tick();
+    assert.deepEqual(shown(el), ["asset-b1", "asset-b2"]);
+    clickBox(el, "b2");
+    el.querySelector(".bp-ae-bulk-delete").click();
+    await yes(el);
+    assert.deepEqual(deletes(), [{ ids: ["blob-b2"] }]);
+    assert.deepEqual(shown(el), ["asset-b1"]);
+    openFolder(el, "col-a");
+    await tick();
+    clickBox(el, "a1");
+    el.querySelector(".bp-ae-bulk-delete").click();
+    await yes(el);
+    assert.deepEqual(deletes()[1], { ids: ["blob-a1"] });
+  });
+
+  await check("control: a new order in the same folder keeps the ticks and the list", async () => {
+    const el = await inFolderA("a1", "a2");
+    inUse = ["blob-a1"];
+    el.querySelector(".bp-ae-bulk-delete").click();
+    await yes(el);
+    el.querySelector(".bp-ae-sort").dispatchEvent(new window.Event("change"));
+    await tick();
+    assert.deepEqual(ticked(el), ["asset-a1"]);
+    assert.equal(panel(el).hidden, false);
+    el.querySelector(".bp-ae-bulk-force").click();
+    await yes(el);
+    assert.deepEqual(deletes()[1], { ids: ["blob-a1"], force: true });
+  });
+
+  await check("control: back in the folder before the answer, the refusal is offered there", async () => {
+    const el = await inFolderA("a1");
+    inUse = ["blob-a1"];
+    const answered = hold("delete");
+    el.querySelector(".bp-ae-bulk-delete").click();
+    await yes(el);
+    openFolder(el, "col-b");
+    await tick();
+    openFolder(el, "col-a");
+    await tick();
+    await answered();
+    assert.equal(panel(el).hidden, false);
+    assert.match(panel(el).textContent, /a1\.png/);
+  });
+}
 
 dom.window.close();
-console.log("ok asset explorer bulk: one delete-many call, refusals kept and named, chunks of 100, drop uploads, workspace address, true words on a 401");
-process.exit(0);
+console.log(`workspace, refusals and folder switch: ${passed} passed, ${failed} failed`);
+if (!failed) console.log("ok asset explorer bulk: one delete-many call, refusals kept and named, chunks of 100, drop uploads, workspace address, true words on a 401, nothing left over from another folder");
+process.exit(failed ? 1 : 0);
