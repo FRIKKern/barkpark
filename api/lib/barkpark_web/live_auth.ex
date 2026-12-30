@@ -539,8 +539,7 @@ defmodule BarkparkWeb.LiveAuth do
   # self-serve admin surface is the separate follow-up.
   defp authorize_user(socket, session, denial_flash) do
     with %Barkpark.Accounts.User{} = user <- user_from_session(session),
-         %{id: ws_id} <- Barkpark.Tenancy.get_default_workspace(),
-         :ok <- Barkpark.Tenancy.Auth.authorize(user, ws_id, :admin) do
+         true <- admin_page?(user) do
       {:cont, socket |> assign(:current_user, user) |> arm_session_teardown(session)}
     else
       _ ->
@@ -631,13 +630,40 @@ defmodule BarkparkWeb.LiveAuth do
   defp scoped_admin_grant?(:session, api_token, ws),
     do: Barkpark.Tenancy.Auth.workspace_admin?(api_token, ws.id)
 
+  @doc """
+  Whether `principal` may open the admin pages: those of workspace `ws`, or without
+  one the pages that name no workspace. The mounts above ask this, and so does
+  `BarkparkWeb.ChatSenderAccess` for a message that waited: a new rule about who may
+  open them goes in here.
+  """
+  @spec admin_page?(term(), Barkpark.Tenancy.Workspace.t() | nil) :: boolean()
+  def admin_page?(principal, ws \\ nil)
+
+  def admin_page?(%Auth.ApiToken{} = token, nil), do: token_grant?(["admin"], token)
+  def admin_page?(%Barkpark.Accounts.User{} = user, nil), do: default_workspace_admin?(user)
+
+  def admin_page?(%Auth.ApiToken{} = token, ws),
+    do: scoped_admin_grant?(if(dev_root?(token), do: :dev_root, else: :session), token, ws)
+
+  def admin_page?(%Barkpark.Accounts.User{} = user, ws),
+    do: Barkpark.Tenancy.Auth.workspace_admin?(user, ws.id)
+
+  def admin_page?(_principal, _ws), do: false
+
+  defp dev_root?(token) do
+    case dev_browser_token_fallback() do
+      raw when is_binary(raw) -> token.token_hash == Auth.ApiToken.hash_token(raw)
+      nil -> false
+    end
+  end
+
   # User-session arm: same role-only bar, against the TARGET workspace — a
   # Default-workspace admin who is only a member of the URL workspace is
   # denied, and a legit target-workspace admin needs NO Default role at all
   # (the D207 over-tight lockout this clause also fixes).
   defp scoped_admin_authorize_user(socket, session, ws) do
     with %Barkpark.Accounts.User{} = user <- user_from_session(session),
-         true <- Barkpark.Tenancy.Auth.workspace_admin?(user, ws.id) do
+         true <- admin_page?(user, ws) do
       {:cont, socket |> assign(:current_user, user) |> arm_session_teardown(session)}
     else
       # The TARGET workspace is already resolved here (it is this function's

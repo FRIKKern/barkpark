@@ -4,9 +4,8 @@ package cli
 // file to a folder under its file name. --collection <id> adds every asset of
 // a media collection; --transform 'w=800&fm=webp' saves that rendition (the
 // docs/media/IMAGE-TRANSFORMS.md parameters, passed through). Each file is read
-// as for `bp export --media`, but written straight into a hidden file of its
-// own and renamed once whole, so a failed read never leaves bytes under the
-// final name.
+// as for `bp export --media`, into its own hidden file. Only a complete
+// download can replace an existing file, and only with --force.
 
 import (
 	"crypto/rand"
@@ -117,7 +116,7 @@ func parseMediaDownloadArgs(tail []string) (mediaDownloadArgs, error) {
 // control character or is too long. A plain-letters fm replaces the extension.
 func mediaDownloadName(original, id, fm string) string {
 	name := original[strings.LastIndexAny(original, `/\`)+1:]
-	if name == "" || strings.HasPrefix(name, ".") || strings.Contains(name, "..") || len(name) > 200 ||
+	if !filepath.IsLocal(name) || strings.HasPrefix(name, ".") || strings.Contains(name, "..") || len(name) > 200 ||
 		strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		name = id
 	}
@@ -183,7 +182,7 @@ func (m *mediaDownloadNames) isTaken(dir, name string) bool {
 }
 
 func safeMediaDownloadID(id string) bool {
-	return id != "" && !strings.HasPrefix(id, ".") && !strings.ContainsAny(id, "/\\\x00") && len(id) <= 200
+	return filepath.IsLocal(id) && !strings.HasPrefix(id, ".") && !strings.ContainsAny(id, "/\\\x00") && len(id) <= 200
 }
 
 // mediaDownloadGet reads one JSON answer into v; a body past 10 MB is refused.
@@ -241,16 +240,16 @@ func mediaDownloadCollection(ctx manifest.Context, dataset, id string) ([]mediaD
 	}
 }
 
-// mediaDownloadSave fetches one file into a new file beside dest and renames it
+// mediaDownloadSave fetches one file into a new file beside dest and saves it
 // once whole. The new file is hidden, which mediaDownloadName never lets a name
 // be, and is only used if nothing has that name.
-func mediaDownloadSave(client *http.Client, pacer *mediaPacer, ctx manifest.Context, ws string, ref mediaBlobRef, dest string) (error, int) {
+func mediaDownloadSave(client *http.Client, pacer *mediaPacer, ctx manifest.Context, ws string, ref mediaBlobRef, dest string, force bool) (error, int) {
 	part := filepath.Join(filepath.Dir(dest), ".bp-download-"+rand.Text())
 	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
 		return err, exitGeneric
 	}
-	defer os.Remove(part) // after the rename there is nothing left to remove
+	defer os.Remove(part)
 	body, err, code := fetchBlobBody(client, pacer, strings.TrimRight(ctx.Server, "/"), ctx.Token, ws, ref)
 	if err != nil {
 		_ = f.Close()
@@ -260,7 +259,30 @@ func mediaDownloadSave(client *http.Client, pacer *mediaPacer, ctx manifest.Cont
 	if _, _, err, code := writeBlob(body, ref, f); err != nil {
 		return err, code
 	}
-	return os.Rename(part, dest), exitGeneric
+	if force {
+		return os.Rename(part, dest), exitGeneric
+	}
+	// Another download may have finished during the fetch. Link publishes
+	// the whole file without replacing a destination that now exists.
+	err = os.Link(part, dest)
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		// Disks without hard links (such as exFAT) need an exclusive copy.
+		src, openErr := os.Open(part)
+		if openErr != nil {
+			return openErr, exitGeneric
+		}
+		defer src.Close()
+		var dst *os.File
+		dst, err = os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+		if err == nil {
+			_, _, err, code = writeBlob(src, ref, dst)
+			return err, code
+		}
+	}
+	if errors.Is(err, os.ErrExist) {
+		err = fmt.Errorf("%s already exists; --force overwrites it", dest)
+	}
+	return err, exitGeneric
 }
 
 // runMediaDownload is `bp media download`.
@@ -329,7 +351,7 @@ func runMediaDownload(out *writer, g globals, ctx manifest.Context, tail []strin
 			r.Err = fmt.Sprintf("the server named an unsafe id or path %q", as.Path)
 		} else if statErr == nil && !a.force {
 			r.Err = dest + " already exists; --force overwrites it"
-		} else if err, code := mediaDownloadSave(client, pacer, ctx, ws, ref, dest); err != nil {
+		} else if err, code := mediaDownloadSave(client, pacer, ctx, ws, ref, dest, a.force); err != nil {
 			r.Err, r.exit = err.Error(), code
 		} else {
 			r.File = dest

@@ -316,3 +316,29 @@ func TestMediaDownloadChecksNameAgainAfterFailure(t *testing.T) {
 		t.Fatalf("retry chose %q, want low-3.png to keep c with --force", got)
 	}
 }
+
+// Another download can finish after the first check but before this one.
+func TestMediaDownloadKeepsFileCreatedDuringFetch(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "logo.png")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/logo.png") {
+			if err := os.WriteFile(dest, []byte("mine"), 0o644); err != nil {
+				t.Error(err)
+			}
+			_, _ = w.Write([]byte("new"))
+			return
+		}
+		_, _ = w.Write([]byte(`{"result":{"id":"one","originalName":"logo.png","path":"2026/logo.png","size":3}}`))
+	}))
+	defer srv.Close()
+	ctx := manifest.Context{Server: srv.URL}
+	code, stdout, stderr := runDocVerb(runMediaDownload, ctx, globals{}, "one", "--out", dir)
+	if got := readDownloaded(t, dest); code != exitGeneric || got != "mine" ||
+		!strings.Contains(stdout, "already exists") || !strings.Contains(stdout, "0 saved, 1 failed") {
+		t.Fatalf("exit %d, file %q, want a refusal and the original file\n%s%s", code, got, stdout, stderr)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("want only the original file, got %v (%v)", entries, err)
+	}
+}

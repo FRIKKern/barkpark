@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exact live-corpus smoke audit for every published Paper and every reader edge.
 # Emits one JSON summary and exits non-zero if any Paper fails.
+# Progress goes to stderr (see `progress`); stdout is the JSON and nothing else.
 #
 # ── RULING 2026-09-11: the CLI arm `empty_output` IS NOT RETRIED ──────────────
 # Asked (task-cf4c1d8aa8162d8a, opened off PR #15760 / task-3ef7bfabef8c9c73)
@@ -83,6 +84,7 @@
 # BP_FIXTURE_CLI_TRANSPORT(_ONCE) and BP_FIXTURE_CLI_DNS in
 # scripts/audit-paper-readers-test.sh.
 set -uo pipefail
+SECONDS=0 # bash counts up from here; `progress` prints it
 
 server="${BP_AUDIT_SERVER:-guerrilla}"
 base="${BP_AUDIT_BASE_URL:-https://guerrilla.barkpark.cloud}"
@@ -344,6 +346,15 @@ fetch_route() {
   fi
 }
 
+# progress <read> — one line on stderr, so the log of a stopped run tells a slow
+# run from one hung call. Counts and seconds since the start only: never a title,
+# an id, an address or a key.
+progress() {
+  printf 'paper audit: %d of %d read, %d s\n' "$1" "$inventory_count" "$SECONDS" >&2
+}
+
+papers_read=0
+progress 0
 jq -r '.documents[] | (._id // .id // .slug)' "$inventory" | while IFS= read -r id; do
   encoded="$(jq -rn --arg value "$id" '$value|@uri')"
   encoded_ws="$(jq -rn --arg value "$workspace" '$value|@uri')"
@@ -487,6 +498,11 @@ jq -r '.documents[] | (._id // .id // .slug)' "$inventory" | while IFS= read -r 
     --argjson ok "$ok" \
     '{id:$id,ok:$ok,gui:{status:$gui_code,exit:$gui_exit,first_exit:$gui_first_exit,arm:$gui_arm,attempts:$gui_attempts,content:$gui_content},email:{status:$email_code,exit:$email_exit,first_exit:$email_first_exit,arm:$email_arm,attempts:$email_attempts,bytes:$email_bytes,content:$email_content},source:{status:$source_code,exit:$source_exit,first_exit:$source_first_exit,arm:$source_arm,attempts:$source_attempts,kind:$source_kind,valid:$source_ok},cli:{ok:$cli_ok,exit:$cli_exit,arm:$cli_arm,attempts:$cli_attempts,stderr:$cli_stderr},tui:{max_display_width:$tui_max_display_width,overflow_lines:$tui_overflow_lines}}' \
     >>"$results"
+
+  papers_read=$((papers_read + 1))
+  if ((papers_read % 50 == 0 || papers_read == inventory_count)); then
+    progress "$papers_read"
+  fi
 done
 
 structure_input="$tmp/structures.json"

@@ -829,6 +829,29 @@ case "$OP" in
         || echo 'no journal match for $NEEDLE in the last 3 hours'
     "
     ;;
+  tilkobling-prove)
+    # Connection check: does DEPLOY_SSH_KEY open an ssh session as root on the
+    # control plane and on guerrilla? Prints two lines and nothing else:
+    #   cloud=ja|nei
+    #   guerrilla=ja|nei
+    # `ja` is ssh's own exit 0, which needs the login AND the remote `true` to
+    # succeed; no output is read or matched. Everything else is `nei`: a
+    # refused key, an unknown host key, no answer, an empty host. ssh's own
+    # words are dropped, so the log never says which. Both hosts are always
+    # tried; one `nei` makes the job red. READ-ONLY, takes no input.
+    # IdentitiesOnly: only /tmp/deploy_key counts, never a key an agent holds.
+    reach_rc=0
+    for reach in "cloud=${CP_HOST:-}" "guerrilla=${GUERRILLA_HOST:-}"; do
+      if [ -n "${reach#*=}" ] \
+         && timeout 60 $SSH -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 \
+              "root@${reach#*=}" true </dev/null >/dev/null 2>&1; then
+        echo "${reach%%=*}=ja"
+      else
+        echo "${reach%%=*}=nei"; reach_rc=1
+      fi
+    done
+    exit "$reach_rc"
+    ;;
   guerrilla-db-probe)
     # Pool-sizing evidence (task jpf-bl-guerrilla-db-probe-arm; gates
     # jpf-bl-oban-pool-partition): guerrilla's POOL_SIZE, Postgres

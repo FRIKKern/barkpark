@@ -20,6 +20,8 @@
 // TEARDOWN IS LOAD-BEARING: the store owns a real setInterval, so every mount
 // unmounts in a finally. A probe that throws before unmount() strands the
 // interval and hangs the whole run.
+import './support/mockExpoHaptics'
+import { instanceText as textOf } from './support/text'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 
 import { LegendList } from '@legendapp/list/react-native'
@@ -48,13 +50,6 @@ jest.mock('../src/api/chat', () => ({
   fetchChatCapabilities: jest.fn(() => Promise.resolve(undefined)),
 }))
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-jest.mock('expo-haptics', () => ({
-  impactAsync: jest.fn(() => Promise.resolve()),
-  notificationAsync: jest.fn(() => Promise.resolve()),
-  selectionAsync: jest.fn(() => Promise.resolve()),
-  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
-  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
-}))
 
 const mockGet = getChatSession as jest.Mock
 const mockStream = streamChatEvents as jest.Mock
@@ -99,15 +94,28 @@ afterEach(() => {
 
 const live = (): ChatStreamOptions => streams[streams.length - 1]!
 
-async function mount(): Promise<ReactTestRenderer> {
+async function mount(onBack = () => {}): Promise<ReactTestRenderer> {
   let tree: ReactTestRenderer
   await act(async () => {
     tree = create(
-      <ChatSessionScreen connection={conn} sessionId="s1" onBack={() => {}} />,
+      <ChatSessionScreen connection={conn} sessionId="s1" onBack={onBack} />,
     )
   })
   return tree!
 }
+
+test('the chat back button tells screen readers where it goes', async () => {
+  mockGet.mockResolvedValue({ id: 's1', messages: [] })
+  const onBack = jest.fn()
+  const tree = await mount(onBack)
+  try {
+    const back = tree.root.findByProps({ accessibilityLabel: 'Back to sessions' })
+    expect(back.props.accessibilityRole).toBe('button')
+    expect(back.props.onPress).toBe(onBack)
+  } finally {
+    await act(async () => tree.unmount())
+  }
+})
 
 /** Push one SSE frame through the REAL store and let React settle. */
 async function frame(name: string, data: unknown): Promise<void> {
@@ -124,11 +132,6 @@ function list(tree: ReactTestRenderer): ReactTestInstance {
 
 function rowKeys(tree: ReactTestRenderer): string[] {
   return (list(tree).props.data as { key: string }[]).map((r) => r.key)
-}
-
-function textOf(node: ReactTestInstance | string): string {
-  if (typeof node === 'string') return node
-  return node.children.map(textOf).join('')
 }
 
 function pillCount(tree: ReactTestRenderer): number {

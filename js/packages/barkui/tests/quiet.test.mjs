@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
-import { describe as group, expect, it as test } from 'vitest'
+import { beforeAll, describe as group, expect, it as test } from 'vitest'
 import { paintedContrast } from '../../../../design/derive.mjs'
 import { LAYERS } from '../build/dist.mjs'
 import { inPartsLayer } from '../build/css-lint.mjs'
@@ -102,21 +102,21 @@ const ONS = {
 
 describe('with no attribute', () => {
   // Every element of every part against every loose rule is slow work on a busy machine, so each corner is a test of its
-  // own. The sheet and the pages are read once, by the first of them; the matching keeps nothing in between.
-  let once
-  const everyPart = () => {
-    if (once) return once
+  // own. The sheet and the pages are read once, before them and on a limit of their own, so the first corner does not
+  // pay for the reading; the matching keeps nothing in between.
+  let everyPart
+  beforeAll(() => {
     const sheet = readSheet(pinStates(base))
     const rules = sheet.rules.filter((r) => r.layer === null)
     const pages = parts.map((part) => {
       const doc = page(part.example, '')
       return { name: part.name, root: doc.documentElement, all: [...doc.querySelectorAll('*')] }
     })
-    return (once = { rules, loose: cascade({ ...sheet, rules }), pages })
-  }
+    everyPart = { rules, loose: cascade({ ...sheet, rules }), pages }
+  }, 30_000)
   for (const corner of [null, 'soft', 'stitch', 'round', 'square'])
     it(`not one rule of the profile or the smooth corner reaches any part, corner ${corner ?? 'unset'}`, () => {
-      const { rules, loose, pages } = everyPart()
+      const { rules, loose, pages } = everyPart
       expect(rules.length).toBeGreaterThan(30)
       const reached = []
       let read = 0
@@ -328,17 +328,19 @@ describe('the smooth corner', () => {
     const el = doc.getElementById('it')
     return { clip: look.value(el, 'clip-path'), radius: look.value(el, 'border-radius'), image: look.value(el, 'background-image'), ring: look.value(el, 'box-shadow') }
   }
-  it('is on every knit box: 6px, no cut, no stitches, and the ring outside the box', () => {
-    expect(boxes.length).toBe(16)
-    for (const shape of Object.keys(SHAPES)) for (const slots of boxes) for (const html of ['data-corner="smooth"', 'data-profile="quiet"']) {
-      const s = at(html, nest(slots), shape)
-      const where = `${shape}, ${html}, ${slots.join(' ')}`
-      expect(s.clip, where).toBe('none')
-      expect(s.image, where).toBe('none')
-      expect(px(s.radius), where).toBe(6)
-      expect(s.ring.replace(/\s+/g, ' '), where).toMatch(/^0 0 0 2px .+, 0 0 0 4px /)
-    }
-  })
+  // Every box in both shapes, by the corner and by the profile, is slow work on a busy machine, so each pair is a test.
+  for (const shape of Object.keys(SHAPES)) for (const html of ['data-corner="smooth"', 'data-profile="quiet"'])
+    it(`is on every knit box: 6px, no cut, no stitches, and the ring outside the box, ${shape}, ${html}`, () => {
+      expect(boxes.length).toBe(16)
+      for (const slots of boxes) {
+        const s = at(html, nest(slots), shape)
+        const where = slots.join(' ')
+        expect(s.clip, where).toBe('none')
+        expect(s.image, where).toBe('none')
+        expect(px(s.radius), where).toBe(6)
+        expect(s.ring.replace(/\s+/g, ' '), where).toMatch(/^0 0 0 2px .+, 0 0 0 4px /)
+      }
+    })
   it('gives the nearest corner the last word, in both directions and on the box itself', () => {
     const button = '<button id="it" data-slot="button">Save</button>'
     expect(at('data-corner="smooth"', `<div data-corner="soft">${button}</div>`).clip).toMatch(/^polygon/)

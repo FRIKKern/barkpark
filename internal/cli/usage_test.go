@@ -95,6 +95,55 @@ func TestUsageBuiltinLinesSortedAndBounded(t *testing.T) {
 	}
 }
 
+func TestTopUsageDistinguishesVersionFromVerbose(t *testing.T) {
+	for _, tc := range []struct {
+		flag string
+		code int
+	}{
+		{"--help", exitOK},
+		{"-v", exitUsage},
+	} {
+		page, code := captureExecuteCode(t, []string{tc.flag})
+		if code != tc.code {
+			t.Fatalf("bp %s exited %d, want %d", tc.flag, code, tc.code)
+		}
+		for _, pair := range []string{"-V, --version", "-v, --verbose"} {
+			if !strings.Contains(page, pair) {
+				t.Errorf("bp %s usage is missing %q", tc.flag, pair)
+			}
+		}
+	}
+
+	for _, flag := range []string{"-V", "--version"} {
+		got, code := captureExecuteCode(t, []string{flag, "-o", "minimal"})
+		if code != exitOK || strings.TrimSpace(got) != cliVersion {
+			t.Errorf("bp %s -o minimal returned %q (exit %d), want %q (exit 0)", flag, got, code, cliVersion)
+		}
+	}
+}
+
+func TestHelpShowsSupportedFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"--help"}, []string{"-w, --workspace", "-p, --project", "-q, --quiet"}},
+		{[]string{"version", "--help"}, []string{"-o minimal"}},
+		{[]string{"tinker", "--help"}, []string{"-d, --dataset", "-P, --perspective", "published|drafts|raw"}},
+		{[]string{"seed", "--help"}, []string{"-n, --count", "-d, --dataset"}},
+	} {
+		page, code := captureExecuteCode(t, tc.args)
+		if code != exitOK {
+			t.Fatalf("bp %s exited %d: %s", strings.Join(tc.args, " "), code, page)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(page, want) {
+				t.Errorf("bp %s is missing %q", strings.Join(tc.args, " "), want)
+			}
+		}
+	}
+}
+
 func TestUsageCommandShowsArgSummaries(t *testing.T) {
 	cmd := manifest.Command{
 		Noun:    "task",

@@ -21,10 +21,26 @@ defmodule BarkparkWeb.Admin.PluginsLiveTest do
   import Phoenix.LiveViewTest
 
   alias Barkpark.Auth
+  alias Barkpark.Content.SchemaDefinition
+  alias Barkpark.Plugins.Registry
   alias Barkpark.Plugins.RunStatus
+  alias Barkpark.Repo
 
   @admin_token "plugins-admin-test-token"
   @junior_token "plugins-junior-test-token"
+
+  defmodule NoSchemas do
+    @moduledoc false
+    def register_schemas([]), do: []
+    def register_routes(%{phase: :compile, scope: :admin}), do: []
+    def register_workers(%{phase: :boot}), do: []
+    def validate_settings(settings) when is_map(settings) and map_size(settings) == 0, do: :ok
+  end
+
+  defmodule BrokenSchemas do
+    @moduledoc false
+    def register_schemas([]), do: raise("cannot read schema")
+  end
 
   setup %{conn: conn} do
     {:ok, _} =
@@ -52,6 +68,43 @@ defmodule BarkparkWeb.Admin.PluginsLiveTest do
   end
 
   describe "render" do
+    # Plugins-off: these counts come from the three bundled plugins.
+    @tag :requires_plugins
+    test "shows the schemas declared by Tasks, Forms and Tickets", %{conn: conn} do
+      conn = init_test_session(conn, %{"api_token" => @admin_token})
+      {:ok, view, _html} = live(conn, "/w/default/p/default/d/production/studio/_plugins")
+
+      for {plugin, detail} <- [
+            {"tasks", "2 schemas — task, listener"},
+            {"forms", "2 schemas — form_submission, form_endpoint"},
+            {"tickets", "1 schema — ticket"}
+          ] do
+        assert_callback(view, plugin, "register_schemas", "implemented", detail)
+      end
+    end
+
+    test "distinguishes empty callbacks from a schema error", %{conn: conn} do
+      on_exit(fn -> Registry.reset() end)
+      :ok = Registry.register(NoSchemas, %{"plugin_name" => "empty"})
+      :ok = Registry.register(BrokenSchemas, %{"plugin_name" => "broken"})
+
+      conn = init_test_session(conn, %{"api_token" => @admin_token})
+      {:ok, view, _html} = live(conn, "/w/default/p/default/d/production/studio/_plugins")
+
+      assert_callback(view, "broken", "register_schemas", "default", "raised: cannot read schema")
+      assert_callback(view, "empty", "register_schemas", "default", "default (no schemas)")
+      assert_callback(view, "empty", "register_routes", "default", "default (no routes)")
+      assert_callback(view, "empty", "register_workers", "default", "default (no workers)")
+
+      assert_callback(
+        view,
+        "empty",
+        "validate_settings",
+        "default",
+        "default (no settings validation)"
+      )
+    end
+
     # Plugins-off: at least one registered plugin (the card and callback rows render per plugin)
     @tag :requires_plugins
     test "shows plugin card with callback impl/default markers", %{conn: conn} do
@@ -129,15 +182,19 @@ defmodule BarkparkWeb.Admin.PluginsLiveTest do
       assert render(view) =~ "Reloaded all plugins"
     end
 
-    test "refresh button re-renders without changing state", %{conn: conn} do
+    test "opening and refreshing leave plugins, schemas and run status unchanged", %{conn: conn} do
+      before = plugin_state()
       conn = init_test_session(conn, %{"api_token" => @admin_token})
       {:ok, view, _html} = live(conn, "/w/default/p/default/d/production/studio/_plugins")
+
+      assert plugin_state() == before
 
       view
       |> element(~s|button[data-test-action="refresh"]|)
       |> render_click()
 
       assert render(view) =~ "Refreshed."
+      assert plugin_state() == before
     end
   end
 
@@ -165,5 +222,16 @@ defmodule BarkparkWeb.Admin.PluginsLiveTest do
       assert is_binary(render(view))
       assert Process.alive?(view.pid)
     end
+  end
+
+  defp assert_callback(view, plugin, callback, status, detail) do
+    row =
+      ~s|[data-test-plugin="#{plugin}"] [data-test-callback="#{callback}"][data-test-callback-status="#{status}"]|
+
+    assert has_element?(view, row <> " .bp-callback-detail", detail)
+  end
+
+  defp plugin_state do
+    {Registry.all(), MapSet.new(Repo.all(SchemaDefinition)), RunStatus.all()}
   end
 end

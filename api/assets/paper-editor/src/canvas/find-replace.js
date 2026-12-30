@@ -9,8 +9,10 @@
 // undo restores it in one step and run-convert emits one patch per touched block.
 
 import { Extension } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { markCarriesText } from "../inline-codec.js";
 
 export const findReplaceKey = new PluginKey("bpFindReplace");
 
@@ -28,21 +30,33 @@ function foldCase(text) {
   return out;
 }
 
-// Every [from, to) of `query` in the doc's text nodes (a match never crosses a node).
+const isolated = (node) => node.marks.some((mark) => !markCarriesText(mark.type.name));
+
+// Formatting splits text without taking up a position. Blocks and inline objects leave
+// a gap, so each contiguous run maps directly back to document positions.
 export function findMatches(doc, query, caseSensitive) {
-  if (!query) return [];
+  if (!query || /[\r\n\u2028\u2029]/.test(query)) return [];
   const needle = caseSensitive ? query : foldCase(query);
   const matches = [];
-  doc.descendants((node, pos) => {
-    if (!node.isText) return true;
-    const hay = caseSensitive ? node.text : foldCase(node.text);
-    let i = hay.indexOf(needle);
-    while (i !== -1) {
-      matches.push({ from: pos + i, to: pos + i + needle.length });
-      i = hay.indexOf(needle, i + Math.max(1, needle.length));
+  let start = 0, run = "";
+  function flush() {
+    const hay = caseSensitive ? run : foldCase(run);
+    for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + needle.length)) {
+      matches.push({ from: start + i, to: start + i + needle.length });
     }
-    return true;
+    run = "";
+  }
+  doc.descendants((node, pos) => {
+    if (!node.isText) return;
+    const separate = isolated(node);
+    if (separate || pos !== start + run.length) {
+      flush();
+      start = pos;
+    }
+    run += node.text;
+    if (separate) flush();
   });
+  flush();
   return matches;
 }
 
@@ -117,11 +131,13 @@ export function findClear(editor) {
   editor.view.dispatch(editor.state.tr.setMeta(findReplaceKey, { type: "clear" }));
 }
 
+const replacementCarets = new WeakSet();
+
 export function findStep(editor, delta) {
   const st = findReplaceKey.getState(editor.state);
   if (!st || !st.matches.length) return findState(editor);
   editor.view.dispatch(editor.state.tr.setMeta(findReplaceKey, { type: "active", index: st.active + delta }));
-  scrollToActive(editor);
+  if (!replacementCarets.has(editor.state.selection)) scrollToActive(editor);
   return findState(editor);
 }
 
@@ -136,14 +152,36 @@ function scrollToActive(editor) {
   } catch (_) {}
 }
 
-// Replace the active match, then move to the next one. Returns the new state.
+// Use the first letter's marks, including a link that ends inside the match.
+function replaceHit(tr, { from, to }, text) {
+  const first = tr.doc.nodeAt(from);
+  // Inside a single label keep the original non-inclusive mark behavior.
+  if (!text || isolated(first)) return tr.insertText(text, from, to);
+  return tr.replaceWith(from, to, tr.doc.type.schema.text(text, first.marks));
+}
+
+// Map the last original end through all edits, including earlier hits that
+// changed length. The plugin highlights the next hit without selecting it.
+function finish(editor, tr, last) {
+  tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(last.to)));
+  editor.view.dispatch(tr);
+}
+
 export function replaceCurrent(editor, replacement) {
   const st = findReplaceKey.getState(editor.state);
   if (!st || st.active < 0 || !st.matches[st.active]) return findState(editor);
-  const m = st.matches[st.active];
-  const tr = editor.state.tr.insertText(String(replacement ?? ""), m.from, m.to);
-  editor.view.dispatch(tr);
-  return findStep(editor, 0);
+  const hit = st.matches[st.active];
+  const tr = replaceHit(editor.state.tr, hit, String(replacement ?? ""));
+  finish(editor, tr, hit);
+  const after = findState(editor);
+  if (after.count >= st.matches.length) {
+    // The bar immediately steps over matches introduced by the replacement.
+    // Move the highlight only. A later Next or Previous selects as usual.
+    const caret = editor.state.selection;
+    replacementCarets.add(caret);
+    queueMicrotask(() => replacementCarets.delete(caret));
+  }
+  return after;
 }
 
 // Replace every match in ONE transaction (reverse order keeps earlier positions valid).
@@ -151,8 +189,9 @@ export function replaceAll(editor, replacement) {
   const st = findReplaceKey.getState(editor.state);
   if (!st || !st.matches.length) return { replaced: 0, ...findState(editor) };
   const text = String(replacement ?? "");
-  let tr = editor.state.tr;
-  for (let i = st.matches.length - 1; i >= 0; i--) tr = tr.insertText(text, st.matches[i].from, st.matches[i].to);
-  editor.view.dispatch(tr);
+  const tr = closeHistory(editor.state.tr);
+  for (let i = st.matches.length - 1; i >= 0; i--) replaceHit(tr, st.matches[i], text);
+  finish(editor, tr, st.matches[st.matches.length - 1]);
+  editor.view.dispatch(closeHistory(editor.state.tr));
   return { replaced: st.matches.length, ...findState(editor) };
 }
