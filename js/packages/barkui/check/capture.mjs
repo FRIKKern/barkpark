@@ -69,7 +69,7 @@ export async function capture(page, world, clip) {
   if (clip.w < 1 || clip.h < 1) {
     throw new Error(`the check could not read (not a fault of the part): the capture clip is ${clip.w} by ${clip.h} CSS pixels. Each side must be at least one CSS pixel`)
   }
-  await world(() => window.__barkCheck.still('a capture'))
+  await world((_, mark) => window.__barkCheck.still('a capture', mark))
   // The view as the screen shows it (the visual viewport, without scrollbars): what a shot of the view draws.
   const [left, top, vx, vy, vw, vh, zoom, drawn, pageW, pageH] = await world(() => {
     const v = visualViewport
@@ -124,11 +124,11 @@ export async function capture(page, world, clip) {
     } else {
       const png = await screenshot(page, shot)
       if (!inView && !drawn) await world(() => (window.__barkFullShot = true))
-      const was = await world(async ([left, top]) => {
+      const was = await world(async ([left, top], mark) => {
         if (scrollX === left && scrollY === top) return null
         const was = [scrollX, scrollY]
         scrollTo({ left, top, behavior: 'instant' })
-        await window.__barkCheck.still('the page after a capture')
+        await window.__barkCheck.still('the page after a capture', mark)
         return was
       }, [left, top])
       if (!was) return png.toString('base64')
@@ -151,8 +151,8 @@ export async function capture(page, world, clip) {
 /** The first full-page shot can change how the browser lays out and draws the stage. Take it once and
     discard it so the readings that follow use the layout and paint they will be compared against. */
 export async function primeCapture(page, world, stage, who) {
-  const clip = await world(async ([selector, who]) => {
-    await window.__barkCheck.still(who)
+  const clip = await world(async ([selector, who], mark) => {
+    await window.__barkCheck.still(who, mark)
     if (window.__barkFullShot === true) return null
     const r = document.querySelector(selector)?.getBoundingClientRect()
     if (!r) return null
@@ -161,7 +161,7 @@ export async function primeCapture(page, world, stage, who) {
   }, [stage, who])
   if (!clip) return
   await capture(page, world, clip)
-  await world((who) => window.__barkCheck.still(who), who)
+  await world((who, mark) => window.__barkCheck.still(who, mark), who)
 }
 
 // Read the ink against the control's ground, inside a square centred on the control.
@@ -271,21 +271,22 @@ async function inPieces(page, world, clip, at, first) {
     const read = () => ({ boxes, at: boxes.map(stands), open: [...document.querySelectorAll(h.TOP)], backdrop: backdrop() })
     // A scroll's event comes a frame after it, and a script may place a box a frame after a scroll: a read after a
     // scroll waits a frame and for the page at rest.
-    const settled = async () => {
+    const settled = async (mark) => {
+      mark?.('waiting for a frame')
       await new Promise((r) => requestAnimationFrame(r))
-      await h.still('a capture in pieces of the view')
+      await h.still('a capture in pieces of the view', mark)
     }
-    const now = async () => {
-      await settled()
+    const now = async (mark) => {
+      await settled(mark)
       return read()
     }
     // Once the page is back: the boxes where they stood on the first try, or, if they stand elsewhere, once they
     // have stood still for a frame.
-    const steady = async (first) => {
-      let was = await now()
+    const steady = async (first, mark) => {
+      let was = await now(mark)
       if (!stood(first, was)) return was
       for (let i = 1; i < restoreSamples; i++) {
-        const here = await now()
+        const here = await now(mark)
         if (!stood(was, here) && was.backdrop === here.backdrop) return here
         was = here
       }
@@ -326,14 +327,14 @@ async function inPieces(page, world, clip, at, first) {
     for (const p of [...plan.pieces.filter((p) => p.home), ...plan.pieces.filter((p) => !p.home)]) {
       const place = p.home
         ? { view: plan.view }
-        : await world(async ([p, most, hidden]) => {
+        : await world(async ([p, most, hidden], mark) => {
             const h = window.__barkCheck
             const k = window.__barkPieces
             const v = visualViewport
             // Along each axis the page keeps its scroll if the piece fits there, and is otherwise scrolled to it.
             const to = (lo, size, from, span, most) => (lo >= from && lo + size <= from + span ? from : Math.max(0, Math.min(lo, most)))
             scrollTo({ left: to(p.x, p.w, v.pageLeft, v.width, most[0]), top: to(p.y, p.h, v.pageTop, v.height, most[1]), behavior: 'instant' })
-            const here = await k.now()
+            const here = await k.now(mark)
             if (p.x < v.pageLeft || p.y < v.pageTop || p.x + p.w > v.pageLeft + v.width || p.y + p.h > v.pageTop + v.height) return { unsound: 'a piece does not fit in the view' }
             const then = k.first
             const gone = k.opened(then, here)
@@ -358,7 +359,7 @@ async function inPieces(page, world, clip, at, first) {
             if (hide && !k.hiding) {
               h.hideLayers(true)
               k.hiding = true
-              await k.settled()
+              await k.settled(mark)
             }
             return { view: [v.pageLeft, v.pageTop], scroll: [scrollX, scrollY] }
           }, [p, plan.most, plan.hidden], TILED_PLACEMENT_TIMEOUT_MS, 'placing a capture tile')
@@ -376,14 +377,14 @@ async function inPieces(page, world, clip, at, first) {
     }
   }, async () => {
     // The page back where it was, at rest, and every box placed against the view where it stood on the first try.
-    const back = await world(async (at) => {
+    const back = await world(async (at, mark) => {
       const k = window.__barkPieces
       if (k.hiding) {
         window.__barkCheck.hideLayers(false)
         k.hiding = false
       }
       if (scrollX !== at[0] || scrollY !== at[1]) scrollTo({ left: at[0], top: at[1], behavior: 'instant' })
-      return k.stood(k.first, await k.steady(k.first))
+      return k.stood(k.first, await k.steady(k.first, mark))
     }, at, TILED_RESTORE_TIMEOUT_MS, 'restoring scroll after a tiled capture')
     if (back && !ended?.was) ended = { stood: back }
   })

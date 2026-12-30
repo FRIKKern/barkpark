@@ -94,6 +94,15 @@ defmodule BarkparkWeb.QueryReferenceHopTest do
 
   defp sorted_ids(conn, raw, qs), do: ids(conn, raw, qs) |> Enum.sort()
 
+  test "the query guide filters by author and sorts by series in one request",
+       %{conn: conn, raw: raw} do
+    guide = Path.expand("../../../../docs/contracts/query-surface-limits.md", __DIR__)
+    assert [_, qs] = Regex.run(~r/^\?(filter\[\S+&order=\S+)$/m, File.read!(guide))
+
+    # Alpha precedes Beta. Posts without a series come last, in ID order.
+    assert ids(conn, raw, qs) == ["p2", "p1", "p6", "p7"]
+  end
+
   describe "filter through one reference hop" do
     test "eq reads the referenced document, string and _ref spellings alike",
          %{conn: conn, raw: raw} do

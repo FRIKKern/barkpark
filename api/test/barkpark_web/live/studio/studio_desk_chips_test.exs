@@ -68,6 +68,22 @@ defmodule BarkparkWeb.Studio.StudioDeskChipsTest do
     |> Enum.to_list()
   end
 
+  test "the Studio guide's desk link selects the News group", %{conn: conn} do
+    guide = Path.expand("../../../../../docs/studio/user-guide.md", __DIR__)
+    assert [_, query] = Regex.run(~r|^P/studio/<type>(\?desk=\S+)|m, File.read!(guide))
+
+    {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/post") <> query)
+    assert has_element?(view, ~s(.bp-desk-chip[aria-current="true"]), "News")
+  end
+
+  test "without a group named drafts the published post stays visible", %{conn: conn} do
+    {:ok, _} = Content.publish_document("chips-probe-post", "post", @dataset)
+    {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/post") <> "?desk=drafts")
+
+    refute has_element?(view, ~s(.bp-desk-chip[aria-current="true"]))
+    assert has_element?(view, ".bp-doc-row-body", "Chips Probe")
+  end
+
   test "chips are plain links: aria-current on the active one, silence on the rest, no tab lies",
        %{conn: conn} do
     {:ok, _view, html} =

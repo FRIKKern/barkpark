@@ -1999,7 +1999,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
           </div>
           <div class="bp-ae-host" style="flex: 1; display: flex; min-height: 0; overflow: hidden;">
             <bp-asset-explorer
-              dataset={@dataset}
+              dataset={@dataset} scope-prefix={assigns[:scope_prefix] || ""}
               data-token={Map.get(assigns, :api_token_raw, "")}
               data-kind-filter={@media_kind_filter || "all"}
               data-open-path={Paths.studio_path(assigns[:scope_prefix] || "", @nav_path, @dataset)}

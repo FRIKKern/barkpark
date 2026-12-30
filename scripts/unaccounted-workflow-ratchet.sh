@@ -84,7 +84,9 @@
 # 16 after adding S4 exclusions for both jobs in codebase-intel.yml.
 # 16 -> 15, 2026-12-24 (task-e1a041c129b99d23). Measured 16 on bafe3603c and
 # 15 after adding S4 exclusions for both jobs in connectors.yml.
-BASELINE=15
+# 15 -> 14, 2026-12-28. Measured 15 on e87e6229f and 14 after adding
+# the S4 exclusion for the full-corpus job in paper-readers.yml.
+BASELINE=14
 
 set -uo pipefail
 

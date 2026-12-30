@@ -41,7 +41,8 @@ function mediaMatches(params, screen) {
       const [name, value = ''] = feature.split(':').map((s) => s.trim().toLowerCase())
       if (name === 'min-width' || name === 'max-width') {
         const px = parseFloat(value) * (/r?em$/.test(value) ? 16 : 1)
-        return name === 'min-width' ? WIDTH >= px : WIDTH <= px
+        const width = screen.width ?? WIDTH
+        return name === 'min-width' ? width >= px : width <= px
       }
       return screen[name] !== undefined && screen[name] === value
     })

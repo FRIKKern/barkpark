@@ -221,6 +221,36 @@ defmodule BarkparkWeb.SearchMatchFilterParamsTest do
 
   # task-3bbf99d2bce8ee51: collapse=<field> keeps one hit per value.
   describe "collapse" do
+    test "suggestions count formats and stop after the last one", %{conn: conn} do
+      opts = [q: "norsk grammatikk", match: "any", suggest: "true", collapse: "Format"]
+      body = conn |> search(opts) |> json_response(200)
+      assert length(body["documents"]) == 2
+      assert body["count"] == 2
+      assert body["facets"] == %{}
+      assert body["hasMore"] == false
+      assert body["nextOffset"] == nil
+
+      first = scoped_conn() |> search([limit: 1] ++ opts) |> json_response(200)
+      assert first["hasMore"] == true
+      assert first["nextOffset"] == 1
+
+      last =
+        scoped_conn()
+        |> search([limit: 1, offset: first["nextOffset"]] ++ opts)
+        |> json_response(200)
+
+      assert first["documents"] ++ last["documents"] == body["documents"]
+      assert last["hasMore"] == false
+      assert last["nextOffset"] == nil
+    end
+
+    test "group sizes describe the hits returned by recovery", %{conn: conn} do
+      body = conn |> search(q: "norsk zzyzx", collapse: "Format") |> json_response(200)
+      assert body["match"] == "any"
+      assert body["count"] == 2
+      assert body["collapse"]["counts"] |> Map.values() |> Enum.sort() == [1, 2]
+    end
+
     test "one hit per Format, the total counts groups, sizes ride in collapse", %{conn: conn} do
       body = conn |> search(q: "norsk", collapse: "Format") |> json_response(200)
       assert body["count"] == 2
