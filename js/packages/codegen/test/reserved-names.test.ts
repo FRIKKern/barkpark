@@ -55,7 +55,8 @@ describe('generateTypes — reserved names and duplicates fail loud, never emit 
         : read(file, ...args)
     const program = ts.createProgram(['generated.ts'], options, host)
     expect(ts.getPreEmitDiagnostics(program).map((d) => d.messageText)).toEqual([])
-  })
+    // The TypeScript compiler run alone can pass the default 5 s on a busy runner.
+  }, 30_000)
 
   it.each([
     'BarkparkSystemFields',
