@@ -233,6 +233,22 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
       else: socket
   end
 
+  @doc "Follow the lit document across a scroll or refresh of the same search."
+  @spec keep_lit(Phoenix.LiveView.Socket.t(), map()) :: Phoenix.LiveView.Socket.t()
+  def keep_lit(socket, %{searched: q, entries: entries}) when is_binary(q) do
+    # Compare the destinations after tree rows have become links to their children.
+    with ^q <- drawn(socket),
+         ^q <- term(socket.assigns.q),
+         %{next: next} <- Enum.at(rows(socket), socket.assigns.lit),
+         i when is_integer(i) <- Enum.find_index(entries, &(&1.next == next)) do
+      assign(socket, :lit, i)
+    else
+      _ -> socket
+    end
+  end
+
+  def keep_lit(socket, _data), do: socket
+
   @doc "A read landed: keep the light on a row, and open it if Enter asked for that."
   @spec landed(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
   def landed(socket) do
@@ -297,9 +313,20 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
           keyword(),
           String.t(),
           :drafts | :published,
-          Barkpark.Content.CallerContext.t() | nil
+          Barkpark.Content.CallerContext.t() | nil,
+          map()
         ) :: map()
-  def read(type, q, node, dataset, scope, provisional, perspective \\ :drafts, viewer \\ nil) do
+  def read(
+        type,
+        q,
+        node,
+        dataset,
+        scope,
+        provisional,
+        perspective \\ :drafts,
+        viewer \\ nil,
+        query \\ %{}
+      ) do
     case ViewerClamp.list_schema(type, dataset, scope, viewer) do
       {:ok, schema} ->
         opts =
@@ -307,7 +334,6 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
             type: type,
             # The page's perspective: published versions only at `?perspective=published`.
             perspective: perspective,
-            limit: Rows.page(),
             engine: "postgres",
             suggest: true,
             omit_title: hidden_title?(schema, viewer),
@@ -315,17 +341,20 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
             filter_map: Structure.parse_filter(node && node.filter)
           ] ++ scope
 
-        {docs, _total, _meta} = Content.search_documents(q, dataset, opts)
-        # A hit is a list row: its tile and its status marks, as the list's.
-        entries =
-          docs
-          |> Enum.map(&entry(ViewerClamp.for_viewer(&1, schema, viewer), schema))
-          |> rank(q)
-          |> Rows.published(type, dataset, scope)
+        limit = Map.get(query, :limit, Rows.page())
+
+        {entries, total} =
+          pages(q, dataset, opts, 0, limit, fn doc ->
+            entry(ViewerClamp.for_viewer(doc, schema, viewer), schema)
+          end)
+
+        # A save between database reads can put the same document in both.
+        entries = Enum.uniq_by(entries, & &1.next.id)
 
         %{
           title: if(node, do: provisional, else: schema.title || type),
-          entries: entries,
+          entries: Rows.published(entries, type, dataset, scope),
+          more?: entries != [] and length(entries) < total,
           searched: q,
           note: if(entries == [], do: gettext("No results found"))
         }
@@ -338,6 +367,29 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
     # A desk filter the query layer refuses is this pane's to state.
     e in Barkpark.Content.InvalidFilterError ->
       %{title: provisional, entries: [], note: Exception.message(e), searched: q}
+  end
+
+  # DocumentsRetriever returns at most 200 hits per call. Rank each group of
+  # 100 the same way on the first read, on scroll and on refresh.
+  @batch_size 200
+  defp pages(q, dataset, opts, offset, limit, to_entry) do
+    page = [offset: offset, limit: min(limit, @batch_size)]
+    {docs, total, _meta} = Content.search_documents(q, dataset, page ++ opts)
+
+    entries =
+      docs
+      |> Enum.map(to_entry)
+      |> Enum.chunk_every(Rows.page())
+      |> Enum.flat_map(&rank(&1, q))
+
+    next = offset + length(docs)
+
+    if docs != [] and next < total and limit > @batch_size do
+      {rest, total} = pages(q, dataset, opts, next, limit - @batch_size, to_entry)
+      {entries ++ rest, total}
+    else
+      {entries, total}
+    end
   end
 
   # A titleless type copies its preview field into the indexed title column.
