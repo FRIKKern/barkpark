@@ -135,10 +135,12 @@ describe('with no data-look', () => {
       expect(['top', 'right'].map(read), shape).toEqual([undefined, undefined])
     }
   })
-  it('not one rule of either look reaches any part, on any screen', () => {
-    let read = 0
-    const reached = []
-    for (const screen of Object.keys(SCREENS)) {
+  // Every element of every part against every rule of the looks is slow work on a busy machine, so each screen is a test
+  // of its own.
+  for (const screen of Object.keys(SCREENS))
+    it(`not one rule of either look reaches any part, on ${screen}`, () => {
+      let read = 0
+      const reached = []
       const { rules, look } = own(screen)
       expect(rules.length, screen).toBeGreaterThan(60)
       for (const part of parts) for (const html of ['', 'data-profile="quiet"', 'data-corner="smooth" data-skin="ember"', 'data-surface="inverse"']) {
@@ -148,10 +150,9 @@ describe('with no data-look', () => {
           for (const { rule } of look.matching(el)) reached.push(`${screen}, ${html || 'no attribute'}, ${part.name}: ${rule.selector}`)
         }
       }
-    }
-    expect(read).toBeGreaterThan(5000)
-    expect(reached).toEqual([])
-  })
+      expect(read, screen).toBeGreaterThan(4000)
+      expect(reached).toEqual([])
+    })
   it('and with either every one of the six parts is reached, so the test above is not looking at nothing', () => {
     const { look } = own('a mouse')
     for (const which of ['clean', 'retro']) for (const name of LOOKED) {
@@ -785,6 +786,90 @@ describe('sizes, states and movement', () => {
   })
   it('names no side by left or right, so it turns with the text', () => {
     expect(base.slice(base.indexOf('/* The clean look')).replace(/\/\*[^]*?\*\//g, '')).not.toMatch(/\b(left|right)\b/)
+  })
+})
+
+describe('the dialog and the page behind it', () => {
+  const sheets = { ...Object.fromEntries(Object.entries(SHAPES).map(([name, build]) => [name, build(base)])), tools: toolsFile('0.0.0-test', parts) }
+  const example = (name) => parts.find((part) => part.name === name).example
+  const length = (value, height) => px(value.replace(/(\d*\.?\d+)dvh/g, (_, n) => `${n * height / 100}px`))
+  function* views(width) {
+    for (const [name, css] of Object.entries(sheets)) {
+      const look = cascade(readSheet(css, { width }))
+      for (const profile of ['', 'data-look="clean"', 'data-look="retro"', 'data-profile="quiet"']) {
+        const render = (part) => page(`<div data-barkui ${profile}>${example(part)}</div>`)
+        yield { name, look, render, at: `${name} ${profile} at ${width}px` }
+      }
+    }
+  }
+
+  it('gives back the two gaps below 288px and keeps the scroll limit above it', () => {
+    for (const width of [320, 1280]) for (const { look, render, at } of views(width)) {
+      const box = render('dialog').getElementById('dialog-rename-content')
+      box.setAttribute('popover', 'manual')
+      box.setAttribute('data-open', '')
+      expect(box.matches('[popover][data-open]') && box.textContent.includes('Rename page')).toBe(true)
+      const [start, end] = splitTop(look.value(box, 'inset-block'), ' ')
+      for (const [height, top, cap] of [[180, 10, 160], [140, 0, 140], [287, 63.5, 160], [288, 64, 160], [900, 64, 772]]) {
+        expect([length(start, height), length(look.value(box, 'max-height'), height)], `${at} by ${height}`).toEqual([top, cap])
+      }
+      expect([end, look.value(box, 'margin-block')], at).toEqual(['auto', '0'])
+    }
+  })
+
+  it('puts the cross in the space reserved at the inline end of the title', () => {
+    for (const { look, render, at } of views(1280)) for (const dir of ['rtl', 'ltr']) {
+      const doc = render('dialog')
+      const box = doc.getElementById('dialog-rename-content')
+      box.dir = dir
+      const cross = box.querySelector('[data-dialog-corner]')
+      const title = box.querySelector('[data-slot="dialog-title"]')
+      expect(cross.closest('[dir]').dir).toBe(dir)
+      expect(look.value(cross, 'position')).toBe('absolute')
+      expect(look.value(cross, 'right'), at).toBeUndefined()
+      expect(px(look.value(cross, 'inset-inline-end')), at).toBe(16)
+      expect(px(look.value(title, 'padding-inline-end'))).toBeGreaterThanOrEqual(px(look.value(cross, 'width')))
+    }
+  })
+
+  it('holds the open position after data-open goes and preserves the unscripted page', () => {
+    for (const { name, look, render, at } of views(320)) {
+      // The cascade caches each element. Give each step its own copy of the actual example.
+      const panel = () => render('dialog').getElementById('dialog-rename-content')
+      const printed = panel()
+      expect(printed.matches('[popover], [data-open]')).toBe(false)
+      const open = panel()
+      const closing = panel()
+      for (const box of [open, closing]) {
+        box.setAttribute('popover', 'manual')
+        box.setAttribute('data-open', '')
+      }
+      closing.removeAttribute('data-open')
+      expect(closing.matches('[popover]:not([data-open])')).toBe(true)
+      const placement = (el) => ['position', 'inset', 'inset-block', 'margin', 'margin-block', 'z-index', 'max-height'].map((p) => look.value(el, p))
+      expect(look.value(open, 'position'), at).toBe('fixed')
+      expect(placement(closing), at).toEqual(placement(open))
+      expect(look.value(printed, 'position'), at).toBe(name === 'tools' ? 'fixed' : 'relative')
+      if (name !== 'tools') {
+        expect(['inset', 'margin', 'z-index'].map((p) => look.value(printed, p))).toEqual(['auto', '0', 'auto'])
+        expect(length(look.value(printed, 'max-height'), 180)).toBe(52)
+      }
+    }
+  })
+
+  it('halves only the sample inputs when a dialog makes the page inert at phone width', () => {
+    for (const width of [390, 600, 601]) for (const { look, render, at } of views(width)) for (const inert of [false, true]) {
+      const doc = render('autocomplete')
+      const live = doc.getElementById('autocomplete-link-input')
+      const samples = doc.querySelectorAll('[data-demo-row][inert] > input')
+      expect(samples.length).toBe(6)
+      if (inert) doc.getElementById('autocomplete-link-field').setAttribute('inert', '')
+      expect(Boolean(live.closest('[inert]'))).toBe(inert)
+      const full = look.value(live, '--bark-autocomplete-width')
+      expect(px(full)).toBe(256)
+      for (const sample of samples) expect(look.value(sample, 'width'), at).toBe(width <= 600 ? 'calc(50% - 5px)' : full)
+      expect(look.value(live, 'width'), `${at}, inert=${inert}`).toBe(full)
+    }
   })
 })
 

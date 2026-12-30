@@ -21,10 +21,15 @@ defmodule BarkparkWeb.Studio.ChatHostGate do
   modes have no order across providers (a model switch has no direction).
   """
 
+  alias Barkpark.Accounts
+  alias Barkpark.Accounts.User
+  alias Barkpark.Auth.ApiToken
+  alias Barkpark.ChatHosts.SenderAccess
   alias Barkpark.Sharing.PreviewLinks
   alias Barkpark.StudioChat
   alias Barkpark.StudioChat.Runtime
   alias BarkparkWeb.HostExecutionGate
+  alias BarkparkWeb.Plugs.RequirePlatformOperator
 
   @doc """
   `:ok`, or `{:error, :host_execution_not_permitted}` when the tab's principal
@@ -108,7 +113,52 @@ defmodule BarkparkWeb.Studio.ChatHostGate do
   def visible_sessions(assigns, rows),
     do: HostExecutionGate.visible_sessions(principal(assigns), rows)
 
-  defp principal(assigns), do: assigns[:api_token] || assigns[:current_user]
+  @doc """
+  Sends the tab's message, as sent by the tab's principal through the page it is on:
+  a workspace's own, or the one that names no workspace. `:idp_mfa?` is `idp_mfa?/1`.
+  """
+  @spec send_turn(map(), term(), [map()]) :: :ok | {:error, term()}
+  def send_turn(assigns, runtime, blocks) do
+    door = if assigns[:scoped_mount?], do: "studio", else: "studio_flat"
+    sender = SenderAccess.sender(principal(assigns), door, assigns[:idp_mfa?] == true)
+    Runtime.send_turn(assigns.provider, runtime, blocks, sender: sender)
+  end
+
+  @doc """
+  Whether the tab's person signed in by their identity provider's second factor, from
+  the browser session the page was opened with. `LiveAuth`'s `:require_org_mfa` lets
+  such a sign-in through, and a message that waits is asked about without the session.
+  """
+  @spec idp_mfa?(map()) :: boolean()
+  def idp_mfa?(%{"user_session" => raw}) when is_binary(raw),
+    do: match?({_user, %{idp_mfa: true}}, Accounts.verify_user_session(String.trim(raw)))
+
+  def idp_mfa?(_session), do: false
+
+  @doc "Whose the tab is."
+  @spec principal(map()) :: term()
+  def principal(assigns), do: assigns[:api_token] || assigns[:current_user]
+
+  @doc """
+  The page that names no workspace: whether `principal` may have a chat of the
+  workspace `owner` on it. A token bound to a workspace, and a signed-in person (by
+  the Default workspace), have that workspace's own. The unbound token has them all.
+  A chat without an owner is from before workspaces: it is the operator's
+  (`RequirePlatformOperator.permits?/1`, the rule of the plugin admin views, Q4).
+  """
+  @spec permits_owner?(term(), Ecto.UUID.t() | nil) :: boolean()
+  def permits_owner?(principal, owner) do
+    case acting_workspace_id(principal) do
+      nil -> true
+      ws_id -> owner == ws_id or (is_nil(owner) and RequirePlatformOperator.permits?(principal))
+    end
+  end
+
+  @doc "The workspace `principal` acts in there, or nil for the unbound token."
+  @spec acting_workspace_id(term()) :: Ecto.UUID.t() | nil
+  def acting_workspace_id(%ApiToken{workspace_id: ws_id}), do: ws_id
+  def acting_workspace_id(%User{}), do: HostExecutionGate.default_workspace_id()
+  def acting_workspace_id(_nobody), do: nil
 
   defp subject(assigns) do
     case assigns[:store_session_id] && StudioChat.get_session(assigns[:store_session_id], :global) do

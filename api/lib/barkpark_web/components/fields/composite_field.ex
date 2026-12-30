@@ -879,16 +879,21 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
     """
   end
 
-  defp textarea_input(assigns) do
+  @doc false
+  def textarea_input(assigns) do
+    assigns = Map.put_new(assigns, :row_label, nil)
+
+    # HTML discards the first newline after <textarea>. Supply one to keep a blank first line.
     ~H"""
     <textarea
       class="bp-input bp-textarea"
       id={@input_id}
       name={@input_name}
       rows={@rows}
+      aria-label={@row_label}
       phx-change={@on_change}
       disabled={@readonly}
-    ><%= to_string(@value || "") %></textarea>
+    ><%= "\n" <> to_string(@value || "") %></textarea>
     """
   end
 

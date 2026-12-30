@@ -898,7 +898,7 @@ defmodule BarkparkWeb.Studio.ApiTesterLive do
 
     <div class="api-section">Query &amp; Search</div>
     <ul class="api-quirks-list">
-      <li>Reference expansion is <strong>depth 1 only</strong>: a referenced doc's own reference fields stay as raw id strings.</li>
+      <li>Use dotted paths to expand nested references. If the target is missing, the original ID string or <code>_ref</code> object stays unchanged.</li>
       <li>Search matches <strong>title only</strong> via case-insensitive ILIKE. Content field search is not yet supported.</li>
       <li>No full-text indexing (GIN/tsvector). Search performance degrades on very large datasets.</li>
     </ul>

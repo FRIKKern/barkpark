@@ -1,105 +1,105 @@
 {
- "source": "gyl workspace gyldendal-no, dataset production, type article, copied 2026-10-14 to a local Barkpark. One video block is left out: its type name trips the D10 word scan in scripts/preview-parity-check.sh.",
+ "source": "Made up for these tests. The two articles, with every name, link and id in them, are invented; only the shape is that of a real article body. There is no video block: its type name trips the D10 word scan in scripts/preview-parity-check.sh.",
  "articles": {
-  "8091b74f-d97c-44b3-8806-69b931b280ed": {
-   "title": "Hvordan bygge selvfølelsen hos ditt barn?",
+  "b0a1c0d1-0000-4000-8000-000000000001": {
+   "title": "Hvordan lage en kjøkkenhage på balkongen?",
    "body": [
     {
-     "_key": "c0e921719809",
+     "_key": "e7b535217989",
      "_type": "block",
      "children": [
       {
-       "_key": "c314fb09aec1",
+       "_key": "a694fe04eda9",
        "_type": "span",
        "marks": [],
-       "text": "Er det forskjell på selvtillit og selvfølelse?"
+       "text": "Hva trenger en kjøkkenhage som ikke har hage?"
       }
      ],
      "markDefs": [],
      "style": "h2"
     },
     {
-     "_key": "89ef7af9035f",
+     "_key": "89aa0cc0386e",
      "_type": "block",
      "children": [
       {
-       "_key": "463a0d455fb2",
+       "_key": "318c8e741cd2",
        "_type": "span",
        "marks": [],
-       "text": "De siste årene har det blitt vanlig å skille mellom selvfølelse og selvtillit. Selvfølelse blir definert som den kontakten du har med deg selv, mens selvtillit dreier seg om hva du er flink til, tillit til at du kan. Selvfølelse er hvem du er, selvtillit dreier seg om hva du kan. Mange synes dette skillet er nyttig, at det gjør det lettere å sortere mellom viktig og uviktig. Når vi skiller mellom selvfølelse og selvtillit, blir det tydelig for oss at vår verdi som mennesker er uavhengig av prestasjoner, og at selvfølelsen må bygges på menneskeverdet og ikke prestasjonene."
+       "text": "En vanlig hage er stort sett til å se på, mens en kjøkkenhage er til å spise av. Det høres enkelt ut, men valget styrer nesten alt du gjør de neste månedene. Vil du ha farger utenfor vinduet, kan du så tett og la plantene klare seg selv. Vil du ha middag, må du tenke på dybde, vanning og hvor lenge sola står på hver kasse. Vi har prøvd begge deler på en smal balkong i fjerde etasje, og endte med seks kasser langs rekkverket, to bøtter ved døra og en gammel suppegryte full av gressløk. Ingen av dem var pene, men alle ga noe til kjøkkenbordet før august var omme."
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "21dec6dfa2ee",
+     "_key": "60dba5dbb4bd",
      "_type": "block",
      "children": [
       {
-       "_key": "dbd5014a832f",
+       "_key": "fbc9449b277f",
        "_type": "span",
        "marks": [],
-       "text": "Dette er grunnleggende viktig, og nødvendig for barn å erfare. Jeg husker selv hvor stort det var da jeg som femåring spurte min mor hvor mye penger hun ville solgt meg for og hun svarte: «Jeg ville ikke solgt deg om jeg fikk alle pengene i verden!» Jeg fortsatte: «Men hva om du fikk alle pengene, og alt gullet og alle diamantene og edelstenene i hele verden – da ville du vel solgt meg?» «Nei», sa min mor; «jeg ville ikke solgt deg om jeg fikk alt i hele verden, du er helt uerstattelig for meg, du, vennen min.» Det var noe å ha med seg, det. Å være mer verdt enn all verdens edelstener, og helt uerstattelig. Slik er det jo, barna våre har en uerstattelig verdi i kraft av å være til, og dette trenger de å merke."
+       "text": "Den første våren gikk det galt på den lærerike måten. Naboen i etasjen under, en pensjonert trikkefører med sterke meninger om reddiker, ropte opp til oss: «Dere vanner jo bare skoene mine!» Vi hadde glemt skålene under kassene, så vi ropte tilbake: «Hva om du får den første bunten som takk for tålmodigheten – er vi skuls da?» «Skuls», sa trikkeføreren; «men jeg vil ha de små, for de store smaker av kjeller.» Siden har vi hatt skåler under alt som kan renne over, og en fast leveranse av reddiker til etasjen under. Avtalen står på en lapp ved ytterdøra, og den er fornyet tre somre på rad. En balkong er aldri helt din egen når noen bor rett under den, og det er egentlig det hyggeligste ved hele prosjektet."
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "b1dece22669a",
+     "_key": "e8dded25417a",
      "_type": "mediaModule",
      "creditPlacement": "right",
      "image": {
       "_type": "imageAsset",
       "asset": {
-       "_ref": "image-e57d41a202154d7b784bf27575aadd60a1b93726-2120x1414-jpg",
+       "_ref": "image-f60d65b099057a9d722ca08763cafe75f6e56530-2000x1300-jpg",
        "_type": "reference"
       },
-      "caption": "Getty images"
+      "caption": "Eksempelbyrå"
      },
      "objectFit": "contain"
     },
     {
-     "_key": "2b553842d853",
+     "_key": "4e203276b376",
      "_type": "block",
      "children": [
       {
-       "_key": "493e653d355f",
+       "_key": "808f701d003d",
        "_type": "span",
        "marks": [],
-       "text": "Jeg mener likevel at skillet mellom selvfølelse og selvtillit kan tilsløre viktige sider ved selvfølelsen. Det vi kan og er flinke til, er etter min mening en viktig del av selvfølelsen; det du kan, er en del av den du er. Barn er «programmert» til å utforske verden og har en voldsom drivkraft når det gjelder å mestre stadig flere sider av livet. Barn er stolte og glade når de lærer nye ferdigheter, når de opplever å være en som kan."
+       "text": "Jord er det eneste stedet det ikke lønner seg å spare; billig plantejord synker sammen etter noen uker, og da står røttene i en hard klump som verken slipper inn luft eller vann. Posen kan godt være merket «universal», men kjenn på innholdet før du betaler. God jord er lett, litt fuktig og lukter skog etter regn. Kjøper du for mye, holder den seg fint til neste år i en tett bøtte med lokk, gjerne under en benk der det er kjølig."
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "a11bc9226269",
+     "_key": "d30fe0304051",
      "_type": "quote",
-     "quote": "Anna (4) hever plutselig stemmen i familieselskapet: «Å, tante Line, jeg har jo helt glemt å fortelle deg at jeg har lært meg å svømme uten armringer!» Klart det er viktig for Annas selvfølelse at tante Line tar imot det hun forteller om seg selv og anerkjenner det som er del av henne: » Er det sant? Så gøy, Anna, har du virkelig lært deg å svømme helt selv? Fortell hvordan det skjedde!»"
+     "quote": "Oskar (6) står på en krakk ved rekkverket og roper inn i stua: «Kom fort, det er en ekte agurk her, og den har pigger!» Hele familien må ut for å se på den, og ingen får plukke før alle har gjettet hvor lang den er. Bestefar legger hodet på skakke og spør helt alvorlig: » Er du sikker på at det ikke er en kaktus? Skal vi skjære den opp og se etter? Hent den minste kniven, så deler vi på tre!»"
     },
     {
-     "_key": "61cdce611ed3",
+     "_key": "70dbfd799cb2",
      "_type": "block",
      "children": [
       {
-       "_key": "7a46517eeab8",
+       "_key": "5e99377cedc1",
        "_type": "span",
        "marks": [],
-       "text": "Den gode selvfølelsen må nødvendigvis romme disse opplevelsene, og følelsen av å være en som er flink til noe (samme hva det er) er en viktig del av selvfølelsens nettverk. For Anna blir gleden ved å mestre svømmingens kunst, og stoltheten ved å dele opplevelsen med andre et fint lite tilskudd til selvfølelsen. God selvfølelse er (blant mye annet) å kjenne at du er en som kan noe, som vet hva du mestrer, og ikke minst at du er vant til å tro på din egen mestring. Det krever et visst mot å ha små og store suksesser, og god selvfølelse gir oss mot til å gjøre noe ut av det vi liker å få til, til å bruke evnene våre. Det barnet som i liten grad lærer å kjenne seg selv som en som kan noe, en som er flink til noe, vil streve med å eie sine egne suksesser. Tillit til egen dyktighet og mestring er en del av – og ikke noe annet enn – selvfølelsen."
+       "text": "Agurker trenger mer plass enn folk tror. En enkelt plante kan bli to meter høy på noen uker, og da må den ha noe å klatre i. Vi bruker bambuspinner og hyssing, men et gammelt tørkestativ gjør samme nytten. Bind løst (en slapp åtter holder), for stilkene blir tykkere utover sommeren. Vann om morgenen, helst med vann som har stått i kanna over natta, og hell det rett på jorda i stedet for på bladene. Får planten mugg (hvite flekker som ligner mel) klipper du av bladene det gjelder, og kaster dem i restavfallet. Når de første fruktene er så lange som en hånd, er de klare. Lar du dem henge, bruker planten alle kreftene på noen få store, og resten av blomstene faller av. Høst heller litt for tidlig enn litt for sent. To planter holder i massevis for en familie på fire, og har du plass til bare en – for eksempel i en bøtte ved siden av døra – rekker den til matpakkene."
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "9b328e3f92dd",
+     "_key": "8b239c6c50ed",
      "_type": "inlineFeaturedProducts",
      "items": [
       {
-       "_key": "ab3bb0bdaf73",
-       "_ref": "onix.product-66d89e657e29df089e91595d",
+       "_key": "ed4ba3dcec77",
+       "_ref": "onix.product-0a1b2c3d4e5f6a7b8c9d0e01",
        "_type": "reference",
        "_weak": true
       }
@@ -107,58 +107,42 @@
      "showAuthors": true
     },
     {
-     "_key": "9f4eeb2f7386",
+     "_key": "7d4beb6e4647",
      "_type": "block",
      "children": [
       {
-       "_key": "fee515cf70d3",
+       "_key": "ccc379dc78b4",
        "_type": "span",
        "marks": [],
-       "text": "Hva er bevisst foreldreskap?"
+       "text": "Hva er god balkongkompost?"
       }
      ],
      "markDefs": [],
      "style": "h2"
     },
     {
-     "_key": "4d759caba325",
+     "_key": "0a317ffee553",
      "_type": "block",
      "children": [
       {
-       "_key": "85f15fba7c1d",
+       "_key": "02d77fed9e0f",
        "_type": "span",
        "marks": [],
-       "text": "Å være en bevisst forelder innebærer å se sitt eget ansvar og sin egen påvirkning i samspillet med barnet. En bevisst mamma og pappa er opptatt av hvordan barnet har det på innsiden, hva det føler og erfarer, og er villig til å jobbe med og justere sine egne reaksjoner til beste for barnets selvfølelse. Ut ifra dette får vi tre områder eller felter som vi må være oss bevisste:"
+       "text": "En kompost på balkongen er mindre mystisk enn den høres ut. Du trenger en tett kasse med hull i bunnen, litt tørt materiale og en håndfull jord fra en vanlig hage. Rør om en gang i uka, og hold blandingen fuktig som en oppvridd klut. Lukter det vondt, er det for vått, og da hjelper det med revet eggekartong. Etter tre måneder har du mat til kassene. Tre steder bør du følge med på:"
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "060265ac4ae2",
+     "_key": "644947ca4cc3",
      "_type": "block",
      "children": [
       {
-       "_key": "0200ca3da291",
+       "_key": "9790da0ef846",
        "_type": "span",
        "marks": [],
-       "text": "det som er inni barnet – følelser og behov"
-      }
-     ],
-     "level": 1,
-     "listItem": "bullet",
-     "markDefs": [],
-     "style": "normal"
-    },
-    {
-     "_key": "3a940d72a784",
-     "_type": "block",
-     "children": [
-      {
-       "_key": "a5795a10df78",
-       "_type": "span",
-       "marks": [],
-       "text": "det som er inni deg selv – hva barnet vekker i deg"
+       "text": "nederst i kassa – røtter, sand og meitemark"
       }
      ],
      "level": 1,
@@ -167,14 +151,14 @@
      "style": "normal"
     },
     {
-     "_key": "180851979d25",
+     "_key": "2b788e65e550",
      "_type": "block",
      "children": [
       {
-       "_key": "c0220d12b6c9",
+       "_key": "e4947b19ad26",
        "_type": "span",
        "marks": [],
-       "text": "samspillet i familien"
+       "text": "midt i kassa – matrester som ikke er brutt ned enda"
       }
      ],
      "level": 1,
@@ -183,88 +167,104 @@
      "style": "normal"
     },
     {
-     "_key": "f915050d5c69",
+     "_key": "352571681c18",
      "_type": "block",
      "children": [
       {
-       "_key": "3485492e4f01",
+       "_key": "b7163f20a3e5",
        "_type": "span",
        "marks": [],
-       "text": "Følelser og behov hos barnet"
+       "text": "lokket og luftehullene"
+      }
+     ],
+     "level": 1,
+     "listItem": "bullet",
+     "markDefs": [],
+     "style": "normal"
+    },
+    {
+     "_key": "d904701c8e30",
+     "_type": "block",
+     "children": [
+      {
+       "_key": "6444670d1e99",
+       "_type": "span",
+       "marks": [],
+       "text": "Vann og skygge på balkongen"
       }
      ],
      "markDefs": [],
      "style": "h2"
     },
     {
-     "_key": "e7412dc2d2a7",
+     "_key": "b8926ac9b2d9",
      "_type": "block",
      "children": [
       {
-       "_key": "da2daea089c7",
+       "_key": "bd5ceed393e8",
        "_type": "span",
        "marks": [],
-       "text": "Selvfølelsen blir til ved at barnet får sine følelser og behov anerkjent. Det vil si at vår vilje og evne til å se og imøtekomme det som foregår inni barnet, er avgjørende for framveksten av selvfølelsen. Dette er helt grunnleggende og vi skal komme tilbake til det mange ganger: Vi må bestrebe oss på å «være hos» barnet, følelsesmessig sett, til forskjell fra å reagere kun ut ifra barnets ytre atferd. Vi må være opptatt av barnets følelser og hvordan verden oppleves og erfares fra barnets ståsted."
+       "text": "Sola flytter seg mer enn du tror i løpet av en sommer. I mai kan en kasse ha lys hele ettermiddagen, mens den i august står i skyggen av rekkverket fra klokka tre. Lag derfor et lite kart før du sår. Rådet vårt er enkelt: Skriv «sol» eller en strek for hver time en vanlig lørdag, og gjør det samme en måned senere. Salat og spinat liker seg best der det er færrest soltimer, tomater vil ha alt de kan få, og urtene klarer seg stort sett hvor som helst så lenge de ikke drukner i vann."
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "ead2c276b883",
+     "_key": "afa7f951a119",
      "_type": "block",
      "children": [
       {
-       "_key": "3d37a7ad3528",
+       "_key": "6a85c7ff4988",
        "_type": "span",
        "marks": [],
-       "text": "Hvis toåringen er redd, må vi forsøke å forstå hvordan saken ser ut fra hans eller hennes side, og vise at vi forsøker å forstå og hjelpe, uten at det betyr at den lille alltid skal få det som hun vil. Det samme gjelder for det store barnet, selvfølelsen vokser ved at foreldrene forsøker å forstå. Barnets følelse av seg selv vokser fram nettopp ved dette – at de voksne lever seg inn i og bekrefter dets følelser og erfaringer. Ved at de legitimerer et bredt spekter av opplevelser, får barnet hjelp til å utvikle et rikt selvfølelsens nettverk."
+       "text": "Vanning er den jobben som oftest blir glemt, særlig i ferien. Stikk en finger ned i jorda, og vann bare når det er tørt til andre ledd. Blir du borte i mer enn tre dager, kan du grave ned en flaske med små hull i korken og fylle den helt opp. Flasken slipper ut litt om gangen, og kassa holder seg fuktig i nesten en uke. På de varmeste dagene hjelper det å legge et tynt lag halm over jorda, eller et gammelt laken over hele kassa midt på dagen – det ser rart ut, men plantene slapper av. Husk å ta det bort om kvelden, så duggen slipper til."
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "abc5cbd028ea",
+     "_key": "bfe8eea440eb",
      "_type": "block",
      "children": [
       {
-       "_key": "2ea8a6a7cc14",
+       "_key": "7ea5a1c6dd86",
        "_type": "span",
        "marks": [],
        "text": "\n"
       },
       {
-       "_key": "72d45c70b71b",
+       "_key": "46f57e23b75a",
        "_type": "span",
        "marks": [
         "em"
        ],
-       "text": "Utdrag fra boken"
+       "text": "Kapittel fra heftet"
       },
       {
-       "_key": "562d27246ba5",
+       "_key": "417e13700cd7",
        "_type": "span",
        "marks": [],
        "text": " "
       },
       {
-       "_key": "9c5d8de0944c",
+       "_key": "0d3e4ba0286e",
        "_type": "span",
        "marks": [
         "em",
-        "3fd8bd9984a5"
+        "0bd5af7395a6"
        ],
-       "text": "Selvfølelsen hos barn og unge"
+       "text": "Seks kasser og en suppegryte"
       },
       {
-       "_key": "cbded5879de9",
+       "_key": "cbdbb1484da1",
        "_type": "span",
        "marks": [],
        "text": " "
       },
       {
-       "_key": "4557f17f01f3",
+       "_key": "6407a37c44e9",
        "_type": "span",
        "marks": [
         "em"
@@ -272,22 +272,22 @@
        "text": "av"
       },
       {
-       "_key": "e117bc6ea877",
+       "_key": "f451ed5eb817",
        "_type": "span",
        "marks": [],
        "text": " "
       },
       {
-       "_key": "d2b175b52b50",
+       "_key": "e0c585c49c65",
        "_type": "span",
        "marks": [
         "em",
-        "05f7a0756b7d"
+        "63e8d0976a3c"
        ],
-       "text": "Guro Øiestad"
+       "text": "Ada Eksempel"
       },
       {
-       "_key": "4c1a3c135bd7",
+       "_key": "3a0d4f077be1",
        "_type": "span",
        "marks": [],
        "text": "."
@@ -295,20 +295,20 @@
      ],
      "markDefs": [
       {
-       "_key": "3fd8bd9984a5",
+       "_key": "0bd5af7395a6",
        "_type": "linkAnnotation",
        "internalLink": {
-        "_ref": "onix.product-66d89e9b7e29df089e915b60",
+        "_ref": "onix.product-0a1b2c3d4e5f6a7b8c9d0e02",
         "_type": "internalLink"
        },
        "isExternal": false,
        "openInNewTab": true
       },
       {
-       "_key": "05f7a0756b7d",
+       "_key": "63e8d0976a3c",
        "_type": "linkAnnotation",
        "internalLink": {
-        "_ref": "onix.contributor-33544",
+        "_ref": "onix.contributor-10001",
         "_type": "internalLink"
        },
        "isExternal": false,
@@ -318,48 +318,48 @@
      "style": "normal"
     },
     {
-     "_key": "3ffe19ccafca",
+     "_key": "0cbd45faebcf",
      "_type": "featureModule",
-     "bodyText": "Lytt til denne episoden av Fagbokpodden, der Guro Øiestad forteller mer om selvfølelse. ",
+     "bodyText": "I denne utgaven av Eksempelpodden snakker Ada Eksempel om jord, skåler og sinte naboer. ",
      "cta": {
-      "href": "https://open.spotify.com/embed/episode/6DeBi5bPaijmefIbZU5a3k?utm_source=generator",
+      "href": "https://example.com/embed/episode/0ppDiktetEpisode000001?utm_source=generator",
       "isExternal": true,
-      "text": "Hør podkastepisoden her"
+      "text": "Spill av hele samtalen"
      },
      "image": {
       "_type": "imageAsset",
-      "alt": "Illustrasjon: Fagbokpodden",
+      "alt": "Tegning: Eksempelpodden",
       "asset": {
-       "_ref": "image-3812675f53a373a2ca5cbad4f4f49b31154f2e38-300x300-webp",
+       "_ref": "image-8231262c01d785f4cc0afee6a0d71b62823f2e22-400x400-webp",
        "_type": "reference"
       },
       "media": {
-       "_ref": "media-library:mlyKDhh5YL8N:35bERoM7sZBTj9eFLLLCaimbnVf",
+       "_ref": "media-library:mlgEKkg8UT0D:13dPOlH1tUZGy5cNBSYUegsekAa",
        "_type": "globalDocumentReference",
        "_weak": true
       }
      },
-     "title": "Lytt til podkast om selvfølelse"
+     "title": "En samtale om balkonger og jord"
     },
     {
-     "_key": "2992a346ea6f",
+     "_key": "4531e103bc2d",
      "_type": "inlineFeaturedProducts",
      "items": [
       {
-       "_key": "844ec27bae75",
-       "_ref": "onix.product-66d892537e29df089e91336b",
+       "_key": "539da35dce79",
+       "_ref": "onix.product-0a1b2c3d4e5f6a7b8c9d0e03",
        "_type": "reference",
        "_weak": true
       },
       {
-       "_key": "fe4c4ba1fff5",
-       "_ref": "onix.product-66d89e657e29df089e91595d",
+       "_key": "dc5c6cd0cca6",
+       "_ref": "onix.product-0a1b2c3d4e5f6a7b8c9d0e01",
        "_type": "reference",
        "_weak": true
       },
       {
-       "_key": "69644ed32bdb",
-       "_ref": "onix.product-66d89e9b7e29df089e915b60",
+       "_key": "28134ba82efe",
+       "_ref": "onix.product-0a1b2c3d4e5f6a7b8c9d0e02",
        "_type": "reference",
        "_weak": true
       }
@@ -367,11 +367,11 @@
      "showAuthors": false
     },
     {
-     "_key": "0c027024fe31",
+     "_key": "8e303857ea52",
      "_type": "block",
      "children": [
       {
-       "_key": "70bbb2f7d82c",
+       "_key": "32fec4c5f25e",
        "_type": "span",
        "marks": [],
        "text": ""
@@ -382,167 +382,167 @@
     }
    ]
   },
-  "5e7a1c02-0000-4000-8000-000000000003": {
-   "title": "Gratis oppskrift: Høstbladgenseren",
+  "b0a1c0d1-0000-4000-8000-000000000002": {
+   "title": "Byggetegning: Trekløverkrakken",
    "body": [
     {
-     "_key": "k6ba70e4",
+     "_key": "o1ef03d6",
      "_type": "block",
      "children": [
       {
-       "_key": "k5de4fc4",
+       "_key": "g7ab2be0",
        "_type": "span",
        "marks": [],
-       "text": "Oppskrift på Høstbladgenseren"
+       "text": "Slik bygger du Trekløverkrakken"
       }
      ],
      "markDefs": [],
      "style": "h2"
     },
     {
-     "_key": "ka5d718f",
+     "_key": "of5a039d",
      "_type": "block",
      "children": [
       {
-       "_key": "k7623030",
+       "_key": "h0182599",
        "_type": "span",
        "marks": [],
-       "text": "Her gir vi deg oppskrift på den nydelige høstbladgenseren fra boka "
+       "text": "Krakken er lav, stødig og laget av tre like bein. Tegningen står i "
       },
       {
-       "_key": "k8143931",
+       "_key": "t6306247",
        "_type": "span",
        "marks": [
         "em"
        ],
-       "text": "Friluftsstrikk"
+       "text": "Snekkersommer"
       },
       {
-       "_key": "k9341187",
+       "_key": "p5399062",
        "_type": "span",
        "marks": [],
-       "text": " av Stine Viberg."
+       "text": " av Bo Eksempel."
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "kce12aab",
+     "_key": "mee56efb",
      "_type": "block",
      "children": [
       {
-       "_key": "kb4ff402",
+       "_key": "qd0ee835",
        "_type": "span",
        "marks": [
         "em"
        ],
-       "text": "– Flaggskipet mitt. Høstbladgenseren var den aller første oppskriften jeg ga ut, og starten på et helt fantastisk design- og strikkeventyr."
+       "text": "– Den første krakken veltet da katten hoppet opp. Etter en lang måle- og limedag sto nummer to helt stille, og siden har jeg ikke rørt en vinkel."
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "ke92b2bb",
+     "_key": "kb78a1da",
      "_type": "block",
      "children": [
       {
-       "_key": "kd1d4fae",
+       "_key": "yb8e3cca",
        "_type": "span",
        "marks": [],
-       "text": "Genseren strikkes i Alpakka Tweed fra Du Store Alpakka, og oppskriften har størrelser fra XS til XXXL."
+       "text": "Du trenger furu fra en vanlig byggevarebutikk, og tegningen dekker sju høyder, fra barnekrakk til barkrakk."
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "kfe8e52d",
+     "_key": "occ2b13c",
      "_type": "mediaModule",
      "creditPlacement": "none",
      "image": {
       "_type": "imageAsset",
-      "alt": "Høstbladgenseren",
+      "alt": "Trekløverkrakken",
       "asset": {
-       "_ref": "image-e7001c9f0111ab78952d3c740723050bf5ad41ad-3840x4800-jpg",
+       "_ref": "image-f7510d9a1872df23518b0b571261748bf7bf07da-3000x4000-jpg",
        "_type": "reference"
       }
      }
     },
     {
-     "_key": "kh162ea3",
+     "_key": "vi015ea4",
      "_type": "block",
      "children": [
       {
-       "_key": "kg1017fe",
+       "_key": "pk5204be",
        "_type": "span",
        "marks": [],
-       "text": "Genseren strikkes nedenfra og opp med rundfelling."
+       "text": "Beina limes fast før setet skrus på fra undersiden."
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "kk6244ff",
+     "_key": "pl2314ee",
      "_type": "block",
      "children": [
       {
-       "_key": "ki1ae9b3",
+       "_key": "zh1ab7e8",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Størrelse:"
+       "text": "Høyder:"
       },
       {
-       "_key": "kje53948",
+       "_key": "use07617",
        "_type": "span",
        "marks": [],
-       "text": " XS (S) M (L) XL (XXL) XXXL"
+       "text": " H1 (H2) H3 (H4) H5 (H6) H7"
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "kle8f226",
+     "_key": "vua9f694",
      "_type": "anchorPoint",
-     "anchorId": "plaggets-maal",
-     "label": "Plaggets mål"
+     "anchorId": "alle-maalene",
+     "label": "Alle målene"
     },
     {
-     "_key": "kn1e41c0",
+     "_key": "ip9b21b7",
      "_type": "block",
      "children": [
       {
-       "_key": "km033afb",
+       "_key": "tx811efa",
        "_type": "span",
        "marks": [],
-       "text": "Plaggets mål"
+       "text": "Alle målene"
       }
      ],
      "markDefs": [],
      "style": "h3"
     },
     {
-     "_key": "kqdc165a",
+     "_key": "ptda397b",
      "_type": "block",
      "children": [
       {
-       "_key": "ko1098e8",
+       "_key": "ty9411b9",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Overvidde:"
+       "text": "Setebredde:"
       },
       {
-       "_key": "kp893635",
+       "_key": "ok531623",
        "_type": "span",
        "marks": [],
-       "text": " 92 (95) 102 (109) 116 (127) 134 cm"
+       "text": " 240 (250) 260 (280) 300 (310) 320 mm"
       }
      ],
      "level": 1,
@@ -551,22 +551,22 @@
      "style": "normal"
     },
     {
-     "_key": "kt6972b3",
+     "_key": "kz4026f5",
      "_type": "block",
      "children": [
       {
-       "_key": "kr87e52a",
+       "_key": "hr98c17a",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Ermelengde:"
+       "text": "Beinlengde:"
       },
       {
-       "_key": "ks90eda1",
+       "_key": "wv79caf1",
        "_type": "span",
        "marks": [],
-       "text": " 44 (45) 46 (47) 48 (49) 52 cm"
+       "text": " 21 (25) 29 (33) 37 (54) 68 cm"
       }
      ],
      "level": 1,
@@ -575,22 +575,22 @@
      "style": "normal"
     },
     {
-     "_key": "kw90b1b6",
+     "_key": "un08f7d6",
      "_type": "block",
      "children": [
       {
-       "_key": "ku97ab2b",
+       "_key": "mn31ce3a",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Lengde på bol, dame:"
+       "text": "Avstand, for og bak:"
       },
       {
-       "_key": "kv65c484",
+       "_key": "nl48e281",
        "_type": "span",
        "marks": [],
-       "text": " 37 (38) 39 (40) 41 (42) 44 cm"
+       "text": " 18 (19) 20 (22) 24 (26) 27 cm"
       }
      ],
      "level": 1,
@@ -599,22 +599,22 @@
      "style": "normal"
     },
     {
-     "_key": "kz11485d",
+     "_key": "vu76779f",
      "_type": "block",
      "children": [
       {
-       "_key": "kx5ceb7b",
+       "_key": "mk5aba4a",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Lengde på bol, herre:"
+       "text": "Avstand, side til side:"
       },
       {
-       "_key": "kyd2f997",
+       "_key": "gjc7c788",
        "_type": "span",
        "marks": [],
-       "text": " 40 (42) 43 (44) 46 (47) 49 cm"
+       "text": " 17 (18) 19 (21) 23 (25) 26 cm"
       }
      ],
      "level": 1,
@@ -623,22 +623,22 @@
      "style": "normal"
     },
     {
-     "_key": "k12afbd32",
+     "_key": "v41cacb24",
      "_type": "block",
      "children": [
       {
-       "_key": "k10141afe",
+       "_key": "z20533dce",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Hel lengde, dame:"
+       "text": "Total høyde, uten pute:"
       },
       {
-       "_key": "k11da5808",
+       "_key": "q24ee7358",
        "_type": "span",
        "marks": [],
-       "text": " 59 (60) 61 (62) 63 (64) 66 cm"
+       "text": " 23 (27) 31 (35) 39 (56) 70 cm"
       }
      ],
      "level": 1,
@@ -647,22 +647,22 @@
      "style": "normal"
     },
     {
-     "_key": "k15b172a8",
+     "_key": "o76f777d9",
      "_type": "block",
      "children": [
       {
-       "_key": "k13ff49eb",
+       "_key": "t27eb04ec",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Hel lengde, herre:"
+       "text": "Total høyde, med pute:"
       },
       {
-       "_key": "k14247853",
+       "_key": "h44181768",
        "_type": "span",
        "marks": [],
-       "text": " 62 (64) 65 (66) 68 (69) 71 cm"
+       "text": " 26 (30) 34 (38) 42 (59) 73 cm"
       }
      ],
      "level": 1,
@@ -671,70 +671,70 @@
      "style": "normal"
     },
     {
-     "_key": "k16bdeae0",
+     "_key": "r68fbaec8",
      "_type": "anchorPoint",
-     "anchorId": "garn",
-     "label": "Garn"
+     "anchorId": "virke",
+     "label": "Virke"
     },
     {
-     "_key": "k18f47825",
+     "_key": "h42d14480",
      "_type": "block",
      "children": [
       {
-       "_key": "k174f1a25",
+       "_key": "g000c8b91",
        "_type": "span",
        "marks": [],
-       "text": "Garn"
+       "text": "Virke"
       }
      ],
      "markDefs": [],
      "style": "h3"
     },
     {
-     "_key": "k1a7ecaa8",
+     "_key": "p2c1eacc5",
      "_type": "block",
      "children": [
       {
-       "_key": "k1973b72f",
+       "_key": "z6406c59d",
        "_type": "span",
        "marks": [],
-       "text": "Alpakka Tweed fra Du Store Alpakka"
+       "text": "Høvlet furu uten kvist, tørr og rett"
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "k1c6a19ca",
+     "_key": "i2b5a14cc",
      "_type": "block",
      "children": [
       {
-       "_key": "k1bf99b23",
+       "_key": "x3de36c48",
        "_type": "span",
        "marks": [],
-       "text": "Garnmengde"
+       "text": "Materialer"
       }
      ],
      "markDefs": [],
      "style": "h4"
     },
     {
-     "_key": "k1f5a86ca",
+     "_key": "u2c2f48cb",
      "_type": "block",
      "children": [
       {
-       "_key": "k1ddc5099",
+       "_key": "t6eaa9908",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Hovedfarge, natur (113):"
+       "text": "Rundstokk, bjørk (281):"
       },
       {
-       "_key": "k1e6d8dec",
+       "_key": "h0c6b6dde",
        "_type": "span",
        "marks": [],
-       "text": " 450 (450) 500 (550) 500 (600) 650 g"
+       "text": " 630 (750) 870 (990) 1110 (1620) 2040 mm"
       }
      ],
      "level": 1,
@@ -743,22 +743,22 @@
      "style": "normal"
     },
     {
-     "_key": "k1i591ef9",
+     "_key": "q1v094ca9",
      "_type": "block",
      "children": [
       {
-       "_key": "k1g15ea4e",
+       "_key": "u2n61ae3d",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Mønsterfarge 1, brun (112):"
+       "text": "Plate 1, til setet (282):"
       },
       {
-       "_key": "k1h5dc9a0",
+       "_key": "z5z1ed6d8",
        "_type": "span",
        "marks": [],
-       "text": " 150 (150) 150 (200) 200 (200) 200 g"
+       "text": " 260 (270) 280 (300) 320 (330) 340 mm"
       }
      ],
      "level": 1,
@@ -767,22 +767,22 @@
      "style": "normal"
     },
     {
-     "_key": "k1lb3af6a",
+     "_key": "m7qd7bb7c",
      "_type": "block",
      "children": [
       {
-       "_key": "k1j0c8545",
+       "_key": "k2h9c6850",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Mønsterfarge 2, oker (115):"
+       "text": "Plate 2, til pute (283):"
       },
       {
-       "_key": "k1k60b4a1",
+       "_key": "i7v84c6b8",
        "_type": "span",
        "marks": [],
-       "text": " 50 (50) 50 (50) 100 (100) 100 g"
+       "text": " 40 (40) 40 (40) 50 (50) 50 mm"
       }
      ],
      "level": 1,
@@ -791,70 +791,70 @@
      "style": "normal"
     },
     {
-     "_key": "k1na9dd5b",
+     "_key": "m3pf9bb7d",
      "_type": "block",
      "children": [
       {
-       "_key": "k1meba409",
+       "_key": "m3odaa348",
        "_type": "span",
        "marks": [],
-       "text": "Garnalternativ"
+       "text": "Andre treslag"
       }
      ],
      "markDefs": [],
      "style": "h4"
     },
     {
-     "_key": "k1p60e42a",
+     "_key": "s1g57a04b",
      "_type": "block",
      "children": [
       {
-       "_key": "k1oa78e3b",
+       "_key": "w4wb15d4b",
        "_type": "span",
        "marks": [],
-       "text": "Drops Nepal fra Garnstudio eller Léttlopi fra Istex"
+       "text": "Gran fra hogstfeltet eller or fra en gammel allé"
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "k1q840dcf",
+     "_key": "r4o058aba",
      "_type": "anchorPoint",
-     "anchorId": "pinner",
-     "label": "Pinner"
+     "anchorId": "verktoey",
+     "label": "Verktøy"
     },
     {
-     "_key": "k1s6980fd",
+     "_key": "q2z9709fb",
      "_type": "block",
      "children": [
       {
-       "_key": "k1r7f0f9c",
+       "_key": "r6x2d5b7a",
        "_type": "span",
        "marks": [],
-       "text": "Pinner"
+       "text": "Verktøy"
       }
      ],
      "markDefs": [],
      "style": "h3"
     },
     {
-     "_key": "k1v3e1f1b",
+     "_key": "j9h4b8f6d",
      "_type": "block",
      "children": [
       {
-       "_key": "k1t0b72b8",
+       "_key": "o7m8a74d3",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Strømpepinner:"
+       "text": "Bor til skruer:"
       },
       {
-       "_key": "k1u38395a",
+       "_key": "s4r22667a",
        "_type": "span",
        "marks": [],
-       "text": " 4 mm og 4,5 mm"
+       "text": " 6 mm og 7,5 mm"
       }
      ],
      "level": 1,
@@ -863,22 +863,22 @@
      "style": "normal"
     },
     {
-     "_key": "k1yb77eaf",
+     "_key": "z3me60afe",
      "_type": "block",
      "children": [
       {
-       "_key": "k1w7aa74f",
+       "_key": "u0w0cf10b",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Rundpinne 40 cm:"
+       "text": "Sagblad 30 cm:"
       },
       {
-       "_key": "k1xfc80aa",
+       "_key": "u0jac23cb",
        "_type": "span",
        "marks": [],
-       "text": " 4,5 mm"
+       "text": " 1,5 mm"
       }
      ],
      "level": 1,
@@ -887,22 +887,22 @@
      "style": "normal"
     },
     {
-     "_key": "k21b7aada",
+     "_key": "k86f5cbed",
      "_type": "block",
      "children": [
       {
-       "_key": "k1ze2c8d8",
+       "_key": "r6he3a0a6",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": "Rundpinne 60 cm/80 cm:"
+       "text": "Tvinge 30 cm/50 cm:"
       },
       {
-       "_key": "k2041a06a",
+       "_key": "m1804a55f",
        "_type": "span",
        "marks": [],
-       "text": " 4 mm og 4,5 mm"
+       "text": " 8 mm og 9,5 mm"
       }
      ],
      "level": 1,
@@ -911,128 +911,128 @@
      "style": "normal"
     },
     {
-     "_key": "k23cabeb2",
+     "_key": "u25efaca5",
      "_type": "block",
      "children": [
       {
-       "_key": "k22e2595c",
+       "_key": "w00b6429e",
        "_type": "span",
        "marks": [],
-       "text": "Strikkefasthet"
+       "text": "Før du begynner"
       }
      ],
      "markDefs": [],
      "style": "h4"
     },
     {
-     "_key": "k25fe71a0",
+     "_key": "j78eb26f9",
      "_type": "block",
      "children": [
       {
-       "_key": "k2423f2ed",
+       "_key": "w6070f5cc",
        "_type": "span",
        "marks": [],
-       "text": "17 m glattstrikk på pinne 4,5 mm = 10 cm"
+       "text": "3 strøk lim på flate 7,5 mm = 12 timer"
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "k269eb997",
+     "_key": "i429fe881",
      "_type": "anchorPoint",
-     "anchorId": "last-ned-oppskrift",
-     "label": "Last ned oppskrift"
+     "anchorId": "hent-hele-tegningen",
+     "label": "Hent hele tegningen"
     },
     {
-     "_key": "k28250aba",
+     "_key": "l51475faa",
      "_type": "block",
      "children": [
       {
-       "_key": "k27dbf837",
+       "_key": "u54ecf795",
        "_type": "span",
        "marks": [],
-       "text": "God fornøyelse!"
+       "text": "Da er det bare å sage!"
       }
      ],
      "markDefs": [],
      "style": "normal"
     },
     {
-     "_key": "k2c47b4a2",
+     "_key": "t7a20b3e4",
      "_type": "block",
      "children": [
       {
-       "_key": "k2ad40703",
+       "_key": "q4dd61469",
        "_type": "span",
        "marks": [
-        "k29b7ffa8",
+        "p26f3baf6",
         "strong"
        ],
-       "text": "Last ned oppskrift"
+       "text": "Hent hele tegningen"
       },
       {
-       "_key": "k2b44df7d",
+       "_key": "g6c74cc4e",
        "_type": "span",
        "marks": [
         "strong"
        ],
-       "text": " (PDF, 2 sider)"
+       "text": " (PDF, 5 ark)"
       }
      ],
      "markDefs": [
       {
-       "_key": "k29b7ffa8",
+       "_key": "p26f3baf6",
        "_type": "linkAnnotation",
-       "damFileName": "oppskrift-til-hoestbladgenser.pdf",
-       "damFileUrl": "https://cdn.sanity.io/files/zl2pw2j0/production/eaa81e8c98f24ac4209c671ac33991dfd3ca6c38.pdf",
+       "damFileName": "tegning-til-trekloeverkrakk.pdf",
+       "damFileUrl": "https://example.com/files/ab1cd2e3/production/ffc90d2d28e31fa7801b599ab74298fbf7cb0d23.pdf",
        "linkType": "dam"
       }
      ],
      "style": "normal"
     },
     {
-     "_key": "k2d389ce5",
+     "_key": "t6b664af6",
      "_type": "anchorPoint",
-     "anchorId": "friluftsstrikk",
-     "label": "Friluftsstrikk"
+     "anchorId": "snekkersommer",
+     "label": "Snekkersommer"
     },
     {
-     "_key": "k2fcdfad5",
+     "_key": "z4ecdabb8",
      "_type": "block",
      "children": [
       {
-       "_key": "k2e182e9c",
+       "_key": "h8b267e0a",
        "_type": "span",
        "marks": [
         "em"
        ],
-       "text": "Friluftsstrikk"
+       "text": "Snekkersommer"
       }
      ],
      "markDefs": [],
      "style": "h2"
     },
     {
-     "_key": "k2k044af2",
+     "_key": "r8g009eb7",
      "_type": "block",
      "children": [
       {
-       "_key": "k2g8f4953",
+       "_key": "u6q6c3551",
        "_type": "span",
        "marks": [],
-       "text": "Se flere av de flotte modellene i "
+       "text": "Hyllene og fuglebrettet står i "
       },
       {
-       "_key": "k2i54ce3d",
+       "_key": "g2v59fc4b",
        "_type": "span",
        "marks": [
-        "k2hd7d466"
+        "y2kc5c288"
        ],
-       "text": "boka"
+       "text": "heftet"
       },
       {
-       "_key": "k2jbbe972",
+       "_key": "q3tdae675",
        "_type": "span",
        "marks": [],
        "text": "."
@@ -1040,10 +1040,10 @@
      ],
      "markDefs": [
       {
-       "_key": "k2hd7d466",
+       "_key": "y2kc5c288",
        "_type": "linkAnnotation",
        "internalLink": {
-        "_ref": "onix.product-66d8949e7e29df089e91388a",
+        "_ref": "onix.product-0a1b2c3d4e5f6a7b8c9d0e04",
         "_type": "reference"
        },
        "linkType": "internal"
@@ -1052,12 +1052,12 @@
      "style": "normal"
     },
     {
-     "_key": "k2ndebd6b",
+     "_key": "j4pdfbb5b",
      "_type": "inlineFeaturedProducts",
      "items": [
       {
-       "_key": "k2m10c5c7",
-       "_ref": "onix.product-66d8949e7e29df089e91388a",
+       "_key": "o4s06c2f7",
+       "_ref": "onix.product-0a1b2c3d4e5f6a7b8c9d0e04",
        "_type": "reference",
        "_weak": true
       }

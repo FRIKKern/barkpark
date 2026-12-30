@@ -196,6 +196,36 @@ try {
     assert.equal(linkRow.style.display, "none");
   });
 
+  pointerActivate(linkBtn);
+  await frame();
+  linkInput.value = "javascript:alert(1)";
+  keydown(linkInput, "Enter");
+  await frame();
+  check("a refused address stays visible, explained and ready to correct", () => {
+    assert.equal(editor.isActive("link"), false);
+    assert.equal(linkRow.style.display, "flex");
+    assert.equal(document.activeElement, linkInput);
+    assert.equal(linkInput.value, "javascript:alert(1)");
+    assert.equal(linkInput.getAttribute("aria-invalid"), "true");
+    assert.match(linkRow.querySelector('[role="alert"]').textContent, /https:/);
+  });
+
+  linkInput.value = "www.example.com";
+  linkInput.dispatchEvent(new Event("input"));
+  check("typing clears the refusal and the host still requires a scheme", () => {
+    assert.equal(linkInput.hasAttribute("aria-invalid"), false);
+    assert.equal(canvas.can("toggleMark", { mark: "link", href: linkInput.value }), false);
+  });
+  keydown(linkInput, "Enter");
+  await frame();
+  check("Enter adds https to a bare address on the held selection", () => {
+    assert.equal(editor.getAttributes("link").href, "https://www.example.com");
+    assert.equal(linkRow.style.display, "none");
+    assert.ok(editor.view.hasFocus());
+  });
+
+  editor.commands.unsetLink();
+
   // Escape path: open the row again, Escape returns focus with the bubble alive.
   // Also proves the double-fire fix (paper-editor-bundle-stale-and-escape-
   // stoppropagation): a window-level Escape listener — standing in for the
@@ -294,6 +324,27 @@ try {
     assert.equal(bubble.style.display, "none");
   });
   outside.remove();
+
+  // An eyebrow holds plain text, so no link can land there. That is not the address's fault.
+  const plain = document.createElement("bp-paper-canvas");
+  plain.blocks = [{ id: "e1", type: "eyebrow", text: "Made up line" }];
+  document.body.appendChild(plain);
+  await settle(400);
+  plain._editor.chain().focus().setTextSelection({ from: 1, to: 5 }).run();
+  await settle();
+  plain._bubble.openLink();
+  await frame();
+  await settle();
+  const plainInput = plain._bubble._linkInput;
+  assert.equal(document.activeElement, plainInput, "precondition: focus in the input");
+  plainInput.value = "https://example.com/good";
+  keydown(plainInput, "Enter");
+  await settle();
+  check("a good address is not called refused where the text can hold no link", () => {
+    assert.equal(plainInput.hasAttribute("aria-invalid"), false);
+    assert.equal(plain._bubble._linkRow.style.display, "none");
+  });
+  plain.remove();
 } finally {
   canvas.remove();
   window.close();

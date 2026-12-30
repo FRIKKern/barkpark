@@ -212,7 +212,7 @@ async function overTwoGrounds() {
         pop.style.setProperty('left', `${Math.round(g.left + scrollX + 24)}px`)
         pop.style.setProperty('top', `${Math.round(g.top + scrollY + 24)}px`)
       }, `button-${ground}`)
-      await page.barkCheck(() => window.__barkCheck.settle())
+      await page.barkCheck((_, mark) => window.__barkCheck.settle(mark))
       const v = await readView(page, part)
       const t = v.things.find((x) => x.kind === 'text' && x.at.startsWith('div#button-pop '))
       readings[ground] = { ratio: t?.ratio, draws: t?.draws, match: t?.match, share: t?.share, fails: verdict(v).fails.filter((f) => f.includes('div#button-pop ')) }

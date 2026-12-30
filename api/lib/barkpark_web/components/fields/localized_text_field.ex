@@ -211,7 +211,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
         data-lang={@lang}
         aria-label={@aria_label}
         {@attrs}
-      ><%= @value %></textarea>
+      ><%= BarkparkWeb.Components.FieldInputs.textarea_value(@value) %></textarea>
     <% end %>
     """
   end

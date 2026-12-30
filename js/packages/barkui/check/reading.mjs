@@ -68,11 +68,11 @@ export async function readView(page, part, waits = []) {
   const behindRead = open.boxes.length > 0 && (await world(() => window.__barkCheck.seeThrough()))
   if (behindRead) {
     await withPageCleanup(page, async () => {
-      await world(async () => (window.__barkCheck.hideLayers(true), await window.__barkCheck.frame()))
+      await world(async (_, mark) => (window.__barkCheck.hideLayers(true), await window.__barkCheck.frame(mark)))
       const behind = await shoot(clip)
       await world(([png, c, k]) => window.__barkCheck.decodeUnder(png, c, k), [behind, clip, scale], PNG_READ_TIMEOUT_MS, 'barkui-check decoding the background PNG with')
       await world(() => window.__barkCheck.under(true))
-    }, () => world(async () => (window.__barkCheck.hideLayers(false), await window.__barkCheck.frame())))
+    }, () => world(async (_, mark) => (window.__barkCheck.hideLayers(false), await window.__barkCheck.frame(mark))))
   } else if (open.boxes.length) {
     checkPage(page)
     skipped.under++
@@ -94,9 +94,9 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
   if (missing.length) {
     const specs = await world((keys) => window.__barkCheck.specs(keys), missing)
     const ref = page.barkRef
-    const at = await ref.world(async (list) => {
-      const at = await window.__barkCheck.alone(list)
-      await window.__barkCheck.frame()
+    const at = await ref.world(async (list, mark) => {
+      const at = await window.__barkCheck.alone(list, mark)
+      await window.__barkCheck.frame(mark)
       return at
     }, specs, REFERENCE_LAYOUT_TIMEOUT_MS, 'barkui-ref laying out reference fonts with')
     const png = await capture(ref.page, ref.world, at)
@@ -109,10 +109,10 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
   const without = {}
   await withPageCleanup(page, async () => {
     // Each change of the checker's and the frame after it go to the page in one call, in the order they always ran.
-    await world(async () => {
+    await world(async (_, mark) => {
       window.__barkCheck.caret(false)
       window.__barkCheck.selection(false)
-      await window.__barkCheck.frame()
+      await window.__barkCheck.frame(mark)
     })
     drawn = await shoot(clip)
     // Only take a capture with graphics or marks unpainted when the reading uses it (judge, drawn.mjs).
@@ -122,14 +122,14 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
     if (graphics) captures.push('graphics')
     if (marks) captures.push('marks')
     for (const what of captures) {
-      await world(async (w) => (window.__barkCheck.unpaint(w), await window.__barkCheck.frame()), what)
+      await world(async (w, mark) => (window.__barkCheck.unpaint(w), await window.__barkCheck.frame(mark)), what)
       without[what] = await shoot(clip)
     }
-  }, () => world(async () => {
+  }, () => world(async (_, mark) => {
       window.__barkCheck.unpaint(null)
       window.__barkCheck.caret(true)
       window.__barkCheck.selection(true)
-      await window.__barkCheck.frame()
+      await window.__barkCheck.frame(mark)
   }))
   const pairs = waits.map((w) => [w.text, w.ground])
   const seen = await world(([a, b, c, m, cl, k, s, p]) => window.__barkCheck.judge(a, b, c, m, cl, k, document.querySelector(s), p),

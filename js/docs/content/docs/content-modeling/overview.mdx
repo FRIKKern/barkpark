@@ -93,8 +93,8 @@ const graph = await bp.getGraph('p1', { depth: 3, direction: 'out' })
 const broken = await bp.getDangling() // references whose target is missing
 ```
 
-`expand` resolves depth 1 only, and a reference whose target is missing stays a
-raw id string rather than failing the read.
+If the target is missing, `expand` leaves the original ID string or
+`{_ref}` object unchanged.
 
 ## Drafts, published, and the perspective you read
 
