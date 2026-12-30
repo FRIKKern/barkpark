@@ -144,7 +144,7 @@ export interface FlagshipResult {
 function toFlagship(doc: Record<string, unknown> | null | undefined): FlagshipDoc | null {
   if (!doc || typeof doc._id !== 'string') return null
   const rawTitle = doc.title
-  const title = typeof rawTitle === 'string' && rawTitle.length > 0 ? rawTitle : doc._id
+  const title = typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle : doc._id
   return { _id: doc._id, title }
 }
 

@@ -170,6 +170,9 @@ for await (const doc of bp.exportDataset({ type: 'post' })) { /* … */ } // omi
 
 ## Write
 
+With `retry: true`, a retry can send later edits under the same idempotency key.
+Keep documents and patch values unchanged until the write finishes, or pass a deep copy such as `structuredClone(doc)` if you need to keep editing.
+
 ```ts
 // Single-doc shortcuts (each is one atomic commit):
 await bp.create({ _type: 'post', title: 'New' })

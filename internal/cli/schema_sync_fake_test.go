@@ -143,6 +143,9 @@ func syncFakeEcho(row map[string]any) map[string]any {
 }
 
 func (s *syncFakeServer) handle(w http.ResponseWriter, r *http.Request) {
+	if serveDevelopmentMeta(w, r) {
+		return
+	}
 	const route = "/w/ws/p/proj/v1/schemas/production"
 	s.mu.Lock()
 	defer s.mu.Unlock()

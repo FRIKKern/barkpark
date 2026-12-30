@@ -386,7 +386,10 @@ func TestVercelDeployStepsHonestReceiptsUnchanged(t *testing.T) {
 func TestChatUnarchivePoisonedReceiptRefuses(t *testing.T) {
 	for _, p := range builtinWritePoisons {
 		t.Run(p.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if serveDevelopmentMeta(w, r) {
+					return
+				}
 				w.WriteHeader(http.StatusOK)
 				_, _ = io.WriteString(w, p.body)
 			}))
@@ -409,7 +412,10 @@ func TestChatUnarchivePoisonedReceiptRefuses(t *testing.T) {
 
 // TestChatUnarchiveHonestReceiptIsByteIdentical pins the honest line.
 func TestChatUnarchiveHonestReceiptIsByteIdentical(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		_, _ = io.WriteString(w, `{"id":"sess-1","title":"a session"}`)
 	}))
 	defer srv.Close()

@@ -23,7 +23,7 @@ export const STOP = `:where(:not(${OFF}, ${OFF} *))`
 export const RANKS = ['guard', 'ui-sdk', 'bark-base', 'bark-parts', 'bark-corner', 'bark-focus', null, 'tools']
 export const lift = (layer) => ':not(#_)'.repeat(RANKS.indexOf(layer) + 1)
 export const PAGE = [':where(html)', ':where(body)', ':where(::selection)', ':where(body[data-look="clean"])', ':where(html[data-look="clean"]) :where(body:not([data-look]))']
-export const PRINTED = ['[data-slot="popover-content"]:not([data-open])', '[data-slot="dialog-content"]:not([data-open])']
+export const PRINTED = ['[data-slot="popover-content"]:not([data-open])', '[data-slot="dialog-content"]:not([data-open]):not([popover])']
 /** The tokens sheet paints any element that names a skin, a surface or a depth, over every layer. On a root that is
     itself a part (a solid button on a surface) that would paint over the part, so here it stands under them all. */
 export const PAINT = /^:where\(\[data-(skin|surface|depth)/

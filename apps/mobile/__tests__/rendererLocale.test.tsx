@@ -6,11 +6,7 @@
 import type { ReactNode } from 'react'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 
-import {
-  fetchWorkspaceLocale,
-  resetWorkspaceLocaleCache,
-  useWorkspaceLocale,
-} from '../src/api/workspace'
+import { resetWorkspaceLocaleCache, useWorkspaceLocale } from '../src/api/workspace'
 import { renderBlockNative, type BlockCtx } from '../src/papers/portabledoc/blocks'
 import { chromeWord } from '../src/papers/portabledoc/chrome'
 import { light } from '../src/ui/theme'
@@ -75,28 +71,6 @@ describe('the data-viz source stamp follows the workspace language', () => {
   })
 })
 
-describe('fetchWorkspaceLocale', () => {
-  const client = (impl: () => Promise<unknown>) =>
-    ({ fetchRaw: jest.fn(impl) }) as unknown as Parameters<typeof fetchWorkspaceLocale>[0]
-
-  test('reads the locale the server reports', async () => {
-    const c = client(async () => ({ ok: true, json: async () => ({ locale: 'nb-NO' }) }))
-    await expect(fetchWorkspaceLocale(c)).resolves.toBe('nb-NO')
-  })
-
-  test('a 404 (unscoped connection) is English', async () => {
-    const c = client(async () => ({ ok: false, status: 404, json: async () => ({}) }))
-    await expect(fetchWorkspaceLocale(c)).resolves.toBe('en')
-  })
-
-  test('offline is English', async () => {
-    const c = client(async () => {
-      throw new Error('network down')
-    })
-    await expect(fetchWorkspaceLocale(c)).resolves.toBe('en')
-  })
-})
-
 // The hook keeps one read per connection for the app run. A failed first read
 // (offline, a server blip) must not pin English until the app restarts.
 describe('useWorkspaceLocale', () => {
@@ -104,8 +78,8 @@ describe('useWorkspaceLocale', () => {
   const nb = { ok: true, status: 200, json: async () => ({ locale: 'nb-NO' }) }
   let seen = ''
 
-  function Probe({ client }: { client: Client }) {
-    seen = useWorkspaceLocale(client, 'conn')
+  function Probe({ client, connection = 'conn' }: { client: Client; connection?: string }) {
+    seen = useWorkspaceLocale(client, connection)
     return null
   }
 
@@ -126,6 +100,47 @@ describe('useWorkspaceLocale', () => {
   beforeEach(() => {
     resetWorkspaceLocaleCache()
     seen = ''
+  })
+
+  const client = (impl: () => Promise<unknown>) =>
+    ({ fetchRaw: jest.fn(impl) }) as unknown as Client
+
+  // Start in Norwegian so an unresolved read cannot pass on the initial 'en'.
+  async function switchTo(client: Client): Promise<string> {
+    const initial = { fetchRaw: jest.fn().mockResolvedValue(nb) } as unknown as Client
+    let tree!: ReactTestRenderer
+    await act(async () => {
+      tree = create(<Probe client={initial} connection="initial" />)
+    })
+    try {
+      expect(seen).toBe('nb-NO')
+      await act(async () => {
+        tree.update(<Probe client={client} />)
+      })
+      return seen
+    } finally {
+      await act(async () => tree.unmount())
+    }
+  }
+
+  test('reads the locale the server reports', async () => {
+    const c = client(async () => ({ ok: true, json: async () => ({ locale: 'nb-NO' }) }))
+    await expect(mount(c)).resolves.toBe('nb-NO')
+    expect(c.fetchRaw).toHaveBeenCalledWith('/v1/workspace/locale')
+  })
+
+  test('a 404 (unscoped connection) is English', async () => {
+    const c = client(async () => ({ ok: false, status: 404, json: async () => ({}) }))
+    await expect(switchTo(c)).resolves.toBe('en')
+    expect(c.fetchRaw).toHaveBeenCalledWith('/v1/workspace/locale')
+  })
+
+  test('offline is English', async () => {
+    const c = client(async () => {
+      throw new Error('network down')
+    })
+    await expect(switchTo(c)).resolves.toBe('en')
+    expect(c.fetchRaw).toHaveBeenCalledWith('/v1/workspace/locale')
   })
 
   test('a first read that throws is read again on the next mount', async () => {

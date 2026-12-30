@@ -36,6 +36,9 @@ func TestInvalidTimeZoneHintNamesTheZoneListSource(t *testing.T) {
 
 func TestSetTimeZoneRefusalPrintsTheZoneListSource(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		// The pre-#27947 server body: code + message, no source, no hint.

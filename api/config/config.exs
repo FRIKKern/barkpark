@@ -60,6 +60,9 @@ config :barkpark, BarkparkWeb.Endpoint,
 # :endpoint_port) and `Barkpark.StudioChat.Endpoints` still answers.
 config :barkpark, :studio_chat, endpoint: BarkparkWeb.Endpoint
 
+# Who may still send a chat message that waited (`Barkpark.ChatHosts.SenderAccess`).
+config :barkpark, :chat_sender_access, BarkparkWeb.ChatSenderAccess
+
 # Configure Elixir's Logger
 # Tenant scope keys (workspace_id/workspace_slug/project_id/dataset) are stamped
 # by BarkparkWeb.Plugs.TenantLogMetadata (API pipelines) + StudioLive (LiveView)

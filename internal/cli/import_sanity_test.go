@@ -409,3 +409,10 @@ func TestRunImportSanityConvertsPortableTextBodies(t *testing.T) {
 		}
 	}
 }
+
+func TestSanityImportUploadBudget(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sample.png")
+	checkImportUpload(t, file, func(u string) (string, error) {
+		return (&sanityImport{}).uploadOne(u, manifest.Context{}, "image-sample", file)
+	})
+}

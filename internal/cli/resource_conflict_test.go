@@ -134,6 +134,9 @@ func resourceConflictClaimServer(t *testing.T) *int32 {
 	t.Helper()
 	var readBacks int32
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim"):
 			w.WriteHeader(http.StatusConflict)

@@ -28,11 +28,6 @@ async function readWorkspaceLocale(client: BarkparkClient): Promise<LocaleRead> 
   }
 }
 
-/** The workspace locale ('en', 'nb-NO', …), or 'en' when it cannot be read. */
-export async function fetchWorkspaceLocale(client: BarkparkClient): Promise<string> {
-  return (await readWorkspaceLocale(client)).locale
-}
-
 // One read per connection per app run: the reader and the chat transcript
 // both ask, and a language change is rare enough that the next launch picks
 // it up. A failed read leaves the cache, so a later mount reads again.

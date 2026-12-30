@@ -135,7 +135,21 @@ defmodule Barkpark.Content.ExpandTest do
     assert post_author["author"]["title"] == "Jane"
   end
 
-  test "expand/3 leaves unresolved refs as raw strings" do
+  test "expand keeps both missing reference examples from the v1 guide" do
+    guide = Path.expand("../../../../docs/api-v1.md", __DIR__) |> File.read!()
+    examples = ~r/Missing targets leave `(.*?)` and `(.*?)` unchanged/
+    assert [_, string, object] = Regex.run(examples, guide)
+    id = Jason.decode!(string)
+    assert is_binary(id)
+    assert %{"_ref" => ^id} = ref = Jason.decode!(object)
+
+    posts = for author <- [id, ref, "a1"], do: %{"_type" => "post", "author" => author}
+
+    assert [%{"author" => ^id}, %{"author" => ^ref}, %{"author" => %{"_id" => "a1"}}] =
+             Expand.expand(posts, ["author"], "exp")
+  end
+
+  test "expand/3 leaves an unresolved string ID unchanged" do
     {:ok, _} =
       Content.create_document(
         "post",

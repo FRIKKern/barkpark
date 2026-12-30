@@ -215,9 +215,12 @@ function paletteEl(titles) {
     removeEventListener(type) {
       delete this._handlers[type];
     },
-    setAttribute() {},
-    getAttribute() {
-      return null;
+    _attrs: {},
+    setAttribute(k, v) {
+      this._attrs[k] = v;
+    },
+    getAttribute(k) {
+      return this._attrs[k] ?? null;
     }
   };
 
@@ -282,6 +285,96 @@ test("Arrow keys move the highlight over the VISIBLE rows; Enter activates that 
   el.input._handlers.input();
   kd(key("Enter"));
   assert.equal(inst.pushed.length, 2);
+});
+
+test("the focused palette input keeps Cmd/Ctrl+digits", () => {
+  const el = paletteEl(["A", "B"]);
+  const keys = mount(Keys, { tagName: "DIV" });
+  const inst = mount(Palette, el);
+  assert.equal(el.input.focused, true);
+  for (const modifier of [{ meta: true }, { ctrl: true }]) {
+    const e = key("2", { ...modifier, target: el.input });
+    el._handlers.keydown(e);
+    if (!e.stopped) docListeners.forEach((fire) => fire(e));
+    assert.equal(e.prevented, false);
+  }
+  keys.destroyed();
+  deq(keys.pushed, []);
+  deq(inst.pushed, []);
+});
+
+function assertChoice(el, inst, row) {
+  assert.deepEqual(el.rows.filter((r) => r.getAttribute("aria-selected") === "true"), [row]);
+  assert.equal(el.input.getAttribute("aria-activedescendant"), row.id);
+  el._handlers.keydown(key("Enter"));
+  deq(inst.pushed, [["chat-palette-activate", { id: row.getAttribute("data-palette-id") }]]);
+}
+
+test("a generated title for another chat leaves Enter on the chosen chat", () => {
+  const el = paletteEl(["Untitled", "Notes", "Ideas"]);
+  const inst = mount(Palette, el);
+  el._handlers.keydown(key("ArrowDown"));
+
+  el.rows[0].setAttribute("data-palette-title", "Release plan");
+  inst.updated();
+  assertChoice(el, inst, el.rows[1]);
+});
+
+test("the choice follows a chat across positions in the filtered list", () => {
+  const el = paletteEl(["Notes", "Chat A", "Chat B", "Chat C"]);
+  const inst = mount(Palette, el);
+  el.input.value = "chat";
+  el.input._handlers.input();
+  el._handlers.keydown(key("ArrowDown"));
+
+  // LiveView reuses the option IDs by position, even when chats change places.
+  el.rows[2].setAttribute("data-palette-id", "sess-3");
+  el.rows[2].setAttribute("data-palette-title", "Chat C");
+  el.rows[3].setAttribute("data-palette-id", "sess-2");
+  el.rows[3].setAttribute("data-palette-title", "Chat B");
+  inst.updated();
+  assertChoice(el, inst, el.rows[3]);
+});
+
+test("a missing choice yields to the next match, or the previous one at the end", () => {
+  const el = paletteEl(["Chat A", "Chat B", "Chat C", "Chat D"]);
+  const inst = mount(Palette, el);
+  el.input.value = "chat";
+  el.input._handlers.input();
+  el._handlers.keydown(key("ArrowDown"));
+  el._handlers.keydown(key("ArrowDown"));
+
+  el.rows[2].setAttribute("data-palette-title", "Notes");
+  inst.updated();
+  assert.equal(el.rows[3].getAttribute("aria-selected"), "true");
+  el.rows.pop();
+  inst.updated();
+  assertChoice(el, inst, el.rows[1]);
+});
+
+test("an empty update clears the choice until a result returns", () => {
+  const el = paletteEl(["A", "B"]);
+  const inst = mount(Palette, el);
+  el._handlers.keydown(key("ArrowDown"));
+  el.rows.length = 0;
+  inst.updated();
+  inst.updated();
+  assert.equal(el.input.getAttribute("aria-activedescendant"), "");
+  el._handlers.keydown(key("Enter"));
+  deq(inst.pushed, []);
+
+  el.rows.push(...paletteEl(["A", "B"]).rows);
+  inst.updated();
+  assertChoice(el, inst, el.rows[0]);
+});
+
+test("changing the query starts at the top even if the old choice still matches", () => {
+  const el = paletteEl(["Chat A", "Chat B"]);
+  const inst = mount(Palette, el);
+  el._handlers.keydown(key("ArrowDown"));
+  el.input.value = "chat";
+  el.input._handlers.input();
+  assertChoice(el, inst, el.rows[0]);
 });
 
 test("Escape closes the palette and NEVER reaches the document interrupt listener", () => {

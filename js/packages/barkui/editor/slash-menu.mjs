@@ -1,4 +1,4 @@
-import '../sdk/overlay/trigger-menu.mjs'
+import { announce } from '../sdk/overlay/trigger-menu.mjs'
 
 // The canvas owns the query, ranking, pack checks and document edits. Give
 // Trigger Menu a read-only view of this offer, never the document itself.
@@ -13,6 +13,8 @@ function show(event) {
     <ui-trigger-menu-content>
       <ui-trigger-menu-list></ui-trigger-menu-list>
     </ui-trigger-menu-content>`
+  // Supplying the status text stops the SDK counting the disabled row.
+  if (!items.length) menu.querySelector('ui-trigger-menu-status').textContent = empty
   const groups = []
   items.forEach(({ group, label }, index) => {
     if (groups.at(-1)?.label !== group) groups.push({ type: 'group', label: group, items: [] })
@@ -26,7 +28,8 @@ function show(event) {
     filter: () => true,
   }]
   menu.editor = {
-    element: input,
+    // Closing can still write ARIA after the canvas has withdrawn this offer.
+    get element() { return signal.aborted ? undefined : input },
     textBefore: () => ({ text, offset: 0 }),
     selection: () => ({ start: text.length, end: text.length }),
     rectAt: () => ({ x: rect.left, y: rect.top, width: 0, height: rect.bottom - rect.top }),
@@ -51,7 +54,10 @@ function show(event) {
     }
   }, { once: true })
   document.body.append(menu)
-  if (!menu.api.setOpen(true)) dismiss()
+  if (!menu.api.setOpen(true)) return dismiss()
+  // Before the status binds, the SDK queues a count in its shared live region.
+  // Replace that pending announcement with the canvas's own words.
+  if (!items.length) announce(empty)
 }
 
 // Bind one canvas. Removing the binding restores the previous menu mode.

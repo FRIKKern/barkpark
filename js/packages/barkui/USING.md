@@ -47,7 +47,7 @@ Set these on `<html>`, or on any element to change just that part of the page. T
 | `data-surface` | `base`, `raised`, `sunken`, `inverse` | `base` |
 | `data-depth` | `-2`, `-1`, `1`, `2`, `3` | none |
 | `data-corner` | `soft`, `stitch`, `round`, `square` (knit), `smooth` (6px, uncut) | `soft` |
-| `data-look` | `clean`: a new look, drawn after [BarkOS](https://github.com/FRIKKern/barkos), for six parts so far (button, segmented control, text field, menu, popover, toolbar); `retro`: today's look, inside a clean piece. Not to be combined with `data-profile="quiet"` | none, which is today's look |
+| `data-look` | `clean`: calm and exact, drawn after [BarkOS](https://github.com/FRIKKern/barkos); `retro`: a distinct knit look with stepped boxes and framed choices. Pages that used `retro` to restore the default inside `clean` now get these controls instead. On a square page other parts, including select, stay square inside retro. The six retro parts use a 4px cut unless a corner is set on the look or closer to the part. Both looks cover six parts so far (button, segmented control, text field, menu, popover, toolbar), 44px to press under a finger, and one may stand inside the other. The `--bark-retro-*` names belong to the sheet. Read them with `var()` and use `data-surface` on your card or panel to choose its ground. Not to be combined with `data-profile="quiet"` | none, which is today's look |
 | `data-profile` | `quiet`: the calm look, below | none |
 | `data-paper` | `warm`, `plain` | none; `warm` in the quiet profile |
 

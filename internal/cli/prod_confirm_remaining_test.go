@@ -202,7 +202,11 @@ func TestInstanceAdminTokenAsksAboutTheInstance(t *testing.T) {
 			t.Setenv(CloudTokenEnv, "")
 			resetManifestMemo()
 			var sent atomic.Int64
-			instance := newNamedLocalServer(t, tc.instance, `{}`, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			meta := `{"production":false}`
+			if tc.asks {
+				meta = `{"production":true}`
+			}
+			instance := newNamedLocalServer(t, tc.instance, meta, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				sent.Add(1)
 				mintAnswers(w, r)
 			}))
