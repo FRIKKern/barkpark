@@ -187,17 +187,6 @@ export function rememberAndSave(entry: ServerEntry, opts: { paired?: boolean } =
   return next
 }
 
-/** Update the active tenancy scope (workspace → project → dataset walk). */
-export function saveActiveScope(scope: {
-  workspace?: string
-  project?: string
-  dataset?: string
-}): StoredConfig {
-  const next = { ...loadConfig(), ...scope }
-  saveConfig(next)
-  return next
-}
-
 /**
  * Full sign-out: drop the Cloud session, the active connection, AND the
  * departing instance's cached rows (D42). The credentials go first — nothing,

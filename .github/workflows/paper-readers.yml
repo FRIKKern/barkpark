@@ -72,22 +72,41 @@ jobs:
     # occasional net shrinkage when Papers are unpublished. So the cap is sized
     # against a CORPUS horizon, never against a date.
     #
-    # Corpus horizon: 1048 (today) + 2 x 143 (twice the largest single-day jump
-    # observed above) = 1334 papers.
-    # Audit elapsed budget: 1334 x 4.17 s (p95) = 5562.8 s -> 5563 s = 92.7 min.
-    #   That is BP_AUDIT_ELAPSED_BUDGET_SECONDS on the audit step below.
-    # Job cap: 5563 s budget + 45 s worst-case non-audit overhead + 30 s of
-    #   `timeout --kill-after` grace = 5638 s = 93.97 min -> 94 minutes.
+    # The 2026-09-11 numbers from that table: (1048 + 2 x 143) = 1334 papers
+    # x 4.17 s (p95) = 5563 s of audit under a 94-minute job cap.
+    #
+    # RAISED 2026-12-28, because 5563 s stopped being enough. Run 52312946530
+    # was stopped by the budget twice that day (attempts 1 and 2; the audit
+    # step ran exactly 5563 s both times). The run the day before
+    # (52103757492) audited 1285 papers in 4217 s = 3.28 s/paper. At 1285
+    # papers a run that needs more than 5563 s is slower than 4.33 s/paper,
+    # above the 4.23 s maximum for the audit step given above. A slower audit
+    # therefore looks likelier than a grown corpus, but it is not proven: the
+    # stopped runs left no report, so neither their corpus size nor where the
+    # time went is known.
+    #
+    # Job cap: 120 minutes = 7200 s, a chosen ceiling, not a measured need.
+    # Audit elapsed budget: 7200 s - 75 s for the steps before the audit - 30 s
+    #   of `timeout --kill-after` grace - 45 s of slack for the steps after it
+    #   = 7050 s = 117.5 min. That is BP_AUDIT_ELAPSED_BUDGET_SECONDS on the
+    #   audit step below. It allows 5.49 s/paper at 1285 papers and 5.28 s/paper
+    #   at 1334.
+    # The old sum took 45 s for everything outside the audit and left no slack.
+    #   On 2026-12-28 the steps before the audit alone took 74 s and 75 s, so
+    #   the cap landed 3 s after the audit step ended and the job ended
+    #   `cancelled`, both times.
+    # If 7050 s is not enough either, find the slow part from the progress
+    # lines the audit prints. Do not raise the cap again.
     #
     # The job cap is now the BACKSTOP, not the mechanism. A cap that cancels
     # converts a red into silence; `cancelled()` on the failure-report step
     # below catches that, but a cancellation cannot say WHY. So the audit runs
-    # under `timeout` at the 5563 s budget, 75 s below the job cap: a corpus
+    # under `timeout` at the 7050 s budget, 150 s below the job cap: a corpus
     # that outgrows the budget exits 124 (or 137 after the kill-after grace),
     # the step goes RED with a named ::error, and `failure()` routes a real,
     # self-describing failure to a human. Re-derive BOTH numbers from the table
     # above when the corpus or the runner changes; never round either one.
-    timeout-minutes: 94
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
 
@@ -107,12 +126,11 @@ jobs:
           BP_AUDIT_WORKSPACE: default
           BP_AUDIT_PROJECT: default
           BP_AUDIT_DATASET: production
-          # 1334 papers (1048 today + 2 x the largest observed single-day jump
-          # of 143) x 4.17 s/paper (p95 over the 20 runs tabulated above)
-          # = 5562.8 s -> 5563 s. 75 s below the 94-minute job cap, so the
-          # BUDGET fires first and produces a reportable red, instead of the
-          # cap firing and producing an unexplained cancellation.
-          BP_AUDIT_ELAPSED_BUDGET_SECONDS: "5563"
+          # 120-minute job cap (7200 s) - 150 s = 7050 s (derivation above
+          # timeout-minutes). The budget is meant to fire first and produce a
+          # reportable red, instead of the cap firing and producing an
+          # unexplained cancellation.
+          BP_AUDIT_ELAPSED_BUDGET_SECONDS: "7050"
           # THE INVENTORY READ NEEDS A CREDENTIAL GUERRILLA ACCEPTS (task-c3b8d7a5e1745a17).
           # Red 14 of 14 nights 2026-09-11..24, every one `paper inventory query
           # failed` with an empty detail. Cause: bp has NO anonymous mode — with

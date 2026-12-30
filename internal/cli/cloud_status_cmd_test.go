@@ -99,13 +99,7 @@ func TestAttentionStatusClassification(t *testing.T) {
 	}
 }
 
-// TestAttentionBucket pins EVERY one of the eleven D69 states to its bucket.
-// Its job is to prove the bucket boundary MOVED CORRECTLY: the three new rungs
-// land in attention, and — the part that actually flips — every pre-existing
-// state keeps the bucket it shipped with. `behind` (rank 5 → 8) staying in
-// ATTENTION is the assertion that the shorter boundaries D56 first proposed
-// (<=6, <=7) fail on; `removing`/`provisioning` staying in-flight and `ok`
-// staying healthy are the assertions a too-LONG boundary fails on.
+// Every ranked state has a bucket, and unknown states need attention.
 func TestAttentionBucket(t *testing.T) {
 	cases := map[string]string{
 		"removal_failed": "attention", "failed": "attention", "suspended": "attention",
@@ -140,34 +134,40 @@ func TestAttentionBucket(t *testing.T) {
 	}
 }
 
-// TestAttentionLadderIsSixteenRungs pins the ladder itself — order and length —
-// so a rung inserted at the wrong height (which silently re-buckets its
-// neighbours) fails here rather than in an operator's terminal.
+func TestRunCloudStatusHelp(t *testing.T) {
+	help, code := captureExecuteCode(t, []string{"cloud", "status", "-h"})
+	if code != exitOK {
+		t.Fatalf("cloud status -h exited %d:\n%s", code, help)
+	}
+	word := regexp.MustCompile(`[a-z_]+`)
+	_, ranks, _ := strings.Cut(help, "ATTENTION")
+	ranks, _, _ = strings.Cut(ranks, "\n\n")
+	if got := word.FindAllString(ranks, -1); !slices.Equal(got, attentionRankOrder) {
+		t.Errorf("help lists %v, want %v", got, attentionRankOrder)
+	}
+	_, output, _ := strings.Cut(help, "-o json")
+	summary, _, _ := strings.Cut(output, "\n")
+	fields := word.FindAllString(summary, -1)
+	for _, key := range []string{"ok", "count", "buckets", "deploy", "barkparks", "duplicates"} {
+		if !slices.Contains(fields, key) {
+			t.Errorf("JSON summary missing %q: %s", key, summary)
+		}
+	}
+	if !strings.Contains(output, "barkparks[].deploy") {
+		t.Error("JSON help missing barkparks[].deploy")
+	}
+}
+
 func TestAttentionLadderIsSixteenRungs(t *testing.T) {
 	want := []string{
 		"removal_failed", "failed", "suspended", "degraded",
-		// task-9d72b5f86487cf9b, inserted at 5: a service systemd keeps
-		// restarting on its own, directly under degraded.
-		"restarting",
-		// dr-w15-s5, inserted at 5: the box's own measured refusal of the NEXT
-		// deploy outranks a past-window failure RATE, directly under degraded.
-		"cannot_deploy",
-		// dr-w10-s1 / dr-w24-followup, inserted at 5 and 6 by the orchestrator's
-		// 2026-09-06 ruling: a CONFIRMED failure outranks every "may be heading
-		// somewhere bad" rung below it.
-		"deploys_failing", "diverged",
+		"restarting", "cannot_deploy", "deploys_failing", "diverged",
 		"strained", "filling", "unreported", "deploy_stalled", "behind",
 		"removing", "provisioning", "ok",
 	}
-	if len(attentionRankOrder) != len(want) {
-		t.Fatalf("ladder has %d rungs, want %d: %v", len(attentionRankOrder), len(want), attentionRankOrder)
+	if !slices.Equal(attentionRankOrder, want) {
+		t.Fatalf("ladder = %v, want %v", attentionRankOrder, want)
 	}
-	for i := range want {
-		if attentionRankOrder[i] != want[i] {
-			t.Fatalf("ladder = %v, want %v", attentionRankOrder, want)
-		}
-	}
-	// The bucket boundaries, stated as ranks — the numbers a reviewer checks.
 	for _, c := range []struct {
 		state  string
 		rank   int

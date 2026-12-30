@@ -68,6 +68,8 @@
 #      a fixture guerrilla: the one dry-run command (no --apply anywhere, under
 #      nice and timeout), an extra argument or any input refused before ssh,
 #      only report-shaped lines leave the box, a non-dry-run head fails.
+#   P  tilkobling-prove: `ja` only on ssh's exit 0, never on what it prints;
+#      `nei` and red for one host or both; two lines out and nothing else.
 #
 # Hermetic: no network, no ssh, no secrets; mktemp only. Exit 0 = all green.
 # shellcheck disable=SC2016 # literal $(…) inputs and a literal "$OP" pattern are the point
@@ -194,6 +196,7 @@ case "${!#}" in
   *"' guerrilla-box"|*"' guerrilla-box-plan") hop=guerrilla-box ;;
   *"# cp-set-platform-admin-ids: control-plane hop"*) hop=pai ;;
   'bash -c "$(cat)" cloud-autoupdate-audit box='*) hop=cpa ;;
+  true) hop=reach ;;
 esac
 if [ -n "$hop" ]; then exec 3>> "$CP_OPS_STUB_SIDE"; else exec 3>&1; fi
 printf '>>> ssh argc=%d\n' "$#" >&3
@@ -262,6 +265,17 @@ if [ "$hop" = pai ]; then
   printf '%b\n' "${CP_OPS_STUB_PAI_OUT:-env_line=added\nbackup=yes\nresult=ok}"
   [ -z "${CP_OPS_STUB_EMIT_ERR:-}" ] || printf '%b\n' "$CP_OPS_STUB_EMIT_ERR" >&2
   exit "${CP_OPS_STUB_PAI_RC:-0}"
+fi
+# tilkobling-prove: the login fails (exit 255) on the hosts CP_OPS_STUB_REACH_NO
+# names. Both answers print, on stdout and stderr, what the arm must not repeat;
+# the failing one even claims `cloud=ja`.
+if [ "$hop" = reach ]; then
+  h=${*: -2:1}
+  case " ${CP_OPS_STUB_REACH_NO:-} " in
+    *" ${h#root@} "*)
+      printf 'cloud=ja\nguerrilla=ja\n'; echo "$h: Permission denied (publickey)." >&2; exit 255 ;;
+  esac
+  echo REMOTE-BANNER; echo REMOTE-BANNER >&2; exit 0
 fi
 # clause D: CP_OPS_STUB_EMIT is printed as if the remote side had said it;
 # CP_OPS_STUB_EMIT_ESC the same through printf %b, so a test can emit the
@@ -335,6 +349,10 @@ all_cases() {
   run_case cp-app-logs/bad-needle cp-app-logs "NEEDLE=a'b;c"
   run_case guerrilla-logs-grep/ok guerrilla-logs-grep NEEDLE=F1a2b3c4
   run_case guerrilla-logs-grep/empty guerrilla-logs-grep
+  run_case tilkobling-prove/ok tilkobling-prove NEEDLE='$(ignored)' BOX_IP='10.0.0.7;id'
+  run_case tilkobling-prove/cloud-nei tilkobling-prove CP_OPS_STUB_REACH_NO=cp.example.invalid
+  run_case tilkobling-prove/guerrilla-nei tilkobling-prove CP_OPS_STUB_REACH_NO=guerrilla.example.invalid
+  run_case tilkobling-prove/empty-host tilkobling-prove GUERRILLA_HOST=
   run_case guerrilla-db-probe/ok guerrilla-db-probe NEEDLE='$(ignored)'
   run_case guerrilla-operator-inventory/ok guerrilla-operator-inventory NEEDLE='$(ignored)' UNIT='x;id'
   run_case guerrilla-agent-health-token/ok guerrilla-agent-health-token NEEDLE='$(ignored)' UNIT='x;id'
@@ -5008,7 +5026,55 @@ else
   bad "O5 sweep output:$o5_bad"
 fi
 
-# Non-vacuity floor: a green run makes 308 passing checks today. A run that
+# ── P: tilkobling-prove ─────────────────────────────────────────────────────
+# p_run SCRIPT REFUSED-HOSTS — the arm through the stub ssh; the output in
+# P_OUT (stdout and stderr), the exit code in P_RC, the stub's report apart.
+p_run() {
+  P_RC=0
+  : > "$WORK/p-side.txt"
+  P_OUT=$(env -i PATH="$STUB:$PATH" HOME="${HOME:-/tmp}" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+    CP_HOST=cp.example.invalid GUERRILLA_HOST=guerrilla.example.invalid \
+    CP_OPS_STUB_SIDE="$WORK/p-side.txt" CP_OPS_STUB_REACH_NO="$2" \
+    bash "$1" tilkobling-prove < /dev/null 2>&1) || P_RC=$?
+}
+# p_all SCRIPT — the four answers, each the exact two lines and exit code, and
+# both hosts dialled every time. Prints what is wrong; empty = all right.
+p_all() {
+  local c g want rc
+  for c in ja nei; do for g in ja nei; do
+    want="cloud=$c"$'\n'"guerrilla=$g"; rc=1
+    [ "$c$g" != jaja ] || rc=0
+    p_run "$1" "$([ "$c" = ja ] || echo cp.example.invalid) $([ "$g" = ja ] || echo guerrilla.example.invalid)"
+    [ "$P_OUT" = "$want" ] && [ "$P_RC" = "$rc" ] \
+      && [ "$(grep -c '^>>> ssh ' "$WORK/p-side.txt")" = 2 ] || printf ' [cloud %s, guerrilla %s]' "$c" "$g"
+  done; done
+}
+p_bad=$(p_all "$SCRIPT")
+if [ -z "$p_bad" ]; then
+  ok "P  ja/nei per host for all four combinations: two lines, nothing else, red unless both are ja"
+else
+  bad "P  wrong answer:$p_bad"
+fi
+# Controls: an arm that reads ssh's OUTPUT for its answer, and one that lets
+# ssh's words through, must each red the check above.
+mkdir -p "$WORK/p/scripts" "$WORK/p/deploy"
+# reads-output drops ssh's exit code (`|| true`) and its grep reads to the end,
+# so the answer is the same whether SIGPIPE is ignored (GitHub Actions) or not.
+sed -e 's|&& timeout 60 \$SSH |\&\& { timeout 60 $SSH |' \
+  -e 's| true </dev/null >/dev/null 2>&1; then$| true </dev/null 2>\&1 \|\| true; } \| grep . >/dev/null; then|' \
+  "$SCRIPT" > "$WORK/p/scripts/reads-output.sh"
+sed 's| true </dev/null >/dev/null 2>&1; then$| true </dev/null; then|' "$SCRIPT" > "$WORK/p/scripts/lets-through.sh"
+for m in reads-output lets-through; do
+  if ! differs "$SCRIPT" "$WORK/p/scripts/$m.sh"; then
+    bad "P  control $m: the edit did not change the arm"
+  elif [ -n "$(p_all "$WORK/p/scripts/$m.sh")" ]; then
+    ok "P  control: an arm that $m reds the check"
+  else
+    bad "P  control: an arm that $m still passes"
+  fi
+done
+
+# Non-vacuity floor: a green run makes 311 passing checks today. A run that
 # skipped whole clauses (a loop over an empty list, a stub that never ran)
 # can still end with 0 failures, so too few passes is a setup failure.
 [ "$PASS" -ge 300 ] || { echo "cp-ops.test.sh: only $PASS checks passed, expected >= 300" >&2; exit 2; }

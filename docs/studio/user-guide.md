@@ -21,7 +21,7 @@ Content hierarchy: **Workspace → Project → Dataset → Documents**. Most tea
 
 Click left-to-right to drill. Each pane is its own URL segment, so a Studio URL reopens the same document for anyone you share it with.
 
-**Tab not in URL:** the active editor tab lives in the LiveView socket, NOT the URL. A shared link always lands on the default tab. Desk filter chips (`?desk=drafts`) DO live in the URL and are shareable.
+**Shared links** open the default editor tab. To share a desk filter, select its chip and copy the URL. If the type has no group named `drafts`, `?desk=drafts` adds no filter.
 
 ## Editing any content type
 
@@ -93,7 +93,7 @@ systemctl restart barkpark
 ```
 P/studio                    → the canonical Studio URL
 P/studio/<type>             → all documents of a type
-P/studio/<type>?desk=drafts → only drafts
+P/studio/<type>?desk=news   → selects the news group if defined
 P/studio/<type>/<doc-id>    → editor
 /studio[/<dataset>/...]     → 302 to your scoped Studio
 /admin/onixedit/staleness   → book sync status (ONIX)
