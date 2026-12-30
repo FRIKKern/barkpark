@@ -784,4 +784,288 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
     assert titles(view) == ["Beta note", "Delta memo"],
            "after a live refresh the list still shows only what matches the search"
   end
+
+  # ── a sort picked while searching ──────────────────────────────────────────
+
+  # A document edited and created that many seconds from now.
+  defp course(title, edited, created \\ 0, type \\ @type_name) do
+    id = "dls-c-#{System.unique_integer([:positive])}"
+    {:ok, _doc} = Content.create_document(type, %{"doc_id" => id, "title" => title}, @dataset)
+    now = DateTime.utc_now()
+
+    {1, _} =
+      Repo.update_all(
+        from(d in Document, where: d.type == ^type and d.title == ^title),
+        set: [
+          updated_at: DateTime.add(now, edited, :second),
+          inserted_at: DateTime.add(now, created, :second)
+        ]
+      )
+
+    id
+  end
+
+  @sorts @list <> ~s( [role="menu"] [role="menuitemradio"])
+  @default_in_use @sorts <> ~s([aria-disabled="true"])
+
+  defp pick(view, label), do: view |> element(@sorts, label) |> render_click()
+
+  # The sort the list's menu says the rows are in.
+  defp checked(view) do
+    view
+    |> doc()
+    |> LazyHTML.query(@sorts <> ~s([aria-checked="true"]))
+    |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+  end
+
+  defp clear(view),
+    do: view |> element(@list <> ~s( button[aria-label="Clear search"])) |> render_click()
+
+  test "a sort picked while searching orders the hits, and stays when the search is cleared", %{
+    conn: conn,
+    base: base
+  } do
+    course("Kurs A", 100)
+    course("Kurs B", 200)
+    view = open(conn, base)
+
+    type_in(view, "kurs")
+    assert rows_become(view, ["Kurs B", "Kurs A"]) == ["Kurs B", "Kurs A"]
+
+    pick(view, "Sort by Title")
+    assert rows_become(view, ["Kurs A", "Kurs B"]) == ["Kurs A", "Kurs B"]
+    assert checked(view) == ["Sort by Title"]
+
+    clear(view)
+    all = ["Alpha note", "Beta note", "Delta memo", "Epsilon memo", "Gamma memo"]
+    all = all ++ ["Kurs A", "Kurs B"]
+    assert rows_become(view, all) == all
+    assert checked(view) == ["Sort by Title"]
+
+    # A search typed after the pick is in that order from its first answer.
+    type_in(view, "kurs")
+    assert rows_become(view, ["Kurs A", "Kurs B"]) == ["Kurs A", "Kurs B"]
+    assert checked(view) == ["Sort by Title"]
+  end
+
+  # The default of a search is relevance, which no sort in the menu names.
+  test "with no pick a search is ranked, and the menu checks no sort it is not in", %{
+    conn: conn,
+    base: base
+  } do
+    view = open(conn, base)
+    assert checked(view) == ["Sort by Last Edited"]
+
+    type_in(view, "beta")
+    assert rows_become(view, ["Beta note", "Delta memo"]) == ["Beta note", "Delta memo"]
+    assert checked(view) == []
+    assert has_element?(view, @default_in_use, "Default sort")
+
+    # Last Edited, picked, is an order of its own here, with a way back.
+    pick(view, "Sort by Last Edited")
+    assert rows_become(view, ["Delta memo", "Beta note"]) == ["Delta memo", "Beta note"]
+    assert checked(view) == ["Sort by Last Edited"]
+    refute has_element?(view, @default_in_use)
+
+    pick(view, "Default sort")
+    assert rows_become(view, ["Beta note", "Delta memo"]) == ["Beta note", "Delta memo"]
+    assert checked(view) == []
+
+    clear(view)
+    assert wait_for(fn -> length(titles(view)) == 5 end)
+    assert checked(view) == ["Sort by Last Edited"]
+  end
+
+  test "a new sort lights the first hit again", %{conn: conn, base: base} do
+    for {title, edited} <- [{"Kurs A", 100}, {"Kurs B", 200}], do: course(title, edited)
+    view = open(conn, base)
+    type_in(view, "kurs")
+    assert rows_become(view, ["Kurs B", "Kurs A"]) == ["Kurs B", "Kurs A"]
+    key(view, "ArrowDown")
+
+    pick(view, "Sort by Title")
+    assert rows_become(view, ["Kurs A", "Kurs B"]) == ["Kurs A", "Kurs B"]
+    assert box_attr(view, "aria-activedescendant") == hd(row_ids(view))
+  end
+
+  # More hits than one read brings: the first by title are the oldest edits,
+  # which a sort of the ranked hits alone would never show.
+  test "a picked sort orders every hit, not only those already read", %{conn: conn, base: base} do
+    want = for i <- 1..105, do: "Kurs " <> String.pad_leading("#{i}", 3, "0")
+    for {title, i} <- Enum.with_index(want), do: course(title, i, 0, @big_type)
+
+    view = open(conn, base, @big_type)
+    type_in(view, "kurs")
+    # A lit row: the rows drawn are the search's.
+    assert wait_for(fn -> box_attr(view, "aria-activedescendant") != nil end)
+    assert hd(titles(view)) == "Kurs 105"
+
+    pick(view, "Sort by Title")
+    first = Enum.take(want, 100)
+    assert rows_become(view, first) == first
+
+    # The rest, read on scroll, is in the same order below them.
+    bottom(view)
+    assert titles(view) == want
+    assert box_attr(view, "aria-activedescendant") == hd(row_ids(view))
+  end
+
+  test "sorted hits stand as the list without a search has them", %{
+    conn: conn,
+    base: base,
+    n: n
+  } do
+    titles = ["Ærfugl", "ørret", "Ål", "ål", "Abbor", "abbor", "Zander", "Kveite", nil]
+
+    for {title, i} <- Enum.with_index(titles) do
+      attrs = %{"doc_id" => "dls-f#{i}-#{n}", "content" => %{"summary" => "felles"}}
+      attrs = if title, do: Map.put(attrs, "title", title), else: attrs
+      {:ok, _doc} = Content.create_document(@big_type, attrs, @dataset)
+    end
+
+    # Published as "Kveite", with a draft that renames it: one row, the draft's.
+    twin = "dls-f7-#{n}"
+    {:ok, _doc} = Content.publish_document(twin, @big_type, @dataset)
+
+    {:ok, _doc} =
+      Content.upsert_document(
+        @big_type,
+        %{
+          "doc_id" => Content.draft_id(twin),
+          "title" => "Bergylt",
+          "content" => %{"summary" => "felles"}
+        },
+        @dataset
+      )
+
+    view = open(conn, base, @big_type)
+    pick(view, "Sort by Title")
+    assert wait_for(fn -> checked(view) == ["Sort by Title"] end)
+    render_async(view, 5_000)
+    Process.sleep(200)
+    listed = row_ids(view)
+    assert length(listed) == length(titles)
+    assert "Bergylt" in titles(view)
+
+    type_in(view, "felles")
+    # A lit row: the rows drawn are the search's.
+    assert wait_for(fn -> box_attr(view, "aria-activedescendant") != nil end)
+    assert row_ids(view) == listed
+    assert "Bergylt" in titles(view)
+    refute "Kveite" in titles(view)
+  end
+
+  test "a sort the schema names orders the hits; one by a hidden field does not" do
+    type = "desk_lsearch_named"
+
+    {:ok, _schema} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Named sorts",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{"name" => "grade", "title" => "Grade", "type" => "string", "private" => true}
+          ],
+          "desk" => %{
+            "sortOrderings" => [
+              %{
+                "name" => "byGrade",
+                "title" => "Grade",
+                "by" => [%{"field" => "grade", "direction" => "asc"}]
+              }
+            ]
+          }
+        },
+        @dataset
+      )
+
+    # Ranked, the hits stand newest edit first, which the grades contradict.
+    graded = [{"Kurs A", "2", 100}, {"Kurs B", "3", 300}, {"Kurs C", "1", 200}]
+
+    for {title, grade, edited} <- graded do
+      id = course(title, edited, 0, type)
+      drafts = from(d in Document, where: d.doc_id == ^Content.draft_id(id))
+      {1, _} = Repo.update_all(drafts, set: [content: %{"grade" => grade}])
+    end
+
+    read = fn sort, viewer ->
+      scope = if viewer, do: [caller_context: viewer], else: []
+
+      BarkparkWeb.Studio.Desk.ListSearch.read(
+        type,
+        "kurs",
+        nil,
+        @dataset,
+        scope,
+        "Named sorts",
+        :drafts,
+        viewer,
+        %{sort: sort}
+      )
+    end
+
+    by_grade = read.("byGrade", nil)
+    assert Enum.map(by_grade.entries, & &1.title) == ["Kurs C", "Kurs A", "Kurs B"]
+    assert by_grade.sorted == "byGrade"
+
+    ranked = read.(nil, nil)
+    assert Enum.map(ranked.entries, & &1.title) == ["Kurs B", "Kurs C", "Kurs A"]
+    assert ranked.sorted == nil
+
+    # A viewer who may not read the grade is not told its order; the menu is
+    # told so (`:sorted`). A sort by a field they may read is theirs.
+    viewer = Content.CallerContext.anonymous()
+    assert read.("byGrade", viewer).sorted == nil
+    assert read.("title", viewer).sorted == "title"
+  end
+
+  test "an answer for the sort before the last one is dropped", %{conn: conn, base: base} do
+    course("Kurs A", 200, 100)
+    course("Kurs B", 100, 300)
+    course("Kurs C", 300, 200)
+
+    view = open(conn, base)
+    type_in(view, "kurs")
+    ranked = ["Kurs C", "Kurs A", "Kurs B"]
+    assert rows_become(view, ranked) == ranked
+
+    # Holds each read until the test lets it go.
+    test = self()
+    pane = BarkparkWeb.Studio.Desk.PaneComponent
+
+    Application.put_env(:barkpark, pane,
+      reader: fn p, node, dataset, scope, title ->
+        send(test, {:reading, p.query.sort, self()})
+
+        receive do
+          :go -> pane.read(p, node, dataset, scope, title)
+        end
+      end
+    )
+
+    on_exit(fn -> Application.delete_env(:barkpark, pane) end)
+
+    pick(view, "Sort by Title")
+    assert_receive {:reading, "title", old}, 5_000
+    pick(view, "Sort by Created")
+    assert_receive {:reading, "created", new}, 5_000
+
+    # Neither has answered: the rows drawn are still the ranked ones, and the
+    # menu names no sort they are not in.
+    assert titles(view) == ranked
+    assert checked(view) == []
+
+    # The last pick's answer, then the late one.
+    for reader <- [new, old] do
+      ref = Process.monitor(reader)
+      send(reader, :go)
+      assert_receive {:DOWN, ^ref, :process, ^reader, _reason}, 5_000
+    end
+
+    created = ["Kurs B", "Kurs C", "Kurs A"]
+    assert rows_become(view, created) == created
+    assert checked(view) == ["Sort by Created"]
+  end
 end

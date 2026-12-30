@@ -12,7 +12,8 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
   `/v1/data/search`, which the TanStack Studio's list search calls), limited to
   the list's type and to the list's own filter, with the pane's scope opts, so
   the tenant, owner, grant and visibility guards are that read's own. While a
-  search is read, the rows on screen stay.
+  search is read, the rows on screen stay. The hits are ranked, unless the
+  editor picked a sort in the list's menu: then every hit is in that order.
 
   `BarkparkWeb.Studio.Desk.PaneComponent` wires it in: it draws `box/1`, hands
   the events named `list-search*` to `handle/4` and a landed read to
@@ -22,6 +23,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
   use BarkparkWeb, :html
 
   alias Barkpark.Content
+  alias Barkpark.Content.BoundBodyQuery
   alias Barkpark.Content.TitleDerivation
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias Barkpark.Structure
@@ -95,6 +97,17 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
       do: true
 
   def searching?(_assigns), do: false
+
+  @doc """
+  The order of the rows on screen, for the list's menu: `:list` when they are
+  the list's own, `{:search, sort}` when they answer a search, with the picked
+  sort they are in, or nil when they are ranked. Read from what is drawn.
+  """
+  @spec sorted(map()) :: :list | {:search, String.t() | nil}
+  def sorted(%{data: %{ok?: true, result: %{searched: q} = result}}) when is_binary(q),
+    do: {:search, result[:sorted]}
+
+  def sorted(_assigns), do: :list
 
   @doc "Whether row `i` is the lit one."
   @spec lit?(map(), non_neg_integer()) :: boolean()
@@ -233,11 +246,17 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
       else: socket
   end
 
-  @doc "Follow the lit document across a scroll or refresh of the same search."
+  @doc """
+  Follow the lit document across a scroll or refresh of the same search. An
+  answer in another order is neither: its light is where the pick put it.
+  """
   @spec keep_lit(Phoenix.LiveView.Socket.t(), map()) :: Phoenix.LiveView.Socket.t()
-  def keep_lit(socket, %{searched: q, entries: entries}) when is_binary(q) do
+  def keep_lit(socket, %{searched: q, entries: entries} = data) when is_binary(q) do
+    order = {:search, data[:sorted]}
+
     # Compare the destinations after tree rows have become links to their children.
     with ^q <- drawn(socket),
+         ^order <- sorted(socket.assigns),
          ^q <- term(socket.assigns.q),
          %{next: next} <- Enum.at(rows(socket), socket.assigns.lit),
          i when is_integer(i) <- Enum.find_index(entries, &(&1.next == next)) do
@@ -304,6 +323,11 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
   The rows of the `type` list whose documents match `q`, best title matches
   first, in the page's perspective. Read in the pane's own task, as its
   other reads are.
+
+  With a `:sort` the editor picked in `query` (`Rows.query/5`), the database
+  orders every match by it as it orders the list, before the limit; `:sorted`
+  in the answer is that sort. It is nil, and the hits are ranked, for a sort
+  this viewer's search cannot be in (`order/6`).
   """
   @spec read(
           String.t(),
@@ -329,6 +353,9 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
       ) do
     case ViewerClamp.list_schema(type, dataset, scope, viewer) do
       {:ok, schema} ->
+        sort = query[:sort]
+        order = order(sort, schema, type, dataset, scope, viewer)
+
         opts =
           [
             type: type,
@@ -337,6 +364,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
             engine: "postgres",
             suggest: true,
             omit_title: hidden_title?(schema, viewer),
+            order: order && {order, nil},
             # The list's own filter: a filtered list finds only its own rows.
             filter_map: Structure.parse_filter(node && node.filter)
           ] ++ scope
@@ -344,7 +372,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
         limit = Map.get(query, :limit, Rows.page())
 
         {entries, total} =
-          pages(q, dataset, opts, 0, limit, fn doc ->
+          pages(q, dataset, opts, 0, limit, order, fn doc ->
             entry(ViewerClamp.for_viewer(doc, schema, viewer), schema)
           end)
 
@@ -356,6 +384,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
           entries: Rows.published(entries, type, dataset, scope),
           more?: entries != [] and length(entries) < total,
           searched: q,
+          sorted: order && sort,
           note: if(entries == [], do: gettext("No results found"))
         }
 
@@ -369,10 +398,38 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
       %{title: provisional, entries: [], note: Exception.message(e), searched: q}
   end
 
-  # DocumentsRetriever returns at most 200 hits per call. Rank each group of
-  # 100 the same way on the first read, on scroll and on refresh.
+  # The picked sort as the order of the search's read, or nil: ranked. A
+  # viewer's hits are never put in the order of a field hidden from them, as
+  # `/v1/data/search` refuses to, and two orders are the search's own to leave
+  # out: with the title hidden it reads by last edit only
+  # (`DocumentsRetriever`), and it drops a stored body it may not sort by.
+  defp order(sort, schema, type, dataset, scope, viewer) do
+    order = Rows.order(sort, schema)
+    opts = [order: {order, nil}] ++ scope
+
+    cond do
+      is_nil(order) -> nil
+      hidden_title?(schema, viewer) and order != :updated_at_desc -> nil
+      hidden_field?(order, schema, viewer) -> nil
+      BoundBodyQuery.search_options(type, dataset, opts)[:order] != opts[:order] -> nil
+      true -> order
+    end
+  end
+
+  defp hidden_field?(_order, _schema, nil), do: false
+
+  defp hidden_field?(order, schema, viewer) do
+    Enum.any?(
+      BoundBodyQuery.order_fields(order),
+      &(not Content.Envelope.rest_field_readable?(schema, &1, viewer))
+    )
+  end
+
+  # DocumentsRetriever returns at most 200 hits per call. With no picked order,
+  # rank each group of 100 the same way on the first read, on scroll and on
+  # refresh.
   @batch_size 200
-  defp pages(q, dataset, opts, offset, limit, to_entry) do
+  defp pages(q, dataset, opts, offset, limit, order, to_entry) do
     page = [offset: offset, limit: min(limit, @batch_size)]
     {docs, total, _meta} = Content.search_documents(q, dataset, page ++ opts)
 
@@ -380,12 +437,12 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
       docs
       |> Enum.map(to_entry)
       |> Enum.chunk_every(Rows.page())
-      |> Enum.flat_map(&rank(&1, q))
+      |> Enum.flat_map(&arrange(&1, q, order))
 
     next = offset + length(docs)
 
     if docs != [] and next < total and limit > @batch_size do
-      {rest, total} = pages(q, dataset, opts, next, limit - @batch_size, to_entry)
+      {rest, total} = pages(q, dataset, opts, next, limit - @batch_size, order, to_entry)
       {entries ++ rest, total}
     else
       {entries, total}
@@ -403,6 +460,10 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
     not Content.Envelope.content_field_readable?(schema, source, viewer)
   end
+
+  # A picked order is the database's, over every hit; none is `rank/2`.
+  defp arrange(entries, q, nil), do: rank(entries, q)
+  defp arrange(entries, _q, _order), do: Enum.map(entries, &Map.delete(&1, :updated))
 
   @doc """
   Hits in the TanStack Studio's order: the more search words a title word

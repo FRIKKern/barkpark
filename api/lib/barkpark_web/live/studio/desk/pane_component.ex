@@ -249,7 +249,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       {:noreply, socket}
     else
       send(self(), {:desk_list_sort, socket.assigns.pane.type, sort})
-      {:noreply, socket |> assign(:sort, sort) |> load()}
+      {:noreply, socket |> assign(sort: sort, lit: 0) |> load()}
     end
   end
 
@@ -511,6 +511,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
           index={@index}
           sort={@sort}
           default={ListMenu.default(@default, @node)}
+          drawn={ListSearch.sorted(assigns)}
           orderings={@orderings}
           named={(@data.ok? && @data.result[:sorts]) || []}
           selecting={if assigns[:admin?] != false and Bulk.selectable?(@pane, @node), do: Bulk.active?(@bulk)}
