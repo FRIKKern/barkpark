@@ -9,6 +9,8 @@
 //   - A search hit clicked while held closes the modal search first, so the
 //     question is not drawn under it; Stay opens the search again with what
 //     was typed.
+//   - Enter on a search hit while held: the server asks, and the search does
+//     not stay open over the question. Stay opens it again; Leave does not.
 //   - Stay puts the pane's scroll back, and the caret.
 //   - The dialog's Leave marks the desk as leaving (no second `beforeunload`).
 //
@@ -54,7 +56,8 @@ doc.body.innerHTML =
   `</div>` +
   `<dialog id="dk-search-dialog"><input id="desk-search-input" value="Doc 4">` +
   `<a id="hit" href="${DESK}lg;lg-4" data-phx-link="patch" data-desk-hit>Doc 4</a></dialog>` +
-  `<div id="dk-leave-host"><a id="go" href="/papers" data-desk-leave-go>Leave</a></div>`;
+  `<div id="dk-leave-host"><button id="stay" data-modal-focus>Stay</button>` +
+  `<button id="go-press" data-desk-leave-go>Leave</button><a id="go" href="/papers" data-desk-leave-go>Leave</a></div>`;
 
 const root = doc.getElementById("desk-panes");
 const pushes = [];
@@ -112,7 +115,29 @@ await frame();
 assert.equal(search.hasAttribute("open"), true, "Stay opens the search again");
 assert.equal(doc.getElementById("desk-search-input").value, "Doc 4", "with what was typed");
 assert.equal(doc.activeElement.id, "desk-search-input", "its box has the focus");
-search.close();
+
+// Enter on a hit while held: the search is still open when the server's
+// question is drawn. It closes, and the question can be answered.
+const say = (what) => window.dispatchEvent(new window.CustomEvent(`phx:bp:desk-leave-${what}`, { detail: {} }));
+say("asked");
+assert.equal(search.hasAttribute("open"), false, "the modal search does not stay over the question");
+assert.equal(doc.activeElement.id, "stay", "the question has the focus: Enter and Escape are its own");
+assert.equal(doc.getElementById("t").value, "Doc 2 FAIL", "the held text is where it was");
+// Stay (its button, Escape and the backdrop are the same event).
+say("stayed");
+await frame();
+assert.equal(search.hasAttribute("open"), true, "Stay opens the search again");
+assert.equal(doc.getElementById("desk-search-input").value, "Doc 4", "with what was typed");
+assert.equal(doc.activeElement.id, "desk-search-input", "its box has the focus");
+assert.equal(doc.getElementById("t").value, "Doc 2 FAIL", "the held text is still there");
+// Leave, then a later question with no search open: its Stay opens none.
+say("asked");
+click("go-press");
+say("asked");
+say("stayed");
+await frame();
+assert.equal(search.hasAttribute("open"), false, "a later Stay does not open an old search");
+assert.equal(pushes.length, 0, "the script itself sends nothing");
 
 // Stay puts the scroll back (the dialog opening reset it) and the caret.
 const body = doc.getElementById("body");

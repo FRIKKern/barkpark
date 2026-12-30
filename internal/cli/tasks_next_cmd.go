@@ -59,9 +59,26 @@ type frontierSkip struct {
 	Holder string `json:"holder,omitempty"`
 }
 
-// runTaskNextFrontier handles `bp task next <worker> --frontier`. It is reached
-// ONLY from the cli.go `task` intercept when --frontier is present; bare
-// `bp task next` never lands here.
+// runTaskNextFrontierCommand handles `bp task next <worker> --frontier`. It is
+// reached ONLY from the nounBuiltins registry when --frontier is present; bare
+// `bp task next` never lands here. On production it asks as the bare one does:
+// once for the whole run, before anything is sent.
+func runTaskNextFrontierCommand(out *writer, g globals, ctx manifest.Context, tail []string) int {
+	worker, opts, err := parseNextFrontierArgs(tail)
+	if err != nil {
+		return usageErrf(out, func() { printTaskFrontierHelp(out) }, "%v", err)
+	}
+	// Without a worker id nothing is claimed, so there is nothing to ask about.
+	if strings.TrimSpace(worker) != "" && needsProdConfirm(out, ctx, g.yes) {
+		if !confirmProdWrite(out, manifest.Command{Noun: "task", Verb: "next"}, ctx) {
+			out.errf("aborted: prod write not confirmed")
+			return exitUsage
+		}
+	}
+	return runTaskNextFrontier(out, g, ctx, worker, opts)
+}
+
+// runTaskNextFrontier is the claim itself, after the question.
 func runTaskNextFrontier(out *writer, g globals, ctx manifest.Context, worker string, opts taskboard.FrontierOpts) int {
 	if strings.TrimSpace(worker) == "" {
 		out.userErr("task next --frontier: a worker id is required (usage: bp task next <worker> --frontier)")

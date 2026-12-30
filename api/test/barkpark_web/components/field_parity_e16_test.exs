@@ -205,6 +205,38 @@ defmodule BarkparkWeb.Components.FieldParityE16Test do
       assert html =~ ~r{<details class="bp-array-item"[^>]*open}
       refute html =~ ~r{<input[^>]*type="text"[^>]*doc\[images\]}
     end
+
+    test "a list offers the alt text however its image declares it, and not when it does not" do
+      alt = %{"name" => "alt", "title" => "Alt", "type" => "string"}
+      caption = %{"name" => "caption", "type" => "string"}
+
+      pickers = fn declared ->
+        render_component(&ArrayField.array_field/1,
+          field:
+            parsed_field(%{
+              "name" => "images",
+              "type" => "arrayOf",
+              "of" => Map.put(declared, "type", "image")
+            }),
+          value: [@img, ""],
+          path: "doc[images]"
+        )
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("bp-media-picker")
+      end
+
+      for declared <- [
+            %{"alt" => true},
+            %{"options" => %{"alt" => true}},
+            %{"fields" => [alt]},
+            %{"fields" => [caption, alt], "options" => %{"hotspot" => true}}
+          ] do
+        assert length(LazyHTML.attribute(pickers.(declared), "alt")) == 2, inspect(declared)
+      end
+
+      for declared <- [%{}, %{"fields" => [caption]}, %{"options" => %{"hotspot" => true}}],
+          do: assert(LazyHTML.attribute(pickers.(declared), "alt") == [], inspect(declared))
+    end
   end
 
   describe "slug source" do

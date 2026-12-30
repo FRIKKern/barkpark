@@ -292,8 +292,8 @@ defmodule BarkparkWeb.Studio.PaperFrameProjectFenceTest do
     # in lib/ is built in BlockOps' two helpers, which stamp the project.
     test "paper frames are built only in BlockOps' broadcast helpers" do
       builds =
-        for path <- Path.wildcard("lib/**/*.ex"),
-            {line, n} <- Enum.with_index(File.read!(path) |> String.split("\n"), 1),
+        for path <- Barkpark.RawPath.wildcard("lib/**/*.ex"),
+            {line, n} <- Enum.with_index(Barkpark.RawFile.read!(path) |> String.split("\n"), 1),
             line =~ ~r/\{:paper_(block|updated),/,
             not (line =~ ~r/^\s*#|def handle_info|`/),
             do: {path, n, String.trim(line)}
@@ -303,7 +303,7 @@ defmodule BarkparkWeb.Studio.PaperFrameProjectFenceTest do
                {"lib/barkpark/content/papers/block_ops.ex", _, "{:paper_block," <> _}
              ] = builds
 
-      src = File.read!("lib/barkpark/content/papers/block_ops.ex")
+      src = Barkpark.RawFile.read!("lib/barkpark/content/papers/block_ops.ex")
       assert src =~ "project_id: doc.project_id,"
 
       assert src =~

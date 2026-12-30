@@ -53,7 +53,7 @@ the claim epoch, and recover from `doc_changed_since_claim`. From then on,
 "what should I work on?" in Cursor means `bp task ready`, and finished work is
 closed on the board — no markdown TODO lists.
 
-The agent discovers the rest itself: `bp capabilities -o json` returns the
+The agent discovers the rest: `bp capabilities -o json` returns the
 entire API — every noun, verb, and route — in one call.
 
 ## Filing work for the agent
@@ -62,7 +62,7 @@ entire API — every noun, verb, and route — in one call.
 # `tags` are weighted labels [{tag, strength 1–100, rationale}], mandatory on
 # publish; each must be a registered tag doc (`bp doc ls tag`) or the publish
 # 422s `unknown_tag`. Strengths are distinct; the max is the main tag.
-bp task create "Fix the flaky search test" --publish \
+bp task create "Fix the flaky search test" --publish --yes \
   --set 'priority:=1' \
   --set 'tags:=[{"tag":"search","strength":80,"rationale":"the flaky test exercises the search path"},{"tag":"testing","strength":50,"rationale":"stabilising a flaky test is test-reliability work"}]' \
   --set 'acceptance_criteria:=[{"criterion":"test green 10x in a row","met":false,"evidence":""}]'

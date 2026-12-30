@@ -7,8 +7,14 @@
 // normal ProseMirror transaction on the canvas editor, so the existing
 // runToOps diff turns it into patch/insert/remove/move ops with no new wire
 // shapes. The handle is purely additive: read-mode canvases never mount it.
+import { Extension } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import { Selection, TextSelection, NodeSelection } from "@tiptap/pm/state";
+import { Transform } from "@tiptap/pm/transform";
+import { tiptapToBlock } from "../convert.js";
 import { t, te } from "../i18n.js";
+import { isList, isListItem } from "../portable-text-boundary.js";
+import { holdsBesideText } from "./joining.js";
 
 // Six-dot braille cell: reads as a drag grip without letter-spacing tricks.
 const GRIP = "⠿";
@@ -45,6 +51,70 @@ function topLevelAt(state, index) {
   return { node, from: offset, to: offset + node.nodeSize };
 }
 
+// How a block without words looks, what is said about it, and the canvas's own notes on it. The rest is what it shows, such
+// as a picture's address.
+const SETTINGS = new Set(["id", "bpId", "bpType", "bpSectionCell", "locked", "role", "alt", "caption", "width", "height", "align",
+  "textAlign", "tone", "collapsible", "collapsed", "loop", "numbered", "display", "lang", "priority"]);
+function shows(value) {
+  if (value == null || typeof value !== "object") return value ?? "";
+  const kept = Object.entries(value).filter(([key]) => !SETTINGS.has(key)).map(([key, each]) => [key, shows(each)]).filter(([, each]) => each !== "");
+  return kept.length ? JSON.stringify(kept.sort()) : "";
+}
+
+// One top-level block after one step of a change. Null: the step took it out, or put something else in its place.
+// `block`: { node, from, to }. `map`: the step's. `doc`: the document after it.
+function afterStep({ node, from, to }, map, doc) {
+  let swap = null; // the step replaced all of the block
+  map.forEach((start, end, newStart, newEnd) => { if (start <= from && end >= to) swap = { start, end, newStart, newEnd }; });
+  let at;
+  if (swap) {
+    // A picture or another block without words is swapped for itself when a setting of it, or its first id, is written.
+    // Without an id to know it by, it is another block when it shows another thing.
+    const now = swap.start === from && swap.end === to ? doc.nodeAt(swap.newStart) : null;
+    const id = node.attrs.bpId;
+    const same = now?.nodeSize === swap.newEnd - swap.newStart &&
+      (id != null ? now.attrs.bpId === id : now.type === node.type && now.content.eq(node.content) &&
+        (node.content.size > 0 || shows(now.attrs) === shows(node.attrs)));
+    if (!same) return null;
+    at = swap.newStart;
+  } else {
+    at = map.map(from, 1);
+    const $at = doc.resolve(at);
+    if ($at.depth) { // a box was put round it, such as a list; or it was joined to the block above, and is gone
+      if ($at.before(1) !== map.map(from, -1)) return null;
+      at = $at.before(1);
+    }
+  }
+  const now = doc.nodeAt(at);
+  return now && { node: now, from: at, to: at + now.nodeSize };
+}
+
+// Answers where row `row` of `before` stands in `after`: { row, stays }, or null when that block is gone or can't be
+// told from another. `changes`: the transactions between the two, or null when they are not known.
+//
+//   small steps                    ─► followed through each step, with or without an id, also when two have the same id
+//   all replaced, or taken out     ─► the same node object, or else the same id, if only one block has it both
+//   here and put in there             before and after (`stays`: false)
+function follower(before, changes, after) {
+  return (row) => {
+    let block = topLevelAt({ doc: before }, row);
+    let doc = before;
+    let stays = !!(block && changes);
+    for (const tr of stays ? changes : []) for (let i = 0; stays && i < tr.steps.length; i++) {
+      const next = tr.docs[i + 1] || tr.doc;
+      const now = afterStep(block, tr.mapping.maps[i], next);
+      if (now) { block = now; doc = next; } else stays = false;
+    }
+    if (stays) return { row: after.resolve(block.from).index(0), stays };
+    const id = block?.node.attrs.bpId;
+    for (const same of block ? [(node) => node === block.node, (node) => id != null && node.attrs.bpId === id] : []) {
+      const [was, is] = [doc, after].map((each) => each.content.content.flatMap((node, i) => (same(node) ? [i] : [])));
+      if (was.length === 1 && is.length === 1) return { row: is[0], stays };
+    }
+    return null;
+  };
+}
+
 function focusInto(editor, tr, pos) {
   try {
     tr.setSelection(TextSelection.near(tr.doc.resolve(pos), 1));
@@ -55,31 +125,56 @@ function focusInto(editor, tr, pos) {
   editor.commands.focus();
 }
 
+// The caret, or what the person had selected, goes along with a block that is moved by `shift`. Of a selection that
+// reaches outside the block only the end inside it is left, as a caret. False: it was not in the block.
+function goAlong(tr, { selection }, block, shift) {
+  if (selection instanceof NodeSelection && selection.from >= block.from && selection.to <= block.to) {
+    tr.setSelection(NodeSelection.create(tr.doc, selection.from + shift));
+    return true;
+  }
+  if (!(selection instanceof TextSelection)) return false;
+  const ends = [selection.anchor, selection.head].filter((pos) => pos > block.from && pos < block.to);
+  if (!ends.length) return false;
+  tr.setSelection(TextSelection.create(tr.doc, ends[0] + shift, ends.at(-1) + shift));
+  return true;
+}
+
 // Move top-level block `from` so it lands at top-level index `to` (index in the
 // document AFTER removal, i.e. 0 puts it first, childCount-1 puts it last).
-export function moveTopLevel(editor, from, to) {
+// `caretStays`: the caret stays where it is, also in another block, and the caller gives the focus.
+export function moveTopLevel(editor, from, to, { caretStays = false } = {}) {
   const { state } = editor;
   const count = state.doc.childCount;
   if (from < 0 || from >= count) return false;
   const target = Math.max(0, Math.min(to, count - 1));
   if (target === from) return false;
   const src = topLevelAt(state, from);
-  let tr = state.tr.delete(src.from, src.to);
+  // Keep the move separate from typing both before and after it.
+  let tr = closeHistory(state.tr).delete(src.from, src.to);
   let insertAt = 0;
   for (let i = 0; i < target; i++) insertAt += tr.doc.child(i).nodeSize;
   tr = tr.insert(insertAt, src.node);
-  focusInto(editor, tr, insertAt + 1);
+  const along = goAlong(tr, state, src, insertAt - src.from);
+  if (caretStays) editor.view.dispatch(tr);
+  else if (along) {
+    editor.view.dispatch(tr);
+    editor.commands.focus();
+  } else focusInto(editor, tr, insertAt + 1);
+  // A veto drops the move and its opening history boundary together.
+  if (editor.state.doc === state.doc) return false;
+  editor.view.dispatch(closeHistory(editor.state.tr));
   return true;
 }
 
-export function duplicateTopLevel(editor, index) {
+export function duplicateTopLevel(editor, index, { caretStays = false } = {}) {
   const { state } = editor;
   const src = topLevelAt(state, index);
   if (!src) return false;
   // A duplicate must not carry the source block id or the diff would see two of the same block.
   const copy = src.node.type.create({ ...src.node.attrs, bpId: null }, src.node.content, src.node.marks);
   const tr = state.tr.insert(src.to, copy);
-  focusInto(editor, tr, src.to + 1);
+  if (caretStays) editor.view.dispatch(tr);
+  else focusInto(editor, tr, src.to + 1);
   return true;
 }
 
@@ -102,6 +197,170 @@ export function insertParagraphAfter(editor, index) {
   return true;
 }
 
+// The blocks the block menu offers "Turn into" for, and the others the keys turn with every word kept. Any other block has
+// something a heading has no place for, such as a note's label or a card's picture. A callout has it only with a title.
+const MENU_TURNS = ["paragraph", "heading", "bulletList", "orderedList"];
+const KEY_TURNS = new Set([...MENU_TURNS, "taskList", "blockquote", "pullquote", "ingress", "eyebrow", "byline"]);
+const turns = (node) => KEY_TURNS.has(node.type.name) || (node.type.name === "callout" && !holdsBesideText(node));
+
+// The one rule for the turn-into keys and the palette's "Turn into" rows. With `index` it is about that whole top-level
+// block, which turnTopLevelInto turns; without, about the lines the selection stands in, which Tiptap's own commands
+// turn (also inside a section or a tab). A quote with a name under it stays: the name would go.
+export function canTurn(editor, index = null) {
+  const { state } = editor;
+  const block = index == null ? null : topLevelAt(state, index);
+  if (index != null && !(block && turns(block.node))) return false;
+  const { from, to } = block || state.selection;
+  let lines = 0;
+  let kept = true;
+  state.doc.nodesBetween(from, to, (node) => {
+    if (!node.isTextblock) return true;
+    lines += 1;
+    if (!turns(node) || node.attrs.cite) kept = false;
+    return false;
+  });
+  return kept && lines > 0;
+}
+
+// Mod-Shift-0 to 8 turn the whole top-level block the caret is in, also a section or another box with every line in it.
+// turnTopLevelInto holds a box back when a title or a name in it would go.
+export function canTurnByKey(editor, index) {
+  const { node } = topLevelAt(editor.state, index) || {};
+  const box = node?.childCount > 0 && !node.inlineContent && !isList(node) && node.type.name !== "bpTable";
+  return box || canTurn(editor, index);
+}
+
+// How many lines have a title, a name or the like beside their words.
+function titled(doc) {
+  let lines = 0;
+  doc.descendants((node) => { if (node.isTextblock && holdsBesideText(node)) lines += 1; });
+  return lines;
+}
+
+// An item can store a block the page does not show, such as a picture under its words (convert.js). As text it would go.
+function storesMore(list, item) {
+  const { items } = tiptapToBlock({ type: "doc", content: [{ type: list.type.name, content: [item.toJSON()] }] }, null, "list");
+  return (items[0]?.children?.length ?? 0) > item.childCount - 1;
+}
+
+// Every list item with a line between `from` and `to` becomes text on its own, in reading order, with all that is in the
+// line. What stands under it, and is not between the two, goes on as a list. The first line of a list that is turned
+// whole keeps the list's id; the others are new blocks. `others`: lines outside a list that become text too. False: an item
+// can't be kept whole or taken out where it is, such as one of several in a checklist in a column, and `tr` is as it was.
+function itemsToText(tr, from, to, others = []) {
+  const lines = [];
+  const lists = new Map(); // by its place: { id, first, left }, `left` being its lines that are not turned
+  let whole = true;
+  tr.doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isTextblock) return true;
+    const $line = tr.doc.resolve(pos + 1);
+    if (!isListItem($line.node(-1))) return false;
+    lines.push($line.pos);
+    if (storesMore($line.node(-2), $line.node(-1))) whole = false;
+    let depth = 1;
+    while (!isList($line.node(depth))) depth += 1;
+    const place = $line.before(depth);
+    if (!lists.has(place)) {
+      let left = 0;
+      $line.node(depth).descendants((each) => { if (each.isTextblock) left += 1; });
+      lists.set(place, { id: $line.node(depth).attrs.bpId, first: $line.pos, left });
+    }
+    lists.get(place).left -= 1;
+    return false;
+  });
+  if (!whole) return false;
+  // Tried first on its own, so that a step the page can't hold leaves nothing half done.
+  const trial = new Transform(tr.doc);
+  let fits = true;
+  trial.step = (step) => {
+    if (trial.maybeStep(step).failed) fits = false;
+    return trial;
+  };
+  const now = (pos) => trial.doc.resolve(trial.mapping.map(pos));
+  for (const line of lines) {
+    // Out of one list at a time, together with all that follows in its item: an item can't begin with a list.
+    for (let $line = now(line); isListItem($line.node(-1)); $line = now(line)) {
+      const depth = $line.depth - 1;
+      trial.lift($line.blockRange(trial.doc.resolve($line.end(depth) - 1)), depth - 2);
+      if (!fits) return false;
+    }
+  }
+  const kept = new Map([...lists.values()].filter(({ left }) => !left).map(({ first, id }) => [first, id]));
+  for (const line of lines) {
+    // Also for the new ones: an undo then takes away the id a save has given them.
+    const $line = now(line);
+    const bpId = kept.get(line) ?? null;
+    trial.setNodeMarkup($line.before(), undefined, { ...$line.parent.attrs, bpId, bpType: bpId == null ? null : "paragraph" });
+  }
+  for (const line of others) {
+    const $line = now(line);
+    const around = $line.node(-1);
+    // Where there is something that has no place there, ProseMirror can't say what a line may become.
+    if (!around.type.validContent(around.content)) return false;
+    trial.setBlockType($line.pos, $line.pos, tr.doc.type.schema.nodes.paragraph);
+  }
+  if (!fits) return false;
+  for (const step of trial.steps) tr.step(step);
+  return true;
+}
+
+// The palette's "Paragraph" and Mod-Alt-0: the lines the selection stands in become text. Tiptap's own command does it
+// for one line; when several are selected it leaves the items of a list as they are.
+export function turnLinesToText(editor) {
+  const { state } = editor;
+  const { from, to } = state.selection;
+  const others = [];
+  let lines = 0;
+  let items = 0;
+  state.doc.nodesBetween(from, to, (node, pos, parent) => {
+    if (!node.isTextblock) return true;
+    lines += 1;
+    if (isListItem(parent)) items += 1;
+    else if (node.type.name !== "paragraph") others.push(pos + 1);
+    return false;
+  });
+  if (lines < 2 || !items) return editor.chain().focus().setParagraph().run();
+  return editor.chain().focus().command(({ tr }) => {
+    closeHistory(tr);
+    itemsToText(tr, from, to, others);
+    return true;
+  }).run();
+}
+
+// Tiptap's own turn-into keys ask first. True: the key is taken and nothing happens. False: it goes on to Tiptap, which
+// also decides what counts as the key (AltGr+2 on Windows is a letter, not Mod-Alt-2).
+export const TurnKeys = Extension.create({
+  name: "bpTurnKeys",
+  priority: 1000,
+  addKeyboardShortcuts() {
+    const keys = [0, 1, 2, 3, 4, 5, 6].map((digit) => `Mod-Alt-${digit}`).concat([7, 8, 9].map((digit) => `Mod-Shift-${digit}`));
+    const ask = Object.fromEntries(keys.map((key) => [key, () => !canTurn(this.editor)]));
+    return { ...ask, "Mod-Alt-0": () => !canTurn(this.editor) || turnLinesToText(this.editor) };
+  },
+});
+
+// Before a turn from the block menu, which can stand on another block than the caret: the caret stays where it is in this
+// block, or goes to the end of its text. Nothing is left selected, so the next letter erases nothing.
+function caretInBlock(editor, index) {
+  const { state } = editor;
+  const block = topLevelAt(state, index);
+  if (!block) return;
+  const { $head } = state.selection;
+  const here = $head.parent.isTextblock && $head.pos > block.from && $head.pos < block.to;
+  const caret = here ? TextSelection.create(state.doc, $head.pos) : Selection.findFrom(state.doc.resolve(block.to), -1, true);
+  if (caret && !caret.eq(state.selection)) editor.view.dispatch(state.tr.setSelection(caret));
+}
+
+// Before another item of the block menu: the caret stays where it is, in any block, and nothing is left selected.
+function onlyCaret(editor) {
+  const { doc, selection, tr } = editor.state;
+  if (selection.empty) return;
+  const { $head } = selection;
+  const caret = $head.parent.inlineContent ? TextSelection.create(doc, $head.pos)
+    : Selection.findFrom($head, 1, true) || Selection.findFrom($head, -1, true);
+  if (caret) editor.view.dispatch(tr.setSelection(caret));
+}
+
 // "Turn into" for prose blocks. Non-prose targets are handled by the caller through the slash insert path.
 export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote" } = {}) {
   const { state } = editor;
@@ -117,20 +376,30 @@ export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote"
     ? { from: first.from, to: src.node.isTextblock ? first.from : last.to }
     : Math.min(src.from + 1, src.to - 1);
   const chain = editor.chain().setTextSelection(range);
+  // Tiptap's own command leaves the items of a list as they are when there are several.
+  const listToText = () => {
+    const tr = closeHistory(state.tr);
+    if (!itemsToText(tr, src.from, src.to)) return false;
+    editor.view.dispatch(tr);
+    return true;
+  };
   const LISTS = ["bulletList", "orderedList", "taskList"];
-  // A list turned into another list kind is the SAME block: keep its id, so the
-  // save is a same-id replace and references to the block survive.
-  const keepListId = (ok) => {
+  // The last part of the same change, so a turn is one undo step of its own.
+  const turn = (turned) => turned.command(({ tr }) => {
+    // In a box: a title or a name would go, so nothing is turned.
+    if (titled(tr.doc) < titled(state.doc)) return !!tr.setMeta("preventDispatch", true);
+    // A list turned into another list kind is the SAME block: keep its id, so the
+    // save is a same-id replace and references to the block survive.
     const id = src.node.attrs?.bpId;
-    if (!ok || !id || !LISTS.includes(src.node.type.name)) return ok;
-    const after = topLevelAt(editor.state, index);
+    const after = id && LISTS.includes(src.node.type.name) ? topLevelAt(tr, index) : null;
     if (after && LISTS.includes(after.node.type.name) && after.node.attrs.bpId == null &&
         "bpId" in after.node.attrs) {
-      const tr = editor.state.tr.setNodeMarkup(after.from, undefined, { ...after.node.attrs, bpId: id });
-      editor.view.dispatch(tr.setMeta("addToHistory", false));
+      tr.setNodeMarkup(after.from, undefined, { ...after.node.attrs, bpId: id });
     }
-    return ok;
-  };
+    // The selection above was only for the turn. The person's own is followed through every step of it.
+    closeHistory(tr).setSelection(state.selection.map(tr.doc, tr.mapping));
+    return true;
+  }).run();
   // Paragraph <-> quote (owner ruling 2026-10-03 #62): both hold the same inline
   // content, so the block is swapped in place with its id kept — the save is a
   // same-id replace-block, never a remove + insert that would orphan references.
@@ -143,26 +412,27 @@ export function turnTopLevelInto(editor, index, kind, { quoteType = "blockquote"
     } catch (_e) {
       return false;
     }
-    const tr = state.tr.replaceWith(src.from, src.to, node);
-    try { tr.setSelection(TextSelection.near(tr.doc.resolve(src.from + 1))); } catch (_e) { /* keep selection */ }
-    editor.view.dispatch(tr);
+    const tr = closeHistory(state.tr.replaceWith(src.from, src.to, node));
+    // The same letters stand in the same places, so the person's own selection still fits.
+    editor.view.dispatch(tr.setSelection(Selection.fromJSON(tr.doc, state.selection.toJSON())));
     return true;
   };
   switch (kind) {
     case "paragraph":
-      return src.node.type.name === "blockquote" || src.node.type.name === "pullquote" ? swapTextblock("paragraph") : chain.setParagraph().run();
+      if (isList(src.node)) return listToText();
+      return src.node.type.name === "blockquote" || src.node.type.name === "pullquote" ? swapTextblock("paragraph") : turn(chain.setParagraph());
     case "quote":
       // `quoteType`: the quote a field admits (vocabulary.js quoteTypeFor), as `> ` makes.
       return src.node.type.name === quoteType ? true : swapTextblock(quoteType);
-    case "h1": return chain.setHeading({ level: 1 }).run();
-    case "h2": return chain.setHeading({ level: 2 }).run();
-    case "h3": return chain.setHeading({ level: 3 }).run();
-    case "h4": return chain.setHeading({ level: 4 }).run();
-    case "h5": return chain.setHeading({ level: 5 }).run();
-    case "h6": return chain.setHeading({ level: 6 }).run();
-    case "bullet": return src.node.type.name === "bulletList" ? true : keepListId(chain.toggleBulletList().run());
-    case "ordered": return src.node.type.name === "orderedList" ? true : keepListId(chain.toggleOrderedList().run());
-    case "task": return src.node.type.name === "taskList" ? true : keepListId(chain.toggleTaskList().run());
+    case "h1": return turn(chain.setHeading({ level: 1 }));
+    case "h2": return turn(chain.setHeading({ level: 2 }));
+    case "h3": return turn(chain.setHeading({ level: 3 }));
+    case "h4": return turn(chain.setHeading({ level: 4 }));
+    case "h5": return turn(chain.setHeading({ level: 5 }));
+    case "h6": return turn(chain.setHeading({ level: 6 }));
+    case "bullet": return src.node.type.name === "bulletList" ? true : turn(chain.toggleBulletList());
+    case "ordered": return src.node.type.name === "orderedList" ? true : turn(chain.toggleOrderedList());
+    case "task": return src.node.type.name === "taskList" ? true : turn(chain.toggleTaskList());
     default: return false;
   }
 }
@@ -180,6 +450,9 @@ export const TURN_INTO = [
   { kind: "task", label: "Checklist", glyph: "☑" },
   { kind: "quote", label: "Quote", glyph: "❝" },
 ];
+
+// What leaves the caret where it is. After the other items the caret goes somewhere, and the focus with it.
+const GIVE_FOCUS_BACK = new Set(["duplicate", "up", "down", "save-master"]);
 
 // The tokens .bp-block-menu paints with (styles.css), carried onto the
 // portalled menu from its host.
@@ -203,9 +476,15 @@ export class BlockHandle {
     this._saveMaster = typeof saveMaster === "function" ? saveMaster : () => false;
     this._canEdit = typeof canEdit === "function" ? canEdit : () => false;
     this._edit = typeof edit === "function" ? edit : () => false;
-    this._index = -1;
+    // Rows of `_doc`. Every change of the document moves them along with their blocks (_follow).
+    this._doc = editor?.state?.doc;
+    this._index = -1; // the block the handle stands beside
+    this._menuRow = -1; // the block the open menu is about
+    this._followDrag = null; // the same for a drag, from the press on the grip until it is over
+    this._frame = null;
     this._menu = null;
     this._drag = null;
+    this._endDrag = null; // set from the press on the grip until its drag is over
     this._hideTimer = null;
     this._el = document.createElement("div");
     this._el.className = "bp-block-handle";
@@ -239,6 +518,8 @@ export class BlockHandle {
     this._touch = typeof window !== "undefined" && typeof window.matchMedia === "function" &&
       window.matchMedia("(hover: none)").matches;
     this._onSelection = () => this._followCaret();
+    this._onTransaction = (change) => this._follow(change);
+    if (typeof editor?.on === "function") editor.on("transaction", this._onTransaction);
     if (this._touch && editor && typeof editor.on === "function") {
       this._el.classList.add("bp-block-handle--touch");
       editor.on("selectionUpdate", this._onSelection);
@@ -248,13 +529,53 @@ export class BlockHandle {
 
   _followCaret() {
     if (this._drag || this._menu || !this._editor || this._editor.isDestroyed) return;
+    this._follow();
     const index = topLevelIndexAtSelection(this._editor);
     if (index === -1) { this.hide(); return; }
     this._index = index;
     this._reposition();
   }
 
+  // The document changed. The block beside the handle, the menu's and the dragged one are found again where they stand
+  // now. One that is gone is let go of: the handle hides, the menu closes, the drag ends. Without `change`: in case the
+  // document was set back past the editor's own events (pending-resolution.js), before a row is used.
+  _follow({ transaction, appendedTransactions = [] } = {}) {
+    if (!this._editor || this._editor.isDestroyed) return;
+    const before = this._doc;
+    const after = this._editor.state.doc;
+    if (after === before) return;
+    this._doc = after;
+    if (this._index < 0 && this._menuRow < 0 && !this._followDrag) return;
+    const changes = transaction ? [transaction, ...appendedTransactions] : [];
+    const known = changes[0]?.before === before && changes.at(-1).doc === after;
+    const find = follower(before, known ? changes : null, after);
+    if (this._index >= 0) {
+      this._index = find(this._index)?.row ?? -1;
+      if (this._index < 0) this.hide();
+    }
+    if (this._menuRow >= 0) {
+      this._menuRow = find(this._menuRow)?.row ?? -1;
+      if (this._menuRow < 0) this._leaveMenu();
+    }
+    this._followDrag?.(find, before.childCount);
+    // What is on the screen follows before the next repaint, once for all the changes until then.
+    if (this._frame == null && (this._index >= 0 || this._followDrag)) {
+      this._frame = requestAnimationFrame(() => {
+        this._frame = null;
+        this._reposition();
+        this._redrawDrop?.();
+      });
+    }
+  }
+
+  // The page can have become read-only, or be gone, since the handle was shown.
+  _mayChange() { return !!this._editor && !this._editor.isDestroyed && this._editor.isEditable !== false; }
+
   destroy() {
+    this._endDrag?.();
+    if (this._frame != null) cancelAnimationFrame(this._frame);
+    this._frame = null;
+    if (typeof this._editor?.off === "function") this._editor.off("transaction", this._onTransaction);
     this._closeMenu();
     if (this._touch && this._editor && typeof this._editor.off === "function") {
       this._editor.off("selectionUpdate", this._onSelection);
@@ -279,6 +600,7 @@ export class BlockHandle {
   _track(e) {
     if (this._drag || this._menu) return;
     if (!this._editor || this._editor.isDestroyed) return;
+    this._follow();
     const index = topLevelIndexAtY(this._editor, e.clientY);
     if (index === -1) { this._scheduleHide(); return; }
     this._cancelHide();
@@ -315,6 +637,8 @@ export class BlockHandle {
   }
 
   _add() {
+    this._follow();
+    if (!this._mayChange()) return;
     const index = this._index;
     if (index < 0) return;
     insertParagraphAfter(this._editor, index);
@@ -323,42 +647,88 @@ export class BlockHandle {
 
   // ── drag to move ───────────────────────────────────────────────────────────
   _startDrag(e) {
+    this._follow();
     if (e.button !== 0 || this._index < 0) return;
     e.preventDefault();
+    this._endDrag?.();
     const grip = e.currentTarget;
     const startY = e.clientY;
-    const source = this._index;
+    let source = this._index;
+    let y = startY;
     let moved = false;
     let target = null;
+    const aim = () => {
+      target = this._dropTargetAt(y);
+      this._showDrop(target);
+    };
+    // The document changed: the drag is still about its block, and the line stands between the same two blocks. Only
+    // when they have no box is the place nearest to the pointer taken instead.
+    this._followDrag = (find, count) => {
+      const was = source;
+      source = find(was)?.row ?? -1;
+      if (source < 0) end();
+      else if (target) target = this._dropTargetAfter(target, was, find, count);
+    };
+    this._redrawDrop = () => {
+      if (!moved) return;
+      const line = target && this._dropLine(target);
+      if (line == null) aim();
+      else this._showDrop(target = { ...target, y: line });
+    };
     const onMove = (ev) => {
       if (!moved && Math.abs(ev.clientY - startY) < 4) return;
       moved = true;
       this._drag = { source };
       this._el.classList.add("bp-block-handle--dragging");
-      target = this._dropTargetAt(ev.clientY);
-      this._showDrop(target);
+      y = ev.clientY;
+      aim();
     };
-    const onUp = () => {
-      grip.releasePointerCapture?.(e.pointerId);
+    // The keyboard is wherever the focus is, so the window hears Escape first, and nobody else gets it.
+    const onKey = (ev) => {
+      if (ev.key !== "Escape" && ev.key !== "Esc") return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      end();
+    };
+    const onLost = (ev) => { if (ev.pointerId === e.pointerId) end(); };
+    // The browser's own menu can take the release. On a touch screen a long press asks for it, and the finger is still down.
+    const onContextMenu = () => { if (e.pointerType !== "touch") end(); };
+    // Released, called off, cancelled by the browser, or the handle is removed: the drag leaves nothing behind.
+    const end = () => {
       grip.removeEventListener("pointermove", onMove);
       grip.removeEventListener("pointerup", onUp);
-      grip.removeEventListener("pointercancel", onUp);
+      grip.removeEventListener("pointercancel", end);
+      grip.removeEventListener("lostpointercapture", onLost);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("contextmenu", onContextMenu, true);
+      window.removeEventListener("blur", end);
+      if (grip.hasPointerCapture?.(e.pointerId)) grip.releasePointerCapture(e.pointerId);
       this._drop.style.display = "none";
       this._el.classList.remove("bp-block-handle--dragging");
-      if (!moved) { this._drag = null; this._openMenu(); return; }
       this._drag = null;
-      if (target && target.index !== source) {
+      this._endDrag = this._followDrag = this._redrawDrop = null;
+    };
+    const onUp = () => {
+      this._follow();
+      if (!this._endDrag) return; // the block is gone
+      end();
+      if (!moved) { this._openMenu(); return; }
+      if (target && target.index !== source && this._mayChange()) {
         // target.index is the boundary index in the ORIGINAL doc; after removal, boundaries above the source shift down by one.
         const to = target.index > source ? target.index - 1 : target.index;
         moveTopLevel(this._editor, source, to);
-        this._index = to;
         this._reposition();
       }
     };
+    this._endDrag = end;
     grip.setPointerCapture?.(e.pointerId);
     grip.addEventListener("pointermove", onMove);
     grip.addEventListener("pointerup", onUp);
-    grip.addEventListener("pointercancel", onUp);
+    grip.addEventListener("pointercancel", end);
+    grip.addEventListener("lostpointercapture", onLost);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("contextmenu", onContextMenu, true);
+    window.addEventListener("blur", end);
   }
 
   // Boundary index (0..childCount) nearest to clientY: dropping at boundary i puts the block before child i.
@@ -372,13 +742,35 @@ export class BlockHandle {
       const r = dom && dom.getBoundingClientRect ? dom.getBoundingClientRect() : null;
       if (r) {
         const dTop = Math.abs(clientY - r.top);
-        if (dTop < best.distance) best = { index: i, y: r.top, distance: dTop };
+        if (dTop < best.distance) best = { index: i, y: r.top, under: false, distance: dTop };
         const dBottom = Math.abs(clientY - r.bottom);
-        if (dBottom < best.distance) best = { index: i + 1, y: r.bottom, distance: dBottom };
+        if (dBottom < best.distance) best = { index: i + 1, y: r.bottom, under: true, distance: dBottom };
       }
       offset += state.doc.child(i).nodeSize;
     }
     return best;
+  }
+
+  // The drop place after a change: beside the same block as before, or else the nearest that is left. `source`: the row
+  // the dragged block had; the place does not go with that one. `under`: the line is drawn under the block above it.
+  _dropTargetAfter({ index, under }, source, find, count) {
+    // First one of the two blocks at the line that did not move itself, then any.
+    for (const still of [true, false]) for (let far = 0; far < (still ? 1 : count); far++) {
+      const beside = [{ row: index - 1 - far, under: true }, { row: index + far, under: false }];
+      for (const each of under ? beside : beside.reverse()) {
+        const now = each.row === source ? null : find(each.row);
+        if (now && (now.stays || !still)) return { index: now.row + (each.under ? 1 : 0), under: each.under };
+      }
+    }
+    return null;
+  }
+
+  // Where the line of a drop place is on the screen, null when the block beside it has no box.
+  _dropLine({ index, under }) {
+    const { view, state } = this._editor;
+    const block = topLevelAt(state, under ? index - 1 : index);
+    const r = block && view.nodeDOM(block.from)?.getBoundingClientRect?.();
+    return r && (r.width || r.height) ? (under ? r.bottom : r.top) : null;
   }
 
   _showDrop(target) {
@@ -394,6 +786,7 @@ export class BlockHandle {
   // ── block menu ─────────────────────────────────────────────────────────────
   _openMenu() {
     this._closeMenu();
+    this._follow();
     const index = this._index;
     if (index < 0) return;
     const menu = document.createElement("div");
@@ -401,7 +794,7 @@ export class BlockHandle {
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", t("Block options"));
     const node = this._editor.state.doc.child(index);
-    const prose = ["paragraph", "heading", "bulletList", "orderedList"].includes(node.type.name);
+    const prose = MENU_TURNS.includes(node.type.name);
     // A role=menu owns menuitems, grouped (axe aria-required-children): each
     // visible heading names its role=group, and the heading itself is hidden
     // from the tree so it is not read twice.
@@ -424,8 +817,18 @@ export class BlockHandle {
     menu.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-action]");
       if (!btn) return;
-      this._runAction(btn.dataset.action, index);
+      this._follow(); // closes the menu when its block is gone
+      const row = this._menuRow;
+      this._menuRow = -1;
+      const { action } = btn.dataset;
+      const had = document.activeElement;
+      const acts = row >= 0 && this._mayChange();
+      if (acts) this._runAction(action, row);
       this._closeMenu();
+      // The page gets the focus back and is not scrolled for it. Something that opened just now keeps the focus it took.
+      const has = document.activeElement;
+      const free = !has || has === document.body || has === had;
+      if (acts && free && GIVE_FOCUS_BACK.has(action) && this._mayChange()) this._editor.view.focus();
     });
     menu.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); this._closeMenu(); this._editor.commands.focus(); } });
     // A BODY PORTAL, like the slash and [[ menus: fixed positioning inside the
@@ -440,6 +843,7 @@ export class BlockHandle {
     }
     document.body.appendChild(menu);
     this._menu = menu;
+    this._menuRow = index;
     this._placeMenu();
     window.addEventListener("resize", this._onResize);
     const first = menu.querySelector("[data-action]");
@@ -479,11 +883,30 @@ export class BlockHandle {
 
   _closeMenu() {
     window.removeEventListener("resize", this._onResize);
+    this._menuRow = -1;
     if (this._menu) { this._menu.remove(); this._menu = null; }
   }
 
+  // The menu's block is gone. The focus the menu had goes to the page, when the change that took the block is done; the
+  // page is not scrolled for it.
+  _leaveMenu() {
+    const had = this._menu?.contains(document.activeElement);
+    this._closeMenu();
+    if (had) queueMicrotask(() => {
+      const free = !document.activeElement || document.activeElement === document.body;
+      if (free && this._mayChange()) this._editor.view.focus();
+    });
+  }
+
   _runAction(action, index) {
-    if (action.startsWith("turn:")) { turnTopLevelInto(this._editor, index, action.slice(5)); return; }
+    if (action.startsWith("turn:")) {
+      // Somebody else can have made it a block the menu does not offer this for.
+      if (!MENU_TURNS.includes(topLevelAt(this._editor.state, index)?.node.type.name)) return;
+      caretInBlock(this._editor, index);
+      turnTopLevelInto(this._editor, index, action.slice(5));
+      this._editor.commands.focus(); // the menu had it
+      return;
+    }
     if (action === "edit") {
       // Hide first: the editor that opens takes focus, and the handle must not linger.
       this._index = -1;
@@ -493,14 +916,15 @@ export class BlockHandle {
       if (index >= 0 && index < this._editor.state.doc.childCount) this._edit(pos);
       return;
     }
+    if (GIVE_FOCUS_BACK.has(action)) onlyCaret(this._editor);
     if (action === "save-master") {
       const node = index >= 0 && index < this._editor.state.doc.childCount
         ? this._editor.state.doc.child(index)
         : null;
       if (node) this._saveMaster(node);
-    } else if (action === "duplicate") duplicateTopLevel(this._editor, index);
-    else if (action === "up") moveTopLevel(this._editor, index, index - 1);
-    else if (action === "down") moveTopLevel(this._editor, index, index + 1);
+    } else if (action === "duplicate") duplicateTopLevel(this._editor, index, { caretStays: true });
+    else if (action === "up") moveTopLevel(this._editor, index, index - 1, { caretStays: true });
+    else if (action === "down") moveTopLevel(this._editor, index, index + 1, { caretStays: true });
     else if (action === "delete") deleteTopLevel(this._editor, index);
     this._index = -1;
     this.hide();

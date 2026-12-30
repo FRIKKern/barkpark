@@ -9,6 +9,7 @@
 #   --server <name|url>   defaults to `barkpark`, not to your active server
 #   --admin-token <tok>   is used instead of the server's saved token; so is
 #                         $BARKPARK_ADMIN_TOKEN, which keeps it off the command line
+# Without a terminal, pass --yes: a Barkpark-backed site on production stops (exit 2) without it.
 # --token-ssh and --token-remote-dir are ignored: bp gets the read token over HTTPS.
 set -euo pipefail
 

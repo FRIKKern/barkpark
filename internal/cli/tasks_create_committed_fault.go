@@ -25,7 +25,7 @@ const idempotencyCommittedHeader = "Idempotency-Committed"
 type keyedMutationSenderFull func(manifest.Context, []map[string]any, string) (int, []byte, http.Header, error)
 
 // sendTaskMutationsFull is sendTaskMutations returning the response headers,
-// on the same retrying client doRequest uses.
+// on the same retrying client doRequest uses, or once under --no-retry.
 func sendTaskMutationsFull(ctx manifest.Context, mutations []map[string]any, idempotencyKey string) (int, []byte, http.Header, error) {
 	endpoint := apiclient.ScopedURL(ctx.Server, ctx.Workspace, ctx.Project, "/v1/data/mutate/"+ctx.Dataset)
 	body, err := json.Marshal(map[string]any{"mutations": mutations})
@@ -39,7 +39,11 @@ func sendTaskMutationsFull(ctx manifest.Context, mutations []map[string]any, ide
 	if idempotencyKey != "" {
 		headers[idempotencyHeader] = idempotencyKey
 	}
-	status, respBody, _, respHeader, err := doRequestUsing(retryingDispatchClient(), "POST", endpoint, headers, body)
+	client := retryingDispatchClient()
+	if apiclient.RetryDisabled() {
+		client = newSingleSendClient()
+	}
+	status, respBody, _, respHeader, err := doRequestUsing(client, "POST", endpoint, headers, body)
 	return status, respBody, respHeader, err
 }
 

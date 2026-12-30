@@ -28,8 +28,8 @@ defmodule BarkparkWeb.Layouts.ReaderMermaidSharedAssetTest do
 
   @slug "reader-mermaid-shared-asset"
 
-  defp asset, do: File.read!(@asset)
-  defp layout, do: File.read!(@layout)
+  defp asset, do: Barkpark.RawFile.read!(@asset)
+  defp layout, do: Barkpark.RawFile.read!(@layout)
 
   defp seed_paper do
     {:ok, paper} =
@@ -113,8 +113,8 @@ defmodule BarkparkWeb.Layouts.ReaderMermaidSharedAssetTest do
       assert asset() =~ "primaryBorderColor"
 
       offenders =
-        Path.wildcard("lib/barkpark_web/**/*.{ex,heex}")
-        |> Enum.filter(&(File.read!(&1) =~ "primaryBorderColor"))
+        Barkpark.RawPath.wildcard("lib/barkpark_web/**/*.{ex,heex}")
+        |> Enum.filter(&(Barkpark.RawFile.read!(&1) =~ "primaryBorderColor"))
 
       assert offenders == [],
              "mermaid themeVariables must exist only in #{@asset}, found also in: " <>

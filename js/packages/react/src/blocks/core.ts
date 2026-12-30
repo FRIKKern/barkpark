@@ -515,14 +515,32 @@ export function listStart(b: Block): number | null {
 }
 
 const list: Emit = (b, ctx) => {
-  const tag = b.ordered === true ? 'ol' : 'ul'
-  const start = b.ordered === true && (b as { task?: unknown }).task !== true ? listStart(b) : null
-  return `<${tag}${start === null ? '' : ` start="${start}"`}>${asList(b.items)
-    .map(
-      (item) =>
-        `<li><span>${renderInlines(itemInlines(item))}</span>${renderBlocks(listChildren(item), ctx)}</li>`,
-    )
-    .join('')}</${tag}>`
+  const task = b.task === true
+  const items = asList(b.items)
+    .map((item) => {
+      const words = `<span>${renderInlines(itemInlines(item))}</span>`
+      const children = renderBlocks(listChildren(item), ctx)
+      if (!task) return `<li>${words}${children}</li>`
+
+      const checked = isMap(item) && item.checked === true
+      const label = ctx.t(checked ? 'Done' : 'To do')
+      // A checked row strikes every checklist body below it. Keep sublists
+      // inside the li but outside that row, indented by the box plus its gap.
+      const split = checked && children !== ''
+      const tag = split ? 'div' : 'li'
+      const row =
+        `<${tag} class="bp-checklist__item" data-checked="${checked}">` +
+        `<input type="checkbox" class="bp-checklist__box" disabled${checked ? ' checked' : ''} aria-label="${escapeAttr(label)}">` +
+        `<span class="bp-checklist__body">${words}${split ? '' : children}</span></${tag}>`
+      return split
+        ? `<li style="list-style:none">${row}<div style="margin-inline-start:1.55em">${children}</div></li>`
+        : row
+    })
+    .join('')
+  if (task) return `<ul class="bp-checklist">${items}</ul>`
+  if (b.ordered !== true) return `<ul>${items}</ul>`
+  const start = listStart(b)
+  return `<ol${start === null ? '' : ` start="${start}"`}>${items}</ol>`
 }
 
 // The inline content of ONE list item, whatever authored shape it took. The RN

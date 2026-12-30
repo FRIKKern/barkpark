@@ -40,7 +40,7 @@ async function main(argv: string[]): Promise<number> {
   const program = new Command()
     .name('create-barkpark-app')
     .description('Scaffold a new Barkpark-powered app.')
-    .argument('[directory]', 'Target directory (and project name) for the new app')
+    .argument('[directory]', 'Target directory for the new app. Its last part names the project.')
     .option('-t, --template <name>', `Template to use (${AVAILABLE_TEMPLATES.join(' | ')})`)
     .option(
       '--hosted-demo',
@@ -77,7 +77,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const templateArg = flags.template
-  if (templateArg && !AVAILABLE_TEMPLATES.includes(templateArg as TemplateName)) {
+  if (templateArg !== undefined && !AVAILABLE_TEMPLATES.includes(templateArg as TemplateName)) {
     console.error(
       pc.red(`Unknown template "${templateArg}". Available: ${AVAILABLE_TEMPLATES.join(', ')}`),
     )
@@ -93,15 +93,13 @@ async function main(argv: string[]): Promise<number> {
     skipGit: Boolean(flags.skipGit),
   })
 
-  const targetDir = path.resolve(process.cwd(), answers.projectName)
+  const { targetDir } = answers
   const targetState = await ensureTargetEmpty(targetDir)
 
   const pm = detectPackageManager(chosenPms[0])
 
   const s = p.spinner()
-  s.start(
-    `Scaffolding ${answers.template} → ${path.relative(process.cwd(), targetDir) || answers.projectName}`,
-  )
+  s.start(`Scaffolding ${answers.template} → ${path.relative(process.cwd(), targetDir) || '.'}`)
 
   let result
   try {
@@ -169,7 +167,6 @@ async function main(argv: string[]): Promise<number> {
 
   printNextSteps({
     targetDir,
-    projectName: answers.projectName,
     pm,
     hostedDemo: answers.hostedDemo,
     skipGit: !answers.git,

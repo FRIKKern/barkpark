@@ -29,6 +29,6 @@
 
 [data-popover-corner] {
   position: absolute;
-  top: calc(var(--ui-spacing) * 3);
-  right: calc(var(--ui-spacing) * 3);
+  inset-block-start: calc(var(--ui-spacing) * 3);
+  inset-inline-end: calc(var(--ui-spacing) * 3);
 }

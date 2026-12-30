@@ -5,6 +5,7 @@
   "fleet": true,
   "sources": [
     "api/priv/static/assets/bp-paper-canvas-review.js",
+    "api/priv/static/assets/bp-paper-field-words.js",
     "api/priv/static/assets/bp-paper-editor-hooks.js",
     "api/priv/static/assets/bp-paper-find-bar.js",
     "api/priv/static/assets/bp-paper-export.js",
@@ -301,6 +302,7 @@
         "bp-canvas-image-name",
         "bp-canvas-image-pick",
         "bp-canvas-image-pick",
+        "bp-canvas-image-retry",
         "bp-canvas-image-src",
         "bp-canvas-image-width",
         "bp-canvas-island",

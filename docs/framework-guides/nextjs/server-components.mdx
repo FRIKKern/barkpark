@@ -44,8 +44,9 @@ import only from `@barkpark/nextjs/client` and `@barkpark/react`.
 
 ## Fetching in an RSC
 
-`barkparkFetch` is the only entry point you need in RSCs. It accepts a
-document-type query, a single-document lookup, or both:
+For a type query, `barkparkFetch` returns the current page of documents in
+`result.documents`. When you supply a type and an ID, `result` holds the
+document itself. The generic type describes the whole response.
 
 ```ts twoslash
 // @filename: app/lib/barkpark.ts
@@ -61,16 +62,16 @@ export const { barkparkFetch } = createBarkparkServer({ client, serverToken: 's'
 
 // @filename: app/posts/page.tsx
 import { barkparkFetch } from '@/app/lib/barkpark'
-import type { BarkparkDocument } from '@barkpark/core'
+import type { BarkparkDocument, QueryEnvelope } from '@barkpark/core'
 
 interface Post extends BarkparkDocument { title: string }
 
-const allPosts  = await barkparkFetch<Post[]>({ type: 'post' })
-const onlyOne   = await barkparkFetch<Post>({ type: 'post', id: 'p1' })
-const taggedGet = await barkparkFetch<Post[]>({
-  type: 'post',
-  revalidate: 3600,
-})
+type PostList = { result: QueryEnvelope<Post> }
+
+const allPosts = (await barkparkFetch<PostList>({ type: 'post' })).result.documents
+const { result: onlyOne } = await barkparkFetch<{ result: Post }>({ type: 'post', id: 'p1' })
+const tagged = await barkparkFetch<PostList>({ type: 'post', revalidate: 3600 })
+const taggedGet = tagged.result.documents
 ```
 
 `barkparkFetch` automatically adds the dataset-wide tag (`bp:ds:<ds>:_all`),
@@ -106,15 +107,15 @@ export const { barkparkFetch } = createBarkparkServer({ client, serverToken: 's'
 // @filename: app/page.tsx
 import { Suspense } from 'react'
 import { barkparkFetch } from '@/app/lib/barkpark'
-import type { BarkparkDocument } from '@barkpark/core'
+import type { BarkparkDocument, QueryEnvelope } from '@barkpark/core'
 
 interface Post extends BarkparkDocument { title: string }
 
 async function RecentPosts() {
-  const posts = await barkparkFetch<Post[]>({ type: 'post' })
+  const { result } = await barkparkFetch<{ result: QueryEnvelope<Post> }>({ type: 'post' })
   return (
     <ul>
-      {posts.map((p) => <li key={p._id}>{p.title}</li>)}
+      {result.documents.map((p) => <li key={p._id}>{p.title}</li>)}
     </ul>
   )
 }
@@ -159,15 +160,21 @@ export const { barkparkFetch } = createBarkparkServer({ client, serverToken: 's'
 // @filename: app/posts/[slug]/page.tsx
 import { barkparkFetch } from '@/app/lib/barkpark'
 import { PostBody } from '@/app/components/PostBody'
-import type { BarkparkDocument } from '@barkpark/core'
+import type { BarkparkDocument, QueryEnvelope } from '@barkpark/core'
 
 interface Post extends BarkparkDocument { title: string; body: unknown[] }
 
-export default async function PostPage({ params }: { params: { slug: string } }) {
-  const posts = await barkparkFetch<Post[]>({ type: 'post' })
-  const post  = posts[0]
+export default async function PostPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { result } = await barkparkFetch<{ result: QueryEnvelope<Post> }>({ type: 'post' })
+  const { slug } = await params
+  const post = result.documents.find((p) => p.slug === slug)
   if (!post) return null
-  return <PostBody value={post.body as never} />
+  return (
+    <>
+      <h1>{post.title}</h1>
+      <PostBody value={post.body as never} />
+    </>
+  )
 }
 ```
 

@@ -72,6 +72,22 @@ func retryingDispatchClient() *http.Client {
 	return dispatchClient
 }
 
+// newSingleSendClient sends a keyed write once, for --no-retry. net/http takes
+// an Idempotency-Key as leave to send a request again by itself when a reused
+// connection dies, and its HTTP/2 client repeats a stream the server refuses.
+// Neither happens on a connection of its own over HTTP/1.1.
+func newSingleSendClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DisableKeepAlives = true
+	transport.Protocols = new(http.Protocols)
+	transport.Protocols.SetHTTP1(true)
+	// The clone still offers h2 in the TLS handshake, whatever Protocols says.
+	if transport.TLSClientConfig != nil {
+		transport.TLSClientConfig.NextProtos = nil
+	}
+	return &http.Client{Timeout: dispatchClientTimeout, Transport: transport, CheckRedirect: checkRedirect}
+}
+
 // dispatchClientWithTimeout is retryingDispatchClient with a longer wall-clock
 // budget, for a command whose manifest declares timeout_seconds
 // (task-597c98acab512fbf). Built per call: such commands are rare and slow, so

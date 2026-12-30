@@ -23,6 +23,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
 
   alias Barkpark.Auth
   alias Barkpark.Content
+  alias Barkpark.{RawFile, RawPath}
   alias Barkpark.StudioChat
   alias Barkpark.StudioChat.PlanPapers
   alias Barkpark.StudioChat.Recorder
@@ -236,7 +237,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
     hash = :crypto.hash(:sha256, @argv_echo_script) |> Base.encode16(case: :lower)
     path = Path.join(System.tmp_dir!(), "bp-argv-echo-#{binary_part(hash, 0, 12)}.sh")
 
-    unless File.read(path) == {:ok, @argv_echo_script} do
+    unless RawFile.read(path) == {:ok, @argv_echo_script} do
       tmp = "#{path}.#{System.unique_integer([:positive])}"
       File.write!(tmp, @argv_echo_script)
       File.chmod!(tmp, 0o755)
@@ -280,7 +281,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
 
   defp unauthed_frames do
     @readiness_fixture
-    |> File.read!()
+    |> RawFile.read!()
     |> String.split("\n", trim: true)
     |> Enum.map(&Jason.decode!/1)
     |> Enum.reject(&(&1["type"] == "fixture_provenance"))
@@ -301,7 +302,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
 
   defp read_marker(path, tries \\ 80) do
     cond do
-      File.exists?(path) -> File.read!(path)
+      File.exists?(path) -> RawFile.read!(path)
       tries <= 0 -> flunk("argv marker was never written by the fake binary: #{path}")
       true -> Process.sleep(25) && read_marker(path, tries - 1)
     end
@@ -314,7 +315,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
     frame =
       if File.exists?(path) do
         path
-        |> File.read!()
+        |> RawFile.read!()
         |> String.split("\n", trim: true)
         |> Enum.map(fn line ->
           case Jason.decode(line) do
@@ -746,7 +747,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
     # three-part wiring (engine script, hook asset, Hooks registration) the
     # same way the TmuxTerminal guard does.
     test "root layout loads the mermaid engine AND the PaperMermaid hook" do
-      root = File.read!("lib/barkpark_web/layouts/root.html.heex")
+      root = RawFile.read!("lib/barkpark_web/layouts/root.html.heex")
 
       assert root =~ "mermaid.min.js",
              "root.html.heex must load the mermaid engine, else chat diagrams are raw text"
@@ -764,7 +765,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
     # server no longer ticks the elapsed label at all, so a dropped script tag
     # or an unregistered hook does not degrade the label — it DELETES it.
     test "root layout loads the turn-clock asset AND registers both its hooks" do
-      root = File.read!("lib/barkpark_web/layouts/root.html.heex")
+      root = RawFile.read!("lib/barkpark_web/layouts/root.html.heex")
 
       assert root =~ "/assets/bp-chat-turn-clock.js",
              "root.html.heex must load the turn-clock hook asset, else the elapsed label never ticks"
@@ -779,7 +780,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
       [head, _body] = String.split(root, "</head>", parts: 2)
       refute head =~ "/assets/bp-chat-turn-clock.js"
 
-      asset = File.read!("priv/static/assets/bp-chat-turn-clock.js")
+      asset = RawFile.read!("priv/static/assets/bp-chat-turn-clock.js")
       assert asset =~ "window.BarkparkChatElapsed"
       assert asset =~ "window.BarkparkChatSpinWord"
     end
@@ -4464,13 +4465,16 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
       hits =
         "lib"
         |> Path.join("**/*.ex")
-        |> Path.wildcard()
+        |> RawPath.wildcard()
         |> Enum.reject(&(&1 in allowed))
-        |> Enum.filter(&(File.read!(&1) =~ ~r/myers_difference|defp? bisect|half_match/))
+        |> Enum.filter(&(RawFile.read!(&1) =~ ~r/myers_difference|defp? bisect|half_match/))
 
       assert hits == [], "unexpected diff engine(s): #{inspect(hits)}"
 
-      assert Enum.all?(allowed, &(File.read!(&1) =~ "defmodule Barkpark.Content.DiffMatchPatch")),
+      assert Enum.all?(
+               allowed,
+               &(RawFile.read!(&1) =~ "defmodule Barkpark.Content.DiffMatchPatch")
+             ),
              "the allowlisted files are no longer Barkpark.Content.DiffMatchPatch"
     end
 
@@ -6511,7 +6515,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
     defp load_epic(name) do
       @fixtures_dir
       |> Path.join(name)
-      |> File.read!()
+      |> RawFile.read!()
       |> String.split("\n", trim: true)
       |> Enum.map(&Jason.decode!/1)
     end
@@ -8100,7 +8104,7 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
   # the lead reconciles them with S3's canonical fixtures on integration.
   @mcp_fixtures Path.expand("../../../support/fixtures/studio_chat/mcp", __DIR__)
   defp mcp_fixture(name) do
-    @mcp_fixtures |> Path.join(name) |> File.read!() |> String.trim_trailing("\n")
+    @mcp_fixtures |> Path.join(name) |> RawFile.read!() |> String.trim_trailing("\n")
   end
 
   # Pull JUST the chip's deep-link anchor out of a full transcript render so the

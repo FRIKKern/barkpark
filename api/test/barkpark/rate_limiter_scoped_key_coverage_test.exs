@@ -102,10 +102,10 @@ defmodule Barkpark.RateLimiterScopedKeyCoverageTest do
   defp scoped?(_), do: false
 
   defp lib_sources do
-    Path.wildcard(Path.join(@lib_root, "**/*.ex"))
-    |> Enum.filter(&(File.read!(&1) =~ "RateLimiter.check("))
+    Barkpark.RawPath.wildcard(Path.join(@lib_root, "**/*.ex"))
+    |> Enum.filter(&(Barkpark.RawFile.read!(&1) =~ "RateLimiter.check("))
     |> Enum.map(fn abs ->
-      {Path.relative_to(abs, Path.expand("..", @lib_root)), File.read!(abs)}
+      {Path.relative_to(abs, Path.expand("..", @lib_root)), Barkpark.RawFile.read!(abs)}
     end)
     |> Enum.sort()
   end

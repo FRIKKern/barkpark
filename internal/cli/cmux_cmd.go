@@ -48,7 +48,7 @@ func runCmux(out *writer, g globals, ctx manifest.Context, args []string) int {
 		// the agent (design §7). rest[0] is the event name.
 		return runCmuxHook(out, g, ctx, rest)
 	case "dispatch":
-		return runCmuxDispatch(out, g, ctx, rest)
+		return runCmuxDispatchCommand(out, g, ctx, rest)
 	case "install":
 		return runCmuxInstall(out, g, rest)
 	case "status":

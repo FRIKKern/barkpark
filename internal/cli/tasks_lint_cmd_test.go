@@ -189,6 +189,87 @@ func TestRenderAreaLintTableClean(t *testing.T) {
 	}
 }
 
+func TestEmitLintYAML(t *testing.T) {
+	for _, tc := range []struct{ title, want string }{
+		{"1e_2", `"1e_2"`},
+		{"0b+1", `"0b+1"`},
+		{"0_xB", `"0_xB"`},
+		{"0o-12", `"0o-12"`},
+		{"Oak [draft]", `"Oak [draft]"`},
+		{"Oak {draft}", `"Oak {draft}"`},
+		{"Oak, draft", "Oak, draft"},
+		{"Oak: draft", `"Oak: draft"`},
+		{`Oak "draft"`, `"Oak \"draft\""`},
+		{"", `""`},
+		{"Oak\tA\rB\u0085C", `"Oak\tA\rB\u0085C"`},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			var buf bytes.Buffer
+			w := &writer{stdout: &buf, output: "yaml"}
+			area := []areaLintFinding{{ID: "oak", Title: tc.title}}
+			files := []filesLintFinding{{ID: "oak", Title: tc.title}}
+			stray := []strayParentLintFinding{{ID: "oak", Title: tc.title, Key: "parent", Parent: "tree"}}
+			if code := emitLintJSON(w, area, files, stray, 1); code != exitOK {
+				t.Fatalf("exit = %d", code)
+			}
+			want := `advisory: true
+area_less: 1
+files_findings:
+  -
+    id: oak
+    title: ` + tc.want + `
+files_less: 1
+findings:
+  -
+    id: oak
+    suggested_area: ""
+    title: ` + tc.want + `
+ok: true
+ready_leaves: 1
+stray_parent: 1
+stray_parent_findings:
+  -
+    id: oak
+    key: parent
+    parent: tree
+    title: ` + tc.want + "\n"
+			if buf.String() != want {
+				t.Fatalf("got:\n%swant:\n%s", buf.String(), want)
+			}
+		})
+	}
+}
+
+func TestLintYAMLRowCounts(t *testing.T) {
+	var buf bytes.Buffer
+	w := &writer{stdout: &buf, output: "yaml"}
+	emitLintJSON(w, nil, nil, nil, 0)
+	for _, key := range []string{"findings", "files_findings", "stray_parent_findings"} {
+		if !strings.Contains(buf.String(), "\n"+key+": []\n") {
+			t.Errorf("missing empty %s list:\n%s", key, buf.String())
+		}
+	}
+
+	buf.Reset()
+	area := []areaLintFinding{{ID: "oak", Title: "Oak"}, {ID: "ash", Title: "Ash", Suggested: "web"}}
+	emitLintJSON(w, area, nil, nil, 2)
+	want := `
+findings:
+  -
+    id: oak
+    suggested_area: ""
+    title: Oak
+  -
+    id: ash
+    suggested_area: web
+    title: Ash
+ok: true
+`
+	if !strings.Contains(buf.String(), want) {
+		t.Errorf("missing ordered findings:\n%s", buf.String())
+	}
+}
+
 func TestEmitAreaLintJSON(t *testing.T) {
 	findings, readyLeaves := areaLintFindings(lintFixture())
 	var so, se bytes.Buffer

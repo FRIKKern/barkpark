@@ -41,7 +41,8 @@ function mediaMatches(params, screen) {
       const [name, value = ''] = feature.split(':').map((s) => s.trim().toLowerCase())
       if (name === 'min-width' || name === 'max-width') {
         const px = parseFloat(value) * (/r?em$/.test(value) ? 16 : 1)
-        return name === 'min-width' ? WIDTH >= px : WIDTH <= px
+        const width = screen.width ?? WIDTH
+        return name === 'min-width' ? width >= px : width <= px
       }
       return screen[name] !== undefined && screen[name] === value
     })
@@ -109,13 +110,23 @@ export function readSheet(css, screen = {}) {
   const layers = []
   const rules = []
   const faces = []
-  const declsOf = (node) => (node.nodes ?? []).filter((n) => n.type === 'decl').map((d) => ({ prop: d.prop, value: d.value, important: d.important }))
-  const push = (selector, ctx, decls) => decls.length && ctx.media && rules.push({ selector, layer: ctx.layer, scope: ctx.scope, order: rules.length, decls })
   const visit = (node, ctx) => {
+    // Keep each run of declarations in place, including those after a nested rule or @media.
+    let decls = []
+    const flush = () => {
+      if (decls.length && ctx.selector && ctx.media)
+        rules.push({ selector: ctx.selector, layer: ctx.layer, scope: ctx.scope, order: rules.length, decls })
+      decls = []
+    }
     for (const child of node.nodes ?? []) {
+      if (child.type === 'decl') {
+        decls.push({ prop: child.prop, value: child.value, important: child.important })
+        continue
+      }
+      if (child.type === 'comment') continue
+      flush()
       if (child.type === 'rule') {
         const selector = ctx.selector ? nest(ctx.selector, child.selector) : child.selector
-        push(selector, ctx, declsOf(child))
         visit(child, { ...ctx, selector })
       } else if (child.type === 'atrule') {
         const name = child.name.toLowerCase()
@@ -128,13 +139,11 @@ export function readSheet(css, screen = {}) {
         } else if (name === 'media') inner = { ...ctx, media: ctx.media && mediaMatches(child.params, features) }
         else if (name === 'supports') inner = ctx
         else if (name === 'scope') inner = { ...ctx, scope: scopeOf(child.params) }
-        else if (name === 'font-face') faces.push(Object.fromEntries(declsOf(child).map((d) => [d.prop, d.value])))
-        if (inner) {
-          if (ctx.selector) push(ctx.selector, inner, declsOf(child))
-          visit(child, inner)
-        }
+        else if (name === 'font-face') faces.push(Object.fromEntries((child.nodes ?? []).filter((n) => n.type === 'decl').map((d) => [d.prop, d.value])))
+        if (inner) visit(child, inner)
       }
     }
+    flush()
   }
   visit(postcss.parse(css), { layer: null, media: true, selector: null, scope: null })
   return { layers, rules, faces }

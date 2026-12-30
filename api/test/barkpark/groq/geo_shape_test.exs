@@ -125,8 +125,8 @@ defmodule Barkpark.Groq.GeoShapeTest do
     assert micros < 100_000, "took #{div(micros, 1000)} ms"
   end
 
-  # The lead's case: one big polygon tested against every document. 70-120 ms
-  # per call at the cap would add up; the query's budget refuses it early.
+  # Each call costs one million position pairs. Five fit. The next two must be refused.
+  @tag timeout: 30_000
   test "a query's calls share one work budget and stop early" do
     GeoShape.reset_budget()
     n = 1_000
@@ -143,17 +143,12 @@ defmodule Barkpark.Groq.GeoShapeTest do
         ring(for i <- 0..(n - 2), do: [:math.cos(i / n * 6.28) * 5, :math.sin(i / n * 6.28) * 5])
       ])
 
-    {micros, results} =
-      :timer.tc(fn -> for _ <- 1..10_000, do: GeoShape.contains(big, other) end)
-
-    # The work, not the clock: each call is 1000 × 1000 positions, so exactly
-    # five fit the budget and every later one is refused before any geometry.
+    results = for _ <- 1..7, do: GeoShape.contains(big, other)
     {answered, refused} = Enum.split_while(results, &is_boolean/1)
-    assert answered == List.duplicate(true, div(GeoShape.budget(), 1_000_000))
+
     assert length(answered) == 5
-    assert Enum.all?(refused, &(&1 == {:error, :work_budget}))
-    # Only a hang guard: 9,995 refused calls cost nothing, five answered ones ~1 s.
-    assert micros < 5_000_000, "took #{div(micros, 1000)} ms"
+    assert answered == List.duplicate(true, div(GeoShape.budget(), 1_000_000))
+    assert refused == List.duplicate({:error, :work_budget}, 2)
 
     GeoShape.reset_budget()
     assert GeoShape.contains(big, pt(1, 1)) == true

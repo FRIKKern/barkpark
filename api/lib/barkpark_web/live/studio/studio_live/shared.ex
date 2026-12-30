@@ -697,7 +697,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           |> RemoteValues.push_rows(posted_form, form)
           # What the save kept of another editor's row, in a language's editor.
           |> RowMounts.languages(posted_form, form)
-          |> ImageWords.landed({shown, params}, doc, saved_doc.saved_over || %{}, saved_doc.content)
+          |> ImageWords.landed(
+            {shown, params},
+            doc,
+            saved_doc.saved_over || %{},
+            saved_doc.content
+          )
           |> maybe_refresh_content_preview()
           |> assign_page_title()
 

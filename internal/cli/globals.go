@@ -74,9 +74,10 @@ type globals struct {
 	noCache bool
 
 	// noRetry is --no-retry: send every request once. It turns off the 429
-	// and transient-500 retries, the manifest fetch's 429 re-ask and the task
-	// ledger write retry, for a caller that backs off on its own. Same effect
-	// as BARKPARK_NO_RETRY=1 (internal/apiclient/retry_optout.go).
+	// and transient-500 retries, the manifest fetch's 429 re-ask, the task
+	// ledger write retry and the resend in `bp task create`, for a caller that
+	// backs off on its own. Same effect as BARKPARK_NO_RETRY=1
+	// (internal/apiclient/retry_optout.go).
 	noRetry bool
 
 	// manifestPath is the --manifest <path> override: load the manifest from a

@@ -69,20 +69,16 @@ func (m *model) saveDocument() {
 		setFields[k] = v
 	}
 
-	mutation := map[string]interface{}{
-		"patch": map[string]interface{}{
-			"id":   m.selectedDoc.ID,
-			"type": m.editorSchema.Name,
-			"set":  setFields,
-		},
-	}
-
-	if err := m.ds.Mutate([]map[string]interface{}{mutation}); err != nil {
+	if err := m.ds.SavePatch(m.editorSchema.Name, m.selectedDoc.ID, setFields); err != nil {
 		// Surface the failure — a tenancy 403, a 422 validation reject, or a
 		// network drop would otherwise vanish and leave the doc dirty with no
 		// feedback. The error string carries the status code + server body.
 		m.saveFailed = err.Error()
-		m.setStatus(fmt.Sprintf("save failed: %v", err), true)
+		if err == apiclient.ErrSaveUnconfirmed {
+			m.setStatus(m.saveFailed, true)
+		} else {
+			m.setStatus(fmt.Sprintf("save failed: %v", err), true)
+		}
 		return
 	}
 	m.clearEdits()

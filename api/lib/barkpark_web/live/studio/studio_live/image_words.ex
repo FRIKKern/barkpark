@@ -96,7 +96,8 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
   end
 
   @doc "The top-level fields that hold an image, for the save to report what it landed over."
-  def fields(socket), do: for(%{"name" => name} = field <- schema(socket), image?(field), do: name)
+  def fields(socket),
+    do: for(%{"name" => name} = field <- schema(socket), image?(field), do: name)
 
   defp image?(%{"type" => "image"}), do: true
   defp image?(%{"fields" => fields}) when is_list(fields), do: Enum.any?(fields, &image?/1)

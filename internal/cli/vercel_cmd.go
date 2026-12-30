@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/FRIKKern/barkpark/internal/firstpublish"
+	"github.com/FRIKKern/barkpark/internal/manifest"
 )
 
 // vercel_cmd.go is `bp vercel quick-setup` — the one-shot "stand up a new
@@ -51,6 +52,7 @@ type parsedVercelArgs struct {
 	readToken     string // supply directly to skip minting
 	noDeploy      bool
 	static        string // STATIC mode: a dir or single .html file — skip ALL Barkpark steps
+	staticSet     bool   // An empty --static= still conflicts with --no-deploy.
 	help          bool
 }
 
@@ -104,6 +106,9 @@ func runVercelQuickSetup(out *writer, g globals, args []string) int {
 		usageVercel(out, true)
 		return exitOK
 	}
+	if opt.staticSet && opt.noDeploy {
+		return vercelUsageError(out, machine, "--static and --no-deploy cannot be used together. Nothing was deployed.")
+	}
 
 	// STATIC mode — a plain static site with NO Barkpark backend. Skip every
 	// Barkpark step (workspace/schema/seed/publish/token) and run ONLY the
@@ -141,6 +146,17 @@ func runVercelQuickSetup(out *writer, g globals, args []string) int {
 		if _, err := vercelSeedDocs(opt.seed, opt.publishType); err != nil {
 			return vercelFail(out, machine, "seed", err.Error()+"; nothing was written", exitUsage)
 		}
+	}
+
+	// One question for the whole flow, before the first write. --static never gets
+	// here: it writes to Vercel only.
+	if needsProdConfirm(out, ctx, g.yes) && !confirmProdWrite(out, manifest.Command{Noun: "vercel", Verb: "quick-setup"}, ctx) {
+		const aborted = "aborted: prod write not confirmed"
+		if machine {
+			return vercelFail(out, true, "usage", aborted, exitUsage)
+		}
+		out.errf(aborted)
+		return exitUsage
 	}
 
 	out.progressf("▸ quick-setup '%s' on %s (dataset=%s)", opt.site, base, dataset)
@@ -871,7 +887,7 @@ func parseVercelArgs(args []string) (parsedVercelArgs, error) {
 			if err != nil {
 				return p, err
 			}
-			p.static, i = v, ni
+			p.static, p.staticSet, i = v, true, ni
 		case "--no-deploy":
 			p.noDeploy = true
 			i++
@@ -919,7 +935,7 @@ func usageVercel(out *writer, toStdout bool) {
 	p("vercel options:")
 	p("  --vercel-team <slug>    Vercel team/scope (e.g. guerrilla)")
 	p("  --vercel-project <name> project name (default: --site)")
-	p("  --no-deploy             provision Barkpark only, skip Vercel")
+	p("  --no-deploy             provision Barkpark only, skip Vercel (cannot be used with --static)")
 	p("")
 	p("the admin token + server come from -s/--token/--server or the saved active server.")
 }

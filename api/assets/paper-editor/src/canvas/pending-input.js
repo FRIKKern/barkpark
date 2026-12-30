@@ -3,6 +3,7 @@
 import { AttrStep } from "@tiptap/pm/transform";
 import { CODE_FORMS } from "./code-forms.js";
 import { mapProvisionalIds } from "./canvas-document.js";
+import { forgetUploads } from "./image-upload.js";
 import { canonicalJSON, deepClone, joinRuns } from "./projection-json.js";
 import { pendingUploadIndexes } from "./run-convert.js";
 import { expandableBody } from "./run-project.js";
@@ -116,7 +117,7 @@ export class PendingInput {
     host._debounceBaselineBlocks = host._emitCache = host._inflightOps = null;
     host._dirtyWhileInflight = false;
     host._awaitingOwnEchoes = [];
-    host._uploadResults.clear();
+    forgetUploads(host);
     host._clearPendingServerBlocks();
     this.reset();
   }

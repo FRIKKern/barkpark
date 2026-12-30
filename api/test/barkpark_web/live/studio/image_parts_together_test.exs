@@ -112,7 +112,7 @@ defmodule BarkparkWeb.Studio.ImagePartsTogetherTest do
   end
 
   # A change of the picker on `page`, which shows `parts` over what it drew.
-  defp post(view, page, parts, target \\ "cover", doc \\ %{}) do
+  defp post_image(view, page, parts, target \\ "cover", doc \\ %{}) do
     cover = page.cover |> Map.merge(parts) |> Jason.encode!()
 
     params = %{
@@ -137,15 +137,15 @@ defmodule BarkparkWeb.Studio.ImagePartsTogetherTest do
       page = page(a)
       store_unheard(c, image(%{"alt" => "alt0", "caption" => "capB"}))
 
-      post(a, page, %{"alt" => "altA"})
+      post_image(a, page, %{"alt" => "altA"})
       assert texts(c) == %{"alt" => "altA", "caption" => "capB"}
 
       # A writes on, on the page drawn before B's save.
-      post(a, page, %{"alt" => "altA2"})
+      post_image(a, page, %{"alt" => "altA2"})
       assert texts(c) == %{"alt" => "altA2", "caption" => "capB"}
 
       # And so does a change of another field, which carries the image along.
-      post(a, page, %{"alt" => "altA2"}, "title", %{"title" => "T1"})
+      post_image(a, page, %{"alt" => "altA2"}, "title", %{"title" => "T1"})
       assert texts(c) == %{"alt" => "altA2", "caption" => "capB"}
 
       heard(a)
@@ -160,7 +160,7 @@ defmodule BarkparkWeb.Studio.ImagePartsTogetherTest do
       store(c, image(%{"alt" => "alt0", "caption" => "capB"}))
       assert eventually(fn -> page(a).cover["caption"] == "capB" end)
 
-      post(a, page, %{"alt" => "altA"})
+      post_image(a, page, %{"alt" => "altA"})
       assert texts(c) == %{"alt" => "altA", "caption" => "capB"}
     end
 
@@ -171,7 +171,7 @@ defmodule BarkparkWeb.Studio.ImagePartsTogetherTest do
       store(c, image(%{"alt" => %{"nob" => "n0", "eng" => "eB"}}))
       assert eventually(fn -> page(a).cover["alt"]["eng"] == "eB" end)
 
-      post(a, page, %{"alt" => %{"nob" => "nA", "eng" => "e0"}})
+      post_image(a, page, %{"alt" => %{"nob" => "nA", "eng" => "e0"}})
       assert cover(c)["alt"] == %{"nob" => "nA", "eng" => "eB"}
     end
 
@@ -180,10 +180,10 @@ defmodule BarkparkWeb.Studio.ImagePartsTogetherTest do
       b = tab(c, @surface)
       page = page(a)
 
-      post(b, page(b), %{"alt" => "altB"})
+      post_image(b, page(b), %{"alt" => "altB"})
       assert eventually(fn -> page(a).cover["alt"] == "altB" end)
 
-      post(a, page, %{"alt" => "altA"})
+      post_image(a, page, %{"alt" => "altA"})
       assert texts(c) == %{"alt" => "altA", "caption" => "cap0"}
       assert eventually(fn -> told(b) =~ "altB" end)
       assert told(a) == ""
@@ -193,10 +193,10 @@ defmodule BarkparkWeb.Studio.ImagePartsTogetherTest do
       a = tab(c, @surface)
       b = tab(c, @surface)
 
-      post(b, page(b), %{"alt" => "altB"})
+      post_image(b, page(b), %{"alt" => "altB"})
       assert eventually(fn -> page(a).cover["alt"] == "altB" end)
 
-      post(a, page(a), %{"alt" => "altA"})
+      post_image(a, page(a), %{"alt" => "altA"})
       assert eventually(fn -> page(b).cover["alt"] == "altA" end)
       assert told(a) == "" and told(b) == ""
     end
@@ -207,7 +207,7 @@ defmodule BarkparkWeb.Studio.ImagePartsTogetherTest do
       new = image(%{"alt" => "new words"}, "image-new")
       store_unheard(c, new)
 
-      post(a, page, %{"alt" => "altA"})
+      post_image(a, page, %{"alt" => "altA"})
       assert cover(c)["asset"]["_ref"] == "image-new"
       assert cover(c)["alt"] == "new words"
       assert told(a) =~ "altA"
@@ -219,7 +219,7 @@ defmodule BarkparkWeb.Studio.ImagePartsTogetherTest do
       page = page(a)
 
       for alt <- ["altA", "altA2", "alt0", ""] do
-        post(a, page, %{"alt" => alt, "caption" => "capA"})
+        post_image(a, page, %{"alt" => alt, "caption" => "capA"})
         assert texts(c) == %{"alt" => alt, "caption" => "capA"}
       end
 

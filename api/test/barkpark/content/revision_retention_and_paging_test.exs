@@ -23,7 +23,7 @@ defmodule Barkpark.Content.RevisionRetentionAndPagingTest do
 
   alias Barkpark.Content
   alias Barkpark.Content.Revision
-  alias Barkpark.Repo
+  alias Barkpark.{RawFile, RawPath, Repo}
 
   @repo_query_event [:barkpark, :repo, :query]
 
@@ -252,8 +252,8 @@ defmodule Barkpark.Content.RevisionRetentionAndPagingTest do
     # statement for the revisions table — never by having failed to notice one.
     test "no delete site in api/lib targets the revisions table (with a control)" do
       hits =
-        Path.wildcard("lib/**/*.ex")
-        |> Enum.flat_map(fn file -> scan_for_revision_deletes(File.read!(file), file) end)
+        RawPath.wildcard("lib/**/*.ex")
+        |> Enum.flat_map(fn file -> scan_for_revision_deletes(RawFile.read!(file), file) end)
 
       assert hits == [],
              "a delete site now targets revisions — the INDEFINITE retention doc is stale: #{inspect(hits)}"
@@ -295,7 +295,7 @@ defmodule Barkpark.Content.RevisionRetentionAndPagingTest do
 
     test "the cascade migration still names all three revisions scope FKs" do
       body =
-        File.read!("priv/repo/migrations/20260527160000_cascade_content_on_scope_delete.exs")
+        RawFile.read!("priv/repo/migrations/20260527160000_cascade_content_on_scope_delete.exs")
 
       for col <- ~w(workspace_id project_id dataset_id) do
         assert body =~ ~s({"revisions", "#{col}",),

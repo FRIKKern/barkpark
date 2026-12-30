@@ -157,6 +157,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
   attr :row, :map, default: nil
   attr :title, :string, default: ""
   attr :aria_label, :string, default: nil
+  attr :attrs, :list, default: [], doc: "more attributes for the textarea"
 
   # Inside an object or a row (`row`) the wrapper carries `data-pt-subfield`, the
   # place its row has now, and the hidden input the id bp-rt-rename.js and
@@ -209,6 +210,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
         disabled={@readonly}
         data-lang={@lang}
         aria-label={@aria_label}
+        {@attrs}
       ><%= @value %></textarea>
     <% end %>
     """
@@ -226,6 +228,8 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
     |> Map.put_new(:id_base, nil)
     |> Map.put_new(:row_id, nil)
     |> Map.put_new(:row, nil)
+    |> Map.put_new(:ranked, true)
+    |> Map.put_new(:attrs, fn _lang -> [] end)
   end
 
   # ─── private ────────────────────────────────────────────────────────────────

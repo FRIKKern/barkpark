@@ -152,6 +152,9 @@ func barkifactTransport(t *testing.T, tc barkifactCase) (*manifest.Manifest, man
 	t.Helper()
 	m := &manifest.Manifest{Commands: []manifest.Command{tc.cmd}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if serveDevelopmentMeta(w, req) {
+			return
+		}
 		wantPath := "/w/work/p/project" + strings.NewReplacer(
 			":id", "page", ":rev", "older", ":path", "src%2Fnote.txt",
 		).Replace(tc.cmd.HTTP.PathTemplate)

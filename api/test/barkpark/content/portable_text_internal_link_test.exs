@@ -7,7 +7,7 @@ defmodule Barkpark.Content.PortableTextInternalLinkTest do
   internal and an `internalLink` reference. Before, `#internal:<id>` was saved
   as an external link whose url is the literal text `#internal:<id>`.
 
-  The fixture holds two real article bodies from the twin workspace.
+  The fixture holds two made-up article bodies in the shape of real ones.
   """
   use Barkpark.DataCase, async: true
 
@@ -16,7 +16,7 @@ defmodule Barkpark.Content.PortableTextInternalLinkTest do
 
   @ds "pt-internal-link"
   @fixture "test/fixtures/portable_text/twin_article_bodies.json"
-  @selvfolelse "8091b74f-d97c-44b3-8806-69b931b280ed"
+  @balkong "b0a1c0d1-0000-4000-8000-000000000001"
 
   @schema %{
     fields: [
@@ -65,18 +65,18 @@ defmodule Barkpark.Content.PortableTextInternalLinkTest do
 
   test "text linked to a document in a twin body saves as an internal linkAnnotation",
        %{bodies: bodies} do
-    doc = doc!("new-internal", bodies[@selvfolelse])
+    doc = doc!("new-internal", bodies[@balkong])
     form = Forms.doc_to_form(doc, @schema)
 
     edited =
       String.replace(
         form["body"],
-        "<h2>Følelser og behov hos barnet</h2>",
-        ~s(<h2>Følelser og <a href="#internal:onix.product-66d89e9b7e29df089e915b60">behov</a> hos barnet</h2>)
+        "<h2>Vann og skygge på balkongen</h2>",
+        ~s(<h2>Vann og <a href="#internal:onix.product-0a1b2c3d4e5f6a7b8c9d0e02">skygge</a> på balkongen</h2>)
       )
 
     saved = save!(doc, Map.put(form, "body", edited)).content["body"]
-    block = Enum.find(saved, &(&1["_key"] == "f915050d5c69"))
+    block = Enum.find(saved, &(&1["_key"] == "d904701c8e30"))
 
     assert [%{"_key" => k} = def] = block["markDefs"]
 
@@ -84,14 +84,14 @@ defmodule Barkpark.Content.PortableTextInternalLinkTest do
              "_key" => k,
              "_type" => "linkAnnotation",
              "linkType" => "internal",
-             "internalLink" => internal("onix.product-66d89e9b7e29df089e915b60")
+             "internalLink" => internal("onix.product-0a1b2c3d4e5f6a7b8c9d0e02")
            }
 
-    assert Enum.any?(block["children"], &(&1["marks"] == [k] and &1["text"] == "behov"))
+    assert Enum.any?(block["children"], &(&1["marks"] == [k] and &1["text"] == "skygge"))
 
     # The editor shows it again as the same document link.
     assert PortableText.to_html([block]) =~
-             ~s(href="#internal:onix.product-66d89e9b7e29df089e915b60")
+             ~s(href="#internal:onix.product-0a1b2c3d4e5f6a7b8c9d0e02")
   end
 
   test "a document link in a body with no links yet is a linkAnnotation too" do
@@ -109,34 +109,34 @@ defmodule Barkpark.Content.PortableTextInternalLinkTest do
 
   test "choosing another document for an internal link keeps the link's other fields",
        %{bodies: bodies} do
-    body = bodies[@selvfolelse]
+    body = bodies[@balkong]
     doc = doc!("retarget", body)
     form = Forms.doc_to_form(doc, @schema)
 
     edited =
       String.replace(
         form["body"],
-        ~s(href="#internal:onix.contributor-33544"),
-        ~s(href="#internal:onix.contributor-40261")
+        ~s(href="#internal:onix.contributor-10001"),
+        ~s(href="#internal:onix.contributor-10002")
       )
 
     saved = save!(doc, Map.put(form, "body", edited)).content["body"]
-    block = Enum.find(saved, &(&1["_key"] == "abc5cbd028ea"))
-    def = Enum.find(block["markDefs"], &(&1["_key"] == "05f7a0756b7d"))
+    block = Enum.find(saved, &(&1["_key"] == "bfe8eea440eb"))
+    def = Enum.find(block["markDefs"], &(&1["_key"] == "63e8d0976a3c"))
 
     assert def == %{
-             "_key" => "05f7a0756b7d",
+             "_key" => "63e8d0976a3c",
              "_type" => "linkAnnotation",
              "linkType" => "internal",
-             "internalLink" => internal("onix.contributor-40261"),
+             "internalLink" => internal("onix.contributor-10002"),
              "openInNewTab" => true
            }
 
     # The other internal link in the block is untouched.
-    stored = Enum.find(body, &(&1["_key"] == "abc5cbd028ea"))
+    stored = Enum.find(body, &(&1["_key"] == "bfe8eea440eb"))
 
-    assert Enum.find(block["markDefs"], &(&1["_key"] == "3fd8bd9984a5")) ==
-             Enum.find(stored["markDefs"], &(&1["_key"] == "3fd8bd9984a5"))
+    assert Enum.find(block["markDefs"], &(&1["_key"] == "0bd5af7395a6")) ==
+             Enum.find(stored["markDefs"], &(&1["_key"] == "0bd5af7395a6"))
   end
 
   test "an external link turned internal drops its url, and linkParams go with a changed target" do

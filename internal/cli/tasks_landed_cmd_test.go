@@ -76,6 +76,9 @@ func landedTestServer(t *testing.T) *landedCapture {
 	cap := &landedCapture{}
 
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/landed") {
 			atomic.AddInt32(&cap.hits, 1)
 			cap.mu.Lock()

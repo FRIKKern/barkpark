@@ -38,8 +38,9 @@ so on **every request** the running node slot:
 2. builds a fresh `@barkpark/core` client via `createBpClient` — token-authed,
    carrying `BARKPARK_TOKEN` straight in the Authorization header (no
    `createPreloader` — that helper bleeds request state across module scope),
-3. fetches one document (newest published `BARKPARK_DOC_TYPE`, default `paper`),
-   from the cache when the [webhook](#show-a-publish-without-a-redeploy) is set up,
+3. loads the document pinned by `BARKPARK_DOC_ID` or, if no ID is set,
+   the most recently updated published document of `BARKPARK_DOC_TYPE` (default `paper`),
+   using the cache when the [webhook](#show-a-publish-without-a-redeploy) is set up,
 4. renders five deploy markers into `<head>` (React 19 hoists the `<meta>`
    tags) so the deploy engine can assert **content-truth** before flipping the
    Caddy upstream to this slot:
