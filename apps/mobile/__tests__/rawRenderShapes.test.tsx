@@ -13,7 +13,8 @@
 // The reader screen renders each top-level block as its own row with
 // `renderBlockNative(block, ctx, index)`. Block renderers are hook-free, so the
 // walk below calls function components directly instead of mounting a host.
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { isElement } from './support/walk'
 
 import { renderBlockNative, type BlockCtx } from '../src/papers/portabledoc/blocks'
 import { light } from '../src/ui/theme'
@@ -37,10 +38,6 @@ interface Case {
 const fixture = require('../../../api/priv/portable_doc/spec/raw-render-shapes.json') as { cases: Case[] }
 
 const ctx: BlockCtx = { theme: light }
-
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
 
 function isBold(style: unknown): boolean {
   if (Array.isArray(style)) return style.some(isBold)

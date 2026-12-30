@@ -91,14 +91,6 @@ export interface ContextIdentity {
 /** The six field names, in paint order. The band renders exactly these. */
 export const CONTEXT_FIELD_NAMES = ['host', 'server', 'workspace', 'project', 'dataset', 'repo']
 
-/** The named field, or undefined. The lookup exists so tests and callers
- * address a field BY NAME rather than by position — a positional read is how a
- * reordered list turns into a silently wrong reading, and this list is
- * reordered by anyone who redesigns the band. */
-export function contextField(ci: ContextIdentity, name: string): ContextField | undefined {
-  return ci.fields.find((f) => f.name === name)
-}
-
 /** The STORED config's claim about the connection — the persisted literal, the
  * half that can be stale. It is never displayed on its own: it is only ever the
  * thing reported when it disagrees with what the client actually dials. */
