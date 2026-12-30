@@ -14697,6 +14697,11 @@ msgstr ""
 msgid "Send test"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:199
+#, elixir-autogen, elixir-format
+msgid "Sending…"
+msgstr ""
+
 #: lib/barkpark_web/live/studio/webhooks_live.ex:353
 #, elixir-autogen, elixir-format
 msgid "Sent again, but the receiver did not accept it."
