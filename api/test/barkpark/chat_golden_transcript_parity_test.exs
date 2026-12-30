@@ -16,13 +16,12 @@ defmodule Barkpark.ChatGoldenTranscriptParityTest do
 
     * the **freshness lock** — the committed api mirror equals a fresh `build/0`
       and the two mirrors decode term-identical (a `FromMarkdown.blocks/1` change
-      shipped without regenerating reds HERE, not silently on the TUI);
-    * the **block round-trip** — per variant, `FromMarkdown.blocks(markdown)`
-      equals the committed `blocks` (the shared JSON both surfaces consume — D8,
-      no projection layer on the render path);
-    * the **projection floor** — three variants, every required block type
-      present (h1/h2/h3 + paragraph + list + table + code + diagram + callout +
-      stats), so a gutted regen reds here.
+      shipped without regenerating reds HERE, not silently on the TUI). `build/0`
+      runs `FromMarkdown.blocks/1` on each variant, so this is the block
+      round-trip too (the shared JSON both surfaces consume — D8).
+
+  The projection floor (three variants, every required block type present) is
+  held by the Go leg.
 
   The Go leg — `pdrender.Decode` → `RenderDoc` realizes the same projection with
   zero `unknown block:` fallback — lives in
@@ -33,7 +32,6 @@ defmodule Barkpark.ChatGoldenTranscriptParityTest do
   """
   use ExUnit.Case, async: true
 
-  alias Barkpark.PortableDoc.FromMarkdown
   alias Mix.Tasks.Barkpark.Chat.GenGoldenTranscript
 
   @api_path Path.expand("../support/fixtures/chat_golden_transcript.json", __DIR__)
@@ -43,9 +41,6 @@ defmodule Barkpark.ChatGoldenTranscriptParityTest do
            )
 
   defp decode!(path), do: path |> File.read!() |> Jason.decode!()
-
-  defp fixture, do: decode!(@api_path)
-  defp variants, do: fixture()["variants"]
 
   # ── freshness lock ──────────────────────────────────────────────────────────
 
@@ -61,8 +56,4 @@ defmodule Barkpark.ChatGoldenTranscriptParityTest do
              "the Go mirror drifted — run `mix barkpark.chat.gen_golden_transcript`."
     end
   end
-
-  # ── the block round-trip (the shared JSON is FromMarkdown itself) ────────────
-
-  # ── the projection floor (a gutted regen reds here) ─────────────────────────
 end

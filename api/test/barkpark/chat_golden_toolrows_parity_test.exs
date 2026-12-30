@@ -81,10 +81,6 @@ defmodule Barkpark.ChatGoldenToolrowsParityTest do
     end
   end
 
-  # ── the block round-trip (the shared JSON IS the derivation) ─────────────────
-
-  # ── the projection floor (a gutted regen reds here) ─────────────────────────
-
   # ── the HEEx leg realizes the projection (render_component/2) ────────────────
 
   describe "GUI/reader render (compose_block :article → Components)" do
@@ -149,6 +145,15 @@ defmodule Barkpark.ChatGoldenToolrowsParityTest do
       assert html =~ "livecharlie5"
     end
 
+    test "the todo render carries the ☐/◐/☒ checklist glyphs and progress read" do
+      todo = Enum.find(variants(), &(&1["name"] == "todo_card"))
+      html = render_article(todo["block"])
+
+      assert html =~ "Update todos"
+      assert html =~ "1/3 done"
+      assert html =~ "☒" and html =~ "◐" and html =~ "☐"
+    end
+
     test "the approval render is a read-only card with tool + preview + status" do
       approval = Enum.find(variants(), &(&1["name"] == "approval_card"))
       html = render_article(approval["block"])
@@ -158,6 +163,26 @@ defmodule Barkpark.ChatGoldenToolrowsParityTest do
       assert html =~ "command:"
       assert html =~ "pending"
       # D35: the read-only card carries NO answer control (that rides the envelope).
+      refute html =~ "phx-click"
+    end
+
+    test "the question render lists the prompt and its option chips" do
+      question = Enum.find(variants(), &(&1["name"] == "question_card"))
+      html = render_article(question["block"])
+
+      assert html =~ "bp-chat-question"
+      assert html =~ "Which database should we target?"
+      assert html =~ "Postgres" and html =~ "SQLite"
+      refute html =~ "phx-click"
+    end
+
+    test "the plan render is the title + clamped lede" do
+      plan = Enum.find(variants(), &(&1["name"] == "plan_card"))
+      html = render_article(plan["block"])
+
+      assert html =~ "bp-chat-plan"
+      assert html =~ "Ship the parser"
+      assert html =~ "Refactor the tokenizer"
       refute html =~ "phx-click"
     end
   end
@@ -192,6 +217,11 @@ defmodule Barkpark.ChatGoldenToolrowsParityTest do
       json = ChatController.message_json(row("todo", %{"input" => input}))
 
       assert [%{"type" => "chat-todo", "todos" => [%{"content" => "Ship it"}]}] = json.blocks
+    end
+
+    test "a thinking row projects a chat-thinking block from its token count" do
+      json = ChatController.message_json(row("thinking", %{"tokens" => 42}))
+      assert [%{"type" => "chat-thinking", "tokens" => 42}] = json.blocks
     end
 
     test "a thinking row with no persisted count projects no blocks" do

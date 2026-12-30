@@ -141,6 +141,23 @@ defmodule Barkpark.CoreBoundaryTest do
                "lib/barkpark/tenancy.ex -> lib/barkpark/plugins/quiz/room.ex (runtime)"
     end
 
+    test "an unstamped route to a plugin module is a hand-wired row; a stamped one is not" do
+      key = BarkparkWeb.Plugs.PluginRouteGuard.private_key()
+      route = %{verb: :get, path: "/v1/quiz/x", plug: QuizCtl, private: %{}, metadata: %{}}
+      stamped = %{route | path: "/v1/quiz/y", private: %{key => :spec}}
+      by_path = %{route | path: "/v1/plugins/quiz/z", plug: Other}
+
+      rows =
+        CoreBoundary.route_rows([route, stamped, by_path], %{QuizCtl => "quiz"}, ["quiz"], fn _ ->
+          nil
+        end)
+
+      assert Map.keys(rows) |> Enum.sort() == [
+               {"route", "quiz", "GET /v1/plugins/quiz/z"},
+               {"route", "quiz", "GET /v1/quiz/x"}
+             ]
+    end
+
     test "a fixture endpoint with a declared plugin socket written back by hand is red" do
       # The gap 2.2d's review found: Quiz declares /quiz, so the declared copy
       # is skipped as already mounted, and only the hand-written line is left.

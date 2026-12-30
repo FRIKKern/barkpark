@@ -236,6 +236,39 @@ defmodule Barkpark.Papers.BodyHtmlRenderVersionTest do
       assert refreshed.rev == divergent.rev
     end
 
+    test "divergent reports annotate resolver-dependent blocks (external referent drift)" do
+      # A field-reference renders a title fetched LIVE, so a renamed referent
+      # alone makes a row look divergent with blocks, cache, stamp and renderer
+      # all untouched. The report must keep that apart from genuine divergence —
+      # WITHOUT freezing the resolved label into the cache.
+      doc =
+        create_paper("rh-resolver", [
+          %{
+            "id" => "author",
+            "type" => "field-reference",
+            "label" => "Author",
+            "refType" => "author",
+            "value" => "some-author"
+          }
+        ])
+
+      {:ok, _} =
+        doc
+        |> Document.changeset(%{
+          "content" =>
+            doc.content
+            |> Map.put("body_html", "<p>RENDERED WHEN THE REFERENT HAD ITS OLD TITLE</p>")
+            |> Map.delete("body_html_sv"),
+          "rev" => "resolver-rev"
+        })
+        |> Repo.update()
+
+      assert %{
+               divergent: 1,
+               divergent_details: [%{doc_id: "rh-resolver", resolver_dependent: true}]
+             } = RehydrateBodyHtml.rehydrate()
+    end
+
     test "an absent stamp whose bytes ALREADY match is re-stamped, bytes untouched" do
       # The safe half of the legacy no-stamp class: the blocks reproduce the
       # stored HTML exactly, so stamping asserts a provenance the bytes really
@@ -652,6 +685,22 @@ defmodule Barkpark.Papers.BodyHtmlRenderVersionTest do
         {:ok, doc} = Content.get_document("batch-#{n}", "paper", @dataset)
         assert doc.content["body_html"] =~ "row #{n}"
       end
+    end
+
+    test "--limit stops the scan early" do
+      for n <- 1..4 do
+        doc = create_paper("limited-#{n}", [para("p1", "row #{n}")])
+
+        {:ok, _} =
+          doc
+          |> Document.changeset(%{
+            "content" => Map.put(doc.content, "body_html", "<p>STALE</p>"),
+            "rev" => "limited-#{n}-rev"
+          })
+          |> Repo.update()
+      end
+
+      assert %{scanned: 3, rewritten: 3} = RehydrateBodyHtml.rehydrate(batch_size: 2, limit: 3)
     end
 
     test "scoping flags narrow a production run to published papers of one dataset" do

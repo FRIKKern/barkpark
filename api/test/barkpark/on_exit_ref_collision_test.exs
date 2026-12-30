@@ -176,4 +176,23 @@ defmodule Barkpark.OnExitRefCollisionTest do
       assert length(OnExitRefScan.violations(OnExitRefScan.scan_source("m.exs", unmarked))) == 1
     end
   end
+
+  describe "module_scoped?/1" do
+    test "classifies the shapes this tree actually writes" do
+      scoped = fn s -> s |> Code.string_to_quoted!() |> OnExitRefScan.module_scoped?() end
+
+      # module-scoped
+      assert scoped.("{__MODULE__, ctx}")
+      assert scoped.("{__MODULE__, :baseline, ctx}")
+      assert scoped.("{Barkpark.PluginEnv, ctx}")
+
+      # bare / shared
+      refute scoped.("ctx")
+      refute scoped.("context")
+      refute scoped.("conn")
+      refute scoped.(":restore")
+      refute scoped.("{ctx, :restore}")
+      refute scoped.("{:restore, ctx}")
+    end
+  end
 end

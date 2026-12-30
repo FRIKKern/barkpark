@@ -113,6 +113,13 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
       assert Map.has_key?(editor.graph, :nodes)
       assert Map.has_key?(editor.graph, :edges)
     end
+
+    test "graph pane with an unknown doc_id returns no editor" do
+      seed_basic("pb_graph_missing")
+      {_panes, editor} = PaneBuilder.build("pb_graph_missing", ["graph", "nope"])
+
+      assert editor == nil
+    end
   end
 
   # session-handoff Task 3 review fix: both blocks-type-whitelist gate sites
@@ -326,6 +333,32 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
       p1 = Enum.find(post_pane.items, &(&1.id == "p1"))
       assert p1.meta == nil
       assert p1.badge == nil
+    end
+
+    test "a declared list_preview meta spec WINS over a stamped manifest" do
+      # Defensive cross-surface pin, mirror of the Go TUI's
+      # TestRowMetaListPreviewWinsWhenBothPresent: a doc carrying BOTH a
+      # schema list_preview meta spec and a manifest keeps the declared
+      # spec — fieldful task/ticket rows never regress to the sparse OG
+      # description. No such doc exists today (fieldful docs never enter
+      # Projection.project); this pins the priority so the two surfaces
+      # can never silently diverge.
+      dataset = "pb_preview_lp_wins"
+      insert_task_schema!(dataset)
+
+      create_task!(dataset, "t9", %{
+        "kind" => "task",
+        "lifecycle_status" => "open",
+        "priority" => 1,
+        "preview" => %{"description" => "should not win"}
+      })
+
+      {panes, _editor} = PaneBuilder.build(dataset, ["task"])
+      task_pane = List.last(panes)
+
+      t9 = Enum.find(task_pane.items, &(&1.id == "t9"))
+      assert t9.meta == "P1"
+      assert t9.badge == "open"
     end
   end
 
@@ -752,6 +785,18 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
       assert is_binary(pane.filter_error)
       assert pane.filter_error =~ "bogus"
       assert pane.filter_error =~ "status"
+    end
+
+    test "the SAME pane with no active desk is unaffected — the refusal is scoped" do
+      dataset = "pb_bad_desk_inactive"
+      store_bad_desk_group!(dataset, %{"status" => %{"bogus" => "x"}})
+      {:ok, _} = Content.create_document("post", %{"_id" => "bd3", "title" => "One"}, dataset)
+
+      {panes, _editor} = PaneBuilder.build(dataset, ["post"])
+
+      pane = List.last(panes)
+      assert pane.filter_error == nil
+      assert length(pane.items) == 1
     end
 
     test "a healthy desk chip still filters and carries no error" do

@@ -168,6 +168,8 @@ defmodule Barkpark.Groq.MatchPushdownChecksTest do
           ~s'name match "jø*"',
           ~s'name match "*"',
           ~s'name match "- !"',
+          ~s'name match "j*n"',
+          ~s'name match "x_y"',
           ~s'name match ["jo*"]',
           ~s'title match "jo*"',
           ~s'_id match "jo*"',
