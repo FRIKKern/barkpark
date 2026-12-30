@@ -319,8 +319,8 @@ defmodule Barkpark.Sso do
   @doc """
   Take away what an OIDC connection gave `user` after a sign-in whose groups
   match no mapping, on a connection with `require_group_match` on. Removes the
-  user's seats and pending requests in the org's workspaces where they hold
-  a mapped role or the default `member` role. Other seats stay, and so does a
+  user's seats, pending requests and invitations in the org's workspaces where
+  they hold a mapped role or the default `member` role. Other seats stay, and so does a
   workspace's last owner, as in `Tenancy.Members.remove_member/3`. When a seat
   was removed, the user's live sessions are revoked. Each removed seat gets a
   `membership`/`sso_seat_removed` audit row in its workspace. Returns the

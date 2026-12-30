@@ -207,6 +207,7 @@
       this._facetSelections = {};
       this._facets = {};
       this._collectionId = null;
+      this._assetsOf = null; // the folder the list on screen was read for
       this._collections = [];
       this._search = "";
       this._searchTimer = null;
@@ -587,6 +588,8 @@
         );
         if (!r.ok) return;
         const data = await r.json();
+        // Only the last words written get a list, and only while the field is in use.
+        if (prefix !== (this._search || "").trim() || document.activeElement !== this._searchEl) return;
         this._suggestions = (data && data.result) || {
           recent: [],
           popular: [],
@@ -1167,6 +1170,9 @@
       if (this._loadAbort) this._loadAbort.abort();
       this._loadAbort = new AbortController();
       const signal = this._loadAbort.signal;
+      const place = this._collectionId;
+      if (this._bulk) this._bulk.leave();
+      if (this._assetsOf !== place) append = false; // no next page of another folder's list
 
       if (!append) {
         this._offset = 0;
@@ -1240,6 +1246,7 @@
         }
       } finally {
         if (signal.aborted) return;
+        this._assetsOf = place;
         this._loading = false;
         if (this._loadingEl) this._loadingEl.hidden = true;
         if (this._gridWrapEl) {
@@ -2051,6 +2058,7 @@
         if (!id) throw new Error("no id");
         this._toast(this._t("Collection created"));
         this._collectionId = id;
+        if (this._bulk) this._bulk.leave();
         this._inspectorMode = "collection";
         await this._loadCollections();
         await this._loadAssets();
@@ -2091,11 +2099,9 @@
           });
           if (!r.ok) {
             failed++;
-            if (r.status === 401) {
-              this._toast(this._t("Upload blocked — your session has ended. Sign in again."));
-            } else {
-              this._toast(this._t("Upload failed (%{status})", { status: r.status }));
-            }
+            // A 401 is no proof of an ended session: without a workspace
+            // address the route refuses a signed-in account too.
+            this._toast(this._t("Upload failed (%{status})", { status: r.status }));
           }
         } catch (_e) {
           failed++;

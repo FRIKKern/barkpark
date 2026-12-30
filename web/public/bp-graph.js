@@ -643,7 +643,7 @@
       // scan that was the only working path before.
       var phantomByBrokenId = {};
 
-      rawNodes.forEach(function (raw) {
+      rawNodes.forEach(function (raw, index) {
         var id, key;
         if (raw.phantom) {
           // Real wire: id:nil, broken_id, via_field, refType, source, title:to_id.
@@ -665,6 +665,7 @@
           id: id,
           key: key,
           raw: raw,
+          rawIndex: index,
           phantom: !!raw.phantom,
           type: rtype,
           title: raw.title || raw.doc_id || raw.broken_id || id,
@@ -2801,6 +2802,11 @@
     }
 
     // ════════════════════════════════════════════════════════════ A11Y ══
+    function documentLabel(n) {
+      var nb = Object.keys(adj[n.id] || {}).length;
+      var statusPart = n.type === "task" && n.status ? ". " + gt("Status: %{status}", { status: n.status }) : "";
+      return n.title + ". " + typeWord(n.type) + statusPart + ". " + gtCount(nb) + ".";
+    }
     function buildA11yTree() {
       a11yRoot.innerHTML = "";
       a11yOrder = [];
@@ -2834,7 +2840,6 @@
         var div = document.createElement("div");
         div.setAttribute("role", "treeitem");
         div.setAttribute("tabindex", i === 0 ? "0" : "-1");
-        var nb = Object.keys(adj[n.id] || {}).length;
         if (n.phantom) {
           div.setAttribute("aria-disabled", "true");
           div.setAttribute(
@@ -2844,12 +2849,7 @@
               : gt("Broken reference: %{id}", { id: n.broken_id })
           );
         } else {
-          var statusPart =
-            n.type === "task" && n.status ? ". " + gt("Status: %{status}", { status: n.status }) : "";
-          div.setAttribute(
-            "aria-label",
-            n.title + ". " + typeWord(n.type) + statusPart + ". " + gtCount(nb) + "."
-          );
+          div.setAttribute("aria-label", documentLabel(n));
         }
         div.addEventListener("focus", function () {
           focusIdx = i;
@@ -3215,9 +3215,21 @@
       update: function (newNodes, newEdges, opts2) {
         errorState = false;
         fetching = false;
-        // Re-root on navigation: a fresh rootId arrives per-update from the
-        // hook's data-root attr. Refresh the captured opts so ingest() reads
-        // the CURRENT root, not the stale construction-time closure value.
+        // The finder guarantees unchanged node order, identities and edges.
+        // Keep live drag targets, keyboard order and controls in place.
+        if (opts2 && opts2.titlesOnly) {
+          truncCache = {};
+          a11yOrder.forEach(function (n, i) {
+            var raw = newNodes[n.rawIndex];
+            if (n.phantom || raw.title === n.title) return;
+            n.raw = raw;
+            n.title = raw.title;
+            a11yRoot.children[i].setAttribute("aria-label", documentLabel(n));
+          });
+          wake();
+          return;
+        }
+        // Re-root on navigation before ingesting the new data.
         if (opts2 && opts2.rootId != null) opts.rootId = opts2.rootId;
         var oldPos = {};
         nodes.forEach(function (n) { oldPos[n.id] = { x: n.x, y: n.y }; });
@@ -3236,12 +3248,8 @@
         fetching = !!on;
         wake();
       },
-      // Drive the graph from an external search/filter (the web finder's left
-      // rail). `list` is the visible results — either plain doc-id strings or
-      // `{ id, w }` objects where `w` ∈ (0..1] is the rank-derived weight (1 =
-      // top hit). The graph dims everything else and scales each match's
-      // emphasis by `w`. Pass `null` (or omit) to clear the filter and show the
-      // full corpus undimmed. Idempotent and safe before/after data loads.
+      // Finder results are doc ids or {id, w} with rank weight (0..1].
+      // Dim other nodes. Pass null to clear the filter.
       setMatches: function (list) {
         if (list == null) {
           externalMatch = null;
@@ -3259,13 +3267,7 @@
         wake();
       },
       setHovered: function (docId) {
-        // External hover bridge — the finder result list hovers a row and the
-        // graph focuses the matching node with the SAME hop-cascade + corona as
-        // a real canvas hover. Keyed by doc_id (== a finder hit's slug — the same
-        // key the graph→list direction publishes). Does NOT echo through
-        // opts.onNodeHover (the finder is the source here; echoing is redundant
-        // and risks a feedback loop). No-op when it resolves to the current hover
-        // (e.g. the user is already hovering that very node on the canvas).
+        // Match a finder row by doc_id. Never echo back through onNodeHover.
         var nextId = null;
         if (docId != null) {
           for (var i = 0; i < nodes.length; i++) {
@@ -3281,13 +3283,8 @@
         // sim — a list hover should focus the node, not stir the layout.
         wake();
       },
-      // Re-skin to a new theme in place. The host reads the site's real theme
-      // from document.documentElement.dataset.theme — which our "auto" never
-      // sees, since it resolves via matchMedia ONLY — and pushes it here on
-      // every toggle. Reassigns the closure `theme` the paint helpers read (same
-      // resolution as construction), rebuilds the DOM chrome (legend/zoom/
-      // search flip with the theme), then repaints; no destroy/recreate, so the
-      // layout, camera, hover and filter state are all untouched.
+      // Repaint the canvas and rebuild controls in place. The host pushes
+      // its explicit theme here because "auto" only reads matchMedia.
       setTheme: function (next) {
         var choice = next || "auto";
         if (choice === "auto") {

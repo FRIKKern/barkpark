@@ -427,7 +427,8 @@ export class LinkPreview {
     this._editor.chain().focus().setTextSelection(range).unsetMark(info.kind === "link" ? "link" : "wikilink").run();
   }
 
-  // The doc range of the contiguous text carrying the hovered mark (same href / same target).
+  // The doc range of the one unbroken run under the pointer that carries the hovered mark (same
+  // href / same target). A line break inside a link carries its mark, so it does not end the run.
   markRange(info) {
     const { view, state } = this._editor;
     let pos;

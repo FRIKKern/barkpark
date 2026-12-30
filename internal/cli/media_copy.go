@@ -192,6 +192,9 @@ type importMedia struct {
 	ids    map[string]bool
 	paths  map[string]string // id -> target path, filled by plan and upload
 
+	// Only bp import opts in. bp migrate shares uploadOne and keeps its dispatch timeout.
+	scaleUploadTimeout bool
+
 	// Filled by plan from the target's media list (task-634da0d58fbf2543).
 	planned  bool
 	send     []mediaCopyAsset    // not on the target, or replaced
@@ -227,7 +230,7 @@ func readImportMedia(dir string) (*importMedia, error) {
 	if err := json.Unmarshal(raw, &mf); err != nil {
 		return nil, fmt.Errorf("%s does not parse: %v", filepath.Join(dir, mediaCopyManifest), err)
 	}
-	m := &importMedia{dir: dir, assets: mf.Assets, ids: map[string]bool{}, paths: map[string]string{}}
+	m := &importMedia{dir: dir, assets: mf.Assets, scaleUploadTimeout: true, ids: map[string]bool{}, paths: map[string]string{}}
 	for _, a := range mf.Assets {
 		if a.ID == "" || strings.ContainsAny(a.ID, `/\`) {
 			return nil, fmt.Errorf("%s lists an asset with an unsafe id %q", mediaCopyManifest, a.ID)
@@ -421,7 +424,11 @@ func (m *importMedia) uploadOne(u string, ctx manifest.Context, a mediaCopyAsset
 	}
 	headers := ctxAuthHeaders(ctx)
 	headers["Content-Type"] = mw.FormDataContentType()
-	status, body, err := doRequest("POST", u, headers, buf.Bytes())
+	client := retryingDispatchClient()
+	if m.scaleUploadTimeout {
+		client = dispatchClientWithTimeout(importBatchTimeout(buf.Len()))
+	}
+	status, body, _, _, err := doRequestUsing(client, "POST", u, headers, buf.Bytes())
 	if err != nil {
 		return "", err
 	}

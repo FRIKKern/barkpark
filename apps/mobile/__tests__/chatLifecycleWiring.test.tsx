@@ -18,6 +18,8 @@
 // TEARDOWN IS LOAD-BEARING: ChatScreen owns a stall-clock setInterval and the
 // session store owns another, so every mount unmounts in a finally and the
 // whole file runs on fake timers.
+import './support/mockExpoHaptics'
+import { instanceText as textOf } from './support/text'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 
 import {
@@ -53,13 +55,6 @@ jest.mock('../src/api/chat', () => ({
   fetchChatCapabilities: jest.fn(),
 }))
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-jest.mock('expo-haptics', () => ({
-  impactAsync: jest.fn(() => Promise.resolve()),
-  notificationAsync: jest.fn(() => Promise.resolve()),
-  selectionAsync: jest.fn(() => Promise.resolve()),
-  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
-  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
-}))
 
 const mockList = listChatSessions as jest.Mock
 const mockArchive = archiveChatSession as jest.Mock
@@ -130,11 +125,6 @@ async function fleetFrame(event: string, data: unknown): Promise<void> {
   await act(async () => {
     live.onFrame({ event, data: typeof data === 'string' ? data : JSON.stringify(data) })
   })
-}
-
-function textOf(node: ReactTestInstance | string): string {
-  if (typeof node === 'string') return node
-  return node.children.map(textOf).join('')
 }
 
 /** The rendered row order, read off the swipe wrappers the list actually
