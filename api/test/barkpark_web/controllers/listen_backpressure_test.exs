@@ -238,6 +238,13 @@ defmodule BarkparkWeb.ListenBackpressureTest do
     forwarder = only_forwarder_link(pid)
     forwarder_monitor = Process.monitor(forwarder)
 
+    # The VM may hold a monitor back until this process yields, and the signal
+    # below then overtakes it: the forwarder has stopped, normally, before the
+    # monitor lands, and its DOWN reads `:noproc`. Asking the forwarder itself
+    # makes sure the monitor is there first.
+    {:monitored_by, watchers} = Process.info(forwarder, :monitored_by)
+    assert self() in watchers
+
     send(pid, :sse_overloaded)
 
     assert_receive {:chunk, :overloaded, ^pid}
