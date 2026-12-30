@@ -104,15 +104,12 @@ export async function hydratePortableDoc(
 ): Promise<HydrateResult> {
   const codeTabs = hydrateCodeTabs(root)
   const tabs = hydrateTabs(root)
-  const [diagrams, recordings] = await Promise.allSettled([
-    hydrateMermaid(root),
-    hydrateAsciicast(root),
-  ])
-  if (diagrams.status === 'rejected') throw diagrams.reason
-  if (recordings.status === 'rejected') throw recordings.reason
-  const casts = recordings.value
+  const media = [hydrateMermaid(root), hydrateAsciicast(root)] as const
+  // Both settle before either error is thrown.
+  await Promise.allSettled(media)
+  const [mermaid, casts] = await Promise.all(media)
   return {
-    mermaid: diagrams.value,
+    mermaid,
     asciicast: casts.loaded,
     asciicastMounted: casts.mounted,
     asciicastFailed: casts.failed,
@@ -168,9 +165,44 @@ async function runMermaid(root: ParentNode, nodes: HTMLElement[]): Promise<numbe
   const mermaid = (await import('mermaid')).default as unknown as MermaidLike
   // The theme may have changed while the module was loading.
   mermaid.initialize({ startOnLoad: false, theme: activeMermaidTheme(ownerDocument(root)) })
-  // A broken diagram does not stop the rest: mermaid draws them all, then throws.
-  await mermaid.run({ nodes })
+  const standIns = nodes.map(mountStandIn)
+  try {
+    // A broken diagram does not stop the rest: mermaid draws them all, then throws.
+    await mermaid.run({ nodes: standIns })
+  } finally {
+    nodes.forEach((pre, i) => {
+      const drawn = standIns[i]!
+      if (drawn === pre) return
+      // Moved, not re-parsed: mermaid's click handlers live on these elements.
+      pre.replaceChildren(...drawn.childNodes)
+      drawn.remove()
+    })
+  }
   return nodes.length
+}
+
+/**
+ * The element to draw `pre` in: itself, or for a diagram in a tab a hidden
+ * `<pre>` beside the panels of the outermost strip.
+ *
+ * Mermaid measures its labels in the node it draws in. In a closed panel they
+ * measure 0×0 and the diagram has no text, and the reader can close a panel in
+ * the middle of a run. The stand-in is always laid out, and it has no `mermaid`
+ * class, so no other hydrate or repaint picks it up.
+ */
+function mountStandIn(pre: HTMLElement): HTMLElement {
+  const doc = pre.ownerDocument
+  // Document order, so the first strip around `pre` is the outermost one.
+  const strip = Array.from(doc.querySelectorAll('.bp-tabs,.bp-code-tabs')).find((s) => s.contains(pre))
+  // Processed: an overlapping call took this one while mermaid was loading.
+  if (!strip || pre.dataset.processed) return pre
+  pre.dataset.processed = 'true'
+  const standIn = doc.createElement('pre')
+  // No box of its own: the page must not move while the diagram is drawn.
+  standIn.setAttribute('style', 'visibility:hidden;overflow:hidden;height:0;margin:0;padding:0;border:0')
+  standIn.textContent = pre.dataset.bpSrc!
+  strip.append(standIn)
+  return standIn
 }
 
 /** Every diagram whose source we stashed — processed or not. */
