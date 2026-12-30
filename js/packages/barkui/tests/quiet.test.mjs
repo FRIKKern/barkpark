@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
-import { describe as group, expect, it as test } from 'vitest'
+import { beforeAll, describe as group, expect, it as test } from 'vitest'
 import { paintedContrast } from '../../../../design/derive.mjs'
 import { LAYERS } from '../build/dist.mjs'
 import { inPartsLayer } from '../build/css-lint.mjs'
@@ -102,21 +102,21 @@ const ONS = {
 
 describe('with no attribute', () => {
   // Every element of every part against every loose rule is slow work on a busy machine, so each corner is a test of its
-  // own. The sheet and the pages are read once, by the first of them; the matching keeps nothing in between.
-  let once
-  const everyPart = () => {
-    if (once) return once
+  // own. The sheet and the pages are read once, before them and on a limit of their own, so the first corner does not
+  // pay for the reading; the matching keeps nothing in between.
+  let everyPart
+  beforeAll(() => {
     const sheet = readSheet(pinStates(base))
     const rules = sheet.rules.filter((r) => r.layer === null)
     const pages = parts.map((part) => {
       const doc = page(part.example, '')
       return { name: part.name, root: doc.documentElement, all: [...doc.querySelectorAll('*')] }
     })
-    return (once = { rules, loose: cascade({ ...sheet, rules }), pages })
-  }
+    everyPart = { rules, loose: cascade({ ...sheet, rules }), pages }
+  }, 30_000)
   for (const corner of [null, 'soft', 'stitch', 'round', 'square'])
     it(`not one rule of the profile or the smooth corner reaches any part, corner ${corner ?? 'unset'}`, () => {
-      const { rules, loose, pages } = everyPart()
+      const { rules, loose, pages } = everyPart
       expect(rules.length).toBeGreaterThan(30)
       const reached = []
       let read = 0
