@@ -1,68 +1,73 @@
-// The element-tree walker the crown suites share (charter D50/D51).
-//
-// The renderers are PURE functions returning a ReactNode tree — no native host,
-// no react-test-renderer, no emulator — so a plain recursive walk over
-// `props.children` collecting text and flattened styles IS the observation
-// instrument. The per-family round-2 suites each grew their own private copy of
-// this walker because they landed in parallel under a per-file territory law;
-// the three crown suites share ONE copy instead, because a crown tripwire that
-// disagreed with itself about how a style is flattened would be worse than
-// useless. The older copies are left where they are on purpose: each carries
-// family-specific extras (font-family censuses, island counts), and rewriting
-// six suites to funnel through here would be churn with no new guarantee.
-//
-// NOT a .test.tsx: jest.config testMatch is `**/__tests__/**/*.test.ts(x)`, so
-// this file is importable support and never collected as a suite.
+// Inspect the pure renderers' element trees without mounting a native host.
 import type { ReactElement, ReactNode } from 'react'
 
+type Props = Record<string, unknown>
+
 export interface Walk {
-  /** Every string/number leaf, concatenated in tree order. */
   text: string
-  /** One flattened style object per styled element, in tree order. RN accepts
-   * an array of styles; flattening with Object.assign is what the platform
-   * itself does, so the census sees the value that actually paints. */
-  styles: Record<string, unknown>[]
-  /** Elements whose type was on the OPAQUE list — walked no further. */
-  opaque: number
+  styles: Props[]
+  /** All elements in tree order, including opaque leaves. */
+  elements: { type: unknown; props: Props }[]
+  readonly types: unknown[]
+  readonly opaque: number
+  opaqueProps: Props[]
+  presses: (() => void)[]
+  labels: string[]
+  /** Deepest nesting of horizontal scrollers on any one path. */
+  scrollDepth: number
 }
 
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
+export function isElement(node: unknown): node is ReactElement {
+  return !!node && typeof node === 'object' && 'props' in node && '$$typeof' in node
 }
 
-/** Component types to count and NOT descend into — stateful leaves whose
- * subtree is not a pure function of the block (MermaidIsland renders a WebView
- * whose HTML is built in an effect). Passed in rather than imported so this
- * module stays dependency-free. */
+export function flattenStyle(raw: unknown): Props {
+  const parts = Array.isArray(raw) ? raw : [raw]
+  return Object.assign({}, ...parts.filter(Boolean)) as Props
+}
+
+/** Stateful leaves such as MermaidIsland count, but their children and
+ * styles belong to the component, outside the pure renderer's output. */
 export type Opaque = readonly unknown[]
 
-function walkNode(node: ReactNode, acc: Walk, opaque: Opaque): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string' || typeof node === 'number') {
-    acc.text += String(node)
-    return
+export function walk(node: ReactNode, opaque: Opaque = [], accepts = isElement): Walk {
+  const acc: Walk = {
+    text: '',
+    styles: [],
+    elements: [],
+    get types() { return this.elements.map((el) => el.type) },
+    opaqueProps: [],
+    get opaque() { return this.opaqueProps.length },
+    presses: [],
+    labels: [],
+    scrollDepth: 0,
   }
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc, opaque)
-    return
-  }
-  if (!isElement(node)) return
-  if (opaque.includes(node.type)) {
-    acc.opaque++
-    return
-  }
-  const props = node.props as Record<string, unknown>
-  const raw = props.style
-  if (raw !== undefined) {
-    const parts = Array.isArray(raw) ? raw : [raw]
-    acc.styles.push(Object.assign({}, ...parts.filter((p) => !!p)) as Record<string, unknown>)
-  }
-  walkNode(props.children as ReactNode, acc, opaque)
-}
 
-export function walk(node: ReactNode, opaque: Opaque = []): Walk {
-  const acc: Walk = { text: '', styles: [], opaque: 0 }
-  walkNode(node, acc, opaque)
+  function walkNode(child: ReactNode, depth: number): void {
+    if (typeof child === 'string' || typeof child === 'number') {
+      acc.text += String(child)
+      return
+    }
+    if (Array.isArray(child)) {
+      for (const item of child) walkNode(item, depth)
+      return
+    }
+    if (!accepts(child)) return
+    const props = child.props as Props
+    acc.elements.push({ type: child.type, props })
+    if (opaque.includes(child.type)) {
+      acc.opaqueProps.push(props)
+      return
+    }
+    if (props.style !== undefined) acc.styles.push(flattenStyle(props.style))
+    if (typeof props.onPress === 'function') acc.presses.push(props.onPress as () => void)
+    if (typeof props.accessibilityLabel === 'string') acc.labels.push(props.accessibilityLabel)
+    const here = props.horizontal === true ? depth + 1 : depth
+    acc.scrollDepth = Math.max(acc.scrollDepth, here)
+    walkNode(props.children as ReactNode, here)
+  }
+
+  walkNode(node, 0)
   return acc
 }
 

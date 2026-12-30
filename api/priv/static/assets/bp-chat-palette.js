@@ -164,12 +164,22 @@
       this._rows().forEach(function (row) {
         row.hidden = !self._match(q, row.getAttribute("data-palette-title"));
       });
-      this._active = 0;
-      this._paint();
+      var vis = this._visible();
+      if (q !== this._query) {
+        this._active = 0;
+      } else if (this._activeId) {
+        // LiveView numbers options by position. Follow the chat across patches.
+        var index = vis.findIndex(function (row) {
+          return row.getAttribute("data-palette-id") === self._activeId;
+        });
+        // If it disappeared, keep its slot. _paint clamps it at the end.
+        if (index !== -1) this._active = index;
+      }
+      this._query = q;
+      this._paint(vis);
     },
 
-    _paint() {
-      var vis = this._visible();
+    _paint(vis) {
       var self = this;
       if (this._active >= vis.length) this._active = vis.length ? vis.length - 1 : 0;
 
@@ -179,6 +189,7 @@
       });
 
       var row = vis[this._active];
+      this._activeId = row ? row.getAttribute("data-palette-id") : null;
       if (row) {
         row.setAttribute("aria-selected", "true");
         row.setAttribute("data-palette-active", "");
@@ -195,13 +206,13 @@
         case "ArrowDown":
           if (typeof e.preventDefault === "function") e.preventDefault();
           if (vis.length) this._active = (this._active + 1) % vis.length;
-          this._paint();
+          this._paint(vis);
           break;
 
         case "ArrowUp":
           if (typeof e.preventDefault === "function") e.preventDefault();
           if (vis.length) this._active = (this._active - 1 + vis.length) % vis.length;
-          this._paint();
+          this._paint(vis);
           break;
 
         case "Enter": {

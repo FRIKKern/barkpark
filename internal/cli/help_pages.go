@@ -133,8 +133,9 @@ func helpPages() []helpPage {
 		{[]string{"use"}, lines("usage: bp use [<name|url>] [--force]",
 			"  make a saved server the active one; with no name, say which one is active")},
 		{[]string{"vercel"}, usagePage(usageVercel)},
-		{[]string{"version"}, lines("usage: bp version [-o json|yaml]",
-			"  print the version of bp")},
+		{[]string{"version"}, lines("usage: bp version [-o json|yaml|minimal]",
+			"  print the version of bp",
+			"  -o minimal    print just the version string")},
 		{[]string{"whoami"}, lines("usage: bp whoami [-o json|yaml]",
 			"  the active server, workspace and dataset, and which token is used")},
 	}

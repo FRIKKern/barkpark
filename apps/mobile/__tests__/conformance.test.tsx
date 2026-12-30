@@ -1,4 +1,5 @@
-import { act, create, type ReactTestRenderer, type ReactTestRendererJSON } from 'react-test-renderer'
+import { hostText as textOf } from './support/text'
+import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { Linking } from 'react-native'
 
 import {
@@ -18,15 +19,6 @@ import { light } from '../src/ui/theme'
 import { mobileStructuralVerdict } from './support/mobileStructuralConformance'
 
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-
-type Host = ReactTestRendererJSON | ReactTestRendererJSON[] | string | null
-
-function textOf(node: Host): string {
-  if (node === null) return ''
-  if (typeof node === 'string') return node
-  if (Array.isArray(node)) return node.map(textOf).join(' ')
-  return (node.children ?? []).map(textOf).join(' ')
-}
 
 function observePressTarget(press: () => void): string | undefined {
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true)

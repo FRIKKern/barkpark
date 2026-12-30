@@ -152,19 +152,8 @@ export interface ChatSessionSummary {
  * draw a shape-appropriate placeholder rather than a half-open ``` fence. The
  * classifier is server-side on purpose: it belongs to the one converter, so
  * every surface skeletons the same tail the same way. */
-export type StableSkeletonKind =
-  | 'code'
-  | 'diagram'
-  | 'chart'
-  | 'stats'
-  | 'table'
-  | 'callout'
-  | 'block'
-
 export interface StableSkeleton {
-  /** WIDER than StableSkeletonKind on purpose, and it is the same distinction
-   * messageBlocks draws below: that type is what the server sends TODAY, this is
-   * what a client must be able to hold. A newer server's eighth label has to
+  /** Keep the wire type open. A newer server's unknown label has to
    * render honestly — StreamSkeleton's `skeletonLabel` degrades any unknown kind
    * to the generic "block" shape, exactly as the server's own `skeleton_label/1`
    * fallback arm does — and a consumer that narrowed here would instead have to

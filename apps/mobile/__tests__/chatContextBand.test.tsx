@@ -21,6 +21,8 @@
 //
 // TEARDOWN IS LOAD-BEARING: the store owns a real setInterval, so every mount
 // unmounts in a finally (see chatScreenWiring.test.tsx).
+import './support/mockExpoHaptics'
+import { instanceText as textOf } from './support/text'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 
 import { getChatSession, streamChatEvents, type ChatStreamOptions } from '../src/api/chat'
@@ -31,7 +33,6 @@ import {
   ABSENT_UNKNOWN,
   ABSENT_UNSET,
   CONTEXT_FIELD_NAMES,
-  contextField,
   fieldDisplay,
   resolveContextIdentity,
   type ConnectionClaim,
@@ -53,13 +54,6 @@ jest.mock('../src/api/chat', () => ({
   fetchChatCapabilities: jest.fn(() => Promise.resolve(undefined)),
 }))
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-jest.mock('expo-haptics', () => ({
-  impactAsync: jest.fn(() => Promise.resolve()),
-  notificationAsync: jest.fn(() => Promise.resolve()),
-  selectionAsync: jest.fn(() => Promise.resolve()),
-  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
-  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
-}))
 
 const mockGet = getChatSession as jest.Mock
 const mockStream = streamChatEvents as jest.Mock
@@ -132,11 +126,6 @@ async function mount(
     )
   })
   return tree!
-}
-
-function textOf(node: ReactTestInstance | string): string {
-  if (typeof node === 'string') return node
-  return node.children.map(textOf).join('')
 }
 
 /** THE RENDERED BAND, read off the screen and keyed BY FIELD NAME.
@@ -292,7 +281,7 @@ test('CRIT 2 — the four absence markers are DISTINCT, and no field ever render
 
   const seen = new Set<string>()
   for (const c of cases) {
-    const f = contextField(c.identity, c.field)
+    const f = c.identity.fields.find((field) => field.name === c.field)
     if (f === undefined) throw new Error(`no "${c.field}" field at all — ${c.label}`)
     const shown = fieldDisplay(f)
     if (!shown.startsWith(c.want)) {
@@ -324,7 +313,7 @@ test('CRIT 2 — an unset dataset never reaches the eye wearing the substituted 
   // connectionFromConfig substitutes 'production' for an empty dataset. Showing
   // that alone would print the most-likely-wrong value as a deliberate choice.
   const id = resolveContextIdentity({ dataset: '' }, { ...conn, dataset: 'production' }, undefined)
-  const f = contextField(id, 'dataset')!
+  const f = id.fields.find((field) => field.name === 'dataset')!
   expect(fieldDisplay(f)).toBe(`${ABSENT_UNSET} — the connection uses "production"`)
   expect(f.mismatch).toBe(true)
 })

@@ -274,3 +274,42 @@ describe('generateTypes — non-identifier field names', () => {
     expect(out).toMatch(/['"]blog-post['"]:\s*Blog_post/)
   })
 })
+
+describe('required fields in the SDK schema', () => {
+  it.each(['composite', 'arrayOf'])('reads validation on children of %s', async (type) => {
+    const row = {
+      name: 'card',
+      type: 'composite',
+      fields: [
+        { name: 'label', type: 'string', validation: { required: true } },
+        {
+          name: 'count',
+          type: 'number',
+          validation: [{ required: true }, { level: 'warning', required: false }],
+        },
+        {
+          name: 'note',
+          type: 'string',
+          validation: [{ required: true }, { required: false }],
+        },
+        ...['warning', 'warn', 'info'].map((level) => ({
+          name: level,
+          type: 'string',
+          validation: { required: true, level },
+        })),
+      ],
+    }
+    const field = type === 'composite' ? row : { name: 'cards', type, of: row }
+    const out = await generateTypes({
+      _schemaVersion: 1,
+      datasetSchemaHash: 'test',
+      schemas: [{ name: 'book', fields: [{ ...field, 'required?': false }] }],
+    })
+    expect(out).toContain(`${field.name}?:`)
+    expect(out).toContain('label: string')
+    expect(out).toContain('count: number')
+    for (const name of ['note', 'warning', 'warn', 'info']) {
+      expect(out).toContain(`${name}?: string`)
+    }
+  })
+})

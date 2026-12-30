@@ -74,7 +74,6 @@ describe('next steps lead with bp setup', () => {
     })
     printNextSteps({
       targetDir: path.resolve(process.cwd(), 'my-site'),
-      projectName: 'my-site',
       pm: { name: 'npm', installCommand: 'npm install', runCommand: 'npm run' } as never,
       didInstall: true,
       hostedDemo: false,
