@@ -467,7 +467,7 @@ func runCommandStep(out *writer, g globals, ctx manifest.Context, m *manifest.Ma
 		discardDeleteUnpublished, tail = extractDiscardDraftDeleteFlag(tail)
 	}
 
-	// `bp doc publish|schedule --review` and `--confirm-review <file|->`
+	// `bp doc publish|schedule --review`, `--confirm-review <file|->` and `--over-published <rev>`
 	// (publish_review.go), stripped here for the same reason.
 	var reviewOpts publishReviewOpts
 	if needsPublishReview(cmd) {
@@ -688,6 +688,7 @@ func runCommandStep(out *writer, g globals, ctx manifest.Context, m *manifest.Ma
 	askAboutPublish := false
 	if needsPublishReview(cmd) {
 		publishing, _ = publishTargetOf(g, cmd, tail)
+		publishing = publishing.replacing(reviewOpts.over)
 		switch {
 		case reviewOpts.confirm != "":
 			review, err := readConfirmedReview(reviewOpts.confirm, publishing)

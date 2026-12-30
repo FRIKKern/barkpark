@@ -24,6 +24,8 @@ func addPublishReviewProperties(cmd manifest.Command, schema map[string]any) {
 		"description": "Step 1. Return the full change (before and result) and a signed review. Nothing is published."}
 	props["confirm_review"] = map[string]any{"type": "string",
 		"description": "Step 2. The `review` string from step 1, once the change has been shown to the publisher and they said yes. It lasts 30 minutes."}
+	props["over_published"] = map[string]any{"type": "string",
+		"description": "With review. The published version is newer than the draft (`draft_behind_published`), and the publisher wants the draft anyway: the `publishedRevision` of the refusal. Show the publisher the newer text in `before`."}
 }
 
 // mcpPublish runs a publish or schedule tool call.
@@ -44,6 +46,11 @@ func mcpPublish(g globals, ctx manifest.Context, m *manifest.Manifest, cmd manif
 	if !ok {
 		return mcpArgError(errors.New("type and id are required"))
 	}
+	over, isText := args["over_published"].(string)
+	if args["over_published"] != nil && (!isText || !show) {
+		return mcpArgError(errors.New("over_published is the publishedRevision of a refusal, and goes with review: true"))
+	}
+	t = t.replacing(over)
 	if show {
 		raw, supported, status, err := fetchPublishReview(req, t)
 		if err == nil && !supported {

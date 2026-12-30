@@ -17379,3 +17379,38 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Showing %{count} matches. Narrow your search to find the rest."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/publish_review.ex:140
+#, elixir-autogen, elixir-format
+msgid "“%{id}” was not published: the published version was changed after the draft was made (%{fields}). Both texts are kept. Open the document and choose Publish to compare them."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/publish_review.ex:165
+#, elixir-autogen, elixir-format
+msgid "The published version is newer than this draft."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/publish_review.ex:168
+#, elixir-autogen, elixir-format
+msgid "It was changed after the draft was made (%{fields}), and the draft does not have that change. Nothing has been published, and both texts are kept."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/publish_review.ex:174
+#, elixir-autogen, elixir-format
+msgid "To keep the published version, choose Cancel and discard the draft. To replace it with the draft, read both below and confirm at the bottom."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/publish_review.ex:177
+#, elixir-autogen, elixir-format
+msgid "The published version now"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/publish_review.ex:216
+#, elixir-autogen, elixir-format
+msgid "Publish the draft anyway"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/publish_review.ex:220
+#, elixir-autogen, elixir-format
+msgid "Schedule the draft anyway for %{time}"
+msgstr ""

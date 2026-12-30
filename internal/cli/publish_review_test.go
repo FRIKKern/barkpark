@@ -294,6 +294,26 @@ func TestStaleReviewIsNeverRenewed(t *testing.T) {
 	wantText(t, "the refusal", stderr, "Nothing was published", "more than 30 minutes old", "bp doc publish event havlys --review")
 }
 
+// A draft older than the published text: the review asks for exactly the
+// published version the caller named, and every command bp prints keeps it.
+func TestOverPublishedGoesOnTheReview(t *testing.T) {
+	s := newReviewServer(t)
+	terminal(t, "y\n")
+	if code, _, stderr := s.run(human, "publish", "event", "havlys", "--over-published", "r9"); code != exitOK || s.paths() != "publish-review/production mutate/production" {
+		t.Fatalf("exit %d, requests %s\n%s", code, s.paths(), stderr)
+	}
+	if got := s.sent[0].body["overPublished"]; got != "r9" {
+		t.Errorf("the review request names %v", got)
+	}
+	s = newReviewServer(t)
+	if code, _, _ := s.run(human, "publish", "event", "havlys", "--over-published=r9", "--confirm-review", "x"); code != exitUsage || len(s.sent) != 0 {
+		t.Errorf("with --confirm-review: exit %d, requests %s", code, s.paths())
+	}
+	if code, _, _ := s.run(human, "publish", "event", "havlys", "--over-published"); code != exitUsage || len(s.sent) != 0 {
+		t.Errorf("with no revision: exit %d, requests %s", code, s.paths())
+	}
+}
+
 func TestAnOlderServerPublishesAsBefore(t *testing.T) {
 	s := newReviewServer(t)
 	s.old = true

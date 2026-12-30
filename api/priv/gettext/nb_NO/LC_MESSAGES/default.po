@@ -17195,6 +17195,41 @@ msgstr "Ingen utkast å publisere."
 msgid "Approve and publish"
 msgstr "Godkjenn og publiser"
 
+#: lib/barkpark_web/live/studio/publish_review.ex:140
+#, elixir-autogen, elixir-format
+msgid "“%{id}” was not published: the published version was changed after the draft was made (%{fields}). Both texts are kept. Open the document and choose Publish to compare them."
+msgstr "«%{id}» ble ikke publisert: den publiserte versjonen er endret etter at utkastet ble laget (%{fields}). Begge tekstene er beholdt. Åpne dokumentet og velg Publiser for å sammenligne dem."
+
+#: lib/barkpark_web/live/studio/publish_review.ex:165
+#, elixir-autogen, elixir-format
+msgid "The published version is newer than this draft."
+msgstr "Den publiserte versjonen er nyere enn dette utkastet."
+
+#: lib/barkpark_web/live/studio/publish_review.ex:168
+#, elixir-autogen, elixir-format
+msgid "It was changed after the draft was made (%{fields}), and the draft does not have that change. Nothing has been published, and both texts are kept."
+msgstr "Den er endret etter at utkastet ble laget (%{fields}), og utkastet har ikke den endringen. Ingenting er publisert, og begge tekstene er beholdt."
+
+#: lib/barkpark_web/live/studio/publish_review.ex:174
+#, elixir-autogen, elixir-format
+msgid "To keep the published version, choose Cancel and discard the draft. To replace it with the draft, read both below and confirm at the bottom."
+msgstr "Vil du beholde den publiserte versjonen, velger du Avbryt og forkaster utkastet. Vil du erstatte den med utkastet, leser du begge under og bekrefter nederst."
+
+#: lib/barkpark_web/live/studio/publish_review.ex:177
+#, elixir-autogen, elixir-format
+msgid "The published version now"
+msgstr "Den publiserte versjonen nå"
+
+#: lib/barkpark_web/live/studio/publish_review.ex:216
+#, elixir-autogen, elixir-format
+msgid "Publish the draft anyway"
+msgstr "Publiser utkastet likevel"
+
+#: lib/barkpark_web/live/studio/publish_review.ex:220
+#, elixir-autogen, elixir-format
+msgid "Schedule the draft anyway for %{time}"
+msgstr "Planlegg utkastet likevel til %{time}"
+
 #: lib/barkpark_web/live/studio/old_page.ex
 #, elixir-autogen, elixir-format
 msgid "Studio has been updated."

@@ -317,15 +317,19 @@ defmodule BarkparkWeb.PaperStaleTitleTest do
       assert response["error"]["code"] == "precondition_failed"
       assert response["error"]["details"]["actual"] == newer.rev
       assert Repo.reload!(newer) == newer
-      assert Repo.reload!(ctx.paper) == ctx.paper
+      assert as_written(Repo.reload!(ctx.paper)) == as_written(ctx.paper)
     end
 
     test "a reader cannot confirm even with the current revision", ctx do
       mutate(ctx.reader, ctx.path, confirmation(ctx.draft)) |> json_response(403)
       assert Repo.reload!(ctx.draft) == ctx.draft
-      assert Repo.reload!(ctx.paper) == ctx.paper
+      assert as_written(Repo.reload!(ctx.paper)) == as_written(ctx.paper)
     end
   end
+
+  # Making the draft kept the published text in the history, and the row points at
+  # that entry. Nothing else in the row changed.
+  defp as_written(doc), do: %{doc | current_revision_id: nil}
 
   defp confirmation(draft) do
     %{

@@ -51,6 +51,7 @@ defmodule Barkpark.Content.Lifecycle do
     ReferenceIntegrity,
     SessionPublish,
     Sheets,
+    StaleDraft,
     StrengthenOnPublish,
     Validation,
     Writer,
@@ -778,9 +779,8 @@ defmodule Barkpark.Content.Lifecycle do
                       # Keep the two-row lock order used by unpublish.
                       locked = lock_draft_row(draft, opts)
 
-                      read_opts = if opts[:reviewed], do: [for_update: true] ++ opts, else: opts
-
-                      case Content.get_document(pid, type, dataset, read_opts) do
+                      # Locked, so the text compared below is the text replaced.
+                      case Content.get_document(pid, type, dataset, [for_update: true] ++ opts) do
                         {:ok, existing} ->
                           existing = lock_published_row(existing, type)
                           :ok = run_in_transaction_fences(fences, type, existing, pub_attrs, opts)
@@ -792,6 +792,7 @@ defmodule Barkpark.Content.Lifecycle do
                             end
 
                           PublishApproval.verify_locked!(locked, existing, pub_attrs, opts)
+                          if opts[:publish_over], do: :ok = StaleDraft.keep_text(existing)
 
                           {existing |> Document.changeset(pub_attrs) |> Repo.update(),
                            existing.rev}
@@ -1118,8 +1119,11 @@ defmodule Barkpark.Content.Lifecycle do
   defp merge_base(attrs, %Document{type: "session"} = draft, base, opts),
     do: SessionPublish.merge(attrs, draft, base, opts)
 
-  defp merge_base(attrs, draft, base, opts),
-    do: {:ok, merge_published_content(attrs, base, draft.type, opts)}
+  # Published text newer than the draft stops here (`StaleDraft`).
+  defp merge_base(attrs, draft, base, opts) do
+    with :ok <- StaleDraft.check(draft, attrs["content"], base, opts),
+         do: {:ok, merge_published_content(attrs, base, draft.type, opts)}
+  end
 
   defp merge_published_content(attrs, %Document{content: current}, "paper", _opts) do
     Map.update!(attrs, "content", fn content ->

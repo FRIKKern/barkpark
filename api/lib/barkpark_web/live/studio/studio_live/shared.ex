@@ -970,6 +970,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   def told({:error, {:session_conflict, conflict}}),
     do: {:error, {:halted, Content.SessionPublish.text(conflict)}}
 
+  def told({:error, {:draft_behind_published, behind}}),
+    do: {:error, {:halted, BarkparkWeb.Studio.PublishReview.behind_text(behind)}}
+
   def told(result), do: result
 
   @doc false

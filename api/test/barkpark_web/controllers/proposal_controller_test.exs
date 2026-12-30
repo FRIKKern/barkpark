@@ -398,11 +398,11 @@ defmodule BarkparkWeb.ProposalControllerTest do
     Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary(pair, [:deterministic])))
   end
 
-  defp review_as(ctx, id) do
+  defp review_as(ctx, id, more \\ %{}, status \\ 200) do
     path = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v1/data/publish-review/#{@dataset}"
 
-    post(browser_request(ctx), path, Jason.encode!(%{"id" => id, "type" => @type_name}))
-    |> json_response(200)
+    body = Map.merge(%{"id" => id, "type" => @type_name}, more)
+    post(browser_request(ctx), path, Jason.encode!(body)) |> json_response(status)
   end
 
   test "a contributor's apply receipt is draft-only and the publisher must personally review the full diff",
@@ -658,7 +658,11 @@ defmodule BarkparkWeb.ProposalControllerTest do
     assert json_response(action_response(ctx, proposal, "publish", old), 409)
     assert {:ok, ^changed} = read(ctx, base.doc_id)
     assert {:ok, ^draft} = read(ctx, draft.doc_id)
-    review = review_as(ctx, base.doc_id)
+
+    # The public title is newer than the draft: the publisher says that it may go.
+    refused = review_as(ctx, base.doc_id, %{}, 409)
+    assert refused["error"]["code"] == "draft_behind_published"
+    review = review_as(ctx, base.doc_id, %{"overPublished" => changed.rev})
     assert review["diffDigest"] == diff_digest(changed, draft)
     assert review["draftRevision"] == draft.rev
     assert review["publishedRevision"] == changed.rev
