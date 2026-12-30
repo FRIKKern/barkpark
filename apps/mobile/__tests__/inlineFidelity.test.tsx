@@ -14,7 +14,8 @@
 //
 // The suite walks the element trees the PURE inline/block renderers return —
 // no native host — the same technique as paperRenderer.test.tsx.
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { walk as walkTree } from './support/walk'
 
 import { renderBlockNative, type BlockCtx } from '../src/papers/portabledoc/blocks'
 import {
@@ -36,49 +37,17 @@ const ctx: InlineCtx = { theme }
 
 /* ── element-tree walker ────────────────────────────────────────────────────── */
 
-interface Walk {
-  /** every string leaf, concatenated in tree order */
-  text: string
-  /** flattened style objects seen on elements, in tree order */
-  styles: Record<string, unknown>[]
-  /** count of elements of any kind */
-  elements: number
+function walk(node: ReactNode) {
+  const { text, elements } = walkTree(node)
+  // Inline tokens must appear as individual style objects, even when a
+  // flattened array would paint the same values.
+  const styles = elements
+    .map(({ props }) => props.style)
+    .filter((style) => style && typeof style === 'object' && !Array.isArray(style))
+  return { text, styles, elements: elements.length }
 }
 
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
-function walkNode(node: ReactNode, acc: Walk): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string') {
-    acc.text += node
-    return
-  }
-  if (typeof node === 'number') {
-    acc.text += String(node)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc)
-    return
-  }
-  if (isElement(node)) {
-    acc.elements += 1
-    const props = node.props as Record<string, unknown>
-    const style = props.style
-    if (style && typeof style === 'object' && !Array.isArray(style)) {
-      acc.styles.push(style as Record<string, unknown>)
-    }
-    walkNode(props.children as ReactNode, acc)
-  }
-}
-
-function walk(node: ReactNode): Walk {
-  const acc: Walk = { text: '', styles: [], elements: 0 }
-  walkNode(node, acc)
-  return acc
-}
+type Walk = ReturnType<typeof walk>
 
 const inline = (node: unknown): Walk => walk(renderInlineNode(node as Inline, ctx, 0))
 const inlines = (nodes: unknown): Walk => walk(renderInlineNodes(nodes, ctx))

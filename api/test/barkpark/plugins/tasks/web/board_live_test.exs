@@ -27,30 +27,10 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
   alias Barkpark.Tasks.Board
   alias Barkpark.Tasks.Edge
 
-  @admin_token "projects-board-admin-test-token"
+  import Barkpark.BoardFixtures
 
-  # Default Ecto telemetry event for a repo with `otp_app: :barkpark`.
   setup do
-    # HERMETIC GUARD (tlv-bl-board-live-connected-mount-regression): the board
-    # mount projects the WHOLE `type:task` corpus of the production dataset, so
-    # every exact-corpus assertion below (momentum pct, done counts, empty
-    # banner, filter facets) is poisoned by any task document that survives in
-    # the shared test database. Such rows are real: `cycle_fleet_test`'s
-    # `Sandbox.unboxed_run` COMMITS its fixtures, and a killed run strands them
-    # forever (`mix test` migrates, never resets). Deleting strays here runs
-    # inside this test's sandbox transaction — it rolls back, the database
-    # keeps its rows, and THIS test sees a clean corpus.
-    Repo.delete_all(from(d in Document, where: d.type == "task"))
-
-    {:ok, _} =
-      Auth.create_token(@admin_token, "projects board admin", "production", [
-        "read",
-        "write",
-        "admin"
-      ])
-
-    conn = scoped_conn() |> init_test_session(%{"api_token" => @admin_token})
-    {:ok, conn: conn}
+    setup_board()
   end
 
   describe "the board LiveView at /admin/projects" do
@@ -1500,6 +1480,117 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
   end
 
   describe "group/filter controls at /admin/projects (wave 4, live)" do
+    test "a plain label followed by bracketed labels leaves the board unfiltered", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", labels: ["Old"])
+      task("b", "B", lifecycle: "in_progress", labels: ["New"])
+      task("c", "C", lifecycle: "in_progress", labels: ["Other"])
+
+      {:ok, view, _} = live(conn, "/admin/projects?label=Old&label[]=New")
+      assert_filtered(view, ["a", "b", "c"], [])
+    end
+
+    test "a plain label after a bracketed label still wins", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", labels: ["Old"])
+      task("b", "B", lifecycle: "in_progress", labels: ["New"])
+
+      {:ok, view, _} = live(conn, "/admin/projects?label[]=New&label=Old")
+      assert_filtered(view, ["a"], ["Old"])
+    end
+
+    for query <- ["label[]=New&label[]=New", "label=New,New"] do
+      test "one click removes the repeated choice in #{query}", %{conn: conn} do
+        task("a", "A", lifecycle: "in_progress", labels: ["New"])
+        task("b", "B", lifecycle: "in_progress", labels: ["Other"])
+
+        {:ok, view, _} = live(conn, "/admin/projects?" <> unquote(query))
+        assert_filtered(view, ["a"], ["New"])
+        assert click_chip(view, "#New") == "/admin/projects"
+        assert_filtered(view, ["a", "b"], [])
+      end
+    end
+
+    test "empty and malformed label values are ignored", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", labels: ["New"])
+
+      for query <- ["label=", "label[]=", "label[x]=New", "label[][x]=New"] do
+        {:ok, view, _} = live(conn, "/admin/projects?" <> query)
+        assert_filtered(view, ["a"], [])
+      end
+    end
+
+    test "a comma in a label survives a chip click and a reload", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", labels: ["Design, Oslo"])
+      task("b", "B", lifecycle: "in_progress", labels: ["Oslo"])
+      {:ok, view, _} = live(conn, "/admin/projects")
+
+      path = click_chip(view, "#Design, Oslo")
+      assert_filtered(view, ["a"], ["Design, Oslo"])
+      {:ok, reloaded, _} = live(conn, path)
+      assert_filtered(reloaded, ["a"], ["Design, Oslo"])
+    end
+
+    test "labels still match either choice and can be removed separately", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", labels: ["Design, Oslo"])
+      task("b", "B", lifecycle: "in_progress", labels: ["Oslo"])
+      task("c", "C", lifecycle: "in_progress", labels: ["Review"])
+      {:ok, view, _} = live(conn, "/admin/projects")
+
+      click_chip(view, "#Review")
+      path = click_chip(view, "#Design, Oslo")
+      {:ok, reloaded, _} = live(conn, path)
+      assert_filtered(reloaded, ["a", "c"], ["Design, Oslo", "Review"])
+
+      assert click_chip(reloaded, "#Design, Oslo") == "/admin/projects?label=Review"
+      assert_filtered(reloaded, ["c"], ["Review"])
+    end
+
+    test "old comma-separated label links still select both labels", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", labels: ["Design, Oslo"])
+      task("b", "B", lifecycle: "in_progress", labels: ["Oslo"])
+      task("c", "C", lifecycle: "in_progress", labels: ["Design"])
+      {:ok, view, _} = live(conn, "/admin/projects?label=Design,Oslo")
+      assert_filtered(view, ["b", "c"], ["Design", "Oslo"])
+    end
+
+    test "label punctuation and surrounding spaces survive a reload", %{conn: conn} do
+      label = ~S(50% + \draft%2C)
+      task("a", "A", lifecycle: "in_progress", labels: [label])
+      task("b", "B", lifecycle: "in_progress", labels: [" Review "])
+      task("c", "C", lifecycle: "in_progress", labels: ["Review"])
+      {:ok, view, _} = live(conn, "/admin/projects")
+
+      path = click_chip(view, "#" <> label)
+      {:ok, reloaded, _} = live(conn, path)
+      assert_filtered(reloaded, ["a"], [label])
+      path = click_chip(reloaded, "# Review")
+      {:ok, both, _} = live(conn, path)
+      assert_filtered(both, ["a", "b"], [" Review ", label])
+    end
+
+    test "a worker name with a comma is also one choice", %{conn: conn} do
+      task("a", "A", lifecycle: "in_progress", assignee: "Team, East")
+      task("b", "B", lifecycle: "in_progress", assignee: "East")
+      {:ok, view, _} = live(conn, "/admin/projects")
+      path = click_chip(view, "@Team, East")
+      {:ok, reloaded, _} = live(conn, path)
+      assert_filtered(reloaded, ["a"], ["Team, East"])
+    end
+
+    defp click_chip(view, text) do
+      view |> element(~s(button[data-role="chip"]), text) |> render_click()
+      assert_patch(view)
+    end
+
+    defp assert_filtered(view, ids, values) do
+      html = view |> render() |> LazyHTML.from_fragment()
+      cards = LazyHTML.query(html, ~s([data-role="task-card"]))
+      active = LazyHTML.query(html, ~s(button[data-role="chip"].is-active[aria-pressed="true"]))
+
+      # A task can appear in both the grid and the phone deck.
+      assert cards |> LazyHTML.attribute("data-doc-id") |> Enum.uniq() |> Enum.sort() == ids
+      assert active |> LazyHTML.attribute("phx-value-value") |> Enum.sort() == values
+    end
+
     test "the controls render a group selector + facet chips from the REAL corpus", %{conn: conn} do
       task("cf1", "Wire the mirror",
         lifecycle: "in_progress",
@@ -2292,7 +2383,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
 
       # clicking a NON-expanded card narrows the expansion to it…
       view
-      |> element(~s{[data-role="task-card"][data-doc-id="dk-ready"]})
+      |> element(~s{[data-doc-id="dk-ready"] button[data-card-open]})
       |> render_click()
 
       assert_patch(view, "/admin/projects?expand=dk-ready")
@@ -3016,31 +3107,6 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
     )
   end
 
-  defp task(doc_id, title, opts) do
-    content =
-      %{"lifecycle_status" => Keyword.fetch!(opts, :lifecycle)}
-      |> put_some("priority", opts[:priority])
-      |> put_some("parent_id", opts[:parent_id])
-      |> put_some("labels", opts[:labels])
-      |> put_some("assignee", opts[:assignee])
-      |> put_some("acceptance_criteria", opts[:criteria])
-      |> put_some("github", opts[:github])
-      |> put_some("description", opts[:description])
-      |> put_some("purpose", opts[:purpose])
-      |> put_some("design_doc", opts[:design_doc])
-      |> put_some("claim", opts[:claim])
-
-    Repo.insert!(%Document{
-      doc_id: doc_id,
-      type: "task",
-      dataset: "production",
-      status: "published",
-      title: title,
-      rev: opts[:rev] || "rev-#{doc_id}",
-      content: content
-    })
-  end
-
   defp put_some(map, _key, nil), do: map
   defp put_some(map, key, value), do: Map.put(map, key, value)
 
@@ -3084,10 +3150,10 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
   # the close path itself rather than a gate refusal the board cannot answer.
   describe "a Studio close is attributed to the token that authenticated it" do
     test "dragging the holder's in_progress card to blocked stamps caller_token_id on task.closed",
-         %{conn: conn} do
+         %{conn: conn, admin_token: admin_token} do
       Ecto.Adapters.SQL.Sandbox.mode(Repo, {:shared, self()})
       {ws, _project} = Barkpark.TenancyFixtures.ensure_default_scope!()
-      {:ok, api_token} = Auth.verify_token(@admin_token)
+      {:ok, api_token} = Auth.verify_token(admin_token)
 
       # `fetch_live_task/2` reads through the fail-CLOSED `scope_to_workspace/3`,
       # so the row has to live in the Default workspace the board resolves.

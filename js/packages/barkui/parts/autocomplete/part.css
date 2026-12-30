@@ -97,7 +97,7 @@ ui-autocomplete-empty:not(:defined) {
     font-size: var(--bark-autocomplete-input-phone-text);
   }
 
-  [inert] [data-slot="autocomplete-input"] {
+  [data-demo-row][inert] > [data-slot="autocomplete-input"] {
     width: calc(50% - 5px);
   }
 }

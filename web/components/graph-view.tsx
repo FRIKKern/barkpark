@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Script from "next/script";
 import type { GraphNode, GraphEdge } from "@/lib/graph";
 import type { GraphMatch } from "@/lib/hovered-doc-context";
@@ -26,7 +26,7 @@ interface GraphController {
   update: (
     nodes: GraphNode[],
     edges: GraphEdge[],
-    opts?: { rootId?: string | null },
+    opts?: { rootId?: string | null; titlesOnly?: boolean },
   ) => void;
   fit: () => void;
   setError: (on: boolean) => void;
@@ -69,6 +69,8 @@ declare global {
 /* ── props ──────────────────────────────────────────────────────────────── */
 
 export interface GraphViewProps {
+  /** Caption and controls that only apply to a working graph. */
+  children?: React.ReactNode;
   nodes: GraphNode[];
   edges: GraphEdge[];
   /** Accent / anchor node id — the highest-degree node, per lib/graph. */
@@ -96,16 +98,13 @@ export interface GraphViewProps {
  * hop-cascade. We never touch the canvas; we only construct/destroy/update the
  * controller and forward node click/hover out as React callbacks.
  *
- * The script-load race is handled both ways:
- *   • script loads BEFORE mount → `onReady` fires, but the host is already in
- *     the DOM, so init runs immediately when the effect reads `window.BGR`.
- *   • script loads AFTER mount  → the effect polls `window.BarkparkGraphRenderer`
- *     until it appears (and `onReady`/`onLoad` flips a ref to stop early), then
- *     constructs.
- * Either way init runs exactly once per mount; the prop-change effect only
- * `update()`s an existing controller.
+ * A cached script can start immediately. A slow download can still replace the
+ * notice with the graph. On a third visit during one download, next/script calls
+ * onReady too early and never calls onLoad, so the notice also looks for the
+ * renderer itself. A renderer that failed to start is not retried.
  */
 export function GraphView({
+  children,
   nodes,
   edges,
   rootId = null,
@@ -117,12 +116,38 @@ export function GraphView({
 }: GraphViewProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const ctlRef = useRef<GraphController | null>(null);
-  // Latest match set in a ref so init (which may run after a script-load poll)
-  // can stamp the current filter the moment the controller exists.
-  const matchRef = useRef<GraphMatch[] | null>(matches);
-  /** Flipped true once the script reports ready (load/ready handler). Lets the
-   * init effect short-circuit its poll the moment the factory is guaranteed. */
-  const scriptReadyRef = useRef(false);
+  const [status, setStatus] = useState<"loading" | "ready" | "unavailable" | "failed">(() =>
+    typeof window !== "undefined" && window.BarkparkGraphRenderer ? "ready" : "loading",
+  );
+  function scriptLoaded() {
+    setStatus(window.BarkparkGraphRenderer ? "ready" : "unavailable");
+  }
+
+  // Only real document titles can change in place. The renderer uses a
+  // phantom's title as part of its identity. Node order matters too.
+  const graph = useMemo(
+    () => ({
+      nodes,
+      edges,
+      rootId,
+      layout: JSON.stringify([
+        rootId,
+        nodes.map((node) => (node.phantom ? node : { ...node, title: undefined })),
+        edges,
+      ]),
+    }),
+    [nodes, edges, rootId],
+  );
+  const graphRef = useRef(graph);
+  useEffect(() => {
+    const prev = graphRef.current;
+    const titlesOnly = prev.layout === graph.layout;
+    if (titlesOnly && graph.nodes.every((node, i) => node.title === prev.nodes[i].title)) {
+      return;
+    }
+    graphRef.current = graph;
+    ctlRef.current?.update(graph.nodes, graph.edges, { rootId: graph.rootId, titlesOnly });
+  }, [graph]);
 
   // Latest callbacks in a ref so the renderer's long-lived closures always call
   // the current handler without us re-constructing the renderer on every render.
@@ -134,20 +159,23 @@ export function GraphView({
     hoverRef.current = onNodeHover;
   }, [onNodeClick, onNodeHover]);
 
-  // INIT — construct the controller once the factory exists AND the host is
-  // mounted. Polls for the factory to cover the "script loads after mount" race.
   useEffect(() => {
+    if (status === "loading") {
+      const timeout = setTimeout(scriptLoaded, 10_000);
+      return () => clearTimeout(timeout);
+    }
+    if (status === "unavailable") {
+      const poll = setInterval(() => {
+        if (window.BarkparkGraphRenderer) setStatus("ready");
+      }, 250);
+      return () => clearInterval(poll);
+    }
     const host = hostRef.current;
-    if (!host) return;
-
-    let cancelled = false;
-    let pollId: ReturnType<typeof setInterval> | null = null;
-
-    const init = () => {
-      if (cancelled || ctlRef.current) return false;
-      const factory = window.BarkparkGraphRenderer;
-      if (!factory) return false;
-      ctlRef.current = factory(
+    if (status !== "ready" || !host) return;
+    try {
+      // The data may have changed while the renderer script was loading.
+      const { nodes, edges, rootId } = graphRef.current;
+      const controller = window.BarkparkGraphRenderer?.(
         host,
         { nodes, edges },
         {
@@ -159,90 +187,40 @@ export function GraphView({
           onNodeHover: (node) => hoverRef.current?.(node),
         },
       );
-      // Stamp any filter that was already active before the script finished
-      // loading (the host could have searched during the load poll window).
-      if (matchRef.current) ctlRef.current.setMatches(matchRef.current);
-      return true;
-    };
-
-    // Try immediately (script may already be present), else poll until it lands.
-    if (!init()) {
-      pollId = setInterval(() => {
-        if (scriptReadyRef.current || window.BarkparkGraphRenderer) {
-          if (init() && pollId) {
-            clearInterval(pollId);
-            pollId = null;
-          }
-        }
-      }, 60);
+      // Without a 2D canvas the renderer returns a stub with no finder methods.
+      if (
+        typeof controller?.setMatches !== "function" ||
+        typeof controller.setHovered !== "function"
+      ) {
+        controller?.destroy();
+        throw new Error("Graph unavailable");
+      }
+      ctlRef.current = controller;
+    } catch {
+      setStatus("failed");
+      return;
     }
 
     return () => {
-      cancelled = true;
-      if (pollId) clearInterval(pollId);
       ctlRef.current?.destroy();
       ctlRef.current = null;
     };
-    // Construct ONCE per mount. Data + root changes are handled by the update
-    // effect below (re-running this would tear down and re-layout the graph).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [status]);
 
-  // A CONTENT signature of the graph topology. The server page re-renders on
-  // every search navigation (it doesn't read the query, but App Router re-runs it
-  // anyway), handing us fresh-but-identical `nodes`/`edges` arrays each time. The
-  // UPDATE effect below keys on this signature, NOT array identity — so a search
-  // that doesn't change the corpus never re-ingests + reheats the sim (which read
-  // as the whole layout re-animating between searches). Only a real topology
-  // change (navigating to a different corpus/root) fires update().
-  const topoSig = useMemo(
-    () =>
-      String(rootId) +
-      "|" +
-      nodes.map((n) => n.id).join(",") +
-      "|" +
-      edges.map((e) => e.from_id + ">" + e.to_id).join(","),
-    [nodes, edges, rootId],
-  );
-  // Seed the ref with the MOUNT signature so the first effect run is a no-op:
-  // init() already ingested this exact data, and re-calling update() would reheat.
-  const lastTopoSigRef = useRef<string>(topoSig);
-
-  // UPDATE — push genuinely-new nodes/edges/root into the live controller (no
-  // remount, so positions morph rather than re-seeding). Guarded by topoSig so
-  // identical-content re-renders are ignored. No-op until init has run.
+  // Apply the current search and hover when a delayed renderer starts, too.
   useEffect(() => {
-    if (lastTopoSigRef.current === topoSig) return;
-    lastTopoSigRef.current = topoSig;
-    ctlRef.current?.update(nodes, edges, { rootId });
-    // nodes/edges/rootId are read inside but the guard is topoSig; they move in
-    // lockstep with it, so depending on topoSig alone is correct and intended.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topoSig]);
-
-  // MATCHES — the finder's visible set drives which nodes stay lit and how
-  // strongly. Keep the ref current (for the init-race stamp) and push into the
-  // live controller.
-  useEffect(() => {
-    matchRef.current = matches;
     ctlRef.current?.setMatches(matches);
-  }, [matches]);
+  }, [matches, status]);
 
-  // HOVER (list → graph) — a finder result row published a hovered doc-id; focus
-  // the matching node. No-op until init; hover is transient so a miss during the
-  // script-load race just means focus appears on the next hover. The reverse
-  // direction (graph node hover → finder row) flows out via onNodeHover.
   useEffect(() => {
     ctlRef.current?.setHovered(hoveredId);
-  }, [hoveredId]);
+  }, [hoveredId, status]);
 
   // THEME (site → graph) — theme-toggle.tsx flips
   // `document.documentElement.dataset.theme` and broadcasts `bp:themechange`.
   // The renderer's own `"auto"` resolves via matchMedia only and never reads the
   // DOM, so we push the DOM's truth into the live controller on every toggle for
   // an in-place re-skin (no destroy/recreate — layout, camera and filter survive).
-  // init() already reads the current theme via domTheme(), so no mount-time sync
-  // is needed here; a toggle before init is a no-op the next construction covers.
   useEffect(() => {
     const onThemeChange = () => ctlRef.current?.setTheme(domTheme());
     window.addEventListener("bp:themechange", onThemeChange);
@@ -254,12 +232,9 @@ export function GraphView({
       <Script
         src="/bp-graph.js"
         strategy="afterInteractive"
-        onReady={() => {
-          scriptReadyRef.current = true;
-        }}
-        onLoad={() => {
-          scriptReadyRef.current = true;
-        }}
+        onReady={scriptLoaded}
+        onLoad={scriptLoaded}
+        onError={() => setStatus("unavailable")}
       />
       <div
         // THE CROSS-EDITION MOUNT MARKER. `[data-bp-graph-mount]` exists in
@@ -271,12 +246,27 @@ export function GraphView({
         // so the phone arm passed VACUOUSLY and the desktop arm failed a working
         // graph.) Presence of the marker is the claim; never a class, never a id.
         data-bp-graph-mount=""
-        ref={hostRef}
         // The renderer injects an absolutely-positioned canvas filling this box,
         // so it needs `relative` + a real height. The parent gives it height;
         // min-h is a floor so it never collapses to 0 during layout.
         className={`relative h-full w-full min-h-[20rem] ${className ?? ""}`}
-      />
+      >
+        {status === "ready" ? (
+          <>
+            {children}
+            <div ref={hostRef} className="relative h-full w-full" />
+          </>
+        ) : (
+          <p
+            role="status"
+            className="flex h-full items-center justify-center px-8 text-center text-sm text-zinc-300"
+          >
+            {status === "loading"
+              ? "Loading the graph…"
+              : "The graph is unavailable. Search on the left and open a result to read a document."}
+          </p>
+        )}
+      </div>
     </>
   );
 }

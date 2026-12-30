@@ -297,31 +297,11 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 	// disk — no second read, nothing to drift.
 	var docs int
 	var byteCount int64
-	// writeLine puts one line in the output. It does not count documents:
-	// the server's incomplete marker goes through it too, and is no document.
-	// A failed write ends the export: `bp export > backup.ndjson` on a full
-	// disk must not go on and report a whole backup. A Windows pipe whose reader
-	// has gone is no such fault: the export reads on.
-	var writeErr error
-	writeLine := func(line string) error {
-		n, err := io.WriteString(out.stdout, line+"\n")
-		if windowsReaderGone(out.stdout, err) {
-			n, err = len(line)+1, nil
-		}
-		byteCount += int64(n)
-		writeErr = err
-		return err
-	}
+	sink := out.stdout
 	target := exportTarget()
 	hash := sha256.New()
-	// flush drains the artifact's buffered tail to disk. It runs BEFORE the
-	// sidecar is written and its error is fatal: a sidecar that appeared while
-	// the last bytes were still in a buffer would attest a file that does not
-	// yet exist in the form it describes.
-	flush := func() error { return syncStdout(out.stdout) }
-	// closeArtifact releases the `--out` file handle before the rename, so the
-	// bytes are the OS's problem and not a buffer's. It is a no-op without --out.
-	closeArtifact := func() error { return nil }
+	var artifact *os.File
+	var buf *bufio.Writer
 	partialPath := outPath + exportPartialSuffix
 	if outPath != "" {
 		// NOTHING at outPath is touched here — not the artifact, not its
@@ -337,24 +317,23 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 			return exitGeneric
 		}
 		defer f.Close()
-		buf := bufio.NewWriter(f)
-		// Even a failed export flushes what it got: the partial file is evidence
-		// an operator may want to inspect. It stays unattested either way.
-		defer func() { _ = buf.Flush() }()
-		flush = func() error {
-			if err := buf.Flush(); err != nil {
-				return err
-			}
-			return f.Sync()
-		}
-		closeArtifact = f.Close
-		sink := io.MultiWriter(buf, hash)
-		writeLine = func(line string) error {
-			n, err := io.WriteString(sink, line+"\n")
-			byteCount += int64(n)
-			return err
-		}
+		artifact = f
+		buf = bufio.NewWriter(f)
+		sink = io.MultiWriter(buf, hash)
 		target = partialPath
+	}
+
+	// Count a document only after its line is accepted. The server's
+	// incomplete marker uses the same writer but is not a document.
+	var writeErr error
+	writeLine := func(line string) error {
+		n, err := io.WriteString(sink, line+"\n")
+		if err != nil && artifact == nil && windowsReaderGone(sink, err) {
+			n, err = len(line)+1, nil
+		}
+		byteCount += int64(n)
+		writeErr = err
+		return err
 	}
 
 	// A filtered export writes only the media its documents use. An export of
@@ -411,6 +390,17 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		}
 	}
 
+	// Keep even an interrupted export for inspection. A buffered write
+	// can fail here, including the marker for a server error. Report both.
+	if buf != nil && writeErr == nil {
+		if werr := buf.Flush(); werr != nil {
+			out.errf("export: cannot flush %s: %v — it may be PARTIAL and is UNATTESTED, do not trust it", partialPath, werr)
+			if err == nil {
+				return exitGeneric
+			}
+		}
+	}
+
 	// The output is PARTIAL whenever the stream did not run to completion. An
 	// operator redirecting into a file (`bp export > backup.ndjson`) otherwise
 	// has no way to tell a whole backup from a stub until restore time. With
@@ -421,7 +411,7 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		out.errf("export: INTERRUPTED after %d documents — %s is PARTIAL, do not restore from it",
 			docs, target)
 		return exitGeneric
-	case err != nil && (docs > 0 || writeErr != nil):
+	case err != nil && (docs > 0 || writeErr != nil || incomplete != nil):
 		out.errf("export: %v — stopped after %d documents; %s is PARTIAL, do not restore from it",
 			err, docs, target)
 		return exitGeneric
@@ -430,9 +420,9 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		return exitGeneric
 	}
 
-	if outPath != "" {
-		if err := flush(); err != nil {
-			out.errf("export: cannot flush %s: %v — it is UNATTESTED, do not trust it", partialPath, err)
+	if artifact != nil {
+		if err := artifact.Sync(); err != nil {
+			out.errf("export: cannot flush %s: %v — it may be PARTIAL and is UNATTESTED, do not trust it", partialPath, err)
 			return exitGeneric
 		}
 		// The sidecar is written BESIDE THE PARTIAL and travels with it, so the
@@ -447,14 +437,14 @@ func runExport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		}); code != exitOK {
 			return code
 		}
-		if err := closeArtifact(); err != nil {
-			out.errf("export: cannot close %s: %v — it is UNATTESTED, do not trust it", partialPath, err)
+		if err := artifact.Close(); err != nil {
+			out.errf("export: cannot close %s: %v — it may be PARTIAL and is UNATTESTED, do not trust it", partialPath, err)
 			return exitGeneric
 		}
 		if code := promoteExportOut(out, outPath, partialPath); code != exitOK {
 			return code
 		}
-	} else if err := flush(); err != nil {
+	} else if err := syncStdout(out.stdout); err != nil {
 		// The bytes may all be there, but nothing says so.
 		out.errf("export: cannot flush the output: %v — %s may be PARTIAL, do not restore from it", err, target)
 		return exitGeneric

@@ -19,9 +19,9 @@
   "gzip": true
  },
  {
-  "name": "Media hydration client — 2026-10-10 rebase (task-8e96278fc4ee7097, renderer chrome words via an explicit per-render ctx): 2385 B -> 2385 B (+0); the asciicast probe + fallback card (mermaid/asciinema still external and dynamic); 115 B headroom",
+  "name": "Media hydration client — 2026-12-30 (task-c5600c14f4152030, each container hydrates on its own, and a diagram in a tab is drawn in a hidden stand-in so mermaid can measure its labels): 2385 B -> 2584 B (+199); limit raised by 0.2 kB, 116 B headroom; mermaid/asciinema still external and dynamic",
   "path": "dist/client.mjs",
-  "limit": "2.5 KB",
+  "limit": "2.7 KB",
   "gzip": true,
   "ignore": [
    "mermaid",

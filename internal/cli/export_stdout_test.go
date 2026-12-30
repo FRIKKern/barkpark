@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -341,5 +342,47 @@ func TestExportIntoAClosedPipeIsQuiet(t *testing.T) {
 	}
 	if se.Len() != 0 {
 		t.Errorf("stderr = %q, want nothing", se.String())
+	}
+}
+
+// --out can fail on the first line, on the buffered tail, or while flushing
+// the server's incomplete marker. Report the disk error even in the last case.
+func TestRunExportOutReportsPartialWrites(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs /dev/full")
+	}
+	for name, srv := range map[string]*httptest.Server{
+		"first":    exportServeDocs(t, strings.Repeat("x", 8192)),
+		"buffered": exportServeDocs(t, "a"),
+		"marker":   exportServeMarked(t),
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "backup.ndjson")
+			if err := os.Symlink("/dev/full", path+exportPartialSuffix); err != nil {
+				t.Fatal(err)
+			}
+			var se bytes.Buffer
+			ctx := manifest.Context{Server: srv.URL, Dataset: "production"}
+			code := runExport(newWriter(io.Discard, &se), globals{}, ctx, []string{"--out", path})
+			if code != exitGeneric || !strings.Contains(se.String(), "PARTIAL") || !strings.Contains(se.String(), syscall.ENOSPC.Error()) {
+				t.Errorf("exit = %d, stderr = %q, want a partial export and the disk error", code, se.String())
+			}
+			if name == "marker" && !strings.Contains(se.String(), "the server ended the export early") {
+				t.Errorf("stderr = %q, want the server error too", se.String())
+			}
+		})
+	}
+}
+
+func TestRunExportMarkerBeforeFirstDocumentIsPartial(t *testing.T) {
+	const marker = `{"_barkpark_export":"incomplete","_delivered":0}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintln(w, marker)
+	}))
+	defer srv.Close()
+	var stdout bytes.Buffer
+	code, stderr := exportInto(t, &stdout, srv)
+	if code != exitGeneric || stdout.String() != marker+"\n" || !strings.Contains(stderr, "PARTIAL") {
+		t.Errorf("exit = %d, stdout = %q, stderr = %q, want the marker and a partial export", code, stdout.String(), stderr)
 	}
 }

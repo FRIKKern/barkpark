@@ -426,7 +426,8 @@ export class LinkPreview {
     this._editor.chain().focus().setTextSelection(range).unsetMark(info.kind === "link" ? "link" : "wikilink").run();
   }
 
-  // The doc range of the contiguous text carrying the hovered mark (same href / same target).
+  // The doc range of the one unbroken run under the pointer that carries the hovered mark (same
+  // href / same target). A line break inside a link carries its mark, so it does not end the run.
   markRange(info) {
     const { view, state } = this._editor;
     let pos;
@@ -438,28 +439,24 @@ export class LinkPreview {
     const $pos = state.doc.resolve(pos);
     const parent = $pos.parent;
     if (!parent.isTextblock) return null;
-    const base = $pos.start();
     const markName = info.kind === "link" ? "link" : "wikilink";
-    const same = (node) => node.isText && node.marks.some((m) => m.type.name === markName && (info.kind === "link" ? (m.attrs.href || "") === (info.href || "") : (m.attrs.target || "") === (info.target || "")));
-    let offset = 0;
+    const same = (node) => node.marks.some((m) => m.type.name === markName && (info.kind === "link" ? (m.attrs.href || "") === (info.href || "") : (m.attrs.target || "") === (info.target || "")));
+    let start = $pos.start();
     let from = null;
     let to = null;
-    parent.forEach((child) => {
-      const start = base + offset;
+    for (const child of parent.children) {
       const end = start + child.nodeSize;
       if (same(child)) {
         if (from == null) from = start;
         to = end;
-        if (start <= pos && pos <= end) {
-          // the run containing the pointer: keep extending
-        }
-      } else if (from != null && to != null && to <= pos) {
-        // a run that ended before the pointer belongs to another link: start over
+      } else if (to != null) {
+        // The run under the pointer ends here; one that ended before it is another link.
+        if (to > pos) break;
         from = null;
         to = null;
       }
-      offset += child.nodeSize;
-    });
+      start = end;
+    }
     if (from == null || to == null || pos < from || pos > to) {
       // fall back to the single text node under the pointer
       const node = state.doc.nodeAt(pos);
