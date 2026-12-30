@@ -24,6 +24,10 @@ defmodule BarkparkWeb.Studio.ImageUnsavedKeptTest do
   which landed without them. They were taken for saved, and the next post read
   them as untouched too, or as words for a picture another editor replaced.
 
+  Or A took a letter away again, and a switch was saved before the image's own
+  post was sent. A caption saved before reads as untouched there, so it was
+  left out, and the picker was drawn over with the longer caption.
+
   Every post carries the whole form, as the browser's does.
   """
   use BarkparkWeb.ConnCase, async: false
@@ -64,6 +68,7 @@ defmodule BarkparkWeb.Studio.ImageUnsavedKeptTest do
           "fields" => [
             field.("title", "Title", "string", "main"),
             field.("label", "Label", "string", "main"),
+            field.("wide", "Wide", "boolean", "main"),
             Map.put(field.("cover", "Cover", "image", "main"), "fields", words),
             field.("side", "Side", "image", "more")
           ]
@@ -278,14 +283,20 @@ defmodule BarkparkWeb.Studio.ImageUnsavedKeptTest do
 
       accepted(c)
       next(a, page, mine(:words), @next, "l1")
-      Broadcast.flush_deferred_broadcasts()
 
-      # Both stand, and A's page and form hold both: the next press in a list
-      # posts the whole form.
+      # Both stand, and A's page and form hold both, also before A hears of
+      # B's save: the next press in a list posts the whole form.
       both = {"image-old", "mine", "capB"}
-      assert kept(c) == both
-      assert parts(page(a).cover) == both
-      assert in_form(a) == both
+
+      stand = fn ->
+        assert kept(c) == both
+        assert parts(page(a).cover) == both
+        assert in_form(a) == both
+      end
+
+      stand.()
+      Broadcast.flush_deferred_broadcasts()
+      stand.()
     end
   end
 
@@ -329,6 +340,93 @@ defmodule BarkparkWeb.Studio.ImageUnsavedKeptTest do
       change(a, page, image("image-mine", "put right", "capA"))
       assert kept(c) == {"image-mine", "put right", "capA"}
       assert (assigns(a).flash["info"] || "") == ""
+    end
+  end
+
+  # A types "ab", then "abc", both saved, and takes the c away. A switch is
+  # saved with "ab" in the picker, before the image's own post is sent.
+  defp letter_taken_away(c, surface) do
+    a = tab(c, surface)
+    page = page(a)
+    change(a, page, image("image-old", "alt0", "ab"))
+    change(a, page, image("image-old", "alt0", "abc"))
+    assert kept(c) == {"image-old", "alt0", "abc"}
+    assert page(a).at == page.at
+    {a, page}
+  end
+
+  defp switch(view, page, cover, on) do
+    params = posted(page, cover, form(view)["label"])
+    params = params |> put_in(["doc", "wide"], on) |> Map.put("_target", ["doc[wide]"])
+    view |> element("#editor-form") |> render_change(params)
+  end
+
+  # What a picker had not sent yet is gone from the page once it is drawn again.
+  defp post_next(view, page, cover, does) do
+    if page(view).at == page.at, do: sent(view, page, cover, does)
+  end
+
+  defp sent(view, page, cover, :its_own_post), do: change(view, page, cover)
+  defp sent(view, page, cover, :save), do: next(view, page, cover, :save, nil)
+
+  defp sent(view, page, cover, :another_switch) do
+    switch(view, page, cover, "false")
+    post_next(view, page, cover, :its_own_post)
+  end
+
+  for surface <- [:desk, :studio], next <- [:its_own_post, :another_switch, :save] do
+    @surface surface
+    @next next
+
+    test "#{surface}: a letter taken away, a switch saved, then #{next}: it stays away", c do
+      {a, page} = letter_taken_away(c, @surface)
+      ab = image("image-old", "alt0", "ab")
+
+      switch(a, page, ab, "true")
+      assert stored(c)["wide"] == true
+      drawn = page(a).at
+
+      post_next(a, page, ab, @next)
+
+      assert {kept(c), drawn} == {parts(ab), page.at}
+      assert in_form(a) == parts(ab)
+      assert (assigns(a).flash["error"] || "") == ""
+    end
+  end
+
+  for surface <- [:desk, :studio] do
+    @surface surface
+
+    test "#{surface}: a letter taken away, a switch saved over B's alt text: both stand", c do
+      {a, page} = letter_taken_away(c, @surface)
+      ab = image("image-old", "alt0", "ab")
+
+      Broadcast.claim_deferred_queue()
+      theirs = %{"cover" => image("image-old", "altB", "abc")}
+      {:ok, _} = Barkpark.Repo.transaction(fn -> saves(c, theirs) end)
+
+      # The form holds B's at once: the next press in a list posts all of it.
+      switch(a, page, ab, "true")
+      assert in_form(a) == {"image-old", "altB", "abc"}
+
+      post_next(a, page, ab, :its_own_post)
+      assert kept(c) == {"image-old", "altB", "ab"}
+      assert parts(page(a).cover) == {"image-old", "altB", "ab"}
+      Broadcast.flush_deferred_broadcasts()
+    end
+
+    test "#{surface}: a letter taken away, a switch saved over B's new picture: A is told", c do
+      {a, page} = letter_taken_away(c, @surface)
+
+      Broadcast.claim_deferred_queue()
+      theirs = %{"cover" => image("image-new", "altB", "capB")}
+      {:ok, _} = Barkpark.Repo.transaction(fn -> saves(c, theirs) end)
+
+      switch(a, page, image("image-old", "alt0", "ab"), "true")
+      assert kept(c) == {"image-new", "altB", "capB"}
+      assert parts(page(a).cover) == {"image-new", "altB", "capB"}
+      assert assigns(a).flash["info"] =~ "ab"
+      Broadcast.flush_deferred_broadcasts()
     end
   end
 end
