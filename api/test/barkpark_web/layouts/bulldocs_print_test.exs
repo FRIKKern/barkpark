@@ -144,7 +144,8 @@ defmodule BarkparkWeb.Layouts.BulldocsPrintTest do
           assert compact =~ String.replace(expected, " ", "")
         end
 
-        for unwanted <- ~w(MiraTestreader Defaultworkspaceadmin Addblock Undo Redo Createplan Grill
+        for unwanted <-
+              ~w(MiraTestreader Defaultworkspaceadmin Addblock Undo Redo Createplan Grill
                            Shell InactiveCode BarkparkMail pdrender) do
           refute compact =~ unwanted
         end
