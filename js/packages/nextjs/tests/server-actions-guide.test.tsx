@@ -144,7 +144,7 @@ async function submitRejectedEdit(
   edit(server.patchPostTitle as Save, ConflictError)('New words')
   const alert = await screen.findByRole('alert')
   expect(commit).toHaveBeenCalledOnce()
-  expect(screen.getByRole('textbox')).toHaveProperty('value', 'Old')
+  await waitFor(() => expect(screen.getByRole('textbox')).toHaveProperty('value', 'Old'))
   expect(revalidateBarkpark).not.toHaveBeenCalled()
   return alert.textContent
 }
