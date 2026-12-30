@@ -10,6 +10,8 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
   last saw stored, and the save does the same with what the store holds by
   then (`Forms.ObjectRebase`). Without the first, a post that left the page
   before another editor's save was drawn read as a change of their part too.
+  An image not saved is posted whole: its picker can be drawn from the form,
+  so what the page showed was never stored (`unsaved/1`).
 
   `landed/5` draws the picker again where the store now shows another image
   than the page posted. It tells this editor of their words for a picture
@@ -29,39 +31,55 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
   def drawn(socket, %{"_bp_drawn" => %{} = drawn} = params) do
     at = drawing(params)
     posts = mine(socket, :editor_image_posts)
+    whole = Enum.filter(images(socket), &(&1 in unsaved(socket)))
 
     bases =
-      for name <- images(socket), value = drawn[name], is_binary(value), into: %{} do
+      for name <- images(socket) -- whole,
+          value = drawn[name],
+          is_binary(value),
+          into: %{} do
         case posts[name] do
           {posted, posted_at} -> {name, if(posted_at == at[name], do: posted, else: value)}
           nil -> {name, value}
         end
       end
 
-    assign(socket, editor_image_bases: bases, editor_image_told: false)
+    start(socket, bases, whole)
   end
 
-  def drawn(socket, _params),
-    do: assign(socket, editor_image_bases: %{}, editor_image_told: false)
+  def drawn(socket, _params), do: start(socket, %{}, [])
 
-  @doc "After it: each image the post saved is what the page shows, on that drawing."
+  defp start(socket, bases, whole) do
+    assign(socket,
+      editor_image_bases: bases,
+      editor_image_whole: whole,
+      editor_image_landed: [],
+      editor_image_told: false
+    )
+  end
+
+  # The images the form keeps because the store refused them.
+  defp unsaved(socket),
+    do: Enum.to_list(socket.assigns[:editor_unsaved_keys] || []) ++ RefusedSave.keys(socket)
+
+  @doc """
+  After it: each image that was in what was saved is what the page shows, on
+  that drawing. A save the store refused lands without the refused image
+  (`RefusedSave`), and is "Saved" all the same.
+  """
   def posted(socket, params, at) do
-    held = RefusedSave.keys(socket)
     at = if is_map(at), do: at, else: %{}
 
     posts =
-      if socket.assigns[:save_status] == "Saved" do
-        for name <- images(socket) -- held,
-            value = params["doc"][name],
-            is_binary(value),
-            into: mine(socket, :editor_image_posts),
-            do: {name, {value, at[name]}}
-      else
-        mine(socket, :editor_image_posts)
-      end
+      for name <- socket.assigns[:editor_image_landed] || [],
+          value = params["doc"][name],
+          is_binary(value),
+          into: mine(socket, :editor_image_posts),
+          do: {name, {value, at[name]}}
 
     assign(socket,
       editor_image_bases: %{},
+      editor_image_whole: [],
       editor_image_posts: {PostIdentity.of(socket), posts}
     )
   end
@@ -114,7 +132,8 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
   """
   def landed(socket, {shown, params}, doc, over, stored) do
     seen = content(doc)
-    bases = bases(socket)
+    whole = for name <- socket.assigns[:editor_image_whole] || [], do: {name, seen[name]}
+    bases = Enum.concat(bases(socket), whole)
 
     page =
       for {name, base} <- bases, is_map(shown[name]), do: {[name], shown[name], base, seen[name]}
@@ -127,6 +146,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ImageWords do
       end
 
     socket
+    |> assign(:editor_image_landed, Enum.filter(images(socket), &is_map_key(shown, &1)))
     |> redraw(images, stored)
     |> own(words(steps, fn {mine, base, _theirs} -> ImageMerge.changed(mine, base) end))
     |> tell_mine(words(steps, fn {m, b, t} -> ImageMerge.dropped(m, b, t) end))
