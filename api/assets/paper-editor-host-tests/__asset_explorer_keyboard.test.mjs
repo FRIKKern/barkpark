@@ -574,7 +574,111 @@ const shared = (name) => ({ shareUrl: `/shared/${name}` });
   }
 }
 
+// The list under the search box. Each answer is held back and given by hand.
+// One that came after the user had gone on to a file used to open the list
+// again over the files, and an older one could replace a newer one.
+const theRest = window.fetch;
+window.fetch = (url, opts) => {
+  const m = String(url).match(/\/search\/suggestions\?(.*)$/);
+  if (!m) return theRest(url, opts);
+  return new Promise((resolve) =>
+    waiting.push({
+      file: new URLSearchParams(m[1]).get("q") || "",
+      what: "suggestions",
+      answer: (status, result) => resolve(reply(status, result)),
+    }),
+  );
+};
+const found = (...words) => ({ recent: words.map((query) => ({ query, filters: {} })), popular: [], nohits: [] });
+
+async function searchLibrary() {
+  const lib = await library();
+  const field = lib.ex.querySelector(".bp-ae-search");
+  const list = lib.ex.querySelector(".bp-ae-suggest");
+  return {
+    ...lib,
+    field,
+    list,
+    // The request for these words, once the field has sent it.
+    async request(words) {
+      for (let i = 0; i < 100 && !asked(words, "suggestions"); i++) await tick(10);
+      return take(words, "suggestions");
+    },
+    write(words) {
+      field.focus();
+      field.value = words;
+      field.dispatchEvent(new window.Event("input", { bubbles: true }));
+    },
+    // The words offered, or "closed".
+    offered() {
+      assert.equal(field.getAttribute("aria-expanded"), String(!list.hidden), "the field says whether the list is open");
+      if (list.hidden) return "closed";
+      return Array.from(list.querySelectorAll(".bp-ae-suggest-label")).map((n) => n.textContent).join();
+    },
+  };
+}
+
+// 16. The field is left for a file before the answer comes, right away or
+// after the list has had time to close: the list stays closed.
+for (const pause of [0, 250]) {
+  const lib = await searchLibrary();
+  lib.write("cat");
+  const late = await lib.request("cat");
+  lib.field.blur();
+  lib.select("a");
+  await tick(pause);
+  await give(late, 200, found("cat"));
+  assert.equal(lib.offered(), "closed", `a late answer does not open the list over the files (${pause} ms after)`);
+  assert.equal(lib.part("inspector-title").textContent, "a.png", "the file stays open");
+}
+
+// 17. The answer to "ca" comes after the one to "cat": "cat" keeps its list.
+{
+  const lib = await searchLibrary();
+  lib.write("ca");
+  const older = await lib.request("ca");
+  lib.write("cat");
+  await give(await lib.request("cat"), 200, found("cat"));
+  assert.equal(lib.offered(), "cat");
+  await give(older, 200, found("car", "cat"));
+  assert.equal(lib.offered(), "cat", "the older answer does not replace the newer");
+}
+
+// 18. The answer to "ca" comes when "cat" is written but not yet asked for.
+{
+  const lib = await searchLibrary();
+  lib.write("ca");
+  const older = await lib.request("ca");
+  lib.write("cat");
+  await give(older, 200, found("car"));
+  assert.equal(lib.offered(), "closed", "only the last words written get a list");
+  await give(await lib.request("cat"), 200, found("cat"));
+  assert.equal(lib.offered(), "cat");
+}
+
+// 19. Ordinary use: the list opens on focus and while writing, also with a
+// space at the end, closes when the field is left, opens again on the way
+// back, and a pick fills the field.
+{
+  const lib = await searchLibrary();
+  lib.field.focus();
+  await give(await lib.request(""), 200, found("dog"));
+  assert.equal(lib.offered(), "dog", "the empty field offers recent searches");
+  lib.write("cat ");
+  await give(await lib.request("cat"), 200, found("cat", "cat food"));
+  assert.equal(lib.offered(), "cat,cat food");
+  lib.field.blur();
+  await tick(250);
+  assert.equal(lib.offered(), "closed");
+  lib.field.focus();
+  await give(await lib.request("cat"), 200, found("cat", "cat food"));
+  assert.equal(lib.offered(), "cat,cat food", "back in the field the list opens again");
+  lib.list.querySelectorAll(".bp-ae-suggest-item")[1].click();
+  assert.equal(lib.field.value, "cat food");
+  assert.equal(lib.offered(), "closed");
+}
+
 console.log(
-  "ok asset explorer keyboard: Upload is a button, toggles carry aria-pressed, + is named, the inspector keeps to the shown file or folder",
+  "ok asset explorer keyboard: Upload is a button, toggles carry aria-pressed, + is named, the inspector keeps to the shown file or folder, late suggestions stay away",
 );
 window.close();

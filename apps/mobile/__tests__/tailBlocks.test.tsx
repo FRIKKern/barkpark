@@ -26,7 +26,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { walk as walkTree } from './support/walk'
 import { Linking } from 'react-native'
 
 // The web twin, imported as the ORACLE for the parser transliteration: this is
@@ -47,10 +48,6 @@ const served: BlockCtx = { theme, serverBase: 'https://bp.test' }
 
 /* ── element walking ────────────────────────────────────────────────────────── */
 
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
 /** A best-effort display name for an element type. Host strings pass through;
  * RN's forwardRef/memo wrappers carry displayName. */
 function typeName(t: unknown): string {
@@ -65,52 +62,24 @@ function typeName(t: unknown): string {
   return String(t)
 }
 
-interface Walk {
-  text: string
-  styles: Record<string, unknown>[]
-  /** Every element's resolved type name, in tree order. */
-  types: string[]
-  /** Every prop name seen anywhere in the tree. */
-  props: Set<string>
-  /** Every image source uri, in tree order. */
-  images: string[]
-  /** Every onPress handler, in tree order. */
-  presses: (() => void)[]
+function walk(node: ReactNode) {
+  const { text, styles, elements, presses } = walkTree(node)
+  const types: string[] = []
+  const props = new Set<string>()
+  const images: string[] = []
+  for (const el of elements) {
+    const name = typeName(el.type)
+    types.push(name)
+    for (const key of Object.keys(el.props)) props.add(key)
+    if (name === 'Image') {
+      const source = el.props.source as { uri?: string } | undefined
+      if (typeof source?.uri === 'string') images.push(source.uri)
+    }
+  }
+  return { text, styles, types, props, images, presses }
 }
 
-function walkNode(node: ReactNode, acc: Walk): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string' || typeof node === 'number') {
-    acc.text += String(node)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc)
-    return
-  }
-  if (!isElement(node)) return
-  const name = typeName(node.type)
-  acc.types.push(name)
-  const props = node.props as Record<string, unknown>
-  for (const key of Object.keys(props)) acc.props.add(key)
-  if (name === 'Image') {
-    const source = props.source as { uri?: string } | undefined
-    if (typeof source?.uri === 'string') acc.images.push(source.uri)
-  }
-  if (typeof props.onPress === 'function') acc.presses.push(props.onPress as () => void)
-  const raw = props.style
-  if (raw !== undefined) {
-    const parts = Array.isArray(raw) ? raw : [raw]
-    acc.styles.push(Object.assign({}, ...parts.filter((p) => !!p)) as Record<string, unknown>)
-  }
-  walkNode(props.children as ReactNode, acc)
-}
-
-function walk(node: ReactNode): Walk {
-  const acc: Walk = { text: '', styles: [], types: [], props: new Set(), images: [], presses: [] }
-  walkNode(node, acc)
-  return acc
-}
+type Walk = ReturnType<typeof walk>
 
 function render(block: Record<string, unknown>, ctx: BlockCtx = paper): ReactNode {
   return renderBlockNative(block, ctx, 0)

@@ -37586,3 +37586,101 @@ test("row keys: Enter and Space on the row itself still open its details, in all
     }
   }
 });
+
+// ── The return from checkout: a trial is not the plan that was bought ───────
+// The browser can come back before the new subscription has reached the control
+// plane, and a trial row answers status "active" just like a paid one. These
+// tests run the shipped handleCheckoutReturn on a clock the test moves; there
+// is no live event stream to help it along.
+const CHECKOUT_TRIAL = { plan: "trial", status: "active", trial_days_remaining: 0, current_period_end: "2026-07-01T00:00:00Z" };
+const CHECKOUT_PAID = { plan: "supporter", status: "active", trial_days_remaining: null, current_period_end: null };
+
+// `answers` are the subscriptions the server gives, in order; the last repeats.
+async function checkoutReturnBoot(answers) {
+  const SEAM = "billingPortalFlag: billingPortalFlag,";
+  assert.equal(APP_SRC.split(SEAM).length, 2, "the export this test hangs on must exist exactly once");
+  const { hooks: h, sandbox: sb } = evalApp(
+    replaceUnique(APP_SRC, SEAM, SEAM + " handleCheckoutReturn: handleCheckoutReturn,", { what: "the export seam in app.js" }));
+  const dom = oauthDom();
+  let now = 0, lastTimer = 0, timers = [], reads = 0;
+  sb.document = { ...sb.document, ...dom.document };
+  sb.history = recordingHistory();
+  sb.location.search = "?checkout=success";
+  sb.setTimeout = (fn, ms) => { timers.push({ id: ++lastTimer, at: now + (ms || 0), fn }); return lastTimer; };
+  sb.clearTimeout = (id) => { timers = timers.filter((t) => t.id !== id); };
+  sb.fetch = (path) => {
+    assert.equal(path, "/v1/subscription", "the return reads the subscription and nothing else");
+    const subscription = answers[Math.min(reads++, answers.length - 1)];
+    return Promise.resolve({
+      ok: true, status: 200, headers: { get: () => "application/json" },
+      json: () => Promise.resolve({ subscription }),
+    });
+  };
+  const settle = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+  assert.equal(h.handleCheckoutReturn(), true, "?checkout=success must be handled");
+  await settle();
+  const saying = (re) => dom.toasts.filter((t) => re.test(t.innerHTML));
+  return {
+    reads: () => reads,
+    confirmed: () => saying(/toast-title">Subscription active</),
+    everSaid: saying,
+    onScreen: (re) => saying(re).filter((t) => t.parentNode).length,
+    // Run everything due within `ms`, in order, letting each answer land.
+    async advance(ms) {
+      const until = now + ms;
+      for (;;) {
+        const next = timers.filter((t) => t.at <= until).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+        if (!next) break;
+        timers = timers.filter((t) => t !== next);
+        now = next.at;
+        next.fn();
+        await settle();
+      }
+      now = until;
+    },
+  };
+}
+
+test("checkout return: a trial answer waits, and the paid plan is confirmed once when it arrives", async () => {
+  const r = await checkoutReturnBoot([CHECKOUT_TRIAL, CHECKOUT_PAID]);
+  assert.equal(r.reads(), 1);
+  assert.equal(r.confirmed().length, 0, "a trial must not be confirmed as the purchase");
+  assert.equal(r.everSaid(/launch now/).length, 0, "nor offered as ready to launch");
+  assert.equal(r.onScreen(/Waiting for your upgrade/), 1, "the page must say it is waiting");
+
+  await r.advance(1500);
+  assert.equal(r.reads(), 2, "the page must ask again by itself");
+  assert.equal(r.confirmed().length, 1);
+  assert.match(r.confirmed()[0].innerHTML, /Supporter is live/);
+  assert.equal(r.onScreen(/Waiting for your upgrade/), 0, "the wait is over");
+
+  await r.advance(60000);
+  assert.equal(r.reads(), 2, "nothing more to ask for");
+  assert.equal(r.confirmed().length, 1, "confirmed once, not again");
+});
+
+test("checkout return: a paid plan that never arrives ends in a text that claims no purchase", async () => {
+  const r = await checkoutReturnBoot([CHECKOUT_TRIAL]);
+  await r.advance(8999);
+  assert.equal(r.reads(), 6);
+  assert.equal(r.onScreen(/Waiting for your upgrade/), 1, "one waiting message, still up while the page asks");
+  assert.equal(r.everSaid(/Waiting for your upgrade/).length, 1);
+
+  await r.advance(1);
+  assert.equal(r.reads(), 7, "the last read");
+  assert.equal(r.onScreen(/Waiting for your upgrade/), 0);
+  assert.equal(r.onScreen(/toast-title">Your paid plan isn&#39;t active yet</), 1);
+
+  await r.advance(60000);
+  assert.equal(r.reads(), 7, "the page stops asking");
+  assert.equal(r.everSaid(/Subscription active|is live|Finalizing/).length, 0, "no claim of a purchase at any point");
+});
+
+test("checkout return: a team whose plan is already paid is confirmed on the first answer", async () => {
+  const r = await checkoutReturnBoot([CHECKOUT_PAID]);
+  assert.equal(r.confirmed().length, 1);
+  await r.advance(60000);
+  assert.equal(r.reads(), 1, "no waiting, no second read");
+  assert.equal(r.confirmed().length, 1);
+  assert.equal(r.everSaid(/Waiting for your upgrade|active yet/).length, 0);
+});

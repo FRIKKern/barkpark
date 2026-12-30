@@ -102,9 +102,14 @@ defmodule BarkparkWeb.StrictReadParams do
       "malformed",
       "?#{key}= must be one comma-separated string; received #{inspect(value)}",
       %{parameter: key, received: value, expected: "string"},
-      "Send ?#{key}=a,b as one value, not ?#{key}[]=a&#{key}[]=b."
+      shape_hint(key)
     )
   end
+
+  defp shape_hint("order"),
+    do: "Give each field a direction in one string, as in ?order=_updatedAt:desc,_id:asc."
+
+  defp shape_hint(key), do: "Send ?#{key}=a,b as one value, not ?#{key}[]=a&#{key}[]=b."
 
   @doc """
   Emit the 400 for `?expand` naming fields that are not reference fields on

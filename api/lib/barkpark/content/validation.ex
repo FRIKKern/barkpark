@@ -370,11 +370,14 @@ defmodule Barkpark.Content.Validation do
   `:unknown_desk_preset`: the key names no declared field of the type, or its
   value does not fit that field (`desk_preset_fits?/2`). The desk leaves those
   entries out of the list's "+" (the desk structure); this tells the author
-  on save. The target schema is read in `scope`, the write's own.
+  on save. The target schema is read in `scope`, the write's own. A document of
+  any other type has none.
   """
-  @spec desk_preset_findings(term(), String.t(), keyword()) :: [finding()]
-  def desk_preset_findings(items, dataset, scope),
-    do: desk_presets(items, "/items", dataset, scope)
+  @spec desk_preset_findings(String.t(), term(), String.t(), keyword()) :: [finding()]
+  def desk_preset_findings("deskStructure", %{} = content, dataset, scope),
+    do: desk_presets(Map.get(content, "items"), "/items", dataset, scope)
+
+  def desk_preset_findings(_type, _content, _dataset, _scope), do: []
 
   defp desk_presets(items, path, dataset, scope) when is_list(items) do
     items

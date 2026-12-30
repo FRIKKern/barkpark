@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Barkpark contributors
+
+import { readFileSync } from 'node:fs'
+import { compileFunction } from 'node:vm'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import * as React from 'react'
+import * as jsx from 'react/jsx-runtime'
+import ts from 'typescript'
+import { afterEach, expect, it, vi } from 'vitest'
+import * as core from '@barkpark/core'
+import * as actions from '../src/actions/index'
+
+vi.mock('next/cache', () => ({ revalidateTag: vi.fn() }))
+afterEach(cleanup)
+
+const guide = readFileSync('../../../docs/framework-guides/nextjs/server-actions.mdx', 'utf8')
+const example = guide.match(/```tsx twoslash\n([\s\S]*?)```/)![1]!
+const files = example.split('// @filename: ').slice(1)
+
+// Compile the two guide files separately so each must import what it uses.
+function load(filename: string, imports: Record<string, unknown>) {
+  const file = files.find((part) => part.startsWith(filename + '\n'))!
+  const { outputText } = ts.transpileModule(file.slice(filename.length), {
+    fileName: filename,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
+  })
+  const exports: Record<string, unknown> = {}
+  compileFunction(outputText, ['exports', 'require'])(exports, (name: string) => {
+    if (!(name in imports)) throw new Error(`Unexpected guide import: ${name}`)
+    return imports[name]
+  })
+  return exports
+}
+
+const post = { _id: 'p7', _type: 'post', title: 'Old' }
+type Save = (doc: typeof post) => Promise<typeof post>
+
+it('patches the requested id and type and returns the saved document', async () => {
+  const saved = { ...post, title: 'Saved words' }
+  const commit = vi.fn().mockResolvedValue({ id: post._id, document: saved })
+  const set = vi.fn(() => ({ commit }))
+  const patch = vi.fn(() => ({ set }))
+  const revalidateBarkpark = vi.fn()
+  const server = load('app/actions/posts.ts', {
+    '@barkpark/core': { createClient: () => ({ config: { dataset: 'demo' }, patch }) },
+    '@barkpark/nextjs/actions': actions,
+    '@barkpark/nextjs/revalidate': { revalidateBarkpark },
+  })
+  const save = server.patchPostTitle as Save
+  expect(await save({ ...post, title: 'New words' })).toEqual(saved)
+  expect(patch).toHaveBeenCalledWith('p7', 'post')
+  expect(set).toHaveBeenCalledWith({ title: 'New words' })
+  expect(revalidateBarkpark).toHaveBeenCalledWith({ dataset: 'demo', document: saved })
+  await expect(save({ ...post, title: '' })).rejects.toThrow()
+  expect(commit).toHaveBeenCalledOnce()
+})
+
+function edit(patchPostTitle: Save) {
+  const client = load('app/components/PostEditor.tsx', {
+    react: React,
+    'react/jsx-runtime': jsx,
+    '@barkpark/core': core,
+    '@barkpark/nextjs/actions': actions,
+    '@/app/actions/posts': { patchPostTitle },
+  })
+  const PostEditor = client.PostEditor as React.ComponentType<{ post: typeof post }>
+  render(<PostEditor post={post} />)
+  return (title: string) => {
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: title } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  }
+}
+
+it('sends the typed title and shows it until the server answers', async () => {
+  let finish!: (doc: typeof post) => void
+  const save = vi.fn(
+    () =>
+      new Promise<typeof post>((resolve) => {
+        finish = resolve
+      }),
+  )
+  edit(save)('New words')
+  try {
+    expect(save).toHaveBeenCalledWith({ ...post, title: 'New words' })
+    expect(screen.getByDisplayValue('New words')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
+  } finally {
+    finish({ ...post, title: 'Saved words' })
+  }
+  await screen.findByDisplayValue('Saved words')
+})
+
+it('restores the last saved title and explains a failed save', async () => {
+  const save = vi
+    .fn<Save>()
+    .mockResolvedValueOnce({ ...post, title: 'Saved' })
+    .mockRejectedValueOnce(new Error('offline'))
+  const submit = edit(save)
+  submit('First edit')
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false),
+  )
+  submit('Second edit')
+  expect((await screen.findByRole('alert')).textContent).toMatch(/could not save/i)
+  await waitFor(() => expect(screen.getByRole('textbox')).toHaveProperty('value', 'Saved'))
+})
+
+it('keeps the conflict message distinct and dismissible', async () => {
+  const save = vi.fn<Save>().mockRejectedValue({ code: 'BarkparkConflictError' })
+  edit(save)('New words')
+  expect((await screen.findByRole('alert')).textContent).toMatch(/someone else saved first/i)
+  expect(screen.getByRole('textbox')).toHaveProperty('value', 'Old')
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('does not submit an empty title', () => {
+  const save = vi.fn<Save>().mockResolvedValue(post)
+  edit(save)('')
+  expect(save).not.toHaveBeenCalled()
+})
