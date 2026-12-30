@@ -151,13 +151,25 @@ defmodule BarkparkWeb.Studio.KeylessRowRerenderInsertTest do
     assert held(a) == ["doc[sections][0].items[0].rt"]
   end
 
-  # Every bp:rt-remote push so far: the last number per input name.
-  defp drain(a, acc \\ %{}) do
+  # Every bp:rt-remote push so far: the last number per input name. Each call
+  # follows a mount, a save or a Reload that sends some; red when the newest
+  # number the server gave is not among them.
+  defp drain(a) do
+    seqs = pushed(a, %{})
+    newest = :sys.get_state(a.pid).socket.assigns[:editor_rt_seq]
+
+    assert newest in Map.values(seqs),
+           "bp:rt-remote did not bring A number #{inspect(newest)}: #{inspect(seqs)}"
+
+    seqs
+  end
+
+  defp pushed(a, acc) do
     {ref, _, _} = a.proxy
 
     receive do
       {^ref, {:push_event, "bp:rt-remote", %{values: v}}} ->
-        drain(
+        pushed(
           a,
           Enum.reduce(v, acc, fn {n, %{seq: s}}, m -> Map.update(m, n, s, &max(&1, s)) end)
         )

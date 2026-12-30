@@ -15,14 +15,34 @@ defmodule BarkparkWeb.Studio.ObjectRichTextHeldAgainTest do
 
   setup %{conn: conn}, do: setup_doc(conn)
 
-  defp pushes(view, acc \\ []) do
+  # The values pushed to A since the last call, in order. Each call follows a
+  # save or a post that sends A one: done when the newest number the server
+  # gave is here, red when it does not come in 300 ms.
+  defp pushes(view, acc \\ [], left \\ 30) do
+    newest = :sys.get_state(view.pid).socket.assigns[:editor_rt_seq]
+    acc = pushed(view, acc)
+
+    cond do
+      Enum.any?(acc, &(&1.seq == newest)) ->
+        Enum.reverse(acc)
+
+      left == 0 ->
+        flunk("bp:rt-remote did not bring A number #{inspect(newest)} in 300 ms")
+
+      true ->
+        Process.sleep(10)
+        pushes(view, acc, left - 1)
+    end
+  end
+
+  defp pushed(view, acc) do
     {ref, _, _} = view.proxy
 
     receive do
       {^ref, {:push_event, "bp:rt-remote", %{values: %{"doc[meta].rt" => v}}}} ->
-        pushes(view, [v | acc])
+        pushed(view, [v | acc])
     after
-      300 -> Enum.reverse(acc)
+      0 -> acc
     end
   end
 
@@ -49,7 +69,8 @@ defmodule BarkparkWeb.Studio.ObjectRichTextHeldAgainTest do
       {a, b} = {open(c), open(c)}
       b_saves_rt(b, c, h(["one two", "three four", "x"]), ["one two", "three four", "x"])
       page = Enum.reduce(pushes(a), page(), &got(&2, &1, true))
-      _ = pushes(b)
+      # B's socket has read what was sent to it.
+      render(b)
 
       # B1 waits on A's page (A typing).
       b_saves_rt(b, c, h(["one two", "THREE four", "x"]), ["one two", "THREE four", "x"])
@@ -63,7 +84,8 @@ defmodule BarkparkWeb.Studio.ObjectRichTextHeldAgainTest do
 
       assert html =~ @banner
       page = Enum.reduce(pushes(a), page, &got(&2, &1, false))
-      _ = pushes(b)
+      # B's socket has read what was sent to it.
+      render(b)
 
       # Second hold: B3 changes p1 again and p3; A posts again, not drawn.
       html =
@@ -90,7 +112,8 @@ defmodule BarkparkWeb.Studio.ObjectRichTextHeldAgainTest do
       {a, b} = {open(c), open(c)}
       b_saves_rt(b, c, h(["one two", "three four", "x"]), ["one two", "three four", "x"])
       page = Enum.reduce(pushes(a), page(), &got(&2, &1, true))
-      _ = pushes(b)
+      # B's socket has read what was sent to it.
+      render(b)
 
       html =
         b_then(unquote(mode), a, b, c, ["one twB", "three four", "x"], fn ->
@@ -101,7 +124,8 @@ defmodule BarkparkWeb.Studio.ObjectRichTextHeldAgainTest do
       ps = pushes(a)
       page = Enum.reduce(ps, page, &got(&2, &1, true))
       shown = paras(List.last(ps)[:html])
-      _ = pushes(b)
+      # B's socket has read what was sent to it.
+      render(b)
 
       # A's page posts the view it drew, unchanged; B3 changes p3.
       html =

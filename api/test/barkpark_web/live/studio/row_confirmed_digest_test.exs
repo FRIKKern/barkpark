@@ -72,17 +72,32 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
     end
   end
 
-  # `onConfirmed`: every digest pushed since is taken.
-  defp confirmed(view, seen) do
+  # `onConfirmed`: every digest pushed since is taken. After a held post
+  # none is due, so that wait is the full one.
+  defp confirmed(view, seen, wait \\ 300) do
     %{proxy: {ref, _topic, _}} = view
 
     receive do
       {^ref, {:push_event, "bp:form-confirmed", %{oks: oks}}} ->
-        confirmed(view, Enum.reduce(Map.keys(oks), seen, &take_ok(&2, &1, oks)))
+        confirmed(view, take_oks(seen, oks), wait)
     after
-      300 -> seen
+      wait -> seen
     end
   end
+
+  # The same after an autosave that landed: it sends the digest of the input
+  # at `at` (`RowConfirmed.confirm/4`) with its reply, and is red without it.
+  defp confirmed_at(view, seen, at) do
+    %{proxy: {ref, _topic, _}} = view
+
+    assert_receive {^ref, {:push_event, "bp:form-confirmed", %{oks: %{^at => _} = oks}}},
+                   300,
+                   "A's autosave confirmed no digest of #{at}: no test"
+
+    confirmed(view, take_oks(seen, oks), 0)
+  end
+
+  defp take_oks(seen, oks), do: Enum.reduce(Map.keys(oks), seen, &take_ok(&2, &1, oks))
 
   # `onRemoteValues` for the input `focused` A types in: `takeFocused` sets
   # it to the pushed value when it still shows `was`, and `recordSeen` takes
@@ -127,7 +142,7 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
     seen = born(a, drawn_seen(a), inputs)
     a_posts(a, inputs, seen, words, at)
     assert eventually(fn -> words in Enum.map(notes(c), &elem(&1, 1)) end)
-    {a, Map.put(inputs, at, words), confirmed(a, seen)}
+    {a, Map.put(inputs, at, words), confirmed_at(a, seen, at)}
   end
 
   # A's page born on [r1 "n1"], its socket dirty as after a save of `key`
