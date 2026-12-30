@@ -11,7 +11,6 @@
 // here, before any request — the button is disabled and says who holds it.
 // When the SERVER refuses something we could not have foreseen, its own words
 // are what appears in the notice line, verbatim.
-import { useCallback, useState } from 'react'
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -39,15 +38,34 @@ import { useTaskTriage } from '../tasks/useTaskTriage'
 import { useTheme, type Theme } from '../ui/theme'
 import { scale } from '../ui/typography'
 
+export interface TaskDraft {
+  pulse: string
+  evidence?: { index: number; criterion: string; met: boolean; text: string }
+}
+
+function uniqueCriterionIndex(state: TriageState, wording: string): number | undefined {
+  let match: number | undefined
+  for (const [index, row] of (state.detail?.doc.criteria ?? []).entries()) {
+    if (row.criterion !== wording) continue
+    if (match !== undefined) return undefined
+    match = index
+  }
+  return match
+}
+
 export function TaskDetailScreen({
   connection,
   docId,
+  draft,
+  onDraftChange,
   fallbackTitle,
   onBack,
   onOpenTask,
 }: {
   connection: InstanceConnection
   docId: string
+  draft: TaskDraft
+  onDraftChange: (update: (prev: TaskDraft) => TaskDraft) => void
   fallbackTitle?: string
   onBack: () => void
   /** Navigate to another task (parent / child) — the list screen owns the
@@ -59,25 +77,21 @@ export function TaskDetailScreen({
     connection,
     docId,
   )
-  const [pulseDraft, setPulseDraft] = useState('')
-  const [evidenceFor, setEvidenceFor] = useState<{ index: number; met: boolean } | undefined>(
-    undefined,
-  )
-  const [evidenceDraft, setEvidenceDraft] = useState('')
+  const { evidence } = draft
+  const stampIndex = evidence === undefined ? undefined : uniqueCriterionIndex(state, evidence.criterion)
+  const closeEvidence = () => onDraftChange((prev) => ({ pulse: prev.pulse }))
 
-  const submitStamp = useCallback(() => {
-    if (evidenceFor === undefined) return
-    stamp(evidenceFor.index, evidenceFor.met, evidenceDraft)
-    setEvidenceFor(undefined)
-    setEvidenceDraft('')
-  }, [evidenceFor, evidenceDraft, stamp])
+  const submitStamp = () => {
+    if (evidence === undefined || stampIndex === undefined) return
+    if (stamp(stampIndex, evidence.met, evidence.text)) closeEvidence()
+  }
 
-  const submitPulse = useCallback(() => {
-    const text = pulseDraft.trim()
+  const submitPulse = () => {
+    const text = draft.pulse.trim()
     if (text === '') return
     pulse(text)
-    setPulseDraft('')
-  }, [pulseDraft, pulse])
+    onDraftChange((prev) => ({ ...prev, pulse: '' }))
+  }
 
   const doc = state.detail?.doc
   const title = doc?.title ?? fallbackTitle ?? docId
@@ -113,9 +127,11 @@ export function TaskDetailScreen({
         <CriteriaBlock
           state={state}
           theme={theme}
+          noteOpen={evidence !== undefined}
           onStampRequested={(index, met) => {
-            setEvidenceFor({ index, met })
-            setEvidenceDraft('')
+            const criterion = doc?.criteria[index]?.criterion
+            if (criterion === undefined) return
+            onDraftChange((prev) => ({ ...prev, evidence: { index, criterion, met, text: '' } }))
           }}
         />
         <ChildrenBlock state={state} theme={theme} onOpenTask={onOpenTask} />
@@ -127,6 +143,7 @@ export function TaskDetailScreen({
   const claimFence = fenceCheck(doc, state.worker, 'claim')
   const holdsIt = stampFence.allowed
   const busy = state.pending !== undefined
+  const stampDisabled = busy || stampIndex === undefined
 
   return (
     <KeyboardAvoidingView
@@ -162,27 +179,47 @@ export function TaskDetailScreen({
 
       {state.phase === 'ready' && (
         <View style={[styles.actionBar, { borderTopColor: theme.border, backgroundColor: theme.surface }]}>
-          {evidenceFor !== undefined ? (
+          {holdsIt && evidence !== undefined && (
+            <View style={styles.noteLabel}>
+              <Text style={[styles.metaText, { color: theme.text }]} numberOfLines={2}>
+                {evidence.criterion}
+              </Text>
+              {stampIndex === undefined && (
+                <Text style={[styles.metaText, { color: theme.danger }]}>
+                  This wording must match exactly one criterion before you can send.
+                </Text>
+              )}
+            </View>
+          )}
+          {holdsIt && evidence !== undefined ? (
             <View style={styles.stampRow}>
               <TextInput
                 style={[styles.input, { color: theme.text, borderColor: theme.border }]}
                 placeholder={
-                  evidenceFor.met
+                  evidence.met
                     ? 'Evidence for the met flip (required)…'
                     : 'What was tried, honestly (required)…'
                 }
                 placeholderTextColor={theme.textMuted}
-                value={evidenceDraft}
-                onChangeText={setEvidenceDraft}
+                value={evidence.text}
+                onChangeText={(text) =>
+                  onDraftChange((prev) =>
+                    prev.evidence?.index === evidence.index &&
+                    prev.evidence.criterion === evidence.criterion &&
+                    prev.evidence.met === evidence.met
+                      ? { ...prev, evidence: { ...prev.evidence, text } }
+                      : prev,
+                  )
+                }
                 multiline
                 autoFocus
               />
-              <Pressable accessibilityRole="button" onPress={submitStamp} disabled={busy}>
-                <Text style={[styles.action, { color: busy ? theme.textMuted : theme.accent }]}>
-                  {evidenceFor.met ? 'Stamp met' : 'Record miss'}
+              <Pressable accessibilityRole="button" onPress={submitStamp} disabled={stampDisabled}>
+                <Text style={[styles.action, { color: stampDisabled ? theme.textMuted : theme.accent }]}>
+                  {evidence.met ? 'Stamp met' : 'Record miss'}
                 </Text>
               </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => setEvidenceFor(undefined)}>
+              <Pressable accessibilityRole="button" onPress={closeEvidence}>
                 <Text style={[styles.action, { color: theme.textMuted }]}>Cancel</Text>
               </Pressable>
             </View>
@@ -192,8 +229,8 @@ export function TaskDetailScreen({
                 style={[styles.input, { color: theme.text, borderColor: theme.border }]}
                 placeholder="Pulse: what are you doing right now?"
                 placeholderTextColor={theme.textMuted}
-                value={pulseDraft}
-                onChangeText={setPulseDraft}
+                value={draft.pulse}
+                onChangeText={(text) => onDraftChange((prev) => ({ ...prev, pulse: text }))}
                 multiline
               />
               <Pressable accessibilityRole="button" onPress={submitPulse} disabled={busy}>
@@ -315,16 +352,18 @@ function ClaimBlock({ state, theme }: { state: TriageState; theme: Theme }) {
 function CriteriaBlock({
   state,
   theme,
+  noteOpen,
   onStampRequested,
 }: {
   state: TriageState
   theme: Theme
+  noteOpen: boolean
   onStampRequested: (index: number, met: boolean) => void
 }) {
   const rows = criteriaView(state)
   if (rows.length === 0) return null
   const progress = progressView(state)
-  const canStamp = fenceCheck(state.detail?.doc, state.worker, 'stamp').allowed
+  const canStamp = !noteOpen && fenceCheck(state.detail?.doc, state.worker, 'stamp').allowed
   return (
     <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <Text style={[styles.cardTitle, { color: theme.textMuted }]}>
@@ -511,6 +550,7 @@ const styles = StyleSheet.create({
   criterionActions: { flexDirection: 'row', gap: 16, marginTop: 2 },
   metaText: { ...scale.xs },
   actionBar: { borderTopWidth: 1, padding: 10, paddingBottom: 26 },
+  noteLabel: { gap: 4, marginBottom: 6 },
   stampRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   input: {
     flex: 1,

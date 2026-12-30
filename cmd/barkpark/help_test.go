@@ -148,3 +148,123 @@ func TestHelpScrollNeverOverclamps(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpScrollAfterResize(t *testing.T) {
+	small := tea.WindowSizeMsg{Width: 80, Height: 16}
+	large := tea.WindowSizeMsg{Width: 100, Height: 32}
+	narrow := tea.WindowSizeMsg{Width: 46, Height: 32}
+	for _, tc := range []struct {
+		name       string
+		from, to   tea.WindowSizeMsg
+		jump, step string
+		delta      int
+	}{
+		{"grow", small, large, "G", "k", -1},
+		{"widen", narrow, large, "G", "k", -1},
+		{"shrink", large, small, "G", "j", 1},
+		{"top", small, large, "g", "j", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDesk(t)
+			d.send("initial size", tc.from)
+			d.press("?", tc.jump)
+			old := d.m.helpScroll
+			d.send("resize", tc.to)
+			top := minInt(old, helpMaxScroll(d.m.width, d.m.paneHeight()))
+			before := d.m.View()
+			d.press(tc.step)
+			if d.m.helpScroll != top+tc.delta || d.m.View() == before {
+				t.Fatalf("%s from visible row %d: got row %d, want a visible move to %d",
+					tc.step, top, d.m.helpScroll, top+tc.delta)
+			}
+		})
+	}
+}
+
+func TestDiffScrollAfterResize(t *testing.T) {
+	d := newDesk(t)
+	d.send("initial size", tea.WindowSizeMsg{Width: 80, Height: 16})
+	d.m.diffOpen = true
+	d.m.diffLines = strings.Fields(strings.Repeat("old new ", 30))
+	d.press("G")
+	d.send("resize", tea.WindowSizeMsg{Width: 100, Height: 32})
+	before := d.m.View()
+	d.press("k")
+	if want := d.m.diffMaxScroll(d.m.paneHeight()) - 1; d.m.diffScroll != want || d.m.View() == before {
+		t.Fatalf("k after resize: got row %d, want a visible move to %d", d.m.diffScroll, want)
+	}
+}
+
+func TestScrollThroughHiddenResize(t *testing.T) {
+	visible := tea.WindowSizeMsg{Width: 46, Height: 32}
+	for _, tc := range []struct {
+		name   string
+		hidden tea.WindowSizeMsg
+		diff   bool
+	}{
+		{"help controls only", tea.WindowSizeMsg{Width: 100, Height: 5}, false},
+		{"help too short", tea.WindowSizeMsg{Width: 100, Height: 4}, false},
+		{"help zero size", tea.WindowSizeMsg{}, false},
+		{"diff too narrow", tea.WindowSizeMsg{Width: 15, Height: 42}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDesk(t)
+			d.send("initial size", visible)
+			scroll := func() int { return d.m.helpScroll }
+			if tc.diff {
+				d.m.diffOpen = true
+				d.m.diffLines = strings.Fields(strings.Repeat("old new ", 30))
+				scroll = func() int { return d.m.diffScroll }
+			} else {
+				d.press("?")
+			}
+			d.press("G")
+			row, before := scroll(), d.m.View()
+			d.send("hide", tc.hidden)
+			d.send("restore", visible)
+			if scroll() != row || d.m.View() != before {
+				t.Fatalf("restored row %d, want the same view at row %d", scroll(), row)
+			}
+			d.press("k")
+			if scroll() != row-1 || d.m.View() == before {
+				t.Fatalf("first k after restore: got row %d, want a visible move to %d", scroll(), row-1)
+			}
+		})
+	}
+}
+
+func TestHelpResizeVisibleRows(t *testing.T) {
+	for _, width := range []int{46, 100} {
+		seen, hidden := false, false
+		for height := 1; height <= 12; height++ {
+			d := newDesk(t)
+			d.send("initial size", tea.WindowSizeMsg{Width: 32, Height: 16})
+			d.press("?", "G")
+			saved := d.m.helpScroll
+			d.send("too short", tea.WindowSizeMsg{Width: 100, Height: 4})
+			d.send("too narrow", tea.WindowSizeMsg{Width: 15, Height: 32})
+			d.send("resize", tea.WindowSizeMsg{Width: width, Height: height})
+			last := helpMaxScroll(width, d.m.paneHeight())
+			if saved <= last {
+				t.Fatalf("need a resize that would move row %d, got limit %d", saved, last)
+			}
+			// Bubble Tea keeps the bottom of an oversized frame. On the last
+			// page the final description ends in "entry" at both widths.
+			lines := strings.Split(d.m.View(), "\n")
+			screen := strings.Join(lines[maxInt(0, len(lines)-height):], "\n")
+			want := saved
+			if strings.Contains(screen, "entry") {
+				seen = true
+				want = last
+			} else {
+				hidden = true
+			}
+			if d.m.helpScroll != want {
+				t.Errorf("%dx%d: got row %d, want %d with this screen:\n%s", width, height, d.m.helpScroll, want, screen)
+			}
+		}
+		if !seen || !hidden {
+			t.Fatalf("width %d: did not exercise both hidden and visible Help text", width)
+		}
+	}
+}

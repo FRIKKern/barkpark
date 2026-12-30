@@ -196,6 +196,80 @@ func TestParseVercelArgsStatic(t *testing.T) {
 	}
 }
 
+// Keep the real Vercel CLI off PATH. An empty expectation forbids even a link.
+func expectVercelCalls(t *testing.T, want string) {
+	t.Helper()
+	bin := t.TempDir()
+	log := filepath.Join(bin, "calls")
+	const stub = `#!/bin/sh
+echo "$@" >> "$VERCEL_CALLS" || exit 1
+if [ "$1" = deploy ]; then echo https://static-test.vercel.app; fi
+`
+	if err := os.WriteFile(filepath.Join(bin, "vercel"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("VERCEL_CALLS", log)
+	t.Cleanup(func() {
+		got, err := os.ReadFile(log)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("vercel calls = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestVercelStaticRejectsNoDeploy(t *testing.T) {
+	const msg = "--static and --no-deploy cannot be used together. Nothing was deployed."
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"static first", []string{"--static", dir, "--no-deploy"}},
+		{"no-deploy first", []string{"--no-deploy", "--static", dir}},
+		{"before staging", []string{"--static=" + filepath.Join(dir, "missing"), "--no-deploy"}},
+		{"empty path", []string{"--static=", "--no-deploy"}},
+	} {
+		for _, format := range []string{"table", "json", "yaml"} {
+			t.Run(tc.name+"/"+format, func(t *testing.T) {
+				expectVercelCalls(t, "")
+				var stdout, stderr bytes.Buffer
+				w := newWriter(&stdout, &stderr)
+				w.output = format
+				if code := runVercelQuickSetup(w, globals{}, tc.args); code != exitUsage {
+					t.Errorf("exit = %d, want %d", code, exitUsage)
+				}
+				if format == "table" {
+					if stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), "bp: "+msg+"\nusage: bp vercel quick-setup") {
+						t.Errorf("want usage error on stderr, got stdout=%q stderr=%q", stdout.String(), stderr.String())
+					}
+					return
+				}
+				want := `{"error":{"code":"usage","message":"` + msg + `"},"ok":false}` + "\n"
+				if format == "yaml" {
+					want = "error:\n  code: usage\n  message: " + msg + "\nok: false\n"
+				}
+				if stdout.String() != want || stderr.Len() != 0 {
+					t.Errorf("want %q on stdout, got stdout=%q stderr=%q", want, stdout.String(), stderr.String())
+				}
+			})
+		}
+	}
+}
+
+func TestVercelStaticDeploysToProduction(t *testing.T) {
+	dir := t.TempDir()
+	expectVercelCalls(t, "link --yes --project "+filepath.Base(dir)+"\ndeploy --prod --yes\n")
+	var stdout, stderr bytes.Buffer
+	w := newWriter(&stdout, &stderr)
+	if code := runVercelQuickSetup(w, globals{}, []string{"--static", dir}); code != exitOK {
+		t.Fatalf("static exit = %d, stderr=%q", code, stderr.String())
+	}
+}
+
 // STATIC mode must skip ALL Barkpark steps: with --static, runVercelQuickSetup
 // routes straight to the static branch BEFORE any token resolution, workspace
 // POST, or backed-mode required-flag enforcement. We make the assertion
@@ -307,6 +381,8 @@ func jsonMachineWriter(stdout, stderr *bytes.Buffer) *writer {
 // all human progress chatter (▸ / ✓) is diverted to stderr so a scripted caller
 // can `jq` stdout. Driven against an httptest fake so no network is touched.
 func TestVercelQuickSetupJSONNoDeploy(t *testing.T) {
+	expectVercelCalls(t, "")
+
 	// Neutralise ambient BARKPARK_* so only the flag layer (g.server/g.token)
 	// resolves the context.
 	// axi-b4: derived from the shared dialect lists rather than typed.

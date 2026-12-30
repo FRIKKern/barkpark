@@ -191,7 +191,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
       # step.
       count_fun =
         if suggest?,
-          do: fn q -> {count_only(q), %{}} end,
+          do: fn q -> {count_only(q, opts), %{}} end,
           else: fn q -> count_and_facets(q, scope, opts) end
 
       fallback_arms = if suggest?, do: :names_typo, else: :broad
@@ -273,9 +273,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
             []
 
           # `?collapse=` keeps the best hit of each group (task-3bbf99d2bce8ee51):
-          # the same order as without it (the field order, or the ranking over
-          # the whole match with the pool first), walked in chunks until the
-          # page's groups are found. Without `collapse` nothing below changes.
+          # use the field order or rank the whole match with the pool first.
           is_binary(collapse) ->
             ordered =
               case order do
@@ -362,17 +360,13 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # ── Collapse (task-3bbf99d2bce8ee51) ─────────────────────────────────────
   #
   # A hit's group is the value of a top-level field (`title` and `status` read
-  # their columns); a hit with no value is its own group. The page keeps the
-  # first hit of each group in `ordered`'s order, reading `(id, key)` in
-  # chunks of @collapse_chunk and stopping at @collapse_scan rows, so one huge
-  # group cannot make a page read the whole match.
-  @collapse_chunk 200
-  @collapse_scan 5_000
+  # their columns). Keep missing values in their own groups even when a field
+  # value happens to equal another hit's id.
 
   defmacrop collapse_key(d, spec) do
     quote do
       fragment(
-        "coalesce(CASE ? WHEN 'title' THEN CASE WHEN NOT ? THEN ? END WHEN 'status' THEN ? ELSE ? ->> ? END, ?::text)",
+        "coalesce('value:' || CASE ? WHEN 'title' THEN CASE WHEN NOT ? THEN ? END WHEN 'status' THEN ? ELSE ? ->> ? END, 'id:' || ?::text)",
         ^elem(unquote(spec), 0),
         ReaderTitle.hidden_row(unquote(d), elem(unquote(spec), 1)),
         unquote(d).title,
@@ -385,36 +379,20 @@ defmodule Barkpark.Search.DocumentsRetriever do
   end
 
   defp collapse_page(ordered, field, offset, limit, fields) do
-    keyed = ordered |> exclude(:select) |> select([d], {d.id, collapse_key(d, field)})
-    ids = collapse_walk(keyed, offset + limit, 0, MapSet.new(), [])
+    # Ecto prepends the DISTINCT ON key to the search order, keeping the
+    # first id per group. Page those ids in the original search order.
+    representatives =
+      ordered
+      |> exclude(:select)
+      |> distinct([d], asc: collapse_key(d, field))
+      |> select([d], d.id)
 
-    ids = ids |> Enum.drop(offset) |> Enum.take(limit)
-
-    by_id =
-      from(d in Document, where: d.id in ^ids)
-      |> maybe_light_select(fields)
-      |> Repo.all(@planned_per_call)
-
-    by_id = Map.new(by_id, &{&1.id, &1})
-    for id <- ids, doc = Map.get(by_id, id), do: doc
-  end
-
-  defp collapse_walk(_keyed, need, scanned, _seen, acc)
-       when length(acc) >= need or scanned >= @collapse_scan,
-       do: Enum.reverse(acc)
-
-  defp collapse_walk(keyed, need, scanned, seen, acc) do
-    rows =
-      keyed |> limit(^@collapse_chunk) |> offset(^scanned) |> Repo.all(@planned_per_call)
-
-    {seen, acc} =
-      Enum.reduce(rows, {seen, acc}, fn {id, key}, {seen, acc} ->
-        if MapSet.member?(seen, key), do: {seen, acc}, else: {MapSet.put(seen, key), [id | acc]}
-      end)
-
-    if length(rows) < @collapse_chunk,
-      do: Enum.reverse(acc),
-      else: collapse_walk(keyed, need, scanned + @collapse_chunk, seen, acc)
+    ordered
+    |> where([d], d.id in subquery(representatives))
+    |> limit(^limit)
+    |> offset(^offset)
+    |> maybe_light_select(fields)
+    |> Repo.all(@planned_per_call)
   end
 
   # How many matched documents each listed hit's group holds, by `doc_id`.
@@ -989,12 +967,21 @@ defmodule Barkpark.Search.DocumentsRetriever do
     )
   end
 
-  # The suggestion fast path's count: the match set's size, without facets.
-  defp count_only(base) do
-    base
-    |> exclude(:order_by)
-    |> select([d], count(d.id))
-    |> Repo.one(@planned_per_call)
+  # Suggestions skip facets but count the same groups as a full search.
+  defp count_only(base, opts) do
+    base = exclude(base, :order_by)
+
+    query =
+      case opts[:collapse] do
+        name when is_binary(name) ->
+          field = {name, opts[:title_policy]}
+          select(base, [d], count(collapse_key(d, field), :distinct))
+
+        _ ->
+          select(base, [d], count(d.id))
+      end
+
+    Repo.one(query, @planned_per_call)
   end
 
   # {type, field} -> may THIS caller read that field on that type? Resolved once

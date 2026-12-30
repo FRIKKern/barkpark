@@ -3,7 +3,9 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
   A desk list's "…" menu (J25, J55), the TanStack Studio's `ListMenu`
   (`app/src/components/Structure.tsx`): "List options" opens the sorts, the
   type's own orderings first (or its title field), then Last Edited,
-  Created and Default sort. A pick reads the list again in that order.
+  Created and Default sort. A pick reads the list again in that order, and a
+  search of it too; with no pick a search is ranked (`ListSearch`), an order
+  no sort here names, so none is checked.
 
   The pick sticks per type and per editor in the same place the TanStack
   Studio keeps it, `Barkpark.UserPrefs` key `"studio.lists"`
@@ -37,6 +39,11 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
     doc: "the sort the list reads in with no pick (`default/2`)"
   )
 
+  attr(:drawn, :any,
+    default: :list,
+    doc: "the order of the rows on screen (`ListSearch.sorted/1`)"
+  )
+
   attr(:orderings, :list, default: [])
   attr(:named, :list, default: [], doc: "the type's `desk.sortOrderings` (`%{name, title}`)")
   attr(:myself, :any, required: true)
@@ -49,11 +56,22 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
   def menu(assigns) do
     # No pick reads in the default order: its item carries the check, and
     # "Default sort" says it is already in use, as the TanStack Studio's.
+    # A search has its own default, so there the default's sort is a pick too.
+    {current, at_default?} =
+      case assigns.drawn do
+        {:search, sorted} ->
+          {sorted, is_nil(assigns.sort)}
+
+        :list ->
+          {assigns.sort || assigns.default,
+           is_nil(assigns.sort) or assigns.sort == assigns.default}
+      end
+
     assigns =
       assign(assigns,
         menu_id: assigns.id <> "-menu",
-        current: assigns.sort || assigns.default,
-        at_default?: is_nil(assigns.sort) or assigns.sort == assigns.default
+        current: current,
+        at_default?: at_default?
       )
 
     ~H"""

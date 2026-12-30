@@ -1288,7 +1288,7 @@ defmodule Barkpark.Tasks.Board do
     |> Enum.flat_map(fn c ->
       case c.labels do
         [] -> [{nil, c}]
-        labels -> Enum.map(labels, fn l -> {l, c} end)
+        labels -> Enum.map(Enum.uniq(labels), fn l -> {l, c} end)
       end
     end)
     |> Enum.group_by(fn {k, _} -> k end, fn {_, c} -> c end)

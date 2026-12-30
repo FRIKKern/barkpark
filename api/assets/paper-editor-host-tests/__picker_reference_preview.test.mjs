@@ -104,6 +104,36 @@ await check("an id that already carries asset- is not prefixed twice", async () 
   assert.ok(!requested[0].includes("asset-asset-"), requested[0]);
 });
 
+for (const mode of ["reference", "object"]) {
+  for (const action of ["replace", "clear"]) {
+    await check(`late preview after ${action} in ${mode} mode`, async () => {
+      const el = picker();
+      el.getAttribute = (name) => name === "value-mode" ? mode : null;
+      el._emit = () => {};
+      const fetch = sandbox.fetch;
+      let release;
+      sandbox.fetch = (url) => new Promise((resolve) => { release = () => resolve(fetch(url)); });
+      el.value = mode === "reference" ? "a97b" : JSON.stringify({ asset: { _ref: "asset-a97b" } });
+      sandbox.fetch = fetch;
+      assert.equal(typeof release, "function", "the first preview is pending");
+
+      if (action === "clear") el._clearValue();
+      else el.value = mode === "reference" ? "b123" : JSON.stringify({ url: "/b.png", assetId: "b123" });
+      const renders = el._rendered;
+      release();
+      await new Promise(setImmediate);
+      const url = action === "replace" && mode === "object" ? "/b.png" : "";
+      if (mode === "object") {
+        el.setPart("alt", "New description");
+        assert.equal(JSON.parse(el.value || "{}").url || "", url);
+      }
+      assert.equal(el._meta.url, url);
+      assert.equal(el._meta.mime, "");
+      assert.equal(el._rendered, renders);
+    });
+  }
+}
+
 // The mount path: a reference stores the bare uuid, which the value parser
 // reads as a "url". Before the fix the picker painted <img src="a97bf457-…">
 // and never asked for the asset. Only something an <img> can load may skip

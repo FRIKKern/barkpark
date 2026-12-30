@@ -8,7 +8,7 @@
 // walk written for a test — paint them progressively?
 //
 // The frames in internal/pdrender/testdata/chat_stable_frames_real.json were
-// captured off guerrilla.barkpark.cloud by tooling/chat-drive/drive.sh (D41
+// captured off guerrilla.barkpark.cloud (D41
 // safety law: plan mode, no plan card ever allowed, session archived, minted
 // token revoked by body) and re-checked against the contract offline by
 // tooling/chat-drive/assert-stable-capture.py over the raw events.log.

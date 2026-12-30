@@ -24,6 +24,9 @@ defmodule Barkpark.Media.Delivery.Search do
 
   @doc """
   Search media assets. Returns `{files, total, facets, meta}`.
+
+  `total` counts every match, also those before a cursor. `meta.has_more` says
+  whether any come after this page.
   """
   @spec search(String.t(), keyword()) :: {[MediaFile.t()], non_neg_integer(), map(), map()}
   def search(dataset, opts \\ []) when is_binary(dataset) do
@@ -86,10 +89,15 @@ defmodule Barkpark.Media.Delivery.Search do
           |> mark_cursorable(sort_plan(inner_opts))
         end
 
-      {files, total || 0}
+      total = total || 0
+
+      {{files, more?(query, files, total, inner_opts)}, total}
     end
 
-    {files, total, recovery} = QueryPipeline.media_recovery(parsed, config, search_fn)
+    {page, total, recovery} = QueryPipeline.media_recovery(parsed, config, search_fn)
+
+    # When no pass matched, recovery answers a bare [] instead of a page.
+    {files, has_more} = if page == [], do: {[], false}, else: page
 
     facets =
       case Keyword.get(opts, :facets, []) do
@@ -105,7 +113,8 @@ defmodule Barkpark.Media.Delivery.Search do
     meta = %{
       parsed: QueryParser.to_map(parsed),
       highlights: highlights,
-      recovery: recovery
+      recovery: recovery,
+      has_more: has_more
     }
 
     {files, total, facets, meta}
@@ -345,6 +354,31 @@ defmodule Barkpark.Media.Delivery.Search do
     |> Enum.take(limit)
   end
 
+  # Whether any match comes after this page. A page that is not full is the last.
+  #
+  # `total` counts from the first match, so it settles a page cut by offset. It
+  # does not say how many matches lie before a cursor. There, look for one row
+  # past the page's last: same filters, same bound as the cursor that would be
+  # handed out. The rows `paginate_ids/2` already read cannot answer this: an
+  # image with several asset documents fills them with repeats. The cost is one
+  # `LIMIT 1` read, only on a full page after a cursor.
+  defp more?(query, files, total, opts) do
+    limit = Keyword.get(opts, :limit, 50)
+    offset = Keyword.get(opts, :offset, 0)
+    plan = sort_plan(opts)
+
+    cond do
+      files == [] or length(files) < limit ->
+        false
+
+      cursor_applies?(plan, Keyword.get(opts, :cursor)) ->
+        query |> apply_cursor(plan, encode_cursor(List.last(files))) |> Repo.exists?()
+
+      true ->
+        offset + length(files) < total
+    end
+  end
+
   # Stamp the page's rows with whether the sort they were served in can be paged
   # by the `(inserted_at, id)` cursor token. Read by `next_cursor/1`.
   defp mark_cursorable(files, plan) do
@@ -372,6 +406,12 @@ defmodule Barkpark.Media.Delivery.Search do
       _ -> query
     end
   end
+
+  # Whether `apply_cursor/3` narrows the page. If not, the page starts at the top.
+  defp cursor_applies?(plan, cursor) when is_binary(cursor),
+    do: cursorable_plan?(plan) and decode_cursor(cursor) != :error
+
+  defp cursor_applies?(_plan, _cursor), do: false
 
   defp keyset_where(query, {:created, :desc}, cursor_id, cursor_at) do
     where(

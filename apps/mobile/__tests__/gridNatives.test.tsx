@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { ReactElement, ReactNode } from 'react'
+import { isElement } from './support/walk'
 
 import { renderBlockNative, type BlockCtx } from '../src/papers/portabledoc/blocks'
 import { light, type Theme } from '../src/ui/theme'
@@ -45,10 +46,6 @@ const ENGINE_ERRORS: string[] = JSON.parse(
 /* ── element-tree helpers ───────────────────────────────────────────────────── */
 
 type Props = Record<string, unknown>
-
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
 
 function props(el: ReactElement): Props {
   return el.props as Props
