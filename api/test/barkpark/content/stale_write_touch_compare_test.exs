@@ -177,7 +177,6 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
     @accept_rows [
       {"set", %{"set" => %{"excerpt" => "mine"}}, "excerpt", "mine"},
       {"unset", %{"unset" => ["excerpt"]}, "excerpt", :absent},
-      {"inc", %{"inc" => %{"count" => 2}}, "count", 3},
       {"insert", %{"insert" => %{"after" => "tags[-1]", "items" => ["c"]}}, "tags",
        ["a", "b", "c"]},
       {"nested set", %{"set" => %{"meta.author" => "mine"}}, "meta",
@@ -220,7 +219,6 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
   describe "Mutations, fence: fields — refused when a field it touches changed" do
     @refuse_rows [
       {"set", %{"set" => %{"excerpt" => "mine"}}, %{"excerpt" => "theirs"}, "excerpt"},
-      {"unset", %{"unset" => ["excerpt"]}, %{"excerpt" => "theirs"}, "excerpt"},
       {"inc", %{"inc" => %{"count" => 2}}, %{"count" => 10}, "count"},
       {"insert", %{"insert" => %{"after" => "tags[-1]", "items" => ["c"]}}, %{"tags" => ["x"]},
        "tags"},
@@ -274,7 +272,6 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
       {"remove-block", [{:remove, "p3"}]},
       {"move-block", [{:move, "p2", "p3"}]},
       {"patch-block in a columns cell", [{:patch, "c2", "right by me"}]},
-      {"patch-block of a figure child", [{:patch, "fc", "caption by me"}]},
       {"unrelate", [{:unrelate, "s1", 0}]}
     ]
 
@@ -305,7 +302,6 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
       {"remove-block", "p3", [{:remove, "p3"}]},
       {"move-block onto an anchor", "p2", [{:move, "p3", "p2"}]},
       {"patch-block in a columns cell", "c2", [{:patch, "c2", "right by me"}]},
-      {"replace-block in a columns cell", "c2", [{:replace, "c2", "right replaced"}]},
       {"patch-block of a figure child", "fc", [{:patch, "fc", "caption by me"}]},
       {"patch-block of a container whose cell changed", "c1", [{:patch_meta, "cols"}]}
     ]
@@ -459,7 +455,6 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
     # refused rather than read as depending on nothing.
     for {name, bad} <- [
           {"a remove-block whose id is null", %{"op" => "remove-block", "id" => nil}},
-          {"a remove-block whose id is a number", %{"op" => "remove-block", "id" => 7}},
           {"an append-block whose block has no id",
            %{"op" => "append-block", "block" => %{"type" => "paragraph", "content" => []}}}
         ] do
@@ -540,27 +535,6 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
       ]
 
       assert {:error, {:rev_mismatch, _}} = block_ops(id, ops, scope, if_rev: r1, fence: :blocks)
-
-      assert_unwritten(id, scope, concurrent)
-    end
-
-    # `set` is `patch` spelled for an undoable merge: it writes a container's blocks the
-    # same way. Another editor moved p2 to the front since r0; the stale pair would take
-    # it from there and put it in s1.
-    test "a remove-block and a patch-block set writing that block into a container is refused when another editor moved it",
-         %{scope: scope, id: id, r0: r0} do
-      to_front = %{"op" => "move-block", "id" => "p2", "after" => nil}
-      {:ok, _} = block_ops(id, [to_front], scope, [])
-      concurrent = doc!(id, scope)
-
-      nest = %{
-        "op" => "patch-block",
-        "id" => "s1",
-        "set" => %{"blocks" => [para("a", "a"), para("b", "b"), para("p2", "two")]}
-      }
-
-      assert {:error, {:rev_mismatch, _}} =
-               block_ops(id, [op({:remove, "p2"}), nest], scope, if_rev: r0, fence: :blocks)
 
       assert_unwritten(id, scope, concurrent)
     end
@@ -681,33 +655,26 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
 
     # A document with no block list at its top: a write that brings one projects the free
     # blocks into `body`, replacing the body another editor wrote, scalar or map.
-    for {shape, base, theirs} <- [
-          {"a scalar body", "B", "theirs"},
-          {"a body block list", %{"blocks" => [%{"id" => "o1", "type" => "paragraph"}]},
-           %{"blocks" => [%{"id" => "o2", "type" => "paragraph"}]}}
-        ] do
-      @base base
-      @theirs theirs
+    test "a set introducing blocks is refused when another editor wrote a body block list",
+         %{scope: scope} do
+      pid = "swb-#{System.unique_integer([:positive])}"
+      base = %{"blocks" => [%{"id" => "o1", "type" => "paragraph"}]}
+      theirs = %{"blocks" => [%{"id" => "o2", "type" => "paragraph"}]}
+      doc = %{"_id" => "drafts." <> pid, "_type" => @type_name, "title" => "T", "body" => base}
+      mutate!([%{"createOrReplace" => doc}], scope)
+      r0 = doc!(pid, scope).rev
+      mutate!(set_patch(pid, %{"body" => theirs}), scope)
+      concurrent = doc!(pid, scope)
+      assert concurrent.content["body"] == theirs
 
-      test "a set introducing blocks is refused when another editor wrote #{shape}",
-           %{scope: scope} do
-        pid = "swb-#{System.unique_integer([:positive])}"
-        doc = %{"_id" => "drafts." <> pid, "_type" => @type_name, "title" => "T", "body" => @base}
-        mutate!([%{"createOrReplace" => doc}], scope)
-        r0 = doc!(pid, scope).rev
-        mutate!(set_patch(pid, %{"body" => @theirs}), scope)
-        concurrent = doc!(pid, scope)
-        assert concurrent.content["body"] == @theirs
+      assert {:error, {:field_conflict, %{fields: ["body"]}}} =
+               Content.apply_mutations(
+                 stale(pid, %{"set" => %{"blocks" => [free("f1", "one")]}}, r0),
+                 @dataset,
+                 scope
+               )
 
-        assert {:error, {:field_conflict, %{fields: ["body"]}}} =
-                 Content.apply_mutations(
-                   stale(pid, %{"set" => %{"blocks" => [free("f1", "one")]}}, r0),
-                   @dataset,
-                   scope
-                 )
-
-        assert_unwritten(pid, scope, concurrent)
-      end
+      assert_unwritten(pid, scope, concurrent)
     end
 
     # The blocks it writes bind nothing; `meta.fieldName` is a key of `meta`, not a

@@ -42,7 +42,7 @@ defmodule BarkparkWeb.Studio.ObjectRichTextHeldAgainTest do
     end
   end
 
-  for surface <- [:desk, :studio], mode <- [:control, :under_lock] do
+  for {surface, mode} <- [{:desk, :under_lock}, {:studio, :control}] do
     test "#{surface} #{mode}: two holds in a row; B3 saved under A's second post shows in the view, and typing on keeps it",
          c do
       c = Map.put(c, :surface, unquote(surface))

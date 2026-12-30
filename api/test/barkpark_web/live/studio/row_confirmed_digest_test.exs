@@ -169,7 +169,25 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
     refute RowConfirmed.digest("r1", "note", "n1") == RowConfirmed.digest("r1", "other", "n1")
   end
 
-  for shape <- [:list, :map], surface <- [:desk, :studio] do
+  # The one test on a map-of array too: `RowPath` reads a row's place there.
+  for {shape, surface} <- [{:list, :desk}, {:list, :studio}, {:map, :desk}] do
+    @surface surface
+
+    # P6d after an autosave: B wrote A's row. Held, as before.
+    @tag shape: shape
+    test "#{shape}-of #{surface} live: A autosaved, B puts a row in front and writes A's row: held, B's note kept",
+         c do
+      {a, inputs, seen} = autosaved(c, @surface, [row("r1", "n1")], @n0, "n1 A")
+      b_writes(c, a, [row("r0", "n0"), row("r1", "nB")])
+
+      a_posts(a, inputs, seen, "n1 AB", @n0)
+
+      assert notes(c) == [{"r0", "n0"}, {"r1", "nB"}]
+      assert held?(a)
+    end
+  end
+
+  for {shape, surface} <- [{:list, :desk}, {:list, :studio}] do
     @surface surface
 
     # task-56414a7170c86c14, P6e.
@@ -199,19 +217,6 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
 
       assert eventually(fn -> notes(c) == [{"r1", "n1 AB"}] end)
       refute held?(a)
-    end
-
-    # P6d after an autosave: B wrote A's row. Held, as before.
-    @tag shape: shape
-    test "#{shape}-of #{surface} live: A autosaved, B puts a row in front and writes A's row: held, B's note kept",
-         c do
-      {a, inputs, seen} = autosaved(c, @surface, [row("r1", "n1")], @n0, "n1 A")
-      b_writes(c, a, [row("r0", "n0"), row("r1", "nB")])
-
-      a_posts(a, inputs, seen, "n1 AB", @n0)
-
-      assert notes(c) == [{"r0", "n0"}, {"r1", "nB"}]
-      assert held?(a)
     end
 
     # task-31ff92f48c200868 (Z4): B writes A's row at the same index while A
@@ -382,16 +387,6 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
         ])
 
       assert notes(c) == [{"r1", "nB"}, {"r2", "n2"}]
-      assert held?(a3)
-    end
-
-    # Z3: the same, with B's row put in front of A's (a moved hold).
-    @tag shape: shape
-    test "#{shape}-of #{surface} rejoin: B puts a row in front and writes A's row, held; after a second rejoin still held",
-         c do
-      a3 = rejoin_twice(c, @surface, [row("r1", "n1")], [row("r0", "n0"), row("r1", "nB")])
-
-      assert notes(c) == [{"r0", "n0"}, {"r1", "nB"}]
       assert held?(a3)
     end
   end

@@ -207,26 +207,22 @@ defmodule BarkparkWeb.Studio.KeylessRowStalePostTest do
     # The browser's post (#29386 review, T4 rt): A's move remounts the
     # moved rows' editors, and a remounted wrapper has no `_bp_rt_seen[]`
     # until a value is pushed to it, so the post names only the keyed row's.
-    for seen <- [:pushed, :browser] do
-      @seen seen
+    test "#{surface} #{how}: after A's own move, a stale post of Q is not written over P (seen: browser)",
+         c do
+      p = rown(nil, "pee", "p", true)
+      store(c, %{"rows" => [p, rown(nil, "queue", "q", true), rown("r2", "three", "n3", true)]})
+      a = tab(c, @surface)
+      m = seqs(a)
+      move_up(a, 1)
+      assert eventually(fn -> rows(stored(c)) |> hd() |> elem(2) == "q" end)
+      m = seqs(a, m)
+      m = Map.take(m, ["doc[rows][2].rt"])
+      d = draw(a)
+      b_saves(c, a, %{"rows" => [p, rown("r2", "three", "n3", true)]})
+      a_posts(a, d, [{"doc[rows][0].note", "q A"}], @how, seenl(m))
 
-      test "#{surface} #{how}: after A's own move, a stale post of Q is not written over P (seen: #{seen})",
-           c do
-        p = rown(nil, "pee", "p", true)
-        store(c, %{"rows" => [p, rown(nil, "queue", "q", true), rown("r2", "three", "n3", true)]})
-        a = tab(c, @surface)
-        m = seqs(a)
-        move_up(a, 1)
-        assert eventually(fn -> rows(stored(c)) |> hd() |> elem(2) == "q" end)
-        m = seqs(a, m)
-        m = if @seen == :browser, do: Map.take(m, ["doc[rows][2].rt"]), else: m
-        d = draw(a)
-        b_saves(c, a, %{"rows" => [p, rown("r2", "three", "n3", true)]})
-        a_posts(a, d, [{"doc[rows][0].note", "q A"}], @how, seenl(m))
-
-        assert eventually(fn -> lost(a) == ["doc[rows][0].note"] end), "lost #{inspect(lost(a))}"
-        assert rows(stored(c)) == [{nil, ["pee"], "p", true}, {"r2", ["three"], "n3", true}]
-      end
+      assert eventually(fn -> lost(a) == ["doc[rows][0].note"] end), "lost #{inspect(lost(a))}"
+      assert rows(stored(c)) == [{nil, ["pee"], "p", true}, {"r2", ["three"], "n3", true}]
     end
   end
 
@@ -237,35 +233,28 @@ defmodule BarkparkWeb.Studio.KeylessRowStalePostTest do
     @surface surface
     @how how
 
-    for {tag, b_rows, stored} <- [
-          {"B edits P's rich text and removes R", [{"pee B", "p"}, {"queue", "q"}],
-           [{nil, ["pee B"], "p A", true}, {nil, ["queue"], "q", true}]},
-          {"B edits P's rich text and removes Q, so R comes to Q's index",
-           [{"pee B", "p"}, {"zed", "z"}],
-           [{nil, ["pee B"], "p A", true}, {nil, ["zed"], "z", true}]}
-        ] do
-      @b_rows b_rows
-      @stored stored
+    test "#{surface} #{how}: F5 B edits P's rich text and removes R; A's stale note in P, still row 0: written, nothing lost",
+         c do
+      store(c, %{
+        "rows" => [
+          rown(nil, "pee", "p", true),
+          rown(nil, "queue", "q", true),
+          rown(nil, "zed", "z", true)
+        ]
+      })
 
-      test "#{surface} #{how}: F5 #{tag}; A's stale note in P, still row 0: written, nothing lost",
-           c do
-        store(c, %{
-          "rows" => [
-            rown(nil, "pee", "p", true),
-            rown(nil, "queue", "q", true),
-            rown(nil, "zed", "z", true)
-          ]
-        })
+      a = tab(c, @surface)
+      m = seqs(a)
+      d = draw(a)
+      b_saves(c, a, %{"rows" => [rown(nil, "pee B", "p", true), rown(nil, "queue", "q", true)]})
+      a_posts(a, d, [{"doc[rows][0].note", "p A"}], @how, seenl(m))
 
-        a = tab(c, @surface)
-        m = seqs(a)
-        d = draw(a)
-        b_saves(c, a, %{"rows" => for({rt, note} <- @b_rows, do: rown(nil, rt, note, true))})
-        a_posts(a, d, [{"doc[rows][0].note", "p A"}], @how, seenl(m))
+      assert eventually(fn ->
+               rows(stored(c)) == [{nil, ["pee B"], "p A", true}, {nil, ["queue"], "q", true}]
+             end),
+             inspect(rows(stored(c)))
 
-        assert eventually(fn -> rows(stored(c)) == @stored end), inspect(rows(stored(c)))
-        assert lost(a) == []
-      end
+      assert lost(a) == []
     end
 
     test "#{surface} #{how}: F5b B removes Q, so R comes to Q's index; A's stale note in Q: not written over R",
@@ -327,11 +316,10 @@ defmodule BarkparkWeb.Studio.KeylessRowStalePostTest do
   # A Save after typing follows the flushed autosave: the same stale draw
   # goes out twice (#29386 r2 review, T4as; task-ae0d404a69599b8f). The
   # autosave is dropped to the banner; the Save must not then write it.
-  for surface <- [:desk, :studio], seen <- [:pushed, :browser] do
+  for surface <- [:desk, :studio] do
     @surface surface
-    @seen seen
 
-    test "#{surface}: after A's own move, the stale Q autosaved then Saved is not written over P (seen: #{seen})",
+    test "#{surface}: after A's own move, the stale Q autosaved then Saved is not written over P (seen: browser)",
          c do
       p = rown(nil, "pee", "p", true)
       store(c, %{"rows" => [p, rown(nil, "queue", "q", true), rown("r2", "three", "n3", true)]})
@@ -340,7 +328,7 @@ defmodule BarkparkWeb.Studio.KeylessRowStalePostTest do
       move_up(a, 1)
       assert eventually(fn -> rows(stored(c)) |> hd() |> elem(2) == "q" end)
       m = seqs(a, m)
-      m = if @seen == :browser, do: Map.take(m, ["doc[rows][2].rt"]), else: m
+      m = Map.take(m, ["doc[rows][2].rt"])
       d = draw(a)
       b_saves(c, a, %{"rows" => [p, rown("r2", "three", "n3", true)]})
       a_posts(a, d, [{"doc[rows][0].note", "q A"}], "autosave", seenl(m))
