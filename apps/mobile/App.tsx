@@ -114,7 +114,7 @@ export default function App() {
     [rollup, feed.freshness],
   )
 
-  // needsYou haptic (charter D33) — the app's ONE stage-1 haptic call site.
+  // needsYou haptic (charter D33).
   // The shell owns badge derivation, so the shell owns the edge; TabBar stays
   // pure-render. Fires only on the RISING edge of counts.blocked (the pure,
   // jest-pinned needsYouRisingEdge): initial load, equal polls, decreases and

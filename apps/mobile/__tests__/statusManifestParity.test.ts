@@ -1,31 +1,11 @@
 // STATUS-VOCABULARY MANIFEST PARITY FOR apps/mobile
 // (mob-bl-status-manifest-mobile-gate).
 //
-// WHAT THIS FILE RETIRES. design/status-manifest.json is the SINGLE SOURCE for
-// the task status vocabulary. Three surfaces derived from it under a gate and a
-// fourth did not: scripts/status-manifest-check.sh byte-checks the CSS tone
-// block (Part 1), the Go pdrender inline copy (Part 3) and TWO JS/TS twins
-// (Part 5 — `STATUS_ROLES` in js/packages/react and `STATUS_LADDER` in web).
-// apps/mobile hand-copies the WHOLE vocabulary in
-// src/papers/portabledoc/blocks/taskboard.tsx and appeared nowhere in that
-// script; the file's own header said the guard was a comment.
-//
-// THE TWO GATES, AND WHY BOTH. This file is one of a PAIR, and the pair is the
-// point — each half fires on the edit the other cannot see:
-//   • THIS test runs inside the mobile jest suite, which .github/workflows/
-//     mobile.yml triggers on apps/mobile/**. So an edit to taskboard.tsx —
-//     the edit that introduces MOBILE-side drift — reds here.
-//   • scripts/status-manifest-check.sh Part 5b byte-checks the same file from
-//     doc-gates.yml, whose paths block carries design/status-manifest.json by
-//     name. So a MANIFEST edit mobile never mirrors reds there — the direction
-//     mobile.yml cannot see, because it does not trigger on design/**.
-// That job's paths block also carries `**/*.tsx`, so a taskboard.tsx edit runs
-// the shell gate too; both surfaces are watched from both sides, and NO
-// workflow change was needed to get there — a claim worth checking rather than
-// assuming, because an added path that a glob already covers is noise, and a
-// gate whose job never runs is a decoration.
-// Neither half alone is a gate: a checker whose job never runs on the edit it
-// exists to catch is a decoration, and shipping one is worse than shipping none.
+// taskboard.tsx reads the vocabulary generated from design/status-manifest.json.
+// mobile.yml watches both the manifest and apps/mobile/**. This suite compares
+// the taskboard exports with the manifest. In lane-gates.yml, Part 5b of
+// scripts/status-manifest-check.sh also checks the generated vocabulary and
+// its use in taskboard.tsx.
 //
 // THE ADJUDICATED DIVERGENCE lives in the MANIFEST, not here — `progress`, in
 // `platform_overrides`, with its reason. This file reads it rather than

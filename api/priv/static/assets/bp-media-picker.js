@@ -696,6 +696,9 @@ class BpMediaPicker extends HTMLElement {
       const r = await fetch(url, { credentials: "same-origin", headers: headers });
       if (!r.ok) return;
       const body = await r.json();
+      // A replacement or clear can land while the preview is in flight.
+      const held = this._meta.assetRef || this._meta.assetId;
+      if (!held || bpCanonicalAssetId(held) !== bpCanonicalAssetId(id)) return;
       const doc = (body && body.result) || body || {};
       const fi = doc.fileInfo || (doc.content && doc.content.fileInfo) || {};
       this._meta.url = fi.url || "";

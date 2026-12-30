@@ -79,8 +79,10 @@ func addDocPatchOp(ops map[string]any, flag, key, val string) error {
 	}
 	var value any = text
 	if key != "setIfMissing" {
+		// Unmarshalling null into a float64 silently leaves it at zero.
+		amount := strings.TrimSpace(text)
 		var n float64
-		if json.Unmarshal([]byte(strings.TrimSpace(text)), &n) != nil {
+		if amount == "null" || json.Unmarshal([]byte(amount), &n) != nil {
 			return fmt.Errorf("invalid %s %q: %q is not a number", flag, val, text)
 		}
 		value = n
@@ -145,7 +147,9 @@ func runDocPatchOps(out *writer, g globals, ctx manifest.Context, tail []string)
 // addDocPatchOps adds the operations to the one patch in a doc.patch body. A
 // `--set field:=null` already sits in `unset`; --unset fields join it.
 func addDocPatchOps(raw []byte, ops map[string]any) ([]byte, error) {
-	var batch struct{ Mutations []map[string]map[string]any }
+	var batch struct {
+		Mutations []map[string]map[string]any `json:"mutations"`
+	}
 	if err := json.Unmarshal(raw, &batch); err != nil || len(batch.Mutations) != 1 || batch.Mutations[0]["patch"] == nil {
 		return nil, errors.New("the doc patch body is not one patch mutation")
 	}

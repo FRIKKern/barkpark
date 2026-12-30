@@ -1,4 +1,5 @@
-import { act, create, type ReactTestRenderer, type ReactTestRendererJSON } from 'react-test-renderer'
+import { hostText as textOf } from './support/text'
+import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 
 import { BARKPARK_PACKS, diffWords, goldenWords, loadLimits } from '../../../api/priv/portable_doc/conformance/conformance.mjs'
 import { renderBlockNative } from '../src/papers/portabledoc/blocks'
@@ -7,15 +8,6 @@ import * as model from '../src/papers/portabledoc/model'
 import { light } from '../src/ui/theme'
 
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-
-type Host = ReactTestRendererJSON | ReactTestRendererJSON[] | string | null
-
-function textOf(node: Host): string {
-  if (node === null) return ''
-  if (typeof node === 'string') return node
-  if (Array.isArray(node)) return node.map(textOf).join(' ')
-  return (node.children ?? []).map(textOf).join(' ')
-}
 
 function mount(block: unknown, locale?: string): { text: string; tree: ReactTestRenderer } {
   let tree!: ReactTestRenderer

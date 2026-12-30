@@ -18,13 +18,8 @@ Pages Router support in v0.1.
 - **`/client`** — `BarkparkLive` and `BarkparkLiveProvider`, a streaming
   client subscription that triggers a debounced `router.refresh()` on each
   SSE event, re-rendering Server Components without a full browser reload.
-- **`/actions`** — `defineActions(config)` binds a typed set of Server
-  Actions (`createDoc`, `patchDoc`, `publish`, `unpublish`) and fans out
-  revalidate tags in the form `bp:ds:<dataset>:doc:<id>` +
-  `bp:ds:<dataset>:type:<type>` (legacy/unscoped) or
-  `bp:ws:<workspace>:p:<project>:ds:<dataset>:doc:<id>` +
-  `…:type:<type>` (scoped, when both `workspace` and `project` are
-  configured). `useOptimisticDocument()` is the client-side companion.
+- **`/actions`** — `useOptimisticDocument()` shows edits in a Client
+  Component while a [Server Action](./server-actions) saves them.
 - **`/draft-mode`** — `createDraftModeRoutes()` mounts a GET/DELETE handler
   pair verifying HMAC-signed preview URLs and toggling Next.js draft mode.
 - **`/revalidate`** — `revalidateBarkpark()` translates a mutation payload
@@ -40,7 +35,7 @@ Pages Router support in v0.1.
 | --------------- | ------------ | ------------------------------------------ |
 | `/server`       | RSC / route  | `app/**/page.tsx`, `app/api/**/route.ts`   |
 | `/client`       | Browser      | `"use client"` components — Live updates   |
-| `/actions`      | RSC + form   | Server Actions exported from a module      |
+| `/actions`      | Browser      | `useOptimisticDocument()` in a client form |
 | `/draft-mode`   | Route        | `app/api/draft/route.ts`                   |
 | `/revalidate`   | Route / act. | Inside a webhook handler or action         |
 | `/webhook`      | Route        | `app/api/barkpark/webhook/route.ts`        |

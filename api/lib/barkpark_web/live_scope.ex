@@ -371,6 +371,18 @@ defmodule BarkparkWeb.LiveScope do
     end
   end
 
+  @doc """
+  Whether `principal` may open a page of `ws` on a seat of its own, as the workspace
+  is now. The pages ask both halves (`authorize_read/4`, `refuse_if_archived/1`), and
+  so does `BarkparkWeb.ChatSenderAccess`: put a new rule about the seat or the
+  workspace in `seated?/2` or `refuse_if_archived/1`, not beside them. What else
+  opens a page (a share, a grant, the demo) gives no seat to send a chat message on.
+  """
+  @spec admits_seat?(term(), Tenancy.Workspace.t()) :: boolean()
+  def admits_seat?(principal, ws), do: seated?(principal, ws) and refuse_if_archived(ws) == :ok
+
+  defp seated?(principal, ws), do: Tenancy.Auth.authorize(principal, ws.id, :read) == :ok
+
   # Desk admits workspace seats. Classic Studio also supports share links,
   # grant-only sessions and the anonymous Default demo.
   defp authorize_read(%{view: DeskLive, assigns: assigns}, ws, _proj, _dataset) do
@@ -409,7 +421,7 @@ defmodule BarkparkWeb.LiveScope do
           # WITHOUT a membership falls through to the anonymous allowances
           # below (signed in never grants less than anonymous).
           match?(%Barkpark.Accounts.User{}, socket.assigns[:current_user]) and
-              Tenancy.Auth.authorize(socket.assigns[:current_user], ws.id, :read) == :ok ->
+              seated?(socket.assigns[:current_user], ws) ->
             {:ok, :member}
 
           # The Default demo allowance only while the public-demo flag is on

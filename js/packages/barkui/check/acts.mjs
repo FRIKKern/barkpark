@@ -213,7 +213,7 @@ function where() {
   }
   return 'an unknown place'
 }
-const rested = (page, act, at, kind = 'pointer') => page.barkCheck((a) => window.__barkCheck.afterAct(a), [`${act} at ${at}`, kind])
+const rested = (page, act, at, kind = 'pointer') => page.barkCheck((a, mark) => window.__barkCheck.afterAct(a, mark), [`${act} at ${at}`, kind])
 
 /** A key pressed and let go. */
 export async function press(page, key) {

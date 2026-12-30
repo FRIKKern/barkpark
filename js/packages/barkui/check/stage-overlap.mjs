@@ -90,13 +90,13 @@ function paintAt({ stages, x, y }) {
 }
 
 /** Read only the stage inside the viewport, bringing the next slice into view if the stage is tall. */
-async function stageClip({ name, from }) {
+async function stageClip({ name, from }, mark) {
   const stage = document.querySelector(`.sr-stage[data-part="${name}"]`)
   const top = Math.floor(stage.getBoundingClientRect().top + scrollY)
   scrollTo({ top: top + from, left: 0, behavior: 'instant' })
   const h = window.__barkCheck
-  await h.frame()
-  await h.still('bringing the stage into view')
+  await h.frame(mark)
+  await h.still('bringing the stage into view', mark)
   const r = stage.getBoundingClientRect()
   const v = visualViewport
   const x = Math.ceil(Math.max(r.left + scrollX, v.pageLeft))

@@ -126,6 +126,25 @@ test('a non-404 failure still THROWS — an outage is not an empty dataset', asy
   )
 })
 
+test('a blank featured title uses the document ID for the heading and marker', async () => {
+  const doc = { _id: 'doc-42', title: ' \t\n ' }
+  const latest = await fetchFlagshipDoc(listClient(doc) as never, ENV as never)
+  const pinned = await fetchFlagshipDoc(
+    pinClient(doc) as never,
+    { ...ENV, docId: doc._id } as never,
+  )
+  for (const result of [latest, pinned]) {
+    assert.equal(result.doc?.title, doc._id)
+    assert.equal(flagshipMarkers(result).docTitle, doc._id)
+  }
+})
+
+test('a nonblank featured title keeps its original spacing', async () => {
+  const doc = { _id: 'doc-42', title: ' A real title ' }
+  const result = await fetchFlagshipDoc(listClient(doc) as never, ENV as never)
+  assert.equal(result.doc?.title, doc.title)
+})
+
 // ── PINNED-DOC AXIS (BARKPARK_DOC_ID) ──────────────────────────────────────
 test('BARKPARK_DOC_ID pins one document instead of racing newest-of-type', async () => {
   const env = { ...ENV, docId: 'doc-42' }

@@ -3602,8 +3602,7 @@ msgstr "Visning av resultater"
 
 #: lib/barkpark/plugins/onixedit/web/bokbasen_live.ex:342
 #: lib/barkpark/plugins/onixedit/web/bokbasen_live.ex:346
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1665
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:516
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1665 lib/barkpark_web/live/studio/desk/pane_component.ex:696
 #: lib/barkpark_web/studio_locale.ex:286
 #, elixir-autogen, elixir-format
 msgid "Retry"
@@ -8816,8 +8815,8 @@ msgstr "«Gå gjennom Studio-LiveViewene og skisser hvordan en forespørsel flyt
 
 #: lib/barkpark_web/live/studio/chat_live.ex:3121
 #, elixir-autogen, elixir-format
-msgid "↑↓ move · Enter open · Esc close · ⌘/Ctrl+1–9 jump"
-msgstr "↑↓ flytt · Enter åpne · Esc lukk · ⌘/Ctrl+1–9 hopp"
+msgid "↑↓ move · Enter open · Esc close"
+msgstr "↑↓ flytt · Enter åpne · Esc lukk"
 
 #: lib/barkpark_web/live/studio/chat_live.ex:4088
 #, elixir-autogen, elixir-format
@@ -13524,8 +13523,7 @@ msgid "Using enterprise SSO? Enter your work email and continue without a passwo
 msgstr "Bruker dere bedrifts-SSO? Skriv inn jobb-e-posten og fortsett uten passord."
 
 #: lib/barkpark_web/live/studio/desk/editor_host.ex:1561
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1562
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:481
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1562 lib/barkpark_web/live/studio/desk/pane_component.ex:514
 #, elixir-autogen, elixir-format
 msgid "Close %{title}"
 msgstr "Lukk %{title}"
@@ -13545,13 +13543,12 @@ msgstr "Vis %{title}"
 msgid "No document “%{id}” of type “%{type}” was found."
 msgstr "Fant ikke dokumentet «%{id}» av typen «%{type}»."
 
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:1051
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:1120
+#: lib/barkpark_web/live/studio/desk/pane_component.ex:1102 lib/barkpark_web/live/studio/desk/pane_component.ex:1171
 #, elixir-autogen, elixir-format
 msgid "No documents here yet."
 msgstr "Ingen dokumenter her ennå."
 
-#: lib/barkpark_web/live/studio/desk/list_search.ex:329
+#: lib/barkpark_web/live/studio/desk/list_search.ex:343
 #, elixir-autogen, elixir-format
 msgid "No results found"
 msgstr "Fant ingen treff"
@@ -13566,8 +13563,7 @@ msgstr "Andre visninger og inspektører vises ikke her."
 msgid "Resize pane"
 msgstr "Endre størrelse på ruten"
 
-#: lib/barkpark_web/live/studio/desk/list_search.ex:135
-#: lib/barkpark_web/live/studio/desk/list_search.ex:136
+#: lib/barkpark_web/live/studio/desk/list_search.ex:135 lib/barkpark_web/live/studio/desk/list_search.ex:136
 #, elixir-autogen, elixir-format
 msgid "Search list"
 msgstr "Søk i listen"
@@ -13584,8 +13580,7 @@ msgstr "Viser de første %{count}."
 msgid "Showing the first %{shown} of %{total}."
 msgstr "Viser de første %{shown} av %{total}."
 
-#: lib/barkpark_web/live/studio/desk/list_search.ex:333
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:1066
+#: lib/barkpark_web/live/studio/desk/list_search.ex:347 lib/barkpark_web/live/studio/desk/pane_component.ex:1117
 #, elixir-autogen, elixir-format
 msgid "There is no document type named “%{type}” here."
 msgstr "Det finnes ingen dokumenttype som heter «%{type}» her."
@@ -13636,7 +13631,7 @@ msgstr "Denne listen finnes ikke på skrivebordet."
 msgid "This list's filter could not be read."
 msgstr "Filteret til denne listen kunne ikke leses."
 
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:514
+#: lib/barkpark_web/live/studio/desk/pane_component.ex:694
 #, elixir-autogen, elixir-format
 msgid "This pane could not be read."
 msgstr "Ruten kunne ikke leses."
@@ -13672,7 +13667,7 @@ msgstr "Sorter etter sist redigert"
 msgid "Sort by Created"
 msgstr "Sorter etter opprettet"
 
-#: lib/barkpark_web/live/studio/desk/pane_component.ex:576
+#: lib/barkpark_web/live/studio/desk/pane_component.ex:611
 #, elixir-autogen, elixir-format
 msgid "Displaying a maximum of %{count} documents"
 msgstr "Viser maksimalt %{count} dokumenter"
@@ -16897,6 +16892,11 @@ msgstr "Ikke duplisert: dette feltet kan ikke peke på det dokumentet."
 msgid "Title hidden"
 msgstr "Tittel skjult"
 
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex:536
+#, elixir-autogen, elixir-format
+msgid "No more completed tasks"
+msgstr "Ingen flere fullførte oppgaver"
+
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex:440
 #, elixir-autogen, elixir-format
 msgid "1 more task is not shown"
@@ -17439,3 +17439,8 @@ msgstr "%{file} er %{type} — velg en bildefil (JPEG, PNG, GIF, WebP eller SVG)
 #, elixir-autogen, elixir-format
 msgid "That file"
 msgstr "Filen"
+
+#: lib/barkpark_web/live/studio/desk/pane_component.ex:609
+#, elixir-autogen, elixir-format
+msgid "Showing %{count} matches. Narrow your search to find the rest."
+msgstr "Viser %{count} treff. Gjør søket smalere for å finne resten."

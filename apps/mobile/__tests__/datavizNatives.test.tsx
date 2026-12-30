@@ -23,7 +23,7 @@
 //   • no onLayout ANYWHERE in any rendered tree (D56's cheap-first-frame law).
 //   • the honest empty state for all five, since a registered renderer that
 //     silently draws an empty card is worse than the unregistered fallback.
-import type { ReactElement, ReactNode } from 'react'
+import { walk as walkTree, type Walk } from './support/walk'
 
 import { datavizCases, heatmapVariantCases } from './cases/dataviz.cases'
 import {
@@ -44,41 +44,10 @@ const chat: BlockCtx = { theme: light, register: 'chat' }
 
 /* ── the element walker (the chatRenderers harness, styles-first) ───────────── */
 
-interface Walk {
-  text: string
-  styles: Record<string, unknown>[]
-  onLayouts: number
-}
-
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
-function walkNode(node: ReactNode, acc: Walk): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string' || typeof node === 'number') {
-    acc.text += String(node)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc)
-    return
-  }
-  if (!isElement(node)) return
-  const props = node.props as Record<string, unknown>
-  if (props.onLayout !== undefined) acc.onLayouts++
-  const raw = props.style
-  if (raw !== undefined) {
-    const parts = Array.isArray(raw) ? raw : [raw]
-    acc.styles.push(Object.assign({}, ...parts.filter((p) => !!p)) as Record<string, unknown>)
-  }
-  walkNode(props.children as ReactNode, acc)
-}
-
-function walk(block: unknown, ctx: BlockCtx = paper): Walk {
-  const acc: Walk = { text: '', styles: [], onLayouts: 0 }
-  walkNode(renderBlockNative(block, ctx, 0), acc)
-  return acc
+function walk(block: unknown, ctx: BlockCtx = paper) {
+  const result = walkTree(renderBlockNative(block, ctx, 0))
+  const onLayouts = result.elements.filter(({ props }) => props.onLayout !== undefined).length
+  return { ...result, onLayouts }
 }
 
 /** The percentage-width fills inside a proportional row: an accent-filled bar

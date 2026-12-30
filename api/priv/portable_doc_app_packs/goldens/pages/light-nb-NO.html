@@ -4553,10 +4553,10 @@ html[data-theme="dark"] .bp-paper-surface, html[data-theme="dark"] .bp-paper-bod
           "/assets/bp-search-intel.js",
           "/assets/bp-reference-picker.js",
           "/assets/bp-rich-text-editor.js",
-          "/assets/bp-paper-canvas-review.js",
+          "/assets/bp-paper-canvas-review.js", "/assets/bp-paper-field-words.js",
           "/assets/bp-paper-editor-hooks.js"
         ]) {
-          await loadPaperEditorScript(src);
+          await loadPaperEditorScript(src).catch((error) => { if (src !== "/assets/bp-paper-field-words.js") throw error; }); // Hooks that need it look for it.
         }
       })();
       await Promise.all([styleReady, scriptsReady]);
