@@ -1,4 +1,6 @@
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
+
+import { walk } from './walk'
 
 interface Golden {
   type: string
@@ -17,10 +19,6 @@ export interface NativeStructureVerdict {
   via: 'native-structure'
 }
 
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
 function typeName(type: unknown): string {
   if (typeof type === 'string') return type
   if (typeof type === 'function') {
@@ -34,38 +32,15 @@ function typeName(type: unknown): string {
   return ''
 }
 
-function walk(node: ReactNode, projection: Projection): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string' || typeof node === 'number') {
-    projection.text += String(node)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walk(child as ReactNode, projection)
-    return
-  }
-  if (!isElement(node)) return
-
-  const props = node.props as Record<string, unknown>
-  const rawStyle = props.style
-  if (rawStyle !== undefined) {
-    const parts = Array.isArray(rawStyle) ? rawStyle : [rawStyle]
-    projection.styles.push(Object.assign({}, ...parts.filter(Boolean)) as Record<string, unknown>)
-  }
-  if (typeName(node.type) === 'Image') {
-    projection.images.push({
+function project(node: ReactNode): Projection {
+  const { text, styles, elements, presses } = walk(node)
+  const images = elements
+    .filter((el) => typeName(el.type) === 'Image')
+    .map(({ props }) => ({
       uri: (props.source as { uri?: string } | undefined)?.uri,
       accessibilityLabel: typeof props.accessibilityLabel === 'string' ? props.accessibilityLabel : undefined,
-    })
-  }
-  if (typeof props.onPress === 'function') projection.presses.push(props.onPress as () => void)
-  walk(props.children as ReactNode, projection)
-}
-
-function project(node: ReactNode): Projection {
-  const projection: Projection = { text: '', styles: [], images: [], presses: [] }
-  walk(node, projection)
-  return projection
+    }))
+  return { text, styles, images, presses }
 }
 
 function expectEqual(diff: string[], name: string, actual: unknown, expected: unknown): void {

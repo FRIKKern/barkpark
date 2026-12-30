@@ -14,9 +14,7 @@
 // Weight is deliberately NOT tokenized: the app's weights are few, local
 // and legible at the call site ('600' for emphasis, '700' for headings).
 //
-// STAGE-1 LAW: this file defines tokens ONLY. Call-site migration is a
-// separate slice (S8: the 12-file migration, then the ESLint literal ban) —
-// do not migrate screens as a side effect of touching this file.
+// S8 migrated call sites to these tokens. eslint.config.js enforces their use.
 
 export interface TypeStep {
   fontSize: number
@@ -34,8 +32,6 @@ export const scale = {
   xl: { fontSize: 20, lineHeight: 26 },
   display: { fontSize: 26, lineHeight: 32 },
 } as const satisfies Record<string, TypeStep>
-
-export type ScaleStep = keyof typeof scale
 
 /** Named roles for the deliberate outliers — the sizes that are a design
  * decision, not a rung on the chrome ladder. Serif roles carry their
@@ -150,5 +146,3 @@ export const roles = {
   /** The chat composer TextInput — its rendered height IS the line box. */
   composerInput: { fontSize: 16, lineHeight: 21 },
 } as const
-
-export type TypeRole = keyof typeof roles

@@ -17,6 +17,7 @@
 // Like paperRenderer.test.tsx this walks the element trees the PURE block
 // renderers return — no native host.
 import type { ReactElement, ReactNode } from 'react'
+import { flattenStyle, isElement, walk as walkTree } from './support/walk'
 
 import {
   anyRenderableBlocks,
@@ -45,50 +46,16 @@ const chat: BlockCtx = { theme, register: 'chat' }
 
 /* ── element helpers ────────────────────────────────────────────────────────── */
 
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
 /** The flattened style of a rendered block's root element. RN accepts style
  * arrays; the renderers compose `[bodyText(ctx), {…}]`, so flatten in order. */
 function rootStyle(node: ReactNode): Record<string, unknown> {
   if (!isElement(node)) throw new Error('expected an element')
-  const raw = (node.props as { style?: unknown }).style
-  const parts = Array.isArray(raw) ? raw : [raw]
-  return Object.assign({}, ...parts.filter((p) => !!p)) as Record<string, unknown>
+  return flattenStyle((node.props as { style?: unknown }).style)
 }
 
-interface Walk {
-  text: string
-  islands: Record<string, unknown>[]
-  styles: Record<string, unknown>[]
-}
-
-function walkNode(node: ReactNode, acc: Walk): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string' || typeof node === 'number') {
-    acc.text += String(node)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc)
-    return
-  }
-  if (isElement(node)) {
-    const props = node.props as Record<string, unknown>
-    if (node.type === MermaidIsland) {
-      acc.islands.push(props)
-      return // stateful leaf
-    }
-    if (props.style !== undefined) acc.styles.push(rootStyle(node))
-    walkNode(props.children as ReactNode, acc)
-  }
-}
-
-function walk(node: ReactNode): Walk {
-  const acc: Walk = { text: '', islands: [], styles: [] }
-  walkNode(node, acc)
-  return acc
+function walk(node: ReactNode) {
+  const { text, styles, opaqueProps } = walkTree(node, [MermaidIsland])
+  return { text, styles, islands: opaqueProps }
 }
 
 function render(block: unknown, ctx: BlockCtx): ReactNode {

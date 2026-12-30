@@ -24,7 +24,7 @@
 //
 // Like the sibling suites this walks the element trees the PURE renderers return
 // — no native host, no emulator.
-import type { ReactElement, ReactNode } from 'react'
+import { walk as walkTree, type Walk } from './support/walk'
 import { Image, Linking, ScrollView } from 'react-native'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -78,47 +78,8 @@ const withBase: BlockCtx = { theme, serverBase: 'https://paper.example' }
 
 /* ── element walking ────────────────────────────────────────────────────────── */
 
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
-interface Walk {
-  text: string
-  /** Every element's resolved style, arrays merged left-to-right. */
-  styles: Record<string, unknown>[]
-  /** Every element's component type, in tree order. */
-  types: unknown[]
-  /** The onPress handlers found, so a "tappable" claim is checkable. */
-  presses: (() => void)[]
-}
-
-function walkNode(node: ReactNode, acc: Walk): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string' || typeof node === 'number') {
-    acc.text += String(node)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc)
-    return
-  }
-  if (!isElement(node)) return
-  const props = node.props as Record<string, unknown>
-  acc.types.push(node.type)
-  if (node.type === MermaidIsland) return // stateful leaf
-  const raw = props.style
-  if (raw !== undefined) {
-    const parts = Array.isArray(raw) ? raw : [raw]
-    acc.styles.push(Object.assign({}, ...parts.filter((p) => !!p)) as Record<string, unknown>)
-  }
-  if (typeof props.onPress === 'function') acc.presses.push(props.onPress as () => void)
-  walkNode(props.children as ReactNode, acc)
-}
-
-function walk(block: unknown, ctx: BlockCtx = paper): Walk {
-  const acc: Walk = { text: '', styles: [], types: [], presses: [] }
-  walkNode(renderBlockNative(block, ctx, 0), acc)
-  return acc
+function walk(block: unknown, ctx: BlockCtx = paper) {
+  return walkTree(renderBlockNative(block, ctx, 0), [MermaidIsland])
 }
 
 function text(block: unknown, ctx: BlockCtx = paper): string {

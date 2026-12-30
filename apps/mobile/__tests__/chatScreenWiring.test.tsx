@@ -20,6 +20,8 @@
 // TEARDOWN IS LOAD-BEARING: the store owns a real setInterval, so every mount
 // unmounts in a finally. A probe that throws before unmount() strands the
 // interval and hangs the whole run.
+import './support/mockExpoHaptics'
+import { instanceText as textOf } from './support/text'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 
 import { LegendList } from '@legendapp/list/react-native'
@@ -48,13 +50,6 @@ jest.mock('../src/api/chat', () => ({
   fetchChatCapabilities: jest.fn(() => Promise.resolve(undefined)),
 }))
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-jest.mock('expo-haptics', () => ({
-  impactAsync: jest.fn(() => Promise.resolve()),
-  notificationAsync: jest.fn(() => Promise.resolve()),
-  selectionAsync: jest.fn(() => Promise.resolve()),
-  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
-  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
-}))
 
 const mockGet = getChatSession as jest.Mock
 const mockStream = streamChatEvents as jest.Mock
@@ -137,11 +132,6 @@ function list(tree: ReactTestRenderer): ReactTestInstance {
 
 function rowKeys(tree: ReactTestRenderer): string[] {
   return (list(tree).props.data as { key: string }[]).map((r) => r.key)
-}
-
-function textOf(node: ReactTestInstance | string): string {
-  if (typeof node === 'string') return node
-  return node.children.map(textOf).join('')
 }
 
 function pillCount(tree: ReactTestRenderer): number {
