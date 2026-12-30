@@ -5645,8 +5645,8 @@
         globals exist before the Hooks registration + LiveSocket connect below
         — and here at the BOTTOM of <body>, never in <head> (Golden Rule 4). --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-chat-palette.js")}></script>
-  <%!-- Load conflict review and hooks in order before LiveSocket. Find and export only install listeners. --%>
-  <script src={BarkparkWeb.StaticAssets.path("bp-paper-canvas-review.js")}></script>
+  <%!-- Load conflict review, field words and hooks in order before LiveSocket. Find and export only install listeners. --%>
+  <script src={BarkparkWeb.StaticAssets.path("bp-paper-canvas-review.js")}></script><script src={BarkparkWeb.StaticAssets.path("bp-paper-field-words.js")}></script>
   <script src={BarkparkWeb.StaticAssets.path("bp-paper-editor-hooks.js")}></script>
   <script src={BarkparkWeb.StaticAssets.path("bp-paper-find-bar.js")} async></script>
   <script src={BarkparkWeb.StaticAssets.path("bp-paper-export.js")} async></script>
