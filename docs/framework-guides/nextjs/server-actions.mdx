@@ -1,135 +1,77 @@
 ---
 title: Server Actions
-description: defineActions + useOptimisticDocument for mutations with conflict handling.
+description: Create and edit posts with Server Actions and show optimistic updates in the browser.
 icon: Zap
 package: nextjs
 ---
 
-`defineActions()` binds a tiny, typed set of Server Actions to a `@barkpark/core`
-client. The four actions — `createDoc`, `patchDoc`, `publish`, `unpublish` —
-fan out revalidation tags so the RSC tree re-reads cleanly after every
-mutation. With no `workspace`/`project` configured the tags are flat
-(`bp:ds:$ds:doc:$id`, `bp:ds:$ds:type:$type`); when both `workspace` and
-`project` resolve — from `DefineActionsConfig` or the client config —
-the scoped form `bp:ws:$ws:p:$project:ds:$ds:doc:$id` is used instead,
-matching the webhook-revalidation grammar.
+- **On the server** (`'use server'`), validate the input, write with
+  `@barkpark/core`, then call `revalidateBarkpark()` from `@barkpark/nextjs/revalidate`.
+- **In the browser** (`'use client'`), call `useOptimisticDocument()` from
+  `@barkpark/nextjs/actions` to show edits while the server saves them.
 
-## Create the action bundle
+Next.js treats the whole `/actions` entry as client code. Calling its
+`defineActions()` export in a Server Action fails. Keep the write token on
+the server.
 
-```ts twoslash
-// @filename: app/lib/barkpark.ts
-import 'server-only'
-import { createClient } from '@barkpark/core'
-import { createBarkparkServer } from '@barkpark/nextjs/server'
-const client = createClient({
-  projectUrl: 'https://cms.example.com',
-  dataset: 'production',
-  apiVersion: '2026-04-12',
-  token: 'sk_live',
-})
-export { client }
-export const { barkparkFetch } = createBarkparkServer({ client, serverToken: 'sk_live' })
+## Create and edit a post
 
-// @filename: app/actions/posts.ts
-'use server'
-import { defineActions } from '@barkpark/nextjs/actions'
-import { client } from '@/app/lib/barkpark'
+Use the project URL and dataset from [Setup](./setup). Set
+`BARKPARK_WRITE_TOKEN` in `.env.local` to a token with write access.
+These examples assume a `post` schema with a `title` field. Add your app's
+permission check inside each action before writing.
 
-const actions = defineActions({ client })
+`createPost` accepts a form with a field named `title`. The editor sends
+the post's revision with each save so a stale edit can't overwrite a newer one.
 
-export async function createPost(formData: FormData) {
-  return actions.createDoc({
-    _type: 'post',
-    title: String(formData.get('title')),
-  })
-}
-
-export async function publishPost(id: string) {
-  return actions.publish(id, 'post')
-}
-```
-
-Every `defineActions()` bundle reads `dataset` from the client config, so
-the revalidate tags always match the dataset the client is pointed at.
-Override it explicitly when you're doing cross-dataset work:
-
-```ts twoslash
-import { createClient } from '@barkpark/core'
-import { defineActions } from '@barkpark/nextjs/actions'
-
-const client  = createClient({
-  projectUrl: 'https://cms.example.com',
-  dataset: 'staging',
-  apiVersion: '2026-04-12',
-  token: 'sk_live',
-})
-const actions = defineActions({ client, dataset: 'production' })
-//    ^?
-```
-
-## Input validation
-
-`defineActions()` accepts an optional `schemas` map keyed by `_type`.
-Anything with a `.parse(input)` method fits — Zod schemas drop in unchanged.
-`@barkpark/codegen` emits TypeScript interfaces for static type narrowing, not
-runtime validators, so codegen output cannot be used directly here; write a
-Zod schema (or any object with `.parse()`) separately for runtime validation.
-
-```ts twoslash
-import { z } from 'zod'
-import { createClient } from '@barkpark/core'
-import { defineActions } from '@barkpark/nextjs/actions'
-
-const client = createClient({
-  projectUrl: 'https://cms.example.com',
-  dataset: 'production',
-  apiVersion: '2026-04-12',
-  token: 'sk_live',
-})
-
-const PostSchema = z.object({
-  _type: z.literal('post'),
-  title: z.string().min(1).max(200),
-})
-
-const actions = defineActions({
-  client,
-  schemas: { post: PostSchema },
-})
-```
-
-If `.parse()` throws, `createDoc()` rejects before any network request.
-
-## Optimistic updates with conflict handling
-
-Save sends the title you typed. The editor shows it while the request runs.
-If the save fails, the editor restores the last saved title and shows a message.
-
-The `@barkpark/nextjs/actions` entry is marked `use client`, so keep
-`useOptimisticDocument` in the client component. The Server Action uses
-`client.patch(id, type)` directly and revalidates the saved document.
-The equivalent bundle call is `actions.patchDoc(id, type, patch)`.
+Use [Draft Mode](./draft-mode) to load the latest draft when you open
+`PostEditor`. The published post can lag behind your own last save.
 
 ```tsx twoslash
 // @filename: app/actions/posts.ts
 'use server'
-import { createClient, type BarkparkDocument } from '@barkpark/core'
+import { createClient, isBarkparkError, type BarkparkDocument } from '@barkpark/core'
 import { revalidateBarkpark } from '@barkpark/nextjs/revalidate'
 
 const client = createClient({
-  projectUrl: 'https://cms.example.com',
-  dataset: 'production',
+  projectUrl: process.env.BARKPARK_PROJECT_URL!,
+  dataset: process.env.BARKPARK_DATASET ?? 'production',
   apiVersion: '2026-04-12',
-  token: 'sk_live',
+  token: process.env.BARKPARK_WRITE_TOKEN!,
 })
 
 interface Post extends BarkparkDocument { title: string }
 
-export async function patchPostTitle(doc: Post): Promise<Post> {
-  if (!doc.title) throw new Error('Enter a title.')
-  const result = await client.patch(doc._id, doc._type).set({ title: doc.title }).commit()
+function readTitle(value: unknown) {
+  if (typeof value !== 'string' || !value.trim()) throw new Error('Enter a title.')
+  return value.trim()
+}
+
+export async function createPost(form: FormData) {
+  const title = readTitle(form.get('title'))
+  const { results } = await client.create({ _type: 'post', title })
+  const result = results[0]
+  if (!result) throw new Error('Missing create result.')
   revalidateBarkpark({ dataset: client.config.dataset, document: result.document })
-  return result.document as Post
+}
+
+export async function patchPostTitle(doc: Post): Promise<Post | null> {
+  if (doc._type !== 'post' || !doc._rev) throw new Error('Expected a post with a revision.')
+  const title = readTitle(doc.title)
+  try {
+    const result = await client.patch(doc._id, 'post')
+      .set({ title })
+      .commit({ ifMatch: doc._rev })
+    revalidateBarkpark({ dataset: client.config.dataset, document: result.document })
+    return result.document as Post
+  } catch (error) {
+    if (isBarkparkError(error)) {
+      const { status, serverCode } = error
+      if (status === 412 && serverCode === 'precondition_failed') return null
+      if (status === 409 && serverCode === 'rev_mismatch') return null
+    }
+    throw error
+  }
 }
 
 // @filename: app/components/PostEditor.tsx
@@ -137,7 +79,7 @@ export async function patchPostTitle(doc: Post): Promise<Post> {
 import { useOptimisticDocument } from '@barkpark/nextjs/actions'
 import { patchPostTitle } from '@/app/actions/posts'
 import { useState } from 'react'
-import { isBarkparkError, type BarkparkDocument } from '@barkpark/core'
+import { BarkparkConflictError, type BarkparkDocument } from '@barkpark/core'
 
 interface Post extends BarkparkDocument { title: string }
 
@@ -147,13 +89,19 @@ export function PostEditor({ post }: { post: Post }) {
     useOptimisticDocument<Post>(post, save)
 
   async function save(next: Post): Promise<Post> {
+    let saved: Post | null
     try {
-      return await patchPostTitle(next)
-    } catch (error) {
-      if (isBarkparkError(error, 'BarkparkConflictError')) throw error
+      saved = await patchPostTitle(next)
+    } catch {
       setFailed(true)
       return data
     }
+    if (saved === null) {
+      throw new BarkparkConflictError('Someone else saved first.', {
+        code: 'BarkparkConflictError',
+      })
+    }
+    return saved
   }
 
   function submit(form: FormData) {
@@ -178,61 +126,31 @@ export function PostEditor({ post }: { post: Post }) {
 }
 ```
 
-The key safety detail: `BarkparkConflictError` is matched both by
-`instanceof` **and** by `err.code === 'BarkparkConflictError'`. pnpm hoist
-can ship duplicate copies of an error class across bundles, making
-`instanceof` unreliable. Every Barkpark error carries a `code` literal equal
-to its class name for this reason — use it directly when you catch errors
-outside `useOptimisticDocument`:
+The action checks the HTTP status and `serverCode` and returns `null` only
+for a stale revision. This lets the browser recognize the conflict even
+when Next.js hides error details. Production builds can shorten class names,
+so the editor sets the error code explicitly. The hook then restores the
+last saved title and the editor shows “Someone else saved first.”
 
-```ts twoslash
-import { BarkparkConflictError, createClient } from '@barkpark/core'
+Before retrying, reload the page in Draft Mode to reopen the editor with
+the latest draft. Changing the `post` prop alone leaves the hook's previous
+revision in memory.
 
-const client = createClient({
-  projectUrl: 'https://cms.example.com',
-  dataset: 'production',
-  apiVersion: '2026-04-12',
-  token: 'sk_live',
-})
+For other errors, including HTTP 409 `halted` when a plugin rejects the save,
+the editor shows “Could not save the title. Try again.”
 
-async function safePatch(id: string, type: string, etag: string) {
-  try {
-    await client.patch(id, type).set({ title: 'hi' }).commit({ ifMatch: etag })
-  } catch (e) {
-    const isConflict =
-      e instanceof BarkparkConflictError ||
-      (typeof e === 'object' && e !== null && 'code' in e &&
-        (e as { code: string }).code === 'BarkparkConflictError')
-    if (isConflict) {
-      // prompt user to merge / discard
-    } else {
-      throw e
-    }
-  }
-}
-```
+If your reads use a `workspace` and `project`, pass both to `createClient()`
+and `revalidateBarkpark()` so the [cache tags](./revalidation) match.
 
-## Publish / unpublish
+## Publish and unpublish
 
-`publish()` copies `drafts.<id>` to `<id>` and deletes the draft.
-`unpublish()` is the reverse. Both revalidate the same two tags and return
-a `MutateResult` you can flash a toast from.
+To publish a saved draft, review and confirm it in Studio. On servers that
+require approval, `client.publish(id, 'post')` sends only the document ID
+and type, so the server returns HTTP 428.
 
-```ts twoslash
-import { createClient } from '@barkpark/core'
-import { defineActions } from '@barkpark/nextjs/actions'
-
-const client  = createClient({
-  projectUrl: 'https://cms.example.com',
-  dataset: 'production',
-  apiVersion: '2026-04-12',
-  token: 'sk_live',
-})
-const actions = defineActions({ client })
-
-await actions.publish('p1', 'post')
-await actions.unpublish('p1', 'post')
-```
+To take a post offline, call `await client.unpublish(id, 'post')` in a
+Server Action and revalidate the published ID and type. Barkpark keeps any
+existing draft or creates one from the published post.
 
 ## Next
 
