@@ -1,7 +1,17 @@
 import { createTestApp } from 'tui'
 import { createAgent } from 'tui/agent'
 import { expect, it } from 'vitest'
-import { emptyState, messageBox, statusBadge, statusBadgeSize, withKit } from '../src/index.ts'
+import {
+  emptyState,
+  emptyStateSize,
+  listRowItem,
+  listRowSize,
+  messageBox,
+  messageBoxSize,
+  statusBadge,
+  statusBadgeSize,
+  withKit,
+} from '../src/index.ts'
 import { BADGE_GLYPHS, badgeLook } from '../src/parts/status-badge.ts'
 import { MESSAGE_GLYPHS, messageLook } from '../src/parts/message-box.ts'
 
@@ -84,3 +94,45 @@ it.each(['message-box', 'empty-state'])(
     }
   },
 )
+
+it.each(['empty', 'message', 'row', 'two actions'])('%s keeps clicks inside its panel', (kind) => {
+  let clicks = 0
+  const two = kind === 'two actions'
+  const label = two ? 'Reconnect now' : 'Reconnect to the shared workspace'
+  const action = { id: 'retry', label, onPress: () => clicks++ }
+  const actions = two ? [action, { id: 'remove', label: 'Remove add-on' }] : [action]
+  const props = { id: 'panel', text: 'Offline', title: 'Offline', action, actions }
+  const size = kind === 'empty' ? emptyStateSize : kind === 'message' ? messageBoxSize : listRowSize
+  const draw = kind === 'empty' ? emptyState : kind === 'message' ? messageBox : listRowItem
+  const rect = { x: 20, y: 0, ...size(props, 28) }
+  const app = createTestApp({
+    columns: 80,
+    rows: rect.rows,
+    mouse: true,
+    view: (f) => withKit(f, { skin: 'neutral', scheme: 'light' }, () => draw(f, rect, props)),
+  })
+  const at = app.find('Reconnect')!
+  expect(at).toBeTruthy()
+  app.click(19, at.y)
+  app.click(48, at.y)
+  expect(clicks).toBe(0)
+  app.click(at.x, at.y)
+  expect(clicks).toBe(1)
+  if (two) expect(app.find('Remove add-on')?.y).toBeGreaterThan(at.y)
+})
+
+it('distinguishes the current row without colour even with the focus ring', () => {
+  for (const current of [true, false]) {
+    const app = createTestApp({
+      columns: 24,
+      rows: 4,
+      view: (f) =>
+        withKit(f, { skin: 'neutral', scheme: 'light' }, () =>
+          listRowItem(f, f.rect, { id: 'row', title: 'Files', current }),
+        ),
+    })
+    expect(app.focused()).toBe('row/control')
+    const at = app.find('Files')!
+    expect(app.cell(at.x, at.y).underline).toBe(current)
+  }
+})

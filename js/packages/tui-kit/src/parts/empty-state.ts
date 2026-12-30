@@ -86,6 +86,7 @@ export function emptyState(frame: Frame, rect: Rect, props: EmptyStateProps) {
   const a = props.action
   if (!a) return
   const size = buttonSize({ id: a.id, label: a.label })
+  size.columns = Math.min(size.columns, Math.max(0, rect.columns - 4))
   const y = rect.y + 4 + lines(props, rect.columns).length + 1
   const x = rect.x + Math.floor((rect.columns - size.columns) / 2)
   button(

@@ -54,9 +54,10 @@ function layout(props: MessageBoxProps, columns: number) {
   const action = props.action
     ? buttonSize({ id: props.action.id, label: props.action.label, size: 'sm' })
     : null
-  const stacked = !!action && columns < STACK_BELOW
+  const stacked = !!action && (columns < STACK_BELOW || columns < action.columns + 8)
   // Edge, a space, the glyph, a space: the words start at 4; before the far edge a space, or the action and a space.
   const textX = 4
+  if (action) action.columns = Math.min(action.columns, Math.max(0, columns - textX - 2))
   const textW = Math.max(1, columns - textX - 2 - (action && !stacked ? action.columns + 1 : 0))
   const title = wrap(props.title, textW)
   const body = props.body ? wrap(props.body, textW) : []

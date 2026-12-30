@@ -4,7 +4,7 @@
 // buttons). In a row Tab goes from the main button to its actions, then on to the next row; Enter or
 // Space presses the main button. At rest the main button draws no fill and no edge; under the pointer
 // it takes --ui-input's edge, pressed --ui-muted's fill. The current row keeps the --ui-muted fill with
-// a --ui-ring-border edge, so it is told by its edge and fill, not a colour alone. A disabled row is
+// a --ui-ring-border edge, and its title is underlined, since the focus ring hides that edge. A disabled row is
 // muted words, its main button and its actions take no focus, and a click on it does nothing. The part
 // wires no behaviour of its own: the app that holds the list opens a row and moves `current`.
 import { definePrimitive, type Frame, type PrimitiveContext, type Rect, widthOf, wrap } from 'tui'
@@ -64,15 +64,20 @@ function words(props: ListRowProps, columns: number) {
 
 function layout(props: ListRowProps, columns: number) {
   const sizes = actionSizes(props)
+  const room = Math.max(0, columns - 2)
+  for (const size of sizes) size.columns = Math.min(size.columns, room)
   const actionsW = sizes.reduce((w, s) => w + s.columns, 0) + Math.max(0, sizes.length - 1) * 2
   const stacked = sizes.length > 0 && (columns < STACK_BELOW || columns < actionsW + 34)
   // The row's padding is one cell each side: the ring round the main button stays inside the row.
   const mainW = Math.max(8, columns - 2 - (sizes.length && !stacked ? actionsW + 2 : 0))
-  const actionsRows = sizes.length ? Math.max(...sizes.map((s) => s.rows)) : 0
+  const vertical = actionsW > room
+  const actionsRows = vertical
+    ? sizes.reduce((rows, size) => rows + size.rows, 0)
+    : Math.max(0, ...sizes.map((s) => s.rows))
   const { title, line } = words(props, mainW)
   const mainRows = Math.max(MAIN_ROWS, title.length + line.length + 2)
   const rows = stacked ? mainRows + actionsRows : mainRows
-  return { sizes, actionsW, stacked, mainW, mainRows, rows }
+  return { sizes, actionsW, stacked, vertical, mainW, mainRows, rows }
 }
 
 export function listRowSize(props: ListRowProps, columns: number): Size {
@@ -140,7 +145,9 @@ export const ListRow = definePrimitive({
       if (props.glyph) put(x, r.y + 1, props.glyph, { fg, bg })
       const tx = props.glyph ? x + widthOf(props.glyph) + 1 : x
       let y = r.y + 1
-      for (const text of title) put(tx, y++, text, { fg, bg, bold: !props.disabled })
+      // Focus and hover can draw an edge on any row. Keep a separate mark for current.
+      for (const text of title)
+        put(tx, y++, text, { fg, bg, bold: !props.disabled, underline: props.current })
       if (meta) put(r.x + r.columns - 2 - widthOf(meta), r.y + 1, meta, { fg: muted, bg })
       for (const text of line) put(tx, y++, text, { fg: muted, bg })
     }
@@ -172,9 +179,10 @@ export function listRowItem(frame: Frame, rect: Rect, props: ListRowProps) {
       props.inert || props.disabled ? ListRow.Still(root, main) : ListRow.Control(root, main),
     )
     let x = l.stacked ? rect.x + rect.columns - 1 - l.actionsW : main.x + main.columns + 2
-    const y = l.stacked ? rect.y + l.mainRows : rect.y
+    let y = l.stacked ? rect.y + l.mainRows : rect.y
     ;(props.actions ?? []).forEach((a, i) => {
       const size = l.sizes[i]
+      if (l.vertical) x = rect.x + rect.columns - 1 - size.columns
       button(
         frame,
         { x, y, ...size },
@@ -187,7 +195,8 @@ export function listRowItem(frame: Frame, rect: Rect, props: ListRowProps) {
           onPress: a.onPress,
         },
       )
-      x += size.columns + 2
+      if (l.vertical) y += size.rows
+      else x += size.columns + 2
     })
   } finally {
     K.p = saved
