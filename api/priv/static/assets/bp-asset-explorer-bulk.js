@@ -246,9 +246,9 @@
       });
     }
 
-    // What the explorer says when a write is refused for who is asking.
+    // What the explorer says when a write is refused for who is asking. Not a
+    // 401: that is no proof of an ended session, so the caller says what failed.
     function refusalText(status) {
-      if (status === 401) return _t("Your session has ended. Sign in again.");
       if (status === 403) return _t("You do not have permission to change these files.");
       return "";
     }
@@ -405,7 +405,11 @@
                 headers: ex._headers()
               });
           if (r.ok) ticked.delete(docs[i]._id);
-          else if (!(stop = refusalText(r.status))) failed++;
+          else if (r.status === 401) {
+            // The rest would be refused too: count them and stop.
+            failed += docs.length - i;
+            break;
+          } else if (!(stop = refusalText(r.status))) failed++;
         } catch (_e) {
           failed++;
         }
