@@ -39,6 +39,8 @@ defmodule BarkparkWeb.DraftBehindPublishedTest do
   @old "The first text."
   @draft "The text of the draft."
   @newer "The newer published text."
+  # Fields of the type's own, named as something the server writes in another type.
+  @own_fields ~w(body_html preview main_tag rev shareLink)
 
   setup do
     {ws, project} = TenancyFixtures.ensure_default_scope!()
@@ -55,6 +57,7 @@ defmodule BarkparkWeb.DraftBehindPublishedTest do
             %{"name" => "ingress", "type" => "text"},
             %{"name" => "note", "type" => "text"},
             %{"name" => "about", "type" => "reference", "refType" => @article}
+            | for(name <- @own_fields, do: %{"name" => name, "type" => "text"})
           ]
         },
         @ds,
@@ -63,7 +66,7 @@ defmodule BarkparkWeb.DraftBehindPublishedTest do
 
     raw = "stale-draft-#{System.unique_integer([:positive])}"
     {:ok, _} = Auth.create_token(raw, "w", @ds, ~w(read write publish admin), ws.id)
-    {:ok, raw: raw, scope: scope}
+    {:ok, raw: raw, scope: scope, base: "/w/#{ws.slug}/p/#{project.slug}"}
   end
 
   # ── The two kinds of document ──────────────────────────────────────────────
@@ -340,12 +343,19 @@ defmodule BarkparkWeb.DraftBehindPublishedTest do
         assert {text(row(other, type)), text(draft(other, type))} == {"Newer still.", @draft}
       end
 
-      for {name, fields} <- [
-            superseded: %{"superseded_by" => "another"},
-            rendered: %{"body_html" => "<p>x</p>", "body_html_sv" => 99},
-            preview: %{"preview" => %{"title" => "x"}},
-            exported: %{"bp_export_status" => %{"state" => "sent"}}
-          ] do
+      for {name, fields} <-
+            [
+              superseded: %{"superseded_by" => "another"},
+              exported: %{"bp_export_status" => %{"state" => "sent"}}
+            ] ++
+              if(type == "paper",
+                do: [
+                  rendered: %{"body_html" => "<p>x</p>", "body_html_sv" => 99},
+                  preview: %{"preview" => %{"title" => "x"}},
+                  counted: %{"rev" => 99, "main_tag" => "x"}
+                ],
+                else: []
+              ) do
         @tag fields: fields
         test "a server write stops nothing (#{name})", %{type: type} = c do
           id = seed!(type, c)
@@ -456,8 +466,182 @@ defmodule BarkparkWeb.DraftBehindPublishedTest do
       mutate!(c, %{"patch" => patch})
       write!(id, "paper", %{"blocks" => blocks(@old) ++ [sheet.(%{"rows" => [["2"]]})]})
 
+      assert {:error, {:draft_behind_published, %{fields: ["blocks"]}}} = stale(id, "paper")
+
+      # With the sheet there, its grid is a copy of it.
+      {:ok, _} =
+        Content.upsert_document("sheet", %{"doc_id" => "x", "title" => "X"}, @ds, c.scope)
+
       assert :ok = stale(id, "paper")
     end
+
+    test "the preview of a block list, in a type of the workspace's own", c do
+      id = id(@article)
+      publish_first!(@article, id, c)
+      write!(id, @article, %{"blocks" => blocks("x"), "preview" => %{"title" => "x"}})
+      save!(@article, id, @draft, c)
+      write!(id, @article, %{"preview" => %{"title" => "y"}})
+      assert publish(c, @article, id).status == 200
+      assert text(row(id, @article)) == @draft
+    end
+  end
+
+  describe "text in a field the server fills in elsewhere" do
+    # A Paper sent as HTML has no blocks: the HTML is what its author wrote.
+    for change <- ["description", "body_html"] do
+      @tag change: change
+      test "a Paper sent as HTML, with a draft that changes its #{change}",
+           %{change: change} = c do
+        id = id("paper")
+        labels = Map.take(LabelFixtures.paper_attrs(), ["description", "tags"])
+
+        send_html = fn text ->
+          body = Map.merge(labels, %{"slug" => id, "body_html" => "<p>#{text}</p>"})
+          assert send_json(c, "/v1/plugins/bulldocs/papers", body).status == 200
+        end
+
+        send_html.(@old)
+        set = %{change => "<p>A change made in the draft of this Paper.</p>"}
+        mutate!(c, %{"patch" => %{"id" => id, "type" => "paper", "set" => set}})
+        send_html.(@newer)
+        before = {row(id, "paper"), draft(id, "paper")}
+        assert elem(before, 0).content["body_html"] =~ @newer
+
+        error = c |> publish("paper", id) |> json_response(409) |> Map.fetch!("error")
+        assert error["code"] == "draft_behind_published"
+        assert error["details"]["fields"] == ["body_html"]
+        assert {row(id, "paper"), draft(id, "paper")} == before
+
+        # The publisher is shown the newer text, and can publish over that version.
+        over = %{"overPublished" => error["details"]["publishedRevision"]}
+        shown = c |> review("paper", id, over) |> json_response(200)
+        assert shown["before"]["content"]["body_html"] =~ @newer
+        assert confirm(c, "paper", id, shown).status == 200
+        assert row(id, "paper").content["body_html"] == elem(before, 1).content["body_html"]
+      end
+    end
+
+    test "a Paper sent as HTML is edited and published as before", c do
+      id = id("paper")
+      {:ok, _} = Content.upsert_paper(html_paper(id, @old))
+      set = %{"description" => "A change made in the draft of this Paper."}
+      mutate!(c, %{"patch" => %{"id" => id, "type" => "paper", "set" => set}})
+      assert publish(c, "paper", id).status == 200
+      assert row(id, "paper").content["description"] == set["description"]
+      assert row(id, "paper").content["body_html"] =~ @old
+    end
+
+    test "a Paper with an empty block list has its text in the HTML", c do
+      id = id("paper")
+      {:ok, _} = Content.upsert_paper(html_paper(id, @old))
+      write!(id, "paper", %{"blocks" => []})
+      set = %{"description" => "A change made in the draft of this Paper."}
+      mutate!(c, %{"patch" => %{"id" => id, "type" => "paper", "set" => set}})
+      write!(id, "paper", %{"body_html" => "<p>#{@newer}</p>"})
+
+      assert {:error, {:draft_behind_published, %{fields: ["body_html"]}}} = stale(id, "paper")
+    end
+
+    # The grid of a sheet block is a copy only when there is a sheet to copy.
+    for {name, ref} <- [none: %{}, empty: %{"ref" => ""}, unknown: %{"ref" => "no-such-sheet"}] do
+      @tag ref: ref
+      test "a grid with no sheet behind it (ref: #{name})", c do
+        id = id("paper")
+        labels = Map.take(LabelFixtures.paper_attrs(), ["description", "tags"])
+
+        grid = %{"id" => "s-1", "type" => "sheet", "snapshot" => %{"rows" => [["old cell"]]}}
+        blocks = blocks(@old) ++ [Map.merge(grid, c.ref)]
+        body = Map.merge(labels, %{"slug" => id, "title" => "Title", "blocks" => blocks})
+        assert send_json(c, "/v1/plugins/bulldocs/papers", body).status == 200
+        set = %{"description" => "A change made in the draft of this Paper."}
+        mutate!(c, %{"patch" => %{"id" => id, "type" => "paper", "set" => set}})
+
+        # An editor sends the whole block back, with the proof of what it read.
+        read =
+          scoped_conn()
+          |> put_req_header("authorization", "Bearer " <> c.raw)
+          |> get("#{c.base}/v1/data/doc/#{@ds}/paper/#{id}?bpmlView=blocks")
+
+        assert read.status == 200, read.resp_body
+        [view] = get_resp_header(read, "x-bpml-view")
+        [rev] = get_resp_header(read, "x-paper-rev")
+        patch = %{"snapshot" => %{"rows" => [["newer cell"]]}}
+        op = %{"op" => "patch-block", "id" => "s-1", "patch" => patch}
+        body = %{"ops" => [op], "ifRev" => String.to_integer(rev), "bpmlView" => view}
+        resp = send_json(c, "/v1/plugins/bulldocs/papers/#{id}/ops", body)
+        assert resp.status == 200, resp.resp_body
+        before = {row(id, "paper"), draft(id, "paper")}
+        assert inspect(elem(before, 0).content["blocks"]) =~ "newer cell"
+
+        error = c |> publish("paper", id) |> json_response(409) |> Map.fetch!("error")
+        assert error["code"] == "draft_behind_published"
+        assert error["details"]["fields"] == ["blocks"]
+        assert {row(id, "paper"), draft(id, "paper")} == before
+      end
+    end
+
+    # The server fills the grids of the blocks at the top of the document only.
+    test "a grid inside another block is its author's, also with a sheet behind it", c do
+      id = id("paper")
+
+      {:ok, _} =
+        Content.upsert_document("sheet", %{"doc_id" => "x", "title" => "X"}, @ds, c.scope)
+
+      nested = fn cell ->
+        sheet = %{
+          "id" => "s-1",
+          "type" => "sheet",
+          "ref" => "x",
+          "snapshot" => %{"rows" => [[cell]]}
+        }
+
+        blocks(@old) ++ [%{"id" => "c-1", "type" => "callout", "blocks" => [sheet]}]
+      end
+
+      ingest!(id, @old)
+      write!(id, "paper", %{"blocks" => nested.("old cell")})
+      set = %{"description" => "A change made in the draft of this Paper."}
+      mutate!(c, %{"patch" => %{"id" => id, "type" => "paper", "set" => set}})
+      write!(id, "paper", %{"blocks" => nested.("newer cell")})
+      assert {:error, {:draft_behind_published, %{fields: ["blocks"]}}} = stale(id, "paper")
+    end
+
+    for name <- @own_fields do
+      @tag name: name
+      test "a type of the workspace's own with a field named #{name}", %{name: name} = c do
+        id = id(@article)
+        doc = %{"_id" => id, "_type" => @article, "title" => "Title", "ingress" => @old}
+        mutate!(c, %{"createOrReplace" => Map.put(doc, name, "old value"), "publish" => true})
+        save!(@article, id, @draft, c)
+        write!(id, @article, %{name => "newer value"})
+        assert_stopped(@article, id, [name], fn -> publish(c, @article, id) end)
+        assert row(id, @article).content[name] == "newer value"
+      end
+    end
+  end
+
+  defp html_paper(id, text),
+    do: LabelFixtures.paper_attrs(%{"slug" => id, "body_html" => "<p>#{text}</p>"})
+
+  # The published row was replaced between the read the draft was made from and the
+  # draft's own write, and the text it was made from was typed, so it has no revision.
+  test "a draft made from a text that was replaced while it was saved", c do
+    id = id("paper")
+    ingest!(id, @old)
+    typed!(id, "Typed in the published Paper.")
+    read = row(id, "paper")
+    ingest!(id, @newer)
+
+    content = Map.put(read.content, "description", "A change made in the draft of this Paper.")
+    attrs = %{"doc_id" => id, "title" => read.title, "content" => content}
+    opts = [forked_from_rev: read.rev, forked_from: read] ++ c.scope
+    {:ok, _} = Content.upsert_document("paper", attrs, @ds, opts)
+
+    # What the draft was made from is not known, so each field that differs is named.
+    assert {:error, {:draft_behind_published, %{fields: fields}}} = stale(id, "paper")
+    assert fields == ["blocks", "description"]
+    assert publish(c, "paper", id).status == 409
+    assert text(row(id, "paper")) == @newer
   end
 
   defp stale(id, type) do

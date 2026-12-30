@@ -16,11 +16,14 @@ defmodule Barkpark.Content.StaleDraft do
        revision is published now: nothing to compare.
     2. The published text in the history at the time the draft was made.
     3. Neither is known: a published row not written since the draft was made is
-       the one the draft came from. A later one counts as changed.
+       the one the draft came from, unless the event names another revision. A
+       later one counts as changed.
 
   A field stops the publish when the published row has another value than the text
   the draft was made from, and the draft would write yet another. What the server
-  writes in a published row by itself is left out (`authored/2`).
+  writes in a published row by itself is left out (`authored/2`), and only where the
+  server is the one that writes it: the HTML of a Paper is a copy when the Paper has
+  blocks, and its text when it has none.
 
   A publisher who has seen the newer text can still publish the draft. The review
   names the published revision it was made for (`:publish_over`), and is good for
@@ -35,16 +38,22 @@ defmodule Barkpark.Content.StaleDraft do
 
   alias Barkpark.Content
   alias Barkpark.Content.{Broadcast, Document, DraftId, Envelope, MutationEvent, Revision, Scope}
+  alias Barkpark.Content.{Sheets, Writer}
   alias Barkpark.Content.Derived.Rules
   alias Barkpark.Content.Papers.PushRevision
+  alias Barkpark.PortableDoc.Projection
   alias Barkpark.Repo
 
-  # Written by the server in the published row, with no author behind it: the
-  # render cache, the preview, the revision counter, the main tag, the stamps of
-  # a replaced document and of an export, and a folder's share link, which a
-  # publish takes from the published row.
-  @server_keys ~w(rev body_html body_html_sv preview main_tag superseded_by
-                  bp_export_status shareLink)
+  # Written by the server in the published row, with no author behind it. In any
+  # document: the stamps of a replaced document and of an export. In a Paper: the
+  # revision counter, the main tag, the preview and the stamp of its last render. In a media folder: the share
+  # link, which a publish takes from the published row. A field of the same name in
+  # another type is its author's. `copies/2` has the keys that depend on the row.
+  @server_keys ~w(superseded_by bp_export_status)
+  @type_keys %{
+    "paper" => ~w(rev main_tag preview body_html_sv),
+    "mediaCollection" => ~w(shareLink)
+  }
 
   @type behind :: %{
           id: String.t(),
@@ -96,10 +105,9 @@ defmodule Barkpark.Content.StaleDraft do
         []
 
       base ->
-        skip = server_keys(draft, opts)
-        now = authored(published, skip)
-        base = authored(base, skip)
-        next = authored(%{title: draft.title, content: content}, skip)
+        next = %{title: draft.title, content: content}
+        server = server_fields(draft, published, [published, base, next], opts)
+        [now, base, next] = Enum.map([published, base, next], &authored(&1, server))
 
         for key <- now |> Map.merge(base) |> Map.keys() |> Enum.sort(),
             now[key] != base[key] and now[key] != next[key],
@@ -114,20 +122,23 @@ defmodule Barkpark.Content.StaleDraft do
       ^rev when is_binary(rev) ->
         :published
 
+      nil ->
+        if written_since?(published, draft),
+          do: published |> text_at(draft) |> unless_now(published, :published),
+          else: :published
+
+      # Another revision than this one. When only this one is in the history, the text
+      # the draft was made from is not known.
       forked ->
-        if is_nil(forked) and not written_since?(published, draft),
-          do: :published,
-          else: published |> text_at(forked, draft) |> or_unknown(published, draft)
+        by_rev(published, forked) ||
+          published |> text_at(draft) |> unless_now(published, nil)
     end
   end
 
-  defp or_unknown(%Revision{rev: rev}, %Document{rev: rev}, _draft) when is_binary(rev),
-    do: :published
+  defp unless_now(%Revision{rev: rev}, %Document{rev: rev}, answer) when is_binary(rev),
+    do: answer
 
-  defp or_unknown(%Revision{} = revision, _published, _draft), do: revision
-
-  defp or_unknown(nil, published, draft),
-    do: if(written_since?(published, draft), do: nil, else: :published)
+  defp unless_now(revision, _published, _answer), do: revision
 
   defp written_since?(published, draft),
     do: DateTime.compare(published.updated_at, draft.inserted_at) == :gt
@@ -149,15 +160,10 @@ defmodule Barkpark.Content.StaleDraft do
     with {"create", rev} <- first, do: rev, else: (_ -> nil)
   end
 
-  defp text_at(published, forked, draft) do
-    by_rev(published, forked) ||
-      published
-      |> history()
-      |> where([r], r.inserted_at <= ^draft.inserted_at)
-      |> newest()
+  defp text_at(published, draft) do
+    published |> history() |> where([r], r.inserted_at <= ^draft.inserted_at) |> newest()
   end
 
-  defp by_rev(_published, nil), do: nil
   defp by_rev(published, rev), do: published |> history() |> where([r], r.rev == ^rev) |> newest()
 
   defp newest(query) do
@@ -182,14 +188,50 @@ defmodule Barkpark.Content.StaleDraft do
     |> Scope.scope_to_workspace(published.workspace_id || :shared_only, published.project_id)
   end
 
-  defp server_keys(draft, opts) do
-    derived =
-      case Content.resolve_schema(draft.type, draft.dataset, scope(draft, opts)) do
-        {:ok, schema} -> Rules.derived_fields(schema)
-        :error -> []
+  # What the server writes in a document of this type: the keys, whether a block list
+  # is projected into the body and the preview, and the sheets that fill a grid.
+  defp server_fields(draft, published, texts, opts) do
+    scope = scope(draft, opts)
+
+    {derived, projects?} =
+      case Content.resolve_schema(draft.type, draft.dataset, scope) do
+        {:ok, schema} ->
+          {Rules.derived_fields(schema), not Writer.declares_ordinary_blocks_array?(schema)}
+
+        :error ->
+          {[], true}
       end
 
-    @server_keys ++ Envelope.reserved_keys() ++ derived
+    %{
+      type: draft.type,
+      keys:
+        @server_keys ++
+          Map.get(@type_keys, draft.type, []) ++ Envelope.reserved_keys() ++ derived,
+      projects?: projects?,
+      sheets: stored_sheets(published, texts)
+    }
+  end
+
+  # The sheets the blocks point at that exist, by published id. The server fills the
+  # grid of these; any other grid is the only copy of what its author sent.
+  defp stored_sheets(published, texts) do
+    own = DraftId.published_id(published.doc_id)
+
+    refs =
+      for %{content: %{"blocks" => blocks}} when is_list(blocks) <- texts,
+          %{"type" => "sheet", "ref" => ref} when is_binary(ref) and ref != "" <- blocks,
+          id = DraftId.published_id(ref),
+          id != own,
+          uniq: true,
+          do: id
+
+    scope = %{
+      "dataset" => published.dataset,
+      "dataset_id" => published.dataset_id,
+      "workspace_id" => published.workspace_id
+    }
+
+    if refs == [], do: %{}, else: Sheets.fetch_embedded_sheets(refs, scope)
   end
 
   defp scope(%Document{workspace_id: nil}, opts),
@@ -197,22 +239,37 @@ defmodule Barkpark.Content.StaleDraft do
 
   defp scope(draft, _opts), do: [workspace_id: draft.workspace_id, project_id: draft.project_id]
 
-  # The title and the fields an author writes. A body is a copy of the free
-  # blocks, and an embedded sheet's grid is a copy of the sheet.
-  defp authored(nil, _skip), do: %{}
+  # The title and the fields an author writes. A body and a preview are copies of the
+  # blocks, and the grid of an embedded sheet is a copy of the sheet.
+  defp authored(nil, _server), do: %{}
 
-  defp authored(%{title: title, content: content}, skip) do
+  defp authored(%{title: title, content: content}, server) do
     content = content || %{}
 
     content
-    |> Map.drop(skip)
-    |> drop_body_copy()
-    |> Map.new(fn {key, value} -> {key, drop_grid(value)} end)
+    |> Map.drop(server.keys ++ copies(content, server))
+    |> drop_block_copies(server)
     |> Map.put("title", title)
   end
 
-  defp drop_body_copy(%{"blocks" => blocks, "body" => %{} = body} = content)
+  # A Paper with no blocks has its text in `body_html`, and no other type has it
+  # rendered. A preview is made from a block list the server projects.
+  defp copies(content, %{type: "paper"}),
+    do: if(Projection.read_blocks(content) in [nil, []], do: [], else: ["body_html"])
+
+  defp copies(%{"blocks" => blocks}, %{projects?: true}) when is_list(blocks), do: ["preview"]
+  defp copies(_content, _server), do: []
+
+  defp drop_block_copies(%{"blocks" => blocks} = content, %{projects?: true} = server)
        when is_list(blocks) do
+    content
+    |> Map.put("blocks", Enum.map(blocks, &drop_grid(&1, server.sheets)))
+    |> drop_body_copy()
+  end
+
+  defp drop_block_copies(content, _server), do: content
+
+  defp drop_body_copy(%{"body" => %{} = body} = content) do
     case Map.drop(body, ["blocks", "html"]) do
       rest when rest == %{} -> Map.delete(content, "body")
       rest -> %{content | "body" => rest}
@@ -221,12 +278,13 @@ defmodule Barkpark.Content.StaleDraft do
 
   defp drop_body_copy(content), do: content
 
-  defp drop_grid(%{"type" => "sheet"} = block),
-    do: block |> Map.delete("snapshot") |> Map.new(fn {k, v} -> {k, drop_grid(v)} end)
+  defp drop_grid(%{"type" => "sheet", "ref" => ref} = block, sheets) when is_binary(ref) do
+    if is_map_key(sheets, DraftId.published_id(ref)),
+      do: Map.delete(block, "snapshot"),
+      else: block
+  end
 
-  defp drop_grid(%{} = map), do: Map.new(map, fn {k, v} -> {k, drop_grid(v)} end)
-  defp drop_grid(list) when is_list(list), do: Enum.map(list, &drop_grid/1)
-  defp drop_grid(value), do: value
+  defp drop_grid(block, _sheets), do: block
 
   @doc """
   Keep the published text of `row` in the history, unless its revision is there.

@@ -165,6 +165,25 @@ defmodule BarkparkWeb.Studio.DraftBehindPublishedStudioTest do
     assert text(slug, "paper") =~ @draft
   end
 
+  test "a Paper sent as HTML shows the newer text", %{conn: conn} do
+    slug = "behind-html-#{System.unique_integer([:positive])}"
+    push = fn attrs -> Content.upsert_paper(LabelFixtures.paper_attrs(attrs)) end
+    {:ok, paper} = push.(%{"slug" => slug, "body_html" => "<p>The first text.</p>"})
+    set = %{"description" => "A change made in the draft of this Paper."}
+    patch = %{"id" => slug, "type" => "paper", "set" => set}
+    {:ok, _} = Content.apply_mutations([%{"patch" => patch}], @ds)
+    labels = Map.take(paper.content, ["description", "tags"])
+    {:ok, _} = push.(Map.merge(%{"slug" => slug, "body_html" => "<p>#{@newer}</p>"}, labels))
+    html = fn id -> Content.get_document(id, "paper", @ds) |> elem(1) |> then(& &1.content) end
+
+    view = open(conn, "paper", "drafts." <> slug)
+    EditorPost.press(view, "paper-publish")
+    assert has_element?(view, "#{@behind} [data-published-now]", @newer)
+    assert has_element?(view, "#approve-publication", "Publish the draft anyway")
+    assert html.(slug)["body_html"] =~ @newer
+    assert html.("drafts." <> slug)["body_html"] =~ "The first text."
+  end
+
   test "a bulk publish names the stale one and publishes the others", %{conn: conn} do
     [stale, fine] = [article!(@newer), article!()]
     {:ok, view, _html} = live(conn, scoped_studio("/d/#{@ds}/studio/#{@article}"))
