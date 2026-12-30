@@ -43,6 +43,8 @@ describe('generateTypes — reserved names and duplicates fail loud, never emit 
     const options = {
       strict: true,
       noEmit: true,
+      // Check the generated file, not TypeScript's own lib files: they were a third of this test's time.
+      skipDefaultLibCheck: true,
       types: [],
       lib: ['lib.es2022.d.ts'],
       target: ts.ScriptTarget.ES2022,
