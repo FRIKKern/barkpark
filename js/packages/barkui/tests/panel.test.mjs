@@ -16,7 +16,7 @@ it('loading is a status without aria-busy', () => {
 })
 
 it('the panel examples account for every aria-describedby', async () => {
-  for (const [part, count] of [['list-row', 3], ['message-box', 4], ['status-badge', 0], ['empty-state', 0]]) {
+  for (const [part, count] of [['list-row', 3], ['message-box', 5], ['status-badge', 0], ['empty-state', 0]]) {
     const root = example(part)
     expect(root.querySelectorAll('[aria-describedby]'), part).toHaveLength(count)
     if (count) {
@@ -31,7 +31,7 @@ it('the panel examples account for every aria-describedby', async () => {
 it('badges and messages use the sheet’s tone names', () => {
   const tones = (part) => [...example(part).querySelectorAll(`[data-slot="${part}"]`)].map((el) => el.dataset.tone)
   expect(tones('status-badge')).toEqual(['success', 'warning', 'danger', 'off', 'success', 'warning'])
-  expect(tones('message-box')).toEqual(['info', 'success', 'warning', 'danger'])
+  expect(tones('message-box')).toEqual(['info', 'success', 'warning', 'danger', undefined])
 })
 
 it('only an omitted tone defaults to info', () => {

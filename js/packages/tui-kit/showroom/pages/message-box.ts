@@ -59,5 +59,15 @@ export function page(): DemoRow[] {
         }),
       ],
     },
+    {
+      label: 'No tone named: drawn as info',
+      items: [
+        note({
+          id: 'message-box-plain',
+          title: 'Two readers are waiting',
+          body: 'They get the next page when it is published.',
+        }),
+      ],
+    },
   ]
 }

@@ -409,7 +409,7 @@ export const SCRIPTS: Record<string, Script> = {
       : `Tab went to ${app.focused()}, not off the stage`
   },
   'message-box': (app) => {
-    // Info and success hold no action: Tab stops on the warning's action, then the danger box's, then leaves.
+    // Info, success and the box with no tone hold no action: Tab stops on the warning's action, then the danger box's, then leaves.
     const tabs = order(app, ['message-box-warning-action', 'message-box-danger-action'])
     if (tabs) return tabs
     const tones: [string, MessageTone][] = [
@@ -417,6 +417,7 @@ export const SCRIPTS: Record<string, Script> = {
       ['Sheets reader is on', 'success'],
       ['Webhooks need setup', 'warning'],
       ['Barkifact could not start', 'danger'],
+      ['Two readers are waiting', 'info'],
     ]
     for (const [title, tone] of tones) {
       const glyph = leftOf(app, title)

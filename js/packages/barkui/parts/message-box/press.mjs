@@ -1,7 +1,7 @@
 // Real-key steps for the message box. `setup` and each `expect` run in an isolated world of the page (its DOM, none
 // of its script) with the part's example element and a copy of the check's helpers (`h`). Each function is sent alone,
 // so it may not reach anything else in this file. An expect returns true or a reason. Keys go through the browser's
-// own input pipeline. The check focuses the part's heading first. The info and success boxes hold no action, so the
+// own input pipeline. The check focuses the part's heading first. The info, success and no-tone boxes hold no action, so the
 // first Tab lands on the warning's action and the second on the danger box's; the third leaves the stage.
 
 /** Log every click on an action, by its id. */
@@ -19,6 +19,7 @@ export const steps = [
         success: 'It reads the shared sheet every hour, the first time within a minute.',
         warning: 'Add the address to send events to before you turn them on.',
         danger: 'The page server did not answer in 10 seconds. Nothing was changed.',
+        plain: 'They get the next page when it is published.',
       }
       for (const [tone, words] of Object.entries(bodies)) {
         const id = 'message-box-' + tone
@@ -48,6 +49,7 @@ export const steps = [
       '#message-box-warning': { role: 'status', name: 'Webhooks need setup' },
       '#message-box-danger-action': { role: 'button', name: 'Try again' },
       '#message-box-danger': { role: 'alert', name: 'Barkifact could not start' },
+      '#message-box-plain': { role: 'status', name: 'Two readers are waiting' },
     },
   },
   {
@@ -69,13 +71,20 @@ export const steps = [
     expect: (root, h) => !root.contains(document.activeElement) || `focus is on ${h.describe(document.activeElement)}`,
   },
   {
-    name: 'Each tone has a glyph of its own shape, and danger alone draws a dashed edge',
+    name: 'Each tone has a glyph of its own shape, a box with no tone looks like info, and danger alone draws a dashed edge',
     expect: (root) => {
       const boxes = [...root.querySelectorAll('[data-slot="message-box"]')]
-      if (boxes.length !== 4) return 'missing message-box example'
+      if (boxes.length !== 5) return 'missing message-box example'
       if (boxes.some((b) => b.querySelector('svg')?.getAttribute('aria-hidden') !== 'true')) return 'exposed glyph'
-      const shapes = new Set(boxes.map((b) => b.querySelector('path').getAttribute('d')))
-      if (shapes.size !== boxes.length) return 'two tones share a glyph'
+      const glyph = (b) => b.querySelector('path').getAttribute('d')
+      const toned = boxes.filter((b) => b.dataset.tone)
+      if (new Set(toned.map(glyph)).size !== 4) return 'two tones share a glyph'
+      const [plain, info] = ['plain', 'info'].map((id) => root.querySelector('#message-box-' + id))
+      if (plain.dataset.tone !== undefined) return 'the box with no tone names one'
+      if (glyph(plain) !== glyph(info)) return 'the box with no tone has another glyph than info'
+      for (const key of ['backgroundColor', 'color', 'borderTopColor']) {
+        if (getComputedStyle(plain)[key] !== getComputedStyle(info)[key]) return `the box with no tone has another ${key} than info`
+      }
       for (const b of boxes) {
         const dashed = getComputedStyle(b).borderTopStyle === 'dashed'
         if (dashed !== (b.dataset.tone === 'danger')) return `${b.id} (${b.dataset.tone}) ${dashed ? 'draws' : 'does not draw'} a dashed edge`
