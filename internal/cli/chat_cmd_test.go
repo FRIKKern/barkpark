@@ -340,6 +340,9 @@ func TestChatHelpAdvertisesShelfAndArchiveKey(t *testing.T) {
 func chatUnarchiveServer(t *testing.T, gotPath, gotMethod *string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(rw, r) {
+			return
+		}
 		*gotPath = r.URL.Path
 		*gotMethod = r.Method
 		if r.URL.Path != "/v1/chat/sessions/shelved-1/unarchive" {

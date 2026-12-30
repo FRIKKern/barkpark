@@ -96,17 +96,18 @@ export interface HydrateResult {
  *
  * @param root  The subtree to scan (defaults to `document`).
  * @returns     Counts of diagrams/players/tab-containers actually hydrated
- *              this call.
+ *              this call. Recording failures count toward asciicastFailed.
+ *              Diagram and import errors reject after both media tasks settle.
  */
 export async function hydratePortableDoc(
   root: ParentNode = document,
 ): Promise<HydrateResult> {
-  const [mermaid, casts] = await Promise.all([
-    hydrateMermaid(root),
-    hydrateAsciicast(root),
-  ])
   const codeTabs = hydrateCodeTabs(root)
   const tabs = hydrateTabs(root)
+  const media = [hydrateMermaid(root), hydrateAsciicast(root)] as const
+  // Both settle before either error is thrown.
+  await Promise.allSettled(media)
+  const [mermaid, casts] = await Promise.all(media)
   return {
     mermaid,
     asciicast: casts.loaded,
@@ -155,25 +156,60 @@ async function hydrateMermaid(root: ParentNode): Promise<number> {
     if (n.dataset.bpSrc == null) n.dataset.bpSrc = n.textContent ?? ''
   }
 
-  const doc = ownerDocument(root)
-  const mermaid = (await import('mermaid')).default as unknown as MermaidLike
-  // Manual mode (`startOnLoad:false`): we drive rendering, mirroring the hook —
-  // `mermaid.run` marks each processed node `data-processed="true"`. Theme
-  // derives from the active mode so dark-surface diagrams stay legible.
-  mermaid.initialize({ startOnLoad: false, theme: activeMermaidTheme(doc) })
-  await mermaid.run({ nodes })
-  // A diagram exists on this page now, so a LATER theme flip has something to
-  // repaint. Installing the watch here (rather than in `hydratePortableDoc`)
-  // keeps a diagram-free page at zero listeners.
+  // Register before the first await so an immediate stop cannot miss the watch.
   ensureMermaidThemeWatch(root)
+  return runMermaid(root, nodes)
+}
+
+async function runMermaid(root: ParentNode, nodes: HTMLElement[]): Promise<number> {
+  const mermaid = (await import('mermaid')).default as unknown as MermaidLike
+  // The theme may have changed while the module was loading.
+  mermaid.initialize({ startOnLoad: false, theme: activeMermaidTheme(ownerDocument(root)) })
+  const standIns = nodes.map(mountStandIn)
+  try {
+    // A broken diagram does not stop the rest: mermaid draws them all, then throws.
+    await mermaid.run({ nodes: standIns })
+  } finally {
+    nodes.forEach((pre, i) => {
+      const drawn = standIns[i]!
+      if (drawn === pre) return
+      // Moved, not re-parsed: mermaid's click handlers live on these elements.
+      pre.replaceChildren(...drawn.childNodes)
+      drawn.remove()
+    })
+  }
   return nodes.length
+}
+
+/**
+ * The element to draw `pre` in: itself, or for a diagram in a tab a hidden
+ * `<pre>` beside the panels of the outermost strip.
+ *
+ * Mermaid measures its labels in the node it draws in. In a closed panel they
+ * measure 0×0 and the diagram has no text, and the reader can close a panel in
+ * the middle of a run. The stand-in is always laid out, and it has no `mermaid`
+ * class, so no other hydrate or repaint picks it up.
+ */
+function mountStandIn(pre: HTMLElement): HTMLElement {
+  const doc = pre.ownerDocument
+  // Document order, so the first strip around `pre` is the outermost one.
+  const strip = Array.from(doc.querySelectorAll('.bp-tabs,.bp-code-tabs')).find((s) => s.contains(pre))
+  // Processed: an overlapping call took this one while mermaid was loading.
+  if (!strip || pre.dataset.processed) return pre
+  pre.dataset.processed = 'true'
+  const standIn = doc.createElement('pre')
+  // No box of its own: the page must not move while the diagram is drawn.
+  standIn.setAttribute('style', 'visibility:hidden;overflow:hidden;height:0;margin:0;padding:0;border:0')
+  standIn.textContent = pre.dataset.bpSrc!
+  strip.append(standIn)
+  return standIn
 }
 
 /** Every diagram whose source we stashed — processed or not. */
 const MERMAID_STASHED_SELECTOR = 'pre.mermaid[data-bp-src]'
 
 /**
- * Repaint every stashed diagram under `root` at `theme`.
+ * Repaint every stashed diagram under `root` in the current theme.
  *
  * Mermaid bakes its palette into the emitted SVG and exposes no restyle API, so
  * "re-theme" means "render again from source". That is exactly what
@@ -184,10 +220,7 @@ const MERMAID_STASHED_SELECTOR = 'pre.mermaid[data-bp-src]'
  * `mermaid.run` itself, so idempotency survives: a `hydratePortableDoc` call
  * that interleaves with a repaint still sees a correctly-stamped node.
  */
-async function rerenderMermaid(
-  root: ParentNode,
-  theme: 'dark' | 'default',
-): Promise<number> {
+async function rerenderMermaid(root: ParentNode): Promise<number> {
   const nodes = Array.from(
     root.querySelectorAll<HTMLElement>(MERMAID_STASHED_SELECTOR),
   )
@@ -200,10 +233,7 @@ async function rerenderMermaid(
     n.removeAttribute('data-processed')
   }
 
-  const mermaid = (await import('mermaid')).default as unknown as MermaidLike
-  mermaid.initialize({ startOnLoad: false, theme })
-  await mermaid.run({ nodes })
-  return nodes.length
+  return runMermaid(root, nodes)
 }
 
 /** `root`'s document — `root` may be the document itself, or an element in it. */
@@ -245,7 +275,8 @@ export function watchMermaidTheme(root: ParentNode = document): () => void {
     const next = activeMermaidTheme(doc)
     if (next === applied) return
     applied = next
-    void rerenderMermaid(root, next)
+    // A later repaint has no awaiting caller. Keep the watch alive for the next flip.
+    void rerenderMermaid(root).catch(() => {})
   }
 
   const observer =

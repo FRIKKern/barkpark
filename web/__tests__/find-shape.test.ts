@@ -35,6 +35,12 @@ test("shapes a basic search payload", () => {
   assert.equal(r.indxUnavailable, false);
 });
 
+test("the Published filter keeps posts with their own status field", () => {
+  const post = { _id: "p1", _type: "post", _draft: false, status: "ready" };
+  const { hits } = shapeFindResponse({ documents: [post] }, args());
+  assert.equal(hits[0].facets.status, "published");
+});
+
 test("browse mode forces mode=browse and parsedQuery=null", () => {
   const r = shapeFindResponse(
     { documents: [], parsedQuery: { terms: ["x"], phrases: [], excludes: [], prefixes: [] } },

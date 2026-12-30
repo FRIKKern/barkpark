@@ -234,3 +234,6 @@ try {
     page.close();
   }
 }
+
+// Enter in such a field: LiveView, the hooks and the drawn forms together.
+await import("./__paper_field_enter.test.mjs");

@@ -325,6 +325,14 @@ function writeOnce(marks) {
 // most one per run.
 const LEAF_KINDS = ["code", "blockref", "tag", "valueref"];
 
+// Formatting keeps the edited text. Attribute-backed leaves and wiki labels
+// can display something else. Unknown marks must opt in through the codec.
+export function markCarriesText(type) {
+  if (type === OPAQUE_MARK) return true; // flat marks on a stored text leaf
+  const mark = markToPd({ type });
+  return !!mark && mark.kind !== "wikilink" && (mark.kind === "code" || !LEAF_KINDS.includes(mark.kind));
+}
+
 // Build a portable-doc inline subtree for one flat TipTap text node: pick the
 // value-leaf (if any), then wrap the remaining marks from inner to outer.
 function tiptapTextNodeToPd(tnode) {

@@ -153,7 +153,7 @@ class BpReferencePicker extends HTMLElement {
   // reset clears cached titles when the desk fails to resolve references.
   _followTargets(refs, reset = false) {
     const field = this.getAttribute("data-input-id");
-    const held = this._value || (this._prior && this._prior.value);
+    const held = this._held();
     if (!field || !held) return;
     const list = Array.isArray(refs) ? refs : [];
     const ref = list.find(
@@ -1184,9 +1184,30 @@ class BpReferencePicker extends HTMLElement {
     if (this._searchInput) this._searchInput.setAttribute("aria-expanded", "false");
   }
 
+  // The document the field holds: during Change, the one Cancel brings back.
+  _held() {
+    return this._value || (this._prior && this._prior.value) || "";
+  }
+
+  // A name read for `id`. The field can hold another document, or none, by the
+  // time it arrives: then it is dropped, as it is once the desk has answered.
+  // During Change it waits for Cancel. No `type` keeps the one known.
+  _takeTitle(id, title, type) {
+    if (!title || id !== this._held() || this._served === id) return;
+    if (!this._value) {
+      this._prior.title = title;
+      if (type !== undefined) this._prior.type = type;
+      return;
+    }
+    this._selectedTitle = title;
+    if (type !== undefined) this._selectedType = type;
+    this._paintSelected();
+  }
+
   async _loadSelectedTitle() {
+    const held = this._value;
     if (!this._refType || this._refTypes.length > 1) {
-      await this._loadSelectedTitleViaSearch();
+      await this._loadSelectedTitleViaSearch(held);
       return;
     }
     try {
@@ -1197,30 +1218,26 @@ class BpReferencePicker extends HTMLElement {
         "/" +
         encodeURIComponent(this._refType) +
         "/" +
-        encodeURIComponent(this._value);
+        encodeURIComponent(held);
       const res = await fetch(url, { credentials: "same-origin" });
       if (!res.ok) {
         // A canonical id whose target only exists as a draft (the common
         // case for tasks) 404s on the published doc endpoint — resolve the
         // pill title through the raw-perspective search instead.
-        await this._loadSelectedTitleViaSearch();
+        await this._loadSelectedTitleViaSearch(held);
         return;
       }
       const body = await res.json();
       const doc = (body && body.result) || body || {};
-      const title = doc.title || doc._id || "";
-      if (title && this._value && this._served !== this._value) {
-        this._selectedTitle = title;
-        if (this._mounted && this._value) this._paintSelected();
-      }
+      this._takeTitle(held, doc.title || doc._id || "");
     } catch (_e) {
       /* pill keeps id */
     }
   }
 
-  async _loadSelectedTitleViaSearch() {
-    const id = (this._value || "").trim();
-    if (!id) return;
+  async _loadSelectedTitleViaSearch(held) {
+    const id = held.trim();
+    if (!id || held !== this._held()) return;
     try {
       const res = await fetch(this._searchUrl(id), {
         credentials: "same-origin",
@@ -1236,11 +1253,8 @@ class BpReferencePicker extends HTMLElement {
         v && v.startsWith("drafts.") ? v.slice("drafts.".length) : v || "";
       const match =
         docs.find((d) => canon(d._id || d.id) === canon(id)) || null;
-      const title = match && (match.title || match._id || match.id);
-      if (title && this._value && this._served !== this._value) {
-        this._selectedTitle = title;
-        this._selectedType = (match && (match._type || match.type)) || "";
-        if (this._mounted && this._value) this._paintSelected();
+      if (match) {
+        this._takeTitle(held, match.title || match._id || match.id, match._type || match.type || "");
       }
     } catch (_e) {
       /* pill keeps id */
@@ -1265,6 +1279,10 @@ class BpReferencePicker extends HTMLElement {
     if (v === this._value) return;
     this._prior = null;
     this._value = v || "";
+    // The name, the type and the desk's answer were the old document's.
+    this._selectedTitle = "";
+    this._selectedType = "";
+    this._served = null;
     // Before connectedCallback the element has no config (ref-type, dataset,
     // strings) to render with. Keep the value; connectedCallback renders it.
     if (!this._mounted) {

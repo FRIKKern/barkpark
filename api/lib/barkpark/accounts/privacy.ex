@@ -463,15 +463,6 @@ defmodule Barkpark.Accounts.Privacy do
     # social-login links) that have nothing worth pseudonymising either.
     {user_prefs, _} = Repo.delete_all(from p in UserPref, where: p.user_id == ^user.id)
 
-    # Same reasoning, for a PENDING seat (OWNER RULING 2026-10-03 #7): it is
-    # not a real membership (never read by any authorization check), but it
-    # is still a live `user_id` reference this function left untouched. An
-    # erased account accepting an invite later would seat a pseudonymised
-    # identity into a workspace an admin meant for the real person who no
-    # longer exists under that id -- deleted outright, same as `memberships`
-    # below it.
-    {invitations, _} = Repo.delete_all(from i in Invitation, where: i.user_id == ^user.id)
-
     # A phone-app pairing row keeps the device name and the starting network
     # (an IPv4 /24 or IPv6 /48) beside the approver's id, session and token.
     # Erasure keeps the user row, so the foreign key's delete-with-user never
@@ -511,6 +502,14 @@ defmodule Barkpark.Accounts.Privacy do
     Repo.all(from r in requests, order_by: r.id, lock: "FOR UPDATE", select: r.id)
     {access_requests, _} = Repo.delete_all(requests)
     {memberships, _} = Repo.delete_all(user_seats)
+
+    # A PENDING seat (OWNER RULING 2026-10-03 #7) is not a real membership
+    # (never read by any authorization check), but it is still a live
+    # `user_id` reference. An erased account accepting an invite later would
+    # seat a pseudonymised identity into a workspace an admin meant for the
+    # real person who no longer exists under that id -- deleted outright, same
+    # as `memberships`, and after them, as roster removal does.
+    {invitations, _} = Repo.delete_all(from i in Invitation, where: i.user_id == ^user.id)
 
     _erased =
       user

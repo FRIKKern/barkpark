@@ -73,9 +73,14 @@ var helpSections = []helpSection{
 	}},
 }
 
-// helpChrome is the horizontal space the modal spends outside the rows: the
-// rounded border (2) plus Padding(1, 2) (4).
-const helpChrome = 6
+var helpBox = lipgloss.NewStyle().
+	Border(lipgloss.RoundedBorder()).
+	BorderForeground(highlight).
+	Padding(1, 2)
+
+func helpFooter() string {
+	return "\n" + dimStyle.Render("  jk scroll  g/G ends  esc close")
+}
 
 // helpKeyWidth is the key column width: the longest key plus a two-space gap,
 // so a long key such as "j / k · ctrl+d / u" never runs into its description.
@@ -96,7 +101,7 @@ func helpKeyWidth() int {
 func helpLines(width int) []string {
 	keyStyle := lipgloss.NewStyle().Bold(true).Foreground(highlight)
 	keyW := helpKeyWidth()
-	descW := width - helpChrome - 2 - keyW
+	descW := width - helpBox.GetHorizontalFrameSize() - 2 - keyW
 	if width > 0 && descW < 12 {
 		descW = 12 // very narrow terminal: keep a readable column, the frame clamp backstops
 	}
@@ -130,6 +135,29 @@ func helpLines(width int) []string {
 func helpMaxScroll(width, height int) int {
 	maxRows := maxInt(height-8, 4)
 	return maxInt(len(helpLines(width))-maxRows, 0)
+}
+
+// Only a move to the last page can lower the saved row. That page has no
+// "more" line. Bubble Tea drops excess rows from the top of the frame.
+func (m *model) resizeHelp() {
+	last := helpMaxScroll(m.width, m.paneHeight())
+	if m.helpScroll <= last {
+		return
+	}
+	below := lipgloss.Height(helpFooter()) + helpBox.GetPaddingBottom() +
+		helpBox.GetBorderBottomSize() + lipgloss.Height(m.renderHelpBar())
+	if m.height <= below {
+		return
+	}
+	// On a narrow screen a wrapped line may show only its indentation.
+	width := m.width - helpBox.GetBorderLeftSize() - helpBox.GetPaddingLeft()
+	rows := helpLines(m.width)
+	for _, row := range rows[maxInt(last, len(rows)-(m.height-below)):] {
+		if strings.TrimSpace(ansi.Strip(clampLine(row, width))) != "" {
+			m.helpScroll = last
+			return
+		}
+	}
 }
 
 // handleHelpKey routes key input while the help overlay is open.
@@ -175,14 +203,8 @@ func (m model) renderHelpOverlay(width, height int) string {
 		lines = append(lines, dimStyle.Render(fmt.Sprintf("  … %d more (j/k)", len(all)-end)))
 	}
 
-	lines = append(lines, "")
-	lines = append(lines, dimStyle.Render("  jk scroll  g/G ends  esc close"))
-
+	lines = append(lines, helpFooter())
 	body := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	modal := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(highlight).
-		Padding(1, 2).
-		Render(body)
+	modal := helpBox.Render(body)
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, modal)
 }

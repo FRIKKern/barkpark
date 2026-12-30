@@ -41,6 +41,12 @@ func typeAtTerminal(t *testing.T, keys string) {
 	}
 }
 
+func TestLocalWriteDeleteManyAtTerminal(t *testing.T) {
+	localWriteEnv(t)
+	typeAtTerminal(t, "y\nn\n")
+	checkLocalDeleteMany(t, `{"production":true}`, 0, 2, 1)
+}
+
 func TestFrontierAndTinkerAskAtATerminal(t *testing.T) {
 	const aborted = "aborted: prod write not confirmed"
 	for _, tc := range []struct {

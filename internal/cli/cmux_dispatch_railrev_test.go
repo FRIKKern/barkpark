@@ -30,6 +30,9 @@ func railDispatchServer(t *testing.T, observed *[]string) *httptest.Server {
 	epoch := map[string]int{"task-a": 5, "task-b": 6}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		p := r.URL.Path
 		switch {
 		case strings.HasSuffix(p, "/claim"):
@@ -143,6 +146,9 @@ func railDispatchServerParentless(t *testing.T, observed *[]string) *httptest.Se
 	prime := `{"counts":{"open":2},"recent_events":[],"ready":[{"doc_id":"task-a"},{"doc_id":"task-b"}]}`
 	epoch := map[string]int{"task-a": 5, "task-b": 6}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		p := r.URL.Path
 		switch {
 		case strings.HasSuffix(p, "/claim"):

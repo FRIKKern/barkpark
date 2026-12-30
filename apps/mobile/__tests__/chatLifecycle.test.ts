@@ -10,6 +10,7 @@
 // Plus the ratified-call-#5 split: the model you ASKED for and the model that
 // ANSWERED are different facts, and a UI that shows only the first is lying
 // exactly when it matters.
+import './support/mockExpoHaptics'
 import {
   EFFORT_HONESTY,
   observedModelNote,
@@ -36,13 +37,6 @@ jest.mock('expo/fetch', () => ({ fetch: jest.fn() }))
 // ChatScreen pulls in the session screen, which pulls in the block renderers,
 // which pull in a WebView with no native binary under jest.
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-jest.mock('expo-haptics', () => ({
-  impactAsync: jest.fn(() => Promise.resolve()),
-  notificationAsync: jest.fn(() => Promise.resolve()),
-  selectionAsync: jest.fn(() => Promise.resolve()),
-  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
-  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
-}))
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const mockFetch = (require('expo/fetch') as { fetch: jest.Mock }).fetch
 

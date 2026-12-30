@@ -155,11 +155,9 @@ func runInstanceAdminToken(out *writer, g globals, args []string) int {
 
 	// The mint goes to the instance Cloud names, not to the server bp points at,
 	// so the question is about the instance. It comes before Cloud's credential is
-	// sent there; the look at the instance's name carries no credential.
+	// sent there. The request to /v1/meta carries no credential.
 	instance := manifest.Context{Server: server}
-	at := g
-	at.server = server
-	if needsProdConfirm(at, instance, nil, g.yes) {
+	if needsProdConfirm(out, instance, g.yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "instance", Verb: "admin-token"}, instance) {
 			abandonSink()
 			out.errf("aborted: prod write not confirmed")

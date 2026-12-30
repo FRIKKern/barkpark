@@ -39,6 +39,7 @@ on:
       # sandbox, so a regression lives in the artifact, not in the test file.
       - "api/assets/chat-palette/**"
       - "api/assets/chat-turn-clock/**"
+      - "api/priv/static/assets/bp-chat-composer.js"
       - "api/priv/static/assets/bp-chat-palette.js"
       - "api/priv/static/assets/bp-chat-turn-clock.js"
       - ".github/workflows/studio-instrument-selftests.yml"
@@ -54,6 +55,7 @@ on:
       # sandbox, so a regression lives in the artifact, not in the test file.
       - "api/assets/chat-palette/**"
       - "api/assets/chat-turn-clock/**"
+      - "api/priv/static/assets/bp-chat-composer.js"
       - "api/priv/static/assets/bp-chat-palette.js"
       - "api/priv/static/assets/bp-chat-turn-clock.js"
       - ".github/workflows/studio-instrument-selftests.yml"
@@ -96,17 +98,17 @@ jobs:
             'scripts/studio-desk-*.test.mjs' \
             'scripts/measurements/*.test.mjs'
 
-      # The api/assets chat harnesses, same runner and same reasoning. Floor 2
+      # The api/assets chat harnesses, same runner and same reasoning. Floor 3
       # is the file count ACTUALLY ACHIEVED, not a placeholder: measured
-      # 2026-09-18 on node v22.22.0 at e69281345 —
-      #   node scripts/node-test-floor.mjs --floor 2 \
+      # 2026-12-27 in this job on node v22.24.0 at c977132bd —
+      #   node scripts/node-test-floor.mjs --floor 3 \
       #     'api/assets/chat-palette/__*.test.mjs' \
       #     'api/assets/chat-turn-clock/__*.test.mjs'
-      #   -> ran 21 tests from 2 files (pass 21, fail 0) [floor 2 files]
-      # Raise it in the PR that adds a third harness.
+      #   -> ran 25 tests from 3 files (pass 25, fail 0)
+      # Raise it in the PR that adds a fourth harness.
       - name: Run the api/assets chat harnesses through the floor
         run: |
           set -euo pipefail
-          node scripts/node-test-floor.mjs --floor 2 \
+          node scripts/node-test-floor.mjs --floor 3 \
             'api/assets/chat-palette/__*.test.mjs' \
             'api/assets/chat-turn-clock/__*.test.mjs'

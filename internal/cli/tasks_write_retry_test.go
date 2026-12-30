@@ -196,6 +196,9 @@ func lwServe(t *testing.T, f *lwFake) {
 	t.Cleanup(func() { ledgerSleep = realSleep })
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 

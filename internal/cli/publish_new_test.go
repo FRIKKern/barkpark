@@ -95,6 +95,9 @@ func quickSetup(t *testing.T, seed string, prepare func(*publishtest.Store)) (st
 	store = publishtest.New()
 	prepare(store)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		requests = append(requests, r.Method+" "+r.URL.Path)
 		if strings.Contains(r.URL.Path, "/v1/data/") {
 			store.ServeHTTP(w, r)

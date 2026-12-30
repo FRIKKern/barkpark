@@ -7,7 +7,6 @@ import type { PmInfo } from './pm.js'
 
 export interface PostInstallOptions {
   targetDir: string
-  projectName: string
   pm: PmInfo
   hostedDemo: boolean
   skipGit: boolean
@@ -72,11 +71,19 @@ export function shellArg(dir: string): string {
 }
 
 export function printNextSteps(opts: PostInstallOptions): void {
-  const rel = path.relative(process.cwd(), opts.targetDir) || opts.projectName
+  const rel = path.relative(process.cwd(), opts.targetDir)
   const lines: string[] = []
   lines.push('')
   lines.push(pc.bold('Next steps:'))
-  lines.push(`  ${pc.cyan('cd')} ${shellArg(rel)}`)
+  if (rel) {
+    let dir = rel
+    // process.cwd() resolves symlinks, but the shell remembers the link it entered through. `..`
+    // can mean another directory there, so print the full path when the target is outside cwd.
+    if (rel.split(path.sep)[0] === '..') dir = opts.targetDir
+    // Even quoted, `-` means the previous directory and some shells treat `+1` as a stack entry.
+    else if (/^[+-]/.test(rel)) dir = `./${rel}`
+    lines.push(`  ${pc.cyan('cd')} ${shellArg(dir)}`)
+  }
   if (!opts.didInstall) {
     lines.push(`  ${pc.cyan(opts.pm.installCommand)}`)
   }

@@ -100,11 +100,9 @@ defmodule Barkpark.Search.HitEnvelope do
       unbounded — every caller that never passes it is byte-identical to
       before. Brief cards ignore it: their snippet is already windowed, so a
       cap there would bound something already bounded.
-    * `:offset` — the page's starting offset into the corpus, as threaded by
-      the caller's own `offset` param. Defaults to `0` when absent/nil so a
-      caller written before `hasMore` existed (or a future caller that never
-      paginates) keeps working unchanged — `hasMore` then reads `count >
-      length(documents)`, i.e. "there is more than fits on this one page".
+    * `:offset` — the page's starting offset, defaulting to `0`. A page can
+      continue only if it returned hits and the next offset is within the
+      search limit of 100,000. The count still covers the whole match.
   """
   @spec build([struct()], non_neg_integer(), String.t() | nil, map(), keyword()) :: map()
   def build(docs, count, query, meta, opts) do
@@ -124,7 +122,10 @@ defmodule Barkpark.Search.HitEnvelope do
     highlights = top_highlights(meta[:highlights] || %{}, view)
 
     next_offset = offset + length(docs)
-    has_more = count > next_offset
+
+    # An empty page cannot advance. Offsets over 100,000 would be clamped
+    # back to the last allowed offset on the next request.
+    has_more = count > next_offset and docs != [] and next_offset <= 100_000
 
     %{
       documents:
@@ -149,15 +150,6 @@ defmodule Barkpark.Search.HitEnvelope do
       # Which term rule served the hits: "all" (every word matched) or "any"
       # (one word was enough). nil for a browse.
       match: meta[:match],
-      # Additive pagination echo: `count` here is already the corpus total
-      # (see moduledoc), so whether another page exists is derivable in-hand
-      # — the server had the fact and simply wasn't saying it. A paging
-      # client no longer has to guess from `length(documents) == limit`.
-      #
-      # THE THREE FIELDS ARE ONE FACT, SPELLED ONCE. `next_offset` is bound
-      # from the same `offset + length(docs)` that decides `hasMore`, so there
-      # is no second predicate that can drift out of step with the first and
-      # leave `hasMore: true` holding a `nil` continuation.
       hasMore: has_more,
       offset: offset,
       nextOffset: if(has_more, do: next_offset, else: nil)
