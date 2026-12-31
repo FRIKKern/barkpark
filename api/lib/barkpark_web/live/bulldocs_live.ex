@@ -191,6 +191,7 @@ defmodule BarkparkWeb.BulldocsLive do
 
     socket =
       socket
+      |> assign(:paper_schema_missing, is_nil(paper_schema))
       |> BarkparkWeb.PaperCanvasLease.resume_socket(
         paper,
         source_blocks(reader_source),
@@ -375,7 +376,7 @@ defmodule BarkparkWeb.BulldocsLive do
       if connected?(socket) and
            socket.assigns.paper_canvas_resume_status == :none and
            (get_connect_params(socket) || %{})["paper_editing_key"] == "#{dataset}:paper:#{slug}" do
-        Edit.toggle(socket)
+        Edit.toggle(socket, true)
       else
         socket
       end
@@ -1738,7 +1739,11 @@ defmodule BarkparkWeb.BulldocsLive do
             `Edit` gate refuses server-side for everyone else — the button's
             absence is the affordance, never the enforcement. --%>
       <div :if={@can_edit?} id="paper-edit-bar" class="bp-paper-actions">
+        <p :if={@paper_schema_missing && !@editing?} role="status" data-paper-read-only>
+          {BarkparkWeb.Studio.StudioLive.Shared.Paper.RefusedOps.notice()}
+        </p>
         <button
+          :if={!@paper_schema_missing || @editing?}
           type="button"
           class="bp-paper-action"
           id="paper-edit-toggle"

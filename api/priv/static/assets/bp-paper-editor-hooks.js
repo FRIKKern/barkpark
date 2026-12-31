@@ -116,7 +116,7 @@
   // How many times one batch may be resent on a newer revision without asking.
   const PAPER_AUTO_REBASE_LIMIT = 3;
   // The server's names for operations it refuses every time (shared/paper/refused_ops.ex).
-  const PAPER_REFUSED_OPS = new Set(["block_not_found", "type_mismatch", "duplicate_id", "locked_block", "constraint"]);
+  const PAPER_REFUSED_OPS = new Set(["block_not_found", "type_mismatch", "duplicate_id", "locked_block", "constraint", "paper_schema_missing"]);
   const PAPER_CONTEXTUAL_HISTORY_LIMIT = 100;
   const PAPER_CANVAS_LEASES = Symbol("bpPaperCanvasLeases");
   const PAPER_CANVAS_LEASE_PENDING = Symbol("bpPaperCanvasLeasePending");
@@ -1155,6 +1155,7 @@
 
       let shownRefusal = ""; // stays while any refused edit is unsaved; only a pause shows over it
       const renderSaveStatus = (acknowledged = false) => {
+        if (coordinator.schemaFailure) return setSaveStatus(coordinator.schemaFailure, true);
         const refusal = [...sources.values()].findLast((record) => record.refused)?.refused || "";
         const force = Boolean(refusal || shownRefusal);
         shownRefusal = refusal;
@@ -1498,6 +1499,10 @@
           }
         },
         async drain() {
+          if (coordinator.schemaFailure) {
+            renderSaveStatus();
+            return false;
+          }
           while (main.isConnected) {
             const pending = [];
             const retainedStructural = mutationQueue[0];
@@ -1552,6 +1557,7 @@
           kind = "forward", trackDraft = true, historyDirection = null, historyStep = null,
           terminalOnHalt = false, rebaseSafe = null,
         }) {
+          if (coordinator.schemaFailure) return { requestId, promise: Promise.resolve(false) };
           requestId ||= bpPaperRequestId();
           if (!requestId) return { requestId: null, promise: Promise.resolve(false) };
           let entry = mutationById.get(requestId);
@@ -1602,7 +1608,7 @@
           return { requestId: entry.requestId, promise, entry };
         },
         retryMutation(entry) {
-          if (!entry || mutationById.get(entry.requestId) !== entry || conflict) {
+          if (!entry || mutationById.get(entry.requestId) !== entry || conflict || coordinator.schemaFailure) {
             return Promise.resolve(false);
           }
           if (Date.now() >= entry.expiresAt) {
@@ -1792,7 +1798,20 @@
       // settle it like the master refusal above. The footer's notice stays on the unsaved draft and
       // goes with it, also when _notifyResult finds the edit already taken back.
       coordinator._terminalHaltFailure = (entry, reply) => {
-        if (!entry.terminalOnHalt || reply?.request_id !== entry.requestId) return false;
+        if (reply?.request_id !== entry.requestId) return false;
+        // This refusal covers the whole paper. Keep dirty sources and their exit
+        // guard, but never replay this batch or send the edits waiting behind it.
+        if (reply.saved === false && reply.rejected === "paper_schema_missing" &&
+            !reply.conflict && reply.reason) {
+          coordinator.schemaFailure = reply.reason;
+          for (const queued of mutationQueue.splice(1)) {
+            mutationById.delete(queued.requestId);
+            coordinator._resolveWaiters(queued, false);
+          }
+          if (!entry.terminalOnHalt) bpPaperReportError(entry.source, reply.rejected, reply.reason);
+          return settleRefused(entry, reply);
+        }
+        if (!entry.terminalOnHalt || reply.rejected === "paper_schema_missing") return false;
         if (reply?.rejected !== "halted" && !PAPER_REFUSED_OPS.has(reply?.rejected)) return false;
         const record = sources.get(entry.source), painted = saveStatus()?.textContent.trim() || "";
         if (record) shownRefusal = record.refused = (reply.rejected !== "halted" && reply.reason) ||
@@ -1981,6 +2000,7 @@
       };
       coordinator._resetIdentity = ({ key, rev }) => {
         documentKey = key || null;
+        coordinator.schemaFailure = null;
         confirmedRevision = rev ?? null;
         confirmedOrder = null;
         nativeFocusBaselines = new WeakMap();
@@ -2668,10 +2688,10 @@
           mutationActive = false;
           coordinator.finishSave(token, saved);
           if (!saved && coordinator._autoRebase(entry, reply)) return;
-          if (!saved && (coordinator._terminalHistoryFailure(entry, reply) ||
+          if (!saved && (coordinator._terminalHaltFailure(entry, reply) ||
+              coordinator._terminalHistoryFailure(entry, reply) ||
               coordinator._terminalMasterFailure(entry, reply) ||
-              coordinator._terminalSlashFailure(entry, reply) ||
-              coordinator._terminalHaltFailure(entry, reply))) {
+              coordinator._terminalSlashFailure(entry, reply))) {
             renderSaveStatus(false);
             return;
           }
@@ -3892,7 +3912,7 @@
         const sendNextOps = () => {
           if (
             this._saveBridgeDestroyed || this._sendingOps ||
-            this._opsFailed || !this._opsQueue.length
+            this._exitCoordinator?.schemaFailure || this._opsFailed || !this._opsQueue.length
           ) return;
           const entry = this._opsQueue[0];
           if (entry.invalidContainerContext) {
@@ -3946,7 +3966,7 @@
                 if (saved || terminal) {
                   this._opsFailed = false;
                   this._opsReconnectRetryRequested = false;
-                  if (terminal) {
+                  if (terminal && !this._exitCoordinator?.schemaFailure) {
                     const label = entry.payload.type === "stage" ? "Stage" : "Terminal";
                     bpPaperReportError(this.el, "paper_slash_insert_refused",
                       typeof result.error === "string" && result.error !== ""
@@ -4028,7 +4048,7 @@
                 const opsRefused = PAPER_REFUSED_OPS.has(result?.rejected);
                 if (!saved && (opsRefused || result?.rejected === "halted") &&
                     result?.request_id === requestId) {
-                  this._opsRefused ||= opsRefused;
+                  this._opsRefused ||= opsRefused && !this._exitCoordinator?.schemaFailure;
                   this._sendingOps = false;
                   this._opsFailed = false;
                   this._opsReconnectRetryRequested = false;
@@ -4571,7 +4591,8 @@
           this.el.closest("main"),
           editorRoot?.dataset.paperDocKey,
         );
-        this._retryQueuedOpsAfterReconnect?.();
+        if (this._exitCoordinator?.schemaFailure) this._exitCoordinator.refreshPresentation();
+        else this._retryQueuedOpsAfterReconnect?.();
         const canvas = this.el.querySelector("bp-paper-canvas");
         if (editorRoot && !editorRoot.hasAttribute("inert") &&
             editorRoot.dataset.paperCanvasResumeHalt !== "true") {
@@ -5629,6 +5650,8 @@
 
     return {
       ...(toggle ? { paper_editing_key: key } : {}),
+      ...(paperExitCoordinators.get(documentRoot.closest("main"))?.schemaFailure
+        ? { paper_refused_key: key } : {}),
       ...(leases.length || leasePending || leaseOverflow ? { paper_canvas_lease_key: key } : {}),
       ...(!leaseOverflow && leases.length ? { paper_canvas_leases: leases } : {}),
       ...(leasePending ? { paper_canvas_lease_pending: true } : {}),

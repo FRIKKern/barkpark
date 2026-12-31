@@ -34,7 +34,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   alias BarkparkWeb.Studio.StudioLive.PaperMastersSeam
   alias BarkparkWeb.Studio.StudioLive.PaperTaskSeam
   alias BarkparkWeb.Studio.StudioLive.Shared
-  alias __MODULE__.{LabelRegistration, LockedFields, RefusedOps, StoredRow}
+  alias __MODULE__.{LabelRegistration, LockedFields, OpenEditor, RefusedOps, StoredRow}
   alias BarkparkWeb.PaperCanvasLease
 
   @server_minted_block :__server_minted_block__
@@ -403,12 +403,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
             |> LockedFields.refuse(fields)
             |> assign(last_paper_save_result: %{saved: false, request_id: op["request_id"]})
 
-          {:error, _reason} ->
+          {:error, reason} ->
             socket
-            |> put_flash(:error, gettext("Edit failed"))
-            |> assign(save_status: "Save failed")
-            |> assign(last_paper_save_ok?: false)
-            |> assign(last_paper_save_result: %{saved: false, request_id: op["request_id"]})
+            |> failed_result(op)
+            |> RefusedOps.refuse(gettext("Edit failed"), reason)
         end
     end
   end
@@ -930,18 +928,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   defp clear_history_halt(socket, :replayed), do: socket
 
   defp history_step_failed(socket, request_id, reason) do
-    rejected = history_step_rejection(reason)
+    result = %{saved: false, request_id: request_id, rejected: history_step_rejection(reason)}
+    reason = if RefusedOps.missing_view?(reason, socket.assigns[:paper_doc]), do: reason
 
     socket
-    |> put_flash(:error, gettext("History step failed"))
-    |> assign(save_status: "Save failed", last_paper_save_ok?: false)
-    |> assign(
-      last_paper_save_result: %{
-        saved: false,
-        request_id: request_id,
-        rejected: rejected
-      }
-    )
+    |> assign(last_paper_save_result: result)
+    |> RefusedOps.refuse(gettext("History step failed"), reason)
   end
 
   defp history_step_refused(socket, request_id, rejected) do
@@ -1322,12 +1314,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
          {:ok, socket} <- ensure_label_registered(socket, tag) do
       save_paper_meta(socket, paper, changes, opts)
     else
-      {:refused, _} ->
-        put_flash(
-          socket,
-          :error,
-          gettext("The paper changed. Reload it before editing this field.")
-        )
+      {:refused, body} ->
+        if RefusedOps.missing_view?({:view_refused, body}, paper) do
+          socket
+          |> assign(save_status: RefusedOps.warning())
+          |> put_flash(:error, RefusedOps.warning())
+        else
+          put_flash(
+            socket,
+            :error,
+            gettext("The paper changed. Reload it before editing this field.")
+          )
+        end
 
       {:error, message} ->
         put_flash(socket, :error, message)
@@ -2953,6 +2951,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     {used_by, linked, unlinked} = load_backlinks(socket, paper)
     editor_view = BpmlView.editor_view(paper, Content.CallerContext.from_conn(socket))
 
+    missing =
+      RefusedOps.missing?(paper) and
+        not (OpenEditor.keeps?(socket, paper) and canvas_resume_authorized?(socket, paper))
+
+    socket = assign(socket, paper_schema_missing: missing, paper_refused_key: nil)
+
     if is_list(blocks) do
       socket
       |> assign(
@@ -2988,7 +2992,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       # on the paths that render it.
       |> stream(
         :paper_blocks,
-        if(PaperCanvas.paper_canvas_enabled?(),
+        if(PaperCanvas.paper_canvas_enabled?() and not missing,
           do: [],
           else:
             paper_stream_items(

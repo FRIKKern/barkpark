@@ -27,6 +27,7 @@ defmodule BarkparkWeb.PaperCanvasLease do
     params = Phoenix.LiveView.get_connect_params(socket) || %{}
 
     socket
+    |> assign(:paper_refused_key, params["paper_refused_key"])
     |> assign(:paper_canvas_resume_attempt, capture_params(params))
     |> assign(:paper_canvas_resume_halt, false)
     |> assign(:paper_canvas_resume_status, :none)
