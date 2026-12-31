@@ -415,36 +415,36 @@ defmodule Barkpark.EdgeProjector.ReprojectLinkersTest do
     on_exit(fn -> Application.delete_env(:barkpark, ReprojectLinkersWorker) end)
     catalogue_schemas!(scope)
 
-    # One label that links to the target, so an uncut lookup finds it and the
-    # job ends `:ok`.
+    # 20,000 labels with deep content, and no index allowed for the rest of
+    # this sandbox transaction: the `_ref` jsonpath then walks every label,
+    # which takes far longer than the 20 ms lookup timeout.
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+    deep = for i <- 1..40, do: %{"k" => i, "o" => %{"p" => [%{"q" => i}, %{"r" => "x"}]}}
 
-    Repo.insert_all(Document, [
-      %{
-        doc_id: "rl-slow-label",
-        rev: "r1",
-        type: "rl_label",
-        dataset: @ds3,
-        status: "published",
-        content: %{"book" => "rl-t-slow"},
-        workspace_id: scope[:workspace_id],
-        project_id: scope[:project_id],
-        inserted_at: now,
-        updated_at: now
-      }
-    ])
+    for chunk <- Enum.chunk_every(1..20_000, 2_000) do
+      Repo.insert_all(
+        Document,
+        for i <- chunk do
+          %{
+            doc_id: "rl-pad-#{i}",
+            rev: "r#{i}",
+            type: "rl_label",
+            dataset: @ds3,
+            status: "published",
+            content: %{"book" => "rl-t-#{i}", "deep" => deep},
+            workspace_id: scope[:workspace_id],
+            project_id: scope[:project_id],
+            inserted_at: now,
+            updated_at: now
+          }
+        end
+      )
+    end
 
-    # For the rest of this sandbox transaction every read of `documents` sleeps
-    # five seconds: slow by a fixed time, on any machine, against a 20 ms
-    # lookup timeout, and shorter than the worker's own ten seconds. The view
-    # is this connection's own and goes with the rollback.
-    Repo.query!("""
-    CREATE TEMP VIEW documents AS
-    SELECT * FROM public.documents WHERE (SELECT 1 FROM pg_sleep(5)) = 1
-    """)
+    for setting <- ~w(enable_bitmapscan enable_indexscan enable_indexonlyscan),
+        do: Repo.query!("SET LOCAL #{setting} = off")
 
-    # A plan an earlier test left on this connection would still read the table.
-    Repo.query!("DISCARD PLANS")
+    Repo.query!("SET LOCAL max_parallel_workers_per_gather = 0")
 
     {result, log} =
       ExUnit.CaptureLog.with_log(fn ->
