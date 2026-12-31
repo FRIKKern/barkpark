@@ -18,6 +18,9 @@ globalThis.window = window;
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
 for (const name of ["getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) globalThis[name] = window[name].bind(window);
 window.BP_PAPER_EDITOR_NO_INJECT = true;
+// jsdom draws nothing; undo scrolls to the caret and asks where it is.
+window.Range.prototype.getClientRects = () => [];
+window.Range.prototype.getBoundingClientRect = () => ({ top: 0, right: 0, bottom: 0, left: 0, width: 0, height: 0 });
 let uuid = 0;
 Object.defineProperty(window, "crypto", { configurable: true, value: {
   randomUUID: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, "0")}`,
