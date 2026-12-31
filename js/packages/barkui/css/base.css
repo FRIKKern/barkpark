@@ -84,6 +84,11 @@
    ring on these boxes is drawn inside, along the same cut (bark-focus, below). In forced colours there is no clip,
    so the plain box and its outline show. */
 @layer bark-corner {
+  /* When loaded separately, the combobox sheet wins over the focus layer.
+     Both borders read the same variable that focus changes below. */
+  [data-slot="combobox-input"],
+  [data-slot="combobox-trigger"] { --bark-ring-edge: var(--bark-corner-edge); }
+
   :where(
   [data-slot="button"],
   [data-slot="input"],
@@ -381,6 +386,7 @@
        tests/focus-ring-contrast.test.mjs holds it. */
     &[data-slot="button"][data-variant="solid"],
     &[data-slot="toggle"][data-pressed]:not([data-disabled]) { --bark-ring-edge: var(--bark-primary-ring); }
+    [data-combobox-row]:has([data-slot="combobox-input"][data-invalid]) &[data-slot="combobox-trigger"],
     &:is([data-invalid], [aria-invalid="true"]) { --bark-ring-edge: var(--bark-danger-text); }
   }
 

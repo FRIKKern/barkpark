@@ -60,10 +60,9 @@ ui-combobox-list:not(:defined) {
   min-width: 0;
   height: calc(var(--ui-spacing) * 9);
   padding-inline: calc(var(--ui-spacing) * 3);
-  border: 1px solid var(--bark-combobox-edge);
   --bark-corner-edge: var(--bark-combobox-edge);
-  border-radius: var(--ui-radius);
-  background: var(--bark-combobox-bg);
+  border: 1px solid var(--bark-ring-edge);
+  background-color: var(--bark-combobox-bg);
   color: var(--bark-combobox-fg);
   caret-color: var(--ui-foreground);
   font-size: var(--bark-combobox-text);
@@ -90,7 +89,6 @@ ui-combobox-list:not(:defined) {
   }
 
   &:hover:not([data-disabled], [data-readonly]) {
-    border-color: var(--bark-combobox-hover-edge);
     --bark-corner-edge: var(--bark-combobox-hover-edge);
   }
 }
@@ -103,8 +101,7 @@ ui-combobox-list:not(:defined) {
   margin-inline-start: 0;
   padding: 0;
   --bark-corner-edge: var(--ui-input);
-  border: 1px solid var(--bark-corner-edge);
-  border-radius: var(--ui-radius);
+  border: 1px solid var(--bark-ring-edge);
   background-color: var(--ui-background);
   color: var(--ui-foreground);
 
