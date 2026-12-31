@@ -42,6 +42,17 @@ test("formatDate rejects impossible calendar dates instead of rolling forward", 
   assert.equal(formatDate("2025-02-29"), null);
 });
 
+test.each(["2026-02-31T10:00:00.123Z", "2025-02-29T23:00:00-04:00", "2026-04-31T12:00"])(
+  "formatDate rejects the impossible date in %s",
+  (iso) => assert.equal(formatDate(iso), null),
+);
+
+test("formatDate accepts valid days even when an offset changes the UTC date", () => {
+  for (const iso of ["2024-02-29T23:59:59.999-08:00", "2026-03-01T00:00:00.001+14:00"]) {
+    assert.equal(formatDate(iso), new Date(iso).toLocaleDateString());
+  }
+});
+
 test("formatDate returns a non-empty string for a valid ISO date", () => {
   const out = formatDate("2026-08-18T12:00:00.000Z");
   assert.equal(typeof out, "string");

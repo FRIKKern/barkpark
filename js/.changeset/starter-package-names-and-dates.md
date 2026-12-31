@@ -2,4 +2,4 @@
 'create-barkpark-app': patch
 ---
 
-Strip mixed leading separators from starter package names and check for reserved names after truncation. Keep date-only values on the same calendar day in every time zone and return `null` for impossible dates.
+Starter apps show a date without a time on the same calendar day in every time zone, and show nothing for a day that does not exist, also when it has a time of day.
