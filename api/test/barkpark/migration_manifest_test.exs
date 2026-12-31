@@ -102,6 +102,28 @@ defmodule Barkpark.MigrationManifestTest do
     end
   end
 
+  @tag :tmp_dir
+  test "a new migration cannot block saves after a concurrent index", %{tmp_dir: dir} do
+    name = "20990101000000_add_titles.exs"
+
+    File.write!(Path.join(dir, name), """
+    defmodule AddTitles do
+      use Ecto.Migration
+      @disable_ddl_transaction true
+
+      def up do
+        create index(:docs, [:title], concurrently: true)
+        execute("ALTER TABLE docs ADD subtitle text")
+      end
+    end
+    """)
+
+    error = assert_raise ExUnit.AssertionError, fn -> hash_migrations(dir) end
+    assert error.message =~ name
+    assert error.message =~ "ALTER TABLE docs ADD subtitle text"
+    refute error.message =~ "index(:docs"
+  end
+
   defp read_manifest(manifest) do
     manifest
     |> File.read!()
