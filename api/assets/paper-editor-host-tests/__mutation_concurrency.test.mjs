@@ -251,12 +251,68 @@ assert.notDeepEqual(mounts[0].canvas.resolved, [{ id: "external-dirty" }],
 window.document.querySelector('[data-bp-paper-conflict] [data-action="latest"]').click();
 assert.deepEqual(mounts[0].canvas.resolved, [{ id: "external-dirty" }]);
 
+// The server refuses a Keep mine for good: they deleted the block. What the
+// author wrote elsewhere, queued or not yet sent, was never asked about, so it
+// asks for itself and is marked. The refused words stay on the page.
+const keepMine = () =>
+  window.document.querySelector('[data-bp-paper-conflict] [data-action="keep"]').click();
+const answer = (reply) => {
+  replies.shift().resolve({ request_id: calls.at(-1).payload.request_id, ...reply });
+  return tick();
+};
+const asksForItself = async (ours, theirs, id) => {
+  assert.equal(calls.at(-1).payload.ops[0].id, id);
+  assert.equal(calls.at(-1).payload.if_rev, ours, `${id}: sent on the version its author had`);
+  assert.equal("keep_mine" in calls.at(-1).payload, false, `${id}: nobody pressed Keep mine for it`);
+  const sent = calls.length;
+  await answer({ saved: false, conflict: true, current_rev: theirs });
+  assert.equal(calls.length, sent, `${id}: never sent past their version in silence`);
+  assert.ok(window.document.querySelector("[data-bp-paper-conflict]"), `${id}: gets its own question`);
+  keepMine();
+  assert.equal(calls.at(-1).payload.if_rev, theirs);
+  assert.equal(calls.at(-1).payload.keep_mine, true, `${id}: its Keep mine is marked`);
+  await answer({ saved: true, rev: theirs + 1 });
+};
+for (const [ours, queued] of [[23, true], [26, false]]) {
+  const theirs = ours + 1;
+  const dropped = [];
+  mounts[0].canvas.discardInflightOps = (seq) => dropped.push(seq);
+  mounts[0].canvas.resolved = mounts[0].canvas.applied = null;
+  edit(0, "deleted-by-them", ours);
+  assert.equal(calls.at(-1).payload.if_rev, ours);
+  if (queued) edit(1, "written-elsewhere", theirs);
+  await answer({ saved: false, conflict: true, current_rev: theirs });
+  keepMine();
+  assert.equal(calls.at(-1).payload.keep_mine, true);
+  if (!queued) mounts[1].el.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await answer({
+    saved: false, rejected: "block_not_found",
+    reason: "This edit was not saved. Your text is still here.",
+  });
+  assert.deepEqual(dropped, [ours], "only the batch is dropped");
+  assert.equal(mounts[0].canvas.resolved, null, "the refused words are not replaced");
+  assert.equal(mounts[0].canvas.applied, null);
+  const leaving = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  assert.equal(leaving.defaultPrevented, true, "and the page warns before it drops them");
+  if (!queued) edit(1, "written-elsewhere", theirs);
+  // Even where the canvas would carry the edit over to their version by itself.
+  mounts[1].canvas.rebaseSafe = () => queued;
+  handlers.get(`${mounts[1].el.id}:bp:canvas-update`)({ rev: theirs, runs: [{
+    run_id: "concurrency-run-1", blocks: [{ id: "theirs" }],
+  }] });
+  await asksForItself(ours, theirs, "written-elsewhere");
+  delete mounts[1].canvas.rebaseSafe;
+  edit(0, "written-again", ours + 2);
+  await asksForItself(ours, theirs + 1, "written-again");
+}
+
 // LiveView can reuse one <main> while replacing paper A with paper B. A dirty A
 // remains on its original base; once acknowledged, the already-mounted B adopts
 // its own host revision instead of inheriting A's coordinator state.
 edit(0, "last-edit-paper-a", 6);
 const lastA = calls.at(-1);
-assert.equal(lastA.payload.if_rev, 23);
+assert.equal(lastA.payload.if_rev, 29);
 const editorRoot = window.document.querySelector(".bp-paper-editor");
 const paperBEl = window.document.createElement("div");
 paperBEl.id = "paper-canvas-paper-b-run-0";
@@ -284,7 +340,7 @@ paperBEl.dispatchEvent(new window.CustomEvent("bp-canvas-ops", {
   detail: { ops: [{ op: "patch-block", id: "paper-b-edit", patch: {} }], seq: 7 },
 }));
 assert.equal(calls.at(-1), lastA, "mounting paper B does not drop dirty paper A");
-replies.shift().resolve({ saved: true, request_id: lastA.payload.request_id, rev: 24 });
+replies.shift().resolve({ saved: true, request_id: lastA.payload.request_id, rev: 30 });
 await tick();
 const firstB = calls.at(-1);
 assert.equal(firstB.payload.ops[0].id, "paper-b-edit");
