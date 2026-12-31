@@ -33,7 +33,7 @@ vm.runInContext(paperHookSource, vm.createContext({
 }));
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-const text = (value) => [{ type: "text", value }];
+const text = (value) => (Array.isArray(value) ? value : [{ type: "text", value }]);
 const pause = () => new Promise((resolve) => setTimeout(resolve, 600)); // the history joins what is nearer than 500 ms
 const words = (content) => content.map((part) => part.value ?? words(part.children)).join("");
 const NO = "Can't undo this: it has been changed elsewhere since.";
@@ -41,6 +41,7 @@ const NO = "Can't undo this: it has been changed elsewhere since.";
 const paragraph = {
   block: (value) => ({ id: "b1", type: "paragraph", content: text(value) }),
   read: (block) => words(block.content),
+  content: (block) => block.content,
   save: (block, op) => ({ ...block, ...op.patch }),
 };
 const heading = { ...paragraph,
@@ -49,11 +50,13 @@ const heading = { ...paragraph,
 const list = { ...paragraph,
   block: (value) => ({ id: "b1", type: "list", ordered: false, items: [text(value)] }),
   read: (block) => words(block.items[0]),
+  content: (block) => block.items[0],
 };
 const card = {
   mode: "card-body",
   block: (value) => ({ id: "b1", type: "card", slots: { body: [{ type: "paragraph", content: text(value) }] } }),
   read: (block) => words(block.slots.body[0].content),
+  content: (block) => block.slots.body[0].content,
   save: (block, op) => ({ ...block, slots: { body: [{ type: "paragraph", content: op.content }] } }),
 };
 const table = {
@@ -63,6 +66,7 @@ const table = {
     shape: { v: 1, head: { state: "row", row: { kind: "array", cells: ["inline-array"] } }, rows: [{ kind: "array", cells: ["inline-array"] }] },
   }),
   read: (block) => words(block.rows[0][0]),
+  content: (block) => block.rows[0][0],
   save: (block, op) => {
     const next = structuredClone(block);
     for (const { area, row, column, content } of op.cells) (area === "head" ? next.head : next.rows[row])[column] = content;
@@ -140,8 +144,10 @@ function open(t, kind, value) {
       await tick();
       page.querySelector('[data-bp-paper-conflict] [data-action="latest"]').click();
       await tick();
-      assert.equal(shown(), value, "after Use latest");
+      assert.equal(shown(), words(text(value)), "after Use latest");
     },
+    content: () => kind.content(stored),
+    mark: (from, to, name, attrs) => editor.view.dispatch(editor.state.tr.addMark(start() + from, start() + to, editor.schema.marks[name].create(attrs))),
     notice: () => host.querySelector("[data-bp-text-boundary]")?.textContent ?? null,
   };
 }
@@ -321,5 +327,68 @@ for (const [name, kind] of Object.entries({ paragraph, heading, list, card, tabl
     p.editor.commands.undo();
     await p.save();
     assert.deepEqual([p.shown(), p.stored()], ["One two three, theirs", "One two three, theirs"]);
+  });
+}
+
+// Links and bold: `siden` stands at 3 to 8 in `se siden her`.
+const url = (n) => `https://example.com/${n}`;
+const linked = (n) => [...text("se "), { type: "link", href: url(n), children: text("siden") }, ...text(" her")];
+const strong = (value) => [{ type: "strong", children: text(value) }];
+const boldWord = [...text("se "), ...strong("siden"), ...text(" her")];
+for (const [name, kind] of Object.entries({ paragraph, heading, list, card, table })) {
+  const same = async (p, content) => {
+    const page = p.editor.getJSON();
+    p.editor.commands.undo();
+    assert.equal(p.notice(), NO);
+    for (const step of ["undo", "redo", "redo"]) {
+      await p.save();
+      assert.deepEqual([p.editor.getJSON(), p.content()], [page, content], `before ${step}: page, stored`);
+      p.editor.commands[step]();
+    }
+    await p.save();
+    assert.deepEqual([p.editor.getJSON(), p.content()], [page, content], "at the end: page, stored");
+  };
+  // A card takes no link from its own editor: cardBodyTiptapDocSupported() holds the save back.
+  if (kind !== card) {
+    test(`${name}: the link they saved after mine stands`, async (t) => {
+      const p = open(t, kind, linked(0));
+      p.mark(3, 8, "link", { href: url(1) });
+      await p.save();
+      assert.match(JSON.stringify(p.content()), /example.com\/1/);
+      await p.theirs(linked(2));
+      await same(p, linked(2));
+    });
+    test(`${name}: the link they saved stands after Use latest`, async (t) => {
+      const p = open(t, kind, linked(0));
+      p.mark(3, 8, "link", { href: url(1) });
+      await p.useLatest(linked(2));
+      await same(p, linked(2));
+    });
+  }
+  test(`${name}: the bold they gave all of it stands after Use latest`, async (t) => {
+    const p = open(t, kind, "se siden her");
+    p.mark(3, 8, "bold");
+    await p.useLatest(strong("se siden her"));
+    await same(p, strong("se siden her"));
+  });
+  test(`${name}: the bold they took away stays away`, async (t) => {
+    const p = open(t, kind, "se siden her");
+    p.mark(3, 8, "bold");
+    await p.save();
+    await p.theirs("se siden her");
+    await same(p, text("se siden her"));
+  });
+  test(`${name}: my own bold, saved or not, goes and comes again`, async (t) => {
+    for (const wait of [true, false]) {
+      const p = open(t, kind, "se siden her");
+      p.mark(3, 8, "bold");
+      if (wait) await p.save();
+      p.editor.commands.undo();
+      await p.save();
+      assert.deepEqual(p.content(), text("se siden her"));
+      p.editor.commands.redo();
+      await p.save();
+      assert.deepEqual(p.content(), boldWord);
+    }
   });
 }
