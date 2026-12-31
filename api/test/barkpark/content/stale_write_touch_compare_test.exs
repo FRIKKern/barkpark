@@ -539,6 +539,27 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
       assert_unwritten(id, scope, concurrent)
     end
 
+    # `set` is `patch` spelled for an undoable merge: it writes a container's blocks the
+    # same way. Another editor moved p2 to the front since r0; the stale pair would take
+    # it from there and put it in s1.
+    test "a remove-block and a patch-block set writing that block into a container is refused when another editor moved it",
+         %{scope: scope, id: id, r0: r0} do
+      to_front = %{"op" => "move-block", "id" => "p2", "after" => nil}
+      {:ok, _} = block_ops(id, [to_front], scope, [])
+      concurrent = doc!(id, scope)
+
+      nest = %{
+        "op" => "patch-block",
+        "id" => "s1",
+        "set" => %{"blocks" => [para("a", "a"), para("b", "b"), para("p2", "two")]}
+      }
+
+      assert {:error, {:rev_mismatch, _}} =
+               block_ops(id, [op({:remove, "p2"}), nest], scope, if_rev: r0, fence: :blocks)
+
+      assert_unwritten(id, scope, concurrent)
+    end
+
     # Three replacements swap p2 and p3 through a spare id, with no remove and no insert.
     # Another editor already swapped them since r0; the stale three would swap them back.
     test "three replace-blocks swapping two blocks through a spare id are refused when another editor swapped them",

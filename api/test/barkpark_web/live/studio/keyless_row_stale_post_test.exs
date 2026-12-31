@@ -262,28 +262,35 @@ defmodule BarkparkWeb.Studio.KeylessRowStalePostTest do
     @surface surface
     @how how
 
-    test "#{surface} #{how}: F5 B edits P's rich text and removes R; A's stale note in P, still row 0: written, nothing lost",
-         c do
-      store(c, %{
-        "rows" => [
-          rown(nil, "pee", "p", true),
-          rown(nil, "queue", "q", true),
-          rown(nil, "zed", "z", true)
-        ]
-      })
+    for {tag, b_rows, stored} <- [
+          {"B edits P's rich text and removes R", [{"pee B", "p"}, {"queue", "q"}],
+           [{nil, ["pee B"], "p A", true}, {nil, ["queue"], "q", true}]},
+          {"B edits P's rich text and removes Q, so R comes to Q's index",
+           [{"pee B", "p"}, {"zed", "z"}],
+           [{nil, ["pee B"], "p A", true}, {nil, ["zed"], "z", true}]}
+        ] do
+      @b_rows b_rows
+      @stored stored
 
-      a = tab(c, @surface)
-      m = seqs(a)
-      d = draw(a)
-      b_saves(c, a, %{"rows" => [rown(nil, "pee B", "p", true), rown(nil, "queue", "q", true)]})
-      a_posts(a, d, [{"doc[rows][0].note", "p A"}], @how, seenl(m))
+      test "#{surface} #{how}: F5 #{tag}; A's stale note in P, still row 0: written, nothing lost",
+           c do
+        store(c, %{
+          "rows" => [
+            rown(nil, "pee", "p", true),
+            rown(nil, "queue", "q", true),
+            rown(nil, "zed", "z", true)
+          ]
+        })
 
-      assert eventually(fn ->
-               rows(stored(c)) == [{nil, ["pee B"], "p A", true}, {nil, ["queue"], "q", true}]
-             end),
-             inspect(rows(stored(c)))
+        a = tab(c, @surface)
+        m = seqs(a)
+        d = draw(a)
+        b_saves(c, a, %{"rows" => for({rt, note} <- @b_rows, do: rown(nil, rt, note, true))})
+        a_posts(a, d, [{"doc[rows][0].note", "p A"}], @how, seenl(m))
 
-      assert lost(a) == []
+        assert eventually(fn -> rows(stored(c)) == @stored end), inspect(rows(stored(c)))
+        assert lost(a) == []
+      end
     end
 
     test "#{surface} #{how}: F5b B removes Q, so R comes to Q's index; A's stale note in Q: not written over R",

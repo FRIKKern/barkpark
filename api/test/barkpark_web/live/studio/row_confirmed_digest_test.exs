@@ -406,6 +406,20 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
     end
   end
 
+  for shape <- [:list, :map], surface <- [:desk, :studio] do
+    @surface surface
+
+    # Z3: the last test above, with B's row put in front of A's (a moved hold).
+    @tag shape: shape
+    test "#{shape}-of #{surface} rejoin: B puts a row in front and writes A's row, held; after a second rejoin still held",
+         c do
+      a3 = rejoin_twice(c, @surface, [row("r1", "n1")], [row("r0", "n0"), row("r1", "nB")])
+
+      assert notes(c) == [{"r0", "n0"}, {"r1", "nB"}]
+      assert held?(a3)
+    end
+  end
+
   # A's page born on `before` (A's row r1 at index 0); the socket drops,
   # B's `rows` land, the page rejoins and posts "n1 A" (held: B wrote r1).
   # It takes every digest pushed, drops again, rejoins and posts "n1 AA".
