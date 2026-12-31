@@ -357,7 +357,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Paper do
              ops,
              request_id,
              is_map(params) && params["if_rev"],
-             context
+             context,
+             keep_mine: is_map(params) && params["keep_mine"]
            ) do
         {:ok, socket, receipt, outcome} ->
           {:reply,
@@ -981,6 +982,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Paper do
     op
     |> Map.put("if_rev", params["if_rev"])
     |> Map.put("request_id", params["request_id"])
+    |> Map.put("keep_mine", params["keep_mine"])
   end
 
   defp server_minted_block(op), do: Map.put(op, @server_minted_block, true)

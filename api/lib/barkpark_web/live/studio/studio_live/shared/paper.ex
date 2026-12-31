@@ -47,6 +47,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       "id" => id,
       "if_rev" => params["if_rev"],
       "request_id" => params["request_id"],
+      "keep_mine" => params["keep_mine"],
       @server_form_source => Blocks.block_form_source(params)
     }
 
@@ -267,11 +268,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
     case paper_ops(
            socket,
-           [Map.drop(op, ["if_rev", "request_id", @server_form_source])],
+           [Map.drop(op, ["if_rev", "request_id", "keep_mine", @server_form_source])],
            request_id,
            op["if_rev"],
            {:ok, nil},
-           form_source
+           form_source: form_source,
+           keep_mine: op["keep_mine"]
          ) do
       {:ok, socket, receipt, outcome} ->
         result = %{
@@ -345,7 +347,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
         slug
         |> Content.apply_paper_block_op(
-          Map.drop(op, ["if_rev", "request_id", @server_minted_block]),
+          Map.drop(op, ["if_rev", "request_id", "keep_mine", @server_minted_block]),
           dataset,
           paper_write_opts(socket) ++ [if_rev: if_rev]
         )
@@ -440,10 +442,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     do: paper_ops(socket, ops, request_id, supplied_rev, {:ok, nil})
 
   def paper_ops(socket, ops, request_id, supplied_rev, context_result) do
-    paper_ops(socket, ops, request_id, supplied_rev, context_result, nil)
+    paper_ops(socket, ops, request_id, supplied_rev, context_result, [])
   end
 
-  defp paper_ops(socket, ops, request_id, supplied_rev, context_result, form_source) do
+  def paper_ops(socket, ops, request_id, supplied_rev, context_result, save) do
+    {form_source, keep_mine?} = {save[:form_source], save[:keep_mine] == true}
     socket = failed_result(socket, %{"request_id" => request_id})
     {socket, denied?} = refresh_paper_writer(socket)
     paper = socket.assigns[:paper_doc]
@@ -463,7 +466,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       not (is_binary(slug) and is_list(ops) and ops != []) ->
         {:error, assign(socket, save_status: "Save failed", last_paper_save_ok?: false)}
 
-      paper_revision(supplied_rev) == :error ->
+      paper_revision(supplied_rev) == :error or (keep_mine? and is_nil(supplied_rev)) ->
         {:error, failed_result(socket, %{"request_id" => request_id})}
 
       not match?({:ok, _context}, context_result) ->
@@ -475,7 +478,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
         opts =
           paper_write_opts(socket) ++
-            [if_rev: if_rev] ++
+            [if_rev: if_rev, keep_mine: keep_mine?] ++
             if(context, do: [canvas_run_context: context], else: []) ++
             if(is_binary(request_id), do: [contextual_history: true], else: [])
 
@@ -2286,7 +2289,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         case Content.apply_document_block_op(
                doc.doc_id,
                type,
-               Map.drop(op, ["if_rev", "request_id"]),
+               Map.drop(op, ["if_rev", "request_id", "keep_mine"]),
                dataset,
                Shared.hook_opts(socket) ++ [if_rev: op["if_rev"]]
              ) do
@@ -2346,7 +2349,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         Content.apply_document_block_op_once(
           doc.doc_id,
           type,
-          Map.drop(op, ["if_rev", "request_id"]),
+          Map.drop(op, ["if_rev", "request_id", "keep_mine"]),
           dataset,
           op["request_id"],
           replay_principal_key(socket),
@@ -2639,6 +2642,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     op
     |> Map.put("if_rev", meta["if_rev"])
     |> Map.put("request_id", meta["request_id"])
+    |> Map.put("keep_mine", meta["keep_mine"])
   end
 
   # Constructors seed request-stable trees before overrides. Retain the parent

@@ -22,6 +22,13 @@ defmodule Barkpark.Content.Papers.PushRevision do
   nothing leaves neither. Outside a transaction the write has already landed,
   so a failed row is logged, as for other history rows.
 
+  `keep_mine: true` (the editor's "Keep mine" after a save conflict) records
+  only the Paper as it stood before, under `"keep-mine"`: the words of the
+  other writer, whose canvas autosave left no revision. The row names no
+  actor, since who wrote them is not recorded. Keep mine is always a
+  request-identified batch with an `if_rev`, so it has a transaction and the
+  row is exactly what the fenced update replaced.
+
   `actions/0` is the one list of these bookkeeping actions. Every reader that
   leaves push rows out reads it: `Revisions.get_revision_by_rev/3` returns
   neither row, so the "unchanged since ifRev" checks in `BlockOps` and
@@ -36,6 +43,7 @@ defmodule Barkpark.Content.Papers.PushRevision do
 
   @before_push "bpml-push"
   @after_push "bpml-push-after"
+  @keep_mine "keep-mine"
 
   @doc "The action of the row holding the Paper before a BPML push."
   @spec before_action() :: String.t()
@@ -45,23 +53,39 @@ defmodule Barkpark.Content.Papers.PushRevision do
   @spec after_action() :: String.t()
   def after_action, do: @after_push
 
-  @doc "Every action a BPML push records under: the one list readers leave out."
+  @doc "Every action a push or a Keep mine records under: the one list readers leave out."
   @spec actions() :: [String.t()]
-  def actions, do: [@before_push, @after_push]
+  def actions, do: [@before_push, @after_push, @keep_mine]
 
   @doc """
-  Records `before` and `saved` when `opts` holds `push_revisions: true`.
+  Records `before` and `saved` when `opts` holds `push_revisions: true`, and
+  `before` alone when it holds `keep_mine: true`.
   Inside a transaction, a row that fails to insert rolls the transaction back
   with `{:push_revision_failed, action}`.
   """
   @spec record(Document.t(), Document.t(), String.t(), keyword()) :: :ok
   def record(%Document{} = before, %Document{} = saved, dataset, opts) do
-    if Keyword.get(opts, :push_revisions) == true do
-      with :ok <- save(before, @before_push, dataset, opts),
-           do: save(saved, @after_push, dataset, opts)
-    else
-      :ok
+    cond do
+      Keyword.get(opts, :push_revisions) == true ->
+        with :ok <- save(before, @before_push, dataset, opts),
+             do: save(saved, @after_push, dataset, opts)
+
+      Keyword.get(opts, :keep_mine) == true ->
+        save_replaced(before, dataset)
+
+      true ->
+        :ok
     end
+  end
+
+  # A database error is answered like a refused row, so the author is told and
+  # the editor keeps the words, instead of the LiveView going down.
+  defp save_replaced(before, dataset) do
+    save(before, @keep_mine, dataset, [])
+  rescue
+    e in [Postgrex.Error, DBConnection.ConnectionError] ->
+      Logger.error("keep-mine revision failed: " <> Exception.message(e))
+      failed(@keep_mine)
   end
 
   defp save(%Document{} = doc, action, dataset, opts) do

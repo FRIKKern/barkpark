@@ -18,7 +18,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper.RefusedOps do
     result = Map.merge(socket.assigns.last_paper_save_result, rejection(reason))
 
     socket
-    |> put_flash(:error, flash)
+    |> put_flash(:error, flash(reason, flash))
     |> assign(
       save_status: "Save failed",
       last_paper_save_ok?: false,
@@ -30,7 +30,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper.RefusedOps do
   def rejection({code, _target, _op}) when code in @codes, do: rejected(code)
   # An id another run of the paper already holds.
   def rejection(:canvas_run_id_collision), do: rejected(:duplicate_id)
+  # Keep mine stopped: the words it replaces could not be stored in the history
+  # (`Papers.PushRevision`). Not in PAPER_REFUSED_OPS, so the host keeps the batch.
+  def rejection({:push_revision_failed, _action}), do: rejected(:history_not_saved)
   def rejection(_reason), do: %{}
+
+  @doc false
+  def flash({:push_revision_failed, _action} = reason, _flash), do: rejection(reason).reason
+  def flash(_reason, flash), do: flash
 
   defp rejected(code) do
     %{

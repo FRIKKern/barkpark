@@ -2536,6 +2536,7 @@
         head.requestId = replacementId;
         head.ifRev = conflict.currentRev;
         head.reviewRequired = false;
+        head.keepMine = true;
         head.autoRebases = PAPER_AUTO_REBASE_LIMIT;
         mutationById.set(head.requestId, head);
         confirmedRevision = conflict.currentRev;
@@ -2640,6 +2641,7 @@
         entry.attempted = true;
         const wire = { ...entry.payload, request_id: entry.requestId };
         if (entry.ifRev != null) wire.if_rev = entry.ifRev;
+        if (entry.keepMine && entry.kind !== "history") wire.keep_mine = true; // the server stores what this replaces first
         const token = entry.trackDraft === false ? null : coordinator.beginSave(entry.source);
         if (token && entry.source.matches?.(".bp-paper-edit-form[phx-change]")) {
           entry.formVersion ??= token.version;

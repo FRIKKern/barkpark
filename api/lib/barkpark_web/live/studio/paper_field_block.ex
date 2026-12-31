@@ -335,7 +335,7 @@ defmodule BarkparkWeb.Studio.PaperFieldBlock do
     params = Map.drop(params, ["_target", "_csrf_token"])
     new_value = merge_change(socket.assigns.field_type, socket.assigns.value, params)
 
-    {:noreply, persist(socket, new_value, request_id, payload["if_rev"])}
+    {:noreply, persist(socket, new_value, request_id, payload["if_rev"], payload["keep_mine"])}
   end
 
   # arrayOf structural op (add / remove / move_up / move_down) on THIS block's
@@ -364,7 +364,7 @@ defmodule BarkparkWeb.Studio.PaperFieldBlock do
     {:noreply,
      socket
      |> assign(:last_op_id, op_id)
-     |> persist(new_list, params["request_id"], params["if_rev"])}
+     |> persist(new_list, params["request_id"], params["if_rev"], params["keep_mine"])}
   end
 
   # Fall-through: a stale/forged phx event must not FunctionClauseError-crash
@@ -381,7 +381,7 @@ defmodule BarkparkWeb.Studio.PaperFieldBlock do
   # then notify the paper LiveView with a patch-block op carrying the new
   # value. The parent routes it through the canonical `paper_op/2` pipeline
   # (Content.apply_paper_block_op → persist + broadcast + re-sync).
-  defp persist(socket, new_value, request_id \\ nil, if_rev \\ nil) do
+  defp persist(socket, new_value, request_id \\ nil, if_rev \\ nil, keep_mine \\ nil) do
     if_rev = if_rev || socket.assigns[:if_rev]
 
     op = %{
@@ -389,6 +389,8 @@ defmodule BarkparkWeb.Studio.PaperFieldBlock do
       "id" => socket.assigns.block_id,
       "patch" => %{"value" => new_value}
     }
+
+    op = if keep_mine == true, do: Map.put(op, "keep_mine", true), else: op
 
     if request_id do
       send(self(), {:paper_op, Map.put(op, "if_rev", if_rev), request_id})
