@@ -93,7 +93,9 @@ defmodule Barkpark.Content.EnvelopeNilSchemaResiduePinTest do
   `broadcast.ex` sites that file sanctions, because they are the one place both
   bypasses legitimately meet.
   """
-  use Barkpark.DataCase, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use Barkpark.DataCase, async: true, group: :whole_tree
 
   alias Barkpark.Content.{CallerContext, Document, Envelope, SchemaDefinition}
   alias Barkpark.Repo

@@ -43,7 +43,9 @@ defmodule BarkparkWeb.Contract.ErrorEnvelopeForkGuardTest do
   Line numbers survive the stripping (heredoc bodies are replaced by blank
   lines), so a failure names file:line and the offending text.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @lib_root Path.expand("../../../lib", __DIR__)
 

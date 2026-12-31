@@ -24,7 +24,9 @@ defmodule Barkpark.Content.Papers.ClearBlocksHandRolledTripwireTest do
   this shape needs a NEW content writer, itself a reviewed fence change; this
   file makes the common spellings red rather than relying on memory.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @lib Path.expand("../../../../lib", __DIR__)
   @canonical "barkpark/content/papers/block_ops.ex"
