@@ -112,7 +112,17 @@ banner.querySelector('[data-action="keep"]').click();
 assert.equal(calls.length, 4, "Keep mine explicitly rebases and retries");
 assert.notEqual(calls[3].payload.request_id, secondId, "a rebase is a new mutation identity");
 assert.equal(calls[3].payload.if_rev, 12, "the rebase targets the reviewed current revision");
+assert.ok(calls.slice(0, 3).every(({ payload }) => !("keep_mine" in payload)), "an ordinary save is not marked");
+assert.equal(calls[3].payload.keep_mine, true, "the server is told this save is a Keep mine");
 const rebasedId = calls[3].payload.request_id;
+replies.shift().resolve({
+  saved: false, request_id: rebasedId, rejected: "history_not_saved",
+  reason: "This edit was not saved. Your text is still here.",
+});
+await tick();
+mounts[1].el.dispatchEvent(new window.CustomEvent("bp-flush-pending", { detail: { waitUntil() {} } }));
+assert.equal(calls.length, 5, "a Keep mine the history stopped stays, and is sent again");
+assert.deepEqual(calls[4].payload, calls[3].payload, "as the same press, with the same words");
 replies.shift().resolve({ saved: true, request_id: rebasedId, rev: 13 });
 await tick();
 assert.equal(window.document.querySelector("[data-bp-paper-conflict]"), null);
@@ -133,6 +143,7 @@ const checkbox = nativeEl.querySelector("input");
 checkbox.checked = true;
 checkbox.dispatchEvent(new window.Event("change", { bubbles: true }));
 assert.equal(nativeCalls[0].payload.if_rev, 13, "native controls join the same document revision lane");
+assert.equal("keep_mine" in nativeCalls[0].payload, false, "the save after a Keep mine is not marked");
 const nativeId = nativeCalls[0].payload.request_id;
 nativeReplies.shift()({ saved: true, request_id: nativeId, rev: 14 });
 await tick();
