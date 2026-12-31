@@ -73,7 +73,7 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
   import Phoenix.Component, only: [assign: 2]
 
   alias BarkparkWeb.Components.FieldInputs
-  alias BarkparkWeb.Studio.StudioLive.{Path, PostedRows, PostIdentity}
+  alias BarkparkWeb.Studio.StudioLive.{ImageWords, Path, PostedRows, PostIdentity}
 
   @types ~w(reference image)
   @nested "_bp_drawn_in"
@@ -91,6 +91,7 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
     drawing = params["_bp_drawn_at"]
     at = picked_on(params, socket)
     own_now = own(socket, :now)
+    socket = ImageWords.drawn(socket, params)
 
     {params, dropped} =
       split(params, schema, form, {own_now, own(socket, :any), earlier(at, socket)})
@@ -100,9 +101,11 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
 
     case fun.(params, socket) do
       {:noreply, socket} ->
+        socket = ImageWords.posted(socket, params, drawing)
         {:noreply, socket |> done() |> redraw(dropped) |> wrote(params, {drawn, at})}
 
       {:reply, reply, socket} ->
+        socket = ImageWords.posted(socket, params, drawing)
         {:reply, reply, socket |> done() |> redraw(dropped) |> wrote(params, {drawn, at})}
     end
   end

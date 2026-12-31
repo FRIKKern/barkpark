@@ -14699,6 +14699,11 @@ msgstr "Send på nytt"
 msgid "Send test"
 msgstr "Send test"
 
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:199
+#, elixir-autogen, elixir-format
+msgid "Sending…"
+msgstr "Sender …"
+
 #: lib/barkpark_web/live/studio/webhooks_live.ex:353
 #, elixir-autogen, elixir-format
 msgid "Sent again, but the receiver did not accept it."
@@ -17159,6 +17164,16 @@ msgstr "Slette denne fanen? Cellene i den blir fjernet."
 #, elixir-autogen, elixir-format
 msgid "Yes, restore"
 msgstr "Ja, gjenopprett"
+
+#: lib/barkpark_web/live/studio/studio_live/image_words.ex
+#, elixir-autogen, elixir-format
+msgid "Another editor chose a new picture for %{field}. Your words were for the old one and are not saved: %{words}"
+msgstr "En annen redaktør valgte et nytt bilde i %{field}. Ordene dine gjaldt det gamle og er ikke lagret: %{words}"
+
+#: lib/barkpark_web/live/studio/studio_live/image_words.ex
+#, elixir-autogen, elixir-format
+msgid "Another editor saved over your words in %{field}: %{words}"
+msgstr "En annen redaktør lagret over ordene dine i %{field}: %{words}"
 
 #: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:632
 #, elixir-autogen, elixir-format

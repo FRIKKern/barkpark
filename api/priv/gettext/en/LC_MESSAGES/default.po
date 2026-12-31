@@ -14697,6 +14697,11 @@ msgstr ""
 msgid "Send test"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:199
+#, elixir-autogen, elixir-format
+msgid "Sending…"
+msgstr ""
+
 #: lib/barkpark_web/live/studio/webhooks_live.ex:353
 #, elixir-autogen, elixir-format
 msgid "Sent again, but the receiver did not accept it."
@@ -17151,6 +17156,16 @@ msgstr ""
 #: lib/barkpark_web/components/studio_components/modals.ex:727
 #, elixir-autogen, elixir-format
 msgid "Yes, restore"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/image_words.ex
+#, elixir-autogen, elixir-format
+msgid "Another editor chose a new picture for %{field}. Your words were for the old one and are not saved: %{words}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/image_words.ex
+#, elixir-autogen, elixir-format
+msgid "Another editor saved over your words in %{field}: %{words}"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:632

@@ -256,7 +256,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
       when t == "text" do
     val = scalar_text(Map.get(assigns.editor_form, name, ""))
     rows = BarkparkWeb.Components.Fields.CompositeField.text_rows(f)
-    assigns = assign(assigns, n: name, v: val, rows: rows)
+    assigns = assign(assigns, n: name, v: textarea_value(val), rows: rows)
 
     ~H"""
     <textarea id={field_id(@id_prefix, @n)} name={"doc[#{@n}]"} class="form-input" aria-required={aria_required(@field)} rows={@rows} readonly={FieldLock.locked?(@field)} phx-debounce="500"><%= @v %></textarea>
@@ -686,6 +686,10 @@ defmodule BarkparkWeb.Components.FieldInputs do
   # unedited.
   defp scalar_text(v) when is_number(v) or is_boolean(v), do: to_string(v)
   defp scalar_text(v), do: v
+
+  @doc "Preserve a leading line break by adding the one browsers drop after `<textarea>`."
+  def textarea_value(<<first, _::binary>> = value) when first in [?\n, ?\r], do: "\n" <> value
+  def textarea_value(value), do: value
 
   defp schema_readonly(%{field: %{"name" => name}} = assigns) do
     form = assigns[:editor_form] || %{}
