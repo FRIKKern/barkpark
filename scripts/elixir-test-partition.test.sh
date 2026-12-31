@@ -90,14 +90,15 @@ IN="$TMP/cands.txt" refuse "unreadable weights" --cell 1 3 "$TMP/nope.tsv"
 IN=/dev/null refuse "no candidates" --cell 1 3 "$TMP/w.tsv"
 IN=/dev/null refuse "unknown mode" --bogus
 
-echo "case 6: a narrowed selection may leave a cell EMPTY — empty output, exit 0"
+echo "case 6: an EMPTY cell is refused (exit 2), never a green cell that ran nothing"
 printf 'test/a_test.exs\n' >"$TMP/one.txt"
-empties=0
-for k in 1 2 3; do
-  out="$(bash "$SCRIPT" --cell "$k" 3 "$TMP/w.tsv" <"$TMP/one.txt")"
-  [ -n "$out" ] || empties=$((empties + 1))
+answers=""
+for k in 1 2 3 4; do
+  rc=0
+  out="$(ELIXIR_PARTITION_P1_EXTRA=0 bash "$SCRIPT" --cell "$k" 4 "$TMP/w.tsv" <"$TMP/one.txt" 2>/dev/null)" || rc=$?
+  answers="$answers $rc:$out"
 done
-if [ "$empties" = 2 ]; then ok "one file, three cells: exactly two cells are empty"; else bad "$empties empty cells"; fi
+if [ "$answers" = " 0:test/a_test.exs 2: 2: 2:" ]; then ok "one file, four cells: cell 1 runs it, the other three are refused"; else bad "answers:$answers"; fi
 
 echo "case 7: --weights-from-logs reads module gaps out of a --trace log"
 cat >"$TMP/p1.log" <<'EOF'
@@ -159,7 +160,7 @@ IN=/dev/null refuse "--weights-from-timings with a missing TSV" --weights-from-t
 # the weights it writes are read by --cell like any other weights file
 bash "$SCRIPT" --weights-from-timings "$TMP/t1.tsv" "$TMP/t2.tsv" >"$TMP/tw.tsv"
 printf 'test/a_test.exs\ntest/c_test.exs\ntest/d_test.exs\n' >"$TMP/tc.txt"
-cells_of 2 "$TMP/tc.txt" "$TMP/tw.tsv"
+ELIXIR_PARTITION_P1_EXTRA=0 cells_of 2 "$TMP/tc.txt" "$TMP/tw.tsv" # three light files: 40 s on cell 1 would leave it empty
 if [ "$(cat "$TMP"/cell.[12] | LC_ALL=C sort)" = "$(cat "$TMP/tc.txt")" ]; then ok "timings-derived weights partition the files exactly once"; else bad "timings-derived weights broke the cover"; fi
 rm -f "$TMP"/cell.*
 
@@ -176,16 +177,18 @@ if [ "$wl" = "$want" ]; then ok "a=2.00, the plugin's api_test=3.00"; else bad "
 echo "case 8: the REAL tree and the CHECKED-IN weights — full cover, and balanced"
 if [ -d "$REAL_ROOT/api/test" ] && [ -r "$HERE/elixir-test-weights.tsv" ]; then
   bash "$FILES" >"$TMP/real.txt"
-  for k in 1 2 3; do
-    bash "$SCRIPT" --cell "$k" 3 <"$TMP/real.txt" >"$TMP/real.$k"
+  for n in 3 4; do # 3: elixir-nightly.yml, 4: elixir.yml
+    for k in $(seq 1 "$n"); do
+      bash "$SCRIPT" --cell "$k" "$n" <"$TMP/real.txt" >"$TMP/real.$k"
+    done
+    if [ "$(cat "$TMP"/real.[1-$n] | LC_ALL=C sort)" = "$(cat "$TMP/real.txt")" ]; then
+      ok "$(wc -l <"$TMP/real.txt" | tr -d ' ') real test files, each in exactly one of $n cells"
+    else
+      bad "the real tree is not covered exactly once by $n cells"
+    fi
+    spread="$(bash "$SCRIPT" --plan "$n" <"$TMP/real.txt" | awk -F'\t' 'NR == 1 { mn = mx = $2 } { if ($2 < mn) mn = $2; if ($2 > mx) mx = $2 } END { printf "%d", (mx - mn) * 100 / mx }')"
+    if [ "$spread" -le 5 ]; then ok "$n planned cells within ${spread}% of each other"; else bad "$n planned cells ${spread}% apart"; fi
   done
-  if [ "$(cat "$TMP"/real.[123] | LC_ALL=C sort)" = "$(cat "$TMP/real.txt")" ]; then
-    ok "$(wc -l <"$TMP/real.txt" | tr -d ' ') real test files, each in exactly one of 3 cells"
-  else
-    bad "the real tree is not covered exactly once"
-  fi
-  spread="$(bash "$SCRIPT" --plan 3 <"$TMP/real.txt" | awk -F'\t' 'NR == 1 { mn = mx = $2 } { if ($2 < mn) mn = $2; if ($2 > mx) mx = $2 } END { printf "%d", (mx - mn) * 100 / mx }')"
-  if [ "$spread" -le 5 ]; then ok "planned cells within ${spread}% of each other"; else bad "planned cells ${spread}% apart"; fi
 else
   bad "no api/test tree or no scripts/elixir-test-weights.tsv to check"
 fi
