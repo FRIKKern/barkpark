@@ -854,11 +854,7 @@ defmodule BarkparkWeb.BulldocsLive do
   def handle_event("paper-toggle-edit", _params, socket) do
     socket = Edit.toggle(socket)
 
-    # Leaving Edit re-streams the View. A LiveView stream is CONSUMED by the
-    # render that emits it, so the `<article phx-update="stream">` we swapped
-    # out for the editor holds no items to diff back in — coming back would
-    # paint an empty article. `refetch/1` re-streams with `reset: true` off the
-    # stored document, which is also exactly what the just-saved blocks are.
+    # Edit unmounts the article. Refill its consumed stream on return to View.
     {:noreply, if(socket.assigns.editing?, do: socket, else: refetch(socket))}
   end
 
@@ -1869,10 +1865,8 @@ defmodule BarkparkWeb.BulldocsLive do
 
       <%= cond do %>
         <% @editing? -> %>
-          <%!-- The reader uses the Studio editor with the fetched paper_doc
-                and reuses its canvas echo and server paint after each accepted
-                op. The server checks @can_edit? for the toggle and every
-                canvas event. --%>
+          <%!-- Mount only the Studio editor so the reader's footnotes and
+                media players leave the page during Edit. --%>
           <.paper_block_editor
             slug={@slug}
             doc_type="paper"

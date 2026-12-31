@@ -121,7 +121,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign(
         Map.take(
           assigns,
-          ~w(id pane index panes base scope_prefix ops? dataset scope viewer node follows orderings sorts default hint focus bulk bulk_confirm choices held frames writable? admin? seat_authz seat_caps)a
+          ~w(id pane index panes base scope_prefix ops? dataset scope viewer node follows orderings sorts sort_aliases default hint focus bulk bulk_confirm choices held frames writable? admin? seat_authz seat_caps)a
         )
       )
       |> assign_new(:bulk, fn -> nil end)
@@ -249,7 +249,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       {:noreply, socket}
     else
       send(self(), {:desk_list_sort, socket.assigns.pane.type, sort})
-      {:noreply, socket |> assign(:sort, sort) |> load()}
+      {:noreply, socket |> assign(sort: sort, lit: 0) |> load()}
     end
   end
 
@@ -511,6 +511,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
           index={@index}
           sort={@sort}
           default={ListMenu.default(@default, @node)}
+          drawn={ListSearch.sorted(assigns)}
+          aliases={assigns[:sort_aliases] || %{}}
           orderings={@orderings}
           named={(@data.ok? && @data.result[:sorts]) || []}
           selecting={if assigns[:admin?] != false and Bulk.selectable?(@pane, @node), do: Bulk.active?(@bulk)}

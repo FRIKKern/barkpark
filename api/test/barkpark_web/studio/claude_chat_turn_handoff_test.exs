@@ -129,6 +129,33 @@ defmodule BarkparkWeb.Studio.ClaudeChatTurnHandoffTest do
     assert read_lines(counter) == ["run", "run"]
   end
 
+  # The other end of the race: the Recorder is gone and its Session has not heard
+  # of it yet. Suspended, the Session hears of it first and the new Recorder's
+  # request to adopt it second.
+  test "a chat that opens while its last Session is ending gets a Session of its own", %{ws: ws} do
+    Application.put_env(:barkpark, :claude_chat, command: {"cat", []})
+    sid = Ecto.UUID.generate()
+    {:ok, _} = StudioChat.create_session(%{id: sid, mode: "plan"}, :global)
+
+    {:ok, rec1} = Recorder.ensure(turn_opts(sid, ws, nil))
+    {:ok, dying} = Recorder.session_pid(rec1)
+    dying_ref = Process.monitor(dying)
+    :ok = :sys.suspend(dying)
+    GenServer.stop(rec1)
+    assert await_unregistered(sid)
+
+    opening = Task.async(fn -> Recorder.ensure(turn_opts(sid, ws, nil)) end)
+    assert await_asked(dying), "precondition: the new Recorder found the ending Session"
+    :ok = :sys.resume(dying)
+    assert_receive {:DOWN, ^dying_ref, :process, ^dying, _}, 10_000
+
+    {:ok, rec2} = Task.await(opening, 10_000)
+    assert {:ok, session} = Recorder.session_pid(rec2)
+    assert session != dying
+    assert Process.alive?(session)
+    GenServer.stop(rec2)
+  end
+
   @doc false
   # Runs in the QUERYING process. Parks the first provider-Session api_tokens
   # query until the test sends `:release_revoke` (bounded, so a broken test can
@@ -212,6 +239,16 @@ defmodule BarkparkWeb.Studio.ClaudeChatTurnHandoffTest do
           {:cont, false}
         end
     end)
+  end
+
+  defp await_asked(session, tries \\ 500) do
+    {:messages, waiting} = Process.info(session, :messages)
+
+    cond do
+      Enum.any?(waiting, &(inspect(&1) =~ "adopt_sink")) -> true
+      tries == 0 -> false
+      true -> Process.sleep(10) && await_asked(session, tries - 1)
+    end
   end
 
   defp await_down(pid) do

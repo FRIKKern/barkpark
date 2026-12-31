@@ -3157,14 +3157,7 @@ html[data-theme="dark"] .bp-paper-surface, html[data-theme="dark"] .bp-paper-bod
     td.sheet-al-right { text-align: right; }
     td.sheet-al-center { text-align: center; }
 
-    /* ── View-toggle pills: switch between Reader, TUI, and Email
-       views of the same paper. Opt-in (body.bp-tui / body.bp-email), persisted
-       client-side. TUI view is NOT a CSS terminal imitation — it renders the
-       paper through the REAL Go pdrender compiled to WASM (the `#bp-terminal`
-       block ~50 lines below is the actual pdrender output, ANSI→HTML in the
-       wasm; the same renderer `bp paper view` runs). The rules HERE are only the
-       toggle-pill chrome — presentational + additive, and scoped to
-       `.bp-paper-article` so email/non-article papers are never affected. */
+    /* Article view controls. The TUI uses the same Go renderer as bp paper view. */
     .bp-view-controls {
       display: flex;
       flex-wrap: wrap;
@@ -3454,34 +3447,16 @@ html[data-theme="dark"] .bp-paper-surface, html[data-theme="dark"] .bp-paper-bod
       #bp-mailapp .bp-mail-dot, #bp-mailapp .bp-mail-unread { transition: none; }
     }
 
-    /* ── Print: white paper, drop screen-only chrome, expand the reading column.
-       Modeled on the sibling sheets reader block (sheets.html.heex @media print).
-       A paper prints as the reading article on plain paper — the reader theme's
-       dark ground and every interactive/navigational affordance are screen-only.
-       Scoped like the rest of this sheet: article-only rules stay under
-       `.bp-paper-article` so non-article papers are untouched. */
+    /* Print on white paper. */
     @media print {
-      /* Paged output is a LIGHT surface. The palette re-stamp lives in the
-         GENERATED block above (design/emit.mjs `printRestamp` — the light
-         `--paper-*` / `--bp-tone-*` values, single-sourced, never hand-copied);
-         this is its `color-scheme` half. Without it the UA still renders form
-         controls, scrollbar corners and the canvas backdrop for the DARK scheme
-         the screen was in, and `color-scheme: dark` is what makes a UA darken an
-         unstyled <input> or a `Highlight` colour on the printed sheet. */
+      /* Match browser controls to the generated light palette (printRestamp). */
       html { color-scheme: light; }
-      /* The reader theme paints a tinted/dark ground on <body> and on the
-         article shell; reset both to white so ink prints readably on any theme. */
       body,
       body:has(.bp-paper-article),
       body:has(.bp-paper-article) .bp-paper-shell.bp-paper-article {
         background: #fff; /* lit-allow: print reset — white paper, not a theme color */
       }
-      /* Reclaim the full printable measure and drop the screen gutter. */
       .bp-paper-shell { max-width: none; padding: 0; }
-      /* Screen-only chrome — the view-toggle pills, the TUI terminal window and
-         the mail-client window (alternate VIEWS of the same article), the sticky
-         doc-action / simplify bars, the fixed diff overlay, and the goal-path
-         rail are all interactive or navigational; none belong on paper. */
       .bp-view-toggle,
       #bp-terminal,
       #bp-mailapp,
@@ -3490,10 +3465,21 @@ html[data-theme="dark"] .bp-paper-surface, html[data-theme="dark"] .bp-paper-bod
       .bp-paper-article .bp-diff-overlay,
       .bp-paper-article .bp-goal-rail { display: none !important; }
       .bp-image-lightbox { display: none !important; }
-      /* Any surviving sticky/fixed positioning collapses to static so nothing
-         floats or clips in paged output. */
       .bp-paper-article .bp-paper-actions,
       .bp-paper-article .bp-goal-rail { position: static; float: none; }
+      /* Only the reader has a paper body. Leave Edit's print layout alone. */
+      body.bp-tui .bp-paper-article:has(> #paper-body),
+      body.bp-email .bp-paper-article:has(> #paper-body) { display: block; }
+      /* The open tab's button stays: its name says what the printed panel is. */
+      .bp-paper-article:has(> #paper-body) > :not(#paper-body),
+      body:has(.bp-paper-article > #paper-body) .bp-view-controls,
+      .bp-paper-article > #paper-body :is(button:not([role="tab"][aria-selected="true"]), .ap-control-bar) { display: none !important; }
+      /* Standalone and tabbed code both set scrolling and white-space inline. */
+      .bp-paper-article > #paper-body .bp-codeblock {
+        white-space: pre-wrap !important;
+        overflow-wrap: anywhere;
+        overflow-x: visible !important;
+      }
       /* Keep figures, data-viz cards, embeds, and code blocks whole across a
          page break rather than splitting mid-figure. */
       .bp-paper-article figure,
@@ -4127,8 +4113,17 @@ end</pre></div><div id="code-tabs" data-block-id="code-tabs"><div class="bp-code
         star.setAttribute("aria-pressed", star.getAttribute("aria-pressed") === "true" ? "false" : "true");
       });
 
+      // Pause the reader on exit and catch playback that starts after the switch.
+      var media = ".bp-paper-article > #paper-body :is(audio, video)";
+      document.addEventListener("play", function (event) {
+        if (document.body.matches(".bp-tui, .bp-email") && event.target.matches(media)) {
+          event.target.pause();
+        }
+      }, true);
+
       function apply(mode, doRender) {
         var tui = mode === "tui", email = mode === "email";
+        if (tui || email) document.querySelectorAll(media).forEach(function (el) { el.pause(); });
         document.body.classList.toggle("bp-tui", tui);
         document.body.classList.toggle("bp-email", email);
         setLabels(mode);

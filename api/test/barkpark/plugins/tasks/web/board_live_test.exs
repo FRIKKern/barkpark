@@ -27,30 +27,10 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
   alias Barkpark.Tasks.Board
   alias Barkpark.Tasks.Edge
 
-  @admin_token "projects-board-admin-test-token"
+  import Barkpark.BoardFixtures
 
-  # Default Ecto telemetry event for a repo with `otp_app: :barkpark`.
   setup do
-    # HERMETIC GUARD (tlv-bl-board-live-connected-mount-regression): the board
-    # mount projects the WHOLE `type:task` corpus of the production dataset, so
-    # every exact-corpus assertion below (momentum pct, done counts, empty
-    # banner, filter facets) is poisoned by any task document that survives in
-    # the shared test database. Such rows are real: `cycle_fleet_test`'s
-    # `Sandbox.unboxed_run` COMMITS its fixtures, and a killed run strands them
-    # forever (`mix test` migrates, never resets). Deleting strays here runs
-    # inside this test's sandbox transaction — it rolls back, the database
-    # keeps its rows, and THIS test sees a clean corpus.
-    Repo.delete_all(from(d in Document, where: d.type == "task"))
-
-    {:ok, _} =
-      Auth.create_token(@admin_token, "projects board admin", "production", [
-        "read",
-        "write",
-        "admin"
-      ])
-
-    conn = scoped_conn() |> init_test_session(%{"api_token" => @admin_token})
-    {:ok, conn: conn}
+    setup_board()
   end
 
   describe "the board LiveView at /admin/projects" do
@@ -2403,7 +2383,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
 
       # clicking a NON-expanded card narrows the expansion to it…
       view
-      |> element(~s{[data-role="task-card"][data-doc-id="dk-ready"]})
+      |> element(~s{[data-doc-id="dk-ready"] button[data-card-open]})
       |> render_click()
 
       assert_patch(view, "/admin/projects?expand=dk-ready")
@@ -3127,31 +3107,6 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
     )
   end
 
-  defp task(doc_id, title, opts) do
-    content =
-      %{"lifecycle_status" => Keyword.fetch!(opts, :lifecycle)}
-      |> put_some("priority", opts[:priority])
-      |> put_some("parent_id", opts[:parent_id])
-      |> put_some("labels", opts[:labels])
-      |> put_some("assignee", opts[:assignee])
-      |> put_some("acceptance_criteria", opts[:criteria])
-      |> put_some("github", opts[:github])
-      |> put_some("description", opts[:description])
-      |> put_some("purpose", opts[:purpose])
-      |> put_some("design_doc", opts[:design_doc])
-      |> put_some("claim", opts[:claim])
-
-    Repo.insert!(%Document{
-      doc_id: doc_id,
-      type: "task",
-      dataset: "production",
-      status: "published",
-      title: title,
-      rev: opts[:rev] || "rev-#{doc_id}",
-      content: content
-    })
-  end
-
   defp put_some(map, _key, nil), do: map
   defp put_some(map, key, value), do: Map.put(map, key, value)
 
@@ -3195,10 +3150,10 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLiveTest do
   # the close path itself rather than a gate refusal the board cannot answer.
   describe "a Studio close is attributed to the token that authenticated it" do
     test "dragging the holder's in_progress card to blocked stamps caller_token_id on task.closed",
-         %{conn: conn} do
+         %{conn: conn, admin_token: admin_token} do
       Ecto.Adapters.SQL.Sandbox.mode(Repo, {:shared, self()})
       {ws, _project} = Barkpark.TenancyFixtures.ensure_default_scope!()
-      {:ok, api_token} = Auth.verify_token(@admin_token)
+      {:ok, api_token} = Auth.verify_token(admin_token)
 
       # `fetch_live_task/2` reads through the fail-CLOSED `scope_to_workspace/3`,
       # so the row has to live in the Default workspace the board resolves.

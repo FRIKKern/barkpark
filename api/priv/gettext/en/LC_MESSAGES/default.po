@@ -3708,11 +3708,6 @@ msgstr ""
 msgid "Updated"
 msgstr ""
 
-#: lib/barkpark_web/studio_locale.ex:318
-#, elixir-autogen, elixir-format
-msgid "Upload blocked — your session has ended. Sign in again."
-msgstr ""
-
 #: lib/barkpark_web/studio_locale.ex:319
 #, elixir-autogen, elixir-format
 msgid "Upload complete"
@@ -14702,6 +14697,11 @@ msgstr ""
 msgid "Send test"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/webhooks_live/view.ex:199
+#, elixir-autogen, elixir-format
+msgid "Sending…"
+msgstr ""
+
 #: lib/barkpark_web/live/studio/webhooks_live.ex:353
 #, elixir-autogen, elixir-format
 msgid "Sent again, but the receiver did not accept it."
@@ -17158,6 +17158,16 @@ msgstr ""
 msgid "Yes, restore"
 msgstr ""
 
+#: lib/barkpark_web/live/studio/studio_live/image_words.ex
+#, elixir-autogen, elixir-format
+msgid "Another editor chose a new picture for %{field}. Your words were for the old one and are not saved: %{words}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/image_words.ex
+#, elixir-autogen, elixir-format
+msgid "Another editor saved over your words in %{field}: %{words}"
+msgstr ""
+
 #: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:632
 #, elixir-autogen, elixir-format
 msgid "Remove made no changes. Check the current code and try again."
@@ -17376,6 +17386,36 @@ msgstr ""
 #: lib/barkpark_web/studio_locale.ex
 #, elixir-autogen, elixir-format
 msgid "The pictures were not added. They cannot be placed here."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The image is too large to upload. Choose a smaller one, or pick one from the library."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The image was not uploaded — add it under Media in the Studio if you have access there, or ask someone who has."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Upload failed (%{status}) — try again or pick from the library."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Upload failed — check your connection and try again."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "%{file} is %{type} — choose an image file (JPEG, PNG, GIF, WebP or SVG)."
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "That file"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/pane_component.ex:609

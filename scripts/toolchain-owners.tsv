@@ -110,7 +110,7 @@ line  scripts/pds-door-census.sh  4262a7923cab  rerun-adjudicate.test.mjs :: arm
 line  scripts/pds-door-census.sh  bf80963a425a  pds-roster-callee-churn.exs :: CPU-second price cells beside gate names, not versions
 line  scripts/pds-door-census.sh  6112f7a1614b  pds-citation-expand.sh :: CPU-second price cells beside gate names, not versions
 line  scripts/pds-door-census.sh  9f5ed778749a  pds-secret-scan_test.sh :: CPU-second price cells beside gate names, not versions
-line  scripts/pds-door-census.sh  42abcc65236e  pds-elixir-receipt-census.exs :: CPU-second price cells beside gate names, not versions
+line  scripts/pds-door-census.sh  6e78e585849a  pds-elixir-receipt-census.exs :: CPU-second price cells beside gate names, not versions
 line  deploy/site-deploy-node.sh  88ebb1fb9d58  MUTANT: bytes built for node 20 :: a mutant label in the self-check names two Node majors
 line  deploy/site-spawner-node-live-proof.sh  9cc7bb572e78  E_CREATE_NOT_NODE=42 :: an exit code, not a version
 line  scripts/check-vendor-blocks.mjs  85675bd57cbb  declares NO engines.node :: a note naming a Node-20 install, not this repo's Node
