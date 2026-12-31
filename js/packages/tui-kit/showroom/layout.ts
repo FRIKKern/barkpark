@@ -2,6 +2,17 @@
 // line, then the row's items left to right with a gap, wrapping to the stage's width.
 import type { Frame, Rect } from 'tui'
 import type { Size } from '../src/common.ts'
+import { K } from '../src/paint.ts'
+
+/** The stage's width (a phone stage is 48 columns at most), set before a page is built. */
+export function stageWidth() {
+  return K.phone ? Math.min(K.area.columns, 48) : K.area.columns
+}
+
+/** The columns a page's rows lay out in: the stage less its edge and padding, for a part as wide as its row. */
+export function rowWidth() {
+  return stageWidth() - 6
+}
 
 export interface Item {
   size: Size

@@ -23,7 +23,7 @@ Button.Root(frame, props, (root) => Button.Control(root, rect))
 button(frame, rect, props)      // the same, one call
 buttonSize(props): Size         // the cells it wants, for layout (planned name: Button.measure)
 ```
-- **Names** are BarkUI's (ADR 0001): `Button`, `Checkbox`, `Select`, `TextField`, … all 22. Slots carry UI SDK's names (`Trigger`, `Content`, `Item`, `Control`).
+- **Names** are BarkUI's (ADR 0001): `Button`, `Checkbox`, `Select`, `TextField`, … all 27. Slots carry UI SDK's names (`Trigger`, `Content`, `Item`, `Control`).
 - **Props** are typed per part. Shared props: `id`, `label` (for agents), `disabled`, `invalid`, `readOnly`, `required`. Today `id` is required on every part. Planned: it becomes optional, needed only when two of a part sit in one frame, as in tui.
 - **State** (planned; today the parts take callbacks, and their caller keeps the value) is tui's `controllable`. Each value has `value` / `defaultValue` / `onValueChange(value, details)`, and the same for `checked`, `open` and `highlighted`. Leave the controlled prop out and the part keeps its own state. `details` is tui's `ChangeDetails`: `reason`, `source` (keyboard, mouse, paste, agent), `key`, `cancel()`.
 - **Pinned states** are for docs and tests only. Today it is `pin: "hover active focus-visible"` (space-separated, the web's `data-pin` words) with `inert: true`, which makes the part unfocusable. Planned: `pin: { hover?, active?, focus? }`, which always implies inert.
@@ -78,7 +78,7 @@ Parts draw into a `Rect` the app gives them; the kit never measures the screen i
 | `Field` | Label, hint and error around any input part. |
 | `CommandPalette` | A filtered, grouped command list over the app; the app passes the commands. |
 | `Toasts` | `toast(frame, { title, tone, ms })`, stacked bottom-right, shown for a set time, dismissed by Escape. |
-| `EmptyState` | A card with a dog mark, a sentence and one action. |
+| `EmptyState` | The existing part supplies the text, state glyph and optional action. The app card will add the dog mark. |
 | `DogMark`, `Knit` | The product dogs as cell art with the one rose tongue stitch, and the knit textures (seam, spinner, stitch rule). |
 
 ## 6. Tokens

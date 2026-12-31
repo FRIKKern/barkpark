@@ -37,6 +37,7 @@ export class WikilinkMenu {
     this._query = "";       // live query (display only in the eyebrow)
     this._searched = null;  // the last search sent while open (searchChanged)
     this._el = null;        // popup root element
+    this._rect = null;      // the caret rect of the latest open(), to place results again
     this._rowEls = [];      // parallel to this._results, for active styling
     this._owner = null;     // the editable focus stays in; points at the active row
 
@@ -83,6 +84,7 @@ export class WikilinkMenu {
       document.addEventListener("keydown", this._onDocKeydown, true);
     }
     this._render();
+    this._rect = rect;
     this._position(rect);
     this._syncActive();
   }
@@ -101,11 +103,13 @@ export class WikilinkMenu {
   // Resets the active row to index 0 and re-renders in place. The WC calls this
   // once its wikilinkSource promise resolves (zero or more times per open session).
   setResults(list) {
+    if (!this._open) return;
     this._resultsSet = true;
     this._settled = true;
     this._results = Array.isArray(list) ? list : [];
     this._active = 0;
     this._render();
+    this._position(this._rect);
     this._syncActive();
   }
 

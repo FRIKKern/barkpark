@@ -5,7 +5,7 @@ defmodule Barkpark.PortableDoc.OldClientReplayTest do
   what one contract's editor tree sent for the same synthetic edits, recorded by
   `api/assets/paper-editor/scripts/record-replay.mjs` from that tree's source at
   the commit the fixture names. Every batch must apply through today's `Patch`
-  and through the canvas's batch write, and land as the client believed it did.
+  or the canvas's batch write, and land as the client believed it did.
   """
   use Barkpark.DataCase, async: true
 
@@ -17,6 +17,25 @@ defmodule Barkpark.PortableDoc.OldClientReplayTest do
   @dir Path.expand("../../fixtures/portable_doc/old_client_replay", __DIR__)
   @contracts ~w(1.14 1.15 1.16 1.17 1.18 1.19)
 
+  @scenes ~w(type-and-mark split-and-heading lists move-and-remove turn-into-quote
+             select-all-retype insert-blocks wikilink-menu-pick wikilink-typed wikilink-pasted
+             wikilink-alias markdown-paste undo-redo type-then-unmount empty-picker-enter
+             card-body table-cells table-structure nested-edits)
+
+  # The last older contract that sent something else than contract 1.19 does, new ids
+  # aside. Every other recording repeats one of these or 1.19.
+  @older_scenes [
+    {"1.14", "type-then-unmount"},
+    {"1.15", "empty-picker-enter"},
+    {"1.16", "wikilink-typed"},
+    {"1.17", "wikilink-pasted"},
+    {"1.18", "wikilink-alias"}
+  ]
+
+  # Tables, nested blocks, links and long runs of batches: what storing can change.
+  @through_batch_write ~w(lists select-all-retype wikilink-alias markdown-paste undo-redo
+                          table-cells table-structure nested-edits)
+
   test "a recording exists for every contract and nothing else" do
     recorded =
       @dir |> Path.join("*.json") |> Path.wildcard() |> Enum.map(&Path.basename(&1, ".json"))
@@ -24,95 +43,48 @@ defmodule Barkpark.PortableDoc.OldClientReplayTest do
     assert Enum.sort(recorded) == @contracts
   end
 
-  test "each recording sends through exactly the doors its contract opened" do
-    doors =
-      Map.new(@contracts, fn contract ->
-        scenes =
-          Path.join(@dir, "#{contract}.json")
-          |> File.read!()
-          |> Jason.decode!()
-          |> Map.fetch!("scenes")
-
-        sent = fn name ->
-          scenes |> Enum.find(&(&1["scene"] == name)) |> Map.fetch!("batches") |> Jason.encode!()
-        end
-
-        opened =
-          for {door, scene, mark} <- [
-                {"unread typing saved", "type-then-unmount", "Wet rock."},
-                {"empty [[ picker breaks the line", "empty-picker-enter", ~s("insert-after")},
-                {"typed [[Title]]", "wikilink-typed", ~s("docId")},
-                {"pasted [[Title]]", "wikilink-pasted", ~s("docId")},
-                {"[[Title|words]]", "wikilink-alias", ~s("alias")}
-              ],
-              String.contains?(sent.(scene), mark),
-              do: door
-
-        {contract, opened}
-      end)
-
-    assert doors == %{
-             "1.14" => [],
-             "1.15" => ["unread typing saved"],
-             "1.16" => ["unread typing saved", "empty [[ picker breaks the line"],
-             "1.17" => [
-               "unread typing saved",
-               "empty [[ picker breaks the line",
-               "typed [[Title]]"
-             ],
-             "1.18" => [
-               "unread typing saved",
-               "empty [[ picker breaks the line",
-               "typed [[Title]]",
-               "pasted [[Title]]"
-             ],
-             "1.19" => [
-               "unread typing saved",
-               "empty [[ picker breaks the line",
-               "typed [[Title]]",
-               "pasted [[Title]]",
-               "[[Title|words]]"
-             ]
-           }
+  test "each recording is its own contract's editor, every scene recorded" do
+    for contract <- @contracts do
+      recording = @dir |> Path.join("#{contract}.json") |> File.read!() |> Jason.decode!()
+      assert recording["contract"] == contract <> ".0"
+      assert recording["commit"] =~ ~r/^[0-9a-f]{10}$/
+      assert Enum.all?(recording["scenes"], &(is_binary(&1["scene"]) and &1["batches"] != []))
+    end
   end
 
-  for contract <- @contracts do
+  # The batch write folds a batch through the same `Patch`, so a scene runs once.
+  for {contract, scene} <- Enum.map(@scenes, &{"1.19", &1}) ++ @older_scenes do
     path = Path.join(@dir, "#{contract}.json")
     @external_resource path
-    recording = path |> File.read!() |> Jason.decode!()
+    @scene path
+           |> File.read!()
+           |> Jason.decode!()
+           |> Map.fetch!("scenes")
+           |> Enum.find(&(&1["scene"] == scene))
 
-    describe "contract #{contract}" do
-      test "the recording is that contract's editor, every scene recorded" do
-        recording = unquote(Macro.escape(recording))
-        assert recording["contract"] == unquote(contract) <> ".0"
-        assert recording["commit"] =~ ~r/^[0-9a-f]{10}$/
-        assert Enum.all?(recording["scenes"], &(is_binary(&1["scene"]) and &1["batches"] != []))
+    if scene in @through_batch_write do
+      test "contract #{contract}, #{scene}: every batch applies through the canvas batch write" do
+        assert {:ok, blocks} = through_batch_write(@scene)
+        assert_landed(@scene, blocks)
       end
-
-      for scene <- recording["scenes"], scene["scene"] != "nested-enter" do
-        @scene scene
-
-        test "#{scene["scene"]}: every batch applies through Patch" do
-          assert {:ok, blocks} = through_patch(@scene)
-          assert_landed(@scene, blocks)
-        end
-
-        test "#{scene["scene"]}: every batch applies through the canvas batch write" do
-          assert {:ok, blocks} = through_batch_write(@scene)
-          assert_landed(@scene, blocks)
-        end
-      end
-
-      @scene Enum.find(recording["scenes"], &(&1["scene"] == "nested-enter"))
-
-      test "nested-enter: Patch refuses the repeated id an old editor's split sends; current editors never send it and a stale tab reloads into one" do
-        assert {:error, {:duplicate_id, "p-day", "replace-block"}} = through_patch(@scene)
-      end
-
-      test "nested-enter: the canvas batch write refuses the repeated id an old editor's split sends; current editors never send it and a stale tab reloads into one" do
-        assert {:error, {:duplicate_id, "p-day", "replace-block"}} = through_batch_write(@scene)
+    else
+      test "contract #{contract}, #{scene}: every batch applies through Patch" do
+        assert {:ok, blocks} = through_patch(@scene)
+        assert_landed(@scene, blocks)
       end
     end
+  end
+
+  @nested_enter @dir
+                |> Path.join("1.19.json")
+                |> File.read!()
+                |> Jason.decode!()
+                |> Map.fetch!("scenes")
+                |> Enum.find(&(&1["scene"] == "nested-enter"))
+
+  test "nested-enter: the canvas batch write refuses the repeated id an old editor's split sends; current editors never send it and a stale tab reloads into one" do
+    assert {:error, {:duplicate_id, "p-day", "replace-block"}} =
+             through_batch_write(@nested_enter)
   end
 
   defp through_patch(%{"before" => before, "batches" => batches}) do

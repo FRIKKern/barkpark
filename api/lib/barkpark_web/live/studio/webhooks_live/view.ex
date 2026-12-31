@@ -157,7 +157,7 @@ defmodule BarkparkWeb.Studio.WebhooksLive.View do
             >
               {if h.active, do: gettext("Turn off"), else: gettext("Turn on")}
             </button>
-            <button type="button" class="btn btn-sm" phx-click="test" phx-value-id={h.id}>
+            <button type="button" class="btn btn-sm" phx-click="test" phx-value-id={h.id} disabled={is_reference(@tests[h.id])}>
               {gettext("Send test")}
             </button>
             <button
@@ -194,7 +194,12 @@ defmodule BarkparkWeb.Studio.WebhooksLive.View do
             data-test-id="webhook-test-result"
             style="margin: 8px 0 0;"
           >
-            {gettext("Test:")} <.delivery_summary d={@tests[h.id]} />
+            {gettext("Test:")}
+            <%= case @tests[h.id] do %>
+              <% ref when is_reference(ref) -> %>{gettext("Sending…")}
+              <% :failed -> %>{gettext("failed")}
+              <% delivery -> %><.delivery_summary d={delivery} />
+            <% end %>
           </p>
 
           <.deliveries
