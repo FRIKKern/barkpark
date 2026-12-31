@@ -169,7 +169,17 @@ defmodule Barkpark.Search.DocumentsRetrieverBoundedPoolTest do
     assert explain("search_vector @@ plainto_tsquery('english', $1)", "explainplanetary") =~
              "documents_search_vector_idx"
 
+    # Title has two trigram indexes, and on a small table either can win the
+    # plan. The one made for this match is asked for by its own name.
     assert explain("title ILIKE $1", "%explainplanetary%") =~ "documents_title_trgm"
+
+    assert %{rows: [[indexdef]]} =
+             Repo.query!(
+               "SELECT indexdef FROM pg_indexes WHERE indexname = 'documents_title_trgm_idx'"
+             )
+
+    assert indexdef =~ "USING gin"
+    assert indexdef =~ "gin_trgm_ops"
   end
 
   defp explain(where, value) do
