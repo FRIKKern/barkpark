@@ -5,7 +5,7 @@
 
 > Tested 2026-05-28 on Elixir 1.19.5 / Postgres 17.9 / macOS.
 
-Barkpark is a Phoenix API backed by a PostgreSQL document substrate. This guide takes you from a clean clone to a running server on `localhost:4000`, with a seeded database you can verify. Every command below was run and returned exit 0 in test.
+Barkpark is a Phoenix API backed by a PostgreSQL document substrate. This guide takes you from a clean clone to a running server on `localhost:4000`, with a seeded database you can verify.
 
 ## Tested versions
 
@@ -117,22 +117,24 @@ Details worth knowing:
 
 ## Verify it's running
 
-There is **no `/health` endpoint**. The token-free liveness probe is `/status.json` — the one the blue/green deploy health gate and `deploy/uptime-kuma/README.md` use; a 200 means the server is up and the database answers. `/api/schemas` is also token-free and lists **public** schemas only, but it carries legacy headers (`Deprecation: true` / `Sunset: Wed, 31 Dec 2026 23:59:59 GMT`) and goes away after that sunset (it 404s once a release removes the route):
+Run each check separately. Stop if curl reports an error. Start with `/status.json`. HTTP 200 means the server responded. Check that the `database` component reports `operational` in the JSON response.
 
 ```bash
-curl -fsS localhost:4000/status.json | head -c 200
-curl -fsS localhost:4000/api/schemas | head -c 200
-# → [{"name":"author",...}]
+curl -fsS localhost:4000/status.json
 ```
 
-**Keep the `-f`.** Without it `curl` exits `0` on any error status and `head`
-prints a truncated error body — so after the sunset above, this probe would go
-quiet rather than red. `-f` makes a dead route exit `22`.
-
-**`/v1/schemas/production` is not a liveness probe.** It is the canonical *schema-management* route, on the `:flat_admin_api` pipeline — it needs an **admin** token, so an unauthenticated `curl` returns `401`, not the list (and `curl -s` still exits 0, so the failure looks like a dead server):
+The second check lists public schemas. Neither check needs a token. The legacy `/api/schemas` route has a sunset date of 31 December 2026. Once removed, it can return 404 even when `/status.json` returns 200.
 
 ```bash
-curl -s localhost:4000/v1/schemas/production -H 'Authorization: Bearer barkpark-dev-token' | head -c 200
+curl -fsS localhost:4000/api/schemas
+```
+
+With `-f`, curl exits with code `22` on a 404 or 500. Piping the output to `head` can hide that failure because the shell normally returns the last command's exit code.
+
+To list schemas with `/v1/schemas/production`, set `TOKEN` to your local admin token first. Without a token, the server returns HTTP 401 even when healthy.
+
+```bash
+curl -fsS localhost:4000/v1/schemas/production -H "Authorization: Bearer ${TOKEN:?Set TOKEN first}"
 ```
 
 The Studio UI is served at the scoped URL (e.g. `http://localhost:4000/w/default/p/default/d/production/studio`). Both root `/` and `/studio` 302-redirect there automatically — the exact target depends on your session token and the Default Workspace/Project/Dataset resolution rule. Writes require auth:
@@ -156,5 +158,5 @@ See [Run the local server with launchd](macos-launchagent.md) for startup, log r
 ## Troubleshooting
 
 - **Server won't connect to Postgres / `ecto.setup` fails on auth.** You don't have the `postgres` role with password `postgres`. Run the verify command in [Prerequisites](#the-postgres-role-gotcha-verified-real); create the role or override `config/dev.exs`.
-- **`localhost:4000` not responding.** Confirm the server is up with `curl -s localhost:4000/api/schemas` (the token-free probe). There is no `/health` endpoint. Do **not** probe with `/v1/schemas/production` — it is admin-gated, so its `401` tells you nothing about liveness. Check for a port conflict on `:4000`.
+- **`localhost:4000` not responding.** Confirm the server is up with `curl -fsS localhost:4000/status.json`. There is no `/health` endpoint. Do **not** probe with `/v1/schemas/production` — it is admin-gated, so its `401` tells you nothing about liveness. Check for a port conflict on `:4000`.
 - **`mix deps.get` or media operations fail mentioning `vips`/`image`.** libvips isn't installed: `brew install vips`, then `mix deps.get` again.

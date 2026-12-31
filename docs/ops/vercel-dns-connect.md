@@ -103,41 +103,52 @@ Do NOT delete existing MX or DKIM records for email. Leave them alongside.
 
 Run from a machine that is **not** the registrar's cache — ideally your laptop on mobile tether, to dodge ISP DNS caching.
 
+Set `D` to your apex domain. Run each check separately in the same shell.
+
 ```sh
-# DNS resolves to Vercel
-dig +short barkpark.cloud A
-# Expected: 76.76.21.21 (or the value shown in Vercel dashboard)
+D=your-domain.example
+```
 
-dig +short www.barkpark.cloud CNAME
-# Expected: cname.vercel-dns.com.
+Compare the apex A record with the address in the Vercel dashboard.
 
-# HTTPS serves the Next.js app
-curl -sS -I https://barkpark.cloud/ | head -5
-# Expected: HTTP/2 200 and server: Vercel
+```sh
+dig +short "$D" A
+```
 
-# Apex loads (not www)
-curl -sSI https://www.barkpark.cloud/ | head -5
-# Expected: HTTP/2 308 (redirect) with location: https://barkpark.cloud/
+Check that the `www` CNAME matches the target Vercel gave you.
 
-# Vercel issued a real cert (not their self-signed placeholder)
-echo | openssl s_client -connect barkpark.cloud:443 -servername barkpark.cloud 2>/dev/null | openssl x509 -noout -issuer -subject -dates
-# Expected: issuer includes "Let's Encrypt", notAfter within 90 days
+```sh
+dig +short "www.$D" CNAME
+```
 
-# The site actually talks to Phoenix
-curl -fsS "https://barkpark.cloud/api/find?q=test" | head -c 200
-# /api/find is the server-only proxy that authenticates with BARKPARK_TOKEN.
-# (There is no /api/barkpark/schemas route — web/app/api/barkpark/ holds only
-#  webhook/. The routes that exist are find, find-event and search-seed.)
-# Expected: JSON from Phoenix, proving BARKPARK_TOKEN and
-#           NEXT_PUBLIC_BARKPARK_API_URL are both live.
+Stop if curl reports an error. For the apex domain, expect HTTP 200 and `server: Vercel`.
 
-# Multi-geo DNS check — confirm propagation reached major resolvers
-for ns in 1.1.1.1 8.8.8.8 9.9.9.9 208.67.222.222; do
-  echo "--- $ns"
-  dig @$ns +short barkpark.cloud A
-done
-# Expected: all return the Vercel apex IP. If any return the old record,
-# propagation is still in flight — wait another hour or two.
+```sh
+curl -fsSI "https://$D/"
+```
+
+For `www`, expect the redirect configured in step 2 (HTTP 301). Check that the `Location` header points to the HTTPS URL of your apex domain.
+
+```sh
+curl -fsSI "https://www.$D/"
+```
+
+Check the certificate issuer and dates. For a 90-day Let's Encrypt certificate, expect the issuer to include `Let's Encrypt` and `notAfter` to fall within the next 90 days.
+
+```sh
+echo | openssl s_client -connect "$D:443" -servername "$D" 2>/dev/null | openssl x509 -noout -issuer -subject -dates
+```
+
+Check the search response for an `error` field even if the status is HTTP 200. Search can work anonymously, so a JSON response alone cannot verify the token.
+
+```sh
+curl -fsS "https://$D/api/find?q=test"
+```
+
+Set `RESOLVER` to the IP of a public DNS resolver. Repeat with several resolvers. If any still return the old address, wait an hour or two and check again.
+
+```sh
+dig +short "@${RESOLVER:?Set RESOLVER first}" "$D" A
 ```
 
 ## Rollback

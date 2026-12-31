@@ -85,9 +85,11 @@ justified-baselined against `config/prod.exs` in `api/.sobelow-skips`
 (task-f76e9b7b). Caddy already redirects `:80 → :443`, so a Phoenix-side
 redirect buys nothing. **Finish the cutover at Step 5 and stop here.**
 
-Turning it on is a separate, owner-sign-off change; all four must hold first:
+Turning it on requires separate owner approval. For the TLS check, replace
+`your-domain.example` with your domain and `post` with a public schema in
+`production`. All four conditions must hold.
 
-1. `curl -sI https://your-domain.example/v1/data/query/production/post` → `200`
+1. `curl -fsSI https://your-domain.example/v1/data/query/production/post` → `200`
    (TLS live), and
 2. the same URL over `http://` → `30x` to `https://` — Caddy, not Phoenix, owns
    the redirect.
@@ -108,10 +110,25 @@ Probe the domain you just cut over. Not `/api/schemas` — it answers
 `Deprecation: true`, `Sunset: 2026-12-31`, successor `/v1/data/query` (measured
 2026-09-02) — nor `/v1/schemas/<dataset>`, which is admin-token gated.
 
+Set `D` to your domain. Run each check separately in the same shell.
+
 ```bash
 D=your-domain.example
-curl -fsS "https://$D/v1/data/query/production/post?perspective=published" | head -c 200
-curl -sI "https://$D/studio" | head -3   # 200, or 30x to /login when gated
+```
+
+Use a public schema in place of `post` if needed. A private or missing schema
+returns 404. Check that the query returns JSON. Stop if curl reports an error.
+
+```bash
+curl -fsS "https://$D/v1/data/query/production/post?perspective=published"
+```
+
+Without a session, expect HTTP 302 from `/studio` when the default workspace
+and project exist. Check the `Location` header for their Studio URL, such as
+`/w/default/p/default/d/production/studio`. Curl stops at the first redirect.
+
+```bash
+curl -fsSI "https://$D/studio"
 ```
 
 ## Pitfalls

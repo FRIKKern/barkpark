@@ -1,12 +1,20 @@
 <!-- doc-tier: human | canonical-for: quickstart | budget: 1400tok -->
 # Quickstart
 
-From nothing to a running Barkpark with a clean paper + media workspace. Three routes, one wizard. Verified 2026-06-28 against `main`.
+Install `bp` and set up a clean workspace locally or on a server.
 
 ## Install bp
 
 ```bash
+(
+set -o pipefail || exit 1
 curl -fsSL https://raw.githubusercontent.com/FRIKKern/barkpark/main/scripts/install-cli.sh | sh
+)
+```
+
+If installation succeeds, check the version.
+
+```bash
 bp version
 ```
 
@@ -90,10 +98,22 @@ Every target supports `--dry-run` (plan only, runs nothing) and `-o json` (one m
 
 ## Verify
 
+Check the active server and access level.
+
 ```bash
-bp whoami                                   # active server + auth tier
-bp capabilities -o json | head -c 400       # the API surface, via your saved config
-curl -fsS localhost:4000/api/schemas | head -c 200   # local target only
+bp whoami
+```
+
+List available API calls.
+
+```bash
+bp capabilities -o json
+```
+
+Local only. The legacy public schema route can return 404 after removal.
+
+```bash
+curl -fsS localhost:4000/api/schemas
 ```
 
 ## Demo data
@@ -123,7 +143,6 @@ Full guide — agent loop, Studio collaboration, goals/phases, troubleshooting: 
 
 - `--dry-run` before `--yes`, always.
 - Local DB ops are bare `mix` in `api/` — never `make seed/migrate` (prod wrappers).
-- Deploys take a DNS name in `--domain`, never an IP.
 - The clean seed prints its admin token **once** — store it (bp saves it to `$XDG_CONFIG_HOME/barkpark/config.json` — default `~/.config` — 0600).
 - Server updates: ssh in, `git pull` (the post-merge hook rebuilds + restarts).
 - Reconfigure by re-running `bp setup`, not by hand-editing `config.json`.
