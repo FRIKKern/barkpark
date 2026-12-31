@@ -1,4 +1,4 @@
-# From api/: elixir ../planter/plant.exs <sjekk | group a|b|c>
+# From api/: elixir ../planter/plant.exs <sjekk | group a|b|c|d>
 # Plants one fault at a time, runs the tests that are left for that rule, and puts the file back.
 # RED = a named test failed. GREEN = the fault was not seen. NO RUN = it did not compile, or ran out of time.
 defmodule Plant do
@@ -120,9 +120,9 @@ defmodule Plant do
       },
       %{
         id: "inc",
-        group: "a",
+        group: "d",
         rule: "inc reads the field it changes",
-        tests: [@touch <> ":193", @touch <> ":222"],
+        tests: [@touch <> ":193", @touch <> ":233"],
         expect: "the inc run red: no field conflict",
         edits: [
           {"lib/barkpark/content/mutations.ex",
@@ -136,9 +136,9 @@ defmodule Plant do
       },
       %{
         id: "figure-child",
-        group: "a",
+        group: "d",
         rule: "a figure's child is a block the fence sees",
-        tests: [@touch <> ":281", @touch <> ":305"],
+        tests: [@touch <> ":281", @touch <> ":313"],
         expect: "the stale caption is not refused",
         edits: [
           {"lib/barkpark/portable_doc/patch.ex",
