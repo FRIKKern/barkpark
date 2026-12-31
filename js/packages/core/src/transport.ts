@@ -94,6 +94,12 @@ export interface TransportResult<T> {
 // Helpers
 // ----------------------------------------------------------------------------
 
+// Reads the names only: `new Headers(h)` throws a raw TypeError on a value fetch
+// refuses, and that error belongs inside the fetch try/catch.
+function hasHeader(h: Record<string, string>, name: string): boolean {
+  return Object.keys(h).some((k) => k.toLowerCase() === name)
+}
+
 function parseRetryAfter(raw: string | null): number | undefined {
   if (raw === null || raw.length === 0) return undefined
   const n = Number(raw)
@@ -382,10 +388,15 @@ export async function request<T>(
   if (tagPrefix.length > 0) {
     headers['X-Barkpark-Request-Tag'] = `${tagPrefix}-${uuidv7()}`
   }
+  if (opts.rawBody && opts.headers) {
+    for (const key of Object.keys(headers)) {
+      if (hasHeader(opts.headers, key.toLowerCase())) delete headers[key]
+    }
+  }
   Object.assign(headers, opts.headers)
 
   const policy = pickPolicy(opts)
-  if (opts.retryPolicy === 'on-idempotency-key' && !new Headers(headers).has('idempotency-key')) {
+  if (opts.retryPolicy === 'on-idempotency-key' && !hasHeader(headers, 'idempotency-key')) {
     // One stable key set ONCE, shared by every attempt (including attempt 1), so
     // the server's hash(raw_key, token, method, path) dedup collapses a retried
     // write onto the original — a lost-response-then-retry can't double-apply it.
@@ -470,24 +481,43 @@ export async function request<T>(
         if (body !== undefined) {
           // All non-string BodyInit types have platform tags, including buffer views.
           // Reading the tag works across realms and without globals like Blob.
-          const tag = (body as { [Symbol.toStringTag]?: string } | null)?.[Symbol.toStringTag]
+          const traits = body as {
+            [Symbol.toStringTag]?: string
+            [Symbol.asyncIterator]?: unknown
+          } | null
+          const tag = traits?.[Symbol.toStringTag]
+          // Node's fetch also takes its own streams and any other async iterable.
+          const isStream = tag === 'ReadableStream' || !!traits?.[Symbol.asyncIterator]
           const isForm =
             tag === 'FormData' || (typeof FormData !== 'undefined' && body instanceof FormData)
-          if (isForm || (opts.rawBody && tag)) {
+          if (isForm || (opts.rawBody && (tag || isStream))) {
             init.body = body as BodyInit
-            // Fetch must write the multipart type itself: it carries the boundary.
-            if (isForm) delete reqCtx.headers['Content-Type']
-            if (tag === 'ReadableStream') {
+            // Fetch supplies the multipart boundary. Keep explicit non-multipart raw types.
+            if (isForm) {
+              for (const [key, value] of Object.entries(reqCtx.headers)) {
+                if (
+                  key.toLowerCase() === 'content-type' &&
+                  (!opts.rawBody || /^\s*multipart\/form-data\b/i.test(value))
+                ) {
+                  delete reqCtx.headers[key]
+                }
+              }
+            }
+            if (isStream) {
               // Even a failed fetch can consume part of the stream.
               policy.maxAttempts = 1
               init.duplex = 'half'
             }
           } else {
             init.body = typeof body === 'string' ? body : JSON.stringify(body)
-            if (opts.rawBody && !new Headers(reqCtx.headers).has('content-type')) {
-              reqCtx.headers['Content-Type'] = 'application/json'
-            }
           }
+        }
+        if (
+          opts.rawBody &&
+          (init.body === undefined || typeof init.body === 'string') &&
+          !hasHeader(reqCtx.headers, 'content-type')
+        ) {
+          reqCtx.headers['Content-Type'] = 'application/json'
         }
         if (attemptSignal !== undefined) init.signal = attemptSignal
 

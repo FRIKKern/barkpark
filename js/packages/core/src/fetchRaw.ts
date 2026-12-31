@@ -33,12 +33,10 @@ export async function fetchRawDoc(
   const opts: TransportRequestOptions = {
     method,
     rawResponse: true,
+    rawBody: true,
     kind: method === 'GET' ? 'read' : 'write',
   }
-  if (init?.body != null) {
-    opts.body = init.body
-    opts.rawBody = true
-  }
+  if (init?.body != null) opts.body = init.body
   if (init?.headers) {
     opts.headers =
       init.headers instanceof Headers || Array.isArray(init.headers)
