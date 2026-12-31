@@ -1,7 +1,7 @@
 {
   "contract": "1.29.0",
   "editor": "0.1.0-alpha.2",
-  "build": "97b6c8e866e7",
+  "build": "9d80b09dbe85",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -966,6 +966,7 @@
         "_settleTableLifecycle",
         "_slash",
         "_sourceBlock",
+        "_storedBeforeChoice",
         "_tableAcceptedUpdate",
         "_tableAwaitingCells",
         "_tableDirtyToken",
