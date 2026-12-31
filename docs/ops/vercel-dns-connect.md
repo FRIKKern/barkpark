@@ -139,7 +139,7 @@ Check the certificate issuer and dates. For a 90-day Let's Encrypt certificate, 
 echo | openssl s_client -connect "$D:443" -servername "$D" 2>/dev/null | openssl x509 -noout -issuer -subject -dates
 ```
 
-Check the search response for an `error` field even if the status is HTTP 200. Search can work anonymously, so a JSON response alone cannot verify the token.
+Check that `error` is `null`. A message in `error` means the search failed, even with HTTP 200. Search can work anonymously, so this check cannot verify the token.
 
 ```sh
 curl -fsS "https://$D/api/find?q=test"

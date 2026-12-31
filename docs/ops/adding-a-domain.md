@@ -106,9 +106,10 @@ redirects forever. Skip `hsts: true` (Caddy emits HSTS at Step 2), then
 
 ## Step 7 — Smoke test
 
-Probe the domain you just cut over. Not `/api/schemas` — it answers
-`Deprecation: true`, `Sunset: 2026-12-31`, successor `/v1/data/query` (measured
-2026-09-02) — nor `/v1/schemas/<dataset>`, which is admin-token gated.
+Probe the domain you just cut over. Avoid `/api/schemas`. On 2026-09-02 it
+returned `Deprecation: true`, a sunset date of 31 December 2026 and
+`/v1/data/query` as its successor. The `/v1/schemas/<dataset>` endpoint
+requires an admin token.
 
 Set `D` to your domain. Run each check separately in the same shell.
 

@@ -57,6 +57,8 @@
 #  14. THIS docblock's enumeration matches the file's blocking sections, both
 #      directions, with a non-vacuity arm. Delegated to
 #      scripts/docblock-enumeration-check.sh; missing delegate => RED.
+#  15. The setup and domain guides show curl failures and match their Paper
+#      copies. Run scripts/setup-curl.test.sh offline.
 #
 # WARN-only (never fails the gate):
 #   7. Duplication tripwires — prod IP literal, webhook signature literal,
@@ -1729,6 +1731,17 @@ else
     echo "FAIL: §14 this script's docblock disagrees with its own blocking sections (rc=$DBE_RC, see above)"
     FAIL=1
   fi
+fi
+
+# --- 15. setup and domain curl checks ----------------------------------------
+echo ""
+echo "== §15 curl failures and Paper copies =="
+if [ -n "${DOCS_ANCHORS_ROOT:-}" ]; then
+  echo "ok:   §15 setup and domain guides not applicable to a custom DOCS_ANCHORS_ROOT"
+elif bash scripts/setup-curl.test.sh; then
+  echo "ok:   setup and domain checks show curl failures and match their Paper copies"
+else
+  fail "scripts/setup-curl.test.sh failed (see above)"
 fi
 
 # --- summary ------------------------------------------------------------------
