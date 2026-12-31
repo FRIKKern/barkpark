@@ -33,8 +33,18 @@ test("derives status from _draft when there's no explicit column", () => {
   assert.equal(normalizeHit({ _id: "p1", _type: "post", _draft: false })!.facets.status, "published");
 });
 
-test("an explicit status wins over _draft", () => {
+test("a draft stays a draft even with an authored status", () => {
   const h = normalizeHit({ _id: "p1", _type: "post", status: "archived", _draft: true });
+  assert.equal(h!.facets.status, "draft");
+});
+
+test("a nested status cannot override publication state", () => {
+  const h = normalizeHit({ _id: "p1", _type: "post", _draft: false, content: { status: "ready" } });
+  assert.equal(h!.facets.status, "published");
+});
+
+test("uses the top-level status when _draft is absent", () => {
+  const h = normalizeHit({ _id: "p1", _type: "post", status: "archived" });
   assert.equal(h!.facets.status, "archived");
 });
 

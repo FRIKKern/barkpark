@@ -25,6 +25,13 @@ describe('toPackageName', () => {
     expect(toPackageName(name + '.'.repeat(214) + 'x')).toBe(`${name}-app`)
   })
 
+  it('strips mixed prefixes after replacing spaces and punctuation', () => {
+    expect(toPackageName(' _site')).toBe('site')
+    expect(toPackageName('!.-_ My_App.v2')).toBe('my_app.v2')
+    expect(toPackageName('ø._-node_modules')).toBe('node_modules-app')
+    expect(toPackageName('-._ !')).toBe('barkpark-site')
+  })
+
   it('collapses hyphen runs and trims leading/trailing hyphens', () => {
     expect(toPackageName('a---b')).toBe('a-b')
     expect(toPackageName('-edgy-')).toBe('edgy')
@@ -43,6 +50,7 @@ describe('toPackageName', () => {
     expect(toPackageName('favicon.ico')).toBe('favicon.ico-app')
     // the blacklist is exactly two literals — reached via slugification too
     expect(toPackageName('Node_Modules')).toBe('node_modules-app')
+    expect(toPackageName('favicon.ico' + '.'.repeat(203) + 'x')).toBe('favicon.ico-app')
   })
 
   it('clamps at npm’s 214-character ceiling (exact boundary)', () => {

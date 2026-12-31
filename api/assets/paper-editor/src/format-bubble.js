@@ -75,6 +75,7 @@ export class FormatBubble {
     this._btns = {}; // name -> button element, for pressed-state sync
     this._linkRow = null;
     this._linkInput = null;
+    this._linkError = null;
     this._open = false;
     this._linkOpen = false;
 
@@ -142,6 +143,7 @@ export class FormatBubble {
     this._btns = {};
     this._linkRow = null;
     this._linkInput = null;
+    this._linkError = null;
   }
 
   // ── internals ────────────────────────────────────────────────────────────
@@ -237,8 +239,16 @@ export class FormatBubble {
       this._syncPressed();
     });
 
-    row.appendChild(input);
-    row.appendChild(remove);
+    const error = document.createElement("small");
+    error.setAttribute("role", "alert");
+    // A line of its own as wide as the row, without widening the bubble to the sentence.
+    error.style.width = "0";
+    error.style.minWidth = "100%";
+    error.style.color = "var(--paper-ink)";
+    row.style.flexWrap = "wrap";
+    row.append(input, remove, error);
+    this._linkError = error;
+    input.addEventListener("input", () => this._clearLinkError());
     el.appendChild(row);
 
     this._linkRow = row;
@@ -350,15 +360,35 @@ export class FormatBubble {
     this._btns.link.setAttribute("aria-pressed", "true");
     const existing = this._editor.getAttributes("link").href || "";
     this._linkInput.value = existing;
+    this._clearLinkError();
     this._reposition();
     // Defer focus so the row is laid out before we move the caret into it.
     requestAnimationFrame(() => this._linkInput && this._linkInput.focus());
   }
 
+  _clearLinkError() {
+    this._linkInput.removeAttribute("aria-invalid");
+    this._linkError.hidden = true;
+    this._linkError.textContent = "";
+  }
+
   // Apply (or, on empty input, clear) the link mark over the selection's full
-  // mark range, then refocus the editor.
+  // mark range, then refocus the editor. An address off the allowlist keeps the
+  // row open with what was typed, and says why.
   _applyLink(rawHref) {
-    applyLink(this._editor, rawHref);
+    // A bare address gets https:// here, as in bp-rich-text-editor.js, and not in
+    // linkHref, which hosts ask whether an address is allowed.
+    const value = rawHref.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+    const href = !value || /^(?:[a-z][a-z0-9+.-]*:|[#?/.])/i.test(value) ? value : "https://" + value;
+    if (href && !linkHref(href)) {
+      if (!this._linkOpen) return;
+      this._linkInput.setAttribute("aria-invalid", "true");
+      this._linkError.hidden = false;
+      this._linkError.textContent = t("The address of a link was left out.") + " https: · mailto: · tel: · /…";
+      this._reposition();
+      return;
+    }
+    applyLink(this._editor, href);
     this._closeLinkRow(false);
     this._syncPressed();
   }

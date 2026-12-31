@@ -50,6 +50,9 @@ func claimReadbackServer(t *testing.T, reads []cpClaimState) *int32 {
 	var gets int32
 
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/close"):
 			_, _ = w.Write([]byte(`{"ok":true}`))

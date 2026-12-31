@@ -162,6 +162,7 @@ export const TIME_CASES = [
       return (
         say(`the job did not pass: ${logs.join(' | ')}`, ok) &&
         say(`the button's lines carry no one line of its seconds against its limit: ${own.join(' | ')}`, logs.includes('button') && own.filter((l) => line.test(l)).length === 1) &&
+        say('expected one longest page-helper call for button', own.filter((l) => /^  longest page-helper call: .*button .*\.mjs:\d+:\d+ .*total=\d+ms .*→ finish=\d+ms, reply=\d+ms$/.test(l)).length === 1) &&
         say('no line names the parts over two thirds of the limit, or says none is', logs.includes(`time: no part used more than two thirds of the ${PART_MS / 1000} s limit`))
       )
     },

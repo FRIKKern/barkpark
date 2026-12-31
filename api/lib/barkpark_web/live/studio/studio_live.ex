@@ -485,6 +485,10 @@ defmodule BarkparkWeb.Studio.StudioLive do
     do: {:noreply, BarkparkWeb.Studio.StudioLive.DocSwap.done(socket)}
 
   def handle_info({:doc_updated, msg}, socket), do: Lifecycle.doc_updated(msg, socket)
+
+  def handle_info({:image_words_over, words}, socket),
+    do: {:noreply, BarkparkWeb.Studio.StudioLive.ImageWords.written_over(words, socket)}
+
   def handle_info({:paper_block, frame}, socket), do: Lifecycle.paper_block(frame, socket)
   def handle_info({:paper_updated, msg}, socket), do: Lifecycle.paper_updated(msg, socket)
   def handle_info({:sheets_op, payload}, socket), do: Lifecycle.sheets_op(payload, socket)

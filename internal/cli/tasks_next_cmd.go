@@ -69,7 +69,7 @@ func runTaskNextFrontierCommand(out *writer, g globals, ctx manifest.Context, ta
 		return usageErrf(out, func() { printTaskFrontierHelp(out) }, "%v", err)
 	}
 	// Without a worker id nothing is claimed, so there is nothing to ask about.
-	if strings.TrimSpace(worker) != "" && needsProdConfirm(g, ctx, nil, g.yes) {
+	if strings.TrimSpace(worker) != "" && needsProdConfirm(out, ctx, g.yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "task", Verb: "next"}, ctx) {
 			out.errf("aborted: prod write not confirmed")
 			return exitUsage

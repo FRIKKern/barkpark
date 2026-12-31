@@ -72,8 +72,13 @@ func (s *deskServer) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(body, &in)
 		s.writes = append(s.writes, in.Mutations...)
 		for _, m := range in.Mutations {
-			if p, ok := m["patch"]; ok && s.onPatch != nil {
-				s.onPatch(s, fmt.Sprint(p["id"]))
+			if p, ok := m["patch"]; ok {
+				id := fmt.Sprint(p["id"])
+				if s.onPatch != nil {
+					s.onPatch(s, id)
+				}
+				_, _ = fmt.Fprintf(w, `{"transactionId":"t","results":[{"id":%q,"operation":"update"}]}`, id)
+				return
 			}
 		}
 		_, _ = fmt.Fprintf(w, `{"transactionId":"t","results":[{"id":%q}]}`, s.nextID)

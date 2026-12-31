@@ -23,7 +23,7 @@ import type { Theme } from '../../ui/theme'
 import { scale } from '../../ui/typography'
 import { chromeWord } from './chrome'
 import { cutInline, isInlineWrapper } from './inline-depth'
-import { MAX_DEPTH, asList, isMap, markAttr, markName, openableUrl, str, type Inline } from './model'
+import { MAX_DEPTH, asList, isMap, markAttr, markName, openableUrl, str, textLeafValue, type Inline } from './model'
 
 /** Which typographic voice the same tree speaks in. `paper` is the reader's
  * serif document register; `chat` is the transcript's sans register (charter
@@ -169,7 +169,7 @@ function inlineText(nodes: unknown): string {
     if (typeof n === 'string' || typeof n === 'number') text += String(n)
     else if (Array.isArray(n)) for (let i = n.length - 1; i >= 0; i--) stack.push([n[i], true])
     else if (inList && isMap(n)) {
-      const leaf = str(n.value)
+      const leaf = textLeafValue(n)
       if (leaf) text += leaf
       else stack.push([n.children, false])
     }
@@ -199,7 +199,7 @@ export function renderInlineNode(node: Inline, ctx: InlineCtx, key: number, dept
   const theme = ctx.theme
   switch (str(node.type)) {
     case 'text': {
-      const value = str(node.value)
+      const value = textLeafValue(node)
       const marks = asList(node.marks)
       // The marks that fit under the depth limit are drawn; past them the word is
       // kept and the notice follows (inline-depth.ts).

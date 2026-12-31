@@ -23,6 +23,8 @@ defmodule Barkpark.ChatHosts.RegisteredHost do
     field :protocol_version, :integer, default: 1
     field :capabilities, :map, default: %{}
     field :last_seen_at, :utc_datetime_usec
+    # Whether its last heartbeat named the turns it runs (`held_leases`).
+    field :lists_held_leases, :boolean, default: false
 
     belongs_to :workspace, Barkpark.Tenancy.Workspace
     timestamps(type: :utc_datetime_usec)

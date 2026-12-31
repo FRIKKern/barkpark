@@ -30,6 +30,7 @@
 // §2 PARITY   — live vs cold, every adjacent pair, through the real renderItem.
 // §3 RHYTHM   — the inter-TURN gap is untouched, and the boot estimate still
 //               describes what it always described.
+import './support/mockExpoHaptics'
 import { ScrollView, View } from 'react-native'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 
@@ -61,13 +62,6 @@ jest.mock('../src/api/chat', () => ({
   fetchChatCapabilities: jest.fn(() => Promise.resolve(undefined)),
 }))
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
-jest.mock('expo-haptics', () => ({
-  impactAsync: jest.fn(() => Promise.resolve()),
-  notificationAsync: jest.fn(() => Promise.resolve()),
-  selectionAsync: jest.fn(() => Promise.resolve()),
-  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
-  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
-}))
 
 const mockGet = getChatSession as jest.Mock
 const mockStream = streamChatEvents as jest.Mock

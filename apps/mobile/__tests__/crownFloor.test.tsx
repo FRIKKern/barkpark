@@ -17,7 +17,7 @@
 // THE FIXTURE SHAPE LAW, and the trap it closes. Each file is
 // `{_comment, expectedHtml, input, shape, type}` where `input` is ONE block map
 // — NOT `{blocks: […]}`. A harness that iterated `j.blocks` would find
-// undefined in all 60 files, skip every one, and pass. So the shape is asserted
+// undefined in every file, skip every one, and pass. So the shape is asserted
 // per file before anything is rendered, and the corpus size is pinned from
 // below: this suite cannot report success over an empty or truncated corpus.
 //
@@ -130,7 +130,7 @@ describe('the pd-parity corpus is the shape this suite believes it is', () => {
   it('carries ONE block under `input`, never a {blocks: […]} wrapper (D51 shape law)', () => {
     for (const { file, type, input, raw } of FIXTURES) {
       // THE TRAP, asserted about the FILE: a harness written against
-      // `j.blocks` finds undefined in all 60 files, renders nothing, and
+      // `j.blocks` finds undefined in every file, renders nothing, and
       // passes. `input` is the only block-bearing key, and there is no
       // `blocks` sibling to reach for by mistake.
       expect(`${file}: has input=${'input' in raw} has blocks=${'blocks' in raw}`).toBe(

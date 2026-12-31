@@ -72,7 +72,8 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   await fs.mkdir(opts.targetDir, { recursive: true })
 
   const vars: Record<string, string> = {
-    projectName: opts.projectName,
+    // Keep whitespace in the path, but trim the title used in the README and config.
+    projectName: opts.projectName.trim(),
     packageName: toPackageName(opts.projectName),
     pmCommand: opts.pmCommand,
     barkparkVersion: BARKPARK_VERSION,
@@ -152,7 +153,9 @@ async function copyTree(
 
     if (isTmpl || isTextFile(entry.name)) {
       const raw = await fs.readFile(srcPath, 'utf8')
-      const rendered = renderTemplate(raw, vars)
+      // The title in barkpark.config.ts sits inside a single-quoted string.
+      const encode = destName.endsWith('.ts') ? escapeSingleQuoted : undefined
+      const rendered = renderTemplate(raw, vars, encode)
       await fs.writeFile(destPath, rendered, 'utf8')
     } else {
       await fs.copyFile(srcPath, destPath)
@@ -195,19 +198,29 @@ export function toPackageName(name: string): string {
   let slug = String(name)
     .toLowerCase()
     .replace(/[^a-z0-9-_.]+/g, '-')
-    .replace(/^[._-]+/, '')
     .replace(/-+/g, '-')
-    .replace(/-$/, '')
-  // Trimming a cut suffix can expose a blacklisted name.
+    .replace(/^[._-]+|-+$/g, '')
+  if (!slug) return 'barkpark-site'
   if (slug.length > MAX_PACKAGE_NAME_LENGTH) {
+    // Trimming the cut end can leave a reserved name, so check it afterwards.
     slug = slug.slice(0, MAX_PACKAGE_NAME_LENGTH).replace(/[-.]+$/, '')
   }
-  if (!slug) return 'barkpark-site'
   return BLACKLISTED_PACKAGE_NAMES.has(slug) ? `${slug}-app` : slug
 }
 
-export function renderTemplate(input: string, vars: Record<string, string>): string {
+/** Escape the characters that would end or change a single-quoted TypeScript string. */
+function escapeSingleQuoted(value: string): string {
+  return value
+    .replace(/[\\']/g, '\\$&')
+    .replace(/[\n\r\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+export function renderTemplate(
+  input: string,
+  vars: Record<string, string>,
+  encode = (value: string) => value,
+): string {
   return input.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => {
-    return Object.prototype.hasOwnProperty.call(vars, key) ? vars[key]! : `{{${key}}}`
+    return Object.prototype.hasOwnProperty.call(vars, key) ? encode(vars[key]!) : `{{${key}}}`
   })
 }

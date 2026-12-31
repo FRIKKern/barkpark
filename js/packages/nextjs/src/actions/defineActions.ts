@@ -64,7 +64,7 @@ export interface CreateDocInput {
   [field: string]: unknown
 }
 
-/** Server Actions bundle returned by {@link defineActions}. */
+/** Mutation helpers returned by {@link defineActions}. */
 export interface BarkparkActions {
   /** Validates via schema (if registered), creates the document, and fans out revalidate tags. */
   createDoc(input: CreateDocInput): Promise<MutateResult>
@@ -182,32 +182,13 @@ function withWarnings(result: MutateResult, envelope: MutateEnvelope): MutateRes
 }
 
 /**
- * Builds a {@link BarkparkActions} bundle suitable for use as Server Actions.
+ * Builds mutation helpers that invalidate the document and type cache tags.
+ * Only `createDoc` parses input with a registered schema.
  *
- * Each mutation:
- *  1. Validates input against a registered schema (if any) via `.parse()`.
- *  2. Executes the mutation through the authoring client.
- *  3. Fans out canonical revalidate tags (`bp:ds:<dataset>:doc:<id>` and `:type:<type>`).
- *
- * @param config — {@link DefineActionsConfig}; at minimum `client`.
- * @returns A {@link BarkparkActions} bundle of server-executable mutations.
- *
- * @example
- * // app/actions.ts
- * 'use server'
- * import { defineActions } from '@barkpark/nextjs/actions'
- * import { client } from '@/lib/barkpark'
- * import { schemas } from '@/lib/generated'
- *
- * export const actions = defineActions({ client, schemas })
- *
- * // app/posts/new/page.tsx
- * import { actions } from '@/app/actions'
- *
- * <form action={async (fd) => {
- *   'use server'
- *   await actions.createDoc({ _type: 'post', title: String(fd.get('title')) })
- * }}>…</form>
+ * Next.js treats `@barkpark/nextjs/actions` as a client entry. Calling
+ * `defineActions` from a Server Action fails. In a Server Action, write with
+ * `@barkpark/core` and call `revalidateBarkpark` from `@barkpark/nextjs/revalidate`.
+ * Keep the authoring token on the server.
  */
 export function defineActions(config: DefineActionsConfig): BarkparkActions {
   const { client, schemas } = config
