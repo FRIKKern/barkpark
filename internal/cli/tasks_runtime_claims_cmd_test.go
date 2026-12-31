@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
 	"github.com/FRIKKern/barkpark/internal/taskboard"
@@ -112,6 +113,28 @@ func TestRuntimeClaims_ExitsZeroAndNeverSaysFalse(t *testing.T) {
 	}
 	if !strings.Contains(body, "INDIVIDUALLY") {
 		t.Fatalf("report must warn against a bulk flip; got:\n%s", body)
+	}
+}
+
+func TestRuntimeClaims_CriterionCut(t *testing.T) {
+	prefix := strings.Repeat("x", 94)
+	for _, tc := range []struct{ name, tail, want string }{
+		{"letter", "årlig", "å…"},
+		{"flag at limit", "🇳🇴", "🇳🇴"},
+		{"emoji over limit", "👩🏽‍💻x", "…"},
+		{"combining accent", "e\u0301nd", "e\u0301…"},
+		{"wide letter", "東京", "…"},
+		{"plain", "abc", "a…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			findings := []taskboard.RuntimeFinding{{DocID: "oak", Criterion: prefix + tc.tail}}
+			renderRuntimeClaims(&writer{stdout: &buf}, findings, taskboard.EnrichmentVerdict{})
+			_, tail, ok := strings.Cut(buf.String(), prefix)
+			if !ok || !utf8.Valid(buf.Bytes()) || tail != tc.want+"\n" {
+				t.Errorf("after 94 columns got %q, want %q followed by newline", tail, tc.want)
+			}
+		})
 	}
 }
 

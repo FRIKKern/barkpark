@@ -988,6 +988,14 @@ func TestWebhookReconcileSkipsUndeterminableDocType(t *testing.T) {
 	}
 }
 
+func TestWebhookReconcileKeepsCompoundTypeAtFlagBoundary(t *testing.T) {
+	value := strings.Repeat("x", 55) + "🇳🇴"
+	got := webhookTypes(map[string]any{"types": []any{[]any{value}}})
+	if len(got) != 1 || got[0] != `["`+value+`"]` {
+		t.Errorf("unexpected current_types: %q", got)
+	}
+}
+
 // TestWebhookReconcileJSONReport: -o json emits the machine report — one element
 // per site-autodeploy row with its action — and the exit still carries the
 // non-zero verdict a skip earns.
