@@ -369,6 +369,35 @@ STUB
   check "report: and so does one that ends after the next night has begun" \
     "2026-12-17T03:49:00Z elixir-nightly 2026-12-16;" "$(filed)"
 
+  # Oslo skips or repeats an hour at 01:00 UTC. Only 03:17 UTC starts a new night.
+  verdicts() { awk '/^elixir-nightly / {printf "%s%s%s", sep, $2, $3; sep=" "}' "$dir/out"; }
+  clock_change() {
+    local older="$1" previous="$2" day="$3" next="$4" TZ=Europe/Oslo
+    export TZ
+    world "$older" "7 ${day}T00:59:59Z ${day}T01:00:00Z $ok"
+    at "${day}T00:59:59Z"
+    check "$day before the clock change" "$older:TOLD $previous:WAIT" "$(verdicts)"
+    at "${day}T01:00:00Z"
+    check "$day after the clock change" "$older:TOLD $previous:GREEN" "$(verdicts)$(filed)"
+
+    world "$older" "8 ${day}T03:16:59Z ${day}T03:18:00Z failure" \
+      "9 ${day}T03:17:00Z ${day}T03:18:00Z failure"
+    at "${day}T03:16:59Z"
+    check "$day before the UTC boundary" "$older:TOLD $previous:WAIT" "$(verdicts)"
+    at "${day}T03:17:00Z"
+    check "$day at the UTC boundary" "$previous:WAIT $day:WAIT" "$(verdicts)"
+    at "${day}T03:18:00Z" --report 8
+    at "${day}T03:19:00Z"
+    check "$day watch recognizes the older report" "$previous:TOLD $day:RED" "$(verdicts)"
+    at "${day}T03:20:00Z" --report 9
+    at "${next}T03:17:00Z"
+    check "$day and the following night" "$day:TOLD $next:WAIT" "$(verdicts)"
+    check "$day watch and report file each night exactly once" \
+      "${day}T03:18:00Z elixir-nightly $previous;${day}T03:19:00Z elixir-nightly $day;" "$(filed)"
+  }
+  clock_change 2027-03-26 2027-03-27 2027-03-28 2027-03-29
+  clock_change 2027-10-29 2027-10-30 2027-10-31 2027-11-01
+
   local cells
   for cells in cancelled success,failure,success; do
     world 2026-12-30 "7 2026-12-31T13:30:00Z 2026-12-31T14:31:00Z $cells"
