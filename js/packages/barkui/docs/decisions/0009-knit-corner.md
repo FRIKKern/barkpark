@@ -1,7 +1,7 @@
 <!-- doc-tier: human | canonical-for: barkui-decision-knit-corner | budget: 900tok -->
 # 0009 The knit corner
 
-Date: 2026-12-05 · Status: accepted
+Date: 2026-12-05 · Status: accepted; the button, the text field and the menu's row are drawn and not cut since [0011](0011-drawn-corner.md)
 
 ## Context
 

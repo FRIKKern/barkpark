@@ -84,6 +84,9 @@ ${['ok', 'low', 'cut', 'clear'].map((v) => `  <input id="button-val-${v}" value=
   <span id="button-faint-tick" data-slot="checkbox" role="checkbox" aria-checked="true" data-checked>Tick</span>
   <span id="button-faint-dot" data-slot="radio" role="radio" aria-checked="true" data-checked>Dot</span>
 </div>
+<div data-demo-row>
+${['whole', 'bare', 'cut', 'plain', 'gap', 'filled', 'step'].map((v) => `  <ui-button><button id="button-knit-${v}" data-slot="button" type="button">Knit ${v}</button></ui-button>`).join('\n')}
+</div>
 `)),
     css: [
       '[id^="button-val-"] { font: inherit; padding: 4px 8px; border: 1px solid var(--ui-foreground); background: var(--ui-background); color: var(--ui-foreground); }',
@@ -103,6 +106,14 @@ ${['ok', 'low', 'cut', 'clear'].map((v) => `  <input id="button-val-${v}" value=
       'ui-button:has(> #button-primary) { display: inline-block; padding: 12px; background-color: var(--ui-primary); }',
       '#button-quiet { mix-blend-mode: overlay; }',
       '#button-destructive { filter: opacity(0.15); }',
+      // The knit corner base.css draws (docs/decisions/0011-drawn-corner.md): its ring gone, cut off by what is round it,
+      // or a plain rectangle; one of the four strips of each corner's line gone; the fill in the corners; one deep step for two.
+      '#button-knit-bare:focus-visible { box-shadow: none; }',
+      'ui-button:has(> #button-knit-cut) { display: inline-block; overflow: hidden; }',
+      '#button-knit-plain:focus-visible { box-shadow: 0 0 0 2px var(--ui-background), 0 0 0 4px var(--ui-ring-border); }',
+      '#button-knit-gap { --bark-corner-arm: 0px 0px, 1px 3px, 3px 1px, 1px 3px; }',
+      '#button-knit-filled { background-clip: border-box; }',
+      '#button-knit-step { --bark-corner-step: 4px; }',
       // Beyond the lint and the browser-read walls (this sheet is the selftest's own): a rule only motion applies.
       '@keyframes x { to { color: var(--ui-primary) } }',
       '@media (prefers-reduced-motion: no-preference) { #button-primary { animation: x 1ms forwards; } }',
@@ -121,6 +132,13 @@ ${['ok', 'low', 'cut', 'clear'].map((v) => `  <input id="button-val-${v}" value=
       'a label in a span painted its ground by part.css': drawnOff('span "Duplicate"'),
       'a control with no edge and no fill': both(/control boundary 1(\.00)?:1 at button#button-after/),
       'a focus ring lost on its ground': both(/focus on button#button-primary.*edge [\d.]+:1 against the ground/),
+      'a drawn knit box with no ring': both(/focus on button#button-knit-bare .*no ring in the knit box's own steps/),
+      'its ring cut off by what is round it': both(/focus on button#button-knit-cut .*the ring round it is cut off by ui-button/),
+      'its ring a plain rectangle': both(/focus on button#button-knit-plain .*(is not whole|does not follow the step)/),
+      'a gap in its line': both(/the knit box button#button-knit-gap .*has a gap in its line/),
+      'its corner painted': both(/the knit box button#button-knit-filled .*paints its corner/),
+      'a step missing': both(/the knit box button#button-knit-step .*has no knit step/),
+      'a drawn knit box that is whole is never named': (p) => !['skins', 'schemes'].some((l) => reasons(p, l).some((f) => /button#button-knit-whole/.test(f))),
       'mix-blend-mode on one button': drawnOff('button#button-quiet "Cancel"'),
       'filter beyond its one value (vocabulary EXTRA)': drawnOff('button#button-destructive "Delete"'),
       'a label hidden only when motion is allowed': skinsSay(new RegExp(`motion allowed, .* animations finished: .*${DRAWN} at button#button-primary`)),
@@ -624,11 +642,13 @@ steps.push({
     only: ['skins', 'schemes'],
     plant: all(
       inCss('[data-slot="button"][data-variant="solid"]:HOVER:not([data-disabled]) { --bark-button-hover-fg: var(--bark-button-hover-bg); }'),
-      inCss('#button-after { --bark-bgx: var(--bark-button-bg) text; background: var(--bark-bgx); }'),
+      // On a span in the label: the button's own background-clip is base.css's, which draws its knit corner.
+      wrap,
+      inCss('#button-after > span { --bark-bgx: var(--ui-background) text; background: var(--bark-bgx); }'),
     ),
     expect: each({
       'the pinned Hover row draws what the uppercase rule does': drawnOff('button "Hover"'),
-      'background-clip: text through a variable': skinsSay(/button#button-after "Duplicate" computes background-clip: text/),
+      'background-clip: text through a variable': skinsSay(/span "Duplicate" computes background-clip: text/),
     }),
   },
   ...STATE_CASES,

@@ -5,8 +5,9 @@ holds; `manifest.json` names the exact version, which is the package version and
 
 ## v1, after 0.0.1
 
-Nothing an app has today looks different until it asks.
+Apart from the first point, nothing an app has today looks different until it asks.
 
+- **The knit corner is drawn on a button, a text field and a menu row:** the line is whole round the step, and the focus ring stands outside the box, in the same steps. A press in the corner now hits. A `background` of your own on one of the three no longer paints it; set the names the part reads.
 - **The calm look:** `data-profile="quiet"`, one switch (USING.md, "The calm look").
 - **`barkui-tools.css`:** the same parts for tools that stand on top of another page, with nothing outside `[data-barkui]` (USING.md). The other files hold what they held.
 - **In `barkui-tools.css` alone:** `data-variant="outline"` and `data-size="touch"` on a button, no line under a button that is a link, and `data-barkui="off"`, where the look stops (USING.md). A link, `span` or `div` with `data-slot="button"` no longer takes margin, width, max-width, float, opacity, shadow or transform from the page's plain rules, as a `<button>` never did: write those inline.

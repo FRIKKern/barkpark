@@ -50,8 +50,10 @@ Once a job holding it has been timed on CI's hosted runner, that reading may go 
 for it. Past that, the line after that passage says what else changes.
 
 `css/base.css` holds what every part shares: the page ground and type, and the one focus ring (a 2px
-gap in `--ui-background`, then a 2px `--ui-ring-border` edge, one shape; on a knit box it follows the cut, and on a
-primary fill, a solid button or a toggle that is on, the edge is `--bark-primary-ring`, which stands off the fill). Hover and pressed fills
+gap in `--ui-background`, then a 2px `--ui-ring-border` edge, one shape; round a knit box that is drawn it has the box's
+steps, on one that is cut it follows the cut inside it, and there, on the primary fill of a toggle that is on, the edge is
+`--bark-primary-ring`, which stands off the fill). The button, the text field and the menu's row are drawn
+([0011](decisions/0011-drawn-corner.md)): each says its fill twice, in `background-color` and in `--bark-corner-bg`. Hover and pressed fills
 are the sheet's (`--ui-primary-hover`, `--ui-muted-pressed`, `--bark-danger-soft-hover` and so on);
 neither base.css nor a part mixes a tint of its own.
 

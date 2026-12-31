@@ -78,6 +78,10 @@ export const LEFT_OUT_INITIAL = {
   'animation-range-end': ['normal'],
 }
 
+// Those of them css/base.css itself sets on a box whose knit corner it draws (bark-corner): an edge image of nothing stands
+// for the border, and the plain background is held to the letters, or both would fill the corners. part.css may set none.
+export const KNIT_DRAWS = ['background-clip', 'border-image-source', 'border-image-slice']
+
 // The keyframes a part may name, all in css/base.css. part.css defines none of
 // its own. Each only turns its element (a test holds base.css to that).
 export const KEYFRAMES = ['bark-spin']

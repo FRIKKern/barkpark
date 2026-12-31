@@ -327,12 +327,151 @@ export function installHelpers(lists) {
     return corners.length === 4 && corners.every((c, i) => c === (corners[0] + i) % 4)
   }
 
+  /** Whether css/base.css draws this box's knit corner (bark-corner) and cuts nothing: the button, the text field and the
+      menu's row, where no nearer smooth corner, profile or look takes the corner off, and no forced colours do. */
+  const drawsKnit = (el) => {
+    if (!el.matches('[data-slot="button"], [data-slot="input"], [data-slot="menu-item"]') || window.matchMedia?.('(forced-colors: active)')?.matches) return false
+    const look = el.closest('[data-look], [data-profile="quiet"]')
+    if (look?.dataset.look === 'retro' && look.dataset.profile !== 'quiet') return false
+    const at = el.closest('[data-corner], [data-look], [data-profile="quiet"]')
+    return !at || (at.dataset.corner !== undefined && at.dataset.corner !== 'smooth')
+  }
+  /** A list of the browser's, split at the commas outside every bracket. */
+  const listed = (text) => {
+    const out = ['']
+    let depth = 0
+    for (const ch of text) {
+      if (ch === '(') depth++
+      if (ch === ')') depth--
+      if (ch === ',' && !depth) out.push('')
+      else out[out.length - 1] += ch
+    }
+    return out.map((t) => t.trim())
+  }
+  /** A length as the browser computes it (4px, 100%, calc(100% - 8px)) along `all` px; NaN for any other. */
+  const along = (text, all) => {
+    const t = /^calc\((.*)\)$/.exec(text)?.[1] ?? text
+    if (!/^(?:\s*[+-]?\s*\d*\.?\d+(?:px|%))+\s*$/.test(t)) return NaN
+    return [...t.matchAll(/([+-]?)\s*(\d*\.?\d+)(px|%)/g)].reduce((sum, [, sign, n, unit]) => sum + (sign === '-' ? -1 : 1) * n * (unit === '%' ? all / 100 : 1), 0)
+  }
+  /** The knit shape of a drawn box, from its own tokens: its size, and whether a point lies in the shape `d` px in from
+      its line (out from it where d is under 0). A string says why the tokens give no such shape. */
+  const knitShape = (el) => {
+    const s = getComputedStyle(el)
+    const box = el.getBoundingClientRect()
+    // The size before any scale, since the layers' lengths know of none.
+    const [W, H] = ['width', 'height'].map((k) => (s.boxSizing === 'border-box' && parseFloat(s[k])) || box[k])
+    const [c, step] = ['--bark-corner', '--bark-corner-step'].map((n) => parseFloat(s.getPropertyValue(n)))
+    const named = el.closest('[data-corner]')?.dataset.corner ?? 'soft'
+    if (c !== { soft: 4, stitch: 2, round: 6, square: 0 }[named] || step !== (c ? 2 : 0)) return `has no knit step of a ${named} corner: --bark-corner is ${c}px and --bark-corner-step ${step}px`
+    const holds = (x, y, d = 0) => {
+      const [dx, dy] = [Math.min(x, W - x), Math.min(y, H - y)]
+      return (dx >= d && dy >= c + d) || (dx >= step + d && dy >= step + d) || (dx >= c + d && dy >= d)
+    }
+    return { s, W, H, c, step, holds }
+  }
+  /** Reads what is painted in every cell that the edges of `rects` and of the shape make, first rectangle on top, and
+      gives the first cell that is not as `want` says, or null. `from` is how far outside the box the reading starts. */
+  const misdrawn = ({ W, H, c, step }, rects, depths, from, want) => {
+    const cuts = (all, a, b) => {
+      const marks = depths.flatMap((d) => [d, step + d, c + d].flatMap((m) => [m, all - m]))
+      const at = [...new Set([-from, all + from, ...marks, ...rects.flatMap((r) => [r[a], r[b]])])].filter((v) => v >= -from && v <= all + from).sort((p, q) => p - q)
+      return at.slice(1).flatMap((v, i) => (v - at[i] > 0.02 ? [(v + at[i]) / 2] : []))
+    }
+    const xs = cuts(W, 'x0', 'x1')
+    for (const y of cuts(H, 'y0', 'y1')) for (const x of xs) {
+      const wanted = want(x, y)
+      if (!wanted) continue
+      const seen = []
+      for (const r of rects) {
+        if (!(x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)) continue
+        seen.push(r.ink)
+        if (rgba(r.ink)[3] >= 1) break
+      }
+      if (seen.join() !== wanted.inks.join()) return `${wanted.fault} at ${x.toFixed(1)}, ${y.toFixed(1)} of ${W.toFixed(1)} by ${H.toFixed(1)}: ${seen.join(' over ') || 'nothing'}, not ${wanted.inks.join(' over ') || 'nothing'}`
+    }
+    return null
+  }
+  /** What is wrong with the box base.css draws (bark-corner), or null: the background's layers, read as the rectangles they
+      are, must paint the line in the border's own colour all the way round the step, the fill inside it once, and
+      nothing in the corners, where a border or a plain background would show. */
+  const knitFault = (el) => {
+    const shape = knitShape(el)
+    if (typeof shape === 'string') return shape
+    const { s, W, H, holds } = shape
+    if (!W || !H) return null
+    if (s.clipPath !== 'none' || (s.maskImage ?? 'none') !== 'none') return `is cut by a clip-path or a mask (${s.clipPath.slice(0, 60)})`
+    const sides = ['Top', 'Right', 'Bottom', 'Left']
+    if (['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].some((k) => parseFloat(s[`border${k}Radius`]) > 0)) return `is rounded by ${s.borderTopLeftRadius}`
+    const wide = sides.map((d) => (s[`border${d}Style`] === 'none' ? 0 : parseFloat(s[`border${d}Width`])))
+    if (wide.some((w) => w !== wide[0])) return `has a border of ${wide.join(', ')}px`
+    const border = wide[0]
+    const clear = (css) => rgba(css)[3] === 0
+    const instead = s.borderImageSource !== 'none' && (s.borderImageSource.match(COLOUR_IN) ?? ['#000']).every(clear)
+    if (border && !instead && sides.some((d) => !clear(s[`border${d}Color`]))) return `paints its corner: its border of ${s.borderTopColor} is drawn as a rectangle`
+    const [images, places, sizes, repeats, origins, clips] = [s.backgroundImage, s.backgroundPosition, s.backgroundSize, s.backgroundRepeat, s.backgroundOrigin, s.backgroundClip].map(listed)
+    const of = (list, i) => list[i % list.length]
+    const inset = (name) => ({ 'border-box': 0, 'padding-box': border })[name] ?? NaN
+    const fill = s.backgroundColor
+    const rects = []
+    for (const [i, image] of images.entries()) {
+      if (image === 'none') continue
+      const inks = [...new Set(/^linear-gradient\(/.test(image) ? image.match(COLOUR_IN) : [])]
+      const [from, to] = [inset(of(origins, i)), inset(of(clips, i))]
+      const place = /^(?:(left|right) )?(\S+|calc\([^)]*\)) (?:(top|bottom) )?(\S+|calc\([^)]*\))$/.exec(of(places, i))
+      const long = of(sizes, i).split(/\s+(?![^(]*\))/)
+      const [w, h] = [W, H].map((all, k) => ((long[k] ?? 'auto') === 'auto' ? all - 2 * from : along(long[k], all - 2 * from)))
+      const start = (side, text, all, size) => {
+        const free = all - 2 * from - size
+        const v = along(text ?? '', free)
+        return from + (/right|bottom/.test(side ?? '') ? free - v : v)
+      }
+      const [x, y] = [start(place?.[1], place?.[2], W, w), start(place?.[3], place?.[4], H, h)]
+      if (inks.length !== 1 || [w, h, x, y, to].some(Number.isNaN)) return `has a background layer that is no knit strip (${image.slice(0, 60)}, ${of(places, i)}, ${of(sizes, i)}, ${of(clips, i)})`
+      if (clear(inks[0])) continue
+      const repeat = of(repeats, i)
+      const span = (at, size, all, on) => (on && size > 0 ? [to, all - to] : [Math.max(at, to), Math.min(at + size, all - to)])
+      const [x0, x1] = span(x, w, W, /^(repeat|repeat-x)( |$)/.test(repeat))
+      const [y0, y1] = span(y, h, H, /^(repeat|repeat-y)$/.test(repeat) || / repeat$/.test(repeat))
+      if (x1 > x0 && y1 > y0) rects.push({ x0, x1, y0, y1, ink: inks[0] })
+    }
+    // Under every layer the plain background, in the last layer's box, unless it is held to the letters.
+    if (of(clips, images.length - 1) !== 'text' && !clear(fill)) rects.push({ x0: 0, x1: W, y0: 0, y1: H, ink: fill })
+    const line = border || 1
+    const stack = (...inks) => {
+      const seen = inks.filter((ink) => !clear(ink))
+      const end = seen.findIndex((ink) => rgba(ink)[3] >= 1)
+      return end < 0 ? seen : seen.slice(0, end + 1)
+    }
+    const [atLine, inFill] = [stack(border ? s.borderTopColor : 'rgba(0, 0, 0, 0)', fill), stack(fill)]
+    return misdrawn(shape, rects, [0, line], 0, (x, y) =>
+      !holds(x, y) ? { fault: 'paints its corner', inks: [] } : holds(x, y, line) ? { fault: 'is not filled evenly', inks: inFill } : { fault: 'has a gap in its line', inks: atLine })
+  }
+  /** What cuts away the ring round a box: something above it that shows only what is inside it, and ends within `reach`
+      px of the box. A box in the top layer is cut by nothing outside it. */
+  const ringCutBy = (el, reach) => {
+    const r = el.getBoundingClientRect()
+    for (let n = el; n && n !== document.body && !n.matches(TOP); ) {
+      n = n.parentElement
+      if (!n || n === document.body) break
+      const s = getComputedStyle(n)
+      if (s.display === 'contents') continue
+      if (s.clipPath !== 'none') return n
+      if (!/hidden|clip|scroll|auto/.test(s.overflowX + s.overflowY)) continue
+      const b = n.getBoundingClientRect()
+      const [left, top] = [b.left + n.clientLeft, b.top + n.clientTop]
+      if (r.left - reach < left - 0.5 || r.top - reach < top - 0.5 || r.right + reach > left + n.clientWidth + 0.5 || r.bottom + reach > top + n.clientHeight + 0.5) return n
+    }
+    return null
+  }
+
   /** The focus ring on the focused element: a gap in the ground, then the edge; one shape, drawn once, with no outline
-      and no halo round it. On a knit box, whose clip would cut that ring away, the ring is the box's own edge,
+      and no halo round it. On a knit box that is drawn (drawsKnit) it stands outside in the box's own steps, whole and cut
+      by nothing, round a box drawn as at rest. On one that is cut, whose clip would cut that ring away, the ring is the box's own edge,
       thickened along the knit cut (css/base.css, bark-focus): no shadow, the border in the ring's edge colour, and the
       background's layers a 2px band of that colour along every side and step of the cut, then a 2px band of the ground
       inside it (tests/knit.test.mjs holds the bands' shape to the cut's). The edge is --ui-ring-border, --bark-primary-ring
-      on a primary fill, or the danger colour on an invalid box. It is measured against that gap and against the ground the box sits on, the lower of
+      on a primary fill it touches, or the danger colour on an invalid box. It is measured against that gap and against the ground the box sits on, the lower of
       the two, so a ring on a box whose ground matches it is red. Its `ratio` is that reading;
       every other answer carries a `fail` by name, a ground that cannot be read too. */
   const ring = (el) => {
@@ -356,14 +495,38 @@ export function installHelpers(lists) {
     })
     const ground = effectiveBg(el.parentElement)
     const want = (n) => resolve(n, el.parentElement)
+    if (drawsKnit(el)) {
+      const fault = knitFault(el)
+      if (fault) return { fail: `the drawn knit box in the ring ${fault}` }
+      const edgeName = el.matches('[data-invalid], [aria-invalid="true"]') ? '--bark-danger-text' : '--ui-ring-border'
+      const [edge, gap] = [want(edgeName), want('--ui-background')]
+      if (parsed.some((p) => !p || p.blur || p.inset)) return { fail: `no ring in the knit box's own steps (box-shadow: ${s.boxShadow.slice(0, 80)})` }
+      const shape = knitShape(el)
+      const { W, H, holds } = shape
+      const rects = parsed.map((p) => ({ x0: p.x - p.spread, x1: W + p.x + p.spread, y0: p.y - p.spread, y1: H + p.y + p.spread, ink: p.color }))
+      // A shadow is drawn only outside the box, so what lies inside it is the box's own reading, above.
+      const off = misdrawn(shape, rects, [0, -2, -4], 8, (x, y) =>
+        x > 0 && y > 0 && x < W && y < H ? null
+          : holds(x, y, -2) ? { fault: "the ring's 2px gap in --ui-background is not whole", inks: [gap] }
+            : holds(x, y, -4) ? { fault: `the ring's 2px edge in ${edgeName} is not whole`, inks: [edge] }
+              : { fault: 'the ring does not follow the step', inks: [] })
+      if (off) return { fail: off }
+      if (rgba(gap)[3] < 1) return { fail: `gap ${gap} is not a solid 2px gap` }
+      const by = ringCutBy(el, 4)
+      if (by) return { fail: `the ring round it is cut off by ${describe(by)}` }
+      if (ground.some(Number.isNaN)) return { fail: 'the ground under it could not be read, so its ring edge cannot be measured at 3:1' }
+      const dRatio = Math.min(against(edge, over(rgba(gap), ground)), against(edge, ground))
+      if (dRatio < 3) return { fail: `edge ${dRatio.toFixed(2)}:1 against the ground, needs 3:1`, ratio: dRatio }
+      return { ratio: dRatio }
+    }
     if (knitCut(el)) {
       if (s.boxShadow !== 'none') return { fail: `a knit box's ring is a shadow, which the cut does not follow (box-shadow: ${s.boxShadow.slice(0, 80)})` }
       // The layers' colours, in order: KNIT_RING strips of the edge, then as many of the gap.
       const inks = [...s.backgroundImage.matchAll(/linear-gradient\((rgba?\([^)]*\))/g)].map((m) => m[1])
       const invalid = el.matches('[data-invalid], [aria-invalid="true"]')
-      // On a primary fill (a solid button, a toggle that is on) the edge is --bark-primary-ring, which stands off the
+      // On a primary fill (a toggle that is on) the edge is --bark-primary-ring, which stands off the
       // fill; in the primary itself it would read as the fill's own edge (css/base.css, tests/focus-ring-contrast).
-      const onPrimary = el.matches('[data-slot="button"][data-variant="solid"], [data-slot="toggle"][data-pressed]:not([data-disabled])')
+      const onPrimary = el.matches('[data-slot="toggle"][data-pressed]:not([data-disabled])')
       const edgeName = invalid ? '--bark-danger-text' : onPrimary ? '--bark-primary-ring' : '--ui-ring-border'
       const edge = want(edgeName)
       if (inks.length !== 2 * KNIT_RING || inks.some((c, i) => c !== (i < KNIT_RING ? edge : want('--ui-background'))))
@@ -777,7 +940,7 @@ export function installHelpers(lists) {
       }
     })
   }
-  window.__barkCheck = { TOP, settle, restyle, moving, atRest, toRest, still, afterAct, motionOffList, looks, AT_REST, UNSEEN, paintFree, selectorOf, shown, pseudos, hasText, rgba, contrast, against, effectiveBg, seeThrough, resolve, describe, frame, carries, painted, colourVars, trace, paint, disabledFill, knitCut, ring, seen, shownAs, state }
+  window.__barkCheck = { TOP, settle, restyle, moving, atRest, toRest, still, afterAct, motionOffList, looks, AT_REST, UNSEEN, paintFree, selectorOf, shown, pseudos, hasText, rgba, contrast, against, effectiveBg, seeThrough, resolve, describe, frame, carries, painted, colourVars, trace, paint, disabledFill, knitCut, drawsKnit, knitFault, ring, seen, shownAs, state }
 }
 
 /** Turns a function written in press.mjs into source the page can run. */

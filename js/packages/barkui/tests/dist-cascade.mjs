@@ -182,8 +182,8 @@ export function cascade(sheet) {
     return found
   }
 
-  function declarations(el) {
-    if (declared.has(el)) return declared.get(el)
+  /** Every declaration that reaches `el`, the weakest first. */
+  function ordered(el) {
     const all = matching(el).flatMap(({ rule, spec }) => rule.decls.map((d) => ({ ...d, spec, layer: rank(rule.layer), order: rule.order })))
     const key = (d) => [d.important ? 1 : 0, d.important ? -d.layer : d.layer, ...d.spec, d.order]
     all.sort((a, b) => {
@@ -192,7 +192,12 @@ export function cascade(sheet) {
       for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i]
       return 0
     })
-    const won = new Map(all.map((d) => [d.prop, d.value]))
+    return all
+  }
+
+  function declarations(el) {
+    if (declared.has(el)) return declared.get(el)
+    const won = new Map(ordered(el).map((d) => [d.prop, d.value]))
     declared.set(el, won)
     return won
   }
@@ -225,11 +230,14 @@ export function cascade(sheet) {
     return substitute(own, (name) => customs(el).get(name))
   }
 
+  const isDark = (el) => /\bdark\b/.test(value(el, 'color-scheme') ?? '') && !/\blight\b/.test(value(el, 'color-scheme') ?? '')
   /** A colour with light-dark() picked for the element's colour scheme. */
-  const colour = (el, property) => lightDark(value(el, property), /\bdark\b/.test(value(el, 'color-scheme') ?? '') && !/\blight\b/.test(value(el, 'color-scheme') ?? ''))
+  const colour = (el, property) => lightDark(value(el, property), isDark(el))
+  /** What fills `el`: the last word of background and background-color, since a sheet says it either way. */
+  const fill = (el) => lightDark(substitute(ordered(el).findLast((d) => d.prop === 'background' || d.prop === 'background-color')?.value, (name) => customs(el).get(name)), isDark(el))
   /** The properties the sheet sets on `el`, from the same reading `value` answers from. */
   const properties = (el) => [...declarations(el).keys()]
-  return { value, colour, matching, properties }
+  return { value, colour, fill, matching, properties }
 }
 
 function substitute(text, get) {

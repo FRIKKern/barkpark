@@ -82,7 +82,8 @@
 @property --bark-corner-tint { syntax: "<color>"; inherits: false; initial-value: transparent; }
 
 /* The knit corner on the boxes a person presses or types in: buttons, the text boxes, the select's trigger, the
-   segmented control's chip, the bar controls and the menus' items. The box is cut in 2px stitches (--bark-corner deep), and the edge is
+   segmented control's chip, the bar controls and the menus' items. The button, the text field and the menu's row draw it
+   (below); on the others the box is cut in 2px stitches (--bark-corner deep), and the edge is
    stitched along the cut in the box's own edge colour, --bark-corner-edge, which each such part sets beside its
    border (the --ui-input edge where it does not). A clip also cuts whatever is drawn outside the box, so the focus
    ring on these boxes is drawn inside, along the same cut (bark-focus, below). In forced colours there is no clip,
@@ -212,6 +213,7 @@
   [data-slot="menu-item"]
   ) {
     border-radius: 0;
+    scroll-margin: 4px; /* the focus ring's depth, so a list that scrolls to the box shows the ring too */
 
     @media (forced-colors: none) {
       --bark-corner-line: 1px;
@@ -289,7 +291,7 @@
       0 0 0 4px var(--ui-ring-border);
   }
 
-  /* The same ring on a knit box, in the box's own knit silhouette. The clip would cut a ring drawn outside, and a
+  /* The same ring on a box that is cut, in the box's own knit silhouette. The clip would cut a ring drawn outside, and a
      shadow inside is a plain rectangle that the step does not follow, so the ring is the box's own edge, thickened:
      the edge turns --bark-ring-edge (--ui-ring-border; --bark-primary-ring on a primary fill; the danger colour on an
      invalid box, which stays red with focus) and a 2px band of it runs along every side and every step of the cut, inside the clip, and a 2px band of
@@ -443,7 +445,7 @@
     background-repeat: no-repeat;
     background-origin: border-box;
 
-    /* On a primary fill (a solid button, a toggle that is on) an edge in the primary would read as the fill's own
+    /* On a primary fill (a toggle that is on) an edge in the primary would read as the fill's own
        edge, with only the ground's band showing. --bark-primary-ring is the primary's hue at the lightness that
        stands 3:1 off every ground and as far off the primary fill as that allows (design/emit/barkui-surfaces.mjs);
        tests/focus-ring-contrast.test.mjs holds it. */
@@ -451,40 +453,27 @@
     &:is([data-invalid], [aria-invalid="true"]) { --bark-ring-edge: var(--bark-danger-text); }
   }
 
-  /* The ring on a drawn box: its own line, 2px, over the same strips in the ground, 4px. */
+  /* The ring on a drawn box. Nothing cuts it, so it stands outside, as on every part that is not knit: 2px of the ground,
+     then 2px of edge, in the box's own steps. A shadow is a rectangle that grows as much in width as in height, so each
+     band is five: the middle one, and the wide one and the tall one twice, moved apart by the corner's depth. The box keeps
+     its own line inside it, and the corner between them is not painted. */
   :is(
   [data-slot="button"],
   [data-slot="input"],
   [data-slot="menu-item"]
   ):focus-visible {
     --bark-ring-edge: var(--ui-ring-border);
-    --bark-ring-ink: linear-gradient(var(--bark-ring-edge) 0 0);
-    --bark-gap-ink: linear-gradient(var(--ui-background) 0 0);
-    --bark-ring-inks: var(--bark-ring-ink), var(--bark-ring-ink), var(--bark-ring-ink), var(--bark-ring-ink), var(--bark-ring-ink);
-    --bark-gap-inks: var(--bark-gap-ink), var(--bark-gap-ink), var(--bark-gap-ink), var(--bark-gap-ink), var(--bark-gap-ink);
-    --bark-gap-arm:
-      calc(var(--bark-corner-step) + 4px) 4px, 4px calc(var(--bark-corner) - var(--bark-corner-step) + 4px),
-      calc(var(--bark-corner) - var(--bark-corner-step) + 4px) 4px, 4px calc(var(--bark-corner-step) + 4px);
-    --bark-corner-line: 2px;
-    border-color: var(--bark-ring-edge);
-    box-shadow: none;
-    background-image:
-      var(--bark-ring-inks), var(--bark-ring-inks), var(--bark-ring-inks), var(--bark-ring-inks),
-      var(--bark-gap-inks), var(--bark-gap-inks), var(--bark-gap-inks), var(--bark-gap-inks), var(--bark-corner-fills), none;
-    background-position: var(--bark-corner-at), var(--bark-corner-at), var(--bark-corner-rows), 0px 0px;
-    background-size:
-      var(--bark-corner-strips), var(--bark-gap-arm), var(--bark-gap-arm), var(--bark-gap-arm), var(--bark-gap-arm),
-      4px var(--bark-corner-long), 4px var(--bark-corner-long), var(--bark-corner-long) 4px, var(--bark-corner-long) 4px,
-      100% var(--bark-corner-long), var(--bark-corner-row), var(--bark-corner-row), auto;
-    background-repeat:
-      var(--bark-corner-once), var(--bark-corner-once), var(--bark-corner-once), var(--bark-corner-once),
-      var(--bark-corner-once), var(--bark-corner-once), var(--bark-corner-once), var(--bark-corner-once), repeat-x, var(--bark-corner-once);
-    background-origin: border-box;
-    background-clip:
-      var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out),
-      var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), text;
+    --bark-ring-back: calc(-1 * var(--bark-corner));
+    --bark-ring-gap: calc(2px - var(--bark-corner)) var(--ui-background);
+    --bark-ring-band: calc(4px - var(--bark-corner)) var(--bark-ring-edge);
+    box-shadow:
+      0 0 0 calc(2px - var(--bark-corner-step)) var(--ui-background),
+      var(--bark-corner) 0 0 var(--bark-ring-gap), var(--bark-ring-back) 0 0 var(--bark-ring-gap),
+      0 var(--bark-corner) 0 var(--bark-ring-gap), 0 var(--bark-ring-back) 0 var(--bark-ring-gap),
+      0 0 0 calc(4px - var(--bark-corner-step)) var(--bark-ring-edge),
+      var(--bark-corner) 0 0 var(--bark-ring-band), var(--bark-ring-back) 0 0 var(--bark-ring-band),
+      0 var(--bark-corner) 0 var(--bark-ring-band), 0 var(--bark-ring-back) 0 var(--bark-ring-band);
 
-    &[data-slot="button"][data-variant="solid"] { --bark-ring-edge: var(--bark-primary-ring); }
     &:is([data-invalid], [aria-invalid="true"]) { --bark-ring-edge: var(--bark-danger-text); }
   }
 
@@ -518,7 +507,7 @@
 /* The smooth corner, data-corner="smooth": 6px, no cut and no stitches, on every box the knit corner is on. It takes
    the knit corner off, so it lies after the layers and in none: it holds over a part's sheet whether an app loads the
    parts in their layer (barkui.css) or one by one. @scope gives the nearest data-corner the last word, both ways.
-   Nothing is clipped, so the focus ring stands outside the box, as on every part that is not knit, and the box keeps
+   Nothing is clipped, so the focus ring stands outside the box, as on every part that is not cut, and the box keeps
    its own edge inside it. A row of choices is rounded a little more than what lies in it, so the two curves run
    side by side. A selector in an @scope reaches what stands under the scope's root and not the root itself, so every
    one here says that it means both: a lone button may carry the attribute. */

@@ -271,13 +271,12 @@ describe('what somebody chose wins over the look', () => {
     const doc = page(body, html)
     return (id, prop) => lookOf(shape).colour(doc.getElementById(id), prop)
   }
-  it('a data-corner on the same element, or nearer, keeps its cut and the ring inside it', () => {
+  it('a data-corner on the same element, or nearer, keeps its drawn step and the ring in the same steps outside it', () => {
     for (const shape of Object.keys(SHAPES)) {
       for (const get of [read('data-look="clean" data-corner="soft"', button, shape), read('data-look="clean"', `<div data-corner="round">${button}</div>`, shape), read('data-look="clean"', button.replace('id=', 'data-corner="stitch" id='), shape)]) {
-        expect(get('clip-path'), shape).toMatch(/^polygon/)
+        expect([get('clip-path'), get('border-radius'), splitTop(get('background-image')).length], shape).toEqual([undefined, '0', 29])
         expect(get('outline'), shape).toBe('none')
-        // One by one, a part's own background shorthand takes the stitches off, with a look and without.
-        if (shape === 'folder') expect(get('background-image'), shape).toMatch(/linear-gradient/)
+        expect(splitTop(get('box-shadow')).length, shape).toBe(10)
       }
       const plain = read('data-look="clean"', button, shape)
       expect(plain('clip-path'), shape).toBe('none')
@@ -1183,8 +1182,8 @@ describe('the retro look', () => {
       return is && x >= 0 && y >= 0 && x < W && y < H
     }
   }
-  /** The outline the sheet gives a button with no look, in one knit corner. */
-  const knit = (shape, corner, W, H) => clipOf(at(lookOf(shape), button()(''), corner), W, H)
+  /** The outline the sheet cuts a box with no look to, in one knit corner. A toggle, since a button's is drawn. */
+  const knit = (shape, corner, W, H) => clipOf(at(lookOf(shape), '<button data-read data-slot="toggle">Bold</button>', corner), W, H)
   /** What is painted at each pixel of the box: the first layer that holds it and is seen; undefined is the ground behind. */
   const paintOf = (read, W, H) => {
     const layers = layersOf(read, W, H).filter(([ink]) => ink !== 'transparent')

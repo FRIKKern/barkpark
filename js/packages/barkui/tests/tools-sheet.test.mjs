@@ -164,7 +164,7 @@ describe('with no script', () => {
     const pinned = cascade(readSheet(pinStates(css)))
     for (const skin of SKINS) for (const surface of SURFACES) for (const scheme of ['light', 'dark']) for (const lit of ['data-highlighted', 'data-pin="hover"', 'data-pin="focus-visible"']) {
       const el = dom(box(row(lit), `data-skin="${skin}" data-surface="${surface}" data-color-scheme="${scheme}"`)).getElementById('it')
-      expect(paintedContrast(pinned.colour(el, 'background'), look.colour(el, '--ui-background')), `${skin} ${surface} ${scheme} ${lit}`).toBeGreaterThanOrEqual(STEP - 0.005)
+      expect(paintedContrast(pinned.fill(el), look.colour(el, '--ui-background')), `${skin} ${surface} ${scheme} ${lit}`).toBeGreaterThanOrEqual(STEP - 0.005)
     }
   })
   it('the chosen row has a tick, 3:1 off its list and off the fill of the hand, that stays under the hand and in forced colours', () => {
@@ -183,7 +183,7 @@ describe('with no script', () => {
     expect(tick(row('aria-checked="false"'), '').decls.content).toBeUndefined()
     expect(look.value(at(row('')), '--ui-icon-check')).toMatch(/^url\("data:image\/svg/)
     // At rest the chosen row has no fill of its own: nothing that could be too weak to see.
-    expect(look.colour(at(row('aria-checked="true"')), 'background')).toBe('transparent')
+    expect(look.fill(at(row('aria-checked="true"')))).toBe('transparent')
     let read = 0
     const pinned = cascade(readSheet(pinStates(css)))
     for (const skin of SKINS) for (const surface of SURFACES) for (const scheme of ['light', 'dark']) for (const profile of ['', 'data-profile="quiet"']) for (const hand of ['', 'data-pin="hover"']) {
@@ -191,7 +191,7 @@ describe('with no script', () => {
       // The row on a native button takes its ink from the list (color: inherit).
       const ink = look.colour(el, '--ui-foreground')
       expect(['inherit', ink]).toContain(pinned.colour(el, 'color'))
-      const under = hand ? pinned.colour(el, 'background') : look.colour(el, '--ui-background')
+      const under = hand ? pinned.fill(el) : look.colour(el, '--ui-background')
       expect(paintedContrast(ink, under), `${skin} ${surface} ${scheme} ${profile} ${hand}`).toBeGreaterThanOrEqual(3)
       read++
     }
@@ -234,11 +234,13 @@ describe('with no script', () => {
     // and what stands under a root still takes the root's letters
     expect(bare.value(dom(box('<button data-slot="button"></button>')).querySelector('button'), 'font-family')).toBe('inherit')
   }, 60000)
-  it('a lone part has the corner its root asks for: smooth and uncut, or knit', () => {
+  it('a lone part has the corner its root asks for: smooth and uncut, or knit, cut or drawn', () => {
     for (const slot of ['button', 'toggle', 'input', 'menu-item']) {
       const get = (more) => { const el = dom(`<button data-barkui ${more} data-slot="${slot}">P</button>`).querySelector('button'); return ['border-radius', 'clip-path', 'background-image'].map((p) => look.value(el, p)) }
       for (const more of ['data-profile="quiet"', 'data-corner="smooth"']) expect(get(more), `${slot} ${more}`).toEqual(['0.375rem', 'none', 'none'])
-      expect(get('data-profile="quiet" data-corner="soft"')[1], slot).toMatch(/^polygon/)
+      const [radius, cut, image] = get('data-profile="quiet" data-corner="soft"')
+      if (slot === 'toggle') expect(cut, slot).toMatch(/^polygon/)
+      else expect([radius, cut, splitTop(image).length], slot).toEqual(['0', undefined, 29])
     }
   })
   it('a label, a hint and an error with no field round them have the size a field gives, never the page\'s', () => {
@@ -249,7 +251,7 @@ describe('with no script', () => {
     for (const html of ['<button data-slot="button" data-variant="solid">P</button>', '<button data-slot="button" data-variant="destructive">P</button>', '<button data-slot="button">P</button>', '<button data-slot="toggle" aria-pressed="true">P</button>', '<div data-slot="tooltip-content">P</div>', '<div data-slot="popover-content">P</div>', '<button data-slot="menu-trigger" aria-expanded="true">P</button>'])
       for (const skin of SKINS) for (const scheme of ['light', 'dark']) for (const profile of ['', 'data-profile="quiet"']) {
         const el = dom(html.replace(' data-slot', ` data-barkui ${profile} data-skin="${skin}" data-color-scheme="${scheme}" data-slot`)).querySelector('[data-barkui]')
-        const fill = look.colour(el, 'background')
+        const fill = look.fill(el)
         expect(paintedContrast(look.colour(el, 'color'), fill === 'transparent' ? look.colour(el, '--ui-background') : fill), el.outerHTML).toBeGreaterThanOrEqual(4.5)
       }
   })
@@ -404,11 +406,14 @@ describe('what a tool may ask for', () => {
 
   it('both keep the focus ring a plain button has, on a smooth corner and a knit one, also while they wait', () => {
     const pinned = cascade(readSheet(pinStates(css)))
-    const RING = ['outline', 'box-shadow', 'border-color', 'background-image', '--bark-ring-edge']
+    const RING = ['outline', 'box-shadow', '--bark-ring-edge']
     const ring = (more, where) => { const el = button(`${more} data-pin="focus-visible"`, where); return RING.map((p) => pinned.colour(el, p)) }
     for (const where of ['data-corner="soft"', 'data-corner="soft" data-profile="quiet"']) for (const waits of ['', 'aria-disabled="true"']) for (const more of ['data-variant="outline"', 'data-size="touch"', 'data-variant="outline" data-size="touch"']) {
       expect(ring(`${more} ${waits}`, where), `${where} ${more} ${waits}`).toEqual(ring(waits, where))
-      expect(ring(`${more} ${waits}`, where)[2], `${where} ${more} ${waits}`).toBe(look.colour(button(''), '--ui-ring-border'))
+      const [, shadow, edge] = ring(`${more} ${waits}`, where)
+      expect(edge, `${where} ${more} ${waits}`).toBe(look.colour(button(''), '--ui-ring-border'))
+      // Outside the box, in its steps: five rectangles of the gap, then five of the edge.
+      expect(splitTop(shadow).map((s) => s.endsWith(edge)), `${where} ${more} ${waits}`).toEqual([...Array(5).fill(false), ...Array(5).fill(true)])
     }
     for (const where of ['data-corner="smooth"', 'data-profile="quiet"']) for (const waits of ['', 'aria-disabled="true"']) for (const more of ['data-variant="outline"', 'data-size="touch"']) {
       const [, shadow] = ring(`${more} ${waits}`, where)

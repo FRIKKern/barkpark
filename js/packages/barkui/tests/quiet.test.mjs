@@ -138,7 +138,7 @@ describe('with no attribute', () => {
       const doc = page('<button data-slot="button">Save</button><span data-slot="segmented-control-indicator"></span><input data-slot="input">', `data-color-scheme="${scheme}"`)
       expect(look.value(doc.querySelector('button'), 'font-weight'), at).toBe('500')
       expect(look.value(doc.querySelector('span'), 'transition'), at).toBe('top 200ms ease-out, left 200ms ease-out, width 200ms ease-out, height 200ms ease-out')
-      expect(look.value(doc.querySelector('input'), 'transition'), at).toBe('border-color 120ms ease-out')
+      expect(look.value(doc.querySelector('input'), 'transition'), at).toBe('border-color 120ms ease-out, --bark-corner-tint 120ms ease-out')
     })
   })
 })
@@ -320,7 +320,7 @@ it('reads at 4.5:1 and marks at 3:1 in every skin, scheme and surface, on the pa
 
 describe('the smooth corner', () => {
   const lists = [...base.matchAll(/:(?:where|is)\(\s*((?:\[data-slot="[^"]+"\][^,)]*,\s*)+\[data-slot="[^"]+"\][^,)]*?)\s*\)/g)].map((m) => splitTop(m[1]))
-  const boxes = lists[0].map((s) => [...s.matchAll(/data-slot="([\w-]+)"/g)].map((m) => m[1]))
+  const boxes = lists.at(-1).map((s) => [...s.matchAll(/data-slot="([\w-]+)"/g)].map((m) => m[1]))
   const nest = (slots) => slots.reduceRight((inner, slot, i) => `<span ${i === slots.length - 1 ? 'id="it" data-pin="focus-visible"' : ''} data-slot="${slot}">${inner}</span>`, '')
   const at = (html, slots, shape = 'folder') => {
     const doc = page(slots, html)
@@ -341,8 +341,18 @@ describe('the smooth corner', () => {
         expect(s.ring.replace(/\s+/g, ' '), where).toMatch(/^0 0 0 2px .+, 0 0 0 4px /)
       }
     })
-  it('gives the nearest corner the last word, in both directions and on the box itself', () => {
-    const button = '<button id="it" data-slot="button">Save</button>'
+  it('gives the nearest corner the last word, in both directions and on the box itself, on a box that is cut and on one that is drawn', () => {
+    const drawn = '<button id="it" data-slot="button">Save</button>'
+    const isDrawn = (s) => { expect([s.clip, s.radius, splitTop(s.image).length]).toEqual([undefined, '0', 29]) }
+    isDrawn(at('data-corner="smooth"', `<div data-corner="soft">${drawn}</div>`))
+    isDrawn(at('data-profile="quiet" data-corner="soft"', drawn))
+    isDrawn(at('data-profile="quiet"', `<div data-corner="square">${drawn}</div>`))
+    isDrawn(at('data-corner="smooth"', drawn.replace('id=', 'data-corner="stitch" id=')))
+    for (const [html, body] of [['data-corner="soft"', `<div data-corner="smooth">${drawn}</div>`], ['', drawn.replace('id=', 'data-corner="smooth" id=')]]) {
+      expect(at(html, body).image).toBe('none')
+      expect(px(at(html, body).radius)).toBe(6)
+    }
+    const button = '<button id="it" data-slot="toggle">Follow</button>'
     expect(at('data-corner="smooth"', `<div data-corner="soft">${button}</div>`).clip).toMatch(/^polygon/)
     expect(at('data-corner="soft"', `<div data-corner="smooth">${button}</div>`).clip).toBe('none')
     expect(at('data-corner="smooth"', `<div data-corner="round"><div data-corner="smooth">${button}</div></div>`).clip).toBe('none')

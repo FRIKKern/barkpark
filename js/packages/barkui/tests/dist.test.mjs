@@ -185,11 +185,11 @@ describe('a plain page that loads only the folder', () => {
     const ember = skin('ember')
     expect(look.colour(doc.body, 'background')).toBe(lightDark(fjord('--bark-base-background'), false))
     expect(look.colour(byId('raised'), 'background-color')).toBe(lightDark(fjord('--bark-raised-background'), false))
-    expect(look.colour(byId('solid'), 'background')).toBe(lightDark(fjord('--bark-raised-primary'), false))
+    expect(look.fill(byId('solid'))).toBe(lightDark(fjord('--bark-raised-primary'), false))
     expect(look.colour(byId('solid'), 'color')).toBe(lightDark(fjord('--bark-raised-primary-foreground'), false))
     expect(look.value(byId('ember'), 'color-scheme')).toBe('dark')
-    expect(look.colour(byId('ember-solid'), 'background')).toBe(lightDark(ember('--bark-base-primary'), true))
-    expect(look.colour(byId('ember-solid'), 'background')).not.toBe(look.colour(byId('solid'), 'background'))
+    expect(look.fill(byId('ember-solid'))).toBe(lightDark(ember('--bark-base-primary'), true))
+    expect(look.fill(byId('ember-solid'))).not.toBe(look.fill(byId('solid')))
   })
 
   it('switches the corner with data-corner', () => {

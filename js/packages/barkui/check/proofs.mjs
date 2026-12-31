@@ -19,7 +19,7 @@ import { realStates } from './states.mjs'
 import { VIEW_PAGES, viewList } from './view-pages.mjs'
 import { readOnPages, STOP } from './view-run.mjs'
 import { installCover } from './coverage.mjs'
-import { LEFT_OUT_INITIAL } from '../build/vocabulary.mjs'
+import { KNIT_DRAWS, LEFT_OUT_INITIAL } from '../build/vocabulary.mjs'
 import { holdsRows, keyVerdict, ROWS } from './highlight.mjs'
 
 const light = (pass, detail, extra = {}) => ({ pass: !!pass, detail, ...extra })
@@ -586,21 +586,28 @@ async function readStates(ctx, part, skin) {
 }
 
 /** Longhands a shorthand in the vocabulary sets but the vocabulary leaves out, as computed on every element in the
-    stage and its ::before and ::after: each must sit at its initial value (a var() is read here, once resolved). */
+    stage and its ::before and ::after: each must sit at its initial value (a var() is read here, once resolved). A box
+    whose knit corner base.css draws sets some of them itself (KNIT_DRAWS): it is excused from those alone, and only while
+    every cell of it is drawn as the shape says (probes.mjs knitFault). */
 const leftOut = (page, name) =>
-  page.barkCheck(([n, list]) => {
+  page.barkCheck(([n, list, draws]) => {
     const h = window.__barkCheck
     const out = []
-    for (const el of [...document.querySelector(`[data-part="${n}"]`).querySelectorAll('*')])
+    for (const el of [...document.querySelector(`[data-part="${n}"]`).querySelectorAll('*')]) {
+      const drawn = h.drawsKnit(el)
+      const fault = drawn && h.knitFault(el)
+      if (fault) out.push(`the knit box ${h.describe(el)} ${fault}`)
       for (const pe of [null, '::before', '::after']) {
         const s = getComputedStyle(el, pe)
         for (const [p, ok] of Object.entries(list)) {
+          if (drawn && !fault && !pe && draws.includes(p)) continue
           const v = s.getPropertyValue(p)
           if (v && !v.split(/,\s*/).every((x) => ok.includes(x))) out.push(`${h.describe(el)}${pe ?? ''} computes ${p}: ${v}; part.css may leave ${p} only at ${ok[0]}`)
         }
       }
+    }
     return out
-  }, [name, LEFT_OUT_INITIAL])
+  }, [name, LEFT_OUT_INITIAL, KNIT_DRAWS])
 
 /** Holds every animation at one moment: 'finished' (an endless one halfway through its first round) or
     'halfway' through. A transition is always finished: both its ends are states the lights read anyway. */
