@@ -226,15 +226,15 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
         insert?: InsertOp
         diffMatchPatch?: Record<string, string>
         ifMatch?: string
-      } = { id, type, set }
-      if (Object.keys(setIfMissing).length > 0) patchOp.setIfMissing = setIfMissing
-      if (unset.length > 0) patchOp.unset = unset
-      if (Object.keys(inc).length > 0) patchOp.inc = inc
-      if (Object.keys(dec).length > 0) patchOp.dec = dec
-      if (Object.keys(append).length > 0) patchOp.append = append
-      if (Object.keys(prepend).length > 0) patchOp.prepend = prepend
+      } = { id, type, set: { ...set } }
+      if (Object.keys(setIfMissing).length > 0) patchOp.setIfMissing = { ...setIfMissing }
+      if (unset.length > 0) patchOp.unset = [...unset]
+      if (Object.keys(inc).length > 0) patchOp.inc = { ...inc }
+      if (Object.keys(dec).length > 0) patchOp.dec = { ...dec }
+      if (Object.keys(append).length > 0) patchOp.append = { ...append }
+      if (Object.keys(prepend).length > 0) patchOp.prepend = { ...prepend }
       if (pos.insert) patchOp.insert = pos.insert
-      if (Object.keys(diffMatchPatch).length > 0) patchOp.diffMatchPatch = diffMatchPatch
+      if (Object.keys(diffMatchPatch).length > 0) patchOp.diffMatchPatch = { ...diffMatchPatch }
       if (opts?.ifMatch !== undefined) patchOp.ifMatch = opts.ifMatch
       mutations.push({ patch: patchOp })
       return tx
@@ -292,7 +292,7 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
         `${dataPath(config, 'mutate')}`,
         {
           method: 'POST',
-          body: { mutations },
+          body: { mutations: [...mutations] },
           headers,
           kind: 'write',
           retryPolicy: opts?.retry === true ? 'on-idempotency-key' : 'none',

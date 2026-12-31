@@ -393,17 +393,20 @@ export function createPatch(
       } = {
         id: state.id,
         type: state.type,
-        set: state.set,
+        set: { ...state.set },
       }
-      if (Object.keys(state.setIfMissing).length > 0) patchBody.setIfMissing = state.setIfMissing
-      if (state.unset.length > 0) patchBody.unset = state.unset
-      if (Object.keys(state.inc).length > 0) patchBody.inc = state.inc
-      if (Object.keys(state.dec).length > 0) patchBody.dec = state.dec
-      if (Object.keys(state.append).length > 0) patchBody.append = state.append
-      if (Object.keys(state.prepend).length > 0) patchBody.prepend = state.prepend
+      if (Object.keys(state.setIfMissing).length > 0)
+        patchBody.setIfMissing = { ...state.setIfMissing }
+      if (state.unset.length > 0) patchBody.unset = [...state.unset]
+      // Copies: a hook or a retry encodes the body later, and deltas added to the
+      // builder in the meantime belong to its next commit, not to this one.
+      if (Object.keys(state.inc).length > 0) patchBody.inc = { ...state.inc }
+      if (Object.keys(state.dec).length > 0) patchBody.dec = { ...state.dec }
+      if (Object.keys(state.append).length > 0) patchBody.append = { ...state.append }
+      if (Object.keys(state.prepend).length > 0) patchBody.prepend = { ...state.prepend }
       if (state.insert) patchBody.insert = state.insert
       if (Object.keys(state.diffMatchPatch).length > 0)
-        patchBody.diffMatchPatch = state.diffMatchPatch
+        patchBody.diffMatchPatch = { ...state.diffMatchPatch }
       if (state.ifMatch !== undefined) patchBody.ifMatch = state.ifMatch
 
       const body = { mutations: [{ patch: patchBody }] }
