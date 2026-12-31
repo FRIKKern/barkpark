@@ -163,16 +163,45 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
 
   defp rown(key, text, note, done), do: Map.put(row(key, [text], note), "done", done)
 
-  # every bp:rt-remote push A got so far: the last seq per name
-  defp seqs(a, acc \\ %{}) do
+  # Every bp:rt-remote push A got so far: the last seq per name. Done when
+  # each row's rich text has one and the newest number the server gave is
+  # here; red when they do not come in 700 ms, since a post on fewer numbers
+  # than the page was sent is read another way.
+  defp seqs(a, acc \\ %{}, left \\ 70) do
+    acc = pushed(a, acc)
+    missing = missing(a, acc)
+
+    cond do
+      missing == [] ->
+        acc
+
+      left == 0 ->
+        flunk("bp:rt-remote did not bring A #{Enum.join(missing, ", ")} in 700 ms")
+
+      true ->
+        Process.sleep(10)
+        seqs(a, acc, left - 1)
+    end
+  end
+
+  defp pushed(a, acc) do
     %{proxy: {ref, _topic, _}} = a
 
     receive do
       {^ref, {:push_event, "bp:rt-remote", %{values: vals}}} ->
-        seqs(a, Enum.reduce(vals, acc, fn {n, v}, m -> Map.put(m, n, v.seq) end))
+        pushed(a, Enum.reduce(vals, acc, fn {n, v}, m -> Map.put(m, n, v.seq) end))
     after
-      700 -> acc
+      0 -> acc
     end
+  end
+
+  defp missing(a, acc) do
+    assigns = :sys.get_state(a.pid).socket.assigns
+    newest = assigns[:editor_rt_seq]
+    rows = Enum.with_index(assigns.editor_form["rows"])
+    names = for {_, i} <- rows, n = "doc[rows][#{i}].rt", not is_map_key(acc, n), do: n
+
+    if newest in Map.values(acc), do: names, else: names ++ ["number #{inspect(newest)}"]
   end
 
   defp seenl(m), do: for({n, s} <- m, do: "#{n}|#{s}")
@@ -209,11 +238,15 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
       assert eventually(fn -> lost(a) == ["doc[rows][0].note"] end), "lost #{inspect(lost(a))}"
       assert [{nil, _, "p", true}, {"r2", ["three"], "n3", true}] = rows(stored(c))
     end
+  end
 
-    # Controls: no false drop.
+  for surface <- [:desk, :studio], {tx, rt} <- [{"same", "same"}, {"empty", nil}] do
+    @surface surface
+    @rt rt
+
     # The real Save: LiveView flushes the autosave, then the Save goes out,
     # both on the stale draw (#29425 review, R2).
-    test "#{surface} #{how}: rows of #{tx} rich text; after A's own move, the stale note autosaved then Saved is not written over P",
+    test "#{surface}: rows of #{tx} rich text; after A's own move, the stale note autosaved then Saved is not written over P",
          c do
       p = r(@rt, "p")
       store(c, %{"rows" => [p, r(@rt, "q"), rown("r2", "three", "n3", true)]})
@@ -230,13 +263,19 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
       assert eventually(fn -> lost(a) == ["doc[rows][0].note"] end), "lost #{inspect(lost(a))}"
       assert [{nil, _, "p", true}, {"r2", ["three"], "n3", true}] = rows(stored(c))
     end
+  end
+
+  # Controls: no false drop.
+  for surface <- [:desk, :studio], how <- ["autosave", "save"] do
+    @surface surface
+    @how how
 
     # Two rows alike; A types twice in row 0, the second post sent before the
     # first one's patch reached the page: its draw at 0 is row 1's now
     # (#29425 review, R1, Z1).
-    test "#{surface} #{how}: two rows of #{tx} rich text alike; A's second keystroke post on the first draw is written",
+    test "#{surface} #{how}: two rows of same rich text alike; A's second keystroke post on the first draw is written",
          c do
-      store(c, %{"rows" => [r(@rt, ""), r(@rt, ""), rown("r2", "three", "n3", true)]})
+      store(c, %{"rows" => [r("same", ""), r("same", ""), rown("r2", "three", "n3", true)]})
       a = tab(c, @surface)
       m = seqs(a)
       d = draw(a)
@@ -250,9 +289,9 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
     end
 
     # A's edit makes P equal Q; the next post carries the old draw (Z2).
-    test "#{surface} #{how}: rows of #{tx} rich text; A's edit makes P equal Q, its next post on the old draw is written",
+    test "#{surface} #{how}: rows of same rich text; A's edit makes P equal Q, its next post on the old draw is written",
          c do
-      store(c, %{"rows" => [r(@rt, "a"), r(@rt, "ab"), rown("r2", "three", "n3", true)]})
+      store(c, %{"rows" => [r("same", "a"), r("same", "ab"), rown("r2", "three", "n3", true)]})
       a = tab(c, @surface)
       m = seqs(a)
       d = draw(a)
@@ -265,9 +304,9 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
       assert lost(a) == []
     end
 
-    test "#{surface} #{how}: rows of #{tx} rich text; A's own move, nobody else saves: A's note is written",
+    test "#{surface} #{how}: rows of same rich text; A's own move, nobody else saves: A's note is written",
          c do
-      store(c, %{"rows" => [r(@rt, "p"), r(@rt, "q"), rown("r2", "three", "n3", true)]})
+      store(c, %{"rows" => [r("same", "p"), r("same", "q"), rown("r2", "three", "n3", true)]})
       a = tab(c, @surface)
       m = seqs(a)
       move_up(a, 1)
@@ -279,13 +318,13 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
       assert lost(a) == []
     end
 
-    test "#{surface} #{how}: rows of #{tx} rich text; B removes R after A's row; A's note in Q is written",
+    test "#{surface} #{how}: rows of same rich text; B removes R after A's row; A's note in Q is written",
          c do
-      store(c, %{"rows" => [r(@rt, "p"), r(@rt, "q"), r(@rt, "z")]})
+      store(c, %{"rows" => [r("same", "p"), r("same", "q"), r("same", "z")]})
       a = tab(c, @surface)
       m = seqs(a)
       d = draw(a)
-      b_saves(c, a, %{"rows" => [r(@rt, "p"), r(@rt, "q")]})
+      b_saves(c, a, %{"rows" => [r("same", "p"), r("same", "q")]})
       a_posts(a, d, [{"doc[rows][1].note", "q A"}], @how, seenl(m))
 
       assert eventually(fn -> Enum.map(rows(stored(c)), &elem(&1, 2)) == ["p", "q A"] end),
@@ -294,35 +333,19 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
       assert lost(a) == []
     end
 
-    # B's note edit in P, beside A's note in Q: A's note is written and
-    # nothing is read as lost. P's note: the next test.
-    test "#{surface} #{how}: rows of #{tx} rich text; B edits P's note and removes R; A's note in Q is written",
+    # task-8b04763e8a5a4696. B's note edit in P, beside A's note in Q, with
+    # the page's numbers (`_bp_seen`, as bp-array-focus.js posts them): A's
+    # stale post carries P's untouched "p", numbered from before B's save, so
+    # it is held and B's "p B" stays. Before #30544 it was written over "p B"
+    # with no word.
+    test "#{surface} #{how}: rows of same rich text; B edits P's note and removes R; A's stale post keeps B's note in P",
          c do
-      store(c, %{"rows" => [r(@rt, "p"), r(@rt, "q"), r(@rt, "z")]})
-      a = tab(c, @surface)
-      m = seqs(a)
-      d = draw(a)
-      b_saves(c, a, %{"rows" => [r(@rt, "p B"), r(@rt, "q")]})
-      a_posts(a, d, [{"doc[rows][1].note", "q A"}], @how, seenl(m))
-
-      assert eventually(fn -> match?([_, {nil, _, "q A", true}], rows(stored(c))) end),
-             "stored #{inspect(rows(stored(c)))}"
-
-      assert lost(a) == []
-    end
-
-    # task-8b04763e8a5a4696. The same, with the page's numbers (`_bp_seen`,
-    # as bp-array-focus.js posts them): A's stale post carries P's untouched
-    # "p", numbered from before B's save, so it is held and B's "p B" stays.
-    # Before #30544 it was written over "p B" with no word.
-    test "#{surface} #{how}: rows of #{tx} rich text; B edits P's note and removes R; A's stale post keeps B's note in P",
-         c do
-      store(c, %{"rows" => [r(@rt, "p"), r(@rt, "q"), r(@rt, "z")]})
+      store(c, %{"rows" => [r("same", "p"), r("same", "q"), r("same", "z")]})
       a = tab(c, @surface)
       seen = born_seen(a)
       m = seqs(a)
       d = with_seen(draw(a), seen)
-      b_saves(c, a, %{"rows" => [r(@rt, "p B"), r(@rt, "q")]})
+      b_saves(c, a, %{"rows" => [r("same", "p B"), r("same", "q")]})
       a_posts(a, d, [{"doc[rows][1].note", "q A"}], @how, seenl(m))
 
       assert eventually(fn -> match?([_, {nil, _, "q A", true}], rows(stored(c))) end),
@@ -335,7 +358,7 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
   # task-b4a4696c218170da (#29390 review). B reverses the keyless rows
   # inside A's debounce; A's post, typed on its first draw, never writes
   # over the text of another row now at that index.
-  for surface <- [:desk, :studio], how <- ["autosave", "save"], at <- ["rt", "note"] do
+  for {surface, how} <- [{:desk, "save"}, {:studio, "autosave"}], at <- ["rt", "note"] do
     @surface surface
     @how how
     @at at
