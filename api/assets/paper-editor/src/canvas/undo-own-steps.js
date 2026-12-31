@@ -8,6 +8,7 @@
 //   on</p>|<p>B</p>|<p>   ─► the empty half goes; the paragraph between stays
 //   a box of mine, X in it ─► my letters go; the box stays with X
 //   a setting they changed ─► keeps their value
+//   a link or bold of theirs ─► stands as it is; my letters stay when it would go with them
 //   a line they moved     ─► stands as it is; in the lines they did not move, my undo goes on
 //   a line whose latest version I chose instead of mine ─► stands as it is
 //   nothing can go alone  ─► nothing changes, the page says so, and the step leaves the history
@@ -205,8 +206,8 @@ function ownStep(state, isRedo, others, turnedAway) {
       if (map.ranges.length) {
         const back = mirror.some((each, n) => each === at && mirror[n ^ 1] > at); // what it takes away comes back
         if (back && map.ranges[map.inverted ? 2 : 1] && moves(map, about) == null) {
-          return maps.flatMap((_, n) => (n > i ? theirsOf(n) : []).map(({ from, to, back }) =>
-            ({ back, from: after(n + 1).map(from, 1), to: after(n + 1).map(to, -1) })));
+          return maps.flatMap((_, n) => (n > i ? theirsOf(n) : []).map((range) =>
+            ({ ...range, from: after(n + 1).map(range.from, 1), to: after(n + 1).map(range.to, -1) })));
         }
         about = mapped(map, about);
         found = found.map((range) => mapped(map, range));
@@ -328,7 +329,11 @@ function ownStep(state, isRedo, others, turnedAway) {
     if (!step) continue;
     if (standsAgain(i, step)) return refuse();
     const holes = [];
-    if (step.from < step.to) for (const range of theirsIn(i, "words")) {
+    const adds = step instanceof AddMarkStep;
+    const marks = step.from < step.to ? theirsIn(i, "forms").filter(({ mark }) => mark) : [];
+    const kept = adds || step instanceof RemoveMarkStep // code takes every other mark away
+      ? marks.filter(({ mark, now }) => mark === step.mark.type || (adds && now.length && step.mark.type.excludes(mark))) : [];
+    if (step.from < step.to) for (const range of [...theirsIn(i, "words"), ...kept]) {
       const from = Math.max(range.from, step.from);
       const to = Math.min(range.to, step.to);
       if (from < to) holes.push({ from, to });
@@ -345,6 +350,15 @@ function ownStep(state, isRedo, others, turnedAway) {
     }
     if (!holes.length || setsLeaf(tr.doc, step)) {
       if (!apply(step, i)) return refuse();
+      // What comes back in the middle of what they marked is marked as they did it.
+      if (step instanceof ReplaceStep && step.slice.content.firstChild?.isInline) for (const { from, to, mark, now } of marks) {
+        if (from > step.from || to < step.to || to - from === step.to - step.from) continue;
+        const [had, end] = [tr.steps.length, step.from + step.slice.size];
+        tr.removeMark(step.from, end, mark);
+        for (const each of now) tr.addMark(step.from, end, each);
+        maps.push(...tr.mapping.maps.slice(had)); // moves nothing
+        cut ||= tr.steps.length > had;
+      }
       continue;
     }
     cut = true;
@@ -428,6 +442,13 @@ function ownStep(state, isRedo, others, turnedAway) {
   for (const map of tr.mapping.maps.slice(tr.mapping.maps.length - (tr.steps.length - done))) maps.push(map);
   if (tr.steps.length > done) cut = true;
   if (items.some((item, i) => item.step && cameBack(i))) return refuse(); // some of my words would stay, and nothing would say so
+  // A mark of theirs would be gone from the paper with my letters.
+  const has = (doc, from, to, now) => from < to && now.every((mark) => doc.rangeHasMark(from, to, mark));
+  if (items.some((item, at) => !item.step && theirs.get(maps[at])?.forms?.some(({ from, to, now }) => {
+    const here = new Mapping(maps, mirror, at + 1, items.length);
+    const [start, end] = [here.map(from, 1), here.map(to, -1)];
+    return now?.length && has(state.doc, start, end, now) && !has(tr.doc, tr.mapping.map(start, 1), tr.mapping.map(end, -1), now);
+  }))) return refuse();
   if (!cut && !vanished) return null;
   if (tr.doc.eq(state.doc)) return refuse(); // the page says so each time my words stay
   if (!cut) return null;

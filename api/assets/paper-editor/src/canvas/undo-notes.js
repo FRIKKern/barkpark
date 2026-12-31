@@ -1,11 +1,11 @@
 // undo-notes.js: what a change from somebody else brought, noted on its map for the undo (undo-own-steps.js) to read.
-import { Slice } from "@tiptap/pm/model";
+import { Mark, Slice } from "@tiptap/pm/model";
 import { AddMarkStep, Mapping, RemoveMarkStep, ReplaceStep } from "@tiptap/pm/transform";
 import { equal, isTheirs } from "./undo-versions.js";
 
 export const HISTORY = "history$"; // prosemirror-history's plugin key, and the meta of its transactions
 
-// StepMap ─► { words: [{ from, to }], settings: [{ pos, id, path, value }], forms: [{ from, to }], took: [{ from, text }],
+// StepMap ─► { words: [{ from, to }], settings: [{ pos, id, path, value }], forms: [{ from, to, mark, now }], took: [{ from, text }],
 //   put: [{ from, to }], moved: the id of a line that went from here to another place, latest: [{ from, to, back }], real }
 export const theirs = new WeakMap();
 const isRecord = (value) => value && typeof value === "object" && !Array.isArray(value);
@@ -102,6 +102,35 @@ export const historyOf = (state) => state.plugins.find((each) => each.key === HI
 export const mirrors = (items) => items.flatMap((item, i) =>
   (item.mirrorOffset != null && i >= item.mirrorOffset ? [i, i - item.mirrorOffset] : []));
 
+// Where a mark (a link, bold) differs on the same letters in two papers. `now`: what stands there of that kind.
+function markChanges(before, at, after, start, size) {
+  const out = [];
+  for (let n = 0; n < size; n++) {
+    const [was, is] = [before.nodeAt(at + n), after.nodeAt(start + n)].map((node) => (node?.isInline ? node.marks : Mark.none));
+    if (!Mark.sameSet(was, is)) for (const mark of new Set([...was, ...is].map(({ type }) => type))) {
+      const [had, now] = [was, is].map((marks) => marks.filter(({ type }) => type === mark));
+      const last = out.findLast((each) => each.mark === mark);
+      if (Mark.sameSet(had, now)) continue;
+      if (last?.to === start + n && Mark.sameSet(last.now, now)) last.to++;
+      else out.push({ from: start + n, to: start + n + 1, mark, now });
+    }
+  }
+  return out;
+}
+// Where the text that begins at `$at` begins in the paper as last saved. Null: it had other letters there.
+function savedAt(saved, $at) {
+  const id = $at.node(1).attrs.bpId;
+  let [node, pos] = [saved, 0];
+  for (let depth = 0; depth < $at.depth; depth++) {
+    const at = depth || id == null ? $at.index(depth) : node.content.content.findIndex(({ attrs }) => attrs.bpId === id);
+    if (!node.maybeChild(at)) return null;
+    for (let i = 0; i < at; i++) pos += node.child(i).nodeSize;
+    node = node.child(at);
+    pos += 1;
+  }
+  return node.content.size === $at.parent.content.size && node.textContent === $at.parent.textContent ? pos : null;
+}
+
 // The parts of a stretch that are still there after `mapping`. What was put in where a part
 // of it went is not a part of it.
 function remains(mapping, from, to) {
@@ -116,15 +145,15 @@ function remains(mapping, from, to) {
 }
 
 // The same through one change, exactly.
-function kept(map, { from, to }) {
+function kept(map, { from, to, ...rest }) {
   const out = [];
   let by = 0;
   map.forEach((start, end, _newStart, newEnd) => {
-    if (from < Math.min(start, to)) out.push({ from: from + by, to: Math.min(start, to) + by });
+    if (from < Math.min(start, to)) out.push({ ...rest, from: from + by, to: Math.min(start, to) + by });
     from = Math.max(from, end);
     by = newEnd - end;
   });
-  if (from < to) out.push({ from: from + by, to: to + by });
+  if (from < to) out.push({ ...rest, from: from + by, to: to + by });
   return out;
 }
 
@@ -139,10 +168,11 @@ export function moves({ ranges, inverted }, { from, to }) {
 }
 export const move = (range, by) => (by ? { from: range.from + by, to: range.to + by } : range);
 
-// Where the words noted in a branch of the history stand now. Most changes only add to the branch,
+// Where the words (or the marks, `kind` forms) noted in a branch of the history stand now. Most changes only add to the branch,
 // so the last answer is kept, and only what is new since is followed.
-const places = new WeakMap(); // the last item of a branch ─► { length, words }
-function notedIn(branch) {
+const placesOf = { words: new WeakMap(), forms: new WeakMap() }; // the last item of a branch ─► { length, words }
+function notedIn(branch, kind) {
+  const places = placesOf[kind];
   const size = branch?.items.length;
   if (!size) return [];
   const last = branch.items.get(size - 1);
@@ -159,17 +189,17 @@ function notedIn(branch) {
   if (words || added.length === size) {
     words = added.reduce((now, item) => [
       ...now.flatMap((range) => kept(item.map, range)),
-      ...((!item.step && theirs.get(item.map)?.words) || []),
+      ...((!item.step && theirs.get(item.map)?.[kind]) || []),
     ], words || []);
   } else {
     const items = [];
     branch.items.forEach((item) => { items.push(item); });
     const maps = items.map((item) => item.map);
     const mirror = mirrors(items);
-    words = items.flatMap((item, i) => (item.step ? [] : theirs.get(item.map)?.words || []).flatMap(({ from, to }) =>
-      remains(new Mapping(maps, mirror, i + 1, maps.length), from, to)));
+    words = items.flatMap((item, i) => (item.step ? [] : theirs.get(item.map)?.[kind] || []).flatMap(({ from, to, ...rest }) =>
+      remains(new Mapping(maps, mirror, i + 1, maps.length), from, to).map((part) => ({ ...rest, ...part }))));
   }
-  words = [...words].sort((a, b) => a.from - b.from).reduce((joined, range) => {
+  if (kind === "words") words = [...words].sort((a, b) => a.from - b.from).reduce((joined, range) => {
     const end = joined.at(-1);
     if (end && range.from <= end.to) joined[joined.length - 1] = { from: end.from, to: Math.max(end.to, range.to) };
     else joined.push(range);
@@ -178,9 +208,9 @@ function notedIn(branch) {
   places.set(last, { length: size, words });
   return words;
 }
-function noted(state) {
+function noted(state, kind) {
   const { done, undone } = historyOf(state)?.getState(state) || {};
-  return [...notedIn(done), ...notedIn(undone)];
+  return [...notedIn(done, kind), ...notedIn(undone, kind)];
 }
 
 // The text of a line, or of the box it is in, by its id.
@@ -202,7 +232,8 @@ const times = (text, words) => text.split(words).length - 1;
 // those words, so a letter both wrote is theirs: a paragraph that differs is theirs as it stands. What the
 // person had taken out there, and not saved, is back already: no undo puts it in once more (`latest`).
 export function fromOthers(tr, host, chosen) {
-  const earlier = tr.docChanged && host._editor ? noted(host._editor.state) : [];
+  const earlier = tr.docChanged && host._editor ? noted(host._editor.state, "words") : [];
+  const earlierMarks = tr.docChanged && host._editor ? noted(host._editor.state, "forms").filter(({ mark }) => mark) : [];
   const theirBlock = (doc, from, to) => {
     let found = false;
     doc.nodesBetween(from, to, (node) => { found ||= isTheirs(host, node.attrs.bpId); return false; });
@@ -235,6 +266,7 @@ export function fromOthers(tr, host, chosen) {
     const words = [];
     const settings = [];
     const forms = []; // where anything came, went or changed kind
+    const stood = []; // the marks they had set before, in what is put in anew
     const took = []; // the letters that went
     const put = []; // where something came, also mine in another box
     const latest = [];
@@ -253,13 +285,15 @@ export function fromOthers(tr, host, chosen) {
       }
       // A section or a picture is put in anew when anything in it changes. What they wrote there
       // before is at the same distance from its start or its end, and is still theirs.
-      for (const range of earlier) {
+      for (const range of [...earlier, ...earlierMarks]) {
+        const { from: _from, to: _to, ...rest } = range;
+        const list = range.mark ? stood : words;
         const first = tr.mapping.slice(0, i).map(range.from, 1);
         const last = tr.mapping.slice(0, i).map(range.to, -1);
         const front = [Math.max(first, from), Math.min(last, from + head)];
         const back = [Math.max(first, to - tail), Math.min(last, to)];
-        if (front[0] < front[1]) words.push({ from: start + front[0] - from, to: start + front[1] - from });
-        if (back[0] < back[1]) words.push({ from: end - to + back[0], to: end - to + back[1] });
+        if (front[0] < front[1]) list.push({ ...rest, from: start + front[0] - from, to: start + front[1] - from });
+        if (back[0] < back[1]) list.push({ ...rest, from: end - to + back[0], to: end - to + back[1] });
       }
       // A line they moved is taken out of one place and put in at another.
       const line = from === to ? after.resolve(start).nodeAfter : start === end ? before.resolve(from).nodeAfter : null;
@@ -277,6 +311,7 @@ export function fromOthers(tr, host, chosen) {
       };
       const known = byId(before, from, to);
       if (wrote(old) || wrote(next)) forms.push({ from: start + head, to: end - tail });
+      forms.push(...markChanges(before, from, after, start, head), ...markChanges(before, to - tail, after, end - tail, tail));
       const went = lettersOf(old.slice(head, old.length - tail));
       if (went.trim()) took.push({ from: from + head, text: went, moved });
       if (wrote(next)) put.push({ from: start + head, to: end - tail });
@@ -313,14 +348,16 @@ export function fromOthers(tr, host, chosen) {
       });
     });
     const real = forms.length > 0 || !settings.every(isSource);
-    if (real || words.length || settings.length) theirs.set(map, { words, settings, forms, took, put, moved, latest, real });
+    if (real || words.length || settings.length || stood.length) theirs.set(map, { words, settings, forms: [...forms, ...stood], took, put, moved, latest, real });
   });
-  const forms = marked.flatMap(({ from, to, i }) => {
-    const here = tr.mapping.slice(i).map(from, 1);
-    const end = tr.mapping.slice(i).map(to, -1);
-    if (!theirBlock(tr.doc, here, end)) return [];
-    const was = tr.before.slice(tr.mapping.invert().map(here, 1), tr.mapping.invert().map(end, -1));
-    return tr.doc.slice(here, end).eq(was) ? [] : [{ from: here, to: end }];
+  const lines = new Map(marked.flatMap(({ from, to, i }) =>
+    texts(tr.doc, tr.mapping.slice(i).map(from, 1), tr.mapping.slice(i).map(to, -1))).map((line) => [line.from, line]));
+  const back = tr.mapping.invert();
+  const forms = [...lines.values()].flatMap(({ from, to }) => {
+    if (!chosen && !theirBlock(tr.doc, from, to)) return [];
+    const saved = chosen && savedAt(chosen, tr.doc.resolve(from)); // what I had marked and not saved hides what they did
+    return [...markChanges(tr.before, back.map(from, 1), tr.doc, from, to - from),
+      ...(saved ? markChanges(chosen, saved, tr.doc, from, to - from) : [])];
   });
   if (forms.length) {
     // Marks move nothing, and have no map of their own to note this on: an empty step carries it.
