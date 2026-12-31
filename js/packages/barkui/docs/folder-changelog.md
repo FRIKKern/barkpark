@@ -5,7 +5,7 @@ holds; `manifest.json` names the exact version, which is the package version and
 
 ## v1, after 0.0.1
 
-- **Fixes for existing pages.** Plain text fields use 1rem at 600px or less or with a coarse pointer. A mixed checkbox in a tool shows its dash with ARIA alone. An invalid mixed box uses the error colour. Pixel figures show the number once and keep the text for screen readers when the number is visible.
+- **Fixes for existing pages.** Plain text fields use 1rem at 600px or less or with a coarse pointer. A mixed checkbox in a tool shows its dash with ARIA alone. An invalid mixed box uses the error colour. In right-to-left text the tick and the dash stand in the middle of the box. Pixel figures show the number once and keep the text for screen readers when the number is visible.
 
 - **The calm look:** `data-profile="quiet"`, one switch (USING.md, "The calm look").
 - **`barkui-tools.css`:** the same parts for tools that stand on top of another page, with nothing outside `[data-barkui]` (USING.md). The other files hold what they held.

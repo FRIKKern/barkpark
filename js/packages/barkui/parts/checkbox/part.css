@@ -83,7 +83,8 @@
     --bark-checkbox-mark: var(--ui-foreground);
   }
 
-  /* The mark, centred on the box: a tick is two edges of a small box turned a quarter, a dash one edge. */
+  /* The mark, centred on the box: a tick is two edges of a small box turned a quarter, a dash one edge. The
+     room it leaves in the 1rem box is halved from the start of the text, so it is in the middle whichever way that runs. */
   &[data-checked]::after,
   &[data-indeterminate]::after,
   &[aria-invalid="true"][aria-checked="mixed"]::after {
@@ -91,26 +92,27 @@
     position: absolute;
     inset: auto;
     top: 50%;
-    inset-inline-start: 0.5rem;
     box-sizing: content-box;
     border: 0 solid transparent;
     border-color: var(--bark-checkbox-mark);
   }
 
   &[data-checked]::after {
+    inset-inline-start: calc(0.375rem - 1px);
     width: 0.25rem;
     height: 0.5rem;
     border-width: 0 2px 2px 0;
-    translate: -50% -60%;
+    translate: 0 -60%;
     rotate: 45deg;
   }
 
   &[data-indeterminate]::after,
   &[aria-invalid="true"][aria-checked="mixed"]::after {
+    inset-inline-start: 0.25rem;
     width: 0.5rem;
     height: 0;
     border-width: 2px 0 0;
-    translate: -50% -50%;
+    translate: 0 -50%;
   }
 
   &:hover:not([data-disabled], [data-readonly], [data-invalid], [aria-invalid="true"][aria-checked="mixed"]) {

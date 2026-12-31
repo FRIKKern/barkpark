@@ -159,15 +159,41 @@ describe('with no script', () => {
     // and that is not the look at rest
     expect(look.colour(at('<button id="it" data-slot="toggle" aria-pressed="true">I</button>'), '--bark-toggle-edge')).not.toBe(look.colour(at('<button id="it" data-slot="toggle" aria-pressed="false">I</button>'), '--bark-toggle-edge'))
   })
-  for (const [name, source] of Object.entries({ folder, tools: css })) it(name + ': a mixed checkbox has the same fill and dash with ARIA alone as with data-indeterminate', () => {
+  // The box and the mark resolved separately, with the colours they inherit from the checkbox.
+  const drawn = (source) => {
     const pinned = readSheet(pinStates(source))
-    // Resolve the box and mark separately, with the colours they inherit from the checkbox.
     for (const rule of [...pinned.rules]) for (const side of ['before', 'after']) {
       const end = `::${side}`
       const selector = splitTop(rule.selector).filter((s) => s.endsWith(end)).map((s) => s.slice(0, -end.length)).join(', ')
       if (selector) pinned.rules.push({ ...rule, selector, decls: rule.decls.map((d) => ({ ...d, prop: `${side}-${d.prop}` })) })
     }
-    const { colour } = cascade(pinned)
+    return cascade(pinned)
+  }
+  for (const [name, source] of Object.entries({ folder, tools: css })) it(name + ': a tick and a dash stand in the middle of their box in both text directions', () => {
+    const { value } = drawn(source)
+    const length = (v) => Function(`return ${v.replace(/calc/g, '').replace(/([\d.]+)rem/g, '($1 * 16)').replace(/px/g, '')}`)()
+    const off = []
+    for (const mark of ['data-checked', 'data-indeterminate', 'aria-invalid="true" aria-checked="mixed"']) for (const dir of ['ltr', 'rtl']) {
+      const el = at(`<ui-checkbox id="it" data-slot="checkbox" role="checkbox" dir="${dir}" ${mark}>Topics</ui-checkbox>`)
+      const box = length(value(el, 'before-width')) + 2 * length(splitTop(value(el, 'before-border'), ' ')[0])
+      const edges = value(el, 'after-border-width')
+      if (!edges) {
+        off.push(`${mark}, ${dir}: no mark`)
+        continue
+      }
+      const [, right = '0', , left = right] = splitTop(edges, ' ')
+      const width = length(value(el, 'after-width')) + length(left) + length(right)
+      // An inset from the start follows the text; translate moves to the right whichever way it runs.
+      const [x] = splitTop(value(el, 'after-translate'), ' ')
+      const shift = x.endsWith('%') ? (parseFloat(x) / 100) * width : length(x)
+      const middle = length(value(el, 'after-inset-inline-start')) + width / 2 + (dir === 'rtl' ? -shift : shift)
+      expect(box).toBe(16)
+      if (middle !== box / 2) off.push(`${mark}, ${dir}: ${middle}px from the start of a ${box}px box`)
+    }
+    expect(off, off.join('; ')).toEqual([])
+  })
+  for (const [name, source] of Object.entries({ folder, tools: css })) it(name + ': a mixed checkbox has the same fill and dash with ARIA alone as with data-indeterminate', () => {
+    const { colour } = drawn(source)
     let read = 0
     const states = name === 'folder' ? ['invalid'] : ['', 'disabled', 'invalid']
     for (const state of states) for (const hand of ['', 'hover', 'hover active', 'focus-visible', 'hover focus-visible']) {
