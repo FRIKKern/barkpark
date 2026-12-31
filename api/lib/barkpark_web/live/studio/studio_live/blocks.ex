@@ -36,7 +36,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Blocks do
   @paper_link_ref_live_competing_fields ~w(title description)
 
   @doc false
-  def block_form_source(params), do: Map.drop(params, ["if_rev", "request_id"])
+  def block_form_source(params), do: Map.drop(params, ["if_rev", "request_id", "keep_mine"])
 
   @doc false
   def resolve_block_form(blocks, %{"block_id" => id} = source) when is_binary(id) do

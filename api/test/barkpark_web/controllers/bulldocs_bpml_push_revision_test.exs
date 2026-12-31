@@ -165,7 +165,7 @@ defmodule BarkparkWeb.BulldocsBpmlPushRevisionTest do
     """)
   end
 
-  for action <- PushRevision.actions() do
+  for action <- [PushRevision.before_action(), PushRevision.after_action()] do
     @action action
     test "through the sync route, a #{action} row that fails to insert answers 500 and writes nothing" do
       slug = paper!(blocks())

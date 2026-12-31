@@ -13,8 +13,7 @@ defmodule Barkpark.Content.Papers.BodyLossesTest do
   alias Barkpark.Content.Papers.{BodyLosses, PushRevision}
 
   @after_row PushRevision.after_action()
-  [before_row] = PushRevision.actions() -- [@after_row]
-  @before_row before_row
+  @before_row PushRevision.before_action()
 
   defp t(v), do: %{"type" => "text", "value" => v}
   defp para(id, v), do: %{"id" => id, "type" => "paragraph", "content" => [t(v)]}

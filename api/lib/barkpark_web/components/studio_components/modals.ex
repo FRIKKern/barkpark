@@ -742,6 +742,7 @@ defmodule BarkparkWeb.StudioComponents.Modals do
   # under the badge's uppercase style); show what happened in words.
   defp history_action_label("create"), do: gettext("Created")
   defp history_action_label("update"), do: gettext("Edited")
+  defp history_action_label("keep-mine"), do: gettext("Edited")
   defp history_action_label("publish"), do: gettext("Published")
   defp history_action_label("unpublish"), do: gettext("Unpublished")
   defp history_action_label("discardDraft"), do: gettext("Draft discarded")

@@ -29,6 +29,19 @@ export function cannotStore(doc) {
   return message;
 }
 
+// Says why something was not done. It goes with the next change that is taken.
+export function showTextBoundaryNotice(host, message) {
+  let notice = host.querySelector("[data-bp-text-boundary]");
+  if (!notice) {
+    notice = document.createElement("div");
+    notice.dataset.bpTextBoundary = "";
+    notice.className = "bp-canvas-constraint-notice";
+    notice.setAttribute("role", "status");
+    host.appendChild(notice);
+  }
+  notice.textContent = message;
+}
+
 // PortableDoc list items hold one inline body followed by nested lists. Its inline
 // serializer stores inline breaks as newline text. Reject other shapes before they can
 // look saved locally while disappearing in the persisted projection.
@@ -48,19 +61,11 @@ export function portableTextBoundary(host, singleBlockType = () => null) {
           }
         }
         message = cannotStore(tr.doc) ?? message;
-        let notice = host.querySelector("[data-bp-text-boundary]");
         if (!message) {
-          notice?.remove();
+          host.querySelector("[data-bp-text-boundary]")?.remove();
           return true;
         }
-        if (!notice) {
-          notice = document.createElement("div");
-          notice.dataset.bpTextBoundary = "";
-          notice.className = "bp-canvas-constraint-notice";
-          notice.setAttribute("role", "status");
-          host.appendChild(notice);
-        }
-        notice.textContent = message;
+        showTextBoundaryNotice(host, message);
         return false;
       },
     })],
