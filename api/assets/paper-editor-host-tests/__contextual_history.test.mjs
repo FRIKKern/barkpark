@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { JSDOM } from "./jsdom.mjs";
+import { paperHookSource } from "./paper-hook-source.mjs";
 
 const dom = new JSDOM(`<!doctype html><body>
   <main data-paper-doc-key="production:paper:history" data-paper-rev="7">
@@ -35,10 +35,7 @@ Object.defineProperty(window, "crypto", { configurable: true, value: {
   randomUUID: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, "0")}`,
 } });
 vm.runInContext(
-  readFileSync(new URL(
-    "../../priv/static/assets/bp-paper-editor-hooks.js",
-    import.meta.url,
-  ), "utf8"),
+  paperHookSource,
   vm.createContext({
     window,
     document: window.document,
