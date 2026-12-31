@@ -92,6 +92,20 @@ function propName(name: string): string {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : JSON.stringify(name)
 }
 
+// Check each object before sorting so both positions match the input.
+function checkFieldNames(fields: FieldDef[], path: string): void {
+  const positions = new Map<string, number>()
+  fields.forEach(({ name }, index) => {
+    const previous = positions.get(name)
+    if (previous !== undefined) {
+      throw new Error(
+        `codegen: duplicate field "${name}" in "${path}" at positions #${previous} and #${index}. Rename one field.`,
+      )
+    }
+    positions.set(name, index)
+  })
+}
+
 /**
  * Quote a TS string-literal type member. Backslash and single-quote are escaped
  * first, then any raw control char (C0 + DEL) is escaped — a select value or
@@ -135,7 +149,7 @@ function docComment(node: Record<string, unknown>, indent: string): string {
  * Recursive for `composite`, `array`, and `arrayOf`. `depth` counts composite
  * nesting; past {@link MAX_DEPTH} a composite degrades to `unknown`.
  */
-function mapField(field: FieldDef, depth: number, builtin: Builtin): string {
+function mapField(field: FieldDef, depth: number, builtin: Builtin, path: string): string {
   switch (field.type) {
     // PRIMITIVES
     case 'string':
@@ -174,17 +188,18 @@ function mapField(field: FieldDef, depth: number, builtin: Builtin): string {
     case 'array': {
       // schema v1 — `of` is an ARRAY; element descriptor is of[0].
       const of = field.of
-      const item = Array.isArray(of) && of[0] ? mapArrayMember(of[0], depth, builtin) : 'unknown'
+      const item =
+        Array.isArray(of) && of[0] ? mapArrayMember(of[0], depth, builtin, path) : 'unknown'
       return `${builtin('Array')}<${item}>`
     }
     case 'arrayOf': {
       // schema v2 — `of` is a SINGLE descriptor object.
       const of = field.of
-      const item = of && !Array.isArray(of) ? mapArrayMember(of, depth, builtin) : 'unknown'
+      const item = of && !Array.isArray(of) ? mapArrayMember(of, depth, builtin, path) : 'unknown'
       return `${builtin('Array')}<${item}>`
     }
     case 'composite':
-      return mapComposite(field, depth, builtin)
+      return mapComposite(field, depth, builtin, path)
     case 'object':
       return `${builtin('Record')}<string, unknown>`
 
@@ -218,10 +233,10 @@ const KEYED_RECORD = '{ _key?: string; [k: string]: unknown }'
  * render `key={item._key}`. Optional: a list stored without keys keeps the
  * by-position rule there, so a row may have none. Scalar elements are unchanged.
  */
-function mapArrayMember(of: FieldDef, depth: number, builtin: Builtin): string {
+function mapArrayMember(of: FieldDef, depth: number, builtin: Builtin, path: string): string {
   switch (of.type) {
     case 'composite':
-      return mapComposite(of, depth, builtin, true)
+      return mapComposite(of, depth, builtin, `${path}[]`, true)
     case 'object':
       return KEYED_RECORD
     case 'image':
@@ -229,7 +244,7 @@ function mapArrayMember(of: FieldDef, depth: number, builtin: Builtin): string {
     case 'reference':
       return 'BarkparkReference & { _key?: string }'
     default:
-      return mapField(of, depth, builtin)
+      return mapField(of, depth, builtin, `${path}[]`)
   }
 }
 
@@ -237,7 +252,13 @@ function mapArrayMember(of: FieldDef, depth: number, builtin: Builtin): string {
  * Render a `composite` field as an inline anonymous object, recursing on its
  * sub-fields. `keyed` (an array row) adds `_key?: string`, sorted with the rest.
  */
-function mapComposite(field: FieldDef, depth: number, builtin: Builtin, keyed = false): string {
+function mapComposite(
+  field: FieldDef,
+  depth: number,
+  builtin: Builtin,
+  path: string,
+  keyed = false,
+): string {
   if (depth >= MAX_DEPTH) return 'unknown'
   const subs = field.fields ?? []
   if (subs.length === 0) return keyed ? KEYED_RECORD : `${builtin('Record')}<string, unknown>`
@@ -264,12 +285,11 @@ function mapComposite(field: FieldDef, depth: number, builtin: Builtin, keyed = 
       )
     }
   }
+  checkFieldNames(subs, path)
   const entries = subs.map((sub) => {
     const opt = isRequired(sub, true) ? '' : '?'
-    return {
-      name: sub.name,
-      member: `${propName(sub.name)}${opt}: ${mapField(sub, depth + 1, builtin)}`,
-    }
+    const type = mapField(sub, depth + 1, builtin, `${path}.${sub.name}`)
+    return { name: sub.name, member: `${propName(sub.name)}${opt}: ${type}` }
   })
   // A sub-field the schema itself names `_key` wins; never declare it twice.
   if (keyed && !subs.some((sub) => sub.name === '_key')) {
@@ -282,8 +302,8 @@ function mapComposite(field: FieldDef, depth: number, builtin: Builtin, keyed = 
 }
 
 /** Emit one `interface` for a schema, extending BarkparkSystemFields. */
-function emitInterface(schema: SchemaDef, builtin: Builtin): string {
-  const typeName = pascalCase(schema.name)
+function emitInterface(schema: SchemaDef, typeName: string, builtin: Builtin): string {
+  checkFieldNames(schema.fields ?? [], schema.name)
   const fields = [...(schema.fields ?? [])].sort((a, b) => NAME_COLLATOR.compare(a.name, b.name))
   // Narrow `_type` from the inherited `string` to the schema-name literal — this
   // is what makes the BarkparkAnyDocument union discriminable (`if (d._type ===
@@ -292,7 +312,8 @@ function emitInterface(schema: SchemaDef, builtin: Builtin): string {
     `  _type: ${literal(schema.name)}`,
     ...fields.map((f) => {
       const opt = isRequired(f) ? '' : '?'
-      return `${docComment(f, '  ')}  ${propName(f.name)}${opt}: ${mapField(f, 0, builtin)}`
+      const type = mapField(f, 0, builtin, `${schema.name}.${f.name}`)
+      return `${docComment(f, '  ')}  ${propName(f.name)}${opt}: ${type}`
     }),
   ]
   const body = `\n${lines.join('\n')}\n`
@@ -406,11 +427,6 @@ export async function generateTypes(
   const byInterface = new Map<string, { index: number; name: string }>()
   envelope.schemas.forEach((schema, i) => {
     const typeName = pascalCase(schema.name)
-    if (GENERATED_TYPES.has(typeName)) {
-      throw new Error(
-        `codegen: schema #${i} ("${schema.name}") would redeclare "${typeName}"; rename the schema`,
-      )
-    }
     const prev = byInterface.get(typeName)
     if (prev !== undefined) {
       throw new Error(
@@ -428,26 +444,41 @@ export async function generateTypes(
     })
   })
 
-  const schemas = [...envelope.schemas].sort((a, b) => NAME_COLLATOR.compare(a.name, b.name))
+  // Reserve ordinary names first, including any that already use a Document suffix.
+  const schemas = [...envelope.schemas]
+    .sort((a, b) => NAME_COLLATOR.compare(a.name, b.name))
+    .map((schema) => {
+      const base = pascalCase(schema.name)
+      let typeName = base
+      if (GENERATED_TYPES.has(base)) {
+        typeName = `${base}Document`
+        for (let i = 2; byInterface.has(typeName); i++) typeName = `${base}Document${i}`
+      }
+      return { schema, typeName }
+    })
   const dataset = options.dataset ?? 'unknown'
 
   const banner = `// Generated by @barkpark/codegen from dataset "${dataset}" at schema hash ${envelope.datasetSchemaHash}. DO NOT EDIT — run barkpark generate.`
 
   // Qualify only shadowed globals, leaving existing valid output byte-identical.
   const builtin: Builtin = (name) => (byInterface.has(name) ? `globalThis.${name}` : name)
-  const interfaces = schemas.map((schema) => emitInterface(schema, builtin)).join('\n\n')
+  const interfaces = schemas
+    .map(({ schema, typeName }) => emitInterface(schema, typeName, builtin))
+    .join('\n\n')
 
   // Emitted as a `type` (not an `interface`) so it satisfies the
   // `TMap extends Record<string, object>` constraint on
   // `@barkpark/core`'s `typedClient<TMap>` — an interface lacks the implicit
   // index signature that constraint requires, so `typedClient<BarkparkTypeMap>`
   // would otherwise be a compile error. A type alias has it.
-  const mapEntries = schemas.map((s) => `  ${propName(s.name)}: ${pascalCase(s.name)}`).join('\n')
+  const mapEntries = schemas
+    .map(({ schema, typeName }) => `  ${propName(schema.name)}: ${typeName}`)
+    .join('\n')
   const typeMap = `export type BarkparkTypeMap = {\n${mapEntries}\n}`
 
   // Discriminated union of every document type — narrow a mixed/unknown document
   // by `_type` with full type safety (each interface pins its `_type` literal).
-  const members = schemas.map((s) => pascalCase(s.name))
+  const members = schemas.map(({ typeName }) => typeName)
   const union = `export type BarkparkAnyDocument = ${members.length > 0 ? members.join(' | ') : 'never'}`
 
   const source = [banner, '', PRELUDE, '', interfaces, '', typeMap, '', union, ''].join('\n')
