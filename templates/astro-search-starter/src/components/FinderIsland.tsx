@@ -129,6 +129,8 @@ async function handleFind(reqUrl: URL): Promise<Response> {
       headers,
       cache: 'no-store',
     })
+    // A JSON error without documents would otherwise look like a successful search with no hits.
+    if (!r.ok) return jsonResponse(errorEnvelope(engine, q, `Search failed (HTTP ${r.status})`))
     const json = await r.json()
     const upstreamMs = Math.round(performance.now() - t0)
     // Shape identically to the Next route. `engineUsed: engine` is only the
