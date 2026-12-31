@@ -158,6 +158,16 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
     titles(view)
   end
 
+  # The same wait when only which rows is asked, not their order.
+  defp sorted_rows_become(view, expected) do
+    wait_for(fn ->
+      render_async(view, 5_000)
+      Enum.sort(titles(view)) == expected
+    end)
+
+    Enum.sort(titles(view))
+  end
+
   defp wait_for(fun) do
     Enum.any?(1..250, fn _ -> fun.() or (Process.sleep(20) && false) end)
   end
@@ -203,7 +213,7 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
     # The box still searches.
     type_in(view, "not")
 
-    assert Enum.sort(rows_become(view, ["Alpha note", "Beta note"])) == [
+    assert sorted_rows_become(view, ["Alpha note", "Beta note"]) == [
              "Alpha note",
              "Beta note"
            ]
@@ -222,7 +232,7 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
 
     type_in(view, "not")
 
-    assert Enum.sort(rows_become(view, ["Alpha note", "Beta note"])) == [
+    assert sorted_rows_become(view, ["Alpha note", "Beta note"]) == [
              "Alpha note",
              "Beta note"
            ]
@@ -320,7 +330,7 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
   } do
     view = open(conn, base)
     type_in(view, "note")
-    assert wait_for(fn -> Enum.sort(rows_become(view, [])) == ["Alpha note", "Beta note"] end)
+    assert sorted_rows_become(view, ["Alpha note", "Beta note"]) == ["Alpha note", "Beta note"]
     [first, second] = row_ids(view)
 
     lit = box_attr(view, "aria-activedescendant")
