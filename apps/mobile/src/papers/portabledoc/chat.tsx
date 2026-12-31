@@ -309,7 +309,7 @@ function todoRow(t: unknown, theme: Theme, key: number): ReactNode {
  */
 export function chatThinkingLabel(tokens: unknown): string {
   return typeof tokens === 'number' && Number.isInteger(tokens)
-    ? `thought for ~${tokens} tokens`
+    ? `thought for ~${tokens} ${tokens === 1 ? 'token' : 'tokens'}`
     : 'thought'
 }
 

@@ -272,12 +272,12 @@ const sheet: Render = (b, ctx, key) => {
         </View>
       </ScrollView>
       {/* OUTSIDE the h-scroll on purpose: a note inside it scrolls away from
-          the reader who most needs it. The string is byte-matched to walk.ex
-          sheet_truncation_note/3, react's own note and sheet.go's — the row
-          count is the count SHOWN, never the sheet's true height. */}
+          the reader who most needs it. Count only the rows shown. */}
       {snap.truncated === true && (
         <Text style={{ ...scale.xs, color: ctx.theme.textMuted, marginTop: 6 }}>
-          {`Sheet truncated — showing the first ${rows.length} rows`}
+          {rows.length === 1
+            ? 'Sheet truncated — showing the first row'
+            : `Sheet truncated — showing the first ${rows.length} rows`}
         </Text>
       )}
     </View>
