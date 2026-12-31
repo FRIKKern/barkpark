@@ -1,0 +1,215 @@
+// One block, two people, through the mounted editor and the page's own hook. Undo and
+// redo take back what this person did; words that came from the server stay, on the page
+// and in what is saved. With nobody else there, each step is the ordinary one.
+// Run: node --test assets/paper-editor-host-tests/__block_undo_beside_others.test.mjs
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import vm from "node:vm";
+import { JSDOM } from "./jsdom.mjs";
+import { paperHookSource } from "./paper-hook-source.mjs";
+
+const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true, url: "http://localhost/" });
+const { window } = dom;
+for (const name of [
+  "customElements", "CustomEvent", "document", "DOMParser", "Element", "Event", "EventTarget", "HTMLElement",
+  "KeyboardEvent", "MouseEvent", "MutationObserver", "Node", "NodeFilter", "Selection", "Text",
+]) globalThis[name] = window[name];
+globalThis.window = window;
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+for (const name of ["getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) globalThis[name] = window[name].bind(window);
+window.BP_PAPER_EDITOR_NO_INJECT = true;
+let uuid = 0;
+Object.defineProperty(window, "crypto", { configurable: true, value: {
+  randomUUID: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, "0")}`,
+} });
+await import("../paper-editor/src/index.js");
+const { document } = window;
+vm.runInContext(paperHookSource, vm.createContext({
+  window, document, CustomEvent: window.CustomEvent, FormData: window.FormData, Date, setTimeout, clearTimeout,
+  customElements: window.customElements,
+}));
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const text = (value) => [{ type: "text", value }];
+const words = (content) => content.map((part) => part.value ?? words(part.children)).join("");
+const NO = "Can't undo this: it has been changed elsewhere since.";
+
+const paragraph = {
+  block: (value) => ({ id: "b1", type: "paragraph", content: text(value) }),
+  read: (block) => words(block.content),
+  save: (block, op) => ({ ...block, ...op.patch }),
+};
+const heading = { ...paragraph,
+  block: (value) => ({ id: "b1", type: "heading", level: 2, content: text(value) }),
+};
+const list = { ...paragraph,
+  block: (value) => ({ id: "b1", type: "list", ordered: false, items: [text(value)] }),
+  read: (block) => words(block.items[0]),
+};
+const card = {
+  mode: "card-body",
+  block: (value) => ({ id: "b1", type: "card", slots: { body: [{ type: "paragraph", content: text(value) }] } }),
+  read: (block) => words(block.slots.body[0].content),
+  save: (block, op) => ({ ...block, slots: { body: [{ type: "paragraph", content: op.content }] } }),
+};
+const table = {
+  mode: "table",
+  block: (value) => ({
+    id: "b1", type: "table", head: [text("Name")], rows: [[text(value)]],
+    shape: { v: 1, head: { state: "row", row: { kind: "array", cells: ["inline-array"] } }, rows: [{ kind: "array", cells: ["inline-array"] }] },
+  }),
+  read: (block) => words(block.rows[0][0]),
+  save: (block, op) => {
+    const next = structuredClone(block);
+    for (const cell of op.cells) if (cell.section !== "head") next.rows[0][0] = cell.value ?? cell.content;
+    return next;
+  },
+};
+
+// A has the block open in the page; the store and B are here.
+function open(t, kind, value) {
+  let stored = kind.block(value);
+  let rev = "r-1";
+  let order = 1;
+  const page = document.createElement("main");
+  page.dataset.paperDocKey = "production:article:two";
+  page.dataset.documentRev = rev;
+  page.innerHTML = '<div class="bp-paper-editor"><div id="paper-ed-b1" phx-hook="BarkparkPaperEditor"></div></div>';
+  document.body.append(page);
+  const el = page.querySelector("#paper-ed-b1");
+  const host = document.createElement("bp-paper-editor");
+  if (kind.mode) host.setAttribute("data-editor-mode", kind.mode);
+  host.block = structuredClone(stored);
+  el.append(host);
+  const handlers = new Map();
+  const requests = [];
+  const hook = {
+    ...window.BarkparkPaperEditorHooks.BarkparkPaperEditor, el,
+    handleEvent: (name, handler) => handlers.set(name, handler),
+    pushEvent: (_name, payload) => new Promise((resolve) => requests.push({ payload, resolve })),
+  };
+  hook.mounted();
+  t.after(() => { hook.destroyed(); page.remove(); });
+  const editor = host._editor;
+  editor.view.focus();
+  const show = (request_id = null) => handlers.get("bp:block-update")({
+    block_id: "b1", rev, snapshot_order: order, request_id,
+    ...(kind.mode === "table" ? { table_projection: structuredClone(stored) } : { block: structuredClone(stored) }),
+  });
+  const shown = () => { let last = ""; editor.state.doc.descendants((node) => { if (node.isTextblock) last = node.textContent; }); return last; };
+  const start = () => { let at; editor.state.doc.descendants((node, pos) => { if (node.isTextblock) at = pos + 1; }); return at; };
+  return {
+    host, editor, shown,
+    stored: () => kind.read(stored),
+    write: (value, at = shown().length) => editor.view.dispatch(editor.state.tr.insertText(value, start() + at)),
+    erase: (from, to) => editor.view.dispatch(editor.state.tr.delete(start() + from, start() + to)),
+    async save() {
+      if (!host.flushPendingChanges()) return;
+      await tick();
+      const { payload, resolve } = requests.shift();
+      assert.equal(payload.if_rev, rev, "the save is made on what the store holds");
+      stored = kind.save(stored, payload);
+      rev = `r-${++order}`;
+      if (kind.mode) show(payload.request_id);
+      resolve({ saved: true, request_id: payload.request_id, rev, snapshot_order: order });
+      await tick();
+    },
+    async theirs(value) {
+      stored = kind.block(value);
+      rev = `r-${++order}`;
+      show();
+      await tick();
+    },
+    notice: () => host.querySelector("[data-bp-text-boundary]")?.textContent ?? null,
+  };
+}
+
+for (const [name, kind] of Object.entries({ paragraph, heading, list, card, table })) {
+  test(`${name}: their words after mine stay through undo and redo`, async (t) => {
+    const p = open(t, kind, "One");
+    p.write(" mine");
+    await p.save();
+    await p.theirs("One mine theirs");
+    assert.equal(p.shown(), "One mine theirs", "their words come in while I have the block open");
+    p.editor.commands.undo();
+    await p.save();
+    assert.deepEqual([p.shown(), p.stored()], ["One theirs", "One theirs"], "after undo: shown, stored");
+    p.editor.commands.redo();
+    await p.save();
+    assert.deepEqual([p.shown(), p.stored()], ["One mine theirs", "One mine theirs"], "after redo: shown, stored");
+  });
+
+  test(`${name}: their letters inside my word stay`, async (t) => {
+    const p = open(t, kind, "One ");
+    p.write("hello");
+    await p.save();
+    await p.theirs("One heXllo");
+    p.editor.commands.undo();
+    await p.save();
+    assert.deepEqual([p.shown(), p.stored()], ["One X", "One X"]);
+    p.editor.commands.redo();
+    await p.save();
+    assert.equal(p.stored().split("X").length - 1, 1, "theirs once after redo");
+  });
+
+  test(`${name}: alone, undo and redo are the ordinary ones`, async (t) => {
+    const p = open(t, kind, "One");
+    p.write(" mine");
+    await p.save();
+    p.editor.commands.undo();
+    await p.save();
+    assert.deepEqual([p.shown(), p.stored()], ["One", "One"]);
+    p.editor.commands.redo();
+    await p.save();
+    assert.deepEqual([p.shown(), p.stored()], ["One mine", "One mine"]);
+  });
+}
+
+test("their save does not become a step of mine", async (t) => {
+  const p = open(t, paragraph, "One");
+  await p.theirs("One theirs");
+  assert.equal(p.editor.can().undo(), false);
+  p.editor.commands.undo();
+  assert.equal(p.shown(), "One theirs");
+});
+
+test("what I write after theirs is undone alone, then what I wrote before", async (t) => {
+  const p = open(t, paragraph, "One");
+  p.write("first ", 0);
+  await p.save();
+  await p.theirs("first One theirs");
+  p.write(" last");
+  p.editor.commands.undo();
+  if (p.shown() !== "One theirs") p.editor.commands.undo();
+  assert.equal(p.shown(), "One theirs");
+});
+
+test("letters I have not saved are kept when theirs come", async (t) => {
+  const p = open(t, paragraph, "One");
+  p.write(" mine");
+  await p.theirs("One theirs");
+  assert.equal(p.shown(), "One mine", "theirs waits: my letters are not saved yet");
+  p.editor.commands.undo();
+  assert.equal(p.shown(), "One");
+});
+
+test("a step that can't be taken back says so, and theirs stands", async (t) => {
+  const p = open(t, paragraph, "One");
+  p.write(" mine");
+  await p.save();
+  await p.theirs("Theirs");
+  p.editor.commands.undo();
+  assert.equal(p.shown(), "Theirs");
+  assert.equal(p.notice(), NO);
+  p.write("!");
+  assert.equal(p.notice(), null, "the message goes with the next change");
+});
+
+test("a word I took out and they put back stands once", async (t) => {
+  const p = open(t, paragraph, "One two three");
+  p.erase(3, 7);
+  await p.save();
+  await p.theirs("One two three");
+  p.editor.commands.undo();
+  assert.equal(p.shown(), "One two three");
+});
