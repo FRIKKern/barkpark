@@ -4,7 +4,14 @@ import { createDocument } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { replaceTopNode } from "./canvas/canvas-document.js";
 import { fromOthers, showsVersion, startVersions, takesVersion, undoOwnSteps } from "./canvas/undo-own-steps.js";
+import { blockToTiptap, cardBodyProjection, tableProjection } from "./convert.js";
 import { showTextBoundaryNotice } from "./portable-text-boundary.js";
+
+// What the editor shows of a block.
+export function contentOf(host, block) {
+  if (host._editorMode === "card-body") return cardBodyProjection(block).doc;
+  return host._editorMode === "table" ? tableProjection(block).doc : blockToTiptap(block);
+}
 
 export function keepOthersOnUndo(host) {
   undoOwnSteps(host, (message) => {
@@ -47,7 +54,9 @@ export function installFromOutside(host, content) {
   for (const each of [doc, next]) each.forEach((node) => { ids.add(node.attrs.bpId ?? null); });
   startVersions(host);
   takesVersion(host, [...ids].map((id) => ({ id, content })));
-  fromOthers(tr, host);
+  // After "Use latest" it is measured against what was stored before the choice, as in the canvas.
+  const chosen = host._storedBeforeChoice && createDocument(contentOf(host, host._storedBeforeChoice), state.schema);
+  fromOthers(tr, host, chosen);
   view.dispatch(tr.setMeta("addToHistory", false).setMeta("preventUpdate", true));
   showsVersion(host);
 }
