@@ -190,6 +190,15 @@ defmodule BarkparkWeb.Studio.RejoinApiWriteTest do
     EditorPost.hook(view, how, params)
   end
 
+  # `a_posts/6` returns when the post is handled, its write with it: a save
+  # is never left to a timer or a task. What the page sent itself meanwhile
+  # (its own save's broadcast) is in its mailbox by then, and is handled
+  # before the first call answers; what that sent, before the second.
+  defp settled(view) do
+    :sys.get_state(view.pid)
+    :sys.get_state(view.pid)
+  end
+
   defp b_saves(b, html) do
     params =
       drawn(b)
@@ -287,7 +296,7 @@ defmodule BarkparkWeb.Studio.RejoinApiWriteTest do
 
       # Typed before the page drew the hold: held again, B's words stay.
       a_posts(a2, inputs, owners, at, "<p>one A X</p>", @how)
-      :timer.sleep(200)
+      settled(a2)
       assert first_rt(c) == ["B1"]
       assert held?(a2)
       assert theirs(a2) == ["B1"]
@@ -312,7 +321,7 @@ defmodule BarkparkWeb.Studio.RejoinApiWriteTest do
 
       a2 = rejoined(c, @surface, join)
       a_posts(a2, inputs, owners, at, "<p>one A</p>", "autosave")
-      :timer.sleep(300)
+      settled(a2)
       assert first_rt(c) == ["one A"]
       refute held?(a2)
       assert theirs(a2) == []
