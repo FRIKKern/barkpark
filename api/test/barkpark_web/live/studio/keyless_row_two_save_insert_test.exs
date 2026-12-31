@@ -138,18 +138,36 @@ defmodule BarkparkWeb.Studio.KeylessRowTwoSaveInsertTest do
     render_hook(a, "autosave", params)
   end
 
-  # Every bp:rt-remote push so far: the last number per input name.
-  defp drain(a, acc \\ %{}) do
+  # Every bp:rt-remote push so far: the last number per input name. Done
+  # when the newest number A's socket gave is among them. B's save is in A's
+  # mailbox when `put_items` returns, and A gives a number and pushes it in
+  # one callback, so no push of B's saves comes after that one. Red when it
+  # does not come.
+  defp drain(a, acc \\ %{}, left \\ 200) do
     {ref, _, _} = a.proxy
 
     receive do
       {^ref, {:push_event, "bp:rt-remote", %{values: v}}} ->
         drain(
           a,
-          Enum.reduce(v, acc, fn {n, %{seq: s}}, m -> Map.update(m, n, s, &max(&1, s)) end)
+          Enum.reduce(v, acc, fn {n, %{seq: s}}, m -> Map.update(m, n, s, &max(&1, s)) end),
+          left
         )
     after
-      200 -> acc
+      0 ->
+        newest = :sys.get_state(a.pid).socket.assigns[:editor_rt_seq]
+
+        cond do
+          newest in Map.values(acc) ->
+            acc
+
+          left == 0 ->
+            flunk("A's page was never sent number #{inspect(newest)}: #{inspect(acc)}")
+
+          true ->
+            Process.sleep(10)
+            drain(a, acc, left - 1)
+        end
     end
   end
 
