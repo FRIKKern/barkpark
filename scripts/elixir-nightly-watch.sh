@@ -56,6 +56,7 @@
 #
 # env:   GITHUB_REPOSITORY, GH_TOKEN (reads), GITHUB_TOKEN (files the issue)
 #        NIGHTLY_WATCH_GH, NIGHTLY_WATCH_NOTIFY, NIGHTLY_WATCH_NOW: test stubs
+#        NIGHTLY_WATCH_READ_TRIES, NIGHTLY_WATCH_READ_SLEEP: attempts and seconds between them (3, 10)
 
 # The guard from scripts/required-checks.test.sh. It must stay POSIX-parseable and
 # above the first process substitution: a POSIX-mode shell has run all before it.
@@ -120,10 +121,24 @@ judge() { # judge <now ISO-Z> <runs.json> <jobs.json> <issues.json>
     | @tsv'
 }
 
-fetch() { "${NIGHTLY_WATCH_GH:-gh}" api --paginate "$2" >"$1" 2>/dev/null; } # fetch <out file> <api path>
+fetch() { # fetch <out file> <api path> <jq condition for each page>
+  local attempt=1 tries="${NIGHTLY_WATCH_READ_TRIES:-3}" error
+  # Match cron-overdue-probe. Keep stderr separate from the pages, and
+  # start with an empty file if a later page failed on the previous try.
+  while :; do
+    if error="$("${NIGHTLY_WATCH_GH:-gh}" api --paginate "$2" 2>&1 >"$1")"; then
+      jq -es "length > 0 and all(.[]; $3)" "$1" >/dev/null 2>&1
+      return
+    fi
+    [ "$attempt" -lt "$tries" ] && [[ "$error" =~ HTTP\ 50[0234] ]] || return 1
+    echo "Reading $2 got ${BASH_REMATCH[0]} (try $attempt of $tries). Asking again." >&2
+    attempt=$((attempt + 1))
+    sleep "${NIGHTLY_WATCH_READ_SLEEP:-10}"
+  done
+}
 
-read_gh() { # read_gh <out file> <api path>
-  fetch "$@" || { echo "::error::could not read $2, so nobody knows whether the night ran"; exit 3; }
+read_gh() {
+  fetch "$@" || { echo "::error::elixir-nightly UNKNOWN — could not read $2"; exit 3; }
 }
 
 file_issue() { # file_issue <date> <text>
@@ -146,15 +161,16 @@ watch() {
   since="$(jq -rn --arg n "$now" --arg key "$KEY" --argjson issues '[]' \
     "$JQ_NIGHT"'$n | night - 86400 | todateiso8601')" || exit 3
 
-  read_gh "$dir/runs.json" "repos/$repo/actions/workflows/$WORKFLOW/runs?event=schedule&branch=main&created=%3E%3D$since&per_page=100"
+  read_gh "$dir/runs.json" "repos/$repo/actions/workflows/$WORKFLOW/runs?event=schedule&branch=main&created=%3E%3D$since&per_page=100" \
+    '.workflow_runs | type == "array"'
   ids="$(jq -r '.workflow_runs[] | .id' "$dir/runs.json" 2>/dev/null)" \
     || { echo "::error::the run list came back in a shape this script cannot read"; exit 3; }
   : >"$dir/jobs.json"
   for id in $ids; do
-    read_gh "$dir/one.json" "repos/$repo/actions/runs/$id/jobs?per_page=100"
+    read_gh "$dir/one.json" "repos/$repo/actions/runs/$id/jobs?per_page=100" '.jobs | type == "array"'
     cat "$dir/one.json" >>"$dir/jobs.json"
   done
-  read_gh "$dir/issues.json" "repos/$repo/issues?state=all&labels=ci-failure&since=$since&per_page=100"
+  read_gh "$dir/issues.json" "repos/$repo/issues?state=all&labels=ci-failure&since=$since&per_page=100" 'type == "array"'
 
   lines="$(judge "$now" "$dir/runs.json" "$dir/jobs.json" "$dir/issues.json")" && [ -n "$lines" ] \
     || { echo "::error::the night could not be judged from what GitHub answered"; exit 3; }
@@ -192,10 +208,10 @@ report() { # report <run id>
     jq -ern --arg c "$1" --arg key "$KEY" --argjson issues '[]' \
       "$JQ_NIGHT"'$c | night | "\(night_date) \(todateiso8601)"' 2>/dev/null
   }
-  if fetch "$dir/run.json" "repos/$repo/actions/runs/$1" \
+  if fetch "$dir/run.json" "repos/$repo/actions/runs/$1" '.created_at | type == "string"' \
     && created="$(jq -er '.created_at' "$dir/run.json" 2>/dev/null)" \
     && read -r date since <<<"$(dates "$created")" && [ -n "$since" ]; then
-    if fetch "$dir/issues.json" "repos/$repo/issues?state=all&labels=ci-failure&since=$since&per_page=100" \
+    if fetch "$dir/issues.json" "repos/$repo/issues?state=all&labels=ci-failure&since=$since&per_page=100" 'type == "array"' \
       && found="$(jq -rn --arg d "$date" --arg key "$KEY" --slurpfile issues "$dir/issues.json" \
         "$JQ_NIGHT"'told($d)' 2>/dev/null)"; then
       [ "$found" = true ] && { echo "elixir-nightly $date: an issue for this night exists"; return 0; }
@@ -233,6 +249,15 @@ selftest() {
 [ -e "$STUB_DIR/down" ] && exit 1
 [ -e "$STUB_DIR/odd" ] && { echo '{"message":"oops"}'; exit 0; }
 url="${*: -1}"
+if [[ -n "${STUB_PATH:-}" && "$url" == *"$STUB_PATH"* ]]; then
+  echo "$url" >>"$STUB_DIR/reads"
+  if [ "$(wc -l <"$STUB_DIR/reads")" -le "${STUB_FAILURES:-1}" ]; then
+    [ "${STUB_HTTP:-}" = empty ] && exit 0
+    echo 'partial page'
+    echo "gh: failed (HTTP ${STUB_HTTP:-502})" >&2
+    exit 1
+  fi
+fi
 runs() {
   jq -Rn --arg now "$NIGHTLY_WATCH_NOW" --arg since "$1" --arg id "$2" '
     [ inputs | split(" ") | select(length > 3 and .[1] <= $now and .[1] >= $since and ($id == "" or .[0] == $id))
@@ -274,12 +299,13 @@ STUB
     shift
     printf '%s\n' "$@" >"$dir/nights.txt"
     : >"$dir/filed"
+    : >"$dir/reads"
   }
   at() { # at <now> [argument]... — one call of this script at that time
     local now="$1"
     shift
     STUB_DIR="$dir" NIGHTLY_WATCH_GH="$dir/gh" NIGHTLY_WATCH_NOTIFY="$dir/notify" \
-      NIGHTLY_WATCH_NOW="$now" GITHUB_REPOSITORY=o/r CI_FAILURE_DETAIL="the cells" \
+      NIGHTLY_WATCH_NOW="$now" NIGHTLY_WATCH_READ_SLEEP=0 GITHUB_REPOSITORY=o/r CI_FAILURE_DETAIL="the cells" \
       bash "$HERE/elixir-nightly-watch.sh" "$@" </dev/null >"$dir/out" 2>&1 || echo "$now rc=$?" >>"$dir/filed"
   }
   filed() { tr '\n' ';' <"$dir/filed"; } # every issue so far, with the time it came
@@ -386,6 +412,31 @@ STUB
   world "2026-12-31 [ESCALATED after 3 repeats]" "6 2026-12-30T10:42:00Z 2026-12-30T11:13:00Z $ok"
   at 2026-12-31T12:00:00Z
   check "a renamed issue still counts as told" "" "$(filed)"
+
+  local path
+  for path in 'runs?' 'jobs?' 'issues?'; do
+    world 2026-12-30 "7 2026-12-31T10:42:00Z 2026-12-31T11:13:00Z $ok"
+    STUB_PATH="$path" at 2026-12-31T12:00:00Z
+    check "$path recovers from one 502 and discards the partial page" "2 yes" \
+      "$(grep -c . "$dir/reads") $(says '2026-12-31: GREEN' out)$(filed)"
+    : >"$dir/reads"
+    STUB_PATH="$path" STUB_HTTP=empty at 2026-12-31T12:00:00Z
+    check "$path without a body gives no verdict and files nothing" "yes no 2026-12-31T12:00:00Z rc=3;" \
+      "$(says UNKNOWN out) $(says GREEN out) $(filed)"
+  done
+  world 2026-12-30
+  STUB_PATH='runs?' STUB_HTTP=503 STUB_FAILURES=4 at 2026-12-31T12:00:00Z
+  check "three 503s leave the night unknown" "3 yes 2026-12-31T12:00:00Z rc=3;" \
+    "$(grep -c . "$dir/reads") $(says UNKNOWN out) $(filed)"
+  world 2026-12-30
+  STUB_PATH='runs?' STUB_HTTP=403 at 2026-12-31T12:00:00Z
+  check "a 403 is asked once" "1 2026-12-31T12:00:00Z rc=3;" "$(grep -c . "$dir/reads") $(filed)"
+  for path in '/7' 'issues?'; do
+    world 2026-12-30 "7 2026-12-30T23:01:00Z 2026-12-31T00:01:00Z failure"
+    STUB_PATH="$path" at 2026-12-31T07:00:00Z --report 7
+    check "report recovers $path and finds the original night's issue" "2 yes" \
+      "$(grep -c . "$dir/reads") $(says '2026-12-30: an issue' out)$(filed)"
+  done
 
   world 2026-12-30
   : >"$dir/down"
