@@ -192,6 +192,16 @@ defmodule Barkpark.CycleReleaseGateHostileTest do
                      surface <- ~w(source_json public_html cli task_board tui),
                      do: "#{role}.#{surface}"
 
+  # The release (503 units, two waves, their results and two Papers) takes
+  # seconds to build and is the same for every test: it is built once, and each
+  # test rolls back to a savepoint over it.
+  @moduletag :module_sandbox
+
+  setup_all do
+    Barkpark.DataCase.start_module_sandbox!()
+    {:ok, fixture: release_fixture!()}
+  end
+
   setup do
     previous_adapter = Application.get_env(:barkpark, :cycle_release_capture_adapter)
     previous_mode = Application.get_env(:barkpark, :cycle_release_capture_test_mode)
@@ -233,9 +243,8 @@ defmodule Barkpark.CycleReleaseGateHostileTest do
     refute html =~ "<img src=x"
   end
 
-  test "open and activate are exact replays and ten captures bind both immutable candidates" do
-    fixture = release_fixture!()
-
+  test "open and activate are exact replays and ten captures bind both immutable candidates",
+       %{fixture: fixture} do
     assert {:ok, open_replay} = admit_open(fixture, fixture.open_key)
     assert open_replay.id == fixture.open_gate.id
 
@@ -379,8 +388,8 @@ defmodule Barkpark.CycleReleaseGateHostileTest do
     )
   end
 
-  test "promotion requires activation, materializes exactly two Revisions atomically, and rollback restores both bases" do
-    fixture = release_fixture!()
+  test "promotion requires activation, materializes exactly two Revisions atomically, and rollback restores both bases",
+       %{fixture: fixture} do
     {:ok, campaign} = stage_candidate(fixture, "campaign", fixture.campaign_document)
     {:ok, successor} = stage_candidate(fixture, "successor", fixture.successor_document)
 
@@ -450,8 +459,8 @@ defmodule Barkpark.CycleReleaseGateHostileTest do
     assert rollback_replay.id == rolled_back.id
   end
 
-  test "a failed anonymous reader smoke restores both Papers, quarantines the target, and replays the failure" do
-    fixture = release_fixture!()
+  test "a failed anonymous reader smoke restores both Papers, quarantines the target, and replays the failure",
+       %{fixture: fixture} do
     {:ok, campaign} = stage_candidate(fixture, "campaign", fixture.campaign_document)
     {:ok, successor} = stage_candidate(fixture, "successor", fixture.successor_document)
     {:ok, activation} = activate(fixture, fixture.activate_key)
@@ -519,8 +528,8 @@ defmodule Barkpark.CycleReleaseGateHostileTest do
     ])
   end
 
-  test "an unavailable smoke adapter can retry only through its exact compensated rollback" do
-    fixture = release_fixture!()
+  test "an unavailable smoke adapter can retry only through its exact compensated rollback",
+       %{fixture: fixture} do
     {:ok, _campaign} = stage_candidate(fixture, "campaign", fixture.campaign_document)
     {:ok, _successor} = stage_candidate(fixture, "successor", fixture.successor_document)
     {:ok, activation} = activate(fixture, fixture.activate_key)
@@ -569,8 +578,8 @@ defmodule Barkpark.CycleReleaseGateHostileTest do
     assert Enum.any?(lifecycle.quarantines, &(&1.correction_wave_revision == fixture.target.id))
   end
 
-  test "raw SQL cannot mutate authority rows or bypass role, capture, consumption, and promotion constraints" do
-    fixture = release_fixture!()
+  test "raw SQL cannot mutate authority rows or bypass role, capture, consumption, and promotion constraints",
+       %{fixture: fixture} do
     {:ok, campaign} = stage_candidate(fixture, "campaign", fixture.campaign_document)
     {:ok, _successor} = stage_candidate(fixture, "successor", fixture.successor_document)
     {:ok, activation} = activate(fixture, fixture.activate_key)
@@ -845,8 +854,8 @@ defmodule Barkpark.CycleReleaseGateHostileTest do
   # NAMED. Both arms run against the real activate flow so the fix cannot be
   # "everything now passes": absent and short secrets refuse and sign nothing,
   # a valid secret activates unchanged.
-  test "a missing or short release-capture HMAC secret refuses the gate by name and signs nothing" do
-    fixture = release_fixture!()
+  test "a missing or short release-capture HMAC secret refuses the gate by name and signs nothing",
+       %{fixture: fixture} do
     {:ok, _campaign} = stage_candidate(fixture, "campaign", fixture.campaign_document)
     {:ok, _successor} = stage_candidate(fixture, "successor", fixture.successor_document)
 
