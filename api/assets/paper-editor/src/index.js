@@ -25,6 +25,7 @@ import { HeadingSource } from "./heading-source.js";
 import { ParagraphSource } from "./paragraph-source.js";
 import { RedoKeys } from "./redo-keys.js";
 import { portableTextBoundary } from "./portable-text-boundary.js";
+import { installFromOutside, keepOthersOnUndo } from "./block-from-outside.js";
 import { PortableLink as Link } from "./link-mark.js";
 import Placeholder from "@tiptap/extension-placeholder";
 import Typography from "@tiptap/extension-typography";
@@ -380,6 +381,8 @@ class BpPaperEditor extends HTMLElement {
       onFocus: () => { if (this._bubble) this._bubble.update(); },
     });
 
+    keepOthersOnUndo(this);
+
     // Selection format toolbar (B6) — B / I / </> / link, shown on a non-empty
     // text selection. Hand-rolled (no tippy) and fully decoupled from the
     // patch-block round-trip and the slash menu.
@@ -463,7 +466,7 @@ class BpPaperEditor extends HTMLElement {
   }
 
   _installTableProjectionDoc(doc) {
-    return paperEditorRuntimeMethods._installTableProjectionDoc.call(this, doc);
+    return paperEditorRuntimeMethods._installTableProjectionDoc.call(this, doc, installFromOutside);
   }
 
   resolveConflictWithServerBlock(block) {
@@ -673,7 +676,7 @@ class BpPaperEditor extends HTMLElement {
           }
           if (this._discardCardBodyDraft) {
             this._sourceBlock = JSON.parse(JSON.stringify(value));
-            this._editor.commands.setContent(projection.doc, { emitUpdate: false });
+            installFromOutside(this, projection.doc);
           }
           return;
         }
@@ -692,10 +695,10 @@ class BpPaperEditor extends HTMLElement {
         if (!preservesDraft) {
           this._cardBodyDraftJSON = null;
           this._cardBodyDirtyToken = null;
-          this._editor.commands.setContent(projection.doc, { emitUpdate: false });
+          installFromOutside(this, projection.doc);
         }
       } else {
-        this._editor.commands.setContent(blockToTiptap(value), { emitUpdate: false });
+        installFromOutside(this, blockToTiptap(value));
       }
     }
   }

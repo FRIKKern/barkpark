@@ -64,7 +64,8 @@ export const paperEditorRuntimeMethods = Object.freeze({
     this._tableEditStatus.textContent = "";
   },
 
-  _installTableProjectionDoc(doc) {
+  // `install` comes with the call from index.js: this file loads without a page.
+  _installTableProjectionDoc(doc, install = null) {
     if (!this._editor) return false;
     if (JSON.stringify(this._editor.getJSON()) === JSON.stringify(doc)) return true;
     const target = this._editor.schema.nodeFromJSON(doc);
@@ -93,7 +94,7 @@ export const paperEditorRuntimeMethods = Object.freeze({
       }
       return true;
     }
-    this._editor.commands.setContent(doc, { emitUpdate: false });
+    install(this, doc);
     return true;
   },
 

@@ -443,8 +443,8 @@ function ownStep(state, isRedo, others, turnedAway) {
 }
 
 // Every undo and redo of a canvas passes here: its commands, its keys, the browser's own
-// menu and gestures all dispatch the history's transaction.
-export function undoOwnSteps(host) {
+// menu and gestures all dispatch the history's transaction. `say`: where the page tells why not.
+export function undoOwnSteps(host, say = (message) => host._showHTMLPasteNotice(message)) {
   const { view } = host._editor;
   startVersions(host);
   const dispatch = view.props.dispatchTransaction;
@@ -463,7 +463,7 @@ export function undoOwnSteps(host) {
     if (!own) return dispatch(tr);
     if (tr.scrolledIntoView) own.tr?.scrollIntoView();
     dispatch((own.tr || view.state.tr).setMeta(HISTORY, { redo, historyState: own.history }));
-    if (!own.tr) host._showHTMLPasteNotice(redo
+    if (!own.tr) say(redo
       ? t("Can't redo this: it has been changed elsewhere since.")
       : t("Can't undo this: it has been changed elsewhere since."));
   } });

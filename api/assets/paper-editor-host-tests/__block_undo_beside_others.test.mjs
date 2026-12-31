@@ -34,6 +34,7 @@ vm.runInContext(paperHookSource, vm.createContext({
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const text = (value) => [{ type: "text", value }];
+const pause = () => new Promise((resolve) => setTimeout(resolve, 600)); // the history joins what is nearer than 500 ms
 const words = (content) => content.map((part) => part.value ?? words(part.children)).join("");
 const NO = "Can't undo this: it has been changed elsewhere since.";
 
@@ -64,7 +65,7 @@ const table = {
   read: (block) => words(block.rows[0][0]),
   save: (block, op) => {
     const next = structuredClone(block);
-    for (const cell of op.cells) if (cell.section !== "head") next.rows[0][0] = cell.value ?? cell.content;
+    for (const { area, row, column, content } of op.cells) (area === "head" ? next.head : next.rows[row])[column] = content;
     return next;
   },
 };
@@ -103,6 +104,8 @@ function open(t, kind, value) {
   const start = () => { let at; editor.state.doc.descendants((node, pos) => { if (node.isTextblock) at = pos + 1; }); return at; };
   return {
     host, editor, shown,
+    caretAfter: (value) => editor.commands.setTextSelection(start() + value.length),
+    beforeCaret: () => editor.state.doc.textBetween(start(), editor.state.selection.head),
     stored: () => kind.read(stored),
     write: (value, at = shown().length) => editor.view.dispatch(editor.state.tr.insertText(value, start() + at)),
     erase: (from, to) => editor.view.dispatch(editor.state.tr.delete(start() + from, start() + to)),
@@ -114,7 +117,9 @@ function open(t, kind, value) {
       stored = kind.save(stored, payload);
       rev = `r-${++order}`;
       if (kind.mode) show(payload.request_id);
-      resolve({ saved: true, request_id: payload.request_id, rev, snapshot_order: order });
+      resolve({ saved: true, request_id: payload.request_id, rev, snapshot_order: order,
+        // The page's own answer to a table save carries the table; without it the block stays unsaved.
+        ...(kind.mode === "table" ? { table_projection: structuredClone(stored), table_projection_rev: rev } : {}) });
       await tick();
     },
     async theirs(value) {
@@ -216,3 +221,44 @@ test("a word I took out and they put back stands once", async (t) => {
   p.editor.commands.undo();
   assert.equal(p.shown(), "One two three");
 });
+
+for (const [name, kind] of Object.entries({ paragraph, heading, list, card, table })) {
+  test(`${name}: the same with more than half a second between us, and the caret stands still`, async (t) => {
+    const p = open(t, kind, "One");
+    p.write(" mine");
+    await p.save();
+    p.caretAfter("One mine");
+    await pause();
+    await p.theirs("One mine theirs");
+    assert.equal(p.beforeCaret(), "One mine", "my next letter goes where it was going");
+    await pause();
+    p.editor.commands.undo();
+    await p.save();
+    assert.deepEqual([p.shown(), p.stored()], ["One theirs", "One theirs"]);
+    p.editor.commands.redo();
+    await p.save();
+    assert.deepEqual([p.shown(), p.stored()], ["One mine theirs", "One mine theirs"]);
+  });
+
+  test(`${name}: theirs at both ends of mine, and mine goes alone`, async (t) => {
+    const p = open(t, kind, "One");
+    p.write(" mine");
+    await p.save();
+    await p.theirs("Now One mine theirs");
+    p.editor.commands.undo();
+    await p.save();
+    assert.deepEqual([p.shown(), p.stored()], ["Now One theirs", "Now One theirs"]);
+    p.editor.commands.redo();
+    await p.save();
+    assert.deepEqual([p.shown(), p.stored()], ["Now One mine theirs", "Now One mine theirs"]);
+  });
+
+  test(`${name}: after Use latest, undo leaves theirs`, async (t) => {
+    const p = open(t, kind, "One");
+    p.write(" mine");
+    p.host.resolveConflictWithServerBlock(kind.block("One theirs"));
+    assert.equal(p.shown(), "One theirs");
+    p.editor.commands.undo();
+    assert.match(p.shown(), /theirs/);
+  });
+}
