@@ -182,6 +182,38 @@ export function addDiffMatchPatch(target: Record<string, string>, fields: unknow
 }
 
 /**
+ * @internal Both patch builders use prototype-free delta maps so any field
+ * name can be counted. Validate the whole call before changing the patch.
+ */
+export function accumulateDelta(
+  op: 'inc' | 'dec',
+  target: Record<string, number>,
+  fields: Record<string, number>,
+): void {
+  if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) {
+    throw new BarkparkValidationError(`patch.${op} requires a plain object of field→number`, {
+      field: op,
+    })
+  }
+  const sums: Record<string, number> = Object.create(null)
+  for (const [k, v] of Object.entries(fields)) {
+    if (FORBIDDEN_SET_KEYS.has(k)) {
+      throw new BarkparkValidationError(`patch.${op} cannot modify system field: ${k}`, {
+        field: k,
+      })
+    }
+    const sum = typeof v === 'number' ? (target[k] ?? 0) + v : NaN
+    if (!Number.isFinite(sum)) {
+      throw new BarkparkValidationError(`patch.${op} requires finite number deltas (${k})`, {
+        field: k,
+      })
+    }
+    sums[k] = sum
+  }
+  Object.assign(target, sums)
+}
+
+/**
  * Low-level single-document patch builder.
  *
  * Prefer `client.patch(id, type)` in application code. Use this factory when you need
@@ -215,33 +247,11 @@ export function createPatch(
     set: {},
     setIfMissing: {},
     unset: [],
-    inc: {},
-    dec: {},
+    inc: Object.create(null),
+    dec: Object.create(null),
     append: {},
     prepend: {},
     diffMatchPatch: {},
-  }
-
-  // Shared validation for inc/dec: a plain object of field→finite-number deltas,
-  // no system fields (mirrors set()'s FORBIDDEN_SET_KEYS guard).
-  const validateDelta = (op: string, fields: Record<string, number>): void => {
-    if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) {
-      throw new BarkparkValidationError(`patch.${op} requires a plain object of field→number`, {
-        field: op,
-      })
-    }
-    for (const [k, v] of Object.entries(fields)) {
-      if (FORBIDDEN_SET_KEYS.has(k)) {
-        throw new BarkparkValidationError(`patch.${op} cannot modify system field: ${k}`, {
-          field: k,
-        })
-      }
-      if (typeof v !== 'number' || !Number.isFinite(v)) {
-        throw new BarkparkValidationError(`patch.${op} requires finite number deltas (${k})`, {
-          field: k,
-        })
-      }
-    }
   }
 
   const b: PatchBuilder = {
@@ -263,14 +273,12 @@ export function createPatch(
     // Phase-1B: increment/decrement numeric fields. A missing field is treated
     // as 0 server-side. inc/dec compose with set/unset in one commit.
     inc(fields) {
-      validateDelta('inc', fields)
-      Object.assign(state.inc, fields)
+      accumulateDelta('inc', state.inc, fields)
       return b
     },
 
     dec(fields) {
-      validateDelta('dec', fields)
-      Object.assign(state.dec, fields)
+      accumulateDelta('dec', state.dec, fields)
       return b
     },
 
@@ -385,17 +393,20 @@ export function createPatch(
       } = {
         id: state.id,
         type: state.type,
-        set: state.set,
+        set: { ...state.set },
       }
-      if (Object.keys(state.setIfMissing).length > 0) patchBody.setIfMissing = state.setIfMissing
-      if (state.unset.length > 0) patchBody.unset = state.unset
-      if (Object.keys(state.inc).length > 0) patchBody.inc = state.inc
-      if (Object.keys(state.dec).length > 0) patchBody.dec = state.dec
-      if (Object.keys(state.append).length > 0) patchBody.append = state.append
-      if (Object.keys(state.prepend).length > 0) patchBody.prepend = state.prepend
+      if (Object.keys(state.setIfMissing).length > 0)
+        patchBody.setIfMissing = { ...state.setIfMissing }
+      if (state.unset.length > 0) patchBody.unset = [...state.unset]
+      // Copies: a hook or a retry encodes the body later, and deltas added to the
+      // builder in the meantime belong to its next commit, not to this one.
+      if (Object.keys(state.inc).length > 0) patchBody.inc = { ...state.inc }
+      if (Object.keys(state.dec).length > 0) patchBody.dec = { ...state.dec }
+      if (Object.keys(state.append).length > 0) patchBody.append = { ...state.append }
+      if (Object.keys(state.prepend).length > 0) patchBody.prepend = { ...state.prepend }
       if (state.insert) patchBody.insert = state.insert
       if (Object.keys(state.diffMatchPatch).length > 0)
-        patchBody.diffMatchPatch = state.diffMatchPatch
+        patchBody.diffMatchPatch = { ...state.diffMatchPatch }
       if (state.ifMatch !== undefined) patchBody.ifMatch = state.ifMatch
 
       const body = { mutations: [{ patch: patchBody }] }
