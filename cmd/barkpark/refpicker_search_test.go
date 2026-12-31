@@ -774,10 +774,6 @@ func TestRefPickerErasedSearchReturnsToTheValue(t *testing.T) {
 			m = eraseInPicker(typeInPicker(m, "/zz"), 2)
 			return eraseInPicker(typeInPicker(m, "kn"), 2)
 		}},
-		{"arrow down, then no matches", func(m model) model {
-			next, _ := typeInPicker(m, "/k").handleKey(tea.KeyMsg{Type: tea.KeyDown})
-			return eraseInPicker(typeInPicker(next.(model), "zz"), 3)
-		}},
 		{"cleared with esc", func(m model) model {
 			return press(t, press(t, typeInPicker(m, "/zz"), "esc"), "esc")
 		}},
@@ -827,6 +823,54 @@ func TestRefPickerErasedSearchKeepsAMovedCursor(t *testing.T) {
 	m = eraseInPicker(arrowInPicker(typeInPicker(authorPicker(), "/ri"), tea.KeyDown, tea.KeyUp), 2)
 	if m.refPicker.cursor != 2 {
 		t.Errorf("cursor = %d, want 2 (Ibsen, the author the arrows chose)", m.refPicker.cursor)
+	}
+}
+
+func TestRefPickerKeepsChosenRowThroughNoMatches(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		keys   func(model) model
+		filter string
+	}{
+		{"back to matches after enter", func(m model) model { return eraseInPicker(press(t, m, "enter"), 2) }, "k"},
+		{"erase all", func(m model) model { return eraseInPicker(m, 3) }, ""},
+		{"clear with esc", func(m model) model { return press(t, press(t, m, "esc"), "esc") }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := arrowInPicker(typeInPicker(authorPicker(), "/k"), tea.KeyDown) // Henrik Ibsen
+			m = typeInPicker(m, "zz")
+			if !m.refPicker.noMatches() {
+				t.Fatal("kzz should match no authors")
+			}
+			m = tc.keys(m)
+			if m.dirty || m.getFieldValue("author") != "undset" {
+				t.Fatal("the field should still hold Undset until enter confirms a visible row")
+			}
+			if !m.refPicker.active || m.refPicker.filter != tc.filter || m.refPicker.cursor != 2 {
+				t.Fatalf("open=%v filter=%q cursor=%d, want Ibsen on row 2 for %q",
+					m.refPicker.active, m.refPicker.filter, m.refPicker.cursor, tc.filter)
+			}
+			if got := press(t, m, "enter").dirtyValues["author"]; got != "ibsen" {
+				t.Errorf("author = %q, want ibsen", got)
+			}
+		})
+	}
+}
+
+func TestRefPickerForgetsChoiceWhenOnlyOtherRowsReturn(t *testing.T) {
+	m := arrowInPicker(typeInPicker(authorPicker(), "/k"), tea.KeyDown) // Henrik Ibsen
+	// Paste both letters at once so the search goes straight from k to knx.
+	next, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("nx"), Paste: true})
+	if !next.(model).refPicker.noMatches() {
+		t.Fatal("knx should match no authors")
+	}
+	m = eraseInPicker(next.(model), 1)
+	if m.refPicker.filter != "kn" || m.refPicker.cursor != 1 {
+		t.Fatalf("want Knut highlighted for kn, got %+v", m.refPicker)
+	}
+	m = eraseInPicker(m, 2)
+	if m.refPicker.cursor != 3 {
+		t.Errorf("cursor = %d, want 3 (Undset, the row before the search)", m.refPicker.cursor)
 	}
 }
 
@@ -917,14 +961,15 @@ func TestRefPickerHiddenChosenRowIsForgotten(t *testing.T) {
 func TestOptionPickerErasedSearchKeepsTheChosenOption(t *testing.T) {
 	stage := Field{Name: "stage", Title: "Stage", Type: FieldSelect,
 		Options: []string{"planning", "in progress", "review", "blocked", "completed", "archived"}}
-	m := typedModel([]Field{stage}, map[string]string{"stage": "review"})
-	m.openOptionPicker(stage)
-
-	// Every option but planning has an e: completed is row 4 there, 5 in all.
-	m = arrowInPicker(typeInPicker(m, "/e"), tea.KeyDown, tea.KeyDown, tea.KeyDown)
-	m = press(t, eraseInPicker(m, 1), "enter")
-	if m.dirtyValues["stage"] != "completed" {
-		t.Errorf("stage = %q, want completed", m.getFieldValue("stage"))
+	for _, extra := range []string{"", "z"} {
+		m := typedModel([]Field{stage}, map[string]string{"stage": "review"})
+		m.openOptionPicker(stage)
+		// Every option but planning has an e: completed is row 4 there, 5 in all.
+		m = arrowInPicker(typeInPicker(m, "/e"), tea.KeyDown, tea.KeyDown, tea.KeyDown)
+		m = press(t, eraseInPicker(typeInPicker(m, extra), 1+len(extra)), "enter")
+		if m.dirtyValues["stage"] != "completed" {
+			t.Errorf("after erasing %q, stage = %q, want completed", "e"+extra, m.getFieldValue("stage"))
+		}
 	}
 }
 
