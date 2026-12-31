@@ -23,6 +23,8 @@
 //    MULTI   a MULTI-character query ("bark"), typed on top of it — the debounced
 //            HTTP path, a second transition over an already-rendered list.
 //            After it: >=1 row, still no banner.
+//    ERROR   a JSON 503 shows the error banner instead of an empty result.
+//    EMPTY   a successful search with no hits clears the banner.
 //    GDESK   1440x900 CONTROL — bp-graph.js IS fetched and the pane mounts.
 //            Without it the two phone claims below are satisfied perfectly by a
 //            graph that is broken at every width.
@@ -34,7 +36,7 @@
 //    GMOUNT  390x844 — no `[data-bp-graph-mount]` in the DOM. The marker is
 //            carried by BOTH flagship editions' canvas host, so the claim is
 //            about the graph rather than about one template's selector.
-//    CLEAN   ZERO uncaught pageerrors and ZERO console errors across all three.
+//    CLEAN   No uncaught page errors or unexpected console errors.
 //            This is the beat the FinderErrorBoundary makes necessary: it
 //            catches a throw and paints an on-brand fallback, so a page that
 //            crashed does not look crashed. React reports the caught error to
@@ -262,9 +264,7 @@ async function main() {
 
   const errors = []
   const ignored = []
-  /** A resource 404 for a favicon is chrome, not the finder. It is the ONE
-   * allowance, it is named, and it is PRINTED — an allowance you cannot see is
-   * the same thing as no assertion. */
+  let outageUrl
   const isIgnorable = (text) => /favicon\.ico/.test(text)
   const note = (kind, text) => {
     const line = `${kind}: ${text}`
@@ -273,6 +273,14 @@ async function main() {
   }
   page.on('pageerror', (e) => note('pageerror', e.stack || e.message))
   page.on('console', (m) => {
+    // Chromium logs the 503 we deliberately serve for this one request.
+    if (
+      outageUrl && m.location().url === outageUrl &&
+      /^Failed to load resource: .*\b503\b/.test(m.text())
+    ) {
+      ignored.push(m.text())
+      return
+    }
     if (m.type() === 'error') note('console.error', m.text())
   })
   page.on('requestfailed', (r) => {
@@ -441,6 +449,34 @@ async function main() {
         ) || failed
     }
 
+    if (!failed) {
+      await page.route(
+        (url) => url.pathname === '/v1/data/search/smoke' && url.searchParams.get('q') === 'outage',
+        (route) => {
+          outageUrl = route.request().url()
+          return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+        },
+      )
+      const empty = page.getByText('No documents match your search.', { exact: true })
+      const alert = page.getByRole('alert').filter({ hasText: 'Search is unavailable right now.' })
+      const outage = await type('outage')
+      s = await state()
+      failed = !record(
+        'ERROR  JSON 503 shows a visible search alert',
+        outage.transport && !!outageUrl && s.rows === 0 && s.banner === 1 &&
+          (await alert.isVisible()) && !(await empty.isVisible()) &&
+          !(await page.getByText('0 results', { exact: true }).isVisible()),
+        `rows=${s.rows} errorBanner=${s.banner}`,
+      )
+      const miss = await type('nomatch')
+      s = await state()
+      failed = !record(
+        'EMPTY  a successful search with no hits clears the error',
+        miss.transport && s.rows === 0 && s.banner === 0 && (await empty.isVisible()),
+        `rows=${s.rows} errorBanner=${s.banner}`,
+      ) || failed
+    }
+
     // The graph arms run on their OWN contexts (a viewport change mid-session
     // would let the desktop arm's already-fetched assets answer the phone arm
     // out of the HTTP cache, and a cache hit is not a request that never
@@ -458,7 +494,7 @@ async function main() {
   server.close()
 
   if (ignored.length) {
-    console.log(`\nignored (named allowance — favicon only): ${ignored.length}`)
+    console.log(`\nignored (favicon or deliberate search 503): ${ignored.length}`)
     for (const l of ignored) console.log(`  · ${l}`)
   }
   if (errors.length) {
