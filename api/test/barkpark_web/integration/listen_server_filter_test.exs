@@ -49,7 +49,7 @@ defmodule BarkparkWeb.Integration.ListenServerFilterTest do
 
     {:ok, _} = Content.publish_document("a-live", "article", @ds, opts)
 
-    msgs = drain_broadcasts([])
+    msgs = drain_broadcasts(5)
     assert length(msgs) >= 5, "expected the fixture's writes to broadcast: #{inspect(msgs)}"
 
     raw = "listen-filter-" <> Ecto.UUID.generate()
@@ -59,11 +59,14 @@ defmodule BarkparkWeb.Integration.ListenServerFilterTest do
     {:ok, conn: conn, path: "/w/#{ws.slug}/p/#{proj.slug}/v1/data/listen/#{@ds}", msgs: msgs}
   end
 
-  defp drain_broadcasts(acc) do
+  # Waits for the first `least` broadcasts, at most a second for each, then
+  # takes whatever else is already in the mailbox: the writing process sends
+  # them, so all are there when the write returns.
+  defp drain_broadcasts(least, acc \\ []) do
     receive do
-      {:document_changed, %{event_id: _} = msg} -> drain_broadcasts([msg | acc])
+      {:document_changed, %{event_id: _} = msg} -> drain_broadcasts(least - 1, [msg | acc])
     after
-      300 -> Enum.reverse(acc)
+      if(least > 0, do: 1_000, else: 0) -> Enum.reverse(acc)
     end
   end
 
@@ -215,7 +218,7 @@ defmodule BarkparkWeb.Integration.ListenServerFilterTest do
           @ds
         )
 
-      [msg] = drain_broadcasts([])
+      [msg] = drain_broadcasts(1)
 
       # CONTROL: the memo streams, and a filter on its VISIBLE field matches.
       assert seen(live(ctx.conn, ctx.path, %{"filter" => %{"topic" => "t"}}, [msg])) ==
