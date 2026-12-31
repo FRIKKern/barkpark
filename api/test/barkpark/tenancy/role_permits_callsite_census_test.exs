@@ -76,7 +76,9 @@ defmodule Barkpark.Tenancy.RolePermitsCallsiteCensusTest do
   line-anchored pin reds on any insertion above it, which trains readers to
   re-baseline instead of to read.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   # {relative path, enclosing def/defp name} => the MEMBERSHIP LOAD that guards
   # this site. Every entry's provenance must name a loaded, non-nil membership
