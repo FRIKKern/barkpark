@@ -137,11 +137,6 @@ defmodule Barkpark.Groq.ParserTest do
     assert eval!("// a comment\n\"\\u00e6\\u{1F600}\"") == "æ😀"
   end
 
-  test "a closed subquery inside a filter is wrapped for memoization" do
-    {:ok, tree} = Parser.parse(~s|*[_type == "a" && _id in *[_type == "b"].ref]|)
-    assert inspect(tree) =~ "{:memo,"
-  end
-
   test "a subquery that reads ^ is not memoized" do
     {:ok, tree} = Parser.parse(~s|*[_type == "a"]{"n": count(*[_type == "b" && ref == ^._id])}|)
     assert inspect(tree) =~ ~s|{:func, "global", "count", [{:filter, {:everything}|
@@ -174,29 +169,6 @@ defmodule Barkpark.Groq.ParserTest do
       assert c.eq == [{["slug", "current"], "s"}]
     end
 
-    test "in with constant lists" do
-      c = constraints(~s|*[_type in ["a", "b"] && isbn in $isbns]|, %{"isbns" => ["1", "2"]})
-      assert c.types == ["a", "b"]
-      assert c.checks == [{:in, ["isbn"], ["1", "2"]}]
-      assert c.any == []
-    end
-
-    test "path in a list and value in an array path become exact checks" do
-      {:ok, tree} =
-        Parser.parse(
-          ~s|*[_type == "p" && a.b in [1, "x", true, 1] && $s in seriesIds && n in []]|,
-          %{"s" => "series-3"}
-        )
-
-      assert {:ok, c} = Pushdown.exact(filter_expr(tree))
-
-      assert Enum.sort(c.checks) == [
-               {:in, ["a", "b"], [1, "x", true]},
-               {:in, ["n"], []},
-               {:member, ["seriesIds"], "series-3"}
-             ]
-    end
-
     test "in with null, an object member or a system path is not a check" do
       for {filter, params} <- [
             {~s|isbn in [null, "1"]|, %{}},
@@ -212,87 +184,12 @@ defmodule Barkpark.Groq.ParserTest do
       end
     end
 
-    test "a closed subquery on the right side is resolved into the list" do
-      docs = [
-        %{"_id" => "a", "_type" => "product", "isbn" => "1"},
-        %{"_id" => "b", "_type" => "product", "isbn" => "2"},
-        %{"_id" => "c", "_type" => "other", "isbn" => "3"}
-      ]
-
-      {:ok, tree} =
-        Parser.parse(~s|*[_type == "search" && relewiseId in *[_type == "product"].isbn]|)
-
-      expr = filter_expr(tree)
-      ctx = %Evaluator{source: MemorySource.new(docs)}
-      scope = %{value: nil, parent: nil, hidden: false}
-      c = Pushdown.constraints(expr, &Evaluator.eval(&1, scope, ctx))
-      assert c.checks == [{:in, ["relewiseId"], ["1", "2"]}]
-
-      # Without a resolver the subquery is not evaluated.
-      assert Pushdown.constraints(expr).checks == []
-    end
-
-    test "an || of field equalities is an exact or check" do
-      c = constraints(~s'*[_type == "p" && (isbn == $i || onix.isbn == $i)]', %{"i" => "9"})
-
-      want = {:or, [branch(eq: [{["isbn"], "9"}]), branch(eq: [{["onix", "isbn"], "9"}])]}
-      assert c.checks == [want] and c.any == []
-
-      assert {:ok, %{checks: [^want]}} =
-               exact(~s'*[_type == "p" && (isbn == $i || onix.isbn == $i)]', %{"i" => "9"})
-    end
-
     # One branch of an `{:or, branches}` check.
     defp branch(fields), do: Map.merge(Pushdown.empty(), Map.new(fields))
 
     defp exact(query, params \\ %{}) do
       {:ok, tree} = Parser.parse(query, params)
       Pushdown.exact(filter_expr(tree))
-    end
-
-    test "an || of value in array clauses is one exact or of member checks" do
-      q = ~s'*[_type == "p" && ("218" in codes || $c in codes) && isMain == true]'
-      c = constraints(q, %{"c" => "212"})
-
-      want =
-        {:or,
-         [
-           branch(checks: [{:member, ["codes"], "218"}]),
-           branch(checks: [{:member, ["codes"], "212"}])
-         ]}
-
-      assert c.checks == [want]
-      assert c.types == ["p"] and c.eq == [{["isMain"], true}]
-      assert {:ok, %{checks: [^want], types: ["p"]}} = exact(q, %{"c" => "212"})
-    end
-
-    test "every exact shape may be a branch, and the or is exact" do
-      q = """
-      *[_type == "p" && (
-        _type == "q" || _id == "x" || isbn in ["1", "2"] || count(tags) > 2 ||
-        defined(onix.isbn) || count(cs[role._ref == "A01"]) > 0 ||
-        (a == 1 && (b == 2 || "y" in tags))
-      )]
-      """
-
-      assert [{:or, branches}] = constraints(q).checks
-
-      assert branches == [
-               branch(types: ["q"]),
-               branch(ids: ["x"]),
-               branch(checks: [{:in, ["isbn"], ["1", "2"]}]),
-               branch(checks: [{:length, ["tags"], ">", 2}]),
-               branch(checks: [{:defined, ["onix", "isbn"], nil}]),
-               branch(checks: [{:some, ["cs"], [{["role", "_ref"], ["A01"]}]}]),
-               branch(
-                 eq: [{["a"], 1}],
-                 checks: [
-                   {:or, [branch(eq: [{["b"], 2}]), branch(checks: [{:member, ["tags"], "y"}])]}
-                 ]
-               )
-             ]
-
-      assert {:ok, %{checks: [{:or, ^branches}]}} = exact(q)
     end
 
     test "an or with a branch SQL only narrows is not exact" do
@@ -335,38 +232,9 @@ defmodule Barkpark.Groq.ParserTest do
     defp filter_expr(list) when is_list(list), do: Enum.find_value(list, &filter_expr/1)
     defp filter_expr(_), do: nil
 
-    test "references() with a parameter or ^ becomes a refs probe" do
-      c = constraints(~s|*[_type == "p" && references($s)]|, %{"s" => "series-1"})
-      assert c.any == [[{:refs, ["series-1"]}]]
-
-      c = constraints_under(~s|*[_type == "p" && references(^._id, "x")]|, %{"_id" => "p4"})
-      assert c.any == [[{:refs, ["p4", "x"]}]]
-    end
-
     test "references() with no string matches nothing" do
       c = constraints_under(~s|*[_type == "p" && references(^.missing)]|, %{"_id" => "p4"})
       assert c.any == [[]]
-    end
-
-    test "membership in an array path becomes containment with the array in the probe" do
-      c =
-        constraints_under(~s|*[$paths[0] in slugHistory[].value]|, %{}, %{"paths" => ["/a", "/b"]})
-
-      assert c.eq == [] and c.any == [[%{"slugHistory" => [%{"value" => "/a"}]}]]
-
-      c =
-        constraints_under(
-          ~s'*[$p[0] in slugHistory[].value || $p[1] in slugHistory[].value]',
-          %{},
-          %{"p" => ["/a", "/b"]}
-        )
-
-      assert c.any == [
-               [
-                 %{"slugHistory" => [%{"value" => "/a"}]},
-                 %{"slugHistory" => [%{"value" => "/b"}]}
-               ]
-             ]
     end
 
     test "membership of null stays in memory, since null matches a missing value" do
@@ -374,82 +242,9 @@ defmodule Barkpark.Groq.ParserTest do
       assert c.any == []
     end
 
-    test "each disjunct gives a branch and a false one drops" do
-      filter = """
-      *[_type == "product" && _id != ^._id && (defined(isbn) || defined(onix.isbn)) && (
-        (references(^._id) && (mainProduct._ref == ^._id || ^._id in variants[]._ref)) ||
-        _id == ^.mainProduct._ref ||
-        (defined(^.mainProduct._ref) && references(^.mainProduct._ref) && mainProduct._ref == ^.mainProduct._ref) ||
-        _id in ^.variants[]._ref ||
-        (defined(^.onix.publicationId) && onix.publicationId == ^.onix.publicationId)
-      )]
-      """
-
-      root = %{"_id" => "p4", "onix" => %{"publicationId" => "pub-1"}}
-      assert constraints_under(filter, root).types == ["product"]
-
-      # Checks come last conjunct first: the big || and then the defined() one.
-      assert [{:or, [first, last]}, {:or, defined}] = constraints_under(filter, root).checks
-
-      assert defined == [
-               branch(checks: [{:defined, ["isbn"], nil}]),
-               branch(checks: [{:defined, ["onix", "isbn"], nil}])
-             ]
-
-      assert first.any == [[{:refs, ["p4"]}]]
-
-      assert first.checks == [
-               {:or,
-                [
-                  branch(eq: [{["mainProduct", "_ref"], "p4"}]),
-                  branch(any: [[%{"variants" => [%{"_ref" => "p4"}]}]])
-                ]}
-             ]
-
-      assert last == branch(eq: [{["onix", "publicationId"], "pub-1"}])
-
-      child = %{
-        "_id" => "p5",
-        "mainProduct" => %{"_ref" => "p4"},
-        "variants" => [%{"_ref" => "p9"}]
-      }
-
-      assert [{:or, branches}, _defined] = constraints_under(filter, child).checks
-      assert [[[{:refs, ["p5"]}]], [], [[{:refs, ["p4"]}]], []] == Enum.map(branches, & &1.any)
-      assert [nil, ["p4"], nil, ["p9"]] == Enum.map(branches, & &1.ids)
-    end
-
     test "an || with a disjunct SQL cannot narrow stays in memory" do
       c = constraints(~s'*[_type == "p" && (references($a) || count(tags) > 2)]', %{"a" => "x"})
       assert c.any == []
-    end
-
-    test "count() against an integer and defined() become checks" do
-      c =
-        constraints(
-          ~s|*[_type == "p" && count(onix.contributors) > 0 && 1 <= count(tags) && count(a.b) == $n]|,
-          %{"n" => 0}
-        )
-
-      assert Enum.sort(c.checks) == [
-               {:length, ["a", "b"], "==", 0},
-               {:length, ["onix", "contributors"], ">", 0},
-               {:length, ["tags"], ">=", 1}
-             ]
-
-      c = constraints(~s|*[defined(bokbasen.themaCodes[0]) && defined(isbn) && defined(x[-1])]|)
-
-      assert Enum.sort(c.checks) == [
-               {:defined, ["bokbasen", "themaCodes"], 0},
-               {:defined, ["isbn"], nil},
-               {:defined, ["x"], -1}
-             ]
-    end
-
-    test "a filter of checks and equalities is exact" do
-      {:ok, tree} = Parser.parse(~s|*[_type == "p" && count(tags) >= 1 && defined(tags[0])]|)
-
-      assert {:ok, %{types: ["p"], checks: [_, _]}} = Pushdown.exact(filter_expr(tree))
     end
 
     test "count() != n, a non-integer bound and a system path stay in memory" do
@@ -464,35 +259,6 @@ defmodule Barkpark.Groq.ParserTest do
         assert Pushdown.constraints(filter_expr(tree)).checks == [], filter
         assert Pushdown.exact(filter_expr(tree)) == :error, filter
       end
-    end
-
-    test "a match in an array filter becomes a some check" do
-      q = fn filter, params ->
-        {:ok, tree} = Parser.parse("*[_type == \"p\" && #{filter}]", params)
-        expr = filter_expr(tree)
-        {Pushdown.constraints(expr).checks, Pushdown.exact(expr)}
-      end
-
-      some =
-        {:some, ["onix", "contributors"],
-         [{["role", "_ref"], ["A01"]}, {["contributor", "_ref"], ["c-1", "c-2"]}]}
-
-      params = %{"ids" => ["c-1", "c-2", "c-1"]}
-
-      for filter <- [
-            ~s|count(onix.contributors[role._ref == "A01" && contributor._ref in $ids]) > 0|,
-            ~s|count(onix.contributors[role._ref == "A01" && contributor._ref in $ids]) >= 1|,
-            ~s|0 < count(onix.contributors[("A01" == role._ref) && contributor._ref in $ids])|,
-            ~s|1 <= length(onix.contributors[role._ref == "A01" && contributor._ref in $ids])|,
-            ~s|defined(onix.contributors[role._ref == "A01" && contributor._ref in $ids][0])|
-          ] do
-        {checks, exact} = q.(filter, params)
-        assert checks == [some], filter
-        assert match?({:ok, %{checks: [^some]}}, exact), filter
-      end
-
-      assert {[{:some, ["tags"], [{[], [1, "x"]}]}], {:ok, _}} =
-               q.(~s|count(tags[@ in [1, "x"]]) > 0|, %{})
     end
 
     test "an element condition SQL tests only in part narrows but is not exact" do

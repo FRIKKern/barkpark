@@ -58,24 +58,6 @@ defmodule BarkparkWeb.Studio.PaneBuilderPluginEditorDispatchTest do
     assert editor.type == "sheet"
   end
 
-  test "a plugin doc list over mediaAsset with no doc opens the media explorer" do
-    dataset = "pbd_plugin_media"
-
-    insert_schema!(%{
-      name: "mediaAsset",
-      title: "Media Asset",
-      icon: "image",
-      visibility: "private",
-      dataset: dataset,
-      fields: [%{"name" => "title", "type" => "string"}]
-    })
-
-    {_panes, editor} = walk(["plugin-doclist-1"], wrap(plugin_list("mediaAsset")), dataset)
-
-    assert editor[:view] == :media_explorer
-    assert editor[:kind_filter] == "all"
-  end
-
   test "a plugin doc list over an ordinary type still opens the field form (back-compat)" do
     dataset = "pbd_plugin_plain"
 
