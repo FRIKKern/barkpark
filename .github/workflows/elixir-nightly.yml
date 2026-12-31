@@ -323,7 +323,14 @@ jobs:
             (runs 35499914600 and 35323296944).
             Exit on the `Install libxml2-utils` step instead means the runner's
             apt index, not this repository, and the step log says which.
-        run: bash scripts/file-ci-failure-issue.sh
+        # A scheduled red gets the night's date in its title: one issue per bad
+        # night, never a comment under an old one. elixir-nightly-watch.sh looks
+        # for that title, and files it when this job could not.
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            export CI_FAILURE_KEY="elixir-nightly $(date -u +%F)"
+          fi
+          bash scripts/file-ci-failure-issue.sh
 
   plugin-removal-boot:
     # Plugin test 4 (decision 0020, point 3). For each plugin in priv/plugins,

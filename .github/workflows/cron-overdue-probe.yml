@@ -67,6 +67,7 @@ on:
     # stays out of the required set (generator stage S4).
     paths:
       - "scripts/cron-overdue-probe.sh"
+      - "scripts/elixir-nightly-watch.sh"
       - ".github/workflows/cron-overdue-probe.yml"
       - ".github/workflows/**"
 
@@ -92,6 +93,9 @@ permissions:
   # If this ever 403s, the probe does not go quiet: the dispatch fails, and a
   # failed dispatch is a SCREAM (exit 1) naming the workflow it could not fire.
   actions: write
+  # elixir-nightly-watch.sh files an issue for a night that did not run or was
+  # not green.
+  issues: write
 
 concurrency:
   group: cron-overdue-probe-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
@@ -164,6 +168,16 @@ jobs:
             *) echo "::error::cron-overdue-probe.sh --config-only exited $rc, which is not a verdict it defines"; exit 1 ;;
           esac
 
+      # A missing night is no `critical` row above: that bound is three times the
+      # interval, so three days, and its answer is to start the workflow. This
+      # step tells the owner of the api tests the same morning.
+      - name: Did last night's full Elixir suite run green?
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/elixir-nightly-watch.sh
+
   cron-overdue-harness:
     name: Cron overdue harness
     if: github.event_name == 'pull_request'
@@ -175,6 +189,8 @@ jobs:
         run: bash -n scripts/cron-overdue-probe.sh
       - name: Mutation proofs (--selftest)
         run: bash scripts/cron-overdue-probe.sh --selftest
+      - name: The nightly watch reports a missing night (--selftest)
+        run: bash scripts/elixir-nightly-watch.sh --selftest
       # THE DRIFT, CAUGHT BEFORE IT IS ON MAIN. This job's pull_request paths
       # now include `.github/workflows/**` for this step alone: adding a
       # `schedule:` without a classification line is the exact change that
