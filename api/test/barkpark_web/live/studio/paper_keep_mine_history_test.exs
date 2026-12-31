@@ -25,7 +25,7 @@ defmodule BarkparkWeb.Studio.PaperKeepMineHistoryTest do
   @table %{
     "id" => "table",
     "type" => "table",
-    "rows" => [%{"cells" => [%{"content" => [%{"type" => "text", "value" => "Cell"}]}]}]
+    "rows" => [[[%{"type" => "text", "value" => "Cell"}]]]
   }
   @section %{
     "id" => "sec",
