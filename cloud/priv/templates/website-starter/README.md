@@ -46,21 +46,18 @@ BARKPARK_SERVER_TOKEN=barkpark-dev-token
 
 ## Contact form
 
-`app/contact/` posts to `POST /v1/data/mutate/:dataset`, which **always requires a
-token** — anonymous callers can read a public dataset but can never write to it.
-The Server Action therefore attaches `BARKPARK_SERVER_TOKEN` itself
-(`app/contact/actions.ts`); it is not on `barkpark.config.ts`, so the credential
-stays out of any module a client component could import. With the token unset the
-form fails on every submission.
+By default, `/contact` explains that the site is not accepting messages and links
+to the About page. Sites created by Barkpark Cloud have a read-only token.
 
-Create the `contact` document type in Studio before pointing the form at a real
-project — `schemas/contact.ts` is the shape it writes. Keep it
-`visibility: 'private'`: submissions carry a visitor's email address and must not
-be readable over the public anonymous read path this site uses for its content.
+To accept messages on your own site, create the private `contact` document type
+from `schemas/contact.ts` in Studio. Verify that `BARKPARK_SERVER_TOKEN` can
+create documents in this project, then set `BARKPARK_CONTACT_FORM=1` on the
+server. The page checks `GET /v1/tokens/current` for `write` or `admin` before
+showing the form. If the check fails, the form stays hidden.
 
-A failed submission shows the visitor one fixed sentence; the upstream detail goes
-to the server log only (`lib/submission-error.ts`), because the raw error can name
-your API host, dataset, workspace/project slugs, or schema fields.
+The server saves messages with the visitor’s name and email address. Keep the
+schema private. If a submission fails, visitors see an error. With JavaScript
+enabled, the form keeps their text in the browser for another try.
 
 ## Realtime revalidation
 
