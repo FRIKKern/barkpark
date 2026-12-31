@@ -7,8 +7,8 @@
 // so it keeps exactly one URL and an id never shadows another document's slug.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { scaffold } from '../src/scaffold'
 
 interface Doc {
@@ -53,9 +53,12 @@ vi.mock('@barkpark/nextjs/server', () => ({
 // The starters' barkpark.config.ts only exists once scaffold() renders it, so
 // each starter is generated through the REAL generator and its lib imported
 // from there.
+const HERE = path.dirname(fileURLToPath(import.meta.url))
 let tmpRoot = ''
 beforeAll(async () => {
-  tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'cba-slugless-'))
+  // Inside the package, so the starters resolve the same workspace SDK entry as
+  // the mocks above.
+  tmpRoot = await fs.mkdtemp(path.join(HERE, '..', '.cba-slugless-'))
   for (const template of ['blog-starter', 'website-starter'] as const) {
     await scaffold({
       template,
