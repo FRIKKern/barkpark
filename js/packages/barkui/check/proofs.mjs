@@ -43,8 +43,8 @@ export function surfacesOf(ctx) {
 // `motion`: the reduced-motion setting the page opens with; the lights are read under both (see motionFails).
 // `clock`: the page's own timers (setTimeout, Date, its animation frames) run on a clock the check moves (see
 // pressed); the check's worlds keep real time.
-export async function open(ctx, { width = 1440, height = 900, js = true, mobile = false, scale = 1, motion = 'reduce', clock = false } = {}) {
-  const create = () => ctx.browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, javaScriptEnabled: js, colorScheme: 'light', reducedMotion: motion, isMobile: mobile, hasTouch: mobile })
+export async function open(ctx, { width = 1440, height = 900, js = true, mobile = false, scale = 1, motion = 'reduce', clock = false, colorScheme = 'light', forcedColors = 'none' } = {}) {
+  const create = () => ctx.browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, javaScriptEnabled: js, colorScheme, forcedColors, reducedMotion: motion, isMobile: mobile, hasTouch: mobile })
   const context = await (ctx.partPages ? ctx.partPages.open(create) : create())
   try {
     checkPage(context)
@@ -60,7 +60,7 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
     // A blank page in the same context, where things are drawn alone for reference (see drawn.mjs). It opens before the
     // census is set, which is given both pages (docs/PARTS.md "The top layer").
     const ref = await context.newPage()
-    const at = { part: ctx.part, skin: ctx.skin, scheme: 'light', surface: 'base', partPages: ctx.partPages }
+    const at = { part: ctx.part, skin: ctx.skin, scheme: colorScheme, surface: 'base', partPages: ctx.partPages }
     // The reference page links the same faces as the showroom. It loads them as labels are laid out (drawn.mjs).
     shareDeadline(page, ref)
     await limit(() => ref.goto(new URL('reference.html', ctx.url).href), 15000, 'opening the reference page', ref)
@@ -387,6 +387,32 @@ export const stopFails = (r2) => {
   if (r2.fail) return [`focus on ${r2.at}: ${r2.fail}`]
   return Number.isFinite(r2.ratio) ? [] : [`focus on ${r2.at}: its ring edge reads ${r2.ratio}, not a number, so it cannot be measured at 3:1`]
 }
+
+/** UI SDK keeps the href on a link in a disabled group. It should take the disabled button's colour. */
+async function forcedToolbar(ctx, scheme) {
+  const page = await open(ctx, { colorScheme: scheme, forcedColors: 'active' })
+  try {
+    const fail = await page.barkCheck((mode) => {
+      if (!matchMedia('(forced-colors: active)').matches || !matchMedia(`(prefers-color-scheme: ${mode})`).matches)
+        return 'the browser did not apply the requested colours'
+      const bar = document.querySelector('#toolbar-document[data-slot="toolbar"]')
+      const link = bar?.querySelector('a[href][data-slot="toolbar-link"]:not([data-disabled])')
+      const off = bar?.querySelector('a[href][data-slot="toolbar-link"][data-disabled][aria-disabled="true"]')
+      const action = bar?.querySelector('button[data-slot="toolbar-button"][data-disabled][aria-disabled="true"]')
+      if (!link || !off || !action) return 'expected a working link, a disabled link and a disabled button in the Document toolbar'
+      window.__barkCheck.restyle('the clean look set', () => bar.parentElement.setAttribute('data-look', 'clean'))
+      const [enabled, disabled, button] = [link, off, action].map((el) => getComputedStyle(el).color)
+      if (disabled !== button || disabled === enabled)
+        return `disabled link ${disabled} should match disabled button ${button} and differ from enabled link ${enabled}`
+      return null
+    }, scheme)
+    await stillStyled(ctx, page, 'forced colours')
+    return fail ? [`clean toolbar, forced colours, ${scheme}: ${fail}`] : []
+  } finally {
+    await closePage(page)
+  }
+}
+
 export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const traces = {}
   const sig = {}
@@ -424,6 +450,9 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const views = viewList(viewSkins(ctx, skins))
   // The keys on the highlight, once for the part, before the views (keyFails).
   bad.light.push(...(await keyFails(ctx, part)))
+  if (part.name === 'toolbar') {
+    for (const scheme of ['light', 'dark']) bad[scheme].push(...(await forcedToolbar(ctx, scheme)))
+  }
   /** One view read on `page`; `keep` takes what it adds to the light. */
   const readAView = async (page, names, { skin, scheme }, keep) => {
     const surfaceTo = async (x) => {
