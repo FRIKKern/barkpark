@@ -11,7 +11,15 @@ defmodule BarkparkWeb.GroqControllerTest do
   @dataset "groq_ds"
   @version "v2025-02-19"
 
-  setup do
+  # The site below is the same for every test: it is written once, and each
+  # test rolls back to a savepoint over it.
+  @moduletag :module_sandbox
+
+  setup_all do
+    Barkpark.DataCase.start_module_sandbox!()
+    # As ConnCase does before each test, but the site is written before that.
+    Barkpark.DataCase.reset_plugins_env()
+
     {:ok, ws} = Tenancy.create_workspace(%{slug: "groq-ws-a", name: "GROQ A"})
     {:ok, proj} = Tenancy.create_project(ws, %{slug: "site", name: "Site"})
     {:ok, ws_b} = Tenancy.create_workspace(%{slug: "groq-ws-b", name: "GROQ B"})
@@ -69,6 +77,9 @@ defmodule BarkparkWeb.GroqControllerTest do
 
     token = "groq-a-#{System.unique_integer([:positive])}"
     {:ok, _} = Auth.create_token(token, "groq A", @dataset, ["read", "write"], ws.id)
+
+    # What the publishes started in the background ends before the first test.
+    Barkpark.DataCase.drain_owned_tasks(self(), %{})
 
     {:ok, token: token, scope: scope}
   end
