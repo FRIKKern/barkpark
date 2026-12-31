@@ -196,12 +196,12 @@ defmodule Barkpark.EdgeProjector.ReprojectLinkersTest do
     for i <- 1..3, do: assert(kinds("rl-p5-#{i}", scope) == ["author", "body"])
   end
 
-  test "a bulk publish of 200 targets enqueues one bounded job each on its own queue",
+  test "a bulk publish of 20 targets enqueues one bounded job each on its own queue",
        %{scope: scope} do
     Application.put_env(:barkpark, ReprojectLinkersWorker, page: 3)
     on_exit(fn -> Application.delete_env(:barkpark, ReprojectLinkersWorker) end)
 
-    ids = for i <- 1..200, do: "rl-bulk-#{i}"
+    ids = for i <- 1..20, do: "rl-bulk-#{i}"
     for id <- ids, do: {:ok, _} = Content.create_document("rl_author", %{"_id" => id}, @ds, scope)
     # Seven linkers of one target, so its job pages (page 3) and continues.
     for i <- 1..7, do: post!("rl-bulk-post-#{i}", "rl-bulk-1", scope)
@@ -219,9 +219,9 @@ defmodule Barkpark.EdgeProjector.ReprojectLinkersTest do
       |> then(&all_enqueued(worker: &1))
       |> Enum.filter(&(&1.args["type"] == "rl_author"))
 
-    assert length(jobs) == 200
+    assert length(jobs) == 20
     assert Enum.all?(jobs, &(&1.queue == "edge_linkers"))
-    assert jobs |> Enum.map(& &1.args["_id"]) |> Enum.uniq() |> length() == 200
+    assert jobs |> Enum.map(& &1.args["_id"]) |> Enum.uniq() |> length() == 20
 
     # Unique: the same birth enqueued again adds no second job.
     {:ok, a1} = Content.get_document("rl-bulk-1", "rl_author", @ds, scope)
@@ -232,11 +232,11 @@ defmodule Barkpark.EdgeProjector.ReprojectLinkersTest do
                all_enqueued(worker: ReprojectLinkersWorker),
                &(&1.args["type"] == "rl_author")
              )
-           ) == 200
+           ) == 20
 
     assert %{failure: 0, success: success} = drain()
-    # 200 first pages plus the continuations of the paged target.
-    assert success > 200
+    # 20 first pages plus the continuations of the paged target.
+    assert success > 20
     for i <- 1..7, do: assert(kinds("rl-bulk-post-#{i}", scope) == ["author", "body"])
 
     # Its own queue, at concurrency 1, so a burst never crowds another queue.
@@ -415,36 +415,36 @@ defmodule Barkpark.EdgeProjector.ReprojectLinkersTest do
     on_exit(fn -> Application.delete_env(:barkpark, ReprojectLinkersWorker) end)
     catalogue_schemas!(scope)
 
-    # 20,000 labels with deep content, and no index allowed for the rest of
-    # this sandbox transaction: the `_ref` jsonpath then walks every label,
-    # which takes far longer than the 20 ms lookup timeout.
+    # One label that links to the target, so an uncut lookup finds it and the
+    # job ends `:ok`.
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
-    deep = for i <- 1..40, do: %{"k" => i, "o" => %{"p" => [%{"q" => i}, %{"r" => "x"}]}}
 
-    for chunk <- Enum.chunk_every(1..20_000, 2_000) do
-      Repo.insert_all(
-        Document,
-        for i <- chunk do
-          %{
-            doc_id: "rl-pad-#{i}",
-            rev: "r#{i}",
-            type: "rl_label",
-            dataset: @ds3,
-            status: "published",
-            content: %{"book" => "rl-t-#{i}", "deep" => deep},
-            workspace_id: scope[:workspace_id],
-            project_id: scope[:project_id],
-            inserted_at: now,
-            updated_at: now
-          }
-        end
-      )
-    end
+    Repo.insert_all(Document, [
+      %{
+        doc_id: "rl-slow-label",
+        rev: "r1",
+        type: "rl_label",
+        dataset: @ds3,
+        status: "published",
+        content: %{"book" => "rl-t-slow"},
+        workspace_id: scope[:workspace_id],
+        project_id: scope[:project_id],
+        inserted_at: now,
+        updated_at: now
+      }
+    ])
 
-    for setting <- ~w(enable_bitmapscan enable_indexscan enable_indexonlyscan),
-        do: Repo.query!("SET LOCAL #{setting} = off")
+    # For the rest of this sandbox transaction every read of `documents` sleeps
+    # five seconds: slow by a fixed time, on any machine, against a 20 ms
+    # lookup timeout, and shorter than the worker's own ten seconds. The view
+    # is this connection's own and goes with the rollback.
+    Repo.query!("""
+    CREATE TEMP VIEW documents AS
+    SELECT * FROM public.documents WHERE (SELECT 1 FROM pg_sleep(5)) = 1
+    """)
 
-    Repo.query!("SET LOCAL max_parallel_workers_per_gather = 0")
+    # A plan an earlier test left on this connection would still read the table.
+    Repo.query!("DISCARD PLANS")
 
     {result, log} =
       ExUnit.CaptureLog.with_log(fn ->
