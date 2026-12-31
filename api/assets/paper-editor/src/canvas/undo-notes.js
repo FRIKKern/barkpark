@@ -210,7 +210,16 @@ function notedIn(branch, kind) {
 }
 function noted(state, kind) {
   const { done, undone } = historyOf(state)?.getState(state) || {};
-  return [...notedIn(done, kind), ...notedIn(undone, kind)];
+  const all = [...notedIn(done, kind), ...notedIn(undone, kind)];
+  if (kind === "words") return all;
+  // A change of theirs is noted in both branches, and what is found here is noted anew: a mark counts once, or each save doubles it.
+  const seen = new Map(); // where ─► the marks noted there
+  return all.filter(({ from, to, mark, now = [] }) => {
+    const there = seen.get(`${from}-${to}`) || [];
+    if (there.some((each) => each.mark === mark && Mark.sameSet(each.now, now))) return false;
+    seen.set(`${from}-${to}`, [...there, { mark, now }]);
+    return true;
+  });
 }
 
 // The text of a line, or of the box it is in, by its id.

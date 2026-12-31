@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { mount, run, tick } from "./__mounted_canvas.mjs";
 import { DEBOUNCE_MS } from "../contract.js";
+import { theirs as notesOf } from "./undo-notes.js";
 
 const NO = "Can't undo this: it has been changed elsewhere since.";
 const saved = () => tick(DEBOUNCE_MS + 40);
@@ -272,6 +273,86 @@ cases.push(["words and a link in one save", async () => {
   p.canvas.redo();
   await saved();
   assert.deepEqual(p.now().store.content, around(link(3)("siden")).content);
+}]);
+
+// I have one step undone and one left to undo. They link a word, and go on writing in the same box, `times` times:
+// for each time, how many marks were noted as theirs, and how long it took. Stops when it runs away.
+const goesOn = {
+  section: (n) => ({ type: "section", title: "t", blocks: [{ id: "a", ...around(n ? link(2)("siden") : text("siden")) }, { id: "b", ...says(text(`mer${"x".repeat(n)}`)) }] }),
+  list: (n) => ({ type: "list", ordered: false, items: [[text("se "), n ? link(2)("siden") : text("siden")], ...Array.from({ length: n + 1 }, (_, i) => [text(`p${i}`)])] }),
+};
+async function keepsWriting(shape, times) {
+  const p = await open(shape(0));
+  p.replace("two", "two three");
+  await tick(560); // a new step for the undo
+  p.replace("three", "four");
+  await saved();
+  p.canvas.undo();
+  await saved();
+  const [notes, took] = [[], []];
+  p.editor.on("transaction", ({ transaction }) => {
+    notes.push(Math.max(0, ...transaction.mapping.maps.map((map) => notesOf.get(map)?.forms.filter(({ mark }) => mark).length ?? 0)));
+  });
+  for (let n = 1; n <= times && (notes.at(-1) ?? 0) < 500; n++) {
+    const start = performance.now();
+    p.theirs(shape(n));
+    took.push(performance.now() - start);
+  }
+  return { p, notes, took };
+}
+for (const [name, shape] of Object.entries(goesOn)) cases.push([`they link, and save 25 times more: ${name}`, async () => {
+  const { p, notes } = await keepsWriting(shape, 26);
+  assert.ok(Math.max(...notes) > 0, "their link is noted");
+  assert.ok(Math.max(...notes) <= 4, `the same link is noted once, not again for each save: ${notes.join(" ")}`);
+  p.canvas.undo();
+  p.canvas.redo();
+  await saved();
+  assert.deepEqual(p.now().store, { ...shape(26), id: "p1" }, "theirs stands");
+}], [`they link, and save 100 times: the last is as quick as the first: ${name}`, async () => {
+  const { took } = await keepsWriting(shape, 100);
+  const middle = (list) => [...list].sort((a, b) => a - b)[list.length >> 1];
+  const [early, late] = [middle(took.slice(10, 30)), middle(took.slice(-20))];
+  const said = `${took.length} saves, ms: ${took.map((ms) => ms.toFixed(1)).join(" ")}`;
+  if (process.env.TIMES) console.log(`      ${name}: ${said}`);
+  assert.equal(took.length, 100, said);
+  assert.ok(took.at(-1) <= 50, said);
+  assert.ok(late <= 2 * early + 5, said);
+}]);
+// They link three times while I have words not saved: in another block, in the same line, or in the same box.
+// `live`: the page takes their change while I write; otherwise it waits. My words stay on the page, and are saved.
+const linked = (n) => (n ? link(n)("siden") : text("siden"));
+for (const live of [true, false]) for (const [name, first] of Object.entries({
+  "another block": (n) => around(linked(n)),
+  "the same line": (n) => says(text("se "), linked(n), text(" two")),
+  "the same section": (n) => ({ type: "section", title: "t", blocks: [{ id: "a", ...around(linked(n)) }, { id: "b", ...says(text("two")) }] }),
+  "the same list": (n) => ({ type: "list", ordered: false, items: [[text("se "), linked(n)], [text("two")]] }),
+})) cases.push([`they link while I have words not saved in ${name}, ${live ? "live" : "waiting"}`, async () => {
+  const canvas = await mount({}, [{ id: "p1", ...first(0) }, ...(name === "another block" ? [{ id: "p2", ...says(text("two")) }] : [])]);
+  canvas.liveRemote = live;
+  let server = structuredClone(canvas.blocks);
+  canvas.addEventListener("bp-canvas-ops", ({ detail: { ops } }) => {
+    for (const { op, id, patch } of ops) {
+      assert.equal(op, "patch-block");
+      const save = (block) => ({ ...block, ...(block.blocks && { blocks: block.blocks.map(save) }), ...(block.id === id && structuredClone(patch)) });
+      server = server.map(save);
+    }
+    canvas.applyServerBlocks(structuredClone(server));
+  });
+  const { view } = canvas._editor;
+  let at = null;
+  view.state.doc.descendants((node, pos) => { if (node.isText && node.text.includes("two")) at = pos + node.text.indexOf("two") + 3; });
+  view.dispatch(view.state.tr.insertText(" mine", at));
+  for (const n of [1, 2, 3]) {
+    server[0] = { ...structuredClone(first(n)), id: "p1" };
+    canvas.applyServerBlocks(structuredClone(server));
+    assert.ok(view.state.doc.textContent.includes("two mine"), "my words are on the page");
+  }
+  await saved();
+  await saved();
+  assert.ok(view.state.doc.textContent.includes("two mine"), "my words are on the page after the save");
+  assert.ok(JSON.stringify(server).includes("two mine"), "my words are saved");
+  assert.equal(canvas.hasPendingChanges(), false);
+  if (name === "another block" || name === "the same section") assert.match(JSON.stringify(server), /example.com\/3/, "and so is their link");
 }]);
 
 await run(cases);
