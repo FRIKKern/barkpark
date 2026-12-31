@@ -11,6 +11,7 @@
 //   • watchdog-ignores-settle   → the disarm probe reds (a rendered diagram
 //                                 later degrades to the placeholder)
 //   • delete-the-loading-label  → the working-state probe reds
+import { treeText as textOf } from './support/text'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 
 import {
@@ -64,25 +65,6 @@ function postHeight(px: number): void {
   act(() => {
     onMessage({ nativeEvent: { data: JSON.stringify({ kind: 'height', px }) } })
   })
-}
-
-/** Every string leaf the mounted tree paints. */
-function textOf(tree: ReactTestRenderer): string {
-  const out: string[] = []
-  const walk = (node: unknown): void => {
-    if (node === null || node === undefined || typeof node === 'boolean') return
-    if (typeof node === 'string' || typeof node === 'number') {
-      out.push(String(node))
-      return
-    }
-    if (Array.isArray(node)) {
-      for (const child of node) walk(child)
-      return
-    }
-    walk((node as { children?: unknown }).children ?? null)
-  }
-  walk(tree.toJSON())
-  return out.join(' ')
 }
 
 function mount(source = SOURCE): ReactTestRenderer {

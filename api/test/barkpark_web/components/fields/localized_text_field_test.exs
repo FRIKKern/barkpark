@@ -106,6 +106,17 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextFieldTest do
   end
 
   describe "render — per-language inputs" do
+    test "each language keeps its leading blank lines when the browser drops the first newline" do
+      html =
+        render_component(&LocalizedTextField.localized_text_field/1, %{
+          field: localized_field(languages: ["nob", "eng", "deu", "fra", "spa"]),
+          value: %{"nob" => "\nOne", "eng" => "\n\nTwo", "deu" => "Plain", "fra" => ""}
+        })
+
+      assert Regex.scan(~r/<textarea[^>]*>(.*?)<\/textarea>/s, html, capture: :all_but_first) ==
+               [["\n\nOne"], ["\n\n\nTwo"], ["Plain"], [""], [""]]
+    end
+
     test "renders one textarea per declared language" do
       html =
         render_component(&LocalizedTextField.localized_text_field/1, %{

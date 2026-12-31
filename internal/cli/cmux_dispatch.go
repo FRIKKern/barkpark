@@ -35,38 +35,17 @@ var (
 		p, err := exec.LookPath("cmux")
 		return p, err == nil
 	}
-	// cmuxSpawn launches ONE agent pane. It returns an error the caller logs;
-	// the default execs `cmux new-workspace …` and Start()s it (never Wait).
-	cmuxSpawn = defaultCmuxSpawn
+	// Tests can intercept launches. Otherwise use the path found for this batch.
+	cmuxSpawn func(id, cwd, cmd string) error
 )
 
 // runCmuxDispatchCommand handles `bp cmux dispatch`. With --claim it takes the
 // tasks on the server itself, so on production it asks: once for the whole batch,
 // before the board is read. Without --claim it only opens panes.
 func runCmuxDispatchCommand(out *writer, g globals, ctx manifest.Context, args []string) int {
-	if cmuxDispatchClaims(g, args) && needsProdConfirm(g, ctx, nil, g.yes) {
-		if !confirmProdWrite(out, manifest.Command{Noun: "cmux", Verb: "dispatch"}, ctx) {
-			out.errf("aborted: prod write not confirmed")
-			return exitUsage
-		}
-	}
 	return runCmuxDispatch(out, g, ctx, args)
 }
 
-// cmuxDispatchClaims is true when this dispatch may claim tasks. The help, a dry
-// run, a machine without cmux and a flag that is refused claim none.
-func cmuxDispatchClaims(g globals, args []string) bool {
-	if g.help || g.dryRun || !hasFlag(args, "--claim") {
-		return false
-	}
-	if _, err := parseFrontierFlags(stripFlag(args, "--claim")); err != nil {
-		return false
-	}
-	_, installed := cmuxLookPath()
-	return installed
-}
-
-// runCmuxDispatch is the dispatch itself, after the question.
 func runCmuxDispatch(out *writer, g globals, ctx manifest.Context, args []string) int {
 	if g.help {
 		printCmuxDispatchHelp(out)
@@ -83,6 +62,21 @@ func runCmuxDispatch(out *writer, g globals, ctx manifest.Context, args []string
 		return usageErrf(out, func() { printCmuxDispatchHelp(out) }, "%v", err)
 	}
 	dryRunFlag := g.dryRun || hasFlag(args, "--dry-run")
+	cmuxPath, cmuxPresent := cmuxLookPath()
+	dryRun := dryRunFlag || !cmuxPresent
+	claim := claimFlag && !dryRun
+	if claim && needsProdConfirm(out, ctx, g.yes) {
+		if !confirmProdWrite(out, manifest.Command{Noun: "cmux", Verb: "dispatch"}, ctx) {
+			out.errf("aborted: prod write not confirmed")
+			return exitUsage
+		}
+	}
+	spawn := cmuxSpawn
+	if spawn == nil {
+		spawn = func(id, cwd, cmd string) error {
+			return exec.Command(cmuxPath, "new-workspace", "--name", id, "--cwd", cwd, "--command", cmd).Start()
+		}
+	}
 
 	client := apiclient.New(apiclient.Config{
 		BaseURL:     ctx.Server,
@@ -102,11 +96,6 @@ func runCmuxDispatch(out *writer, g globals, ctx manifest.Context, args []string
 	board := taskboard.BuildBoard(snap, taskboard.RepoContext{}, now)
 	// The ONE interference model — imported, never reimplemented (design §4).
 	picks := taskboard.Frontier(snap, details, board.Now, now, opts)
-
-	// Dry-run is forced when cmux is absent: you cannot spawn what isn't
-	// installed, so we degrade to printing the plan and say so honestly.
-	cmuxPath, cmuxPresent := cmuxLookPath()
-	dryRun := dryRunFlag || !cmuxPresent
 
 	cwd, _ := os.Getwd()
 
@@ -155,7 +144,7 @@ func runCmuxDispatch(out *writer, g globals, ctx manifest.Context, args []string
 		// is named instead. Claiming is a mutation, so it is suppressed under
 		// dry-run (which spawns nothing anyway).
 		worker, epoch := "", 0
-		if claimFlag && !dryRun {
+		if claim {
 			w := dispatchClaimWorkerID(id)
 			resources := sortedFiles(taskboard.FilesOf(p.Task))
 			// WRITE-FENCE EXEMPTION (builtinWriteCensus, dispCannotLie): the
@@ -204,7 +193,7 @@ func runCmuxDispatch(out *writer, g globals, ctx manifest.Context, args []string
 			out.outf("%s", plan)
 			continue
 		}
-		if err := cmuxSpawn(id, cwd, cmd); err != nil {
+		if err := spawn(id, cwd, cmd); err != nil {
 			// One bad surface never aborts the batch (design §7).
 			out.userErr("dispatch: spawn %s failed: %v", id, err)
 			failed++
@@ -307,11 +296,6 @@ func cmuxInvocation(bareID, cwd, cmd string) string {
 	return "cmux new-workspace --name " + shellSingleQuote(bareID) +
 		" --cwd " + shellSingleQuote(cwd) +
 		" --command " + shellSingleQuote(cmd)
-}
-
-func defaultCmuxSpawn(bareID, cwd, cmd string) error {
-	c := exec.Command("cmux", "new-workspace", "--name", bareID, "--cwd", cwd, "--command", cmd)
-	return c.Start() // Start, never Wait — dispatch returns immediately; panes live on
 }
 
 // shellSingleQuote wraps s in single quotes with embedded ' rendered as the

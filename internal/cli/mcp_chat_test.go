@@ -13,10 +13,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/FRIKKern/barkpark/internal/apiclient"
 	"github.com/FRIKKern/barkpark/internal/manifest"
@@ -512,5 +515,134 @@ func TestChatReadTailClampNotice(t *testing.T) {
 	}
 	if !strings.Contains(text, "since = the highest seq") {
 		t.Errorf("truncation notice must name the since escape hatch, got tail %q", text[len(text)-200:])
+	}
+}
+
+// Exercise the advertised cursor through MCP and the real since query.
+func tailReader(t *testing.T, s *apiclient.ChatSession) func(map[string]any, bool) string {
+	t.Helper()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		since, _ := strconv.Atoi(r.URL.Query().Get("since"))
+		tail := *s
+		for len(tail.Messages) > 0 && tail.Messages[0].Seq <= since {
+			tail.Messages = tail.Messages[1:]
+		}
+		json.NewEncoder(w).Encode(tail)
+	}))
+	t.Cleanup(api.Close)
+	cs := newChatToolSession(t, manifest.Context{Server: api.URL, Token: "tok"})
+	return func(next map[string]any, wantError bool) string {
+		t.Helper()
+		args := map[string]any{"session_id": s.ID}
+		for k, v := range next {
+			args[k] = v
+		}
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "chat_read_tail", Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := mcpContentText(res)
+		if res.IsError != wantError || len(text) > mcpToolResultMaxBytes || !utf8.ValidString(text) || !json.Valid([]byte(text)) {
+			t.Fatalf("error=%t, bytes=%d, valid JSON=%t: %.100s", res.IsError, len(text), json.Valid([]byte(text)), text)
+		}
+		return text
+	}
+}
+
+func TestChatReadTailPages(t *testing.T) {
+	short := apiclient.ChatMessage{Seq: 2, Role: "user", SourceMarkdown: "start"}
+	long := apiclient.ChatMessage{Seq: 7, Role: "assistant", SourceMarkdown: strings.Repeat("å🌊<&\"\n", 9000) + "end"}
+	last := apiclient.ChatMessage{Seq: 11, Role: "user", SourceMarkdown: "last"}
+	many := make([]apiclient.ChatMessage, 55)
+	for i := range many {
+		many[i] = apiclient.ChatMessage{Seq: i + 1, Role: "user", SourceMarkdown: strings.Repeat("x", 1000)}
+	}
+	for name, rows := range map[string][]apiclient.ChatMessage{
+		"empty": nil, "fits": {short, last}, "large draft": {short}, "many": many, "alone": {long},
+		"first": {long, last}, "middle": {short, long, last}, "last": {short, long},
+		"large blocks": {{Seq: 3, Role: "assistant", Blocks: json.RawMessage(`["` + strings.Repeat("🌊", 13000) + `"]`)}},
+		"over 1 MiB":   {{Seq: 1, Role: "user", SourceMarkdown: strings.Repeat("å", 530000)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := apiclient.ChatSession{ID: "sample", Status: "idle", Messages: rows}
+			if name == "large draft" {
+				s.Draft = strings.Repeat("d", mcpToolResultMaxBytes)
+			}
+			read := tailReader(t, &s)
+			original, _ := json.Marshal(s)
+			var got []apiclient.ChatMessage
+			var next map[string]any
+			var parts strings.Builder
+			for n := 0; ; n++ {
+				if n > 100 {
+					t.Fatal("cursor did not finish")
+				}
+				text := read(next, false)
+				if len(original) <= mcpToolResultMaxBytes && text != string(original) {
+					t.Fatal("a fitting response changed")
+				}
+				var page struct {
+					Messages []apiclient.ChatMessage
+					Part     string `json:"message_part"`
+					Next     map[string]any
+				}
+				if err := json.Unmarshal([]byte(text), &page); err != nil {
+					t.Fatal(err)
+				}
+				if page.Next != nil && !strings.Contains(text, "since = the highest seq read in full") {
+					t.Fatal("missing continuation instructions")
+				}
+				if page.Part != "" {
+					row, _ := json.Marshal(rows[len(got)])
+					if len(page.Messages) != 0 || len(row) < mcpToolResultMaxBytes {
+						t.Fatal("split a fitting row or mixed parts and rows")
+					}
+					parts.WriteString(page.Part)
+					if page.Next["offset"] == nil {
+						var msg apiclient.ChatMessage
+						if err := json.Unmarshal([]byte(parts.String()), &msg); err != nil {
+							t.Fatal(err)
+						}
+						got = append(got, msg)
+						parts.Reset()
+					}
+				} else {
+					got = append(got, page.Messages...)
+				}
+				next = page.Next
+				if next == nil {
+					break
+				}
+				since := 0
+				if len(got) != 0 {
+					since = got[len(got)-1].Seq
+				}
+				if next["since"] != float64(since) || (parts.Len() > 0 && next["offset"] != float64(parts.Len())) {
+					t.Fatalf("wrong continuation after %d complete messages: %v", len(got), next)
+				}
+			}
+			if parts.Len() != 0 || !reflect.DeepEqual(got, rows) {
+				t.Fatalf("transcript differs: got %d messages, want %d", len(got), len(rows))
+			}
+		})
+	}
+}
+
+func TestChatReadTailInvalidContinuation(t *testing.T) {
+	s := apiclient.ChatSession{ID: "sample", Messages: []apiclient.ChatMessage{
+		{Seq: 4, Role: "user", SourceMarkdown: strings.Repeat("å", mcpToolResultMaxBytes)},
+	}}
+	read := tailReader(t, &s)
+	var page struct{ Next map[string]any }
+	if err := json.Unmarshal([]byte(read(nil, false)), &page); err != nil || page.Next == nil {
+		t.Fatal("missing continuation")
+	}
+	offset := page.Next["offset"]
+	page.Next["offset"] = 999999
+	read(page.Next, true)
+	page.Next["offset"] = offset
+	s.Messages[0].SourceMarkdown = "edited"
+	if !strings.Contains(read(page.Next, true), "restart") {
+		t.Fatal("must explain how to restart the changed row")
 	}
 }

@@ -431,12 +431,8 @@ func (c *Client) Mutate(mutations []map[string]interface{}) error {
 	return err
 }
 
-// MutateResults sends a mutation batch and returns the per-mutation results.
-// Callers that need the server's outcome (e.g. Create, which needs the
-// generated drafts.<type>-<n> id back) use this; Mutate keeps the legacy
-// error-only signature. A success response whose body fails to decode returns
-// nil results, not an error — the mutation itself committed.
-func (c *Client) MutateResults(mutations []map[string]interface{}) ([]MutationResult, error) {
+// A nil receipt on HTTP success leaves the outcome unknown.
+func (c *Client) mutate(mutations []map[string]any, checkSave bool) (*mutationReceipt, error) {
 	endpoint := c.scopedURL("/v1/data/mutate/" + c.Dataset)
 	body, err := json.Marshal(map[string]interface{}{"mutations": mutations})
 	if err != nil {
@@ -463,13 +459,20 @@ func (c *Client) MutateResults(mutations []map[string]interface{}) ([]MutationRe
 		return nil, humanAPIError(resp.StatusCode, respBody)
 	}
 
-	var out struct {
-		Results []MutationResult `json:"results"`
+	var out mutationReceipt
+	var raw json.RawMessage
+	var target any = &out
+	if checkSave {
+		target = &raw
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	dec := json.NewDecoder(resp.Body)
+	if dec.Decode(target) != nil || dec.Decode(&struct{}{}) != io.EOF {
 		return nil, nil
 	}
-	return out.Results, nil
+	if checkSave && (!uniqueSaveFields(json.NewDecoder(bytes.NewReader(raw)), true) || json.Unmarshal(raw, &out) != nil) {
+		return nil, nil
+	}
+	return &out, nil
 }
 
 // humanAPIError turns the server's error envelope into a one-line human

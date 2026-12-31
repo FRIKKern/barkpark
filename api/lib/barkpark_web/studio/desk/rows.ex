@@ -164,6 +164,16 @@ defmodule BarkparkWeb.Studio.Desk.Rows do
 
   def order(_sort), do: nil
 
+  @doc """
+  `order/1`, and for a name the order `schema` declares under it
+  (`desk.sortOrderings`): what a list read in `sort` is ordered by.
+  """
+  @spec order(String.t() | nil, map() | nil) :: term()
+  def order(sort, schema) do
+    order(sort) ||
+      Enum.find_value(PaneBuilder.sort_options(schema), &(&1.name == sort && &1.order))
+  end
+
   defp spec(part) do
     case String.split(part, ":") do
       [field, dir] when dir in ["asc", "desc"] ->

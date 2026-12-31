@@ -65,7 +65,7 @@ func runInstanceStudioToken(out *writer, g globals, args []string) int {
 	// Without a workspace or a credential nothing is minted, and studioTokenMint
 	// says why, so there is nothing to ask about.
 	_, err := parseInstanceStudioTokenArgs(args, ctx.Workspace)
-	if err == nil && ctx.Token != "" && needsProdConfirm(g, ctx, nil, g.yes) {
+	if err == nil && ctx.Token != "" && needsProdConfirm(out, ctx, g.yes) {
 		if !confirmProdWrite(out, manifest.Command{Noun: "instance", Verb: "studio-token"}, ctx) {
 			out.errf("aborted: prod write not confirmed")
 			return exitUsage

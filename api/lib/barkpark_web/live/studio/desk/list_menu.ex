@@ -3,7 +3,9 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
   A desk list's "…" menu (J25, J55), the TanStack Studio's `ListMenu`
   (`app/src/components/Structure.tsx`): "List options" opens the sorts, the
   type's own orderings first (or its title field), then Last Edited,
-  Created and Default sort. A pick reads the list again in that order.
+  Created and Default sort. A pick reads the list again in that order, and a
+  search of it too; with no pick a search is ranked (`ListSearch`), an order
+  no sort here names, so none is checked.
 
   The pick sticks per type and per editor in the same place the TanStack
   Studio keeps it, `Barkpark.UserPrefs` key `"studio.lists"`
@@ -37,7 +39,13 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
     doc: "the sort the list reads in with no pick (`default/2`)"
   )
 
+  attr(:drawn, :any,
+    default: :list,
+    doc: "the order of the rows on screen (`ListSearch.sorted/1`)"
+  )
+
   attr(:orderings, :list, default: [])
+  attr(:aliases, :map, default: %{})
   attr(:named, :list, default: [], doc: "the type's `desk.sortOrderings` (`%{name, title}`)")
   attr(:myself, :any, required: true)
 
@@ -47,13 +55,24 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
   )
 
   def menu(assigns) do
-    # No pick reads in the default order: its item carries the check, and
-    # "Default sort" says it is already in use, as the TanStack Studio's.
+    # A search defaults to relevance. Only a list compares the full default
+    # order, while keeping the check on the name the editor picked.
+    {current, at_default?} =
+      case assigns.drawn do
+        {:search, sorted} ->
+          {sorted, is_nil(assigns.sort)}
+
+        :list ->
+          order = Map.get(assigns.aliases, assigns.sort, assigns.sort)
+          {assigns.sort || assigns.default, is_nil(order) or order == assigns.default}
+      end
+
     assigns =
       assign(assigns,
         menu_id: assigns.id <> "-menu",
-        current: assigns.sort || assigns.default,
-        at_default?: is_nil(assigns.sort) or assigns.sort == assigns.default
+        choices: choices(assigns.orderings, assigns.named),
+        current: current,
+        at_default?: at_default?
       )
 
     ~H"""
@@ -80,7 +99,7 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
     >
       <Menu.label>{gettext("Actions")}</Menu.label>
       <.item
-        :for={choice <- choices(@orderings, @named)}
+        :for={choice <- @choices}
         label={choice.label}
         sort={choice.sort}
         checked={choice.sort == @current}
@@ -91,7 +110,7 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
       <.item
         label={gettext("Default sort")}
         sort=""
-        checked={false}
+        checked={@drawn == :list and @at_default? and not Enum.any?(@choices, &(&1.sort == @current))}
         disabled={@at_default? && gettext("Already using the default sort order")}
         menu_id={@menu_id}
         myself={@myself}
@@ -162,32 +181,41 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
       ]
   end
 
+  @typep menu :: %{orderings: [map()], sorts: [String.t()], default: String.t(), aliases: map()}
+
   @doc """
   Each type's list menu, read once with the desk tree, as the TanStack
   Studio holds its schemas: a list's read pays nothing for its menu.
   `orderings` are the type's own (`Rows.orderings/1`); `sorts` every sort a
   pick or a kept pref may name for the type (`pick/2`).
   """
-  @spec menus(String.t(), keyword()) :: %{
-          String.t() => %{orderings: [map()], sorts: [String.t()], default: String.t()}
-        }
+  @spec menus(String.t(), keyword()) :: %{String.t() => menu()}
   def menus(dataset, scope) do
     for schema <- Content.list_schemas(dataset, scope), into: %{} do
       orderings = Rows.orderings(schema)
       title = TitleDerivation.preview_title_field(schema) || "title"
+      named = PaneBuilder.sort_options(schema)
 
       sorts =
         Enum.map(orderings, & &1.sort) ++
-          Enum.map(PaneBuilder.sort_options(schema), & &1.name) ++
+          Enum.map(named, & &1.name) ++
           ["#{title}:asc", "#{title}:desc", "updated", "created"]
 
-      default = first_sort(PaneBuilder.desk_order(nil, schema))
-      {schema.name, %{orderings: orderings, sorts: Enum.uniq(sorts), default: default}}
+      # Rows resolves built-ins and expressions before it tries a named sort.
+      aliases =
+        for opt <- named,
+            is_nil(Rows.order(opt.name)),
+            into: %{"title" => "title:asc"},
+            do: {opt.name, expression(opt.order)}
+
+      default = expression(PaneBuilder.desk_order(nil, schema))
+      menu = %{orderings: orderings, sorts: Enum.uniq(sorts), default: default, aliases: aliases}
+      {schema.name, menu}
     end
   end
 
   @doc """
-  The sort a list reads in with no pick, as a menu sort: the first ordering
+  The sort a list reads in with no pick, as a menu sort: the full order
   PaneBuilder reads it in (`PaneBuilder.desk_order/3`), the list's own desk
   node's when it declares them, else its type's (`type_default`, from
   `menus/2`). None declared, it reads by last edit, as the TanStack Studio's
@@ -197,13 +225,15 @@ defmodule BarkparkWeb.Studio.Desk.ListMenu do
   @spec default(String.t(), map() | nil) :: String.t()
   def default(type_default, node) do
     case node && Map.get(node, :orderings) do
-      orderings when is_list(orderings) -> first_sort(PaneBuilder.desk_order(nil, nil, orderings))
+      orderings when is_list(orderings) -> expression(PaneBuilder.desk_order(nil, nil, orderings))
       _ -> type_default
     end
   end
 
-  defp first_sort([{:field, field, dir} | _]), do: "#{field}:#{dir}"
-  defp first_sort(_order), do: "updated"
+  defp expression([]), do: "updated"
+
+  defp expression(order),
+    do: Enum.map_join(order, ",", fn {:field, field, dir} -> "#{field}:#{dir}" end)
 
   @doc """
   `sort` when the type offers it (`menus/2`'s `sorts`), else nil: the

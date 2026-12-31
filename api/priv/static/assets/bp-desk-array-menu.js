@@ -479,15 +479,16 @@
         place(m);
       }
     };
-    var up = function () {
+    var finish = function (ev) {
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      if (ev.type === "pointercancel") return settle();
       drop();
     };
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
   });
 
   window.BarkparkDeskArrayMenu = { open: open, close: close };

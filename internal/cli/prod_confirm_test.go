@@ -151,14 +151,12 @@ func TestBuiltinWritesAskALocalServerNamedProduction(t *testing.T) {
 	}
 }
 
-// Any other local server is written to without a question, as before: one with
-// another name, one that is called production and says itself that it is not,
-// and one that sends no manifest and so has told bp no name.
+// A fresh production:false settles the question regardless of the manifest.
 func TestBuiltinWritesDoNotAskOtherLocalServers(t *testing.T) {
 	for _, server := range []struct{ name, meta string }{
-		{"barkpark", `{}`},
+		{"barkpark", `{"production":false}`},
 		{"production", `{"production":false}`},
-		{"", `{}`},
+		{"", `{"production":false}`},
 	} {
 		for command, c := range builtinGuardedWrites(t) {
 			t.Run(command+" on "+server.name, func(t *testing.T) {
@@ -169,6 +167,16 @@ func TestBuiltinWritesDoNotAskOtherLocalServers(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Test servers for unrelated writes explicitly identify as development.
+// Leave requests redirected here from nonlocal test addresses alone.
+func serveDevelopmentMeta(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodGet || r.URL.Path != "/v1/meta" || !isLocalHost("http://"+r.Host) {
+		return false
+	}
+	_, _ = io.WriteString(w, `{"production":false}`)
+	return true
 }
 
 // A server that is not local asks by its address alone: bp does not fetch the

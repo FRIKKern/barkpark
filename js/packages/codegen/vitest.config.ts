@@ -8,6 +8,6 @@ export default defineConfig({
       reporter: ['text', 'lcov', 'json'],
       include: ['src/**'],
     },
-    setupFiles: ['../../test-utils/vitest.setup.ts'],
+    // No shared msw setup: tests that fetch pass in their own fetch, and msw took longer to load than the test files.
   },
 })

@@ -154,6 +154,236 @@ root@guerrilla.example.invalid
 === case guerrilla-logs-grep/empty: op=guerrilla-logs-grep
 needle must be 4-64 chars of [A-Za-z0-9_-]
 === exit 1
+=== case tilkobling-prove/ok: op=tilkobling-prove [NEEDLE=$(ignored)] [BOX_IP=10.0.0.7;id]
+cloud=ja
+guerrilla=ja
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> ssh argc=14
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+-o
+--- argv[7]
+BatchMode=yes
+--- argv[8]
+-o
+--- argv[9]
+IdentitiesOnly=yes
+--- argv[10]
+-o
+--- argv[11]
+ConnectTimeout=20
+--- argv[12]
+root@cp.example.invalid
+--- argv[13]
+true
+--- stdin: 0 bytes
+>>> ssh argc=14
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+-o
+--- argv[7]
+BatchMode=yes
+--- argv[8]
+-o
+--- argv[9]
+IdentitiesOnly=yes
+--- argv[10]
+-o
+--- argv[11]
+ConnectTimeout=20
+--- argv[12]
+root@guerrilla.example.invalid
+--- argv[13]
+true
+--- stdin: 0 bytes
+=== exit 0
+=== case tilkobling-prove/cloud-nei: op=tilkobling-prove [CP_OPS_STUB_REACH_NO=cp.example.invalid]
+cloud=nei
+guerrilla=ja
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> ssh argc=14
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+-o
+--- argv[7]
+BatchMode=yes
+--- argv[8]
+-o
+--- argv[9]
+IdentitiesOnly=yes
+--- argv[10]
+-o
+--- argv[11]
+ConnectTimeout=20
+--- argv[12]
+root@cp.example.invalid
+--- argv[13]
+true
+--- stdin: 0 bytes
+>>> ssh argc=14
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+-o
+--- argv[7]
+BatchMode=yes
+--- argv[8]
+-o
+--- argv[9]
+IdentitiesOnly=yes
+--- argv[10]
+-o
+--- argv[11]
+ConnectTimeout=20
+--- argv[12]
+root@guerrilla.example.invalid
+--- argv[13]
+true
+--- stdin: 0 bytes
+=== exit 1
+=== case tilkobling-prove/guerrilla-nei: op=tilkobling-prove [CP_OPS_STUB_REACH_NO=guerrilla.example.invalid]
+cloud=ja
+guerrilla=nei
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> ssh argc=14
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+-o
+--- argv[7]
+BatchMode=yes
+--- argv[8]
+-o
+--- argv[9]
+IdentitiesOnly=yes
+--- argv[10]
+-o
+--- argv[11]
+ConnectTimeout=20
+--- argv[12]
+root@cp.example.invalid
+--- argv[13]
+true
+--- stdin: 0 bytes
+>>> ssh argc=14
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+-o
+--- argv[7]
+BatchMode=yes
+--- argv[8]
+-o
+--- argv[9]
+IdentitiesOnly=yes
+--- argv[10]
+-o
+--- argv[11]
+ConnectTimeout=20
+--- argv[12]
+root@guerrilla.example.invalid
+--- argv[13]
+true
+--- stdin: 0 bytes
+=== exit 1
+=== case tilkobling-prove/empty-host: op=tilkobling-prove [GUERRILLA_HOST=]
+cloud=ja
+guerrilla=nei
+--- side channel: the stub ssh's report (the arm itself prints none of it)
+>>> ssh argc=14
+--- argv[0]
+-i
+--- argv[1]
+/tmp/deploy_key
+--- argv[2]
+-o
+--- argv[3]
+StrictHostKeyChecking=yes
+--- argv[4]
+-o
+--- argv[5]
+UserKnownHostsFile=deploy/known_hosts
+--- argv[6]
+-o
+--- argv[7]
+BatchMode=yes
+--- argv[8]
+-o
+--- argv[9]
+IdentitiesOnly=yes
+--- argv[10]
+-o
+--- argv[11]
+ConnectTimeout=20
+--- argv[12]
+root@cp.example.invalid
+--- argv[13]
+true
+--- stdin: 0 bytes
+=== exit 1
 === case guerrilla-db-probe/ok: op=guerrilla-db-probe [NEEDLE=$(ignored)]
 >>> ssh argc=8
 --- argv[0]
