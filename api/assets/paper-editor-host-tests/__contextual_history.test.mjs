@@ -390,6 +390,57 @@ try {
   } finally {
     Date.now = realNow;
   }
+
+  // A peer save announced while an unanswered Undo heads the queue: the step
+  // cannot carry keep_mine, so Keep mine ends it, and the edit behind it still
+  // gets its own conflict question.
+  const replaceNext = (url) => {
+    nextPicker.meta = { url };
+    nextPicker.dispatchEvent(new window.CustomEvent("bp-change", {
+      bubbles: true, detail: { value: JSON.stringify({ url }) },
+    }));
+  };
+  const keepButton = () =>
+    window.document.querySelector('[data-bp-paper-conflict] [data-action="keep"]');
+  replaceNext("https://example.test/second.jpg");
+  const second = calls.at(-1);
+  settleSaved(second, 42, {
+    changed: true,
+    history_step: { version: 1, ref: second.payload.request_id, action: "undo" },
+  });
+  await tick();
+  undo.click();
+  await tick();
+  assert.equal(calls.at(-1).name, "paper-history-step");
+  assert.equal(calls.at(-1).payload.if_rev, 42);
+  replaceNext("https://example.test/third.jpg");
+  settleReply(null);
+  await tick();
+  nextHook._exitCoordinator.observeRevision({
+    rev: 43, source: window.document.querySelector("main"),
+    observedDocumentKey: "production:paper:next", apply() {},
+  });
+  const beforeKeep = calls.length;
+  keepButton().click();
+  await tick();
+  assert.equal(calls.slice(beforeKeep).some(({ name }) => name === "paper-history-step"), false,
+    "Keep mine never sends a history step on the peer's revision");
+  assert.equal(undo.dataset.paperHistoryState, "blocked");
+  assert.match(status.textContent, /no longer matches the current document/i);
+  assert.equal(calls.length, beforeKeep + 1, "the edit behind the step is sent, not lost");
+  const behind = calls.at(-1);
+  assert.equal(behind.payload.if_rev, 42, "on its own revision, so the server asks about it");
+  assert.equal("keep_mine" in behind.payload, false);
+  settleReply({
+    saved: false, conflict: true, request_id: behind.payload.request_id, current_rev: 43,
+  });
+  await tick();
+  keepButton().click();
+  assert.equal(calls.at(-1).payload.if_rev, 43);
+  assert.equal(calls.at(-1).payload.keep_mine, true, "its Keep mine is marked");
+  settleSaved(calls.at(-1), 44);
+  await tick();
+  assert.equal(window.document.querySelector("[data-bp-paper-conflict]"), null);
   nextHook.destroyed();
 
   console.log("PASS contextual history: FIFO, opaque retry, redo policy, terminal state, identity reset, native keys");

@@ -17,10 +17,22 @@ defmodule BarkparkWeb.Studio.PaperKeepMineHistoryTest do
 
   alias Barkpark.{Content, Repo}
   alias Barkpark.Content.Revision
+  alias Barkpark.PortableDoc.TableEditing
 
   @dataset "production"
   @slug "2026-12-31-keep-mine-history"
   @said "This edit was not saved. Your text is still here."
+  @table %{
+    "id" => "table",
+    "type" => "table",
+    "rows" => [%{"cells" => [%{"content" => [%{"type" => "text", "value" => "Cell"}]}]}]
+  }
+  @section %{
+    "id" => "sec",
+    "type" => "section",
+    "title" => "Pricing",
+    "blocks" => [%{"id" => "sec-h", "type" => "heading", "level" => 2, "text" => "Pricing"}]
+  }
 
   setup do
     prev = System.get_env("BARKPARK_PAPER_CANVAS")
@@ -46,7 +58,7 @@ defmodule BarkparkWeb.Studio.PaperKeepMineHistoryTest do
     blocks =
       for {id, text} <- [{"p-one", "First."}, {"p-two", "Second."}] do
         %{"id" => id, "type" => "paragraph", "content" => [%{"type" => "text", "value" => text}]}
-      end
+      end ++ [@table, @section]
 
     {:ok, _paper} =
       Content.upsert_paper(
@@ -94,6 +106,29 @@ defmodule BarkparkWeb.Studio.PaperKeepMineHistoryTest do
       )
 
     render_hook(view, "paper-ops", params)
+    assert_reply(view, reply)
+    reply
+  end
+
+  # The cell edit both writers make: `text` in the table's only cell.
+  defp save_cell(view, text, rev, extra \\ %{}) do
+    {:ok, projection} = TableEditing.project(@table)
+    cell = %{"area" => "body", "row" => 0, "column" => 0, "content" => content(text)}
+
+    params =
+      Map.merge(
+        %{
+          "op" => "patch-table-cells",
+          "id" => "table",
+          "shape" => projection.shape,
+          "cells" => [cell],
+          "request_id" => Ecto.UUID.generate(),
+          "if_rev" => rev
+        },
+        extra
+      )
+
+    render_hook(view, "paper-op", params)
     assert_reply(view, reply)
     reply
   end
@@ -206,6 +241,52 @@ defmodule BarkparkWeb.Studio.PaperKeepMineHistoryTest do
         assert [_only] = history_with("C wrote this.")
       end
 
+      # The table already says what A wrote, so nothing is saved, but A's next
+      # save goes out on the answered revision without `keep_mine`.
+      test "one that changes nothing keeps B's words before the save behind it",
+           %{a: a, b: b} do
+        b_rev = conflict(a, b)
+        assert %{saved: true, rev: b_rev} = save_cell(b, "Same.", b_rev)
+
+        assert %{saved: true, changed: false, rev: ^b_rev} =
+                 save_cell(a, "Same.", b_rev, %{"keep_mine" => true})
+
+        assert [_only] = history_with("B wrote this.")
+
+        assert %{saved: true} = save(a, "p-one", "A's.", b_rev)
+        assert stored("p-one") == "A's."
+        assert [kept] = history_with("B wrote this.")
+        assert text_of(kept.content["blocks"], "p-two") == "And B wrote that."
+      end
+
+      test "a second one on the same revision adds no second row", %{a: a, b: b} do
+        b_rev = conflict(a, b)
+        assert %{saved: true, rev: b_rev} = save_cell(b, "Same.", b_rev)
+        keep = %{"keep_mine" => true}
+        assert %{saved: true, rev: ^b_rev} = save_cell(a, "Same.", b_rev, keep)
+        assert %{saved: true, rev: ^b_rev} = save_cell(a, "Same.", b_rev, keep)
+        assert %{saved: true} = save(a, "p-one", "A's.", b_rev, keep)
+        assert [_only] = history_with("B wrote this.")
+      end
+
+      test "one that changes nothing is not answered as saved when the history fails",
+           %{a: a, b: b} do
+        b_rev = conflict(a, b)
+        assert %{saved: true, rev: b_rev} = save_cell(b, "Same.", b_rev)
+        fail_history!("RAISE EXCEPTION 'bp_test: history is down'")
+
+        reply = save_cell(a, "Same.", b_rev, %{"keep_mine" => true})
+        assert %{saved: false, rejected: "history_not_saved", reason: @said} = reply
+        assert stored("p-one") == "B wrote this."
+      end
+
+      test "an ordinary save that changes nothing adds no row", %{a: a, b: b} do
+        b_rev = conflict(a, b)
+        assert %{saved: true, rev: b_rev} = save_cell(b, "Same.", b_rev)
+        assert %{saved: true, changed: false} = save_cell(a, "Same.", b_rev)
+        assert history_with("B wrote this.") == []
+      end
+
       test "without a revision it is refused", %{a: a, b: b} do
         conflict(a, b)
         assert %{saved: false} = save(a, "p-one", "A's.", nil, %{"keep_mine" => true})
@@ -229,6 +310,32 @@ defmodule BarkparkWeb.Studio.PaperKeepMineHistoryTest do
     assert_reply(a, %{saved: true})
     refute stored("p-one") == "B wrote this."
     assert [_only] = history_with("B wrote this.")
+  end
+
+  # The insert replaces nothing itself, but moves A past B's revision, and what
+  # A wrote behind it goes out without `keep_mine`.
+  @tag :requires_plugins
+  test "Keep mine on a master insert keeps B's words before the save behind it", %{conn: conn} do
+    {a, b} = {studio(conn), studio(conn)}
+    render_hook(a, "paper-save-master", %{"block_id" => "sec"})
+    assert_reply(a, %{saved: true, master: %{id: master_id}})
+    b_rev = conflict(a, b)
+
+    render_hook(a, "paper-insert-master", %{
+      "master_id" => master_id,
+      "after_id" => "p-two",
+      "request_id" => Ecto.UUID.generate(),
+      "if_rev" => b_rev,
+      "keep_mine" => true
+    })
+
+    assert_reply(a, %{saved: true, rev: rev})
+    assert [_only] = history_with("B wrote this.")
+
+    assert %{saved: true} = save(a, "p-one", "A's.", rev)
+    assert stored("p-one") == "A's."
+    assert [kept] = history_with("B wrote this.")
+    assert kept.content["rev"] == b_rev
   end
 
   test "an ordinary save leaves the history as it was", %{conn: conn} do
