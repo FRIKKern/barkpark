@@ -2,7 +2,7 @@ defmodule Barkpark.StudioChat.Runtime.CodexSchemaTest do
   use ExUnit.Case, async: true
 
   @schema_root Path.expand(
-                 "../../../../priv/codex_app_server_schema/0.144.1/schema",
+                 "../../../fixtures/codex_app_server_schema/0.144.1/schema",
                  __DIR__
                )
   @manifest_path Path.join(Path.dirname(@schema_root), "manifest.json")
