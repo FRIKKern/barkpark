@@ -26,6 +26,11 @@ import {
   BarkparkSchemaMismatchError,
   BarkparkTimeoutError,
   BarkparkValidationError,
+  type BarkparkAPIErrorOptions,
+  type BarkparkConflictErrorOptions,
+  type BarkparkErrorOptions,
+  type BarkparkRateLimitErrorOptions,
+  type BarkparkSchemaMismatchErrorOptions,
 } from './errors'
 import {
   DEFAULT_READ_POLICY,
@@ -94,10 +99,11 @@ export interface TransportResult<T> {
 // Helpers
 // ----------------------------------------------------------------------------
 
-// Reads the names only: `new Headers(h)` throws a raw TypeError on a value fetch
-// refuses, and that error belongs inside the fetch try/catch.
-function hasHeader(h: Record<string, string>, name: string): boolean {
-  return Object.keys(h).some((k) => k.toLowerCase() === name)
+// Every spelling of one header name in `h`. Reads the names only: `new Headers(h)`
+// throws a raw TypeError on a value fetch refuses, and that error belongs inside
+// the fetch try/catch.
+function headerKeys(h: Record<string, string>, name: string): string[] {
+  return Object.keys(h).filter((k) => k.toLowerCase() === name.toLowerCase())
 }
 
 function parseRetryAfter(raw: string | null): number | undefined {
@@ -111,6 +117,11 @@ function parseRetryAfter(raw: string | null): number | undefined {
 
 function strOrUndefined(v: unknown): string | undefined {
   return typeof v === 'string' && v.length > 0 ? v : undefined
+}
+
+// The null check is load-bearing: typeof null === 'object'.
+function objOrUndefined(v: unknown): Record<string, unknown> | undefined {
+  return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : undefined
 }
 
 // Read the response body text with the SAME error taxonomy as the fetch-level
@@ -152,26 +163,20 @@ async function decodeErrorAndThrow(
     try {
       parsed = JSON.parse(raw)
     } catch {
-      const apiOpts: { status: number; body: unknown; url: string; requestId?: string } = {
-        status,
-        body: raw,
+      throw new BarkparkAPIError('unexpected non-JSON response', {
         url,
-      }
-      if (requestIdHeader !== undefined) apiOpts.requestId = requestIdHeader
-      throw new BarkparkAPIError('unexpected non-JSON response', apiOpts)
+        status,
+        requestId: requestIdHeader,
+        body: raw,
+      } as BarkparkAPIErrorOptions)
     }
   }
 
-  const errorField =
-    parsed !== null && typeof parsed === 'object' && 'error' in parsed
-      ? (parsed as { error?: unknown }).error
-      : undefined
+  const root = objOrUndefined(parsed)
+  const errorField = root?.['error']
 
   // Canonical envelope: `error` is an object ({code, message, request_id, hint}).
-  const envelope =
-    typeof errorField === 'object' && errorField !== null
-      ? (errorField as Record<string, unknown>)
-      : undefined
+  const envelope = objOrUndefined(errorField)
 
   // Bare string-valued `error` (e.g. {"error":"not_found"} from some admin /
   // legacy endpoints, or the pre-canonical {"error":"halted","reason":…}).
@@ -180,26 +185,20 @@ async function decodeErrorAndThrow(
   // this, a string `error` was cast to an object and read as {}, so `serverCode`
   // came back undefined and the message degraded to a bare `HTTP <status>`.
   const bareCode = strOrUndefined(errorField)
-  const bareReason =
-    parsed !== null && typeof parsed === 'object'
-      ? strOrUndefined((parsed as { reason?: unknown }).reason)
-      : undefined
+  const bareReason = strOrUndefined(root?.['reason'])
 
   const code = envelope ? strOrUndefined(envelope['code']) : bareCode
   const message =
     (envelope ? strOrUndefined(envelope['message']) : (bareReason ?? bareCode)) ??
     `HTTP ${String(status)}`
   const requestId = pickRequestId(envelope) ?? requestIdHeader
-  const hint = envelope ? strOrUndefined(envelope['hint']) : undefined
-  // `!== null` is load-bearing: typeof null === 'object', so without it a
+  const hint = strOrUndefined(envelope?.['hint'])
+  // The null check in objOrUndefined matters here: without it a
   // `details: null` envelope (a normal Phoenix changeset-less 422) sets
   // details = null, and the 422 branch's `Object.entries(details)` then throws a
   // raw TypeError that escapes the error taxonomy (the caller loses the status,
   // serverCode, message, and request_id and gets a non-BarkparkError).
-  const details =
-    envelope && typeof envelope['details'] === 'object' && envelope['details'] !== null
-      ? (envelope['details'] as Record<string, unknown>)
-      : undefined
+  const details = objOrUndefined(envelope?.['details'])
 
   // The envelope's top-level `reason` — a sub-code sibling to `code`/`message`
   // inside the canonical `error` object (api/lib/barkpark/content/errors.ex
@@ -208,7 +207,7 @@ async function decodeErrorAndThrow(
   // the PRE-canonical bare-string-`error` shape's sibling `reason` used only as
   // a message fallback — this one rides the canonical object envelope through
   // to the thrown error unchanged.
-  const reason = envelope ? strOrUndefined(envelope['reason']) : undefined
+  const reason = strOrUndefined(envelope?.['reason'])
 
   // `hint` + `serverCode` + `details` + `reason` live on `base`, which is spread
   // into every error's options below, so the server's fix-suggestion, its
@@ -220,20 +219,18 @@ async function decodeErrorAndThrow(
   // serverCode is what lets a caller distinguish e.g. `mfa_required` from
   // `invalid_credentials` (both BarkparkAuthError) — `code` stays the class
   // name for the cross-bundle instanceof fallback.
-  const base: {
-    url: string
-    status: number
-    requestId?: string
-    hint?: string
-    serverCode?: string
-    details?: Record<string, unknown>
-    reason?: string
-  } = { url, status }
-  if (requestId !== undefined) base.requestId = requestId
-  if (hint !== undefined) base.hint = hint
-  if (code !== undefined) base.serverCode = code
-  if (details !== undefined) base.details = details
-  if (reason !== undefined) base.reason = reason
+  //
+  // A field the server left out is `undefined` here. The error constructors skip
+  // undefined values, so it never becomes a property of the thrown error.
+  const base = {
+    url,
+    status,
+    requestId,
+    hint,
+    serverCode: code,
+    details,
+    reason,
+  } as BarkparkErrorOptions
 
   // 401 / 403 auth-class. BarkparkAuthError is documented as "401/403 or token
   // invalid" — a 403 (token lacks permission, CORS/CSRF rejection) is the same
@@ -262,41 +259,32 @@ async function decodeErrorAndThrow(
     const headerMs = parseRetryAfter(response.headers.get('retry-after'))
     const bodySec = details?.['retry_after']
     const retryAfterMs = typeof bodySec === 'number' ? Math.max(0, bodySec * 1000) : headerMs
-    const opts: typeof base & { retryAfterMs?: number } = { ...base }
-    if (retryAfterMs !== undefined) opts.retryAfterMs = retryAfterMs
-    throw new BarkparkRateLimitError(message, opts)
+    throw new BarkparkRateLimitError(message, {
+      ...base,
+      retryAfterMs,
+    } as BarkparkRateLimitErrorOptions)
   }
 
   // 412 / precondition_failed — optimistic concurrency
   if (status === 412 || code === 'precondition_failed') {
-    const expected = strOrUndefined(details?.['expected'])
-    const actualRev = strOrUndefined(details?.['actual'])
-    const opts: typeof base & { serverEtag?: string; serverDoc?: unknown } = { ...base }
-    if (expected !== undefined) opts.serverEtag = expected
-    if (actualRev !== undefined) opts.serverDoc = { rev: actualRev }
-    throw new BarkparkConflictError(message, opts)
+    const rev = strOrUndefined(details?.['actual'])
+    throw new BarkparkConflictError(message, {
+      ...base,
+      serverEtag: strOrUndefined(details?.['expected']),
+      serverDoc: rev && { rev },
+    } as BarkparkConflictErrorOptions)
   }
 
   // apiVersion / schema-hash mismatch
   if (code === 'schema_mismatch' || code === 'apiversion_mismatch') {
-    const opts: typeof base & {
-      clientApiVersion?: string
-      serverMinApiVersion?: string
-      serverMaxApiVersion?: string
-      localSchemaHash?: string
-      remoteSchemaHash?: string
-    } = { ...base }
-    const cv = strOrUndefined(details?.['client_api_version'])
-    const minV = strOrUndefined(details?.['server_min_api_version'])
-    const maxV = strOrUndefined(details?.['server_max_api_version'])
-    const lh = strOrUndefined(details?.['local_schema_hash'])
-    const rh = strOrUndefined(details?.['remote_schema_hash'])
-    if (cv !== undefined) opts.clientApiVersion = cv
-    if (minV !== undefined) opts.serverMinApiVersion = minV
-    if (maxV !== undefined) opts.serverMaxApiVersion = maxV
-    if (lh !== undefined) opts.localSchemaHash = lh
-    if (rh !== undefined) opts.remoteSchemaHash = rh
-    throw new BarkparkSchemaMismatchError(message, opts)
+    throw new BarkparkSchemaMismatchError(message, {
+      ...base,
+      clientApiVersion: strOrUndefined(details?.['client_api_version']),
+      serverMinApiVersion: strOrUndefined(details?.['server_min_api_version']),
+      serverMaxApiVersion: strOrUndefined(details?.['server_max_api_version']),
+      localSchemaHash: strOrUndefined(details?.['local_schema_hash']),
+      remoteSchemaHash: strOrUndefined(details?.['remote_schema_hash']),
+    } as BarkparkSchemaMismatchErrorOptions)
   }
 
   // 422 / validation_failed — Phoenix `details` is field→[msg] map per w6.3
@@ -327,9 +315,7 @@ async function decodeErrorAndThrow(
   }
 
   // Everything else → generic API error with body + status.
-  const genericOpts: typeof base & { body?: unknown } = { ...base }
-  genericOpts.body = parsed ?? raw
-  throw new BarkparkAPIError(message, genericOpts)
+  throw new BarkparkAPIError(message, { ...base, body: parsed ?? raw })
 }
 
 function pickPolicy(opts: TransportRequestOptions): RetryPolicy {
@@ -377,8 +363,6 @@ export async function request<T>(
   // Headers are shared across retries — a stable Idempotency-Key (set once below
   // for 'on-idempotency-key' writes) rides every attempt so dedup can collapse them.
   const headers: Record<string, string> = buildBaseHeaders()
-  // Drop only our default, before merging caller and hook headers.
-  if (opts.rawBody) delete headers['Content-Type']
   if (config.token !== undefined && config.token.length > 0) {
     headers['Authorization'] = `Bearer ${config.token}`
   }
@@ -388,15 +372,16 @@ export async function request<T>(
   if (tagPrefix.length > 0) {
     headers['X-Barkpark-Request-Tag'] = `${tagPrefix}-${uuidv7()}`
   }
-  if (opts.rawBody && opts.headers) {
-    for (const key of Object.keys(headers)) {
-      if (hasHeader(opts.headers, key.toLowerCase())) delete headers[key]
+  if (opts.rawBody) {
+    // Drop our own content type, and every default the caller names in any case.
+    for (const name of ['content-type', ...Object.keys(opts.headers ?? {})]) {
+      for (const key of headerKeys(headers, name)) delete headers[key]
     }
   }
   Object.assign(headers, opts.headers)
 
   const policy = pickPolicy(opts)
-  if (opts.retryPolicy === 'on-idempotency-key' && !hasHeader(headers, 'idempotency-key')) {
+  if (opts.retryPolicy === 'on-idempotency-key' && !headerKeys(headers, 'idempotency-key')[0]) {
     // One stable key set ONCE, shared by every attempt (including attempt 1), so
     // the server's hash(raw_key, token, method, path) dedup collapses a retried
     // write onto the original — a lost-response-then-retry can't double-apply it.
@@ -418,6 +403,9 @@ export async function request<T>(
   const deadlineMs = opts.deadlineMs ?? config.deadlineMs
   if (deadlineMs !== undefined && deadlineMs > 0) policy.deadlineAt = Date.now() + deadlineMs
 
+  const timeoutError = (url: string, cause: unknown) =>
+    new BarkparkTimeoutError('request timed out', { url, cause, timeoutMs })
+
   return retry<TransportResult<T>>(
     async (attempt) => {
       // Per-attempt timeout + user-signal combination.
@@ -436,7 +424,7 @@ export async function request<T>(
       // removeEventListener is idempotent, so it is safe after the signal fired.
       let removeSignalListener: (() => void) | undefined
 
-      if (timeoutMs !== undefined && timeoutMs > 0) {
+      if (timeoutMs > 0) {
         const ctrl = new AbortController()
         timeoutTimer = setTimeout(() => {
           timedOut = true
@@ -457,9 +445,8 @@ export async function request<T>(
       // Attempt-wide teardown: EVERY exit from here on -- a returned
       // TransportResult, a thrown typed error, a retry, a caller abort, a
       // throwing onBeforeRequest hook -- unwinds through this finally, which is
-      // the only place the caller-signal listener above is guaranteed to be
-      // dropped. (The inner finally below covers the timeout timer only, and
-      // only from after the hook onward.)
+      // the one place that drops the caller-signal listener above and clears the
+      // timeout timer.
       try {
         const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
         const reqCtx: RequestContext = {
@@ -477,47 +464,40 @@ export async function request<T>(
           method: reqCtx.method,
           headers: reqCtx.headers,
         }
-        const { body } = reqCtx
-        if (body !== undefined) {
-          // All non-string BodyInit types have platform tags, including buffer views.
-          // Reading the tag works across realms and without globals like Blob.
-          const traits = body as {
-            [Symbol.toStringTag]?: string
-            [Symbol.asyncIterator]?: unknown
-          } | null
-          const tag = traits?.[Symbol.toStringTag]
-          // Node's fetch also takes its own streams and any other async iterable.
-          const isStream = tag === 'ReadableStream' || !!traits?.[Symbol.asyncIterator]
-          const isForm =
-            tag === 'FormData' || (typeof FormData !== 'undefined' && body instanceof FormData)
-          if (isForm || (opts.rawBody && (tag || isStream))) {
-            init.body = body as BodyInit
+        // All non-string BodyInit types have platform tags, including buffer views.
+        // Reading the tag works across realms and without globals like Blob.
+        const body = reqCtx.body as
+          | {
+              [Symbol.toStringTag]?: string
+              [Symbol.asyncIterator]?: unknown
+            }
+          | null
+          | undefined
+        const tag = body?.[Symbol.toStringTag]
+        // Node's fetch also takes its own streams and any other async iterable.
+        const isStream = tag === 'ReadableStream' || body?.[Symbol.asyncIterator]
+        const isForm =
+          tag === 'FormData' || (typeof FormData !== 'undefined' && body instanceof FormData)
+        if (isForm || (opts.rawBody && (tag || isStream))) {
+          init.body = body as BodyInit
+          if (isForm) {
             // Fetch supplies the multipart boundary. Keep explicit non-multipart raw types.
-            if (isForm) {
-              for (const [key, value] of Object.entries(reqCtx.headers)) {
-                if (
-                  key.toLowerCase() === 'content-type' &&
-                  (!opts.rawBody || /^\s*multipart\/form-data\b/i.test(value))
-                ) {
-                  delete reqCtx.headers[key]
-                }
+            for (const key of headerKeys(reqCtx.headers, 'content-type')) {
+              if (!opts.rawBody || /^\s*multipart\/form-data\b/i.test(reqCtx.headers[key]!)) {
+                delete reqCtx.headers[key]
               }
             }
-            if (isStream) {
-              // Even a failed fetch can consume part of the stream.
-              policy.maxAttempts = 1
-              init.duplex = 'half'
-            }
-          } else {
-            init.body = typeof body === 'string' ? body : JSON.stringify(body)
           }
-        }
-        if (
-          opts.rawBody &&
-          (init.body === undefined || typeof init.body === 'string') &&
-          !hasHeader(reqCtx.headers, 'content-type')
-        ) {
-          reqCtx.headers['Content-Type'] = 'application/json'
+          if (isStream) {
+            // Even a failed fetch can consume part of the stream.
+            policy.maxAttempts = 1
+            init.duplex = 'half'
+          }
+        } else {
+          if (body !== undefined) init.body = typeof body === 'string' ? body : JSON.stringify(body)
+          if (opts.rawBody && !headerKeys(reqCtx.headers, 'content-type')[0]) {
+            reqCtx.headers['Content-Type'] = 'application/json'
+          }
         }
         if (attemptSignal !== undefined) init.signal = attemptSignal
 
@@ -525,14 +505,8 @@ export async function request<T>(
         try {
           response = await fetchFn(reqCtx.url, init)
         } catch (err) {
-          if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
           if (timedOut) {
-            const opts2: { url: string; cause: unknown; timeoutMs?: number } = {
-              url: reqCtx.url,
-              cause: err,
-            }
-            if (timeoutMs !== undefined) opts2.timeoutMs = timeoutMs
-            throw new BarkparkTimeoutError('request timed out', opts2)
+            throw timeoutError(reqCtx.url, err)
           }
           // A caller-initiated abort (opts.signal) is a cancellation, NOT a network
           // failure: surface the standard AbortError so callers detect it via
@@ -556,9 +530,10 @@ export async function request<T>(
         // body included. Clearing at headers let a server that streamed headers
         // and then stalled the body (slow-loris) hang request() forever — the
         // documented timeout never fired. The timer now stays armed through the
-        // hook + body read (cleared in the finally below); rawResponse clears it
-        // before returning, since there the CALLER owns the body stream and an
-        // export may legitimately outlive timeoutMs.
+        // hook + body read and is cleared in the finally at the end. A rawResponse
+        // call returns before its body is read, so the timer is cleared by then:
+        // there the CALLER owns the body stream and an export may legitimately
+        // outlive timeoutMs.
         try {
           // onResponse hook runs on both success and error paths.
           if (config.onResponse) {
@@ -586,10 +561,7 @@ export async function request<T>(
             await config.onResponse(respCtx)
           }
 
-          if (opts.rawResponse === true) {
-            if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
-            return { data: response as unknown as T, response }
-          }
+          if (opts.rawResponse === true) return { data: response as unknown as T, response }
 
           if (response.ok) {
             if (response.status === 204) {
@@ -611,9 +583,7 @@ export async function request<T>(
             }
           }
 
-          await decodeErrorAndThrow(response, reqCtx.url, opts.signal)
-          // decodeErrorAndThrow returns Promise<never>; this line is unreachable.
-          throw new BarkparkAPIError('unreachable', { status: response.status, url: reqCtx.url })
+          return await decodeErrorAndThrow(response, reqCtx.url, opts.signal)
         } catch (err) {
           // The deadline fired mid-body (or mid-hook): the abort surfaces as an
           // AbortError from response.text() — or its retryable BarkparkNetworkError
@@ -625,18 +595,12 @@ export async function request<T>(
             (err instanceof BarkparkNetworkError ||
               (err instanceof Error && err.name === 'AbortError'))
           ) {
-            const o: { url: string; cause: unknown; timeoutMs?: number } = {
-              url: reqCtx.url,
-              cause: err,
-            }
-            if (timeoutMs !== undefined) o.timeoutMs = timeoutMs
-            throw new BarkparkTimeoutError('request timed out', o)
+            throw timeoutError(reqCtx.url, err)
           }
           throw err
-        } finally {
-          if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
         }
       } finally {
+        clearTimeout(timeoutTimer)
         removeSignalListener?.()
       }
       // Pass the caller's signal so an abort during a between-attempt backoff sleep
