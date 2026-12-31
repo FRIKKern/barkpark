@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // runUse is the `bp use <name|url>` built-in — the headline of the named-server
@@ -234,16 +234,12 @@ func runServers(out *writer, args []string) int {
 	// Human table: ★ NAME  [kind]  URL  (tier, last_connected)
 	// Two-pass render so a long DisplayName or [kind] never overruns its
 	// field and desyncs the URL column (mirrors renderRows in table.go).
-	// First pass: measure the widest name and kind cell in terminal display
-	// cells (runewidth.StringWidth, mirroring renderRows in table.go), NOT
-	// rune-count — a wide-CJK/emoji DisplayName is one rune but two cells, so
-	// rune-count under-measures it and shears the KIND/SERVER columns.
 	maxName, maxKind := 12, 8
 	for _, e := range list {
-		if n := runewidth.StringWidth(cfg.DisplayName(e)); n > maxName {
+		if n := ansi.StringWidth(cfg.DisplayName(e)); n > maxName {
 			maxName = n
 		}
-		if k := runewidth.StringWidth("[" + cfg.KindOf(e) + "]"); k > maxKind {
+		if k := ansi.StringWidth("[" + cfg.KindOf(e) + "]"); k > maxKind {
 			maxKind = k
 		}
 	}
@@ -252,8 +248,8 @@ func runServers(out *writer, args []string) int {
 	// (this was the only headerless table in the CLI). Mirrors renderRows' header
 	// + "-" separator in table.go.
 	out.outf("  %s %s %s",
-		runewidth.FillRight("NAME", maxName),
-		runewidth.FillRight("KIND", maxKind),
+		padCell("NAME", maxName),
+		padCell("KIND", maxKind),
 		"SERVER")
 	out.outf("  %s %s %s",
 		strings.Repeat("-", maxName),
@@ -276,18 +272,16 @@ func runServers(out *writer, args []string) int {
 		case e.LastConnected != "":
 			extra = "  (" + e.LastConnected + ")"
 		}
-		// FillRight pads to display-cell width (see renderRows in table.go) rather
-		// than fmt's %-*s, which pads to a rune COUNT and under-pads wide runes.
 		out.outf("%s%s %s %s%s", mark,
-			runewidth.FillRight(name, maxName),
-			runewidth.FillRight(kind, maxKind),
+			padCell(name, maxName),
+			padCell(kind, maxKind),
 			e.Server, extra)
 		// An instance reached via more than one hostname lists its other hostnames
 		// indented beneath the primary row, so the fold into ONE entry is visible.
 		if len(e.Aliases) > 0 {
 			out.outf("  %s %s also: %s",
-				runewidth.FillRight("", maxName),
-				runewidth.FillRight("", maxKind),
+				padCell("", maxName),
+				padCell("", maxKind),
 				joinComma(e.Aliases))
 		}
 	}

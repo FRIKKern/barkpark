@@ -195,6 +195,7 @@ describe('registry tripwire (charter D31)', () => {
 
 describe('chat-thinking (charter D30 — the Elixir/react form is golden)', () => {
   it('renders the LOWERCASE "thought for ~N tokens", never the Go capitalization', () => {
+    expect(text({ type: 'chat-thinking', tokens: 1 })).toBe('✻ thought for ~1 token')
     const out = text({ type: 'chat-thinking', tokens: 1280 })
     expect(out).toBe('✻ thought for ~1280 tokens')
     // The Go TUI's "✻ Thought for N tokens" is the OUTLIER — asserting its
@@ -340,7 +341,7 @@ describe('chat-tool-diff', () => {
 
   it('a diff AT the budget does not claim an overflow', () => {
     const lines = Array.from({ length: CHAT_DIFF_BUDGET }, (_, i) => ({ op: '+', text: `L${i}` }))
-    expect(text({ type: 'chat-tool-diff', lines })).not.toContain('more lines')
+    expect(text({ type: 'chat-tool-diff', lines })).not.toContain('more line')
   })
 
   it('a `gap` hunk separator never spends budget (it is a rule, not a line)', () => {
@@ -352,7 +353,7 @@ describe('chat-tool-diff', () => {
     const out = text({ type: 'chat-tool-diff', lines })
     expect(out).toContain('A9')
     expect(out).toContain('B9') // the 20th DRAWABLE line, past 20 raw entries
-    expect(out).not.toContain('more lines')
+    expect(out).not.toContain('more line')
   })
 
   // The separator rule is the 1px border-colored <View> the gap arm emits —
@@ -759,10 +760,12 @@ describe('golden toolrows floor (the generator-owned fixture, imported)', () => 
       // "+4" is what reds the non-ratified reading.
       if (v.projection.type === 'chat-tool-diff') {
         const overflow = v.projection.overflow ?? 0
-        if (overflow > 0) {
+        if (overflow === 1) {
+          expect(rendered).toMatch(/… \+1 more line\b/)
+        } else if (overflow > 1) {
           expect(rendered).toContain(`… +${overflow} more lines`)
         } else {
-          expect(rendered).not.toContain('more lines')
+          expect(rendered).not.toContain('more line')
         }
       }
     },

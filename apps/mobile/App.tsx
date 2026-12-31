@@ -15,6 +15,7 @@
 // the app lands exactly where the user left off (last-location memory).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 
 import type { ConnectTarget } from './src/cascade/fleetPick'
@@ -205,10 +206,10 @@ export default function App() {
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.bg }]}>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics} style={[styles.root, { backgroundColor: theme.bg }]}>
       <StatusBar style="auto" />
       {body}
-    </View>
+    </SafeAreaProvider>
   )
 }
 

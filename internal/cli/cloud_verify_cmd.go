@@ -33,7 +33,7 @@ import (
 	"strings"
 
 	"github.com/FRIKKern/barkpark/internal/cloudclient"
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // verifyProbeOrder is the gate order (api → login → studio → siteplane) as the committed
@@ -224,11 +224,11 @@ func renderVerifyProbes(out *writer, probes []cloudclient.VerifyProbe) {
 	}
 	widths := make([]int, len(headers))
 	for i, h := range headers {
-		widths[i] = runewidth.StringWidth(h)
+		widths[i] = ansi.StringWidth(h)
 	}
 	for _, row := range cells {
 		for i, c := range row {
-			if n := runewidth.StringWidth(c); n > widths[i] {
+			if n := ansi.StringWidth(c); n > widths[i] {
 				widths[i] = n
 			}
 		}

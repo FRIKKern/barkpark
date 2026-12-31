@@ -26,7 +26,7 @@ import (
 	"strings"
 
 	"github.com/FRIKKern/barkpark/internal/cloudclient"
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // runCloudMembers is `bp cloud members [team-id]`: resolve the team (session
@@ -279,16 +279,16 @@ func renderInvitationTable(out *writer, invitations []cloudclient.TeamInvitation
 
 // renderPlainTable prints an aligned upper-header table with no cell painting —
 // the members/invitations rows carry no status tokens. Widths are measured in
-// display cells (runewidth), matching the other cloud tables.
+// display cells, matching the other cloud tables.
 func renderPlainTable(out *writer, headers []string, rows [][]string) {
 	widths := make([]int, len(headers))
 	for i, h := range headers {
-		widths[i] = runewidth.StringWidth(h)
+		widths[i] = ansi.StringWidth(h)
 	}
 	for _, r := range rows {
 		for i := range headers {
 			if i < len(r) {
-				if n := runewidth.StringWidth(r[i]); n > widths[i] {
+				if n := ansi.StringWidth(r[i]); n > widths[i] {
 					widths[i] = n
 				}
 			}

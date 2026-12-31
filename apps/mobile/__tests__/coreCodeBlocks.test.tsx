@@ -554,10 +554,10 @@ describe('diff — the D40 fold: drawable-only, 20-line budget, the NUMBER', () 
 
   it('does not fold at exactly the budget, and folds by one at budget+1', () => {
     const at = textOf({ type: 'diff', diff: longDiff(CHAT_DIFF_BUDGET) })
-    expect(at).not.toContain('more lines')
+    expect(at).not.toContain('more line')
     expect(at).toContain('line 19')
     const over = textOf({ type: 'diff', diff: longDiff(CHAT_DIFF_BUDGET + 1) })
-    expect(over).toContain('… +1 more lines')
+    expect(over).toMatch(/… \+1 more line\b/)
   })
 
   it('spends budget on the `+++` path sub-header like any other drawn row', () => {
@@ -568,7 +568,7 @@ describe('diff — the D40 fold: drawable-only, 20-line budget, the NUMBER', () 
       diff: '--- a/f.ex\n+++ b/f.ex\n' + longDiff(20),
     })
     expect(out).toContain('f.ex')
-    expect(out).toContain('… +1 more lines')
+    expect(out).toMatch(/… \+1 more line\b/)
     expect(out).not.toContain('line 19')
   })
 

@@ -163,7 +163,7 @@ export function renderDiff(
       </ScrollView>
       {overflow > 0 && (
         <Text style={{ ...scale.micro, fontFamily: MONO, color: theme.textMuted, marginTop: 2 }}>
-          {`… +${overflow} more lines`}
+          {`… +${overflow} more ${overflow === 1 ? 'line' : 'lines'}`}
         </Text>
       )}
     </View>

@@ -1,6 +1,5 @@
 // Hand-rolled bottom tab bar — three tabs (Tasks · Chat · Papers, ratified
-// R3). Deliberately dependency-free (no react-navigation) to keep the
-// Metro/pnpm surface minimal.
+// R3). The app shell provides the system insets.
 //
 // BADGES, HONESTLY: this component renders whatever number the app shell
 // hands it, per tab. Today the shell feeds exactly ONE — `chat`, from
@@ -17,6 +16,7 @@
 // alarm-red as one that just landed. The shell owns the judgement (it owns the
 // feed); this component owns the two paints.
 import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { useTheme } from './theme'
 import { scale } from './typography'
@@ -39,12 +39,11 @@ export interface TabBadge {
   confirmed?: boolean
 }
 
-/** The badge's screen-reader line — pure, so the unconfirmed wording is pinned
- * by a test rather than by a screenshot. */
+/** Announce the full count on the tab, even when the chip shows 99+. */
 export function badgeLabel(tabLabel: string, count: number, confirmed: boolean): string {
-  return confirmed
-    ? `${tabLabel}: ${count} needs you`
-    : `${tabLabel}: ${count} needs you, last known count — not confirmed since the app lost contact`
+  if (count <= 0) return tabLabel
+  const label = `${tabLabel}: ${count} ${count === 1 ? 'needs' : 'need'} you`
+  return confirmed ? label : `${label}, last known count — not confirmed since the app lost contact`
 }
 
 export function TabBar({
@@ -59,8 +58,11 @@ export function TabBar({
   badges?: Partial<Record<TabKey, TabBadge>>
 }) {
   const theme = useTheme()
+  const { bottom } = useSafeAreaInsets()
+  // Only the part of the original 24 points above the system area is tappable.
+  const tabPadding = { paddingBottom: Math.max(0, 24 - bottom) }
   return (
-    <View style={[styles.bar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
+    <View style={[styles.bar, { backgroundColor: theme.surface, borderTopColor: theme.border, paddingBottom: bottom }]}>
       {TABS.map((tab) => {
         const isActive = tab.key === active
         const badge = badges?.[tab.key]
@@ -70,9 +72,10 @@ export function TabBar({
           <Pressable
             key={tab.key}
             accessibilityRole="tab"
+            accessibilityLabel={badgeLabel(tab.label, count, confirmed)}
             accessibilityState={{ selected: isActive }}
             onPress={() => onSelect(tab.key)}
-            style={styles.tab}
+            style={[styles.tab, tabPadding]}
           >
             <Text
               style={[
@@ -84,7 +87,6 @@ export function TabBar({
             </Text>
             {count > 0 && (
               <View
-                accessibilityLabel={badgeLabel(tab.label, count, confirmed)}
                 style={[
                   styles.badge,
                   confirmed
@@ -108,8 +110,15 @@ export function TabBar({
 }
 
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', borderTopWidth: 1, paddingBottom: 24, paddingTop: 10 },
-  tab: { flex: 1, alignItems: 'center', gap: 2, flexDirection: 'row', justifyContent: 'center' },
+  bar: { flexDirection: 'row', borderTopWidth: 1 },
+  tab: {
+    flex: 1,
+    paddingTop: 10,
+    alignItems: 'center',
+    gap: 2,
+    flexDirection: 'row',
+    justifyContent: 'center',
+  },
   label: { ...scale.base },
   badge: {
     marginLeft: 4,

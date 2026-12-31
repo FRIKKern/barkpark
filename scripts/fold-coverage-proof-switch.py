@@ -170,10 +170,10 @@ def steps_that_run(steps, deferred, event):
 
 def gate_verdict(decide_run, env):
     cells = tempfile.mkdtemp()
-    for p in (1, 2, 3):
+    for p in (1, 2, 3, 4):
         os.makedirs(os.path.join(cells, "mix-test-cell-p%d" % p))
         open(os.path.join(cells, "mix-test-cell-p%d" % p, "cell.txt"), "w").write(
-            "partition=%d\nof=3\nverdict=MEASURED-CLEAN\n" % p)
+            "partition=%d\nof=4\nverdict=MEASURED-CLEAN\n" % p)
     full = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "MIX_TEST_CELLS": cells}
     full.update(env)
     r = subprocess.run(["bash", "--noprofile", "--norc", "-c", decide_run], env=full,

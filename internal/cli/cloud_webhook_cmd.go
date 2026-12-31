@@ -686,7 +686,7 @@ func runWebhookReconcile(out *writer, g globals, cfg *Config, rest []string) int
 	docTypes := map[string]docTypeLookup{}
 	other := 0
 	for _, wh := range all {
-		name := cellString(wh["name"])
+		name := cellStringWithCut(wh["name"], truncateReport)
 		if !strings.HasPrefix(name, contentWebhookPrefix) {
 			// Somebody else's endpoint. Reconcile owns the site-autodeploy rows
 			// and nothing else — it must never rewrite a hand-made webhook.
@@ -740,7 +740,7 @@ type docTypeLookup struct {
 
 // reconcileRow decides — and, unless --dry-run, performs — one row's repair.
 func reconcileRow(client *cloudclient.Client, id, dataset string, wh map[string]any, name string, cache map[string]docTypeLookup, dryRun bool) webhookReconcileRow {
-	whID := cellString(wh["id"])
+	whID := cellStringWithCut(wh["id"], truncateReport)
 	siteID := strings.TrimPrefix(name, contentWebhookPrefix)
 	row := webhookReconcileRow{ID: whID, Name: name, SiteID: siteID, CurrentTypes: webhookTypes(wh)}
 
@@ -866,7 +866,7 @@ func webhookTypes(wh map[string]any) []string {
 	raw, _ := wh["types"].([]any)
 	out := make([]string, 0, len(raw))
 	for _, v := range raw {
-		out = append(out, cellString(v))
+		out = append(out, cellStringWithCut(v, truncateReport))
 	}
 	return out
 }

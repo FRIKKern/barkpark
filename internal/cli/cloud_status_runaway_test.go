@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -64,6 +66,47 @@ func TestCloudStatusRendersTheRunaway(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("rendering is missing %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestCloudStatusRunawayCommandAtFlagBoundary(t *testing.T) {
+	withTempConfigHome(t)
+	command := "worker " + strings.Repeat("x", 40) + "🇳🇴"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/barkparks" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"barkparks":[{"id":"a","name":"box","host":"h","queued_deploy_age_seconds":null,
+			"pressure":{"runaway_procs":[{"pid":7,"elapsed_s":65,"cpu_percent":50,"command":"` + command + `"}]}}]}`))
+	}))
+	defer srv.Close()
+	seedCloudLogin(t, srv.URL)
+
+	const marker = "runaway: pid 7 orphaned 1m at 50% CPU — "
+	for _, format := range []string{"json", "yaml", "table"} {
+		t.Run(format, func(t *testing.T) {
+			stdout, stderr, code := runCloudCapture(t, false, func(out *writer) int {
+				out.output = format
+				return runCloudStatus(out, globals{}, nil)
+			})
+			if code != exitOK {
+				t.Fatalf("exit = %d: %s", code, stderr)
+			}
+			// Check detail itself. The separate process list always has the full command.
+			var want string
+			switch format {
+			case "json":
+				want = `"detail":"` + marker + command + `"`
+			case "yaml":
+				want = `detail: "` + marker + command + "\"\n"
+			case "table":
+				want = marker + "worker " + strings.Repeat("x", 38) + "..."
+			}
+			if !strings.Contains(stdout, want) {
+				t.Errorf("missing %q in %s", want, stdout)
+			}
+		})
 	}
 }
 
