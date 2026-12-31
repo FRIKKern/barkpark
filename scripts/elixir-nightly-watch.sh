@@ -57,7 +57,19 @@
 # env:   GITHUB_REPOSITORY, GH_TOKEN (reads), GITHUB_TOKEN (files the issue)
 #        NIGHTLY_WATCH_GH, NIGHTLY_WATCH_NOTIFY, NIGHTLY_WATCH_NOW: test stubs
 
-if [ -z "${BASH_VERSION:-}" ]; then echo "elixir-nightly-watch.sh: needs bash" >&2; exit 2; fi
+# The guard from scripts/required-checks.test.sh. It must stay POSIX-parseable and
+# above the first process substitution: a POSIX-mode shell has run all before it.
+if [ -z "${BASH_VERSION:-}" ]; then
+  echo "elixir-nightly-watch.sh: needs bash (this script uses process substitution); run: bash scripts/elixir-nightly-watch.sh${1:+ $1}" >&2
+  exit 2
+fi
+case ":${SHELLOPTS:-}:" in
+  *:posix:*)
+    echo "elixir-nightly-watch.sh: bash is in POSIX mode (invoked as \`sh\`?), which cannot parse this script's process substitution; run: bash scripts/elixir-nightly-watch.sh${1:+ $1}" >&2
+    exit 2
+    ;;
+esac
+
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
