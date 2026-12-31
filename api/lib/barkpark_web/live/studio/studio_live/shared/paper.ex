@@ -675,7 +675,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         after_id,
         request_id,
         supplied_rev,
-        mode \\ :detached
+        mode \\ :detached,
+        save \\ []
       )
       when is_binary(master_id) do
     paper = socket.assigns[:paper_doc]
@@ -683,7 +684,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     with :ok <- master_write_refusal(socket),
          impl when not is_nil(impl) <- paper_masters_impl(paper),
          {:ok, op} <- master_insert_op(impl, mode, paper, master_id, after_id, request_id) do
-      paper_ops(socket, [op], request_id, supplied_rev)
+      paper_ops(socket, [op], request_id, supplied_rev, {:ok, nil}, save)
     else
       {:refused, socket} ->
         {:error, socket}

@@ -419,8 +419,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Paper do
     # follows the master, task-59f078a2fd248698); anything else a detached copy.
     mode = if params["mode"] == "linked", do: :linked, else: :detached
 
+    save = [keep_mine: params["keep_mine"]]
+
     socket
-    |> SharedPaper.paper_insert_master(master_id, after_id, request_id, params["if_rev"], mode)
+    |> SharedPaper.paper_insert_master(
+      master_id,
+      after_id,
+      request_id,
+      params["if_rev"],
+      mode,
+      save
+    )
     |> master_op_reply(request_id)
   end
 

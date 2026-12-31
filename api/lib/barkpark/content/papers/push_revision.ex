@@ -27,7 +27,9 @@ defmodule Barkpark.Content.Papers.PushRevision do
   other writer, whose canvas autosave left no revision. The row names no
   actor, since who wrote them is not recorded. Keep mine is always a
   request-identified batch with an `if_rev`, so it has a transaction and the
-  row is exactly what the fenced update replaced.
+  row is exactly what the fenced update replaced. A Keep mine that changes
+  nothing records it too, since the author's next save starts from that rev; a
+  Paper already kept as it stands is not recorded twice.
 
   `actions/0` is the one list of these bookkeeping actions. Every reader that
   leaves push rows out reads it: `Revisions.get_revision_by_rev/3` returns
@@ -38,7 +40,9 @@ defmodule Barkpark.Content.Papers.PushRevision do
 
   require Logger
 
-  alias Barkpark.Content.{Broadcast, CallerContext, Document}
+  import Ecto.Query, only: [from: 2]
+
+  alias Barkpark.Content.{Broadcast, CallerContext, Document, DraftId, Revision}
   alias Barkpark.Repo
 
   @before_push "bpml-push"
@@ -81,12 +85,28 @@ defmodule Barkpark.Content.Papers.PushRevision do
   # A database error is answered like a refused row, so the author is told and
   # the editor keeps the words, instead of the LiveView going down.
   defp save_replaced(before, dataset) do
-    save(before, @keep_mine, dataset, [])
+    if kept?(before, dataset), do: :ok, else: save(before, @keep_mine, dataset, [])
   rescue
     e in [Postgrex.Error, DBConnection.ConnectionError] ->
       Logger.error("keep-mine revision failed: " <> Exception.message(e))
       failed(@keep_mine)
   end
+
+  # Compares the words and the scope as well as the rev, so any difference
+  # leaves a row too many rather than none.
+  defp kept?(%Document{rev: rev} = before, dataset) when is_binary(rev) do
+    same = [:title, :content, :dataset_id, :workspace_id, :project_id]
+
+    from(r in Revision,
+      where: r.doc_id == ^DraftId.published_id(before.doc_id) and r.type == "paper",
+      where: r.dataset == ^dataset and r.action == ^@keep_mine and r.rev == ^rev,
+      select: map(r, ^same)
+    )
+    |> Repo.all()
+    |> Enum.any?(&(&1 == Map.take(before, same)))
+  end
+
+  defp kept?(_before, _dataset), do: false
 
   defp save(%Document{} = doc, action, dataset, opts) do
     case Broadcast.save_revision(

@@ -2528,6 +2528,16 @@
             (conflict.canvasReview && !reviews().currentReview(conflict.canvasReview, conflict, documentKey))) {
           return false;
         }
+        if (head.kind === "history") {
+          // A history step carries no keep_mine, so on their revision it would move the saves behind
+          // it past their words unrecorded. End it as a refused one: those saves ask for themselves.
+          conflict = null;
+          coordinator._renderConflict();
+          coordinator._terminalHistoryFailure(head, { conflict: true, request_id: head.requestId });
+          if (!mutationQueue.length) coordinator._resumeFallbackDrafts();
+          if (!conflict) coordinator._flushQuarantinedIfClean();
+          return true;
+        }
         const replacementId = bpPaperRequestId();
         if (!replacementId) return false;
         const review = conflict.canvasReview;
