@@ -128,6 +128,20 @@ function open(t, kind, value) {
       show();
       await tick();
     },
+    // B's save came first, so mine is refused, and I press "Use latest" in the box the page then shows.
+    async useLatest(value) {
+      host.flushPendingChanges();
+      await tick();
+      const { payload, resolve } = requests.shift();
+      stored = kind.block(value);
+      rev = `r-${++order}`;
+      show();
+      resolve({ saved: false, conflict: true, request_id: payload.request_id, current_rev: rev });
+      await tick();
+      page.querySelector('[data-bp-paper-conflict] [data-action="latest"]').click();
+      await tick();
+      assert.equal(shown(), value, "after Use latest");
+    },
     notice: () => host.querySelector("[data-bp-text-boundary]")?.textContent ?? null,
   };
 }
@@ -253,12 +267,59 @@ for (const [name, kind] of Object.entries({ paragraph, heading, list, card, tabl
     assert.deepEqual([p.shown(), p.stored()], ["Now One mine theirs", "Now One mine theirs"]);
   });
 
-  test(`${name}: after Use latest, undo leaves theirs`, async (t) => {
+  // Every letter counts here: their text less one space, or with a word twice, is wrong too.
+  const stands = async (p, value) => {
+    for (const step of ["undo", "undo", "redo", "redo"]) {
+      p.editor.commands[step]();
+      await p.save();
+      assert.deepEqual([p.shown(), p.stored()], [value, value], `after ${step}: shown, stored`);
+    }
+  };
+
+  test(`${name}: after Use latest, undo and redo leave theirs as it stands`, async (t) => {
     const p = open(t, kind, "One");
     p.write(" mine");
-    p.host.resolveConflictWithServerBlock(kind.block("One theirs"));
-    assert.equal(p.shown(), "One theirs");
+    await p.useLatest("One theirs");
     p.editor.commands.undo();
-    assert.match(p.shown(), /theirs/);
+    assert.deepEqual([p.shown(), p.notice()], ["One theirs", NO]);
+    await stands(p, "One theirs");
+  });
+
+  test(`${name}: after Use latest, letters we both wrote stay`, async (t) => {
+    const p = open(t, kind, "M");
+    p.write("øtet er mandag");
+    await p.useLatest("Møtet er fredag");
+    await stands(p, "Møtet er fredag");
+  });
+
+  test(`${name}: after Use latest, a word I had taken out does not come twice`, async (t) => {
+    const p = open(t, kind, "One two three");
+    p.erase(3, 7);
+    await p.useLatest("One two, three");
+    await stands(p, "One two, three");
+  });
+
+  test(`${name}: after Use latest, a word I had saved and then taken out does not come twice`, async (t) => {
+    const p = open(t, kind, "One");
+    p.write(" two");
+    await p.save();
+    await pause();
+    p.erase(3, 7);
+    await p.useLatest("One two, three");
+    await stands(p, "One two, three");
+  });
+
+  test(`${name}: after Use latest, what I had saved before can still be undone`, async (t) => {
+    const p = open(t, kind, "One two three");
+    p.erase(3, 7);
+    await p.save();
+    await pause();
+    p.write("!");
+    await p.useLatest("One three, theirs");
+    p.editor.commands.undo();
+    assert.equal(p.shown(), "One three, theirs");
+    p.editor.commands.undo();
+    await p.save();
+    assert.deepEqual([p.shown(), p.stored()], ["One two three, theirs", "One two three, theirs"]);
   });
 }
