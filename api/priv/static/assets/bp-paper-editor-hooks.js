@@ -1747,12 +1747,32 @@
         renderHistoryControls();
         return true;
       };
+      // A Keep mine that ends unsaved answered for its own words only. Whatever else was written goes
+      // out on the version its author had, so it asks for itself and is marked.
+      const withdrawKeepMine = (entry) => {
+        if (!entry.keepMine) return;
+        mutationQueue.forEach((queued) => { queued.autoRebases = PAPER_AUTO_REBASE_LIMIT; });
+        if (confirmedRevision !== entry.ifRev) return;
+        confirmedRevision = entry.keptFrom.rev;
+        confirmedOrder = entry.keptFrom.order;
+        for (const [source, record] of sources) {
+          if (record.authoredRev === entry.ifRev && !blockRevisions.has(source)) {
+            record.authoredRev = confirmedRevision;
+          }
+        }
+        main.querySelectorAll(".bp-paper-edit-form[phx-change]").forEach((form) => {
+          const focused = nativeFocusBaselines.get(form);
+          if (focused?.rev === entry.ifRev) focused.rev = confirmedRevision;
+        });
+      };
       // End the head of the queue without a save, and release what waits behind it.
       const settleRefused = (entry, reply) => {
         mutationQueue.shift();
         mutationById.delete(entry.requestId);
         mutationPaused = false;
+        withdrawKeepMine(entry);
         coordinator._notifyResult(entry, false, reply);
+        withdrawKeepMine(entry); // also for what that answer queued
         coordinator._resolveWaiters(entry, false);
         renderHistoryControls();
         coordinator._pumpMutations();
@@ -2547,6 +2567,7 @@
         head.ifRev = conflict.currentRev;
         head.reviewRequired = false;
         head.keepMine = true;
+        head.keptFrom ??= { rev: confirmedRevision, order: confirmedOrder };
         head.autoRebases = PAPER_AUTO_REBASE_LIMIT;
         mutationById.set(head.requestId, head);
         confirmedRevision = conflict.currentRev;
@@ -2767,6 +2788,7 @@
               const newerVersion = record?.version > (entry.formVersion ?? record.version);
               mutationQueue.shift();
               mutationById.delete(entry.requestId);
+              withdrawKeepMine(entry);
               if (record?.mutationEntry === entry) record.mutationEntry = null;
               coordinator._resolveWaiters(entry, false);
               mutationPaused = true;
