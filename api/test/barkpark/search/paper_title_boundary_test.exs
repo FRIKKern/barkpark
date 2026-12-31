@@ -125,12 +125,28 @@ defmodule Barkpark.Search.PaperTitleBoundaryTest do
         :bound,
         :stale
       ] do
-    test "#{source} #{kind} at 1,999 / 2,000 / 2,001", ctx do
-      check_boundary(ctx, unquote(source), unquote(kind))
+    # Papers whose titles SQL cannot decide are the ones the scans count, page
+    # by page: they run at the real ceiling. The others run at a smaller budget.
+    limit = if kind == :unknown or {source, kind} == {:legacy, :bound}, do: 2_000, else: 20
+
+    test "#{source} #{kind} at #{limit - 1} / #{limit} / #{limit + 1}", ctx do
+      if unquote(limit) < 2_000, do: lower_limit(unquote(limit))
+      check_boundary(ctx, unquote(source), unquote(kind), unquote(limit))
     end
   end
 
-  defp check_boundary(ctx, source, kind) do
+  defp lower_limit(limit) do
+    previous = Application.get_env(:barkpark, :paper_title_projection_limit)
+    Application.put_env(:barkpark, :paper_title_projection_limit, limit)
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:barkpark, :paper_title_projection_limit, previous),
+        else: Application.delete_env(:barkpark, :paper_title_projection_limit)
+    end)
+  end
+
+  defp check_boundary(ctx, source, kind, limit) do
     doc = target(ctx, source, kind)
 
     assert is_binary(doc.paper_title_attestation) ==
@@ -139,25 +155,29 @@ defmodule Barkpark.Search.PaperTitleBoundaryTest do
     assert ReaderTitle.saved_title?(doc) == (kind != :stale)
     filler = if kind == :stale, do: :flat, else: kind
 
-    for {n, range} <- [{1999, 1..1998}, {2000, 1999..1999}, {2001, 2000..2000}] do
+    for {n, range} <- [
+          {limit - 1, 1..(limit - 2)},
+          {limit, (limit - 1)..(limit - 1)},
+          {limit + 1, limit..limit}
+        ] do
       fill(ctx, filler, range)
       base = Query.scope_as_id_read(Document, @ds, ctx.opts)
       scan = ReaderTitle.saved_titles(base)
-      overflow = kind == :unknown and source == :legacy and n > 2000
+      overflow = kind == :unknown and source == :legacy and n > limit
       assert scan.partial == overflow
       assert scan.stale == if(kind == :stale, do: 1, else: 0)
 
       expected_keys =
-        if kind == :unknown, do: min(n - if(source == :saved, do: 1, else: 0), 2000), else: 0
+        if kind == :unknown, do: min(n - if(source == :saved, do: 1, else: 0), limit), else: 0
 
       assert length(scan.keys) == expected_keys
 
       visible = kind != :stale and not overflow
       postgres(ctx, doc, visible, overflow)
-      bound_overflow = kind == :bound and n > 2000
+      bound_overflow = kind == :bound and n > limit
       shared(ctx, doc, n, visible and not bound_overflow, overflow or bound_overflow)
 
-      if source == :legacy and kind in [:nested, :marks, :stale] and n == 2001 do
+      if source == :legacy and kind in [:nested, :marks, :stale] and n == limit + 1 do
         opts = [published_only: true] ++ ctx.opts
         hit = Content.Papers.resolve_wikilink(@needle, @ds, opts)
         assert hit == if(visible, do: %{id: doc.doc_id, title: @needle, kind: "paper"}, else: nil)
