@@ -771,13 +771,18 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         leaf_assigns = %{
           input_id: leaf_id(assigns, idx),
           input_name: row_path,
-          row_value: row_value,
+          value: leaf_display(row_value),
           row_label: row_label(assigns, idx),
           on_change: assigns.on_change,
           readonly: assigns.readonly
         }
 
-        leaf_input(leaf_assigns)
+        if item.type == "text" do
+          rows = CompositeField.text_rows(item)
+          CompositeField.textarea_input(Map.put(leaf_assigns, :rows, rows))
+        else
+          leaf_input(leaf_assigns)
+        end
     end
   end
 
@@ -1468,7 +1473,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       class="bp-input"
       id={@input_id}
       name={@input_name}
-      value={leaf_display(@row_value)}
+      value={@value}
       aria-label={@row_label}
       phx-change={@on_change}
       disabled={@readonly}

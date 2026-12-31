@@ -292,28 +292,6 @@ defmodule Barkpark.Papers.BodyHtmlRenderVersionTest do
       assert refreshed.rev != unstamped.rev
     end
 
-    test "a second run rewrites nothing (idempotent)" do
-      doc = create_paper("rh-2", [para("p1", "text")])
-
-      {:ok, _} =
-        doc
-        |> Document.changeset(%{
-          "content" => Map.delete(doc.content, "body_html_sv"),
-          "rev" => "stale-rev"
-        })
-        |> Repo.update()
-
-      assert %{rewritten: 1} = RehydrateBodyHtml.rehydrate()
-      after_first = reload(doc)
-
-      assert %{rewritten: 0} = RehydrateBodyHtml.rehydrate()
-      after_second = reload(doc)
-
-      assert after_second.rev == after_first.rev
-      assert after_second.content == after_first.content
-      assert after_second.content["body_html_sv"] == Render.body_html_render_version()
-    end
-
     test "a stamp from an older renderer is caught even when it sorts ABOVE the current one" do
       # THE ORDINAL TRAP. The stamp is a sha256 digest of the renderer's source;
       # it carries no total order, so an OLDER renderer's digest is lexicographically

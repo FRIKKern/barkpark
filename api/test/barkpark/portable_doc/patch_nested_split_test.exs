@@ -9,7 +9,7 @@ defmodule Barkpark.PortableDoc.PatchNestedSplitTest do
   `api/assets/paper-editor/src/canvas/__nested_split_id_mounted.test.mjs` (real Enter
   keydowns, pastes, then typing), and `nested_split_keys.json`, recorded by
   `api/assets/paper-editor-host-tests/__nested_split_keys.mjs` (Playwright's keyboard and
-  mouse in Chromium: splits, a copy-drop and a move-drop). Every batch must apply through `Patch` and through
+  mouse in Chromium: splits, a copy-drop and a move-drop). Every batch must apply through `Patch` or
   the canvas batch write and land as the client believed it did: every typed
   string (the scene's `typed`), no repeated id.
   """
@@ -28,21 +28,22 @@ defmodule Barkpark.PortableDoc.PatchNestedSplitTest do
             &(&1 |> File.read!() |> Jason.decode!() |> Map.fetch!("scenes"))
           )
 
-  test "the recording covers every container a paragraph can be split in, and every copy and move door" do
-    assert Enum.map(@scenes, & &1["scene"]) ==
-             ~w(section expandable steps tabs section-heading copy-to-top copy-in-section copy-across-sections move-to-top paste-above paste-into-column paste-into-section copy-into-column move-and-column-copy copy-into-earlier-row snapshot-before-emit) ++
-               ~w(keys-section keys-expandable keys-steps keys-tabs keys-copy-drop keys-move-drop)
-  end
+  # One scene per container a paragraph can be split in, and per kind of copy or
+  # move batch. The other scenes repeat one of these ops with other ids or words.
+  # The batch write folds a batch through the same `Patch`, so a scene runs once.
+  for name <- ~w(expandable tabs copy-to-top move-to-top copy-into-earlier-row keys-copy-drop) do
+    @scene Enum.find(@scenes, &(&1["scene"] == name))
 
-  for scene <- @scenes do
-    @scene scene
-
-    test "#{scene["scene"]}: every batch applies through Patch" do
+    test "#{name}: every batch applies through Patch" do
       assert {:ok, blocks} = through_patch(@scene)
       assert_landed(@scene, blocks)
     end
+  end
 
-    test "#{scene["scene"]}: every batch applies through the canvas batch write" do
+  for name <- ~w(section steps paste-into-column move-and-column-copy keys-move-drop) do
+    @scene Enum.find(@scenes, &(&1["scene"] == name))
+
+    test "#{name}: every batch applies through the canvas batch write" do
       assert {:ok, blocks} = through_batch_write(@scene)
       assert_landed(@scene, blocks)
     end

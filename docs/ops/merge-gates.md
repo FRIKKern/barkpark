@@ -283,9 +283,9 @@ alone are enough for them.
 on a red `elixir` run on main, reconstructs the pull request's file set from the
 merge commit, re-runs the selector, and files a routed row through
 `scripts/file-ci-failure-issue.sh` naming the merge sha when a failing test is
-outside the answer. Its reconstruction runs without a build, so it under-reports
-what the pull request ran: a `COVERED` verdict is certain, a `SKIPPED` verdict is
-a candidate worth a look. Every selection is uploaded as an artifact — the only
+outside the answer. It runs without a build, on the main of that moment, so it
+estimates what the pull request ran: `COVERED` is likely, not certain; `SKIPPED`
+is a candidate worth a look. Every selection is uploaded as an artifact — the only
 record of what a given sha actually executed.
 
 ### Blocking, required, and the difference

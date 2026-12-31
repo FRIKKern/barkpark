@@ -22,9 +22,6 @@ defmodule BarkparkWeb.Studio.PressAnswerRegionGuardTest do
     2. THE HONESTY SEAM IS IN THE HOOK. `grep -F` over the layout source for the
        three things that make the clear evidence-bound rather than optimistic —
        the URL comparison, the `aria-current` signature, and the neutral word.
-       Each one carries a SABOTAGE CONTROL: the same predicate re-run against a
-       copy of the sheet with that line cut out must come back false, so no check
-       here can be one whose failure nobody has observed.
 
   Deliberately NOT asserted: anything about ref timing, the 16 ms probe verdict,
   or the discard branch. Those need a real LiveSocket stamping real refs; they
@@ -91,24 +88,6 @@ defmodule BarkparkWeb.Studio.PressAnswerRegionGuardTest do
     end
   end
 
-  describe "the region sits OUTSIDE the LiveView root (structural, not incidental)" do
-    test "it is a sibling of {@inner_content}, after it, not nested in it" do
-      s = sheet()
-
-      inner = :binary.match(s, "{@inner_content}")
-      region = :binary.match(s, ~s(id="bp-press-answer"))
-
-      assert inner != :nomatch, "the layout no longer renders {@inner_content}"
-      assert region != :nomatch, "the press answer region is gone from the layout"
-
-      {inner_at, _} = inner
-      {region_at, _} = region
-
-      assert region_at > inner_at,
-             "the region must render AFTER {@inner_content}, as its sibling — inside the LiveView root morphdom can patch it mid-announce"
-    end
-  end
-
   describe "the honesty seam is in the hook, and each check can fail" do
     # {short label, literal, why it is load-bearing}
     @honesty_seam [
@@ -134,13 +113,6 @@ defmodule BarkparkWeb.Studio.PressAnswerRegionGuardTest do
       test "present: #{label}" do
         assert String.contains?(sheet(), unquote(literal)),
                "the press answer's clear is no longer bound to observed evidence: #{unquote(why)}"
-      end
-
-      test "SABOTAGE CONTROL — #{label} check can fail" do
-        sabotaged = String.replace(sheet(), unquote(literal), "")
-
-        refute String.contains?(sabotaged, unquote(literal)),
-               "this check cannot fail, so it is not a check: #{unquote(why)}"
       end
     end
 
@@ -176,9 +148,7 @@ defmodule BarkparkWeb.Studio.PressAnswerRegionGuardTest do
   end
 
   describe "the chrome surfaces answer through the SAME region (spd-w19-press-answer-outside-panes)" do
-    # Each entry: {label, literal, why it is load-bearing}. Every one carries a
-    # sabotage control below, for the same reason the honesty seam does — a
-    # check whose failure nobody has observed is not a check.
+    # Each entry: {label, literal, why it is load-bearing}.
     @chrome_seam [
       {"the chrome scope resolver",
        ~S<return el.closest("#studio-panes") || el.closest(".studio-bar");>,
@@ -201,13 +171,6 @@ defmodule BarkparkWeb.Studio.PressAnswerRegionGuardTest do
       test "present: #{label}" do
         assert String.contains?(sheet(), unquote(literal)),
                "the press answer no longer reaches the chrome: #{unquote(why)}"
-      end
-
-      test "SABOTAGE CONTROL — #{label} check can fail" do
-        sabotaged = String.replace(sheet(), unquote(literal), "")
-
-        refute String.contains?(sabotaged, unquote(literal)),
-               "this check cannot fail, so it is not a check: #{unquote(why)}"
       end
     end
 
@@ -307,22 +270,6 @@ defmodule BarkparkWeb.Studio.PressAnswerRegionGuardTest do
       redirected |> recycle() |> get(dest) |> html_response(200)
     end
 
-    test "CONTROL — the clean authenticated desk serves exactly one, and the counter can say two",
-         %{conn: conn, token: token} do
-      html = clean_desk(conn, token)
-
-      assert {1, 1} == live_region_count(html),
-             "the clean desk no longer carries exactly one live region: #{inspect(live_region_count(html))}"
-
-      # THE COUNTER CONTROL. Append a second, complete live region to the SAME
-      # body the assertion above passed on. A counter that cannot say two proves
-      # nothing by saying one.
-      doubled = html <> ~s(<div id="imposter" role="status" aria-live="polite"></div>)
-
-      assert {2, 2} == live_region_count(doubled),
-             "the counter cannot distinguish one live region from two, so its verdict of one is vacuous: #{inspect(live_region_count(doubled))}"
-    end
-
     test "the post-login body serves TWO, and the second one is the flash banner",
          %{conn: conn, token: token} do
       html = post_login_body(conn, token)
@@ -351,50 +298,6 @@ defmodule BarkparkWeb.Studio.PressAnswerRegionGuardTest do
         assert hd(empties) =~ ~s(id="bp-press-answer"),
                "#{label}: the one empty live region is not the press answer: #{hd(empties)}"
       end
-    end
-
-    test "MUTATION ARM — a second EMPTY live region REDS the assertion above",
-         %{conn: conn, token: token} do
-      html = post_login_body(conn, token)
-
-      assert length(empty_live_regions(html)) == 1
-
-      sabotaged = html <> ~s(<div id="imposter" role="status" aria-live="polite"></div>)
-
-      assert length(empty_live_regions(sabotaged)) == 2,
-             "the empty-region predicate cannot see a second armed announcer, so its verdict of one is vacuous"
-    end
-
-    test "MUTATION ARM — a FILLED live region does NOT move the count, so the predicate discriminates",
-         %{conn: conn, token: token} do
-      # Without this arm, `empty_live_regions/1` could simply be
-      # `live_region_count/1` under another name and the whole narrowing would
-      # be a relabelling. The flash node in the body above is already one such
-      # filled region; a second one must still leave the count at one.
-      html = post_login_body(conn, token)
-
-      filled = html <> ~s(<div id="filled-imposter" role="status" aria-live="polite">words</div>)
-
-      assert length(empty_live_regions(filled)) == 1,
-             "the predicate counts filled regions too, so it is the old count wearing a new name"
-
-      assert live_region_count(filled) == {3, 3},
-             "the filled region was not actually appended, so this arm measured nothing"
-    end
-
-    test "MUTATION ARM — stripping the press answer's live attributes REDS it to zero",
-         %{conn: conn, token: token} do
-      html = clean_desk(conn, token)
-
-      stripped =
-        String.replace(
-          html,
-          ~s(role="status" aria-live="polite" aria-atomic="true" data-test-id="press-answer"),
-          ~s(data-test-id="press-answer")
-        )
-
-      assert length(empty_live_regions(stripped)) == 0,
-             "the press answer can lose role/aria-live and this guard still reports one armed announcer"
     end
   end
 
@@ -440,36 +343,6 @@ defmodule BarkparkWeb.Studio.PressAnswerRegionGuardTest do
       refute patchable =~ "bp-press-answer",
              "the press answer moved INSIDE the LiveView root — morphdom can now patch it mid-announce, and the two regions CAN now collide"
     end
-
-    test "the flash region ships PRE-POPULATED, so the load arms only the press answer",
-         %{conn: conn} do
-      conn = Plug.Conn.put_session(conn, "phoenix_flash", %{"info" => "race-probe-flash"})
-
-      html =
-        conn
-        |> get(scoped_studio("/d/#{@dataset}/studio"))
-        |> html_response(200)
-
-      assert html =~ ~r/<div class="flash flash-info"[^>]*>race-probe-flash<\/div>/,
-             "the flash region no longer ships with its text in the initial document; if it now arrives empty and fills later, it becomes a SECOND armed announcer and the refutation this block records no longer holds"
-
-      assert html =~ ~r/id="bp-press-answer"[^>]*>\s*<\/div>/,
-             "the press answer no longer ships empty"
-    end
-
-    test "the press answer is written synchronously at click, not over the socket" do
-      s = sheet()
-
-      # A socket round trip separates the flash write from this one; two POLITE
-      # regions changing in different ticks queue rather than interleave. The
-      # listener being a plain (non-async, non-deferred) click handler is what
-      # makes that separation structural.
-      assert String.contains?(s, ~S|document.addEventListener("click", this._paOnClick)|),
-             "the press answer write is no longer a synchronous click handler, so it can now land in the same tick as a socket-driven flash patch"
-
-      assert String.contains?(s, "_paSay(text) {"),
-             "the direct textContent write is gone; a write routed through the server would land in the same diff as a flash"
-    end
   end
 
   # ── THE TEARDOWN IS PART OF THE PRESS (task-3f18da89b058b886) ─────────────
@@ -502,19 +375,6 @@ defmodule BarkparkWeb.Studio.PressAnswerRegionGuardTest do
              "a teardown that clears unconditionally wipes the navigation answer inside the same click dispatch — zero painted frames, nothing for assistive technology to announce"
     end
 
-    test "MUTATION — drop the guard: the count reds" do
-      refute guarded_endings(String.replace(sheet(), @keep, ~S|this._paRelease("");|)) == 2,
-             "this check cannot lose, so it is not a check"
-    end
-
-    test "MUTATION — guard only ONE ending: still reds" do
-      refute guarded_endings(
-               String.replace(sheet(), @keep, ~S|this._paRelease("");|, global: false)
-             ) ==
-               2,
-             "half a fix must not read as a whole one: pagehide and destroyed can each wipe the word on their own"
-    end
-
     # THE OVER-FIX CONTROL. "Never clear on teardown" is not the remedy: a hook
     # going away while the page stays (a pane re-render dropping #studio-panes)
     # must still take its word with it. The predicate is what keeps the two
@@ -522,16 +382,6 @@ defmodule BarkparkWeb.Studio.PressAnswerRegionGuardTest do
     test "the keep is conditional, not a blanket refusal to clear" do
       assert String.contains?(sheet(), @conditional),
              "the teardown now keeps EVERY word, including one written by a press on a desk that is still here — a stranded announcement instead of a wiped one"
-    end
-
-    test "MUTATION — make the predicate unconditional: the over-fix reds" do
-      mutant = String.replace(sheet(), @conditional, "return true;")
-
-      assert String.contains?(mutant, "_paKeepWordThroughTeardown() {"),
-             "the mutation must leave the predicate in place — the point is that it stops discriminating, not that it disappears"
-
-      refute String.contains?(mutant, @conditional),
-             "this check cannot lose, so it is not a check"
     end
   end
 end

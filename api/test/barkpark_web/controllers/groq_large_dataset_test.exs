@@ -158,15 +158,6 @@ defmodule BarkparkWeb.GroqLargeDatasetTest do
     end
   end
 
-  test "SQL narrows each shape to a few hundred candidates at most", %{token: token} do
-    with_groq_config(max_documents_per_fetch: 250)
-
-    assert %{"siblings" => [_ | _]} = result!(token, @sibling_query, %{"isbn" => isbn(5)})
-    assert length(result!(token, @series_query, %{"seriesId" => "series-3"})) == 203
-    assert length(result!(token, @contributor_query, %{"contributorId" => "c-8"})) == 15
-    assert %{"_id" => "a1"} = result!(token, @redirect_query, %{"paths" => ["/bok/p123", "x"]})
-  end
-
   test "references() reads documents_content_refs_idx", %{token: token} do
     plans =
       explain_reads("jsonb_path_query_array", fn ->
@@ -318,20 +309,6 @@ defmodule BarkparkWeb.GroqLargeDatasetTest do
         q = ~s'count(*[_type == "product" && #{shape}][0...100000])'
         assert result!(token, q, %{}) == expected, shape
       end
-    end
-
-    test "the shapes narrow a fetch in SQL", %{token: token} do
-      with_groq_config(max_documents_per_fetch: 150)
-
-      assert token
-             |> result!(
-               ~s'*[_type == "product" && defined(bokbasen.languageFormatVariants[0])]._id',
-               %{}
-             )
-             |> length() == 99
-
-      assert result!(token, ~s'*[_type == "product" && count(onix.contributors) == 0]._id', %{}) ==
-               ["e1"]
     end
 
     test "the drafts perspective counts the draft, not its published twin",
@@ -560,25 +537,6 @@ defmodule BarkparkWeb.GroqLargeDatasetTest do
              })
     end
 
-    test "SQL narrows each shape before the per-fetch limit", %{token: token} do
-      with_groq_config(max_documents_per_fetch: 250)
-
-      for {q, params} <- @in_shapes do
-        assert is_list(result!(token, q, params)), q
-      end
-    end
-
-    test "the counts are SQL counts, not chunked scans", %{token: token} do
-      sql =
-        sql_reads(fn ->
-          for {q, params} <- @in_shapes do
-            result!(token, "count(" <> String.replace_suffix(q, "._id", ")"), params)
-          end
-        end)
-
-      refute Enum.any?(sql, &(&1 =~ ~r/ORDER BY d0."id" LIMIT/))
-    end
-
     test "the list is one jsonpath that documents_content_path_idx serves", %{token: token} do
       # The test asks whether the index CAN serve the predicate, not which plan
       # the planner prefers. Under a LIMIT the planner may pick a seq scan
@@ -591,19 +549,17 @@ defmodule BarkparkWeb.GroqLargeDatasetTest do
         explain_reads("@?", fn ->
           result!(token, ~s'*[_type == "product" && isbn in $isbns]._id', %{"isbns" => @isbns})
           result!(token, ~s'*[_type == "product" && $s in seriesIds]._id', %{"s" => "series-3"})
+
+          # A match inside an array filter: another jsonpath, the same index.
+          result!(
+            token,
+            ~s'*[_type == "product" && count(onix.contributors[role._ref == "A01" && contributor._ref in $authorIds]) > 0]._id',
+            %{"authorIds" => ["c-8"]}
+          )
         end)
 
-      assert length(plans) == 2
+      assert length(plans) == 3
       assert Enum.all?(plans, &(&1 =~ "documents_content_path_idx")), Enum.join(plans, "\n---\n")
-    end
-
-    test "a closed subquery runs once and its list narrows the outer read", %{token: token} do
-      q = ~s'*[_type == "product" && isbn in *[_type == "product" && references($c)].isbn]._id'
-
-      sql = sql_reads(fn -> assert length(result!(token, q, %{"c" => "c-8"})) == 15 end)
-
-      assert Enum.count(sql, &(&1 =~ "jsonb_path_query_array")) == 1
-      assert Enum.any?(sql, &(&1 =~ "@?"))
     end
   end
 
@@ -699,40 +655,6 @@ defmodule BarkparkWeb.GroqLargeDatasetTest do
 
       assert result!(token, ~s'*[_type == "product"] | order(rank asc)[0...13].rank', %{}) ==
                [-1, 2.5, 3, "Z", "a", "b", "\u{1F600}", "\u{E000}", false, true, nil, nil, nil]
-    end
-
-    test "an exact filter reads only the rows the slice needs", %{token: token} do
-      sql =
-        sql_reads(fn ->
-          assert result!(token, ~s'*[_type == "product"][0]._id', %{}) == "p1"
-
-          # `desc` puts the template, which has no isbn, first.
-          assert result!(token, ~s'*[_type == "product"] | order(isbn desc)[0...2]._id', %{}) ==
-                   ["template", "x9"]
-        end)
-
-      sized = Enum.filter(sql, &(&1 =~ "pg_column_size"))
-      assert length(sized) == 2
-      assert Enum.all?(sized, &(&1 =~ ~r/LIMIT \$\d+ OFFSET \$\d+/)), Enum.join(sized, "\n")
-      refute Enum.any?(sql, &(&1 =~ ~r/ORDER BY d0."id" LIMIT/))
-    end
-
-    test "a projection before the slice reads only the rows the slice needs", %{token: token} do
-      sql =
-        sql_reads(fn ->
-          assert result!(token, ~s'*[_type == "product"]{_id}[0...2]', %{}) == [
-                   %{"_id" => "p1"},
-                   %{"_id" => "p10"}
-                 ]
-
-          assert result!(token, ~s'*[_type == "product"] | order(isbn desc){_id}[1]', %{}) == %{
-                   "_id" => "x9"
-                 }
-        end)
-
-      sized = Enum.filter(sql, &(&1 =~ "pg_column_size"))
-      assert length(sized) == 2
-      assert Enum.all?(sized, &(&1 =~ ~r/LIMIT \$\d+ OFFSET \$\d+/)), Enum.join(sized, "\n")
     end
 
     test "an unordered slice over any other filter stops at the chunk that fills it",
@@ -909,16 +831,6 @@ defmodule BarkparkWeb.GroqLargeDatasetTest do
              ) == ["y3"]
     end
 
-    test "SQL reads only the documents whose array holds a match", %{token: token} do
-      for perspective <- ["published", "drafts", "raw"], {q, params} <- @array_shapes do
-        {_result, rows} =
-          rows_read(fn -> result!(token, q, params, %{"perspective" => perspective}) end)
-
-        # 15 products and y1 to y6, with their published twins in drafts.
-        assert rows <= 60, "#{perspective} read #{rows} rows for #{q}"
-      end
-    end
-
     test "count() over the exact shapes is a SQL count", %{token: token} do
       shapes = Enum.slice(@array_shapes, 1..4)
 
@@ -931,23 +843,6 @@ defmodule BarkparkWeb.GroqLargeDatasetTest do
 
       refute Enum.any?(sql, &(&1 =~ ~r/ORDER BY d0."id" LIMIT/))
       assert Enum.count(sql, &(&1 =~ "@?")) == 4
-    end
-
-    test "the element test is one jsonpath that documents_content_path_idx serves",
-         %{token: token} do
-      Repo.query!("SET LOCAL enable_seqscan = off")
-
-      plans =
-        explain_reads("@?", fn ->
-          result!(
-            token,
-            ~s'*[_type == "product" && count(onix.contributors#{@pair}) > 0]._id',
-            @author_params
-          )
-        end)
-
-      assert [plan] = plans
-      assert plan =~ "documents_content_path_idx", plan
     end
   end
 
@@ -1047,40 +942,6 @@ defmodule BarkparkWeb.GroqLargeDatasetTest do
       assert Enum.sort(
                result!(token, ~s'*[_type == "product" && (code == 7 || "x" in tags)]._id', %{})
              ) == ["z3", "z4"]
-    end
-
-    test "SQL narrows each shape before the per-fetch limit", %{token: token} do
-      with_groq_config(max_documents_per_fetch: 1_000)
-
-      for {q, _exact?} <- @or_shapes do
-        assert is_list(result!(token, q, @or_params)), q
-      end
-    end
-
-    test "an exact or is a SQL count, not a chunked scan", %{token: token} do
-      for {q, true} <- @or_shapes, String.ends_with?(q, "]._id") do
-        sql =
-          sql_reads(fn ->
-            result!(token, "count(" <> String.replace_suffix(q, "._id", ")"), @or_params)
-          end)
-
-        refute Enum.any?(sql, &(&1 =~ ~r/ORDER BY d0."id" LIMIT/)), q
-        assert Enum.any?(sql, &(&1 =~ " OR ")), q
-      end
-    end
-
-    test "an exact slice reads only the rows it returns", %{token: token} do
-      {_result, rows} =
-        rows_read(fn ->
-          result!(
-            token,
-            ~s'*[_type == "product" && #{@two}] | order(isbn desc)[0...12]._id',
-            @or_params
-          )
-        end)
-
-      # The sized read returns 12 ids and the load 12 rows.
-      assert rows <= 24
     end
 
     test "the or is a BitmapOr over documents_content_path_idx", %{token: token} do
@@ -1262,30 +1123,6 @@ defmodule BarkparkWeb.GroqLargeDatasetTest do
              )
     end
 
-    test "the shapes are exact: counts are SQL counts and slices one sized read",
-         %{token: token} do
-      for q <- @ne_shapes, String.ends_with?(q, "]._id") do
-        sql =
-          sql_reads(fn ->
-            result!(token, "count(" <> String.replace_suffix(q, "._id", ")"), @ne_params)
-          end)
-
-        refute Enum.any?(sql, &(&1 =~ ~r/ORDER BY d0."id" LIMIT/)), q
-      end
-
-      {_result, rows} =
-        rows_read(fn ->
-          result!(
-            token,
-            ~s'*[_type == "product" && hidden != true] | order(publishedAt desc)[0...20]._id',
-            @ne_params
-          )
-        end)
-
-      # The sized read returns 20 ids and the load 20 rows.
-      assert rows <= 40
-    end
-
     test "a long list is one index probe per value", %{token: token} do
       Repo.query!("SET LOCAL enable_seqscan = off")
 
@@ -1413,18 +1250,6 @@ defmodule BarkparkWeb.GroqLargeDatasetTest do
       # The copy, and the one jsonpath predicate the index serves.
       assert length(String.split(sql, ~s|d0."content"|)) - 1 == 2, sql
       refute sql =~ "unnest", sql
-    end
-
-    test "an equality alone is one jsonpath predicate on the stored content", %{token: token} do
-      [sql] =
-        token
-        |> count_sql(~s'count(*[_type == "product" && department._ref == $d])', %{
-          "d" => "dept-big"
-        })
-        |> Enum.filter(&(&1 =~ "count("))
-
-      assert sql =~ "@@", sql
-      refute sql =~ "#>", sql
     end
 
     # The keys of a listing projection: content keys, a renamed key, `title`

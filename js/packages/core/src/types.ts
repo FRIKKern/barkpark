@@ -1125,7 +1125,10 @@ export interface ListenHandle<T = BarkparkDocument> extends AsyncIterable<Listen
 /** Commit options for patch / transaction. */
 export interface CommitOptions {
   ifMatch?: string // per-op revision guard (32-hex _rev)
-  retry?: boolean // opt-in write retry (default false per ADR-002 bullet 8)
+  /** Opt in to write retries (default false per ADR-002 bullet 8).
+   *  A retry can send changed data under the same idempotency key.
+   *  Keep inputs unchanged until the write finishes, or pass a deep copy. */
+  retry?: boolean
   idempotencyKey?: string // caller-provided; when absent, retry=true auto-generates UUIDv7
   timeoutMs?: number // per-call override
 }
@@ -1234,12 +1237,14 @@ export interface PatchBuilder {
   /**
    * Increment numeric fields by the given deltas (a missing field counts as 0).
    * Composes with set/unset/dec in one commit.
+   * Repeated calls add up, also after `commit()`: start a new patch for each commit.
    * @throws BarkparkValidationError on a non-object, system field, or non-finite delta.
    */
   inc(fields: Record<string, number>): PatchBuilder
   /**
    * Decrement numeric fields by the given deltas (a missing field counts as 0).
    * Composes with set/unset/inc in one commit.
+   * Repeated calls add up, also after `commit()`: start a new patch for each commit.
    * @throws BarkparkValidationError on a non-object, system field, or non-finite delta.
    */
   dec(fields: Record<string, number>): PatchBuilder
@@ -1287,7 +1292,9 @@ export interface PatchBuilder {
    *   empty path, or a system field.
    */
   diffMatchPatch(fields: Record<string, string>): PatchBuilder
-  /** Send the patch as a single-op mutation. Supply `ifMatch` for optimistic concurrency. */
+  /** Send the patch as a single-op mutation. Supply `ifMatch` for optimistic concurrency.
+   *  A retry can send later edits under the same idempotency key.
+   *  Keep patch values unchanged until the commit finishes, or pass deep copies to the builder. */
   commit(opts?: CommitOptions): Promise<MutateResult>
 }
 
@@ -1458,7 +1465,9 @@ export interface TransactionBuilder {
   discardDraft(id: string, type: string): TransactionBuilder
   /** Append a `delete` op. Supply `ifMatch` to guard. */
   delete(id: string, type: string, opts?: { ifMatch?: string }): TransactionBuilder
-  /** Send the accumulated batch. All-or-nothing; returns the full {@link MutateEnvelope}. */
+  /** Send the accumulated batch. All-or-nothing; returns the full {@link MutateEnvelope}.
+   *  A retry can send later edits under the same idempotency key.
+   *  Keep documents and patch values unchanged until the commit finishes, or pass deep copies. */
   commit(opts?: CommitOptions): Promise<MutateEnvelope>
 }
 
@@ -1635,24 +1644,29 @@ export interface BarkparkClient {
   /** Delete a webhook by id (`DELETE /v1/webhooks/:dataset/:id`). Returns `{ deleted }`. */
   deleteWebhook(id: string, opts?: { signal?: AbortSignal }): Promise<{ deleted: string }>
   /** Open a single-doc patch builder. `type` is the document's `_type`, which the server
-   *  requires on every patch op (api-v1.md §6). */
+   *  requires on every patch op (api-v1.md §6).
+   *  Keep patch values unchanged until `commit()` finishes, or pass deep copies. */
   patch(id: string, type: string): PatchBuilder
-  /** Open a multi-op transaction builder. */
+  /** Open a multi-op transaction builder.
+   *  Keep documents and patch values unchanged until `commit()` finishes, or pass deep copies. */
   transaction(): TransactionBuilder
   /** Create one document — convenience for `transaction().create(doc).commit(opts)`.
-   *  `opts` forwards to the commit (retry / idempotencyKey / timeoutMs). */
+   *  `opts` forwards to the commit (retry / idempotencyKey / timeoutMs).
+   *  Keep `doc` unchanged until the save finishes, or pass a deep copy if you need to keep editing. */
   create(
     doc: Partial<BarkparkDocument> & { _type: string },
     opts?: CommitOptions,
   ): Promise<MutateEnvelope>
   /** Create or replace one document by `_id` — single-op transaction convenience. Only `_id` +
-   *  `_type` are required; the server assigns `_rev` and the `_createdAt`/`_updatedAt` timestamps. */
+   *  `_type` are required; the server assigns `_rev` and the `_createdAt`/`_updatedAt` timestamps.
+   *  Keep `doc` unchanged until the save finishes, or pass a deep copy if you need to keep editing. */
   createOrReplace(
     doc: Partial<BarkparkDocument> & { _id: string; _type: string },
     opts?: CommitOptions,
   ): Promise<MutateEnvelope>
   /** Create one document only if its `_id` is free (no-op otherwise) — single-op convenience.
-   *  Only `_id` + `_type` are required; the server assigns `_rev` and the timestamps. */
+   *  Only `_id` + `_type` are required; the server assigns `_rev` and the timestamps.
+   *  Keep `doc` unchanged until the save finishes, or pass a deep copy if you need to keep editing. */
   createIfNotExists(
     doc: Partial<BarkparkDocument> & { _id: string; _type: string },
     opts?: CommitOptions,

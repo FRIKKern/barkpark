@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 func TestYAMLWholeNumbers(t *testing.T) {
@@ -53,6 +55,31 @@ rows:
 `
 	if buf.String() != want {
 		t.Fatalf("got:\n%swant:\n%s", buf.String(), want)
+	}
+}
+
+func TestRenderYAMLSingleStringList(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{"?", "help:\n  - \"?\"\n"},
+		{"?ready", "help:\n  - \"?ready\"\n"},
+		{"Ready?", "help:\n  - Ready?\n"},
+		{"Ready? Run it", "help:\n  - Ready? Run it\n"},
+		{"path?query", "help:\n  - path?query\n"},
+		{"Run it", "help: [Run it]\n"},
+	} {
+		var buf bytes.Buffer
+		newWriter(&buf, &buf).renderYAML(map[string]any{"help": []string{tc.text}})
+		if buf.String() != tc.want {
+			t.Errorf("%q: got %q, want %q", tc.text, buf.String(), tc.want)
+		}
+		var got map[string][]any
+		if err := yaml.Unmarshal(buf.Bytes(), &got); err != nil {
+			t.Errorf("reading %q: %v", buf.String(), err)
+			continue
+		}
+		if help := got["help"]; len(help) != 1 || help[0] != tc.text {
+			t.Errorf("read back %#v, want one string %q", help, tc.text)
+		}
 	}
 }
 

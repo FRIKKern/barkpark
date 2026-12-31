@@ -141,6 +141,20 @@
       "notCovered": []
     },
     {
+      "name": "empty-state",
+      "family": "display",
+      "element": "div",
+      "summary": "An empty view has a large pixel glyph, a short line and an optional main action. Loading shows a turning arc and a status. Keep the status outside any busy region so readers can announce it. The page may set aria-busy on the view being loaded, outside this part. An error shows an alert with a heavy \"!\", a dashed edge and a way to try again.",
+      "notCovered": []
+    },
+    {
+      "name": "list-row",
+      "family": "navigation",
+      "element": "li",
+      "summary": "One item in a list, such as an installed add-on: a row on the raised surface with a pixel glyph, a title, a second line and its meta in one button that opens it, and its own actions at the end; the current row shown by its edge and fill, a disabled row faded and skipped by Tab.",
+      "notCovered": []
+    },
+    {
       "name": "menu",
       "family": "overlay",
       "element": "ui-menu",
@@ -195,6 +209,13 @@
           "why": "While a menu is open, resting the pointer on another trigger opens its menu. The rows press keys only and the layers open each menu by a click on its own trigger, so no row proves the switch by the pointer."
         }
       ]
+    },
+    {
+      "name": "message-box",
+      "family": "display",
+      "element": "div",
+      "summary": "A message has a glyph, a title, a body and an optional action. The title must convey the kind of message because screen readers skip the glyph and info, success and warning all use role=\"status\". Danger uses role=\"alert\" and a dashed edge. Each tone has a distinct glyph.",
+      "notCovered": []
     },
     {
       "name": "number-input",
@@ -346,6 +367,13 @@
           "why": "A slider always holds a value, so UI SDK never finds it missing in a form, and UI SDK's sheet gives a slider no invalid or required look. No slider here is required or stands in an invalid field, and this part draws neither."
         }
       ]
+    },
+    {
+      "name": "status-badge",
+      "family": "display",
+      "element": "span",
+      "summary": "A short label names the state. Each tone has its own glyph. Success shows a tick, warning an open arc, danger a heavy \"!\" with a dashed edge, and off a dash. A badge takes no focus.",
+      "notCovered": []
     },
     {
       "name": "switch",

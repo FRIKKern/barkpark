@@ -55,7 +55,7 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
   # classified `:write` is covered by a run below or by the sibling suite named
   # in its comment.
 
-  # StudioLive — 17 heads today. `:write` = reaches persisted state.
+  # StudioLive — 20 heads today. `:write` = reaches persisted state.
   @studio_heads [
     # grant reload + flash; `load_access_grants`/`refresh_caps` are reads
     {"{:airdrop_granted}", :no_write},
@@ -97,6 +97,9 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
     # DocSwap.done/1 — the form of the document just opened is drawn again:
     # one assign and a client push, no store call (task-8908b6e031268f77)
     {":editor_swap_done", :no_write},
+    # ImageWords.written_over/2 — shows the person their own words again:
+    # assigns and a message, no store call (task-77703207c2b5b05a)
+    {"{:image_words_over, words}", :no_write},
     {"(_other, socket)", :no_write}
   ]
 
@@ -276,8 +279,8 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
     test "every StudioLive handle_info head is enumerated and classified" do
       heads = handle_info_heads("lib/barkpark_web/live/studio/studio_live.ex")
 
-      # 18 since `{:autosave_form, …}` went (task-c42545346b93cbb0).
-      assert length(heads) == 19,
+      # 20 since `{:image_words_over, …}` came (task-77703207c2b5b05a).
+      assert length(heads) == 20,
              "studio_live.ex handle_info head count moved to #{length(heads)}; " <>
                "classify the new head in @studio_heads and give a :write one a run."
 

@@ -31,6 +31,11 @@
 # HTTP 200 while creating a DRAFT nothing reads. Its idempotency key is set to
 # a value of this file's own so a run of alarms here can never collide with, or
 # be mistaken for, any other alert in the repo.
+#
+# WHAT IS READ AND WHAT IS RUN. Every script here is main's own, at the sha this
+# run was started for. The red commit is never checked out: its file list and
+# its log are read through the API, as text. The selector therefore maps over
+# main's tests as they are now, which can be a few merges newer than the red.
 name: elixir-main-red-attribution
 
 on:
@@ -40,10 +45,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  actions: read
-  issues: write
+# Granted per job, below.
+permissions: {}
 
 concurrency:
   # Per upstream run. Two reds on main are two independent questions and neither
@@ -54,24 +57,31 @@ concurrency:
 jobs:
   attribute:
     name: Attribute the red (advisory)
-    # Only a FAILED upstream run has anything to attribute. `workflow_dispatch`
-    # is allowed through so the harness below can be run on demand.
+    # Only a FAILED run of a push to this repository's own main has anything to
+    # attribute; a pull request's own red is answered on the pull request.
+    # `workflow_dispatch` is allowed through, on main, so the harness below can
+    # be run on demand.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'failure'
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.conclusion == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read # checkout, and the red commit's file list
+      actions: read # the red run's log
+    outputs:
+      verdict: ${{ steps.attribute.outputs.verdict }}
+      detail: ${{ steps.attribute.outputs.detail }}
     steps:
       - uses: actions/checkout@v7
         with:
-          # The MERGE COMMIT the upstream run judged, with its first parent, so
-          # `git diff HEAD^1 HEAD` reproduces the file set the pull request
-          # landed. A squash merge has exactly one parent and that parent is
-          # main's previous tip, so the two-dot diff IS the pull request's own
-          # file set — the same identity the mix-test selection step relies on,
-          # arrived at from the other end.
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-          fetch-depth: 2
+          # Main, on both triggers. Never the upstream run's head_sha.
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       # HARNESS FIRST, and unconditionally. This job runs only on a red, which
       # is rare — so without a harness the reporter could rot for months and its
@@ -88,6 +98,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          RED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -uo pipefail
 
@@ -104,16 +115,24 @@ jobs:
             exit 0
           fi
 
-          # The pull request's file set. HEAD^1 is main's previous tip on a
-          # squash merge; if it is absent the reconstruction is impossible and
-          # this says so instead of guessing.
+          # The pull request's file set, from the API: a squash merge has one
+          # parent, main's previous tip, so the commit's own file list IS the
+          # pull request's. One JSON array per file; a rename gives both names,
+          # as `git diff --no-renames` would. The API stops at 3000 files, so a
+          # list that long may be cut short, and that is no verdict.
+          files="$RUNNER_TEMP/elixir-red.files"
           diff="$RUNNER_TEMP/elixir-red.diff"
-          if ! git rev-parse --verify --quiet 'HEAD^1' >/dev/null; then
-            echo "::warning title=Attribution could not reconstruct the diff::HEAD^1 is not resolvable at $(git rev-parse HEAD). No verdict."
+          rc=0
+          gh api --paginate "repos/${GH_REPO}/commits/${RED_SHA}" \
+            --jq '.files[] | [.filename, (select(.status == "renamed") | .previous_filename)] | @json' \
+            >"$files" || rc=$?
+          count="$(grep -c . "$files" || true)"
+          if [ "$rc" -ne 0 ] || [ "$count" -eq 0 ] || [ "$count" -ge 3000 ]; then
+            echo "::warning title=Attribution could not read the diff::gh api exited ${rc} with ${count} files for ${RED_SHA}. No verdict."
             echo "verdict=UNREADABLE" >>"$GITHUB_OUTPUT"
             exit 0
           fi
-          git -c core.quotepath=false diff -z --name-only --no-renames 'HEAD^1' HEAD | tr '\0' '\n' >"$diff"
+          jq -r '.[]' "$files" >"$diff"
 
           out=""
           arc=0
@@ -122,7 +141,7 @@ jobs:
           {
             echo "## Elixir main-red attribution"
             echo
-            echo "Merge sha \`$(git rev-parse HEAD)\`, upstream run \`${RUN_ID}\`."
+            echo "Merge sha \`${RED_SHA}\`, upstream run \`${RUN_ID}\`."
             echo
             echo '```'
             printf '%s\n' "$out"
@@ -130,7 +149,7 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
 
           # NOT `grep | head -1`: `head` closes the pipe, grep dies of SIGPIPE,
-          # and `set -o pipefail` (line 92) + the runner's DEFAULT shell
+          # and `set -o pipefail` above + the runner's DEFAULT shell
           # `bash -e {0}` (no `shell:` key in this workflow, so -e IS on, whatever
           # the explicit `set -uo` suggests) makes a TRUE match abort the step.
           # Take the first line with a parameter expansion instead — no pipe.
@@ -139,28 +158,45 @@ jobs:
           v="${v#verdict=}"
           echo "verdict=${v:-UNREADABLE}" >>"$GITHUB_OUTPUT"
           echo "rc=${arc}" >>"$GITHUB_OUTPUT"
+          # The text is free-form, so the line that ends it is made per run.
+          end="detail_$(openssl rand -hex 16)"
           {
-            echo 'detail<<ATTRIBUTION_EOF'
-            echo "Merge sha: $(git rev-parse HEAD)"
+            echo "detail<<${end}"
+            echo "Merge sha: ${RED_SHA}"
             echo "Upstream elixir run: ${RUN_ID}"
             echo ""
             printf '%s\n' "$out"
-            echo 'ATTRIBUTION_EOF'
+            echo "${end}"
           } >>"$GITHUB_OUTPUT"
 
           # This step never reds. The alarm is the issue filed below, and a red
           # here would be a second, quieter alarm about the first one.
           exit 0
 
-      # THE ROW. Filed only on a measured miss candidate — every other verdict
-      # (COVERED, SELECTION_ALL, NOT_A_TEST_FAILURE, UNREADABLE) leaves the
-      # ledger alone, because an alert that fires on every red on main is an
-      # alert nobody reads by the end of the week.
+  # THE ROW. Filed only on a measured miss candidate — every other verdict
+  # (COVERED, SELECTION_ALL, NOT_A_TEST_FAILURE, UNREADABLE) leaves the ledger
+  # alone, because an alert that fires on every red on main is an alert nobody
+  # reads by the end of the week. A job of its own, so each job holds only the
+  # grants it uses.
+  file:
+    name: File the selector-miss row (advisory)
+    needs: attribute
+    if: needs.attribute.outputs.verdict == 'SKIPPED'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # checkout
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: File the selector-miss row
-        if: steps.attribute.outputs.verdict == 'SKIPPED'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CI_FAILURE_KEY: elixir-pr-test-selector-miss
           CI_FAILURE_LABEL: ci-failure
-          CI_FAILURE_DETAIL: ${{ steps.attribute.outputs.detail }}
+          CI_FAILURE_DETAIL: ${{ needs.attribute.outputs.detail }}
         run: bash scripts/file-ci-failure-issue.sh

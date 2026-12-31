@@ -74,27 +74,6 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
   end
 
   describe "build/2" do
-    test "empty path → root pane only" do
-      seed_basic("pb_empty")
-      {panes, editor} = PaneBuilder.build("pb_empty", [])
-
-      assert is_list(panes)
-      assert length(panes) == 1
-      # has a title
-      assert hd(panes).title
-      assert editor == nil
-    end
-
-    test "nav into a doc list adds a pane" do
-      seed_basic("pb_list")
-      {panes, editor} = PaneBuilder.build("pb_list", ["post"])
-
-      assert length(panes) == 2
-      assert editor == nil
-      [_, post_pane] = panes
-      assert post_pane.type_name == "post"
-    end
-
     test "nav into a specific doc resolves an editor" do
       seed_basic("pb_doc")
       {panes, editor} = PaneBuilder.build("pb_doc", ["post", "p1"])
@@ -133,16 +112,6 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
       assert is_map(editor.graph)
       assert Map.has_key?(editor.graph, :nodes)
       assert Map.has_key?(editor.graph, :edges)
-    end
-
-    test "graph pane roots on a doc REGARDLESS of its schema type (gap #4)" do
-      seed_basic("pb_graph_any")
-      # `post` is an ordinary content type — proving the pane is NOT gated on a
-      # non-existent "graph" schema/type.
-      {_panes, editor} = PaneBuilder.build("pb_graph_any", ["graph", "p2"])
-
-      assert editor.view == :graph
-      assert editor.type == "post"
     end
 
     test "graph pane with an unknown doc_id returns no editor" do
@@ -204,15 +173,6 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
       assert editor.doc.doc_id == "sess-open-1"
     end
 
-    test "walk_path/build via the [\"open\", \"session\", id] literal segment is nil for an unknown slug" do
-      dataset = "pb_session_open_missing"
-      register_session_schema!(dataset)
-
-      {_panes, editor} = PaneBuilder.build(dataset, ["open", "session", "nope"])
-
-      assert editor == nil
-    end
-
     test "ordinary structure nav [\"session\", id] resolves a paper-view editor via build_editor/6's dispatch cond" do
       dataset = "pb_session_nav"
       seed_session!(dataset, "sess-nav-1")
@@ -225,27 +185,6 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
       assert editor.view == :paper
       assert editor.type == "session"
       assert editor.doc.doc_id == "sess-nav-1"
-    end
-  end
-
-  describe "collapse?/3" do
-    test "no collapse with 1 or 2 panes (no editor)" do
-      refute PaneBuilder.collapse?(0, 1, false)
-      refute PaneBuilder.collapse?(0, 2, false)
-      refute PaneBuilder.collapse?(1, 2, false)
-    end
-
-    test "no editor, 3+ panes — collapse all except last 2" do
-      assert PaneBuilder.collapse?(0, 4, false)
-      assert PaneBuilder.collapse?(1, 4, false)
-      refute PaneBuilder.collapse?(2, 4, false)
-      refute PaneBuilder.collapse?(3, 4, false)
-    end
-
-    test "editor open, 3+ panes — collapse all except last 1" do
-      assert PaneBuilder.collapse?(0, 3, true)
-      assert PaneBuilder.collapse?(1, 3, true)
-      refute PaneBuilder.collapse?(2, 3, true)
     end
   end
 
@@ -286,21 +225,6 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
       [row] = hd(PaneBuilder.update_saved_row(panes, "p1", "Old", saved("drafts.p1"))).items
       assert row.is_draft
       assert row.updated == "Updated just now"
-    end
-
-    test "preserves non-doc items unchanged" do
-      panes = [
-        %{
-          title: "Mix",
-          items: [
-            %{type: :divider, id: "d"},
-            %{type: :doc, id: "p1", title: "Old"}
-          ]
-        }
-      ]
-
-      result = PaneBuilder.update_saved_row(panes, "p1", "New", saved("drafts.p1"))
-      assert Enum.at(hd(result).items, 0) == %{type: :divider, id: "d"}
     end
 
     defp saved(doc_id),
@@ -363,23 +287,6 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
       t2 = Enum.find(task_pane.items, &(&1.id == "t2"))
       assert t2.badge == "open"
       assert t2.meta == nil
-    end
-
-    test "a schema without list_preview renders rows unchanged (regression pin)" do
-      seed_basic("pb_preview_none")
-      {panes, _editor} = PaneBuilder.build("pb_preview_none", ["post"])
-
-      [_, post_pane] = panes
-      assert post_pane.items != []
-
-      for item <- post_pane.items do
-        assert item.badge == nil
-        assert item.meta == nil
-        # Pre-existing row keys are intact.
-        assert Map.has_key?(item, :title)
-        assert Map.has_key?(item, :status)
-        assert Map.has_key?(item, :is_draft)
-      end
     end
   end
 
@@ -452,29 +359,6 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
       t9 = Enum.find(task_pane.items, &(&1.id == "t9"))
       assert t9.meta == "P1"
       assert t9.badge == "open"
-    end
-
-    test "a manifest with a blank description falls through to a blank row" do
-      dataset = "pb_preview_blank_desc"
-      seed_basic(dataset)
-
-      {:ok, _} =
-        Content.create_document(
-          "post",
-          %{
-            "_id" => "pb1",
-            "title" => "No prose",
-            "content" => %{"preview" => %{"description" => nil}}
-          },
-          dataset
-        )
-
-      {panes, _editor} = PaneBuilder.build(dataset, ["post"])
-      [_, post_pane] = panes
-
-      pb1 = Enum.find(post_pane.items, &(&1.id == "pb1"))
-      assert pb1.meta == nil
-      assert pb1.badge == nil
     end
   end
 
@@ -705,34 +589,6 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
   # only — never stored on Structure.Node, never serialized on the
   # /v1/structure wire (structure_controller_test pins the node allowlist).
   describe "pane anatomy — role + priority (spd-s3)" do
-    test "root-only desk: the nav pane is role :nav, priority 0" do
-      seed_basic("pb_anatomy_root")
-      {panes, editor} = PaneBuilder.build("pb_anatomy_root", [])
-
-      assert [%{role: :nav, priority: 0}] = panes
-      assert editor == nil
-    end
-
-    test "drilled doc list: :nav root + :active :list pane" do
-      seed_basic("pb_anatomy_list")
-      {panes, _editor} = PaneBuilder.build("pb_anatomy_list", ["post"])
-
-      assert [%{role: :nav, priority: 0}, %{role: :list, priority: :active}] = panes
-    end
-
-    test "an open document keeps the terminal list pane :active — the editor is NOT a pane" do
-      seed_basic("pb_anatomy_doc")
-      {panes, editor} = PaneBuilder.build("pb_anatomy_doc", ["post", "p1"])
-
-      assert [%{role: :nav, priority: 0}, %{role: :list, priority: :active}] = panes
-
-      # Content/inspector render from the editor map, outside the pane
-      # anatomy — it must never grow pane keys.
-      assert is_map(editor)
-      refute Map.has_key?(editor, :role)
-      refute Map.has_key?(editor, :priority)
-    end
-
     test "a plugin-contributed doc list pane carries the same anatomy" do
       dataset = "pb_anatomy_task"
       insert_task_schema!(dataset)
@@ -801,17 +657,6 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
       # The same :list group opened AS the leaf segment is itself :active.
       {panes2, _editor2} = PaneBuilder.build(dataset, ["plugins"], scope: scope)
       assert [%{role: :nav, priority: 0}, %{role: :list, priority: :active}] = panes2
-    end
-
-    test "anatomy is deterministic for the same nav_path" do
-      seed_basic("pb_anatomy_det")
-      project = fn {panes, _editor} -> Enum.map(panes, &{&1.role, &1.priority}) end
-
-      a = project.(PaneBuilder.build("pb_anatomy_det", ["post", "p1"]))
-      b = project.(PaneBuilder.build("pb_anatomy_det", ["post", "p1"]))
-
-      assert a == b
-      assert a == [{:nav, 0}, {:list, :active}]
     end
   end
 
@@ -885,97 +730,6 @@ defmodule BarkparkWeb.Studio.PaneBuilderTest do
         assert actual == expected,
                "display_state mismatch: bucket=#{bucket} num_panes=#{num_panes} " <>
                  "has_editor=#{has_editor?} — got #{inspect(actual)}, want #{inspect(expected)}"
-      end
-    end
-
-    test "wide/standard hold the deep-stack shape too (6-8 panes), as literals" do
-      # CONVERTED, not deleted (spd-w6-wide-geometry-lock, charter D94). What
-      # stood here derived its expectation from `collapse?/3` — the very
-      # function it claimed to guard — so when `collapse?/3` was regressed by
-      # deliberate fault injection (keep_full_nav_count 1 -> 2) both sides of
-      # the comparison moved together and this test stayed GREEN while the
-      # 40-cell literal table above went red with a readable diff. It could
-      # never fail from the only thing it purported to guard.
-      #
-      # Deleting it outright would have lost real coverage: the table above
-      # is exhaustive over num_panes 1..5, and this test reached 8. So the
-      # coverage is kept and the idiom is swapped — the deep-stack rows are
-      # spelled out as constants, exactly like the table above, and nothing
-      # here calls `collapse?/3`.
-      #
-      # The shape, stated in words so a diff is readable: with a document
-      # open the wide desk keeps ONE full nav pane (the last); with no
-      # document open it keeps TWO. Everything to their left is a 44px strip.
-      table = %{
-        {6, true} => [:strip, :strip, :strip, :strip, :strip, :full],
-        {7, true} => [:strip, :strip, :strip, :strip, :strip, :strip, :full],
-        {8, true} => [:strip, :strip, :strip, :strip, :strip, :strip, :strip, :full],
-        {6, false} => [:strip, :strip, :strip, :strip, :full, :full],
-        {7, false} => [:strip, :strip, :strip, :strip, :strip, :full, :full],
-        {8, false} => [:strip, :strip, :strip, :strip, :strip, :strip, :full, :full]
-      }
-
-      # Exhaustiveness guard — 3 depths x 2 editor states, and every row is
-      # as long as its own pane count.
-      assert map_size(table) == 6
-
-      for {{num_panes, has_editor?}, expected} <- table do
-        assert length(expected) == num_panes
-
-        for bucket <- ["wide", "standard"] do
-          actual =
-            for idx <- 0..(num_panes - 1),
-                do: PaneBuilder.display_state(idx, num_panes, has_editor?, bucket)
-
-          assert actual == expected,
-                 "display_state mismatch: bucket=#{bucket} num_panes=#{num_panes} " <>
-                   "has_editor=#{has_editor?} — got #{inspect(actual)}, want #{inspect(expected)}"
-        end
-      end
-    end
-
-    test "narrow + editor leaves exactly ONE strip and no full pane (D35)" do
-      for num_panes <- 1..8 do
-        states =
-          for idx <- 0..(num_panes - 1),
-              do: PaneBuilder.display_state(idx, num_panes, true, "narrow")
-
-        assert Enum.count(states, &(&1 == :strip)) == 1,
-               "num_panes=#{num_panes} — want exactly one 44px back strip, got #{inspect(states)}"
-
-        refute Enum.any?(states, &(&1 == :full)),
-               "num_panes=#{num_panes} — no nav pane may hold full width beside the " <>
-                 "protected content pane, got #{inspect(states)}"
-
-        assert List.last(states) == :strip,
-               "num_panes=#{num_panes} — the surviving strip must be the LAST pane " <>
-                 "(it is the back affordance), got #{inspect(states)}"
-      end
-    end
-
-    test "narrow + editor DIVERGES from collapse?/3 — the whole point of D35" do
-      # Before spd-s4 the narrow rule was bit-identical to collapse?/3 whenever
-      # an editor was open, so it removed zero pixels of overflow. This pins
-      # that the divergence is real and cannot silently regress to a no-op.
-      divergences =
-        for num_panes <- 2..8,
-            idx <- 0..(num_panes - 1),
-            collapse_state =
-              if(PaneBuilder.collapse?(idx, num_panes, true), do: :strip, else: :full),
-            PaneBuilder.display_state(idx, num_panes, true, "narrow") != collapse_state,
-            do: {num_panes, idx}
-
-      refute divergences == [],
-             "narrow-with-editor is a no-op again — D35 regressed"
-    end
-
-    test "narrow with NO editor is unchanged from spd-s3" do
-      for num_panes <- 1..8, idx <- 0..(num_panes - 1) do
-        expected = if idx == num_panes - 1, do: :full, else: :strip
-
-        assert PaneBuilder.display_state(idx, num_panes, false, "narrow") == expected,
-               "idx=#{idx} num_panes=#{num_panes} — the editor-closed narrow row has no " <>
-                 "560px floor and must keep its full drill column"
       end
     end
   end

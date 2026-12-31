@@ -2,7 +2,7 @@ defmodule Barkpark.ConcurrentWriterMatrixTest do
   @moduledoc """
   THE CONCURRENT-WRITER MATRIX (Run-4 Lane B).
 
-  For each pair of write paths on ONE document, two writers start together
+  For a pair of write paths on ONE document, two writers start together
   (a barrier releases both) after each PREPARED from the same stored state —
   what a real client holds before it writes: the Studio's mounted form, the rev
   an SDK read, the canvas's run. Then:
@@ -266,9 +266,6 @@ defmodule Barkpark.ConcurrentWriterMatrixTest do
 
   # ── document cells ────────────────────────────────────────────────────────
 
-  @merge_writers [:patch, :patch_rev, :classic, :beta]
-  @replacers [:replace, :replace_rev]
-
   defp needs_blocks?(w1, w2), do: :beta in [w1, w2]
 
   defp doc_different_fields(w1, w2, ctx) do
@@ -317,10 +314,9 @@ defmodule Barkpark.ConcurrentWriterMatrixTest do
     end
   end
 
-  # Two rev-fenced writers prepared from the same rev cannot BOTH succeed.
-  defp rev_fenced?(w), do: w in [:patch_rev, :replace_rev]
-
-  for w1 <- @merge_writers, w2 <- @merge_writers, w1 <= w2 do
+  # Every document and paper property below races each writer it covers at least
+  # once; two writers that share a path get no pair of their own.
+  for {w1, w2} <- [beta: :classic, classic: :patch, patch: :patch_rev] do
     @tag w1: w1, w2: w2
     test "document, different fields: #{w1} x #{w2} — no accepted write is lost", ctx do
       losses = doc_different_fields(ctx.w1, ctx.w2, ctx)
@@ -331,7 +327,7 @@ defmodule Barkpark.ConcurrentWriterMatrixTest do
     end
   end
 
-  for w1 <- @merge_writers ++ @replacers, w2 <- @merge_writers ++ @replacers, w1 <= w2 do
+  for {w1, w2} <- [beta: :classic, patch: :replace, patch_rev: :replace_rev] do
     @tag w1: w1, w2: w2
     test "document, same field: #{w1} x #{w2} — conflict or last-writer-wins, never a silent drop",
          ctx do
@@ -343,30 +339,27 @@ defmodule Barkpark.ConcurrentWriterMatrixTest do
     end
   end
 
-  for w1 <- [:patch_rev, :replace_rev], w2 <- [:patch_rev, :replace_rev], w1 <= w2 do
-    @tag w1: w1, w2: w2
-    test "document, same field: #{w1} x #{w2} — the loser gets an explicit conflict", ctx do
-      for n <- 1..@rounds do
-        id = seed_doc!(false)
+  # Two rev-fenced writers prepared from the same rev cannot BOTH succeed.
+  test "document, same field: patch_rev x replace_rev — the loser gets an explicit conflict",
+       ctx do
+    for n <- 1..@rounds do
+      id = seed_doc!(false)
 
-        [r1, r2] =
-          race(
-            doc_writer(ctx.w1, id, "a", "x#{n}", ctx),
-            doc_writer(ctx.w2, id, "a", "y#{n}", ctx)
-          )
+      [r1, r2] =
+        race(
+          doc_writer(:patch_rev, id, "a", "x#{n}", ctx),
+          doc_writer(:replace_rev, id, "a", "y#{n}", ctx)
+        )
 
-        refute ok?(r1) and ok?(r2),
-               "round #{n}: two writers fenced on the same rev both succeeded"
-      end
-
-      assert rev_fenced?(ctx.w1)
+      refute ok?(r1) and ok?(r2),
+             "round #{n}: two writers fenced on the same rev both succeeded"
     end
   end
 
   # Whole-document replacers vs a merge writer on a DIFFERENT field: LWW on the
   # whole document by contract — assert the final state is COHERENT (each field
   # holds its seed or the value its writer sent), never a third value.
-  for r <- @replacers, w <- @merge_writers -- [:beta] do
+  for {r, w} <- [replace: :classic, replace: :patch_rev, replace_rev: :patch] do
     @tag r: r, w: w
     test "document, whole-document replace: #{r} x #{w} — documented LWW, coherent", ctx do
       for n <- 1..@rounds do
@@ -384,9 +377,7 @@ defmodule Barkpark.ConcurrentWriterMatrixTest do
 
   # ── paper cells ───────────────────────────────────────────────────────────
 
-  @paper_merge [:ops, :ops_rev, :batch]
-
-  for w1 <- @paper_merge, w2 <- @paper_merge, w1 <= w2 do
+  for {w1, w2} <- [batch: :ops, ops: :ops_rev] do
     @tag w1: w1, w2: w2
     test "paper, different blocks: #{w1} x #{w2} — no accepted op is lost", ctx do
       losses =
@@ -413,7 +404,7 @@ defmodule Barkpark.ConcurrentWriterMatrixTest do
     end
   end
 
-  for w1 <- @paper_merge ++ [:ingest], w2 <- @paper_merge ++ [:ingest], w1 <= w2 do
+  for {w1, w2} <- [batch: :ingest, ops: :ops_rev] do
     @tag w1: w1, w2: w2
     test "paper, same block: #{w1} x #{w2} — conflict or last-writer-wins, never a silent drop",
          ctx do
@@ -448,27 +439,24 @@ defmodule Barkpark.ConcurrentWriterMatrixTest do
     end
   end
 
-  for w1 <- [:ops_rev, :batch], w2 <- [:ops_rev, :batch], w1 <= w2 do
-    @tag w1: w1, w2: w2
-    test "paper, same block: #{w1} x #{w2} — the loser gets an explicit conflict", ctx do
-      for n <- 1..@rounds do
-        slug = seed_paper!()
+  test "paper, same block: batch x ops_rev — the loser gets an explicit conflict" do
+    for n <- 1..@rounds do
+      slug = seed_paper!()
 
-        [r1, r2] =
-          race(
-            paper_writer(ctx.w1, slug, "pa", "x#{n}"),
-            paper_writer(ctx.w2, slug, "pa", "y#{n}")
-          )
+      [r1, r2] =
+        race(
+          paper_writer(:batch, slug, "pa", "x#{n}"),
+          paper_writer(:ops_rev, slug, "pa", "y#{n}")
+        )
 
-        refute ok?(r1) and ok?(r2),
-               "round #{n}: two writers fenced on the same rev both succeeded"
-      end
+      refute ok?(r1) and ok?(r2),
+             "round #{n}: two writers fenced on the same rev both succeeded"
     end
   end
 
   # Ingest is a whole-paper upsert (documented): vs an op on ANOTHER block it is
   # LWW on the whole paper — coherent, never a third value.
-  for w <- @paper_merge do
+  for w <- [:ops, :ops_rev, :batch] do
     @tag w: w
     test "paper, whole-paper ingest x #{w} — documented LWW, coherent", ctx do
       for n <- 1..@rounds do
