@@ -93,7 +93,7 @@ export function toolsSheet(sheets) {
         into.append(rule)
       } else if (node.name === 'layer') {
         if (node.nodes) walk(node.nodes, into, node.params, scoped)
-      } else if (node.name === 'keyframes') into.append(node.clone())
+      } else if (node.name === 'keyframes' || node.name === 'property') into.append(node.clone())
       else if (node.name === 'media' || node.name === 'scope') {
         const holder = postcss.atRule({ name: node.name, params: node.params })
         if (node.name === 'scope') {

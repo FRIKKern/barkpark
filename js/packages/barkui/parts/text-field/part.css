@@ -45,15 +45,14 @@
   box-sizing: border-box;
   height: var(--bark-input-height);
   padding-inline: calc(var(--ui-spacing) * 3);
-  border: 1px solid var(--bark-input-edge);
+  border-width: 1px; border-style: solid; border-color: var(--bark-input-edge);
   --bark-corner-edge: var(--bark-input-edge);
-  border-radius: var(--ui-radius);
-  background: var(--bark-input-bg);
+  background-color: var(--bark-input-bg); --bark-corner-bg: var(--bark-input-bg);
   color: var(--bark-input-fg);
   caret-color: var(--ui-foreground);
   font-size: var(--bark-input-text);
   line-height: 1.25;
-  transition: border-color var(--bark-motion-state);
+  transition: border-color var(--bark-motion-state), --bark-corner-tint var(--bark-motion-state);
 
   &::placeholder {
     color: var(--ui-muted-foreground);

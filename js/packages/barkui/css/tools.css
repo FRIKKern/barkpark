@@ -94,6 +94,7 @@
 
   &[data-disabled] {
     --bark-corner-edge: var(--ui-input);
+    --bark-corner-bg: transparent;
     background-color: transparent;
     &:not(:focus-visible) { border-color: var(--ui-input); }
     @media (forced-colors: active) { border-color: GrayText; }

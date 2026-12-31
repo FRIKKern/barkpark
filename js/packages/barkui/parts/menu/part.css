@@ -28,12 +28,12 @@
 }
 
 [data-slot="menu-item"][data-highlighted]:not([data-disabled]) {
-  background: var(--bark-highlight);
+  background-color: var(--bark-highlight); --bark-corner-bg: var(--bark-highlight);
   color: var(--ui-foreground);
 }
 
 [data-slot="menu-item"][data-highlighted][data-disabled] {
-  background: transparent;
+  background-color: transparent; --bark-corner-bg: transparent;
 }
 
 @media (max-width: 600px) {

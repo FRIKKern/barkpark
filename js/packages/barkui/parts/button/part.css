@@ -25,10 +25,9 @@
   min-width: var(--bark-button-height);
   padding-inline: var(--bark-button-pad);
   gap: calc(var(--ui-spacing) * 2);
-  border: 1px solid var(--bark-button-edge);
+  border-width: 1px; border-style: solid; border-color: var(--bark-button-edge);
   --bark-corner-edge: var(--bark-button-edge);
-  border-radius: var(--ui-radius);
-  background: var(--bark-button-bg);
+  background-color: var(--bark-button-bg); --bark-corner-bg: var(--bark-button-bg);
   color: var(--bark-button-fg);
   font-size: var(--bark-button-text);
   font-weight: var(--bark-button-weight);
@@ -77,23 +76,23 @@
   &:hover:not([data-disabled]) {
     border-color: var(--bark-button-hover-edge);
     --bark-corner-edge: var(--bark-button-hover-edge);
-    background: var(--bark-button-hover-bg);
+    background-color: var(--bark-button-hover-bg); --bark-corner-bg: var(--bark-button-hover-bg);
     color: var(--bark-button-hover-fg);
   }
   &:active:not([data-disabled], [data-pending]) {
-    background: var(--bark-button-press-bg);
+    background-color: var(--bark-button-press-bg); --bark-corner-bg: var(--bark-button-press-bg);
     color: var(--bark-button-press-fg);
   }
 
   &[data-disabled] {
     border-color: transparent;
     --bark-corner-edge: transparent;
-    background: var(--ui-muted);
+    background-color: var(--ui-muted); --bark-corner-bg: var(--ui-muted);
     color: var(--ui-muted-foreground);
     opacity: 1;
     cursor: not-allowed;
   }
-  &[data-variant="ghost"][data-disabled] { background: transparent; }
+  &[data-variant="ghost"][data-disabled] { background-color: transparent; --bark-corner-bg: transparent; }
 
   /* Pending: the label stays, a spinner takes the icon's place, presses are refused. */
   &[data-pending] { filter: none; cursor: progress; }

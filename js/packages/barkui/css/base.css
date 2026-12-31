@@ -77,6 +77,10 @@
   }
 }
 
+/* What a drawn box is painted with: colours to the browser, so a part can let them change over time. */
+@property --bark-corner-bg { syntax: "<color>"; inherits: false; initial-value: transparent; }
+@property --bark-corner-tint { syntax: "<color>"; inherits: false; initial-value: transparent; }
+
 /* The knit corner on the boxes a person presses or types in: buttons, the text boxes, the select's trigger, the
    segmented control's chip, the bar controls and the menus' items. The box is cut in 2px stitches (--bark-corner deep), and the edge is
    stitched along the cut in the box's own edge colour, --bark-corner-edge, which each such part sets beside its
@@ -85,8 +89,6 @@
    so the plain box and its outline show. */
 @layer bark-corner {
   :where(
-  [data-slot="button"],
-  [data-slot="input"],
   [data-slot="textarea"],
   [data-slot="password-input-control"],
   [data-slot="password-input-toggle"],
@@ -99,8 +101,7 @@
   [data-slot="toggle"],
   [data-slot="toolbar"] [data-slot="toolbar-button"],
   [data-slot="toolbar"] [data-slot="toolbar-link"],
-  [data-slot="menubar"] [data-slot="menu-trigger"],
-  [data-slot="menu-item"]
+  [data-slot="menubar"] [data-slot="menu-trigger"]
   ) {
     --bark-corner-ink: linear-gradient(var(--bark-corner-edge, var(--ui-input)) 0 0);
     border-radius: 0;
@@ -180,8 +181,6 @@
 
   @media (forced-colors: active) {
     :where(
-  [data-slot="button"],
-  [data-slot="input"],
   [data-slot="textarea"],
   [data-slot="password-input-control"],
   [data-slot="password-input-toggle"],
@@ -194,9 +193,84 @@
   [data-slot="toggle"],
   [data-slot="toolbar"] [data-slot="toolbar-button"],
   [data-slot="toolbar"] [data-slot="toolbar-link"],
-  [data-slot="menubar"] [data-slot="menu-trigger"],
-  [data-slot="menu-item"]
+  [data-slot="menubar"] [data-slot="menu-trigger"]
     ) { clip-path: none; }
+  }
+
+  /* The button, the text field and the menu's row are not cut but drawn in the same shape, so their line is whole and what
+     lies behind shows in the corner.
+       line   one strip for each of the shape's twenty sides, inside it; two that meet share their corner.
+       fill   five rectangles side by side, none over another, so one that is seen through is even.
+       over   the fill once more, inside the border, so the line is as thick as the border at every step, however a strip is
+              rounded on a screen with 1.25 pixels to the px. For a solid fill, or none.
+     The part says its fill once more in --bark-corner-bg. Its own border and background keep their colours, which the check
+     reads, and are not painted, or they would fill the corners: an edge image of nothing stands for the border, and the
+     background is held to the letters. In forced colours the plain box and its outline show. */
+  :where(
+  [data-slot="button"],
+  [data-slot="input"],
+  [data-slot="menu-item"]
+  ) {
+    border-radius: 0;
+
+    @media (forced-colors: none) {
+      --bark-corner-line: 1px;
+      --bark-corner-over: var(--bark-corner-bg);
+      --bark-corner-tint: var(--bark-corner-edge, var(--ui-input));
+      --bark-corner-ink: linear-gradient(var(--bark-corner-tint) 0 0);
+      --bark-corner-fill: linear-gradient(var(--bark-corner-bg) 0 0);
+      --bark-corner-top: linear-gradient(var(--bark-corner-over) 0 0);
+      --bark-corner-inks: var(--bark-corner-ink), var(--bark-corner-ink), var(--bark-corner-ink), var(--bark-corner-ink), var(--bark-corner-ink);
+      --bark-corner-fills: var(--bark-corner-fill), var(--bark-corner-fill), var(--bark-corner-fill), var(--bark-corner-fill), var(--bark-corner-fill);
+      --bark-corner-at:
+        left 0px top var(--bark-corner), left var(--bark-corner-step) top var(--bark-corner-step),
+        left var(--bark-corner-step) top var(--bark-corner-step), left var(--bark-corner) top 0px,
+        left 0px bottom var(--bark-corner), left var(--bark-corner-step) bottom var(--bark-corner-step),
+        left var(--bark-corner-step) bottom var(--bark-corner-step), left var(--bark-corner) bottom 0px,
+        right 0px top var(--bark-corner), right var(--bark-corner-step) top var(--bark-corner-step),
+        right var(--bark-corner-step) top var(--bark-corner-step), right var(--bark-corner) top 0px,
+        right 0px bottom var(--bark-corner), right var(--bark-corner-step) bottom var(--bark-corner-step),
+        right var(--bark-corner-step) bottom var(--bark-corner-step), right var(--bark-corner) bottom 0px,
+        left 0px top var(--bark-corner), right 0px top var(--bark-corner), left var(--bark-corner) top 0px, left var(--bark-corner) bottom 0px;
+      --bark-corner-arm:
+        calc(var(--bark-corner-step) + var(--bark-corner-line)) var(--bark-corner-line),
+        var(--bark-corner-line) calc(var(--bark-corner) - var(--bark-corner-step) + var(--bark-corner-line)),
+        calc(var(--bark-corner) - var(--bark-corner-step) + var(--bark-corner-line)) var(--bark-corner-line),
+        var(--bark-corner-line) calc(var(--bark-corner-step) + var(--bark-corner-line));
+      --bark-corner-long: calc(100% - 2 * var(--bark-corner));
+      --bark-corner-strips:
+        var(--bark-corner-arm), var(--bark-corner-arm), var(--bark-corner-arm), var(--bark-corner-arm),
+        var(--bark-corner-line) var(--bark-corner-long), var(--bark-corner-line) var(--bark-corner-long),
+        var(--bark-corner-long) var(--bark-corner-line), var(--bark-corner-long) var(--bark-corner-line);
+      --bark-corner-rows:
+        left 0px top var(--bark-corner), left var(--bark-corner-step) top var(--bark-corner-step), left var(--bark-corner) top 0px,
+        left var(--bark-corner-step) bottom var(--bark-corner-step), left var(--bark-corner) bottom 0px;
+      --bark-corner-row:
+        calc(100% - 2 * var(--bark-corner-step)) calc(var(--bark-corner) - var(--bark-corner-step)), var(--bark-corner-long) var(--bark-corner-step);
+      --bark-corner-once: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+      --bark-corner-out: border-box, border-box, border-box, border-box, border-box;
+      border-image: linear-gradient(#0000 0 0) 1;
+      background-image:
+        var(--bark-corner-top), var(--bark-corner-top), var(--bark-corner-top),
+        var(--bark-corner-inks), var(--bark-corner-inks), var(--bark-corner-inks), var(--bark-corner-inks), var(--bark-corner-fills), none;
+      background-position:
+        left 0px top var(--bark-corner), left var(--bark-corner-step) top var(--bark-corner-step), left var(--bark-corner) top 0px,
+        var(--bark-corner-at), var(--bark-corner-rows), 0px 0px;
+      background-size:
+        100% var(--bark-corner-long), calc(100% - 2 * var(--bark-corner-step)) calc(100% - 2 * var(--bark-corner-step)), var(--bark-corner-long) 100%,
+        var(--bark-corner-strips), 100% var(--bark-corner-long), var(--bark-corner-row), var(--bark-corner-row), auto;
+      /* Along a whole side the fill is repeated, so it reaches the last pixel however the size is rounded. */
+      background-repeat:
+        repeat-x, no-repeat, repeat-y,
+        var(--bark-corner-once), var(--bark-corner-once), var(--bark-corner-once), var(--bark-corner-once), repeat-x, var(--bark-corner-once);
+      background-origin:
+        padding-box, padding-box, padding-box,
+        var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), border-box;
+      background-clip:
+        padding-box, padding-box, padding-box,
+        var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), text;
+      @media (max-resolution: 0.99dppx) { --bark-corner-line: 2px; } /* zoomed out, 1px could be rounded to none */
+    }
   }
 }
 
@@ -224,8 +298,6 @@
      the ring's outside is the cut exactly, in every corner mode, and nothing of the rest look's stitched edge shows
      beside it. tests/knit.test.mjs draws these strips and the polygon and holds them to one shape. */
   :is(
-  [data-slot="button"],
-  [data-slot="input"],
   [data-slot="textarea"],
   [data-slot="password-input-control"],
   [data-slot="password-input-toggle"],
@@ -238,8 +310,7 @@
   [data-slot="toggle"],
   [data-slot="toolbar"] [data-slot="toolbar-button"],
   [data-slot="toolbar"] [data-slot="toolbar-link"],
-  [data-slot="menubar"] [data-slot="menu-trigger"],
-  [data-slot="menu-item"]
+  [data-slot="menubar"] [data-slot="menu-trigger"]
   ):focus-visible {
     --bark-ring-edge: var(--ui-ring-border);
     --bark-ring-ink: linear-gradient(var(--bark-ring-edge) 0 0);
@@ -376,8 +447,44 @@
        edge, with only the ground's band showing. --bark-primary-ring is the primary's hue at the lightness that
        stands 3:1 off every ground and as far off the primary fill as that allows (design/emit/barkui-surfaces.mjs);
        tests/focus-ring-contrast.test.mjs holds it. */
-    &[data-slot="button"][data-variant="solid"],
     &[data-slot="toggle"][data-pressed]:not([data-disabled]) { --bark-ring-edge: var(--bark-primary-ring); }
+    &:is([data-invalid], [aria-invalid="true"]) { --bark-ring-edge: var(--bark-danger-text); }
+  }
+
+  /* The ring on a drawn box: its own line, 2px, over the same strips in the ground, 4px. */
+  :is(
+  [data-slot="button"],
+  [data-slot="input"],
+  [data-slot="menu-item"]
+  ):focus-visible {
+    --bark-ring-edge: var(--ui-ring-border);
+    --bark-ring-ink: linear-gradient(var(--bark-ring-edge) 0 0);
+    --bark-gap-ink: linear-gradient(var(--ui-background) 0 0);
+    --bark-ring-inks: var(--bark-ring-ink), var(--bark-ring-ink), var(--bark-ring-ink), var(--bark-ring-ink), var(--bark-ring-ink);
+    --bark-gap-inks: var(--bark-gap-ink), var(--bark-gap-ink), var(--bark-gap-ink), var(--bark-gap-ink), var(--bark-gap-ink);
+    --bark-gap-arm:
+      calc(var(--bark-corner-step) + 4px) 4px, 4px calc(var(--bark-corner) - var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner) - var(--bark-corner-step) + 4px) 4px, 4px calc(var(--bark-corner-step) + 4px);
+    --bark-corner-line: 2px;
+    border-color: var(--bark-ring-edge);
+    box-shadow: none;
+    background-image:
+      var(--bark-ring-inks), var(--bark-ring-inks), var(--bark-ring-inks), var(--bark-ring-inks),
+      var(--bark-gap-inks), var(--bark-gap-inks), var(--bark-gap-inks), var(--bark-gap-inks), var(--bark-corner-fills), none;
+    background-position: var(--bark-corner-at), var(--bark-corner-at), var(--bark-corner-rows), 0px 0px;
+    background-size:
+      var(--bark-corner-strips), var(--bark-gap-arm), var(--bark-gap-arm), var(--bark-gap-arm), var(--bark-gap-arm),
+      4px var(--bark-corner-long), 4px var(--bark-corner-long), var(--bark-corner-long) 4px, var(--bark-corner-long) 4px,
+      100% var(--bark-corner-long), var(--bark-corner-row), var(--bark-corner-row), auto;
+    background-repeat:
+      var(--bark-corner-once), var(--bark-corner-once), var(--bark-corner-once), var(--bark-corner-once),
+      var(--bark-corner-once), var(--bark-corner-once), var(--bark-corner-once), var(--bark-corner-once), repeat-x, var(--bark-corner-once);
+    background-origin: border-box;
+    background-clip:
+      var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out),
+      var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), var(--bark-corner-out), text;
+
+    &[data-slot="button"][data-variant="solid"] { --bark-ring-edge: var(--bark-primary-ring); }
     &:is([data-invalid], [aria-invalid="true"]) { --bark-ring-edge: var(--bark-danger-text); }
   }
 
@@ -391,8 +498,6 @@
     }
 
     :is(
-  [data-slot="button"],
-  [data-slot="input"],
   [data-slot="textarea"],
   [data-slot="password-input-control"],
   [data-slot="password-input-toggle"],
@@ -405,8 +510,7 @@
   [data-slot="toggle"],
   [data-slot="toolbar"] [data-slot="toolbar-button"],
   [data-slot="toolbar"] [data-slot="toolbar-link"],
-  [data-slot="menubar"] [data-slot="menu-trigger"],
-  [data-slot="menu-item"]
+  [data-slot="menubar"] [data-slot="menu-trigger"]
     ):focus-visible { background-image: none; }
   }
 }
@@ -445,7 +549,9 @@
   ) {
     border-radius: var(--bark-corner-radius);
     clip-path: none;
+    border-image: none;
     background-image: none;
+    background-clip: border-box;
 
     &:focus-visible {
       --bark-ring-edge: var(--bark-corner-edge, var(--ui-input));
@@ -814,6 +920,7 @@
     &[data-slot="menu-checkbox-item"],
     &[data-slot="menu-radio-item"] {
       letter-spacing: -0.003em;
+      --bark-corner-over: transparent; /* the look's fills are seen through */
       transition: scale 326ms linear(0, 0.191 10%, 0.493 20%, 0.751 31%, 0.909 44%, 0.975 56%, 1 72%, 1.003 81%, 1);
 
       &:active:not([data-disabled], [data-pending], [data-readonly]) {
@@ -836,8 +943,6 @@
       --bark-button-press-bg: var(--bark-clean-press);
       --bark-button-press-fg: var(--bark-clean-ink);
       gap: calc(var(--ui-spacing) * 1.5);
-
-      &:active:not([data-disabled], [data-pending]) { box-shadow: var(--bark-clean-dent); }
 
       &[data-size="sm"] {
         --bark-button-height: max(1.5rem, var(--bark-clean-touch));
@@ -879,6 +984,7 @@
       &[data-disabled] {
         border-color: var(--bark-clean-hair);
         --bark-corner-edge: var(--bark-clean-hair);
+        --bark-corner-bg: transparent;
         background-color: transparent;
         color: var(--bark-clean-off);
       }
@@ -1008,6 +1114,7 @@
       --bark-input-fg: var(--bark-clean-ink);
       --bark-input-edge: var(--bark-clean-line);
       --bark-input-hover-edge: var(--bark-clean-soft);
+      --bark-corner-over: transparent;
       padding-inline: calc(var(--ui-spacing) * 2);
       caret-color: var(--bark-clean-lit);
       letter-spacing: -0.003em;
@@ -1087,17 +1194,17 @@
 
       &[data-slot="menu-trigger"][data-highlighted]:not([data-disabled]),
       &[data-highlighted]:not([data-disabled]),
-      &[data-open]:not([data-disabled]) { background-color: var(--bark-clean-on); color: var(--bark-clean-ink); }
+      &[data-open]:not([data-disabled]) { --bark-corner-bg: var(--bark-clean-on); background-color: var(--bark-clean-on); color: var(--bark-clean-ink); }
       &[data-slot="menu-trigger"]:active:not([data-disabled], [data-pending], [data-readonly]),
       &:active:not([data-disabled], [data-pending], [data-readonly]) {
-        background-color: var(--bark-clean-press);
+        --bark-corner-bg: var(--bark-clean-press); background-color: var(--bark-clean-press);
         scale: 0.985;
       }
       &[data-destructive] {
         color: var(--bark-clean-danger);
 
-        &[data-highlighted]:not([data-disabled]) { background-color: var(--bark-clean-danger-hover); color: var(--bark-clean-danger); }
-        &:active:not([data-disabled]) { background-color: var(--bark-clean-danger-press); }
+        &[data-highlighted]:not([data-disabled]) { --bark-corner-bg: var(--bark-clean-danger-hover); background-color: var(--bark-clean-danger-hover); color: var(--bark-clean-danger); }
+        &:active:not([data-disabled]) { --bark-corner-bg: var(--bark-clean-danger-press); background-color: var(--bark-clean-danger-press); }
       }
       &[data-disabled] { color: var(--bark-clean-off); opacity: 1; }
     }
@@ -1240,7 +1347,11 @@
     &[data-slot="menu-radio-item"] {
       border-radius: var(--bark-clean-corner);
       clip-path: none;
+      border-image: none;
       background-image: none;
+      background-clip: border-box;
+
+      &[data-slot="button"]:active:not([data-disabled], [data-pending]) { box-shadow: var(--bark-clean-dent); }
 
       /* Where the ring comes from. Forced colours would draw it at rest too, so it is not there for them. */
       @media (forced-colors: none) {
