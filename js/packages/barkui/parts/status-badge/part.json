@@ -1,0 +1,7 @@
+{
+  "name": "status-badge",
+  "family": "display",
+  "element": "span",
+  "imports": [],
+  "summary": "A short label names the state. Each tone has its own glyph. Success shows a tick, warning an open arc, danger a heavy \"!\" with a dashed edge, and off a dash. A badge takes no focus."
+}

@@ -805,6 +805,7 @@
     &[data-slot="popover-trigger"],
     &[data-slot="popover-close"],
     &[data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+    [data-slot="menu-content"] &[data-slot="menu-trigger"],
     &[data-slot="segmented-control-item"],
     [data-slot="toolbar"] &[data-slot="toggle"],
     [data-slot="toolbar"] &[data-slot="toolbar-button"],
@@ -1057,6 +1058,22 @@
       min-width: 14rem;
       padding: calc(var(--ui-spacing) - 1px);
     }
+    /* Share is a row in File. Undo the bar's button and knit edge, down to the menu's own defaults. */
+    :where([data-slot="menubar"]) [data-slot="menu-content"] &[data-slot="menu-trigger"] {
+      --bark-menubar-text: initial;
+      --bark-corner-ink: initial;
+      --bark-ring-ink: initial; --bark-gap-ink: initial;
+      height: auto; padding-inline: calc(var(--ui-spacing) * 2);
+      border-radius: max(0px, calc(var(--ui-radius) * 1.5 - var(--ui-spacing)));
+      clip-path: none;
+      background: transparent;
+      &[data-slot] { border: 0; --bark-corner-edge: initial; }
+      &:focus-visible {
+        --bark-ring-edge: initial;
+        box-shadow: 0 0 0 2px var(--ui-background), 0 0 0 4px var(--ui-ring-border);
+      }
+      &[data-highlighted], &[data-open], &[data-slot]:hover:not([data-disabled], [data-open]) { background: var(--ui-muted); }
+    }
     /* A fill is where the hand is, and a tick is the row that is chosen; no bar and no frame (decision 0010). The keys
        have the focus ring, inside the row, since rows meet. */
     &[data-slot="menu-item"],
@@ -1068,8 +1085,10 @@
       font-size: max(0.8125rem, var(--bark-clean-touch-text));
       line-height: 1.25;
 
+      &[data-slot="menu-trigger"][data-highlighted]:not([data-disabled]),
       &[data-highlighted]:not([data-disabled]),
       &[data-open]:not([data-disabled]) { background-color: var(--bark-clean-on); color: var(--bark-clean-ink); }
+      &[data-slot="menu-trigger"]:active:not([data-disabled], [data-pending], [data-readonly]),
       &:active:not([data-disabled], [data-pending], [data-readonly]) {
         background-color: var(--bark-clean-press);
         scale: 0.985;
@@ -1211,6 +1230,7 @@
     &[data-slot="popover-trigger"],
     &[data-slot="popover-close"],
     &[data-slot="menu-trigger"]:not([data-slot="menubar"] *),
+    [data-slot="menu-content"] &[data-slot="menu-trigger"],
     &[data-slot="segmented-control-item"],
     [data-slot="toolbar"] &[data-slot="toggle"],
     [data-slot="toolbar"] &[data-slot="toolbar-button"],

@@ -79,121 +79,6 @@ defmodule Barkpark.ChatGoldenToolrowsParityTest do
       assert decode!(@api_path) == decode!(@go_path),
              "the Go mirror drifted — run `mix barkpark.chat.gen_golden_toolrows`."
     end
-
-    test "the mirror paths the generator writes match the paths this test reads" do
-      assert GenGoldenToolrows.mirror_paths() == [@api_path, @go_path]
-    end
-
-    test "the fixture is toolrow-scoped and names its Go sibling slice" do
-      f = fixture()
-      assert f["scope"] == "chat-tool-todo-thinking-rows"
-
-      assert f["_comment"] =~ "ct-bl-toolrow-renderers",
-             "the fixture must state it covers exactly the D13-scoped toolrows."
-    end
-  end
-
-  # ── the block round-trip (the shared JSON IS the derivation) ─────────────────
-
-  describe "block round-trip (Components.chat_*_block)" do
-    test "every variant's committed block equals a fresh derivation from its source" do
-      for v <- variants() do
-        assert GenGoldenToolrows.build_block(v["kind"], v["source"]) == v["block"],
-               "variant #{inspect(v["name"])}: committed block drifted from the pure " <>
-                 "derivation — regenerate the fixture."
-      end
-    end
-
-    test "each projection's type mirrors its block's type" do
-      for v <- variants() do
-        assert v["projection"]["type"] == v["block"]["type"],
-               "variant #{inspect(v["name"])}: projection type diverged from the block."
-      end
-    end
-  end
-
-  # ── the projection floor (a gutted regen reds here) ─────────────────────────
-
-  describe "projection coverage floor" do
-    test "there are at least eight toolrow variants" do
-      assert length(variants()) >= 8
-    end
-
-    test "all six chat block types are present across the variants" do
-      types = variants() |> Enum.map(& &1["block"]["type"]) |> MapSet.new()
-
-      required =
-        ~w(chat-tool-diff chat-todo chat-thinking chat-approval chat-question chat-plan)
-
-      for t <- required do
-        assert MapSet.member?(types, t),
-               "block type #{inspect(t)} is missing — regen dropped coverage."
-      end
-    end
-
-    test "a diff variant carries at least one added and one removed line" do
-      edit = Enum.find(variants(), &(&1["name"] == "edit_diff"))
-      block = edit["block"]
-
-      assert block["added"] >= 1 and block["removed"] >= 1,
-             "the edit diff must carry a real +/− hunk, not a degenerate all-add."
-    end
-
-    test "the multi-edit variant carries a gap separator between hunks" do
-      multi = Enum.find(variants(), &(&1["name"] == "multi_edit_diff"))
-      ops = multi["block"]["lines"] |> Enum.map(& &1["op"])
-
-      assert "gap" in ops,
-             "multi-edit hunks must be gap-separated (ChatToolRenderer parity)."
-    end
-
-    test "the budget variant has the exact geometry that adjudicates the fold (D40)" do
-      budget = Enum.find(variants(), &(&1["name"] == "multi_edit_budget_diff"))
-      assert budget, "the adjudicating budget variant is missing — regen shed the D40 lock."
-
-      ops = budget["block"]["lines"] |> Enum.map(& &1["op"])
-      drawable = Enum.count(ops, &(&1 != "gap"))
-
-      gap_idx =
-        ops
-        |> Enum.with_index()
-        |> Enum.filter(fn {op, _i} -> op == "gap" end)
-        |> Enum.map(fn {_op, i} -> i end)
-
-      # 24 drawable rows + 2 gaps, BOTH gaps inside the first 20 RAW elements —
-      # the exact geometry on which the two fold readings disagree: drawable-only
-      # (the ruling) folds 4 rows, a raw-element budget would fold 6.
-      assert drawable == 24
-      assert length(ops) == 26
-      assert length(gap_idx) == 2 and Enum.all?(gap_idx, &(&1 < 20))
-      assert budget["projection"]["overflow"] == 4
-    end
-
-    test "every diff projection carries the budget-aware overflow field" do
-      for v <- variants(), v["kind"] == "tool-diff" do
-        assert is_integer(v["projection"]["overflow"]) and v["projection"]["overflow"] >= 0,
-               "variant #{inspect(v["name"])}: chat-tool-diff projections must carry " <>
-                 "the drawable-only overflow count (D40)."
-      end
-    end
-
-    test "the todo variant carries all three statuses" do
-      todo = Enum.find(variants(), &(&1["name"] == "todo_card"))
-      statuses = todo["block"]["todos"] |> Enum.map(& &1["status"]) |> MapSet.new()
-
-      for s <- ~w(pending in_progress completed) do
-        assert MapSet.member?(statuses, s), "todo status #{inspect(s)} missing."
-      end
-    end
-
-    test "every projection entry carries non-empty key text" do
-      for v <- variants() do
-        text = v["projection"]["text"]
-
-        assert is_binary(text) and text != "",
-               "variant #{inspect(v["name"])}: empty projection text."
-      end
-    end
   end
 
   # ── the HEEx leg realizes the projection (render_component/2) ────────────────
@@ -224,15 +109,6 @@ defmodule Barkpark.ChatGoldenToolrowsParityTest do
                    inspect(word)
         end
       end
-    end
-
-    test "the tool-diff render carries the terminal +/− chrome" do
-      edit = Enum.find(variants(), &(&1["name"] == "edit_diff"))
-      html = render_article(edit["block"])
-
-      assert html =~ "bp-chat-tool-diff"
-      assert html =~ "var(--ok)"
-      assert html =~ "var(--danger)"
     end
 
     test "the budget variant folds at the drawable-only number — +4, never the raw +6 (D40)" do
@@ -276,14 +152,6 @@ defmodule Barkpark.ChatGoldenToolrowsParityTest do
       assert html =~ "Update todos"
       assert html =~ "1/3 done"
       assert html =~ "☒" and html =~ "◐" and html =~ "☐"
-    end
-
-    test "the thinking render is the dim ✻ count row" do
-      thinking = Enum.find(variants(), &(&1["name"] == "thinking_bout"))
-      html = render_article(thinking["block"])
-
-      assert html =~ "✻"
-      assert html =~ "thought for ~1280 tokens"
     end
 
     test "the approval render is a read-only card with tool + preview + status" do

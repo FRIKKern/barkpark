@@ -1,0 +1,8 @@
+{
+  "name": "list-row",
+  "family": "navigation",
+  "element": "li",
+  "imports": [],
+  "summary": "One item in a list, such as an installed add-on: a row on the raised surface with a pixel glyph, a title, a second line and its meta in one button that opens it, and its own actions at the end; the current row shown by its edge and fill, a disabled row faded and skipped by Tab.",
+  "textOnly": ["[data-slot=\"list-row-main\"]:not([aria-current=\"true\"])"]
+}

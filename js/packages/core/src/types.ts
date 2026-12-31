@@ -1237,12 +1237,14 @@ export interface PatchBuilder {
   /**
    * Increment numeric fields by the given deltas (a missing field counts as 0).
    * Composes with set/unset/dec in one commit.
+   * Repeated calls add up, also after `commit()`: start a new patch for each commit.
    * @throws BarkparkValidationError on a non-object, system field, or non-finite delta.
    */
   inc(fields: Record<string, number>): PatchBuilder
   /**
    * Decrement numeric fields by the given deltas (a missing field counts as 0).
    * Composes with set/unset/inc in one commit.
+   * Repeated calls add up, also after `commit()`: start a new patch for each commit.
    * @throws BarkparkValidationError on a non-object, system field, or non-finite delta.
    */
   dec(fields: Record<string, number>): PatchBuilder

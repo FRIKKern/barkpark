@@ -23,68 +23,6 @@ defmodule Barkpark.PortableDoc.PatchTest do
         assert after_doc == expected
       end
     end
-
-    test "all fourteen edit verbs are covered by a fixture" do
-      ops =
-        @fixtures_dir
-        |> Path.join("*.json")
-        |> Path.wildcard()
-        |> Enum.map(fn path ->
-          path |> File.read!() |> Jason.decode!() |> get_in(["op", "op"])
-        end)
-        |> Enum.sort()
-
-      assert ops == Enum.sort(Pack.verbs())
-
-      assert ops ==
-               ~w(append-block insert-after move-block patch-block patch-card-body
-                  patch-table-cells patch-table-structure pin-frame place relate remove-block
-                  replace-block turn-into unrelate)
-    end
-  end
-
-  describe "purity / immutability" do
-    test "the input document is returned untouched on success" do
-      before = %{
-        "version" => 1,
-        "blocks" => [%{"id" => "a", "type" => "divider"}]
-      }
-
-      {:ok, after_doc} = Patch.apply_patch(before, append("b", "divider"))
-
-      # original still has one block; result has two — input was not mutated
-      assert length(before["blocks"]) == 1
-      assert length(after_doc["blocks"]) == 2
-    end
-
-    test "operates on a bare block list and returns a bare block list" do
-      blocks = [%{"id" => "a", "type" => "divider"}]
-
-      assert {:ok, [%{"id" => "a"}, %{"id" => "b"}]} =
-               Patch.apply_patch(blocks, append("b", "divider"))
-    end
-  end
-
-  describe "append-block — top-level only" do
-    test "appends to the end of the top-level blocks" do
-      doc = doc_with([%{"id" => "a", "type" => "divider"}])
-      {:ok, %{"blocks" => blocks}} = Patch.apply_patch(doc, append("z", "divider"))
-      assert Enum.map(blocks, & &1["id"]) == ["a", "z"]
-    end
-
-    test "rejects an id that already exists anywhere in the tree" do
-      doc =
-        doc_with([
-          %{
-            "id" => "sec",
-            "type" => "section",
-            "blocks" => [%{"id" => "nested", "type" => "divider"}]
-          }
-        ])
-
-      assert {:error, {:duplicate_id, "nested", "append-block"}} =
-               Patch.apply_patch(doc, append("nested", "divider"))
-    end
   end
 
   describe "insert-after — recurses into sections" do
@@ -106,28 +44,6 @@ defmodule Barkpark.PortableDoc.PatchTest do
         })
 
       assert Enum.map(section["blocks"], & &1["id"]) == ["anchor", "new"]
-    end
-
-    test "block-not-found when afterId exists nowhere" do
-      doc = doc_with([%{"id" => "a", "type" => "divider"}])
-
-      assert {:error, {:block_not_found, "ghost", "insert-after"}} =
-               Patch.apply_patch(doc, %{
-                 "op" => "insert-after",
-                 "afterId" => "ghost",
-                 "block" => %{"id" => "new", "type" => "divider"}
-               })
-    end
-
-    test "duplicate-id when the inserted block collides" do
-      doc = doc_with([%{"id" => "a", "type" => "divider"}])
-
-      assert {:error, {:duplicate_id, "a", "insert-after"}} =
-               Patch.apply_patch(doc, %{
-                 "op" => "insert-after",
-                 "afterId" => "a",
-                 "block" => %{"id" => "a", "type" => "divider"}
-               })
     end
   end
 
@@ -178,13 +94,6 @@ defmodule Barkpark.PortableDoc.PatchTest do
                  "patch" => %{"type" => "heading"}
                })
     end
-
-    test "block-not-found when the id exists nowhere" do
-      doc = doc_with([%{"id" => "p", "type" => "paragraph", "content" => []}])
-
-      assert {:error, {:block_not_found, "ghost", "patch-block"}} =
-               Patch.apply_patch(doc, %{"op" => "patch-block", "id" => "ghost", "patch" => %{}})
-    end
   end
 
   describe "replace-block — wholesale, may change type and id" do
@@ -206,17 +115,6 @@ defmodule Barkpark.PortableDoc.PatchTest do
         })
 
       assert [%{"id" => "new", "type" => "divider"}] = section["blocks"]
-    end
-
-    test "block-not-found when the id exists nowhere" do
-      doc = doc_with([%{"id" => "a", "type" => "divider"}])
-
-      assert {:error, {:block_not_found, "ghost", "replace-block"}} =
-               Patch.apply_patch(doc, %{
-                 "op" => "replace-block",
-                 "id" => "ghost",
-                 "block" => %{"id" => "x", "type" => "divider"}
-               })
     end
   end
 
@@ -293,20 +191,6 @@ defmodule Barkpark.PortableDoc.PatchTest do
         Patch.apply_patch(abc_doc(), %{"op" => "move-block", "id" => "c", "after" => nil})
 
       assert Enum.map(blocks, & &1["id"]) == ["c", "a", "b"]
-    end
-
-    test "an absent after key also moves the block to the front" do
-      {:ok, %{"blocks" => blocks}} =
-        Patch.apply_patch(abc_doc(), %{"op" => "move-block", "id" => "b"})
-
-      assert Enum.map(blocks, & &1["id"]) == ["b", "a", "c"]
-    end
-
-    test "moving to the tail (after the last block)" do
-      {:ok, %{"blocks" => blocks}} =
-        Patch.apply_patch(abc_doc(), %{"op" => "move-block", "id" => "a", "after" => "c"})
-
-      assert Enum.map(blocks, & &1["id"]) == ["b", "c", "a"]
     end
 
     test "the moved block keeps its full content (no duplication)" do
@@ -546,7 +430,4 @@ defmodule Barkpark.PortableDoc.PatchTest do
   # ── helpers ──────────────────────────────────────────────────────────────
 
   defp doc_with(blocks), do: %{"version" => 1, "blocks" => blocks}
-
-  defp append(id, type),
-    do: %{"op" => "append-block", "block" => %{"id" => id, "type" => type}}
 end

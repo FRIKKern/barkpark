@@ -1,0 +1,7 @@
+{
+  "name": "message-box",
+  "family": "display",
+  "element": "div",
+  "imports": [],
+  "summary": "A message has a glyph, a title, a body and an optional action. The title must convey the kind of message because screen readers skip the glyph and info, success and warning all use role=\"status\". Danger uses role=\"alert\" and a dashed edge. Each tone has a distinct glyph."
+}
