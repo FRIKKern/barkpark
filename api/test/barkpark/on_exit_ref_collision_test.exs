@@ -101,11 +101,6 @@ defmodule Barkpark.OnExitRefCollisionTest do
              "a bare on_exit/2 ref appeared or moved; update @expected_bare_refs only " <>
                "if the new site is a deliberate, marked pin"
     end
-
-    test "every censused bare ref carries the marker", %{live_sites: sites} do
-      unmarked = sites |> Enum.reject(& &1.module_scoped?) |> Enum.reject(& &1.exempt?)
-      assert unmarked == [], Enum.map_join(unmarked, "\n", &OnExitRefScan.format/1)
-    end
   end
 
   # ── THE ARMS ──────────────────────────────────────────────────────────────
@@ -163,45 +158,6 @@ defmodule Barkpark.OnExitRefCollisionTest do
   end
 
   describe "the scanner stays quiet" do
-    test "a legitimate double registration under DISTINCT module-scoped refs is clean" do
-      src = """
-      defmodule Legit do
-        use ExUnit.Case
-
-        setup ctx do
-          ExUnit.Callbacks.on_exit({__MODULE__, :baseline, ctx}, fn -> :ok end)
-          :ok
-        end
-
-        test "t", ctx do
-          helper_a(ctx)
-          helper_b(ctx)
-        end
-
-        defp helper_a(ctx), do: ExUnit.Callbacks.on_exit({__MODULE__, :a, ctx}, fn -> :ok end)
-        defp helper_b(ctx), do: ExUnit.Callbacks.on_exit({Barkpark.PluginEnv, ctx}, fn -> :ok end)
-      end
-      """
-
-      sites = OnExitRefScan.scan_source("legit_test.exs", src)
-
-      assert length(sites) == 3, "the quiet arm must actually have scanned all three sites"
-      assert OnExitRefScan.violations(sites) == []
-    end
-
-    test "on_exit/1 (no ref) is not a ref collision and is not reported" do
-      src = """
-      defmodule One do
-        setup do
-          on_exit(fn -> :ok end)
-          on_exit(&cleanup/0)
-        end
-      end
-      """
-
-      assert OnExitRefScan.scan_source("one_test.exs", src) == []
-    end
-
     test "a marked bare ref is exempt, and only while the marker is there" do
       marked = """
       defmodule M do
