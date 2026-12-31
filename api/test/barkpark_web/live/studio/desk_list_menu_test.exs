@@ -80,7 +80,7 @@ defmodule BarkparkWeb.Studio.DeskListMenuTest do
         password: "correct-horse-battery"
       })
 
-    {:ok, conn: conn, base: base, ws: Tenancy.get_default_workspace(), user: user}
+    {:ok, conn: conn, base: base, ws: Tenancy.get_default_workspace(), user: user, fields: fields}
   end
 
   # An admin token; with `owner`, an editor's own (the prefs key by it).
@@ -196,6 +196,90 @@ defmodule BarkparkWeb.Studio.DeskListMenuTest do
     assert has_element?(view, @in_use, "Default sort")
   end
 
+  describe "a list that breaks rating ties by title" do
+    setup %{fields: fields, base: base} do
+      rating = %{"field" => "rating", "direction" => "desc"}
+      title = %{"field" => "title", "direction" => "asc"}
+      reverse = %{title | "direction" => "desc"}
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "dlm_review",
+            "title" => "Menu reviews",
+            "visibility" => "public",
+            "fields" => fields,
+            "desk" => %{
+              "orderings" => [rating, title],
+              "sortOrderings" => [
+                %{"name" => "az", "title" => "Ties A-Z", "by" => [rating, title]},
+                %{"name" => "za", "title" => "Ties Z-A", "by" => [rating, reverse]}
+              ]
+            }
+          },
+          @dataset
+        )
+
+      for {id, title} <- [{"dlm-zebra", "Zebra"}, {"dlm-apple", "Apple"}] do
+        {:ok, _} =
+          Content.create_document(
+            "dlm_review",
+            %{"doc_id" => id, "title" => title, "content" => %{"rating" => "3"}},
+            @dataset
+          )
+
+        Process.sleep(5)
+      end
+
+      {:ok, path: "#{base}/dlm_review"}
+    end
+
+    test "Default sort restores the title order after a saved Rating pick", %{
+      conn: conn,
+      user: user,
+      ws: ws,
+      path: path
+    } do
+      conn = sign_in(conn, user)
+      view = open(conn, path)
+      assert await_titles(view, ["Apple", "Zebra"]) == ["Apple", "Zebra"]
+      assert checked(view) == ["Default sort"]
+      assert has_element?(view, @in_use, "Default sort")
+
+      pick(view, "Sort by Rating")
+      assert await_titles(view, ["Zebra", "Apple"]) == ["Zebra", "Apple"]
+      assert checked(view) == ["Sort by Rating"]
+      refute has_element?(view, @in_use)
+
+      view = open(conn, path)
+      assert await_titles(view, ["Zebra", "Apple"]) == ["Zebra", "Apple"]
+      assert checked(view) == ["Sort by Rating"]
+      assert has_element?(view, ~s([role="menuitemradio"][phx-click="sort"]), "Default sort")
+
+      pick(view, "Default sort")
+      assert await_titles(view, ["Apple", "Zebra"]) == ["Apple", "Zebra"]
+      assert UserPrefs.get(user.id, ws.id, @dataset, "studio.lists") == %{}
+
+      view = open(conn, path)
+      assert await_titles(view, ["Apple", "Zebra"]) == ["Apple", "Zebra"]
+      assert checked(view) == ["Default sort"]
+      assert has_element?(view, @in_use, "Default sort")
+    end
+
+    test "a named sort must match both directions", %{conn: conn, path: path} do
+      view = open(sign_in(conn), path)
+      pick(view, "Sort by Ties Z-A")
+      assert await_titles(view, ["Zebra", "Apple"]) == ["Zebra", "Apple"]
+      assert checked(view) == ["Sort by Ties Z-A"]
+      refute has_element?(view, @in_use)
+
+      pick(view, "Sort by Ties A-Z")
+      assert await_titles(view, ["Apple", "Zebra"]) == ["Apple", "Zebra"]
+      assert checked(view) == ["Sort by Ties A-Z"]
+      assert has_element?(view, @in_use, "Default sort")
+    end
+  end
+
   # Ruling (c): a type that declares no orderings reads by last edit, as the
   # TanStack Studio reads its default ("updated"), and "Sort by Last Edited"
   # carries the check.
@@ -230,6 +314,10 @@ defmodule BarkparkWeb.Studio.DeskListMenuTest do
     assert ListMenu.default("rating:desc", %{orderings: []}) == "updated"
     assert ListMenu.default("rating:desc", %{orderings: nil}) == "rating:desc"
     assert ListMenu.default("rating:desc", nil) == "rating:desc"
+
+    rating = %{"field" => "rating", "direction" => "desc"}
+    node = %{orderings: [rating | node.orderings]}
+    assert ListMenu.default("updated", node) == "rating:desc,title:asc"
   end
 
   test "a pick re-reads the list in that order; Default sort goes back", %{conn: conn, base: base} do

@@ -124,9 +124,8 @@ defmodule BarkparkWeb.Studio.Desk.DocUndoValues do
 
   @doc """
   What the page is told an undo of `input` set: the input's new text and
-  the text it showed, when the value at the input is text (a select, a
-  slug's `current`, a nested or a list item's string); nils otherwise, and
-  the server's render draws it.
+  the text it showed for a number, a string or a slug's `current`.
+  For other values the server renders the input and this returns nils.
   """
   @spec told(String.t() | nil, String.t(), term(), term()) :: {term(), term()}
   def told(nil, _key, _next, _now), do: {nil, nil}
@@ -144,6 +143,7 @@ defmodule BarkparkWeb.Studio.Desk.DocUndoValues do
 
   # The text an input shows for a value: a slug's is its `current`.
   defp text(%{"current" => current}) when is_binary(current), do: current
+  defp text(value) when is_number(value), do: to_string(value)
   defp text(value), do: value
 
   # The path inside the field's value an input names: `doc[cards][0].label`

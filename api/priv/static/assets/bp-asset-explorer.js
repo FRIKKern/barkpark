@@ -207,6 +207,7 @@
       this._facetSelections = {};
       this._facets = {};
       this._collectionId = null;
+      this._assetsOf = null; // the folder the list on screen was read for
       this._collections = [];
       this._search = "";
       this._searchTimer = null;
@@ -214,7 +215,8 @@
       this._density = 160;
       this._inspectorMode = "none";
       this._assetDetail = null;
-      this._shareInfo = null;
+      this._assetPanel = null;
+      this._shares = new Map();
       this._toastTimer = null;
       this._total = 0;
       this._offset = 0;
@@ -586,6 +588,8 @@
         );
         if (!r.ok) return;
         const data = await r.json();
+        // Only the last words written get a list, and only while the field is in use.
+        if (prefix !== (this._search || "").trim() || document.activeElement !== this._searchEl) return;
         this._suggestions = (data && data.result) || {
           recent: [],
           popular: [],
@@ -869,7 +873,6 @@
       this._facetSelections = {};
       this._collectionId = null;
       this._inspectorMode = "none";
-      this._shareInfo = null;
       this._selected = null;
       this._renderFilters();
       this._renderCollections();
@@ -918,7 +921,6 @@
           } else if (field === "collection") {
             this._collectionId = null;
             this._inspectorMode = "none";
-            this._shareInfo = null;
             this._renderCollections();
             this._showEmptyInspector();
           } else if (field === "kind") {
@@ -1132,7 +1134,6 @@
           this._collectionId = btn.dataset.id || null;
           this._selected = null;
           this._inspectorMode = this._collectionId ? "collection" : "none";
-          this._shareInfo = null;
           this._renderFilters();
           this._renderCollections();
           this._renderFacets();
@@ -1144,7 +1145,23 @@
       });
     }
 
+    // The asset inspector as last drawn: one object per drawing, null while no
+    // file is shown. An answer is used only while the panel it was asked for
+    // is still this one, so a slow answer never paints another file's lock,
+    // links or relations (nor an older drawing's, on A, B, A). Closing only
+    // hides the panel's nodes, so `isConnected` alone would not tell.
+    // `asked` and `shown` number the detail reads: the newest one wins.
+    // The same file drawn again (Remove from collection) keeps the answer it
+    // has, so Copy link still gives the signed address if the new read fails.
+    _setAssetPanel(doc) {
+      const last = this._assetPanel;
+      if (!doc || !last || last.blobId !== doc._blobId) this._assetDetail = null;
+      this._assetPanel = doc ? { blobId: doc._blobId, asked: 0, shown: 0 } : null;
+      return this._assetPanel;
+    }
+
     _showEmptyInspector() {
+      this._setAssetPanel(null);
       this._inspectorEmpty.hidden = false;
       this._inspectorBody.hidden = true;
     }
@@ -1153,6 +1170,9 @@
       if (this._loadAbort) this._loadAbort.abort();
       this._loadAbort = new AbortController();
       const signal = this._loadAbort.signal;
+      const place = this._collectionId;
+      if (this._bulk) this._bulk.leave();
+      if (this._assetsOf !== place) append = false; // no next page of another folder's list
 
       if (!append) {
         this._offset = 0;
@@ -1226,6 +1246,7 @@
         }
       } finally {
         if (signal.aborted) return;
+        this._assetsOf = place;
         this._loading = false;
         if (this._loadingEl) this._loadingEl.hidden = true;
         if (this._gridWrapEl) {
@@ -1536,6 +1557,7 @@
     }
 
     async _renderAssetInspector(doc) {
+      const panel = this._setAssetPanel(doc);
       this._inspectorEmpty.hidden = true;
       this._inspectorBody.hidden = false;
 
@@ -1679,9 +1701,12 @@
       }
 
       await this._fetchAssetDetail(doc);
-      this._loadRelations(doc);
-      // "Used in": bp-asset-explorer-usage.js, loaded first.
-      if (window.BpAssetExplorerUsage) window.BpAssetExplorerUsage.load(this, doc);
+      if (this._assetPanel !== panel) return;
+      // Relations and "Used in": bp-asset-explorer-usage.js, loaded first.
+      if (window.BpAssetExplorerUsage) {
+        window.BpAssetExplorerUsage.loadRelations(this, doc);
+        window.BpAssetExplorerUsage.load(this, doc);
+      }
     }
 
     _inspectorPreview(doc, kind, previewUrl) {
@@ -1709,7 +1734,11 @@
 
     async _fetchAssetDetail(doc) {
       const blobId = doc._blobId;
-      if (!blobId) return;
+      // A finished check out or release asks again; by then the panel may
+      // show another file, or none.
+      const panel = this._assetPanel;
+      if (!blobId || !panel || panel.blobId !== blobId) return;
+      const asked = ++panel.asked;
 
       const url =
         this._mediaBase() +
@@ -1724,6 +1753,8 @@
         });
         if (!r.ok) return;
         const data = await r.json();
+        if (this._assetPanel !== panel || asked < panel.shown) return;
+        panel.shown = asked;
         this._assetDetail = (data && data.result) || null;
         this._updateCheckoutUI(doc);
       } catch (_e) {
@@ -1819,6 +1850,7 @@
         return;
       }
 
+      this._setAssetPanel(null);
       this._inspectorEmpty.hidden = true;
       this._inspectorBody.hidden = false;
       this._inspectorMode = "collection";
@@ -1867,9 +1899,10 @@
       const shareRow = this._inspectorBody.querySelector(".bp-ae-share-row");
       const shareInput = this._inspectorBody.querySelector(".bp-ae-share-url");
 
-      if (this._shareInfo && this._shareInfo.shareUrl) {
+      const share = this._shares.get(col.id);
+      if (share && share.url) {
         shareRow.hidden = false;
-        const raw = this._shareInfo.shareUrl;
+        const raw = share.url;
         shareInput.value = raw.indexOf("http") === 0 ? raw : window.location.origin + raw;
         createBtn.textContent = this._t("Rotate link");
         revokeBtn.hidden = false;
@@ -1890,35 +1923,38 @@
     }
 
     async _createShare(col) {
-      try {
-        const r = await fetch(
-          this._mediaBase() + "/collections/" + encodeURIComponent(col.id) + "/share",
-          { method: "POST", credentials: "same-origin", headers: this._headers() }
-        );
-        if (!r.ok) throw new Error(String(r.status));
-        const data = await r.json();
-        this._shareInfo = (data && data.result) || null;
-        this._toast(this._t("Share link created"));
-        await this._loadCollections();
-        this._renderCollectionInspector();
-      } catch (_e) {
-        this._toast(this._t("Share link failed"));
-      }
+      await this._askShare(col, "POST", this._t("Share link created"), this._t("Share link failed"));
     }
 
     async _revokeShare(col) {
+      await this._askShare(col, "DELETE", this._t("Share link revoked"), this._t("Revoke failed"));
+    }
+
+    // The link is kept per folder, so it is there when the user comes back. An
+    // answer is told and drawn only while its own folder's panel is shown, but
+    // a failed Rotate or Revoke is always told: the old link may still be public.
+    // `asked` and `shown` number the requests: the newest answer wins.
+    async _askShare(col, method, done, failed) {
+      const share = this._shares.get(col.id) || { url: null, asked: 0, shown: 0 };
+      this._shares.set(col.id, share);
+      const asked = ++share.asked;
+      const isShown = () => this._inspectorMode === "collection" && this._collectionId === col.id;
       try {
         const r = await fetch(
           this._mediaBase() + "/collections/" + encodeURIComponent(col.id) + "/share",
-          { method: "DELETE", credentials: "same-origin", headers: this._headers() }
+          { method: method, credentials: "same-origin", headers: this._headers() }
         );
         if (!r.ok) throw new Error(String(r.status));
-        this._shareInfo = null;
-        this._toast(this._t("Share link revoked"));
+        const data = method === "POST" ? await r.json() : null;
+        if (asked < share.shown) return;
+        share.shown = asked;
+        share.url = (data && data.result && data.result.shareUrl) || null;
+        if (!isShown()) return;
+        this._toast(done);
         await this._loadCollections();
-        this._renderCollectionInspector();
+        if (isShown()) this._renderCollectionInspector();
       } catch (_e) {
-        this._toast(this._t("Revoke failed"));
+        if (isShown() || share.url) this._toast(failed);
       }
     }
 
@@ -2022,49 +2058,13 @@
         if (!id) throw new Error("no id");
         this._toast(this._t("Collection created"));
         this._collectionId = id;
+        if (this._bulk) this._bulk.leave();
         this._inspectorMode = "collection";
         await this._loadCollections();
         await this._loadAssets();
         this._renderCollectionInspector();
       } catch (_e) {
         this._toast(this._t("Could not create collection"));
-      }
-    }
-
-    async _loadRelations(doc) {
-      const el = this._inspectorBody && this._inspectorBody.querySelector(".bp-ae-relations");
-      if (!el || !doc._blobId) return;
-
-      try {
-        const r = await fetch(
-          this._mediaBase() + "/" + encodeURIComponent(doc._blobId) + "/relations",
-          { credentials: "same-origin", headers: this._headers() }
-        );
-        if (!r.ok) return;
-        const data = await r.json();
-        const outbound = (data && data.result && data.result.outbound) || [];
-        const inbound = (data && data.result && data.result.inbound) || [];
-        if (!outbound.length && !inbound.length) return;
-        el.hidden = false;
-        const lines = [];
-        outbound.forEach((edge) => {
-          const title =
-            (edge.asset && edge.asset.asset && edge.asset.asset.title) ||
-            edge.assetDocId ||
-            "?";
-          lines.push("→ " + esc(edge.relation) + ": " + esc(title));
-        });
-        inbound.forEach((edge) => {
-          const title =
-            (edge.asset && edge.asset.asset && edge.asset.asset.title) ||
-            edge.assetDocId ||
-            "?";
-          lines.push("← " + esc(edge.relation) + ": " + esc(title));
-        });
-        el.innerHTML =
-          "<strong>" + this._e("Relations") + "</strong><div>" + lines.join("<br/>") + "</div>";
-      } catch (_e) {
-        /* optional */
       }
     }
 
@@ -2099,11 +2099,9 @@
           });
           if (!r.ok) {
             failed++;
-            if (r.status === 401) {
-              this._toast(this._t("Upload blocked — your session has ended. Sign in again."));
-            } else {
-              this._toast(this._t("Upload failed (%{status})", { status: r.status }));
-            }
+            // A 401 is no proof of an ended session: without a workspace
+            // address the route refuses a signed-in account too.
+            this._toast(this._t("Upload failed (%{status})", { status: r.status }));
           }
         } catch (_e) {
           failed++;

@@ -556,7 +556,7 @@ const captureMoves = () =>
         (e) => String(e.message),
       )
       const after = await where()
-      const rest = await page.barkCheck(() => window.__barkCheck.still('the read after a capture').then(() => 'at rest', (e) => String(e.message)))
+      const rest = await page.barkCheck((_, mark) => window.__barkCheck.still('the read after a capture', mark).then(() => 'at rest', (e) => String(e.message)))
       const what = `${moves === 1 ? 'the first shot' : 'every shot'}, ${y ? 'no' : 'the'} fixed box in the clip`
       console.log(`    the page moved to ${before.most}px during ${what}: ${fake.shots()} shots; the capture ${shot.slice(0, 200)}; the page at ${after.y}px after it, ${before.y}px before; the read straight after ${rest}`)
       return { shot, shots: fake.shots(), sound: after.x === before.x && after.y === before.y && rest === 'at rest' }
@@ -584,10 +584,10 @@ const captureInView = async () => {
     held = (await onPage(PINNED, 'reduce', async (page) => {
       const where = () => page.barkCheck(() => ({ x: scrollX, y: scrollY, most: document.documentElement.scrollHeight - innerHeight }))
       const { most } = await where()
-      await page.barkCheck((top) => (scrollTo({ left: 0, top, behavior: 'instant' }), window.__barkCheck.still('the page scrolled for the row')), Math.round(most / 2))
+      await page.barkCheck((top, mark) => (scrollTo({ left: 0, top, behavior: 'instant' }), window.__barkCheck.still('the page scrolled for the row', mark)), Math.round(most / 2))
       // The reference tab, given lines of words, scrolled too.
       await page.barkRef.world(() => document.body.replaceChildren(...Array.from({ length: 160 }, (_, i) => Object.assign(document.createElement('p'), { textContent: `Line ${i}: the quick brown fox ${'jumps '.repeat(i % 7)}over` }))))
-      await page.barkRef.world(() => (scrollTo({ left: 0, top: 900, behavior: 'instant' }), window.__barkCheck.still('the reference tab scrolled for the row')))
+      await page.barkRef.world((_, mark) => (scrollTo({ left: 0, top: 900, behavior: 'instant' }), window.__barkCheck.still('the reference tab scrolled for the row', mark)))
       // The first capture of each tab is a full-page one; the clips are read after it.
       let same = true
       for (const [tab, world, ref] of [['page', page.barkCheck, page], ['reference tab', page.barkRef.world, page.barkRef.page]]) {
@@ -596,7 +596,7 @@ const captureInView = async () => {
           const clip = { x: v.x + 8, y, w: Math.min(300, v.w - 16), h: 40 }
           const png = await capture(ref, world, clip)
           const full = (await ref.screenshot({ clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h }, fullPage: true, scale: 'device', caret: 'initial' })).toString('base64')
-          await world(([l, t]) => (scrollTo({ left: l, top: t, behavior: 'instant' }), window.__barkCheck.still('the row put the page back')), [v.x, v.y])
+          await world(([l, t], mark) => (scrollTo({ left: l, top: t, behavior: 'instant' }), window.__barkCheck.still('the row put the page back', mark)), [v.x, v.y])
           if (png !== full) console.log(`    ${at}, ${tab} at zoom ${v.zoom}: the clip near the ${edge} of the view does not read what a full-page shot draws`)
           same &&= png === full
         }
@@ -738,7 +738,7 @@ const captureViewMoves = () =>
   onPage('.sr-index ul { position: static }', 'reduce', async (page) => {
     const where = () => page.barkCheck(() => ({ x: scrollX, y: scrollY, most: document.documentElement.scrollHeight - innerHeight, h: innerHeight }))
     const { most, h } = await where()
-    await page.barkCheck((top) => (scrollTo({ left: 0, top, behavior: 'instant' }), window.__barkCheck.still('the page scrolled for the row')), Math.round(most / 2))
+    await page.barkCheck((top, mark) => (scrollTo({ left: 0, top, behavior: 'instant' }), window.__barkCheck.still('the page scrolled for the row', mark)), Math.round(most / 2))
     const before = await where()
     const clip = { x: 8, y: before.y + Math.round(h / 2), w: 8, h: 8 }
     await capture(page, page.barkCheck, clip) // a page's first shot is a full-page one
@@ -813,12 +813,12 @@ const phonePieces = () =>
     const where = () => W(() => scrollY)
     // The page's first full-page shot, with nothing open (reading.mjs).
     await capture(page, W, { x: 0, y: 0, w: 8, h: 8 })
-    await W(() => (document.getElementById('button-pop').showPopover(), window.__barkCheck.still('the box opened for the row')))
+    await W((_, mark) => (document.getElementById('button-pop').showPopover(), window.__barkCheck.still('the box opened for the row', mark)))
     const geo = await W(() => {
       const s = document.querySelector('[data-part="button"]').getBoundingClientRect()
       return { top: s.top + scrollY, foot: s.bottom + scrollY, h: innerHeight, most: document.documentElement.scrollHeight - innerHeight }
     })
-    const go = (top) => W((top) => (scrollTo({ left: 0, top, behavior: 'instant' }), window.__barkCheck.still('the page scrolled for the row')), top)
+    const go = (top) => W((top, mark) => (scrollTo({ left: 0, top, behavior: 'instant' }), window.__barkCheck.still('the page scrolled for the row', mark)), top)
     // The stage and the open box, as a reading clips them (reading.mjs).
     const clipNow = () =>
       W(() => {
@@ -928,10 +928,10 @@ const piecesFallback = () =>
     const W = page.barkCheck
     const where = () => W(() => scrollY)
     await capture(page, W, { x: 0, y: 0, w: 8, h: 8 })
-    await W(() => (document.getElementById('button-pop').showPopover(), window.__barkCheck.still('the box opened for the row')))
+    await W((_, mark) => (document.getElementById('button-pop').showPopover(), window.__barkCheck.still('the box opened for the row', mark)))
     await W(() => window.__barkCheck.restyle('pins set or taken off', () => document.documentElement.setAttribute('data-pin', '')))
     const top = await W(() => Math.round(document.querySelector('[data-part="button"]').getBoundingClientRect().top + scrollY) + 100)
-    await W((top) => (scrollTo({ left: 0, top, behavior: 'instant' }), window.__barkCheck.still('the page scrolled for the row')), top)
+    await W((top, mark) => (scrollTo({ left: 0, top, behavior: 'instant' }), window.__barkCheck.still('the page scrolled for the row', mark)), top)
     const before = await where()
     const clip = await W(() => {
       const [stage, box] = ['[data-part="button"]', '#button-pop'].map((s) => document.querySelector(s).getBoundingClientRect())

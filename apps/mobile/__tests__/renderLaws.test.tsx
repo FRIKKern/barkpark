@@ -11,10 +11,8 @@
 //      width, armed the moment value is read through a wider parse), and read
 //      pre-formatted display strings leniently ("1.24M" painted 62%).
 //   2. LEGEND_ROLES as an ALLOWLIST, asserted ordered-equal to
-//      design/status-manifest.json. apps/mobile appears NOWHERE in
-//      scripts/status-manifest-check.sh (only react's inline.tsx and web's
-//      component-projections.ts), so mobile's hand-copied ladder has had NO
-//      drift gate at all. This is that gate.
+//      design/status-manifest.json. Part 5b of scripts/status-manifest-check.sh
+//      checks the taskboard vocabulary. This test covers the core-doc legend.
 //   3. DEGRADE_ONLY DERIVED from a marker on the renderers, set-equal in both
 //      directions — a third degrade card cannot register silently.
 //   4. seriesColors pairwise-distinct with a stable prefix — the assertable
@@ -22,7 +20,7 @@
 //      here, deliberately, because D74 cut the colour choice.
 //
 // Its own file by the D49 territory law.
-import type { ReactElement, ReactNode } from 'react'
+import { walk } from './support/walk'
 
 import {
   BLOCK_RENDERERS,
@@ -43,31 +41,8 @@ const paper: BlockCtx = { theme: light }
 
 type Styles = Record<string, unknown>[]
 
-function isElement(node: unknown): node is ReactElement {
-  return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
-}
-
-function walkNode(node: ReactNode, acc: Styles): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return
-  if (typeof node === 'string' || typeof node === 'number') return
-  if (Array.isArray(node)) {
-    for (const child of node) walkNode(child as ReactNode, acc)
-    return
-  }
-  if (!isElement(node)) return
-  const props = node.props as Record<string, unknown>
-  const raw = props.style
-  if (raw !== undefined) {
-    const parts = Array.isArray(raw) ? raw : [raw]
-    acc.push(Object.assign({}, ...parts.filter((p) => !!p)) as Record<string, unknown>)
-  }
-  walkNode(props.children as ReactNode, acc)
-}
-
 function styles(block: unknown, ctx: BlockCtx = paper): Styles {
-  const acc: Styles = []
-  walkNode(renderBlockNative(block, ctx, 0), acc)
-  return acc
+  return walk(renderBlockNative(block, ctx, 0)).styles
 }
 
 /** The 4pt accent FILL inside the stat track (the track itself is

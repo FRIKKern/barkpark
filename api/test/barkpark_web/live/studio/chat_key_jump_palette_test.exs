@@ -197,6 +197,14 @@ defmodule BarkparkWeb.Studio.ChatKeyJumpPaletteTest do
       assert has_element?(view, "#chat-palette-input")
     end
 
+    test "the palette lists only shortcuts available in the search field", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/studio/chat")
+      render_hook(view, "chat-palette-open", %{})
+
+      assert has_element?(view, "#chat-palette-card", "↑↓ move · Enter open · Esc close")
+      refute has_element?(view, "#chat-palette-card", "⌘/Ctrl+1–9")
+    end
+
     test "Enter activates the highlighted session through the sidebar's own URL", %{conn: conn} do
       seed_sessions(["Alpha thread", "Beta thread"])
       {:ok, view, html} = live(conn, "/studio/chat")

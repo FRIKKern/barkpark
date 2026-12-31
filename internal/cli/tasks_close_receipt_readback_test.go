@@ -51,6 +51,9 @@ func closeReceiptServer(t *testing.T, failReads int, storedSeal string) *int32 {
 	var gets int32
 
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/close"):
 			// ACCEPTED. The transport says yes to every close, always.
@@ -238,6 +241,9 @@ func TestTaskStampReceipt_AcceptedButNotPersistedRefusesInHumanOutput(t *testing
 // of a row that never took them.
 func TestTaskCloseReceipt_IdempotentReplayNamesTheReasonThatDidNotLand(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/close"):
 			// The `:already_closed` receipt: 200, no write.
@@ -294,6 +300,9 @@ func TestTaskCloseReceipt_IdempotentReplayNamesTheReasonThatDidNotLand(t *testin
 // close with a reason.
 func TestTaskCloseReceipt_MatchingReasonPrintsNoDivergenceLine(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/close"):
 			_, _ = w.Write([]byte(`{"ok":true}`))

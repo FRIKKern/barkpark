@@ -22,7 +22,7 @@ await import("../../priv/static/assets/bp-rich-text-editor.js");
 
 const box = (key, type, text) =>
   `<div data-pt-block="${key}" data-pt-type="${type}" class="bp-pt-block" contenteditable="false"><strong>${type}</strong> ${text}</div>`;
-const html = `<p>Første</p>${box("a11bc9226269", "quote", "Anna")}<p>Andre</p>`;
+const html = `<p>Første</p>${box("d30fe0304051", "quote", "Oskar")}<p>Andre</p>`;
 
 function mount(attrs = {}) {
   const el = document.createElement("bp-rich-text-editor");
@@ -59,7 +59,7 @@ check("clicking a box asks to open that block, and the post is the server's mark
   const opens = collect(el, "bp-pt-block-open");
   el.querySelector(".bp-pt-block strong").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   assert.equal(opens.length, 1);
-  assert.equal(opens[0].key, "a11bc9226269");
+  assert.equal(opens[0].key, "d30fe0304051");
   assert.equal(opens[0].html, html);
   assert.equal(el.value, html);
   el.remove();
@@ -128,8 +128,8 @@ check("a refused insert removes the placeholder", () => {
 
 check("a saved block's box shows its new summary", () => {
   const el = mount();
-  el.ptBlockUpdate("a11bc9226269", box("a11bc9226269", "quote", "Et kortere sitat"));
-  const b = el.querySelector('[data-pt-block="a11bc9226269"]');
+  el.ptBlockUpdate("d30fe0304051", box("d30fe0304051", "quote", "Et kortere sitat"));
+  const b = el.querySelector('[data-pt-block="d30fe0304051"]');
   assert.match(b.textContent, /Et kortere sitat/);
   assert.equal(b.getAttribute("role"), "button");
   el.remove();

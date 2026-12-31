@@ -102,7 +102,9 @@
       // The server may broadcast a richer command list after the initialize ack
       // (charter D36a) — re-filter if the menu is open so it reflects the fresh
       // vocabulary without the user retyping.
-      if (this._menu && !this._menu.hidden) this._refreshMenu();
+      if (this._menu && !this._menu.hidden) {
+        this._refreshMenu(this._items[this._active]?.name);
+      }
     },
 
     destroyed() {
@@ -144,7 +146,7 @@
       return v;
     },
 
-    _refreshMenu() {
+    _refreshMenu(activeName) {
       const q = this._query();
       if (q === null) return this._closeMenu();
 
@@ -155,7 +157,8 @@
 
       if (this._items.length === 0) return this._closeMenu();
 
-      this._active = 0;
+      // Only server updates carry a choice. New input or a missing command starts at the top.
+      this._active = Math.max(0, this._items.findIndex((c) => c.name === activeName));
       this._render();
       this._openMenu();
     },

@@ -2,10 +2,10 @@
 // browser (task-b78cdd98252bb9fe, /papers/desk-vertical-slice).
 //
 // ArrowDown and ArrowUp move the light (aria-selected, aria-activedescendant)
-// at once, with nothing sent to the server; the form's `lit` field carries
-// the lit index for Enter. A patch that re-draws the same hits keeps the
-// light where the keys left it; new hits start again at the first, as the
-// server draws them.
+// at once, with nothing sent to the server. Enter sends the highlighted
+// document and its query.
+// A patch that re-draws the same hits keeps the light where the keys
+// left it. New hits start again at the first, as the server draws them.
 //
 // Runs the TRACKED static asset api/priv/static/assets/bp-desk.js under jsdom.
 //
@@ -25,10 +25,11 @@ await import("../../priv/static/assets/bp-desk.js");
 // The server's drawing: the first hit lit.
 const options = (ids) =>
   ids
-    .map((id, i) => `<a href="${BASE}/post;${id}" id="desk-search-hit-${i}" role="option" aria-selected="${i === 0}" data-desk-hit>${id}</a>`)
+    .map((id, i) => `<a href="${BASE}/post;${id}" id="desk-search-hit-${i}" role="option" aria-selected="${i === 0}" data-desk-hit data-hit-type="post" data-hit-doc="${id}">${id}</a>`)
     .join("");
 const search = (ids) =>
-  `<form id="desk-search-form"><input id="desk-search-input" type="search" name="value" role="combobox" aria-activedescendant="desk-search-hit-0" /><input type="hidden" id="desk-search-lit" name="lit" value="0" /></form>` +
+  `<form id="desk-search-form"><input id="desk-search-input" type="search" name="value" role="combobox" aria-activedescendant="desk-search-hit-0" />` +
+  `<input type="hidden" name="shown" /><input type="hidden" name="hit_type" /><input type="hidden" name="hit_id" /></form>` +
   `<div id="desk-search-hits"><div id="desk-search-options" role="listbox">${options(ids)}</div></div>`;
 
 window.document.body.innerHTML =
@@ -44,7 +45,6 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const lit = () => ({
   active: $("desk-search-input").getAttribute("aria-activedescendant"),
   selected: [...window.document.querySelectorAll('[role="option"]')].map((o) => o.getAttribute("aria-selected")),
-  field: $("desk-search-lit").value,
 });
 const key = (k) => {
   const e = new window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
@@ -56,32 +56,30 @@ $("desk-search-input").focus();
 // ── The arrows move the light at once, and send nothing ─────────────────────
 const down = key("ArrowDown");
 assert.ok(down.defaultPrevented, "ArrowDown is the box's, not the caret's");
-assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"], field: "1" });
+assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"] });
 key("ArrowDown");
 key("ArrowDown");
 assert.equal(lit().active, "desk-search-hit-2", "the light stops at the last hit");
 key("ArrowUp");
-assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"], field: "1" });
+assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"] });
 assert.deepEqual(pushed, [], "no key went to the server");
 
 // ── A patch that re-draws the same hits keeps the light ─────────────────────
 $("desk-search-options").innerHTML = options(["a", "b", "c"]);
 $("desk-search-input").setAttribute("aria-activedescendant", "desk-search-hit-0");
-$("desk-search-lit").setAttribute("value", "0");
 await tick();
-assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"], field: "1" });
+assert.deepEqual(lit(), { active: "desk-search-hit-1", selected: ["false", "true", "false"] });
 
-// Enter sends the lit index with the form.
-$("desk-search-lit").value = "0";
+// Enter's form carries the lit hit's document.
 key("Enter");
-assert.equal($("desk-search-lit").value, "1", "Enter's form carries the lit hit");
+$("desk-search-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+assert.equal($("desk-search-form").elements.hit_id.value, "b", "Enter's form carries the lit hit");
 
 // ── New hits: the first is lit again ────────────────────────────────────────
 $("desk-search-options").innerHTML = options(["x", "y"]);
 $("desk-search-input").setAttribute("aria-activedescendant", "desk-search-hit-0");
-$("desk-search-lit").setAttribute("value", "0");
 await tick();
-assert.deepEqual(lit(), { active: "desk-search-hit-0", selected: ["true", "false"], field: "0" });
+assert.deepEqual(lit(), { active: "desk-search-hit-0", selected: ["true", "false"] });
 key("ArrowDown");
 assert.equal(lit().active, "desk-search-hit-1");
 
@@ -116,11 +114,120 @@ assert.ok(dialog.open, "the dialog is open");
 assert.equal(window.document.activeElement, $("desk-search-input"));
 // "/" typed in the box is a character.
 assert.ok(!key("/").defaultPrevented, '"/" in the box is the box\'s');
-// A submitted search (Enter) puts the dialog away, and the focus goes on
-// with what it opens, not back to where "/" was pressed.
-$("desk-search-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-assert.ok(!dialog.open, "Enter's form closes the dialog");
+// The form must be ready before LiveView serializes it, even when the
+// input is ahead of the rendered list by one debounce or one round trip.
+const form = $("desk-search-form");
+const list = $("desk-search-options");
+const box = $("desk-search-input");
+let sent;
+form.addEventListener("submit", () => { sent = Object.fromEntries(new window.FormData(form)); });
+const enter = () => {
+  key("Enter");
+  form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.ok(dialog.open, "submit waits for the server to open a document");
+  assert.equal(window.document.activeElement, box);
+};
+box.value = list.dataset.query = "sol";
+list.innerHTML = options(["Sol", "Solur"]);
+await tick();
+key("ArrowDown");
+box.value = "sols";
+box.dispatchEvent(new window.Event("input", { bubbles: true }));
+enter();
+assert.deepEqual(sent, { value: "sols", shown: "sol", hit_type: "post", hit_id: "Solur" });
+await new Promise((resolve) => setTimeout(resolve, 160));
+enter();
+assert.equal(sent.hit_id, "Solur", "a pending patch cannot turn Solur into Solstol");
+assert.equal(sent.shown, "sol");
+
+// With no options, submitting again cannot reuse the previous identity.
+list.replaceChildren();
+await tick();
+enter();
+assert.equal(sent.hit_id, "");
+assert.equal(sent.hit_type, "");
+
+list.dataset.query = "sols";
+list.innerHTML = options(["Solseng", "Solstol"]);
+await tick();
+assert.ok(dialog.open, "the new hits stay visible");
+key("ArrowDown");
+enter();
+assert.deepEqual(sent, { value: "sols", shown: "sols", hit_type: "post", hit_id: "Solstol" });
+window.dispatchEvent(new window.CustomEvent("phx:bp:focus-new-doc", { detail: { id: "Solstol", search: true } }));
+assert.ok(!dialog.open, "the confirmed open closes the dialog");
 assert.equal(window.document.activeElement, window.document.body);
+
+// ── What looks lit is what Enter opens ──────────────────────────────────────
+// LiveView leaves a row alone that is the same in the old and the new hits: its
+// node stays, with the aria-selected the keys wrote. A browser also runs the
+// microtasks (the observer) between Enter's keydown and the form's submit.
+const marked = () => [...list.children].filter((o) => o.getAttribute("aria-selected") === "true").map((o) => o.dataset.hitDoc);
+const enterAsBrowser = async () => {
+  const before = marked();
+  key("Enter");
+  await tick();
+  form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.deepEqual([sent.hit_id], before, "Enter opens the hit that looked lit");
+  assert.deepEqual(marked(), before, "Enter does not move the light");
+};
+for (const pendingEnter of [true, false]) {
+  list.dataset.query = box.value = "so";
+  list.innerHTML = options(["Sol", "Solur", "Sorte"]);
+  box.setAttribute("aria-activedescendant", "desk-search-hit-0");
+  await tick();
+  key("ArrowDown");
+  assert.deepEqual(marked(), ["Solur"]);
+  box.value = "sol";
+  box.dispatchEvent(new window.Event("input", { bubbles: true }));
+  if (pendingEnter) {
+    await enterAsBrowser();
+    assert.deepEqual(sent, { value: "sol", shown: "so", hit_type: "post", hit_id: "Solur" });
+  }
+  // The patch for "sol": only the last row goes.
+  const kept = [...list.children].slice(0, 2);
+  list.dataset.query = "sol";
+  list.lastElementChild.remove();
+  box.setAttribute("aria-activedescendant", "desk-search-hit-0");
+  await tick();
+  assert.ok(kept.every((row, i) => row === list.children[i]), "the other rows are the same nodes");
+  const atOnce = lit();
+  await enterAsBrowser();
+  assert.deepEqual([atOnce.active, atOnce.selected], ["desk-search-hit-0", ["true", "false"]], "new hits: the first is lit at once");
+  assert.deepEqual(sent, { value: "sol", shown: "sol", hit_type: "post", hit_id: "Sol" });
+}
+// The arrows go on from the lit hit, and a screen reader is told the same.
+key("ArrowDown");
+assert.deepEqual(marked(), ["Solur"]);
+assert.equal(lit().active, "desk-search-hit-1");
+// The mouse over another row does not move the light.
+list.children[0].dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
+await enterAsBrowser();
+// The same hits for another query: nothing moves.
+list.dataset.query = box.value = "solu";
+await tick();
+assert.deepEqual(marked(), ["Solur"]);
+// More of the same hits, drawn as the list's end scrolls near
+// (`desk-search-more`): the light stays, and ArrowDown goes on into them.
+const more = window.document.createElement("div");
+more.innerHTML = options(["Sol", "Solur", "Solvei"]);
+list.append(more.lastElementChild);
+await tick();
+assert.deepEqual(marked(), ["Solur"], "more rows do not move the light");
+assert.equal(lit().active, "desk-search-hit-1");
+await enterAsBrowser();
+key("ArrowDown");
+assert.deepEqual(marked(), ["Solvei"]);
+// No hits: nothing to open. The first of the next ones is lit.
+list.replaceChildren();
+box.removeAttribute("aria-activedescendant");
+await tick();
+form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+assert.equal(sent.hit_id, "");
+assert.equal(box.getAttribute("aria-activedescendant"), null);
+
+list.innerHTML = options(["x", "y"]);
+await tick();
 
 // The navbar's button opens it.
 opener.focus();

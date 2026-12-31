@@ -40,6 +40,9 @@ func newDocFakeServer(t *testing.T, gets map[string]string) *docFakeServer {
 	t.Helper()
 	s := &docFakeServer{gets: gets, answer: `{"transactionId":"t1","results":[{"id":"drafts.post-9","operation":"create"}]}`}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveDevelopmentMeta(w, r) {
+			return
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		path := strings.TrimPrefix(r.URL.Path, "/w/ws/p/proj")

@@ -55,7 +55,7 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
   # classified `:write` is covered by a run below or by the sibling suite named
   # in its comment.
 
-  # StudioLive — 17 heads today. `:write` = reaches persisted state.
+  # StudioLive — 20 heads today. `:write` = reaches persisted state.
   @studio_heads [
     # grant reload + flash; `load_access_grants`/`refresh_caps` are reads
     {"{:airdrop_granted}", :no_write},
@@ -97,10 +97,13 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
     # DocSwap.done/1 — the form of the document just opened is drawn again:
     # one assign and a client push, no store call (task-8908b6e031268f77)
     {":editor_swap_done", :no_write},
+    # ImageWords.written_over/2 — shows the person their own words again:
+    # assigns and a message, no store call (task-77703207c2b5b05a)
+    {"{:image_words_over, words}", :no_write},
     {"(_other, socket)", :no_write}
   ]
 
-  # ChatLive — 45 heads today. Only the store-touching ones are listed; all of
+  # ChatLive — 47 heads today. Only the store-touching ones are listed; all of
   # them write on `socket.assigns.store_session_id`, which is established at
   # mount/handle_params and NEVER taken from the message payload, so none can
   # name another tenant's row the way the by-id `handle_event` clauses could
@@ -133,6 +136,13 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
   # `put_message/2`, assigns only) and `assign(streaming: nil)`. The rows
   # themselves are stored by the Recorder before the message is broadcast. It
   # is driven by runs in chat_live_lease_split_test.exs.
+  #
+  # 45 -> 47 (task-99aabf1cbf8c059d), both `:no_write`, both driven by runs in
+  # chat_waiting_message_page_test.exs. `{:studio_chat_runtime_event,
+  # %Runtime.Event{kind: :turn_started}}`: its whole body is `ChatQueued.begun/2`,
+  # which takes the queued badge off the messages and sets the status, assigns
+  # only. `{:chat_note, text}`: `append_message/3`, assigns only; the row is stored
+  # by `StudioChat.ChatNote` before the message is broadcast.
   @chat_write_heads [
     # ensure_session → StudioChat.create_session; persist_user_message →
     # persist_store → StudioChat.append_message
@@ -269,8 +279,8 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
     test "every StudioLive handle_info head is enumerated and classified" do
       heads = handle_info_heads("lib/barkpark_web/live/studio/studio_live.ex")
 
-      # 18 since `{:autosave_form, …}` went (task-c42545346b93cbb0).
-      assert length(heads) == 19,
+      # 20 since `{:image_words_over, …}` came (task-77703207c2b5b05a).
+      assert length(heads) == 20,
              "studio_live.ex handle_info head count moved to #{length(heads)}; " <>
                "classify the new head in @studio_heads and give a :write one a run."
 
@@ -293,7 +303,9 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
     test "every ChatLive handle_info head is enumerated, and the store-touching ones are pinned" do
       heads = handle_info_heads("lib/barkpark_web/live/studio/chat_live.ex")
 
-      assert length(heads) == 45,
+      # 48 with `{:chat_undelivered, …}`, which only takes a badge off the page
+      # (`ChatQueued.undelivered/3`).
+      assert length(heads) == 48,
              "chat_live.ex handle_info head count moved to #{length(heads)}; " <>
                "re-run the write classification over the new head."
 

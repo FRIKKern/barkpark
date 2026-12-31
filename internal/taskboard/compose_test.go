@@ -606,6 +606,220 @@ func TestReadingActTargetsSubject(t *testing.T) {
 	}
 }
 
+func TestReadingStudioAddress(t *testing.T) {
+	old := openURL
+	t.Cleanup(func() { openURL = old })
+	openURL = func(string) error { return errFakeLaunch }
+
+	for _, width := range []int{80, 46, 128} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			m := composeFixture()
+			m.wideBoardCols = 0 // use the default split
+			m.cfg.BaseURL = "https://example.test"
+			m, _ = step(t, m, tea.WindowSizeMsg{Width: width, Height: 18})
+			m.ui.Cursor = visibleRowIndex(m, composeSubjectID)
+			m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+			before := m.View()
+			m, _ = step(t, m, runes("o"))
+			view := m.View()
+			url := StudioTaskURL(m.cfg.BaseURL, composeSubjectID)
+			assertWidthSafe(t, view, width)
+			lines := strings.Split(ansi.Strip(view), "\n")
+			if len(lines) != m.height {
+				t.Fatalf("got %d rows, want %d", len(lines), m.height)
+			}
+			// Remove only the line breaks and Compose's one-column left gutter.
+			if !strings.Contains(strings.ReplaceAll(ansi.Strip(view), "\n ", ""), url) {
+				t.Fatalf("missing full Studio address %q", url)
+			}
+			rows := 1
+			if width == 46 {
+				rows = 2
+				if !strings.Contains(view, ansi.SetHyperlink(url)) {
+					t.Error("wrapped link has no single copyable destination")
+				}
+			}
+			if width == 128 && !strings.HasPrefix(lines[len(lines)-1], " open "+url) {
+				t.Error("wide board lost its original address strip")
+			}
+			keep := m.height - rows
+			if strings.Join(lines[:keep], "\n") != strings.Join(strings.Split(ansi.Strip(before), "\n")[:keep], "\n") {
+				t.Error("address displaced unrelated rows")
+			}
+			m, _ = step(t, m, runes("z")) // unbound key clears the strip without moving
+			if m.View() != before {
+				t.Error("the original view did not return")
+			}
+		})
+	}
+}
+
+func TestReadingStudioAddressOnScreen(t *testing.T) {
+	old := openURL
+	t.Cleanup(func() { openURL = old })
+	openURL = func(string) error { return errFakeLaunch }
+
+	for _, tc := range []struct {
+		w, h int
+		path string
+		hint string
+	}{
+		{30, 10, "", ""},
+		{46, 18, "/Über", ""},
+		{78, 18, "/" + strings.Repeat("🇳🇴", 8), ""},
+		{20, 9, "/" + strings.Repeat("a", 240), "Add rows"},
+		{46, 2, "/" + strings.Repeat("b", 84), "Copy link or add rows"},
+	} {
+		t.Run(fmt.Sprintf("%dx%d", tc.w, tc.h), func(t *testing.T) {
+			m := composeFixture()
+			m.cfg.BaseURL = "https://example.test" + tc.path
+			m, _ = step(t, m, tea.WindowSizeMsg{Width: tc.w, Height: tc.h})
+			m.ui.Cursor = visibleRowIndex(m, composeSubjectID)
+			m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+			m, _ = step(t, m, runes("j"))
+			m, _ = step(t, m, runes("o"))
+
+			// Bubble Tea keeps the bottom rows and clips before stripping ANSI.
+			rows := strings.Split(m.View(), "\n")
+			rows = rows[max(0, len(rows)-tc.h):]
+			for i, row := range rows {
+				rows[i] = strings.TrimPrefix(ansi.Strip(ansi.Truncate(row, tc.w, "")), " ")
+			}
+			first := len(rows) - 1
+			if tc.hint != "" {
+				if rows[first] != tc.hint {
+					t.Fatalf("got %q, want %q", rows[first], tc.hint)
+				}
+			} else {
+				url := StudioTaskURL(m.cfg.BaseURL, composeSubjectID)
+				for first > 0 && !strings.Contains(rows[first], "https://") {
+					first--
+				}
+				if got := strings.Join(rows[first:], ""); !strings.HasSuffix(got, url) {
+					t.Fatalf("screen ends in %q, want %q", got, url)
+				}
+			}
+			for y := first; y < len(rows); y++ {
+				before := m.topFrame()
+				after, _ := step(t, m, leftClick(y))
+				if after.topFrame() != before || m.ComposeHitMap()[y].Kind != LineChrome {
+					t.Errorf("row %d acted on hidden content: %+v", y+1, after.topFrame())
+				}
+			}
+		})
+	}
+}
+
+func TestReadingStudioAddressTallerThanWindow(t *testing.T) {
+	m := composeFixture()
+	m.width, m.height = 46, 8
+	m = m.enterTask(composeSubjectID)
+	url := StudioTaskURL("https://example.test", strings.Repeat("a", 300))
+	m.ui.Strip = ActionStrip{Message: "open " + url, Role: RoleWarn}
+	view := m.View()
+	assertWidthSafe(t, view, m.width)
+	if strings.Count(view, "\n")+1 > m.height || !strings.Contains(view, ansi.SetHyperlink(url)) || !strings.Contains(ansi.Strip(view), "Copy link") {
+		t.Fatal("an oversized link must fit and keep its full copy target")
+	}
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: 46, Height: 16})
+	if !strings.Contains(strings.ReplaceAll(ansi.Strip(m.View()), "\n ", ""), url) {
+		t.Fatal("a taller window should reveal the whole address")
+	}
+}
+
+func readerWithChild(t *testing.T, w, h int, path string) Model {
+	t.Helper()
+	old := openURL
+	t.Cleanup(func() { openURL = old })
+	openURL = func(string) error { return errFakeLaunch }
+	m := composeFixture()
+	m.cfg.BaseURL = "https://example.test" + path
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: w, Height: h})
+	m.ui.Cursor = visibleRowIndex(m, composeSubjectID)
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = step(t, m, runes("j"))
+	if top := m.topFrame(); top.Ref != composeSubjectID || top.Cursor != 1 {
+		t.Fatalf("expected the second child selected, got %+v", top)
+	}
+	return m
+}
+
+func TestReadingAddressEnter(t *testing.T) {
+	for _, tc := range []struct {
+		w, h int
+		path string
+		want string
+	}{
+		{30, 10, "", "https://example.test"},
+		{46, 7, "/" + strings.Repeat("a", 300), "Copy link or add rows"},
+	} {
+		t.Run(fmt.Sprintf("%dx%d", tc.w, tc.h), func(t *testing.T) {
+			m := readerWithChild(t, tc.w, tc.h, tc.path)
+			before, selected := m.View(), m.topFrame()
+			m, _ = step(t, m, runes("o"))
+			if lineContaining(before, "Debounce") < 0 || lineContaining(m.View(), "Debounce") >= 0 || lineContaining(m.View(), tc.want) < 0 {
+				t.Fatalf("address or hint did not cover the child:\n%s", m.View())
+			}
+			m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+			if m.topFrame() != selected || m.View() != before {
+				t.Fatalf("first Enter should reveal the selection, got %+v", m.topFrame())
+			}
+			m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+			if got := m.topFrame().Ref; got != "sse-debounce" {
+				t.Fatalf("second Enter opened %q", got)
+			}
+		})
+	}
+}
+
+func TestReadingAddressResize(t *testing.T) {
+	m := readerWithChild(t, 4, 9, "")
+	m, _ = step(t, m, runes("o"))
+	url := StudioTaskURL(m.cfg.BaseURL, composeSubjectID)
+	for _, size := range []struct {
+		w, h int
+		fits bool
+	}{
+		{4, 9, false}, {4, 40, true}, {4, 20, false}, {4, 21, true},
+		{3, 21, false}, {3, 31, true}, {4, 9, false}, {4, 40, true},
+	} {
+		m, _ = step(t, m, tea.WindowSizeMsg{Width: size.w, Height: size.h})
+		rows := strings.Split(m.View(), "\n")
+		if len(rows) != size.h || len(m.ComposeHitMap()) != size.h {
+			t.Fatalf("%dx%d: screen and mouse map must fit", size.w, size.h)
+		}
+		for i, row := range rows {
+			rows[i] = strings.TrimPrefix(ansi.Strip(ansi.Truncate(row, size.w, "")), " ")
+		}
+		want := "↕"
+		if size.fits {
+			want = url
+		}
+		if !strings.HasSuffix(strings.Join(rows, ""), want) {
+			t.Errorf("%dx%d: want %q at the bottom, got %q", size.w, size.h, want, rows[len(rows)-1])
+		}
+	}
+}
+
+func TestReadingAddressInput(t *testing.T) {
+	for _, msg := range []tea.Msg{
+		runes("j"), runes("k"), runes("G"), runes("d"), runes("o"), runes("c"), runes("x"),
+		leftClick(7), tea.MouseMsg{Button: tea.MouseButtonWheelDown, Y: 7},
+	} {
+		m := readerWithChild(t, 30, 10, "")
+		before := m.topFrame()
+		m, _ = step(t, m, runes("o"))
+		m, _ = step(t, m, motionAt(2, 7))
+		if m.ui.HoverStop != -1 || m.ui.Strip.Message == "" {
+			t.Fatal("hover reached a covered stop or dismissed the link")
+		}
+		m, cmd := step(t, m, msg)
+		if m.topFrame() != before || m.ui.Strip.Message != "" || cmd != nil {
+			t.Errorf("%v should only dismiss the link, got %+v, strip %q", msg, m.topFrame(), m.ui.Strip.Message)
+		}
+	}
+}
+
 // ── Wide two-pane mouse routing (charter D12) ────────────────────────────────
 
 // lineContaining returns the 0-based index of the first line whose stripped text
