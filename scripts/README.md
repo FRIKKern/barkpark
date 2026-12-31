@@ -45,7 +45,7 @@ A file nothing runs is a candidate for deletion; git history keeps it.
 | `workflow-*` | Lints for workflow files: job shape, run-block length, owners, trigger coverage | `pr-meta.yml`, `shell-harnesses.yml`, `required-checks-drift.yml` |
 | `console-*` | Cloud console harness, pins, path-escape and export checks | `console-harness.yml` |
 | `ci-*` | CI plumbing: apt fallbacks, test watchdog, job measurement (`ci-measure.sh`) | `elixir.yml`, `cloud.yml`, `security.yml`, `pr-meta.yml` |
-| `elixir-*` | The list of test files, partitioning and weights, test lanes, impacted tests, path-escape check, the watch for a red or missing night | `elixir.yml`, `elixir-main-red-attribution.yml`, `cron-overdue-probe.yml` |
+| `elixir-*` | The list of test files, partitioning and weights, test lanes, impacted tests, path-escape check, the watch for a red or missing night | `elixir.yml`, `elixir-main-red-attribution.yml`, `elixir-nightly.yml`, `cron-overdue-probe.yml` |
 | `landed-*` | Landed marks on tasks and the open-landed report | `landed-mark.yml`, `landed-open-report.yml`, `pr-meta.yml` |
 | `release-*` | Release scan, migrations and curator draft | `release-curator-draft.yml`, `shell-harnesses.yml` |
 | `cp-*` | Control-plane operator commands (`cp-ops.sh`) | `cp-ops.yml`, `shell-harnesses.yml` |

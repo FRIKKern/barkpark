@@ -93,9 +93,6 @@ permissions:
   # If this ever 403s, the probe does not go quiet: the dispatch fails, and a
   # failed dispatch is a SCREAM (exit 1) naming the workflow it could not fire.
   actions: write
-  # elixir-nightly-watch.sh files an issue for a night that did not run or was
-  # not green.
-  issues: write
 
 concurrency:
   group: cron-overdue-probe-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
@@ -168,11 +165,32 @@ jobs:
             *) echo "::error::cron-overdue-probe.sh --config-only exited $rc, which is not a verdict it defines"; exit 1 ;;
           esac
 
-      # A missing night is no `critical` row above: that bound is three times the
-      # interval, so three days, and its answer is to start the workflow. This
-      # step tells the owner of the api tests the same morning.
-      - name: Did last night's full Elixir suite run green?
-        if: ${{ !cancelled() }}
+  # A missing night is no `critical` row in the probe: that bound is three times
+  # the interval, so three days, and its answer is to start the workflow. This
+  # job tells the owner of the api tests: a red night when its run has finished,
+  # a missing one from 12:00 UTC the same day. Its own job, so that only this one
+  # can write issues.
+  elixir-nightly-watch:
+    name: Elixir nightly watch
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    # One at a time, or two watches could both see no issue and file one each.
+    # `queue: max` lets the others wait. Without it a new watch cancels the one
+    # that waits, its run ends `cancelled`, and main-red-predicate.sh and
+    # main-verdict-presence.sh read that as a commit without a verdict.
+    concurrency:
+      group: elixir-nightly-watch
+      queue: max
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Did the last two nights of the full Elixir suite run green?
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -189,7 +207,7 @@ jobs:
         run: bash -n scripts/cron-overdue-probe.sh
       - name: Mutation proofs (--selftest)
         run: bash scripts/cron-overdue-probe.sh --selftest
-      - name: The nightly watch reports a missing night (--selftest)
+      - name: The nightly watch tells bad nights and only those (--selftest)
         run: bash scripts/elixir-nightly-watch.sh --selftest
       # THE DRIFT, CAUGHT BEFORE IT IS ON MAIN. This job's pull_request paths
       # now include `.github/workflows/**` for this step alone: adding a

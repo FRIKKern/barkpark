@@ -296,6 +296,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read # when this run was created, which decides its night
       issues: write
     steps:
       - uses: actions/checkout@v7
@@ -307,6 +308,7 @@ jobs:
         # condition because a timeout that reports nothing is the same silence
         # in a different costume.
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_FAILURE_KEY: elixir-nightly
           CI_FAILURE_DETAIL: |
@@ -323,14 +325,16 @@ jobs:
             (runs 35499914600 and 35323296944).
             Exit on the `Install libxml2-utils` step instead means the runner's
             apt index, not this repository, and the step log says which.
-        # A scheduled red gets the night's date in its title: one issue per bad
-        # night, never a comment under an old one. elixir-nightly-watch.sh looks
-        # for that title, and files it when this job could not.
+        # A scheduled red gets the date of its night in the title, worked out from
+        # when this run was created. One issue per bad night: if that title
+        # exists, open or closed, --report says nothing more. The hourly watch
+        # looks for the same title, and files it when this job could not.
         run: |
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            export CI_FAILURE_KEY="elixir-nightly $(date -u +%F)"
+            bash scripts/elixir-nightly-watch.sh --report "$GITHUB_RUN_ID"
+          else
+            bash scripts/file-ci-failure-issue.sh
           fi
-          bash scripts/file-ci-failure-issue.sh
 
   plugin-removal-boot:
     # Plugin test 4 (decision 0020, point 3). For each plugin in priv/plugins,
