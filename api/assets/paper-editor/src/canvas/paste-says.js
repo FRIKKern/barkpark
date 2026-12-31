@@ -299,7 +299,7 @@ function begin(canvas, view, paste) {
   // What an earlier paste said is not about this one. What this one leaves out may be said already.
   if (!canvas._leftOut) canvas._clearHTMLPasteNotice();
   canvas.querySelector("[data-bp-text-boundary]")?.remove();
-  // A step of its own to undo, and not one with what was typed right before it.
+  // A step of its own to undo, and not one with what was typed right before it, or right after (below).
   view.dispatch(closeHistory(view.state.tr).setMeta(stepsKey, paste));
   Object.assign(paste, { before: view.state, names: canvas._leftOut || [] });
   canvas._paste = paste;
@@ -308,7 +308,9 @@ function begin(canvas, view, paste) {
     paste.through = true;
     if (canvas._paste !== paste) return;
     canvas._paste = null;
-    const steps = canvas._editor && !canvas._editor.isDestroyed && stepsKey.getState(view.state);
+    if (view.isDestroyed) return;
+    const steps = stepsKey.getState(view.state);
+    view.dispatch(closeHistory(view.state.tr));
     if (steps?.paste === paste) say(canvas, view.state.doc, steps.maps, paste);
   }));
   return paste;
