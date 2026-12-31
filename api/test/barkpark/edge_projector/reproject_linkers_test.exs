@@ -196,12 +196,12 @@ defmodule Barkpark.EdgeProjector.ReprojectLinkersTest do
     for i <- 1..3, do: assert(kinds("rl-p5-#{i}", scope) == ["author", "body"])
   end
 
-  test "a bulk publish of 20 targets enqueues one bounded job each on its own queue",
+  test "a bulk publish of 200 targets enqueues one bounded job each on its own queue",
        %{scope: scope} do
     Application.put_env(:barkpark, ReprojectLinkersWorker, page: 3)
     on_exit(fn -> Application.delete_env(:barkpark, ReprojectLinkersWorker) end)
 
-    ids = for i <- 1..20, do: "rl-bulk-#{i}"
+    ids = for i <- 1..200, do: "rl-bulk-#{i}"
     for id <- ids, do: {:ok, _} = Content.create_document("rl_author", %{"_id" => id}, @ds, scope)
     # Seven linkers of one target, so its job pages (page 3) and continues.
     for i <- 1..7, do: post!("rl-bulk-post-#{i}", "rl-bulk-1", scope)
@@ -219,9 +219,9 @@ defmodule Barkpark.EdgeProjector.ReprojectLinkersTest do
       |> then(&all_enqueued(worker: &1))
       |> Enum.filter(&(&1.args["type"] == "rl_author"))
 
-    assert length(jobs) == 20
+    assert length(jobs) == 200
     assert Enum.all?(jobs, &(&1.queue == "edge_linkers"))
-    assert jobs |> Enum.map(& &1.args["_id"]) |> Enum.uniq() |> length() == 20
+    assert jobs |> Enum.map(& &1.args["_id"]) |> Enum.uniq() |> length() == 200
 
     # Unique: the same birth enqueued again adds no second job.
     {:ok, a1} = Content.get_document("rl-bulk-1", "rl_author", @ds, scope)
@@ -232,11 +232,11 @@ defmodule Barkpark.EdgeProjector.ReprojectLinkersTest do
                all_enqueued(worker: ReprojectLinkersWorker),
                &(&1.args["type"] == "rl_author")
              )
-           ) == 20
+           ) == 200
 
     assert %{failure: 0, success: success} = drain()
-    # 20 first pages plus the continuations of the paged target.
-    assert success > 20
+    # 200 first pages plus the continuations of the paged target.
+    assert success > 200
     for i <- 1..7, do: assert(kinds("rl-bulk-post-#{i}", scope) == ["author", "body"])
 
     # Its own queue, at concurrency 1, so a burst never crowds another queue.

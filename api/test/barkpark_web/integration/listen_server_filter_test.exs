@@ -219,6 +219,8 @@ defmodule BarkparkWeb.Integration.ListenServerFilterTest do
         )
 
       [msg] = drain_broadcasts(1)
+      # One write, one message: a second within 300 ms is a fault.
+      refute_receive {:document_changed, %{event_id: _}}, 300
 
       # CONTROL: the memo streams, and a filter on its VISIBLE field matches.
       assert seen(live(ctx.conn, ctx.path, %{"filter" => %{"topic" => "t"}}, [msg])) ==
