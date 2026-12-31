@@ -1005,11 +1005,19 @@ describe('the retro look', () => {
   it('alone it reaches its six parts and no slot that is not theirs, so any other part is as with no attribute', () => {
     for (const screen of Object.keys(SCREENS)) {
       const { look } = own(screen)
+      const surface = page('<div data-surface="raised"></div>', 'data-look="retro"').body.firstElementChild
+      const palette = look.matching(surface)
+      expect(palette.length).toBeGreaterThan(0)
+      expect(look.properties(surface).every((name) => name.startsWith('--bark-retro-'))).toBe(true)
       const wrong = []
       for (const part of parts) {
         const doc = page(part.example, 'data-look="retro"')
         const hit = [...doc.body.querySelectorAll('*')].filter((el) => look.matching(el).length)
-        for (const el of hit) if (!RETRO_SLOTS.includes(el.dataset.slot)) wrong.push(`${screen}, ${part.name}: ${el.dataset.slot ?? el.localName}`)
+        for (const el of hit) {
+          // The row may set the same palette as a plain raised surface, and nothing else.
+          if (el.matches('[data-slot="list-row"][data-surface="raised"]')) expect(look.matching(el)).toEqual(palette)
+          else if (!RETRO_SLOTS.includes(el.dataset.slot)) wrong.push(`${screen}, ${part.name}: ${el.dataset.slot ?? el.localName}`)
+        }
         if (LOOKED.includes(part.name)) expect(hit.length, `${screen}, ${part.name}`).toBeGreaterThan(3)
       }
       expect(wrong).toEqual([])

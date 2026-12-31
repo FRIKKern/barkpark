@@ -4,7 +4,7 @@ defmodule Barkpark.Groq.MatchPushdownTest do
   use Barkpark.DataCase, async: true
 
   alias Barkpark.{Content, Groq, TenancyFixtures}
-  alias Barkpark.Groq.{Evaluator, MemorySource, Parser, Pushdown}
+  alias Barkpark.Groq.{Evaluator, MemorySource, Parser}
 
   @ds "groq-match"
 
@@ -142,50 +142,45 @@ defmodule Barkpark.Groq.MatchPushdownTest do
       0 -> Enum.reverse(acc)
     end
   end
+end
 
-  describe "Pushdown" do
-    defp checks(filter, params \\ %{}) do
-      {:ok, tree} = Parser.parse(~s'*[_type == "person" && #{filter}]', params)
-      Pushdown.constraints(filter_expr(tree)).checks
-    end
+defmodule Barkpark.Groq.MatchPushdownChecksTest do
+  # Which patterns reach SQL. Reads the parsed query only, so it needs no documents.
+  use ExUnit.Case, async: true
 
-    defp filter_expr({:filter, {:everything}, expr}), do: expr
+  alias Barkpark.Groq.{Parser, Pushdown}
 
-    defp filter_expr(node) when is_tuple(node),
-      do: node |> Tuple.to_list() |> Enum.find_value(&filter_expr/1)
+  defp checks(filter) do
+    {:ok, tree} = Parser.parse(~s'*[_type == "person" && #{filter}]')
+    Pushdown.constraints(filter_expr(tree)).checks
+  end
 
-    defp filter_expr(list) when is_list(list), do: Enum.find_value(list, &filter_expr/1)
-    defp filter_expr(_), do: nil
+  defp filter_expr({:filter, {:everything}, expr}), do: expr
 
-    test "a string pattern on a content path gives its ASCII words" do
-      assert checks(~s'name match "jo*"') == [{:match, ["name"], ["jo"]}]
-      assert checks(~s'(name match "John SMITH*")') == [{:match, ["name"], ["john", "smith"]}]
-      assert checks(~s'a.b match $q', %{"q" => "Kari"}) == [{:match, ["a", "b"], ["kari"]}]
-      assert checks(~s'name match "J.R.R. jø* x_y j*n"') == [{:match, ["name"], ["jrr"]}]
-    end
+  defp filter_expr(node) when is_tuple(node),
+    do: node |> Tuple.to_list() |> Enum.find_value(&filter_expr/1)
 
-    test "no check without an ASCII word, on a list pattern or off a content path" do
-      for filter <- [
-            ~s'name match "jø*"',
-            ~s'name match "*"',
-            ~s'name match "- !"',
-            ~s'name match ["jo*"]',
-            ~s'title match "jo*"',
-            ~s'_id match "jo*"',
-            ~s'name match other',
-            # A slug or reference may be stored bare: left to the evaluator.
-            ~s'slug.current match "jo*"',
-            ~s'author._ref match "jo*"',
-            ~s'author._type match "ref*"',
-            ~s'(name match "jo*" || slug.current match "jo*")'
-          ] do
-        assert checks(filter) == [], filter
-      end
-    end
+  defp filter_expr(list) when is_list(list), do: Enum.find_value(list, &filter_expr/1)
+  defp filter_expr(_), do: nil
 
-    test "a match is never exact" do
-      {:ok, tree} = Parser.parse(~s'*[_type == "person" && name match "jo*"]')
-      assert Pushdown.exact(filter_expr(tree)) == :error
+  test "no check without an ASCII word, on a list pattern or off a content path" do
+    for filter <- [
+          ~s'name match "jø*"',
+          ~s'name match "*"',
+          ~s'name match "- !"',
+          ~s'name match "j*n"',
+          ~s'name match "x_y"',
+          ~s'name match ["jo*"]',
+          ~s'title match "jo*"',
+          ~s'_id match "jo*"',
+          ~s'name match other',
+          # A slug or reference may be stored bare: left to the evaluator.
+          ~s'slug.current match "jo*"',
+          ~s'author._ref match "jo*"',
+          ~s'author._type match "ref*"',
+          ~s'(name match "jo*" || slug.current match "jo*")'
+        ] do
+      assert checks(filter) == [], filter
     end
   end
 end

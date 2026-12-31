@@ -84,43 +84,38 @@ defmodule Barkpark.Groq.StoredPortableTextConformanceTest do
     value
   end
 
-  test "the body is stored as the Portable Text array it was given", %{scope: scope} do
+  # The setup publishes every document, so the cases share one test.
+  test "every case answers as groq-js does, stored and in memory", %{scope: scope} do
     [article] = Enum.filter(@docs, &(&1["_id"] == "article-1"))
     assert stored(~s'*[_id == "article-1"][0].body', scope) == article["body"]
+
+    refute Enum.empty?(@cases)
+
+    wrong =
+      for %{"name" => name, "query" => query, "expected" => expected} <- @cases,
+          {source, answer} <- [stored: stored(query, scope), in_memory: in_memory(query)],
+          answer != expected,
+          do: %{case: name, query: query, source: source, expected: expected, answer: answer}
+
+    assert wrong == []
   end
 
-  for %{"name" => name, "query" => query, "expected" => expected} <- @cases do
-    @query query
-    @expected expected
-
-    test "#{name}: #{query}", %{scope: scope} do
-      assert stored(@query, scope) == @expected
-      assert in_memory(@query) == @expected
-    end
-  end
-
-  describe "body[].markDefs[] on a body with blocks that have no markDefs" do
+  test "where Sanity's query API and groq-js differ, Barkpark follows the API", %{scope: scope} do
     # groq-js flattens with `[]` by spreading arrays and keeping any other
     # value. A custom block and a block with no markDefs key read markDefs as
     # null, so each one adds a null to the flattened list. Sanity's query API
     # answers the same on 2026-10-28, and so does Barkpark. Filtering to blocks
     # with markDefs drops the nulls.
-    test "keeps a null for each block whose markDefs is missing", %{scope: scope} do
-      keys = stored(~s'*[_id == "article-1"][0].body[].markDefs[]._key', scope)
-      assert keys == ["m1", "m2", nil, "m3", nil]
-    end
+    keys = stored(~s'*[_id == "article-1"][0].body[].markDefs[]._key', scope)
+    assert keys == ["m1", "m2", nil, "m3", nil]
 
-    test "defined(markDefs) drops them", %{scope: scope} do
-      keys = stored(~s'*[_id == "article-1"][0].body[defined(markDefs)].markDefs[]._key', scope)
-      assert keys == ["m1", "m2", "m3"]
-    end
-  end
+    keys = stored(~s'*[_id == "article-1"][0].body[defined(markDefs)].markDefs[]._key', scope)
+    assert keys == ["m1", "m2", "m3"]
 
-  # groq-js 2.0.1 keeps every null in array::unique. The GROQ test suite
-  # (function/array-unique.yml, "Mix of types" and "Non-existent attribute")
-  # keeps one, as do Sanity's query API and Barkpark. This case follows the
-  # suite, not groq-js.
-  test "array::unique keeps one null, as the GROQ test suite does", %{scope: scope} do
+    # groq-js 2.0.1 keeps every null in array::unique. The GROQ test suite
+    # (function/array-unique.yml, "Mix of types" and "Non-existent attribute")
+    # keeps one, as do Sanity's query API and Barkpark. This case follows the
+    # suite, not groq-js.
     q = ~s'array::unique(*[_id == "article-1"][0].body[].children[].marks[])'
     expected = ["strong", "em", "m1", "m2", nil, "m3"]
 

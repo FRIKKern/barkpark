@@ -32,7 +32,7 @@ import {
   type Surface,
 } from './src/internal.ts'
 import { PARTS, UI_SDK } from './src/data/parts.ts'
-import { layRows } from './showroom/layout.ts'
+import { layRows, stageWidth } from './showroom/layout.ts'
 import { PAGES, resetStore } from './showroom/pages.ts'
 
 const root = import.meta.dirname
@@ -96,6 +96,9 @@ export function reset(view: Partial<View> = {}, part = 'button') {
   )
   state.scroll = 0
   resetStore()
+  // A press's flash is timed on its app's clock; a new app's clock starts at 0, so a flash left from
+  // the last one would draw a control pressed that nobody pressed.
+  K.flashes.clear()
 }
 
 function cycle(index: number) {
@@ -450,7 +453,7 @@ function view(frame: Frame) {
   const head = headLines(name, main.columns)
   const p = palette(state.view.skin, s, state.view.surface)
   K.p = p
-  const stageW = K.phone ? Math.min(main.columns, 48) : main.columns
+  const stageW = stageWidth()
   const page = PAGES[name]?.() ?? []
   const innerX = main.x + 3
   const innerW = stageW - 6
