@@ -56,11 +56,18 @@ defmodule BarkparkWeb.Studio.StudioEnablementMemoTest do
   # delivers — handed over directly, so the re-render is not left to the
   # tracker's broadcast timing. The socket re-lists presences, which CHANGED, so
   # it really re-renders (asserted below, or the zero would be vacuous).
-  defp rerender_counted(view) do
+  # The tracker sends its own diff as well. The socket is held until the count
+  # has begun, or that diff could re-render it, and read the row, uncounted.
+  # `write` runs while it is held, so a late diff from an earlier join cannot
+  # take the read that the write calls for.
+  defp rerender_counted(view, write \\ fn -> :ok end) do
     topic = :sys.get_state(view.pid).socket.assigns.presence_topic
     key = "joiner-#{System.unique_integer([:positive])}"
     joiner = spawn(fn -> Process.sleep(:infinity) end)
     on_exit(fn -> Process.exit(joiner, :kill) end)
+
+    :ok = :sys.suspend(view.pid)
+    write.()
 
     {:ok, _} =
       BarkparkWeb.Presence.track(joiner, topic, key, %{
@@ -75,6 +82,8 @@ defmodule BarkparkWeb.Studio.StudioEnablementMemoTest do
 
     {html, census} =
       QueryCounter.census(fn ->
+        :ok = :sys.resume(view.pid)
+
         send(view.pid, %Phoenix.Socket.Broadcast{
           event: "presence_diff",
           topic: topic,
@@ -127,11 +136,14 @@ defmodule BarkparkWeb.Studio.StudioEnablementMemoTest do
     assert Map.get(before, "workspaces", 0) == 0
 
     ws = Tenancy.get_default_workspace()
-    {:ok, _} = Tenancy.set_workspace_plugin_settings(ws, %{"media" => %{"placement" => "main"}})
 
     # the broadcast is delivered to the socket before this render request,
     # which travels the same mailbox after it
-    {_html, {_n, after_write}} = rerender_counted(view)
+    {_html, {_n, after_write}} =
+      rerender_counted(view, fn ->
+        {:ok, _} =
+          Tenancy.set_workspace_plugin_settings(ws, %{"media" => %{"placement" => "main"}})
+      end)
 
     assert Map.get(after_write, "workspaces", 0) >= 1,
            "the socket kept serving its memo after a plugin-settings write: #{inspect(after_write)}"
@@ -147,8 +159,10 @@ defmodule BarkparkWeb.Studio.StudioEnablementMemoTest do
     {view, _} = mount_counted(conn)
     ws = Tenancy.get_default_workspace()
     # a theme change writes the same `settings` bag the plugin overrides live in
-    {:ok, _} = Tenancy.set_workspace_theme(ws, Tenancy.workspace_theme(ws))
-    {_html, {_n, per}} = rerender_counted(view)
+    {_html, {_n, per}} =
+      rerender_counted(view, fn ->
+        {:ok, _} = Tenancy.set_workspace_theme(ws, Tenancy.workspace_theme(ws))
+      end)
 
     assert Map.get(per, "workspaces", 0) >= 1,
            "a settings write did not drop the memo: #{inspect(per)}"
@@ -162,8 +176,12 @@ defmodule BarkparkWeb.Studio.StudioEnablementMemoTest do
     {_html, {_n, before}} = rerender_counted(view)
     assert Map.get(before, "workspaces", 0) == 0
 
-    {:ok, _} = Tenancy.set_workspace_plugin_settings(other, %{"tickets" => %{"enabled" => true}})
-    {_html, {_n, after_write}} = rerender_counted(view)
+    {_html, {_n, after_write}} =
+      rerender_counted(view, fn ->
+        {:ok, _} =
+          Tenancy.set_workspace_plugin_settings(other, %{"tickets" => %{"enabled" => true}})
+      end)
+
     assert Map.get(after_write, "workspaces", 0) == 1
 
     {_html, {_n, settled}} = rerender_counted(view)
