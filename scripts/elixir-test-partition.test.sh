@@ -40,7 +40,7 @@ cells_of() { # $1 = n, $2 = candidates file, $3 = weights -> cell files in $TMP/
   done
 }
 
-echo "case 1: every candidate lands in exactly one cell, for 1..4 cells"
+echo "case 1: every candidate lands in exactly one cell, for 1..4 cells, and a light set leaves none empty"
 for n in 1 2 3 4; do
   cells_of "$n" "$TMP/cands.txt" "$TMP/w.tsv"
   got="$(cat "$TMP"/cell.[1-$n] | LC_ALL=C sort)"
@@ -160,7 +160,7 @@ IN=/dev/null refuse "--weights-from-timings with a missing TSV" --weights-from-t
 # the weights it writes are read by --cell like any other weights file
 bash "$SCRIPT" --weights-from-timings "$TMP/t1.tsv" "$TMP/t2.tsv" >"$TMP/tw.tsv"
 printf 'test/a_test.exs\ntest/c_test.exs\ntest/d_test.exs\n' >"$TMP/tc.txt"
-ELIXIR_PARTITION_P1_EXTRA=0 cells_of 2 "$TMP/tc.txt" "$TMP/tw.tsv" # three light files: 40 s on cell 1 would leave it empty
+cells_of 2 "$TMP/tc.txt" "$TMP/tw.tsv"
 if [ "$(cat "$TMP"/cell.[12] | LC_ALL=C sort)" = "$(cat "$TMP/tc.txt")" ]; then ok "timings-derived weights partition the files exactly once"; else bad "timings-derived weights broke the cover"; fi
 rm -f "$TMP"/cell.*
 
