@@ -80,6 +80,9 @@ defmodule BarkparkWeb.Studio.StudioEnablementMemoTest do
         joined_at: System.system_time(:second)
       })
 
+    # PROOF ONLY, taken out before merge: lets the join's own message come first
+    Process.sleep(Process.get(:proof_delay, 0))
+
     {html, census} =
       QueryCounter.census(fn ->
         :ok = :sys.resume(view.pid)
@@ -166,6 +169,63 @@ defmodule BarkparkWeb.Studio.StudioEnablementMemoTest do
 
     assert Map.get(per, "workspaces", 0) >= 1,
            "a settings write did not drop the memo: #{inspect(per)}"
+  end
+
+  # PROOF ONLY, taken out before merge. The order this file had on main, with time
+  # for the join's own message to come first, and then the new order with the same time.
+  test "PROOF: the old order counts no read when the join's own message comes first", %{
+    conn: conn
+  } do
+    Process.put(:proof_delay, 300)
+    ws = Tenancy.get_default_workspace()
+
+    for round <- 1..5 do
+      {view, _} = mount_counted(conn)
+      topic = :sys.get_state(view.pid).socket.assigns.presence_topic
+      key = "old-order-#{System.unique_integer([:positive])}"
+      joiner = spawn(fn -> Process.sleep(:infinity) end)
+      on_exit(fn -> Process.exit(joiner, :kill) end)
+
+      {:ok, _} = Tenancy.set_workspace_theme(ws, Tenancy.workspace_theme(ws))
+
+      {:ok, _} =
+        BarkparkWeb.Presence.track(joiner, topic, key, %{
+          doc_id: nil,
+          type: nil,
+          dataset: @dataset,
+          project_id: nil,
+          name: key,
+          color: "#888888",
+          joined_at: System.system_time(:second)
+        })
+
+      Process.sleep(300)
+
+      {_html, {_n, old}} =
+        QueryCounter.census(fn ->
+          send(view.pid, %Phoenix.Socket.Broadcast{
+            event: "presence_diff",
+            topic: topic,
+            payload: %{}
+          })
+
+          QueryCounter.own(view.pid)
+          render(view)
+        end)
+
+      {_html, {_n, new}} =
+        rerender_counted(view, fn ->
+          {:ok, _} = Tenancy.set_workspace_theme(ws, Tenancy.workspace_theme(ws))
+        end)
+
+      IO.puts(
+        "PROOF round #{round}: old order #{Map.get(old, "workspaces", 0)} reads, " <>
+          "new order #{Map.get(new, "workspaces", 0)} reads"
+      )
+
+      assert Map.get(old, "workspaces", 0) == 0
+      assert Map.get(new, "workspaces", 0) >= 1
+    end
   end
 
   # Plugins-off: the tab menu reads other workspaces only for a registered plugin's top-menu tab
