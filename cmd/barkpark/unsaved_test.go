@@ -59,6 +59,11 @@ func (s *deskServer) serve(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	last := path[strings.LastIndex(path, "/")+1:]
 	switch {
+	case path == "/v1/tasks/task-1/claim":
+		s.rows["task"][1] = claimedTaskDocJSON
+		_, _ = w.Write([]byte(`{"ok":true,"doc":{"claim":{"epoch":7}}}`))
+	case path == "/v1/tasks/task-1/close":
+		_, _ = w.Write([]byte(`{"ok":true}`))
 	case strings.Contains(path, "/v1/data/mutate/"):
 		body, _ := io.ReadAll(r.Body)
 		if s.refuseWrites {
@@ -447,6 +452,80 @@ func TestUnsavedQueuedPressDoesNotConfirm(t *testing.T) {
 	}
 }
 
+func TestTaskKeysKeepHighlightedRow(t *testing.T) {
+	s := newDeskServer(t)
+	s.rows["task"] = []string{deskDoc("task", "other", "Other"), taskDocJSON}
+	m := press(t, listModel(t, s.URL, "task"), "j")
+	for _, key := range []string{"c", "x"} {
+		m = press(t, m, key)
+		if m.statusErr || m.panes[1].Cursor != 1 {
+			t.Fatalf("after %s: cursor = %d, want 1, status = %q", key, m.panes[1].Cursor, m.status)
+		}
+	}
+	if m.status != "closed" {
+		t.Fatalf("want task-1 closed, got %q", m.status)
+	}
+}
+
+func TestRefreshKeepsPaneCursors(t *testing.T) {
+	d := newDesk(t).editA().press("esc")
+	rows := d.srv.rows["post"]
+	for i := 2; i < 40; i++ {
+		rows = append(rows, deskDoc("post", fmt.Sprint(i), "Post"))
+	}
+	d.srv.rows["post"] = rows
+	d.refresh()
+	d.m.movePaneCursor(&d.m.panes[0], 1)
+	parent := d.m.panes[0].Cursor
+	d.m.movePaneCursor(&d.m.panes[1], 39)
+	scroll := d.m.panes[1].Scroll
+	d.refresh()
+	if p := d.m.panes[1]; p.Cursor != 39 || p.Scroll != scroll {
+		t.Errorf("cursor/scroll = %d/%d, want 39/%d", p.Cursor, p.Scroll, scroll)
+	}
+	if got := d.m.panes[0].Cursor; got != parent {
+		t.Errorf("parent cursor = %d, want %d", got, parent)
+	}
+	d.srv.rows["post"] = rows[:3]
+	d.refresh()
+	if got := d.m.panes[1].Cursor; got != 2 {
+		t.Errorf("cursor after list shrank = %d, want last row 2", got)
+	}
+	d.wantOpen("drafts.a")
+	d.wantSavedToA()
+}
+
+func TestRefreshFollowsDocument(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		from string
+		ids  []string
+		want int
+	}{
+		{"moved", "drafts.b", []string{"c", "drafts.a", "drafts.b"}, 2},
+		{"published", "drafts.b", []string{"c", "drafts.a", "b"}, 2},
+		{"new draft", "b", []string{"c", "drafts.a", "drafts.b"}, 2},
+		{"both versions", "drafts.b", []string{"b", "drafts.a", "drafts.b"}, 2},
+		{"gone", "drafts.b", []string{"drafts.a", "c", "d"}, 1},
+		{"empty", "drafts.b", nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDesk(t)
+			d.srv.rows["post"][1] = deskDoc("post", tc.from, "B")
+			d.refresh().press("j")
+			var rows []string
+			for _, id := range tc.ids {
+				rows = append(rows, deskDoc("post", id, "Post"))
+			}
+			d.srv.rows["post"] = rows
+			d.refresh()
+			if got := d.m.panes[1].Cursor; got != tc.want {
+				t.Fatalf("cursor = %d, want %d in %v", got, tc.want, tc.ids)
+			}
+		})
+	}
+}
+
 // A refresh reads the lists while the keys wait, so a press queued behind it is
 // handled long after the question without being an answer to it.
 func TestUnsavedRefreshTimeDoesNotCount(t *testing.T) {
@@ -464,7 +543,7 @@ func TestUnsavedRefreshTimeDoesNotCount(t *testing.T) {
 	})
 	t.Run("enter on another row", func(t *testing.T) {
 		d := newDesk(t).editA().press("esc", "j", "enter")
-		// Somebody saved B: it is first now, where a refresh puts the cursor.
+		// Somebody saved B. The cursor should follow it to the first row.
 		rows := d.srv.rows["post"]
 		d.srv.rows["post"] = []string{rows[1], rows[0]}
 		d.slowRefresh().press("enter")
@@ -730,13 +809,16 @@ func TestUnsavedCopyIsForTheDocumentAskedAbout(t *testing.T) {
 	}{
 		"another row": {
 			keys: []string{"esc", "j"},
-			move: func(d *deskRun) {},
+			move: func(d *deskRun) {
+				rows := d.srv.rows["post"]
+				d.srv.rows["post"] = []string{rows[2], rows[0]} // B gone, A in its place
+			},
 			want: "post A (copy)",
 		},
 		"the published row of the same document": {
 			keys: []string{"esc", "j"},
 			move: func(d *deskRun) {
-				d.srv.rows["post"] = append([]string{d.srv.docs["b"]}, d.srv.rows["post"]...)
+				d.srv.rows["post"][1] = d.srv.docs["b"]
 			},
 			want: "post B published (copy)",
 		},
@@ -836,7 +918,8 @@ func TestUnsavedCopyQuestionNamesTheDocument(t *testing.T) {
 	t.Run("a new target has a new name", func(t *testing.T) {
 		d := ask(t, "B")
 		wantNamed(t, d, `"B"`)
-		d.refresh().wait().press("y") // the refresh put the cursor on A
+		d.srv.rows["post"] = d.srv.rows["post"][:1] // B gone, only A remains
+		d.refresh().wait().press("y")
 		wantNamed(t, d, `"A!"`)
 		if n := d.wrote("create"); n != 0 {
 			t.Fatalf("%d documents created before the answer", n)
