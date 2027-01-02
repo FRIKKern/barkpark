@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
 
   import Phoenix.Component, only: [assign: 2]
 
+  alias BarkparkWeb.Studio.OldPage
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
 
@@ -36,8 +37,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
   first join, no form, or a value that is not one). A page whose row rich
   text editors and text inputs were drawn under the keys of their rows and
   of the rows those sit in, a key rows share by its copy also in the desk's
-  dialog, and its inner item containers under the outer rows' keys (`ids:
-  "items"`, `RowMounts.ids_attr/1`) gives `{doc, gen, rows, :item_ids}`;
+  dialog, its inner item containers under the outer rows' keys, and its
+  formatted language texts too (`ids: "languages"`, `RowMounts.ids_attr/1`)
+  gives `{doc, gen, rows, :language_ids}`; one so drawn but those texts by
+  their field alone (`ids: "items"`, drawn before task-3ac37cde7539502e) gives
+  `{doc, gen, rows, :item_ids}`;
   one so drawn but its item containers under the outer indexes (`ids:
   "dialogs"`, before task-8fcca3149813ccb9) gives
   `{doc, gen, rows, :dialog_ids}`; one so drawn but the dialog's by index
@@ -55,6 +59,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
          {n, ""} when n >= 0 and n <= @max_gen <- Integer.parse(to_string(gen)) do
       # The row mounts its editors were drawn at (`RowMounts`), when sent.
       case {RowMounts.parse(params[@key]["rows"]), params[@key]["ids"]} do
+        {rows, "languages"} -> {doc, n, rows, :language_ids}
         {rows, "items"} -> {doc, n, rows, :item_ids}
         {rows, "dialogs"} -> {doc, n, rows, :dialog_ids}
         {rows, "copies"} -> {doc, n, rows, :copy_ids}
@@ -80,10 +85,31 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
   index as that page did (`editor_rt_index_ids`), so a deploy keeps the
   editors and what was typed while the socket was down. A load of the page
   anew draws them by key.
+
+  A formatted language text from before it was named by its row keeps its name
+  on a page that is stopped (`OldPage`), so its words stay there to be copied.
+  Such an editor does not say which row it was drawn in, so a page that saves
+  draws it anew.
   """
   def loaded(socket) do
     page = socket.assigns[:editor_rejoin_form]
+    socket = socket |> joined_again() |> load(page)
+    assign(socket, editor_field_language_ids: OldPage.here?() and former?(page, socket))
+  end
 
+  # What somebody else saved while the page was away is not counted in its editors
+  # (`LanguageRows.place/5`), for as long as this socket lives.
+  defp joined_again(%{assigns: assigns} = socket),
+    do:
+      assign(socket,
+        editor_joined_again:
+          assigns[:editor_joined_again] == true or is_tuple(assigns[:editor_rejoin_form])
+      )
+
+  defp former?({_doc, _gen, _rows, :language_ids}, _socket), do: false
+  defp former?(page, socket), do: is_tuple(page) and elem(page, 0) == PostIdentity.of(socket)
+
+  defp load(socket, page) do
     socket =
       assign(socket,
         editor_rejoin_form: nil,
@@ -189,7 +215,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
             ),
           else: socket
 
-      {doc, gen, rows, :item_ids} when is_binary(doc) ->
+      {doc, gen, rows, ids} when is_binary(doc) and ids in [:item_ids, :language_ids] ->
         if doc == PostIdentity.of(socket),
           do: assign(socket, editor_form_gen: gen, editor_row_mounts: rows),
           else: socket
@@ -202,13 +228,14 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
   @doc "Dropped without being taken (a load that is not the rejoin's)."
   def forget(socket),
     do:
-      assign(socket,
+      assign(joined_again(socket),
         editor_rejoin_form: nil,
         editor_rt_index_ids: false,
         editor_row_index_ids: false,
         editor_outer_index_ids: false,
         editor_shared_index_ids: false,
         editor_dialog_index_ids: false,
-        editor_item_index_ids: false
+        editor_item_index_ids: false,
+        editor_field_language_ids: false
       )
 end
