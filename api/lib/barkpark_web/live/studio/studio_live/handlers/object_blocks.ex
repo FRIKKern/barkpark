@@ -29,6 +29,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
       the fields its entry declares, or else the fields of the object type it
       names.
 
+  Several of them can have one `_key`, each in its own paragraph. The page says
+  where in the text the press was, and the dialog remembers its paragraph
+  (`PortableText.Place`, `at`): Save and Remove change that one alone. When it
+  cannot be known which one is meant, nothing is opened or saved, and the person
+  is told.
+
   The editor makes the new annotation's or inline object's `_key` and puts it
   in its HTML; the server adds the object under that key, writes the body and
   opens the dialog.
@@ -51,6 +57,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   import Phoenix.LiveView
 
   alias Barkpark.Content.{Forms, LinkHref, PortableText, Schema}
+  alias Barkpark.Content.PortableText.Place
   alias BarkparkWeb.Components.Fields.ArrayField
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Plugins.Adapter
@@ -71,13 +78,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
 
   def open(%{"field" => field, "key" => key} = params, socket)
       when is_binary(field) and is_binary(key) do
-    socket = flush_html(socket, field, params["html"])
-
     with {:ok, _field_def} <- portable_text_field(socket, field),
-         %{} = block <- stored_block(socket, field, key),
-         {:ok, dialog} <- dialog_for(socket, field, block) do
-      {:noreply, assign(socket, object_dialog: dialog)}
+         {:ok, place} <- pressed(socket, field, :block, key, params),
+         {:ok, dialog} <- dialog_for(socket, field, place.value) do
+      {:noreply, opened(socket, dialog, place, params)}
     else
+      :unsure ->
+        {:noreply, put_flash(socket, :error, unsure_message())}
+
       _ ->
         {:noreply, put_flash(socket, :error, gettext("This block cannot be opened in a form."))}
     end
@@ -115,7 +123,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
         })
 
       case dialog_for(socket, field, block) do
-        {:ok, dialog} -> {:noreply, assign(socket, object_dialog: dialog)}
+        {:ok, dialog} -> {:noreply, made(socket, dialog, blocks)}
         _ -> {:noreply, socket}
       end
     else
@@ -134,13 +142,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   @doc "Open the dialog of the annotation (mark definition) with this `_key`."
   def open_def(%{"field" => field, "key" => key} = params, socket)
       when is_binary(field) and is_binary(key) do
-    socket = flush_html(socket, field, params["html"])
-
     with {:ok, field_def} <- portable_text_field(socket, field),
-         %{"_type" => _} = def <- PortableText.find_def(stored_body(socket, field), key),
-         {:ok, dialog} <- dialog_for(socket, field_def, :annotation, def) do
-      {:noreply, assign(socket, object_dialog: dialog)}
+         {:ok, place} <- pressed(socket, field, :annotation, key, params),
+         {:ok, dialog} <- dialog_for(socket, field_def, :annotation, place.value) do
+      {:noreply, opened(socket, dialog, place, params)}
     else
+      :unsure ->
+        {:noreply, put_flash(socket, :error, unsure_message())}
+
       _ ->
         {:noreply,
          put_flash(socket, :error, gettext("This annotation cannot be opened in a form."))}
@@ -169,7 +178,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
         |> push_event("bp:pt-def-ready", %{field: field, key: key, accepted: true})
 
       case dialog_for(socket, field_def, :annotation, def) do
-        {:ok, dialog} -> {:noreply, assign(socket, object_dialog: dialog)}
+        {:ok, dialog} -> {:noreply, made(socket, dialog, blocks)}
         _ -> {:noreply, socket}
       end
     else
@@ -188,13 +197,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   @doc "Open the dialog of the inline object with this `_key`."
   def open_inline(%{"field" => field, "key" => key} = params, socket)
       when is_binary(field) and is_binary(key) do
-    socket = flush_html(socket, field, params["html"])
-
     with {:ok, field_def} <- portable_text_field(socket, field),
-         %{"_type" => _} = object <- PortableText.find_inline(stored_body(socket, field), key),
-         {:ok, dialog} <- dialog_for(socket, field_def, :inline, object) do
-      {:noreply, assign(socket, object_dialog: dialog)}
+         {:ok, place} <- pressed(socket, field, :inline, key, params),
+         {:ok, dialog} <- dialog_for(socket, field_def, :inline, place.value) do
+      {:noreply, opened(socket, dialog, place, params)}
     else
+      :unsure ->
+        {:noreply, put_flash(socket, :error, unsure_message())}
+
       _ ->
         {:noreply, put_flash(socket, :error, gettext("This item cannot be opened in a form."))}
     end
@@ -226,7 +236,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
         })
 
       case dialog_for(socket, field_def, :inline, object) do
-        {:ok, dialog} -> {:noreply, assign(socket, object_dialog: dialog)}
+        {:ok, dialog} -> {:noreply, made(socket, dialog, blocks)}
         _ -> {:noreply, socket}
       end
     else
@@ -241,27 +251,29 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   def insert_inline(_params, socket), do: {:noreply, socket}
 
   @doc """
-  Remove the open annotation from its text: the mark definition goes from
-  every block and its mark from every span. The text stays.
+  Remove the open annotation from its text: the mark definition goes from its
+  paragraph and its mark from that paragraph's spans. The text stays.
   """
   def remove(%{assigns: %{object_dialog: %{kind: :annotation} = dialog}} = socket) do
     field = dialog.field
-    stored = PortableText.drop_def(stored_body(socket, field), dialog.key)
+    blocks = shown_body(socket, field)
 
-    blocks =
-      case Map.get(socket.assigns[:editor_form] || %{}, field) do
-        html when is_binary(html) and html != "" ->
-          PortableText.from_html(html, stored, field_opts(socket, field))
+    case Place.find(blocks, dialog.at) do
+      {:ok, entry} ->
+        without = Place.drop(blocks, entry)
 
-        _ ->
-          stored
-      end
+        {:noreply,
+         socket
+         |> write_body(field, without)
+         |> push_event(
+           "bp:pt-def-remove",
+           with_text(%{field: field, key: dialog.key}, dialog, blocks, without)
+         )
+         |> assign(object_dialog: nil)}
 
-    {:noreply,
-     socket
-     |> write_body(field, blocks)
-     |> push_event("bp:pt-def-remove", %{field: field, key: dialog.key})
-     |> assign(object_dialog: nil)}
+      lost ->
+        {:noreply, not_saved(socket, dialog, lost)}
+    end
   end
 
   def remove(socket), do: {:noreply, socket}
@@ -274,7 +286,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
     value = Forms.object_from_form(dialog.member_raw, posted, dialog.stored)
     # A change is a new try: the refused address's reason goes (TanStack's
     # LinkInput clears it on change).
-    {:noreply, assign(socket, object_dialog: Map.put(%{dialog | value: value}, :errors, %{}))}
+    {:noreply,
+     assign(socket,
+       object_dialog: %{dialog | value: value} |> Map.put(:errors, %{}) |> Map.delete(:notice)
+     )}
   end
 
   def change(_params, socket), do: {:noreply, socket}
@@ -380,67 +395,100 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
 
   defp save_value(socket, dialog, value) do
     field = dialog.field
-    body = stored_body(socket, field)
+    blocks = shown_body(socket, field)
 
-    stored =
-      case dialog.kind do
-        :annotation ->
-          PortableText.put_def(body, dialog.key, value)
+    case Place.find(blocks, dialog.at) do
+      {:ok, entry} ->
+        saved = Place.put(blocks, entry, dialog.at, value)
 
-        :inline ->
-          PortableText.put_inline(body, dialog.key, value)
+        # A Save that leaves the body as stored is not an edit: writing it would
+        # store a new document no one edited, or a draft identical to the
+        # published one (#26972, as `flush_html/3` below).
+        socket =
+          if(saved == stored_body(socket, field),
+            do: socket,
+            else: write_body(socket, field, saved)
+          )
+          |> push_update(dialog, value, &with_text(&1, dialog, blocks, saved))
+          |> assign(object_dialog: nil)
 
-        :block ->
-          Enum.map(body, fn
-            %{"_key" => k} when k == dialog.key -> value
-            other -> other
-          end)
-      end
+        {:noreply, socket}
 
-    blocks =
-      case Map.get(socket.assigns[:editor_form] || %{}, field) do
-        html when is_binary(html) and html != "" ->
-          PortableText.from_html(html, stored, field_opts(socket, field))
+      lost ->
+        {:noreply, not_saved(socket, %{dialog | value: value}, lost)}
+    end
+  end
 
-        _ ->
-          stored
-      end
+  # The body as the editor shows it: its HTML, read against the stored body. As
+  # drawn from that, it is the stored one.
+  defp shown_body(socket, field) do
+    html = Map.get(socket.assigns[:editor_form] || %{}, field)
+    Place.shown(stored_body(socket, field), html, field_opts(socket, field))
+  end
 
-    # A Save that leaves the body as stored is not an edit: writing it would
-    # store a new document no one edited, or a draft identical to the
-    # published one (#26972, as `flush_html/3` below).
-    socket =
-      if(blocks == body, do: socket, else: write_body(socket, field, blocks))
-      |> push_update(dialog, value)
-      |> assign(object_dialog: nil)
+  # What was pressed is known: the text it was pressed in is stored, so the next
+  # save starts from what the editor shows, and the dialog opens.
+  defp opened(socket, dialog, place, params) do
+    socket
+    |> flush_html(dialog.field, params["html"])
+    |> assign(object_dialog: Map.put(dialog, :at, place))
+  end
 
-    {:noreply, socket}
+  # The dialog of one just made, in `blocks`.
+  defp made(socket, dialog, blocks) do
+    place = Place.made(blocks, dialog.kind, dialog.key, dialog.stored)
+    assign(socket, object_dialog: Map.put(dialog, :at, place))
+  end
+
+  # Nothing is written. The dialog stays with what was typed in it.
+  defp not_saved(socket, dialog, :gone) do
+    notice =
+      gettext(
+        "Not saved: this is no longer in the text. Copy what you need from here before you close."
+      )
+
+    assign(socket, object_dialog: Map.put(dialog, :notice, notice))
+  end
+
+  defp not_saved(socket, dialog, :unsure) do
+    notice =
+      gettext(
+        "Not saved: the text was changed, and it cannot be known which one this was. Copy what you need from here before you close."
+      )
+
+    assign(socket, object_dialog: Map.put(dialog, :notice, notice))
+  end
+
+  defp unsure_message do
+    gettext(
+      "Not opened: there are several here with the same key, and the page can't tell which you meant. If you have just edited this text, reload and try again."
+    )
+  end
+
+  # Where others have the same key, or had it when the dialog was opened and may
+  # still on the page, the page needs the whole text too: for when what was pressed
+  # is no longer the same there.
+  defp with_text(event, %{at: place}, blocks, saved) do
+    if place.only and length(Place.all(blocks, place.kind, place.key)) < 2,
+      do: event,
+      else: Map.put(event, :text, PortableText.to_html(saved))
   end
 
   def close(socket), do: {:noreply, assign(socket, object_dialog: nil)}
 
-  defp push_update(socket, %{kind: :annotation} = dialog, value) do
-    push_event(socket, "bp:pt-def-update", %{
-      field: dialog.field,
-      key: dialog.key,
-      href: PortableText.def_href(value)
-    })
-  end
+  defp push_update(socket, dialog, value, with_text) do
+    {event, shown} =
+      case dialog.kind do
+        :annotation -> {"bp:pt-def-update", %{href: PortableText.def_href(value)}}
+        :inline -> {"bp:pt-inline-update", %{html: PortableText.inline_html(value)}}
+        :block -> {"bp:pt-block-update", %{html: PortableText.to_html([value])}}
+      end
 
-  defp push_update(socket, %{kind: :inline} = dialog, value) do
-    push_event(socket, "bp:pt-inline-update", %{
-      field: dialog.field,
-      key: dialog.key,
-      html: PortableText.inline_html(value)
-    })
-  end
-
-  defp push_update(socket, dialog, value) do
-    push_event(socket, "bp:pt-block-update", %{
-      field: dialog.field,
-      key: dialog.key,
-      html: PortableText.to_html([value])
-    })
+    push_event(
+      socket,
+      event,
+      with_text.(Map.merge(shown, %{field: dialog.field, key: dialog.key}))
+    )
   end
 
   # ── what the editor offers ──────────────────────────────────────────────
@@ -514,8 +562,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
     end
   end
 
-  defp stored_block(socket, field, key) do
-    Enum.find(stored_body(socket, field), &match?(%{"_key" => ^key}, &1))
+  defp pressed(socket, field, kind, key, params) do
+    socket
+    |> stored_body(field)
+    |> Place.pressed(kind, key, params["html"], params["here"], field_opts(socket, field))
   end
 
   defp dialog_for(socket, field, %{"_type" => type} = block) do
@@ -645,7 +695,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
       # attribute order); a body that converts back to the stored blocks is
       # not an edit, and writing it would make a draft identical to the
       # published document.
-      PortableText.from_html(html, stored, field_opts(socket, field)) == stored -> socket
+      Place.shown(stored, html, field_opts(socket, field)) == stored -> socket
       true -> Shared.do_autosave(socket, %{field => html}, :pt_block)
     end
   end
