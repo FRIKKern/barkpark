@@ -261,8 +261,8 @@
 /* --background / --foreground are thin aliases onto the emitted tokens so the
    body + ::selection consumers keep their names but track design/tokens.json
    (and flip with the explicit data-theme toggle via --color-bg/--color-text —
-   no hand-authored light/dark hex here anymore). Scrollbar tints are not tokens
-   yet (rgba, no role); they stay OS-scheme-driven. */
+   no hand-authored light/dark hex here anymore). Scrollbar tints follow the
+   same page mode, even when it differs from the OS setting. */
 :root {
   --background: var(--color-bg);
   --foreground: var(--color-text);
@@ -270,11 +270,9 @@
   --scrollbar-thumb-hover: rgba(24, 24, 27, 0.4);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --scrollbar-thumb: rgba(250, 250, 250, 0.18);
-    --scrollbar-thumb-hover: rgba(250, 250, 250, 0.32);
-  }
+:root[data-theme="dark"] {
+  --scrollbar-thumb: rgba(250, 250, 250, 0.18);
+  --scrollbar-thumb-hover: rgba(250, 250, 250, 0.32);
 }
 
 /* Thin, theme-matched scrollbars — replaces the chunky default OS bars that
@@ -321,19 +319,14 @@ body {
   background: color-mix(in oklab, var(--foreground) 16%, transparent);
 }
 
-/* Search highlight — the per-word match colour is computed in JS as a
-   continuous red→green gradient and handed in via the --hl (light) / --hl-d
-   (dark) custom properties on each <mark>. We swap them by scheme here, matching
-   the same prefers-color-scheme strategy the rest of the theme uses. The
-   foreground stays inherited; the translucent background never touches it. */
+/* Each match supplies a light and a dark background. Use the page theme
+   to pick one and keep the inherited text colour. */
 mark.bp-hl {
   background-color: var(--hl);
 }
 
-@media (prefers-color-scheme: dark) {
-  mark.bp-hl {
-    background-color: var(--hl-d);
-  }
+:root[data-theme="dark"] mark.bp-hl {
+  background-color: var(--hl-d);
 }
 
 /* Inferred letters inside a CORRECTED word — the letters we filled in or changed
