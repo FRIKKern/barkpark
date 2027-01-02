@@ -318,6 +318,23 @@ it('reads at 4.5:1 and marks at 3:1 in every skin, scheme and surface, on the pa
   expect(under).toEqual([])
 })
 
+for (const shape of Object.keys(SHAPES)) for (const invalid of ['', 'data-invalid']) {
+  for (const target of ['button', 'input'])
+    it(`the combobox ${target} keeps its knit edge on focus, ${shape}, ${invalid || 'valid'}`, () => {
+      const look = lookOf(shape)
+      for (const pin of ['focus-visible', 'focus-visible hover']) {
+        const doc = page(`<div data-combobox-row><input data-slot="combobox-input" ${invalid}><button data-slot="combobox-trigger"></button></div>`, '')
+        const el = doc.querySelector(target)
+        el.setAttribute('data-pin', pin)
+        const ink = look.value(el, invalid ? '--bark-danger-text' : '--ui-ring-border')
+        expect(ink).toBeDefined()
+        expect.soft(look.value(el, 'border-radius')).toBe('0')
+        expect.soft(look.value(el, 'border-color')).toBe(ink)
+        expect.soft(look.value(el, 'background-image')).toContain(`linear-gradient(${ink} 0 0)`)
+      }
+    })
+}
+
 describe('the smooth corner', () => {
   const lists = [...base.matchAll(/:(?:where|is)\(\s*((?:\[data-slot="[^"]+"\][^,)]*,\s*)+\[data-slot="[^"]+"\][^,)]*?)\s*\)/g)].map((m) => splitTop(m[1]))
   const boxes = lists[0].map((s) => [...s.matchAll(/data-slot="([\w-]+)"/g)].map((m) => m[1]))
@@ -331,7 +348,7 @@ describe('the smooth corner', () => {
   // Every box in both shapes, by the corner and by the profile, is slow work on a busy machine, so each pair is a test.
   for (const shape of Object.keys(SHAPES)) for (const html of ['data-corner="smooth"', 'data-profile="quiet"'])
     it(`is on every knit box: 6px, no cut, no stitches, and the ring outside the box, ${shape}, ${html}`, () => {
-      expect(boxes.length).toBe(16)
+      expect(boxes.length).toBe(17)
       for (const slots of boxes) {
         const s = at(html, nest(slots), shape)
         const where = slots.join(' ')
