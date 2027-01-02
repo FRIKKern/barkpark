@@ -9,8 +9,7 @@
 // rows. Mermaid diagrams mount as per-diagram WebView islands
 // (MermaidIsland.tsx carries the strategy justification).
 //
-// Honest states: loading, error-with-retry, empty (a paper with no blocks
-// says so instead of rendering blank).
+// Honest states: loading, error-with-retry, empty (including blank paragraphs).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ActivityIndicator,
@@ -30,7 +29,7 @@ import {
   type PaperFetchFailure,
 } from '../api/papers'
 import { renderBlockNative, type BlockCtx } from '../papers/portabledoc/blocks'
-import { isMap, str } from '../papers/portabledoc/model'
+import { isBlankParagraphBlock, isMap, str } from '../papers/portabledoc/model'
 import { readCachedPaper, writeCachedPaper } from '../state/cache'
 import { relativeTime } from './ChatScreen'
 import { useTheme } from '../ui/theme'
@@ -164,16 +163,7 @@ export function PaperReaderScreen({
   }
 
   const { paper } = state
-  if (paper.blocks.length === 0) {
-    return (
-      <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        {header}
-        <View style={styles.center}>
-          <Text style={[styles.body, { color: theme.text }]}>This paper has no content yet.</Text>
-        </View>
-      </View>
-    )
-  }
+  const empty = paper.blocks.every((block) => isMap(block) && isBlankParagraphBlock(block))
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -189,23 +179,29 @@ export function PaperReaderScreen({
           </Text>
         </View>
       )}
-      <FlatList
-        style={{ backgroundColor: theme.bg }}
-        contentContainerStyle={styles.listContent}
-        data={paper.blocks}
-        keyExtractor={(block, index) => {
-          const id = isMap(block) ? str(block.id) : ''
-          return id !== '' ? id : `block-${index}`
-        }}
-        renderItem={({ item, index }) => <>{renderBlockNative(item, ctx, index)}</>}
-        // 104-block docs: keep a generous render window so fast flings hit
-        // painted rows, but let far-off blocks (and their mermaid islands)
-        // unmount — the D11 memory axis stays bounded.
-        initialNumToRender={12}
-        windowSize={9}
-        maxToRenderPerBatch={16}
-        removeClippedSubviews
-      />
+      {empty ? (
+        <View style={styles.center}>
+          <Text style={[styles.body, { color: theme.text }]}>This paper has no content yet.</Text>
+        </View>
+      ) : (
+        <FlatList
+          style={{ backgroundColor: theme.bg }}
+          contentContainerStyle={styles.listContent}
+          data={paper.blocks}
+          keyExtractor={(block, index) => {
+            const id = isMap(block) ? str(block.id) : ''
+            return id !== '' ? id : `block-${index}`
+          }}
+          renderItem={({ item, index }) => <>{renderBlockNative(item, ctx, index)}</>}
+          // 104-block docs: keep a generous render window so fast flings hit
+          // painted rows, but let far-off blocks (and their mermaid islands)
+          // unmount — the D11 memory axis stays bounded.
+          initialNumToRender={12}
+          windowSize={9}
+          maxToRenderPerBatch={16}
+          removeClippedSubviews
+        />
+      )}
     </View>
   )
 }
