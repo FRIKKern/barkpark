@@ -26,7 +26,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function AboutPage() {
   const page = await getDoc<Page>('page', 'about')
   if (!page) {
-    return <p className="text-slate-500">About page not found. Run <code>pnpm seed</code>.</p>
+    return <p className="text-slate-500">About page not found.</p>
   }
   return (
     <article>
