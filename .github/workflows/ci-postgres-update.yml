@@ -32,7 +32,7 @@ jobs:
           # The registry answers 429 when runners share an address, so ask again.
           official=""
           for wait in 15 30 45 60 0; do
-            official=$(docker buildx imagetools inspect --format '{{json .Manifest}}' public.ecr.aws/docker/library/postgres:15 | jq -er .digest) && break
+            official=$(docker buildx imagetools inspect --format '{{json .Manifest}}' mirror.gcr.io/library/postgres:15 | jq -er .digest) && break
             official=""
             echo "No answer from the registry. Waiting $wait seconds."
             sleep "$wait"
