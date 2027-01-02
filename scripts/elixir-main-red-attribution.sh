@@ -19,11 +19,12 @@
 #
 # The recomputation happens with BP_IMPACTED_NO_XREF=1: this runs on a watcher
 # with no compiled build, so the compile closure is unavailable and the selector
-# falls back to the convention + by-name mappers alone. That answer is a SUBSET
-# of what CI computed. The direction is therefore known and safe:
+# falls back to the convention + by-name mappers alone. It also maps over the
+# main of this moment, and a narrow pull request run may execute fewer tests than
+# the selector names. The answer is therefore an ESTIMATE of what CI ran:
 #
-#   * a test reported COVERED here was certainly selected on the PR — the real
-#     selection is a superset. No false "all clear".
+#   * a test reported COVERED here was LIKELY selected on the PR, not certainly.
+#     COVERED files nothing; the red `elixir` run itself still shows.
 #   * a test reported SKIPPED here MAY still have been selected, by an xref edge
 #     this reconstruction could not see. So SKIPPED is "worth a human look",
 #     not "proven miss", and the filed row says exactly that.

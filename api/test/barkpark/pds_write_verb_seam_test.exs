@@ -49,7 +49,9 @@ defmodule Barkpark.PdsWriteVerbSeamTest do
   `async: true`: this case only reads committed files and writes into its own
   `tmp_dir`.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @moduletag :tmp_dir
 
@@ -103,6 +105,8 @@ defmodule Barkpark.PdsWriteVerbSeamTest do
   defp test_root, do: Path.join(@repo_root, @test_rel)
 
   describe "positive controls — an empty scan must not look like a clean tree" do
+    # Scans the whole source tree, as the guard below does: timed out at 60 s in a busy CI cell (run 52901570681)
+    @tag timeout: 120_000
     test "the seam scan finds the committed write-verb seam" do
       seams = write_verb_seams(lib_root())
 

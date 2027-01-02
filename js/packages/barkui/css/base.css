@@ -1208,6 +1208,7 @@
       &[data-slot="menu-checkbox-item"][data-slot][data-disabled],
       &[data-slot="menu-radio-item"][data-slot][data-disabled],
       [data-slot="toolbar"] &[data-slot="toggle"][data-disabled],
+      [data-slot="toolbar"] &[data-slot="toolbar-link"][data-disabled],
       [data-slot="toolbar"] &[data-slot="toolbar-button"][data-disabled] { color: GrayText; }
       /* Chosen and off: a grey frame, since the sheet for tools has the last word on the ink of what is off, and that
          is grey too. A toggle has its own rule there, and is filled. */

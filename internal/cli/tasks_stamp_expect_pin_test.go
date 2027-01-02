@@ -410,6 +410,19 @@ func TestStampPinProblems(t *testing.T) {
 	}
 }
 
+func TestStampPinKeepsFlagInErrorAndReceipt(t *testing.T) {
+	pin := stampPin{prefix: strings.Repeat("x", 71) + "🇳🇴"}
+	stored := strings.Repeat("y", 71) + "🇳🇴"
+	for _, problem := range []string{
+		stampPinTextProblem(pin, []string{stored}),
+		stampPinReadbackProblem(pin, 0, stored),
+	} {
+		if !strings.Contains(problem, pin.prefix) || !strings.Contains(problem, stored) {
+			t.Errorf("expected both complete strings in %q", problem)
+		}
+	}
+}
+
 // The help block is the only place the flag can be discovered (the manifest
 // cannot declare it), so its presence is a test, not a convention.
 func TestStampExpectPinHelpNamesTheFlag(t *testing.T) {

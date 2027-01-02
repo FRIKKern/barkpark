@@ -306,7 +306,12 @@ describe('sheet — the TUI floor: head / rows / truncated', () => {
     expect(cellsIn(render(sheetOf({ rows: [['x', 'y']] }))).map((c) => c.value)).toEqual(['x', 'y'])
   })
 
-  it('the truncation note is byte-matched to the react AND Go sources, counting the rows SHOWN', () => {
+  it('names a single row when only one row is shown', () => {
+    const out = allText(render(sheetOf({ rows: [['a']], truncated: true })))
+    expect(out).toMatch(/Sheet truncated — showing the first row\b/)
+  })
+
+  it('matches the React and Go truncation notes for multiple rows', () => {
     // A copied literal proves nothing, so the other two surfaces' own source is
     // the oracle: extract their format string and substitute the count.
     // The react renderer keeps the English as its chrome key with a `%{n}` slot

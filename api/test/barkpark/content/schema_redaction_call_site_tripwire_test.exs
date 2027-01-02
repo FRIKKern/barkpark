@@ -60,7 +60,9 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
   asserts that module never references `Envelope.` at all — so no in-module
   private helper there can be feeding a redaction boundary.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @lib Path.expand("lib")
 

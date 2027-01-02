@@ -14,8 +14,11 @@ import {
   DOC_TYPES,
   FACET_DIMENSIONS,
   isReaderPathActive,
+  readFacets,
   SORTS,
   typeLabel,
+  updateFinderParams,
+  type FinderPatch,
   type FindHit,
   type FindResponse,
   type SearchEngine,
@@ -541,27 +544,14 @@ export function Finder({
   const sort: SortId = SORTS.some((s) => s.id === sp.get("sort"))
     ? (sp.get("sort") as SortId)
     : "relevance";
-  // Multi-dimension facet selection — one URL param per dimension.
-  const selectedFacets = useMemo(() => {
-    const m: Record<string, Set<string>> = {};
-    for (const { key } of FACET_DIMENSIONS) {
-      const vals = (sp.get(key) ?? "").split(",").filter(Boolean);
-      if (vals.length) m[key] = new Set(vals);
-    }
-    return m;
-  }, [sp]);
+  const selectedFacets = useMemo(() => readFacets(sp), [sp]);
 
   const setParams = useCallback(
-    (patch: Record<string, string | null>) => {
-      const next = new URLSearchParams(sp.toString());
-      for (const [k, v] of Object.entries(patch)) {
-        if (v === null || v === "") next.delete(k);
-        else next.set(k, v);
-      }
-      const qs = next.toString();
+    (patch: FinderPatch) => {
+      const qs = updateFinderParams(currentQueryString, patch);
       router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
     },
-    [router, pathname, sp],
+    [router, pathname, currentQueryString],
   );
 
   // Input is local + debounced into the URL's `q` (the source of truth). The
@@ -1042,12 +1032,12 @@ export function Finder({
     const next = new Set(selectedFacets[dim] ?? []);
     if (next.has(value)) next.delete(value);
     else next.add(value);
-    setParams({ [dim]: [...next].join(",") || null });
+    setParams({ [dim]: [...next] });
   };
 
   const resetFacets = () => {
-    const patch: Record<string, null> = {};
-    for (const { key } of FACET_DIMENSIONS) patch[key] = null;
+    const patch: Record<string, string[]> = {};
+    for (const { key } of FACET_DIMENSIONS) patch[key] = [];
     setParams(patch);
   };
 

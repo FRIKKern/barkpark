@@ -266,13 +266,6 @@ describe('TabBar — the unconfirmed badge paints as last-known', () => {
     return tree!
   }
 
-  /** The badge chip itself — found by the label it announces. */
-  function chip(tree: ReactTestRenderer, count: number, confirmed: boolean): ReactTestInstance {
-    return tree.root.find(
-      (n: ReactTestInstance) => n.props.accessibilityLabel === badgeLabel('Chat', count, confirmed),
-    )
-  }
-
   function flatten(style: unknown): Record<string, unknown> {
     const out: Record<string, unknown> = {}
     const walk = (s: unknown): void => {
@@ -290,8 +283,10 @@ describe('TabBar — the unconfirmed badge paints as last-known', () => {
     const fresh = bar({ count: 3, confirmed: true })
     const stale = bar({ count: 3, confirmed: false })
     try {
-      const freshChip = flatten(chip(fresh, 3, true).props.style)
-      const staleChip = flatten(chip(stale, 3, false).props.style)
+      const freshNumber = fresh.root.findAllByProps({ children: '3' })[0]!
+      const staleNumber = stale.root.findAllByProps({ children: '3' })[0]!
+      const freshChip = flatten(freshNumber.parent!.props.style)
+      const staleChip = flatten(staleNumber.parent!.props.style)
 
       // The RELATIONSHIP, not the hex: whatever the theme says, the two states
       // must not be the same chip. (Both legs also prove the theme is actually
@@ -303,12 +298,8 @@ describe('TabBar — the unconfirmed badge paints as last-known', () => {
       // stay legible as a chip at all.
       expect(staleChip.borderWidth).toBeGreaterThan(0)
 
-      const freshText = flatten(
-        fresh.root.findAllByProps({ children: '3' })[0]!.props.style as unknown,
-      )
-      const staleText = flatten(
-        stale.root.findAllByProps({ children: '3' })[0]!.props.style as unknown,
-      )
+      const freshText = flatten(freshNumber.props.style)
+      const staleText = flatten(staleNumber.props.style)
       expect(staleText.color).not.toBe(freshText.color)
     } finally {
       act(() => fresh.unmount())
@@ -316,23 +307,21 @@ describe('TabBar — the unconfirmed badge paints as last-known', () => {
     }
   })
 
-  it('says so out loud: the screen-reader line names the count as last-known', () => {
-    expect(badgeLabel('Chat', 3, true)).toBe('Chat: 3 needs you')
-    expect(badgeLabel('Chat', 3, false)).toContain('not confirmed')
-    expect(badgeLabel('Chat', 3, false)).not.toBe(badgeLabel('Chat', 3, true))
-  })
-
-  it('an absent badge is still no badge — unconfirmed is not a way to paint zero', () => {
-    const tree = bar({ count: 0, confirmed: false })
+  const warning = ', last known count — not confirmed since the app lost contact'
+  it.each([
+    { count: 0, confirmed: true, label: 'Chat' },
+    { count: 0, confirmed: false, label: 'Chat' },
+    { count: 1, confirmed: true, label: 'Chat: 1 needs you' },
+    { count: 1, confirmed: false, label: 'Chat: 1 needs you' + warning },
+    { count: 3, confirmed: true, label: 'Chat: 3 need you' },
+    { count: 3, confirmed: false, label: 'Chat: 3 need you' + warning },
+    { count: 100, confirmed: true, label: 'Chat: 100 need you' },
+  ])('labels the Chat tab for count $count, confirmed $confirmed', ({ count, confirmed, label }) => {
+    const tree = bar({ count, confirmed })
     try {
-      expect(
-        tree.root.findAll(
-          (n: ReactTestInstance) =>
-            typeof n.props.accessibilityLabel === 'string' &&
-            (n.props.accessibilityLabel as string).includes('needs you'),
-          { deep: false },
-        ),
-      ).toHaveLength(0)
+      const tab = tree.root.findByProps({ accessibilityRole: 'tab', accessibilityLabel: label })
+      if (count === 0) expect(tab.findAllByProps({ children: '0' })).toHaveLength(0)
+      if (count === 100) expect(tab.findByProps({ children: '99+' })).toBeDefined()
     } finally {
       act(() => tree.unmount())
     }
@@ -386,10 +375,8 @@ describe('the mounted App shell carries both signals to the screen', () => {
     return tree.root
       .findAll(
         (n: ReactTestInstance) =>
-          typeof n.props.accessibilityLabel === 'string' &&
-          (n.props.accessibilityLabel as string).includes('needs you'),
-        // deep:false — a React Native <View> is a composite AND a host node, so
-        // an unpruned walk counts the same chip twice.
+          n.props.accessibilityRole === 'tab' && n.props.accessibilityLabel?.startsWith('Chat: ') === true,
+        // Count each tab once, even when its host view repeats the label.
         { deep: false },
       )
       .map((n) => n.props.accessibilityLabel as string)

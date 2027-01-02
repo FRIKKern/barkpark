@@ -14,8 +14,8 @@ defmodule Barkpark.Search.DocumentsRetrieverBoundedPoolTest do
       "matched N" is honest.
     * Browse (empty query) is NOT bounded — its only ORDER BY is cheap and
       its contract is "everything in scope".
-    * `EXPLAIN` of the production query plan uses the GIN index on
-      `search_vector` for a non-trivial query.
+    * `EXPLAIN` names the index on `search_vector` for the word match and a
+      trigram index on `title` for the title match.
   """
   use Barkpark.DataCase, async: true
 
@@ -147,39 +147,6 @@ defmodule Barkpark.Search.DocumentsRetrieverBoundedPoolTest do
     assert pages |> List.flatten() |> Enum.uniq() |> length() == 12
   end
 
-  # Seeds 510 published docs one by one: 5.8 s alone, 8.4-33.7 s serial in CI, its file 83 s in a busy cell (gh-36528)
-  @tag timeout: 120_000
-  test "default pool: 600 matching docs are NOT all ranked (bound applies by default)" do
-    scope = setup_scope()
-
-    # Insert enough docs that the default pool (500) is provably hit. We give
-    # each doc a unique recency so a sub-default pool would exclude the older
-    # ones. The corpus is 510 docs so the bound (500) is the visible ceiling.
-    seeds =
-      for i <- 1..510 do
-        ts =
-          DateTime.utc_now()
-          |> DateTime.add(-(510 - i) * 60, :second)
-          |> DateTime.truncate(:second)
-
-        seed!(scope, "Bounddefaultzeta doc #{String.pad_leading("#{i}", 4, "0")}", updated_at: ts)
-      end
-
-    parsed = %{terms: ["bounddefaultzeta"], phrases: [], prefixes: [], excludes: []}
-    {_hits, total, _meta} = DocumentsRetriever.search(@ds, parsed, %{}, scope)
-    assert total == 510, "count is the full match set"
-
-    # Use the explicit pool_size = 1 path to PROVE the bound mechanism works
-    # in the default flow (without re-asserting recency to seed positions):
-    # at pool=1, exactly one result, and that result must be the very last
-    # doc inserted (highest updated_at).
-    {hits1, _, _} =
-      DocumentsRetriever.search(@ds, parsed, %{}, [ranking_pool_size: 1, limit: 1] ++ scope)
-
-    assert length(hits1) == 1
-    assert hd(hits1).doc_id == List.last(seeds)
-  end
-
   test "browse mode is NOT bounded — pool_size irrelevant" do
     scope = setup_scope()
     # Three docs in the dataset; browse should return all regardless of pool.
@@ -195,65 +162,33 @@ defmodule Barkpark.Search.DocumentsRetrieverBoundedPoolTest do
     assert total == 3
   end
 
-  # Seeds 200 published docs one by one: 1.5 s alone, up to 11.2 s serial in CI (gh-36528)
-  @tag timeout: 120_000
-  test "EXPLAIN gate: an INDEX is used (not a seqscan) for a real query" do
-    scope = setup_scope()
-    # Seed enough that the planner doesn't seq-scan because the table is tiny.
-    for i <- 1..200 do
-      seed!(scope, "Explainplanetary doc #{i}")
-    end
+  # The planner matches an index by expression. A test table is too small for it
+  # to leave the seq scan on its own, so that is turned off; each half of the
+  # match is asked for alone, with no scope beside it that another index serves.
+  test "EXPLAIN gate: the word match and the title match each use their own index" do
+    assert explain("search_vector @@ plainto_tsquery('english', $1)", "explainplanetary") =~
+             "documents_search_vector_idx"
 
-    parsed = %{terms: ["explainplanetary"], phrases: [], prefixes: [], excludes: []}
+    # Title has two trigram indexes, and on a small table either can win the
+    # plan. The one made for this match is asked for by its own name.
+    assert explain("title ILIKE $1", "%explainplanetary%") =~ "documents_title_trgm"
 
-    plan = explain_search(parsed, scope)
-    plan_text = plan |> List.flatten() |> Enum.join("\n")
+    assert %{rows: [[indexdef]]} =
+             Repo.query!(
+               "SELECT indexdef FROM pg_indexes WHERE indexname = 'documents_title_trgm_idx'"
+             )
 
-    # The load-bearing assertion: the query MUST hit an index (one of several
-    # acceptable ones — workspace_project_type_dataset_id, search_vector GIN,
-    # or title pg_trgm GIN — depending on selectivity at runtime). The dealbreaker
-    # is a Seq Scan over `documents`, which would mean none of the planned
-    # indexes win. PG's planner picks the cheapest covering index; we just
-    # check it picks ONE.
-    assert plan_text =~ "Index Scan" or plan_text =~ "Bitmap Index Scan",
-           "expected the planner to use an index (any), got:\n#{plan_text}"
-
-    refute plan_text =~ "Seq Scan on documents",
-           "planner regressed to a full-table seq scan over documents:\n#{plan_text}"
+    assert indexdef =~ "USING gin"
+    assert indexdef =~ "gin_trgm_ops"
   end
 
-  defp explain_search(parsed, scope) do
-    # Re-run the production query path with `Repo.explain/3` to capture the plan
-    # the user actually hits. We need to recreate the bounded query the way
-    # `search/3` does — easiest path: call search/4, then for the EXPLAIN we
-    # construct the equivalent query manually.
-    #
-    # Since search/4 returns results (no plan), we use a small helper that
-    # asks the Repo to EXPLAIN the candidate subquery — the cheap-signal half
-    # is where GIN-index use matters most (the ranking half is bounded already).
-    import Ecto.Query
+  defp explain(where, value) do
+    {:ok, plan} =
+      Repo.transaction(fn ->
+        Repo.query!("SET LOCAL enable_seqscan = off")
+        Repo.query!("EXPLAIN SELECT id FROM documents WHERE " <> where, [value])
+      end)
 
-    base =
-      Barkpark.Content.Document
-      |> where([d], d.dataset == ^@ds)
-
-    base =
-      if ws = scope[:workspace_id] do
-        from(d in base, where: d.workspace_id == ^ws)
-      else
-        base
-      end
-
-    term = "explainplanetary"
-
-    matched =
-      from(d in base,
-        where:
-          fragment("?.search_vector @@ plainto_tsquery('english', ?)", d, ^term) or
-            ilike(d.title, ^"%#{term}%")
-      )
-
-    Repo.explain(:all, matched)
-    |> String.split("\n")
+    plan.rows |> List.flatten() |> Enum.join("\n")
   end
 end

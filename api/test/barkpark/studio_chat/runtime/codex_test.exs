@@ -89,7 +89,7 @@ defmodule Barkpark.StudioChat.Runtime.CodexTest do
   # task-db05e79f858f9afc. Both chat surfaces build the turn with
   # `Attachments.user_content/2`, whose image block is claude's
   # `{type:image, source:{type:base64,...}}`. Codex's pinned UserInput
-  # (priv/codex_app_server_schema/0.144.1, v2/TurnStartParams.json) reads an
+  # (test/fixtures/codex_app_server_schema/0.144.1, v2/TurnStartParams.json) reads an
   # image as `{type:"image", url}` and has no `source` key, so a verbatim pass
   # hands the app-server an item it cannot read.
   test "an image turn reaches turn/start as a codex image item, a data URL of the same bytes" do

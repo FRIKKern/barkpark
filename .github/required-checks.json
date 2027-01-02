@@ -259,7 +259,7 @@
     },
     {
       "context": "Test (Elixir and OTP from .tool-versions)",
-      "reason": "S3 SUBSUMED: an upstream `needs` of a required aggregator — the aggregator already fails when it fails. elixir.yml job `mix-test`, a `needs:` of `Elixir gate` (required), SKIPPED-SHAPE name. Since task-97b251c1b5d6a1db the job reads its toolchain from .tool-versions instead of an otp/elixir matrix axis, so its `name:` interpolates no matrix value: a skipped job publishes this bare name and a running cell appends its partition (the three rows below). Added by hand with the workflow change, so no head has rendered it yet; acknowledged with `--expect-unrendered` in scripts/required-checks.test.sh's ACK_EX."
+      "reason": "S3 SUBSUMED: an upstream `needs` of a required aggregator — the aggregator already fails when it fails. elixir.yml job `mix-test`, a `needs:` of `Elixir gate` (required), SKIPPED-SHAPE name. Since task-97b251c1b5d6a1db the job reads its toolchain from .tool-versions instead of an otp/elixir matrix axis, so its `name:` interpolates no matrix value: a skipped job publishes this bare name and a running cell appends its partition (the four rows below). Added by hand with the workflow change, so no head has rendered it yet; acknowledged with `--expect-unrendered` in scripts/required-checks.test.sh's ACK_EX."
     },
     {
       "context": "Test (Elixir and OTP from .tool-versions) (1)",
@@ -272,6 +272,10 @@
     {
       "context": "Test (Elixir and OTP from .tool-versions) (3)",
       "reason": "S3 SUBSUMED: an upstream `needs` of a required aggregator — the aggregator already fails when it fails. elixir.yml job `mix-test`, partition 3, RUN-SHAPE name: GitHub appends the remaining matrix value (the partition) to a `name:` that interpolates none. See the bare-name row above; acknowledged the same way."
+    },
+    {
+      "context": "Test (Elixir and OTP from .tool-versions) (4)",
+      "reason": "S3 SUBSUMED: an upstream `needs` of a required aggregator — the aggregator already fails when it fails. elixir.yml job `mix-test`, partition 4, RUN-SHAPE name: GitHub appends the remaining matrix value (the partition) to a `name:` that interpolates none. See the bare-name row above; acknowledged the same way."
     },
     {
       "context": "Prod compile gate (Elixir and OTP from .tool-versions)",
@@ -592,6 +596,10 @@
     {
       "context": "Cron overdue probe",
       "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: cron-overdue-probe.yml job `cron-overdue-probe` is fenced `if: github.event_name != 'pull_request'` — the workflow's own comment gives the reason verbatim (\"a name that never renders on a PR head can never be sampled into the required-check spec\"). It renders on merged heads only through the push-to-main arm, which is why the census sees it at all. It reads whether every scheduled workflow has reported within its cadence. Requiring a context no PR can ever render would deadlock the branch outright. ADDED 2026-09-07 (task-6c8a76a6f6196dfd)."
+    },
+    {
+      "context": "Elixir nightly watch",
+      "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: cron-overdue-probe.yml job `elixir-nightly-watch` is fenced `if: github.event_name != 'pull_request'`, like the probe above. It runs every hour and on every push to main, and files an issue when a night of the full Elixir suite was red or did not run. Requiring a context no PR can ever render would leave every PR waiting (D18). ADDED BY HAND 2026-12-31 with the job."
     },
     {
       "context": "Cron overdue harness",

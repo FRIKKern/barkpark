@@ -23,7 +23,7 @@ const env = (schemas: object[]) => ({
   schemas: schemas as never,
 })
 
-describe('generateTypes — reserved names and duplicates fail loud, never emit invalid TS', () => {
+describe('generateTypes — reserved names and duplicates', () => {
   it('compiles when document names shadow the generic types used by another schema', async () => {
     const source = await generateTypes(
       env([
@@ -40,6 +40,11 @@ describe('generateTypes — reserved names and duplicates fail loud, never emit 
         },
       ]),
     )
+    expectTypeChecks(source)
+  }, 30_000)
+
+  // The TypeScript compiler run alone can pass the default 5 s on a busy runner.
+  function expectTypeChecks(source: string) {
     const options = {
       strict: true,
       noEmit: true,
@@ -57,22 +62,74 @@ describe('generateTypes — reserved names and duplicates fail loud, never emit 
         : read(file, ...args)
     const program = ts.createProgram(['generated.ts'], options, host)
     expect(ts.getPreEmitDiagnostics(program).map((d) => d.messageText)).toEqual([])
-    // The TypeScript compiler run alone can pass the default 5 s on a busy runner.
+  }
+
+  it('keeps documents distinct from all seven helpers and existing document names', async () => {
+    const schemas = [
+      'barkparkSlug',
+      'barkparkSlugDocument',
+      'barkparkSlugDocument2',
+      'BarkparkImage',
+      'BarkparkReference',
+      'BarkparkPortableTextBlock',
+      'BarkparkSystemFields',
+      'BarkparkTypeMap',
+      'BarkparkAnyDocument',
+    ].map((name) => ({ name, fields: [{ name: 'slug', type: 'slug', required: true }] }))
+    const output = await generateTypes(env(schemas))
+    expect(await generateTypes(env([...schemas].reverse()))).toBe(output)
+    const usage = `
+      const slug: BarkparkSlug = { current: 'hello' }
+      declare const doc: BarkparkTypeMap['barkparkSlug']
+      const kind: 'barkparkSlug' = doc._type
+      const value: string = doc.slug.current
+      const first: BarkparkSlugDocument = {} as BarkparkTypeMap['barkparkSlugDocument']
+      const second: BarkparkSlugDocument2 = {} as BarkparkTypeMap['barkparkSlugDocument2']
+      const image: BarkparkImageDocument = {} as BarkparkTypeMap['BarkparkImage']
+      declare const anyDoc: BarkparkAnyDocument
+      const all: BarkparkAnyDocument = {} as BarkparkTypeMap[keyof BarkparkTypeMap]
+      if (anyDoc._type === 'barkparkSlug') {
+        const narrowed: BarkparkSlugDocument3 = anyDoc
+      }
+    `
+    expectTypeChecks(output + usage)
   }, 30_000)
 
-  it.each([
-    'BarkparkSystemFields',
-    'BarkparkSlug',
-    'BarkparkImage',
-    'BarkparkReference',
-    'BarkparkPortableTextBlock',
-    'BarkparkTypeMap',
-    'BarkparkAnyDocument',
-  ])('refuses a schema that would redeclare %s', async (type) => {
-    const name = type.charAt(0).toLowerCase() + type.slice(1)
-    await expect(generateTypes(env([{ name, fields: [] }]))).rejects.toThrow(
-      `schema #0 ("${name}") would redeclare "${type}"; rename the schema`,
+  const fields = [
+    { name: 'my-title', type: 'string' },
+    { name: 'author', type: 'string' },
+    { name: 'my-title', type: 'number' },
+  ]
+
+  it('reports duplicate fields at their original positions before sorting', async () => {
+    await expect(generateTypes(env([{ name: 'post', fields }]))).rejects.toThrow(
+      'duplicate field "my-title" in "post" at positions #0 and #2',
     )
+  })
+
+  it.each(['composite', 'array', 'arrayOf'])('locates duplicate fields inside %s', async (type) => {
+    const row = { type: 'composite', fields }
+    const section = type === 'composite' ? row : { type, of: type === 'array' ? [row] : row }
+    const post = { name: 'post', fields: [{ name: 'sections', ...section }] }
+    const path = type === 'composite' ? 'post.sections' : 'post.sections[]'
+    await expect(generateTypes(env([post]))).rejects.toThrow(
+      `duplicate field "my-title" in "${path}" at positions #0 and #2`,
+    )
+  })
+
+  it('allows the same name in separate objects and distinct keys with similar spellings', async () => {
+    const title = { name: 'my-title', type: 'string' }
+    const post = {
+      name: 'post',
+      fields: [
+        title,
+        { name: 'my_title', type: 'number' },
+        { name: 'detail', type: 'composite', fields: [title] },
+      ],
+    }
+    const output = await generateTypes(env([post]))
+    expect(output.match(/"my-title"\?: string/g)).toHaveLength(2)
+    expect(output).toContain('my_title?: number')
   })
 
   it('duplicate schema names name BOTH positions and the colliding interface', async () => {

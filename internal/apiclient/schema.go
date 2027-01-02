@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 )
@@ -175,11 +176,8 @@ func (c *Client) LoadSchemasFor(workspace, project, dataset string) ([]Schema, e
 				RefType string          `json:"refType,omitempty"`
 				Rows    int             `json:"rows,omitempty"`
 				Group   string          `json:"group,omitempty"`
-				// Validation values are mixed types ({"required": bool},
-				// {"pattern": string} both ship in live schemas) — decode
-				// raw and pick fields tolerantly so an unknown shape can
-				// never fail the whole schema fetch.
-				Validation map[string]json.RawMessage `json:"validation,omitempty"`
+				// Decode validation per field so one bad shape cannot fail the whole fetch.
+				Validation json.RawMessage `json:"validation,omitempty"`
 			} `json:"fields"`
 		} `json:"schemas"`
 	}
@@ -202,14 +200,15 @@ func (c *Client) LoadSchemasFor(workspace, project, dataset string) ([]Schema, e
 				!*as.Desk.AuthorCreatable,
 		}
 		for _, af := range as.Fields {
+			required, pattern := parseValidation(af.Validation)
 			s.Fields = append(s.Fields, Field{
 				Name:       af.Name,
 				Title:      af.Title,
 				Type:       parseFieldType(af.Type),
 				Options:    parseOptions(af.Options),
 				RefType:    af.RefType,
-				Required:   rawBool(af.Validation["required"]),
-				Pattern:    rawString(af.Validation["pattern"]),
+				Required:   required,
+				Pattern:    pattern,
 				Group:      af.Group,
 				Rows:       af.Rows,
 				Kind:       af.Type,
@@ -383,6 +382,43 @@ func parseSlugSource(options, flat json.RawMessage) string {
 		return s
 	}
 	return "title"
+}
+
+// parseValidation preserves the original object form. For lists, mirror
+// Content.Validation.rules_at(:error): merge error rules in order, last key wins.
+func parseValidation(raw json.RawMessage) (bool, string) {
+	if len(raw) == 0 {
+		return false, ""
+	}
+	type rules map[string]json.RawMessage
+	var one rules
+	if json.Unmarshal(raw, &one) == nil {
+		return rawBool(one["required"]), rawString(one["pattern"])
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) != nil {
+		return false, ""
+	}
+	merged := rules{}
+	for _, entry := range list {
+		var rule rules
+		if json.Unmarshal(entry, &rule) != nil {
+			continue
+		}
+		switch rawString(rule["level"]) {
+		case "warning", "warn", "info":
+			continue
+		}
+		maps.Copy(merged, rule)
+	}
+	required := rawBool(merged["required"])
+	// The editor only supports positive matches. Leave inverted checks to the server.
+	var options rules
+	_ = json.Unmarshal(merged["options"], &options)
+	if rawBool(merged["invert"]) || rawBool(options["invert"]) {
+		return required, ""
+	}
+	return required, rawString(merged["pattern"])
 }
 
 // rawBool / rawString decode a tolerant scalar from a raw validation value —

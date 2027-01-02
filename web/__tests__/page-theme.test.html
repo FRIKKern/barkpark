@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en" data-bp-theme="evergreen">
+  <meta charset="utf-8">
+  <title>Scrollbar and search highlight themes</title>
+  <link rel="stylesheet" href="../app/globals.css">
+  <body>
+    <!-- Open this file in a browser. Keep the OS setting fixed during the test. -->
+    <div id="pane" style="height: 40px; overflow: scroll">
+      <div style="height: 120px">
+        <mark class="bp-hl" style="--hl: rgb(210, 245, 220); --hl-d: rgb(20, 65, 30)">Match</mark>
+      </div>
+    </div>
+    <output id="result">Test did not finish</output>
+    <script>
+      const pane = document.getElementById("pane");
+      const match = pane.querySelector("mark");
+      const result = document.getElementById("result");
+
+      function colors(theme) {
+        document.documentElement.dataset.theme = theme;
+        const highlight = getComputedStyle(match);
+        const expected = theme === "dark" ? "--hl-d" : "--hl";
+        if (highlight.backgroundColor !== highlight.getPropertyValue(expected).trim()) {
+          result.textContent = "FAIL — wrong search highlight in " + theme + " mode";
+          throw new Error(result.textContent);
+        }
+
+        const style = getComputedStyle(pane);
+        return {
+          thumb: style.getPropertyValue("--scrollbar-thumb").trim(),
+          hover: style.getPropertyValue("--scrollbar-thumb-hover").trim(),
+          ...(CSS.supports("scrollbar-color", "red transparent")
+            ? { scrollbar: style.scrollbarColor }
+            : {}),
+        };
+      }
+
+      const light = colors("light");
+      const dark = colors("dark");
+      for (const key of Object.keys(light)) {
+        if (!light[key] || !dark[key] || light[key] === dark[key]) {
+          result.textContent = "FAIL — " + key + " did not follow the page theme";
+          throw new Error(result.textContent);
+        }
+      }
+      result.textContent = "PASS — the scrollbar and search highlight follow the page theme";
+    </script>
+  </body>
+</html>

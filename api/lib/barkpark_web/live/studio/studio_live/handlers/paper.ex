@@ -357,7 +357,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Paper do
              ops,
              request_id,
              is_map(params) && params["if_rev"],
-             context
+             context,
+             keep_mine: is_map(params) && params["keep_mine"]
            ) do
         {:ok, socket, receipt, outcome} ->
           {:reply,
@@ -418,8 +419,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Paper do
     # follows the master, task-59f078a2fd248698); anything else a detached copy.
     mode = if params["mode"] == "linked", do: :linked, else: :detached
 
+    save = [keep_mine: params["keep_mine"]]
+
     socket
-    |> SharedPaper.paper_insert_master(master_id, after_id, request_id, params["if_rev"], mode)
+    |> SharedPaper.paper_insert_master(
+      master_id,
+      after_id,
+      request_id,
+      params["if_rev"],
+      mode,
+      save
+    )
     |> master_op_reply(request_id)
   end
 
@@ -981,6 +991,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Paper do
     op
     |> Map.put("if_rev", params["if_rev"])
     |> Map.put("request_id", params["request_id"])
+    |> Map.put("keep_mine", params["keep_mine"])
   end
 
   defp server_minted_block(op), do: Map.put(op, @server_minted_block, true)

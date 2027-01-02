@@ -39,12 +39,10 @@ defmodule Barkpark.Content.Papers.BodyLosses do
   alias Barkpark.Content.Papers.PushRevision
   alias Barkpark.Repo
 
-  # Both push actions come from the one list (`PushRevision.actions/0`): the
-  # after row by `after_action/0`, the before row as the other one. A third
-  # action on that list fails this match at compile time.
+  # Both push actions come from `PushRevision`: the
+  # before row by `before_action/0`, the after row by `after_action/0`.
   @after_row PushRevision.after_action()
-  [before_row] = PushRevision.actions() -- [@after_row]
-  @before_row before_row
+  @before_row PushRevision.before_action()
 
   @doc """
   The report for `slug` in `dataset`, as lines. `opts` may scope the read

@@ -21,6 +21,16 @@
     <ui-toggle><button id="toolbar-locked-italic" type="button" data-slot="toggle" aria-disabled="true" tabindex="-1" aria-pressed="false" data-disabled data-orientation="horizontal">Italic</button></ui-toggle>
   </ui-toolbar>
 </div>
+<div data-demo-row>
+  <span data-demo-label>Document links and actions, with sharing disabled</span>
+  <ui-toolbar id="toolbar-document" aria-label="Document" data-slot="toolbar" role="toolbar" aria-orientation="horizontal" data-orientation="horizontal">
+    <ui-toolbar-link><a id="toolbar-go-format" href="#toolbar-format" data-slot="toolbar-link" tabindex="0" data-orientation="horizontal">Format</a></ui-toolbar-link>
+    <ui-toolbar-group id="toolbar-sharing" disabled aria-label="Sharing" data-slot="toolbar-group" role="group" data-disabled data-orientation="horizontal">
+      <ui-toolbar-link><a id="toolbar-permissions" href="#toolbar-document" data-slot="toolbar-link" aria-disabled="true" tabindex="-1" data-disabled data-orientation="horizontal">Permissions</a></ui-toolbar-link>
+      <ui-toolbar-button><button id="toolbar-share" type="button" data-slot="toolbar-button" aria-disabled="true" tabindex="-1" data-disabled data-orientation="horizontal">Share</button></ui-toolbar-button>
+    </ui-toolbar-group>
+  </ui-toolbar>
+</div>
 <div data-demo-row inert>
   <span data-demo-label>A toggle off: hover, pressed, focus</span>
   <span data-slot="toolbar" role="toolbar" aria-label="Off" aria-orientation="horizontal" data-orientation="horizontal">

@@ -91,8 +91,18 @@ export function sheetForms(css) {
   return { found, comments }
 }
 
-/** part.css as the build places it in the page: inside the bark-parts layer. */
-export const inPartsLayer = (css) => `@layer bark-parts {\n${css}\n}`
+/** Keep the notes in part.css, out of the sheets a page downloads. Use the lint's
+    comment spans so quoted text survives. Leave malformed input for the check. */
+export function inPartsLayer(css) {
+  const { found, comments } = sheetForms(css)
+  if (!found.length) {
+    for (const [from, to] of comments.reverse()) {
+      if (/^\/\*!|@(?:license|preserve)|copyright|SPDX-/i.test(css.slice(from, to))) continue
+      css = css.slice(0, from) + ' ' + css.slice(to)
+    }
+  }
+  return `@layer bark-parts {\n${css}\n}`
+}
 
 export function lintPartCss(css) {
   const { found, comments } = sheetForms(css)

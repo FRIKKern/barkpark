@@ -150,3 +150,24 @@ describe('inline code', () => {
     expect(w.styles).toContainEqual(inlineCodeStyle(chatCtx))
   })
 })
+
+describe('inline link accessibility', () => {
+  it('gives tappable links the link role, whether authored as nodes or marks', () => {
+    const link = { type: 'link', href: 'https://example.com' }
+    for (const node of [
+      { ...link, children: ['Read more'] },
+      { type: 'text', value: 'Read more', marks: [link] },
+    ]) {
+      expect(renderInlineNode(node, ctx, 0)).toMatchObject({
+        props: { accessibilityRole: 'link', onPress: expect.any(Function) },
+      })
+    }
+  })
+
+  it('keeps a relative link label as plain text', () => {
+    const node = renderInlineNode({ type: 'link', href: '/more', children: ['Read more'] }, ctx, 0)
+    expect(walk(node).text).toBe('Read more')
+    expect(node).not.toHaveProperty('props.accessibilityRole', 'link')
+    expect(node).not.toHaveProperty('props.onPress')
+  })
+})

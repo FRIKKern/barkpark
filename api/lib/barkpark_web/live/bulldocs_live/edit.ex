@@ -288,11 +288,12 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
 
     case apply_ops(
            socket,
-           [Map.drop(op, ["if_rev", "request_id", :__server_block_form_source__])],
+           [Map.drop(op, ["if_rev", "request_id", "keep_mine", :__server_block_form_source__])],
            request_id,
            op["if_rev"],
            {:ok, nil},
-           form_source
+           form_source: form_source,
+           keep_mine: op["keep_mine"]
          ) do
       {:ok, socket, receipt, outcome} ->
         result = receipt_result(receipt, request_id, outcome)
@@ -331,7 +332,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
 
         socket.assigns.slug
         |> Content.apply_paper_block_op(
-          Map.drop(op, ["if_rev", "request_id", @server_minted_block]),
+          Map.drop(op, ["if_rev", "request_id", "keep_mine", @server_minted_block]),
           socket.assigns[:dataset],
           write_opts(socket) ++ [if_rev: if_rev]
         )
@@ -377,10 +378,11 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   end
 
   def apply_ops(socket, ops, request_id, supplied_rev, context_result) do
-    apply_ops(socket, ops, request_id, supplied_rev, context_result, nil)
+    apply_ops(socket, ops, request_id, supplied_rev, context_result, [])
   end
 
-  defp apply_ops(socket, ops, request_id, supplied_rev, context_result, form_source) do
+  def apply_ops(socket, ops, request_id, supplied_rev, context_result, save) do
+    {form_source, keep_mine?} = {save[:form_source], save[:keep_mine] == true}
     socket = refresh_authorization(socket)
     paper = socket.assigns[:paper_doc]
     slug = socket.assigns[:slug]
@@ -393,7 +395,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
       not (is_binary(slug) and is_list(ops) and ops != []) ->
         {:error, failed_save(socket, request_id)}
 
-      revision(supplied_rev) == :error ->
+      revision(supplied_rev) == :error or (keep_mine? and is_nil(supplied_rev)) ->
         {:error, failed_save(socket, request_id)}
 
       not match?({:ok, _context}, context_result) ->
@@ -405,7 +407,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
 
         opts =
           write_opts(socket) ++
-            [if_rev: if_rev, contextual_history: true] ++
+            [if_rev: if_rev, contextual_history: true, keep_mine: keep_mine?] ++
             if(context, do: [canvas_run_context: context], else: [])
 
         # Slice 4: the exactly-once seam is the one the SHIPPED editor drives —
@@ -1129,7 +1131,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
     result = %{saved: false, request_id: request_id, changed: false, history_step: nil}
 
     socket
-    |> put_flash(:error, flash)
+    |> put_flash(:error, SharedPaper.RefusedOps.flash(reason, flash))
     |> assign(:save_status, "Save failed")
     |> assign(:last_save_ok?, false)
     |> assign(:last_save_result, Map.merge(result, SharedPaper.RefusedOps.rejection(reason)))
@@ -1150,6 +1152,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
     op
     |> Map.put("if_rev", params["if_rev"])
     |> Map.put("request_id", params["request_id"])
+    |> Map.put("keep_mine", params["keep_mine"])
   end
 
   # Constructors seed request-stable trees before overrides. Retain the parent

@@ -21,7 +21,10 @@
 # per-cell records cannot see it (they prove every CELL reported, not every
 # FILE ran). So `--cell` refuses (exit 2) unless the cells it computed are
 # DISJOINT and their union is EXACTLY the candidate list — checked on every
-# call, in every cell, before a file is printed.
+# call, in every cell, before a file is printed. It also refuses when cell K
+# holds NO file: a Test cell that runs nothing is red, never a green check. Every
+# selection that is split holds the selector's ALWAYS set (hundreds of files),
+# so an empty cell means the split is wrong, not that the PR is small.
 #
 # usage:
 #   elixir-test-partition.sh --cell K N [WEIGHTS] < candidates
@@ -57,13 +60,17 @@
 #   gh api repos/FRIKKern/barkpark/actions/jobs/<id>/logs > r<run>p<k>.log  (each cell)
 #   bash scripts/elixir-test-partition.sh --weights-from-logs r*.log > scripts/elixir-test-weights.tsv
 #
-# P1_EXTRA: cell 1 also runs the one-time guard steps (measured ~40 s more
-# job time than the other cells), so it starts that many seconds loaded.
+# P1_EXTRA: cell 1 of elixir.yml also runs the one-time guard steps, so it starts
+# loaded. They took 158 to 266 s more than the other cells' own steps in five
+# full runs on 31 December 2026. A weight is not a second of the job: with two
+# lanes a cell gets through about 1.8 weight seconds per second, so 220 s is 400.
+# A set that holds less than 400 per cell gets no head start: it could leave
+# cell 1 without a file, and a cell without files is refused.
 set -euo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DEFAULT_WEIGHTS="$HERE/elixir-test-weights.tsv"
-P1_EXTRA="${ELIXIR_PARTITION_P1_EXTRA:-40}"
+P1_EXTRA="${ELIXIR_PARTITION_P1_EXTRA:-400}"
 
 die() {
   echo "elixir-test-partition: $*" >&2
@@ -104,12 +111,16 @@ assign() {
   printf '%s\n' "$weighed" | sed '/^$/d' | LC_ALL=C awk -F'\t' -v med="$med" 'BEGIN { OFS = "\t" } { if ($1 == "?") $1 = med; print }' |
     LC_ALL=C sort -t "$tab" -k1,1gr -k2,2 |
     LC_ALL=C awk -F'\t' -v n="$n" -v p1="$P1_EXTRA" '
-      BEGIN { for (c = 1; c <= n; c++) load[c] = 0; load[1] = p1 }
-      {
-        best = 1
-        for (c = 2; c <= n; c++) if (load[c] < load[best]) best = c
-        load[best] += $1
-        printf "%d\t%s\t%s\n", best, $1, $2
+      { w[NR] = $1; f[NR] = $2; total += $1 }
+      END {
+        for (c = 1; c <= n; c++) load[c] = 0
+        if (total >= n * p1) load[1] = p1
+        for (i = 1; i <= NR; i++) {
+          best = 1
+          for (c = 2; c <= n; c++) if (load[c] < load[best]) best = c
+          load[best] += w[i]
+          printf "%d\t%s\t%s\n", best, w[i], f[i]
+        }
       }'
 }
 
@@ -136,15 +147,20 @@ case "$mode" in
     bad="$(awk -F'\t' -v n="$n" '$1 < 1 || $1 > n { print $1 }' <<<"$plan")"
     bad="${bad%%$'\n'*}"
     [ -z "$bad" ] || die "a file was assigned to cell $bad, outside 1..$n — refusing"
-    printf '%s\n' "$plan" | awk -F'\t' -v k="$k" '$1 == k { print $3 }'
+    mine="$(printf '%s\n' "$plan" | awk -F'\t' -v k="$k" '$1 == k { print $3 }')"
+    [ -n "$mine" ] || die "cell $k of $n holds no test files — refusing to pass a cell that runs nothing"
+    printf '%s\n' "$mine"
     ;;
   --plan)
     n="${2:-}"; weights="${3:-$DEFAULT_WEIGHTS}"
     valid_n "$n"
     LC_ALL=C sort -u | sed '/^$/d' | assign "$n" "$weights" |
       awk -F'\t' -v n="$n" -v p1="$P1_EXTRA" '
-        { s[$1] += $2; c[$1]++ }
-        END { for (i = 1; i <= n; i++) printf "%d\t%.1f\t%d\n", i, s[i] + (i == 1 ? p1 : 0), c[i] }'
+        { s[$1] += $2; c[$1]++; total += $2 }
+        END {
+          if (total >= n * p1) s[1] += p1
+          for (i = 1; i <= n; i++) printf "%d\t%.1f\t%d\n", i, s[i], c[i]
+        }'
     ;;
   --weights-from-timings)
     shift

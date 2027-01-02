@@ -33,7 +33,9 @@ defmodule Barkpark.RateLimiterScopedKeyCoverageTest do
   `{path, source}` pairs, and the POSITIVE CONTROL runs the REAL scanner over a
   source that bypasses the helper and requires it to be caught by name.
   """
-  use ExUnit.Case, async: true
+  # Reads the whole tree. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   @lib_root Path.expand("../../lib", __DIR__)
 

@@ -159,6 +159,32 @@ export const FACET_DIMENSIONS: ReadonlyArray<{ key: string; label: string }> = [
   { key: "category", label: "Category" },
 ];
 
+export function readFacets(params: Pick<URLSearchParams, "get" | "getAll">) {
+  const selected: Record<string, Set<string>> = {};
+  for (const { key } of FACET_DIMENSIONS) {
+    // Only older links use comma lists. Each key[] holds one complete label.
+    const legacy = (params.get(key) ?? "").split(",");
+    const values = [...legacy, ...params.getAll(`${key}[]`)].filter(Boolean);
+    if (values.length) selected[key] = new Set(values);
+  }
+  return selected;
+}
+
+export type FinderPatch = Record<string, string | string[] | null>;
+
+export function updateFinderParams(query: string, patch: FinderPatch): string {
+  const next = new URLSearchParams(query);
+  for (const [key, value] of Object.entries(patch)) {
+    if (Array.isArray(value)) {
+      next.delete(key);
+      next.delete(`${key}[]`);
+      for (const label of value) next.append(`${key}[]`, label);
+    } else if (value === null || value === "") next.delete(key);
+    else next.set(key, value);
+  }
+  return next.toString();
+}
+
 export const SORTS = [
   { id: "relevance", label: "Relevance" },
   { id: "newest", label: "Newest" },

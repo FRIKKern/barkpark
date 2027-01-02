@@ -1,6 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { buildCspPolicy, generateNonce } from "@/lib/csp";
 
+// Next rejects invalid escapes with a 400 before the reader can call notFound().
+// Validate the original path only. Never forward a decoded path to the router.
+function malformedReaderPath(pathname: string): boolean {
+  if (!pathname.startsWith("/d/") || !pathname.includes("%")) return false;
+  try {
+    decodeURI(pathname);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Per-request nonce CSP proxy (Next 16 rename of `middleware.ts` — the
  * middleware file convention is deprecated in 16.x; `proxy.ts` keeps the build
@@ -33,9 +45,12 @@ export function proxy(request: NextRequest): NextResponse {
   requestHeaders.set("content-security-policy", policy);
   requestHeaders.set("x-nonce", nonce);
 
-  const response = NextResponse.next({
-    request: { headers: requestHeaders },
-  });
+  const response = malformedReaderPath(request.nextUrl.pathname)
+    ? NextResponse.rewrite(new URL("/404", request.url), {
+        status: 404,
+        request: { headers: requestHeaders },
+      })
+    : NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("content-security-policy", policy);
 
   return response;

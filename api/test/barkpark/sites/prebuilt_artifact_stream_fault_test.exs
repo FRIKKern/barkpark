@@ -34,7 +34,9 @@ defmodule Barkpark.Sites.PrebuiltArtifactStreamFaultTest do
   no raise, `{:ok, _}`. Without it every verdict below could be produced by an
   archive that was simply broken.
   """
-  use ExUnit.Case, async: true
+  # Starts a second VM. The group starts when every test file is loaded, so the
+  # 60 s clock does not run while this lane is still compiling them.
+  use ExUnit.Case, async: true, group: :whole_tree
 
   alias Barkpark.Sites.PrebuiltArtifact
 

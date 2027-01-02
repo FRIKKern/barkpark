@@ -30,6 +30,7 @@ export const CHANGES = [
   'a pin set for one snapshot and put back',
   'checkboxes and radios put back',
   'a skin and scheme set',
+  'the clean look set',
   'a surface set',
   'the reference page laid out',
   'a highlight let go for a reading of its box',

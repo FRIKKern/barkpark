@@ -21,6 +21,8 @@
  *   • send the wrong value / drop the encoding       → the exact-value asserts
  *   • un-export ResolveSpec / drop it from the opts  → this file stops compiling
  */
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from './fixtures/server'
@@ -134,6 +136,21 @@ describe('resolve: tasks — single-document read (GET /v1/data/doc)', () => {
 })
 
 describe('resolve: tasks — list query (GET /v1/data/query)', () => {
+  it('the README fetches a page of papers with resolved task blocks', async () => {
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+    const example = readme.match(/^const papers = .+$/m)?.[0]
+    if (!example) throw new Error('Missing papers example in README.md')
+
+    const { urls } = captureRoute(QUERY_ROUTE)
+    const papers = await runInNewContext(`(async () => {\n${example}\nreturn papers\n})()`, {
+      bp: createClient(baseConfig),
+    })
+
+    expect(urls).toHaveLength(1)
+    expect(urls[0]!.pathname).toBe(`/v1/data/query/${TEST_DATASET}/paper`)
+    expect(papers).toMatchObject([{ content: { blocks: [RESOLVED_BLOCK] } }])
+  })
+
   it('ARM: client.docs(type, { resolve }) puts it on every page this builder reads', async () => {
     const { urls } = captureRoute(QUERY_ROUTE)
     const bp = createClient(baseConfig)

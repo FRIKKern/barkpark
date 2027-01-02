@@ -85,11 +85,7 @@ func runtimeClaimsOf(details taskboard.DetailIndex) ([]taskboard.RuntimeFinding,
 // is what a reader actually chases.
 func truncateCriterion(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
-	const max = 96
-	if len(s) <= max {
-		return s
-	}
-	return s[:max-1] + "…"
+	return truncateColumns(s, 96, "…")
 }
 
 func renderRuntimeClaims(out *writer, findings []taskboard.RuntimeFinding, v taskboard.EnrichmentVerdict) int {

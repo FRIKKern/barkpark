@@ -1228,14 +1228,14 @@ export function Finder({
           `data-search-error` is a STRUCTURAL oracle for the journey-smoke
           harness (tooling/search-smoke) — keep it when editing the copy. */}
       {data?.error ? (
-        <section
+        <div
+          role="alert"
           data-search-error
           className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
         >
           <strong className="font-medium">Search is unavailable right now.</strong>{" "}
-          The search service didn&apos;t answer — it may be restarting. Searching
-          again retries automatically.
-        </section>
+          Try again in a moment.
+        </div>
       ) : null}
       {data?.indxUnavailable ? (
         <section className="rounded-lg border border-amber-300/70 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">

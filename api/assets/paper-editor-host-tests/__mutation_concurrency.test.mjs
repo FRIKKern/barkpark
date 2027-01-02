@@ -112,7 +112,17 @@ banner.querySelector('[data-action="keep"]').click();
 assert.equal(calls.length, 4, "Keep mine explicitly rebases and retries");
 assert.notEqual(calls[3].payload.request_id, secondId, "a rebase is a new mutation identity");
 assert.equal(calls[3].payload.if_rev, 12, "the rebase targets the reviewed current revision");
+assert.ok(calls.slice(0, 3).every(({ payload }) => !("keep_mine" in payload)), "an ordinary save is not marked");
+assert.equal(calls[3].payload.keep_mine, true, "the server is told this save is a Keep mine");
 const rebasedId = calls[3].payload.request_id;
+replies.shift().resolve({
+  saved: false, request_id: rebasedId, rejected: "history_not_saved",
+  reason: "This edit was not saved. Your text is still here.",
+});
+await tick();
+mounts[1].el.dispatchEvent(new window.CustomEvent("bp-flush-pending", { detail: { waitUntil() {} } }));
+assert.equal(calls.length, 5, "a Keep mine the history stopped stays, and is sent again");
+assert.deepEqual(calls[4].payload, calls[3].payload, "as the same press, with the same words");
 replies.shift().resolve({ saved: true, request_id: rebasedId, rev: 13 });
 await tick();
 assert.equal(window.document.querySelector("[data-bp-paper-conflict]"), null);
@@ -133,6 +143,7 @@ const checkbox = nativeEl.querySelector("input");
 checkbox.checked = true;
 checkbox.dispatchEvent(new window.Event("change", { bubbles: true }));
 assert.equal(nativeCalls[0].payload.if_rev, 13, "native controls join the same document revision lane");
+assert.equal("keep_mine" in nativeCalls[0].payload, false, "the save after a Keep mine is not marked");
 const nativeId = nativeCalls[0].payload.request_id;
 nativeReplies.shift()({ saved: true, request_id: nativeId, rev: 14 });
 await tick();
@@ -240,12 +251,68 @@ assert.notDeepEqual(mounts[0].canvas.resolved, [{ id: "external-dirty" }],
 window.document.querySelector('[data-bp-paper-conflict] [data-action="latest"]').click();
 assert.deepEqual(mounts[0].canvas.resolved, [{ id: "external-dirty" }]);
 
+// The server refuses a Keep mine for good: they deleted the block. What the
+// author wrote elsewhere, queued or not yet sent, was never asked about, so it
+// asks for itself and is marked. The refused words stay on the page.
+const keepMine = () =>
+  window.document.querySelector('[data-bp-paper-conflict] [data-action="keep"]').click();
+const answer = (reply) => {
+  replies.shift().resolve({ request_id: calls.at(-1).payload.request_id, ...reply });
+  return tick();
+};
+const asksForItself = async (ours, theirs, id) => {
+  assert.equal(calls.at(-1).payload.ops[0].id, id);
+  assert.equal(calls.at(-1).payload.if_rev, ours, `${id}: sent on the version its author had`);
+  assert.equal("keep_mine" in calls.at(-1).payload, false, `${id}: nobody pressed Keep mine for it`);
+  const sent = calls.length;
+  await answer({ saved: false, conflict: true, current_rev: theirs });
+  assert.equal(calls.length, sent, `${id}: never sent past their version in silence`);
+  assert.ok(window.document.querySelector("[data-bp-paper-conflict]"), `${id}: gets its own question`);
+  keepMine();
+  assert.equal(calls.at(-1).payload.if_rev, theirs);
+  assert.equal(calls.at(-1).payload.keep_mine, true, `${id}: its Keep mine is marked`);
+  await answer({ saved: true, rev: theirs + 1 });
+};
+for (const [ours, queued] of [[23, true], [26, false]]) {
+  const theirs = ours + 1;
+  const dropped = [];
+  mounts[0].canvas.discardInflightOps = (seq) => dropped.push(seq);
+  mounts[0].canvas.resolved = mounts[0].canvas.applied = null;
+  edit(0, "deleted-by-them", ours);
+  assert.equal(calls.at(-1).payload.if_rev, ours);
+  if (queued) edit(1, "written-elsewhere", theirs);
+  await answer({ saved: false, conflict: true, current_rev: theirs });
+  keepMine();
+  assert.equal(calls.at(-1).payload.keep_mine, true);
+  if (!queued) mounts[1].el.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await answer({
+    saved: false, rejected: "block_not_found",
+    reason: "This edit was not saved. Your text is still here.",
+  });
+  assert.deepEqual(dropped, [ours], "only the batch is dropped");
+  assert.equal(mounts[0].canvas.resolved, null, "the refused words are not replaced");
+  assert.equal(mounts[0].canvas.applied, null);
+  const leaving = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  assert.equal(leaving.defaultPrevented, true, "and the page warns before it drops them");
+  if (!queued) edit(1, "written-elsewhere", theirs);
+  // Even where the canvas would carry the edit over to their version by itself.
+  mounts[1].canvas.rebaseSafe = () => queued;
+  handlers.get(`${mounts[1].el.id}:bp:canvas-update`)({ rev: theirs, runs: [{
+    run_id: "concurrency-run-1", blocks: [{ id: "theirs" }],
+  }] });
+  await asksForItself(ours, theirs, "written-elsewhere");
+  delete mounts[1].canvas.rebaseSafe;
+  edit(0, "written-again", ours + 2);
+  await asksForItself(ours, theirs + 1, "written-again");
+}
+
 // LiveView can reuse one <main> while replacing paper A with paper B. A dirty A
 // remains on its original base; once acknowledged, the already-mounted B adopts
 // its own host revision instead of inheriting A's coordinator state.
 edit(0, "last-edit-paper-a", 6);
 const lastA = calls.at(-1);
-assert.equal(lastA.payload.if_rev, 23);
+assert.equal(lastA.payload.if_rev, 29);
 const editorRoot = window.document.querySelector(".bp-paper-editor");
 const paperBEl = window.document.createElement("div");
 paperBEl.id = "paper-canvas-paper-b-run-0";
@@ -273,7 +340,7 @@ paperBEl.dispatchEvent(new window.CustomEvent("bp-canvas-ops", {
   detail: { ops: [{ op: "patch-block", id: "paper-b-edit", patch: {} }], seq: 7 },
 }));
 assert.equal(calls.at(-1), lastA, "mounting paper B does not drop dirty paper A");
-replies.shift().resolve({ saved: true, request_id: lastA.payload.request_id, rev: 24 });
+replies.shift().resolve({ saved: true, request_id: lastA.payload.request_id, rev: 30 });
 await tick();
 const firstB = calls.at(-1);
 assert.equal(firstB.payload.ops[0].id, "paper-b-edit");

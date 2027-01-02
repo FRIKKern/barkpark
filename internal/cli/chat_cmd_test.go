@@ -139,6 +139,30 @@ func chatLsTestServer(t *testing.T) *httptest.Server {
 	}))
 }
 
+func TestChatLsPadsTruncatedTitlesByColumn(t *testing.T) {
+	prefix := "🇳🇴" + strings.Repeat("x", 33)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"sessions":[
+			{"id":"a","agent_state":"idle","title":"` + prefix + `é界abc","message_count":4},
+			{"id":"b","agent_state":"idle","title":"` + prefix + `e\u0301界abc","message_count":5}
+		]}`))
+	}))
+	defer srv.Close()
+
+	var stdout, stderr bytes.Buffer
+	out := newWriter(&stdout, &stderr)
+	out.output = "table"
+	if code := runChatLs(out, globals{}, manifest.Context{Server: srv.URL, Token: "tok"}, nil); code != exitOK {
+		t.Fatalf("exit = %d: %s", code, stderr.String())
+	}
+	// Both titles take 39 columns after the cut. Each needs one space before the separator.
+	want := "a  idle     " + prefix + "é...  4 msg\n" +
+		"b  idle     " + prefix + "e\u0301...  5 msg\n"
+	if got := stdout.String(); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // TestChatLsOneShotJSON proves -o json emits the raw sidebar rows (the machine
 // seam scripts consume) instead of the human table.
 func TestChatLsOneShotJSON(t *testing.T) {

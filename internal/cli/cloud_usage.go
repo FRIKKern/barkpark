@@ -38,7 +38,7 @@ import (
 	"time"
 
 	"github.com/FRIKKern/barkpark/internal/cloudclient"
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // usageMeterOrder is the meter render order the committed fixture pins;
@@ -256,11 +256,11 @@ func renderFleetTable(out *writer, rows []cloudclient.UsageInstanceRow) {
 
 	widths := make([]int, len(headers))
 	for i, h := range headers {
-		widths[i] = runewidth.StringWidth(h)
+		widths[i] = ansi.StringWidth(h)
 	}
 	for _, row := range cells {
 		for i, c := range row {
-			if n := runewidth.StringWidth(c); n > widths[i] {
+			if n := ansi.StringWidth(c); n > widths[i] {
 				widths[i] = n
 			}
 		}
@@ -271,7 +271,7 @@ func renderFleetTable(out *writer, rows []cloudclient.UsageInstanceRow) {
 	for r, row := range cells {
 		parts := make([]string, len(row))
 		for i, c := range row {
-			padded := runewidth.FillRight(c, widths[i])
+			padded := padCell(c, widths[i])
 			if i == stateCol {
 				padded = out.paintCell(padded, stateTokens[r])
 			}
@@ -487,11 +487,11 @@ func renderUsageMeters(out *writer, meters map[string]cloudclient.UsageMeter, hi
 
 	widths := make([]int, len(headers))
 	for i, h := range headers {
-		widths[i] = runewidth.StringWidth(h)
+		widths[i] = ansi.StringWidth(h)
 	}
 	for _, row := range cells {
 		for i, c := range row {
-			if n := runewidth.StringWidth(c); n > widths[i] {
+			if n := ansi.StringWidth(c); n > widths[i] {
 				widths[i] = n
 			}
 		}
@@ -502,7 +502,7 @@ func renderUsageMeters(out *writer, meters map[string]cloudclient.UsageMeter, hi
 	for r, row := range cells {
 		parts := make([]string, len(row))
 		for i, c := range row {
-			padded := runewidth.FillRight(c, widths[i])
+			padded := padCell(c, widths[i])
 			if i == stateCol {
 				// Paint STATE through the shared seam: the bare token drives the
 				// role (statusRole), the padded string is coloured, so column
