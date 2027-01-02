@@ -40,8 +40,9 @@ export interface BarkparkMetadataOverrides {
  * otherwise hand-roll in every `generateMetadata`. Pure and framework-safe (no
  * server-only imports), so it lives on the package root.
  *
- * - Title falls back `override.title → doc.seo.title → doc.title → doc.name`;
- *   a blank `seo.title` is skipped.
+ * - A title override wins even when blank. Otherwise use the first nonblank
+ *   string in `doc.seo.title`, `doc.title`, `doc.name` order, or omit the title.
+ *   Only the SEO title is trimmed.
  * - Description falls back `override.description → doc.seo.description →
  *   doc.excerpt → doc.description`, trimmed; blank/whitespace collapses to
  *   `undefined` (omitted, never `""`).
@@ -58,7 +59,11 @@ export function barkparkMetadata(
   overrides: BarkparkMetadataOverrides = {},
 ): Metadata {
   const seo = doc?.seo
-  const title = overrides.title ?? (seo?.title?.trim() || doc?.title) ?? doc?.name
+  const title =
+    typeof overrides.title === 'string'
+      ? overrides.title
+      : (typeof seo?.title === 'string' && seo.title.trim()) ||
+        [doc?.title, doc?.name].find((value) => typeof value === 'string' && value.trim())
   const description =
     (
       overrides.description ??
